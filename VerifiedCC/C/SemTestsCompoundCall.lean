@@ -620,8 +620,8 @@ theorem memcpy_after_seq_compound_ok (E : EnvSpec) :
     (r := .op mc0Expr.node vPtrTy [.val (.ptr (.blk 0 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 0) []])
     (noConflict_le1 _ (by decide))
     (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd (.kid (i := 0) rfl .here)); exact absurd rfl ‹_›)
-    (.memcpyZero ?_ rfl (.blk rfl (by decide) (by decide) (by decide)) (.blk rfl (by decide) (by decide) (by decide))
-      rfl (by decide)),
+    (.memcpyZero ?_ rfl (.blk ⟨.blk rfl (by decide) (by decide) (by decide), _, rfl, by decide⟩)
+      (.blk (.blk rfl (by decide) (by decide) (by decide)))),
     .commaL (k := .val (.ptr (.blk 0 0)) []) rfl, .intConst, .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   · rintro i j f f' hij hf hf' ⟨x, hx, -⟩
     match i, hf with
@@ -827,7 +827,7 @@ def ptrMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .frag (.blk 1 0) i else .int 0 }
       else if b = 1 then some (blk0 16 4 (.object true) .unit none false) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `p += (p = q, 1)` with `q` and `p` both `&a[0]`: the write of `p` is
 settled by the comma only, so it is unsequenced with the read of `p`

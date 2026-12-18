@@ -84,7 +84,7 @@ def nodeRems : ExprNode → List SrcPos
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       exprRems a ++ exprRems b ++ exprRems c
-  | .call f args _ => exprRems f ++ exprArrRems args
+  | .call f args _ _ => exprRems f ++ exprArrRems args
   | .builtin _ args _ _ => exprArrRems args
   | .compoundLit _ steps => stepArrRems steps
   | .stmtExpr _ body v => stmtArrRems body ++ optRems v

@@ -303,7 +303,7 @@ def fTy : FunType := .mk intTy [intTy] false true
 
 def voidFty : FunType := .mk intTy [] false true
 
-def callF : ExprNode := .call (ex (.var (.global "f"))) #[] voidFty
+def callF : ExprNode := .call (ex (.var (.global "f"))) #[] voidFty false
 
 def unitF : Program where
   target := "x86_64-linux"
@@ -476,9 +476,9 @@ theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
 def dangMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 4 4 (.object true) .unit none false with alive := false, died := some 1 }
       else if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 3, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 3, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy
+def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy false
 
 /-- After `{ int x; p = &x; }`, `add(p, 1)` passes an indeterminate pointer
 (C11 6.2.4p2): undefined, as at the environment boundary, even though
@@ -634,7 +634,7 @@ theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off 
 /-- The function `add` of unit 1, as block 2. -/
 def addFn : Block := blk0 1 1 (.function (some 1) "add") .unit none false
 
-def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mC_small : Small mC := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -656,7 +656,7 @@ def m2 : Mem := (m1.alloc 4 4 []).1.update 6 (Mem.setBytes (parBlk 2) 0 ((bytesO
 
 /-- `add(40, 2)` written through the typedef `I f(I, I)` that spells the
 definition's type differently (C11 6.2.7: the same type). -/
-def callNodeI : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTyI
+def callNodeI : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTyI false
 
 /-- The positive half of `call_add_silent`: unit 0's call of `add`,
 which unit 1 defines, steps silently into unit 1's body, with the
@@ -719,7 +719,7 @@ def mE : Mem :=
       | 1 => some bm
       | 2 => some bx
       | _ => none,
-    next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mE_cases (b : BlockId) (blk : Block) (h : mE.blocks b = some blk) :
     (b = 0 ∧ blk = bp) ∨ (b = 1 ∧ blk = bm) ∨ (b = 2 ∧ blk = bx) := by
@@ -743,7 +743,7 @@ theorem env_static_startup : InitMem LE mE := by
   have hd : LE.objDecls ⟨none, "p"⟩ = [(0, gEP)] := rfl
   have hst : LE.strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨plE, ?_, ?_, by simp [mE]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mE]; intro hb; repeat' split at hb

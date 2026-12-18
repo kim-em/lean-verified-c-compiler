@@ -40,7 +40,7 @@ until Kraken switched to `hardwarefloat`; issue #60).
 | Dependency | Source | Pin | Status |
 |---|---|---|---|
 | Lean core and `Std` | the toolchain | `v4.38.0-rc1` | in use |
-| `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `LeanCFrontend`) | `521a0a90e912e86dfec1cf7b816b022cd644eafc` (its milestone 16; the library and namespace `LeanCFrontend` since lean-c-frontend#221) | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`LeanCFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
+| `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `LeanCFrontend`) | `f8a2f9da59645a60adec0c9c91d6e47255290dbb` (its main after lean-c-frontend#281, which merges #276 and #228; the library and namespace `LeanCFrontend` since lean-c-frontend#221) | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`LeanCFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
 | `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), its v4.38.0-rc1 bump (lean-verified-asm#111) | `d905d0e3c61994d2a693204e69b1d17f2bb3a4be` | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `35c1bf141`, the revision this repository pins |
 | `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `030807f8bd929ce34eda7fadeb0fca2bf5cbc990` (tag `v4.38.0-rc1`, lean-hardware-float#77's merge on its `main`) | a direct requirement (`lakefile.toml`, `hardwarefloat`), the revision Kraken pins too: the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
 | Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag, then the v4.38.0-rc1 import fix (`Lean.Elab.Deriving.ToExpr` moved to `Lean.Elab.Deriving.Meta.ToExpr`, `70202c2b7`) and the toolchain bump to `v4.38.0-rc1`, `6819b3fa6`, then its own `hardwarefloat` pin moved to `030807f8`, the same revision as this repository's) | `35c1bf141c01885dcd01135abf90a5be1a7cf003` | pinned in `lakefile.toml`, the revision the pinned `lean-verified-asm` `main` pins too (the dependency exception: Kraken stays on `integration`, as no revision off it is compatible yet; Kraken `main`, `7f5cad11`, lacks the 63 commits of `integration` up to `35c1bf14`); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
@@ -100,10 +100,12 @@ driver also runs the host `gcc`: once to read its compile default
 source), when the frontend compiles or checks a C input given directly
 with no code-model flag giving the level (`Options.needsPieLevel`: not
 under `-###`, `-E`, `-M` or `-MM`; a recorded unit's replay takes the
-level from its record), and, when C it compiles asks for a
-dependency file, `-save-temps` or `-H`, for one preprocessing pass that
-writes the dependency file or the `.i` file, or prints `-H`'s include
-tree on standard error. The pinned host toolchain is that of
+level from its record), and, when C it compiles asks for
+`-save-temps` or `-H`, for a side preprocessing pass that writes the `.i`
+file or prints `-H`'s include tree on standard error (the host's
+preprocessing, which can differ from the frontend's). The dependency file
+of compiled C is written from the files the frontend's own preprocessor
+read (`Driver/DepFile.lean`, issue #540), not by a host pass. The pinned host toolchain is that of
 the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
 glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
 authoritative. Hosted CI is a drift detector for it: the `ci.yml` job

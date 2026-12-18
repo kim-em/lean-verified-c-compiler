@@ -145,10 +145,10 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
   /-- A call, its operands' code all run: its own statement is the call,
 whose result goes to the temporary `n₂` after the operands'
 (`CallRes`); the arguments' lowered values are of their types. -/
-  | call {fl fn args fty ty kf ks n callee n₁ vs n₂ sig dst r n'} : MCalleeAt X G ρ m fl kf n [] callee n₁ →
+  | call {fl fn args fty gen ty kf ks n callee n₁ vs n₂ sig dst r n'} : MCalleeAt X G ρ m fl kf n [] callee n₁ →
       MArgsAt X G ρ m fl ks n₁ [] vs n₂ → sigOf? X.T fty fl = some sig → CallRes sig dst n₂ r n' →
       ArgsTy fl args.toList vs →
-      OwnAt fl (.op (.call fn args fty) ty (kf :: ks)) n [.instr (.call dst callee sig vs)] r n'
+      OwnAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n [.instr (.call dst callee sig vs)] r n'
   -- The floats slice (`fl = true`; `MRAt`'s floating constructors, their
   -- operands' code all run).
   /-- A conversion involving a floating type: its `FltConvR` statement. -/
@@ -960,7 +960,7 @@ theorem argList_typed {Y : Typed.Ctx} :
   | false, _ :: _, [], h | true, _ :: _, [], h => by simp [Typed.argList] at h
 
 /-- The arguments of a typed call are typed. -/
-theorem call_args_typed {Y : Typed.Ctx} {fn args fty ty c l} (h : SrcTAt Y fl (.mk (.call fn args fty) ty c l)) :
+theorem call_args_typed {Y : Typed.Ctx} {fn args fty gen ty c l} (h : SrcTAt Y fl (.mk (.call fn args fty gen) ty c l)) :
     ∀ e ∈ args.toList, Typed.expr Y e fl = true := by
   rcases h with h | h | h
   · cases fl <;>

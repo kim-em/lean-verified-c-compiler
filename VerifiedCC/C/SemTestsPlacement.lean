@@ -45,7 +45,7 @@ def ublk (size align : Nat) : Block :=
 
 def memOf (bs : List Block) : Mem :=
   { blocks := fun b => bs[b]?, next := bs.length, clock := 1, vaSlots := fun _ _ => none,
-    vaLive := fun _ _ => false }
+    ambRep := id, vaLive := fun _ _ => false }
 
 /-- Consistency and boundedness of a memory of `memOf` by cases on its
 blocks. -/

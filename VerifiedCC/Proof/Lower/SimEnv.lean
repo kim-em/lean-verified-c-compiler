@@ -422,14 +422,15 @@ theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk'
       exact hno ⟨_, v, lc_ofAbiRet_back hr (by rw [← retTyR_nonAtomic hr]; exact hv)⟩
   | callIn f args ops =>
     unfold C.EnvViolation
-    obtain ⟨hsh, h⟩ := h
-    refine ⟨callInShape_c hl hD hm hsh, ?_⟩
-    rcases h with hb | ⟨m₁, hops, hc | hno | ⟨u, fn, ht, hno⟩⟩
-    · exact .inl (hm.envBadOps hb)
-    · exact .inr ⟨_, hm.envOps hops, .inl fun h => hc ((hs.contractOK _) h)⟩
-    · exact .inr ⟨_, hm.envOps hops, .inr (.inl (noTarget_c hl hm hno))⟩
-    · obtain ⟨P, d, body, hP, ht', -, hok⟩ := callInTarget_lc hl hD hm ht
-      refine .inr ⟨_, hm.envOps hops, .inr (.inr ⟨u, d, body, ht', fun ⟨m₂, vs, hv⟩ => ?_⟩)⟩
+    rcases h with ⟨hsh, hb⟩ | ⟨m₁, hops, hsh, h⟩
+    · exact .inl ⟨callInShape_c hl hD hm hsh, hm.envBadOps hb⟩
+    have hm₁ := memEq_withExt m₁ mC.extDefs
+    refine .inr ⟨_, hm.envOps hops, callInShape_c hl hD hm₁ hsh, ?_⟩
+    rcases h with hc | hno | ⟨u, fn, ht, hno⟩
+    · exact .inl fun h => hc ((hs.contractOK _) h)
+    · exact .inr (.inl (noTarget_c hl hm₁ hno))
+    · obtain ⟨P, d, body, hP, ht', -, hok⟩ := callInTarget_lc hl hD hm₁ ht
+      refine .inr (.inr ⟨u, d, body, ht', fun ⟨m₂, vs, hv⟩ => ?_⟩)
       rw [hok.incoming_nonAtomic] at hv
       exact hno ⟨_, vs, by simpa using (ofAbiList_c hok.abi hv).ext m₁.extDefs⟩
   | callInUncovered => cases h
@@ -590,27 +591,28 @@ C's environment breaks its contract instead (`C.Step.envBad`). -/
 theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
     {i stk m stk' m' f args ops u fn m₁ m₂ vs σ' m₃ bs}
     (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
-    (ht : Lc.CallInTarget us m' f u fn)
+    (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
     (hb : BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) :
     Matched EM ps us E log (.wait stk m) (some (.callIn f args ops))
       (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' } (Lc.recordEv stk' (.callIn f args ops)) m₃) := by
   cases hms with
   | wait hs hdc hm =>
-    obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm ht
+    have hm₁ := memEq_withExt m₁ m.extDefs
+    obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm₁ ht
     have hops' := hm.envOps hops
     by_cases hc : C.ContractOK (srcL ps) E log stk (.callIn f args ops)
     rotate_left
     · -- A callback the pending call's contract, at the calling unit's edition, does not allow.
-      exact ⟨_, .envBad ⟨callInShape_c hl hD hm (.inr ⟨u, fn, ht, hv.fits⟩), .inr ⟨_, hops', .inl hc⟩⟩, .inr (.inl rfl)⟩
+      exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, hv.fits⟩), .inl hc⟩), .inr (.inl rfl)⟩
     have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
         (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
       have := ofAbiList_lc (tb := (srcL ps).comps u) (te := (srcL ps).enums u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
     rcases hv'' with hv' | hno
     rotate_left
     · -- An argument C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
-      exact ⟨_, .envBad ⟨callInShape_c hl hD hm (.inr ⟨u, fn, ht, hv.fits⟩), .inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht',
-        fun ⟨_, _, h₃⟩ => noReadList_none hno (by rw [hok.incoming_nonAtomic] at h₃; exact h₃)⟩)⟩⟩,
+      exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, hv.fits⟩), .inr (.inr ⟨u, d, body, ht',
+        fun ⟨_, _, h₃⟩ => noReadList_none hno (by rw [hok.incoming_nonAtomic] at h₃; exact h₃)⟩)⟩),
         .inr (.inl rfl)⟩
     obtain ⟨a', hb', hA, hbody⟩ := actR_entry (us := us) hP hf hok.entry (entryIds hok.entry.params hv') (hb.ext m.extDefs)
     have hnv : C.hasVolParam body = false := by
@@ -630,25 +632,26 @@ C either; or C's environment breaks its contract (`C.ContractOK`). -/
 theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
     {i stk m stk' m' f args ops u fn m₁ m₂ vs}
     (hms : MS EM ps us i (.wait stk' m') (.wait stk m))
-    (ht : Lc.CallInTarget us m' f u fn)
+    (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
     (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) :
     Matched EM ps us E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   cases hms with
   | wait hs hdc hm =>
-    obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm ht
+    have hm₁ := memEq_withExt m₁ m.extDefs
+    obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm₁ ht
     have hops' := hm.envOps hops
     by_cases hc : C.ContractOK (srcL ps) E log stk (.callIn f args ops)
     rotate_left
     · -- A callback the pending call's contract, at the calling unit's edition, does not allow.
-      exact ⟨_, .envBad ⟨callInShape_c hl hD hm (.inr ⟨u, fn, ht, hv.fits⟩), .inr ⟨_, hops', .inl hc⟩⟩, .inr (.inl rfl)⟩
+      exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, hv.fits⟩), .inl hc⟩), .inr (.inl rfl)⟩
     have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
         (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
       have := ofAbiList_lc (tb := (srcL ps).comps u) (te := (srcL ps).enums u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
     rcases hv'' with hv' | hno
     rotate_left
-    · exact ⟨_, .envBad ⟨callInShape_c hl hD hm (.inr ⟨u, fn, ht, hv.fits⟩), .inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht',
-        fun ⟨_, _, h₃⟩ => noReadList_none hno (by rw [hok.incoming_nonAtomic] at h₃; exact h₃)⟩)⟩⟩,
+    · exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, hv.fits⟩), .inr (.inr ⟨u, d, body, ht',
+        fun ⟨_, _, h₃⟩ => noReadList_none hno (by rw [hok.incoming_nonAtomic] at h₃; exact h₃)⟩)⟩),
         .inr (.inl rfl)⟩
     refine ⟨_, .callInUB (L := srcL ps) hc ht' (hok.covered_src hP) hops'
       (by rw [hok.incoming_nonAtomic]; exact hv') ?_, .inl rfl⟩

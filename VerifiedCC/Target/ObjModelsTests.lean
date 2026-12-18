@@ -34,6 +34,31 @@ theorem align_pad : (itemsModel 1 [.align 3 .explicit]).map (·.map (·.size)) =
 /-- An item without a model directive (a comment) has no model. -/
 theorem comment_none : (itemsModel 0 [.comment "x"]).isNone = true := rfl
 
+/-- A CFI directive has no model directive, and does not refuse the
+object: it puts no bytes in its section. -/
+theorem cfi_skipped : itemsModel 0 [.cfi .startproc, .zero 2] = some [Link.blank 2] := rfl
+
+/-- At any offset, any CFI directive is passed over: what follows is
+modelled from the same offset. -/
+theorem cfi_pass (pos : Nat) (c : VerifiedAsm.CfiDirective) (its : List (Item X86Asm.x86_64)) :
+    itemsModel pos (.cfi c :: its) = itemsModel pos its := rfl
+
+/-- A whole procedure in `.text` (`.cfi_startproc`, a CFA change,
+`ret`, `.cfi_endproc`) models as its label and its instruction. -/
+def secCfi : Section X86Asm.x86_64 :=
+  { name := .text, items := [.kraken (.label "f"), .cfi .startproc, .cfi (.defCfaOffset 16),
+      .kraken retD, .cfi .endproc] }
+
+theorem cfi_procedure_models :
+    ObjSection.Models { kind := .text, start := "f", dirs := [⟨.label "f", 0⟩, ⟨retD, 1⟩], align := 1 } secCfi :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- A CFI directive between items moves no offset: after three bytes of
+zero fill and a `.cfi_def_cfa_offset`, the padding to 4 is one byte. -/
+theorem cfi_no_bytes :
+    (itemsModel 0 [.zero 3, .cfi (.defCfaOffset 16), .align 2 .explicit]).map (·.map (·.size)) =
+      some [3, 1] := rfl
+
 /-- A section's alignment is its largest alignment item's. -/
 theorem alignOf_max : alignOf [.kraken (.label "a"), .align 4 .explicit, .align 2 .explicit] = 16 := rfl
 

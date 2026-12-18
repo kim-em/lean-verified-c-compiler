@@ -759,10 +759,12 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       (Keeps.ofBlocks hmc).trans (Keeps.setBytes hbc od _), hρ.ext hext⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxd, hxs, Option.bind_eq_bind, Option.bind_some, hc]
     rfl
-  | @copyZero d s _ pd ps bd bs blkd hpd hps hZd hZs hbd hwr =>
+  | @copyZero d s _ pd ps bd bs _ _ hpd hps hZd hZs =>
     obtain ⟨xd, hxd, -⟩ := ev d hpd
     obtain ⟨xs, hxs, -⟩ := ev s hps
-    refine ⟨ρ, m, a.temps, f, ?_, .copyZero hpd hps hZd hZs hbd hwr, hI, MemExt.refl _ _, Keeps.refl _, hρ⟩
+    have hb := hZs.blocks.trans hZd.blocks
+    refine ⟨ρ, _, a.temps, f, ?_, .copyZero hpd hps hZd hZs, (hI.zeroPick hZd).zeroPick hZs,
+      MemExt.ofBlocks hb, Keeps.ofBlocks hb, hρ.ext (MemExt.ofBlocks hb)⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxd, hxs, Option.bind_eq_bind, Option.bind_some, Cfg.copyBytes,
       Cfg.copyPieces]
     rfl

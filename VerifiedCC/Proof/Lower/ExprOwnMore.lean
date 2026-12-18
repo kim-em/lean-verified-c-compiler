@@ -192,7 +192,7 @@ theorem head_toBool {fl cf fe : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc c
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
     HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   exact head_of_ready' (fun _ _ h => toBool_wrongs hn h) hmr hcr (MRAt.catchUp hA hmr rfl hg' ht') hc
     (fun w fp hr hn => head_toBoolReady hr hn) (fun _ w fp hr hn => .toBoolReady hr hn)
 

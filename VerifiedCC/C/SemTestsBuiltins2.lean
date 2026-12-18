@@ -456,7 +456,7 @@ theorem frontend_chk_call : True := by
     let e ← firstExpr
       "void *f(void *d, const void *s, unsigned long n) { return __builtin___memcpy_chk(d, s, n, __builtin_object_size(d, 0)); }"
     match e.node with
-    | .call f args _ =>
+    | .call f args _ _ =>
       unless (strip f).node == .var (.global "__memcpy_chk") do throwError m!"callee {repr f}"
       unless args.size == 4 do throwError m!"{args.size} arguments"
       match (strip args[3]!).node with
@@ -475,7 +475,7 @@ theorem frontend_chk_va_list : True := by
     let e ← firstExpr ("int f(char *d, unsigned long n, const char *fmt, __builtin_va_list ap) " ++
       "{ return __builtin___vsnprintf_chk(d, n, 0, __builtin_object_size(d, 0), fmt, ap); }")
     match e.node with
-    | .call f _ _ =>
+    | .call f _ _ _ =>
       unless (strip f).node == .var (.global "__vsnprintf_chk") do throwError m!"callee {repr f}"
       match (strip f).ty.ty with
       | .function (.mk _ ps _ _) =>
@@ -622,7 +622,7 @@ theorem fabs_step (m m' : Mem) (r : RExpr) :
     Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) [⟨false, 0, 0, 8, false, false, false, .plain⟩]]) m
         (.val (.f64 zero64) [⟨false, 0, 0, 8, true, true, false, .plain⟩]) m ∧
       (Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) []]) m r m' → r = .val (.f64 zero64) [] ∧ m' = m) := by
-  refine ⟨.fltBuiltin rfl (fun h => by cases h) (by decide +kernel), fun h => ?_⟩
+  refine ⟨.fltBuiltin rfl (fun h => by cases h) (by decide +kernel) rfl, fun h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fltBuiltin hb _ hp =>
@@ -651,8 +651,8 @@ theorem sqrt_step (m : Mem) :
       (¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m r m') ∧
       ¬ RedInSlice T (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) ∧
       ¬ RedWrong ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m := by
-  refine ⟨.fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel),
-    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel), ?_, ?_, ?_, ?_⟩
+  refine ⟨.fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel) rfl,
+    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel) rfl, ?_, ?_, ?_, ?_⟩
   · intro r m' h
     cases h with
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -700,10 +700,119 @@ slice, so this is undefined (C17 6.2.4p6, as for any use of it). -/
 theorem fltb_indet_ub (m : Mem) :
     RedInSlice T (.op (fltbN .fabs) dblTy [.val .undef []]) ∧
       ¬ ∃ r m', Red ctxA (.op (fltbN .fabs) dblTy [.val .undef []]) m r m' := by
-  refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
+  refine ⟨⟨by simp [RExpr.done], rfl⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+
+/-- `__builtin_fabsf(x)`, the `fabs` node at `float` (lean-c-frontend#230). -/
+def fabsfN : ExprNode :=
+  .builtin .fabs ⟨[.mk (.var (.local "x")) (.mk (.float .float) {} none) .rvalue default]⟩ "" false
+
+/-- `__builtin_fabsl(x)`, the `fabs` node at `long double`. -/
+def fabslN : ExprNode :=
+  .builtin .fabs ⟨[.mk (.var (.local "x")) (.mk (.float .longDouble) {} none) .rvalue default]⟩ "" false
+
+/-- A `fabs` node at another type than `double` (`fabsf`, `fabsl`) has no
+step whatever its operand's value, a `.f64` included (a `long double` of
+`double`'s format, `Target.x86_64_linux_ldbl64`), no undefinedness of its
+own (`RedUB`), and is not in the slice (`NodeInSlice` asks `fabs` for
+`double`): stuck, outside the semantics, not undefined. -/
+theorem fabs_off_double_stuck (X : Ctx) {args nm fe} {ty : QualType} (hty : ty.ty ≠ .float .double)
+    (v : Val) (fp : Footprint) (m : Mem) :
+    (¬ ∃ r m', Red X (.op (.builtin .fabs args nm fe) ty [.val v fp]) m r m') ∧
+      ¬ RedUB X (.op (.builtin .fabs args nm fe) ty [.val v fp]) m ∧
+      ¬ RedInSlice X.L.target (.op (.builtin .fabs args nm fe) ty [.val v fp]) := by
+  refine ⟨?_, ?_, ?_⟩
+  · rintro ⟨r, m', h⟩
+    cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | fltBuiltin _ _ _ hd => exact hty hd
+    | builtin hb => simp [bitBuiltin] at hb
+  · intro h
+    have hns : ¬ RedInSlice X.L.target (.op (.builtin .fabs args nm fe) ty [.val v fp]) := by
+      rintro ⟨-, h⟩
+      exact hty h
+    cases h with
+    | placed _ hs _ => exact hns hs
+    | nullptrAccess hn _ _ => exact hn
+    | bitField _ hb _ => cases hb
+    | volObj ha => simp [accessed] at ha
+    | picked _ _ _ hs _ => exact hns hs
+    | volBitField ha => simp [bfAccessed] at ha
+    | volVa ha => simp [vaAccessed] at ha
+    | volAgg ha => simp [accessed] at ha
+  · rintro ⟨-, h⟩
+    exact hty h
+
+/-- `fabsf` and `fabsl` (on every operand value): stuck. -/
+theorem fabsf_fabsl_stuck (X : Ctx) (v : Val) (fp : Footprint) (m : Mem) :
+    ((¬ ∃ r m', Red X (.op fabsfN (.mk (.float .float) {} none) [.val v fp]) m r m') ∧
+      ¬ RedUB X (.op fabsfN (.mk (.float .float) {} none) [.val v fp]) m) ∧
+    ((¬ ∃ r m', Red X (.op fabslN (.mk (.float .longDouble) {} none) [.val v fp]) m r m') ∧
+      ¬ RedUB X (.op fabslN (.mk (.float .longDouble) {} none) [.val v fp]) m) :=
+  ⟨⟨(fabs_off_double_stuck X (fun h => by cases h) v fp m).1, (fabs_off_double_stuck X (fun h => by cases h) v fp m).2.1⟩,
+    ⟨(fabs_off_double_stuck X (fun h => by cases h) v fp m).1, (fabs_off_double_stuck X (fun h => by cases h) v fp m).2.1⟩⟩
+
+/-- The operand-evaluation boundary of the nodes without a rule: `kidsOf`
+unfolds `fabs`'s operand at every type, `fabsf`'s and `fabsl`'s included
+(it is evaluated first, and may itself be undefined or stuck; only once it
+is a value is the node stuck, `fabs_off_double_stuck`), but not the operands
+of `__builtin_copysign`, the roundings to an integral value or the
+elementwise minimum and maximum. -/
+theorem nodes_without_rule_kids :
+    kidsOf fabsfN = some [.mk (.var (.local "x")) (.mk (.float .float) {} none) .rvalue default] ∧
+      kidsOf fabslN = some [.mk (.var (.local "x")) (.mk (.float .longDouble) {} none) .rvalue default] ∧
+      (∀ args nm fe, kidsOf (.builtin .copysign args nm fe) = none) ∧
+      (∀ o args nm fe, kidsOf (.builtin (.toIntegral o) args nm fe) = none) ∧
+      (∀ o args nm fe, kidsOf (.builtin (.elementwise o) args nm fe) = none) := by
+  refine ⟨rfl, rfl, ?_, ?_, ?_⟩ <;> intros <;> rfl
+
+/-- `__builtin_copysign`, the roundings to an integral value and the
+elementwise minimum and maximum (lean-c-frontend#230, #195) are stuck as
+source expressions, before any operand is evaluated: no `Red` step, no
+`RedUB`, and the node is not in `NodeInSlice` (at any type). -/
+theorem nodes_without_rule_stuck (X : Ctx) (b : Builtin)
+    (hb : b = .copysign ∨ (∃ o, b = .toIntegral o) ∨ ∃ o, b = .elementwise o)
+    (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
+    ¬ NodeInSlice X.L.target (.builtin b args nm fe) ty ∧
+      (¬ ∃ r m', Red X (.src (.mk (.builtin b args nm fe) ty cat loc)) m r m') ∧
+      ¬ RedUB X (.src (.mk (.builtin b args nm fe) ty cat loc)) m := by
+  rcases hb with rfl | ⟨o, rfl⟩ | ⟨o, rfl⟩ <;> refine ⟨fun h => by simp [NodeInSlice, bitWidthOk] at h, ?_, ?_⟩ <;>
+    first
+    | (rintro ⟨r, m', h⟩
+       cases h with
+       | unfold hk => cases hk
+       | vmUnfold hk => cases hk)
+    | (intro h
+       cases h with
+       | placed _ hs _ => exact hs
+       | nullptrAccess hn _ _ => exact hn
+       | bitField _ hb _ => cases hb
+       | picked _ _ _ hs _ => exact hs
+       | volObj ha => simp [accessed] at ha
+       | volBitField ha => simp [bfAccessed] at ha
+       | volVa ha => simp [vaAccessed] at ha
+       | volAgg ha => simp [accessed] at ha)
+
+/-- The operand boundary at the level of `Step`. Under a `fabsf` whose
+operand has been unfolded, an undefined operand redex (in the slice, with
+no step; for `__builtin_fabsf(*(float *)0)`, the load through the null
+pointer, C17 6.5.3.2p4) makes the execution undefined (`Step.exprUB`
+through `Plug.kid`) before the builtin is reached. Under a source
+`copysign`, no position but the node itself is evaluable: `Plug` reaches
+nothing inside, so an operand's undefinedness is never reached there. -/
+theorem nodes_without_rule_operand_boundary (L : Linked) (E : EnvSpec) (log : List Event) (c : ExprCont)
+    (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (r : RExpr)
+    (hs : RedInSlice L.target r) (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m r' m')
+    (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) :
+    Step L E log (.expr (.op fabsfN (.mk (.float .float) {} none) [r]) c k a stk m) none .wrong ∧
+      ∀ r₀ r' e', Plug (.src (.mk (.builtin .copysign args nm fe) ty cat loc)) r₀ r' e' →
+        r₀ = .src (.mk (.builtin .copysign args nm fe) ty cat loc) := by
+  refine ⟨.exprUB (r' := .val .void []) (.kid (i := 0) rfl .here) hs hn, ?_⟩
+  intro r₀ r' e' h
+  cases h
+  rfl
 
 /-- Both builtins unfold to their operand; `fltBuiltinOp` maps each to its
 own operation. -/
@@ -716,9 +825,12 @@ theorem fltb_kids :
 /-- At the frontend: `__builtin_fabs(f)` of a `float` converts it to
 `double`; `__builtin_inf()`, `__builtin_huge_valf()` and
 `__builtin_nan("")` are constants (positive infinity, the default quiet
-NaN, positive), which `Red.floatConst` evaluates; `__builtin_sqrtf`,
-`__builtin_fmin`, `__builtin_fmax` and `__builtin_copysign` are refused
-(`unsupported.builtin`). -/
+NaN, positive), which `Red.floatConst` evaluates; `__builtin_fabsf(f)` is
+the `fabs` node at `float` and `__builtin_copysign` a node of its own
+(lean-c-frontend#230), neither of which `Red.fltBuiltin` steps
+(`NodeInSlice` asks `fabs` for `double`); direct calls of
+`__builtin_sqrtf`, `__builtin_fmin` and `__builtin_fmax` with no visible
+declaration are refused (`unsupported.builtin`). -/
 theorem frontend_float_builtins : True := by
   run_tac do
     let e ← firstExpr "double f(float x) { return __builtin_fabs(x); }"
@@ -739,10 +851,37 @@ theorem frontend_float_builtins : True := by
       match (← firstExpr src).node with
       | .floatConst n => unless n == want do throwError m!"{src}: {repr n}"
       | n => throwError m!"{src}: {repr n}"
+    let e ← firstExpr "float f(float x) { return __builtin_fabsf(x); }"
+    match e.node with
+    | .builtin .fabs args _ _ =>
+      unless e.ty.ty == .float .float && args.size == 1 && (args[0]!).ty.ty == .float .float do
+        throwError m!"types {repr e}"
+    | _ => throwError m!"not fabsf: {repr e}"
+    -- `fabsl` (C17 7.12.7.2p1): the `fabs` node at `long double`, with a
+    -- `long double` operand, also on the target whose `long double` is
+    -- binary64 (`fabslN`'s shape; the type stays distinct there).
+    for tgt in [Target.x86_64_linux, Target.x86_64_linux_ldbl64] do
+      let src := "long double f(long double x) { return __builtin_fabsl(x); }"
+      let opts : LeanCFrontend.Options := { target := tgt }
+      let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+      if ds.any (·.severity == .error) then throwError "fabsl: parse"
+      let (p, ds) := Elab.elaborate opts sys tu
+      if ds.any (·.severity == .error) then throwError "fabsl: elaboration"
+      match p.functions.toList.find? (·.name == "f") with
+      | some { body := some { body := .block _ #[.ret (some e)], .. }, .. } =>
+        match (strip e).node with
+        | .builtin .fabs args _ _ =>
+          unless (strip e).ty.ty == .float .longDouble && args.size == 1 && (args[0]!).ty.ty == .float .longDouble do
+            throwError m!"fabsl types {repr e}"
+        | _ => throwError m!"not fabsl: {repr e}"
+      | _ => throwError "fabsl: no return"
+    let e ← firstExpr "double f(double x, double y) { return __builtin_copysign(x, y); }"
+    match e.node with
+    | .builtin .copysign _ _ _ => pure ()
+    | _ => throwError m!"not copysign: {repr e}"
     for src in ["float f(float x) { return __builtin_sqrtf(x); }",
         "double f(double x, double y) { return __builtin_fmin(x, y); }",
-        "double f(double x, double y) { return __builtin_fmax(x, y); }",
-        "double f(double x, double y) { return __builtin_copysign(x, y); }"] do
+        "double f(double x, double y) { return __builtin_fmax(x, y); }"] do
       match SemTestsVolatileFrontend.parse src with
       | .error ids => unless ids.contains "unsupported.builtin" do throwError m!"{src}: {ids}"
       | .ok _ => throwError m!"{src}: accepted"

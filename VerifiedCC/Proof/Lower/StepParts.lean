@@ -89,7 +89,7 @@ the slice's. -/
 structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem) : Prop where
   atom : AtomR X G L a
   T : L.target = Target.x86_64_linux
-  minv : MInv m
+  minv : C.MInv m
   pos : ObjPos m
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every

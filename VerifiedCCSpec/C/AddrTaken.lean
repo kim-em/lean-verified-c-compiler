@@ -99,7 +99,7 @@ def ExprNode.addrTaken : ExprNode → List String
     (Expr.baseLocalOf c).toList ++ Expr.addrTaken c ++ Expr.addrTaken t ++ Expr.addrTaken e
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _ =>
     Expr.addrTaken c ++ Expr.addrTaken t ++ Expr.addrTaken e
-  | .call f args _ => Expr.addrTaken f ++ Expr.argsAddrTaken args
+  | .call f args _ _ => Expr.addrTaken f ++ Expr.argsAddrTaken args
   | .builtin _ args _ _ => Expr.argsAddrTaken args
   | .compoundLit _ init => InitStep.arrAddrTaken init
   | .stmtExpr _ body value => Stmt.arrAddrTaken body ++ (match value with

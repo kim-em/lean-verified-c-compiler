@@ -398,9 +398,11 @@ not be enough if the macro told source code otherwise. So:
   dependency-only modes): the host's `stdc-predef.h`
   would derive `__STDC_IEC_559__` again from an overridden
   `__GCC_IEC_559`, and the passes would diverge. The same host pass
-  writes the dependency file and the `.i` of `-save-temps` beside a
-  compilation, so these follow the compiled program's branches too
-  (`tests/run.sh`, *the profile's feature macros*). Checked with the
+  writes the `.i` of `-save-temps` beside a compilation, so for these
+  macros it follows the compiled program's branches too; the dependency
+  file is written from the frontend's own preprocessing (issue #540), so
+  it follows them whatever the host pass does (`tests/run.sh`, *the
+  profile's feature macros*). Checked with the
   host GCC 11.5: with these, `gcc -E -dM` defines neither
   `__STDC_IEC_559__` nor `__STDC_IEC_559_COMPLEX__`, in C11 and C2x
   modes (`stdc-predef.h` derives them from `__GCC_IEC_559` and
@@ -1999,7 +2001,7 @@ Title: `[from lean-verified-c-compiler] Reject (or record) #pragma STDC FENV_ACC
 >
 > This is AI-generated (Claude Code).
 
-Now (lean-c-frontend 521a0a90, `LeanCFrontend/Elab/Types.lean`): a
+Now (lean-c-frontend f8a2f9da, `LeanCFrontend/Elab/Types.lean`): a
 misplaced `FENV_ACCESS` pragma is diagnosed, and a valid one is
 recorded in the AST.
 

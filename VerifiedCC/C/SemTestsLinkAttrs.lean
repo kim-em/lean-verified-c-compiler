@@ -273,7 +273,7 @@ theorem weak_null_addr_false (m : Mem) :
       truth m (.ptr (.addr 0)) = some false :=
   ⟨.conv .nullInt, .deref, .addrOf, by simp [truth, Mem.norm, Mem.ptrTruth]⟩
 
-def callNullNode : ExprNode := .call (nullDesig intTy .lvalue default) #[] voidFty
+def callNullNode : ExprNode := .call (nullDesig intTy .lvalue default) #[] voidFty false
 
 /-- **Calling an undefined weak function is undefined**: the callee is a
 null pointer, so no call is made, internal or external, and the call is
@@ -297,7 +297,7 @@ theorem weak_null_call_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk
 /-- A null callee: no call is made. -/
 theorem null_callee_no_call (fn : Ast.Expr) (L : Linked) (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act)
     (stk : List Frame) (m : Mem) (l : Option Event) (s' : State) :
-    ¬ CallStep L E [] (.op (.call fn #[] voidFty) intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
+    ¬ CallStep L E [] (.op (.call fn #[] voidFty false) intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
   intro h
   cases h with
   | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn =>
@@ -317,7 +317,7 @@ def fnPtrTyW : QualType := .mk (.pointer fnTyW) {} none
 /-- `w()` for `int w(void) __attribute__((weak));` -/
 def callW : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false) fnPtrTyW .rvalue
-    default) #[] voidFty)
+    default) #[] voidFty false)
 
 def wFun : FunctionDecl := { fd "w" .external .none none with type := voidFty, attrs := weakA }
 
@@ -327,18 +327,35 @@ def LCallW : Linked := LOf [unitOf #[] #[wFun, mainFd { mainRet0 with body := .e
 def calleeNull : Ast.Expr :=
   .mk (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false) fnPtrTyW .rvalue default
 
+/-- `callW`, a synthetic node with `ExprNode.call`'s `generated` flag set
+(lean-c-frontend#228), to check that the link rewrite keeps it. The
+frontend itself would not flag a call of `w` (its `GeneratedCallOK` asks a
+libatomic helper). -/
+def callWGen : Ast.Expr :=
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false) fnPtrTyW .rvalue
+    default) #[] voidFty true)
+
+/-- Link resolution (`Linked.resolveWith`) rewrites the callee of a
+flagged call to an undefined weak function and keeps the flag. (The
+intake's `slice.atomic` refusal runs on the elaborated unit, before any
+resolution; this checks only that the rewrite does not erase the flag.) -/
+theorem weak_call_resolved_keeps_generated :
+    mainBodyOf ((LOf [unitOf #[] #[wFun, mainFd { mainRet0 with body := .expr callWGen }]]).resolveWith
+      (undefEnv "w") noInl) = some (.expr (ex (.call calleeNull #[] voidFty true))) :=
+  rfl
+
 /-- **Calling an undefined weak function, resolved, is undefined**: the
 resolved call's callee is `*(int (*)(void))0` decayed, which evaluates
 to a null pointer (`Red.conv`, `Red.deref`, `Red.funDecay`), and the
 call with a null callee is `Step.callUB`. -/
 theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
-    mainBodyOf (LCallW.resolveWith (undefEnv "w") noInl) = some (.expr (ex (.call calleeNull #[] voidFty))) ∧
+    mainBodyOf (LCallW.resolveWith (undefEnv "w") noInl) = some (.expr (ex (.call calleeNull #[] voidFty false))) ∧
       Red ⟨LCallW, actA⟩ (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false) fnPtrTyW .rvalue
         default) false) fnTyW [.val (.ptr (.addr 0)) []]) m (.loc (.addr 0) []) m ∧
       Red ⟨LCallW, actA⟩ (.op (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false) fnPtrTyW
         [.loc (.addr 0) []]) m (.val (.ptr (.addr 0)) []) m ∧
       Step (LCallW.resolveWith (undefEnv "w") noInl) E []
-        (.expr (.op (.call calleeNull #[] voidFty) intTy [.val (.ptr (.addr 0)) []]) c k a stk m) none .wrong := by
+        (.expr (.op (.call calleeNull #[] voidFty false) intTy [.val (.ptr (.addr 0)) []]) c k a stk m) none .wrong := by
   refine ⟨rfl, .deref, .funDecay, .callUB (Plug.here (r' := .val .void [])) ?_ ?_
     ⟨.inl ⟨fun t ht => by simp at ht, ?_, ?_⟩, ?_⟩ ?_
     (fun ⟨l, s, h⟩ => null_callee_no_call _ _ _ _ _ _ _ _ _ _ h) rfl⟩
@@ -775,7 +792,7 @@ def fwA : SymbolAttrs := { weak := true, aliasOf := some "__f" }
 
 def fWeakAlias : FunctionDecl := { fd "f" .external .external none with type := mainTy, attrs := fwA }
 
-def callf : FunctionDecl := mainFd { mainRet0 with body := .expr (ex (.call (ex (.var (.global "f"))) #[] mainTy)) }
+def callf : FunctionDecl := mainFd { mainRet0 with body := .expr (ex (.call (ex (.var (.global "f"))) #[] mainTy false)) }
 
 /-- glibc's `weak_alias (__f, f)`, overridden by a strong `f` in another
 unit: `f` is that unit's, from both units, and `__f` stays unit 0's. -/
@@ -1077,7 +1094,7 @@ def fnPtrTy : QualType := .mk (.pointer fnTy) {} none
 /-- `sq()`, a direct call. -/
 def callSq : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false) fnPtrTy .rvalue
-    default) #[] mainTy)
+    default) #[] mainTy false)
 
 /-- `inline int sq(void) { return 3; }` -/
 def sqInl (body : Stmt := .ret (some (ex (.intConst 3)))) : FunctionDecl :=
@@ -1279,7 +1296,7 @@ theorem inline_statics_distinct :
 def callSqVar : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) (.mk (.function varTy) {} none) .lvalue default)
     false false) (.mk (.pointer (.mk (.function varTy) {} none)) {} none) .rvalue default)
-    #[ex (.intConst 1), ex (.intConst 2)] varTy)
+    #[ex (.intConst 1), ex (.intConst 2)] varTy false)
 
 /-- `int sq(int n, ...) { return 4; }` -/
 def sqExtVar : FunctionDecl :=
@@ -2419,7 +2436,7 @@ no unit defining `end`, GNU ld's `end` is the end of the image (a `NOTYPE` symbo
 function the environment defines. -/
 def callEnd : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "end")) fnTyW .lvalue default) false false) fnPtrTyW
-    .rvalue default) #[] voidFty)
+    .rvalue default) #[] voidFty false)
 
 def LLdRef : Linked :=
   LOf [unitOf #[] #[{ wFun with name := "end", symbol := "end" }, mainFd { mainRet0 with body := .expr callEnd }]]
@@ -3233,7 +3250,7 @@ def pBlk : Block :=
 
 def mP : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none,
-    vaLive := fun _ _ => false }
+    ambRep := id, vaLive := fun _ _ => false }
 
 theorem mP_init : InitMem LP' mP := by
   have hs : LP'.syms = [⟨none, "p"⟩] := by decide
@@ -3242,7 +3259,7 @@ theorem mP_init : InitMem LP' mP := by
     intro b blk hb
     rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
@@ -3315,7 +3332,7 @@ def UVar (pack : Bool) : Program := unitOf #[] #[sqInl, vInl pack]
 /-- `UVar` with a `main` calling `v`. -/
 def UVarCalled (pack : Bool) : Program :=
   unitOf #[] #[sqInl, vInl pack, mainFd { mainRet0 with body := .expr (ex (.call (.mk (.conv .functionDecay
-    (.mk (.var (.global "v")) fnTy .lvalue default) false false) fnPtrTy .rvalue default) #[] mainTy)) }]
+    (.mk (.var (.global "v")) fnTy .lvalue default) false false) fnPtrTy .rvalue default) #[] mainTy false)) }]
 
 /-- **The body of an inline-only definition GCC emits nothing for calls
 nothing** (`directlyCalled`, `bodyDead`), so `inlineExt` does not refuse
@@ -3337,7 +3354,7 @@ def helperInl : FunctionDecl := { sqInl (.ret (some callSq)) with symbol := "hel
 
 def callHelper : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false)
-    fnPtrTy .rvalue default) #[] mainTy)
+    fnPtrTy .rvalue default) #[] mainTy false)
 
 /-- An inline-only `sq` that only calls itself. -/
 def sqRec : FunctionDecl := { sqInl (.ret (some callSq)) with loc := posAt 11 }
@@ -3431,7 +3448,7 @@ def gInl : FunctionDecl := { sqInl (.ret (some (ex (.intConst 2)))) with name :=
 
 def callG : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "g")) fnTy .lvalue default) false false) fnPtrTy .rvalue
-    default) #[] mainTy)
+    default) #[] mainTy false)
 
 /-- **The references in a copy are resolved too** (`inlineCopy`): with
 every call using the copies, `sq@inline` calls `g@inline`. -/
@@ -3447,7 +3464,7 @@ def fWeakInlDecl : FunctionDecl :=
 
 def callF : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "f")) fnTy .lvalue default) false false) fnPtrTy .rvalue
-    default) #[] mainTy)
+    default) #[] mainTy false)
 
 /-- **A referenced weak inline declaration is refused too**: GCC ignores
 `weak` on it, so with no definition the reference is strong and does not
@@ -3486,7 +3503,7 @@ def symBlk (L : Linked) (b : Nat) (s : Sym) : Block :=
 /-- A startup memory of such units: one block per symbol. -/
 def startMem (L : Linked) : Mem :=
   { blocks := fun b => (L.syms[b]?).map (symBlk L b), next := L.syms.length, clock := 1, vaSlots := fun _ _ => none,
-    vaLive := fun _ _ => false }
+    ambRep := id, vaLive := fun _ _ => false }
 
 theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv.Grid (startMem L) := by
   intro b blk hb
@@ -3501,7 +3518,7 @@ theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv
 theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDefs s = [(u, f, body)])
     (hstr : L.strs = []) (hl : L.syms.length < 999) : InitMem L (startMem L) := by
   refine ⟨by simp [startMem, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
     fun _ _ => rfl, fun _ _ => rfl, ?_⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)

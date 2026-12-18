@@ -73,6 +73,29 @@ theorem LoadV.load_of_nonChar {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b o
   · exact h
   · exact absurd rfl (hc s)
 
+/-- A `Load` of a byte not stored as `.undef` is a `LoadV`: no pick. -/
+theorem LoadV.ofLoadSet {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val} {blk : Block}
+    (h : Load m c al p b off m' v) (hb : m.blocks b = some blk) (hu : blk.contents off ≠ .undef) :
+    LoadV m c al p b off m' v := by
+  by_cases hc : ∃ s, c = .int 1 s
+  · obtain ⟨s, rfl⟩ := hc
+    by_cases hv : v = .undef
+    · subst hv; exact .char (.undef h hb hu)
+    · exact .char (.load h hv)
+  · exact .other (fun s e => hc ⟨s, e⟩) h
+
+/-- A `LoadV` is its `Load`, or a pick of a byte stored as `.undef`. -/
+theorem LoadV.load_or_pick {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
+    (h : LoadV m c al p b off m' v) :
+    Load m c al p b off m' v ∨
+      ∃ blk m₀, m.blocks b = some blk ∧ blk.contents off = .undef ∧ Load m c al p b off m₀ .undef := by
+  cases h with
+  | other _ h => exact .inl h
+  | char h =>
+    cases h with
+    | load h _ | regLike h _ _ | undef h _ _ => exact .inl h
+    | pick h hb _ hu => exact .inr ⟨_, _, hb, hu, h⟩
+
 /-- A `LoadV` whose value is not an integer is a `Load`: a pick's value
 is an integer. -/
 theorem LoadV.load_of_notInt {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}

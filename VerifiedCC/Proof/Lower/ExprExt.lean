@@ -106,6 +106,9 @@ theorem SameObj.ext {m m' : Mem} {p q bk o₁ o₂} (h : SameObj m p q m' bk o�
   | firstAmb h1 => rw [commit_ext]; exact .firstAmb h1
   | secondAmb h1 => rw [commit_ext]; exact .secondAmb h1
   | ambSame h1 => exact .ambSame h1
+  | ambLink h1 h2 h3 h4 => exact .ambLink h1 h2 h3 h4
+  | ambUpLow h1 h2 h3 h4 h5 => rw [commit_ext, commit_ext]; exact .ambUpLow h1 h2 h3 h4 h5
+  | ambLowUp h1 h2 h3 h4 h5 => rw [commit_ext, commit_ext]; exact .ambLowUp h1 h2 h3 h4 h5
 
 end VerifiedCC.C.Mem
 
@@ -140,7 +143,8 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
   | copy h0 h1 h2 h3 h4 h5 h6 h7 h8 =>
     rw [update_ext, commit_ext, commit_ext]
     exact .copy h0 h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8
-  | copyZero h1 h2 h3 h4 h5 h6 => exact .copyZero h1 h2 (h3.ext d) (h4.ext d) h5 h6
+  | copyZero h1 h2 h3 h4 =>
+    exact .copyZero h1 h2 (h3.ext d fun _ _ => ZeroDst.ext_iff d) (h4.ext d fun _ _ => ZeroArg.ext_iff d)
   | farith h1 h2 h3 => exact .farith h1 h2 h3
   | fconv h1 h2 => exact .fconv h1 h2
 

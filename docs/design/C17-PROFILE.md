@@ -42,10 +42,15 @@ is a later task that builds on this one (section 8).
 
 ## 1. The principle
 
-The C semantics is **exactly as defined as C17, within an explicit
-profile**. An execution of the supported domain that C17 defines stays
-defined (the intake's documented refusals, such as PR 5's atomic
-aggregates, keep the rest out), with one of the
+The goal is that the C semantics is **exactly as defined as C17, within
+an explicit profile**. An execution of the supported domain that C17 defines stays
+defined (that is the goal: the intake's documented refusals, such as
+PR 5's atomic aggregates, are to keep the rest out; the documented
+exceptions, which need not be all, are, among the entries whose
+baseline is C17, docs/C-SEMANTICS.md's *Not yet kept out* entries, *Using an
+indeterminate value* among them, and the blocking rows of its
+less-defined table, such as `c17-129`, `c17-143` and `c17-144`, whose
+admitted spellings stay admitted until their fix lands), with one of the
 outcomes C17 allows where it leaves the result unspecified (a character
 read of unspecified padding gives some byte, never `wrong`). Everything
 C17 leaves undefined, and every choice among unspecified outcomes, is
@@ -78,7 +83,8 @@ implementation-defined choices, docs/PROFILE.md), ends with
 
 (or *forbids no optimisation* (<why>)), and the less-defined part of
 an inventoried entry names the tested intake refusal that keeps such
-programs out, or a blocking follow-up refusal PR, or, for a case no
+programs out, or a blocking follow-up (a refusal PR, or a semantic
+fix while the spellings already admitted stay admitted), or, for a case no
 syntactic refusal short of refusing common programs keeps out, says it
 is not yet kept out (decision 72: "*Less defined than C17 (clause):
 kept out by*", "*: blocking*" or "*: not yet kept out*", the last
@@ -474,7 +480,12 @@ other than the one last stored) waits for a further rule (section 8):
   7.24.1p2: the storage kind, `ZeroArg`, a valid pointer) plus one
   conservative constness rule: undefined only when every
   interpretation `ZeroArg` admits is read-only storage, judged by its
-  bytes' `ConstAt`. That is more
+  bytes' `ConstAt` (main already records the pick when a pointer still
+  ambiguous after `Mem.norm` has only one interpretation that is a
+  valid destination, `Mem.ZeroPick`; the profile's per-candidate check
+  is to be the predicate `ZeroPick` is given: if it rules out one
+  candidate alone, the other is recorded, and if it rules out both the
+  copy has no step and records nothing). That is more
   defined than C17 for a pointer to a `const` member, named under the
   convention (c17-7), until decision 52.
   `objKind` and `localKind` go: the block's type says it. `constObj`
@@ -1139,6 +1150,29 @@ each:
 - scalar CAS operands read through #267's indeterminate-read fix first;
 - the identities of a lost dead fragment's bits and their order with
   #267's representation read;
+- `c17-143` (#514): a byte `Red.memcpy` copied from a live pointer's
+  fragment (or a later copy of such a byte) into storage outside any pointer object or pointer subobject
+  (character data, or an `unsigned`, a `_Bool` or a `float` copied into
+  directly) keeps the
+  value C17 gives it (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime
+  ends (today it is lost while the byte still holds the fragment, once
+  the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
+  (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
+  character, `_Bool`, wider integer and floating loads (every decode
+  through `Mem.intBytes`; floating objects and loads are refused by the  compiler's
+  default intake today, `slice.type`; a resolved `_Bool` byte
+  of 0 or 1 decodes, any other still fails `Decode.bool`'s check) and on
+  the boundary reads (`Mem.ReadOK`,
+  `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
+  `Mem.SnapOK`). PR 4 carries C2's fixed byte forward on all of them:
+  rule 3 of section 5.1 keeps it for the load ("unless #267's
+  representation read rule applies first"), and the *Boundaries*
+  provision of section 5.2 keeps it at the boundary, provided PR 4
+  resolves the C2 byte under the run's placement before applying that
+  provision's "any byte agreeing with the determinate bits", so that
+  all eight bits are constrained on each listed path, `Mem.SnapOK` included; PR 4's regressions check both.
+  `SemTestsLostFrag.lost_frag_dead` and `bnd_read_any` pin main's loss
+  until C2;
 - the regressions found in review (the dead-fragment orders, a byte
   that is `.int` today against `.indet`, scalar CAS with `.fill` and
   with `.indet` bits, oracle-readable against genuinely indeterminate
@@ -1232,13 +1266,26 @@ and an `IntToPtr` rule for addresses several exposed literals cover.
 stored, and a rule for a whole-structure write over a `const` flexible
 array element within its size (section 8).
 
-**Blocking refusal follow-ups** (decision 72): none open among the
-refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead:
+**Blocking follow-ups** (decision 72; refusal PRs and semantic fixes): none open among the
+refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead, among them
 `c17-129` (a checked conversion whose alignment an unrevealed block may
 or may not meet), blocked on the choice-oracle work and #433; and
 `c17-140` (a local taken as `register`-like because the frontend erases
 its only address use or alignment specifier, any such use; examples: `sizeof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` operands, type names' array bounds (`sizeof`, `_Alignof`, `_Alignas`, `__builtin_types_compatible_p`), a prototype parameter's bound, `__builtin_expect`'s second argument, the atomic lock-free queries' pointer operand, a folded `__builtin_add_overflow_p`'s (`_sub_`, `_mul_`) third argument, a block-scope `_Static_assert`'s expression, a `case` label's constant expression, an overridden designated initialiser, `_Generic`'s controlling expression and unselected associations, `_Alignas(0)`), blocked on lean-c-frontend#285 (merged 92db4912; lvcc repin pending),
-a frontend change that keeps those facts in the AST. The driver test
+a frontend change that keeps those facts in the AST; and
+`c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
+from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
+pointer subobject (character data, or an `unsigned`, a `_Bool` or a
+`float` copied into directly), which loses its value while it still holds the fragment, once
+the fragment's pointer, normalised, is into a dead block), blocked
+on C2 of #267's indeterminate-read fix, whose result PR 4 keeps, and
+tracked by #514 (*Deferred to PR 4*); and its sibling `c17-144` (a
+character read of a pointer object's own byte, while it still holds the
+pointer's fragment, after its pointee's lifetime ends, or of a copy of
+it `__builtin_memcpy` made then, while the copy still holds the
+fragment, once the fragment's pointer, normalised, is into a dead
+block, and a wider scalar read of such a copy that decodes through
+`Decode.indet`), on the same fix. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,
@@ -1249,18 +1296,51 @@ folded program never reaches the slice).
 short of refusing common programs keeps out, each waiting for a ruling
 or its agreed fix;
 docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
-*The profile and its costs*' less-defined table): among them a
-`__builtin_memcpy` through a pointer read from an object or returned by
-a call, aimed past a member of a
-structure or union holding a pointer, where the gap is a later
-relational comparison of reloaded pointers that are distinct, unresolved
-ambiguous pointers sharing a candidate under which it is defined (the
-direct forms are
-`slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358), and
-relational comparisons of distinct unresolved ambiguous pointers that
-share a candidate under which the comparison is defined, which
-the byte, member and union views through converted pointers can reach
-(#440).
+*The profile and its costs*' less-defined table): among them
+`__builtin_expect`'s erased sequencing (#358), and `c17-147` (#574: a
+plain multi-byte integer read, not volatile, atomic, of a bit-field or
+of an enumerated type, of an object with an indeterminate byte gives
+`mixed`, so a use that needs a determinate value is undefined where C17
+gives an unspecified value (6.2.6.1p5, no trap representation; 3.19.2,
+3.19.3) and the use's own conditions define it; a copy into a
+non-volatile object of the same type, or a discard, is not).
+
+**Resolved by #440 PR 2**: relational comparisons of distinct unresolved
+ambiguous pointers that share a candidate still live after `Mem.norm` at the comparison (docs/C-SEMANTICS.md restriction 3), which a `__builtin_memcpy`
+aimed past a member through a reloaded pointer and the byte, member and
+union views through converted pointers could reach, are defined as TS
+6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
+`ambUpLow`, `ambLowUp`); member accesses to a union with at least two members that contains a pointer at any depth and
+guarded copies to or from pointer-bearing objects stay refused by
+`slice.ptr-bytes` (docs/C-SEMANTICS.md, *The decision-72 refusals*), and
+integer-to-pointer conversions (`(int *)n`) by `slice.conv`, retained
+intake restrictions, until #440 PR 3 (`slice.pun` and the other
+`slice.conv` refusals stay).
+
+- planned (milestone 10, #149): the profile's other stated restrictions
+  (a non-self `thrd_join` of a thread another join is waiting on, a use of a pointer to or just past an automatic object
+  that a thread-ending call, `thrd_exit` or a foreign one, retired
+  early); blocking, on the
+  follow-ups that CONCURRENCY.md 12 lists for them.
+- planned (milestone 10, #149): a call on a mutex or condition variable
+  whose bytes the program overwrote while live is `wrong`, as is a
+  pending call's later phase on it (C17 does not
+  say whether the overwritten object still represents one, 7.1.4p1),
+  as is a call on a byte copy of one before an initialisation (7.26.1p4),
+  and a write into or end of one's storage while CONCURRENCY.md 2.2 counts a call on it pending, and a relock after a bare `mtx_destroy` (2.2);
+  blocking, on #414, which relaxes it only if a real program needs it.
+- planned (milestone 10, #149): the model keeps the pinned glibc's `errno` accesses in the
+  allocator calls, which 7.22.3p2 leaves out of race determination, so a race
+  on a published `errno` slot with one is `wrong` (CONCURRENCY.md 2.2); blocking, on #428.
+- planned (milestone 10, #149): a unit's `free` or `realloc` of a live block that a foreign
+  call of `malloc`, `calloc`, `realloc` or `aligned_alloc` returned, which a foreign
+  component lent without registering, is `wrong` (CONCURRENCY.md 2.2);
+  blocking, on #482.
+- planned (milestone 10, #149): a `wrong` verdict reached only through one of the
+  profile's runtime departures (a `call_once` rerun after the runtime's reset, TSS
+  destructor invocations past C17's budget or skipped by a truncated pass, `tss_create`'s unwritten `*key`, the null-key clear, the result
+  departures; CONCURRENCY.md 1.2.29 to 1.2.36); blocking, on the follow-up that
+  CONCURRENCY.md 12 lists (#477).
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in

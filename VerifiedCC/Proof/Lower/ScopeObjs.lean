@@ -221,7 +221,7 @@ theorem funBack_loadAgg {m m' : Mem} {n al p b off bs} (h : m.LoadAgg n al p b o
   | mk _ _ => exact funBack_commit _ _ _
 
 theorem funBack_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) : FunBack m m' := by
-  cases h <;> first | exact .refl _ | exact funBack_commit _ _ _
+  cases h <;> first | exact .refl _ | exact funBack_commit _ _ _ | exact (funBack_commit _ _ _).trans (funBack_commit _ _ _) | exact .of_blocks rfl
 
 theorem funBack_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') : FunBack m m' := by
   cases h <;> first | exact .refl _ | (rename_i h; exact funBack_ptrToInt h) | exact .of_blocks rfl
@@ -319,6 +319,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact (funBack_update_of (blk := Mem.setBytes blk off bs) hb rfl).trans ih
   | @vmCompoundHeld _ _ _ _ _ _ _ _ _ bs _ _ _ _ _ _ off blk _ _ _ _ _ hb _ ih =>
     exact (funBack_update_of (blk := Mem.setBytes blk off bs) hb rfl).trans ih
+  | memcpyZero _ _ hZd hZs => exact .of_blocks (hZs.blocks.trans hZd.blocks)
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
 theorem funBack_toAbi {T : Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) : FunBack m m' := by

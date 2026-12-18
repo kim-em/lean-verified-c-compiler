@@ -322,9 +322,9 @@ def tRefE : StaticInit :=
 /-- `struct { _Bool a, b; }` (composite 0) and `union { _Bool c; }`
 (composite 1). -/
 def aggComps : Array Composite :=
-  #[{ tag := some "S", isUnion := false, members := #[⟨some "a", boolTy, 0, none, 1⟩, ⟨some "b", boolTy, 1, none, 1⟩],
+  #[{ tag := some "S", isUnion := false, members := #[⟨some "a", boolTy, 0, none, 1, none, none⟩, ⟨some "b", boolTy, 1, none, 1, none, none⟩],
       size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false },
-    { tag := some "U", isUnion := true, members := #[⟨some "c", boolTy, 0, none, 1⟩],
+    { tag := some "U", isUnion := true, members := #[⟨some "c", boolTy, 0, none, 1, none, none⟩],
       size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := false }]
 
 /-- `b` of type `ty`, with the typed initialiser `typed` and the
@@ -694,6 +694,7 @@ def mV : Mem where
     else none
   next := 4
   clock := 1
+  ambRep := id
   vaSlots := fun _ _ => none
   vaLive := fun _ _ => false
 
@@ -713,7 +714,7 @@ whole pointer `&g`. -/
 theorem LV_initMem : InitMem LV mV := by
   have hstr : LV.strs = [] := by decide
   refine ⟨(by decide), rfl, ?_, (fun i x h => by rw [hstr] at h; cases h), ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mV]; intro hb; repeat' split at hb
@@ -1079,7 +1080,7 @@ def xBlk : Block :=
   { size := 4, align := 4, contents := fun i => bytes3.getD i .undef, alive := true, addr := some 16,
     exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, volatile := [] }
 
-def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem bytes_x : Mem.getBytes xBlk 0 4 = ([3, 0, 0, 0] : List (BitVec 8)).map .int := rfl
 
@@ -1220,7 +1221,7 @@ def locBlk : Block :=
 /-- `mX` with `main`'s automatic object alive. -/
 def mXL : Mem :=
   { blocks := fun b => if b = 0 then some xBlk else if b = 1 then some locBlk else none, next := 2, clock := 2,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`main`'s return ends its automatic objects, not its thread's
 instances** (6.2.4p4, p5): returning from inside a block of `main` that
@@ -1296,7 +1297,7 @@ def fnPtr (n : String) (ft : FunType) : Ast.Expr :=
     (.mk (.pointer (.mk (.function ft) {} none)) {} none) .rvalue default
 
 def atexitCall : Ast.Expr :=
-  ex (.call (fnPtr "atexit" atexitFd.type) #[fnPtr "h" voidFnTy] atexitFd.type)
+  ex (.call (fnPtr "atexit" atexitFd.type) #[fnPtr "h" voidFnTy] atexitFd.type false)
 
 def mainHBody : FunctionBody :=
   { params := #[], locals := #[], body := .block #[] #[.expr assign7, .expr atexitCall, .ret (some (ex (.intConst 0)))] }
@@ -1317,7 +1318,7 @@ def hBlk : Block := vBlk 1 1 64 (fun _ => .undef) (.function (some 0) "h")
 /-- The memory before `x = 7;`: the main thread's instance of `x`
 holding its initialiser, and `h`'s block. -/
 def mH3 : Mem :=
-  { blocks := fun b => if b = 0 then some xBlk else if b = 3 then some hBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some xBlk else if b = 3 then some hBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def bytes7 : List AByte := [.int 7, .int 0, .int 0, .int 0]
 
@@ -1687,7 +1688,7 @@ def fullBlk : Block :=
 /-- A memory that meets every other premise of `ThreadStart` for `LV`
 (time 1, its next block past `LV`'s four startup blocks, no block born
 now; `mFull_premises`) but whose one block fills the address space. -/
-def mFull : Mem := { blocks := fun b => if b = 0 then some fullBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mFull : Mem := { blocks := fun b => if b = 0 then some fullBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mFull_premises : 0 < mFull.clock ∧ LV.syms.length + LV.strs.length ≤ mFull.next ∧
     (∀ b, mFull.next ≤ b → mFull.blocks b = none) ∧
@@ -1774,7 +1775,7 @@ def bigTls : GlobalVar :=
 def LBig : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[bigTls] #[]] }
 
 /-- A memory with no block, at time 1. -/
-def mT0 : Mem := { blocks := fun _ => none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mT0 : Mem := { blocks := fun _ => none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **A thread of `LBig` does not start, though the memory before it has
 a placement** (`2 ^ 47` bytes; see `ThreadStart`, `Block.Fits`). -/
@@ -2008,7 +2009,7 @@ another thread is indistinguishable from it). -/
 theorem thread_start_callIn_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (fa : Nat)
     (args : List AbiVal) (ha : CallInShape L m fa args) :
     Step L E log (.wait stk m) (some (.callIn fa args [.threadStart])) .envWrong :=
-  .envBad ⟨ha, Or.inl .threadStart⟩
+  .envBad (.inl ⟨ha, .threadStart⟩)
 
 /-- **The refusal rests on the announcement.** A contract for a
 thread-creating function that requires the announcement in its success

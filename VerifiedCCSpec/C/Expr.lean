@@ -651,7 +651,7 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   -- The size of a variable length array in a type name, sequenced
   -- before the expression that uses the type (`Red.vlaBoundL`).
   | .vlaBoundExpr _ size _ => some [size]
-  | .call f args _ => some (f :: args.toList)
+  | .call f args _ _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
   | .complexPart _ e => some [e]
   -- Varargs: `va_arg(ap, T)` (`Red.vaArgReg`, `Red.vaArgOvf`).
@@ -690,7 +690,7 @@ early read is given up when its right operand has one
 (`Red.compoundDrop`), and made only when it has none
 (`Red.compoundRead`). -/
 def CallReadyIn (r : RExpr) : Prop :=
-  ∃ f args fty ty kids x e', Plug r (.op (.call f args fty) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
+  ∃ f args fty gen ty kids x e', Plug r (.op (.call f args fty gen) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
 /-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
@@ -1313,21 +1313,29 @@ format has no rule). -/
         (.val (.ptr d) (fd ++ fs ++ fn).settleCall)
         (((m.commit d true).commit s true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n.toNat)))
   /-- `__builtin_memcpy(d, s, 0)` copies nothing. The pointers must still
-  be valid (C17 7.24.1p2: a null or dangling pointer is undefined, a
-  pointer just past an object is not; `Mem.ZeroArg`), and the operands
-  are settled as for `memcpy`, but the memory is unchanged: no byte is
-  accessed, so an ambiguous pointer is valid if either of its blocks
-  makes it so, and keeps both (the first use that tells them apart picks
-  one, `Mem.commit`). The destination must still be writable: a pointer
+  be valid (C17 7.24.1p2: a null or dangling pointer is undefined; a
+  pointer just past an object is not, by the model's reading,
+  `Mem.ZeroArg`), and the operands
+  are settled as for `memcpy`, but no byte is accessed. Validity is
+  judged on the pointer as memory interprets it (`Mem.norm`): an
+  ambiguous pointer with no recorded choice is valid if either of its
+  blocks makes it so. The destination must still be writable: a pointer
   to storage that cannot be modified is an invalid argument for the
-  builtin's `void *` destination (7.1.4p1), even when nothing is written;
-  an ambiguous one is valid when one of its blocks is writable. -/
-  | memcpyZero {args nm fe ty d s n fd fs fn m bd bs blkd} :
+  builtin's `void *` destination (7.1.4p1), even when nothing is written
+  (`Mem.ZeroDst`, which judges a pointer just past an object by that
+  object's writability, the model's reading). An unresolved ambiguous
+  pointer valid under both candidates keeps both; one valid under only
+  one has had this use tell them apart, and the pick is recorded
+  (`Mem.ZeroPick`, `Mem.commit`, TS 6010 user disambiguation): the
+  destination's first, then the source's, normalised in the memory after
+  it, so a pick through the destination reaches a source with the same
+  ambiguity identifier or one in the same representative class (not an
+  unlinked one that merely compares equal). -/
+  | memcpyZero {args nm fe ty d s n fd fs fn m bd bs m₁ m₂} :
       NoConflict [fd, fs, fn] → n.toNat = 0 →
-      Mem.ZeroArg m (m.norm d) bd → Mem.ZeroArg m (m.norm s) bs →
-      m.blocks bd = some blkd → blkd.isWritable →
+      Mem.ZeroPick m (Mem.ZeroDst m) (m.norm d) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ →
       Red X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
-        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m
+        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m₂
   -- builtins2: `__builtin_object_size`, the overflow predicates, and
   -- `__builtin_fabs` and `__builtin_sqrt`
   -- (docs/C-SEMANTICS.md, *Object sizes, overflow predicates and the
@@ -1362,9 +1370,20 @@ format has no rule). -/
   modelled: it has no step, and is outside the semantics (stuck: `sqrt` is
   not in `NodeInSlice`; an indeterminate operand is undefined,
   `RedUB.sqrtOperand`). The operand's accesses are settled when the
-  builtin returns, as for the other builtins (C17 6.5.2.2p10). -/
+  builtin returns, as for the other builtins (C17 6.5.2.2p10). The node's
+  type is `double`: `fabsf` and `fabsl` (the `fabs` node at `float` and
+  `long double`, lean-c-frontend#230) have no step once their operand is
+  a value (the operand is evaluated first, and may itself step or be
+  undefined), also where `long
+  double` has `double`'s format and its value is a `.f64`
+  (`Target.x86_64_linux_ldbl64`). There `fabsl` of a `.f64` would compute
+  the right value, so the premise makes the rule more conservative, not more
+  correct: it is restricted to `double` until a `long double` `fabs` is
+  admitted, which the intake does not do (it refuses `fabs` at every type,
+  `slice.expr`). A change that admits `fabsl` revisits this premise. -/
   | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op →
       (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op a r →
+      ty.ty = .float .double →
       Red X (.op (.builtin b args nm fe) ty [.val (.f64 a) fp]) m (.val (.f64 r) fp.settleCall) m
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
@@ -2564,10 +2583,15 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
   -- builtins2: an overflow predicate (`Red.overflowP`).
   | .builtin (.overflowP ..) .., _ => True
-  -- builtins2: `__builtin_fabs` (`Red.fltBuiltin`). Not `__builtin_sqrt`,
-  -- which has no step on a domain error, outside the semantics (stuck);
-  -- on an indeterminate operand it is undefined (`RedUB.sqrtOperand`).
-  | .builtin .fabs .., _ => True
+  -- builtins2: `__builtin_fabs` on `double` (`Red.fltBuiltin`). Not
+  -- `__builtin_sqrt`, which has no step on a domain error, outside the
+  -- semantics (stuck); on an indeterminate operand it is undefined
+  -- (`RedUB.sqrtOperand`). Not `fabsf` or `fabsl` either, the same node
+  -- at `float` or `long double` (lean-c-frontend#230), which have no rule:
+  -- with a value operand they are outside the slice (stuck, not
+  -- undefined; the operand is evaluated first and can be), and the intake
+  -- refuses them (`slice.expr`, as `fabs` at every type).
+  | .builtin .fabs .., ty => ty.ty = .float .double
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
   -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`), on a target
   -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).

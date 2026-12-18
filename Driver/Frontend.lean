@@ -74,10 +74,12 @@ or `-U` of a macro that the frontend's force-included feature header
 defines (`__has_builtin`, `__has_feature`, `__has_extension` and its
 `__lean_cfront_has_builtin_…` table, `frontendFeatureMacros`): the header
 is read after the command line and would override it. The dependency
-options (`-MD`, `-MMD`, `-MF`, ...), `-save-temps` and `-H` are carried
-out by the host preprocessor in a step of their own (`Driver/Build.lean`),
-the frontend still reading the C source; with `-fsyntax-only`, which
-writes nothing, the dependency options and `-save-temps` are refused
+file (`-MD`, `-MMD`, `-MF`, ...) is written from the files this
+preprocessing reads (`Intake.reads`; `Driver/DepFile.lean`, issue #540);
+`-save-temps`' `.i` and `-H`'s include tree come from the host
+preprocessor, in a side pass of their own (`Driver/Build.lean`), the
+frontend still reading the C source; with `-fsyntax-only`, which writes
+nothing, the dependency options and `-save-temps` are refused
 (`Driver/Main.lean`).
 
 A `for` clause 1 may declare only objects with storage class `auto` or
@@ -768,6 +770,14 @@ structure Intake where
   built-in one), which does not report them. -/
   reads : Option (List String) := none
 
+/-- The built-in preprocessor's IO host for the intake (`frontendSliceFull`),
+as the frontend's `runEnvIO` builds it: `env.lookup` answers the frontend's
+own headers, and its disk guard (`Env.onDiskIO`, lean-c-frontend#243) keeps
+every other spelling of their directory (a symbolic link, `./`, `..`) off
+the disk. -/
+def intakeCppHost (env : Env) : InternalCpp.Host IO.RealWorld :=
+  InternalCpp.ioHost env.lookup none (onDisk := env.onDiskIO)
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the intake (`Intake`:
 the elaborated program, the system files, the pruned unit and the files
@@ -806,9 +816,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- recording the files it reads (`Intake.reads`: a later write of the
   -- driver, the AST record, must replace none of them).
   -- Only the files whose contents it reads (`Host.readFile`: headers,
-  -- `#embed` resources), noted as the ordinary host reads them: a lookup
-  -- or `__has_include` that only asks whether a file exists, or its name
-  -- or timestamp, opens nothing more and is not one.
+  -- `#embed` resources), noted as the ordinary host reads them, once the
+  -- read has given their bytes: a lookup or `__has_include` that only
+  -- asks whether a file exists, or its name or timestamp, opens nothing
+  -- more and is not one, nor is a read that fails.
   let readsRef ← IO.mkRef (#[] : Array String)
   -- The feature queries the preprocessor makes, which `Host.query?`
   -- records without answering any (`PlacementAttr.queryRefused`).
@@ -823,13 +834,15 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
         -- for exact columns, `Driver.PlacementAttr`), with the host's
         -- `readFile` noting its path.
         let env ← InternalCpp.envOf checked.env fo'
-        let base := InternalCpp.ioHost env.lookup none
+        -- With the frontend's disk guard (`intakeCppHost`).
+        let base := intakeCppHost env
         let ((r, _), thr?) ← withThreadsCheck fo'.dialect checked.env.systemIncludeDirs fun hook => do
           let host : InternalCpp.Host IO.RealWorld :=
             { base with
               readFile := fun p => do
-                readsRef.modify (·.push p)
-                hook base.readFile p,
+                let b ← hook base.readFile p
+                if b.isSome then readsRef.modify (·.push p)
+                pure b,
               query? := some fun q => do queriesRef.modify (·.push q); pure none }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
             env.preIncludes path (← InternalCpp.readMain path)

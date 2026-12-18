@@ -496,7 +496,7 @@ execution of the C redex**, the one with the values the stages chose: no convers
 (`RedUB.fcompoundBack`), or no completion of this result of the load
 (`CombinedLoadUB`). -/
 theorem fcompStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
-    (hty : FCompTy L.target k o l ct tc fc tl f fo) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hty : FCompTy L.target k o l ct tc fc tl f fo) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf tl, al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂)
     (hl : m.LoadV (Cfg.chunkOf tl) al p b off m₁ x)
@@ -553,7 +553,7 @@ step**: in the memory before the combined step, the redex steps to the
 stored value, with the memory after the lowered store; or it is
 undefined. -/
 theorem fcompStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
-    (hty : FCompTy L.target k o l ct tc fc tl f fo) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hty : FCompTy L.target k o l ct tc fc tl f fo) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf tl, al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂)
     (hl : m.LoadV (Cfg.chunkOf tl) al p b off m₁ x)
@@ -658,7 +658,7 @@ theorem fincTail_inv (hk : C.arithFltOf L.target k = some f) {c : C.Chunk}
 load has no completion, so C's redex with it is undefined
 (`CombinedLoadUB`). -/
 theorem fincStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
-    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (.flt f, al)) (hk : C.arithFltOf L.target k = some f)
     (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.Load (.flt f) al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₁ a)
@@ -686,7 +686,7 @@ theorem fincStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
 redex is undefined. The value is the new one for a prefix operator, the
 loaded one for a postfix one. -/
 theorem fincStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₂ : C.Mem}
-    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (.flt f, al)) (hk : C.arithFltOf L.target k = some f)
     (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.Load (.flt f) al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₁ a)

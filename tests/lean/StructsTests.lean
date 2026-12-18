@@ -699,6 +699,68 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "long n; int f(int k) { int *q; __builtin_memcpy((k, (char *)&q), &n, 8); return 0; }" == some ["slice.ptr-bytes"]
 #guard ids? "long n; int f(void) { int *q; char *c; __builtin_memcpy((c = (char *)&q), &n, 8); return 0; }" == some ["slice.ptr-bytes"]
 #guard ids? "int f(void) { int x = 1; unsigned char b[4]; __builtin_memcpy(b, (char *)&x, 4); return b[0]; }" == some []
+-- c17-143 (#514): one byte of a pointer copied into an `unsigned char`
+-- is refused when the copy names the pointer object (also through an
+-- inline cast), and when the source is a pointer read from an object
+-- whose type still shows a pointer pointee (`int **q`), but the whole
+-- example of docs/C-SEMANTICS.md's `c17-143` entry, through an
+-- `unsigned char *q` read from an object, is admitted (slice and typing,
+-- `accepted`).
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &p, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; int **q = &p; __builtin_memcpy(&saved, q, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, (unsigned char *)&p, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard accepted "int f(void) { unsigned char saved, before; { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; before = q[0]; __builtin_memcpy(&saved, q, 1); } return saved == before; }"
+-- The operand-shape check and the two decision-72 checks: an operand not
+-- converted to `void *` gets `slice.expr` from the operand-shape check,
+-- and the pairwise check then returns true; the range
+-- check (`copyWithin`, which follows `&*`) can still refuse; `&*` and a
+-- subscript applied to an inline cast of `&p` end the type check's chain
+-- (`memcpyChain` stops at `&`; `slice.pun` refuses them; `&*q` with a
+-- loaded `q` is admitted like `q`). The operands convert to
+-- `void *` (destination) and `const void *` (source).
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; void *d = &saved; __builtin_memcpy(d, &p, 1); return 0; }" ==
+  some ["slice.expr"]
+#guard ids? "unsigned char saved; struct S { int *p; } s; int f(int i) { void *d = &saved; __builtin_memcpy(d, &(&s.p)[i], 1); return 0; }" ==
+  some ["slice.expr", "slice.ptr-bytes"]
+#guard ids? "unsigned char saved; struct S { unsigned char bytes[2]; int *p; } s; int f(int i) { __builtin_memcpy(&saved, &s.bytes[i], 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &*(unsigned char *)&p, 1); return 0; }" ==
+  some ["slice.pun"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &((unsigned char *)&p)[0], 1); return 0; }" ==
+  some ["slice.pun"]
+#guard accepted "unsigned char saved; int f(void) { { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; __builtin_memcpy(&saved, &*q, 1); } return saved; }"
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; const void *s = &p; __builtin_memcpy(&saved, s, 1); return 0; }" ==
+  some ["slice.expr"]
+#guard ids? "unsigned char saved; const void *id(const void *x); int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, id(&p), 1); return saved; }" ==
+  some ["slice.expr"]
+-- A copy through a pointer loaded from the member is admitted (the range
+-- check sees no member), and qualifiers are dropped in the type check.
+#guard accepted "unsigned char saved; struct S { unsigned char bytes[2]; int *p; } s; int f(int i) { unsigned char *q = s.bytes; __builtin_memcpy(&saved, q + (i & 1), 1); return saved; }"
+#guard accepted "int a; int f(void) { int *src = &a; const int *dst; __builtin_memcpy(&dst, &src, sizeof src); return *dst; }"
+-- A whole copy between pointer objects of one type stays in, also into
+-- character storage reached through a `void *` (the visible types agree).
+#guard accepted "int f(void) { unsigned char b[16]; { int local; int *p = &local; void *v = b; int **d = v; __builtin_memcpy(d, &p, sizeof p); } return b[0]; }"
+#guard accepted "int f(void) { int a = 0; int *src = &a; int *dst; __builtin_memcpy(&dst, &src, sizeof src); return *dst; }"
+-- The other operand paths the entry names as admitted: a `void *` read
+-- from an object, and character and `void *` (not `const void *`)
+-- pointers returned by calls.
+#guard accepted "int f(void) { unsigned char saved; int local = 0; int *p = &local; void *v = &p; __builtin_memcpy(&saved, v, 1); return saved; }"
+#guard accepted "static unsigned char *idc(unsigned char *x) { return x; } static void *idv(void *x) { return x; }
+  int f(void) { unsigned char saved; int local = 0; int *p = &local; __builtin_memcpy(&saved, idc((unsigned char *)&p), 1); __builtin_memcpy(&saved, idv(&p), 1); return saved; }"
+-- c17-144: a character read of a pointer object's own byte after its
+-- pointee dies is refused inline (`slice.pun`) and admitted through a
+-- character pointer held in a variable.
+#guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" ==
+  some ["slice.pun"]
+#guard accepted "static int *p; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } return q[0] <= 255; }"
+-- A copy of it made after the pointee died, and the pairwise rule for a
+-- reloaded character pointer copied onto a visible pointer object.
+#guard accepted "static int *p; unsigned char saved; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } __builtin_memcpy(&saved, q, 1); return saved <= 255; }"
+#guard ids? "int f(void) { int local = 0; int *p = &local; unsigned char *q = (unsigned char *)&p; int *dst; __builtin_memcpy(&dst, q, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
 -- A builtin that acts as a callee and a read-modify-write it may reach.
 #guard ids? "int f(void) { int i = 0; return i++ + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
 -- A nested compound assignment it may reach, too (Codex round 20).
@@ -1012,7 +1074,7 @@ def ptrQ : QualType := .mk (.pointer intTy) {} none
 def pickFn : QualType := .mk (.function (.mk ptrQ [] false true)) {} none
 def pickE : Expr :=
   .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "pick")) pickFn .lvalue pos0) false false)
-      (.mk (.pointer pickFn) {} none) .rvalue pos0) #[] (.mk ptrQ [] false true)) ptrQ .rvalue pos0
+      (.mk (.pointer pickFn) {} none) .rvalue pos0) #[] (.mk ptrQ [] false true) false) ptrQ .rvalue pos0
 def starPick : Expr := .mk (.deref pickE false) intTy .lvalue pos0
 def xG : Expr := .mk (.var (.global "x")) intTy .lvalue pos0
 def pG : Expr := .mk (.var (.global "p")) ptrQ .lvalue pos0
@@ -1027,7 +1089,7 @@ def hFn : QualType := .mk (.function (.mk intTy [intTy] false true)) {} none
 /-- `h(a)`, with `int h(int)`. -/
 def callOf (a : Expr) : Expr :=
   .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "h")) hFn .lvalue pos0) false false)
-      (.mk (.pointer hFn) {} none) .rvalue pos0) #[a] (.mk intTy [intTy] false true)) intTy .rvalue pos0
+      (.mk (.pointer hFn) {} none) .rvalue pos0) #[a] (.mk intTy [intTy] false true) false) intTy .rvalue pos0
 /-- `a + q` for an integer `a` and a pointer `q` (pointer arithmetic,
 C17 6.5.6p2). -/
 def addP (a q : Expr) : Expr := .mk (.ptrAdd q a 4 false) ptrQ .rvalue pos0

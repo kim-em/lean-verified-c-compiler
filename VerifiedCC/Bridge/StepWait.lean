@@ -1106,21 +1106,22 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
         have := ofAbiRet_some h; rw [hret] at this; cases this
   | callIn fname args ops =>
     obtain ⟨-, hsh, h⟩ := id hw
-    refine ⟨callInShape_of hwf hn hmi hI.fn hsh, ?_⟩
     rcases h with h | h | ⟨u, fn, f', hf, hR, hargs⟩
-    · exact .inl (bad _ h)
+    · exact .inl ⟨callInShape_of hwf hn hmi hI.fn hsh, bad _ h⟩
     · obtain ⟨f', hR, h⟩ := h
-      rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, -⟩
-      · exact .inl hb
-      · exact .inr ⟨m', hops, .inr (.inl fun ⟨u, fn, hct⟩ => callInTarget_none hmi hI.fn hct h)⟩
-    · rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, -⟩
-      · exact .inl hb
-      · by_cases hex : ∃ u' fn', CallInTarget gs m fname u' fn'
+      rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, hmi', -, -, -, -, hfn', -⟩
+      · exact .inl ⟨callInShape_of hwf hn hmi hI.fn hsh, hb⟩
+      · exact .inr ⟨m', hops, callInShape_of hwf hn hmi' hfn' hsh,
+          .inr (.inl fun ⟨u, fn, hct⟩ => callInTarget_none hmi' hfn' hct h)⟩
+    · rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, hmi', -, -, -, -, hfn', -⟩
+      · exact .inl ⟨callInShape_of hwf hn hmi hI.fn hsh, hb⟩
+      · refine .inr ⟨m', hops, callInShape_of hwf hn hmi' hfn' hsh, ?_⟩
+        by_cases hex : ∃ u' fn', CallInTarget gs m' fname u' fn'
         · obtain ⟨u', fn', hct⟩ := hex
-          obtain ⟨rfl, rfl⟩ := callInTarget_find hwf hn hmi hI.fn hct hf
-          refine .inr ⟨m', hops, .inr (.inr ⟨u', fn', hct, fun ⟨m₂, vs, h⟩ => ?_⟩)⟩
+          obtain ⟨rfl, rfl⟩ := callInTarget_find hwf hn hmi' hfn' hct hf
+          refine .inr (.inr ⟨u', fn', hct, fun ⟨m₂, vs, h⟩ => ?_⟩)
           have := ofAbiList_some h; rw [hargs] at this; cases this
-        · exact .inr ⟨m', hops, .inr (.inl hex)⟩
+        · exact .inr (.inl hex)
   | exit s ops => exact .inl (bad _ hw)
   | abort ops => exact .inl (bad _ hw)
   | envStep ops =>
@@ -1220,16 +1221,17 @@ theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : Live
     (hR : EnvResp gs FL fstk sp f H ops f₁) (hargs : ofAbiList (fn.params.map (·.2)) args = some fvs)
     (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops)) .fault := by
-  have hsh := callInShape_found hwf hn hI.rel.1 hI.fn hfind (argsFit_of_ofAbiList hargs)
-  rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, -⟩
-  · exact absurd ⟨hsh, .inl hb⟩ hv
+  have hfit := argsFit_of_ofAbiList hargs
+  rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hmi₁, -, -, -, -, hfn₁, -⟩
+  · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
+  have hsh := callInShape_found hwf hn hmi₁ hfn₁ hfind hfit
   have hc : ContractOK E log stk (.callIn fname args ops) :=
-    Classical.byContradiction fun hc => hv ⟨hsh, .inr ⟨m₁, hops, .inl hc⟩⟩
-  obtain ⟨u, fn, hct⟩ : ∃ u fn, CallInTarget gs m fname u fn :=
-    Classical.byContradiction fun h => hv ⟨hsh, .inr ⟨m₁, hops, .inr (.inl h)⟩⟩
+    Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
+  obtain ⟨u, fn, hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
+    Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)
   obtain ⟨m₂, vs, hoal⟩ : ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs :=
-    Classical.byContradiction fun h => hv ⟨hsh, .inr ⟨m₁, hops, .inr (.inr ⟨u, fn, hct, h⟩)⟩⟩
-  obtain ⟨eb, heb, -⟩ := (funcOk_of hok (callInTarget_spec hI.rel.1 hI.fn hct).1).entry
+    Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inr ⟨u, fn, hct, h⟩)⟩)
+  obtain ⟨eb, heb, -⟩ := (funcOk_of hok (callInTarget_spec hmi₁ hfn₁ hct).1).entry
   by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs
   · obtain ⟨σ, m₃, bs, hB⟩ := hB
     exact .inr ⟨_, .inr (.inl rfl), plus1 (.callIn hc hct hops hoal hB heb)⟩
@@ -1263,14 +1265,15 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops))
       (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter H ops⟩ blk.body blk.term fstk f') := by
-  have hsh := callInShape_found hwf hn hI.rel.1 hI.fn hfind (argsFit_of_ofAbiList hargs)
+  have hfit := argsFit_of_ofAbiList hargs
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
-  · exact absurd ⟨hsh, .inl hb⟩ hv
+  · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
+  have hsh := callInShape_found hwf hn hI₁ hfn₁ hfind hfit
   have hc : ContractOK E log stk (.callIn fname args ops) :=
-    Classical.byContradiction fun hc => hv ⟨hsh, .inr ⟨m₁, hops, .inl hc⟩⟩
-  obtain ⟨u', fn', hct⟩ : ∃ u fn, CallInTarget gs m fname u fn :=
-    Classical.byContradiction fun h => hv ⟨hsh, .inr ⟨m₁, hops, .inr (.inl h)⟩⟩
-  obtain ⟨h1, h2⟩ := callInTarget_find hwf hn hI.rel.1 hI.fn hct hfind
+    Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
+  obtain ⟨u', fn', hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
+    Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)
+  obtain ⟨h1, h2⟩ := callInTarget_find hwf hn hI₁ hfn₁ hct hfind
   rw [h1, h2] at hct
   obtain ⟨hmem, -⟩ := findByAddr_spec hfind
   obtain ⟨m₂, svs, hoal, hb₂, hI₂, -, hvr⟩ := ofAbiList_sim hI₁ hargs

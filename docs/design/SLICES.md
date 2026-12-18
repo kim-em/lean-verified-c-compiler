@@ -660,10 +660,12 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   long *v = (unsigned long *)&p` copied into with `sizeof p` bytes,
   7.24.1p3) hides its conversion, as both checks follow a pointer value
   only as far as a load or a call result, and still apply to what they
-  see; it is docs/C-SEMANTICS.md's *Not yet
-  kept out* case, whose remaining gap is a later relational comparison
-  of distinct unresolved ambiguous pointers that share a candidate under
-  which it is defined (#440); a full expression with the copy and a `++`,
+  see; it is docs/C-SEMANTICS.md's *Kept in since #440 PR 2* case,
+  whose former gap, a later relational comparison of distinct unresolved
+  ambiguous pointers that share a candidate (the condition taken after
+  `Mem.norm` at the comparison; docs/C-SEMANTICS.md restriction 3 gives
+  the supported shapes), is now defined as TS 6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
+  `ambUpLow`, `ambLowUp`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
   `slice.call-order`, which refuses a call with a write not at the root
@@ -694,8 +696,10 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   discarded (`(0, __builtin_memcpy(d, s, 4));`), though C17 6.5.17p2
   and 6.8.3p2 discard the copy's value there too.
 * The lowering gives the pointers' code, then one `copy pd ps n`
-  (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the same conditions
-  as `Red.memcpy` and `Red.memcpyZero`). Selection copies `n / 8`
+  (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the pointer checks
+  and picks of `Red.memcpy` and `Red.memcpyZero`; the IR has no
+  footprints, and a C copy whose operands conflict is undefined, which
+  the lowering proof handles). Selection copies `n / 8`
   8-byte pieces, then `n % 8` 1-byte pieces, each through a fresh scratch
   register (`Rules.copyTile`); a copy of 0 bytes is one `mov`, so no tile
   is empty.

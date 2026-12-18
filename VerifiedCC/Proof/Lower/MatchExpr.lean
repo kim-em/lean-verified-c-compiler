@@ -489,14 +489,14 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
         (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)
   -- Calls: the callee, then the arguments, left to right.
-  | callVoid {fl fn args fty ty kf ks n cc callee n₁ ca vs n₂ sig} :
+  | callVoid {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
       sigOf? X.T fty fl = some sig → sig.ret = none → ArgsTy fl args.toList vs →
-      MRAt fl (.op (.call fn args fty) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
-  | callVal {fl fn args fty ty kf ks n cc callee n₁ ca vs n₂ sig t} :
+      MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
+  | callVal {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig t} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
       sigOf? X.T fty fl = some sig → sig.ret = some t → ArgsTy fl args.toList vs →
-      MRAt fl (.op (.call fn args fty) ty (kf :: ks)) n
+      MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
 
 /-- A runtime designator, against the lowered code still to run for its

@@ -1156,7 +1156,7 @@ directly (the frontend's run does not reduce in the kernel). -/
 def usedPtr : Ast.GlobalVar :=
   { name := "p", symbol := "p", type := .mk (.pointer intTy) {} none, linkage := .external,
     status := .definition, threadLocal := false, align := 8,
-    init := some (Ast.GlobalInit.mk default #[.addr "used" 0] none), loc := pos0 }
+    init := some (Ast.GlobalInit.mk default #[.addr "used" 0] none 0), loc := pos0 }
 
 def declsProg : Ast.Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[],
@@ -1298,7 +1298,7 @@ def unprotoDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then { f with type := unproto f.type } else f }
 
 def unprotoCallE : Ast.Expr → Ast.Expr
-  | .mk (.call fn args fty) ty c l => .mk (.call fn args (unproto fty)) ty c l
+  | .mk (.call fn args fty gen) ty c l => .mk (.call fn args (unproto fty) gen) ty c l
   | e => e
 
 /-- `declsProg` with the declaration `name` unprototyped (`int name();`). -/
@@ -1401,7 +1401,7 @@ def declInt (name : String) : Ast.GlobalVar :=
 def objDeclsProg : Ast.Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], functions := #[],
     globals := #[declInt "unusedX", declInt "usedY",
-      { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "usedY" 0] none) }] }
+      { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "usedY" 0] none 0) }] }
 
 theorem lower_unused_obj_decl :
     (match Lower.unit Target.x86_64_linux objDeclsProg with

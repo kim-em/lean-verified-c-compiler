@@ -137,7 +137,7 @@ block 1, `i`. -/
 def litMem (w : Bool := true) : Mem :=
   { blocks := fun b => if b = 0 then some (obj16 (fun _ => .undef) w)
       else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def litN (steps : Array InitStep) : ExprNode := .compoundLit litName steps
 def litSrc (ty : QualType) (steps : Array InitStep) : RExpr := .src (.mk (litN steps) ty .lvalue default)
@@ -627,7 +627,7 @@ def XT : Ctx := { L := LT, act := actOf twTy }
 def twBlk : Block := obj16 (fun j => if j = 0 then .int 120 else .undef)
 def twMem : Mem :=
   { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `(struct tw){.tag = 'x', .w = L"a"}`, the string step of `w`: a wide
 string into an aligned member at a nonzero offset (4). It writes the
@@ -1029,7 +1029,7 @@ is indeterminate any more. -/
 def oldMem : Mem :=
   { blocks := fun b => if b = 0 then some (obj16 (fun _ => .int 1))
       else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **A literal evaluated again** in its object's lifetime with more
 than one step, as `(int[2]){a, b}` in a loop's controlling expression
@@ -1591,8 +1591,8 @@ theorem stmt_expr_lvalue_resolved (E : EnvSpec) (log : List Event) (n : ExprNode
     Step LS E log (.expr (.loc (.amb 5 6 0) []) .stmtVal
         (.stmtExpr [5] none [] (.op n intTy [.hole []]) c k) a stk { m with ambChoice := fun _ => some true }) none
       (.expr (.op n intTy [.loc (.amb 5 6 0) []]) c k a stk ({ m with ambChoice := fun _ => some true }.freeAll [5])) :=
-  .stmtExprLoc (.kid (i := 0) rfl .here) (fun b hb off h => by obtain rfl := List.mem_singleton.1 hb; simp [Mem.norm] at h)
-    (fun _ _ _ _ => ⟨by simp [Mem.norm], by simp [Mem.norm]⟩) (fun _ h => by cases h)
+  .stmtExprLoc (.kid (i := 0) rfl .here) (fun b hb off h => by obtain rfl := List.mem_singleton.1 hb; simp [Mem.norm, Mem.choiceOf] at h)
+    (fun _ _ _ _ => ⟨by simp [Mem.norm, Mem.choiceOf], by simp [Mem.norm, Mem.choiceOf]⟩) (fun _ h => by cases h)
 
 /-- `({ (int){42}; })`: the lvalue result designates the statement
 expression's own object (its literal, block 5), which ends with it, so

@@ -434,10 +434,9 @@ theorem extent_of_compile {prog : Program} [l : WellFormedLayout prog] {I : Imag
     (hexe : I.exe = prog.toExecutable)
     (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size prog ≤ I.codeHi)
     (hcan : I.codeHi ≤ 2 ^ 47) :
-    I.codeLo ≤ I.exe.startAddr.toBitVec.toNat ∧
-      I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47 := by
+    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47 := by
   rw [hexe, Kraken.Program.map_size_toExecutable_eq]
-  exact ⟨hcode.1, Nat.le_trans hcode.2 hcan⟩
+  exact Nat.le_trans hcode.2 hcan
 
 /-! ### Every label the code references resolves (twenty-fifth review) -/
 
