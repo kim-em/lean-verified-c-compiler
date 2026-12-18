@@ -1563,7 +1563,8 @@ def dynRelocErrors : R Unit := do
   for rs in f.dynRelocs do
     for (r, i) in rs.relocs.zip (List.range rs.relocs.length) do
       unless [1, 5, 6, 7].contains r.type || (f.isPie && r.type == R_X86_64_RELATIVE) do
-        throw (.dynReloc rs.index i s!"type {r.type} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)")
+        throw (.dynReloc rs.index i (if f.isShared then s!"type {r.type} is not R_X86_64_64, _GLOB_DAT, _JUMP_SLOT or _RELATIVE (in a shared object)"
+          else s!"type {r.type} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)"))
       if r.type == 7 && rs.index != jmp then throw (.dynReloc rs.index i "R_X86_64_JUMP_SLOT outside the DT_JMPREL table")
       -- A shared object (PIC PR 4b; docs/design/CODE-MODELS.md,
       -- section 10, D1): no `R_X86_64_COPY`, which GNU ld does not emit
@@ -1717,7 +1718,9 @@ def lookupTableErrors (strs : Section) : R Unit := do
       throw (.dynamic s!"DT_HASH: the chain from bucket {b} does not end at index 0")
     -- In a PIE, no entry is on two buckets' chains (#169's thirteenth
     -- review): the bias relocations' lookups walk each bucket once
-    -- (`selfObjects`), so shared chains would be walked and kept once
+    -- (`selfObjects`, an executable's), and so does a shared object's
+    -- export check (`ImageCheck.sharedExportProblems`, which caches its
+    -- walks by bucket), so shared chains would be walked and kept once
     -- per bucket. GNU ld never shares them. Linear: each step marks a
     -- new entry.
     if f.isPie then

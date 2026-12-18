@@ -4448,16 +4448,17 @@ tell it from a walk per export; it is not tested.
 
 The rules PIC PR 4b adds to the check of a shared object
 (`docs/design/CODE-MODELS.md`, section 10): no `R_X86_64_COPY`, an
-`R_X86_64_JUMP_SLOT` only for an undefined name, no `R_X86_64_64` taken
+`R_X86_64_JUMP_SLOT` only for a name the object does not define, no `R_X86_64_64` taken
 for a bias relocation, and the initialiser and finaliser tags at most
 once, in `Target/Elf`; every slot on the `PT_GNU_RELRO` pages and the
 loader metadata there or in an initially read-only segment
 (`sharedLoadProblems`, in the full check and `--loader-only`) and the
 initialiser and finaliser targets (`initFiniProblems`) in
 `Target/ImageCheck`. One mutation per rule. `Elf.File.BiasOk`, now a
-multiple of `biasAlign`, has none: it is a `Prop` no test evaluates, and
-`PieTransfer.checkFile_nil_at` is what uses it (a mutant back to
-`loadAlign` breaks that proof, not a test). tests/link-image.sh links and
+multiple of `biasAlign`, has one (`sb-bias-ok`, back to `loadAlign`),
+which `ImageTests.shared_bias_ok` kills by deciding the `Prop` at a
+page bias of a shared object; `PieTransfer.checkFile_nil_at` is what
+uses it. tests/link-image.sh links and
 loads shared objects with GCC's toolchain. Its real files cover the
 unprotected slot (`-z norelro`), the initialiser and finaliser targets
 (`-init`, `-fini`, CRT data, `DT_INIT` at 0, a relocated `.init_array`
@@ -4503,6 +4504,7 @@ an unrelocated entry are covered by the Lean tests alone.
 | `sb-meta-arrays` | Target/ImageCheck | sharedLoadProblems: the initialiser and finaliser tables are not loader metadata | Target/ImageTests `shared_meta` | |
 | `sb-meta-arrays-empty` | Target/ImageCheck | sharedLoadProblems: an empty initialiser table is loader metadata too | Target/ImageTests `shared_meta` | |
 | `sb-init-empty` | Target/ImageCheck | initFiniProblems: a table of size 0 must lie inside a section | Target/ImageTests `shared_init_fini` | |
+| `sb-bias-ok` | Target/Elf | BiasOk: a shared object's bias must be a multiple of `loadAlign` | Target/ImageTests `shared_bias_ok` | |
 | `sb-init-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's initialisers and finalisers are not checked | Target/ImageTests `shared_init_fini` | |
 
 ## Milestone 9, atomics: the C semantics

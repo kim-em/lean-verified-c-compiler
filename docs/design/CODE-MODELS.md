@@ -906,7 +906,8 @@ names another, and that PR may refine, merge or replace them.
   state after relocation, before any initialiser runs, and every call
   an initialiser makes is an ordinary environment call in `Open.lts`
   from that state. Our units contribute no initialiser of their own.
-  A positive fixture tests that boundary. A foreign constructor, in a
+  A positive fixture, planned with D4's statement (PR 5; not yet in
+  tests/link-image.sh), will test that boundary. A foreign constructor, in a
   separate dependency (a first-slice library holds no foreign object
   but the CRT's, D1), calls a checked export during the same `dlopen`,
   after relocation and before `dlopen` returns. The export updates a
@@ -936,7 +937,9 @@ names another, and that PR may refine, merge or replace them.
   outside our pieces need not be executable either: GNU ld accepts
   `-Wl,-init,__dso_handle`, a `DT_INIT` in CRT data, which faults when
   glibc calls it. So each direct tag's address and each slot's target
-  must be a callable CRT entry: an `STT_FUNC` symbol's address in an
+  must be a callable CRT entry (PR 4b checks only that each is in
+  foreign executable code outside our pieces; the CRT entry and its
+  authentication are PR 6's, with the link map): an `STT_FUNC` symbol's address in an
   authenticated CRT object's code, in an executable `PT_LOAD`. A
   refusal fixture's target is foreign data. The whole linked CRT
   routine counts, not only its entry: a custom linker script could add
@@ -953,7 +956,7 @@ names another, and that PR may refine, merge or replace them.
   sections and segments, as the existing map checks compare. And no
   other input contributes to the output `.init`, `.fini` or the arrays
   (no foreign object but the CRT's, no user linker script). It trusts,
-  as a linker fact that goes into docs/TRUST.md with PR 4, that GNU ld
+  as a linker fact that goes into docs/TRUST.md with PR 6, that GNU ld
   places each input section at the map's address with that input's
   bytes, relocated as its relocations say, so that the linked routine
   is the reference input's, and that GNU ld binds and relaxes the CRT's
@@ -1509,8 +1512,8 @@ exception or keeps the old interception rule alive.
   protection its rules ask for: every `JUMP_SLOT` slot wholly on
   `PT_GNU_RELRO` pages (the coordinator's ruling: every slot, not only
   those a modelled call uses), and the lookup metadata, the dynamic
-  section and the initialiser and finaliser tables on protected or
-  initially read-only pages (`ImageCheck.sharedLoadProblems`; section 10,
+  section, the `PT_DYNAMIC` extent and the nonempty initialiser and
+  finaliser tables on protected or initially read-only pages (`ImageCheck.sharedLoadProblems`; section 10,
   *The PR series*). `Linked.relro` holds the kept, nonempty candidate
   ranges, and `readOnly` includes them. A
   range that meets another component's piece or an object our units may
@@ -1710,7 +1713,8 @@ Each PR is reported before it starts.
    `R_X86_64_GLOB_DAT` only for slots outside our pieces.
    
    Eager binding carries over from the PIE check. The driver links with
-   `-Wl,-z,now`, and the check requires `DF_BIND_NOW` (or `DF_1_NOW`),
+   `-Wl,-z,now`, and the check requires `DF_BIND_NOW` (or `DF_1_NOW`,
+   or a `DT_BIND_NOW` tag),
    which makes `ld.so` bind the library's slots when it loads it, even
    under `dlopen`'s `RTLD_LAZY`. docs/TRUST.md's loader-environment
    premises (`LD_PROFILE` unset, no active loader auditing) carry over
@@ -1727,9 +1731,12 @@ Each PR is reported before it starts.
    slot, not whether it stays read-only, and a foreign constructor
    could otherwise change its destination after binding. A refusal
    fixture uses a layout that leaves a slot writable. The same holds
-   for the lookup metadata that glibc rereads on later lookups:
-   `.dynsym`, `.dynstr`, the hash tables and the version tables must be
-   in a read-only segment or on protected pages.
+   for the loader metadata, as the checker's protection policy:
+   `.dynsym`, `.dynstr`, the hash tables, the version tables,
+   `.dynamic` and `PT_DYNAMIC` must be in a read-only segment or on
+   protected pages (glibc rereads the symbol, string and hash tables and
+   the `.dynamic` entries naming them on later lookups; the version
+   tables it decodes once, into records the lookups use).
 
    Protection at load time does not keep these bytes for the rest of
    the run. A host can change or unmap foreign memory outside
@@ -1824,11 +1831,11 @@ Each PR is reported before it starts.
    those on import destinations at each use stay with their scheduled
    work above). PR 4b, implemented: the relocation rules
    (`Elf.File.dynRelocErrors`: no `R_X86_64_COPY`, `R_X86_64_JUMP_SLOT`
-   only for undefined names; `Elf.File.selfObjects` has no object of a
+   only for names the library does not define; `Elf.File.selfObjects` has no object of a
    shared object, so an `R_X86_64_64` naming the library's own object is
    not a bias relocation), every `JUMP_SLOT` slot on the `PT_GNU_RELRO`
-   pages and the loader metadata (lookup tables, `.dynamic`, the
-   initialiser and finaliser tables) there or in an initially read-only
+   pages and the loader metadata (lookup tables, `.dynamic`,
+   `PT_DYNAMIC`, the nonempty initialiser and finaliser tables) there or in an initially read-only
    segment (`ImageCheck.sharedLoadProblems`; every slot, the
    coordinator's ruling, so a layout that leaves a slot unprotected, as
    `-z norelro` does, is a recorded refusal, docs/COMPLETENESS.md), the initialiser and finaliser

@@ -1957,16 +1957,19 @@ facts it trusts, are recorded here for that statement.
   - **Protected slots and loader metadata**
     (`ImageCheck.sharedLoadProblems`): every `R_X86_64_JUMP_SLOT`
     field lies wholly on the pages the one `PT_GNU_RELRO` range
-    protects, so no write after protection changes the binding the
-    loader made (every slot, not only those of modelled calls: a
+    protects, so the page is read-only once relocation ends (the
+    `mprotect` fact below; that it stays so, and keeps its bytes, is the
+    ongoing premise below) (every slot, not only those of modelled calls: a
     restriction of the checker's profile, which `-z relro -z now` meets
     and a layout leaving a slot unprotected, as `-z norelro` does, does
     not, docs/COMPLETENESS.md). What the slot holds when protection
     starts is the loader's binding only if nothing changed it during
-    relocation, before the modelled start (a dependency's IFUNC resolver
-    runs then, for one): that is the "no call into our units before
-    relocation ends" condition of docs/design/CODE-MODELS.md,
-    section 10, one of the premises below. `.dynsym`, its string table,
+    relocation, before the modelled start. Two conditions of
+    docs/design/CODE-MODELS.md, section 10 (both PR 5's to state) cover
+    that: no call into our units before relocation ends, and the checked
+    pieces, filled slots, metadata and PLT bytes are preserved until the
+    modelled start (a dependency's IFUNC resolver runs during relocation
+    without calling us, and could change a filled slot). `.dynsym`, its string table,
     the hash tables, the version tables, the dynamic section and
     `PT_DYNAMIC` (whose `DT_SYMTAB` and `DT_STRTAB` glibc's lookups
     read), and the nonempty `DT_INIT_ARRAY` and `DT_FINI_ARRAY` tables
@@ -1978,9 +1981,11 @@ facts it trusts, are recorded here for that statement.
     the one `R_X86_64_RELATIVE` at it) are in executable sections
     outside our pieces: `ld.so` runs them outside any call in, so none
     is our code. Each of those tags and the two size tags occurs at most
-    once (`Elf.File.initFiniTags`; glibc reads the last), a table comes
-    with its size, a multiple of 8, inside one allocated section with
-    file contents and meeting none of our pieces. Not checked here: that they are GCC's CRT code, the
+    once (`Elf.File.initFiniTags`; glibc reads the last), and a table
+    comes with its size. A table of size 0 has no entry and passes; a
+    nonempty one has a size that is a multiple of 8, lies inside one
+    allocated section with file contents and meets none of our pieces.
+    Not checked here: that they are GCC's CRT code, the
     authenticated objects the driver links. That is PR 6's, with the link
     map (`link.shared.foreign`); until then the standalone check trusts
     the foreign code those tags name as the environment's.
@@ -2055,9 +2060,11 @@ facts it trusts, are recorded here for that statement.
   - the ongoing premise: from the modelled post-relocation state, each
     range the check relies on (the checked `JUMP_SLOT` slots, the lookup
     metadata, `.dynamic` and the initialiser and finaliser tables and
-    tags, the PLT entries a modelled call goes through) keeps its bytes,
-    its mapping and the access the loader's use needs through the
-    loader's last use of it; those ranges join what `Open.Private` and
+    tags, the PLT entries a modelled call goes through, and the foreign
+    initialiser and finaliser code those tags name) keeps its bytes, its
+    mapping and the access its use needs (read for the slots, tables
+    and tags, execute for the PLT entries and that code) through its
+    last use; those ranges join what `Open.Private` and
     `Open.Scribble` preserve, and are reserved against announcements
     (`C.EnvOps.alloc`, `Mem.EnvOps.alloc`); our pieces and the whole
     modelled stack keep their mappings and permissions throughout the

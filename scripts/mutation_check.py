@@ -17965,8 +17965,8 @@ MUTATIONS += [
 # its slots on the PT_GNU_RELRO pages, its loader metadata there or in an
 # initially read-only segment, and its initialiser and
 # finaliser targets (Target/ImageCheck.lean; docs/design/CODE-MODELS.md, section 10).
-# One mutation per rule. `Elf.File.BiasOk` (a Prop, which PieTransfer's proof
-# uses) has none: docs/design/MUTATIONS.md.
+# One mutation per rule, `Elf.File.BiasOk` (a Prop, which PieTransfer's proof
+# uses) included: ImageTests.shared_bias_ok decides it (docs/design/MUTATIONS.md).
 MUTATIONS += [
     dict(id='sb-copy',
          what='dynRelocErrors: an R_X86_64_COPY passes in a shared object',
@@ -18178,6 +18178,12 @@ MUTATIONS += [
          hunks=[('      if n == 0 then []\n      else if n % 8',
                  '      if false then []\n      else if n % 8')],
          test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-bias-ok',
+         what='BiasOk: a shared object\'s bias must be a multiple of loadAlign',
+         file=ELF,
+         hunks=[('  if f.isPie then β % f.biasAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0',
+                 '  if f.isPie then β % f.loadAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0')],
+         test=(IMGTESTS, 'shared_bias_ok')),
     dict(id='sb-init-wired',
          what="dynamicProblemsWith: a shared object's initialisers and finalisers are not checked",
          file=IMGCHECK,

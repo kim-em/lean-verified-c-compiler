@@ -1340,15 +1340,22 @@ acceptedso() {
   if checkso "$2" "$3" "${@:4}" 2>"$so/err"; then pass "shared object: $1"; return 0
   else fail "shared object: $1 must pass: $(head -3 "$so/err")"; return 1; fi
 }
-# `dyntagval SO NAME`: the hex value (no 0x, no leading zeros) of the
+# `dyntagval SO NAME`: the hex value (no 0x, no leading zeros, 0 kept) of the
 # dynamic tag readelf names (NAME), or a failed read.
 dyntagval() {
   local o; o=$(readelf -dW "$so/$1.so") || return 1
-  awk -v n="($2)" '$2 == n { v = $3; sub(/^0x0*/, "", v); print v; exit }' <<< "$o"
+  awk -v n="($2)" '$2 == n { v = $3; sub(/^0x0*/, "", v); if (v == "") v = "0"; print v; exit }' <<< "$o"
 }
-# `symhex SO NAME`: .symtab NAME's value without leading zeros, or a
-# failed or empty read.
-symhex() { local v; v=$(sohex "$1" "$2" .symtab) && [ -n "$v" ] || return 1; sed 's/^0*//' <<< "$v"; }
+# `symhex SO NAME`: .symtab NAME's value without leading zeros (0 kept),
+# or a failed or empty read.
+symhex() { local v; v=$(sohex "$1" "$2" .symtab) && [ -n "$v" ] || return 1; sed 's/^0*//; s/^$/0/' <<< "$v"; }
+# `sym_noexec SO NAME`: .symtab NAME is in a section without SHF_EXECINSTR.
+sym_noexec() {
+  local ndx st
+  ndx=$(readelf -sW "$so/$1.so" | awk -v n="$2" '!f && $8 == n && $7 ~ /^[0-9]+$/ { print $7; f = 1 }') && [ -n "$ndx" ] || return 1
+  st=$(readelf -SW "$so/$1.so" | sed -n "s/^ *\[ *$ndx\] *//p") && [ -n "$st" ] || return 1
+  ! awk '{ exit ($7 ~ /X/) ? 0 : 1 }' <<< "$st"
+}
 # `tag_at SO TAG SYM`: SO's dynamic tag TAG is SYM's address.
 tag_at() { local t v; t=$(dyntagval "$1" "$2") && v=$(symhex "$1" "$3") && [ -n "$t" ] && [ "$t" = "$v" ]; }
 if [ -e "$so/plain.so" ]; then
@@ -1372,8 +1379,7 @@ if [ -e "$so/plain.so" ]; then
     reject "shared object: DT_FINI at an export (-fini twice)" "DT_FINI: its target 0x$(symhex finitwice twice) is in our pieces" checkso finitwice lib
   fi
   if solink lib initdso $B -Wl,-init,__dso_handle && premise "initdso.so: DT_INIT at __dso_handle" tag_at initdso INIT __dso_handle \
-    && premise "initdso.so: __dso_handle in a non-executable section" \
-         test "$(sokind initdso __dso_handle .symtab | awk '{ print $3 }')" = .data.rel.ro; then
+    && premise "initdso.so: __dso_handle in a non-executable section" sym_noexec initdso __dso_handle; then
     reject "shared object: DT_INIT at CRT data (-init __dso_handle)" \
       "DT_INIT: its target 0x$(symhex initdso __dso_handle) is in no executable section" checkso initdso lib
   fi
@@ -1428,8 +1434,17 @@ dynsyms_has() { sosyms "$1" --dyn-syms "$so/$1.dyn" && grep -qE "$2" "$so/$1.dyn
 # `needs SO LIB`: SO.so has DT_NEEDED LIB.
 needs() { local o; o=$(readelf -dW "$so/$1.so") || return 1; grep -qF "Shared library: [$2]" <<< "$o"; }
 needs_not() { local o; o=$(readelf -dW "$so/$1.so") || return 1; ! grep -qF "Shared library: [$2]" <<< "$o"; }
-bindnow() { local o; o=$(readelf -dW "$so/$1.so") || return 1; grep -qE '\(FLAGS\) +BIND_NOW|\(FLAGS_1\) +Flags: NOW' <<< "$o"; }
-lazybind() { local o; o=$(readelf -dW "$so/$1.so") || return 1; ! grep -qE '\(FLAGS\) +BIND_NOW|\(FLAGS_1\) +Flags: NOW|\(BIND_NOW\)' <<< "$o"; }
+# `binding SO`: eager or lazy, from SO's DT_BIND_NOW, DF_BIND_NOW (in
+# DT_FLAGS) or DF_1_NOW (in DT_FLAGS_1), as the reader reads them.
+binding() {
+  local o; o=$(readelf -dW "$so/$1.so") || return 1
+  awk '$2 == "(BIND_NOW)" { e = 1 }
+       $2 == "(FLAGS)" { for (i = 3; i <= NF; i++) if ($i == "BIND_NOW") e = 1 }
+       $2 == "(FLAGS_1)" { for (i = 4; i <= NF; i++) if ($i == "NOW") e = 1 }
+       END { print (e ? "eager" : "lazy") }' <<< "$o"
+}
+bindnow() { [ "$(binding "$1")" = eager ]; }
+lazybind() { [ "$(binding "$1")" = lazy ]; }
 slot_for() { relocs "$1" && grep -qE "R_X86_64_JUMP_SLOT .* $2( |$)" "$so/$1.rel"; }
 undef_dep() { dynsyms_has "$1" 'NOTYPE +GLOBAL +DEFAULT +UND dep_inc$|FUNC +GLOBAL +DEFAULT +UND dep_inc$'; }
 if gcc -o "$so/host" "$so/host.c" 2>"$so/link-err"; then
@@ -1455,7 +1470,10 @@ if gcc -o "$so/host" "$so/host.c" 2>"$so/link-err"; then
       elif [[ $got == "dlopen: "*"undefined symbol: dep_inc"* ]]; then pass "shared object: an unresolved strong import fails at dlopen, not at the first call"
       else fail "shared object: loaded run of nodep.so: wrong failure: $got"; fi
     fi
-    if solink usedep nodeplazy $B -Wl,-z,lazy && premise "nodeplazy.so: lazy binding" lazybind nodeplazy; then
+    if solink usedep nodeplazy $B -Wl,-z,lazy && premise "nodeplazy.so: a JUMP_SLOT for dep_inc" slot_for nodeplazy dep_inc \
+      && premise "nodeplazy.so: dep_inc an undefined strong import" undef_dep nodeplazy \
+      && premise "nodeplazy.so: no DT_NEEDED libdep.so" needs_not nodeplazy libdep.so \
+      && premise "nodeplazy.so: lazy binding" lazybind nodeplazy; then
       if got=$(runso nodeplazy call_dep l5 0 2>&1) && [ -z "$got" ]; then pass "shared object: the same import linked -z lazy loads (the eager binding's control)"
       else fail "shared object: loaded run of nodeplazy.so must load: $got"; fi
     fi

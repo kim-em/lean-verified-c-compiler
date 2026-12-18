@@ -2267,6 +2267,8 @@ theorem shared_relocs : True := by
   run_tac expectEq ((sharedG).isShared, (sharedG).biasRelocs, (pieG).biasRelocs) (true, [], [(0x400180, 0x400184)])
   run_tac expectEq ((sharedG).selfObjects.size, (pieG).selfObjects.size) (0, 1)
   run_tac expectEq (dynErr (sharedF (dynRel := copy5))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  run_tac (expectEq (dynErr (sharedF (dynRel := { copy5 with type := 16 })))
+    (some (.dynReloc 8 0 "type 16 is not R_X86_64_64, _GLOB_DAT, _JUMP_SLOT or _RELATIVE (in a shared object)")))
   run_tac expectEq (dynErr (pieF)) none
   run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
@@ -2274,11 +2276,13 @@ theorem shared_relocs : True := by
   -- Name-wide: another entry of `.dynsym` defining the slot's name.
   run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
-  -- Each of the six tags, repeated with two different values.
+  -- Each of the six tags, repeated with two different values and with
+  -- the same value.
   run_tac do
     for t in [12, 13, 25, 26, 27, 28] do
-      expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (t, 0x400058)])))
-        (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+      for v in [0x400058, 0x400050] do
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
   run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(12, 0x400050), (13, 0x400050)]))) none
   run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(12, 0x400050), (12, 0x400050)]))) none
   trivial

@@ -1032,12 +1032,13 @@ def relroExecProblems (f : Elf.File) : List Problem :=
   redirect a call of ours after binding. This covers every slot, not only
   those of modelled calls: a restriction of the checker's profile, which a
   `-z relro -z now` link meets (docs/COMPLETENESS.md).
-* The ranges glibc reads again after relocation each lie in no writable
+* The loader metadata, the checker's protection policy, each lie in no writable
   loadable segment's pages (`Elf.Segment.pages`, of a nonempty segment)
   or wholly on the protected pages. A range in an initially read-only
   segment needs no `PT_GNU_RELRO`. These ranges are:
-  - the lookup tables: `.dynsym`, its string table, the hash tables and
-    the version tables;
+  - the lookup tables: `.dynsym`, its string table and the hash tables,
+    which glibc's lookups reread, and the version tables, which it
+    decodes once into the records the lookups use;
   - the dynamic section and `PT_DYNAMIC`, whose `DT_SYMTAB`, `DT_STRTAB`
     and other entries `do_lookup_x` and `dlclose` read;
   - the nonempty `DT_INIT_ARRAY` and `DT_FINI_ARRAY` tables, which

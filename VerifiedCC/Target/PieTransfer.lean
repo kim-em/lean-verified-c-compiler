@@ -14,7 +14,10 @@ reads a position-independent executable, or a shared object, at its link
 addresses. The kernel loads a PIE, and `ld.so` a shared object, at a
 bias `β` of its choosing (`Elf.File.BiasOk`: a multiple of
 `Elf.File.biasAlign`, a shared object's page), where the
-loader's memory is `Elf.dataByteAt` and `Elf.codeByteAt` (trusted,
+loader's memory is `Elf.dataByteAt` and `Elf.codeByteAt` outside the
+fields of the symbolic dynamic relocations (a `JUMP_SLOT` or `GLOB_DAT`
+the loader fills, `.dynamic` it adjusts: foreign data, whose contents
+`AtBias` does not state) (trusted,
 docs/TRUST.md, *Position-independent executables* and *Shared
 objects*), and the linked
 program the theorems are about is the model placed at its run-time
