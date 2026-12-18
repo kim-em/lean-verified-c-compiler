@@ -19,27 +19,20 @@ test's module, and reports
   setup error before the mutants run, see hunk_errors, which
   tests/mutation_check_test.py also runs on every mutation);
 * `COPYFAIL` the scratch copy could not be made of private files (see
-  copy_private);
-* `NOSPAN`   the named test's span cannot be determined (see decl_span;
-  normally refused as a setup error before the mutants run);
-* `NOTEST`   the file cannot be read, or a scan of it that completes finds
-  the named test declared nowhere (likewise normally a setup error).
+  copy_private).
 
 The copies never share files with the working tree or each other:
 symlinks (e.g. a `.lake/build` pointing at a shared cache) are copied
 through as real files, so no mutant's build writes outside its scratch
 directory; a dangling or cyclic symlink is refused (exit 2).
 
-A test's span (decl_span) runs from its declaration to the next line that
-starts a top-level command: any non-continuation line in column 0, or an
-indented line starting with a command-only keyword (Lean ignores
-indentation between commands). A named test that is missing, declared
-twice, or whose span contains an indented line that may or may not start
-a command (`open`, `set_option`, `/--`, `@[`, a modifier, `#`), whose file
-cannot be read or is not UTF-8, or whose file holds a form the scan
-refuses (see refused_form) or gets a span other than main's parser where
-the scan is unsure (see decl_span_lines) is a setup error (exit 2) before
-any mutant is built.
+A test's range is Lean's own: the range its module's .ilean records for
+the declaration (decl_range), read after the baseline build, and an
+error counts for the test if it starts inside that range, by line and
+column. A named test that is missing or declared twice, whose file
+cannot be read, or whose ilean is missing, malformed or of another
+version than ILEAN_VERSION is a setup error (exit 2) after the baseline
+build, before any mutant is built.
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -56,7 +49,7 @@ Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [-
 docs/design/MUTATIONS.md.
 """
 import fcntl
-import hashlib
+import json
 import os
 import re
 import shutil
@@ -6157,587 +6150,103 @@ def make_copy(dest):
         copy_private(lake, os.path.join(dest, ".lake"))
 
 
-# Declaration spans. Lean ignores indentation between commands, so a
-# declaration ends at the first later line, at top level (outside block
-# comments and string literals), that starts a command at any indentation:
-#
-# * a line in column 0 that is not a continuation of the declaration
-#   (CONTINUATION): whatever command it starts (theorem, opaque, #guard,
-#   @[...], a doc comment, macro, someFutureCommand, ...), so no list of
-#   commands is needed in column 0. The continuations in column 0 are the
-#   clauses of a declaration and closing brackets; a `--` comment or a
-#   plain `/-` comment continues the declaration too (a `/--` or `/-!`
-#   comment does not: it starts the next command);
-# * an indented line whose first token, after any `@[...]` attributes and
-#   modifiers, is a keyword that only starts a command (COMMAND): no term,
-#   tactic or declaration clause begins with one.
-#
-# * (twenty-fourth review) no list of commands can be complete (e.g.
-#   `register_option`, `add_decl_doc`, `run_cmd` were missing), so an
-#   indented line inside the span whose first token is shaped like a
-#   command keyword (WORD_SHAPED: ASCII lowercase letters and `_`,
-#   possibly ending in `!`, `?` or `%`; every command of Lean, its
-#   standard library and this project starts with such a word or with an
-#   AMBIGUOUS token, and the project declares no command syntax) is
-#   refused unless that word is a known term or tactic word (CONT_WORDS,
-#   none of which starts a command), or is followed on the line by an
-#   operator or closing bracket (FOLLOW_INFIX: `x = ...`, `h ▸ ...`,
-#   `lemma_name]`) or by `:=` (a `where` or structure-instance field),
-#   which no command keyword is followed by, so the line continues a term. A word not known is never assumed to continue the
-#   declaration: the span is refused (SpanError, NOSPAN) and the word must
-#   be added to CONT_WORDS (if it is not a command) by hand.
-#
-# A command starting in the middle of a line (after another token on the
-# same line) is not detected; the test files start every command on its
-# own line.
-#
-# A line is judged by its first token after any leading plain block
-# comments (first_token), as if that token began the line (review 23).
-#
-# An indented line whose first token may start either a command or part
-# of the declaration (AMBIGUOUS: `open ... in` and `set_option ... in` are
-# also tactics and terms, a `/--` doc comment, `@[...]` or a modifier may
-# begin a structure field, a `#guard`-like `#` command may also be a
-# tactic; `#[` is an array literal and is not ambiguous) is not decided: if
-# one occurs inside the span, the span is refused (SpanError), as is a
-# name declared more than once or a span running into a block comment
-# never closed. The test files are written so that
-# neither happens (tests/mutation_check_test.py).
-CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
-                          r"with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!])|deriving(?=[.'!?]))")
-# A line beginning with `deriving` (in column 0 or indented) is judged
-# alone: the commands `deriving instance` and `deriving noncomputable
-# instance`, with only spaces between the words, end the span; a clause
-# `deriving C, ...` in column 0 continues it (as on main: a class list
-# continued on the next column-0 line is not seen); an indented clause is
-# not decided and is refused (as on main); any other spelling (a comment,
-# a line break or whitespace other than spaces after `deriving` or
-# `noncomputable`) is refused.
-# The keyword boundaries are ASCII (a non-ASCII character after a
-# keyword, which may continue an identifier, is refused).
-DERIVING = re.compile(r"deriving(?![A-Za-z0-9_'!?.])")
-DERIVING_COMMAND = re.compile(r"deriving +(noncomputable +)?instance(?![A-Za-z0-9_'!?.])")
-MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
-NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
-ATTRS = r"(?:@\[[^\]]*\]\s*)*"
-COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
-                     r"local|scoped)\s+)*"
-                     r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
-                     r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
-                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
-                     r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
-                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
-AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputable|partial|unsafe|"
-                       r"nonrec|local|scoped)(?![\w'!?.])|/--|/-!|@\[|#[a-z_])")
-
-
-# The first token of an indented line and the first non-blank character
-# after it. The token is a maximal run of identifier characters: any other
-# character ends it, so a comment delimiter (`/-`, `--`) or an operator
-# directly after a word is not part of it (review 25: `run_cmd/- c -/`
-# was one unknown-shaped token, hence accepted).
-FIRST_WORD = re.compile(r"^\s+([\w'!?%#.]+)\s*(.?)")
-WORD_SHAPED = re.compile(r"#?[a-z_]+[!?%]?")
-FOLLOW_INFIX = set("=≠∧∨→↔≤≥<>∈∉▸+*∘])}⟩,?")
-# Words that start a term, a tactic or a clause, never a command. Keep
-# command keywords out (tests/mutation_check_test.py checks some).
-CONT_WORDS = frozenset("""
-    fun let have show suffices if then else match with do by at from calc return for
-    in unless where some none true false and or not nofun nomatch
-    simp simp_all simpa dsimp simp_arith cases rcases obtain refine refine' rw rwa
-    rewrite erw intro intros rintro exact exacts apply constructor decide native_decide
-    omega rfl subst subst_vars revert unfold induction case next all_goals any_goals
-    first try repeat iterate focus rotate_left rotate_right exfalso split by_cases
-    by_contra contradiction trivial assumption congr ext funext specialize generalize
-    change conv injection left right exists use skip done and_intros bv_decide grind
-    norm_cast push_cast clear rename_i show_term absurd calc_step nth_rewrite
-    truth subobject check c m stk h ha byte resolve run_tac replace
-    """.split())
+# Declaration ranges come from Lean itself. Building a module writes its
+# .ilean (under .lake/build/lib/lean/), whose "decls" map gives each
+# declaration's range as the elaborator recorded it (doc comment,
+# attributes, modifiers and any `deriving` clause included), in 0-based
+# lines and UTF-16 columns. The baseline build writes them for the
+# unmutated copy; no mutation touches a test file, so the ranges hold for
+# every mutant's build. The format is pinned (ILEAN_VERSION): an ilean of
+# another version is a setup error, so a toolchain bump fails loudly
+# rather than being misread.
+ILEAN_VERSION = 6
 
 
 class SpanError(Exception):
     pass
 
 
-def lex_state(line, depth, in_str, murky=False, ev=None):
-    """The (block-comment depth, inside a string literal, murky) after
-    LINE, given those before it. Nested `/- -/` comments, `--` line
-    comments, string literals with escapes (a quote toggles: neither
-    interpolation nor raw strings are lexed), and character literals such
-    as '"' (so that they open no string) are recognised, as by main's
-    parser before #411.
-
-    MURKY says whether the file so far may hold text that the quote
-    toggling misplaces: an escaped identifier `«`, a syntax quotation
-    `` `( `` or a `⟦` (`raw⟦...⟧`) anywhere (in comments and strings
-    too), or a `{` inside an
-    ordinary string as the toggling reads it (an interpolation), or a word
-    that declares syntax (SYNTAX_WORD: `notation`, `macro`, `elab`, ...)
-    anywhere, which may make a command's spelling a term or a command
-    unknown to the scan. In such a
-    file the span is refereed by main's parser (see decl_span_lines).
-    EV, if a dict (refused_form's), collects events on LINE: "live", the
-    index of each block comment opened on LINE (at any depth) and still
-    open at its end; "raws", the index of each `r`, `r#`, ... followed by a
-    quote outside comments and strings (a raw-string opener, or an
-    identifier ending in `r` before a string: either is refused);
-    "charq", the index of each `'"'` or `'\"'` whose reading (a character literal
-    or an identifier's apostrophe before a string) is uncertain (after
-    anything but a space or one of `( [ { , ; = ⟨`); "interp", the index
-    of each `/-`, `--`, `r#`, `'"'` or `'\"'`, or `r"` after no identifier character, inside an interpolated string (opened by
-    `name!"`: `s!"`, `m!"`, ...) within a `{...}` (text that, in an
-    interpolation, opens a comment or a raw string, or holds a quote). EV["brace"] carries
-    across lines the open interpolated string's `{` depth (None for an
-    ordinary string)."""
-    if ev is not None:
-        ev.update(live=[], raws=[], interp=[], charq=[])
-    i, n = 0, len(line)
-    while i < n:
-        c = line[i]
-        if in_str:
-            if c == "\\":
-                i += 2
-                continue
-            if ev is not None and ev.get("brace") and (
-                    line.startswith(("/-", "--", "r#"), i) or CHAR_QUOTE.match(line, i)
-                    or (line.startswith('r"', i) and not (i and (line[i - 1].isalnum() or line[i - 1] in "_'.!?")))):
-                ev["interp"].append(i)
-            if c == '"':
-                in_str = False
-            elif c == "{":
-                murky = True
-                if ev is not None and ev.get("brace") is not None:
-                    ev["brace"] += 1
-            elif c == "}" and ev is not None and ev.get("brace"):
-                ev["brace"] -= 1
-        elif depth > 0:
-            if line.startswith("/-", i):
-                if ev is not None:
-                    ev["live"].append(i)
-                depth += 1
-                i += 2
-                continue
-            if line.startswith("-/", i):
-                if ev is not None and ev["live"]:
-                    ev["live"].pop()
-                depth -= 1
-                i += 2
-                continue
-        elif line.startswith("--", i):
-            break
-        elif line.startswith("/-", i):
-            if ev is not None:
-                ev["live"].append(i)
-            depth += 1
-            # a doc comment's opener `/--` or `/-!` is three characters:
-            # in `/--/` the last two do not close it
-            i += 3 if line.startswith(("/--", "/-!"), i) else 2
-            continue
-        elif c == '"':
-            in_str = True
-            if ev is not None:  # an interpolated string: `s!"`, `m!"`, ...
-                ev["brace"] = 0 if i and line[i - 1] == "!" and re.search(r"[A-Za-z_][\w'.]*!$", line[:i]) else None
-        elif (c == "'" and ev is not None and i and CHAR_QUOTE.match(line, i)
-              and line[i - 1] not in " \t([{,;=⟨"):
-            # `'"'` after anything but a space or an opening bracket: a
-            # character literal (`!'"'`, `²'"'` after a prefix notation) or
-            # an identifier's apostrophe (`get!'`, `f℀'`, `x'`) before a
-            # string; the toggling cannot tell
-            ev["charq"].append(i)
-            if line[i - 1].isalnum() or line[i - 1] in "_'!?":  # as main toggles it
-                i += 1
-                continue
-            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
-            i += m.end()
-            continue
-        elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
-            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
-            if m:
-                i += m.end()
-                continue
-        elif c == "r" and ev is not None and RAW_OPENER.match(line, i):
-            ev["raws"].append(i)
-        i += 1
-    return depth, in_str, murky or "\u00ab" in line or "`(" in line or "\u27e6" in line or (ev is None and bool(SYNTAX_WORD.search(line)))
+def ilean_path(base, tfile):
+    """The .ilean that building TFILE's module writes in the tree BASE."""
+    return os.path.join(base, ".lake", "build", "lib", "lean", *module_of(tfile).split(".")) + ".ilean"
 
 
-RAW_OPENER = re.compile(r'r#*"')
-CHAR_QUOTE = re.compile(r"'\\?\"'")
+def code_point_column(text, units):
+    """The code-point column (as Lean's messages count) of UTF-16 column
+    UNITS (as the ilean counts) in the line TEXT."""
+    n = 0
+    for i, ch in enumerate(text):
+        if n == units:
+            return i
+        n += 2 if ord(ch) > 0xFFFF else 1
+    if n == units:
+        return len(text)
+    raise SpanError(f"UTF-16 column {units} is not a character boundary of its line")
 
 
-# A word that declares notation or syntax, or may register it (see
-# lex_state), anywhere, with no left boundary: a word glued to a
-# literal (`0notation`, `'x'syntax`) or a qualified name's component
-# (`Lean.Parser.parserExtension`) counts, as may a longer word
-# (`denotation`: a false alarm costs only a refusal where the scans
-# differ).
-SYNTAX_WORD = re.compile(r"(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
-                         r"elab(?:_rules)?|declare_syntax_cat|_elab|[a-z_]_parser|binder_predicate|"
-                         r"run_cmd|run_elab|run_meta|run_tac|#eval!?|parserExtension|Parser)"
-                         r"(?![\w'!?])")
-
-
-# A raw string with hashes, anywhere in a file's text (comments and
-# strings included, where the quote toggling may have put it).
-RAW_TEXT = re.compile(r'r#+"')
-
-
-def refused_form(lines):
-    """The first form in LINES that the span parser refuses rather than
-    lexes, as (line number, description), or None. The forms: a raw
-    string literal (an `r"`, `r#"`, ... outside comments and strings,
-    whatever precedes the `r`, or an `r#"`, `r##"`, ... anywhere); a block
-    comment still open at the end of the line where it opened, after a
-    token on that line or on a line that began inside a comment or string
-    (at any depth; closed on a later line, it may hide or expose a
-    command: `trivial /- c` then `-/ theorem u`); a `'"'` or `'\"'` whose reading as a character literal is uncertain
-    (after anything but a space or an opening bracket, a comma, a
-    semicolon or `=`); a `/-`, `--`, `r#`, `'"'`, `'\"'` or non-identifier `r"`
-    inside an interpolated string's `{...}` (a conservative text trigger, see
-    lex_state; best effort, #417). The line is the earliest that holds
-    one; on that line the checks run in this order: the `r#"` text, a
-    raw opener in code, the uncertain `'"'`, the interpolation text, a
-    comment left open. Under the
-    accidental threat model a form refused is a loud setup error; no test
-    file uses any (#411, ruling C)."""
-    depth, in_str, ev = 0, False, {}
-    for i, l in enumerate(lines):
-        m = RAW_TEXT.search(l)
-        if m:
-            return i + 1, f'the text `{m.group()}` (a raw string opener, whether in code, a comment or a string)'
-        d0, s0 = depth, in_str
-        depth, in_str, _ = lex_state(l, depth, in_str, False, ev)
-        if ev["raws"]:
-            return i + 1, 'a raw string literal (`r"..."`) or an identifier ending in `r` before a string'
-        if ev["charq"]:
-            j = ev["charq"][0]
-            q = CHAR_QUOTE.match(l, j).group()
-            return i + 1, (f"a `{q}` after {l[j - 1]!r} (not a space or an opening bracket), which may "
-                           f"be a character literal or an identifier's apostrophe before a string")
-        if ev["interp"]:
-            return i + 1, ("a `/-`, `--`, `r\"`, `r#` or quote character literal (`'\"'`, `'\\\"'`) "
-                           "inside an interpolated string's `{...}` "
-                           "(a conservative text trigger: there it may open a comment or a raw string, "
-                           "or hold a quote, that the quote toggling does not see)")
-        live = ev["live"]
-        if live and (d0 > 0 or s0):
-            return i + 1, ("a block comment opened on a line that began inside a comment or string, "
-                           "and still open at the end of that line")
-        if live:
-            pos, _ = first_token(l, 0)
-            if pos is not None and pos < live[-1]:  # any live opener after the first token
-                return i + 1, "a block comment opened after a token and still open at the end of its line"
-    return None
-
-
-def first_token(line, depth):
-    """Skip, from the start of LINE (inside DEPTH open block comments), the
-    rest of those comments, whitespace and any further plain `/- -/`
-    comments (nested, possibly several; a `/--` or `/-!` doc comment is a
-    token). Returns (index of the first token or None, depth at that point
-    or at the end of LINE)."""
-    i, n = 0, len(line)
-    while i < n:
-        if depth > 0:
-            if line.startswith("/-", i):
-                depth, i = depth + 1, i + 2
-            elif line.startswith("-/", i):
-                depth, i = depth - 1, i + 2
-            else:
-                i += 1
-        elif line[i] in " \t":
-            i += 1
-        elif line.startswith("/-", i) and not line.startswith(("/--", "/-!"), i):
-            depth, i = 1, i + 2
-        else:
-            return i, depth
-    return None, depth
-
-
-def unknown_word(eff):
-    """The first token of the indented line EFF if it is shaped like a
-    command keyword, is not a known term or tactic word and is not
-    followed by an operator or closing bracket; otherwise None."""
-    m = FIRST_WORD.match(eff)
-    if not m or not WORD_SHAPED.fullmatch(m.group(1)):
-        return None
-    if m.group(1) in CONT_WORDS or m.group(2) in FOLLOW_INFIX:
-        return None
-    if eff[m.start(2):].startswith(":="):  # a `where` or structure-instance field
-        return None
-    return m.group(1)
-
-
-# Main's span parser before #411, verbatim but for the names (`_MAIN_`,
-# `_main_`): the referee for files whose text the quote toggling may
-# misplace (see decl_span_lines). It shares MODIFIERS, NAMED, ATTRS,
-# AMBIGUOUS, FIRST_WORD, WORD_SHAPED, FOLLOW_INFIX, CONT_WORDS and
-# first_token, unchanged by #411. #417 replaces both with Lean's parser.
-_MAIN_CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
-                          r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
-_MAIN_COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
-                     r"local|scoped)\s+)*"
-                     r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
-                     r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
-                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
-                     r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
-                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
-
-
-def _main_lex_state(line, depth, in_str):
-    """The (block-comment depth, inside a string literal) after LINE, given
-    those before it. Nested `/- -/` comments, `--` line comments, string
-    literals with escapes, and character literals such as '"' (so that
-    they open no string) are recognised."""
-    i, n = 0, len(line)
-    while i < n:
-        c = line[i]
-        if in_str:
-            if c == "\\":
-                i += 2
-                continue
-            if c == '"':
-                in_str = False
-        elif depth > 0:
-            if line.startswith("/-", i):
-                depth += 1
-                i += 2
-                continue
-            if line.startswith("-/", i):
-                depth -= 1
-                i += 2
-                continue
-        elif line.startswith("--", i):
-            break
-        elif line.startswith("/-", i):
-            depth += 1
-            i += 2
-            continue
-        elif c == '"':
-            in_str = True
-        elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
-            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
-            if m:
-                i += m.end()
-                continue
-        i += 1
-    return depth, in_str
-
-
-def _main_unknown_word(eff):
-    """The first token of the indented line EFF if it is shaped like a
-    command keyword, is not a known term or tactic word and is not
-    followed by an operator or closing bracket; otherwise None."""
-    m = FIRST_WORD.match(eff)
-    if not m or not WORD_SHAPED.fullmatch(m.group(1)):
-        return None
-    if m.group(1) in CONT_WORDS or m.group(2) in FOLLOW_INFIX:
-        return None
-    if eff[m.start(2):].startswith(":="):  # a `where` or structure-instance field
-        return None
-    return m.group(1)
-
-
-def _main_decl_span_lines(lines, name):
-    """The 1-based line range [start, end) of top-level declaration `name`
-    in LINES (see _MAIN_CONTINUATION, _MAIN_COMMAND), or None if there is none. Raises
-    SpanError if `name` is declared more than once, an AMBIGUOUS line
-    occurs inside its span, or the span runs into a block comment that is
-    never closed. A line that begins with plain block comments is judged
-    by its first token after them (review 23: `/- c -/ opaque o` starts a
-    command), as if that token began the line: in column 0 if the line (or
-    the line where the comments began) does, indented otherwise."""
-    pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
-                     + re.escape(name) + r"(?![\w'!?.])")
-    depth, in_str, span, start = 0, False, None, None
-    # Column mode ("0" or "indent") of a leading comment still open at the
-    # end of the previous line, whose first token is still to come.
-    pending = None
-    for i, l in enumerate(lines):
-        eff = None  # the line as judged, or None (nothing to judge)
-        if depth == 0 and not in_str:
-            pos, d = first_token(l, 0)
-            col0 = l[:1] not in ("", " ", "\t")
-            if pos is None:
-                pending = ("0" if col0 else "indent") if d > 0 else None
-            elif pos == 0 or not l[:pos].strip():
-                eff = l
-            else:
-                eff = l[pos:] if col0 else " " + l[pos:]
-        elif pending is not None and not in_str:
-            pos, d = first_token(l, depth)
-            if pos is not None:
-                eff = l[pos:] if pending == "0" else " " + l[pos:]
-                pending = None
-            elif d == 0:
-                pending = None
-        if eff is not None and pat.match(eff):
-            if span is not None or start is not None:
-                raise SpanError(f"{name} is declared more than once (lines "
-                                f"{(span or (start + 1,))[0]} and {i + 1})")
-            start = i
-        elif start is not None and eff is not None:
-            if (eff[:1] not in ("", " ", "\t") and not _MAIN_CONTINUATION.match(eff)) or _MAIN_COMMAND.match(eff):
-                span, start = (start + 1, i + 1), None
-            elif AMBIGUOUS.match(eff):
-                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
-                                f"command; cannot determine where {name} ends")
-            elif _main_unknown_word(eff):
-                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} starts with "
-                                f"{_main_unknown_word(eff)!r}, which may start a command and is not a "
-                                f"known term or tactic word (CONT_WORDS); cannot determine "
-                                f"where {name} ends")
-        depth, in_str = _main_lex_state(l, depth, in_str)
-    if start is not None:
-        if depth > 0 or in_str:
-            raise SpanError(f"{name} runs into an unterminated block comment or string at the "
-                            f"end of the file; cannot determine where {name} ends")
-        span = (start + 1, len(lines) + 1)
-    return span
-
-
-_REFUSED_FORMS = {}  # refused_form's result by the SHA-256 of a file's text
-
-
-def decl_span_lines(lines, name):
-    """The 1-based line range [start, end) of top-level declaration `name`
-    in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
-    SpanError if `name` is declared more than once, an AMBIGUOUS line
-    occurs inside its span, or the span runs into a block comment that is
-    never closed. A line that begins with plain block comments is judged
-    by its first token after them (review 23: `/- c -/ opaque o` starts a
-    command), as if that token began the line: in column 0 if the line (or
-    the line where the comments began) does, indented otherwise.
-
-    A file holding a form the scan refuses rather than lexes (see
-    refused_form, which lists them: a raw string, a block comment still
-    open at the end of its line after a token or on a line that began
-    inside a comment or string, a `'"'` or `'\"'` whose reading is uncertain, a
-    comment or raw-string opener or a quote character (`'"'`, `'\"'`) in an
-    interpolation's `{...}`) gives a
-    SpanError for every name. Main's
-    parser before #411 (`_main_decl_span_lines`) referees the rest: its
-    refusal of a duplicate declaration stands, and in a file whose text
-    the quote toggling may misplace, or with syntax the scan does not
-    know (see lex_state: an escaped identifier, a syntax quotation, an
-    interpolation, a syntax declaration), a result other than its result
-    is refused. So the `deriving` rules give a span of their own only in
-    files the toggling reads as Lean does, with Lean's own syntax."""
-    key = hashlib.sha256("\n".join(lines).encode("utf-8", "surrogatepass")).digest()
-    if key not in _REFUSED_FORMS:  # reused once published (not locked: concurrent first queries may both scan)
-        _REFUSED_FORMS[key] = refused_form(lines)
-    form = _REFUSED_FORMS[key]
-    if form is not None:
-        raise SpanError(f"line {form[0]} has {form[1]}, which the span parser refuses rather than "
-                        f"lexes (#411); no span in this file is determined, {name}'s included")
+def decl_range(base, tfile, name):
+    """The range ((line, column), (line, column)) of the declaration NAME
+    (its last name components, any namespace or private prefix before
+    them) in the test file TFILE of the built tree BASE, from its
+    module's ilean: 1-based lines and 0-based code-point columns, as
+    Lean's messages give them; None if no declaration has that name.
+    SpanError if the ilean is missing, unreadable, of another version or
+    module, has no `decls`, or has more than one declaration of the name."""
+    path = ilean_path(base, tfile)
+    rel = os.path.relpath(path, base)
     try:
-        main = ("span", _main_decl_span_lines(lines, name))
-    except SpanError as e:
-        if str(e).startswith(f"{name} is declared more than once (lines "):  # not quoted source text
-            raise
-        main = ("refused", e)
-    murky, span = _head_span_lines(lines, name)  # raises SpanError when refused
-    if murky and main != ("span", span):
-        raise SpanError(f"the file holds text the span parser's quote toggling may misplace, or "
-                        f"syntax the scan does not know (an escaped identifier, a syntax "
-                        f"quotation, an interpolation or a syntax declaration), and #411's scan "
-                        f"gives {name} another span than main's parser "
-                        f"({span} against {main[1] if main[0] == 'span' else 'a refusal'}); cannot "
-                        f"determine where {name} ends")
-    return span
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:  # ValueError: not UTF-8 or not JSON
+        raise SpanError(f"{rel} cannot be read ({getattr(e, 'strerror', None) or e})")
+    if not isinstance(data, dict) or data.get("version") != ILEAN_VERSION:
+        v = data.get("version") if isinstance(data, dict) else None
+        raise SpanError(f"{rel} has ilean version {v!r}, not {ILEAN_VERSION}: the toolchain's format changed, "
+                        f"so decl_range must be checked against it (ILEAN_VERSION)")
+    mod = module_of(tfile)
+    if data.get("module") != mod:
+        raise SpanError(f"{rel} is the ilean of module {data.get('module')!r}, not {mod}")
+    decls = data.get("decls")
+    if not isinstance(decls, dict):
+        raise SpanError(f"{rel} has no declaration ranges (`decls`)")
+    # A private name is `_private.<module>.<n>.<name as declared>`, so it
+    # also ends in `.<name>`.
+    hits = [(full, r) for full, r in decls.items() if full == name or full.endswith("." + name)]
+    if not hits:
+        return None
+    if len(hits) > 1:
+        raise SpanError(f"{name} is declared more than once ({', '.join(sorted(h for h, _ in hits))})")
+    full, r = hits[0]
+    if not (isinstance(r, list) and len(r) >= 4
+            and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in r[:4])
+            and (r[0], r[1]) <= (r[2], r[3])):
+        raise SpanError(f"{rel}: the range of {full} is malformed ({r!r})")
+    with open(os.path.join(base, tfile), encoding="utf-8", newline="") as f:
+        lines = f.read().replace("\r\n", "\n").split("\n")  # Lean's lines: a lone CR is no break
+    if r[2] >= len(lines):
+        raise SpanError(f"{rel}: the range of {full} ends past the end of {tfile}")
+    return ((r[0] + 1, code_point_column(lines[r[0]], r[1])), (r[2] + 1, code_point_column(lines[r[2]], r[3])))
 
 
-def _head_span_lines(lines, name):
-    """(murky, span) for decl_span_lines: the scan with #411's `deriving`
-    rules, and whether the file holds text the quote toggling may
-    misplace."""
-    pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
-                     + re.escape(name) + r"(?![\w'!?.])")
-    depth, in_str, span, start = 0, False, None, None
-    # Column mode ("0" or "indent") of a leading comment still open at the
-    # end of the previous line, whose first token is still to come.
-    pending = None
-    murky = False  # see lex_state
-    for i, l in enumerate(lines):
-        eff = None  # the line as judged, or None (nothing to judge)
-        if depth == 0 and not in_str:
-            pos, d = first_token(l, 0)
-            col0 = l[:1] not in ("", " ", "\t")
-            if pos is None:
-                pending = ("0" if col0 else "indent") if d > 0 else None
-            elif pos == 0 or not l[:pos].strip():
-                eff = l
-            else:
-                eff = l[pos:] if col0 else " " + l[pos:]
-        elif pending is not None and not in_str:
-            pos, d = first_token(l, depth)
-            if pos is not None:
-                eff = l[pos:] if pending == "0" else " " + l[pos:]
-                pending = None
-            elif d == 0:
-                pending = None
-        if eff is not None and pat.match(eff):
-            if span is not None or start is not None:
-                raise SpanError(f"{name} is declared more than once (lines "
-                                f"{(span or (start + 1,))[0]} and {i + 1})")
-            start = i
-        elif start is not None and eff is not None:
-            tok = eff.lstrip()
-            if DERIVING.match(tok):
-                dc = DERIVING_COMMAND.match(tok)
-                if re.match(r"deriving[^\x00-\x7f]", tok) or (dc and re.match(r"[^\x00-\x7f]", tok[dc.end():])):
-                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has a non-ASCII "
-                                    f"character next to a `deriving` keyword, which may continue "
-                                    f"an identifier; cannot determine where {name} ends")
-                if re.match(r"deriving(?: +noncomputable(?![A-Za-z0-9_'!?.]))? *[^\S ]", tok):
-                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has whitespace "
-                                    f"other than spaces after a `deriving` keyword; cannot "
-                                    f"determine where {name} ends")
-                if dc:
-                    span, start = (start + 1, i + 1), None
-                elif eff[:1] not in ("", " ", "\t") and not re.match(
-                        r"deriving *(?:$|/-|--)|deriving +noncomputable(?![A-Za-z0-9_'!?.])|deriving +instance(?![A-Za-z0-9_])", tok):
-                    pass  # a column-0 clause continues the span, as on main
-                elif re.match(r"deriving *(?:$|/-|--)|deriving +noncomputable *(?:$|/-|--)", tok):
-                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has a comment or a "
-                                    f"line break after a `deriving` keyword, so it is neither of the "
-                                    f"two command spellings nor a clause; cannot determine where "
-                                    f"{name} ends")
-                elif eff[:1] in (" ", "\t"):
-                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} is an indented "
-                                    f"`deriving` line other than `deriving instance` or `deriving "
-                                    f"noncomputable instance`: an indented clause is not "
-                                    f"supported (as on main); cannot determine where {name} ends")
-                else:
-                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} begins with "
-                                    f"`deriving` not followed on the line by `instance` or "
-                                    f"`noncomputable instance` after spaces, nor by a class; "
-                                    f"cannot determine where {name} ends")
-            elif (eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff):
-                span, start = (start + 1, i + 1), None
-            elif AMBIGUOUS.match(eff):
-                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
-                                f"command; cannot determine where {name} ends")
-            elif unknown_word(eff):
-                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} starts with "
-                                f"{unknown_word(eff)!r}, which may start a command and is not a "
-                                f"known term or tactic word (CONT_WORDS); cannot determine "
-                                f"where {name} ends")
-        depth, in_str, murky = lex_state(l, depth, in_str, murky)
-    if start is not None:
-        if depth > 0 or in_str:
-            raise SpanError(f"{name} runs into an unterminated block comment or string at the "
-                            f"end of the file; cannot determine where {name} ends")
-        span = (start + 1, len(lines) + 1)
-    return murky, span
-
-
-def decl_span(path, name):
-    """The 1-based line range [start, end) of top-level declaration `name`.
-    Lines are Lean's: a line ends at LF (CRLF counts as one break), not at
-    a lone CR, on which Python's newline translation would also split."""
-    with open(path, encoding="utf-8", newline="") as f:
-        return decl_span_lines(f.read().replace("\r\n", "\n").split("\n"), name)
+def test_ranges(base, muts):
+    """The named tests' ranges in the built unmutated copy BASE, by
+    (file, name), and the setup errors: a test missing, declared twice or
+    whose ilean cannot be used."""
+    ranges, bad = {}, []
+    for tfile, tdecl in sorted({m["test"] for m in muts}):
+        try:
+            r = decl_range(base, tfile, tdecl)
+        except SpanError as e:
+            bad.append(f"{tfile}: {e}")
+            continue
+        except (OSError, UnicodeDecodeError) as e:
+            bad.append(f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})")
+            continue
+        if r is None:
+            bad.append(f"no declaration {tdecl} in {tfile}")
+        else:
+            ranges[(tfile, tdecl)] = r
+    return ranges, bad
 
 
 def in_package(file):
@@ -6926,50 +6435,29 @@ def pinned_source(pins, skipped, unpinned, copied=None):
 
 
 def setup_errors(base, muts, built):
-    """The setup errors before the baseline build (`built` false: the
-    hunks outside packages, and the named tests' spans) or after it
-    (`built` true: the packages' hunks, at the pin the build checked
-    out, every target required: `check` opens it)."""
+    """The hunks' setup errors before the baseline build (`built` false:
+    the hunks outside packages) or after it (`built` true: the packages'
+    hunks, at the pin the build checked out, every target required:
+    `check` opens it). The named tests' ranges are checked after the
+    build too (test_ranges), since they come from its ileans."""
     if built:
         return hunk_errors(base, [m for m in muts if in_package(m["file"])], require_packages=True)
-    return hunk_errors(base, [m for m in muts if not in_package(m["file"])]) + test_span_errors(base, muts)
-
-
-def test_span_errors(base, muts):
-    """The named tests (in the unmutated copy BASE) that are missing or
-    whose span cannot be determined (SpanError)."""
-    bad = []
-    for tfile, tdecl in sorted({m["test"] for m in muts}):
-        try:
-            if decl_span(os.path.join(base, tfile), tdecl) is None:
-                bad.append(f"no declaration {tdecl} in {tfile}")
-        except SpanError as e:
-            bad.append(f"{tfile}: {e}")
-        except (OSError, UnicodeDecodeError) as e:
-            bad.append(f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})")
-    return bad
+    return hunk_errors(base, [m for m in muts if not in_package(m["file"])])
 
 
 ERR = re.compile(r"^error: (?:\./)?(\S+?\.lean):(\d+):(\d+):")
 
 
-def classify(scratch, m, rc, out):
+def classify(rng, m, rc, out):
+    """KILLED if an error in the named test's file starts inside its range
+    RNG (decl_range, from the baseline build); an error in any other file
+    never counts for the test, as before #417."""
     tfile, tdecl = m["test"]
-    try:
-        span = decl_span(os.path.join(scratch, tfile), tdecl)
-    except SpanError as e:
-        return "NOSPAN", f"{tfile}: {e}"
-    except (OSError, UnicodeDecodeError) as e:
-        return "NOTEST", f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})"
-    if span is None:
-        return "NOTEST", f"no declaration {tdecl} in {tfile}"
-    errs = []
+    start, end = rng
     for line in out.split("\n"):
         g = ERR.match(line)
-        if g:
-            errs.append((g.group(1), int(g.group(2))))
-    if any(f == tfile and span[0] <= l < span[1] for f, l in errs):
-        return "KILLED", f"{tfile}:{span[0]} {tdecl}"
+        if g and g.group(1) == tfile and start <= (int(g.group(2)), int(g.group(3))) <= end:
+            return "KILLED", f"{tfile}:{start[0]} {tdecl}"
     if rc != 0:
         return "ELSEWHERE", first_errors(out, 3)
     return "SURVIVED", ""
@@ -6991,7 +6479,7 @@ def first_errors(out, n=2):
     return ", ".join(errs[:n]) or "(no located error)"
 
 
-def check(base, work, m, keep, full):
+def check(base, work, m, keep, full, rng):
     t0 = time.time()
     scratch = os.path.join(work, m["id"])
     try:
@@ -7005,7 +6493,7 @@ def check(base, work, m, keep, full):
         rc, out = run(["lake", "build", module_of(m["test"][0])], scratch)
         with open(os.path.join(work, m["id"] + ".log"), "w", encoding="utf-8") as f:
             f.write(out)
-        st, info = classify(scratch, m, rc, out)
+        st, info = classify(rng, m, rc, out)
         if full:
             rc2, out2 = run(["lake", "build"], scratch)
             with open(os.path.join(work, m["id"] + ".full.log"), "w", encoding="utf-8") as f:
@@ -7735,13 +7223,15 @@ def main(argv):
             print("BASELINE FAIL: the unmutated copy does not build the test modules")
             return 1
         bad = setup_errors(base, muts, built=True)
+        ranges, rbad = test_ranges(base, muts)
+        bad += rbad
         if bad:
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
             return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
         with ThreadPoolExecutor(max_workers=jobs) as ex:
-            results = list(ex.map(lambda m: check(base, work, m, keep, full), muts))
+            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]]), muts))
         print()
         print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
         for m, st, info, dt in results:
