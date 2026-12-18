@@ -2461,6 +2461,15 @@ printf '#if __has_attribute(noinit)\n#endif\n__attribute__((constructor)) static
 if "$cc" -fsyntax-only "$out/pa-ctor.c" 2>"$out/s1.err"; then fail "intake: pa-ctor.c must be refused"
 else [ "$(pa_codes)" = "[unsupported.attribute] [unsupported.attribute] " ] && [ "$(pa_verdict "$out/pa-ctor.c")" = "rejected by lean-c-frontend" ] \
   && pass "intake: the frontend's two errors (an unsupported constructor and destructor) are the only refusal reasons, without a recorded query's" || fail "intake: pa-ctor.c: $(head -3 "$out/s1.err")"; fi
+# A frontend error with no program (#error; a parse error): it alone is reported, not the recorded query.
+printf '#if __has_attribute(noinit)\n#endif\n#error stop\nint main(void) { return 0; }\n' > "$out/pa-err1.c"
+printf '#if __has_attribute(noinit)\n#endif\nint y = ;\nint main(void) { return 0; }\n' > "$out/pa-err2.c"
+for t in "pa-err1:[cpp.error] " "pa-err2:[parse.expected-expression] "; do
+  f=${t%%:*}
+  if "$cc" -fsyntax-only "$out/$f.c" 2>"$out/s1.err"; then fail "intake: $f.c must be refused"
+  else [ "$(pa_codes)" = "${t#*:}" ] && [ "$(pa_verdict "$out/$f.c")" = "rejected by lean-c-frontend" ] \
+    && pass "intake: $f.c: the frontend error alone, without a recorded query's" || fail "intake: $f.c: $(head -3 "$out/s1.err")"; fi
+done
 # Attribute feature queries on the refused attributes are refused (a
 # guard could otherwise select, under the built-in preprocessor, a branch
 # GCC does not), each with the query named; a plain __has_attribute the

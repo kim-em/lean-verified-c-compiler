@@ -68,8 +68,10 @@ their arguments, so an argument that happens to spell one
 (`aligned(sizeof (retain))`) is not refused. A group inside the
 arguments of another is found too, except inside the arguments of a
 C23 attribute that the parser keeps as unparsed tokens (one neither
-under `gnu` nor the standard `deprecated` or `nodiscard`), which GCC
-ignores with its arguments. The refusals of written attributes are reported in the order of
+under `gnu` nor the standard `deprecated` or `nodiscard`): the frontend
+keeps those tokens unparsed (GCC ignores an unknown vendor attribute,
+such as `vendor::note(...)`, with its arguments, and rejects some
+standard ones given arguments, such as `maybe_unused(...)`). The refusals of written attributes are reported in the order of
 the preprocessed tokens (the refusals of queries follow them) (after macro replacement, which can reorder
 them).
 
@@ -154,8 +156,10 @@ def kindAt (toks : Array Token) (i : Nat) : TokKind :=
   | some t => t.kind
   | none => .eof
 
-/-- The index just past the balanced group of `(`, `[` and `{` that
-opens at `j` (`d` the depth already open), or of the end of the tokens. -/
+/-- Scanning from `j` with `d` delimiters (`(`, `[`, `{`) already open,
+the index just past the delimiter that brings the depth to zero (for
+`d = 0`, just past the balanced group that opens at `j`), or the end of
+the tokens. -/
 def groupEnd (toks : Array Token) (j d : Nat) : Nat :=
   if h : j < toks.size then
     match toks[j].kind with

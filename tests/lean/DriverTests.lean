@@ -1156,6 +1156,8 @@ theorem placement_attrs_pragmas : True := by
   run_tac expectEq (placementLines "int x __attribute__\n#pragma clang diagnostic push\n((noinit));\nint y __attribute__(\n#pragma foo\n(retain));") [(3, "noinit"), (6, "retain")]
   run_tac expectEq (placementLines "int x __attribute__((unused,\n#pragma foo\npersistent)) = 1;") [(3, "persistent")]
   run_tac expectEq (placementLines "int *\n#pragma bogus\n__attribute__((section(\".bank\"))) x;") [(3, "section")]
+  -- Braces and brackets in an earlier entry's arguments are balanced (a compound literal).
+  run_tac expectEq (placementLines "int x __attribute__((review_unknown(sizeof((int[2]){0})), retain));") [(1, "retain")]
   run_tac expectEq (placementLines "[\n#pragma foo\n[gnu\n#pragma foo\n::\n#pragma foo\nretain]] int x;" (c23 := true)) [(7, "retain")]
   trivial
 
@@ -1168,13 +1170,13 @@ elaborated effects (`[slice.attribute]`, `[slice.global]`,
 neither `aligned` nor the function hints after `*`. -/
 theorem placement_attrs_pointer : True := by
   run_tac expectEq (placementLines "int * __attribute__((section(\".b\"))) x;\nint * const __attribute__((aligned(8))) volatile __attribute__((used, __common__)) y;\nint *z __attribute__((section(\".b\"), nocommon));\nint a = 2 * (int)sizeof (int __attribute__((used)));") [(1, "section"), (2, "used"), (2, "common")]
-  run_tac expectEq (placementLines "int * __attribute__((nocommon)) a;\nint * restrict __attribute__((section(\".b\"))) b;\nint * _Atomic __attribute__((used)) c;\nint * __attribute__((section(\".b\"))) *d;\nint ** __attribute__((section(\".b\"))) e;") [(1, "nocommon"), (2, "section"), (3, "used"), (4, "section"), (5, "section")]
+  run_tac expectEq (placementLines "int * __attribute__((aligned(sizeof(int[2])))) __attribute__((section(\".bank\"))) a0;\nint * __attribute__((nocommon)) a;\nint * restrict __attribute__((section(\".b\"))) b;\nint * _Atomic __attribute__((used)) c;\nint * __attribute__((section(\".b\"))) *d;\nint ** __attribute__((section(\".b\"))) e;") [(1, "section"), (2, "nocommon"), (3, "section"), (4, "used"), (5, "section"), (6, "section")]
   run_tac expectEq (placementLines "int * __attribute__((weak)) a;\nint *y; extern int * __attribute__((alias(\"y\"))) b;\nint * __attribute__((visibility(\"hidden\"), tls_model(\"local-exec\"))) c;\nextern inline int * __attribute__((gnu_inline, noinline, always_inline, noreturn)) d(void);\nint *e __attribute__((weak));") [(1, "weak"), (2, "alias"), (3, "visibility"), (3, "tls_model"), (4, "gnu_inline")]
   trivial
 
 /-- Inside the arguments of a C23 attribute the parser keeps as tokens
-(not under `gnu`, not `deprecated` or `nodiscard`), which GCC ignores,
-nothing is refused, with or without a namespace; inside the parsed
+(not under `gnu`, not `deprecated` or `nodiscard`; GCC ignores an
+unknown vendor attribute with its arguments), nothing is refused, with or without a namespace; inside the parsed
 arguments of a `gnu::` one a nested group is, and an opaque entry after
 `deprecated(...)` hides nothing outside its own arguments. -/
 theorem placement_attrs_opaque_args : True := by

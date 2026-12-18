@@ -11214,8 +11214,10 @@ query). `lean-cc` refuses, as
 following; the two written-attribute cases are looked for in every
 `__attribute__((...))` group and C23 `[[gnu::...]]` one of the
 preprocessed unit, system headers included, except inside the arguments
-of a C23 attribute that the frontend keeps as unparsed tokens (which GCC
-ignores with its arguments; a `*` there is no pointer declarator):
+of a C23 attribute that the frontend keeps as unparsed tokens (GCC
+ignores an unknown vendor attribute, such as `vendor::note(...)`, with
+its arguments, and rejects some standard ones given arguments, such as
+`maybe_unused(...)`; a `*` there is no pointer declarator):
 
 * `noinit`, `persistent` and `retain`, which the frontend discards
   wherever they are written (with at most a warning, and none in some
