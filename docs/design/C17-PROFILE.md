@@ -1319,9 +1319,10 @@ admitted where the other intake checks pass (docs/C-SEMANTICS.md,
 object pointers and integer types, both ways, `(int *)n` included,
 except a pointer-to-integer conversion the frontend retains in a
 static initializer (`slice.init`; through lean-cc, the driver's
-`Driver.BoolInit` refuses first a scalar one with an identifier,
-`unsigned long t = (unsigned long)&x;`, while `long t = (long)(int *)0;`
-reaches `slice.init`), and with neither conversion pure for the retained
+`Driver.BoolInit` refuses first a scalar one with an identifier outside
+the operand of `sizeof` or an alignof, `unsigned long t = (unsigned
+long)&x;`, while `long t = (long)(int *)0;` and `long t = (long)(int
+*)sizeof x;` reach `slice.init`), and with neither conversion pure for the retained
 values of an automatic object's initialiser-order and range checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun`,
 which now also refuses a member access through an inline conversion from
 an integer, and the other `slice.conv` refusals stay).

@@ -5941,8 +5941,8 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,
 the `Slice.tcIn` and `Slice.punBase` arms for a conversion from an
 integer, `Slice.directBase`'s lack of one, `Slice.checkStaticInit`'s refusal of
-a retained pointer-to-integer conversion and `Expr.readsNothing`'s of
-both conversions as pure (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*). Each mutant was run once
+a retained pointer-to-integer conversion and `Expr.readsNothing`'s
+classification of both conversions as impure for the initialiser checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*). Each mutant was run once
 (`scripts/mutation_check.py -j 4`, without the artifact cache) and
 killed by the named test.
 

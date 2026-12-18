@@ -1,7 +1,7 @@
 /* In the slice since #440 PR 3b (original work, Apache-2.0): conversions
    between object pointers and integer types, both ways. A
-   pointer-to-integer conversion gives the address and exposes the
-   pointer's object (C17 6.3.2.3p6; TS 6010), and an integer-to-pointer
+   pointer-to-integer conversion gives the address and, of a pointer
+   into an object, exposes it (C17 6.3.2.3p6; TS 6010), and an integer-to-pointer
    conversion of an address inside an exposed, live object gives a
    pointer to it (6.3.2.3p5, implementation-defined; TS 6010's
    PNVI-ae-udi, which the model takes: each interior address here has
@@ -49,7 +49,8 @@ int main(void) {
   /* A pointer whose address fits converts to unsigned char. */
   if ((unsigned char)(int *)200 != 200) return 14;
   putchar('x');
-  /* A runtime zero converts to the null pointer, as the constant does
+  /* A runtime zero converts (6.3.2.3p5, the implementation's mapping)
+     to the null pointer, as the constant does
      (6.3.2.3p3), and a reconstructed one-past pointer compares equal to
      a + 4 (6.5.6p8, 6.5.9p6) without a dereference. */
   unsigned long z = 0;

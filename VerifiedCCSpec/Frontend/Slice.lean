@@ -747,11 +747,11 @@ effect? Built from constants (integer and floating), objects designated but not 
 lvalue conversion), and the operators other than assignments, `++`,
 `--` and calls, which the slice admits; every other form is taken to
 read memory, and so are the conversions between pointers and integers
-(since #440 PR 3b): a pointer-to-integer conversion exposes its block,
+(since #440 PR 3b): a pointer-to-integer conversion can expose a block,
 and an integer-to-pointer one gives the provenance of what is exposed
 when it is evaluated (`C.Mem.IntToPtr`), so where it is evaluated matters
-(in an automatic object's initialiser steps, a retained value with one
-out of layout order, `checkInitOrder`, and a replicated GNU range value
+(in an automatic object's initialiser steps, retained stores out of
+layout order with one in any retained value, `checkInitOrder`, and a replicated GNU range value
 with one, `checkReplicated`, are refused; a static object's initializer
 is checked as its values, `checkStaticInit`). When it returns true, the
 value is fixed for the whole initialiser. -/
@@ -2172,9 +2172,11 @@ accepts), is refused (`slice.init`), conservatively (also of a null
 pointer, which exposes nothing), and only where the value passes the
 expression checks: the semantics checks the initializer's evaluation
 for undefined behaviour (`C.InitExprsOK`) but starts from memory that
-does not keep the exposure the conversion makes
-(`C.InitMem.exposedShared`), so a later integer-to-pointer conversion of
-the address could give a pointer without provenance. A numeric value
+does not keep a new exposure the conversion may make
+(`C.InitMem.exposedShared` exposes only the objects shared with the
+environment), so for an object of internal linkage a later
+integer-to-pointer conversion of the address could give a pointer
+without provenance. A numeric value
 the frontend folds is an integer constant here, and an
 integer-to-pointer conversion is admitted (`int *p = (int *)16;`, by
 6.3.2.3p5's mapping, a bare address where no object is there, which

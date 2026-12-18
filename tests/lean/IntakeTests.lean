@@ -1572,6 +1572,8 @@ private def withGen : ExprNode → Bool → ExprNode
 -- integer-to-pointer conversion is admitted (`int *p = (int *)16;` above).
 #guard ids? "int x; struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "long t = (long)(int *)0;" == some ["slice.init"]
+#guard ids? "static int x; static struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
+#guard ids? "int x; int a[3] = { [1] = 4, [0] = 3, [2] = 1 }; int f(void) { int b[3] = { [1] = 4, [0] = 3, [2] = ((long)&x != 0) }; return b[0]; }" == some ["slice.init-order"]
 #guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.type"]
 #guard ids? "unsigned char n = (unsigned char)(void *)256;" == some []
 -- Where a conversion between a pointer and an integer is evaluated
@@ -1597,7 +1599,7 @@ private def withGen : ExprNode → Bool → ExprNode
 -- The integer spellings of the recorded byte-value gaps are admitted
 -- (docs/C-SEMANTICS.md, `c17-143`, `c17-144`, `c17-147`).
 #guard ids? "unsigned char f(void) { int x = 1; int *p = &x; unsigned char c; __builtin_memcpy(&c, (unsigned char *)(unsigned long)&p, 1); return c; }" == some []
-#guard ids? "unsigned char f(void) { int x = 1; int *p = &x; return ((unsigned char *)(unsigned long)&p)[0]; }" == some []
+#guard ids? "unsigned char f(void) { int *p; { int x = 1; p = &x; } return ((unsigned char *)(unsigned long)&p)[0]; }" == some []
 #guard ids? "unsigned f(void) { unsigned x; unsigned *q = &x; (void)q; return *(unsigned *)(unsigned long)&x + 1u; }" == some []
 -- `punBase` through a pointer conversion of equal alignment.
 #guard ids? "unsigned f(unsigned long n) { return *(unsigned *)(int *)n; }" == some []

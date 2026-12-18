@@ -12218,13 +12218,16 @@ is refused, conservatively (`slice.init`, `Slice.checkStaticInit`; a
 numeric value it folds, `(unsigned char)(void *)256`, is an integer
 constant there and exposes nothing; through lean-cc, the driver's
 earlier check of an integer object's static initializer with an
-identifier, `Driver.BoolInit`, refuses the scalar `unsigned long t =
-(unsigned long)&x;` first, and an aggregate member, `struct S { unsigned
-long n; } s = { (unsigned long)&x };`, reaches `slice.init`): the semantics checks the
+identifier outside the operand of `sizeof` or an alignof,
+`Driver.BoolInit`, refuses the scalar `unsigned long t = (unsigned
+long)&x;` first, while `long t = (long)(int *)sizeof x;` and an aggregate member, `struct S { unsigned
+long n; } s = { (unsigned long)&x };`, reach `slice.init`): the semantics checks the
 initializer's evaluation (`InitExprsOK`) but starts from memory that
-does not keep the exposure it makes (`InitMem.exposedShared`), so a
-later integer-to-pointer conversion of the address could give a pointer
-without provenance where TS 6010 gives one. The
+does not keep a new exposure it may make (`InitMem.exposedShared`
+exposes only the objects shared with the environment, such as one of
+external linkage), so for an object of internal linkage (`static int
+x;`) a later integer-to-pointer conversion of the address could give a
+pointer without provenance where TS 6010 gives one. The
 integer-to-pointer conversion itself checks no alignment (6.3.2.3p5 has
 no alignment condition, unlike p7's); a later operation with an
 alignment premise checks its own: an access, and a pointer conversion
@@ -12268,12 +12271,14 @@ round trip it also reaches the recorded byte-value gaps of `c17-143`
 `c17-144` (`((unsigned char *)(unsigned long)&p)[0]` after the pointee
 dies) and `c17-147` (`*(unsigned *)(unsigned long)&x` of an
 uninitialised `x`), as the spellings through a pointer variable do. Where a conversion between a pointer and an integer is
-evaluated matters (a pointer-to-integer one exposes, an
+evaluated matters (a pointer-to-integer one can expose a block, an
 integer-to-pointer one takes the provenance of what is exposed then), so
 `Expr.readsNothing` does not count either as pure: an automatic object's initialiser list
 whose retained stores (those elaboration keeps, an overridden value
-dropped, 6.7.9p19) are out of layout order, one of their values with a conversion (`int *v[2] = { [1] = (int *)((unsigned
-long)a + sizeof a), [0] = (int *)(unsigned long)b };`, where the
+dropped, 6.7.9p19) are out of layout order anywhere, with a conversion
+in any retained value (`static int a[1], b[1];` adjacent, `b` not yet
+exposed, `int *v[2] = { [1] = (int *)((unsigned long)a + sizeof a), [0]
+= (int *)(unsigned long)b };`: under the model's exposure rules the
 semantics' list order and GCC's layout order expose `b` at different
 times, 6.7.9p23) is refused by `slice.init-order`, and a GNU range
 designator whose retained, replicated value has one, in an automatic object's initialiser (`[0 ... 1] = (int *)((unsigned long)a +

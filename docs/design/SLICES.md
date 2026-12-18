@@ -990,12 +990,13 @@ pointer-to-integer conversion the frontend retains in a static
 initializer is refused (`slice.init`, `Slice.checkStaticInit`; a numeric
 value it folds is an integer constant), and neither conversion is pure
 for an automatic object's initialiser checks (`Expr.readsNothing`: a
-retained store value with one out of layout order is
+retained stores out of layout order with one in any retained value are
 `slice.init-order`'s, a retained replicated GNU range value with one
 `slice.range`'s; a static object's initializer is
 checked as its values, `checkStaticInit`). Through lean-cc, the driver's
 `Driver.BoolInit` refuses a scalar static `unsigned long t = (unsigned
-long)&x;` (one with an identifier) before the slice check. The
+long)&x;` (one with an identifier outside the operand of `sizeof` or an
+alignof) before the slice check. The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b
 guards of tests/lean/IntakeTests.lean.
