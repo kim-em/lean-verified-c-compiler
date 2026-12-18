@@ -145,7 +145,9 @@ alike. GCC 11's meaning, measured:
 | a pragma the parser keeps (`GCC diagnostic`) inside a specifier | honoured | the pragma outside the attribute |
 
 `#pragma GCC visibility` is refused by the frontend, so it is no
-workaround here. Lean's generated C passes. Lifted with the one-value
+workaround here. The C23 rows apply once lean-cc admits C23: today it
+implements C99 and C17 only (#473) and refuses `-std=c2x`, so no C23
+attribute is compiled. Lean's generated C passes. Lifted with the one-value
 rule above, by per-declaration tracking.
 
 **Newly refused: the dependencies of an unused inline body under another

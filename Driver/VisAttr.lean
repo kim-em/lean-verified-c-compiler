@@ -65,6 +65,8 @@ compiles it, and so is `int x [[gnu::visibility("hidden")]];`. Every
 unit of Lean's generated C passes: its only visibility attribute is
 `LEAN_EXPORT`'s, `__attribute__((visibility("default")))` before the
 declaration, and `-fvisibility=hidden` is a flag, not an attribute.
+The C23 rules wait for C23: lean-cc refuses `-std=c2x` (#473), and `[[`
+opens an attribute only under a C23 dialect.
 -/
 
 namespace Driver.VisAttr

@@ -388,27 +388,20 @@ if "$cc" -c "$out/p-arg.c" -o "$out/p-arg.o" 2>"$out/p-arg.err" && globals "$out
     && pass "p-arg.c: a lifted pragma in the argument is looked through, x hidden as under gcc" \
     || fail "p-arg.c: lean-cc $(tr '\n' ' ' < "$out/p-arg.g"), gcc $(tr '\n' ' ' < "$out/gcc-p-arg.g")"
 else fail "p-arg.c: $(head -2 "$out/p-arg.err")"; fi
-# C23 (-std=c2x): a leading [[gnu::visibility("hidden")]] hides the
-# object, as under gcc; a conflict and the type position are refused.
-printf '%s\n' '[[gnu::visibility("hidden")]] int x = 3;' 'int y = 4;' 'int main(void) { return x + y; }' > "$out/c23-h.c"
-printf '%s\n' '[[gnu::visibility("hidden")]] int x;' '[[gnu::visibility("default")]] int y;' 'int main(void) { return x + y; }' > "$out/c23-hd.c"
+# C23: lean-cc implements C99 and C17 only (#473), so no C23 attribute
+# reaches compilation: -std=c2x is refused before the unit is read.
+# (Driver.VisAttr still reads [[gnu::visibility]] under a C23 dialect,
+# DriverTests.visibility_attr_guard, for when C23 is admitted.) gcc's
+# meaning of the type position is pinned for that day.
+printf '%s\n' '[[gnu::visibility("hidden")]] int x = 3;' 'int main(void) { return x; }' > "$out/c23-h.c"
 printf '%s\n' 'int [[gnu::visibility("hidden")]] x;' 'int main(void) { return x; }' > "$out/c23-t.c"
-if gcc -std=c2x -c "$out/c23-h.c" -o "$out/gcc-c23-h.o" && globals "$out/gcc-c23-h.o" > "$out/gcc-c23-h.g" \
-   && "$cc" -std=c2x -c "$out/c23-h.c" -o "$out/c23-h.o" && globals "$out/c23-h.o" > "$out/c23-h.g"; then
-  has -x "x GLOBAL HIDDEN DEF" < "$out/c23-h.g" && has -x "y GLOBAL DEFAULT DEF" < "$out/c23-h.g" \
-    && cmp -s "$out/gcc-c23-h.g" "$out/c23-h.g" \
-    && pass "C23: a leading [[gnu::visibility(\"hidden\")]] hides x, as gcc does" \
-    || fail "c23-h.c: lean-cc $(tr '\n' ' ' < "$out/c23-h.g"), gcc $(tr '\n' ' ' < "$out/gcc-c23-h.g")"
-else fail "c23-h.c: compile"; fi
+if "$cc" -std=c2x -c "$out/c23-h.c" -o "$out/c23-h.o" 2>"$out/c23-h.err"; then fail "-std=c2x must be refused"
+else has "is not supported with C input" < "$out/c23-h.err" \
+  && pass "C23: -std=c2x is refused, so no C23 attribute is compiled" || fail "c23-h.c: $(head -2 "$out/c23-h.err")"; fi
 if gcc -std=c2x -c "$out/c23-t.c" -o "$out/gcc-c23-t.o" 2>/dev/null && globals "$out/gcc-c23-t.o" > "$out/gcc-c23-t.g"; then
   has -x "x GLOBAL DEFAULT DEF" < "$out/gcc-c23-t.g" && pass "C23: gcc ignores the type-position attribute" \
     || fail "c23-t.c: gcc gave $(tr '\n' ' ' < "$out/gcc-c23-t.g")"
 else fail "c23-t.c: gcc"; fi
-for c in c23-hd c23-t; do
-  if "$cc" -std=c2x -c "$out/$c.c" -o "$out/$c.o" 2>"$out/$c.err"; then fail "$c.c must be refused"
-  else has "this visibility attribute is outside the verified subset" < "$out/$c.err" \
-    && pass "$c.c: refused under -std=c2x (Driver.VisAttr)" || fail "$c.c: $(head -2 "$out/$c.err")"; fi
-done
 # typed-only.c: a hidden declaration whose only use is a typed
 # initialiser (DriverTests.visibility_typed_only's source): refused by
 # Driver.BoolInit.
