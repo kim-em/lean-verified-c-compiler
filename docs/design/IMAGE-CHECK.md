@@ -767,7 +767,10 @@ through a matching return, following the loaded-call witnesses of
 checked by the AST-only check. Unlike `cc_premises`, which constructs
 `LinkedFrom` separately, the fixture obtains its `LinkedFrom` from the
 successful AST replay and the checker's placement result (section 6),
-so it tests that handoff: a conditional theorem whose exact replay and
+so it tests that handoff (`Main.Handoff.linkedFrom_of_check`, PR 7's
+first part: a passing check of the objects `compileObj` gives is a
+`LinkedFrom compileObj` link at the placed bases, and, for a PIE, at
+every admissible bias at the bases moved by it): a conditional theorem whose exact replay and
 placement facts come from the executed checker, as section 6's trust
 boundary states, not a kernel proof of the concrete link premise. It
 links through `lean-cc`'s checked link path, which `Driver/Main.lean`
@@ -829,15 +832,17 @@ for Kim's review.
    the driver's recognition of frozen records for the checked link path,
    and the rejection tests; checker evidence only, no theorem
    instantiation.
-7. **The loaded-call fixture** (section 7), where `toImage` is
-   instantiated with the checker's evidence.
+7. **The handoff and the loaded-call fixture** (section 7), split as
+   section 10 describes: 7a, the checker-to-`LinkedFrom` handoff, needs
+   only 6; 7b, the fixture where `toImage` is instantiated with the
+   checker's evidence, needs PRs 1–4.
 8. **Origins** (a later migration, not part of the split's
    completion), after the later repin to the frontend commit that
    completes milestone 16: the `origins` intake kind and origin-aware
    frozen compile and replay, replacing the interim classification
    (verified_extern's milestone 8 needs it).
 
-PRs 1–4 and 5–6 are independent chains; 7 needs both; 8 needs 5–6 and
+PRs 1–4 and 5–6 are independent chains; 7a needs 5–6 and 7b needs both; 8 needs 5–6 and
 the later repin.
 
 ## 10. Open for the implementing PRs (deferred to implementation)
@@ -852,12 +857,12 @@ each line links the round and names its finding numbers.
 - Moved from PR 5 to PR 6 (answered by PR 6's second part, tests/driver/image-ast.sh, the driver's checked link): section 5's link test of two same-path frozen units (accepted with distinct manifest digests, refused with identical package names and manifests). A checked link of frozen objects needs the driver to replay frozen unit notes, which is PR 6's (a partial link, `-r`, replays none, and PR 5 already passes a frozen note through one); PR 5 tests the tags' distinctness and equality at the record level, and the replay paths (a checked link, and `--check-image` replaying the image's notes) refuse a frozen note by name without its AST record.
 - PR 6 (answered by PR 6's first part, docs/LVCC-COMPILE.md, *Checking an image of frozen units*): the certificate format the consumer's reader supplies, `vcc-image-certificate` version 1: the ordered programs in their canonical text and their profiles, with no C target (the program names its target; the handoff fixes the C one). The moved link test above is PR 6's second part, the driver's checked link of frozen objects (`-fvcc-frozen-record=`, docs/DRIVER.md, *Frozen units*).
 - PR 4: the proof that `srcOf` does not depend on unit tags, or the checked instantiation that replaces it.
-- PR 7: the fixture's environment and contract.
+- PR 7: the fixture's environment and contract. PR 7 is split (ack 130): its first part is the checker-to-`LinkedFrom` handoff (`Main/Handoff.lean`); the fixture itself, which instantiates `toImage`, is its second part, after PRs 1–4 (#36, #239, #240), and states its startup premise per profile: a freestanding profile's machine startup from `checkStartCall`'s evidence (the C startup condition, `C.StartupOK`, established separately), a hosted one's as docs/TRUST.md's trusted premise.
 
 **Interim classification and intake (PR 5, PR 8).**
 - [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P3 15–19; [round 9](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826417388) P3 8, 9; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P3 9; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P3 7; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 3–5; [round 16](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827789007) P3 4, 5; [round 17](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828010126) P3 5–7.
 
-**Replay, inventory and rejection tests (PR 6).** Answered by PR 6's first part (tests/driver/image-ast.sh, tests/lean/ImageCertTests.lean; round 15 P3 4 and 5, round 8 P3 21 and round 20 P3 4 by PR 5's tests), but for round 8 P3 28 (the nonzero-bias handoff) and round 12 P3 10 (the `Object.vols` adapter), moved to PR 7, and round 18 P3 3 (an overridden build), a trusted premise that docs/LVCC-COMPILE.md states (a ruling of 2026-12-18); and for PR 6's first part's own deferred cases, the tag-placement and real PIE-sidecar tests, in [#651](https://github.com/kim-em/lean-verified-c-compiler/issues/651).
+**Replay, inventory and rejection tests (PR 6).** Answered by PR 6's first part (tests/driver/image-ast.sh, tests/lean/ImageCertTests.lean; round 15 P3 4 and 5, round 8 P3 21 and round 20 P3 4 by PR 5's tests), but for round 8 P3 28 (the nonzero-bias handoff) and round 12 P3 10 (the `Object.vols` adapter), moved to PR 7 and answered by its first part (`Main/Handoff.lean`: `place_component` and `compileObj_vols`, `linkedFrom_of_check` at every admissible bias, `linkedFrom_rebase`; tests/lean/HandoffTests.lean, `cc_linkedFrom_at` at the bias `0x200000`), and round 18 P3 3 (an overridden build), a trusted premise that docs/LVCC-COMPILE.md states (a ruling of 2026-12-18), with PR 7's first part's tests, which simulate another build by editing this build's record: an assembly-digest mismatch is refused at the replay, and a producer-digest-only substitution is accepted, the premise's case (tests/driver/image-ast.sh, ack 130); and for PR 6's first part's own deferred cases, the tag-placement and real PIE-sidecar tests, in [#651](https://github.com/kim-em/lean-verified-c-compiler/issues/651).
 - [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P2 27, P3 20, 21, 28; [round 9](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826417388) P2 12, 17, P3 15; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P3 11, 12; [round 11](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826789606) P2 5, P3 3; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P3 9, 10; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 6, 7; [round 15](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827585530) P3 4–7; [round 16](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827789007) P3 6, 7; [round 18](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828248639) P3 3; [round 19](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828413451) P3 4–6; [round 20](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828636416) P3 4.
 
 **Theorem and fixture tests (PRs 3, 7).**

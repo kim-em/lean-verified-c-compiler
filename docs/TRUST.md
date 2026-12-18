@@ -2137,9 +2137,15 @@ checks run as specified.
 The statements' link premise
 places each of our sections at a multiple of its alignment
 (`LinkedFrom`, integration round 3); it is decidable and checked on a
-produced image by `LinkCheck.alignErrors` (`basesAligned_of_alignErrors`),
-given that the bases the driver reads are where the image places the
-sections, which the code, data and symbol checks compare. Foreign code is opaque: the
+produced image by `LinkCheck.alignErrors` (`basesAligned_of_alignErrors`; for the check's placements, `PieTransfer.model_alignErrors`). The whole premise follows
+from a passing check (`Main.Handoff.linkedFrom_of_check`): for the
+objects `compileObj` gives, the components the check places are theirs
+(`place_component`, with the empty volatile-access table every compiled
+object has, `compileObj_vols`), so the model is a `LinkedFrom compileObj`
+link at the placed bases, and, for an `ET_DYN` image (a PIE or a supported shared object), at every bias `BiasOk` admits
+one at the bases moved by it (also in `linkedFrom_of_check`; `linkedFrom_rebase` is the general form, from fit and alignment hypotheses); that the bases are
+where the image places the sections is what the code, data and symbol
+checks compare. Foreign code is opaque: the
 model never executes it, and intercepts every call to it at its labels
 (`Boundary`), so its bytes are trusted to follow the SysV contract of
 `docs/TARGET-SEMANTICS.md`. The model enforces the opacity: a foreign
