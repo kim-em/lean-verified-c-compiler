@@ -88,11 +88,15 @@ section-name table, a symbol table with a local and two global symbols.
   permissions and overlaps) and `tls_tbss_relocs` (a `.tbss` is no
   memory for the dynamic relocations).
 * lld's `.relro_padding` (issue #244; `rpF`): `relro_padding_out` (the
-  section is left out of the loader's view, `.got` and `.data` stay) and
-  `relro_padding_kept` (it stays, as `.bss`-like data the layout then
-  refuses, when any one condition of `Elf.File.relroPadding` fails: the
-  name, `SHT_NOBITS`, writable, no symbol of either table in it by
-  address or section index, ending where `PT_GNU_RELRO` ends).
+  section is left out of the section view, `.got` and `.data` stay, and
+  a thread-local symbol's offset is no address in it),
+  `relro_padding_kept` (it stays in the view when any one condition of
+  `Elf.File.relroPadding` fails: the name, `SHT_NOBITS`, writable, no
+  symbol of either table in it by address or section index, ending where
+  `PT_GNU_RELRO` ends; and when its segment is executable) and
+  `relro_padding_read_first` (a section meeting them is still refused
+  for an overlap, a missing permission, no loading segment, or file
+  contents).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -2387,24 +2391,30 @@ def rpSec : Elf.Section :=
   { index := 2, name := ".relro_padding", type := Elf.SHT_NOBITS, flags := 3, addr := 0x402020, offset := 0x1020,
     size := 0xfe0, link := 0, info := 0, entsize := 0 }
 
-/-- An lld-style RELRO region: `.got` (`0x20` bytes at `0x402000`) and
-lld's zero-filled `.relro_padding` (`[0x402020, 0x403000)`) in a writable
-segment whose `PT_GNU_RELRO` ends at `0x403000`, then `.data` (8 bytes)
-in the next segment. `pad` varies the padding section, `syms` and
-`dsyms` are the symbol tables after entry 0, `relroEnd` is where
-`PT_GNU_RELRO` ends. -/
-def rpF (pad : Elf.Section := rpSec)
-    (syms dsyms : List Elf.Symbol := []) (relroEnd : Nat := 0x403000) : Elf.File :=
+/-- The padding's loadable segment (index 3), of flags `flags`, with
+`filesz` bytes of file contents. -/
+def rpLoad (flags filesz : Nat) : Elf.Segment :=
+  { index := 3, type := Elf.PT_LOAD, flags, offset := 0x1020, vaddr := 0x402020, filesz, memsz := 0xfe0, align := 0x1000 }
+
+/-- An lld-style RELRO region: `.got` (`gotSize` bytes at `0x402000`, in
+segment 0) and lld's zero-filled `.relro_padding` (`[0x402020, 0x403000)`,
+in segment 3, of flags `padFlags` and `padFilesz` bytes of file contents;
+none when not `padSeg`), with `PT_GNU_RELRO` from `0x402000` to
+`relroEnd`, then `.data` (8 bytes) in segment 1. `pad` varies the padding
+section; `syms` and `dsyms` are the symbol tables after entry 0. -/
+def rpF (pad : Elf.Section := rpSec) (syms dsyms : List Elf.Symbol := []) (relroEnd : Nat := 0x403000)
+    (gotSize : Nat := 0x20) (padSeg : Bool := true) (padFlags : Nat := 6) (padFilesz : Nat := 0) : Elf.File :=
   let y0 : Elf.Symbol := { index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 }
   { bytes := ⟨(List.replicate 0x2008 (0 : UInt8)).toArray⟩
     header := { type := 2, entry := 0, phoff := 0, shoff := 0, phnum := 0, shnum := 4, shstrndx := 0 }
     segments :=
-      [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0x1000, vaddr := 0x402000, filesz := 0x20, memsz := 0x1000, align := 0x1000 },
+      [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0x1000, vaddr := 0x402000, filesz := 0x20, memsz := 0x20, align := 0x1000 },
        { index := 1, type := Elf.PT_LOAD, flags := 6, offset := 0x2000, vaddr := 0x403000, filesz := 8, memsz := 8, align := 0x1000 },
        { index := 2, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x1000, vaddr := 0x402000, filesz := 0x20,
-         memsz := relroEnd - 0x402000, align := 1 }]
+         memsz := relroEnd - 0x402000, align := 1 }] ++
+      (if padSeg then [rpLoad padFlags padFilesz] else [])
     sections := [ImageTests.sec0,
-      { index := 1, name := ".got", type := 1, flags := 3, addr := 0x402000, offset := 0x1000, size := 0x20, link := 0, info := 0, entsize := 0 },
+      { index := 1, name := ".got", type := 1, flags := 3, addr := 0x402000, offset := 0x1000, size := gotSize, link := 0, info := 0, entsize := 0 },
       pad,
       { index := 3, name := ".data", type := 1, flags := 3, addr := 0x403000, offset := 0x2000, size := 8, link := 0, info := 0, entsize := 0 }]
     symbols := y0 :: syms
@@ -2417,35 +2427,57 @@ def rpKept : Option (List String) := some [".got", ".relro_padding", ".data"]
 def rpNames (f : Elf.File) : Option (List String) :=
   (f.rawSections.map (·.map (·.name))).toOption
 
-/-- A symbol at `value` in section `shndx`. -/
-def rpSym (value shndx : Nat) : Elf.Symbol :=
-  { index := 1, name := "s", value, size := 0, bind := 1, type := 1, shndx }
+def rpErr (f : Elf.File) : Option Elf.Error :=
+  match f.rawSections with | .error e => some e | .ok _ => none
+
+/-- The symbol `name`, entry `index` of its table, at `value` in section
+`shndx`, of type `type` (an object by default). -/
+def rpSym (index : Nat) (name : String) (value shndx : Nat) (type : Nat := 1) : Elf.Symbol :=
+  { index, name, value, size := 0, bind := 1, type, shndx }
 
 theorem relro_padding_out : True := by
   run_tac expectEq ((rpF).relroPadding rpSec) true
   run_tac expectEq (rpNames rpF) (some [".got", ".data"])
   -- Symbols elsewhere (in `.got`, and at the padding's end, `.data`'s
-  -- start) do not keep it.
-  run_tac expectEq (rpNames (rpF (syms := [rpSym 0x402000 1, rpSym 0x403000 3]))) (some [".got", ".data"])
+  -- start) do not keep it; nor does a thread-local symbol whose value, an
+  -- offset in the TLS block, reads as an address in it.
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "g" 0x402000 1, rpSym 2 "d" 0x403000 3]))) (some [".got", ".data"])
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "t" 0x402800 1 (type := Elf.STT_TLS)]))) (some [".got", ".data"])
   trivial
 
 theorem relro_padding_kept : True := by
   -- Another name (lld's padding is only `.relro_padding`).
   run_tac expectEq (rpNames (rpF { rpSec with name := ".relro_pad" })) (some [".got", ".relro_pad", ".data"])
-  -- Not `SHT_NOBITS`: the predicate alone (the reader refuses such a
-  -- section past its segment's file part anyway).
+  -- Not `SHT_NOBITS` (its segment holding its contents), or not
+  -- writable (`SHF_WRITE`; its segment still is): the section stays.
   run_tac expectEq ((rpF).relroPadding { rpSec with type := 1 }) false
-  -- Not writable.
+  run_tac expectEq (rpNames (rpF { rpSec with type := 1 } (padFilesz := 0xfe0))) rpKept
   run_tac expectEq ((rpF).relroPadding { rpSec with flags := 2 }) false
+  run_tac expectEq (rpNames (rpF { rpSec with flags := 2 })) rpKept
   -- A symbol in it, by address (in `.symtab` or `.dynsym`), or by
-  -- section index.
-  run_tac expectEq (rpNames (rpF (syms := [rpSym 0x402100 1]))) rpKept
-  run_tac expectEq (rpNames (rpF (syms := [rpSym 0x402020 1]))) rpKept
-  run_tac expectEq (rpNames (rpF (dsyms := [rpSym 0x402fff 1]))) rpKept
-  run_tac expectEq (rpNames (rpF (syms := [rpSym 0x403000 2]))) rpKept
+  -- section index (in either table).
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "a" 0x402100 1]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "b" 0x402020 1]))) rpKept
+  run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "c" 0x402fff 1]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "e" 0x403000 2]))) rpKept
+  run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "f" 0x403000 2]))) rpKept
   -- Not ending where `PT_GNU_RELRO` ends.
   run_tac expectEq (rpNames (rpF (relroEnd := 0x402020))) rpKept
-  run_tac expectEq (rpNames (rpF { rpSec with size := 0xfd0 })) (some [".got", ".relro_padding", ".data"])
+  run_tac expectEq (rpNames (rpF { rpSec with size := 0xfd0 })) rpKept
+  -- In an executable segment: kept, so that the writable-and-executable
+  -- check sees it.
+  run_tac expectEq (rpNames (rpF (padFlags := 7))) rpKept
+  trivial
+
+/-- A section meeting the four conditions is still read as any other
+first (#488's first review): overlapping `.got`, in a segment that does
+not grant `SHF_WRITE`, in no loadable segment, or in its segment's file
+part, it is refused. -/
+theorem relro_padding_read_first : True := by
+  run_tac expectEq (rpErr (rpF (gotSize := 0x40))) (some (.sectionsOverlap ".got" ".relro_padding"))
+  run_tac expectEq (rpErr (rpF (padFlags := 4))) (some (.permission ".relro_padding" "SHF_WRITE, but its segment 3 is not writable (PF_W)"))
+  run_tac expectEq (rpErr (rpF (padSeg := false))) (some (.notLoaded ".relro_padding"))
+  run_tac expectEq (rpErr (rpF (padFilesz := 0x10))) (some (.nobitsInFile ".relro_padding"))
   trivial
 
 end VerifiedCC.Target.ElfTests

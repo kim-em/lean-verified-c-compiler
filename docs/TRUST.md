@@ -1922,22 +1922,33 @@ the cases above:
 
 lld appends a zero-filled, writable `SHT_NOBITS` section,
 `.relro_padding`, to the RELRO region, so that `PT_GNU_RELRO` ends on a
-page boundary. The reader leaves it out of the loader's view, like the
-read-only notes and `dynMeta`, only under all the conditions of
-`Elf.File.relroPadding` (`Target/Elf.lean`): its name, `SHT_NOBITS` and
-writable, no symbol of the symbol table or the dynamic symbol table in it
-(by address or section index), and its end where a `PT_GNU_RELRO`
-segment ends. It still must lie in a loadable segment that grants its
-flags (`rawSection`), and may not overlap another allocated section
-(`sectionOverlapErrors`). Its bytes are then environment memory: the
-model never reads, writes or executes them. What is trusted is that such
-a section is lld's padding: no part of the program, which no code of the
-link addresses, and which the dynamic loader makes read-only with the
-rest of `PT_GNU_RELRO` before `e_entry`. A section failing any condition
-stays in the view, where the model's layout refuses it (a `.bss`-like
-section before `.data`). `Target/ElfTests.lean` (`relro_padding_out`,
-`relro_padding_kept`) and one mutant per condition
-(docs/design/MUTATIONS.md) test the rule.
+boundary of lld's common page size. The reader leaves it out of the
+section view (`RawImage.sections`), as it leaves out the read-only notes
+and `dynMeta`, only under all the conditions of `Elf.File.relroPadding`
+(`Target/Elf.lean`): its name, `SHT_NOBITS` and writable, no symbol of
+the symbol table or the dynamic symbol table in it (by section index, or
+by address but for a thread-local symbol, whose value is an offset in
+the TLS block), and its end where a `PT_GNU_RELRO` segment ends. It is
+first read as any section: its segment must load it and grant its flags
+(`rawSection`), it may not overlap another nonempty allocated section in
+image memory (`sectionOverlapErrors`, which leaves out `.tbss`), and it
+is kept when its segment is executable, so that the
+writable-and-executable check still sees it.
+
+Left out, it is no piece of the model: nothing of ours is placed there.
+Its bytes are still mapped writable memory until the dynamic loader, if
+there is one, makes the pages of `PT_GNU_RELRO` that its rounding to the
+system page covers read-only, which can be none of the padding (with
+`-z common-page-size` below the system page) and, in a freestanding
+link with no `PT_INTERP`, is nothing (startup there is the
+environment's, C17 5.1.2.1p1). What is trusted is that the section is
+lld's padding: no part of the program, which no code of the link
+addresses. A section failing any condition is left to the reader's
+ordinary rules; as lld writes it, a writable `SHT_NOBITS` section below
+`.data`, the model's layout then refuses it. `Target/ElfTests.lean`
+(`relro_padding_out`, `relro_padding_kept`, `relro_padding_read_first`)
+tests which files keep it in the section view and which are refused, and
+docs/design/MUTATIONS.md lists one mutant per condition.
 
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 

@@ -58,7 +58,8 @@ used.
   maps: they are not part of the program and are left out, as is a
   dynamically linked file's read-only dynamic-linking metadata
   (`dynMeta`); so is lld's zero-filled `.relro_padding` at the end of
-  `PT_GNU_RELRO`, under the conditions of `relroPadding`;
+  `PT_GNU_RELRO`, under the conditions of `relroPadding` (out of the
+  section view, not unmapped);
 * the symbols: see `rawSymbols`, `dynDefSymbols` and `pltSymbols`;
   a symbol's section index names a section, or is `SHN_ABS`;
 * the program-header table is one Linux loads: one to 73 entries (at
@@ -2040,19 +2041,23 @@ def dynMeta (s : Section) : Bool :=
       f.segments.any (fun g => g.type == PT_INTERP && g.vaddr == s.addr && g.filesz == s.size))
 
 /-- **lld's `.relro_padding`**: the zero-filled writable section lld
-appends to the RELRO region so that `PT_GNU_RELRO` ends on a page
-boundary. It is not part of the program, and is left out of the loader's
-view (docs/TRUST.md), only when all four hold: the section is named
-`.relro_padding`; it is `SHT_NOBITS` and writable; no symbol of the
-symbol table or the dynamic symbol table is in it (its section index, or
-an address in it); and it ends exactly where a `PT_GNU_RELRO` segment
-ends. The loader still maps it (`rawSection` checks its segment), and
-the allocated sections still may not overlap it
-(`sectionOverlapErrors`). -/
+appends to the RELRO region so that `PT_GNU_RELRO` ends on a boundary of
+lld's common page size. It is not part of the program, and is left out
+of the section view (docs/TRUST.md) only when all four hold: the
+section is named `.relro_padding`; it is `SHT_NOBITS` and writable; no
+symbol of the symbol table or the dynamic symbol table is in it (its
+section index names it, or, but for a thread-local symbol, whose value
+is an offset in the TLS block, its address is in it); and it ends
+exactly where a `PT_GNU_RELRO` segment ends. It is still read as any
+section first: its segment must load it and grant its flags
+(`rawSection`), and it may not overlap another nonempty allocated
+section in image memory (`sectionOverlapErrors`, which leaves out
+`.tbss`); `rawSections` keeps it when its segment is executable, so that
+the writable-and-executable check still sees it. -/
 def relroPadding (s : Section) : Bool :=
   s.name == ".relro_padding" && s.nobits && s.write &&
     !((f.symbols ++ f.dynsyms).any fun y =>
-      y.shndx == s.index || (s.addr ≤ y.value && y.value < s.addr + s.size)) &&
+      y.shndx == s.index || (y.type != STT_TLS && s.addr ≤ y.value && y.value < s.addr + s.size)) &&
     f.segments.any fun g => g.type == PT_GNU_RELRO && g.vaddr + g.memsz == s.addr + s.size
 
 /-- The segment loading the section, and the section as the check sees it. -/
@@ -2091,7 +2096,7 @@ def rawSections : R (List RawSection) := do
     pure (s, ← f.rawSection s)
   let kept := ss.filterMap fun (s, r) =>
     if (s.type == SHT_NOTE || f.dynMeta s) && !r.write && !r.exec then none
-    else if f.relroPadding s then none else some r
+    else if f.relroPadding s && !r.exec then none else some r
   -- A checked section's name is the file's only section of that name, so
   -- `objdump`'s rows, listed by section name, are this section's (PR 18's
   -- second review).
