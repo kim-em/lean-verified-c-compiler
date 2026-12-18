@@ -666,6 +666,16 @@ code = "slice.expr"
 match = "arithmetic on a 'void \\*'"
 unblocker = "gnu-ext"
 
+# A conversion between pointer types to or from a float or double
+# pointee (Lua's, glibc-libm's and sqlite3-shell's 'pointer to double' to
+# 'pointer to void'): the check takes conversions between pointer types of
+# the slice, 'void *' included (C17 6.3.2.3p1, p7), so it is the pointee
+# that is refused: floats, not the pointer rule below.
+[[rule]]
+code = "slice.conv"
+type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+unblocker = "floats"
+
 [[rule]]
 code = "slice.conv"
 match = "pointer"
@@ -775,6 +785,46 @@ unblocker = "attributes"
 code = "slice.init"
 match = "floating"
 unblocker = "floats"
+
+# An initialiser of a subobject whose type is refused for its own reason
+# (linux-lib's sort.c, "an initialiser of a subobject of type 'pointer to
+# a function type'"): that type's unblocker, not the catch-all below.
+# Complex first (its 'double' would be floats), then the unsupported
+# types ('long double' would be floats).
+[[rule]]
+code = "slice.init"
+type = "\\ba function type\\b"
+unblocker = "fn-ptr"
+
+[[rule]]
+code = "slice.init"
+type = "(?<!long )\\b(float|double) _Complex\\b"
+unblocker = "complex"
+
+[[rule]]
+code = "slice.init"
+type = "\\b(long double|__int128)\\b"
+unblocker = "unsupported"
+
+[[rule]]
+code = "slice.init"
+type = "(?<!long )\\b(float|double)\\b"
+unblocker = "floats"
+
+[[rule]]
+code = "slice.init"
+type = "\\ban enumerated type\\b"
+unblocker = "enums-abi"
+
+[[rule]]
+code = "slice.init"
+type = "\\bvolatile\\b"
+unblocker = "volatile"
+
+[[rule]]
+code = "slice.init"
+type = "\\b_Atomic\\b"
+unblocker = "atomics"
 
 [[rule]]
 code = "slice.init"

@@ -4939,6 +4939,31 @@ check("classify: a string literal's label is strings; another symbol the slice d
 check("classify: an identity pointer cast is void-ptr",
       gen.classify("slice.conv", "a cast of 'pointer to a structure or union type' to its own type (an identity pointer cast) "
                    "is outside the slice", rules) == "void-ptr")
+# A conversion between pointer types with a float or double pointee is
+# floats alone, not also void-ptr (the messages lean-cc gives for Lua,
+# glibc-libm and sqlite3-shell; the check takes pointer conversions of
+# slice types, 'void *' included); another pointer conversion is still
+# void-ptr. An initialiser of a subobject whose type is refused for its
+# own reason is that type's unblocker alone, not also aggregates
+# (linux-lib's lib/sort.c:296); another is still aggregates.
+PCONV_ = ("a conversion between different pointer types from '{}' to '{}' is outside the slice (only between "
+          "pointer types of the slice, 'void *' included)")
+SUBINIT_ = "an initialiser of a subobject of type '{}' is outside the slice"
+check("classify_all: a float or double pointee conversion is floats only; a typed subobject initialiser is its type's",
+      ca_("slice.conv", PCONV_.format("pointer to double", "pointer to void")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to const void")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to float", "pointer to char")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to long double", "pointer to void")) == ["unsupported"]
+      and ca_("slice.conv", PCONV_.format("pointer to double _Complex", "pointer to void")) == ["complex"]
+      and ca_("slice.conv", PCONV_.format("pointer to a structure or union type", "pointer to int")) == ["void-ptr"]
+      and ca_("slice.init", SUBINIT_.format("pointer to a function type")) == ["fn-ptr"]
+      and ca_("slice.init", SUBINIT_.format("double")) == ["floats"]
+      and ca_("slice.init", SUBINIT_.format("long double")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("float _Complex")) == ["complex"]
+      and ca_("slice.init", SUBINIT_.format("an enumerated type")) == ["enums-abi"]
+      and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
+      and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
+      and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
 # The real programs and their backlog (docs/TRACKER.md, Packages, *Real
 # programs*): each record a tool record with its licence and evidence,
 # used by a row and named in the docs; the rows with a driver are linked
