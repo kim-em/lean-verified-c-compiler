@@ -571,8 +571,8 @@ Then:
   restriction*; the coordinator, on #187's twelfth review; #324). Beyond the macros, the flags
   select `Opts.codeModel` (`CUnit.codeModelOf`: `pie` at a PIE level above 0,
   else `pic` at a PIC level above 0, else `nonPic`; PIC PRs 3 and 6a)
-  and the levels the unit record holds: for the same preprocessed
-  translation unit `nonPic` and `pie` give the same code (section 1), while `pic`
+  and the levels the unit record holds: for a fixed elaborated
+  unit and tag `nonPic` and `pie` give the same code (section 1), while `pic`
   adds its local aliases (section 10, D1), though
   a source that branches on these macros compiles the branch the
   macros' values select (its level's, unless an override such as

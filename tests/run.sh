@@ -443,33 +443,43 @@ assert sum(l.count(",") + 1 for l in body) == int(m.group(1))' "$app.e.s" "$app.
   done
 done
 # The last code-model flag wins in --c-unit and --emit-c-unit, as in a
-# compile, under a non-PIE compile default (so that losing both flags
-# gives neither expected answer), on a unit whose result tells PIE
-# levels 1 and 2 and PIC apart: -fPIE -fPIC is -fPIC, -fPIC -fPIE is
-# -fPIE, and -fPIE -fpie is -fpie; each agrees with the image of its last
-# flag's compile and fails the image check against another's.
+# compile, on a unit whose result tells PIE levels 1 and 2, PIC and none
+# apart: -fPIE -fPIC is -fPIC, -fPIC -fPIE is -fPIE and -fPIE -fpie is
+# -fpie, under a non-PIE compile default (so that losing both flags gives
+# neither expected answer); and a cancellation after a PIC flag
+# (-fPIC -fno-PIC, -fPIC -fno-pic, -fPIC -fno-PIE, -fpic -fno-pie) is
+# -fno-pie, under a PIE default (so that it is not the default either).
+# Each agrees with the image of the ordinary compile with its last flag
+# and fails the image check against another's, and --emit-c-unit's text
+# is that compile's -S output before its note.
 printf 'int helper(int v) { return v + 1; }\nint main(void) {\n#if __PIE__ == 2\n  return 20;\n#elif __PIE__ == 1\n  return 21;\n#elif __PIC__ == 2\n  return helper(4);\n#else\n  return 2;\n#endif\n}\n' > "$out/fakepie/lw.c"
-rm -f "$out/fakepie/lw"*.s "$out/fakepie/lw-"*
+rm -f "$out/fakepie/lw"*.s "$out/fakepie/lw-"* "$out/fakepie/lw"-f*
 lw_err=
-for f in -fPIC -fPIE -fpie; do
+for f in -fPIC -fPIE -fpie -fno-pie; do
   fp -no-pie "$cc" $f -fvcc-require-image-check "$out/fakepie/lw.c" -o "$out/fakepie/lw$f" 2>"$out/fakepie/err" \
-    && fp -no-pie "$cc" --emit-c-unit="$out/fakepie/lw.c" $f -o "$out/fakepie/lw$f.s" 2>>"$out/fakepie/err" \
+    && fp -no-pie "$cc" $f -S "$out/fakepie/lw.c" -o "$out/fakepie/lw$f.S.s" 2>>"$out/fakepie/err" \
+    && python3 -I -c '
+import sys
+s = open(sys.argv[1], "rb").read()
+open(sys.argv[2], "wb").write(s[:s.index(b"\n\t.section .note.vcc.unit,")])' "$out/fakepie/lw$f.S.s" "$out/fakepie/lw$f.s" \
     || lw_err="$lw_err [$f alone: $(head -1 "$out/fakepie/err")]"
 done
-for c in "-fPIE -fPIC:-fPIC:-fPIE" "-fPIC -fPIE:-fPIE:-fPIC" "-fPIE -fpie:-fpie:-fPIE"; do
-  fl=${c%%:*} last=${c#*:}; last=${last%%:*} wrong=${c##*:}
+for c in "-no-pie:-fPIE -fPIC:-fPIC:-fPIE" "-no-pie:-fPIC -fPIE:-fPIE:-fPIC" "-no-pie:-fPIE -fpie:-fpie:-fPIE" \
+         "-pie:-fPIC -fno-PIC:-fno-pie:-fPIC" "-pie:-fPIC -fno-pic:-fno-pie:-fPIC" "-pie:-fPIC -fno-PIE:-fno-pie:-fPIC" \
+         "-pie:-fpic -fno-pie:-fno-pie:-fPIE"; do
+  IFS=: read -r def fl last wrong <<< "$c"
   # shellcheck disable=SC2086
-  if ! fp -no-pie "$cc" --check-image="$out/fakepie/lw$last" --c-unit="$out/fakepie/lw.c" $fl 2>"$out/fakepie/err"; then
-    lw_err="$lw_err [$fl against $last's image: $(head -1 "$out/fakepie/err")]"
-  elif fp -no-pie "$cc" --check-image="$out/fakepie/lw$wrong" --c-unit="$out/fakepie/lw.c" $fl 2>"$out/fakepie/lw.err" \
+  if ! fp $def "$cc" --check-image="$out/fakepie/lw$last" --c-unit="$out/fakepie/lw.c" $fl 2>"$out/fakepie/err"; then
+    lw_err="$lw_err [$fl ($def default) against $last's image: $(head -1 "$out/fakepie/err")]"
+  elif fp $def "$cc" --check-image="$out/fakepie/lw$wrong" --c-unit="$out/fakepie/lw.c" $fl 2>"$out/fakepie/lw.err" \
        || ! has -F "the linked image does not match" < "$out/fakepie/lw.err"; then
-    lw_err="$lw_err [$fl against $wrong's image, not refused as a mismatch: $(head -1 "$out/fakepie/lw.err")]"
-  elif ! fp -no-pie "$cc" --emit-c-unit="$out/fakepie/lw.c" $fl -o "$out/fakepie/lw-e.s" 2>"$out/fakepie/err" \
-       || ! cmp -s "$out/fakepie/lw-e.s" "$out/fakepie/lw$last.s" || cmp -s "$out/fakepie/lw-e.s" "$out/fakepie/lw$wrong.s"; then
-    lw_err="$lw_err [--emit-c-unit $fl is not $last's text alone: $(head -1 "$out/fakepie/err")]"
+    lw_err="$lw_err [$fl ($def default) against $wrong's image, not refused as a mismatch: $(head -1 "$out/fakepie/lw.err")]"
+  elif ! fp $def "$cc" --emit-c-unit="$out/fakepie/lw.c" $fl -o "$out/fakepie/lw-e.s" 2>"$out/fakepie/err" \
+       || ! cmp -s "$out/fakepie/lw-e.s" "$out/fakepie/lw$last.s"; then
+    lw_err="$lw_err [--emit-c-unit $fl ($def default) is not the $last compile's text: $(head -1 "$out/fakepie/err")]"
   fi
 done
-[ -z "$lw_err" ] && pass "code model: in --c-unit and --emit-c-unit the last code-model flag wins under a non-PIE default (-fPIE -fPIC is -fPIC, -fPIC -fPIE is -fPIE, -fPIE -fpie is -fpie)" \
+[ -z "$lw_err" ] && pass "code model: in --c-unit and --emit-c-unit the last code-model flag wins (-fPIE -fPIC, -fPIC -fPIE, -fPIE -fpie under a non-PIE default; -fPIC or -fpic then a cancellation under a PIE default), as the ordinary compile's image and -S text show" \
   || fail "code model: the last code-model flag in --c-unit or --emit-c-unit:$lw_err"
 # A -fPIC unit in a freestanding link (-nostdlib: static, the driver's
 # _start calling its main), checked; and in a hosted one, a -fPIC unit
@@ -520,7 +530,7 @@ else fail "code model: probes with an explicit -fPIC: $(head -3 "$out/fakepie/er
 # and -fPIC -U__PIC__ leaves __PIC__ undefined; the dependency file
 # names the header of that branch, and the program its value.
 mkdir -p "$out/fakepie/pm"
-printf '#if __PIC__ == 1 && !defined __PIE__\n#include "one.h"\n#elif __PIC__ == 2\n#include "two.h"\n#else\n#include "none.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pm/pm.c"
+printf '#if __PIC__ == 1 && !defined __PIE__\n#include "one.h"\n#elif __PIC__ == 2 && !defined __PIE__ && !defined __pie__\n#include "two.h"\n#else\n#include "none.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pm/pm.c"
 printf '#define V 1\n' > "$out/fakepie/pm/one.h"; printf '#define V 2\n' > "$out/fakepie/pm/two.h"; printf '#define V 5\n' > "$out/fakepie/pm/none.h"
 pm_ok=1; pm_err=
 for c in "-fPIE -fpic:one.h:1" "-fPIC -U__PIC__:none.h:5" "-fpic -fPIC:two.h:2"; do
