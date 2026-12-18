@@ -914,8 +914,7 @@ C17 gives `a` the composite type `char[8]` (6.2.7p3), the type at the
 later declaration (6.2.7p4), and zero-fills it. A later designator
 overriding an element (`{ .a = "ab", .a[2] = 'x' }`, 6.7.9p19; the
 fixture's `so` and `gso`, with ASCII units; for a code unit above 127
-in an override see `LeanCFrontend.Elab.ITree.setAt`,
-`LeanCFrontend.Check.checkWellTyped` and lean-c-frontend#187) is in the
+in an override see `LeanCFrontend.Elab.ITree.setAt`) is in the
 slice:
 the frontend's expansion gives element initialisers, scalar ones and
 implicit zeros (6.7.9p21; automatic: stores and `InitStep.zero`;

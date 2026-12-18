@@ -576,7 +576,7 @@ the startup bytes are `GlobalInit.flat`). Such
 an initialiser carries the code units and references no literal object;
 an unreferenced `Program.strings` entry the elaboration may still record
 (brace elision into a nested member) is removed by `prune`; for the
-unit's verdict see `Slice.prune` and `Slice.compInitStep`. For an automatic array's `InitStep.string` see
+unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` see
 `Slice.compInitStep` and `Slice.strArrOk` (the rule is
 `C.Step.initString`); for a static array's `StaticInit.string` see
 `Slice.checkStaticInit` and `Slice.checkGlobal`. -/

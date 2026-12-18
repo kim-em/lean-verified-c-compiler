@@ -1002,7 +1002,8 @@ def run(d):
     # `check_slice.declarators`. Uses in calls and initialisers, and
     # parameter names, do not count.
     M = " int main(void) { return a[0]; }\n"
-    t("lexical slice check: --allow strinit takes nothing from a file-scope NAME[] declared elsewhere",
+    t("lexical slice check: --allow strinit takes nothing from a file-scope NAME[] with a second declarator "
+      "check_slice.declarators recognises",
       all(bool(check_slice.check(x + M, ("ints", "strinit"))) for x in (
           'char a[8]; char a[] = "ab";', 'extern char a[8]; char a[] = "ab";',
           'static char a[8]; static char a[] = "ab";', 'unsigned char a[8]; unsigned char a[] = "ab";',
@@ -1018,9 +1019,11 @@ def run(d):
       and not check_slice.check('char a[3] = "ab"; char a[3];' + M, ("ints", "strinit"))
       and not check_slice.check('int g(int a, int b); char a[] = "ab";' + M, ("ints", "strinit")))
     # GNU type spellings that are not `__` keywords start a declaration
-    # too: a block prototype or a shadowing declarator so spelled gets no
-    # allowance.
-    t("lexical slice check: --allow strinit takes nothing from a _FloatN block prototype or shadow",
+    # too (see `block_fn_decl` and `declarators`): a block prototype so
+    # spelled withholds the allowance from the unit, and a shadow of an
+    # unsized file-scope array from that array.
+    t("lexical slice check: --allow strinit takes nothing from a _FloatN block prototype, nor an unsized "
+      "file-scope array from a _FloatN shadow",
       all(bool(check_slice.check(x, ("strinit",))) for x in (
           "int main(void) { _Float32 helper(int x); char s[] = \"x\"; return s[0] != 120; }\n",
           "char a[] = \"x\"; int main(void) { _Float64x a = 0; return a != 0; }\n")))

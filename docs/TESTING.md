@@ -177,7 +177,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 1320 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
+quick mode, when the frontend is available (`real_slice`), applies it to 1320 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
 shell batches, to 240 (the default programs of 40 seeds at three sizes,
 and the 120 large `+strinit,+loops,+switch` programs, a batch the real
 check also takes, so both checks see the same sources; the feature
@@ -329,8 +329,10 @@ The corpus summary reports, for each corpus with candidates, its excluded count 
 that excluded them (`dir: 3 of 4 in the slice (1 excluded by the lexical
 slice check)`, `not_in_slice` in summary.json), so a growing exclusion
 rate shows. The base check's known acceptances of out-of-slice
-programs, which predate `strinit`, are listed in #276. The lexical check is a conservative
-stand-in for the real slice check, not its equal.
+programs, which predate `strinit`, are listed in #276; for those of the
+`strinit` allowance see `check_slice.strinit_ok` and
+`difftest.Config.lexical_unreducible`. The lexical check is a stand-in
+for the real slice check, not its equal.
 The quick mode runs the compiler under test on all eight (`+loops`,
 `+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
 `+memcpy,+loops,+switch`, `+const,+loops,+switch`,

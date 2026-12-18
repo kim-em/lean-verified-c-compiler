@@ -512,9 +512,7 @@ def checkSlice : IO PUnit := do
         -- A program the frontend rejects is not a test of the lowering.
         if accept then throw (IO.userError s!"{f.path}: {e}")
       | .ok p₀ =>
-        -- The driver's intake (`Slice.intake`) of a file with no system
-        -- header: only the literals no definition designates are removed
-        -- (`sizeof "abc"`'s, which the frontend records though it folds it).
+        -- Pruned with no system header (see `Slice.prune`).
         let p := Frontend.Slice.prune (fun _ => false) p₀
         match lower p, accept with
         | .ok u, true =>
