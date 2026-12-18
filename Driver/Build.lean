@@ -1068,8 +1068,9 @@ change, so a link there counts as written (Codex round 6 on PR 61:
 (`query`, `linkerNoOutput`; Codex round 1 on PR #128, `-pie -Wl,--version
 -o /dev/null`, and round 2, `--print-sysroot`). -/
 def linkProduced (staged discard query «exists» : Bool) (before after : Option String) : Bool :=
-  -- Staged: the reserved file exists before ld runs, so its existence
-  -- cannot tell a query that wrote nothing from a link (#385, a4).
+  -- Staged: a link staged for publication reserves its file before ld
+  -- runs, so its existence cannot tell a query that wrote nothing from a
+  -- link (#385, a4); a staged discard's file does not exist before.
   if staged then «exists» && !query else if discard then !query else after.isSome && after != before
 
 /-- The destination of a staged link to `final` (issue #65): the output

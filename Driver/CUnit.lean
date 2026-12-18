@@ -240,10 +240,13 @@ def replayCppScript (cc : String) (path : Option String := none) : String :=
 
 /-- The caller's `PATH`, each relative entry (an empty one, the current
 directory, too) made absolute against `base`, the caller's directory or
-an alias of it, which has no `:` (`callerPathAbs` makes sure). -/
+an alias of it, which has no `:` (`callerPathAbs` makes sure). An entry
+beginning with `~` is kept: bash reads it as the home directory's, from
+any directory, where a prefix would change it (#442's eighth review). -/
 def absPathEntries (path : String) (base : String) : String :=
   ":".intercalate (path.splitOn ":" |>.map fun d =>
-    if d.startsWith "/" then d else if d.isEmpty then base else (System.FilePath.mk base / d).toString)
+    if d.startsWith "/" || d.startsWith "~" then d
+    else if d.isEmpty then base else (System.FilePath.mk base / d).toString)
 
 /-- `absPathEntries` of the caller's `PATH` for the replay, written in its
 private directory `dir`. A caller's directory with a `:`, which no `PATH`
@@ -252,7 +255,7 @@ entry can hold, is named through a symbolic link `dir/caller` to it
 def callerPathAbs (dir : String) : IO (Option String) := do
   let some p ← IO.getEnv "PATH" | return none
   let cwd := (← IO.currentDir).toString
-  let relative := (p.splitOn ":").any (!·.startsWith "/")
+  let relative := (p.splitOn ":").any fun d => !d.startsWith "/" && !d.startsWith "~"
   if !relative || !cwd.contains ':' then return some (absPathEntries p cwd)
   if dir.contains ':' then
     throw (IO.userError s!"lean-cc: the caller's directory {cwd} has a ':', which a PATH entry cannot hold, and so does the replay's scratch directory {dir}; set TMPDIR to a directory without one")

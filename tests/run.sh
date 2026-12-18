@@ -96,7 +96,7 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # every byte kept (a trailing newline too).
 sq() { local q; q=$(printf '%sx' "$1" | sed "s/'/'\\\\''/g"); printf "'%s'" "${q%x}"; }
 # abs_cmd NAME: the absolute path of the command NAME as PATH finds it.
-abs_cmd() { local p; p=$(command -v "$1") || return 1; case $p in /*) ;; *) p="$PWD/$p" ;; esac; printf '%s' "$p"; }
+abs_cmd() { local p; p=$(type -P "$1") || return 1; case $p in /*) ;; *) p="$PWD/$p" ;; esac; printf '%s' "$p"; }
 # after PREFIX: the rest of each line of standard input that begins with
 # the literal string PREFIX (a path, which may hold regex characters), so
 # that only the rest is matched as a pattern.
@@ -1052,10 +1052,27 @@ if (cd "$cp" && PATH="tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$s
   check_run "separate link: a caller's directory with ':' and a relative PATH entry: the replay runs the caller's companion" "$cp/app"
 else fail "separate link: a caller's directory with ':': $(head -3 "$out/stage.err"); decoy: $(cat "$cp/decoy" 2>/dev/null)"; fi
 rm -rf "$cp" "$sl/src/x"
+#     A PATH entry beginning with '~' is kept as it is: a bash wrapper
+#     reads it as the home directory's from any directory (#442's eighth
+#     review). HOME is a fixture; a decoy helper under the caller's
+#     literal '~' directory stays unused.
+th="$sl/th"; rm -rf "$th"; mkdir -p "$th/home/bin" "$th/tools" "$th/~/bin"
+printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$th/log")" "$(sq "$(abs_cmd gcc)")" > "$th/home/bin/helper"
+printf '#!/bin/sh\necho decoy >> %s\nexit 1\n' "$(sq "$th/decoy")" > "$th/~/bin/helper"
+printf '#!/bin/bash\nexec helper "$@"\n' > "$th/tools/gcc"; chmod +x "$th/home/bin/helper" "$th/~/bin/helper" "$th/tools/gcc"
+if (cd "$th" && HOME="$th/home" PATH="tools:~/bin:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") && [ -s "$th/log" ] && [ ! -e "$th/decoy" ]; then
+  check_run "separate link: a '~' PATH entry: a bash wrapper's helper is the home directory's in the replay too" "$th/app"
+else fail "separate link: a '~' PATH entry: $(head -3 "$out/stage.err"); decoy: $(cat "$th/decoy" 2>/dev/null)"; fi
+rm -rf "$th"
 #     PATH unset: the default (/usr/bin:/bin), where the host's gcc is.
+#     A logging gcc in the caller's directory and in the recorded one
+#     stays unused: no current-directory search is added.
 if [ "$(abs_cmd gcc)" = /usr/bin/gcc ]; then
-  if (cd "$sl/rp" && env -u PATH "$cc" --check-image=app 2>"$out/stage.err"); then pass "separate link: PATH unset: --check-image replays with /usr/bin/gcc"
-  else fail "separate link: PATH unset: $(head -3 "$out/stage.err")"; fi
+  rm -f "$sl/rp/cwdgcc.log"
+  printf '#!/bin/sh\necho cwd >> %s\nexit 1\n' "$(sq "$sl/rp/cwdgcc.log")" | tee "$sl/rp/gcc" > "$sl/src/gcc"; chmod +x "$sl/rp/gcc" "$sl/src/gcc"
+  if (cd "$sl/rp" && env -u PATH "$cc" --check-image=app 2>"$out/stage.err") && [ ! -e "$sl/rp/cwdgcc.log" ]; then pass "separate link: PATH unset: --check-image replays with /usr/bin/gcc, no gcc in a current directory run"
+  else fail "separate link: PATH unset: $(head -3 "$out/stage.err"); cwd gcc: $(cat "$sl/rp/cwdgcc.log" 2>/dev/null)"; fi
+  rm -f "$sl/rp/gcc" "$sl/src/gcc" "$sl/rp/cwdgcc.log"
 else echo "SKIP separate link: PATH unset (gcc is not /usr/bin/gcc)"; fi
 #     One source compiled twice (one tag): refused, its anchors would be
 #     ambiguous.
