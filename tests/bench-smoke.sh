@@ -643,7 +643,7 @@ py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O0.json" > /dev/null \
 # each gcc file built by the pinned GCC 14 and each clang file by the
 # pinned Clang 20 with --no-default-config, and every workload measured
 # (none recorded as failed) in every gcc and clang file.
-py -c 'import glob, json, os, sys
+py -c 'import glob, json, os, re, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
 import compare, run
 fps = None
@@ -655,8 +655,12 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
     names.add(n)
     d = json.load(open(p))
     h, pr = d["host"], d["protocol"]
+    sha = lambda x: re.fullmatch(r"[0-9a-f]{64}", str(x)) is not None
     ok_fp = isinstance(pr.get("inputs"), dict) and isinstance(pr["inputs"].get("repo"), dict) \
-        and len(str(pr["inputs"].get("manifest_sha256"))) == 64
+        and sha(pr["inputs"].get("manifest_sha256")) \
+        and sorted(pr["inputs"]["repo"]) == sorted(run.REPO_INPUTS) and all(map(sha, pr["inputs"]["repo"].values()))
+    if h.get("online_cpus") != compare.PINNED_ONLINE_CPUS or run.idle_problem(h):
+        bad.append(n + ": not the pinned CPU count, or not idle")
     if not ok_fp:
         bad.append(n + ": no input fingerprints")
     fps = pr["inputs"] if fps is None and ok_fp else fps
@@ -669,7 +673,7 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
     meas = [k for k, w in d["workloads"].items() if "size" not in w or (not n.endswith("-size") and "runtime" not in w)]
     if meas:
         bad.append(n + ": workloads without their measurements: " + ", ".join(meas))
-    if n.startswith("lean-cc-") and (sorted(d["workloads"]) != ["fib", "hanoi"]
+    if n.startswith("lean-cc-") and (d["cc_argv"] != ["lean-cc"] or sorted(d["workloads"]) != ["fib", "hanoi"]
                                      or sorted(d.get("failures") or {}) != sorted([c for c in canon if c not in ("fib", "hanoi")] + ["compile-time"])):
         bad.append(n + ": lean-cc does not measure exactly the classics, the rest recorded as failed")
     if pr["version"] != compare.PROTOCOL_VERSION or pr["inputs"] != fps:

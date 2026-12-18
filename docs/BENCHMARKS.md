@@ -71,8 +71,8 @@ recognisable.
 
 - **GCC 14.2.1** (`gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)`,
   package `gcc14-14.2.1-7.amzn2023.0.3`), run as `gcc14-gcc`
-  (`compare.py`'s `PINNED_GCC`). As a baseline label (`gcc -O1`, the
-  `gcc-O1.json` results, the targets' base) `gcc` names this GCC, so the
+  (`compare.py`'s `PINNED_GCC`). As a label of a protocol-5 baseline (`gcc -O1`,
+  the `gcc-O1.json` results, the targets' base) `gcc` names this GCC, so the
   baseline `gcc -O1` is `gcc14-gcc -O1`; a command that runs another GCC
   (the hosted smoke check, *Nightly runs*) or a past measurement says
   which. The machine's plain `gcc` is its system GCC 11.5, the host
@@ -326,7 +326,9 @@ between any two files are always available.
 
 PLAN.md says the thresholds were calibrated in December 2026 against a
 parity reference that measured 1.14x `gcc -O1` (worst 1.90x, range
-0.90-1.90x) on a different 29-workload suite, and asks for the ratio to be
+0.90-1.90x) on a different 29-workload suite (a GCC whose build PLAN.md
+does not name, measured before protocol 5: not the GCC 14 baseline
+here), and asks for the ratio to be
 rechecked on this suite. That reference is another verified C compiler.
 The PLAN's provenance rules forbid running another verified C compiler or
 inspecting its output, so **we cannot re-measure the reference on this
