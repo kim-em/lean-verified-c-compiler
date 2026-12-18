@@ -357,7 +357,8 @@ theorem qual_conv_other_type_ub (m' : Mem) (v : Val) :
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal (fun _ => 8) ⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
     simp only [ptrAlign, rowAlign, objAlign, scalarAlign, cUIntQT, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
@@ -376,7 +377,8 @@ theorem qual_conv_drop_ub (m' : Mem) (v : Val) :
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal (fun _ => 8) ⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
     simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
@@ -395,7 +397,8 @@ theorem qual_conv_align_ub (m' : Mem) (v : Val) :
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal (fun _ => 8) ⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
     simp only [ptrAlign, rowAlign, objAlign, scalarAlign, cA16QT, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
@@ -550,7 +553,7 @@ theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n :
     simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hblk; rw [← hblk]
   have hb' : (m.alloc n 1 [] (.object true) .envHeap).1.blocks b = some ub := by
     simp [Mem.alloc, Mem.update, hne, hb]
-  rcases hv.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
+  rcases hv.1.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
 
 /-! ### The environment's allocations over the image's area -/
 
@@ -573,12 +576,12 @@ theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' 
     · subst e1
       simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb; subst hb
       simp only [Nat.one_ne_zero, ↓reduceIte, Nat.mod_one, true_and]
-      exact ⟨h₁, h₁', fun _ h => by cases h⟩
+      exact ⟨h₁, Block.fits_of_le (Nat.mod_one _) h₁ h₁' (fun _ h => by cases h), fun _ h => by cases h⟩
     · by_cases e0 : b = 0
       · subst e0
         simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
           Option.some.injEq] at hb; subst hb
-        exact ⟨h₀, h₀', h₀'', fun _ h => by cases h⟩
+        exact Block.placed_of_le h₀ h₀' h₀'' (fun _ h => by cases h)
       · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at hb
   · have hb₀ : ∀ c blk, (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.blocks c = some blk → c = 0 ∨ c = 1 :=
       fun c blk h => by
@@ -600,19 +603,82 @@ theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' 
     · simp only [↓reduceIte, Nat.one_ne_zero] at e e' ⊢; omega
     · exact absurd rfl hne
 
+/-- `consistent_unrev_alloc`'s placement is bounded. -/
+theorem bounded_unrev_alloc (n a₀ a₁ : Nat) (h₀'' : a₀ + 4 ≤ Mem.addrBound) (h₁' : a₁ + n ≤ Mem.addrBound) :
+    Mem.Bounded (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) :=
+  fun b blk hb => by
+    by_cases e1 : b = 1
+    · subst e1
+      simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simpa using h₁'
+    · by_cases e0 : b = 0
+      · subst e0
+        simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
+          Option.some.injEq] at hb; subst hb
+        simpa [blk0] using h₀''
+      · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at hb
+
+/-- `consistent_unrev_alloc`'s placement (see `Mem.placement_of_bounded`). -/
+theorem placement_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
+    (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
+    Mem.Placement (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) :=
+  Mem.placement_of_bounded (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
+
+/-- Revealing block `b` at its position in a bounded consistent
+placement keeps that placement bounded and consistent, so the result has
+a bounded placement (`Mem.KeepsBound` from any memory). Proved here from
+the definitions, so that the tests import no proof module. -/
+theorem keeps_of_reveal {m m₀ : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat} {e s : Bool}
+    (hb : m₀.blocks b = some blk) (hc : Mem.Consistent m₀ pl) (hbd : Mem.Bounded m₀ pl) (hpl : pl b = a) :
+    Mem.KeepsBound m (m₀.update b { blk with addr := some a, exposed := e, shared := s }) := by
+  refine Mem.keepsBound_of_bounded ⟨pl, ⟨fun b' x hx => ?_, fun b₁ b₂ x₁ x₂ hne h₁ h₂ ho ho' => ?_, hc.2.2⟩,
+    fun b' x hx => ?_⟩
+  · by_cases hbb : b' = b
+    · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hx; subst hx
+      obtain ⟨hm, hp, hf, -⟩ := hc.1 b' blk hb
+      refine ⟨hm, hp, ⟨hf.1, hf.2.1, fun a' ha' => ?_⟩, fun a' ha' => ?_⟩
+      · cases ha'; rw [← hpl]; exact hbd b' blk hb
+      · cases ha'; exact hpl
+    · simp only [Mem.update, hbb, ↓reduceIte] at hx; exact hc.1 _ _ hx
+  · have hx : ∀ c y, (m₀.update b { blk with addr := some a, exposed := e, shared := s }).blocks c = some y →
+        ∃ z, m₀.blocks c = some z ∧ y.size = z.size ∧ y.born = z.born ∧ y.died = z.died := fun c y h => by
+      by_cases hcb : c = b
+      · subst hcb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at h; subst h; exact ⟨_, hb, rfl, rfl, rfl⟩
+      · simp only [Mem.update, hcb, ↓reduceIte] at h; exact ⟨_, h, rfl, rfl, rfl⟩
+    obtain ⟨z₁, hz₁, s₁, bo₁, d₁⟩ := hx _ _ h₁
+    obtain ⟨z₂, hz₂, s₂, bo₂, d₂⟩ := hx _ _ h₂
+    rw [s₁, s₂]
+    exact hc.2.1 _ _ _ _ hne hz₁ hz₂ (by unfold Mem.lifetimesOverlap at ho ⊢; rwa [← bo₁, ← d₂])
+      (by unfold Mem.lifetimesOverlap at ho' ⊢; rwa [← bo₂, ← d₁])
+  · by_cases hbb : b' = b
+    · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hx; subst hx; exact hbd b' blk hb
+    · simp only [Mem.update, hbb, ↓reduceIte] at hx; exact hbd _ _ hx
+
+/-- The environment's allocation at `a₁` keeps the bound
+(`Mem.KeepsBound`): the same placement, with the new block revealed at
+`a₁`. -/
+theorem keeps_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
+    (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) {blk : Block}
+    (hblk : (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.blocks unrevUnitObj.next = some blk) :
+    Mem.KeepsBound unrevUnitObj ((unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.update unrevUnitObj.next
+      { blk with addr := some a₁, exposed := true, shared := true }) :=
+  keeps_of_reveal hblk (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
+    (by simp [unrevUnitObj, mem1])
+
 /-- Without the image's area, the environment may allocate over a block
 of the units whose address the semantics has not revealed: the
 allocation only constrains its placement (the object then goes to 32),
 although the compiled program has the object there. -/
 theorem env_alloc_over_unrevealed_any : ∃ m', Mem.EnvOps EnvSpec.any.imageArea unrevUnitObj [.alloc 16 8] m' := by
-  refine ⟨_, .alloc (by decide) (fun _ _ h => h) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩ .nil⟩
+  refine ⟨_, .alloc (by decide) (fun _ _ h => h) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩
+    (keeps_unrev_alloc 8 32 16 (by decide) (by decide) (by decide) (by decide) (by decide) (.inr (by decide)) rfl) .nil⟩
   · intro b' blk' a' hne hb' ha'
     by_cases e0 : b' = 0
     · subst e0
       simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
         Option.some.injEq] at hb'; subst hb'; cases ha'
     · simp only [unrevUnitObj, mem1] at hne; simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, hne] at hb'
-  · exact ⟨_, consistent_unrev_alloc 8 32 16 (by decide) (by decide) (by decide) (by decide) (by decide)
+  · exact ⟨_, placement_unrev_alloc 8 32 16 (by decide) (by decide) (by decide) (by decide) (by decide)
       (.inr (by decide)), by simp [unrevUnitObj, mem1]⟩
 
 /-- **An allocation over an unrevealed object of the units is a contract
@@ -623,7 +689,7 @@ theorem env_alloc_over_unrevealed_bad :
       Mem.EnvBadOps areaSpec.imageArea unrevUnitObj [.alloc 16 8] := by
   refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inl (by decide)⟩))⟩
   cases h with
-  | alloc _ hnA _ _ _ => exact hnA 0 (by decide) (.inl (by decide))
+  | alloc _ hnA _ _ _ _ => exact hnA 0 (by decide) (.inl (by decide))
 
 /-- **An allocation over the stack is a contract violation** when the
 image's area covers the stack, although the semantics knows no stack
@@ -633,13 +699,14 @@ theorem env_alloc_over_stack_bad :
       Mem.EnvBadOps areaSpec.imageArea Mem.empty [.alloc 8000 512] := by
   refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inr (by decide)⟩))⟩
   cases h with
-  | alloc _ hnA _ _ _ => exact hnA 0 (by decide) (.inr (by decide))
+  | alloc _ hnA _ _ _ _ => exact hnA 0 (by decide) (.inr (by decide))
 
 /-- **An ordinary allocation is permitted**: outside the image's area,
 the environment allocates as before, with the units' object still
 unrevealed. -/
 theorem env_alloc_outside_area_ok : ∃ m', Mem.EnvOps areaSpec.imageArea unrevUnitObj [.alloc 64 8] m' := by
-  refine ⟨_, .alloc (by decide) (fun i hi h => ?_) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩ .nil⟩
+  refine ⟨_, .alloc (by decide) (fun i hi h => ?_) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩
+    (keeps_unrev_alloc 8 16 64 (by decide) (by decide) (by decide) (by decide) (by decide) (.inl (by decide)) rfl) .nil⟩
   · simp only [areaSpec] at h; omega
   · intro b' blk' a' hne hb' ha'
     by_cases e0 : b' = 0
@@ -647,7 +714,7 @@ theorem env_alloc_outside_area_ok : ∃ m', Mem.EnvOps areaSpec.imageArea unrevU
       simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
         Option.some.injEq] at hb'; subst hb'; cases ha'
     · simp only [unrevUnitObj, mem1] at hne; simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, hne] at hb'
-  · exact ⟨_, consistent_unrev_alloc 8 16 64 (by decide) (by decide) (by decide) (by decide) (by decide)
+  · exact ⟨_, placement_unrev_alloc 8 16 64 (by decide) (by decide) (by decide) (by decide) (by decide)
       (.inl (by decide)), by simp [unrevUnitObj, mem1]⟩
 
 /-- The step relation checks the area: the environment's response with

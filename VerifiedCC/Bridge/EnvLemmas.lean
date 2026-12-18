@@ -204,15 +204,15 @@ theorem wEnvOps {A R O W : Nat → Prop} (hI : MemInv ta m f)
             simp [extTa, hbb] at hta
             exact hH.apart b blk' x' hb hal hown hta i hi
       rcases ih hI₁ hc₁ with h | ⟨ta', m', haw, hI', hle, hc', hp, hn', hH'⟩
-      · exact Or.inl (.alloc hn hnA hblk₀ hva h)
-      · exact Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva haw, hI', hext₁.trans hle, hc', hp₁.trans hp,
+      · exact Or.inl (.alloc hn hnA hblk₀ hva hI₁.keepsBound h)
+      · exact Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva hI₁.keepsBound haw, hI', hext₁.trans hle, hc', hp₁.trans hp,
           NewIn.trans hn₁ hp hle hn', fun gs FL H hg hH => hH' gs FL _ hg (hH₁ gs FL H hg hH)⟩
     · refine Or.inl (.allocBad ?_)
       by_cases hn : n = 0
       · exact Or.inl hn
       · by_cases hnA : ∀ i, i < n → ¬ A (x + i)
         · refine Or.inr (Or.inr fun blk h hva => hok ⟨by omega, hnA, ?_⟩)
-          rw [hblk₀] at h; cases h; exact hva
+          rw [hblk₀] at h; cases h; exact hva.1
         · refine Or.inr (Or.inl (Classical.byContradiction fun hno => hnA fun i hi hAi => hno ⟨i, hi, hAi⟩))
   | @free f₀ f₁ x ops _ ih =>
     by_cases hex : ∃ b blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .envHeap ∧ blk.addr = some x
