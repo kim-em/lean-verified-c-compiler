@@ -13,3 +13,4 @@ import TrackerTheorems.Logic.Putchar
 import TrackerTheorems.Logic.Shape
 import TrackerTheorems.Logic.Cond
 import TrackerTheorems.Logic.Stack
+import TrackerTheorems.Logic.Measure
