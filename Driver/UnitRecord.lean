@@ -971,7 +971,13 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
               -- `libc.so`), not in a `-L` directory of the user's or by
               -- `-l:FILE`; one of the user's is refused, as `-T` is (D1).
               if let some p := f then
-                if o.shared && !n.startsWith ":" && (gccDirs ++ defaults).any (fun d => (System.FilePath.mk d / s!"lib{n}.so").toString == p) then pure ()
+                -- (By real path, as the post-link check of the scripts
+                -- the link loaded compares them, `Driver/Main.lean`.)
+                let real (d : String) : IO String := do
+                  try pure (← IO.FS.realPath d).toString catch _ => pure d
+                let parent ← real (((System.FilePath.mk p).parent.map (·.toString)).getD "")
+                let toolchain ← (gccDirs ++ defaults).anyM fun d => do pure ((← real d) == parent)
+                if o.shared && !n.startsWith ":" && toolchain then pure ()
                 else if o.shared then
                   let b ← try (do (← IO.FS.Handle.mk p .read).read 8) catch _ => pure ByteArray.empty
                   unless b.isEmpty || isElf b || isArchive b do

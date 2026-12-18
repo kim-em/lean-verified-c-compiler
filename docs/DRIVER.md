@@ -897,6 +897,10 @@ the link map (`link.shared.foreign`):
   `DT_FINI` at their start, and the target of each entry of
   `DT_INIT_ARRAY` and `DT_FINI_ARRAY` is in a CRT object's input
   sections in executable output sections;
+* no output section's name has a space or a control character (the
+  map, read by columns, cannot be read with confidence for one), and
+  each kept nonempty row of a file with records is in an output section
+  the image has;
 * the output is a shared object (`ET_DYN` without `PT_INTERP`, and
   not `DF_1_PIE`).
 

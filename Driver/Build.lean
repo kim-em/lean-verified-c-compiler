@@ -1723,8 +1723,10 @@ def sharedRefusal (o : Options) (records : Bool) : Option String :=
         -- GNU ld takes a `--sysroot=` word wherever it is among its
         -- arguments, an option's operand too (`-u --sysroot=DIR`,
         -- `-Wl,-soname,--sysroot=DIR`).
-        (o.items.toList.findSome? fun
-          | .arg a => (if a.startsWith "-Wl," then a.splitOn "," else [a]).find? (·.startsWith "--sysroot=")
+        -- (`-Xlinker`'s operand is one word, a `-Wl,` list one per comma.)
+        ((o.items.toList.zip (LinkItem.arg "" :: o.items.toList)).findSome? fun
+          | (.arg a, prev) =>
+            (if a.startsWith "-Wl," && prev != .arg "-Xlinker" then a.splitOn "," else [a]).find? (·.startsWith "--sysroot=")
           | _ => none) then
       some (rejectMsg w "it changes which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links, and a checked shared object's are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
     else if !(UnitRecord.linkScripts o.items).isEmpty || ld.any (fun n => sharedScriptOptions.contains n) then

@@ -748,7 +748,12 @@ shref "a partial link with a UTF-8 section name" "the input section .text.café 
 # column reads as another name: still found, and refused.
 printf '\t.section\t".pdata ","aw"\n\t.long 5\n' > "$shd/sp.s"
 as "$shd/sp.s" -o "$shd/sp.o" && ld -r "$shd/d1g.o" "$shd/sp.o" -o "$shd/mixsp.o" || fail "shared: ld -r of a section named with a final space (test setup)"
-shref "a partial link with a section named with a final space" "of '$shd/mixsp.o', at" -shared "$shd/mixsp.o"
+shref "a partial link with a section named with a final space" "has a space or a control character in its name" -shared "$shd/mixsp.o"
+# One whose name starts with a space, which the map prints where an
+# input row would be: refused.
+printf '\t.section\t" .rprobe","aw"\n\t.long 5\n' > "$shd/lp.s"
+as "$shd/lp.s" -o "$shd/lp.o" && ld -r "$shd/d1g.o" "$shd/lp.o" -o "$shd/mixlp.o" || fail "shared: ld -r of a section named with a leading space (test setup)"
+shref "a partial link with a section named with a leading space" "the output section \" .rprobe\" has a space" -shared "$shd/mixlp.o"
 if shared_ok "a partial link of lean-cc units" "$shd/libpure.so" -shared "$shd/pure.o"; then
   r=; if r=$(d1run "$shd/libpure.so") && [ "$r" = "11 2" ]; then
     pass "shared: a partial link of lean-cc's units alone links into a checked library"

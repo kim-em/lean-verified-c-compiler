@@ -349,6 +349,25 @@ def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Ta
   let outSec (r : UnitRecord.MapRow) := r.out.bind fun o =>
     let cands := f.sections.filter fun s => s.alloc && s.name.trimAscii.toString == o.trimAscii.toString
     (cands.find? fun s => s.addr ≤ r.addr && r.addr + r.size ≤ s.addr + s.size) <|> cands.head?
+  -- The map gives an output section's name by columns, so a name with
+  -- a space or a control character (a leading space reads as an input
+  -- row; Codex round 7 on PR #667) cannot be read with confidence: an
+  -- image with one is refused.
+  let oddNames := f.sections.filterMap fun s =>
+    if s.name.toList.any (fun (c : Char) => c.toNat ≤ 0x20 || c.toNat == 0x7f) then
+      some s!"link.shared.foreign: the output section {repr s.name} has a space or a control character in its name, for which the link map cannot be read with confidence"
+    else none
+  -- A kept, nonempty row of a file with records whose output section
+  -- is neither an allocated section holding it nor a section of the
+  -- image by name is one the map cannot be matched with: refused.
+  let unmatched := rows.toList.filterMap fun r =>
+    match r.out with
+    | some o =>
+      if r.size > 0 && recorded r.owner && (outSec r).isNone &&
+          !(f.sections.any fun s => s.name.trimAscii.toString == o.trimAscii.toString) then
+        some s!"link.shared.foreign: the input section {r.name} of '{r.owner}', at {VerifiedCC.Target.Elf.hex r.addr} of {r.size} bytes, is in an output section ({repr o}) the image does not have, so where its bytes are cannot be told"
+      else none
+    | none => none
   let ours := (L.pieces.filter fun p => !p.foreign && p.base < p.hi).map fun p => (p.base, p.hi)
   -- Our nonempty pieces are disjoint, so one starts at each base at most.
   let ends : Std.HashMap Nat Nat := ours.foldl (fun m (b, h) => m.insert b h) {}
@@ -386,7 +405,7 @@ def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Ta
         [s!"link.shared.foreign: the output {sec} has bytes other than crti.o's and crtn.o's parts"]
       else []
     | _, _ => [s!"link.shared.foreign: the output {sec} does not have exactly one nonempty input section of crti.o and one of crtn.o"]
-  cover ++ targets ++ routine ".init" 12 "DT_INIT" ++ routine ".fini" 13 "DT_FINI"
+  oddNames ++ unmatched ++ cover ++ targets ++ routine ".init" 12 "DT_INIT" ++ routine ".fini" 13 "DT_FINI"
 
 /-- `sharedProvenanceProblems` of the linked file `path` with our
 `units`, or why the image cannot be read. -/
