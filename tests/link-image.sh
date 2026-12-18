@@ -1462,10 +1462,11 @@ if [ -e "$so/plain.so" ]; then
   else fail "shared object: fixture initnosz: $(head -3 "$so/corrupt-err")"; fi
   tw=$(symhex plain twice) || fail "shared object: plain.so: twice has no value"
   # `relative_entry SO ADDR ADDEND`: SO's one dynamic relocation at ADDR
-  # (hex, no leading zeros) is an R_X86_64_RELATIVE of addend ADDEND.
+  # (hex, no leading zeros, zero as `0`) is an R_X86_64_RELATIVE of
+  # addend ADDEND.
   relative_entry() {
     relocs "$1" || return 1
-    awk -v o="$2" -v a="$3" '{ x = $1; sub(/^0+/, "", x) } ("x" x) == ("x" o) { n++; t = $3; v = $NF; sub(/^0+/, "", v) }
+    awk -v o="$2" -v a="$3" '{ x = $1; sub(/^0+/, "", x); if (x == "") x = "0" } ("x" x) == ("x" o) { n++; t = $3; v = $NF; sub(/^0+/, "", v); if (v == "") v = "0" }
       END { exit !(n == 1 && t == "R_X86_64_RELATIVE" && ("x" v) == ("x" a)) }' "$so/$1.rel"
   }
   for arr in init fini; do
@@ -1473,7 +1474,7 @@ if [ -e "$so/plain.so" ]; then
     if ! python3 -I "$src/corrupt.py" "$so/plain.so" "$so/${arr}arr.so" relaaddend .rela.dyn ".${arr}_array" twice 2>"$so/corrupt-err"; then
       fail "shared object: fixture ${arr}arr: $(head -3 "$so/corrupt-err")"
     elif ent=$(dyntagval ${arr}arr ${up}_ARRAY) || { fail "shared object: ${arr}arr.so: no DT_${up}_ARRAY"; false; }; then
-      if premise "${arr}arr.so: DT_${up}_ARRAY at .${arr}_array" test "$ent" = "$(secrange ${arr}arr .${arr}_array | awk '{ sub(/^0+/, "", $1); print $1 }')" \
+      if premise "${arr}arr.so: DT_${up}_ARRAY at .${arr}_array" test "$ent" = "$(secrange ${arr}arr .${arr}_array | awk '{ sub(/^0+/, "", $1); if ($1 == "") $1 = "0"; print $1 }')" \
         && premise "${arr}arr.so: entry 0 one R_X86_64_RELATIVE to twice" relative_entry ${arr}arr "$ent" "$tw"; then
         reject "shared object: a .${arr}_array entry relocated to an export" "DT_${up}_ARRAY entry 0: its target 0x$tw is in our pieces" \
           checkso ${arr}arr lib

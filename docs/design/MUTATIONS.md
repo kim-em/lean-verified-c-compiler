@@ -4473,7 +4473,7 @@ covered by the Lean tests alone.
 After the first 40, a sweep of single-edit narrowings of each of these
 guards (first-only, last-only, one-type-only, one-section-only, a
 dropped conjunct, and the endpoint-only and rounded forms of each) added
-the 102 rows from `sb-copy-weak` on, all killed by their named tests.
+the 104 rows from `sb-copy-weak` on, all killed by their named tests.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4619,6 +4619,8 @@ the 102 rows from `sb-copy-weak` on, all killed by their named tests.
 | `sb-init-wired-pairs` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with DT_INIT, DT_FINI or a size tag | Target/ImageTests `shared_init_fini` | |
 | `sb-init-fini0` | Target/ImageCheck | initFiniProblems: a DT_FINI of 0 is no finaliser | Target/ImageTests `shared_init_fini` | |
 | `sb-init-meets-ends` | Target/ImageCheck | initFiniProblems: only a table's first and last bytes are tested against our pieces | Target/ImageTests `shared_init_fini` | |
+| `sb-meta-dynseg-last` | Target/ImageCheck | sharedLoadProblems: only the last program header is looked at for PT_DYNAMIC | Target/ImageTests `shared_slots` | |
+| `sb-full-noarr` | Target/ImageCheck | dynamicProblemsWith: the arrays are not the full check's protected metadata | Target/ImageTests `shared_slots` | |
 
 ## Milestone 9, atomics: the C semantics
 

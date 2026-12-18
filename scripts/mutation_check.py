@@ -18822,6 +18822,18 @@ MUTATIONS += [
          hunks=[('      else if meetsOurs a (a + n) then [.initFini nm s!"the table at {Elf.hex a} meets our pieces"]',
                  '      else if (meetsOurs a (a + 1) || meetsOurs (a + n - 1) (a + n)) then [.initFini nm s!"the table at {Elf.hex a} meets our pieces"]')],
          test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-meta-dynseg-last',
+         what='sharedLoadProblems: only the last program header is looked at for PT_DYNAMIC',
+         file=IMGCHECK,
+         hunks=[('  let dynSeg := (f.segments.filter fun g => g.type == Elf.PT_DYNAMIC && g.memsz > 0).map fun g =>',
+                 '  let dynSeg := (f.segments.getLast?.toList.filter fun g => g.type == Elf.PT_DYNAMIC && g.memsz > 0).map fun g =>')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-full-noarr',
+         what="dynamicProblemsWith: the arrays are not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with dynamic := f.dynamic.filter fun (t, _) => t != 25 && t != 26 } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
 ]
 
 if __name__ == "__main__":

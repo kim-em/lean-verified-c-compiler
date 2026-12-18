@@ -1821,6 +1821,18 @@ theorem shared_slots : True := by
   -- The loader's view reports writable initialiser and finaliser tables.
   run_tac (expectEq (((loaderFileProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x4800), (27, 8), (26, 0x4810), (28, 8)])) { sections := [], symbols := [] } none).map toString).filter
     (·.startsWith "the dynamic loader's metadata")) (soMetaMsg "DT_INIT_ARRAY" "0x4800" "0x4808" ++ soMetaMsg "DT_FINI_ARRAY" "0x4810" "0x4818"))
+  -- The full check reports them too, each array alone.
+  run_tac do
+    for (t, tsz, nm) in [(25, 27, "DT_INIT_ARRAY"), (26, 28, "DT_FINI_ARRAY")] do
+      expectEq (((dynamicProblems (soLoadF 0x3ff8 (dynamic := [(t, 0x4800), (tsz, 8)])) fixtureL).map toString).filter
+        (·.startsWith "the dynamic loader's metadata")) (soMetaMsg nm "0x4800" "0x4808")
+  -- `PT_DYNAMIC` before another header, by both entry points.
+  run_tac do
+    let f := soLoadF 0x3ff8 (secs := [soSecAt ".dynamic" Elf.SHT_DYNAMIC 0x3f00 0x100])
+      (segs := [soDynSegAt 0x3f00 (mem := 0x108), { soRwLoadAt 0 0x1000 with index := 9, type := Elf.PT_GNU_STACK, filesz := 0, memsz := 0, flags := 4, align := 16 }])
+    expectEq ((sharedLoadProblems f).map toString) (soMetaMsg "PT_DYNAMIC" "0x3f00" "0x4008")
+    expectEq (((loaderFileProblems f { sections := [], symbols := [] } none).map toString).filter
+      (·.startsWith "the dynamic loader's metadata")) (soMetaMsg "PT_DYNAMIC" "0x3f00" "0x4008")
   -- A slot in the second of two relocation sections.
   run_tac do
     let rs := soRelaSec 8 ".rela.dyn" [{ offset := 0x3ff0, type := 6, sym := 1, addend := 0 }]
