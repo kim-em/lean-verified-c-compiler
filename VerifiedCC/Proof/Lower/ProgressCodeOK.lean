@@ -143,15 +143,17 @@ theorem mr_plain {fl : Bool} {e n code r n'} (h : MRAt X G ρ m fl e n code r n'
 
 end
 
-theorem condS_plain {X : SCtx} {c n sc cv n'} (h : CondS X c n sc cv n') : Plain (flatS sc) := by
+variable {fl : Bool}
+
+theorem condS_plain {X : SCtx} {c n sc cv n'} (h : CondSAt fl X c n sc cv n') : Plain (flatS sc) := by
   cases h with
   | mk hl hc => exact Plain.seqPlain ((lowR_plain hl).append (condR_plain hc))
 
-theorem testS_plain {X : SCtx} {c n t n'} (h : TestS X c n t n') : Plain (flatS t) := by
+theorem testS_plain {X : SCtx} {c n t n'} (h : TestSAt fl X c n t n') : Plain (flatS t) := by
   cases h with
   | mk hc => exact (condS_plain hc).append (Plain.ite _ _ _)
 
-theorem lowStep_plain {X : SCtx} {s n st n'} (h : LowStep X s n st n') : Plain (flatS st) := by
+theorem lowStep_plain {X : SCtx} {s n st n'} (h : LowStepAt fl X s n st n') : Plain (flatS st) := by
   cases h with
   | some hl => rw [(lowR_plain hl).seqFlat]; exact lowR_plain hl
   | none => exact Plain.nil
@@ -163,7 +165,7 @@ theorem strSt_plain {s : SlotId} {off bs n cs n'} (h : StrSt s off bs n cs n') :
 
 /-- The lowered code of an initialisation step: instructions, and the
 loop of a zero initialisation (`ZeroL`), whose `exit` leaves it. -/
-theorem lowI_allOK {fn B} {X : SCtx} {s ty i n st n'} (h : LowI X s ty i n st n') : AllOK fn (flatS st) B := by
+theorem lowI_allOK {fn B} {X : SCtx} {s ty i n st n'} (h : LowIAt fl X s ty i n st n') : AllOK fn (flatS st) B := by
   cases h with
   | store _ _ _ hl ho => exact (Plain.seqPlain (((lowR_plain hl).append (offR_plain ho)).append (Plain.instr _))).allOK
   | zero _ _ ho hz =>
@@ -192,7 +194,7 @@ theorem zero_allOK {fn B} {s : SlotId} {off n co base n₁ es kk cs n₂}
   · exact (offR_plain ho).allOK.append (AllOK.cons trivial AllOK.nil)
   · exact (offR_plain ho).allOK.append (AllOK.cons trivial (AllOK.cons trivial AllOK.nil))
 
-theorem lowIs_allOK {fn B} {X : SCtx} {s ty steps n sts n'} (h : LowIs X s ty steps n sts n') :
+theorem lowIs_allOK {fn B} {X : SCtx} {s ty steps n sts n'} (h : LowIsAt fl X s ty steps n sts n') :
     AllOK fn (sts.flatMap flatS) B := by
   induction h with
   | nil => exact AllOK.nil
@@ -227,7 +229,7 @@ theorem LowKAt.ctxOK {fl fn X k L B} (h : LowKAt fl X k L B) (hs : SlotsDecl fn 
 /-- The `scope`s on the path of a `switch` jump in a lowered body have
 declared slots: they are the body's blocks' (`lowS_selectCase`). -/
 theorem switch_stOK {fn : Lc.Func} {X : SCtx} {body n b n' B} {w s} (x : Expr (.int w s))
-    (h : LowS X.switchBody body n b n') (hs : SlotsDecl fn X.E) : StOK fn B (.switch x b) := by
+    (h : LowSAt fl X.switchBody body n b n') (hs : SlotsDecl fn X.E) : StOK fn B (.switch x b) := by
   intro v fs t hsel ss hss sl hsl
   have hr := lowS_selectCase h v
   rw [hsel] at hr
@@ -241,7 +243,7 @@ theorem switch_stOK {fn : Lc.Func} {X : SCtx} {body n b n' B} {w s} (x : Expr (.
     obtain ⟨y, -, hy⟩ := List.mem_map.1 this
     exact hs.1 y sl hy
 
-theorem lowS_allOK {fn X s n S₀ n' B} (h : LowS X s n S₀ n') (hc : CtxOK fn X B) : AllOK fn (flatS S₀) B := by
+theorem lowS_allOK {fn X s n S₀ n' B} (h : LowSAt fl X s n S₀ n') (hc : CtxOK fn X B) : AllOK fn (flatS S₀) B := by
   cases h with
   | expr hl => rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK
   | init _ _ hi => rw [flatS_seqList]; exact lowIs_allOK hi
@@ -269,19 +271,19 @@ theorem lowS_allOK {fn X s n S₀ n' B} (h : LowS X s n S₀ n') (hc : CtxOK fn 
   | goto hl => exact AllOK.cons (hc.slots.2 _ _ hl) AllOK.nil
 
 theorem lowSL_allOK {fn X B} (hc : CtxOK fn X B) :
-    ∀ {ss n sts n'}, LowSL X ss n sts n' → AllOK fn (sts.flatMap flatS) B
+    ∀ {ss n sts n'}, LowSLAt fl X ss n sts n' → AllOK fn (sts.flatMap flatS) B
   | _, _, _, _, .nil => AllOK.nil
   | _, _, _, _, .cons hs hss => by rw [List.flatMap_cons]; exact (lowS_allOK hs hc).append (lowSL_allOK hc hss)
 
-theorem lowK_allOK {fn X k L B} (h : LowK X k L B) (hs : SlotsDecl fn X.E) : AllOK fn L B := by
+theorem lowK_allOK {fn X k L B} (h : LowKAt fl X k L B) (hs : SlotsDecl fn X.E) : AllOK fn L B := by
   induction h with
   | stop => exact AllOK.nil
-  | seq hsl hk ih => exact (lowSL_allOK ((LowK.seq hsl hk).ctxOK hs) hsl).append (ih hs)
+  | seq hsl hk ih => exact (lowSL_allOK ((LowKAt.seq hsl hk).ctxOK hs) hsl).append (ih hs)
   | endBlock | loopWhile | loopDo | loopForTest | loopForNone | endSwitch => exact AllOK.nil
 
 /-- What the lowered code runs after C has ended a loop's body
 (`StR.ahead`). -/
-theorem lowK_block_allOK {fn X k L B} (h : LowK X k L B) (hs : SlotsDecl fn X.E) :
+theorem lowK_block_allOK {fn X k L B} (h : LowKAt fl X k L B) (hs : SlotsDecl fn X.E) :
     L = [] → ∀ K₀, B = .block K₀ → AllOK fn (kflat K₀).1 (kflat K₀).2 := by
   induction h with
   | stop => intro _ _ h; cases h
@@ -298,7 +300,7 @@ theorem lowK_block_allOK {fn X k L B} (h : LowK X k L B) (hs : SlotsDecl fn X.E)
 
 /-! ### The expression match -/
 
-theorem fullR_allOK {fn G rt X c k r n tail B} (h : FullR G rt X c k r n tail B) (hs : SlotsDecl fn X.E) :
+theorem fullR_allOK {fn G rt X c k r n tail B} (h : FullRAt fl G rt X c k r n tail B) (hs : SlotsDecl fn X.E) :
     AllOK fn tail B := by
   cases h with
   | discard hk => exact lowK_allOK hk hs
@@ -315,7 +317,7 @@ theorem fullR_allOK {fn G rt X c k r n tail B} (h : FullR G rt X c k r n tail B)
     exact ((offR_plain ho).append (Plain.instr _)).allOK.append ((lowIs_allOK hi).append (lowK_allOK hk hs))
   | switchCond hb hk => exact AllOK.cons (switch_stOK _ hb hs) (lowK_allOK hk hs)
 
-theorem decR_allOK {fn X c k t code B} (h : DecR X c k t code B) : AllOK fn code B := by
+theorem decR_allOK {fn X c k t code B} (h : DecRAt fl X c k t code B) : AllOK fn code B := by
   have hx : ∀ {K : Lc.Cont} {b : St}, AllOK fn ((if t then [] else [.exit 0]) : List St) (.loop b K) := by
     intro K b; cases t
     · exact AllOK.cons rfl AllOK.nil
@@ -328,7 +330,7 @@ theorem decR_allOK {fn X c k t code B} (h : DecR X c k t code B) : AllOK fn code
 theorem AllOK.of_append {fn a b B} (h : AllOK fn (a ++ b) B) : AllOK fn b B :=
   fun st hs => h st (List.mem_append_right _ hs)
 
-theorem fullM_allOK {fn us X e c k m code B a'} (h : FullM us X e c k m code B a') (hs : SlotsDecl fn X.E) :
+theorem fullM_allOK {fn us X e c k m code B a'} (h : FullMAt fl us X e c k m code B a') (hs : SlotsDecl fn X.E) :
     AllOK fn code B := by
   rcases h with ⟨_, _, _, _, _, hm, rfl, hf⟩ | ⟨_, _, _, _, _, hd⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, hf⟩
   · exact (mr_plain hm).allOK.append (fullR_allOK hf hs)
@@ -336,7 +338,7 @@ theorem fullM_allOK {fn us X e c k m code B a'} (h : FullM us X e c k m code B a
   · exact (fullR_allOK hf hs).of_append
 
 /-- The slots of a related activation's objects are declared. -/
-theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt false ps us P a a') {X : SCtx}
+theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt fl ps us P a a') {X : SCtx}
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) : SlotsDecl a'.fn X.E := by
   have hsl : ∀ x s, X.E.slotOf x = some s → (slotDecl a'.fn.slots s).isSome := by
     intro x s hx
@@ -388,7 +390,7 @@ theorem zeroRun_plain {G : Cfg.Ctx} {ρ mL rem mC} (h : ZeroRun G ρ mL rem mC) 
 /-- **The code a statement match runs** has its `exit`s and `scope`s
 `StOK`; or the match is of the loop of a zero initialisation still to
 run (`StR.zeroS`), which has a step. -/
-theorem StRAt.allOK {fn G ρ X i s k m S K m'} (h : StRAt false G ρ X i s k m S K m') (hs : SlotsDecl fn X.E) :
+theorem StRAt.allOK {fn G ρ X i s k m S K m'} (h : StRAt fl G ρ X i s k m S K m') (hs : SlotsDecl fn X.E) :
     AllOK fn (cfg S K).1 (cfg S K).2 ∨
       ∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
         a.ctx us = G → a.temps = ρ → ∃ l t, Lc.Step us E log (.stmt S K a stk m') l t := by
@@ -406,8 +408,8 @@ theorem StRAt.allOK {fn G ρ X i s k m S K m'} (h : StRAt false G ρ X i s k m S
 
 /-- **The expression match's code is `CodeOK`** (the `codeOK` of
 `ExprFacts`): its first statement, if any, is `StOK`. -/
-theorem exprMatch_codeOK {ps us P X e c k a m mL code B a'} (hA : ActR ps us P a a')
-    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (h : (exprMatch us).cur X e c k a m mL code B a') :
+theorem exprMatch_codeOK {ps us P X e c k a m mL code B a'} (hA : ActRAt fl ps us P a a')
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (h : (exprMatchAt fl us).cur X e c k a m mL code B a') :
     CodeOK a'.fn code B := by
   rcases h with ⟨hf, -⟩ | hm
   · exact (fullM_allOK hf (hA.slotsDecl hX)).codeOK

@@ -18,7 +18,10 @@ flag qualify this: the layout requests `-ffunction-sections` and
 observations that depend on where objects are placed (C17 6.5.9p6), and
 which this backend accepts and leaves its layout unchanged for
 (*Code-generation settings*); and `-fstack-clash-protection`, the dated
-exception below. Nothing is silently
+exception below. (A separate rule, that an accepted setting is carried
+out, has three documented exceptions, these two and
+`-fno-unwind-tables` with `-fno-asynchronous-unwind-tables`, which ask for
+less than the backend gives: *Code-generation settings*.) Nothing is silently
 dropped: an accepted flag is *recorded*, either in the code-generation
 settings the backend reads (`Driver.Codegen`) or by forwarding it to the
 host steps it concerns, and usually both.
@@ -488,7 +491,7 @@ asks of the backend:
 | Field | The backend must |
 |---|---|
 | `optLevel` | run no optional pass at `O0` |
-| `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
+| `debugLevel`, `dwarfVersion` | emit line information from level 1 (milestone 11 for variable locations; the verified backend emits CFI at every level) |
 | `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and, with the PIC level, it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf pie pic`: `pie` at a PIE level above 0, else `pic` at a PIC level above 0, else `nonPic`). For one elaborated unit and tag `nonPic` and `pie` give the same code, since neither has aliases. `-fpic` and `-fPIC` give level `some 0` here, and their PIC level in `pic` |
 | `pic` | compile under the `pic` code model at a PIC level above 0: 1 from `-fpic`, 2 from `-fPIC`, when one of them is the last of the eight code-model flags (`-fPIC -fpie` is PIE level 1, `-fPIE -fpic` PIC level 1, `-fPIC -fno-pie` neither, as in gcc), else 0 (`Options.picLevel`; the driver accepts only a non-PIC or a PIE compile default, refusing a PIC-only one when it probes). This is the PIC-only level: when it is nonzero it seeds `__pic__` and `__PIC__` as it, leaving `__pie__` and `__PIE__` undefined, and selects `pic` (`CUnit.codeModelOf`): each external function the unit defines gets a local alias, which the unit's own direct calls of it target (docs/design/CODE-MODELS.md, section 10, D1); a unit that defines no external function has none, and its code is `nonPic`'s. Such an object can go into an executable, PIE or not, and the link is checked under the same conditions as any other (eager binding; *Checking separate links* gives every outcome. Some hosted links succeed unchecked, with a note saying why, when the host link does: the documented hosted exceptions (`Driver.uncheckedReason`, such as `-Wl,-z,lazy`), a link whose lean-cc units have no code or data (declarations alone), and one whose list of included lean-cc units is empty (an archive of recorded units the link took no member from, say). `-fvcc-require-image-check` refuses each of those. A freestanding link (`-nostdlib`) is refused instead unless its `main` is a checked unit's, as those rules require). A shared library (`-shared`) is refused until lean-cc's own checked `-shared` link lands (PIC PR 6b; PIC PR 4a's `--check-image` already checks a shared object linked elsewhere). The alias binds only the defining unit's own calls: one PIC object's calls of a function another defines stay ordinary calls, so library-wide local binding is 6b's planned checked `-Bsymbolic-functions` link, not this compile side's (D1) |
 | `visibility` | give external definitions without a `visibility` attribute that visibility: `default` or `hidden` (`Compile.Opts.hiddenDefault`, `Codegen.hidden`; issue #245); `protected` and `internal` are refused (they matter for shared objects, milestone 6) |
@@ -508,10 +511,14 @@ every input it compiles (`build`'s `compile` function). A backend also
 states which settings it cannot carry out yet (`build`'s `refusal`
 function); a request for one of them is refused, naming the flag, before
 anything runs, so that no setting is accepted without being carried out,
-with two documented exceptions, accepted though the backend does
+with three documented exceptions, accepted though the backend does
 nothing for them: the layout requests `-ffunction-sections` and
-`-fdata-sections` (the backend keeps its layout) and
-`-fstack-clash-protection` (the dated exception, *The rule*).
+`-fdata-sections` (the backend keeps its layout),
+`-fstack-clash-protection` (the dated exception, *The rule*), and
+`-fno-unwind-tables` with `-fno-asynchronous-unwind-tables` (the verified
+backend emits its unwind tables all the same, as GCC users expect of most
+code; the C and target execution rules do not consult them, though a
+program that unwinds through its own frames can observe them).
 The settings that no backend has to act on are `optLevel` (no backend
 runs an optional pass) and `tuning`.
 
@@ -528,23 +535,44 @@ code or data refers to it; issue #245). A link outside the check's
 scope (a hosted `-static`, or an effective `-z lazy`: the unchecked-link note) has no visibility
 check either, and its symbols' final binding or visibility can differ
 from GCC's (#569). A checked link of hidden code
-needs every hidden definition `GLOBAL HIDDEN` in `.symtab`; the check
-refuses a localised one for now, by name (docs/design/LINKING.md,
-*Symbol visibility*). GNU ld 2.41 keeps one global, in the links
+needs every hidden definition `GLOBAL HIDDEN` in `.symtab`, or, in a
+dynamically linked executable (a PIE or not), a local symbol of its name
+the ELF reader keeps as a candidate (`Elf.File.localCandidate`: a
+function or object of nonzero size in an allocated, non-thread-local
+section its ordinary index names, whose name no other local symbol,
+section and file symbols aside, no non-local symbol and no dynamic
+symbol has), which the check compares at the definition's address (a localised definition;
+docs/design/LINKING.md, *Symbol visibility*). It refuses a localised one
+in a static executable, beside another symbol of its name, or in a
+shared object, for now, by name, and in an executable a name our units
+define with the default visibility that the image defines by a local
+symbol the reader kept as a candidate (`defaultLocalized`). GNU ld 2.41 keeps one global, in the links
 measured, in a static non-PIE executable, and in a dynamically linked
 one when no `--export-dynamic`, no export selection and no
 localisation rule naming it (`--export-dynamic-symbol`,
 `--dynamic-list`, a version script's `local:`) applies and, in a PIE,
 no `R_X86_64_PLT32` relocation (a call's or a tail call's branch)
 refers to it; otherwise it makes it `LOCAL DEFAULT`. lld makes every
-one `LOCAL HIDDEN`. Accepting localised hidden
-definitions is #245's second part (coordinator ruling on PR #469). It emits no debug
-information, no CFI, no `.ident` and no path; and it gives no library
-function its library semantics. So:
+one `LOCAL HIDDEN`; Lake's link of a Lean executable is lld's, so its
+hidden definitions are localised ones. It emits no debug
+information, no `.ident` and no path; and it gives no library
+function its library semantics. It always emits CFI (every function
+whose frame is below `2 ^ 31` bytes and whose code has `len` directives with `15 * len < 2 ^ 31`,
+at most 143,165,576; docs/TRUST.md, *Call frame information*), from which the
+assembler writes an `.eh_frame` FDE for each such function, precise at every
+instruction (asynchronous unwind tables), so that unwinders
+(`_Unwind_Backtrace`, a debugger's backtrace, C++ exceptions thrown
+through C frames) can pass through its frames (in a link with the linker's
+`.eh_frame_hdr`, which GCC's driver, and so lean-cc's link, asks `ld` for
+with `--eh-frame-hdr` in every link but a plain `-static` one (including the
+freestanding links to which lean-cc adds `-static`); a direct `ld` call
+must pass it for header-based discovery, or register its frames). The CFI is not verified
+(docs/TRUST.md, *Call frame information*), and a function whose frame or
+code is past the backend's CFI limits (`cfiFits`) gets none. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level (`-O3` means `-O2`: no optional optimisation is specific to it); `-g0`; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (the dated exception); `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+| every `-O` level (`-O3` means `-O2`: no optional optimisation is specific to it); `-g0`; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (the dated exception); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -1175,11 +1203,10 @@ Lake's link of a Lean executable is checked the same way, with
 `moreLinkArgs := #["-Wl,-z,now"]` (Lake's default link is lazy, which
 the check refuses): `tests/run.sh`'s `lake` area builds a Lean
 executable whose `extern_lib` is lean-cc's and checks it with
-`--check-image`. Compiled with Lake's exact set, `-fPIC` and
-`-fvisibility=hidden` together, its hidden functions have local aliases
-in a PIE, which the check refuses (`ImageCheck.hiddenAliased`, #245):
-the area checks that refusal, and the passing check without
-`-fvisibility=hidden`. The Lean runtime it links has objects in
+`--check-image`, compiled with Lake's exact set, `-fPIC` and
+`-fvisibility=hidden` together: lld makes its hidden definitions local
+(`LOCAL HIDDEN`), which the check reads as localised definitions and
+compares at their addresses (*Code-generation settings*, #245). The Lean runtime it links has objects in
 `PT_GNU_RELRO` (lld puts `.data.rel.ro` there: C++ typeinfo and
 vtables), which our units do not mention; the check
 (`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded
@@ -1714,7 +1741,9 @@ messages, `--print-gc-sections`, come before it).
 A discard is established only with a witness that the image's local
 symbols were not stripped: a unit's local anchor retained in the image
 (every C unit's `.text` anchor is local; a unit the link kept part of
-counts, though it is refused). It shows the link did not strip every
+counts, though it is refused; a local symbol of one of the unit's own
+definitions does not, since `-x` keeps the hidden definitions the
+linker made local, `ImageCheck.localWitness`). It shows the link did not strip every
 local anchor (`-x`); a link that strips some local symbols and not
 others (`-X` drops only temporary ones, which no anchor is) is not
 told apart from one that strips none. Without one (`ld
@@ -2110,10 +2139,9 @@ so no artifact for the new key exists; the test's lakefile
   naming `lean-cc` itself, as above, traces `lean-cc`'s); and that
   `--check-image` refuses Lake's default (lazy) link of the executable,
   and passes it linked with `moreLinkArgs := #["-Wl,-z,now"]`, with
-  runtime objects in `PT_GNU_RELRO`, which then runs (issue #244), for
-  the set without `-fvisibility=hidden`; with the exact set the eager
-  link is a PIE whose hidden functions have local aliases, which the
-  check refuses (`ImageCheck.hiddenAliased`, #245). Skipped
+  runtime objects in `PT_GNU_RELRO`, which then runs (issue #244),
+  with the exact set, its hidden definitions `LOCAL HIDDEN` (lld
+  localises them; the check reads them as localised definitions, #245). Skipped
   without `elan`; the pinned toolchain is fetched when missing.
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson

@@ -1193,14 +1193,40 @@ def uRefNames : List String :=
 def uUndefSyms : List Symbol := ((uRefNames o m).eraseDups.filter (· ∉ uDefNames o m a)).map fun n =>
   { name := n, binding := .global, visibility := undefVis (visIndex m) (undefRefs m (uDataRefs o m)) n }
 
+/-- The items of the `.text` section: the functions' code with its CFI (`funcItems`). -/
+def uTextItems : List (Item x86_64) :=
+  .kraken (.label (startLabel o .text)) :: m.funcs.zipIdx.flatMap fun (f, fi) => funcItems o (funcNames m) fi f (a f)
+
 def uSection : Target.Link.SecKind × List EItem → Section x86_64 := fun (k, es) =>
-  { name := secName k, items := (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem }
+  { name := secName k,
+    items := if k = .text then uTextItems o m a else (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem }
 
 theorem emitUnit_asm : (emitUnit o m a).asm =
-    { sections := (uParts o m a).map (uSection o),
+    { sections := (uParts o m a).map (uSection o m a),
       symbols := uFunSyms o m ++ uObjSyms o m ++ uStartSyms o m a ++ uUndefSyms o m a } := by
   simp only [emitUnit, List.map_map, Function.comp_def, EItem.lower_fst]
   rfl
+
+/-- The items without their CFI directives: as in the model. -/
+theorem uSection_erase {x : Target.Link.SecKind × List EItem} (hx : x ∈ uParts o m a) :
+    eraseCfi (uSection o m a x).items = (EItem.dir (.label (startLabel o x.1)) :: x.2).map EItem.toItem := by
+  obtain ⟨k, es⟩ := x
+  by_cases hk : k = .text
+  · subst hk
+    have : es = uText o m a := by
+      simp only [uParts, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hx
+      rcases hx.1 with h | h | h | h <;> first | exact h.2 | exact absurd h.1 (by decide)
+    subst this
+    simp only [uSection, ite_true, uTextItems, uText]
+    have := eraseCfi_text o m a
+    rw [EItem.lower_fst] at this
+    exact this
+  · simp only [uSection, hk, ite_false]
+    apply List.filter_eq_self.mpr
+    intro it hit
+    simp only [List.mem_map] at hit
+    obtain ⟨e, -, rfl⟩ := hit
+    cases e <;> rfl
 
 end unit
 
@@ -1246,9 +1272,29 @@ theorem labelsOf_eq (p : Program x86_64) :
     (labelsOf p).map (·.1) = p.sections.flatMap (fun s => s.items.filterMap itemLabel) := by
   unfold labelsOf; rw [List.map_flatMap]; exact flatMap_congr' (fun s _ => labelsOf_sec s)
 
+/-- An item of the items without their CFI is an item of the items, with
+the rest of the items after it. -/
+theorem eraseCfi_split {its pre post : List (Item x86_64)} {x : Item x86_64}
+    (h : eraseCfi its = pre ++ [x] ++ post) : ∃ pre' post', its = pre' ++ [x] ++ post' ∧ eraseCfi post' = post := by
+  rw [List.append_assoc, List.singleton_append] at h
+  obtain ⟨l1, l2, rfl, -, h2⟩ := List.filter_eq_append_iff.mp h
+  obtain ⟨m1, m2, rfl, -, -, h3⟩ := List.filter_eq_cons_iff.mp h2
+  exact ⟨l1 ++ m1, m2, by simp, h3⟩
+
+theorem labels_eraseCfi (its : List (Item x86_64)) : (eraseCfi its).filterMap itemLabel = its.filterMap itemLabel := by
+  induction its with
+  | nil => rfl
+  | cons it its ih =>
+    cases it with
+    | cfi c => rw [eraseCfi_cfi, ih]; rfl
+    | _ =>
+      rw [show eraseCfi (_ :: its) = _ :: eraseCfi its from rfl, List.filterMap_cons, List.filterMap_cons, ih]
+
 theorem emitUnit_labels : (labelsOf (emitUnit o m a).asm).map (·.1) =
     (uParts o m a).flatMap (fun x => startLabel o x.1 :: elabs x.2) := by
-  rw [labelsOf_eq, emitUnit_asm, List.flatMap_map]; rfl
+  rw [labelsOf_eq, emitUnit_asm, List.flatMap_map]
+  refine flatMap_congr' fun x hx => ?_
+  rw [← labels_eraseCfi, uSection_erase _ _ _ hx]; rfl
 
 theorem mem_zipIdx_fst {α : Type} {l : List α} {p : α × Nat} (h : p ∈ l.zipIdx) : p.1 ∈ l := by
   have := List.mem_map_of_mem (f := Prod.fst) h
@@ -1739,7 +1785,7 @@ theorem mem_labelsOf_of {p : Program x86_64} {s : Section x86_64} (hs : s ∈ p.
   exact List.mem_flatMap.mpr ⟨s, hs, List.mem_filterMap.mpr ⟨_, hi, rfl⟩⟩
 
 theorem uSection_mem {x : Target.Link.SecKind × List EItem} (hx : x ∈ uParts o m a) :
-    uSection o x ∈ (emitUnit o m a).asm.sections := by
+    uSection o m a x ∈ (emitUnit o m a).asm.sections := by
   rw [emitUnit_asm]; exact List.mem_map_of_mem hx
 
 theorem flatMap_split {α β : Type} {l : List α} {x : α} (F : α → List β) (h : x ∈ l) :
@@ -1790,8 +1836,8 @@ theorem emitUnit_symbolsNodup (hn : NamesOk o m) : ((emitUnit o m a).asm.symbols
 
 theorem text_section {p : Mx.Func × Nat}
     (hp : p ∈ m.funcs.zipIdx) :
-    uSection o (.text, uText o m a) ∈ (emitUnit o m a).asm.sections ∧
-    ∃ pre mid post, (uSection o (.text, uText o m a)).items = pre ++ [.kraken (.label (symLabel o p.1.name))] ++
+    uSection o m a (.text, uText o m a) ∈ (emitUnit o m a).asm.sections ∧
+    ∃ pre mid post, (uSection o m a (.text, uText o m a)).items = pre ++ [.kraken (.label (symLabel o p.1.name))] ++
       mid ++ [.kraken (.label (endLabel o p.2))] ++ post := by
   obtain ⟨X, Y, hXY⟩ := flatMap_split (fun (x : Mx.Func × Code) => EItem.ofCode x.2)
     (List.mem_map_of_mem (f := fun (x : Mx.Func × Nat) => (x.1, emitFunc o (funcNames m) x.2 x.1 (a x.1))) hp)
@@ -1805,17 +1851,25 @@ theorem text_section {p : Mx.Func × Nat}
   generalize (prologue (emitCtx o (funcNames m) p.2 p.1 (a p.1)).toFCtx p.1.params ++ jumpTo (blockLabel o p.2 p.1.entry) ++
         (blocksOf (emitCtx o (funcNames m) p.2 p.1 (a p.1)) 0 p.1.blocks).1 ++
         (blocksOf (emitCtx o (funcNames m) p.2 p.1 (a p.1)) 0 p.1.blocks).2) = M at hE
-  refine ⟨uSection_mem (List.mem_filter.mpr ⟨by simp, ne_nil_isEmpty ?_⟩), ?_⟩
-  · rw [hT, hE]; simp [EItem.ofCode]
-  · refine ⟨(EItem.dir (.label (startLabel o .text)) :: (X ++ EItem.ofCode (aliasCode o p.2 p.1))).map EItem.toItem,
-      (EItem.ofCode M).map EItem.toItem, Y.map EItem.toItem, ?_⟩
-    simp only [uSection, hT, hE, EItem.ofCode, List.map_append, List.map_cons, List.map_map, List.cons_append,
+  have hmem : (Target.Link.SecKind.text, uText o m a) ∈ uParts o m a :=
+    List.mem_filter.mpr ⟨by simp, ne_nil_isEmpty (by rw [hT, hE]; simp [EItem.ofCode])⟩
+  refine ⟨uSection_mem hmem, ?_⟩
+  have hOld : (EItem.dir (.label (startLabel o .text)) :: uText o m a).map EItem.toItem =
+      (EItem.dir (.label (startLabel o .text)) :: (X ++ EItem.ofCode (aliasCode o p.2 p.1))).map EItem.toItem ++
+      [.kraken (.label (symLabel o p.1.name))] ++
+      ((EItem.ofCode M).map EItem.toItem ++ [.kraken (.label (endLabel o p.2))] ++ Y.map EItem.toItem) := by
+    simp only [hT, hE, EItem.ofCode, List.map_append, List.map_cons, List.map_map, List.cons_append,
       List.append_assoc, List.nil_append, List.map_nil]
     rfl
+  have hErase := uSection_erase o m a hmem
+  rw [hOld] at hErase
+  obtain ⟨A, B, hAB, hB⟩ := eraseCfi_split hErase
+  obtain ⟨C, D, hCD, -⟩ := eraseCfi_split hB
+  exact ⟨A, C, D, by rw [hAB, hCD]; simp⟩
 
 theorem data_section {x : DTriple} (hx : x ∈ uDefined m) :
-    uSection o (x.2.2, uData o m x.2.2) ∈ (emitUnit o m a).asm.sections ∧
-    ∃ pre post, (uSection o (x.2.2, uData o m x.2.2)).items = pre ++ [.align (Nat.log2 x.1.align) .explicit] ++ [] ++
+    uSection o m a (x.2.2, uData o m x.2.2) ∈ (emitUnit o m a).asm.sections ∧
+    ∃ pre post, (uSection o m a (x.2.2, uData o m x.2.2)).items = pre ++ [.align (Nat.log2 x.1.align) .explicit] ++ [] ++
       [.kraken (.label (symLabel o x.1.name))] ++ post := by
   have hk := (uDefined_mem hx).2.2.2
   obtain ⟨X, Y, hXY⟩ := flatMap_split (fun (y : DTriple) => emitGlobal o m y.1 y.2.1 (x.2.2 == .bss))
@@ -1835,7 +1889,7 @@ theorem data_section {x : DTriple} (hx : x ∈ uDefined m) :
   · obtain ⟨R, hR⟩ : ∃ R, emitGlobal o m x.1 x.2.1 (x.2.2 == .bss) =
         .align (Nat.log2 x.1.align) :: .dir (.label (symLabel o x.1.name)) :: R := ⟨_, hG _⟩
     refine ⟨(EItem.dir (.label (startLabel o x.2.2)) :: X).map EItem.toItem, (R ++ Y).map EItem.toItem, ?_⟩
-    simp only [uSection, hD, hR, List.map_append, List.map_cons, List.cons_append, List.append_assoc,
+    simp only [uSection, hk, ite_false, hD, hR, List.map_append, List.map_cons, List.cons_append, List.append_assoc,
       List.nil_append, EItem.toItem]
 
 theorem visOf_ok (o : Opts) (u : Std.HashMap String Bool) (g : IR.SymRef) (d : Bool) :
@@ -1878,7 +1932,7 @@ theorem emitUnit_symbols (hn : NamesOk' o m) :
     omega
   · refine ⟨validName_of_plain (startLabel_plain o k), startLabel_not_reserved o k, start_notLocal o k,
       not_mem_sectionNames (start_not_secLike o k), .inl rfl, symType_ne (.inr (.inr rfl)),
-      ⟨_, mem_labelsOf_of (uSection_mem hx) (by simp only [uSection, List.map_cons]; exact .head _), fun h => nomatch h⟩, by decide, .inl rfl, ?_⟩
+      ⟨_, mem_labelsOf_of (uSection_mem hx) (by simp only [uSection, List.map_cons]; split <;> (try subst_vars) <;> first | exact .head _ | (simp only [uTextItems]; exact .head _)), fun h => nomatch h⟩, by decide, .inl rfl, ?_⟩
     show 0 < 2 ^ 64
     decide
   · simp only [List.mem_filter, List.mem_eraseDups] at hm

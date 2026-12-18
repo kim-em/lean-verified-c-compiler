@@ -161,6 +161,15 @@ theorem lowerAt_ok {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .
     exact ⟨(sourceCheckAt_ok hc).1, (sourceCheckAt_ok hc).2.1, h⟩
   · cases h
 
+/-- A unit that lowers at the flag is `Scoped`. -/
+theorem lowerAt_scoped {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
+    Proof.Progress.Scoped p := by
+  unfold lowerAt at h
+  split at h
+  · rename_i hc
+    exact (sourceCheckAt_ok hc).2.2
+  · cases h
+
 /-- What a successful lowering gives: the source predicates, `Typed`, and
 the lowered unit. -/
 theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :

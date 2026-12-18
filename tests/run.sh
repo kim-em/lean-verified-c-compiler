@@ -25,6 +25,7 @@ area_list=(
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
+  "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
   "emit: tests/emit/smoke.sh"
   "regalloc: tests/regalloc-corpus.sh"
@@ -1408,8 +1409,9 @@ printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
 "$cc" "$sl/a.o" "$sl/b.o" "$sl/t1.o" "$sl/t2.o" -o "$sl/app-twice" 2>"$out/stage.err" && fail "separate link: one source compiled twice must be refused" \
   || { grep -q "two lean-cc units with the tag" "$out/stage.err" && [ ! -e "$sl/app-twice" ] \
     && pass "separate link: one source compiled twice into one link is refused (one tag)" || fail "separate link: twice: $(head -3 "$out/stage.err")"; }
-#     A shared library with a record (t1.o has no relocations, so gcc
-#     makes one of it) is outside the profile.
+#     A shared library with a record (t1.o's only relocations are its
+#     .eh_frame's, PC-relative into its own .text, so gcc makes one of
+#     it) is outside the profile.
 if gcc -shared "$sl/t1.o" -o "$sl/libvccsh.so" 2>"$out/stage.err"; then
   "$cc" "$sl/a.o" "$sl/b.o" -L"$sl" -lvccsh -o "$sl/app-so" 2>"$out/stage.err" && fail "separate link: a shared library with a record must be refused" \
     || { grep -q "a shared library with lean-cc's units" "$out/stage.err" && [ ! -e "$sl/app-so" ] \
@@ -3816,13 +3818,13 @@ if "$cc" --emit-c-unit="$s1/accept/control.c" -o - > "$out/emitD.s" 2>"$out/emit
    && cmp -s "$out/emitD.s" "$out/emitU.s"; then pass "--emit-c-unit -o - prints the text it writes with -o FILE"
 else fail "--emit-c-unit -o -: $(cmp "$out/emitD.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 # Settings the verified backend does not carry out are refused for C input.
-for f in -g -fno-omit-frame-pointer -fvisibility=protected -fasynchronous-unwind-tables -fno-plt; do
+for f in -g -fno-omit-frame-pointer -fvisibility=protected -fno-plt; do
   rm -f "$out/cg.o"
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err"; r=$?
   if [ "$r" -eq 1 ] && grep -qxF "lean-cc: '$f' is not supported: the verified backend that compiles '$s1/accept/control.c' does not implement it (docs/DRIVER.md, Code-generation settings)" "$out/s1.err" && [ ! -e "$out/cg.o" ]
   then pass "compile: $f refused with C input (exit 1)"; else fail "compile: $f: exit $r, $(head -3 "$out/s1.err")"; fi
 done
-for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -fstack-clash-protection -O3 -fvisibility=hidden; do
+for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -fasynchronous-unwind-tables -fexceptions -ffunction-sections -fdata-sections -fstack-clash-protection -O3 -fvisibility=hidden; do
   rm -f "$out/cg.o"
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && [ -s "$out/cg.o" ] && pass "compile: $f accepted with C input" || fail "compile: $f with C input"
 done
@@ -4071,6 +4073,107 @@ if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/link-image.log"; then
   fail "link-image tests exited $lrc: $(tail -3 "$out/link-image.log")"; fi
 fi # link-image
 
+if area unwind; then
+# --- The emitted CFI (docs/TRUST.md, *Call frame information*): the
+#     system unwinder walks lean-cc's frames as it walks gcc's. top, f, g
+#     and h of tests/unwind/chain.c are compiled by lean-cc at each level,
+#     linked by lean-cc with the linked-image check required (non-PIE and
+#     PIE), and bt (gcc) prints the backtrace; it must be the all-gcc
+#     build's. Controls: the same assembly without its CFI stops at h's frame, and
+#     without its remember/restore pairs it reaches h and then names a
+#     wrong or incomplete chain (or crashes).
+uw="$root/tests/unwind"; uo="$out/unwind"; mkdir -p "$uo"
+want="h g f top main "
+if gcc -O0 -fno-inline "$uw/chain.c" "$uw/bt.c" -o "$uo/ref" 2>"$uo/ref.err" && timeout 20 "$uo/ref" > "$uo/ref.txt" \
+   && [ "$(tr '\n' ' ' < "$uo/ref.txt")" = "$want" ]; then
+  gcc -O0 -fPIE -c "$uw/bt.c" -o "$uo/bt.o"
+  for lvl in -O0 -O1 -O2; do
+    # top's call of f follows one of its epilogues in address order.
+    if "$cc" $lvl -S "$uw/chain.c" -o "$uo/chain$lvl.s" \
+       && awk '/^top:/{t=1} t && /^\t\.cfi_endproc/{exit} t && /^\tret/{r=1} t && r && /^\tcall f$/{ok=1; exit} END{exit !ok}' "$uo/chain$lvl.s"; then
+      pass "unwind: $lvl: top calls f after an epilogue in address order"
+    else fail "unwind: $lvl: top's layout does not put an epilogue before its call (the test needs it)"; fi
+    for pie in -no-pie -pie; do
+      case $pie in -no-pie) kind=EXEC ;; *) kind=DYN ;; esac
+      rm -f "$uo/lcc" "$uo/time.jsonl" "$uo/lcc.txt"
+      if "$cc" $lvl $pie -fvcc-require-image-check "$uw/chain.c" "$uo/bt.o" -o "$uo/lcc" --time-report="$uo/time.jsonl" 2>"$uo/lcc.err" \
+         && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$uo/time.jsonl" \
+         && LC_ALL=C readelf -hW "$uo/lcc" | has "Type: *$kind " \
+         && timeout 20 "$uo/lcc" > "$uo/lcc.txt" && cmp -s "$uo/lcc.txt" "$uo/ref.txt"; then
+        pass "unwind: _Unwind_Backtrace through lean-cc $lvl frames ($pie, $kind, image checked) is gcc's"
+      else fail "unwind: $lvl $pie: $(head -2 "$uo/lcc.err") $(tr '\n' ' ' 2>/dev/null < "$uo/lcc.txt")"; fi
+      # The image keeps, among its retained relocations, one of
+      # .rela.eh_frame against each compiled function's entry (its FDE's
+      # start), and --check-image, from the units' records, accepts it.
+      if LC_ALL=C readelf -rW "$uo/lcc" > "$uo/rel.txt" && LC_ALL=C nm "$uo/lcc" > "$uo/nm.txt" \
+         && python3 -I - "$uo/rel.txt" "$uo/nm.txt" <<'PY'
+import sys
+rel, nm = (open(a).read().split("\n") for a in sys.argv[1:3])
+targets, sec = set(), None
+for l in rel:
+    if l.startswith("Relocation section"): sec = l.split("'")[1]; continue
+    f = l.split()
+    if sec == ".rela.eh_frame" and len(f) >= 7 and f[2] == "R_X86_64_PC32" and f[5] == "+":
+        targets.add(int(f[3], 16) + int(f[6], 16))
+fns = {f[2]: int(f[0], 16) for f in (l.split() for l in nm) if len(f) == 3 and f[1] == "T"}
+sys.exit(0 if all(n in fns and fns[n] in targets for n in ("top", "f", "g", "h")) else 1)
+PY
+      then
+        if "$cc" --check-image="$uo/lcc" 2>"$uo/ci.err"; then
+          pass "unwind: --check-image accepts the $lvl $pie image with our .eh_frame and its relocations into .text"
+        else fail "unwind: --check-image of the $lvl $pie image: $(head -2 "$uo/ci.err")"; fi
+      else fail "unwind: the $lvl $pie image has no retained .rela.eh_frame entry for each compiled function"; fi
+    done
+  done
+  # The controls link -O1's assembly by gcc: unchanged it gives gcc's
+  # backtrace; without its CFI the walk ends normally at h's frame, which
+  # has no region (FDE), so it is named "?"; without
+  # its remember/restore pairs it gets past h (so the run reached the
+  # unwinder) and then names a wrong or incomplete chain, whether it ends
+  # normally, with an error status or by a signal (128 + n). A timeout
+  # (124), timeout's own failure (125) or a failed launch (126, 127) fails
+  # the control.
+  ctl() {  # ctl NAME PCRE: -O1's assembly without the matching lines, linked and run; sets crc
+    crc=127; grep -vP -- "$2" "$uo/chain-O1.s" > "$uo/$1.s" && gcc -no-pie "$uo/$1.s" "$uw/bt.c" -o "$uo/$1" \
+      && { timeout 20 "$uo/$1" > "$uo/$1.txt" 2>/dev/null; crc=$?; }
+  }
+  if ctl base '(?!)' && [ "$crc" -eq 0 ] && cmp -s "$uo/base.txt" "$uo/ref.txt"; then
+    pass "unwind: the control path (-O1 assembly linked by gcc) gives gcc's backtrace"
+  else fail "unwind: the control path: exit $crc, $(tr '\n' ' ' 2>/dev/null < "$uo/base.txt")"; fi
+  if ctl nocfi '^\t\.cfi_' && [ "$crc" -eq 0 ] && [ "$(tr '\n' ' ' < "$uo/nocfi.txt")" = "? " ]; then
+    pass "unwind: without its CFI the backtrace ends at h's frame, which has no FDE (the test sees the CFI)"
+  else fail "unwind: the backtrace without CFI: exit $crc, $(tr '\n' ' ' 2>/dev/null < "$uo/nocfi.txt")"; fi
+  if ctl norr '^\t\.cfi_(remember|restore)_state' && { [ "$crc" -lt 124 ] || [ "$crc" -gt 127 ]; } \
+     && [ "$(head -1 "$uo/norr.txt")" = h ] && [ "$(tr '\n' ' ' < "$uo/norr.txt")" != "$want" ]; then
+    pass "unwind: without its remember/restore pairs the walk reaches h, then goes wrong (exit $crc: the test sees them)"
+  else fail "unwind: the backtrace without remember/restore pairs: exit $crc, $(tr '\n' ' ' 2>/dev/null < "$uo/norr.txt")"; fi
+else fail "unwind: the all-gcc reference: $(head -2 "$uo/ref.err") $(tr '\n' ' ' 2>/dev/null < "$uo/ref.txt")"; fi
+# The unwind and exception flags, either way and mixed, give the default
+# assembly, CFI and all: the tables are always emitted.
+if "$cc" -S "$uw/chain.c" -o "$uo/fl0.s" 2>"$uo/fl.err" && [ "$(grep -cP '^\t\.cfi_startproc' "$uo/fl0.s")" = 4 ]; then
+  for fl in -fno-unwind-tables -fno-asynchronous-unwind-tables "-fno-unwind-tables -fno-asynchronous-unwind-tables" \
+            -funwind-tables -fasynchronous-unwind-tables -fexceptions "-funwind-tables -fno-asynchronous-unwind-tables" \
+            "-fasynchronous-unwind-tables -fno-unwind-tables" "-fexceptions -fno-unwind-tables -fno-asynchronous-unwind-tables" \
+            -fno-exceptions "-fexceptions -fno-exceptions"; do
+    # shellcheck disable=SC2086
+    rm -f "$uo/fl.s"
+    if "$cc" $fl -S "$uw/chain.c" -o "$uo/fl.s" 2>"$uo/fl.err" && cmp -s "$uo/fl.s" "$uo/fl0.s"; then
+      pass "unwind: $fl: the default assembly, CFI included"
+    else fail "unwind: $fl: $(head -1 "$uo/fl.err") $(cmp "$uo/fl.s" "$uo/fl0.s" 2>&1 | head -1)"; fi
+  done
+else fail "unwind: the default assembly of chain.c has not one CFI procedure per function: $(head -1 "$uo/fl.err")"; fi
+# A function whose frame's CFA offset would be 2^31 or more gets no CFI
+# (the checker's limit; approved narrowing, docs/TRUST.md); one just below
+# keeps it, and the unit still assembles.
+printf '%s\n' 'int big(int i) { char a[2147483648]; a[i] = 1; return a[i]; }' \
+  'int below(int i) { char a[2147480000]; a[i] = 1; return a[i]; }' 'int small(int i) { return i + 1; }' > "$uo/big.c"
+if "$cc" -S "$uo/big.c" -o "$uo/big.s" 2>"$uo/big.err" && gcc -c "$uo/big.s" -o "$uo/big.o" 2>>"$uo/big.err" \
+   && [ "$(grep -cP '^\t\.cfi_startproc' "$uo/big.s")" = 2 ] \
+   && awk '/^(big|below|small):/{f=$0} /^\t\.cfi_startproc/{print f}' "$uo/big.s" | tr '\n' ' ' | has -x 'below: small: '; then
+  pass "unwind: a frame past the CFI limit gets no CFI, one just below and its neighbour keep it"
+else fail "unwind: the frames at the CFI limit: $(head -2 "$uo/big.err")"; fi
+rm -f "$uo/big.s" "$uo/big.o"
+fi # unwind
 if area visibility; then
 # --- Symbol visibility end to end (tests/visibility/run.sh, #245).
 "$root/tests/visibility/run.sh" > "$out/visibility.log" 2>&1; vrc=$?
@@ -4504,23 +4607,11 @@ EOF
     else fail "lake: Lake's lazy link: check exit $lz, not 1 with the lazy-binding diagnostic: $(head -2 "$lk/chk-lazy.log" | tr '\n' ' ')"; fi
   fi
   lake_link=(-Wl,-z,now)
-  # With the exact set (-fPIC and -fvisibility=hidden), Lake's eager link
-  # is a PIE whose hidden functions have local aliases, which the check
-  # refuses, conservatively (ImageCheck.hiddenAliased, #245).
-  local hc=none
+  # The exact set (-fPIC and -fvisibility=hidden): Lake's eager link is
+  # a PIE in which lld makes our hidden definitions local (LOCAL HIDDEN),
+  # which the check reads as localised definitions and compares at their
+  # addresses (Elf.File.rawSymbols, #245).
   write_lakefile "${interim[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
-  lake_run lake build > "$lk/b6.log" 2>&1; r=$?
-  if [ "$r" -ne 0 ]; then fail "lake: the eager Lake link of the exact set: build exit $r: $(tail -3 "$lk/b6.log" | tr '\n' ' ')"
-  else
-    lake_bg "$cc" --check-image="$exe" > "$lk/chk-hid.log" 2>&1; hc=$?
-    if [ "$hc" = 1 ] && has -F "our units make vcc_lake_add hidden and define it with a local alias" < "$lk/chk-hid.log"
-    then pass "lake: --check-image refuses the exact set's eager PIE link (hidden functions with local aliases)"
-    else fail "lake: the exact set's eager link: check exit $hc, not 1 with the local-alias diagnostic: $(head -2 "$lk/chk-hid.log" | tr '\n' ' ')"; fi
-  fi
-  # The foreign-RELRO check (#244) on the set without -fvisibility=hidden.
-  local novis=() f
-  for f in "${interim[@]}"; do [ "$f" = -fvisibility=hidden ] || novis+=("$f"); done
-  write_lakefile "${novis[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
   lake_run lake build > "$lk/b5.log" 2>&1; r=$?
   if [ "$r" -ne 0 ]; then fail "lake: the eager Lake link: build exit $r: $(tail -3 "$lk/b5.log" | tr '\n' ' ')"
   else
@@ -4549,10 +4640,15 @@ EOF
         if [ "$scan" = 0 ] && grep -qx '_ZTVN4lean9exceptionE' "$lk/now.relobjs"; then nrel=$(sort -u "$lk/now.relobjs" | wc -l); else nrel=0; fi
       fi
     fi
-    if [ "$chk" = 0 ] && [ ! -s "$lk/chk-now.log" ] && [ "$nrel" != none ] && [ "$nrel" -gt 0 ] \
-       && [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got-now.txt"; then
-      pass "lake: Lake's link of the Lean executable with -z now passes --check-image ($nrel runtime objects in PT_GNU_RELRO) and runs"
-    else fail "lake: the eager Lake link: check exit $chk, objects in PT_GNU_RELRO $nrel, run exit $run_rc: $(head -2 "$lk/chk-now.log" | tr '\n' ' ')"; fi
+    local hl pie=no
+    hl=$(awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/now.sym" 2>/dev/null | sort)
+    # The link is a PIE (ET_DYN), as Lake links Lean executables.
+    LC_ALL=C readelf -hW "$exe" > "$lk/now.hdr" 2>&1 && grep -qE 'Type:[[:space:]]+DYN' "$lk/now.hdr" && pie=yes
+    if [ "$chk" = 0 ] && [ "$pie" = yes ] && [ ! -s "$lk/chk-now.log" ] && [ "$nrel" != none ] && [ "$nrel" -gt 0 ] \
+       && [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got-now.txt" \
+       && [ "$hl" = "$(printf 'vcc_lake_add LOCAL HIDDEN\nvcc_lake_dot LOCAL HIDDEN')" ]; then
+      pass "lake: Lake's link of the Lean executable with the exact set and -z now passes --check-image (a PIE, our hidden definitions LOCAL HIDDEN, $nrel runtime objects in PT_GNU_RELRO) and runs"
+    else fail "lake: the eager Lake link: check exit $chk, PIE $pie, objects in PT_GNU_RELRO $nrel, run exit $run_rc, hidden $(printf '%s' "$hl" | tr '\n' ' '): $(head -2 "$lk/chk-now.log" | tr '\n' ' ')"; fi
   fi
   lake_link=()
 }
