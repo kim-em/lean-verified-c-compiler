@@ -339,7 +339,9 @@ the package's name, with the settings, it runs the frozen intake, then
 `CUnit.compileProgram`, and returns the post-intake unit, the object, its
 printed assembly, its unit record note, the canonical encodings of the
 program and the unit, the AST's hash (`astSha256`, the record's
-`ast.sha256`) and the inputs and settings it was given. The command is
+`ast.sha256`), the theorem options (`opts`, the `Compile.Opts` the unit
+was compiled with: with `unit`, the pair the theorems take) and the
+inputs and settings it was given. The command is
 
 ```sh
 lean-cc --compile-frozen --ast=AST.json --pinned-record=RECORD.json --manifest=MANIFEST.json \
@@ -411,8 +413,11 @@ pruned unit; and the intake's decision (`Compile.sourceCheck`) accepts
 it. The driver's source-level refusals (*Checking a record*, check 5,
 which cross-references their rules) read the preprocessed text, its
 syntax tree, the preprocessor's evaluated feature queries or its file
-reads, and the frozen intake does not run them: the frozen intake sees only the AST they leave (a
-`noinit` object as an ordinary one, say), so a frozen compile can accept
+reads, and the frozen intake does not run them: it has the AST they
+leave (a `noinit` object as an ordinary one, say) and the pinned
+record's observations, which are not the evidence those checks need
+(a recorded read of a header named `threads.h`, say, but not whether
+it is one of the host probe's system headers by resolved identity), so a frozen compile can accept
 a unit the source path refuses (IMAGE-CHECK.md section 5). Nor is the source path's elaboration-time profile: the
 driver elaborates with a frontend profile without atomics
 (`frontendProfile`), under which elaboration reports an error for every
@@ -424,7 +429,13 @@ elaboration, so it takes the AST given whatever produced it, even one
 folding a builtin the manifest's profile would refuse), which may have
 folded a builtin into its result
 (`__atomic_is_lock_free` on a plain `int`, into a constant), leaving the
-AST checks nothing to refuse (docs/C-SEMANTICS.md, on the folded
+AST checks nothing to refuse, or left one as an ordinary call that
+survives the intake (GNU17 `__atomic_load(p, out, order)` with a
+runtime `order`, which the frontend emits as a call of
+`__atomic_load`, no atomic node): such a surviving `libatomic` call is
+a foreign call, under the foreign-call contract only, which does not
+supply the C library's requirements (C17 7.17.5.1's for a
+`atomic_is_lock_free` query, say) (docs/C-SEMANTICS.md, on the folded
 builtins; IMAGE-CHECK.md section 5; the theorems are about the AST
 given). The settings are the frozen invocation's flags (above), not
 every code-generation flag the driver accepts (`-fomit-frame-pointer`,

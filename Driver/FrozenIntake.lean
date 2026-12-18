@@ -72,7 +72,9 @@ of the manifest and the record alone, so it replays exactly
   if the record maps `sys/./h.h` to that file's identity); the
   `identity` observations decide which lookup paths stay in the set: a
   lookup path is system only if every included path of its canonical
-  identity (a resource or existence query's path is none) is, and no file with the primary file's
+  identity is (a path found only by a resource or existence query,
+  `__has_include("../sys/h.h")` say, is left out of the included paths,
+  though the record shows it and its identity), and no file with the primary file's
   identity is, nor, when the record lacks the identity of either, one
   with its bytes (the record keeps their digests). A file these
   rules make user is no includer's system evidence: the fixed point is

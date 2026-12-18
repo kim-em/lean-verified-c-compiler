@@ -54,8 +54,10 @@ def tagOf (ns root path : String) : String :=
     String.ofList (Nat.toDigits 16 (hash (ns ++ "\x00" ++ root ++ "\x00" ++ path)).toNat))
 
 /-- The largest number of nodes the expanded tree of one type-table
-entry of a program may have (each entry counted on its own: a function
-signature's return and parameter entries separately) for the round-trip
+entry of a program may have (each entry counted on its own: an inline
+declaration signature's return and parameter entries separately; a
+function type entry, as a pointer to a function has, with its return and
+parameter trees) for the round-trip
 comparison (`roundTrip`): the derived `BEq` of
 `Ast.QualType` walks the tree, which a program sharing its types can make
 exponentially larger than its encoding (`Ast.TypeIntern`). -/

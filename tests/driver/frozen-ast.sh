@@ -814,7 +814,8 @@ else fail "check-image: gcc cannot link the fixture"; fi
 # output's notes, and refuses the frozen one a linker script brought in.
 printf 'INPUT(a.o)\n' > in.ld
 "$cc" main.o in.ld -o scripted > l4.log 2>&1 && fail "link: a frozen note from a linker script accepted" \
-  || { has "did not find in its inputs before the link" < l4.log && has "frozen-AST unit" < l4.log && [ ! -e scripted ] \
+  || { has "did not find in its inputs before the link" < l4.log && has "frozen-AST unit, src/m.c" < l4.log \
+       && ! has "its .c source" < l4.log && ! has "automatic replay" < l4.log && [ ! -e scripted ] \
        && pass "link: an unchecked final link refuses a frozen note a linker script brought in, and removes the rejected output" \
        || fail "link: linker script: $(tail -1 l4.log)"; }
 

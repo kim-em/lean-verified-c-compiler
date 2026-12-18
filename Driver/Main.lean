@@ -814,10 +814,16 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         let extra := outRecs.filter fun r => !here.any (·.record == r)
         if let some r := extra.find? fun r => !scannedRecs.contains r then
           unless staged do IO.FS.removeFile path
-          let what := match UnitRecord.decode r with
-            | .ok d => d.path
-            | .error e => e
-          die s!"lean-cc: {out}: the link put a lean-cc unit ({what}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; name the object or archive that holds it on the command line, or link its .c source here"
+          -- A frozen note by a short label: this link would not replay
+          -- it in any case, and a frozen unit has no .c source to link.
+          match UnitRecord.decodeFrozen r with
+          | .ok n =>
+            die s!"lean-cc: {out}: the link put a lean-cc unit (a frozen-AST unit, {n.root}/{n.path}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; name the object or archive that holds it on the command line"
+          | .error _ =>
+            let what := match UnitRecord.decode r with
+              | .ok d => d.path
+              | .error e => e
+            die s!"lean-cc: {out}: the link put a lean-cc unit ({what}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; name the object or archive that holds it on the command line, or link its .c source here"
         if !exe then return
         -- A link outside the check's scope replays and checks nothing
         -- (PR 61's second review): it gets the note, and
