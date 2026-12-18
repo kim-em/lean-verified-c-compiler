@@ -108,7 +108,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `521a0a90` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `f8a2f9da` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -848,7 +848,9 @@ too, `Red.builtinComplex` (*Complex types*): `kidsOf` unfolds it, so its
 operands are evaluated, with the same conflict checks as any operator's;
 the intake still refuses it, like every complex form (`Slice`,
 `ExprNode.forbidden?`: `slice.complex`). The other builtins
-(`__builtin_va_arg_pack` and the embedder's) are outside the slice
+(`__builtin_va_arg_pack`, the embedder's, and `__builtin_copysign`, the
+roundings to an integral value and the elementwise minimum and maximum,
+lean-c-frontend#230, #195) are outside the slice
 (`slice.builtin`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
@@ -2829,7 +2831,7 @@ values (`frontend_refused`).
 them the frontend converts the operand to `double`, and the result is a
 `double`. GCC's manual (*Other Builtins*) gives them the meaning of the
 library functions `fabs` and `sqrt` (C17 7.12.7.2, 7.12.7.5). On a
-`double` operand, `Red.fltBuiltin` gives a result the C view permits
+`double` operand, and with the node at type `double`, `Red.fltBuiltin` gives a result the C view permits
 (`X86Float.C.Double.UnPermitted`, with `fltBuiltinOp`). The NaN and
 signed-zero rules are docs/PROFILE.md's (*NaN results*):
 
@@ -2891,15 +2893,25 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   (`__builtin_floor`, `ceil`, `trunc`, `round`, `rint`, with their `f` and
   `l` forms; `Builtin.copysign`, `Builtin.toIntegral`); and Clang's
   elementwise minimum and maximum (`Builtin.elementwise`). They are
-  stuck, outside the semantics, not undefined: `NodeInSlice` has `fabs`
-  only at `double` and none of the others (`fabsf_not_in_slice`). The
+  stuck, outside the semantics, not undefined: `Red.fltBuiltin` asks for
+  the node's type to be `double`, so `fabsf` and `fabsl` have no step on
+  any operand, a `.f64` included (a `long double` of `double`'s format,
+  `Target.x86_64_linux_ldbl64`; C17 6.2.5p10 keeps the types apart), and no
+  `RedUB` rule of their own (`fabs_off_double_stuck`, `fabsf_fabsl_stuck`);
+  `kidsOf` unfolds `fabs`'s operand at every type, so it is evaluated
+  first, but not the operands of the others, which no rule unfolds
+  (`nodes_without_rule_kids`); and
+  `NodeInSlice` has `fabs` only at `double` and none of the others
+  (`fabs_off_double_stuck`). The
   intake refuses them: `fabs` at every type under `slice.expr`, the
   others under `slice.builtin` (tests/intake/reject/builtin-fabsf.c,
   builtin-rounding.c, builtin-copysign.c).
-- The intake refuses both builtins (`Frontend/Slice`: `slice.expr`).
+- The intake refuses `__builtin_fabs` and `__builtin_sqrt`, at every type
+  (`Frontend/Slice`: `slice.expr`).
   Tests: `VerifiedCC/C/SemTestsBuiltins2.lean` (`fabs_values`,
   `sqrt_values`, `sqrt_domain`, `fabs_step`, `sqrt_step`, `sqrt_indet_ub`, `fltb_indet_ub`,
-  `fabsf_not_in_slice`, `frontend_float_builtins`).
+  `fabs_off_double_stuck`, `fabsf_fabsl_stuck`, `nodes_without_rule_kids`,
+  `frontend_float_builtins`).
 
 ## Floating compound assignment and `++`/`--` (`Red.fcompound`, `Red.fincDec`, `FltCompound.lean`, milestone 4)
 
