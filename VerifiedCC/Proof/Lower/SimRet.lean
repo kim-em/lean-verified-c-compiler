@@ -116,7 +116,7 @@ def ResumesInt (EM : EMatch) : Prop :=
 theorem passable_not_indet {m : C.Mem} {v : C.Val} (h : C.Passable m v) : ¬ v.Indet := by
   cases v <;> simp_all [C.Passable, C.Val.Indet]
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
 theorem _root_.VerifiedCC.C.Mem.MemEq.freeAll {mC mL : C.Mem} (hm : MemEq mC mL) (bs : List Spike.BlockId) :
     (mC.freeAll bs) = (mL.freeAll bs).withExt mC.extDefs ∧ MemEq (mC.freeAll bs) (mL.freeAll bs) := by
@@ -170,11 +170,12 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     cases v <;> simp_all [C.Passable, C.Val.Indet]
 
 /-- **Returning to the environment.** -/
-theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a stk m K a' stk' m' m₁ r m₃}
+theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a stk m K a' stk' m' m₁ r m₃ sn}
     (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : Inv ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
-    (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃) :
-    Matched EM ps us E log (.ret v k a stk m) (some (.retOut r)) (.wait (Lc.recordEv stk' (.retOut r)) m₃) := by
+    (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
+    (hsn : m₃.SnapOK sn) :
+    Matched EM ps us E log (.ret v k a stk m) (some (.retOut r sn)) (.wait (Lc.recordEv stk' (.retOut r sn)) m₃) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
@@ -182,7 +183,7 @@ theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a st
       rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRet_lc hrt (hr.ext _)
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
       rw [hk, ← freeAll_ext]; exact hx.ext _
-    have hst := C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx'
+    have hst := C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx' (hsn.ext _)
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _) (memEq_withExt _ _), ?_⟩)⟩
     exact InvAt.step hU hst hinv fun m₄ h₄ => by
       cases h₄
@@ -214,7 +215,7 @@ theorem ret_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) (hres : Resume
   cases h with
   | retInternal _ => exact retInternal_step hU hres hms hinv
   | retIndetUB hv => exact retIndetUB_step hms hv
-  | retOut hn hr hx => exact retOut_step hU hR hms hinv hn hr hx
+  | retOut hn hr hx hsn => exact retOut_step hU hR hms hinv hn hr hx hsn
   | retOutUB hn hno => exact retOutUB_step hR hms hinv hn hno
 
 end VerifiedCC.Proof.Lower

@@ -110,12 +110,12 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       | cons hf _ =>
         cases hf with
         | internal _ => exact ⟨_, .retIndetUB hv hind⟩
-    | retOut hni hv hab hex =>
+    | retOut hni hv hab hex hsn =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
       rw [← h.retVal_eq] at hv
       rw [← h.same.live] at hex
-      exact ⟨_, .retOut ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex⟩
+      exact ⟨_, .retOut ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex hsn⟩
     | retOutUB hni hv hno =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
@@ -132,11 +132,11 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       rw [h.cterm]; exact ⟨_, .trap⟩
   | wait hstk =>
     cases hs with
-    | extRet hal hops hof =>
+    | extRet hops hof =>
       cases hstk with
       | cons hf _ =>
         cases hf with
-        | pending _ => exact ⟨_, .extRet hal hops hof⟩
+        | pending _ => exact ⟨_, .extRet hops hof⟩
     | @callIn _ _ _ _ _ _ fn _ _ _ _ _ _ _ hc ht hops hof hbp heb =>
       have hok : ok fn = true := by
         obtain ⟨_, _, _, _, _, _, _, _, hfi⟩ := ht
@@ -154,11 +154,11 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       | cons hf _ =>
         cases hf with
         | pending _ => exact ⟨_, .envIdle⟩
-    | envStep hal hops =>
+    | envStep hops =>
       cases hstk with
       | cons hf _ =>
         cases hf with
-        | pending _ => exact ⟨_, .envStep hal hops⟩
+        | pending _ => exact ⟨_, .envStep hops⟩
     | envBad hv => exact ⟨_, .envBad ((envViolation_rel gs hstk _ _).mpr hv)⟩
   | wrong => cases hs
   | envWrong => cases hs

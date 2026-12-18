@@ -642,8 +642,8 @@ def ArgsOk (qs : List QualType) (vs : List AExpr) : Prop :=
 abbrev IHA (X : ECtx) (Y : Typed.Ctx) (args : Array Ast.Expr) : Prop :=
   ∀ qs, Typed.argList Y args.toList qs = true → Succ (rvalueArgs X args) (ArgsOk qs)
 
-theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty} (iha : IHA X Y args)
-    (h : Typed.node' Y ty (.call fn args fty) = true) : Succ (rvalueNode X ty (.call fn args fty)) (ValOk ty) := by
+theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty gen} (iha : IHA X Y args)
+    (h : Typed.node' Y ty (.call fn args fty gen) = true) : Succ (rvalueNode X ty (.call fn args fty gen)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨hcal, hft, hret, -, hargs, -⟩ := h
   obtain ⟨f, t, c, l, cf, fe, t', c', l', rfl, hf⟩ := callee_inv hcal
@@ -760,7 +760,7 @@ theorem node_succ (hc : Compat X Y) :
   | _, .ptrCompoundAssign l i _ _, h => node_ptrCompoundAssign hc (lvalue_succ hc l) (rvalue_succ hc i) h
   | _, .incDec _ _ l _ _ _, h => node_incDec hc (lvalue_succ hc l) h
   | _, .ptrIncDec _ _ l _, h => node_ptrIncDec hc (lvalue_succ hc l) h
-  | _, .call _ args _, h => node_call hc (args_succ hc args) h
+  | _, .call _ args _ _, h => node_call hc (args_succ hc args) h
   | _, (.var _), h => by simp [Typed.node'] at h
   | _, (.floatConst _), h => by simp [Typed.node'] at h
   | _, (.stringLit _), h => by simp [Typed.node'] at h
@@ -822,7 +822,7 @@ theorem lvalue_succ (hc : Compat X Y) : ∀ e : Ast.Expr, IHL X Y e
   | .mk (.ptrCompoundAssign _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.incDec _ _ _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.ptrIncDec _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
-  | .mk (.call _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.call _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.builtin _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.vaArg _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.compoundLit _ _) _ _ _, h => by simp [Typed.lvalue] at h

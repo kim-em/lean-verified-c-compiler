@@ -512,7 +512,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     exact CodeGood.cons ⟨h1.2, trivial⟩ (CodeGood.cons ⟨⟨trivial, by simp⟩, trivial⟩
       (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩ CodeGood.nil))
   case callVoid =>
-    intro _ fn args fty ty c l n cc callee n₁ ca vs n₂ sig hC hA hsig hret ihc iha ht hr
+    intro _ fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig hC hA hsig hret ihc iha ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     obtain ⟨hcc, ⟨s, ln, rfl, hd, hl, hs⟩⟩ := ihc ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
@@ -525,7 +525,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1.2, hT ▸ (sigOf?_fl hf).symm.trans hsig,
       hret.symm⟩
   case callVal =>
-    intro _ fn args fty ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
+    intro _ fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     obtain ⟨hcc, ⟨s, ln, rfl, hd, hl, hs⟩⟩ := ihc ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
@@ -641,6 +641,22 @@ theorem zeroL_good {base : IR.Expr .ptr} {es : Nat} (hb : ESyms (SymGood E.P S) 
   exact ⟨⟨by simp [CGood, ESyms, constOf], trivial, trivial⟩, ⟨⟨hb, trivial⟩, trivial⟩,
     ⟨by simp [ISyms, ESyms, constOf], trivial⟩, ⟨by simp [ISyms, ESyms, constOf], trivial⟩⟩
 
+theorem strSt_good {s : SlotId} : ∀ {off bs n cs n'}, StrSt s off bs n cs n' → CodeGood E.P S cs := by
+  intro off bs n cs n' h
+  induction h with
+  | nil => exact CodeGood.nil
+  | @cons off bs n w co a n₁ cs n₂ _ _ hO _ ih =>
+    have h2 := offR_good hO (P := E.P) (S := S) trivial
+    exact (h2.1.append (CodeGood.instr (i := .init a (constOf w false (C.natOfBytes (bs.take (pieceLen bs.length)) : Nat)) 1)
+      ⟨h2.2, by simp [ESyms, constOf]⟩ trivial)).append ih
+
+theorem strFill_good {s : SlotId} {o w count M n cs n'} (h : StrFill s o w count M n cs n') : CodeGood E.P S cs := by
+  cases h with
+  | none => exact CodeGood.nil
+  | some _ hO hZ =>
+    have h2 := offR_good hO (P := E.P) (S := S) trivial
+    exact h2.1.append (zeroL_good h2.2 hZ)
+
 theorem stepListRefs_cons_store {path : Array SubobjectStep} {e : Ast.Expr} {st : List InitStep} :
     C.stepListRefs (.store path e :: st) = C.exprRefs e ++ C.stepListRefs st := rfl
 
@@ -670,6 +686,7 @@ theorem lowI_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (
   | zero hsub hz hO hZ =>
     have h2 := offR_good hO (P := X.E.P) (S := S) trivial
     exact CodeGood.seq (h2.1.append (zeroL_good h2.2 hZ))
+  | string _ _ hst hf => exact CodeGood.seq ((strSt_good hst).append (strFill_good hf))
 
 theorem lowIs_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {s ty} :
     ∀ {is n sts n'}, LowIs X s ty is n sts n' → (∀ i ∈ is, Typed.initStep Y ty i = true) →

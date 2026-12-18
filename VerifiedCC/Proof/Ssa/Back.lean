@@ -305,13 +305,13 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
         | internal hsu =>
           rw [h.retVal_eq] at hv
           exact .inl ⟨_, 0, .retIndetUB hv hind, .wrong⟩
-    | retOut hni hv hab hex =>
+    | retOut hni hv hab hex hsn =>
       have := h.nil_inv; subst this
       obtain ⟨r, rfl, rfl⟩ := h.ret_inv
       rw [h.retVal_eq] at hv
       rw [h.same.fn] at hab
       rw [h.same.live] at hex
-      exact .inl ⟨_, 0, .retOut ((notInternal_rel hs).mp hni) hv hab hex, .wait (recordEv_rel hs _)⟩
+      exact .inl ⟨_, 0, .retOut ((notInternal_rel hs).mp hni) hv hab hex hsn, .wait (recordEv_rel hs _)⟩
     | retOutUB hni hv hno =>
       have := h.nil_inv; subst this
       obtain ⟨r, rfl, rfl⟩ := h.ret_inv
@@ -332,13 +332,13 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
     exact .inr ⟨rfl, rfl, .run hrr hs⟩
   | wait hs =>
     cases ht with
-    | extRet hal hops hof =>
+    | extRet hops hof =>
       cases hs with
       | cons hf hs' =>
         cases hf with
         | pending hsu =>
           obtain ⟨_, _, _, hsu⟩ := hsu
-          exact .inl ⟨_, 0, .extRet hal hops hof, .run ⟨_, _, _, hsu.resume hG _⟩ hs'⟩
+          exact .inl ⟨_, 0, .extRet hops hof, .run ⟨_, _, _, hsu.resume hG _⟩ hs'⟩
     | callIn hc ht hops hof hbp heb' =>
       obtain ⟨fn, ht', rfl⟩ := (callInTarget_ssa gs).mp ht
       have hok : ok fn = true := by
@@ -360,11 +360,11 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       | cons hf hs' =>
         cases hf with
         | pending hsu => exact .inl ⟨_, 0, .envIdle, .wait (.cons (.pending hsu) hs')⟩
-    | envStep hal hops =>
+    | envStep hops =>
       cases hs with
       | cons hf hs' =>
         cases hf with
-        | pending hsu => exact .inl ⟨_, 0, .envStep hal hops, .wait (.cons (.pending hsu) hs')⟩
+        | pending hsu => exact .inl ⟨_, 0, .envStep hops, .wait (.cons (.pending hsu) hs')⟩
     | envBad hv => exact .inl ⟨_, 0, .envBad ((envViolation_rel gs hs _ _).mp hv), .envWrong⟩
   | wrong => cases ht
   | envWrong => cases ht

@@ -89,7 +89,7 @@ the slice's. -/
 structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem) : Prop where
   atom : AtomR X G L a
   T : L.target = Target.x86_64_linux
-  minv : MInv m
+  minv : C.MInv m
   pos : ObjPos m
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
@@ -292,7 +292,7 @@ theorem ExprAtAt.ms {fl ps us i S K a' stk' m' a stk m P X} (h : ExprAtAt fl ps 
   .expr h.act h.ctx h.vars (.inl ⟨hf, h.mem⟩) h.meas h.stk h.dst
 
 /-- What a full-expression step concludes, at the flag `fl`. -/
-abbrev StepOutAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat) (e : C.RExpr) (c : C.ExprCont)
+abbrev StepOutAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat) (e : C.RExpr) (c : C.ExprCont)
     (k : C.Cont) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (log : List C.Event) (S : St) (K : Lc.Cont)
     (a' : Lc.Act) (stk' : List Lc.Frame) (m' : C.Mem) (l : Option C.Event) (t' : Lc.State) : Prop :=
   ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
@@ -309,17 +309,17 @@ with the expression's own parts (`done`, `dec`, `ready`) at the flag
 structure StepPartsAt (fl : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
   value (`FullRAt`). -/
-  done : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
+  done : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n' → FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A decided loop condition (`DecRAt`). -/
-  dec : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
+  dec : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → C.truth m v = some t → DecRAt fl X c k t (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A condition whose truth value is ready (`FullMAt`'s third case). -/
-  ready : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
+  ready : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondRAt fl r n cc cv n₁ → IsCond c →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
@@ -384,7 +384,7 @@ abbrev StepParts := StepPartsAt false
 (`MSAt.expr`) but for `MemEq`, the expression match being `MidMAt`, at
 the flag `fl`. It holds at either flag (`midStep_holds`). -/
 def MidStepAt (fl : Bool) : Prop :=
-  ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
+  ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     meas S K ≤ i → StkRAt (exprMatchAt fl us) ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
     InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →

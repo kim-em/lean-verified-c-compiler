@@ -31,7 +31,8 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
 * the environment's calls: `lc_callIn_by_address` (`CallInTarget`),
-  `lc_ext_pre_blind` (`CallStep.external`, `Mem.envView`);
+  `lc_envStep_unchecked`, `lc_extRet_unchecked` (`Step.envStep`,
+  `Step.extRet`: no library clause is checked);
 * symbols: `lc_resolve` (`symOfRef`, `syms`, `resolve`);
 * well-formedness: `lc_ok_exit_depth`, `lc_ok_slot_once`,
   `lc_ok_accepts` (`Stmt.check`, `Func.check`).
@@ -256,7 +257,7 @@ def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
     born := 0, died := none, volatile := [] }
 
-def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Slot 0 is block 0. -/
 def ctxArr : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
@@ -280,7 +281,7 @@ holding a pointer ambiguous between them (one past block 0, or the start
 of block 1). -/
 def memAmb : Mem :=
   { blocks := fun b => if b = 0 then some arr else if b = 1 then some { arr with size := 4 } else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
 
@@ -296,7 +297,7 @@ theorem lc_ptrAdd_member_small :
     have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
     rw [e] at hp; cases hp
     obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
-    have hn : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, memAmb, Mem.aliveB, arr]
+    have hn : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr]
     rw [hn] at hq
     cases hq with
     | ambUp hb _ _ h₂ => simp [memAmb] at hb; subst hb; simp at h₂
@@ -305,7 +306,7 @@ theorem lc_ptrAdd_member_small :
 /-- Two adjacent blocks of 16 bytes, and temporary 1 ambiguous between
 them. -/
 def memAmb2 : Mem :=
-  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A member `ptrAdd` with a negative offset has no step, even where the
 whole object fits after the pointer and the offset fits before it: the
@@ -328,12 +329,12 @@ theorem lc_ptrAdd_member_commits :
     (memAmb2.commitAdd (.amb 0 1 0) 16).ambChoice 0 = some true ∧
     InstrStep ctxArr ρAmb (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 none) memAmb2
       (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0))) memAmb2 := by
-  have hn : memAmb2.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, memAmb2, Mem.aliveB, arr]
+  have hn : memAmb2.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb2, Mem.aliveB, arr]
   have hz : memAmb2.PtrAdd (memAmb2.norm (.amb 0 1 0)) (0 * (1 : Nat)) (.amb 0 1 0) := by
     rw [hn]; exact .ambZero ⟨arr, by simp [memAmb2], rfl⟩
   have hp : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
   have hk : (off 0).eval ctxArr ρAmb = some (.int 0) := by decide
-  refine ⟨?_, by simp [Mem.commitAdd, Mem.commit, memAmb2], ?_⟩
+  refine ⟨?_, by simp [Mem.commitAdd, Mem.commit, Mem.choiceOf, memAmb2], ?_⟩
   · have h := InstrStep.ptrAdd (x := ⟨2⟩) (whole := some 16) hp hk
       (fun sz h => by
         cases h
@@ -342,6 +343,151 @@ theorem lc_ptrAdd_member_commits :
     exact h
   · have h := InstrStep.ptrAdd (x := ⟨2⟩) (whole := none) hp hk (fun _ h => by cases h) hz
     simpa [ptrAddCommit, Mem.commitAdd] using h
+
+/-- A live, revealed, exposed 16-byte object at `a`. -/
+def blkAt (a : Nat) : Block := { arr with addr := some a, exposed := true }
+
+/-- A synthetic fixture: three adjacent exposed objects, blocks 0, 1 and 2
+at `0x100`, `0x110` and `0x120`, with the counter, representatives and
+choices installed directly, standing for four issued identifiers
+(`ambNext = 4`): 0 and 1 at the boundary of blocks 0 and 1, 2 and 3 at
+that of 1 and 2, with 3 linked to 2; `ch` supplies the choice entries
+(it may put one under a nonrepresentative, which no link-and-commit
+history leaves). -/
+def irM (ch : Nat → Option Bool) : Mem :=
+  { blocks := fun b => if b = 0 then some (blkAt 0x100) else if b = 1 then some (blkAt 0x110)
+      else if b = 2 then some (blkAt 0x120) else none,
+    next := 3, clock := 3, ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
+    ambRep := fun k => if k = 3 then 2 else k, vaLive := fun _ _ => false }
+
+/-- Temporaries 1, 2, 4 and 5 holding `.amb 0 1 0`, `.amb 0 1 1`,
+`.amb 1 2 2` and `.amb 1 2 3`. -/
+abbrev ρI : Cfg.Temps :=
+  ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 1))
+    |>.set ⟨.ptr, ⟨4⟩⟩ (.ptr (.amb 1 2 2))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.amb 1 2 3))
+
+theorem ρI_eval :
+    (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρI = some (.ptr (.amb 0 1 0)) ∧
+      (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρI = some (.ptr (.amb 0 1 1)) ∧
+      (Expr.temp (t := .ptr) ⟨4⟩).eval ctxArr ρI = some (.ptr (.amb 1 2 2)) ∧
+      (Expr.temp (t := .ptr) ⟨5⟩).eval ctxArr ρI = some (.ptr (.amb 1 2 3)) := by decide
+
+theorem irM_live (ch : Nat → Option Bool) (b : BlockId) (hb : b = 0 ∨ b = 1 ∨ b = 2) : (irM ch).isLiveObject b := by
+  rcases hb with rfl | rfl | rfl <;> exact ⟨_, rfl, rfl, rfl⟩
+
+/-- **`ptrCmp` and `ptrDiff` (`InstrStep.ptrRel`, `InstrStep.ptrDiff`) on two distinct ambiguities with the same
+candidates** (`Mem.SameObj.ambLink`, as `Red.ptrRel` and `Red.ptrDiff`):
+witnessed steps with `<` 0, `<=` 1 and the difference 0, each of whose
+memories links the two identifiers, so a later choice through either is read through the
+other: the upper through 1 is read through 0, the lower through 0 through
+1. -/
+theorem lc_amb_link :
+    InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨2⟩)) (irM fun _ => none)
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 0)) ((irM fun _ => none).link 0 1) ∧
+    InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .le (.temp ⟨1⟩) (.temp ⟨2⟩)) (irM fun _ => none)
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1)) ((irM fun _ => none).link 0 1) ∧
+    InstrStep ctxArr ρI (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) (irM fun _ => none)
+      (ρI.set ⟨.offset, ⟨3⟩⟩ (.int 0)) ((irM fun _ => none).link 0 1) ∧
+    (((irM fun _ => none).link 0 1).commit (.amb 0 1 1) true).choiceOf 0 = some true ∧
+    (((irM fun _ => none).link 0 1).commit (.amb 0 1 0) false).choiceOf 1 = some false := by
+  have hs : (irM fun _ => none).SameObj ((irM fun _ => none).norm (.amb 0 1 0)) ((irM fun _ => none).norm (.amb 0 1 1))
+      ((irM fun _ => none).link 0 1) 1 0 0 := by
+    have h0 : (irM fun _ => none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+      simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+    have h1 : (irM fun _ => none).norm (.amb 0 1 1) = .amb 0 1 1 := by
+      simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+    rw [h0, h1]; exact .ambLink (by decide) rfl rfl (irM_live _ 1 (by simp))
+  refine ⟨.ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρI_eval.1 ρI_eval.2.1 hs,
+    .ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρI_eval.1 ρI_eval.2.1 hs,
+    .ptrDiff (o₁ := 0) (o₂ := 0) ρI_eval.1 ρI_eval.2.1 hs (by decide) (by decide) (by decide),
+    by simp [Mem.link, Mem.commit, Mem.choiceOf, irM], by simp [Mem.link, Mem.commit, Mem.choiceOf, irM]⟩
+
+/-- **The crossed rule in IR**: the start of block 1 (`.amb 0 1 0`) minus
+one past it (`.amb 1 2 2`, linked to 3) is `-4` elements of 4 bytes, and
+the step commits both classes to block 1, the alias 3 included
+(`Mem.SameObj.ambUpLow`). -/
+theorem lc_amb_crossed :
+    InstrStep ctxArr ρI (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨4⟩) 4) (irM fun _ => none)
+      (ρI.set ⟨.offset, ⟨3⟩⟩ (.int (-4)))
+      (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false) ∧
+    (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false).choiceOf 0 = some true ∧
+    (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false).choiceOf 2 = some false ∧
+    (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false).choiceOf 3 = some false := by
+  have h0 : (irM fun _ => none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  have h4 : (irM fun _ => none).norm (.amb 1 2 2) = .amb 1 2 2 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  have hs : (irM fun _ => none).SameObj ((irM fun _ => none).norm (.amb 0 1 0)) ((irM fun _ => none).norm (.amb 1 2 2))
+      (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false) 1 0 16 := by
+    rw [h0, h4]; exact .ambUpLow (by decide) rfl rfl (by decide) (irM_live _ 1 (by simp))
+  refine ⟨.ptrDiff (o₁ := 0) (o₂ := 16) ρI_eval.1 ρI_eval.2.2.1 hs (by decide) (by decide) (by decide), ?_, ?_, ?_⟩ <;>
+    simp [Mem.commit, Mem.choiceOf, irM]
+
+/-- **The crossed rule in IR, relational**: witnessed steps with the start
+of block 1 `<` one past it 1, and 0 in the other order, each witness's
+memory committing both classes to block 1 (`ambUpLow`, `ambLowUp`). -/
+theorem lc_amb_crossed_rel :
+    InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨4⟩)) (irM fun _ => none)
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1))
+      (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false) ∧
+    InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨4⟩) (.temp ⟨1⟩)) (irM fun _ => none)
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 0))
+      (((irM fun _ => none).commit (.amb 1 2 2) false).commit (.amb 0 1 0) true) ∧
+    (((irM fun _ => none).commit (.amb 1 2 2) false).commit (.amb 0 1 0) true).choiceOf 0 = some true ∧
+    (((irM fun _ => none).commit (.amb 1 2 2) false).commit (.amb 0 1 0) true).choiceOf 3 = some false := by
+  have h0 : (irM fun _ => none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  have h4 : (irM fun _ => none).norm (.amb 1 2 2) = .amb 1 2 2 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  refine ⟨.ptrRel (o₁ := 0) (o₂ := 16) (by decide) ρI_eval.1 ρI_eval.2.2.1
+      (by rw [h0, h4]; exact .ambUpLow (by decide) rfl rfl (by decide) (irM_live _ 1 (by simp))),
+    .ptrRel (o₁ := 16) (o₂ := 0) (by decide) ρI_eval.2.2.1 ρI_eval.1
+      (by rw [h0, h4]; exact .ambLowUp (by decide) rfl rfl (by decide) (irM_live _ 1 (by simp))), ?_, ?_⟩ <;>
+    simp [Mem.commit, Mem.choiceOf, irM]
+
+/-- **Committed apart, in IR**: identifiers 0 and 1, same candidates,
+unlinked, 0 committed to block 1 and 1 to block 0: `<` and the difference
+have no step. -/
+theorem lc_amb_apart (ρ' : Cfg.Temps) (m' : Mem) :
+    ¬ InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨2⟩))
+      (irM fun k => if k = 0 then some true else if k = 1 then some false else none) ρ' m' ∧
+    ¬ InstrStep ctxArr ρI (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4)
+      (irM fun k => if k = 0 then some true else if k = 1 then some false else none) ρ' m' := by
+  constructor <;> intro h
+  · cases h with
+    | ptrEq ho => simp at ho
+    | ptrRel _ hp hq hs =>
+      rw [ρI_eval.1] at hp; rw [ρI_eval.2.1] at hq; cases hp; cases hq
+      simp [Mem.norm, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr] at hs
+      cases hs
+  · cases h with
+    | ptrDiff hp hq hs =>
+      rw [ρI_eval.1] at hp; rw [ρI_eval.2.1] at hq; cases hp; cases hq
+      simp [Mem.norm, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr] at hs
+      cases hs
+
+/-- **Aliases already committed, in IR**: with the class of 2 and 3
+committed to block 1 (one past it), `.amb 0 1 0 < .amb 1 2 3` is 1 and
+commits 0 to block 1; committed to block 2, the pair has no step. -/
+theorem lc_amb_alias :
+    InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨5⟩)) (irM fun k => if k = 2 then some false else none)
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1)) ((irM fun k => if k = 2 then some false else none).commit (.amb 0 1 0) true) ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨5⟩))
+      (irM fun k => if k = 2 then some true else none) ρ' m' := by
+  constructor
+  · have h0 : (irM fun k => if k = 2 then some false else none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+      simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+    have h5 : (irM fun k => if k = 2 then some false else none).norm (.amb 1 2 3) = .blk 1 16 := by
+      simp [Mem.norm, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr]
+    exact .ptrRel (o₁ := 0) (o₂ := 16) (by decide) ρI_eval.1 ρI_eval.2.2.2
+      (by rw [h0, h5]; exact .ambSecond (irM_live _ 1 (by simp)))
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | ptrEq ho => simp at ho
+    | ptrRel _ hp hq hs =>
+      rw [ρI_eval.1] at hp; rw [ρI_eval.2.2.2] at hq; cases hp; cases hq
+      simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr] at hs
+      cases hs
 
 /-- A member `ptrAdd` with an offset beyond the structure has no step,
 although the block it is in is large enough: the member is in the
@@ -404,10 +550,10 @@ theorem lc_ptrAdd_member_committed_lo :
     rw [e] at hp; cases hp
     obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
     have hn : memAmb2Lo.norm (.amb 0 1 0) = .blk 0 16 := by
-      simp [Mem.norm, memAmb2Lo, Mem.commit, memAmb2, Mem.blockSize, arr]
+      simp [Mem.norm, Mem.choiceOf, memAmb2Lo, Mem.commit, memAmb2, Mem.blockSize, arr]
     rw [hn] at hq
     cases hq with
-    | blk hb _ _ _ _ h₂ => simp [memAmb2Lo, Mem.commit, memAmb2] at hb; subst hb; simp [arr] at h₂
+    | blk hb _ _ _ _ h₂ => simp [memAmb2Lo, Mem.commit, Mem.choiceOf, memAmb2] at hb; subst hb; simp [arr] at h₂
 
 /-- A member `ptrAdd` may reach the end of its structure (a flexible
 array member, at offset `whole`): `&a[0] + 16` with `whole = some 16`
@@ -427,7 +573,7 @@ theorem lc_ptrAdd_member_at_size :
 /-- Every consistent placement puts block 0 of `memArr` at a multiple of
 4. -/
 theorem memArr_aligned (o : Nat) (h : 4 ∣ o) : Mem.Aligned memArr (.blk 0 o) 4 := by
-  intro pl hc
+  intro pl ⟨hc, _⟩
   have := (hc.1 0 arr (by simp [memArr])).1
   simp only [arr] at this
   simp only [Mem.locOf]
@@ -447,7 +593,7 @@ theorem lc_store_load :
   have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
     simp [memArr', Mem.update]
   have hal : Mem.Aligned memArr' (.blk 0 4) 4 := by
-    intro pl hc
+    intro pl ⟨hc, _⟩
     have := (hc.1 0 _ hb).1
     simp only [Mem.setBytes, arr] at this
     simp only [Mem.locOf]
@@ -461,7 +607,7 @@ theorem lc_store_load :
 /-- A read-only (`const`) `int[4]`, block 0. -/
 def arrRO : Block := { arr with kind := .object false }
 
-def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The initialisation of a `const` object writes it (`InstrStep.init`,
 `Mem.Initialise`, as the C semantics' `Step.initV`), but a store into it
@@ -472,7 +618,7 @@ theorem lc_init_const :
       (memRO.update 0 (Mem.setBytes arrRO 4 ((bytesOfInt 4 7).map .int))) ∧
     ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memRO ρ' m' := by
   have hal : Mem.Aligned memRO (.blk 0 4) 4 := by
-    intro pl hc
+    intro pl ⟨hc, _⟩
     have := (hc.1 0 arrRO (by simp [memRO])).1
     simp only [arrRO, arr] at this
     simp only [Mem.locOf]
@@ -598,7 +744,7 @@ theorem lc_ok_accepts :
 /-! ### The environment's silent step -/
 
 /-- An environment whose contracts allow no silent divergence. -/
-def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ => False } }
+def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ _ => False } }
 
 /-- During an external call, the environment computes silently whatever
 the call's contract says (`C.Contract.diverge` is the environment's
@@ -614,32 +760,32 @@ theorem lc_idle_needs_contract (m : Mem) (a : Act) :
 /-! ### The environment's operations during a call, and the trace -/
 
 /-- An environment whose contracts allow no response. -/
-def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ => False } }
+def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ => False } }
 
 /-- During an external call, the environment makes operations and keeps
-control, the call still pending, only if the call's contract allows it
-(`C.Step.envStep`; otherwise the step is a violation, `envBad`); the
-operations are recorded in the call's history. -/
-theorem lc_envStep_needs_contract (m : Mem) (a : Act) :
-    ¬ Step [] noResp [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.envStep []))
-      (.wait [.pending "f" [] [.envStep []] none none .stop a] m) ∧
-    Step [] EnvSpec.any [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.envStep []))
+control, the call still pending, whatever the call's contract allows:
+`Lc` does not check the library clauses, which the C semantics reads at
+the calling unit's edition (`C.Step.envStep`; where C's fails, C's
+environment has broken its contract, `C.EnvViolation`). The operations
+are recorded in the call's history. -/
+theorem lc_envStep_unchecked (m : Mem) (a : Act) :
+    Step [] noResp [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.envStep []))
       (.wait [.pending "f" [] [.envStep []] none none .stop a] m) :=
-  ⟨fun h => by cases h with | envStep h _ => exact h, .envStep trivial .nil⟩
+  .envStep .nil
 
 /-- An environment whose contracts allow a response only as the first
 event of the execution. -/
-def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun log _ _ _ => log = [] } }
+def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun _ log _ _ _ => log = [] } }
 
-/-- The contracts see the trace of the whole execution (`C.Contract.allowed`
-takes it): an external call may return when nothing has happened, not
-after an earlier event. -/
-theorem lc_contract_sees_log (m : Mem) (a : Act) :
+/-- `Lc` accepts the same return of an external call on either trace
+(it checks no library clause): after an earlier event, which
+`firstOnly` forbids, as before it. -/
+theorem lc_extRet_unchecked (m : Mem) (a : Act) :
     Step [] firstOnly [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.extRet none []))
       (.stmt .skip .stop a [] m) ∧
-    ¬ Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
+    Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
       (some (.extRet none [])) (.stmt .skip .stop a [] m) :=
-  ⟨.extRet rfl .nil .void, fun h => by cases h with | extRet h _ _ => cases h⟩
+  ⟨.extRet .nil .void, .extRet .nil .void⟩
 
 /-! ### Pointer-to-integer conversion -/
 
@@ -648,7 +794,7 @@ def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
     born := 0, died := none, volatile := [] }
 
-def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Temporary 1 holds a pointer to block 0. -/
 abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
@@ -658,7 +804,7 @@ theorem memObj_consistent (a : Nat) (h₁ : a % 4 = 0) (h₂ : 0 < a) (h₃ : a 
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [memObj] at hc⟩
   · by_cases h : b = 0
     · subst h; simp only [memObj, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      exact ⟨h₁, h₂, h₃, by simp [obj]⟩
+      exact Block.placed_of_le h₁ h₂ h₃ (by simp [obj])
     · simp [memObj, h] at hb
   · by_cases h : b = 0
     · by_cases h' : b' = 0
@@ -680,7 +826,11 @@ theorem lc_ptrToInt_high_placement_ub :
     have hp := hall _ _ (.blk (b := 0) (off := 0) (a := 4294967296) rfl (by decide)
       (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide,
         fun b' _ _ hne hb _ _ => by simp [memObj, hne] at hb,
-        ⟨_, memObj_consistent 4294967296 (by decide) (by decide) (by decide), rfl⟩⟩) rfl))
+        ⟨_, Mem.placement_of_bounded (memObj_consistent 4294967296 (by decide) (by decide) (by decide))
+          (fun b _ hb => by
+            simp only [memObj] at hb; split at hb
+            · cases hb; simp [obj, Mem.addrBound]
+            · cases hb), rfl⟩⟩) rfl))
     exact absurd hp (by decide)
 
 /-- `(int)p` for `p` pointing to an object placed at 8 converts to 8. -/
@@ -717,7 +867,7 @@ def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
     born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f" }
 
-def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment calls a function by its address (`C.CallInTarget`):
 a call-in at 100 runs `f`, one at 200 runs nothing. -/
@@ -730,20 +880,6 @@ theorem lc_callIn_by_address :
   · simp [memF, h] at hb
 
 
-/-- A precondition that would read the bookkeeping of the C semantics'
-external definitions (`Mem.extDefs`): it holds only once one is bound. -/
-def lcBoundSpec : EnvSpec := { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" ≠ none } }
-
-/-- Contracts see the memory without that bookkeeping (`Mem.envView`), as
-in C (`C.CallStep.external`): `lcBoundSpec`'s precondition never holds,
-whatever the memory, so no call to the environment is made. -/
-theorem lc_ext_pre_blind (us : List Lc.Unit) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
-    (i : Instr) (abis : List AbiVal) (s' : State) :
-    ¬ CallStep us lcBoundSpec log a k stk m i (some (.extCall "f" abis)) s' := by
-  intro h
-  cases h with
-  | external _ _ _ _ hpre => exact hpre rfl
-
 /-- A unit declaring `void h(void)`. -/
 def unitDeclH : Lc.Unit :=
   { target := "x86_64-linux", syms := [⟨"h", false⟩], globals := [], decls := [⟨⟨"h", false⟩, ⟨[], none⟩⟩], funcs := [] }
@@ -751,10 +887,10 @@ def unitDeclH : Lc.Unit :=
 /-- **An external call agrees with the declarations** (`ExtSigOK`, lane
 E6): a call of `h` with another signature than its declaration's is no
 step (it is undefined, `callUB`), as in C (C17 6.2.7p2, 6.5.2.2p9). -/
-theorem lc_ext_sig_mismatch (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
+theorem lc_ext_sig_mismatch (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (abis : List AbiVal) (s' : State)
     (hs : sig ≠ ⟨[], none⟩) :
-    ¬ CallStep [unitDeclH] E log a k stk m (.call dst f sig args) (some (.extCall "h" abis)) s' := by
+    ¬ CallStep [unitDeclH] log a k stk m (.call dst f sig args) (some (.extCall "h" abis)) s' := by
   intro h
   cases h with
   | external _ _ _ hx => exact hs (hx _ (List.mem_map_of_mem (List.mem_singleton_self unitDeclH)) _ (List.mem_singleton_self _) rfl).symm

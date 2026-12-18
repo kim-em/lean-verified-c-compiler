@@ -57,7 +57,7 @@ terminates (C11 7.22.4.4p2): it may terminate at once only if none was
 registered. -/
 def atexitSpec : EnvSpec :=
   { contract := fun f => if f = "exit" then
-      { allowed := fun log _ hist ev => ev = .exit 0 [] ∧ (.extCall "atexit" [hPtr] ∈ log → hist ≠ []) }
+      { allowed := fun _ log _ hist ev => ev = .exit 0 [] ∧ (.extCall "atexit" [hPtr] ∈ log → hist ≠ []) }
     else Contract.any }
 
 /-- The contract of `exit` sees the registration made by an earlier,
@@ -87,10 +87,8 @@ def longTy : QualType := .mk (.int .long) {} none
 
 def toLongNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default) false false
 
-/-- No placement of an unrevealed `int x` puts its address out of the
-range of `long` (C11 6.3.2.3p6): every object lies below `2 ^ 47`, where
-the target maps memory, so every address `(long)&x` may convert is in
-range (and `RedUB.ptrToIntRange` never applies to it). -/
+/-- See `Mem.PtrToInt` and `InRange T .long` (so `RedUB.ptrToIntRange`
+never applies to `(long)&x` here). -/
 theorem long_ptrToInt_defined (m' : Mem) (a : BitVec 64) (hp : intObj.PtrToInt (.blk 0 0) m' a) :
     InRange T .long a.toNat := by
   cases hp with
@@ -130,8 +128,8 @@ theorem conflict_before_calls_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : 
 /-- `spin` writes `A` to standard output, then computes for ever. -/
 def spinSpec : EnvSpec :=
   { contract := fun f => if f = "spin" then
-      { allowed := fun _ _ hist ev => hist = [] ∧ ev = .envStep [.output 1 65],
-        diverge := fun _ _ hist => hist = [.envStep [.output 1 65]] } else Contract.any }
+      { allowed := fun _ _ _ hist ev => hist = [] ∧ ev = .envStep [.output 1 65],
+        diverge := fun _ _ _ hist => hist = [.envStep [.output 1 65]] } else Contract.any }
 
 def spinFrame (hist : List Event) (k : Cont) : Frame := .pending "spin" [] hist voidTy (.hole []) .discard k actA
 
@@ -334,7 +332,7 @@ def fragBlk : Block :=
 def tgtBlk : Block := blk0 4 4 (.object true) .unit none false
 
 def fragMem : Mem :=
-  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Block 1 placed at `0x7ffffffc`. -/
 def fragMem₁ : Mem := fragMem.update 1 { tgtBlk with addr := some 0x7FFFFFFC }
@@ -363,6 +361,15 @@ theorem fragMem_consistent : Mem.Consistent fragMem (fun b => if b = 1 then 0x7F
     · simp [fragMem] at hb hb'; subst hb; subst hb'; simp [fragBlk, tgtBlk, blk0]
     · simp [fragMem] at hb hb'; subst hb; subst hb'; simp [fragBlk, tgtBlk, blk0]
     · exact absurd rfl hne
+
+/-- `fragMem_consistent`'s placement (see `Mem.placement_of_bounded`). -/
+theorem fragMem_placement : Mem.Placement fragMem (fun b => if b = 1 then 0x7FFFFFFC else 16) :=
+  Mem.placement_of_bounded fragMem_consistent fun b blk hb => by
+    by_cases h0 : b = 0
+    · subst h0; simp [fragMem] at hb; subst hb; simp [fragBlk, blk0, Mem.addrBound]
+    · by_cases h1 : b = 1
+      · subst h1; simp [fragMem] at hb; subst hb; simp [tgtBlk, blk0, Mem.addrBound]
+      · simp [fragMem, h0, h1] at hb
 
 /-- After the read of `x` exposes block 1. -/
 def fragMem₂ : Mem := fragMem₁.update 1 { tgtBlk with addr := some 0x7FFFFFFC, exposed := true }
@@ -397,7 +404,7 @@ placement is the implementation's choice, not angelic (`RedUB.placed`). -/
 theorem compound_placement_ub :
     RedUB ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) []]) fragMem := by
   refine .placed (.step (b := 1) (a := 0x7FFFFFFC) (.fresh (blk := tgtBlk) (by simp [fragMem]) rfl rfl
-    ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_consistent, rfl⟩) .refl)
+    ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_placement, rfl⟩) .refl)
     ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩ ?_
   · by_cases h0 : b' = 0
     · subst h0; simp [fragMem] at hb; subst hb; simp [fragBlk, blk0] at *

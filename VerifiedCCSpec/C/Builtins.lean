@@ -58,8 +58,13 @@ instance (signed : Bool) (width : Nat) (x : Int) : Decidable (FitsBits signed wi
 /-! ### Floating builtins -/
 
 /-- The C view's unary operation of a floating builtin: `__builtin_fabs`
-and `__builtin_sqrt`, on `double` (the frontend's only floating builtins
-with a node; it converts the operand to `double`). -/
+and `__builtin_sqrt`, on `double` (for which the frontend converts the
+operand to `double`; `Red.fltBuiltin` steps only a node of type `double`
+on a `double` operand, so `fabsf` and `fabsl`, the `fabs` node at `float`
+and `long double`, have no step once their operand is a value, a `long
+double` of `double`'s format included, and are outside `NodeInSlice`;
+their operand is still evaluated first, and may itself step or be
+undefined). -/
 def fltBuiltinOp : Builtin → Option IEEEFloat.C.UnOp
   | .fabs => some .fabs
   | .sqrt => some .sqrt
@@ -260,14 +265,15 @@ so that a contract that reads the call it answers finds it.
 
 With `os` equal to `(size_t)-1` and `flag` 0 the check never fires, and
 the contract is the unchecked function's on `baseArgs` and the projected
-trace. -/
+trace. Each clause reads the unchecked function's at the caller's
+edition (`std`). -/
 def Contract.chk (c : Contract) (k : ChkSpec) (ty : Nat × FunType) : Contract where
   type := some ty
-  pre log vs m := k.FiresV vs ∨ c.pre (chkProjLog log) (k.baseArgs vs) m
-  allowed log args hist ev :=
+  pre std log vs m := k.FiresV vs ∨ c.pre std (chkProjLog log) (k.baseArgs vs) m
+  allowed std log args hist ev :=
     (k.Fires args → ChkAbort ev) ∧
-      (¬ k.Fires args → c.allowed (chkProjLog log) (k.baseArgs args) (chkProjLog hist) ev ∨
+      (¬ k.Fires args → c.allowed std (chkProjLog log) (k.baseArgs args) (chkProjLog hist) ev ∨
         (k.MayFire args ∧ ChkLate ev))
-  diverge log args hist := ¬ k.Fires args ∧ c.diverge (chkProjLog log) (k.baseArgs args) (chkProjLog hist)
+  diverge std log args hist := ¬ k.Fires args ∧ c.diverge std (chkProjLog log) (k.baseArgs args) (chkProjLog hist)
 
 end VerifiedCC.C

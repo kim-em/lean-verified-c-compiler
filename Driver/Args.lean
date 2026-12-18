@@ -133,7 +133,7 @@ structure Options where
   record to `FILE` after the object (`Driver.AstRecord`, docs/LVCC-COMPILE.md). -/
   astRecord : Option String := none
   /-- The host gcc's compile default: the PIE level its preprocessor
-  predefines given neither `-fpie`, `-fPIE` nor `-fno-pie` (its
+  predefines given none of the eight code-model flags (its
   `__PIE__`, or 0; `Driver.hostPieLevel`, read by `main` when a compile
   needs it). lean-cc's predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__`
   follow it (`Frontend.pieMacros`); its host steps get gcc's own
@@ -143,15 +143,26 @@ structure Options where
   hostPieLevel : Nat := 2
   deriving Repr, Inhabited
 
-/-- The PIE level the compile predefines (`Frontend.pieMacros`): the last
-of `-fpie` (1), `-fPIE` (2) and `-fno-pie` (0), or else the host gcc's
-compile default (`hostPieLevel`). -/
+/-- The PIE level the compile predefines (`Frontend.pieMacros`): the
+last of the eight code-model flags decides it (`-fpie` 1, `-fPIE` 2,
+the others 0: `-fpic` and `-fPIC` give their level in `picLevel`), or
+else, with none of them, the host gcc's compile default
+(`hostPieLevel`). -/
 def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD o.hostPieLevel
+
+/-- The PIC-only level: that of a last `-fpic` (1) or `-fPIC` (2)
+(`Codegen.pic`), else 0. When nonzero it seeds `__pic__` and `__PIC__`
+as it and selects the `pic` model; at 0 the PIE level alone decides
+the macros (`-fPIE` seeds `__PIC__` at 2 with this level 0). The driver accepts only
+a non-PIC or a PIE compile default (`Driver.hostPieLevel` refuses a
+PIC-only one when it probes), so the default has no part here. -/
+def Options.picLevel (o : Options) : Nat := o.codegen.pic
 
 /-- Whether the frontend runs with the host gcc's compile default (`main`
 then reads `hostPieLevel`): C input it compiles or checks, not a plan
-(`-###`) or the host preprocessor's `-E` or `-M`/`-MM` alone, and no
-`-fpie`, `-fPIE` or `-fno-pie`. The host steps need no probe
+(`-###`) or the host preprocessor's `-E` or `-M`/`-MM` alone, and none
+of the eight code-model flags (`-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`,
+`-f[no-]PIC`). The host steps need no probe
 (`Driver.hostBaseline`; #187's fourth review). -/
 def Options.needsPieLevel (o : Options) : Bool :=
   o.codegen.pie.isNone && !o.dryRun && o.mode != .preprocess && !o.depsOnly && o.items.any fun
@@ -190,10 +201,65 @@ def langOfX : String → Except String (Option Lang)
   | "none" => pure none
   | l => throw s!"lean-cc: language '{l}' not supported (supported: c, cpp-output, assembler, assembler-with-cpp, none)"
 
-/-- C dialects accepted by `-std=`. They are passed to the frontend. -/
+/-- C dialects accepted by `-std=`. They are passed to the frontend and to
+the host's preprocessor; with C input, the C23 modes (`c23Std`) are
+refused (`cEdition`), and with assembly to preprocess (`.S`, `-x
+assembler-with-cpp`) the host's preprocessor reads them; assembly
+without preprocessing (`.s`, `-x assembler`) is not preprocessed,
+though the host's GCC driver still validates a direct `-std=`. -/
 def knownStd : List String :=
   ["c99", "c11", "c17", "c18", "c2x", "c23", "gnu99", "gnu11", "gnu17", "gnu18", "gnu2x", "gnu23",
    "iso9899:1999", "iso9899:2011", "iso9899:2017", "iso9899:2018"]
+
+/-- The C23 modes among `knownStd`, which no edition of the semantics is
+(`VerifiedCC.C.Std`): refused with C input (`cEdition`). -/
+def c23Std : List String := ["c2x", "c23", "gnu2x", "gnu23"]
+
+/-- The edition of C (`VerifiedCC.C.Std`) that the dialect of `-std=`
+selects for C input, or `none` for one that has none (a C23 mode,
+`c23Std`). The C99 modes are C99; the C11, C17 and C18 modes are C17
+(C17 is C11 with its defect reports applied, which is why the semantics
+gives them one edition; the dialect itself is kept for preprocessing,
+where `__STDC_VERSION__` is `201112L` under `-std=c11` and `201710L`
+under `-std=c17`); no `-std=` is the frontend's default, GNU17 (GCC
+11's too; from GCC 15 the host's default is GNU23, so the host's
+preprocessing of C is given GNU17, `Build.defaultCStd`, when neither a
+direct nor a forwarded dialect is given). The GNU forms
+select the edition of their ISO one: the extensions they add are the
+frontend's to accept or refuse, and change no rule of the semantics. -/
+def editionOf : Option String → Option VerifiedCC.C.Std
+  | none => some .c17
+  | some s =>
+    if ["c99", "gnu99", "iso9899:1999"].contains s then some .c99
+    else if ["c11", "c17", "c18", "gnu11", "gnu17", "gnu18", "iso9899:2011", "iso9899:2017",
+        "iso9899:2018"].contains s then some .c17
+    else none
+
+/-- The refusal of the dialect `s` with C input, which has no edition
+(`editionOf`): a C23 mode, or (from a forwarded word or a unit record,
+past the parser's `knownStd`) another. -/
+def dialectRefusal (s : String) : String :=
+  if c23Std.contains s then
+    s!"lean-cc: '-std={s}' is not supported with C input: lean-cc implements the C99 and C17 editions of C (a C11 or C18 mode is C17), not C23"
+  else
+    s!"lean-cc: '-std={s}' is not supported with C input: lean-cc implements the C99 and C17 editions of C (the C99, C11, C17 and C18 dialects and their GNU forms)"
+
+/-- The options `o` with the dialect `-std=s` (`none`: no `-std=`), and
+the edition it selects in the profile (`Codegen.profile`, `editionOf`).
+A C23 mode leaves the edition C17: it is refused with C input
+(`cEdition`), and assembly has no profile (with preprocessing, `.S`,
+the host's preprocessor reads the dialect; `.s` reads none). The parser and the separate-link replay
+(`CUnit.replayDriverOptions`) both set the dialect through it. -/
+def Options.withStd (o : Options) (s : Option String) : Options :=
+  { o with std := s, codegen := { o.codegen with profile := { o.codegen.profile with std := (editionOf s).getD .c17 } } }
+
+/-- The profile C input is compiled under with the options `o`: its
+choices, and the edition of its dialect (`editionOf o.std`), whatever
+`o.codegen.profile` says of it, so that options built without `withStd`
+cannot pair one dialect with another edition. A dialect with no edition
+is refused before any compile (`cEdition`). -/
+def Options.cProfile (o : Options) : VerifiedCC.C.Profile :=
+  { o.codegen.profile with std := (editionOf o.std).getD .c17 }
 
 /-- Split the contents of a GCC response file into arguments: whitespace
 separates, single and double quotes group, backslash escapes one
@@ -398,7 +464,7 @@ where
     else if a == "-Xpreprocessor" then
       needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v], cppFwd := o.cppFwd.push (v, s!"-Xpreprocessor {v}") }
     else if a == "-traditional" || a == "-traditional-cpp" || a == "-ansi" then
-      throw (rejectMsg a "lean-c-frontend accepts the C99, C11, C17 and C23 dialects and their GNU forms (-std=)")
+      throw (rejectMsg a "lean-cc accepts the C99, C11, C17 and C18 dialects and their GNU forms (-std=), not C90 (-ansi) or pre-standard C (-traditional)")
     -- Text of `-E` output only.
     else if ["-dM", "-dD", "-dN", "-dI", "-dU", "-C", "-CC", "-P", "-H"].contains a then
       next { o with cppOutArgs := o.cppOutArgs.push a }
@@ -442,8 +508,12 @@ where
              "-print-sysroot", "-print-sysroot-headers-suffix"].contains a then
       next { o with queries := o.queries.push (.printHost a) }
     -- Link.
-    else if a == "-shared" || a == "-symbolic" || a == "-static-pie" then
+    else if a == "-shared" then
       throw (rejectMsg a whyPic)
+    else if a == "-symbolic" then
+      throw (rejectMsg a whySymbolic)
+    else if a == "-static-pie" then
+      throw (rejectMsg a whyStaticPie)
     else if a == "-l" || a == "-L" then
       needArg fun v => { o with items := o.items.push (.arg (a ++ v)) }
     else if a.startsWith "-l" || a.startsWith "-L" || a.startsWith "-Wl," then
@@ -463,7 +533,7 @@ where
                                 cppFlags := o.cppFlags.push s!"--param={v}" }
     else if a.startsWith "-std=" then
       let s := dropS a 5
-      if knownStd.contains s then next { o with std := some s }
+      if knownStd.contains s then next (o.withStd (some s))
       else throw s!"lean-cc: unsupported dialect '{a}'"
     -- Code generation, warnings and machine flags (`Driver/Flags.lean`).
     else match classify a with

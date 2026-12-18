@@ -137,7 +137,7 @@ block 1, `i`. -/
 def litMem (w : Bool := true) : Mem :=
   { blocks := fun b => if b = 0 then some (obj16 (fun _ => .undef) w)
       else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def litN (steps : Array InitStep) : ExprNode := .compoundLit litName steps
 def litSrc (ty : QualType) (steps : Array InitStep) : RExpr := .src (.mk (litN steps) ty .lvalue default)
@@ -627,7 +627,7 @@ def XT : Ctx := { L := LT, act := actOf twTy }
 def twBlk : Block := obj16 (fun j => if j = 0 then .int 120 else .undef)
 def twMem : Mem :=
   { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `(struct tw){.tag = 'x', .w = L"a"}`, the string step of `w`: a wide
 string into an aligned member at a nonzero offset (4). It writes the
@@ -845,7 +845,7 @@ theorem lit_packed_stuck (e : Ast.Expr) :
     have e2 : accessOf (XV pkTy).L.target intTy = some (.int 4 true, 4) := rfl
     rw [e2] at hacc; cases hacc
     have ha := ha (fun _ => 8)
-      (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
+      (SemTests.placement_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
     simp [Mem.locOf] at ha
   | litZero _ _ hs => simp at hs
   | litZeroAgg _ _ hs => simp at hs
@@ -885,7 +885,7 @@ theorem lit_packed_zero_stuck :
     have e2 : objAlign (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) intTy.ty = some 4 := rfl
     rw [e2] at hal; cases hal
     have ha := ha (fun _ => 8)
-      (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
+      (SemTests.placement_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
     simp [Mem.locOf] at ha
   | litZeroAgg _ hl hs hsub _ _ _ _ _ hc =>
     rw [el] at hl; cases hl
@@ -929,7 +929,7 @@ theorem lit_packed_wstring_stuck :
     have e2 : objAlign (XV pkwTy).L.target ((XV pkwTy).L.comps (XV pkwTy).act.unit) int2Ty.ty = some 4 := rfl
     rw [e2] at hal; cases hal
     have ha := ha (fun _ => 8)
-      (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
+      (SemTests.placement_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
     simp [Mem.locOf] at ha
   | @litPickBF x steps hs ty fp m lv path e' off bf i _ hst => rcases i with _ | i <;> simp at hst
   | litZeroBF _ _ hs => simp at hs
@@ -1029,7 +1029,7 @@ is indeterminate any more. -/
 def oldMem : Mem :=
   { blocks := fun b => if b = 0 then some (obj16 (fun _ => .int 1))
       else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **A literal evaluated again** in its object's lifetime with more
 than one step, as `(int[2]){a, b}` in a loop's controlling expression
@@ -1591,8 +1591,8 @@ theorem stmt_expr_lvalue_resolved (E : EnvSpec) (log : List Event) (n : ExprNode
     Step LS E log (.expr (.loc (.amb 5 6 0) []) .stmtVal
         (.stmtExpr [5] none [] (.op n intTy [.hole []]) c k) a stk { m with ambChoice := fun _ => some true }) none
       (.expr (.op n intTy [.loc (.amb 5 6 0) []]) c k a stk ({ m with ambChoice := fun _ => some true }.freeAll [5])) :=
-  .stmtExprLoc (.kid (i := 0) rfl .here) (fun b hb off h => by obtain rfl := List.mem_singleton.1 hb; simp [Mem.norm] at h)
-    (fun _ _ _ _ => ⟨by simp [Mem.norm], by simp [Mem.norm]⟩) (fun _ h => by cases h)
+  .stmtExprLoc (.kid (i := 0) rfl .here) (fun b hb off h => by obtain rfl := List.mem_singleton.1 hb; simp [Mem.norm, Mem.choiceOf] at h)
+    (fun _ _ _ _ => ⟨by simp [Mem.norm, Mem.choiceOf], by simp [Mem.norm, Mem.choiceOf]⟩) (fun _ h => by cases h)
 
 /-- `({ (int){42}; })`: the lvalue result designates the statement
 expression's own object (its literal, block 5), which ends with it, so
@@ -1703,8 +1703,8 @@ theorem stmt_expr_goto_out (E : EnvSpec) (log : List Event) (e : RExpr) (c : Exp
       (.stmt (.goto "B") (.seq [inner, .goto "L"] (.endBlock [0] (.endBlock [] .stop))) actF stk (m.freeAll [5])) :=
   .gotoLeave rfl rfl ⟨5, by simp [Cont.scopes], by simp [Cont.scopes]⟩
 
-/-- An object too large to be placed (`char[2^47]`, the whole address
-space). -/
+/-- An object too large to be placed (`char[1UL << 47]`; see
+`Block.Fits`). -/
 def bigLv : LocalVar :=
   { name := "big", type := .mk (.array (.mk (.int .char) {} none) (.fixed (2 ^ 47))) {} none, align := 1,
     loc := default }
@@ -1713,7 +1713,17 @@ def actBig : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[bigLv], body := .null }, locals := fun _ => none,
     va := none }
 
-/-- `big` cannot be placed: no consistent placement holds its block. -/
+/-- An object of `2 ^ 47` bytes cannot be placed (the allocation cause
+of `block_alloc_ub`, `stmt_expr_alloc_ub` and
+`stmt_expr_goto_inside_ub`; see `Block.Fits`). -/
+theorem big_unplaceable (m : Mem) (al : Nat) (vr : List (Nat × Nat)) (k : BlockKind) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc (2 ^ 47) al vr k).1 pl := by
+  rintro ⟨pl, hc⟩
+  obtain ⟨-, -, ⟨hal, hle, -⟩, -⟩ := hc.1 m.next _ (by simp [Mem.alloc, Mem.update] <;> rfl)
+  simp only [Mem.addrBound] at hal hle
+  omega
+
+/-- `big` cannot be placed (see `big_unplaceable`). -/
 theorem big_no_alloc (m : Mem) : ¬ ∃ a' m' bs, AllocLocals LS actBig m ["big"] a' m' bs := by
   rintro ⟨a', m', bs, h⟩
   cases h with
@@ -1722,22 +1732,22 @@ theorem big_no_alloc (m : Mem) : ¬ ∃ a' m' bs, AllocLocals LS actBig m ["big"
     rw [e] at hl; cases hl
     have e' : objSize LS.target (LS.comps actBig.unit) bigLv.type.ty = some (2 ^ 47) := rfl
     rw [e'] at hn; cases hn
-    obtain ⟨pl, hc⟩ := hp
-    obtain ⟨-, h0, hle, -⟩ := hc.1 m.next _ (by simp [Mem.alloc, Mem.update] <;> rfl)
-    simp [Mem.addrBound] at hle
-    omega
+    exact big_unplaceable _ _ _ _ hp
 
-/-- A statement expression whose objects cannot be placed is undefined
-(an explicit restriction, as for a block). -/
+/-- See `Step.stmtExprUB`. -/
 theorem stmt_expr_alloc_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :
     Step LS E log (.expr (.op plusNode intTy [.src (.mk (.stmtExpr #["big"] #[] none) intTy .rvalue default),
         .val (.int 1) []]) c k actBig stk m) none .wrong :=
   .stmtExprUB (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here)
     (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m) rfl
 
-/-- `({ { char big[2^47]; L: s; } goto L; })`: the `goto` to the label
-inside the statement expression enters the block of `big`, which cannot
-be placed, so it is undefined (as `Step.gotoUB`). -/
+/-- `{ char big[1UL << 47]; }` (see `Step.blockUB`). -/
+theorem block_alloc_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) (m : Mem) :
+    Step LS E log (.stmt (.block #["big"] #[]) k actBig stk m) none .wrong :=
+  .blockUB (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m)
+
+/-- `({ { char big[1UL << 47]; L: s; } goto L; })` (see
+`Step.gotoInUB`). -/
 def bigBody : List Stmt := [.block #["big"] #[.label "L" sx], .goto "L"]
 
 theorem stmt_expr_goto_inside_ub (E : EnvSpec) (log : List Event) (e : RExpr) (c : ExprCont) (stk : List Frame)

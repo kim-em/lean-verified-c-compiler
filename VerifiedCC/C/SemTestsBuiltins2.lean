@@ -230,18 +230,18 @@ def a32 (n : Nat) : AbiVal := .mk 32 (BitVec.ofNat 32 n)
 `__memcpy_chk(d, s, n, (size_t)-1)`, of `__strcpy_chk(d, s, (size_t)-1)`
 and of `__sprintf_chk(s, 0, (size_t)-1, fmt)` is that of the unchecked
 function on its own arguments (GCC calls the unchecked function then): its precondition, its responses
-and its divergence. -/
-theorem chk_unknown_never_fires (c : Contract) (ty : Nat × FunType) (log hist : List Event) (ev : Event) (m : Mem)
+and its divergence, at each edition. -/
+theorem chk_unknown_never_fires (c : Contract) (ty : Nat × FunType) (std : Std) (log hist : List Event) (ev : Event) (m : Mem)
     (d s n f : Nat) (hn64 : n < 2 ^ 64) :
-    ((c.chk memcpyK ty).allowed log [a64 d, a64 s, a64 n, a64 sizeUnknown] hist ev ↔
-        c.allowed (chkProjLog log) [a64 d, a64 s, a64 n] (chkProjLog hist) ev) ∧
-      ((c.chk memcpyK ty).pre log [.int d, .int s, .int n, .int sizeUnknown] m ↔
-        c.pre (chkProjLog log) [.int d, .int s, .int n] m) ∧
-      ((c.chk strcpyK ty).allowed log [a64 d, a64 s, a64 sizeUnknown] hist ev ↔ c.allowed (chkProjLog log) [a64 d, a64 s] (chkProjLog hist) ev) ∧
-      ((c.chk sprintfK ty).allowed log [a64 d, a32 0, a64 sizeUnknown, a64 f] hist ev ↔
-        c.allowed (chkProjLog log) [a64 d, a64 f] (chkProjLog hist) ev) ∧
-      ((c.chk memcpyK ty).diverge log [a64 d, a64 s, a64 n, a64 sizeUnknown] hist ↔
-        c.diverge (chkProjLog log) [a64 d, a64 s, a64 n] (chkProjLog hist)) := by
+    ((c.chk memcpyK ty).allowed std log [a64 d, a64 s, a64 n, a64 sizeUnknown] hist ev ↔
+        c.allowed std (chkProjLog log) [a64 d, a64 s, a64 n] (chkProjLog hist) ev) ∧
+      ((c.chk memcpyK ty).pre std log [.int d, .int s, .int n, .int sizeUnknown] m ↔
+        c.pre std (chkProjLog log) [.int d, .int s, .int n] m) ∧
+      ((c.chk strcpyK ty).allowed std log [a64 d, a64 s, a64 sizeUnknown] hist ev ↔ c.allowed std (chkProjLog log) [a64 d, a64 s] (chkProjLog hist) ev) ∧
+      ((c.chk sprintfK ty).allowed std log [a64 d, a32 0, a64 sizeUnknown, a64 f] hist ev ↔
+        c.allowed std (chkProjLog log) [a64 d, a64 f] (chkProjLog hist) ev) ∧
+      ((c.chk memcpyK ty).diverge std log [a64 d, a64 s, a64 n, a64 sizeUnknown] hist ↔
+        c.diverge std (chkProjLog log) [a64 d, a64 s, a64 n] (chkProjLog hist)) := by
   have ha (x : Nat) : abiNat (a64 x) = x % 2 ^ 64 := by simp [abiNat, a64]
   have h1 : abiNat (a64 n) ≤ sizeUnknown := by rw [ha]; unfold sizeUnknown; omega
   have h2 : ¬ sizeUnknown < abiNat (a64 n) := by omega
@@ -261,18 +261,18 @@ theorem chk_proj :
         .extCall "__snprintf_chk" [a64 1, a64 2, a32 0, a64 4, a64 5], .extRet none []] =
       [.extCall "memcpy" [a64 1, a64 2, a64 3], .extCall "f" [a64 5], .extCall "snprintf" [a64 1, a64 2, a64 5],
         .extRet none []] := by
-  decide
+  rfl
 
 /-- `__memcpy_chk(d, s, 8, 4)`: the destination would overflow, so the
 call is defined whatever `memcpy` requires, and its only response is
 an abort, after output only. -/
 theorem chk_fires_aborts (c : Contract) (ty : Nat × FunType) (log hist : List Event) (m : Mem) :
     let args := [a64 16, a64 32, a64 8, a64 4]
-    (({ c with pre := fun _ _ _ => False }.chk memcpyK ty).pre log [.int 16, .int 32, .int 8, .int 4] m) ∧
-      (c.chk memcpyK ty).allowed log args hist (.abort [.output 2 42]) ∧
-      ¬ (c.chk memcpyK ty).allowed log args hist (.abort [.write 16 0]) ∧
-      ¬ (c.chk memcpyK ty).allowed log args hist (.extRet (some (a64 16)) []) ∧
-      ¬ (c.chk memcpyK ty).diverge log args hist := by
+    (({ c with pre := fun _ _ _ _ => False }.chk memcpyK ty).pre .c17 log [.int 16, .int 32, .int 8, .int 4] m) ∧
+      (c.chk memcpyK ty).allowed .c17 log args hist (.abort [.output 2 42]) ∧
+      ¬ (c.chk memcpyK ty).allowed .c17 log args hist (.abort [.write 16 0]) ∧
+      ¬ (c.chk memcpyK ty).allowed .c17 log args hist (.extRet (some (a64 16)) []) ∧
+      ¬ (c.chk memcpyK ty).diverge .c17 log args hist := by
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, memcpyK, abiNat, a64, ChkAbort]
 
 /-- Through the semantics: with `__memcpy_chk(d, s, 8, 4)` pending (its
@@ -288,14 +288,14 @@ theorem chk_call_aborts (L : Linked) (E : EnvSpec) (log hist : List Event) (c : 
       ∀ r ops s', Step L E log s (some (.extRet r ops)) s' → s' = .envWrong := by
   refine ⟨.abort (by simp [ContractOK, hE, Contract.chk, ChkSpec.Fires, memcpyK, abiNat, a64, ChkAbort]) .nil, ?_⟩
   intro r ops s' h
-  cases h <;> first | rfl | (simp_all [Contract.chk, ChkSpec.Fires, memcpyK, abiNat, a64, ChkAbort]; done)
+  cases h <;> first | rfl | (simp_all [ContractOK, Contract.chk, ChkSpec.Fires, memcpyK, abiNat, a64, ChkAbort]; done)
 
 /-- `__memcpy_chk(d, s, 4, 4)`: the copy fits, so it may not abort unless
 `memcpy` may; it behaves as `memcpy` does. -/
 theorem chk_fits_no_abort (ty : Nat × FunType) (log hist : List Event) :
-    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops }
-    ¬ (c.chk memcpyK ty).allowed log [a64 16, a64 32, a64 4, a64 4] hist (.abort []) ∧
-      (c.chk memcpyK ty).allowed log [a64 16, a64 32, a64 4, a64 4] hist (.extRet (some (a64 16)) []) := by
+    let c : Contract := { allowed := fun _ _ _ _ ev => ∃ v ops, ev = .extRet v ops }
+    ¬ (c.chk memcpyK ty).allowed .c17 log [a64 16, a64 32, a64 4, a64 4] hist (.abort []) ∧
+      (c.chk memcpyK ty).allowed .c17 log [a64 16, a64 32, a64 4, a64 4] hist (.extRet (some (a64 16)) []) := by
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.MayFire, memcpyK, abiNat, a64]
 
 /-- `__strcpy_chk(d, s, 4)`: decided by the length of `s`, which the
@@ -304,18 +304,18 @@ unknown size it may not abort (`chk_unknown_never_fires`). Work done
 before a late abort is carried on the abort (`ChkLate`). The
 precondition is `strcpy`'s: an overflowing copy is not credited. -/
 theorem chk_content_known (ty : Nat × FunType) (log hist : List Event) (m : Mem) :
-    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
-    (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.abort []) ∧
+    let c : Contract := { allowed := fun _ _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ _ => False }
+    (c.chk strcpyK ty).allowed .c17 log [a64 16, a64 32, a64 4] hist (.abort []) ∧
       -- A late check may abort after work, carried on the abort itself.
-      (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.abort [.write 16 65]) ∧
+      (c.chk strcpyK ty).allowed .c17 log [a64 16, a64 32, a64 4] hist (.abort [.write 16 65]) ∧
       -- The work is not a separate response: an `envStep` that `strcpy`'s
       -- contract forbids is not allowed, whatever the history, so no
       -- operation allowed only on the abort path can be followed by a
       -- return.
-      ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.envStep [.write 16 65]) ∧
-      ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 sizeUnknown] hist (.abort []) ∧
-      ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 sizeUnknown] hist (.envStep []) ∧
-      ¬ (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 4] m := by
+      ¬ (c.chk strcpyK ty).allowed .c17 log [a64 16, a64 32, a64 4] hist (.envStep [.write 16 65]) ∧
+      ¬ (c.chk strcpyK ty).allowed .c17 log [a64 16, a64 32, a64 sizeUnknown] hist (.abort []) ∧
+      ¬ (c.chk strcpyK ty).allowed .c17 log [a64 16, a64 32, a64 sizeUnknown] hist (.envStep []) ∧
+      ¬ (c.chk strcpyK ty).pre .c17 log [.int 16, .int 32, .int 4] m := by
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, abiNat, a64, ChkLate, sizeUnknown]
 
 /-- An `os` of 0. `__sprintf_chk(d, 0, 0, fmt)` refuses it before it
@@ -324,14 +324,14 @@ abort early, not return nor abort after work. `__strcpy_chk(d, s, 0)`
 reads `s` before it compares (`ChkNeed.content`): the precondition stays
 `strcpy`'s, and an abort may come late, after work. -/
 theorem chk_content_zero (ty : Nat × FunType) (log hist : List Event) (m : Mem) :
-    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
-    (c.chk sprintfK ty).pre log [.int 16, .int 0, .int 0, .int 64] m ∧
-      (c.chk sprintfK ty).allowed log [a64 16, a32 0, a64 0, a64 64] hist (.abort []) ∧
-      ¬ (c.chk sprintfK ty).allowed log [a64 16, a32 0, a64 0, a64 64] hist (.extRet (some (a32 0)) []) ∧
-      ¬ (c.chk sprintfK ty).allowed log [a64 16, a32 0, a64 0, a64 64] hist (.abort [.write 16 0]) ∧
-      ¬ (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 0] m ∧
-      (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.abort [.write 16 0]) ∧
-      (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.extRet (some (a64 16)) []) := by
+    let c : Contract := { allowed := fun _ _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ _ => False }
+    (c.chk sprintfK ty).pre .c17 log [.int 16, .int 0, .int 0, .int 64] m ∧
+      (c.chk sprintfK ty).allowed .c17 log [a64 16, a32 0, a64 0, a64 64] hist (.abort []) ∧
+      ¬ (c.chk sprintfK ty).allowed .c17 log [a64 16, a32 0, a64 0, a64 64] hist (.extRet (some (a32 0)) []) ∧
+      ¬ (c.chk sprintfK ty).allowed .c17 log [a64 16, a32 0, a64 0, a64 64] hist (.abort [.write 16 0]) ∧
+      ¬ (c.chk strcpyK ty).pre .c17 log [.int 16, .int 32, .int 0] m ∧
+      (c.chk strcpyK ty).allowed .c17 log [a64 16, a64 32, a64 0] hist (.abort [.write 16 0]) ∧
+      (c.chk strcpyK ty).allowed .c17 log [a64 16, a64 32, a64 0] hist (.extRet (some (a64 16)) []) := by
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, sprintfK, abiNat, a32, a64, ChkAbort,
     ChkLate, sizeUnknown]
 
@@ -340,14 +340,14 @@ before either string is read (`ChkNeed.zeroFirst`), even with `n` 0, so
 the call is defined whatever `strncat` requires, and only an early abort
 is allowed; unlike `__strcpy_chk` (`chk_content_zero`). -/
 theorem chk_strcat_zero (ty : Nat × FunType) (log hist : List Event) (m : Mem) :
-    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
+    let c : Contract := { allowed := fun _ _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ _ => False }
     chkSpec? "__strncat_chk" = some strncatK ∧ chkSpec? "__strcat_chk" = some strcatK ∧
-      (c.chk strncatK ty).pre log [.int 16, .int 32, .int 0, .int 0] m ∧
-      ¬ (c.chk strncatK ty).allowed log [a64 16, a64 32, a64 0, a64 0] hist (.extRet (some (a64 16)) []) ∧
-      ¬ (c.chk strncatK ty).allowed log [a64 16, a64 32, a64 0, a64 0] hist (.abort [.write 16 0]) ∧
-      (c.chk strncatK ty).allowed log [a64 16, a64 32, a64 0, a64 0] hist (.abort []) ∧
-      (c.chk strcatK ty).pre log [.int 16, .int 32, .int 0] m ∧
-      ¬ (c.chk strcatK ty).allowed log [a64 16, a64 32, a64 0] hist (.extRet (some (a64 16)) []) := by
+      (c.chk strncatK ty).pre .c17 log [.int 16, .int 32, .int 0, .int 0] m ∧
+      ¬ (c.chk strncatK ty).allowed .c17 log [a64 16, a64 32, a64 0, a64 0] hist (.extRet (some (a64 16)) []) ∧
+      ¬ (c.chk strncatK ty).allowed .c17 log [a64 16, a64 32, a64 0, a64 0] hist (.abort [.write 16 0]) ∧
+      (c.chk strncatK ty).allowed .c17 log [a64 16, a64 32, a64 0, a64 0] hist (.abort []) ∧
+      (c.chk strcatK ty).pre .c17 log [.int 16, .int 32, .int 0] m ∧
+      ¬ (c.chk strcatK ty).allowed .c17 log [a64 16, a64 32, a64 0] hist (.extRet (some (a64 16)) []) := by
   refine ⟨rfl, rfl, ?_⟩
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strncatK, strcatK, abiNat, a64, ChkAbort,
     ChkLate, sizeUnknown]
@@ -357,21 +357,21 @@ check are separate. With `os` unknown and `flag` 1 the call may still
 abort late; with `flag` 0 it may not. When the size check fires
 (`os < n`), only an early abort is allowed, whatever `flag` is. -/
 theorem chk_snprintf_flag (ty : Nat × FunType) (log hist : List Event) :
-    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops }
-    (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 1, a64 sizeUnknown, a64 64] hist (.abort [.write 16 65]) ∧
-      ¬ (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 0, a64 sizeUnknown, a64 64] hist (.abort []) ∧
-      (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 1, a64 4, a64 64] hist (.abort []) ∧
-      ¬ (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 1, a64 4, a64 64] hist (.abort [.write 16 65]) ∧
-      ¬ (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 1, a64 4, a64 64] hist (.extRet (some (a32 0)) []) := by
+    let c : Contract := { allowed := fun _ _ _ _ ev => ∃ v ops, ev = .extRet v ops }
+    (c.chk snprintfK ty).allowed .c17 log [a64 16, a64 8, a32 1, a64 sizeUnknown, a64 64] hist (.abort [.write 16 65]) ∧
+      ¬ (c.chk snprintfK ty).allowed .c17 log [a64 16, a64 8, a32 0, a64 sizeUnknown, a64 64] hist (.abort []) ∧
+      (c.chk snprintfK ty).allowed .c17 log [a64 16, a64 8, a32 1, a64 4, a64 64] hist (.abort []) ∧
+      ¬ (c.chk snprintfK ty).allowed .c17 log [a64 16, a64 8, a32 1, a64 4, a64 64] hist (.abort [.write 16 65]) ∧
+      ¬ (c.chk snprintfK ty).allowed .c17 log [a64 16, a64 8, a32 1, a64 4, a64 64] hist (.extRet (some (a32 0)) []) := by
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.MayFire, snprintfK, abiNat, a32, a64, ChkAbort, ChkLate, sizeUnknown]
 
 /-- A nonzero `flag` may ask for further checks: `__printf_chk(1, fmt)`
 may abort, `__printf_chk(0, fmt)` behaves as `printf`. -/
 theorem chk_flag (ty : Nat × FunType) (log hist : List Event) :
-    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops }
+    let c : Contract := { allowed := fun _ _ _ _ ev => ∃ v ops, ev = .extRet v ops }
     let k : ChkSpec := ⟨"printf", none, some 0⟩
-    (c.chk k ty).allowed log [a32 1, a64 64] hist (.abort []) ∧
-      ¬ (c.chk k ty).allowed log [a32 0, a64 64] hist (.abort []) ∧ (c.chk k ty).type = some ty := by
+    (c.chk k ty).allowed .c17 log [a32 1, a64 64] hist (.abort []) ∧
+      ¬ (c.chk k ty).allowed .c17 log [a32 0, a64 64] hist (.abort []) ∧ (c.chk k ty).type = some ty := by
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.MayFire, abiNat, a32, a64, ChkLate]
 
 /-! ### At the frontend boundary -/
@@ -456,7 +456,7 @@ theorem frontend_chk_call : True := by
     let e ← firstExpr
       "void *f(void *d, const void *s, unsigned long n) { return __builtin___memcpy_chk(d, s, n, __builtin_object_size(d, 0)); }"
     match e.node with
-    | .call f args _ =>
+    | .call f args _ _ =>
       unless (strip f).node == .var (.global "__memcpy_chk") do throwError m!"callee {repr f}"
       unless args.size == 4 do throwError m!"{args.size} arguments"
       match (strip args[3]!).node with
@@ -475,7 +475,7 @@ theorem frontend_chk_va_list : True := by
     let e ← firstExpr ("int f(char *d, unsigned long n, const char *fmt, __builtin_va_list ap) " ++
       "{ return __builtin___vsnprintf_chk(d, n, 0, __builtin_object_size(d, 0), fmt, ap); }")
     match e.node with
-    | .call f _ _ =>
+    | .call f _ _ _ =>
       unless (strip f).node == .var (.global "__vsnprintf_chk") do throwError m!"callee {repr f}"
       match (strip f).ty.ty with
       | .function (.mk _ ps _ _) =>
@@ -622,7 +622,7 @@ theorem fabs_step (m m' : Mem) (r : RExpr) :
     Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) [⟨false, 0, 0, 8, false, false, false, .plain⟩]]) m
         (.val (.f64 zero64) [⟨false, 0, 0, 8, true, true, false, .plain⟩]) m ∧
       (Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) []]) m r m' → r = .val (.f64 zero64) [] ∧ m' = m) := by
-  refine ⟨.fltBuiltin rfl (fun h => by cases h) (by decide +kernel), fun h => ?_⟩
+  refine ⟨.fltBuiltin rfl (fun h => by cases h) (by decide +kernel) rfl, fun h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fltBuiltin hb _ hp =>
@@ -651,8 +651,8 @@ theorem sqrt_step (m : Mem) :
       (¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m r m') ∧
       ¬ RedInSlice T (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) ∧
       ¬ RedWrong ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m := by
-  refine ⟨.fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel),
-    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel), ?_, ?_, ?_, ?_⟩
+  refine ⟨.fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel) rfl,
+    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel) rfl, ?_, ?_, ?_, ?_⟩
   · intro r m' h
     cases h with
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -699,10 +699,117 @@ slice, so this is undefined (C17 6.2.4p6, as for any use of it). -/
 theorem fltb_indet_ub (m : Mem) :
     RedInSlice T (.op (fltbN .fabs) dblTy [.val .undef []]) ∧
       ¬ ∃ r m', Red ctxA (.op (fltbN .fabs) dblTy [.val .undef []]) m r m' := by
-  refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
+  refine ⟨⟨by simp [RExpr.done], rfl⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+
+/-- `__builtin_fabsf(x)`, the `fabs` node at `float` (lean-c-frontend#230). -/
+def fabsfN : ExprNode :=
+  .builtin .fabs ⟨[.mk (.var (.local "x")) (.mk (.float .float) {} none) .rvalue default]⟩ "" false
+
+/-- `__builtin_fabsl(x)`, the `fabs` node at `long double`. -/
+def fabslN : ExprNode :=
+  .builtin .fabs ⟨[.mk (.var (.local "x")) (.mk (.float .longDouble) {} none) .rvalue default]⟩ "" false
+
+/-- A `fabs` node at another type than `double` (`fabsf`, `fabsl`) has no
+step whatever its operand's value, a `.f64` included (a `long double` of
+`double`'s format, `Target.x86_64_linux_ldbl64`), no undefinedness of its
+own (`RedUB`), and is not in the slice (`NodeInSlice` asks `fabs` for
+`double`): stuck, outside the semantics, not undefined. -/
+theorem fabs_off_double_stuck (X : Ctx) {args nm fe} {ty : QualType} (hty : ty.ty ≠ .float .double)
+    (v : Val) (fp : Footprint) (m : Mem) :
+    (¬ ∃ r m', Red X (.op (.builtin .fabs args nm fe) ty [.val v fp]) m r m') ∧
+      ¬ RedUB X (.op (.builtin .fabs args nm fe) ty [.val v fp]) m ∧
+      ¬ RedInSlice X.L.target (.op (.builtin .fabs args nm fe) ty [.val v fp]) := by
+  refine ⟨?_, ?_, ?_⟩
+  · rintro ⟨r, m', h⟩
+    cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | fltBuiltin _ _ _ hd => exact hty hd
+    | builtin hb => simp [bitBuiltin] at hb
+  · intro h
+    have hns : ¬ RedInSlice X.L.target (.op (.builtin .fabs args nm fe) ty [.val v fp]) := by
+      rintro ⟨-, h⟩
+      exact hty h
+    cases h with
+    | placed _ hs _ => exact hns hs
+    | nullptrAccess hn _ _ => exact hn
+    | bitField _ hb _ => cases hb
+    | volObj ha => simp [accessed] at ha
+    | volBitField ha => simp [bfAccessed] at ha
+    | volVa ha => simp [vaAccessed] at ha
+    | volAgg ha => simp [accessed] at ha
+  · rintro ⟨-, h⟩
+    exact hty h
+
+/-- `fabsf` and `fabsl` (on every operand value): stuck. -/
+theorem fabsf_fabsl_stuck (X : Ctx) (v : Val) (fp : Footprint) (m : Mem) :
+    ((¬ ∃ r m', Red X (.op fabsfN (.mk (.float .float) {} none) [.val v fp]) m r m') ∧
+      ¬ RedUB X (.op fabsfN (.mk (.float .float) {} none) [.val v fp]) m) ∧
+    ((¬ ∃ r m', Red X (.op fabslN (.mk (.float .longDouble) {} none) [.val v fp]) m r m') ∧
+      ¬ RedUB X (.op fabslN (.mk (.float .longDouble) {} none) [.val v fp]) m) :=
+  ⟨⟨(fabs_off_double_stuck X (fun h => by cases h) v fp m).1, (fabs_off_double_stuck X (fun h => by cases h) v fp m).2.1⟩,
+    ⟨(fabs_off_double_stuck X (fun h => by cases h) v fp m).1, (fabs_off_double_stuck X (fun h => by cases h) v fp m).2.1⟩⟩
+
+/-- The operand-evaluation boundary of the nodes without a rule: `kidsOf`
+unfolds `fabs`'s operand at every type, `fabsf`'s and `fabsl`'s included
+(it is evaluated first, and may itself be undefined or stuck; only once it
+is a value is the node stuck, `fabs_off_double_stuck`), but not the operands
+of `__builtin_copysign`, the roundings to an integral value or the
+elementwise minimum and maximum. -/
+theorem nodes_without_rule_kids :
+    kidsOf fabsfN = some [.mk (.var (.local "x")) (.mk (.float .float) {} none) .rvalue default] ∧
+      kidsOf fabslN = some [.mk (.var (.local "x")) (.mk (.float .longDouble) {} none) .rvalue default] ∧
+      (∀ args nm fe, kidsOf (.builtin .copysign args nm fe) = none) ∧
+      (∀ o args nm fe, kidsOf (.builtin (.toIntegral o) args nm fe) = none) ∧
+      (∀ o args nm fe, kidsOf (.builtin (.elementwise o) args nm fe) = none) := by
+  refine ⟨rfl, rfl, ?_, ?_, ?_⟩ <;> intros <;> rfl
+
+/-- `__builtin_copysign`, the roundings to an integral value and the
+elementwise minimum and maximum (lean-c-frontend#230, #195) are stuck as
+source expressions, before any operand is evaluated: no `Red` step, no
+`RedUB`, and the node is not in `NodeInSlice` (at any type). -/
+theorem nodes_without_rule_stuck (X : Ctx) (b : Builtin)
+    (hb : b = .copysign ∨ (∃ o, b = .toIntegral o) ∨ ∃ o, b = .elementwise o)
+    (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
+    ¬ NodeInSlice X.L.target (.builtin b args nm fe) ty ∧
+      (¬ ∃ r m', Red X (.src (.mk (.builtin b args nm fe) ty cat loc)) m r m') ∧
+      ¬ RedUB X (.src (.mk (.builtin b args nm fe) ty cat loc)) m := by
+  rcases hb with rfl | ⟨o, rfl⟩ | ⟨o, rfl⟩ <;> refine ⟨fun h => by simp [NodeInSlice, bitWidthOk] at h, ?_, ?_⟩ <;>
+    first
+    | (rintro ⟨r, m', h⟩
+       cases h with
+       | unfold hk => cases hk
+       | vmUnfold hk => cases hk)
+    | (intro h
+       cases h with
+       | placed _ hs _ => exact hs
+       | nullptrAccess hn _ _ => exact hn
+       | bitField _ hb _ => cases hb
+       | volObj ha => simp [accessed] at ha
+       | volBitField ha => simp [bfAccessed] at ha
+       | volVa ha => simp [vaAccessed] at ha
+       | volAgg ha => simp [accessed] at ha)
+
+/-- The operand boundary at the level of `Step`. Under a `fabsf` whose
+operand has been unfolded, an undefined operand redex (in the slice, with
+no step; for `__builtin_fabsf(*(float *)0)`, the load through the null
+pointer, C17 6.5.3.2p4) makes the execution undefined (`Step.exprUB`
+through `Plug.kid`) before the builtin is reached. Under a source
+`copysign`, no position but the node itself is evaluable: `Plug` reaches
+nothing inside, so an operand's undefinedness is never reached there. -/
+theorem nodes_without_rule_operand_boundary (L : Linked) (E : EnvSpec) (log : List Event) (c : ExprCont)
+    (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (r : RExpr)
+    (hs : RedInSlice L.target r) (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m r' m')
+    (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) :
+    Step L E log (.expr (.op fabsfN (.mk (.float .float) {} none) [r]) c k a stk m) none .wrong ∧
+      ∀ r₀ r' e', Plug (.src (.mk (.builtin .copysign args nm fe) ty cat loc)) r₀ r' e' →
+        r₀ = .src (.mk (.builtin .copysign args nm fe) ty cat loc) := by
+  refine ⟨.exprUB (r' := .val .void []) (.kid (i := 0) rfl .here) hs hn, ?_⟩
+  intro r₀ r' e' h
+  cases h
+  rfl
 
 /-- Both builtins unfold to their operand; `fltBuiltinOp` maps each to its
 own operation. -/
@@ -715,9 +822,12 @@ theorem fltb_kids :
 /-- At the frontend: `__builtin_fabs(f)` of a `float` converts it to
 `double`; `__builtin_inf()`, `__builtin_huge_valf()` and
 `__builtin_nan("")` are constants (positive infinity, the default quiet
-NaN, positive), which `Red.floatConst` evaluates; `__builtin_sqrtf`,
-`__builtin_fmin`, `__builtin_fmax` and `__builtin_copysign` are refused
-(`unsupported.builtin`). -/
+NaN, positive), which `Red.floatConst` evaluates; `__builtin_fabsf(f)` is
+the `fabs` node at `float` and `__builtin_copysign` a node of its own
+(lean-c-frontend#230), neither of which `Red.fltBuiltin` steps
+(`NodeInSlice` asks `fabs` for `double`); direct calls of
+`__builtin_sqrtf`, `__builtin_fmin` and `__builtin_fmax` with no visible
+declaration are refused (`unsupported.builtin`). -/
 theorem frontend_float_builtins : True := by
   run_tac do
     let e ← firstExpr "double f(float x) { return __builtin_fabs(x); }"
@@ -738,10 +848,37 @@ theorem frontend_float_builtins : True := by
       match (← firstExpr src).node with
       | .floatConst n => unless n == want do throwError m!"{src}: {repr n}"
       | n => throwError m!"{src}: {repr n}"
+    let e ← firstExpr "float f(float x) { return __builtin_fabsf(x); }"
+    match e.node with
+    | .builtin .fabs args _ _ =>
+      unless e.ty.ty == .float .float && args.size == 1 && (args[0]!).ty.ty == .float .float do
+        throwError m!"types {repr e}"
+    | _ => throwError m!"not fabsf: {repr e}"
+    -- `fabsl` (C17 7.12.7.2p1): the `fabs` node at `long double`, with a
+    -- `long double` operand, also on the target whose `long double` is
+    -- binary64 (`fabslN`'s shape; the type stays distinct there).
+    for tgt in [Target.x86_64_linux, Target.x86_64_linux_ldbl64] do
+      let src := "long double f(long double x) { return __builtin_fabsl(x); }"
+      let opts : LeanCFrontend.Options := { target := tgt }
+      let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+      if ds.any (·.severity == .error) then throwError "fabsl: parse"
+      let (p, ds) := Elab.elaborate opts sys tu
+      if ds.any (·.severity == .error) then throwError "fabsl: elaboration"
+      match p.functions.toList.find? (·.name == "f") with
+      | some { body := some { body := .block _ #[.ret (some e)], .. }, .. } =>
+        match (strip e).node with
+        | .builtin .fabs args _ _ =>
+          unless (strip e).ty.ty == .float .longDouble && args.size == 1 && (args[0]!).ty.ty == .float .longDouble do
+            throwError m!"fabsl types {repr e}"
+        | _ => throwError m!"not fabsl: {repr e}"
+      | _ => throwError "fabsl: no return"
+    let e ← firstExpr "double f(double x, double y) { return __builtin_copysign(x, y); }"
+    match e.node with
+    | .builtin .copysign _ _ _ => pure ()
+    | _ => throwError m!"not copysign: {repr e}"
     for src in ["float f(float x) { return __builtin_sqrtf(x); }",
         "double f(double x, double y) { return __builtin_fmin(x, y); }",
-        "double f(double x, double y) { return __builtin_fmax(x, y); }",
-        "double f(double x, double y) { return __builtin_copysign(x, y); }"] do
+        "double f(double x, double y) { return __builtin_fmax(x, y); }"] do
       match SemTestsVolatileFrontend.parse src with
       | .error ids => unless ids.contains "unsupported.builtin" do throwError m!"{src}: {ids}"
       | .ok _ => throwError m!"{src}: accepted"

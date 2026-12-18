@@ -59,14 +59,14 @@ theorem big_of_not_offFits {y : Int} (h : ¬ OffFits y) : 2 ^ 63 ≤ y ∨ y ≤
   simp only [OffFits, C.FitsSigned] at h; omega
 
 /-- The blocks of a memory with the invariants fit the address space. -/
-theorem block_size_le {M : C.Mem} (hw : MInv M) {b : C.BlockId} {blk : C.Block} (hb : M.blocks b = some blk) :
+theorem block_size_le {M : C.Mem} (hw : C.MInv M) {b : C.BlockId} {blk : C.Block} (hb : M.blocks b = some blk) :
     blk.size ≤ C.Mem.addrBound := by
   obtain ⟨pl, hc⟩ := hw.consistent
-  have := (hc.1 b blk hb).2.2.1
+  have := (hc.1 b blk hb).2.2.1.2.1
   omega
 
 /-- **Pointer arithmetic by more than the address space** has no result. -/
-theorem ptrAdd_none_big {M : C.Mem} (hw : MInv M) {p q : C.Ptr} {k : Int}
+theorem ptrAdd_none_big {M : C.Mem} (hw : C.MInv M) {p q : C.Ptr} {k : Int}
     (hk : (C.Mem.addrBound : Int) < k ∨ k < -(C.Mem.addrBound : Int)) : ¬ M.PtrAdd p k q := by
   intro h
   cases h with
@@ -77,7 +77,7 @@ theorem ptrAdd_none_big {M : C.Mem} (hw : MInv M) {p q : C.Ptr} {k : Int}
 
 /-- **An index that does not fit `ptrdiff_t`** gives pointer arithmetic
 with no result, at a positive element size. -/
-theorem ptrAdd_none_of_not_offFits {M : C.Mem} (hw : MInv M) {p q : C.Ptr} {y : Int} {sz : Nat} (sub : Bool)
+theorem ptrAdd_none_of_not_offFits {M : C.Mem} (hw : C.MInv M) {p q : C.Ptr} {y : Int} {sz : Nat} (sub : Bool)
     (hy : ¬ OffFits y) (hsz : 0 < sz) : ¬ M.PtrAdd p ((if sub then -y else y) * sz) q := by
   apply ptrAdd_none_big hw
   have hb : C.Mem.addrBound = 2 ^ 47 := rfl
@@ -360,7 +360,7 @@ theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = fal
       exact hnc hnc'
 
 /-- **`p += i` is undefined** if the load's result has no completion. -/
-theorem ptrCompound_wrong (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+theorem ptrCompound_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩ f₂)
     (hl : m.Load .ptr al p b off m₁ x) (ht : ¬ PTail (C.lvRepr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
@@ -369,7 +369,7 @@ theorem ptrCompound_wrong (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (h
 
 /-- **`++`/`--` on a pointer is undefined** if the load's result has no
 completion. -/
-theorem ptrIncDec_wrong (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+theorem ptrIncDec_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
     (ht : ¬ PTail (C.lvRepr l) (if inc then 1 else -1) sz p fp al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
@@ -380,7 +380,7 @@ theorem ptrIncDec_wrong (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv 
 the combined step, with the memory after the lowered store; or the redex
 is undefined. Its value is the stored pointer. -/
 theorem ptrCompound_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
-    (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩ f₂)
     (hl : m.Load .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if sub then -y else y) cs ρ' m') (hc : cs = [.instr ins])
@@ -404,7 +404,7 @@ theorem ptrCompound_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m
 redex is undefined. The value is the new pointer for a prefix operator,
 the loaded one for a postfix one. -/
 theorem ptrIncDec_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
-    (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if inc then 1 else -1) cs ρ' m') (hc : cs = [.instr ins])

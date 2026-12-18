@@ -92,7 +92,7 @@ theorem tgt_pos (hI : MemInv ta m f) {b : BlockId} {off t : Nat} (hp : PtrTgt ta
 /-- The target placement gives `p == q` the outcome of comparing target addresses. -/
 theorem placeWith (hI : MemInv ta m f) {p q : Ptr} {t₁ t₂ : Nat}
     (hp : PtrTgt ta m p t₁) (hq : PtrTgt ta m q t₂) : Mem.PlaceWith m p q (decide (t₁ = t₂)) :=
-  ⟨taTot ta, hI.consistent, by rw [hp.locOf, hq.locOf]⟩
+  ⟨taTot ta, hI.placement, by rw [hp.locOf, hq.locOf]⟩
 
 theorem tgt_ne_of_not_mayAlias (hI : MemInv ta m f) {p q : Ptr} {t₁ t₂ : Nat}
     (hp : PtrTgt ta m p t₁) (hq : PtrTgt ta m q t₂) (hna : ¬ Mem.MayAlias m p q) : t₁ ≠ t₂ := by
@@ -189,13 +189,30 @@ theorem sameObj_tgt (hI : MemInv ta m f) {p q : Ptr} {t₁ t₂ : Nat} {m' : Mem
     subst this
     obtain ⟨-, blk₂, -, -, hb₂, -, hta₂, -⟩ := hp
     exact ⟨_, hta₂, rfl, rfl, l₁, l₂⟩
+  | ambLink _ _ _ _ =>
+    obtain ⟨-, -, -, -, -, -, hta₂, -⟩ := hp
+    obtain ⟨-, -, -, -, -, -, hta₂', -⟩ := hq
+    rw [hta₂] at hta₂'; cases hta₂'
+    exact ⟨_, hta₂, rfl, rfl, l₁, l₂⟩
+  | ambUpLow _ _ _ _ _ =>
+    obtain ⟨-, -, -, -, -, -, hta₂, -⟩ := hp
+    obtain ⟨blk₁, -, a₁, hb₁, -, hta₁, -, rfl, -⟩ := hq
+    rw [hta₂] at hta₁; cases hta₁
+    exact ⟨_, hta₂, rfl, by simp [Mem.blockSize, hb₁], l₁, l₂⟩
+  | ambLowUp _ _ _ _ _ =>
+    obtain ⟨-, -, -, -, -, -, hta₂, -⟩ := hq
+    obtain ⟨blk₁, -, a₁, hb₁, -, hta₁, -, rfl, -⟩ := hp
+    rw [hta₂] at hta₁; cases hta₁
+    exact ⟨_, hta₂, by simp [Mem.blockSize, hb₁], rfl, l₁, l₂⟩
 
-/-- `SameObj` only records the pick of an ambiguous pointer. -/
+/-- `SameObj` only records choices (one ambiguous pointer's, or both of two that share one candidate) or links two identifiers, and keeps the blocks. -/
 theorem sameObj_mem (hI : MemInv ta m f) {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat}
     (h : Mem.SameObj m p q m' b o₁ o₂) : MemInv ta m' f ∧ m'.blocks = m.blocks := by
   cases h <;> first
     | exact ⟨hI, rfl⟩
     | exact ⟨hI.commit _ _, Mem.commit_blocks _ _ _⟩
+    | exact ⟨(hI.commit _ _).commit _ _, by rw [Mem.commit_blocks, Mem.commit_blocks]⟩
+    | exact ⟨hI.congr (by simp [Mem.link]) (by simp [Mem.link]) (by simp [Mem.link]) (by simp [Mem.link]), rfl⟩
 
 /-- The truth value of a pointer is whether its target address is nonzero. -/
 theorem ptrTruth_tgt (hI : MemInv ta m f) {p : Ptr} {t : Nat} {r : Bool} (hp : PtrTgt ta m p t)

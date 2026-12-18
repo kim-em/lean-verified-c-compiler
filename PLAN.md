@@ -1071,6 +1071,12 @@ Csmith seeds with zero disagreements.
      are its two-thread TLS and atomics programs (its milestone 9), its VLA
      programs (its milestone 10) and its inline-asm programs (its
      milestone 13);
+     Note (2026-12-18): concurrency has its own compiler entry (decision
+     44), so the TLS slice here delivers the TLS lowering and its
+     sequential checks. The two-thread TLS programs move to milestone 10's
+     exit tests, through that entry, which is the first verified admission
+     of a `_Thread_local` unit. The atomics, VLA and inline-asm exit tests
+     stay here.
    - complex numbers (`float _Complex`, `double _Complex`):
      - their lowering to two parts and their operations. Multiplication
        and division are lowered to proved, self-contained code, with no

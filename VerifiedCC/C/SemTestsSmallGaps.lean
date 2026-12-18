@@ -317,14 +317,14 @@ def pBlk0 : Block :=
 
 def pmem : Mem :=
   { blocks := fun b => if b = 0 then some pBlk0 else if b = 1 then some SemTestsVolatile.bBlk1 else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `pmem` with block 1 placed at `a`. -/
 def pmemAt (a : Nat) : Mem := pmem.update 1 { SemTestsVolatile.bBlk1 with addr := some a }
 
 theorem pmem_reveal (a : Nat) (ha : 24 ≤ a) (hb : a < 2 ^ 40) : pmem.Reveal 1 (pmemAt a) a := by
   refine .fresh rfl rfl rfl ⟨Nat.mod_one _, by omega, by simp [SemTestsVolatile.bBlk1, Mem.addrBound]; omega,
-    fun b' bk' a' hne hb' ha' _ => ?_, _, SemTestsVolatile.consistent2 (pl := fun b => if b = 1 then a else 16)
+    fun b' bk' a' hne hb' ha' _ => ?_, _, SemTestsVolatile.placement2 (pl := fun b => if b = 1 then a else 16)
       (fun b bk h => ?_) (by simp; omega) rfl, by simp⟩
   · by_cases h0 : b' = 0
     · subst h0; simp [pmem] at hb'; subst hb'; simp [pBlk0] at ha'; subst ha'; right; simp [pBlk0]; omega
@@ -909,5 +909,6 @@ theorem noreturn_ext_bad_ret (m : Mem) :
   intro h
   cases h with
   | extRetNoreturnUB _ _ ho => cases ho
+  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
 
 end VerifiedCC.C.SemTestsSmallGaps

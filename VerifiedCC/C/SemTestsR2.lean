@@ -124,20 +124,18 @@ theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
 
 /-! ### Callbacks whose parameters cannot be placed -/
 
-/-- The only steps from the environment's control to undefined behaviour
-are a callback that was made, a return from an external `_Noreturn`
-function (`extRetNoreturnUB`), and the end of an `asm` block whose output
-cannot be stored (`asmStoreUB`): each has its event (PLAN.md, *The
+/-- Every step from `.wait` to `.wrong` has its event (PLAN.md, *The
 correctness theorems*: undefined behaviour after the trace prefix that
-includes it). -/
+includes it); see the proof's cases. -/
 theorem callIn_ub_has_event (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (l : Option Event)
     (h : Step L E log (.wait stk m) l .wrong) :
     (∃ f args ops, l = some (.callIn f args ops)) ∨ (∃ r ops, l = some (.extRet r ops)) ∨
-      ∃ outs ops, l = some (.asmRet outs ops none) := by
+      (∃ outs ops, l = some (.asmRet outs ops none)) ∨ ∃ ev ops, l = some ev ∧ envRespOps ev = some ops := by
   cases h with
   | callInUB => exact .inl ⟨_, _, _, rfl⟩
   | extRetNoreturnUB => exact .inr (.inl ⟨_, _, rfl⟩)
-  | asmStoreUB | asmRetVolUB => exact .inr (.inr ⟨_, _, rfl⟩)
+  | asmStoreUB | asmRetVolUB => exact .inr (.inr (.inl ⟨_, _, rfl⟩))
+  | envPlaceUB h => exact .inr (.inr (.inr ⟨_, _, rfl, h⟩))
 
 /-! ### Typed static initialisers: `int a[2]; int *p = (a + 3) - 2;` -/
 
@@ -374,7 +372,7 @@ theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk 
   refine .exprUBSome (r' := .hole []) (e' := .hole []) .here (.ptrToIntRange (k := .int) rfl ⟨_, rfl, rfl⟩
     (.blk (a := 4294967296) rfl (by decide)
       (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide, fun b' _ _ hne hb _ _ => ?_,
-        ⟨_, consistent_one _ 4294967296 (by decide) (by decide) (by decide) (by simp [blk0]), rfl⟩⟩) rfl))
+        ⟨_, placement_one _ 4294967296 (by decide) (by decide) (by decide) (by simp [blk0]), rfl⟩⟩) rfl))
     (by decide))
   simp [intObj, mem1, hne] at hb
 
@@ -409,7 +407,7 @@ theorem extern_array_size : ¬ InitBlock LAI ⟨none, "a"⟩ (blk0 1 4 (.object 
 
 def sF : FunctionDecl := { fd "f" .internal .none none with type := .mk intTy [] false true }
 
-def callSF : ExprNode := .call (ex (.var (.global "f"))) #[] (.mk intTy [] false true)
+def callSF : ExprNode := .call (ex (.var (.global "f"))) #[] (.mk intTy [] false true) false
 
 def unitSF : Program where
   target := "x86_64-linux"
@@ -431,7 +429,7 @@ theorem static_fn_undefined_unlinkable : ¬ LSF.WF := by
 /-! ### Impossible reads are no violation -/
 
 /-- A contract that allows nothing. -/
-def noneSpec : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ => False } }
+def noneSpec : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ => False } }
 
 /-- The environment returns from `f` after reading 5 at 16, where the
 units' shared object holds 0: the response is impossible, so it is not a
@@ -460,7 +458,7 @@ theorem impossible_read_not_envbad :
 
 /-- `exit` terminates with status 0, and may not compute forever. -/
 def exitSpec : EnvSpec :=
-  { contract := fun f => if f = "exit" then { allowed := fun _ _ _ ev => ev = .exit 0 [], diverge := fun _ _ _ => False }
+  { contract := fun f => if f = "exit" then { allowed := fun _ _ _ _ ev => ev = .exit 0 [], diverge := fun _ _ _ _ => False }
       else Contract.any }
 
 /-- During the `exit` that returning from `main` is, even though its
@@ -486,7 +484,7 @@ theorem exit_idle_stays (r : AbiVal) (a : Act) (m : Mem) :
 /-- `putchar('A')` writes `A` to standard output and returns it. -/
 def putcharSpec : EnvSpec :=
   { contract := fun f => if f = "putchar" then
-      { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65] } else Contract.any }
+      { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65] } else Contract.any }
 
 def putcharFrame (k : Cont) : Frame := .pending "putchar" [.mk 32 65] [] intTy (.hole []) .discard k actA
 
@@ -503,6 +501,7 @@ theorem putchar_output_checked (k : Cont) (m : Mem) :
   | extRet hal | extRetNoreturnUB hal => simp [putcharSpec] at hal
   | envBad => rfl
   | asmBad h => simp [AsmViolation] at h
+  | envPlaceUB _ hc => simp [ContractOK, putcharFrame, putcharSpec] at hc
 
 /-- No ABI value is one of a bit-field width type (`IntKind.bits`): it is
 no parameter or result type (`OfAbi.int`), even at a width of a scalar. -/

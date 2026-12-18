@@ -344,6 +344,15 @@ theorem matObj_consistent : matObj.Consistent (fun _ => 16) := by
       · simp [matObj, mem1, hb'] at h'
     · simp [matObj, mem1, hb] at h
 
+/-- `matObj_consistent`'s placement (see `Mem.placement_of_bounded`). -/
+theorem matObj_placement : matObj.Placement (fun _ => 16) :=
+  Mem.placement_of_bounded matObj_consistent fun b blk h => by
+    by_cases hb : b = 0
+    · subst hb
+      simp only [matObj, mem1, ↓reduceIte, Option.some.injEq] at h
+      subst h; decide
+    · simp [matObj, mem1, hb] at h
+
 /-- **A conversion to a pointer to `int [2][3]` checks `int`'s alignment**
 (C11 6.3.2.3p7: a result not correctly aligned for the referenced type is
 undefined at the conversion, whatever is done with it; `ptrAlign` through
@@ -365,7 +374,7 @@ theorem cast_mat_ptr_align (dst : CType) (hd : dst = matPtrTy ∨ dst = .pointer
       rcases ha with ha | ha | ha
       · cases ha
       · exact absurd ha (by decide)
-      · exact absurd (ha _ matObj_consistent) (by decide)
+      · exact absurd (ha _ matObj_placement) (by decide)
     all_goals simp_all
 
 /-! ### Initialisation -/

@@ -43,8 +43,8 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 
 /-- A call node of a C state with the invariants has the typing facts of
 `Typed`. -/
-theorem call_typed {ps : List Program} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty kids x e'}
-    (hinv : Inv ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty) ty kids) x e') :
+theorem call_typed {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : Inv ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ Y, Typed.argList Y cargs.toList fty.params = true ∧ Typed.funTypeOk fty = true := by
   obtain ⟨⟨P, -, htr, -⟩, -⟩ := hinv.typed
   obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
@@ -56,7 +56,7 @@ theorem call_typed {ps : List Program} {e₁ : C.RExpr} {c k a stk m fn cargs ft
   · simp [Typed.callee] at h
 
 /-- A definition of the units has the typing facts of `Typed.func`. -/
-theorem typed_funDefIn {ps : List Program} (hT : ∀ P ∈ ps, Typed P) {u : Nat} {sym : String} {d : FunctionDecl}
+theorem typed_funDefIn {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, Typed P) {u : Nat} {sym : String} {d : FunctionDecl}
     {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body = true := by
   unfold C.Linked.funDefIn at hd

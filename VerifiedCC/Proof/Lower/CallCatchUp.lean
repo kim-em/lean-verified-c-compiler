@@ -42,7 +42,7 @@ theorem setsFrom_append_head {n : Nat} {es : List AExpr} {st : St} {tail : List 
 /-- **The head whose own code starts with a call is a call node.** -/
 theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r₀ n₀') {tail : List St} {i : Instr}
     {tl : List St} (he : c₀ ++ tail = .instr i :: tl) (hi : Cfg.isCall i = true) :
-    ∃ fn args fty ty kf ks callee n₁ vs n₂ sig dst, h = .op (.call fn args fty) ty (kf :: ks) ∧
+    ∃ fn args fty gen ty kf ks callee n₁ vs n₂ sig dst, h = .op (.call fn args fty gen) ty (kf :: ks) ∧
       i = .call dst callee sig vs ∧ c₀ = [.instr i] ∧ MCallee X G ρ m kf n₀ [] callee n₁ ∧
       MArgs X G ρ m ks n₁ [] vs n₂ ∧ sigOf? X.T fty = some sig ∧ CallRes sig dst n₂ r₀ n₀' ∧
       Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs := by
@@ -50,7 +50,7 @@ theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r�
   case call =>
     simp only [List.cons_append, List.nil_append, List.cons.injEq, Lc.Stmt.instr.injEq] at he
     obtain ⟨rfl, -⟩ := he
-    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl, rfl, rfl, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩
+    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl, rfl, rfl, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩
   case cond hc =>
     exfalso
     cases hc

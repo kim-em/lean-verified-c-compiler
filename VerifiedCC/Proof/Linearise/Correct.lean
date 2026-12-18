@@ -39,11 +39,11 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     (hs : StackR stk stk') {lg l c} (h : Cfg.Step instrSem (us.map linearise) E lg (.wait stk m) l c) :
     Goal us E 0 (.wait stk' m) lg l c := by
   cases h with
-  | extRet h1 h2 h3 =>
+  | extRet h2 h3 =>
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hk hsuf => exact Goal.step (rel_resume hck hk hsuf hs') (.extRet h1 h2 h3)
+      | pending hck hk hsuf => exact Goal.step (rel_resume hck hk hsuf hs') (.extRet h2 h3)
   | @callIn _ _ f args ops u fn m₁ m₂ vs σ m₃ bs eb h1 h2 h3 h4 h5 h6 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
     obtain ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi⟩ := h2'
@@ -70,11 +70,11 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     | cons hf hs' =>
       cases hf with
       | pending hck hk hsuf => exact Goal.step (.wait (.cons (.pending hck hk hsuf) hs')) .envIdle
-  | envStep h1 h2 =>
+  | envStep h2 =>
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hk hsuf => exact Goal.step (.wait (.cons (.pending hck hk hsuf) hs')) (.envStep h1 h2)
+      | pending hck hk hsuf => exact Goal.step (.wait (.cons (.pending hck hk hsuf) hs')) (.envStep h2)
   | envBad h => exact Goal.step .envWrong (.envBad (envViolation hs h))
 
 /-- Every `Lc` step of the environment is one of the linearised units. -/
@@ -82,10 +82,10 @@ theorem wait_back (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     (hs : StackR stk stk') {lg l s} (h : Lc.Step us E lg (.wait stk' m) l s) :
     ∃ c, Cfg.Step instrSem (us.map linearise) E lg (.wait stk m) l c := by
   cases h with
-  | extRet h1 h2 h3 =>
+  | extRet h2 h3 =>
     cases hs with
     | cons hf hs' => cases hf with
-      | pending => exact ⟨_, .extRet h1 h2 h3⟩
+      | pending => exact ⟨_, .extRet h2 h3⟩
   | callIn h1 h2 h3 h4 h5 =>
     have h2' := h2
     obtain ⟨b, blk, f', -, -, -, -, -, hfi⟩ := h2'
@@ -100,10 +100,10 @@ theorem wait_back (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     cases hs with
     | cons hf hs' => cases hf with
       | pending => exact ⟨_, .envIdle⟩
-  | envStep h1 h2 =>
+  | envStep h2 =>
     cases hs with
     | cons hf hs' => cases hf with
-      | pending => exact ⟨_, .envStep h1 h2⟩
+      | pending => exact ⟨_, .envStep h2⟩
   | envBad h => exact ⟨_, .envBad (envViolation' hs h)⟩
 
 theorem evalList_length {c : Cfg.Ctx} {ρ : Cfg.Temps} : ∀ {es : List AExpr} {vs : List Val},
@@ -147,7 +147,7 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
         · exact ⟨none, _, .opUB hc h⟩
       · cases i with
         | call dst f sig args =>
-          by_cases h : ∃ l c, Cfg.CallStep instrSem (us.map linearise) E lg (cact a live) dst f sig args rest term stk m l c
+          by_cases h : ∃ l c, Cfg.CallStep instrSem (us.map linearise) lg (cact a live) dst f sig args rest term stk m l c
           · obtain ⟨l, c, h⟩ := h; exact ⟨l, c, .call h⟩
           · exact ⟨none, _, .callUB h⟩
         | _ => simp [Cfg.isCall] at hc
@@ -215,10 +215,10 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
         · exact .inr ⟨none, _, .retInternal hrv hi⟩
       · have hn : ∀ dst body term a' stk₀, stk ≠ .internal dst body term a' :: stk₀ :=
           fun dst body term a' stk₀ h => hint ⟨dst, body, term, a', stk₀, h⟩
-        by_cases hex : ∃ m₁ x m₃, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
-            (m₁.freeAll k.scopes).ExposeClosure [v] m₃
-        · obtain ⟨m₁, x, m₃, hT, hE⟩ := hex
-          exact .inr ⟨_, _, .retOut hn hrv hT hE⟩
+        by_cases hex : ∃ m₁ x m₃ sn, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+            (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
+        · obtain ⟨m₁, x, m₃, sn, hT, hE, hsn⟩ := hex
+          exact .inr ⟨_, _, .retOut hn hrv hT hE hsn⟩
         · by_cases hT : ∃ m₁ x, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x
           · obtain ⟨m₁, x, hT⟩ := hT
             obtain ⟨kk, mm, h1, -, hA, hB⟩ := hX v hrv
@@ -227,9 +227,9 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
             cases h with
             | retInternal => exact notInternal hstk hn _ _ _ _ rfl
             | retIndetUB => exact notInternal hstk hn _ _ _ _ rfl
-            | retOut _ hT' hE' =>
+            | retOut _ hT' hE' hsn' =>
               obtain ⟨m₁', hT'', he⟩ := hB _ _ hT'
-              exact hex ⟨m₁', _, _, hT'', by rw [← he]; exact hE'⟩
+              exact hex ⟨m₁', _, _, _, hT'', by rw [← he]; exact hE', hsn'⟩
             | retOutUB _ hno =>
               obtain ⟨m₁', hT', -⟩ := hA _ _ hT
               exact hno ⟨_, _, hT'⟩

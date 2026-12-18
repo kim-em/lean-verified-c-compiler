@@ -240,9 +240,9 @@ title = "Decision-72 refusals: pointer bytes (slice.ptr-bytes)"
 order = 33
 plan = "the-source-semantics"
 milestone = ""
-prs = [457]
+prs = []
 issues = [440]
-note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 tracks relational comparisons of separately decoded ambiguous pointers, the gap behind it (#457 is its tests and docs)"
+note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 PR 2 (#494) defines the relational comparisons of separately decoded ambiguous pointers that were the gap behind it, and #440 PR 3 lifts the guard. #457 supplied the earlier pointer-byte tests and docs"
 
 [[unblocker]]
 id = "d72-unions"
@@ -389,18 +389,20 @@ order = 92
 plan = "coordination-between-the-four-repositories"
 milestone = ""
 prs = []
-issues = []
+issues = [537]
 frontend_issues = [214]
+note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 a nonempty form in a system header outside an __extension__ declaration is refused by the driver's overflow pass instead (driver.refusal under driver, quoting init.flexible-member when that is the second pass's first new error and it finds no overflow); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a file-scope compound literal (init.flexible-nonstatic, also for a compound literal in a function, and init.flexible-member go to frontend)"
 
 [[unblocker]]
 id = "math-builtins"
-title = "Math builtins (__builtin_floor, __builtin_ceil, __builtin_copysign)"
+title = "Math builtins (__builtin_floor, __builtin_ceil, __builtin_copysign, and the other roundings and elementwise min/max)"
 order = 93
 plan = "coordination-between-the-four-repositories"
 milestone = ""
 prs = []
-issues = []
+issues = [536]
 frontend_issues = [230]
+note = "since lean-c-frontend f8a2f9da they are nodes, and one in the AST of a definition the driver keeps is refused by the intake (slice.builtin) when its walk reaches the node (a refused parent can stop it) until the semantics has rules for them (#536); an evaluated call recognised as a builtin in an ordinary static initialiser is the frontend's init.not-constant, under frontend; the elementwise ones are nodes only with the frontend's elementwiseBuiltins option, which lean-cc does not set (without it a direct call with no visible declaration is the frontend's unsupported.builtin, under frontend, and a call of a declared function is an ordinary call); the unsupported.builtin rule here stays for older pins"
 
 [[unblocker]]
 id = "return-void-expr"
@@ -610,6 +612,13 @@ unblocker = "volatile"
 code = "slice.expr"
 unblocker = "aggregates"
 
+# GCC's static flexible-member initialiser (GlobalInit.flexCount), which
+# lean-c-frontend f8a2f9da elaborates and the intake refuses (#537).
+[[rule]]
+code = "slice.init"
+match = "flexible array member elements"
+unblocker = "flexible-init"
+
 [[rule]]
 code = "slice.init"
 match = "string initialisers"
@@ -646,10 +655,12 @@ unblocker = "aggregates"
 code = "slice.discarded-lvalue"
 unblocker = "aggregates"
 
-# lean-c-frontend's stmt.return-value refuses any return with an
-# expression in a void function (C17 6.8.6.4p1); the GNU C extension,
-# returning a void expression, is what #231 would admit, and the intake's
-# slice.return-void then refuses it too: two checks, one unblocker.
+# lean-c-frontend's stmt.return-value refuses a return with an expression
+# in a void function where C17 6.8.6.4p1 forbids it. Since f8a2f9da (#231)
+# a GNU dialect elaborates returning a void expression to `e; return;`,
+# which bypasses slice.return-void (its expression is checked as any
+# other); slice.return-void refuses the raw node, which
+# the frontend does not give from source (defensive): two checks, one unblocker.
 [[rule]]
 code = "slice.return-void"
 unblocker = "return-void-expr"
@@ -672,8 +683,19 @@ code = "slice.attribute"
 unblocker = "attributes"
 
 [[rule]]
+code = "slice.placement-attribute"
+unblocker = "attributes"
+
+[[rule]]
 code = "slice.align"
 unblocker = "attributes"
+
+# The builtin nodes of lean-c-frontend f8a2f9da (#230, #195) that the
+# semantics has no rule for (#536).
+[[rule]]
+code = "slice.builtin"
+match = "__builtin_floor, |__builtin_copysign|elementwise minimum and maximum"
+unblocker = "math-builtins"
 
 [[rule]]
 code = "slice.builtin"
@@ -760,8 +782,9 @@ code = "driver.option"
 match = "^'-fcommon' "
 unblocker = "common"
 
-# -fpic and -fPIC: position-independent code arrives in milestone 6
-# (Driver/Flags.lean, whyPic), not refused by design.
+# -fpic and -fPIC: refused by binaries from before milestone 6's PIC
+# compile side (PIC PR 6a, #243), which accepts them; position-independent
+# code was planned work, not refused by design.
 [[rule]]
 code = "driver.option"
 match = "^'-f(pic|PIC)' is not supported: "

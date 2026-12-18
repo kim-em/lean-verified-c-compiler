@@ -20,8 +20,10 @@ rule for rule wherever the two meet:
 * an internal call (`CallStep.internal`) to a function defined by one of
   the units, decided by the callee's block (`BlockKind.function (some u)
   sym`), so that linking makes calls internal without changing the
-  instruction; an external call (`CallStep.external`) with the contract's
-  precondition, the arguments as ABI values and the sharing closure;
+  instruction; an external call (`CallStep.external`) with the arguments
+  as ABI values and the sharing closure (as in `Lc`, the library clauses
+  of the contract, its precondition and permitted responses, which the
+  C semantics reads at the calling unit's edition, are not checked);
 * the parameters allocated and assigned at entry (`BindParams`), slots
   allocated with the placement condition (`AllocSlots`, C's
   `AllocLocals`), an object that cannot be placed undefined;
@@ -31,7 +33,9 @@ rule for rule wherever the two meet:
   the sharing closure);
 * the environment's steps (`extRet`, `callIn`, `exit`, `abort`,
   `envIdle`, `envBad`) and its contract checks (`ContractOK`,
-  `EnvViolation`), transcribed for this language's frames.
+  `EnvViolation`), as `Lc`'s, for this language's frames: the top-level
+  caller's contract and the ABI and memory checks, not the library
+  clauses of the external functions' contracts (`ContractOK`).
 
 What is new: a function body is a graph of blocks. A state runs the rest
 of a block (its remaining instructions and its terminator); an edge
@@ -324,11 +328,11 @@ def recordEv : List Frame → Event → List Frame
   | .internal dst body term a :: stk, ev => .internal dst body term a :: recordEv stk ev
   | [], _ => []
 
-/-- The response `ev` is allowed, after the trace `log`, by the contract
-of the innermost pending external call, or by the top-level caller's
-contract when none is pending (as `C.ContractOK`). -/
+/-- The response `ev` is allowed, after the trace `log`, by the
+top-level caller's contract when no call is pending (as `Lc.ContractOK`:
+the library clauses of the external functions' contracts, which the C
+semantics reads at the calling unit's edition, are not checked). -/
 def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
-  | .pending f args hist _ _ _ _ _ :: _, ev => (E.contract f).allowed log args hist ev
   | [], ev => E.topLevel log ev
   | _, _ => True
 
@@ -384,18 +388,17 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
       BindParams fn (fun _ => none) m fn.params vs σ m' bs → fn.block fn.entry = some eb →
       CallStep log a dst f sig args body term stk m none
         (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term a :: stk) m')
-  /-- A call to a function of the environment: its contract's
-  precondition, given the trace so far, holds (otherwise undefined), the
-  arguments become ABI values at their types (exposing the blocks of
-  pointers), everything reachable from them is shared, and the
-  environment has control. As in `Lc`, the environment's definition of
-  `sym` (`C.ExtCallOK`, `Mem.extDefs`) is neither checked nor recorded,
-  and the precondition sees the memory without it (`C.Mem.envView`); the
-  call's signature is that of every declaration of `sym` (`Lc.ExtSigOK`). -/
+  /-- A call to a function of the environment: the arguments become ABI
+  values at their types (exposing the blocks of pointers), everything
+  reachable from them is shared, and the environment has control. As in
+  `Lc`, the contract's precondition is not checked, and the environment's
+  definition of `sym` (`C.ExtCallOK`, `Mem.extDefs`) is neither checked
+  nor recorded; the call's signature is that of every declaration of
+  `sym` (`Lc.ExtSigOK`). -/
   | external {p vs b blk sym m₁ abis m₂} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
-      Lc.ExtSigOK (gs.map (·.decls)) sym sig → (E.contract sym).pre log vs m.envView →
+      Lc.ExtSigOK (gs.map (·.decls)) sym sig →
       ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log a dst f sig args body term stk m (some (.extCall sym abis))
@@ -431,9 +434,10 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK E log stk (.extRet r ops) ∨
         ∃ f args hist rt dst body term a stk', stk = .pending f args hist rt dst body term a :: stk' ∧
           ¬ ∃ m₂ v, OfAbiRet m₁ rt r m₂ v))
-  | .callIn f args ops => CallInShape gs m f args ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
-      (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget gs m f u fn) ∨
-        ∃ u fn, CallInTarget gs m f u fn ∧ ¬ ∃ m₂ vs, OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs))
+  | .callIn f args ops => (CallInShape gs m f args ∧ m.EnvBadOps E.imageArea ops) ∨
+      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape gs m₁ f args ∧
+        (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget gs m₁ f u fn) ∨
+          ∃ u fn, CallInTarget gs m₁ f u fn ∧ ¬ ∃ m₂ vs, OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst body term a stk', stk ≠ .pending f args hist rt dst body term a :: stk') ∨
@@ -477,14 +481,14 @@ inductive Step : State → Option Event → State → Prop
   every defined case). -/
   | opUB {i body term a stk m} : isCall i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
       Step (.run (.op i :: body) term a stk m) none .wrong
-  | call {dst f sig args body term a stk m l s} : CallStep R gs E log a dst f sig args body term stk m l s →
+  | call {dst f sig args body term a stk m l s} : CallStep R gs log a dst f sig args body term stk m l s →
       Step (.run (.op (.call dst f sig args) :: body) term a stk m) l s
   /-- A call that cannot be made is undefined: an operand does not
   evaluate, the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
   its signature differs (6.5.2.2p9), an argument is indeterminate
-  (explicit restriction), the contract's precondition fails, or the
-  parameters cannot be placed (explicit restriction). -/
-  | callUB {dst f sig args body term a stk m} : (¬ ∃ l s, CallStep R gs E log a dst f sig args body term stk m l s) →
+  (explicit restriction), or the parameters cannot be placed (explicit
+  restriction). -/
+  | callUB {dst f sig args body term a stk m} : (¬ ∃ l s, CallStep R gs log a dst f sig args body term stk m l s) →
       Step (.run (.op (.call dst f sig args) :: body) term a stk m) none .wrong
   /-- New instances of a scope's slots (C11 6.2.4p6). -/
   | alloc {ss body term a stk m σ m' bs} : AllocSlots a.fn a.slots m ss σ m' bs →
@@ -527,10 +531,12 @@ inductive Step : State → Option Event → State → Prop
       Step (.run [] (.ret r) a (.internal dst body term a' :: stk) m) none .wrong
   /-- Returning to the environment: the value becomes an ABI value while
   the activation's objects are alive, then they die, and what the
-  environment can reach is shared. -/
-  | retOut {r a stk m v m₁ x m₃} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+  environment can reach is shared; the event carries the memory at the
+  return (`C.Mem.SnapOK`, as in the C semantics). -/
+  | retOut {r a stk m v m₁ x m₃ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
       retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll a.live).ExposeClosure [v] m₃ →
-      Step (.run [] (.ret r) a stk m) (some (.retOut x)) (.wait (recordEv stk (.retOut x)) m₃)
+      m₃.SnapOK s →
+      Step (.run [] (.ret r) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x s)) m₃)
   /-- Returning a value with no ABI value to the environment (an
   indeterminate one) is undefined (explicit restriction). -/
   | retOutUB {r a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
@@ -541,25 +547,25 @@ inductive Step : State → Option Event → State → Prop
   | trap {a stk m} : Step (.run [] .trap a stk m) none .trapped
   -- The environment.
   /-- The innermost external call returns, after the environment's
-  operations, as its contract allows. -/
+  operations. -/
   | extRet {f args hist rt dst body term a stk m r ops m₁ m₂ v} :
-      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet m₁ rt r m₂ v →
+      m.EnvOps E.imageArea ops m₁ → OfAbiRet m₁ rt r m₂ v →
       Step (.wait (.pending f args hist rt dst body term a :: stk) m) (some (.extRet r ops))
         (.run body term (a.setDst dst v) stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/
   | callIn {stk m f args ops u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget gs m f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      CallInTarget gs m₁ f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb →
       Step (.wait stk m) (some (.callIn f args ops))
         (.run eb.body eb.term (Act.start u fn σ bs) (recordEv stk (.callIn f args ops)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction). -/
   | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget gs m f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      CallInTarget gs m₁ f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       (¬ ∃ σ m₃ bs, BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
-  /-- The environment terminates the process, after its operations, as
-  the contract of the pending call (if any) allows. -/
+  /-- The environment terminates the process, after its operations (as
+  the top-level caller's contract allows, when no call is pending). -/
   | exit {stk m s ops m₁} : ContractOK E log stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted
   | abort {stk m ops m₁} : ContractOK E log stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
@@ -571,10 +577,9 @@ inductive Step : State → Option Event → State → Prop
       Step (.wait (.pending f args hist rt dst body term a :: stk) m) none
         (.wait (.pending f args hist rt dst body term a :: stk) m)
   /-- During an external call, the environment makes operations and keeps
-  control, as the call's contract allows; the call stays pending (as
-  `C.Step.envStep`). -/
+  control; the call stays pending (as `C.Step.envStep`). -/
   | envStep {f args hist rt dst body term a stk m ops m₁} :
-      (E.contract f).allowed log args hist (.envStep ops) → m.EnvOps E.imageArea ops m₁ →
+      m.EnvOps E.imageArea ops m₁ →
       Step (.wait (.pending f args hist rt dst body term a :: stk) m) (some (.envStep ops))
         (.wait (.pending f args (hist ++ [.envStep ops]) rt dst body term a :: stk) m₁)
   /-- The environment broke its contract. -/

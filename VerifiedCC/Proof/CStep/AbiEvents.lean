@@ -63,15 +63,18 @@ theorem DefCovered.enumParams {T cs es ft body} (h : EnumParams body) : DefCover
   exact .inr ⟨q, hq, by simp [isEnum, he]⟩
 
 /-- No step enters, or is undefined at, a call in to a definition that is
-not covered: `Step.callIn`, `Step.callInVol` and `Step.callInUB` need
-`DefCovered`. -/
+not covered: the step's covered target is in `m` or in a memory after
+the operations (`m' = m ∨ m.EnvOps … m'`). For which memory each rule
+uses, see `Step.callIn`, `Step.callInVol`, `Step.callInUB` and
+`Step.envPlaceUB` (issue #487). -/
 theorem Step.callIn_covered {L E log stk m f args ops s} (h : Step L E log (.wait stk m) (some (.callIn f args ops)) s)
-    (hs : s ≠ .envWrong) : ∃ u d body, CallInTarget L m f u d body ∧
+    (hs : s ≠ .envWrong) : ∃ m' u d body, (m' = m ∨ m.EnvOps E.imageArea ops m') ∧ CallInTarget L m' f u d body ∧
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true := by
   cases h with
-  | callIn _ ht hc => exact ⟨_, _, _, ht, hc⟩
-  | callInVol _ ht hc => exact ⟨_, _, _, ht, hc⟩
-  | callInUB _ ht hc => exact ⟨_, _, _, ht, hc⟩
+  | callIn _ ht hc hops => exact ⟨_, _, _, _, .inr hops, ht, hc⟩
+  | callInVol _ ht hc hops => exact ⟨_, _, _, _, .inr hops, ht, hc⟩
+  | callInUB _ ht hc hops => exact ⟨_, _, _, _, .inr hops, ht, hc⟩
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, ht, hc, -⟩ := hr; exact ⟨_, _, _, _, .inl rfl, ht, hc⟩
   | envBad => exact absurd rfl hs
   | asmBad => exact absurd rfl hs
 
@@ -160,7 +163,7 @@ return from the environment and an `asm` block's outputs. Only a call
 in's arguments may be `unread` (`AbiVal.isUnread`). -/
 def Event.abiVals : Event → List AbiVal
   | .extCall _ args => args
-  | .retOut v => v.toList
+  | .retOut v _ => v.toList
   | .vol _ _ v => [v]
   | .volRMW _ o n => [o, n]
   | .asm _ ins => ins.filterMap id
@@ -262,6 +265,15 @@ theorem Step.abiEvents {L E log s l s'} (h : Step L E log s l s') (hs : s.EmitsO
     refine ⟨trivial, ?_⟩
     rintro _ ⟨⟩
     exact ⟨by simp, by simpa [Event.abiVals] using AsmArgs.not_unread ‹_›, by simp⟩
+  case envPlaceUB =>
+    rename_i ev ops hops _ hr _ _
+    refine ⟨trivial, ?_⟩
+    rintro _ ⟨⟩
+    refine ⟨?_, ?_, fun fa ops' he => by subst he; simp [envRespOps] at hops⟩
+    · rintro rfl; simp [envRespOps] at hops
+    · cases ev with
+      | extRet r ops => exact RetShape.not_unread hr.1
+      | _ => simp_all [Event.abiVals, envRespOps]
   case envBad | asmBad =>
     rename_i ev hv
     refine ⟨trivial, ?_⟩

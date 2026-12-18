@@ -31,14 +31,21 @@ private def elab? (src : String) : Option Ast.Program :=
   let (p, ds') := Elab.elaborate {} sys tu
   if ds'.any (·.severity == .error) then none else some p
 
+/-- `elab?` with Clang's elementwise builtins accepted. -/
+private def elabEw? (src : String) : Option Ast.Program :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate { elementwiseBuiltins := true } sys tu
+  if ds'.any (·.severity == .error) then none else some p
+
 /-- The rejection identifiers of `check`, or `none` if elaboration failed. -/
 private def ids? (src : String) : Option (List String) :=
   (elab? src).map fun p => (check p).toList.map (·.id)
 
 /-- The `defined` masks of `--emit=data`, one per initialised object. -/
 private def masks? (src : String) : Option (List String) :=
-  (elab? src).map fun p =>
-    ((Elab.staticData {} p).splitOn "\n").filterMap fun l =>
+  (elab? src).bind fun p => (Elab.staticData {} p).toOption.map fun d =>
+    (d.splitOn "\n").filterMap fun l =>
       if l.startsWith "  defined " then some (l.drop 10).toString else none
 
 private def allDefined (m : String) : Bool := m.length % 2 == 0 && m.all (· == 'f')
@@ -196,9 +203,9 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- step, whose place in the list is unknown (Codex round 3): refused.
 #guard ids? "struct A { int x; }; struct S { struct A a; int b; }; int f(void) { struct S s = {.b = (s.a.x = 9, 2), .a = {}}; return s.a.x; }" ==
   some ["slice.init-order"]
--- (String initialisers are outside the slice too, `slice.init`.)
-#guard (ids? "struct S { char s[4]; int b; }; int f(void) { struct S s = {.b = (s.s[0] = 'z', 1), .s = \"ab\"}; return s.s[0]; }").map
-  (·.contains "slice.init-order") == some true
+-- (The string step itself is in the slice; only the order is refused.)
+#guard ids? "struct S { char s[4]; int b; }; int f(void) { struct S s = {.b = (s.s[0] = 'z', 1), .s = \"ab\"}; return s.s[0]; }" ==
+  some ["slice.init-order"]
 -- The object's address passed to a call, which may write through it.
 #guard ids? "struct A { int x; }; struct S { struct A a; int b; }; int set(int *p); int f(void) { struct S s = {.b = set(&s.a.x), .a = {}}; return s.a.x; }" ==
   some ["slice.init-order"]
@@ -226,6 +233,15 @@ private def intake? (src : String) : Option (List String × List String) :=
   if ds'.any (·.severity == .error) then none else
   let (q, rs) := intake sys.contains p
   some (rs.toList.map (·.id), q.functions.toList.map (·.symbol))
+
+-- Brace elision through a nested structure: the frontend records an
+-- unreferenced literal while probing the enclosing structure, which
+-- `prune` removes (docs/design/SLICES.md), automatic and static: the
+-- raw unit is refused (`slice.string`), the pruned one accepted.
+#guard (intake? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.1) == some []
+#guard (ids? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.contains "slice.string") == some true
+#guard (intake? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.1) == some []
+#guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some true
 
 /-- A header with a helper outside the slice (a `double` parameter), one
 calling it, and a static object outside the slice. -/
@@ -363,7 +379,7 @@ private def ret0 : Stmt := .block #[] #[.ret (some (.mk (.intConst 0) intQ .rval
 private def retCall (g : String) : Stmt :=
   .block #[] #[.ret (some (.mk (.call (.mk (.conv .functionDecay
       (.mk (.var (.global g)) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) #[]
-    (.mk intQ [] false true)) intQ .rvalue (at_ "t.c")))]
+    (.mk intQ [] false true) false) intQ .rvalue (at_ "t.c")))]
 
 private def unit (fs : Array FunctionDecl) : Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], globals := #[], functions := fs,
@@ -567,6 +583,185 @@ theorem string_unit_rejected :
   "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
   "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some true
+
+/-! Arrays initialised from string literals (the strings slice, C17
+6.7.9p14, p15) are in: a string step of an automatic array
+(`InitStep.string`, checked by `compInitStep` and `strArrOk`) and the
+typed string initialiser of a static one (`StaticInit.string`, the code
+units retained for the destination, see `LeanCFrontend.Elab.toStatic`;
+the startup bytes are `GlobalInit.flat`). Such
+an initialiser carries the code units and references no literal object;
+an unreferenced `Program.strings` entry the elaboration may still record
+(brace elision into a nested member) is removed by `prune`; for the
+unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` see
+`Slice.compInitStep` and `Slice.strArrOk` (the rule is
+`C.Step.initString`); for a static array's `StaticInit.string` see
+`Slice.checkStaticInit` and `Slice.checkGlobal`. -/
+
+#guard ids? "int f(void) { char b[] = \"ok\"; return b[0]; }" == some []
+#guard ids? "int f(void) { char b[8] = \"hi\"; unsigned char c[3] = \"abc\"; return b[7] + c[2]; }" == some []
+#guard ids? "struct S { int n; char s[4]; }; int f(void) { struct S x = { 1, \"ab\" }; return x.s[1]; }" == some []
+#guard ids? "int f(void) { int w[3] = L\"ab\"; unsigned short u[] = u\"a\"; return w[0] + u[0]; }" == some []
+#guard ids? "char g[] = \"hey\"; static char h[9] = \"x\"; int f(void) { return g[1] + h[8]; }" == some []
+-- const arrays from literals (the qualifiers slice), automatic and static.
+#guard ids? "const char g[] = \"ok\"; int f(void) { const unsigned char s[4] = \"ab\"; return s[0] + g[1]; }" == some []
+-- A member of a volatile object (C17 6.5.2.3p3, 6.7.3p9: the member's
+-- `char` elements are volatile; `C.volAbove` detects the enclosing
+-- qualification): refused by the string step, the same member
+-- of a non-volatile object accepted.
+#guard (ids? "struct S { char s[3]; }; int f(void) { volatile struct S x = {\"ab\"}; return 0; }").map
+  (·.contains "slice.init") == some true
+#guard ids? "struct S { char s[3]; }; int f(void) { struct S x = {\"ab\"}; return x.s[0]; }" == some []
+-- GCC's static initialiser of a flexible array member (a GNU extension,
+-- `GlobalInit.flexCount`, lean-c-frontend#214): refused as an initialiser
+-- (`slice.init`), beside the structure's type; with no elements given it
+-- is not (tests/intake/reject/flexarray-static-init.c).
+#guard (elab? "struct S { int n; int a[]; }; struct S s = {2, {3, 4}};").map (fun p =>
+  (p.globals.toList.map (·.init.map (·.flexCount)), ((check p).toList.filter (·.id == "slice.init")).map (·.message)))
+  == some ([some 2], ["the initialiser of the global 's' gives its flexible array member elements (a GNU extension), outside the slice"])
+-- One element: both refusals, the initialiser's and the type's.
+#guard (elab? "struct S { int n; int a[]; }; struct S s = {1, {3}};").map (fun p =>
+  (p.globals.toList.map (·.init.map (·.flexCount)),
+    let ids := (check p).toList.map (·.id); ids.contains "slice.init" && ids.contains "slice.type"))
+  == some ([some 1], true)
+-- Elements of no bytes (a GNU empty structure): the count, not the extent,
+-- decides (`Slice.checkGlobal`), so the initialiser is refused although
+-- the object's data is `sizeof` the structure, 4 bytes.
+#guard (elab? "struct E {}; struct S { int n; struct E a[]; }; struct S s = {1, {{}}};").map (fun p =>
+  (p.globals.toList.map (·.init.map fun i => (i.flexCount, i.flat.foldl (· + LeanCFrontend.Check.itemSize ·) 0)),
+    ((check p).toList.filter (·.id == "slice.init")).map (·.message),
+    ((check p).toList.map (·.id)).contains "slice.type"))
+  == some ([some (1, 4)],
+    ["the initialiser of the global 's' gives its flexible array member elements (a GNU extension), outside the slice"],
+    true)
+-- No elements, the member omitted or given an explicitly empty GNU
+-- initialiser: the type's refusal alone.
+#guard (elab? "struct S { int n; int a[]; }; struct S s = {2, {}};").map (fun p =>
+  (p.globals.toList.map (·.init.map (·.flexCount)),
+    let ids := (check p).toList.map (·.id); (ids.contains "slice.init", ids.contains "slice.type")))
+  == some ([some 0], (false, true))
+#guard (elab? "struct S { int n; int a[]; }; struct S s = {1};").map (fun p =>
+  (p.globals.toList.map (·.init.map (·.flexCount)),
+    let ids := (check p).toList.map (·.id); (ids.contains "slice.init", ids.contains "slice.type")))
+  == some ([some 0], (false, true))
+-- The wide case (C17 6.7.9p15): the same refusal.
+#guard (ids? "int f(void) { volatile unsigned short s[3] = u\"ab\"; return 0; }").map
+  (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
+-- The string step's refusal is reported at the declaration (its `loc`),
+-- not at the statement before it.
+#guard (elab? "int f(void) {\n  int n = 0;\n  n++;\n  volatile char s[3] = \"ab\";\n  return n;\n}").map
+  (fun p => ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))) == some [some 4]
+-- So is a zero step's (the implicit zero of the rows `m`, C17 6.7.9p21).
+#guard (elab? "struct S { char m[2][4]; int n; };\nint f(void) {\n  int k = 0;\n  k++;\n  struct S s = { .n = 1 };\n  return k;\n}").map
+  (fun p => let l := ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))
+    !l.isEmpty && l.all (· == some 5)) == some true
+-- A compatible enumeration element type (C17 6.7.9p15, 6.7.2.2p4): no
+-- array of enumerations is in the slice (`slice.type`), at file scope or
+-- automatic, where the string step is refused too.
+#guard (ids? "enum E { A = 0 }; enum E a[] = U\"ab\";").map (·.contains "slice.type") == some true
+#guard (ids? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map
+  (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
+-- For its `slice.init` message see `Slice.strWhy` and `QualType.show`.
+#guard (elab? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map (fun p =>
+  ((check p).toList.filter (·.id == "slice.init")).map (fun m => m.message.startsWith "a string initialiser of a destination of type '" &&
+    (m.message.splitOn "enum").length > 1 &&
+    m.message.endsWith "(only arrays of a known length of a non-enumerated integer type)")) == some [true]
+-- A static volatile array, or a volatile structure with a string member,
+-- at file scope or `static`: flattened startup data, no string step, so
+-- `slice.type` and no `slice.init` (the driver's `bounds.volatile` is a
+-- separate check, `Compile.sourceCheck`).
+#guard (ids? "int f(void) { static volatile char a[3] = \"ab\"; return 0; }").map
+  (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
+#guard (ids? "struct S { char s[3]; }; volatile struct S x = {\"ab\"};").map
+  (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
+-- A retained pointer initialiser from a literal stays outside.
+#guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some ["slice.expr", "slice.string"]
+
+private def chQ : QualType := .mk (.int .char) {} none
+private def arrOf (e : QualType) (n : Nat) (q : Quals := {}) : QualType := .mk (.array e (.fixed n)) q none
+private def sVar (ty : QualType) : LocalVar := { name := "s", source := "s", type := ty, align := 1, loc := at_ "t.c" }
+/-- `int f(void) { T s = ...; return 0; }`, the initialiser's steps `steps`. -/
+private def withS (ty : QualType) (steps : Array InitStep) : Program :=
+  unit #[mkFn "f" "t.c" .external [] #[sVar ty] (.block #["s"] #[.init "s" steps, .ret (some i0)])]
+
+/-- The elaborated forms of `char s[] = "ok"` (its bound completed to 3),
+`char s[8] = "hi"` (zero-filled) and `char s[3] = "abc"` (the null
+dropped) are accepted; the source fixture checks the inferred bound. -/
+theorem string_init_accepted :
+    (idsOf (check (withS (arrOf chQ 3) #[.string #[] #[111, 107, 0] 3])),
+      idsOf (check (withS (arrOf chQ 8) #[.string #[] #[104, 105, 0] 3])),
+      idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 98, 99, 0] 3]))) = ([], [], []) := by
+  decide +kernel
+
+/-- String steps with counts `Slice.strArrOk` refuses (see there and
+`C.Step.initString`) are refused. -/
+theorem string_init_counts :
+    (idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 0] 1])),
+      idsOf (check (withS (arrOf chQ 2) #[.string #[] #[97, 98, 99, 0] 2])),
+      idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 0] 3])),
+      idsOf (check (withS (arrOf chQ 2) #[.string #[] #[97, 98, 0] 3]))) =
+      (["slice.init"], ["slice.init"], ["slice.init"], ["slice.init"]) := by
+  decide +kernel
+
+/-- `strArrOk` refuses an array with a volatile element type, and one
+inside a volatile array (`C.volAbove`). The second is a synthetic AST
+that isolates `volAbove`: the qualifier on the outer array node, the row
+passed unqualified. The frontend elaborates C17's `volatile char
+a[2][3]` with the qualifier on the elements (C17 6.7.3p9); the source
+case is the volatile structure guard above. -/
+theorem string_arr_volatile :
+    (strArrOk #[] (arrOf (.mk (.int .char) { volatile := true } none) 3) #[]
+        (arrOf (.mk (.int .char) { volatile := true } none) 3) #[97, 0] 2,
+      strArrOk #[] (arrOf (arrOf chQ 3) 2 { volatile := true }) #[.element 0] (arrOf chQ 3) #[97, 0] 2,
+      strArrOk #[] (arrOf (arrOf chQ 3) 2) #[.element 0] (arrOf chQ 3) #[97, 0] 2) = (false, false, true) := by
+  decide +kernel
+
+/-- `strArrOk` refuses elements of a kind outside the slice (`__int128`). -/
+theorem string_arr_kind :
+    (strArrOk #[] (arrOf (.mk (.int .int128) {} none) 2) #[] (arrOf (.mk (.int .int128) {} none) 2) #[97, 0] 2,
+      strArrOk #[] (arrOf (.mk (.int .int) {} none) 2) #[] (arrOf (.mk (.int .int) {} none) 2) #[97, 0] 2) =
+      (false, true) := by
+  decide +kernel
+
+/-- A string step whose path names no subobject (a member of `char[3]`),
+or a member that does not fit in its object (an `initFits` test on a
+synthetic layout: a structure of 2 bytes with a `char[3]` member, which
+no C layout gives, C17 6.7.2.1p15, 6.5.3.4p4), is refused,
+each with its own reason, though its units and count are valid. -/
+private def shortS : Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "a", type := arrOf chQ 3, offset := 0, align := 1 }],
+    size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+
+#guard ((check (withS (arrOf chQ 3) #[.string #[.member 0 0] #[97, 0] 2])).toList.filter (·.id == "slice.init")).map (·.message) =
+  ["an initialiser of this subobject is outside the slice"]
+#guard ((check { withS (.mk (.composite 0) {} none) #[.string #[.member 0 0] #[97, 0] 2] with
+    composites := #[shortS] }).toList.filter (·.id == "slice.init")).map (·.message) =
+  ["a string initialiser of a destination of type 'array of char' that does not fit in its object is outside the slice"]
+
+/-- A string step into a row of an array of arrays is refused by
+`compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;
+the same step into a one-dimensional array is accepted. -/
+theorem string_init_rows :
+    (idsOf (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
+      idsOf (compInitStep #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
+      (["slice.init"], []) := by
+  decide +kernel
+
+-- A path through the rows that names no subobject (row 2 of a
+-- `char[2][3]`) gets the missing-subobject reason, and a valid row the
+-- row reason.
+#guard ((compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
+    (·.message), (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
+    (·.message)) =
+  (["an initialiser of this subobject is outside the slice"],
+   ["a string initialiser into or through an array of arrays is outside the slice"])
+
+/-- A static array's typed string initialiser node (`StaticInit.string`)
+is accepted. -/
+theorem static_string_init_accepted :
+    idsOf (checkStaticInit (at_ "t.c") (.string #[104, 105, 0])).rejections = [] := by
+  decide +kernel
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
 slice; the controlling expression and the body are checked; and a
@@ -835,7 +1030,7 @@ names `s`. -/
 private def callS : Expr :=
   .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "set")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue
       (at_ "t.c")) #[.mk (.addrOf (.mk (.var (.local "s")) intQ .lvalue (at_ "t.c"))) intQ .rvalue (at_ "t.c")]
-    (.mk intQ [] false true)) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
+    (.mk intQ [] false true) false) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
 
 /-- A zero step (`.a = {}`) before a store whose value has a side effect
 naming `s` is refused (also when `s`'s address is a call's argument,
@@ -1274,6 +1469,44 @@ private def has (id : String) (src : String) : Bool :=
 -- GCC's buffer form on `_Bool`, which the pinned frontend elaborates to a
 -- buffer node with no rule (docs/C-SEMANTICS.md, *Known imprecisions*): refused.
 #guard has "slice.atomic" "_Bool x; int f(void) { _Bool out; __atomic_load(&x, &out, 0); return out; }"
+-- A load whose order is known only at run time: the frontend lowers it to
+-- a call of the generic `__atomic_load` that it flags as generated
+-- (`ExprNode.call`'s `generated`, lean-c-frontend#228, one helper site),
+-- the only node of the body outside the slice; the slice refuses the
+-- flagged call itself (`ExprNode.forbidden?`). The source string is a copy
+-- of tests/intake/reject/atomic-generated-call.c's code, kept in step by
+-- hand; the driver's profile refuses that file before the slice check.
+#guard (elab? "int x; int f(int o) { return __atomic_load_n(&x, o); }").map (·.helperSites.size) == some 1
+#guard ((elab? "int x; int f(int o) { return __atomic_load_n(&x, o); }").map fun p => (check p).toList.map
+  (fun r => (r.id, r.message))) == some [("slice.atomic",
+    "a call of a libatomic helper that the lowering of an atomic operation generates is outside the slice")]
+-- The flag alone decides: the frontend's own generated call of the generic
+-- `__atomic_load` (the first operand of the `return`'s comma), with its
+-- flag cleared, is not refused (a handwritten call of the helper is an
+-- ordinary call); with the flag kept, it is.
+private def genCallNode? : Option ExprNode :=
+  (elab? "int x; int f(int o) { return __atomic_load_n(&x, o); }").bind fun p =>
+    (p.functions[0]?.bind (·.body)).bind fun b => match b.body with
+      | .block _ ss => match (ss[0]? : Option Stmt) with
+        | some (.ret (some (.mk (.comma c _) ..))) => some c.node
+        | _ => none
+      | _ => none
+private def withGen : ExprNode → Bool → ExprNode
+  | .call f a t _, g => .call f a t g
+  | n, _ => n
+#guard genCallNode?.map (fun n => match n with
+  | .call (.mk (.conv .functionDecay (.mk (.var (.global "__atomic_load" none)) ..) ..) ..) _ _ true => true
+  | _ => false) == some true
+-- The other generic helpers the lowering calls (the buffer forms, with a
+-- run-time order): each is one generated call, refused exactly so.
+#guard ["int x, v; void f(int o) { __atomic_store(&x, &v, o); }",
+    "int x, v, r; void f(int o) { __atomic_exchange(&x, &v, &r, o); }",
+    "int x, v, r; void f(int o) { __atomic_compare_exchange(&x, &r, &v, 0, o, o); }"].all fun src =>
+  (elab? src).map (fun p => (p.helperSites.size, (check p).toList.map (fun r => (r.id, r.message)))) ==
+    some (1, [("slice.atomic",
+      "a call of a libatomic helper that the lowering of an atomic operation generates is outside the slice")])
+#guard genCallNode?.map (fun n => ExprNode.forbidden? (withGen n false)) == some none
+#guard genCallNode?.map (fun n => (ExprNode.forbidden? (withGen n true)).map (·.1)) == some (some "slice.atomic")
 -- A statement expression around the value form, whose write before it the
 -- semantics does not settle as a call would (decision 72; *Known
 -- imprecisions*, tests/intake/reject/atomic-stmtexpr-value.c): refused for
@@ -1543,10 +1776,14 @@ theorem compound_bswap_return_restricted :
       ([], ["slice.expr", "slice.expr"], ["slice.expr"], [], ["slice.builtin"], ["slice.return-void"]) := by
   decide +kernel
 
-/- The frontend's checker refuses `void f(void) { return __builtin_trap(); }`
-(C17 6.8.6.4p1 makes it a constraint violation; `StmtWT.retSome` asks a
-non-`void` return type since lean-c-frontend 521a0a90), as the slice does
-(`slice.return-void`). -/
+/- The frontend's checker refuses the raw node `voidRetTrap`, a
+`.ret (some e)` with a `void` `e` (C17 6.8.6.4p1 makes it a constraint
+violation; `StmtWT.retSome` asks a non-`void` return type since
+lean-c-frontend 521a0a90), as the slice does (`slice.return-void`). From
+source the frontend never gives that node: under a GNU dialect
+`void f(void) { return __builtin_trap(); }` elaborates to
+`__builtin_trap(); return;` (lean-c-frontend#231), and under `-std=c17`
+it is refused (`stmt.return-value`). -/
 #guard !(Check.checkWellTyped Target.x86_64_linux voidRetTrap matches .ok ())
 
 /-! ### The small constructs the semantics has rules for (PR #176)
@@ -1641,6 +1878,76 @@ private def floatsOnly (src : String) : Bool :=
 #guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
+-- `fabsf` and `fabsl` are the same node at `float` and `long double`
+-- (lean-c-frontend#230), refused as `fabs` is (`slice.expr`,
+-- tests/intake/reject/builtin-fabsf.c); `fabs` on `double` keeps its
+-- refusal and no other.
+#guard idsAt? true "float f(float x) { return __builtin_fabsf(x); }" == some ["slice.expr"]
+#guard (elab? "long double f(long double x) { return __builtin_fabsl(x); }").map (fun p =>
+  (checkAt true p).toList.any (fun r => r.id == "slice.expr" && r.message == "the floating builtins are outside the slice"))
+  == some true
+-- The builtins with nodes the semantics has no rule for: the roundings to
+-- an integral value, `copysign` and Clang's elementwise minimum and
+-- maximum (`slice.builtin`; tests/intake/reject/builtin-rounding.c and
+-- builtin-copysign.c).
+-- With the exact messages that tests/tracker_test.py classifies.
+#guard (elab? "double f(double x) { return __builtin_floor(x); }").map (fun p =>
+  (checkAt true p).toList.map (fun r => (r.id, r.message))) == some [("slice.builtin",
+  "__builtin_floor, __builtin_ceil, __builtin_trunc, __builtin_round, __builtin_rint and their variants are outside the slice")]
+#guard idsAt? true "double f(double x) { return __builtin_rint(x); }" == some ["slice.builtin"]
+#guard (elab? "double f(double x, double y) { return __builtin_copysign(x, y); }").map (fun p =>
+  (checkAt true p).toList.map (fun r => (r.id, r.message))) ==
+  some [("slice.builtin", "__builtin_copysign and its variants are outside the slice")]
+#guard (ExprNode.forbidden? (.builtin (.elementwise .minimum) #[] "__builtin_elementwise_minimum" false)).map (·.1)
+  == some "slice.builtin"
+#guard (ExprNode.forbidden? (.builtin (.toIntegral .trunc) #[] "__builtin_truncf" false)).map (·.1)
+  == some "slice.builtin"
+-- The same from source: `__builtin_truncf` at `float`, and an elementwise
+-- minimum, which the frontend elaborates only with its option
+-- (`Options.elementwiseBuiltins`).
+#guard (elab? "float f(float x) { return __builtin_truncf(x); }").map (fun p =>
+  (checkAt true p).toList.any (·.id == "slice.builtin")) == some true
+#guard (elabEw? "double f(double x, double y) { return __builtin_elementwise_minimum(x, y); }").map
+  (fun p => (checkAt true p).toList.map (fun r => (r.id, r.message))) ==
+  some [("slice.builtin", "the elementwise minimum and maximum builtins are outside the slice")]
+
+/-- The refusals of the lean-c-frontend#228, #230 and #195 nodes, on the
+nodes themselves: a call flagged as generated (`slice.atomic`; the same
+call unflagged is not refused), and every rounding to an integral value,
+`copysign` and every elementwise minimum and maximum (`slice.builtin`),
+with either value of the node's `FENV_ACCESS` flag (`slice.builtin` comes
+before `slice.fenv`). Both values are set on every constructor here; from
+source the frontend sets the flag only on its floating operations
+(`Builtin.floatingOp`: the roundings and the elementwise ones, not
+`copysign`). -/
+theorem new_nodes_forbidden :
+    ((ExprNode.forbidden? (.call (.mk (.var (.global "__atomic_load" none)) intQ .rvalue (at_ "t.c")) #[] default false)).map (·.1),
+      (ExprNode.forbidden? (.call (.mk (.var (.global "__atomic_load" none)) intQ .rvalue (at_ "t.c")) #[] default true)).map (·.1),
+      ([IntegralOp.floor, .ceil, .trunc, .round, .rint].flatMap fun o => [false, true].map fun fe =>
+        (ExprNode.forbidden? (.builtin (.toIntegral o) #[] "" fe)).map (·.1)),
+      ([false, true].map fun fe => (ExprNode.forbidden? (.builtin .copysign #[] "__builtin_copysign" fe)).map (·.1)),
+      ([MinMaxOp.minimum, .maximum, .minimumNumber, .maximumNumber].flatMap fun o => [false, true].map fun fe =>
+        (ExprNode.forbidden? (.builtin (.elementwise o) #[] "" fe)).map (·.1))) =
+    (none, some "slice.atomic", List.replicate 10 (some "slice.builtin"), List.replicate 2 (some "slice.builtin"),
+      List.replicate 8 (some "slice.builtin")) := by
+  decide +kernel
+
+/-- An isolated `checkGlobal` input, not a C object: a global `int g`
+whose initialiser records `n` elements of a flexible array member
+(`GlobalInit.flexCount`; an `int` has no such member, C17 6.7.2.1p18).
+The elaborated-source guards above cover real structures. -/
+private def flexG (n : Nat) : GlobalVar :=
+  { name := "g", symbol := "g", type := intQ, linkage := .external, status := .definition, threadLocal := false,
+    align := 4, loc := at_ "t.c", init := some { typed := .string #[104, 105, 0], flat := #[], flexCount := n } }
+
+/-- GCC's static initialiser of a flexible array member is refused
+(`slice.init`) from one element on, and not with none. -/
+theorem flex_init_rejected :
+    (idsOf (checkGlobal (flexG 1)).rejections, idsOf (checkGlobal (flexG 2)).rejections,
+      idsOf (checkGlobal (flexG 0)).rejections) =
+    (["slice.init"], ["slice.init"], []) := by
+  decide +kernel
+
 #guard idsAt? true "int f(double x) { _Bool b = 0; b += x; return b; }" == some ["slice.expr"]
 -- With floats, `#pragma STDC FENV_ACCESS` at file scope is refused in
 -- any state (`fenvPragmas`): the frontend does not flag an implicit truth

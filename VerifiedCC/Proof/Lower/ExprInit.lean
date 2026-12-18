@@ -72,7 +72,7 @@ theorem commitAdd_blk (m : C.Mem) (b : C.BlockId) (o : Nat) (k : Int) : m.commit
   unfold C.Mem.commitAdd C.Mem.commit; split <;> rfl
 
 /-- The offset of an initialised subobject fits `ptrdiff_t`. -/
-theorem off_small {m m' : C.Mem} (hw : MInv m) {c : C.Chunk} {al : Nat} {v : C.Val} {b : C.BlockId} {off : Nat}
+theorem off_small {m m' : C.Mem} (hw : C.MInv m) {c : C.Chunk} {al : Nat} {v : C.Val} {b : C.BlockId} {off : Nat}
     (h : m.Initialise c al (.blk b off) v b off m') : off < 2 ^ 63 := by
   cases h with
   | mk hr _ _ =>
@@ -168,7 +168,7 @@ theorem zeroRun_init {mL m m' : C.Mem} {t : Sty} {v : Expr t} {addr : Expr .ptr}
 /-- **The address and the initialising store of a subobject** reach C's
 memory after its initialisation, from the temporaries `ρ` (the value `v`
 reading below the address's temporaries) and the lowered memory `mL`. -/
-theorem zeroRun_offInit {mL m m' : C.Mem} (hw : MInv m) {s : SlotId} {off n : Nat} {co : List St}
+theorem zeroRun_offInit {mL m m' : C.Mem} (hw : C.MInv m) {s : SlotId} {off n : Nat} {co : List St}
     {addr : Expr .ptr} {n₁ : Nat} (ho : OffR (.slot s) off n co addr n₁) {b : C.BlockId} (hb : G.slot s = some b)
     {t : Sty} {v : Expr t} {al : Nat} {x : C.Val} (hm : MemEq m mL) (hr : ReadsBelow n v)
     (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') :
@@ -194,7 +194,7 @@ end
 
 /-! ### The initialiser's step -/
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- **An initialiser whose value's code has run**: C initialises the
 subobject, and the target's store and any address calculation, still
@@ -215,7 +215,7 @@ theorem done_init (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n 
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
   obtain ⟨hvol, c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
-  have hw : MInv m := hinv.sinv.1.1
+  have hw : C.MInv m := hinv.sinv.1.1
   have hrv : ReadsBelow n' v := (MRAt.bounds hmr).2.2 _ rfl
   rcases CU.run (E := E) (K := fun x => x) IsCtx.id (c := .init b off ty) (kk := .initRest b ty₀ rest k')
     (stk := stk) (log := log) (done_cuD hS hx hinv hmr) with ⟨x, fp, hv, hs⟩ | hbad

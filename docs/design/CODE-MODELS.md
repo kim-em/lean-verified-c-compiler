@@ -1,8 +1,10 @@
 # Code models (milestone 6): PIE, then PIC shared libraries
 
 Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
-(section 10), its PRs 2 (#304), 3, 4a and 4b implemented (PIC PRs 4a
-and 4b read and check a shared object, section 10).** PLAN.md, milestone 6, asks for the
+(section 10), its PRs 2 (#304), 3, 4a, 4b (PIC PRs 4a and 4b read and
+check a shared object, section 10) and 6a (the compile side: `-fpic` and
+`-fPIC` objects for executables) implemented; lean-cc's own checked
+`-shared` link (6b) waits for PR 5.** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -22,7 +24,8 @@ symbol PC-relatively and never absolutely:
 * the address of an object or function is `lea R, [rip + l]` (`Frame.leaLabel`),
   with an `R_X86_64_PC32` relocation;
 * calls are `call l` (`Frame.relTo`, `rel32`), which `as` emits as
-  `R_X86_64_PLT32`. That is the relocation GCC's `call f@PLT` produces,
+  `R_X86_64_PLT32` for a global or undefined symbol (a call of a local
+  label in the same section, a `pic` alias, it resolves itself). That is the relocation GCC's `call f@PLT` produces,
   so `ld` routes a call of a shared library's function through a PLT
   entry in a PIE exactly as GCC's code is routed. The `@PLT` spelling
   changes nothing in the object, so emission keeps `call l`, and the link
@@ -517,8 +520,9 @@ may set the two defaults apart (#187's third and sixth reviews):
     object) linked into an `ET_EXEC` is fine: position-independent code
     runs at a fixed address too;
   * code compiled for a non-PIE executable linked into a PIE is the
-    dangerous case, and never yields a binary silently. Our own code is
-    the same under every level (section 1), takes addresses
+    dangerous case, and never yields a binary silently. For a fixed elaborated unit and tag our own code is
+    the same under every PIE level (section 1; the `pic` model of
+    `-fpic`/`-fPIC` adds own-unit aliases), takes addresses
     RIP-relative and holds 8-byte address words, so it links into a PIE
     and is checked under the PIE rules. A foreign `-fno-pie` object with
     an absolute reference that a PIE cannot hold (`R_X86_64_32S`, say)
@@ -543,13 +547,15 @@ Then:
   no longer among the links outside the check (`Driver.uncheckedReason`).
   A user's `-static` overrides `-pie`, as in GCC, and stays outside the
   check;
-* a freestanding link (`-nostdlib`) stays static and non-PIE. A static
-  PIE relocates itself before `main`, which nothing models, so
+* a freestanding link (`-nostdlib`) stays static and non-PIE. A hosted static
+  PIE relocates itself before `main` (the C library's startup), which nothing models, so
   `-static-pie` stays refused, and `-pie` with `-nostdlib` is refused as
   today;
 * `-fpie`/`-fPIE` and `-fno-pie` select the preprocessor's
   `__pie__`/`__PIE__` (1 or 2, as gcc defines them), and
-  `__pic__`/`__PIC__` likewise. Without them the macros follow the
+  `__pic__`/`__PIC__` likewise (since PIC PR 6a, `-fpic`/`-fPIC` define
+  `__pic__`/`__PIC__` alone, the code model then `pic`: section 10).
+  Without any of the eight code-model flags the macros follow the
   host gcc's compile default, read with `gcc -E -dM` apart from its link
   default (a `specs` file may set the two differently): 2 under a
   default of `-fPIE`, 1 under `-fpie`, undefined under `-fno-pie`
@@ -568,13 +574,16 @@ Then:
   defines, redefines or `#undef`s one of the macros, is an unsupported toolchain
   setup that the probe does not detect (docs/DRIVER.md, *Known
   restriction*; the coordinator, on #187's twelfth review; #324). Beyond the macros, the flags
-  select `Opts.codeModel` (`nonPic` at level 0, `pie` otherwise; PIC PR 3)
-  and the level the unit record holds: for the same preprocessed
-  translation unit the code is the same (section 1), though
+  select `Opts.codeModel` (`CUnit.codeModelOf`: `pie` at a PIE level above 0,
+  else `pic` at a PIC level above 0, else `nonPic`; PIC PRs 3 and 6a)
+  and the levels the unit record holds: for a fixed elaborated
+  unit and tag `nonPic` and `pie` give the same code (section 1), while `pic`
+  adds its local aliases (section 10, D1), though
   a source that branches on these macros compiles the branch the
   macros' values select (its level's, unless an override such as
-  `-U__PIE__` changes them). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
-  slice;
+  `-U__PIE__` changes them). `-fpic`/`-fPIC` were refused until PIC PR
+  6a, which accepts them for executables under the `pic` model (section
+  10, PR 6's status); `-shared` stays refused until 6b;
 * a configure-time probe that links a `-fno-pie` object of ours into a
   PIE, or the other way round, links: the code-model flags never stop
   our objects linking into either kind of executable. They are not
@@ -1621,8 +1630,8 @@ Each PR is reported before it starts.
    call to a weak definition is likewise left to the link, where
    `-Bsymbolic-functions` binds it to the definition that won.
    Status: implemented. `Opts.codeModel` is the asm library's
-   `CodeModel`, with no default; the driver sets `nonPic` or `pie`
-   (`Driver.CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
+   `CodeModel`, with no default; the driver sets `nonPic`, `pie`, or, since PR 6a,
+   `pic` for `-fpic` and `-fPIC` (`Driver.CUnit.codeModelOf`). Under `pic`,
    `emitFunc` (`Backend/X64/Emit.lean`) starts with `entryLabels`, which puts the alias `.Lv<encTag tag>_<fi>_a` (from `aliasCode`; `fi` the
    function's zero-based position in `Mx.Unit.funcs`, the unit's function
    definitions, internal ones included; an earlier declaration can set
@@ -1904,11 +1913,11 @@ Each PR is reported before it starts.
    undefined. A driver fixture tells the two PIC levels apart, and both
    from PIE. A `-shared` link (with `-Wl,-z,now` and
    `-Wl,-Bsymbolic-functions`, D1) is checked as a library. The D1
-   two-unit test lands here. A unit's record (`Driver/UnitRecord.lean`)
-   today holds only a numeric PIE level, which `Driver/CUnit.lean`
-   replays as a PIE setting. It gets a distinct code-model kind (PIC or
-   PIE, and the level), so that a `-fPIC` object replays with
-   `__pic__` and `__PIC__` and without `__PIE__`. The local aliases
+   two-unit test lands here (6b). Before 6a, a unit's record (`Driver/UnitRecord.lean`)
+   held only a numeric PIE level, which `Driver/CUnit.lean`
+   replayed as a PIE setting. 6a gives it a distinct code-model kind (PIC or
+   PIE, and the level), so that a `-fPIC` object's replay seeds
+   `__pic__` and `__PIC__` and no `__PIE__`, before its recorded `-D` and `-U` apply. The local aliases
    (PR 3) depend on that kind alone, not on whether the invocation also
    links with `-shared`: every PIC compile emits them for its non-weak
    definitions, so that a replay from the record reproduces the
@@ -1943,6 +1952,29 @@ Each PR is reported before it starts.
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.
    The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
+
+   Status: split in two (#243). **6a, the compile side, is implemented**:
+   `-fpic` and `-fPIC` (`Codegen.pic`, `Options.picLevel`; the eight
+   code-model flags one family, the last winning, as in gcc), their
+   macros (`Frontend.pieMacros`), `CUnit.codeModelOf` selecting `pic`, the
+   unit record's code-model word (`pic1`, `pic2`;
+   `UnitRecord.codeModelWord`) and the AST record's `config.codegen.pic`
+   and `source.pic`. Each replay takes the levels from its own input:
+   `compileRecorded` from the decoded unit record note the linked ELF carries (the executable link's pre-scan having found where each note came from), `--c-unit` and
+   `--emit-c-unit` from the invocation's code-model flags or the host
+   default (as for PIE), and `checkWith` from the AST record's
+   `config.codegen`. `compileProgram` and `emitText` take
+   the code model itself (`scripts/main-compiler.txt`). Tests
+   (`tests/run.sh`, the driver area's code-model block): both PIC levels
+   under either host default, the aliases in the assembly, a checked
+   executable link from a `-fPIC -c` object and in one invocation, the
+   replays, a `-fPIC` unit with a `-fPIE` or `-fno-pie` one in one
+   executable, a stale `-fPIC` note refused, the AST record's PIC level
+   (and its boundaries, `tests/driver/ast-record.sh`), `-fPIC -shared`
+   refused, and the `--allow-multiple-definition` override refused by
+   the image check.
+   **6b**, the checked `-shared` link with its library fixtures and the
+   consumer relaxations below, waits for PRs 4b and 5 (4a has landed).
    
    A checked library also carries its units' records (`.note.vcc.unit`,
    which GNU ld keeps in a shared object). Today a link that loads a

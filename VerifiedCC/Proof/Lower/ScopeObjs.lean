@@ -214,7 +214,7 @@ theorem funBack_loadAgg {m m' : Mem} {n al p b off bs} (h : m.LoadAgg n al p b o
   | mk _ _ => exact funBack_commit _ _ _
 
 theorem funBack_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) : FunBack m m' := by
-  cases h <;> first | exact .refl _ | exact funBack_commit _ _ _
+  cases h <;> first | exact .refl _ | exact funBack_commit _ _ _ | exact (funBack_commit _ _ _).trans (funBack_commit _ _ _) | exact .of_blocks rfl
 
 theorem funBack_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') : FunBack m m' := by
   cases h <;> first | exact .refl _ | (rename_i h; exact funBack_ptrToInt h) | exact .of_blocks rfl
@@ -428,7 +428,7 @@ theorem funBack_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : FunBack 
   | nil => exact .refl _
   | read h _ ih => exact (funBack_readOK h).trans ih
   | write h1 _ _ ih => exact (funBack_update_of h1.1 (by rfl)).trans ih
-  | @alloc m _ _ n _ blk _ _ hb _ _ ih =>
+  | @alloc m _ _ n _ blk _ _ hb _ _ _ ih =>
     refine ((funBack_alloc m n 1 [] true .envHeap).trans (funBack_update_of hb (by rfl))).trans ih
   | free hb _ _ _ _ ih => exact (funBack_free hb).trans ih
   | output _ ih => exact ih

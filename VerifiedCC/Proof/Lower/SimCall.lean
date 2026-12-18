@@ -22,16 +22,20 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   the definition's lowering `Lc` runs (`funcIn_of_funDefIn`) has the
   call's signature (`call_sig`), the arguments are not indeterminate
   (C passes them, `Passable`), and the parameters are bound alike
-  (`bindParams_c`); an external call has the same precondition (the
-  contracts see `Mem.envView`, without the `extDefs` only C's memory
-  records), ABI values (`toAbiList_c`) and sharing. So `Lc`'s
-  undefined call is C's (`C.Step.callUB`);
+  (`bindParams_c`); an external call has the same ABI values
+  (`toAbiList_c`) and sharing. `Lc` checks no precondition of a library
+  clause, which C checks at the calling unit's edition (the contracts
+  see `Mem.envView`, without the `extDefs` only C's memory records). So
+  `Lc`'s undefined call is C's (`C.Step.callUB`);
 * `call_reach`, the `call` of `StmtFacts`: an
   internal call of `Lc` is C's, into the definition whose lowering it
   runs; the activations, the callee's body and the suspended caller match
   (`actR_entry`, `FrameRAt.internal`). An external call of `Lc` is C's,
-  with the same event; the pending call is related (`FrameRAt.pending`,
-  `retTyR_of_sig`). An undefined call of `Lc` is C's (`lc_of_c`).
+  with the same event, when C's precondition holds; the pending call is
+  related (`FrameRAt.pending`, `retTyR_of_sig`). When it fails, C has
+  no call step and goes silently `wrong` (`C.Step.callUB`), the bad
+  prefix that every continuation of `Lc` refines. An undefined call of
+  `Lc` is C's (`lc_of_c`).
 
 `stmtFacts_of` builds `StmtFacts` from its `stmt` field, with
 `call_reach` and the target's progress (`rel_progress`).
@@ -44,7 +48,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Frontend
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
 /-- A call into a definition of the units, as C makes it at the call's
 node. -/
@@ -62,14 +66,14 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
     (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
   ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
-    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧
+    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile a.unit).std log vs m.envView ∧
     C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
 /-- **A call C can make is at the call's node.** -/
-theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty kids vp vs fps l s}
-    (huniq : ∀ fn' cargs' fty' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty') ty' kids') x e'' →
-      (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ ty' = ty ∧ kids' = kids)
+theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids vp vs fps l s}
+    (huniq : ∀ fn' cargs' fty' gen' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty' gen') ty' kids') x e'' →
+      (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ gen' = gen ∧ ty' = ty ∧ kids' = kids)
     (hv : C.valsOf kids = some (vp :: vs, fps))
     (hnv : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
     (h : C.CallStep L E log e₁ c k a stk m l s) :
@@ -78,13 +82,13 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty ki
   | internalVa _ _ _ _ _ _ _ hdef hvar => rw [hnv hdef] at hvar; cases hvar
   | internal hp hv' hnc hn hb hal hk hdef _ hcomp hargs hpass _ hbind
   | internalVol hp hv' hnc hn hb hal hk hdef _ hcomp hargs hpass _ hbind =>
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inl ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hdef, hcomp, hargs, hpass, hbind⟩
   | external hp hv' hnc hn hb hal hk hext _ _ hpre hta hlen hx =>
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
@@ -143,9 +147,9 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     (hfits : Pw ArgFits (args.map (·.1)) vs) (hsig : sigOf? Target.x86_64_linux fty = some sig)
     (hal : Typed.argList Y cargs.toList fty.params = true) (hft : Typed.funTypeOk fty = true)
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
-    ∃ l s, Lc.CallStep us E log a' K stk' m' (.call dst f sig args) l s := by
+    ∃ l s, Lc.CallStep us log a' K stk' m' (.call dst f sig args) l s := by
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
-    hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, hpre, hta, hlen, hx⟩
+    hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, -, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     rw [hok.variadic, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
@@ -158,9 +162,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     rw [hm₁] at hbl'
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
       hfi hsg (fun x hx => passable_not_indet (hpass x hx)) hbl'⟩
-  · have hpre' : (E.contract sym).pre log vs m'.envView := by
-      rw [hm₁.eq_withExt] at hpre; exact hpre
-    have hta' := (toAbiList_c habi hta).ext m'.extDefs
+  · have hta' := (toAbiList_c habi hta).ext m'.extDefs
     rw [hm₁] at hta'
     -- Lane E6's check of the call's signature against the units'
     -- declarations, from C's check against the environment's definition.
@@ -169,7 +171,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig (us.map (·.decls))
       (decls_proto hS.lower sym)
     exact ⟨_, _, .external hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
-      hes hpre' hta' hlen (hx.ext _)⟩
+      hes hta' hlen (hx.ext _)⟩
 
 theorem plus_of_star_step {σ ε} {L : LTS σ ε} {a b c : σ} {l : Option ε} (h₁ : Star L a [] b) (h₂ : L.step b l c) :
     Plus L a l.toList c := by
@@ -190,7 +192,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
     (hinv : Inv ps (.expr e c k a stk m)) (hR : CallReady EM ps us E log dst f sig args K a' m' e c k a stk m)
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     Reach EM ps us E i (.expr e c k a stk m, log) l t' := by
-  rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
+  rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
     hev, habi, hfits, hsig, hdst, hXE, hXV, hsusp⟩
   · exact .inl hbad
   cases hms with
@@ -243,7 +245,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
-  | external hcv' hev' hcb _ _ hta hlen hx =>
+  | external hcv' hev' hcb _ hta hlen hx =>
     rw [hcv] at hcv'; cases hcv'
     rw [hev] at hev'; cases hev'
     rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, -, hn, hbk, -, hk, -⟩ |
@@ -263,16 +265,16 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
 /-- **`StmtFacts`, from the steps at statements**: the calls are
 `call_reach`, the progress `rel_progress`. -/
 theorem stmtFacts_of (F : ExprFacts)
-    (hstmt : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
+    (hstmt : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
       MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t') :
     StmtFacts F where
   stmt := hstmt
   call := by
-    intro ps us hS E log i dst f sig args K a' stk' m' e c k a stk m l t' hms hinv hR h
+    intro ps us _ hS E log i dst f sig args K a' stk' m' e c k a stk m l t' hms hinv hR h
     exact call_reach hS hms hinv hR h
   progress := by
-    intro ps us hS E i t s h hf
+    intro ps us _ hS E i t s h hf
     exact rel_progress F hS h hf
 
 end VerifiedCC.Proof.Lower

@@ -57,6 +57,11 @@ f4 1f 00 00` (the load, `0x403000 - 0x40100c`), `c3`; `.quad 0x402000`.
   defined by two units, an instruction outside `.text`, a `.data` piece
   below `.text`, and an environment return label outside the foreign code
   are link errors;
+* `rodata_before_text`, `text_after_rodata`, `data_before_rodata`,
+  `bss_before_data`, `check_code_mapped_ro` (issue #244): `.text` and
+  `.rodata` share a rank, so the model takes their pieces in any order,
+  interleaved too; writable data still follows them and `.bss` follows
+  `.data`; an image whose code range holds read-only data is refused;
 * `rodata_write_refused`: in the fixture's process image a read of
   `.rodata` is permitted and a write refused (`Image.perms`);
 * `roStack_not_loaded`: an image whose read-only data is its stack is not
@@ -218,6 +223,35 @@ theorem check_code_mapped :
       rodataS, dataS, bssS] } = [.outside ".data.x", .codeMapped, .piece 0x401010] := by
   decide +kernel
 
+/-- An interleaving of code and read-only data, which the model's layout
+allows since `.text` and `.rodata` share a rank (#490's second review):
+`unitA` with its `.rodata` piece in the gap `[0x40100d, 0x401010)`
+between its code and the foreign code, which links. -/
+def unitIL : Component :=
+  { unitA with
+    pieces := unitA.pieces.map fun p =>
+      if p.kind == .rodata then { p with base := 0x40100d } else p }
+
+def ilL : Linked := match link [unitIL, libc] envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- The image of `ilL`, matching it in every byte and symbol: `.text`
+split around a read-only section holding `msg`, and `.data`'s word the
+new address. -/
+def ilImage : RawImage :=
+  { sections := [{ textS with size := 0xd, bytes := textBytes.extract 0 0xd },
+      { name := ".rodata", addr := 0x40100d, size := 3, bytes := ⟨#[0x68, 0x69, 0x00]⟩ },
+      { textS with name := ".text.f", addr := 0x401010, size := 0x10, bytes := textBytes.extract 0x10 0x20 },
+      { dataS with bytes := ⟨#[0x0d, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00]⟩ }, bssS],
+    symbols := syms }
+
+/-- The interleaving links, and its image, otherwise matching the model,
+is refused for the code range mapped as data alone (`codeUnmappedOk`). -/
+theorem check_code_mapped_ro :
+    (link [unitIL, libc] envRetL).toBool = true ∧ check ilL ilImage = [.codeMapped] := by
+  decide +kernel
+
 /-! ### Relocation range -/
 
 /-- `call far` with `far` `2 ^ 32` bytes above the call: its `R_X86_64_PC32`
@@ -328,6 +362,34 @@ theorem instr_in_data : errors (link [{ unitA with pieces := unitA.pieces ++
 theorem data_before_text : errors (link [{ unitA with pieces := unitA.pieces ++
     [{ foreign := false, kind := .data, base := 0x400000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }, libc] envRetL) =
     [.layout 0x401000] := by
+  decide +kernel
+
+/-- `.text` and `.rodata` share a rank (`SecKind.rank`; issue #244,
+ledger 86): a `.rodata` piece below the code, as lld places it, links,
+and so does a `.text` piece after `.rodata`; that an image has no
+read-only section inside the code hull is the image check's
+(`check_code_mapped_ro`). -/
+theorem rodata_before_text : errors (link [{ unitA with pieces := unitA.pieces ++
+    [{ foreign := false, kind := .rodata, base := 0x400000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }, libc] envRetL) =
+    [] := by
+  decide +kernel
+
+theorem text_after_rodata : errors (link [{ unitA with pieces := unitA.pieces ++
+    [{ foreign := false, kind := .text, base := 0x402100, dirs := [⟨.instr retI, 1⟩] }] }, libc] envRetL) =
+    [] := by
+  decide +kernel
+
+/-- Writable data still comes after all read-only data, and `.bss` after
+`.data`: a `.data` piece below `.rodata`, and a `.bss` piece below
+`.data`, are out of section order. -/
+theorem data_before_rodata : errors (link [{ unitA with pieces := unitA.pieces ++
+    [{ foreign := false, kind := .data, base := 0x401800, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }, libc] envRetL) =
+    [.layout 0x402000] := by
+  decide +kernel
+
+theorem bss_before_data : errors (link [{ unitA with pieces := unitA.pieces ++
+    [{ foreign := false, kind := .bss, base := 0x402800, dirs := [blank 8] }] }, libc] envRetL) =
+    [.layout 0x403000] := by
   decide +kernel
 
 theorem env_not_foreign : errors (link [unitA, libc] "main") = [.envRet "main"] := by

@@ -239,7 +239,7 @@ theorem ovf_start {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a
         | cons h₂ hp => cases hp with
           | cons h₃ hp => cases hp; exact ⟨_, _, _, rfl, h₁, h₂, h₃⟩
     obtain ⟨g₁, g₂, g₃, rfl⟩ := valsOf_three hvo
-    have hnis := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    have hnis := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     by_cases hint : ∃ x y q, w₁ = .int x ∧ w₂ = .int y ∧ w₃ = .ptr q
     · obtain ⟨x, y, q, rfl, rfl, rfl⟩ := hint
       have hot : OvfTail G ρ o x y q n n₁ ea eb ep wk sk es 0 :=
@@ -272,7 +272,7 @@ theorem ovf_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => OvfHeadAt X G 
   cases hh with
   | start hk hargs hs hal hes => exact ovf_start henv hg ht hk hargs hs hal hes hc
   | tail hk hs hal hot =>
-    exact ovf_tail henv (nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+    exact ovf_tail henv (nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
       (ovf_node ht) hk hs hal hot hc
 
 end VerifiedCC.Proof.Lower

@@ -7,6 +7,7 @@ import Driver.FoldedRem
 import Driver.BoolInit
 import Driver.VolInit
 import Driver.CaseRange
+import Driver.PlacementAttr
 import Driver.Overflow
 import LeanCFrontend.Frontend
 import LeanCFrontend.Check.Checker
@@ -19,10 +20,13 @@ import VerifiedCC.Compile.Lower
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`frontendSlice`: the frontend's `preprocessFile`, then the driver's scan
-of the preprocessed text for a GNU case range, which refuses the unit
-before parsing, `[slice.case-range]`, then `Syntax.parseTextFull` and
-`Elab.elaborate`, after which the driver's other checks run on the
+(`frontendSlice`: with the built-in preprocessor, the frontend's
+`InternalCpp.runCore` with a read hook for the `<threads.h>` check
+(`withThreadsCheck`), with the host's (`--cpp=external`), `preprocessFile`,
+a C99 unit refused before it; then `Syntax.parseTextFull`, then the driver's refusal of a C99 unit that
+read the system `<threads.h>` (`threadsHeaderIn`) and its scan of the
+preprocessed text for a GNU case range, `[slice.case-range]`, both
+before elaboration, then `Elab.elaborate`, after which the driver's other checks run on the
 syntax tree and the elaborated program; with its built-in
 preprocessor, its default;
 the host `gcc` is the frontend's probe of the host compiler, and does the
@@ -100,8 +104,9 @@ system headers (`Slice.intake`, `Slice.prune`), which the frontend's
 change the host compiler's own predefined macros (`-O…`, ...) do not
 reach the frontend, whose predefined macros are its own
 (`docs/PREPROCESSING.md` of `lean-c-frontend`), except the code model's:
-`-fpie`, `-fPIE` and `-fno-pie` select `__pie__`, `__PIE__`, `__pic__`
-and `__PIC__` (`pieMacros`), which the frontend leaves undefined.
+the code-model flags select `__pie__`, `__PIE__`, `__pic__` and
+`__PIC__` (`pieMacros`: all four under PIE, `__pic__` and `__PIC__`
+alone under `-fpic` or `-fPIC`), which the frontend leaves undefined.
 -/
 
 namespace Driver
@@ -263,21 +268,58 @@ def undefName (v : String) : String :=
 
 /-- The code model's macros, as GCC predefines them (lean-c-frontend
 leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and
-`__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); none for
-`-fno-pie` (0). Without any of these the level is the host gcc's
-compile default (`Options.hostPieLevel`), so
-the host preprocessing pass, which gets the user's flags and gcc's own
-default, agrees. -/
-def pieMacros (level : Nat) : Array LeanCFrontend.MacroOption :=
-  if level == 0 then #[] else
+`__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); for `-fpic` (PIC
+level `pic` 1) or `-fPIC` (2) without PIE, `__pic__` and `__PIC__` only,
+each `pic`; none when the last of the eight code-model flags is one of
+the four cancellations (`-fno-pie`, `-fno-PIE`, `-fno-pic`,
+`-fno-PIC`: level 0). With no code-model flag the level is
+the host gcc's compile default (`Options.hostPieLevel`), so the host
+preprocessing pass, which gets the user's flags and gcc's own default,
+agrees. -/
+def pieMacros (level pic : Nat) : Array LeanCFrontend.MacroOption :=
+  if level != 0 then
     #["__pic__", "__PIC__", "__pie__", "__PIE__"].map fun m => .define s!"{m}={level}"
+  else if pic != 0 then #["__pic__", "__PIC__"].map fun m => .define s!"{m}={pic}"
+  else #[]
+
+/-- The edition of C (`VerifiedCC.C.Std`) the options `o` compile C input
+under (`editionOf` of `-std=`), or the refusal of the dialect when it is
+none (a C23 mode, `c23Std`; `dialectRefusal`). A dialect forwarded to the preprocessor
+(`-Wp,-std=…`, `-Xpreprocessor -std=…`) is refused unless it is a C99 or
+C17 mode too: the host's preprocessor of `-E`, `-M` and `-MM` reads it,
+and a compile refuses forwarding with C input (`frontendOptions`). Every
+path that reads C input asks it (`frontendOptions`, and through it the
+separate-link replay, `CUnit.replayOptions`; `planPreprocess`); assembly
+with preprocessing does not, and its preprocessor is the host's. -/
+def cEdition (o : Options) : Except String VerifiedCC.C.Std := do
+  -- The forwarded words as the preprocessor reads them, with their
+  -- operands (`parseCppForwarded`): in `-Wp,-MT,-std=c23` the dialect-like
+  -- word is `-MT`'s target, not a dialect.
+  -- The origin blamed is that of the parsed occurrence, found by its
+  -- position among the forwarded words (each `Arg` records the words it
+  -- read), not by its text: in `-Wp,-MT,-std=c23 -Xpreprocessor -std=c23`
+  -- the first `-std=c23` is `-MT`'s target and the second the dialect.
+  let mut i := 0
+  for a in (parseCppForwarded o.cppFwd.toList).toOption.getD [] do
+    if let some w := a.name? then
+      if w.startsWith "-std=" && (editionOf (some (dropS w 5))).isNone then
+        let src := match o.cppFwd[i]? with
+          | some (w', s) => if w' == w then s else w
+          | none => w
+        throw ((dialectRefusal (dropS w 5)).replace s!"'-std={dropS w 5}'" s!"'{src}'")
+    i := i + (match a with | .opt _ _ ws => ws.length | .operand _ => 1)
+  match editionOf o.std with
+  | some e => pure e
+  | none => throw (dialectRefusal (o.std.getD ""))
 
 def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
+  discard <| cEdition o
   let dialect ← match o.std with
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
       | some d => pure d
-      | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c99, c11, c17, c23 and their gnu forms)"
+      -- Every dialect with an edition is one the frontend parses.
+      | none => throw (dialectRefusal s)
   let noWarnings := o.cppFlags.contains "-w"
   -- The frontend has no option making warnings errors; refuse the flags
   -- that would, rather than report success where GCC fails.
@@ -298,7 +340,8 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
     throw (badUndef v)
   -- An unterminated comment after the name, which gcc refuses (#187's
   -- eighteenth review).
-  -- C23's digit separators by the dialect (#187's twenty-seventh review).
+  -- C23's digit separators by the dialect (#187's twenty-seventh review;
+  -- no C23 mode reaches here today, `cEdition`).
   let c23 := match dialect.std with | .c23 => true | _ => false
   if let some v := (undefOperands o.cppArgs.toList).find? (openComment c23) then
     throw s!"lean-cc: -U '{v}': unterminated comment, which gcc refuses"
@@ -331,7 +374,7 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (undefName (dropS a 2))) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  let macros := frontendMacros ++ pieMacros o.pieLevel
+  let macros := frontendMacros ++ pieMacros o.pieLevel o.picLevel
   let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
@@ -572,6 +615,29 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
         | .member => "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)"
         | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
 
+/-- The rejections of `PlacementAttr.placementAttrsIn`: an attribute
+that the frontend discards, of those listed in
+`PlacementAttr.placementAttrs` (anywhere) and `PlacementAttr.pointerAttrs`
+(after a pointer declarator's `*`, some of them refused conservatively,
+where GCC ignores them too). -/
+def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
+    (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (PlacementAttr.placementAttrsIn d file text prov?).toArray.map fun (pos, n, why) =>
+    { id := "slice.placement-attribute", loc := some pos,
+      message := s!"the attribute '{n}' is outside the slice: {why}" }
+
+/-- The rejections of the feature queries on the attributes that
+`PlacementAttr` refuses (`PlacementAttr.queryRefused`), once each per
+distinct query (the built-in preprocessor caches each query's answer,
+`none` included, `Engine.query`, so the host records each distinct query
+once): a set refused conservatively, because the built-in
+preprocessor answers some of its queries differently from GCC, though
+it answers others as GCC does. -/
+def queryRejections (qs : Array String) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (qs.filterMap fun q => (PlacementAttr.queryRefused q).map (q, ·)).map fun (q, n) =>
+    { id := "slice.placement-attribute", loc := none,
+      message := s!"the preprocessor query {q} is outside the slice: it asks about the attribute '{n}', one the driver refuses (a placement attribute anywhere, a symbol attribute after a pointer declarator's '*'), and the driver refuses every __has_attribute, __has_cpp_attribute or __has_c_attribute query on such an attribute, unscoped or under gnu:: or __gnu__::, that lean-c-frontend's preprocessor evaluates except a plain __has_attribute that lean-c-frontend answers 1, because lean-c-frontend's preprocessor answers some of these queries differently from GCC (depending on GCC's version and dialect; it answers __has_attribute(noinit) with 0, GCC 11.5 and 14 with 1), so a unit could select different code from GCC's" }
+
 /-- Issue #19: the options among the code-generation flags `maps`
 (`Codegen.prefixMaps`) that map the file names `__FILE__`,
 `__BASE_FILE__`, `__FILE_NAME__` and `__builtin_FILE ()` expand to:
@@ -600,6 +666,92 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
+/-- The system `<threads.h>` that a C99 unit reads, if any: the first (by
+its spelling) of `files` (each a file whose contents the built-in
+preprocessor read while preprocessing the unit's primary input, not
+counting the initial load of that input, `readMain`, though a later read
+of the same file, by `-include` say, counts; with its identity, `fileIdentity`, taken
+just before and just after the read, a second entry when the two differ
+(`threadsReadHook`); one that does not resolve stands for itself, by
+its spelling) whose identity is among `sysHeaders` (those of `threads.h`
+in the host's system include directories, the probed `#include <...>`
+search list, probed with `CPATH` and `C_INCLUDE_PATH` cleared, which so
+contribute no entries to it, though a directory the probe lists anyway,
+`/usr/include` named in `CPATH` too, say, is still one of them:
+`threadsSysHeaders`), which lean-cc refuses (decision 70(b);
+docs/DRIVER.md, *`<threads.h>` in a C99 unit*): `<threads.h>` is C11's
+thread support library (C11 7.26), which C99 does not have, so C99
+supplies no ISO contract of its functions (docs/C-SEMANTICS.md,
+*Edition-indexed library clauses*). Asked of the file read, however it
+was included and spelled (`#include <threads.h>`, a wrapper header,
+`-include`, an absolute or relative path, through a symbolic link) and
+whatever conditional inclusion then keeps of it; a file whose identity
+is that of no probed `threads.h` (a user's own `threads.h`, through
+`-I` or beside the source) is not refused, whatever its contents say of
+themselves (`#pragma GCC system_header`, `#line`), and one whose
+identity is that of a probed one is, wherever it was found. -/
+def threadsHeaderIn (d : LeanCFrontend.Dialect) (sysHeaders : List String)
+    (files : List (String × String)) : Option String :=
+  if d.std != .c99 then none else
+  ((files.mergeSort (·.1 ≤ ·.1)).find? fun f => sysHeaders.contains f.2).map (·.1)
+
+/-- The identity of the file `p` names, from this process's working
+directory: its canonical absolute path (`IO.FS.realPath`: symbolic links,
+`.` and `..` resolved), or `none` if it does not resolve. -/
+def fileIdentity (p : String) : IO (Option String) := do
+  try return some (← IO.FS.realPath p).toString catch _ => return none
+
+/-- The identities (`fileIdentity`) of `threads.h` in the system include
+directories `sysDirs`, for `threadsHeaderIn`; a directory without one
+gives none. Taken in a C99 dialect only, before the unit is
+preprocessed. -/
+def threadsSysHeaders (d : LeanCFrontend.Dialect) (sysDirs : Array String) : IO (List String) := do
+  if d.std != .c99 then return []
+  sysDirs.toList.filterMapM fun dir =>
+    fileIdentity (if dir.endsWith "/" then dir ++ "threads.h" else dir ++ "/threads.h")
+
+/-- The built-in preprocessor's `readFile` (`base`) for the
+`<threads.h>` check: when `sysThreads` (the probed headers' identities,
+`threadsSysHeaders`) is not empty, each read that returns contents is
+pushed to `ids` with the identity (`fileIdentity`) of its path as
+observed just before and just after the read, both if they differ (a
+path retargeted between the two counts as either file); a read that
+returns none is not pushed. -/
+def threadsReadHook (sysThreads : List String) (ids : IO.Ref (Array (String × String)))
+    (base : String → IO (Option ByteArray)) (p : String) : IO (Option ByteArray) := do
+  if sysThreads.isEmpty then return ← base p
+  let i0 := (← fileIdentity p).getD p
+  let c ← base p
+  if c.isSome then
+    let i1 := (← fileIdentity p).getD p
+    ids.modify fun a => if i0 == i1 then a.push (p, i0) else (a.push (p, i0)).push (p, i1)
+  pure c
+
+/-- A preprocessing pass `run`, given the read hook to wrap its
+`readFile` with (`threadsReadHook`), checked for `<threads.h>`: the
+probed headers' identities (`threadsSysHeaders`) are taken before the
+pass, the files read during it, and the result is the pass's with the
+system header read, if any (`threadsHeaderIn`). -/
+def withThreadsCheck {α : Type} (d : LeanCFrontend.Dialect) (sysDirs : Array String)
+    (run : ((String → IO (Option ByteArray)) → String → IO (Option ByteArray)) → IO α) :
+    IO (α × Option String) := do
+  let sys ← threadsSysHeaders d sysDirs
+  let ids ← IO.mkRef (#[] : Array (String × String))
+  let a ← run (threadsReadHook sys ids)
+  return (a, threadsHeaderIn d sys (← ids.get).toList)
+
+/-- The refusal of a C99 unit that reads the system header `h`
+(`threadsHeaderIn`). -/
+def threadsRefusal (path h : String) : String :=
+  s!"lean-cc: {path}: <threads.h> ({h}) is not supported in a C99 unit: it is the thread support library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)"
+
+/-- The refusal of a C99 unit preprocessed by the host
+(`--cpp=external`, for frontend API callers): the intake has no record
+of the files whose contents that pass reads, so whether the unit reads
+the system `<threads.h>` (`threadsHeaderIn`) cannot be told. -/
+def threadsUnknownRefusal (path : String) : String :=
+  s!"lean-cc: {path}: a C99 unit preprocessed by the host preprocessor (--cpp=external) is not supported: the intake has no record of the files that pass reads, so whether the unit reads <threads.h> (C11 7.26, which C99 does not have) cannot be told; use the built-in preprocessor"
+
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
 the frontend elaborated, the presumed names of the files of its tokens with
 `sysFile = true` (whose presumed file is a system header by its include
@@ -616,6 +768,14 @@ structure Intake where
   built-in one), which does not report them. -/
   reads : Option (List String) := none
 
+/-- The built-in preprocessor's IO host for the intake (`frontendSliceFull`),
+as the frontend's `runEnvIO` builds it: `env.lookup` answers the frontend's
+own headers, and its disk guard (`Env.onDiskIO`, lean-c-frontend#243) keeps
+every other spelling of their directory (a symbolic link, `./`, `..`) off
+the disk. -/
+def intakeCppHost (env : Env) : InternalCpp.Host IO.RealWorld :=
+  InternalCpp.ioHost env.lookup none (onDisk := env.onDiskIO)
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the intake (`Intake`:
 the elaborated program, the system files, the pruned unit and the files
@@ -631,6 +791,11 @@ unit. -/
 def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
     IO (Except String Intake) := do
+  -- The intake has no record of the files the host preprocessor reads, so a C99
+  -- unit it would preprocess is refused before it runs (decision 70(b),
+  -- `threadsUnknownRefusal`): neither the unit's tokens' presumed files
+  -- nor GCC's system-header flags tell which files it read.
+  if fo.cpp != .internal && fo.dialect.std == .c99 then return .error (threadsUnknownRefusal path)
   if let some m := macroMaps.head? then
     return .error s!"lean-cc: {path}: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
   if let some v ← depEnvSet getEnv then
@@ -653,22 +818,46 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- or `__has_include` that only asks whether a file exists, or its name
   -- or timestamp, opens nothing more and is not one.
   let readsRef ← IO.mkRef (#[] : Array String)
-  let (pdiags, text?, reads?) ← if fo'.cpp == .internal then
+  -- The feature queries the preprocessor makes, which `Host.query?`
+  -- records without answering any (`PlacementAttr.queryRefused`).
+  let queriesRef ← IO.mkRef (#[] : Array String)
+  -- With the `<threads.h>` check (decision 70(b), `withThreadsCheck`).
+  let (pdiags, full?, reads?, thr?) ← if fo'.cpp == .internal then
       match checked.mismatch? fo' with
-      | some d => pure (#[d], none, none)
+      | some d => pure (#[d], none, none, none)
       | none =>
-        -- `InternalCpp.run` (as `preprocessFile` calls it, recording no
-        -- provenance), with the host's `readFile` noting its path.
+        -- `InternalCpp.run` (as `preprocessFull` calls it, recording the
+        -- provenance of the tokens, which the placement-attribute scan uses
+        -- for exact columns, `Driver.PlacementAttr`), with the host's
+        -- `readFile` noting its path.
         let env ← InternalCpp.envOf checked.env fo'
-        let base := InternalCpp.ioHost env.lookup none
-        let host : InternalCpp.Host IO.RealWorld :=
-          { base with readFile := fun p => do readsRef.modify (·.push p); base.readFile p }
-        let (r, _) ← InternalCpp.runCore host (env.config (track := false) (collect := false) {}) env.predefined env.macros
-          env.preIncludes path (← InternalCpp.readMain path)
-        pure (r.diagnostics, if r.ok then some r.text else none, some (← readsRef.get).toList)
+        -- With the frontend's disk guard (`intakeCppHost`).
+        let base := intakeCppHost env
+        let ((r, _), thr?) ← withThreadsCheck fo'.dialect checked.env.systemIncludeDirs fun hook => do
+          let host : InternalCpp.Host IO.RealWorld :=
+            { base with
+              readFile := fun p => do
+                readsRef.modify (·.push p)
+                hook base.readFile p,
+              query? := some fun q => do queriesRef.modify (·.push q); pure none }
+          InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
+            env.preIncludes path (← InternalCpp.readMain path)
+        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
     else
       let (ds, t) ← preprocessFile checked fo' path
-      pure (ds, t, none)
+      pure (ds, t.map (·, none), none, none)
+  let text? := full?.map (·.1)
+  let r : FrontendResult := match text? with
+    | none => { diagnostics := pdiags, tu := none }
+    | some text =>
+      let (tu, ds, sys) := Syntax.parseTextFull fo'.dialect (displayName path) text
+      { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
+  -- `<threads.h>` read by a C99 unit, before elaboration and before the
+  -- case-range refusal (decision 70(b)). The diagnostics so far (the
+  -- preprocessor's and the parser's) are shown first.
+  if let some h := thr? then
+    for d in shownDiagnostics fo.noWarnings r.diagnostics do IO.eprintln d.render
+    return .error (threadsRefusal path h)
   if let some text := text? then
     -- GNU `case` ranges are a restriction (`Driver.CaseRange`, issue #72;
     -- added for kim-em/lean-c-frontend#92, fixed in the pinned frontend):
@@ -676,11 +865,6 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     -- range (a duplicate case, say) it would otherwise meet first.
     if let some pos := (CaseRange.caseRangesIn fo'.dialect (displayName path) text).head? then
       return .error s!"{pos}: error: a GNU case range (case lo ... hi) is outside the slice [slice.case-range]\nlean-cc: {path}: outside the slice (1 reason above)"
-  let r : FrontendResult := match text? with
-    | none => { diagnostics := pdiags, tu := none }
-    | some text =>
-      let (tu, ds, sys) := Syntax.parseTextFull fo'.dialect (displayName path) text
-      { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
   let (ds, p?) : Array Diagnostic × Option Ast.Program := match r.tu with
     | some tu =>
       if r.diagnostics.any (·.severity == Severity.error) then (r.diagnostics, none) else
@@ -755,6 +939,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- should keep it).
   if let .error e := Check.checkWellTyped fo.target q then
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
+  -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
+  -- refused with the slice's reasons.
+  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
+    queryRejections (← queriesRef.get)
   match VerifiedCC.Compile.sourceCheck q with
   | .ok () =>
     -- Alignment specifiers of members, which the elaborated unit no
@@ -762,8 +950,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     let rs := match r.tu with
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
+    let rs := rs ++ pa
     if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads? }
     else return .error (intakeMessage path (.rejected rs))
+  | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)
 
 /-- Elaborate the C file `path` and check it against the first slice

@@ -111,13 +111,14 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
             obtain ⟨ρ', h2'⟩ := resultIn_fwd (c' := _) h2
             refine ⟨_, _, Step.retInt (by rw [hs.sp, hs.base]; exact h1) (ρ := ρ') ?_⟩
             rw [hsus.eret]; exact h2'
-      | retOut h0 h1 h2 =>
+      | retOut h0 h1 h2 h3 =>
         have := Step.retOut (P := P.map Destruct.unit) (FL := FL) (a := a') (v := v) (stk := stk') (m := m)
           ((notInternal_rel hstk).mpr h0) (by rw [hs.sig]; exact h1) (by rw [hs.sp, hs.base]; exact h2)
+          (by rw [SnapAt, stkReserved_rel hstk, hs.outSP]; exact h3)
         exact ⟨_, _, this⟩
-      | @retOutMissing _ _ y _ _ _ h0 h1 h2 =>
+      | @retOutMissing _ _ y _ _ _ _ h0 h1 h2 h3 =>
         exact ⟨_, _, Step.retOutMissing (y := y) ((notInternal_rel hstk).mpr h0) (by rw [hs.sig]; exact h1)
-          (by rw [hs.sp, hs.base]; exact h2)⟩
+          (by rw [hs.sp, hs.base]; exact h2) (by rw [SnapAt, stkReserved_rel hstk, hs.outSP]; exact h3)⟩
     | trap =>
       rw [tailF_ne_jmp a.fn (by intro e h; cases h), dT_trap]
       exact ⟨_, _, Step.trap⟩

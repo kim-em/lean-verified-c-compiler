@@ -5,9 +5,11 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Sem.Behaviour
 import VerifiedCCSpec.Sem.Match
 import VerifiedCCSpec.Sem.MatchSim
+import VerifiedCCSpec.Sem.Progress
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
 import VerifiedCCSpec.C.Mem
+import VerifiedCCSpec.C.MInv
 import VerifiedCCSpec.C.SmallGaps
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.AbiDomain
@@ -22,6 +24,7 @@ import VerifiedCCSpec.C.EnumFloat
 import VerifiedCCSpec.C.Expr
 import VerifiedCCSpec.C.Atomic
 import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.C.CallSpec
 import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.C.Args
 import VerifiedCCSpec.C.Closed

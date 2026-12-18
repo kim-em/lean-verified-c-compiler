@@ -47,7 +47,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Pro
 
 /-- **The target's step from a combined redex between its load and
 store.** -/
-theorem midStep {fl : Bool} {ps us} (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
+theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hinv : InvAt fl ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
@@ -57,7 +57,7 @@ theorem midStep {fl : Bool} {ps us} (hS : SettingAt fl ps us) {E log i S K a' st
   obtain ⟨n, _, r, n', tail, ⟨Kc, hd, ρ₀, n₀, cs, r₀, n₀', tail₀, hK, rfl, rfl, hH, hctx⟩, hcode, hfull⟩ := hmid
   obtain ⟨i₀, rest, rfl, hic⟩ := hH.head
   obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
-  have hw : MInv m := hinv.sinv.1.1
+  have hw : C.MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
   have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos hH
   have hcfg : (cfg .skip K).1 = rest ++ tail₀ ++ tail := by simp [cfg, flatS, hkf]
