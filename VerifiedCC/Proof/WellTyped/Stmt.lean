@@ -259,7 +259,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
   | .vlaBound .., _, _, _, _, _, _, hc, _, _ | .vlaAlloc .., _, _, _, _, _, _, hc, _, _
   | .vlaFree _, _, _, _, _, _, _, hc, _, _
   | .vmDecl _, _, _, _, _, _, _, hc, _, _ | .vmStatic .., _, _, _, _, _, _, hc, _, _
-  | .asm .., _, _, _, _, _, _, hc, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _ => by
+  | .asm .., _, _, _, _, _, _, hc, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _ | .computedGoto _, _, _, _, _, _, _, hc, _, _ => by
     simp [Slice.checkStmt, reject_ne] at hc
   | .vlaExit .., _, _, _, _, _, _, hc, _, _ => by
     simp only [Slice.checkStmt] at hc

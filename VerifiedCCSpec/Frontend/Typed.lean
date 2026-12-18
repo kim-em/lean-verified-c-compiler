@@ -529,7 +529,7 @@ def caseRanges : Stmt → List (Int × Int)
   | .ite _ t e => caseRanges t ++ caseRanges e
   | .while _ b | .doWhile b _ | .for _ _ b _ => caseRanges b
   | .vlaExit _ j => caseRanges j
-  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null
+  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => []
 
 def caseRangesArr : Array Stmt → List (Int × Int)
@@ -582,7 +582,7 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → Bool
   | .case _ _ s, fl | .default s, fl | .label _ s, fl => stmt X ret s fl
   | .goto _, _ => true
   | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _ | .asm .., _
-  | .pragma _, _ => false
+  | .pragma _, _ | .computedGoto _, _ => false
 
 def stmts (X : Ctx) (ret : QualType) : Array Stmt → (floats : Bool := false) → Bool
   | ⟨ss⟩, fl => stmtList X ret ss fl
@@ -618,7 +618,7 @@ def exprLocals : Expr → List String
 def nodeLocals : ExprNode → List String
   | .var (.local x) => [x]
   | .var (.global _ _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprLocals e
@@ -672,7 +672,7 @@ def stmtScoped (inScope : List String) : Stmt → Bool
   | .case _ _ s | .default s | .label _ s => stmtScoped inScope s
   | .goto _ => true
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
-  | .pragma _ => false
+  | .pragma _ | .computedGoto _ => false
 
 def stmtArrScoped (inScope : List String) : Array Stmt → Bool
   | ⟨ss⟩ => stmtListScoped inScope ss
@@ -718,7 +718,7 @@ def labelNames : Stmt → List String
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => labelNames b
   -- The semantics' jump (`C.seek`) does not enter the statements outside
   -- the slice (`vlaExit` among them), so their labels are none.
-  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null
+  | .expr _ | .init _ _ | .goto _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
   | .pragma _ => []
 
@@ -739,7 +739,7 @@ def gotoNames : Stmt → List String
   | .ite _ t e => gotoNames t ++ gotoNames e
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => gotoNames b
   | .vlaExit _ j => gotoNames j
-  | .expr _ | .init _ _ | .break | .continue | .ret _ | .null
+  | .expr _ | .init _ _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => []
 
 def gotoNamesArr : Array Stmt → List String

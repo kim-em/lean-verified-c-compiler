@@ -864,7 +864,7 @@ it is taken as `register`-like, though none could have been declared
 `register` (6.5.3.2p1). `n`, whose `&n` is kept, is not; `d`, never
 assigned, has its explicit alignment (`_Alignas` of a type name), which
 is checked directly too. Pinned until the frontend keeps the uses
-(lean-c-frontend#285, merged 92db4912; lvcc repin pending). -/
+(lean-c-frontend#285, merged 92db4912; in the pin, `LocalVar.notRegisterable` not yet used). -/
 theorem frontend_regLike_erased2 : True := by
   run_tac do
     match erasedLikes2 with

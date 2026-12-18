@@ -127,7 +127,7 @@ C source, one trusts:
   (lean-c-frontend), and the external preprocessor when it is used;
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
   under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
-  frontend's probe fails, `cpp.probe`). At lean-c-frontend `f8a2f9da`,
+  frontend's probe fails, `cpp.probe`). At lean-c-frontend `92db4912`,
   in both preprocessor modes, the probe writes the directory: it
   rewrites each bundled header whose text differs
   (`Headers.materialiseIn`) and refuses the run if any other entry is

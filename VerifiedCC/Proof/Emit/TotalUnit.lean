@@ -409,8 +409,8 @@ open Proof.Lower.SliceCheck (rej_append isEmpty_append) in
 theorem slice_align_le {g : GlobalVar} (h : (Slice.checkGlobal g).rejections.isEmpty = true) : g.align ≤ 16 := by
   unfold Slice.checkGlobal at h
   simp only [rej_append, isEmpty_append] at h
-  have h1 := h.1.1.1.1.1
-  have h2 := h.1.1.1.1.2
+  have h1 := h.1.1.1.1.1.1.1
+  have h2 := h.1.1.1.1.1.1.2
   unfold Slice.checkObjTy at h1
   unfold Slice.checkAlign at h2
   cases ho : Slice.QualType.object? g.type with
@@ -441,7 +441,7 @@ theorem slice_align_le {g : GlobalVar} (h : (Slice.checkGlobal g).rejections.isE
     · exact nomatch h2
 
 theorem itemLen_size : ∀ d : DataItem, DataItem.size d = Bounds.itemLen d
-  | .zeros _ | .int _ _ | .float32 _ | .float64 _ | .float80 _ | .float128 _ | .addr _ _ => rfl
+  | .zeros _ | .int _ _ | .float32 _ | .float64 _ | .float80 _ | .float128 _ | .addr _ _ | .labelAddr _ _ => rfl
 
 /-- The objects of the selected unit that it defines: lowered from object
 definitions of the source, with their initialisers, or a string literal's
