@@ -830,15 +830,17 @@ for Kim's review.
    the driver's recognition of frozen records for the checked link path,
    and the rejection tests; checker evidence only, no theorem
    instantiation.
-7. **The loaded-call fixture** (section 7), where `toImage` is
-   instantiated with the checker's evidence.
+7. **The handoff and the loaded-call fixture** (section 7), split as
+   section 10 describes: 7a, the checker-to-`LinkedFrom` handoff, needs
+   only 6; 7b, the fixture where `toImage` is instantiated with the
+   checker's evidence, needs PRs 1–4.
 8. **Origins** (a later migration, not part of the split's
    completion), after the later repin to the frontend commit that
    completes milestone 16: the `origins` intake kind and origin-aware
    frozen compile and replay, replacing the interim classification
    (verified_extern's milestone 8 needs it).
 
-PRs 1–4 and 5–6 are independent chains; 7 needs both; 8 needs 5–6 and
+PRs 1–4 and 5–6 are independent chains; 7a needs 5–6 and 7b needs both; 8 needs 5–6 and
 the later repin.
 
 ## 10. Open for the implementing PRs (deferred to implementation)

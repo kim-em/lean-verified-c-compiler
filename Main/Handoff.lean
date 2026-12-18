@@ -119,19 +119,20 @@ theorem compileObj_vols {o : Compile.Opts} {p : LeanCFrontend.Ast.Program} {obj 
     obtain ⟨lc, -, -, -, -, -, -, he⟩ := Compile.compileUnit_ok.mp hc
     exact Proof.Emit.emit_vols he
 
-/-- The checker's units of the compiled objects `objs`, named `names`. -/
+/-- The checker's units of the compiled objects `objs`, named `names`
+(`List.zip`: give as many names as objects, or the extra ones are dropped). -/
 def unitsOf (names : List String) (objs : List Object) : List CompiledUnit :=
   (names.zip objs).map fun x => unitOf x.1 x.2
 
-/-- **Placed components as `LinkedFrom`**: the common part of
-`linkedFrom_of_placed` and `linkedFrom_of_placed_at`.  (docs/design/IMAGE-CHECK.md,
-section 7): when the units the check placed are those of the objects the
-statements' compiler gives (`compileObj`), `place` placed each
-(`ImageCheck.model`'s `units.mapM (place …)`), the placed pieces are
-aligned (`alignErrors`, which `model` checks), and the placed components
-followed by a foreign one link to `L` (`model_link`), then `L` is a
-`Main.LinkedFrom compileObj` link of those units, at the placed bases,
-with that foreign component. -/
+/-- **Components as `LinkedFrom`**: the common part of
+`linkedFrom_of_placed` and the biased half of `linkedFrom_of_check`
+(docs/design/IMAGE-CHECK.md, section 7): when the objects `objs` are those
+the statements' compiler gives (`compileObj`), there are as many names and
+components as objects, each component is its object's at that
+component's bases, each base meets its section's alignment, the foreign
+components are foreign, and the components followed by the foreign ones
+link to `L`, then `L` is a `Main.LinkedFrom compileObj` link of those
+units, at the components' bases, with those foreign components. -/
 theorem linkedFrom_of_components
     {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {objs : List Object}
     (hobjs : units.mapM (fun u => Compile.compileObj u.1 u.2) = .ok objs)
@@ -244,9 +245,11 @@ gives for `units` (`unitsOf`, the checker's units of them) gives the
 model `L` of the file, with the components it placed (`ours`) and its
 foreign component `fc`, such that `L` is a `Main.LinkedFrom compileObj`
 link of `units` at the placed bases with `fc`; and, for a PIE, at every
-bias `β` that `Elf.File.BiasOk` admits, `L.rebase β` (the program as the
-kernel loads it, `PieTransfer.AtBias`) is one at the bases moved by `β`,
-with `fc` moved by `β`. -/
+bias `β` that `Elf.File.BiasOk` admits, the model moved by `β`
+(`L.rebase β`, which `PieTransfer.AtBias` relates to the image after the
+loader's relocation, under docs/TRUST.md's loader premises) is one at the
+bases moved by `β`, with `fc` moved by `β`.  It also returns the placement
+(`ours` is `place`'s components of the units) and the foreign link. -/
 theorem linkedFrom_of_check {b : ByteArray} {listing : String}
     {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {objs : List Object}
     (hobjs : units.mapM (fun u => Compile.compileObj u.1 u.2) = .ok objs)
@@ -255,6 +258,8 @@ theorem linkedFrom_of_check {b : ByteArray} {listing : String}
     {protos : List (Label × Nat)} (h : checkFile b listing (unitsOf names objs) foreign envRet start iface protos = []) :
     ∃ f R L ours fc, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧
       model f R (unitsOf names objs) foreign envRet = .ok ([], L) ∧
+      (unitsOf names objs).mapM (place f.sections f.definedSymbols) = .ok ours ∧
+      fc.foreign = true ∧ link (ours ++ [fc]) envRet = .ok L ∧
       Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) [fc] envRet L ∧
       (f.isPie = true → ∀ β, f.BiasOk β →
         PieTransfer.AtBias f R L (unitsOf names objs) ours fc envRet start iface β ∧
@@ -262,7 +267,7 @@ theorem linkedFrom_of_check {b : ByteArray} {listing : String}
           [fc.rebase β] envRet (L.rebase β)) := by
   obtain ⟨f, R, L, ours, fc, hp, hr, hm, hu, hfc, hl, hat⟩ := PieTransfer.checkFile_nil_at h
   have hal := PieTransfer.model_alignErrors hm hu
-  refine ⟨f, R, L, ours, fc, hp, hr, hm, linkedFrom_of_placed hobjs hn hu hal hfc hl, fun hpi β hβ => ⟨hat hpi β hβ, ?_⟩⟩
+  refine ⟨f, R, L, ours, fc, hp, hr, hm, hu, hfc, hl, linkedFrom_of_placed hobjs hn hu hal hfc hl, fun hpi β hβ => ⟨hat hpi β hβ, ?_⟩⟩
   have A := hat hpi β hβ
   obtain ⟨hlo, hco⟩ := mapM_getElem hobjs
   obtain ⟨hlu, hpu⟩ := mapM_getElem hu
@@ -292,11 +297,12 @@ theorem linkedFrom_of_check {b : ByteArray} {listing : String}
     simp only [List.map_append, List.map_cons, List.map_nil] at this
     exact this
 
-/-- **`LinkedFrom` moved by a load bias**: a `LinkedFrom` link that fits
-below `2 ^ 47` when moved by `β` (`PieTransfer.Rebase.Fits`), with `β` a
-multiple of every section's alignment, is one at the bases moved by `β`,
-with the foreign components moved by `β`, of the program moved by `β`
-(`Linked.rebase`, the program as the kernel loads a PIE at bias `β`). -/
+/-- **`LinkedFrom` moved by a load bias**: a `LinkedFrom` link each of
+whose pieces, moved by `β`, ends (exclusive) at most at `2 ^ 47`
+(`PieTransfer.Rebase.Fits`), with `β` a multiple of every section's
+alignment, is one at the bases moved by `β`, with the foreign components
+moved by `β`, of the model moved by `β` (`Linked.rebase`; a statement
+about models only, with no ELF file). -/
 theorem linkedFrom_rebase {compile : Main.Compiler} {units : List (Compile.Opts × LeanCFrontend.Ast.Program)}
     {bases : List (List Nat)} {fcs : List Component} {envRet : Label} {L : Linked} {β : Nat}
     (h : Main.LinkedFrom compile units bases fcs envRet L) (hfits : PieTransfer.Rebase.Fits β L)

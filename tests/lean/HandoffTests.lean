@@ -36,7 +36,8 @@ theorem unitOfObj_eq (n : String) (o : Backend.X64.Obj) :
 /-- The bias. -/
 def β : Nat := 0x200000
 
-/-- **The compiled link at the bias `0x200000`**: from the compiler's
+/-- **The compiled link at the bias `0x200000`** (coverage of
+`linkedFrom_rebase`, not of `linkedFrom_of_check`): from the compiler's
 output (`cc_compiled` checks these facts by evaluation), the link moved
 by `β` is a `LinkedFrom compileObj` link of the unit at `0x601000`, with
 the environment's component moved by `β`. -/

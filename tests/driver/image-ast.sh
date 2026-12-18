@@ -380,11 +380,13 @@ open("app-flip","wb").write(bytes(b))' && chmod +x app-flip || fail "setup: app-
 refused "image: a flipped byte of an initialised object is refused after a successful replay" "ImageError.data" im1.log \
   "$cc" --check-image=app-flip --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json
 
-# --- Another build's record (#293's eighteenth review, P3 3): one whose
-# unit compiles, by this lean-cc, to other assembly than it names (a
-# modified or overridden compiler's) is refused at the replay; one whose
-# replay is the same passes, as docs/LVCC-COMPILE.md states: the build's
-# correspondence with the consumer's definitions is a trusted premise.
+# --- Another build's record (#293's eighteenth review, P3 3), made by
+# editing this build's: ov1 substitutes the assembly digest (and the
+# producer digest), and is refused at the replay, which compiles the unit
+# to other assembly; ov2 substitutes only the producer digest, and passes,
+# since the replay, not the producer, decides.  The trusted premise
+# (docs/LVCC-COMPILE.md) is the replaying checker's correspondence with
+# the consumer's definitions.
 tamper b.o.vcc.json ov1.json 'r["object"]["asmSha256"]="0"*64; r["producer"]["executableSha256"]="a"*64'
 refused "build: another build's record whose unit replays to other assembly is refused at the replay" \
   "compiles to other assembly than the record names" ov1.log \
