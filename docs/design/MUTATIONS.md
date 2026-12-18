@@ -6471,7 +6471,7 @@ mutants break `h_total` or `g_diverges` there first, which
 every named test be reached. Its tests are:
 
 * a call with a callback (`int p() { asm ("nop"); return 7; }`, whose
-  block calls `q` back, which returns 8; of the block's labelled
+  block's contract admits a callback of `q`, which returns 8; of the block's labelled
   responses the environment allows only those and an `exit` before the
   callback), called after an earlier call and with an output operation:
   `pq_nested` proves its `CallInTotal` for a specification whose `post`

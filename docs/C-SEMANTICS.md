@@ -10181,8 +10181,8 @@ at entry (`pU_callInUB`);
 `startup_needs_ok` assumes the startup checks (`StartupOK`).
 `SemTestsCallSpecCb.lean` has callbacks and environment turns, and
 imports only the shared fixtures (`SemTestsCallSpecBase.lean`):
-`pq_nested` proves `int p() { asm ("nop"); return 7; }`, whose block
-calls `q` back, which returns 8, totally correct, called after an
+`pq_nested` proves `int p() { asm ("nop"); return 7; }`, whose block's
+contract admits a callback of `q`, which returns 8, totally correct, called after an
 earlier call and with an output operation: its `post` holds only of the
 invocation's own return, its `ends` and `trap` only of the block's
 `exit` and traps with that entry and trace, and the block may idle for

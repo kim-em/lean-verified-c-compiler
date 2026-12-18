@@ -128,8 +128,8 @@ no internal frame on top, in a link for the x86-64 target, from a
 function that returns `int` and is not `_Noreturn`, given that the
 sharing closure has an outcome). -/
 
-/-- A state with no step: undefined behaviour, a contract violation, the
-end of the process or a trap. -/
+/-- Undefined behaviour, a contract violation, the end of the process or
+a trap: states with no step (not every state with no step is one). -/
 def Dead : State → Prop
   | .wrong | .envWrong | .trapped | .halted => True
   | _ => False
@@ -142,8 +142,8 @@ theorem dead_star {L E} {c t c'} (h : Star (openLTS L E) c t c') (hd : Dead c.1)
   | refl => exact ⟨rfl, rfl⟩
   | step h' _ => exact (dead_no_step hd h'.1).elim
 
-/-- A state with no step that is no undefined behaviour: a contract
-violation, the end of the process or a trap. -/
+/-- A contract violation, the end of the process or a trap: `Dead`
+without undefined behaviour. -/
 def Ended : State → Prop
   | .envWrong | .trapped | .halted => True
   | _ => False
@@ -270,8 +270,9 @@ theorem revealMore_placed {m m₀} (hp : m.AllPlaced) (h : Mem.RevealMore m m₀
 /-! ### A nested callback
 
 `int p() { asm ("nop"); return 7; }` and `int q() { return 8; }`, both
-shared. During `p`'s block the environment calls `q` back, which returns
-8, and then ends the block, and `p` returns 7. Of the block's labelled
+shared. During `p`'s block the environment (the block's contract, not
+the `nop` template, which the model leaves to the environment) calls `q`
+back, which returns 8, and then ends the block, and `p` returns 7. Of the block's labelled
 responses, the environment `cbE` allows only those, and an `exit` before
 the callback (its response check sees what has happened during the
 block); the block may also idle or trap. `p` is called after `pqLog`,
@@ -346,9 +347,10 @@ theorem pq_target {fa u d body} (h : CallInTarget LPQ pqMem fa u d body) :
     rw [h'] at hdef; cases hdef; exact .inr ⟨rfl, rfl, rfl, rfl⟩
   · cases hk
 
-/-- The contract of the block. Its labelled responses: a callback of
-`q` or an `exit` with status 0 first, and the block's end once `q` has
-returned 8. Its silent ones, which `allowed` does not check, stay
+/-- The contract of the block. The labelled responses it admits: a
+callback of `q` or an `exit` with status 0 first, and the block's end
+once `q` has returned 8; any other well-formed response is a violation
+(`Step.asmBad`, `Step.envBad`, to `.envWrong`). Its silent ones, which `allowed` does not check, stay
 possible: idling (`Step.asmIdle`) and a trap (`Step.asmTrap`, which the
 default `trap` allows). -/
 def cbAsm : AsmContract where
@@ -1365,9 +1367,10 @@ def wLog : Nat → List Event
   | 0 => [hCall]
   | k + 1 => wLog k ++ (wL (k % 6)).toList
 
-/-- An environment whose `asm` blocks have one labelled response, their
-end with no outputs or operations, so no callback can add a divergence
-of its own; the silent ones stay possible (idling, `Step.asmIdle`, which
+/-- An environment whose `asm` blocks admit one labelled response, their
+end with no outputs or operations (any other well-formed response is a
+violation, to `.envWrong`), so no callback can add a divergence of its
+own; the silent ones stay possible (idling, `Step.asmIdle`, which
 the progress premise excuses, and a trap, `Step.asmTrap`). -/
 def wE : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ ev => ev = .asmRet [] [] none } }
 
@@ -1395,9 +1398,9 @@ def wLoop : InfExec (openLTS LW wE) (wS 0, [hCall]) where
 /-- **Fresh operations at a reused depth are not excused**
 (`CallInTotal.total`): `w`'s loop makes infinitely many turns at depth 1,
 but each operation ends and the depth drops to 0 before the next one
-starts, so the environment makes progress, and `w` diverges (C17
-6.8.5p6: the loop's controlling expression is a constant, so it may not
-be assumed to terminate). In `wE` the blocks cannot call back, so the
+starts, so the environment makes progress, and `w` diverges in the
+execution where each block returns (C17 6.8.5p6 supplies no termination
+assumption: the loop's controlling expression is a constant). In `wE` the blocks cannot call back, so the
 divergence is this loop's alone. -/
 theorem w_loops_rejected : ¬ CallInTotal LW wE anySpec [] (fnMem "w") [] 64 [] [] := by
   intro hT
