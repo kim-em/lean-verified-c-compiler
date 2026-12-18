@@ -10976,14 +10976,15 @@ profile refusal):
   refuses does; the pointer's target is not visible to a syntactic
   check. Under the project's whole-object reading of 7.24.2.1p2 (the
   copy bounded by the enclosing structure, as for the guard above),
-  `Red.memcpy` reduces the copy, given a writable destination, valid,
-  disjoint ranges and `words` holding integer bytes (a copied pointer's
-  eight fragments, of one pointer and in order, would carry through and
-  reload whole, `Mem.wholePtr`, `Mem.Decode.ptrWhole`),
-  and the copy is defined where, besides, neither range touches a
-  volatile object (`RedUB.volCopy`; a `const` destination is undefined
-  too, 6.7.3p6); the gap is a later
-  relational comparison of reloads of `s.p` that are distinct
+  `Red.memcpy` reduces the copy under its own premises, and the copy is
+  defined where, besides, neither range touches a volatile object
+  (`RedUB.volCopy`; in C17 a destination object defined with a
+  `const`-qualified type is undefined too, 6.7.3p6, while the model
+  checks only that the destination block is writable, *Builtins*). With
+  `words` holding integer bytes, `s.p` then reloads by reconstruction
+  (a copied pointer's eight fragments, of one pointer and in order,
+  would instead reload whole, `Mem.wholePtr`, `Mem.Decode.ptrWhole`),
+  and the gap is a later relational comparison of reloads of `s.p` that are distinct
   unresolved ambiguous pointers sharing a candidate under which it is
   defined (*Byte, member and union views through converted pointers*,
   #440). A refusal at the copy site would have to reject copies
@@ -11094,7 +11095,7 @@ profile refusal):
   pointers, and one ambiguity against a block pointer is related: an
   intact `&B[0]` against a reconstructed `B + N`, `.blk B 0` against
   `.amb B C j`, by `SameObj.firstAmb`, and a reconstructed `&B[0]`
-  against an intact `B + N`, `.amb A B i` against `.blk B N`, by
+  against an intact `B + N`, `.amb A B i` against `.blk B (m.blockSize B)`, by
   `SameObj.ambSecond`, with the reverse orders by `ambFirst` and
   `secondAmb`), the reloads are ambiguities between `A` and `B` and between
   `B` and `C`; only `B` makes `<` on them defined, and it has no rule
@@ -11113,8 +11114,8 @@ profile refusal):
   the two identifiers choose alike, so that later accesses through
   either agree with one interpretation, as one identifier does under
   `ambSame`). The
-  control: two loads of a pointer whose fragments are intact keep its
-  identifier (`Mem.Decode.ptrWhole`), and `ambSame` relates them
+  control: two loads of the intact fragments of an ambiguous pointer
+  keep that pointer and its identifier (`Mem.Decode.ptrWhole`), and `ambSame` relates them
   (`whole_amb_control`).
 
   Two forms this entry listed before are not less defined than C17:
@@ -11172,7 +11173,8 @@ profile refusal):
     the outcome follows the upper candidate of the ambiguity chosen:
     `(y, x)` and `(z, x)` read `x` and record it, while `(y, z)` has no
     access
-    (`Mem.Resolve.amb` needs the upper block to hold the 4 bytes; the
+    (`Mem.Resolve.amb` needs the upper block to hold the requested
+    bytes, 4 for the `int` fixture; the
     lower one-past interpretation cannot be dereferenced, 6.5.3.2p4,
     6.5.6p8). A store into `p` of a byte that was not read
     from the fragment, `v[7] = 0` (the same value), or a

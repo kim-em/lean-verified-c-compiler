@@ -605,7 +605,8 @@ theorem char_read_unrevealed_every (b : BlockId) (off : Nat) (m' : Mem) (v : Val
 
 /-! ### A store with no read -/
 
-/-- With `x` unexposed, no object is a candidate of any address. -/
+/-- In `pm` with `x` unexposed, neither of its two blocks is a candidate
+of any address. -/
 theorem no_cand (c : Nat → AByte) (v : Nat) (b : BlockId) (blk : Block) (a : Nat) :
     ¬ Mem.Cand (pm (xBlk false) c) v b blk a := by
   rintro ⟨hb, -, -, hx, ha, -⟩
@@ -842,8 +843,9 @@ theorem ptrInts_amb_fresh {m m' : Mem} {bs : List AByte} {b₁ b₂ i : Nat}
   | ptrIndet => cases hv
   | indet hc => exact absurd rfl hc
 
-/-- A load of `p` at the boundary is the ambiguity between `y` (one past
-its end) and `x` (its start), with the next identifier. -/
+/-- A load of `p` whose bytes reconstruct the boundary address is the
+ambiguity between `y` (one past its end) and `x` (its start), with the
+next identifier. -/
 theorem boundary_load (n : Nat) (c : Nat → AByte)
     (hr : Mem.RevealFrags (qm true n c) (Mem.getBytes (pBlk c) 0 8) (qm true n c))
     (hi : Mem.intBytes (qm true n c) (Mem.getBytes (pBlk c) 0 8) = some [0, 0x10, 0, 0, 0, 0, 0, 0])
@@ -883,8 +885,8 @@ theorem sameObj_distinct_amb_none (m m' : Mem) (b₁ b₂ i j : Nat) (hij : i �
 
 /-- Nor are two ambiguities that share only one candidate, in either
 order: `.amb a b i` and `.amb b c j` (what two reconstructed loads of
-pointers to the start and to the end of `b` give, for three adjacent
-objects `a`, `b`, `c`; the statement takes the two values as given). -/
+pointers to the start of `b` and one past its end give, for three
+adjacent live, exposed objects `a`, `b`, `c`; the statement takes the two values as given). -/
 theorem sameObj_shared_amb_none (m m' : Mem) (a b c i j : Nat) (hab : a ≠ b) (bk : BlockId) (o₁ o₂ : Nat) :
     ¬ Mem.SameObj m (.amb a b i) (.amb b c j) m' bk o₁ o₂ ∧
       ¬ Mem.SameObj m (.amb b c j) (.amb a b i) m' bk o₁ o₂ := by
