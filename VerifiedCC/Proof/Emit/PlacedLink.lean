@@ -967,10 +967,6 @@ structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases
     ∀ x, b ≤ x → x < b + n →
       ((L.toImage st).codeLo ≤ x ∧ x < (L.toImage st).codeHi) ∨ Open.InRanges (Open.image L st F).visible x ∨
         ((L.toImage st).guardLo ≤ x ∧ x < (L.toImage st).top)
-  /-- The open process has no volatile access (milestone 4): no unit
-lists one (`Link.Component.vols`), and no object has a volatile part
-(`IfaceMx.noVol`). -/
-  noVol : NoVol (Open.image L st F)
 
 theorem mem_layoutFrom : ∀ (ps : List Link.Piece) (pos : Nat) (c : Link.SDir), c ∈ Link.Linked.layoutFrom pos ps →
     (∃ p ∈ ps, c ∈ p.dirs) ∨ 0 < c.size ∧ ∃ n, c = Link.blank n
@@ -1036,7 +1032,7 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
       ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)))[m]? = some c →
         ∀ i, c.directive = .instr i →
         InstrAt E.I.base (E.pl.entry u fi + m) i ∧
-        (∀ g sig, E.I.ext g = some sig → E.I.base.addr g ≠ some (E.I.base.exe.addrOf (E.pl.entry u fi + m))) ∧
+        Open.OurCode E.I (E.I.base.exe.addrOf (E.pl.entry u fi + m)) ∧
         ¬ Open.InRanges E.I.foreignCode (E.I.base.exe.addrOf (E.pl.entry u fi + m)).toBitVec.toNat := by
   intro E u un fi f hu hf m c hc i hi
   have hent : E.pl.entry u fi = entryOf L os ms al u fi := rfl
@@ -1065,8 +1061,14 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     rw [ha, ha', hat, hat']; omega
   · intro hint
     exact hnoint _ (hld.link.loaded.boundary.stub _ hint)
-  · intro g sig hext haddr
-    exact hnoint _ (hld.boundary.extStub g sig _ hext haddr)
+  · refine ⟨(p.base, p.hi), ?_, ?_, ?_⟩
+    · simp only [E, ctxOf, Open.image, Open.ourTextOf, List.mem_map, List.mem_filter, Bool.and_eq_true,
+        Bool.not_eq_true', beq_iff_eq]
+      exact ⟨p, ⟨hp, hpf, hpk⟩, rfl⟩
+    · show p.base ≤ (L.exe.addrOf _).toBitVec.toNat
+      rw [ha, hat]; omega
+    · show (L.exe.addrOf _).toBitVec.toNat < p.hi
+      rw [ha, hat]; omega
   · rintro ⟨r, hr, hr1, hr2⟩
     simp only [E, ctxOf, Open.image, List.mem_map, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hr
     obtain ⟨q, ⟨hq, hqf, -⟩, rfl⟩ := hr
@@ -1094,7 +1096,6 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) :
     Placed (ctxOf os ms al objs L st F (placementOf L os ms al)) where
   good := exeGood hld.link hS
-  noVol := hg.noVol
   func u un fi f hu hf :=
     placedAt_of_funcAt (st := st) (entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hcov hu hf)) hu hf
   plain := placedPlain he hl hb hL hld hg hcov hS
@@ -1213,10 +1214,9 @@ theorem placed_sub {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : M
     rcases hP.kinds u un fi f hu hf _ c hc' with ⟨i, hdc⟩ | hz
     · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf _ c hc' i hdc
       rw [← Nat.add_assoc] at hat hext hfor
-      refine .inl ⟨i, hdc, hat, ?_, hP.noVol⟩
-      rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
-      · exact hext g sig hg ha
-      · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra
+      refine .inl ⟨i, hdc, hat, hext, ?_⟩
+      rintro ⟨sv, ra, ctl', rfl, hra⟩
+      exact instr_ne_foreignRet hat hfor (henv sv ra ctl' rfl) hra
     · exact .inr hz
 
 /-- **`TrampPlaced`** for the link's placement. -/

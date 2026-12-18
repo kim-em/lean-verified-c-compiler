@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Instr
+import VerifiedCC.IR.Instr.LoadV
 import VerifiedCC.IR.Expr.Sem
 
 /-!
@@ -17,7 +18,7 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 | instruction | C semantics |
 |---|---|
 | `set` | the operators of `Expr.eval` (`C.intArith`, `C.intUnary`, `C.convInt`, comparisons) |
-| `load` | `Mem.Load` (`Red.load`) |
+| `load` | `Mem.Load`, `Mem.LoadV` (`Red.load`) |
 | `store` | `Mem.Store` (`Red.assign`) |
 | `init` | `Mem.Initialise` (`Step.initV`) |
 | `ptrAdd` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.ptrAdd`; `Red.member` for a member's address) |
@@ -46,6 +47,13 @@ namespace VerifiedCC.IR
 
 open VerifiedCC.C
 
+/-- The read of a `load` (`Instr.load`): a character read
+(`Mem.LoadV`, which may pick an indeterminate (currently `.undef`) byte, `Mem.LoadChar`) when
+flagged, `Mem.Load` otherwise. -/
+def LoadAt : Bool → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
+  | true => Mem.LoadV
+  | false => Mem.Load
+
 /-- One step of an instruction other than a call, in context `X`, with
 temporaries `ρ` and memory `m`: the temporaries and the memory after
 it. -/
@@ -53,11 +61,15 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   /-- `x := e` (the operators of `Expr.eval`). -/
   | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X ρ = some v →
       InstrStep X ρ (.set x e) m (ρ.set ⟨_, x⟩ v) m
-  /-- `x := *p` (C11 6.3.2.1p2, 6.5.3.2p4; `Mem.Load`): undefined for a
-  dead object, out of bounds, misaligned, empty provenance, a `_Bool`
-  holding neither 0 nor 1. -/
-  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al m q b off m' v} : p.eval X ρ = some (.ptr q) →
-      m.Load (Cfg.chunkOf t) al q b off m' v → InstrStep X ρ (.load x p al) m (ρ.set ⟨_, x⟩ v) m'
+  /-- `x := *p` (C11 6.3.2.1p2, 6.5.3.2p4; `Mem.Load`, `Mem.LoadV` for a
+  character read, `LoadAt`): undefined for a dead object, out of bounds,
+  misaligned or with empty provenance. A `_Bool` is loaded with the byte chunk
+  `.int 1 false` (a signed character load uses `.int 1 true`, reading
+  `0xff` as -1), so a `_Bool` load reads its byte as such; the source's check
+  of a `_Bool` holding neither 0 nor 1 is recovered in the simulation
+  (`step_loadBool`). -/
+  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m' v} : p.eval X ρ = some (.ptr q) →
+      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
   /-- `*p := v` (C11 6.5.16.1p2; `Mem.Store`): also undefined for a
   read-only object (6.7.3p6). -/
   | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X ρ = some (.ptr q) →
@@ -195,9 +207,9 @@ C's `localKind`). An object no placement can hold is undefined
 inductive AllocSlots (decls : List SlotDecl) : Slots → Mem → List SlotId → Slots → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots decls σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable)).1 pl) →
-      AllocSlots decls (σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable)).2) (m.alloc d.size d.align d.volatile (.object d.writable)).1 ss σ' m' bs →
-      AllocSlots decls σ m (s :: ss) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 pl) →
+      AllocSlots decls (σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2) (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 ss σ' m' bs →
+      AllocSlots decls σ m (s :: ss) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2 :: bs)
 
 /-- Allocate the parameter slots and initialise them with the arguments,
 one parameter after the other (C11 6.9.1p10, 6.5.2.2p4; `Mem.Initialise`,

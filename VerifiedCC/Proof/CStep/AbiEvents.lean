@@ -18,8 +18,11 @@ three things that only the environment, or no one, produces:
   one either: a response carrying one is impossible (`RetShape`,
   `AsmViolation`), and a permitted one is read (`OfAbiRet`, `OfAbiList`).
   A call in that passes one is the environment's violation.
-* `Event.forbidden`, the source side of a forbidden target access. No step
-  makes it, so no trace of the source has it.
+* `Event.forbidden`, the source side of a forbidden target access. No
+  step from a state whose pending events are the units' (`EmitsOK`)
+  makes it, so no trace of the source from its initial states has it (a
+  step from a `State.emit` holding a pending `forbidden`, which no
+  execution from startup reaches, would).
 * `Event.callInUncovered`, a call in to a definition outside the ABI
   relation's domain. Only `Step.envBad` makes it, and the execution ends
   there, in `.envWrong`.

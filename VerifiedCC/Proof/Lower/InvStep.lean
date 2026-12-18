@@ -70,6 +70,12 @@ theorem objPos_load {m m' : Mem} {c al p b off v} (h : m.Load c al p b off m' v)
   cases h with
   | mk _ _ hd => exact objPos_decode hd (objPos_commit hp _ _)
 
+theorem objPos_loadV {m m' : Mem} {c al p b off v} (h : m.LoadV c al p b off m' v) (hp : ObjPos m) : ObjPos m' := by
+  rcases loadV_cases h with ⟨h, -⟩ | ⟨_, _, _, _, rfl, hl, hb, -, hu, rfl, -⟩
+  · exact objPos_load h hp
+  · obtain ⟨-, hb₀⟩ := pick_mem hl hb hu
+    exact objPos_setBytes (objPos_load hl hp) hb₀ _ _
+
 theorem objPos_store {m m' : Mem} {c al p v b off} (h : m.Store c al p v b off m') (hp : ObjPos m) : ObjPos m' := by
   cases h with
   | mk _ hb _ _ =>
@@ -124,7 +130,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | pendFire hb _ => exact objPos_setBytes hp hb _ _
   | compoundHeld _ _ _ hb _ ih => exact ih (objPos_setBytes hp hb _ _)
   | vmCompoundHeld _ _ hb _ ih => exact ih (objPos_setBytes hp hb _ _)
-  | load _ _ hl => exact objPos_load hl hp
+  | load _ _ hl => exact objPos_loadV hl hp
   | conv hc => exact objPos_conv hc hp
   | convEnumFlt _ _ hc => exact objPos_conv hc hp
   | ptrRel _ _ hs => exact objPos_sameObj hs hp
@@ -139,9 +145,9 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | memcpy _ _ _ _ hb =>
     exact objPos_setBytes (objPos_commit (objPos_commit hp _ _) _ _)
       (by rw [commit_blocks, commit_blocks]; exact hb) _ _
-  | compound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_load hl hp)))
+  | compound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_loadV hl hp)))
   | ptrCompound _ _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
-  | incDec _ _ _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)
+  | incDec _ _ _ _ _ hl _ hs _ => exact objPos_store hs (objPos_loadV hl hp)
   | ptrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
   | vmPtrCompound _ _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
   | vmPtrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
@@ -160,10 +166,10 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | vaArgReg _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commit (objPos_vaListGet hg hp) _ _)) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
-    exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_load hl hp)))
+    exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_loadV hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)
   | intPtrAdd _ _ _ hl _ hc hs _ =>
-    exact objPos_store hs (objPos_conv hc (objPos_commitAdd (objPos_load hl hp) _ _))
+    exact objPos_store hs (objPos_conv hc (objPos_commitAdd (objPos_loadV hl hp) _ _))
   | loadNullptr _ _ hl => exact objPos_load hl hp
   | assignNullptr _ _ _ _ hs _ => exact objPos_store hs hp
   | bfLoad _ _ _ hr => exact objPos_bfRead hr (objPos_commit hp _ _)
@@ -192,7 +198,7 @@ theorem objPos_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : A
     ObjPos m' := by
   induction h with
   | nil => exact hp
-  | cons hlv hsz _ _ ih => exact ih hpos (objPos_alloc hp (hpos _ _ hlv _ hsz))
+  | cons hlv hsz _ _ ih => exact ih hpos (objPos_alloc (rl := regLikeIn _ _) hp (hpos _ _ hlv _ hsz))
 
 end
 

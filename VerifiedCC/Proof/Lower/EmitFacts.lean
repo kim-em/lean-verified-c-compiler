@@ -86,7 +86,7 @@ end
 callee) satisfies `G`. -/
 def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .set _ e => ESyms G e
-  | .load _ p _ => ESyms G p
+  | .load _ p _ _ => ESyms G p
   | .store p v _ => ESyms G p ∧ ESyms G v
   | .init p v _ => ESyms G p ∧ ESyms G v
   | .ptrAdd _ p k _ _ => ESyms G p ∧ ESyms G k

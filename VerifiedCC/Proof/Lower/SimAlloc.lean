@@ -38,7 +38,8 @@ def SlotsOK (T : Target) (cs : Array Composite) (slotOf : String → Option Slot
   (∀ x y s, slotOf x = some s → slotOf y = some s → x = y) ∧
   ∀ x s lv, slotOf x = some s → a.localVar x = some lv →
     ∃ d, slotDecl decls s = some d ∧ C.objSize T cs lv.type.ty = some d.size ∧ d.align = C.localAlign T cs lv ∧
-      C.localKind lv.type = .object d.writable ∧ C.volRanges T cs d.size lv.type = d.volatile
+      C.localKind lv.type = .object d.writable ∧ C.volRanges T cs d.size lv.type = d.volatile ∧
+      d.regLike = C.regLikeIn a.body lv
 
 theorem SlotsOK.bind {T cs slotOf decls} {a : C.Act} (h : SlotsOK T cs slotOf decls a) (x : String)
     (b : Spike.BlockId) : SlotsOK T cs slotOf decls (a.bind x b) := h
@@ -73,17 +74,17 @@ theorem allocSlots_allocLocals {L : C.Linked} {slotOf : String → Option SlotId
       simp only [List.map_cons, List.cons.injEq] at hx
       obtain ⟨hs, hx⟩ := hx
       obtain ⟨lv, hlvx⟩ := hlv x (by simp)
-      obtain ⟨d, hd, hsz, hal, hkd, hvd⟩ := hok.2 x s lv hs hlvx
+      obtain ⟨d, hd, hsz, hal, hkd, hvd, hrl⟩ := hok.2 x s lv hs hlvx
       cases h with
       | cons hd' hpl h =>
         rw [hd] at hd'; cases hd'
-        have hr' := hr.bind hok.1 hs (m.alloc d.size d.align d.volatile (.object d.writable)).2
-        obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := allocSlots_allocLocals (xs := xs) (a := a.bind x (m.alloc d.size d.align d.volatile (.object d.writable)).2)
+        have hr' := hr.bind hok.1 hs (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2
+        obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := allocSlots_allocLocals (xs := xs) (a := a.bind x (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2)
           (hok.bind _ _) hr' hx (fun y hy => hlv y (by simp [hy])) h
         refine ⟨a', ?_, hr'', hfn, hb, hu⟩
-        have := C.AllocLocals.cons (L := L) (xs := xs) (a := a) (m := m) hlvx hsz (by rw [hkd, hvd, ← hal]; exact hpl)
-          (by rw [hkd, hvd, ← hal]; exact ha)
-        rw [hkd, hvd, ← hal] at this; exact this
+        have := C.AllocLocals.cons (L := L) (xs := xs) (a := a) (m := m) hlvx hsz (by rw [hkd, hvd, ← hal, ← hrl]; exact hpl)
+          (by rw [hkd, hvd, ← hal, ← hrl]; exact ha)
+        rw [hkd, hvd, ← hal, ← hrl] at this; exact this
 
 /-- Conversely, the C block's allocation is the lowered `scope`'s (for a
 `scope` with no allocation, the C block has none either: both are
@@ -102,10 +103,10 @@ theorem allocLocals_allocSlots {L : C.Linked} {slotOf : String → Option SlotId
     | cons s ss =>
       simp only [List.map_cons, List.cons.injEq] at hx
       obtain ⟨hs, hx⟩ := hx
-      obtain ⟨d, hd, hsz', hal, hkd, hvd⟩ := hok.2 x s lv hs hlv
+      obtain ⟨d, hd, hsz', hal, hkd, hvd, hrl⟩ := hok.2 x s lv hs hlv
       rw [hsz] at hsz'; cases hsz'
-      rw [hkd, hvd, ← hal] at hpl ih ⊢
-      obtain ⟨σ', h'⟩ := ih (σ := σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable)).2) (hok.bind _ _) hx
+      rw [hkd, hvd, ← hal, ← hrl] at hpl ih ⊢
+      obtain ⟨σ', h'⟩ := ih (σ := σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2) (hok.bind _ _) hx
       exact ⟨σ', .cons hd hpl h'⟩
 
 /-- The C block's objects have sizes, as `C.Step.blockUB` asks. -/
@@ -174,27 +175,28 @@ theorem findIdx?_getElem {α : Type} {p : α → Bool} :
       obtain ⟨j, hj, rfl⟩ := h
       simpa using findIdx?_getElem hj
 
-theorem zipIdx_slotDecl {T : Target} {cs : Array Composite} {g : LocalVar × Nat → Except CompileError SlotDecl}
+theorem zipIdx_slotDecl {T : Target} {cs : Array Composite} {body : FunctionBody}
+    {g : LocalVar × Nat → Except CompileError SlotDecl}
     (hg : ∀ v i d, g (v, i) = .ok d → d.id = i ∧ C.objSize T cs v.type.ty = some d.size ∧ d.align = C.localAlign T cs v ∧
-      d.writable = !C.constObj v.type ∧ d.volatile = C.volRanges T cs d.size v.type) :
+      d.writable = !C.constObj v.type ∧ d.volatile = C.volRanges T cs d.size v.type ∧ d.regLike = C.regLikeIn body v) :
     ∀ {l : List LocalVar} {j : Nat} {ds : List SlotDecl}, Pw (fun p d => g p = .ok d) (l.zipIdx j) ds →
     ∀ {i : Nat} {lv : LocalVar}, l[i]? = some lv →
       ∃ d, slotDecl ds (j + i) = some d ∧ C.objSize T cs lv.type.ty = some d.size ∧ d.align = C.localAlign T cs lv ∧
-        d.writable = !C.constObj lv.type ∧ d.volatile = C.volRanges T cs d.size lv.type
+        d.writable = !C.constObj lv.type ∧ d.volatile = C.volRanges T cs d.size lv.type ∧ d.regLike = C.regLikeIn body lv
   | [], _, _, _, _, _, h => by simp at h
   | v :: l, j, ds, hp, i, lv, h => by
     rw [List.zipIdx_cons] at hp
     cases hp with
     | @cons _ d _ ds' hd hp =>
-      obtain ⟨hid, hsz, hal, hw, hv⟩ := hg _ _ _ hd
+      obtain ⟨hid, hsz, hal, hw, hv, hr⟩ := hg _ _ _ hd
       cases i with
       | zero =>
         simp at h; subst h
-        exact ⟨d, by simp [slotDecl, hid], hsz, hal, hw, hv⟩
+        exact ⟨d, by simp [slotDecl, hid], hsz, hal, hw, hv, hr⟩
       | succ i =>
         simp at h
-        obtain ⟨d', hd', h₁, h₂, h₃, h₄⟩ := zipIdx_slotDecl hg hp h
-        refine ⟨d', ?_, h₁, h₂, h₃, h₄⟩
+        obtain ⟨d', hd', h₁, h₂, h₃, h₄, h₅⟩ := zipIdx_slotDecl hg hp h
+        refine ⟨d', ?_, h₁, h₂, h₃, h₄, h₅⟩
         have : ¬ (d.id == j + (i + 1)) = true := by simp [hid]
         simp only [slotDecl, List.find?_cons, this] at hd' ⊢
         rw [show j + (i + 1) = j + 1 + i by omega]; exact hd'
@@ -215,15 +217,15 @@ theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : Fu
   · have hlv' : (funcVars body).find? (·.name == x) = some lv := by
       rw [← ha]; exact hlv
     have hi := findIdx?_find? hx hlv'
-    obtain ⟨d, hd, hsz, hal, hw, hv⟩ := zipIdx_slotDecl (T := T) (cs := P.composites) (fun v i d hd => by
+    obtain ⟨d, hd, hsz, hal, hw, hv, hr⟩ := zipIdx_slotDecl (T := T) (cs := P.composites) (body := body) (fun v i d hd => by
       simp only [bind, Except.bind] at hd
       split at hd
       · cases hd
       · rename_i size hsize
         cases hd
-        exact ⟨rfl, liftOpt_ok hsize, rfl, rfl, rfl⟩) hp hi
+        exact ⟨rfl, liftOpt_ok hsize, rfl, rfl, rfl, rfl⟩) hp hi
     rw [Nat.zero_add] at hd
-    refine ⟨d, hd, hsz, hal, ?_, hv.symm⟩
+    refine ⟨d, hd, hsz, hal, ?_, hv.symm, by rw [hr, ha]⟩
     simp [C.localKind, hw]
 
 end VerifiedCC.Proof.Lower

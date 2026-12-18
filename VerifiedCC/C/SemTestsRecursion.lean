@@ -168,7 +168,7 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
       (.localVar (b := b) (by simp [actOf, Act.bind])))) ?_
     refine Star.step (silent (.exprStep (noConflict_le1 _ (by simp [RExpr.touched, touchedList]))
       (noRet rfl (.kid (i := 1) rfl (.kid (i := 0) rfl .here)))
-      (.load rfl rfl hload (by simp [WriteClash])))) ?_
+      (.load rfl rfl (.ofLoad hload (by simp)) (by simp [WriteClash])))) ?_
     refine Star.step (silent (.exprStep (noConflict_le1 _ (by simp [RExpr.touched, touchedList]))
       (noRet rfl (.kid (i := 1) rfl (.kid (i := 1) rfl .here))) .intConst)) ?_
     refine Star.step (silent (.exprStep (noConflict_le1 _ (by simp [RExpr.touched, touchedList]))

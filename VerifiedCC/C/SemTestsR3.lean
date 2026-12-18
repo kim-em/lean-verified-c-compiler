@@ -419,6 +419,8 @@ theorem compound_placement_ub :
       have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
       rw [this] at hacc; cases hacc
       cases hl with
+      | other _ hl =>
+      cases hl with
       | mk hr hb hd =>
         cases hr with
         | blk hb₀ =>

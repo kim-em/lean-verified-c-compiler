@@ -11,8 +11,8 @@ import VerifiedCC.Proof.Emit.SimCall
 `emit` succeeds only on units that pass `unitChecks`
 (`emit_unitChecks`). From a link of emitted units:
 
-* **at most six parameters** (`paramsLe_of`, `EmitGaps.paramsLe`);
-* **the returns' widths** (`retW_of`, `EntryIface.retW`);
+* **at most six parameters** (`paramsLe_of`, `EntryIface.params6`) and
+  six arguments of a call (`callArgs_of`, `callIndArgs_of`);
 * **no call of an undefined internal function** (`noUndefInternal_of`,
   `CallPlaced.noUndefInternal`);
 * **every directive of the linked program is placeable**
@@ -51,11 +51,6 @@ theorem unitChecks_callArgs {un : Mx.Unit} {ss : List ObjSection} (h : unitCheck
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
   exact h.1.1.1.1.2
 
-theorem unitChecks_decls {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
-    ∀ d ∈ un.decls, d.sig.params.length ≤ argRegs.length := by
-  simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  exact fun d hd => (h.1.1.1.2 d hd).1
-
 /-- Every defined object's alignment is a positive power of two. -/
 theorem unitChecks_globals {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ g ∈ un.globals, ∀ items, g.init = some items → 0 < g.align ∧ 2 ^ Nat.log2 g.align = g.align := by
@@ -89,17 +84,6 @@ theorem paramsLe_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
     ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), ms[u]? = some un → f ∈ un.funcs →
       f.params.length ≤ Backend.X64.argRegs.length :=
   fun _ _ f hu hf => (unitChecks_funcs (unitChecks_of he hl hu) f hf).1
-
-/-- **A return's width is the result's** (`EntryIface.retW`). -/
-theorem retW_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
-    ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), ms[u]? = some un → fn ∈ un.funcs →
-      ∀ (l : IR.Label) (b : Mx.Block) (w' : Bits) (r : Mx.VReg), fn.block l = some b →
-      b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n := by
-  intro u un fn hu hf l b w' r hb ht
-  have h := ((unitChecks_funcs (unitChecks_of he hl hu) fn hf).2 (l, b) (block_mem hb)).2
-  simp only [ht, retWidthOk, beq_iff_eq] at h
-  exact h
 
 theorem mx_funcsOf_mem {P : List Mx.Unit} {u : Nat} {un : Mx.Unit} {fn : Mx.Func} (hu : P[u]? = some un)
     (hf : fn ∈ un.funcs) : (u, fn) ∈ Mx.funcsOf P := by
@@ -139,12 +123,17 @@ theorem callIndArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
   have h := unitChecks_callArgs (unitChecks_of he hl hu') fn hf (l, b) (block_mem hb) _ (List.mem_of_getElem? hk)
   simpa [callArgsOk] using h
 
-/-- **A declared function has at most six parameters**. -/
-theorem declsLe_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
+/-- **A direct call passes at most six arguments** (`callArgsOk`). -/
+theorem callArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
+    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
-    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls →
-      d.sig.params.length ≤ Backend.X64.argRegs.length :=
-  fun _ _ d hu hd => unitChecks_decls (unitChecks_of he hl hu) d hd
+    let E := ctxOf os ms al objs L st F pl
+    ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ Backend.X64.argRegs.length := by
+  intro E u f args ret hc
+  obtain ⟨un, fn, l, b, k, hu, hf, hb, hk⟩ := hc
+  have hu' : ms[u]? = some un := hu
+  have h := unitChecks_callArgs (unitChecks_of he hl hu') fn hf (l, b) (block_mem hb) _ (List.mem_of_getElem? hk)
+  simpa [callArgsOk] using h
 
 /-! ## The linked program's directives -/
 

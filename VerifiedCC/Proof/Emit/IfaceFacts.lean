@@ -3,18 +3,17 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.Assemble
+import VerifiedCC.Proof.Emit.SymFields
 
 /-!
-# The entries from the interface
+# The targets of the units' foreign calls
 
-`EmitGaps.entry` of a link's context from `IfaceMx` (the interface's
-entries are the units' functions, at their labels, with their widths),
-the functions' labels (`FuncLabels`) and the uniqueness of the function
-at an address (`FindByAddr`); `EmitGaps.extDirect` from `IfaceMx`'s
-declarations (`callDecl`, `extDecl`; at most six parameters, emission's
-`unitChecks`, `declsLe_of`) and the boundary's addresses
-(`Open.Boundary.extAddr`); `EmitGaps.extDecl` (`ExtDecl`) from
-`IfaceMx.extDecl`.
+`EmitGaps` of a link's context: a foreign function our units declare
+(`IfaceMx.extDecl`: a name of `F.extNames`) at an address lies, by
+`Open.declsFit` (c), in a foreign `.text` piece that labels it, with a
+function symbol. So its address is outside our code (the link's pieces
+do not overlap) and a foreign function symbol's (`Image.foreignFuns`),
+which `Open.ForeignRet` excludes as a return address (`extTarget_of`).
 -/
 
 namespace VerifiedCC.Proof.Emit
@@ -25,76 +24,85 @@ open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X6
 
 variable {al : Mx.Func → Assignment}
 
-/-- The function the environment calls at the address of a function of
-the units is that function. -/
-def FindByAddr (E : ECtx) : Prop :=
-  ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (a : Nat), E.P[u]? = some un → fn ∈ un.funcs →
-    E.FL.symAddr (Cfg.symOfRef u fn.name) = some a → Mx.findByAddr E.P E.FL a = some (u, fn)
+/-- **A declared foreign function at an address is a call out's target**:
+outside our code, and no return address of the environment's. -/
+theorem extTarget_of {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
+    (hld : Open.LinkLoaded L st F s₀ prof) {g : _root_.Label} (hg : g ∈ F.extNames) {pc : Int64}
+    (hpc : L.addr g = some pc) :
+    ¬ Open.OurCode (Open.image L st F) pc ∧ ∀ ra, Open.ForeignRet (Open.image L st F) ra → pc.toBitVec ≠ ra := by
+  have ha : Open.addrNat L g = some pc.toBitVec.toNat := by simp [Open.addrNat, hpc]
+  obtain ⟨⟨p, hp, hpf, -, hpl, h1, h2⟩, d, hd, hdn, hdf⟩ :=
+    declFun_placed hld.declsFit (List.mem_append_left _ hg) ha
+  have hwf := hld.link.wf
+  refine ⟨?_, fun ra hra heq => ?_⟩
+  · rintro ⟨r, hr, hr1, hr2⟩
+    simp only [Open.image, Open.ourTextOf, List.mem_map, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true',
+      beq_iff_eq] at hr
+    obtain ⟨q, ⟨hq, hqf, -⟩, rfl⟩ := hr
+    simp only at hr1 hr2
+    rcases pairwise_total (wf_sorted hwf) hp hq with rfl | hpq | hqp
+    · rw [hpf] at hqf; cases hqf
+    · have := hpq.1; omega
+    · have := hqp.1
+      have : q.base ≤ q.hi := Nat.le_add_right _ _
+      omega
+  · subst heq
+    rcases hra with ⟨-, hff, -⟩ | ⟨-, hpcs⟩
+    · apply hff
+      simp only [Open.image, Open.foreignFunsOf, List.mem_filterMap, List.mem_filter, Bool.and_eq_true,
+        List.any_eq_true, List.contains_iff_mem]
+      exact ⟨d, ⟨hd, hdf, p, hp, hpf, by rw [hdn]; exact hpl⟩, by rw [hdn]; exact ha⟩
+    · exact hpcs ⟨(p.base, p.hi), List.mem_map.mpr ⟨p, hp, rfl⟩, h1, h2⟩
 
-/-- **`EmitGaps.entry`** of a link's context. -/
-theorem entry_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
-    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hI : IfaceMx os ms F) (hFL : FuncLabels (ctxOf os ms al objs L st F pl))
-    (hU : FindByAddr (ctxOf os ms al objs L st F pl)) :
-    let E := ctxOf os ms al objs L st F pl
-    ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func),
-      (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧
-      E.P[u]? = some un ∧ fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
-      e.sig.args = fn.params.map (fun p => .int p.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n) := by
-  intro E e he'
-  obtain ⟨u, un, fn, hu, hf, hlab, hargs, hret⟩ := hI.entries e he'
-  have hlab' := (hFL u un _ fn hu (getElem?_idxOf hf)).1
-  have hl' : E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) := by
-    rw [hlab]; exact hlab'
-  refine ⟨u, un, fn, fun pc hpc => ?_, hu, hf, hl', hargs, hret⟩
-  apply hU u un fn _ hu hf
-  change ((Emit.symName objs (Cfg.symOfRef u fn.name)).bind fun n => (L.addr n).map (·.toBitVec.toNat)) = _
-  rw [symName_func he hl hu hf, Option.bind_some]
-  have : E.I.base.addr (symLabel (optsOf os u) fn.name) = some pc := hlab ▸ hpc
-  change L.exe.labels.label? _ = _ at this
-  rw [L.addr_eq] at this
-  rw [this]; rfl
+/-- A declared foreign function's label has an address (`declsFit` (c)),
+at which it is a call out's target (`extTarget_of`). -/
+theorem extAt_of {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
+    (hld : Open.LinkLoaded L st F s₀ prof) {g : _root_.Label} (hg : g ∈ F.extNames) :
+    ∃ pc, (L.toImage st).addr g = some pc ∧ ¬ Open.OurCode (Open.image L st F) pc ∧
+      ∀ ra, Open.ForeignRet (Open.image L st F) ra → pc.toBitVec ≠ ra := by
+  obtain ⟨a, ha⟩ := declFun_addr hld.declsFit hg
+  obtain ⟨pc, hpc, -⟩ := addrNat_some ha
+  exact ⟨pc, (L.addr_eq _).trans hpc, extTarget_of hld hg hpc⟩
 
-/-- **`EmitGaps.extDirect`** (`ExtIntercepted.direct`) of a link's
-context: a direct call of an external function no unit defines has a
-declaration of the call's widths (`callDecl`), at most six parameters
-(`declsLe_of`), so the interface intercepts it at those widths
-(`extDecl`), at an address (`Boundary.extAddr`). -/
-theorem extDirect_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
-    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement} {s₀ : MachineState}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hld : Open.LinkLoaded L st F s₀ prof) (hI : IfaceMx os ms F) :
+section gaps
+
+variable {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked} {st : Link.Linked.Stack}
+  {F : Open.Iface} {pl : Placement} {s₀ : MachineState}
+
+/-- **`EmitGaps.extDirect`** of a link's context: a direct call of an
+external function no unit defines has a declaration (`callDecl`), which
+the interface lists (`extDecl`). -/
+theorem extDirect_of (hld : Open.LinkLoaded L st F s₀ prof) (hI : IfaceMx os ms F) :
     let E := ctxOf os ms al objs L st F pl
     ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
-      E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧ args.length ≤ 6 ∧
-        ∃ pc, E.I.base.addr f.name = some pc := by
+      ∃ pc, E.I.base.addr f.name = some pc ∧ ¬ Open.OurCode E.I pc ∧ ∀ ra, Open.ForeignRet E.I ra → pc.toBitVec ≠ ra := by
   intro E u f args ret ⟨un, fn, l, b, k, hu, hfn, hb, hk⟩ hint hfd
-  obtain ⟨d, hd, hdn, hargs, hret⟩ := hI.callDecl u un fn l b k f args ret hu hfn hb hk hint hfd
+  obtain ⟨d, hd, hdn, -, -⟩ := hI.callDecl u un fn l b k f args ret hu hfn hb hk hint hfd
   subst hdn
-  have hlen : d.sig.params.length ≤ 6 := declsLe_of he hl u un d hu hd
-  have hlk := hI.extDecl u un d hu hd hint hfd hlen
-  have hsig : abiOfSig d.sig = ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ := by
-    rw [← hargs, ← hret]
-  have hext : E.I.ext d.name.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ := by
-    show F.ext.lookup d.name.name = _
-    rw [hlk, hsig]
-  refine ⟨hext, ?_, hld.boundary.extAddr _ _ hext⟩
-  have := congrArg List.length hargs
-  simp only [abiOfSig, List.length_map] at this
-  omega
+  exact extAt_of hld (hI.extDecl u un d hu hd hint hfd)
 
-/-- **`EmitGaps.extDecl`** (`ExtDecl`) of a link's context: the units'
-declared foreign functions of at most six parameters are the
-interface's, at their declared widths (`IfaceMx.extDecl`; `F :=
-ifaceOf .x86_64_linux units`, `Open.extOf`). -/
-theorem extDecl_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
-    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement} (hI : IfaceMx os ms F) :
-    ExtDecl (ctxOf os ms al objs L st F pl) := by
-  intro u un d hu hd hint hfd hlen
-  have hfd' : Mx.findDef ms (Cfg.symOfRef u d.name) = none := by
-    have : Mx.findDef ms ⟨none, d.name.name⟩ = none := hfd
-    simpa [Cfg.symOfRef, hint] using this
-  exact hI.extDecl u un d hu hd hint hfd' hlen
+/-- **`EmitGaps.extIndirect`** of a link's context: the function symbol
+at an address, which no unit defines, is a declaration of a unit
+(`decl_of_symAt`), which the interface lists (`extDecl`), at its label's
+address (`symAddr_ext`). -/
+theorem extIndirect_of (hld : Open.LinkLoaded L st F s₀ prof) (hI : IfaceMx os ms F) :
+    let E := ctxOf os ms al objs L st F pl
+    ∀ (x : BitVec 64) sym, Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none →
+      sym.unit = none → ¬ Open.OurCode E.I (Int64.ofBitVec x) ∧ ∀ ra, Open.ForeignRet E.I ra → x ≠ ra := by
+  intro E x sym hsym hfd hun
+  obtain ⟨hadr, u, un, d, hu, hd, rfl⟩ := decl_of_symAt hsym hfd
+  have hint := hI.declExt u un d hu hd
+  have hsn : (Cfg.symOfRef u d.name).name = d.name.name := by simp [Cfg.symOfRef, hint]
+  have hg := hI.extDecl u un d hu hd hint hfd
+  have ha : Open.addrNat L d.name.name = some x.toNat := by
+    rw [← hsn, ← symAddr_ext hun]; exact hadr
+  obtain ⟨pc, hpc, hpa⟩ := addrNat_some ha
+  have hx : pc = Int64.ofBitVec x := Int64.toBitVec_inj.mp (by rw [Int64.toBitVec_ofBitVec]; exact BitVec.eq_of_toNat_eq hpa)
+  subst hx
+  have := extTarget_of hld hg hpc
+  rw [Int64.toBitVec_ofBitVec] at this
+  exact this
+
+end gaps
 
 end VerifiedCC.Proof.Emit

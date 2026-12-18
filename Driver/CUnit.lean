@@ -40,15 +40,16 @@ def sanitizeTag (s : String) : String :=
   if !t.isEmpty && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_" then t else "u_" ++ t
 
 /-- The unit tag of the C file `path`, resolved (`canonical`): its stem,
-sanitized (`sanitizeTag`), then `_` and the hash of the whole path in
-hexadecimal (PR 21's third review), so that `a/io.c` and `b/io.c` get
+then `_` and the hash of the whole path in hexadecimal, the whole
+sanitized (`sanitizeTag`, so that the stem `__vcc` gives `u___vcc_...`,
+not the reserved prefix) (PR 21's third review), so that `a/io.c` and `b/io.c` get
 different tags, and so different labels (`Open.localLabel`, the section
 anchors), also when compiled by separate invocations (`lean-cc -c`).
 Emission and the check derive it from the same resolved path. The
 driver also makes the tags of one invocation distinct (`uniqueTag`: one
 file given twice). -/
 def tagOf (path : String) : String :=
-  sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit") ++ "_" ++ String.ofList (Nat.toDigits 16 (hash path).toNat)
+  sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit" ++ "_" ++ String.ofList (Nat.toDigits 16 (hash path).toNat))
 
 /-- The path as the tag is derived from: resolved (`IO.FS.realPath`), so
 that two spellings of one file (`a/io.c`, `./a/io.c`) give one tag; the
@@ -507,6 +508,12 @@ in link order) with the environment (`Open.ifaceOf`, the statements'
 def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.Open.Iface :=
   Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
 
+/-- The prototypes of the foreign functions the C units `srcs` call
+(`ImageCheck.protosOf`), for the arity check (`ImageCheck.arityProblems`).
+C3: kept until PR C3 removes the arity-dependent checks. -/
+def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List (String × Nat) :=
+  Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
+
 /-- The interface of the C units `srcs` (path, resolved as by `canonical`,
 and elaborated source, in link order) with the environment, the units'
 tags `tagOf` the paths, as `compileCSrc` gives them. -/
@@ -531,11 +538,12 @@ def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
   us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)
 
 /-- The foreign functions the units `ps` call, with their contracts'
-arities: the target interface's external functions (`Open.extOf`: the
-prototyped declarations of external functions no unit defines and some
-unit uses), each with its number of integer arguments. -/
+arities: the prototyped, non-variadic declarations of external functions
+no unit defines and some unit uses (`ImageCheck.protosOf`), each with its
+number of parameters (INTEGER-class arguments, pointers included: the
+compiler refuses the others). C3: kept until PR C3 removes the arity-dependent checks. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
-  ((Target.Open.extOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, sig) =>
-    ({ name := n, arity := sig.args.length } : Target.ImageCheck.ForeignFn)).eraseDups
+  ((Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, k) =>
+    ({ name := n, arity := k } : Target.ImageCheck.ForeignFn)).eraseDups
 
 end Driver.CUnit

@@ -51,7 +51,7 @@ theorem Wrongs.op2L {n ty ka kb pa rb} (ha : CUL L a G ρ ka m pa) (hb : CU L a 
 /-- **A load with no lowered step**: C's `Red.load` would give it one. -/
 theorem step_load_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
     {c : C.Chunk} (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (c, al)) (hcr : ChunkR c t)
-    (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') :
+    (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (charRead L.target e.ty)) m ρ' m') :
     Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m := by
   refine Wrongs.op1L hk fun q fp hq => Wrongs.of_nored (inSlice1 rfl ⟨hv, by rw [hacc]; rfl⟩) ?_
   refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
@@ -60,7 +60,7 @@ theorem step_load_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.REx
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc' hl =>
     rw [hacc] at hacc'; cases hacc'
-    exact h ⟨_, _, .load hq (hcr.load hl)⟩
+    exact h ⟨_, _, .load hq (hcr.loadAt hacc hl)⟩
   | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
   | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 

@@ -145,10 +145,10 @@ theorem wEnvOps {A R O W : Nat → Prop} (hI : MemInv ta m f)
           · exact (hfree (a - x) (by omega)).1 (by
               have := hcov 0 hpos'; rwa [show a + 0 = x + (a - x) by omega] at this)
       have hI₀ : MemInv (extTa ta m.next x) m₀ f₀ :=
-        hI.allocAt (n := n) (al := 1) (kind := .object true) (owner := .envHeap) hn (Nat.mod_one _) hpos hlt
+        hI.allocAt (n := n) (al := 1) (kind := .object true) (owner := .envHeap) (rl := false) hn (Nat.mod_one _) hpos hlt
           hclear fun i hi => (hfree i hi).2
       have hI₁ := hI₀.expose (b := m.next) (a := x) (sh := true) hblk₀ (by simp [extTa]) (fun _ => rfl)
-      have hext₀ := hI.memExt_alloc x n 1 [] (.object true) .envHeap
+      have hext₀ := hI.memExt_alloc x n 1 [] (.object true) .envHeap (rl := false)
       have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x true) O := by
         intro b blk a h hal hadd hta i hi
         by_cases hbb : b = m.next

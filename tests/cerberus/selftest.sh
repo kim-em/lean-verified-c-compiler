@@ -256,7 +256,10 @@ expect "two records with execution 0, 2: runner error" 2 $rc 'execution indices 
 # Malformed output: an Error record with an empty or blank diagnostic is a
 # runner error (exit 2), and the other probes are still run.
 fake emptymsg 'echo "{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"\"}}"; exit 1'
-fake blankmsg 'echo "{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"\\n \"}}"; exit 1'
+# The blank msg is the JSON escape \n and a space. The fakes run under
+# /bin/sh, and dash's echo (Ubuntu's sh) turns a \n into a newline, which
+# would split the record: printf '%s\n' writes it as it is.
+fake blankmsg "printf '%s\\n' '{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"\\n \"}}'; exit 1"
 for f in emptymsg blankmsg; do
   python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/$f" --version fake --bound 5 \
     --expected "$st/EXPECTED" --lean-file /nonexistent --lean-root /nonexistent --lean-check off \
@@ -281,9 +284,24 @@ elif [ -n "$left" ]; then fail "stalling host cc after an Error record: cc left 
 else expect "stalling host cc after an Error record: killed at the bound, runner error" 2 $rc \
   'host cc -fsyntax-only still running at the 2s bound'; fi
 # A deeply nested JSON record (json raises RecursionError, not ValueError).
-fake deepjson 'python3 -c "print(\"[\" * 100000 + \"]\" * 100000)"'
-helper "$t/deepjson" 5 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
-expect "deeply nested JSON record: runner error" 2 $rc 'non-JSON output line'
+# From Python 3.14 the recursion check is on the C stack's size, so the
+# depth json reaches grows with the stack limit (100000 levels parse
+# under 16 MiB, and 10^6 under an unlimited stack): the witness runs here
+# with its soft stack limit set to 8 MiB (8192 KiB, the usual default:
+# lowered from a larger or unlimited limit, which a runner may have, and
+# raised from a smaller one, under which a deep record can crash the
+# interpreter; a limit that cannot be read or set fails the case), and the
+# record is 10^6 levels deep, so that json fails on every Python.
+# The fake writes ASCII bytes under python3 -I, so that no PYTHON*
+# variable (an output encoding with a BOM, say) makes the line fail to
+# parse for another reason.
+fake deepjson 'python3 -I -c "import sys; sys.stdout.buffer.write(b\"[\" * 1000000 + b\"]\" * 1000000 + b\"\\n\")"'
+(ulimit -S -s > /dev/null || exit 98
+ ulimit -S -s 8192 || exit 99
+ helper "$t/deepjson" 5 "$st/EXPECTED" /nonexistent off "$probe"); rc=$?
+if [ "$rc" -eq 98 ]; then fail "deeply nested JSON record: the stack limit cannot be read"
+elif [ "$rc" -eq 99 ]; then fail "deeply nested JSON record: the soft stack limit cannot be set to 8 MiB (soft $(ulimit -S -s), hard $(ulimit -H -s))"
+else expect "deeply nested JSON record: runner error" 2 $rc 'non-JSON output line'; fi
 # An EXPECTED file that is not UTF-8: a setup error (2), not a traceback.
 printf '\xff\xfe\n' > "$t/BADEXP"
 helper "$t/defined" 5 "$t/BADEXP" /nonexistent off "$probe"; rc=$?

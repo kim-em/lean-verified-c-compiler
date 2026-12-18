@@ -9,6 +9,7 @@ import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
+import Driver.Frozen
 
 /-!
 # `lean-cc`, the compiler driver
@@ -69,8 +70,10 @@ def versionBanner : String :=
 
 /-- Expand `@file` response files, recursively (GCC semantics: a missing
 file leaves the argument as it is). A file that is already being expanded
-(a cycle) is an error; there is no depth limit. -/
-partial def expandResponse (args : List String) (active : List String := []) : IO (List String) := do
+(a cycle) is an error; there is no depth limit. The names of the files
+read are added to `read` (for `frozenMain`: its outputs are not one). -/
+partial def expandResponse (args : List String) (active : List String := [])
+    (read : Option (IO.Ref (Array String)) := none) : IO (List String) := do
   let mut out := #[]
   for a in args do
     if a.startsWith "@" && a.length > 1 then
@@ -79,7 +82,8 @@ partial def expandResponse (args : List String) (active : List String := []) : I
         let real := (← IO.FS.realPath path).toString
         if active.contains real then die s!"lean-cc: response file '{path}' includes itself"
         let s ← IO.FS.readFile path
-        out := out ++ (← expandResponse (splitResponse s).toList (real :: active))
+        if let some r := read then r.modify (·.push path)
+        out := out ++ (← expandResponse (splitResponse s).toList (real :: active) read)
       else out := out.push a
     else out := out.push a
   return out.toList
@@ -413,6 +417,221 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
     | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
   publishAstRecord f text
 
+/-- What `lean-cc --compile-frozen` is given (`frozenArgs`). -/
+structure FrozenArgs where
+  ast : String := ""
+  record : String := ""
+  manifest : String := ""
+  package : String := ""
+  output : String := ""
+  astRecord : String := ""
+  optLevel : OptLevel := .O0
+  functionSections : Bool := false
+  dataSections : Bool := false
+  pie : Option Nat := none
+
+/-- The arguments of `lean-cc --compile-frozen` (docs/DRIVER.md, *Frozen
+units*), or why they are not: the inputs (`--ast=`, `--pinned-record=`,
+`--manifest=`, `--package=`), the outputs (`-o`, `-fvcc-ast-record=`),
+the PIE level (`-fno-pie` and its spellings, `-fpie`, `-fPIE`, the last
+given, which must be), the optimisation level and the section flags (as
+the driver takes them: provenance), and `-fvisibility=default`; nothing
+else. -/
+def frozenArgs (args : List String) : Except String FrozenArgs := do
+  -- The documents, the package and the record are given once each (a
+  -- repeat would leave an input named but unread, which the outputs
+  -- could then overwrite); `-o`, the PIE level and the other settings,
+  -- as on the source path, the last given.
+  let once := ["--ast=", "--pinned-record=", "--manifest=", "--package=", "-fvcc-ast-record="]
+  let rec go (a : FrozenArgs) (seen : List String) : List String → Except String FrozenArgs
+    | [] => pure a
+    | "-o" :: f :: rest => go { a with output := f } seen rest
+    | ["-o"] => throw "lean-cc: --compile-frozen: -o is given without its file (-o FILE)"
+    | x :: rest => do
+      let val (p : String) : Option String := (x.dropPrefix? p).map (·.toString)
+      if let some p := once.find? (x.startsWith ·) then
+        if seen.contains p then
+          throw s!"lean-cc: --compile-frozen: {p} is given more than once (each document, the package and the record are given once)"
+      let seen := (once.filter (x.startsWith ·)) ++ seen
+      if let some v := val "--ast=" then go { a with ast := v } seen rest
+      else if let some v := val "--pinned-record=" then go { a with record := v } seen rest
+      else if let some v := val "--manifest=" then go { a with manifest := v } seen rest
+      else if let some v := val "--package=" then go { a with package := v } seen rest
+      else if let some v := val "-fvcc-ast-record=" then go { a with astRecord := v } seen rest
+      else if x.startsWith "-o" && x.length > 2 then go { a with output := (x.drop 2).toString } seen rest
+      else if ["-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"].contains x then go { a with pie := some 0 } seen rest
+      else if x == "-fpie" then go { a with pie := some 1 } seen rest
+      else if x == "-fPIE" then go { a with pie := some 2 } seen rest
+      else if x == "-fvisibility=default" then go a seen rest
+      else if x == "-ffunction-sections" || x == "-fno-function-sections" then
+        go { a with functionSections := x == "-ffunction-sections" } seen rest
+      else if x == "-fdata-sections" || x == "-fno-data-sections" then
+        go { a with dataSections := x == "-fdata-sections" } seen rest
+      else
+        let lvl : Option OptLevel := match x with
+          | "-O0" => some .O0 | "-O" | "-O1" => some .O1 | "-O2" => some .O2 | "-O3" => some .O3
+          | "-Os" => some .Os | "-Og" => some .Og | _ => none
+        match lvl with
+        | some l => go { a with optLevel := l } seen rest
+        | none => throw s!"lean-cc: --compile-frozen: '{x}' is not an option of a frozen compile (docs/DRIVER.md, *Frozen units*)"
+  let a ← go {} [] args
+  for (v, n) in [(a.ast, "--ast="), (a.record, "--pinned-record="), (a.manifest, "--manifest="),
+                 (a.package, "--package="), (a.output, "-o"), (a.astRecord, "-fvcc-ast-record=")] do
+    if v.isEmpty then throw s!"lean-cc: --compile-frozen: {n} is required"
+  if a.output == "-" || a.astRecord == "-" then throw "lean-cc: --compile-frozen: the object and the record must be files"
+  if a.pie.isNone then
+    throw "lean-cc: --compile-frozen: the PIE level must be given (-fno-pie, -fpie or -fPIE): a frozen compile has no host compile whose default it would follow"
+  return a
+
+/-- The device and inode of the regular file `p` names in this process,
+or `none` if it names none (confirmed absent, as an output not made yet:
+the lookup reports no such file; or not a regular file: a pipe, a
+terminal, a device, which no write truncates). The type is that of the
+file opened through the name, in this process
+(`System.FilePath.metadata`); a lookup that fails otherwise (`EACCES`,
+`ELOOP`, `EIO`) is refused, not taken as absence, since the name may
+still be one of the inputs. The identity is `stat`'s, in a child, of a
+name that means the same there: for a descriptor of this process
+(`/proc/self/`, `/dev/fd/`, `/dev/stdin` as `/proc/PID/...`, PID in the
+namespace of the mounted `/proc`, the directory `/proc/self` resolves to
+here), that spelling, which `stat -L` follows to the open file even when
+it was unlinked (whose real path, `x (deleted)`, can name another file);
+otherwise the real path (`IO.FS.realPath`). A regular
+file whose identity cannot be found is refused, not skipped. (Only names
+compared with an existing destination are looked up: `frozenSameFile`.) -/
+def frozenFileId (p : String) : IO (Option String) := do
+  let some md ← (try pure (some (← System.FilePath.metadata p)) catch e =>
+      match e with
+      | .noFileOrDirectory .. => pure none
+      | _ => throw (IO.userError s!"lean-cc: --compile-frozen: {p}: its file type cannot be read ({e}), so it cannot be told apart from the inputs and outputs; refused")) | return none
+  unless md.type == .file do return none
+  -- This process's directory as the mounted `/proc` names it (its PID in
+  -- the mount's PID namespace, which `getPID`'s need not be), as
+  -- `AstRecord.executableSha256` finds it.
+  let dir : Option String ←
+    try pure (some (← IO.FS.realPath (System.FilePath.mk "/proc/self")).toString) catch _ => pure none
+  let own : Option String := dir.bind fun d =>
+    if let some r := p.dropPrefix? "/proc/self/" then some s!"{d}/{r.toString}"
+    else if let some r := p.dropPrefix? "/dev/fd/" then some s!"{d}/fd/{r.toString}"
+    else match p with
+      | "/dev/stdin" => some s!"{d}/fd/0"
+      | "/dev/stdout" => some s!"{d}/fd/1"
+      | "/dev/stderr" => some s!"{d}/fd/2"
+      | _ => none
+  -- A descriptor of this process by its own spelling first: `stat -L` of
+  -- `/proc/PID/fd/N` follows the descriptor to its file, while the real
+  -- path of an unlinked one can name another file (`x (deleted)`).
+  let name ← match own with
+    | some o => pure (some o)
+    | none => try pure (some (← IO.FS.realPath (System.FilePath.mk p)).toString) catch _ => pure none
+  let unknown := s!"lean-cc: --compile-frozen: {p}: a regular file whose device and inode cannot be found, so it cannot be told apart from the outputs; refused"
+  let some n := name | throw (IO.userError unknown)
+  let r ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", n] }
+  unless r.exitCode == 0 do throw (IO.userError unknown)
+  return some r.stdout.trimAscii.toString
+
+/-- Is the existing output `out` one of the files `others`, the inputs or
+the other output, by device and inode (`frozenFileId`): the same file
+under two names, two hard links, or a descriptor of this process? -/
+def frozenSameFile (out : String) (others : List String) : IO Bool := do
+  let some o ← frozenFileId out | return false
+  for r in others do
+    if (← frozenFileId r) == some o then return true
+  return false
+
+/-- `lean-cc --compile-frozen ...` (docs/DRIVER.md, *Frozen units*): the
+frozen-AST compile (`Frozen.compile`) of the program `--ast=` (in the
+frontend's encoding) elaborated in the pinned environment `--manifest=`
+with the record `--pinned-record=`, for the package `--package=`; its
+assembly, with its frozen unit record (`UnitRecord.FrozenNote`),
+assembled by the host gcc to the object `-o`, then its AST record
+(`AstRecord.frozenEncode`) published at `-fvcc-ast-record=`
+(`publishAstRecord`). -/
+def frozenMain (args : List String) (responseFiles : List String := []) : IO UInt32 := do
+  try
+    let a ← match frozenArgs args with
+      | .ok a => pure a
+      | .error e => die e
+    let some pie := a.pie | die "lean-cc: --compile-frozen: no PIE level"
+    let read (f : String) : IO String := do
+      try IO.FS.readFile f catch e => die s!"lean-cc: --compile-frozen: {f}: {e}"
+    let p ← match LeanCFrontend.Ast.JsonCodec.decodeString (← read a.ast) with
+      | .ok p => pure p
+      | .error e => die s!"lean-cc: --compile-frozen: {a.ast}: not a program in the frontend's encoding: {e}"
+    let r ← match LeanCFrontend.Pinned.Record.parse (← read a.record) with
+      | .ok r => pure r
+      | .error e => die s!"lean-cc: --compile-frozen: {a.record}: {e}"
+    let m ← match LeanCFrontend.Pinned.Manifest.parse (← read a.manifest) with
+      | .ok m => pure m
+      | .error e => die s!"lean-cc: --compile-frozen: {a.manifest}: {e}"
+    -- As for `-fvcc-ast-record=` with `-c`: the executable's digest, the
+    -- two outputs distinct, and each a regular file or absent.
+    unless ← System.FilePath.pathExists "/proc/self/exe" do
+      die "lean-cc: --compile-frozen: /proc/self/exe is not available (no procfs mounted), so the record cannot name this lean-cc's executable digest; refused"
+    let same := match ← writableFile a.astRecord, ← writableFile a.output with
+      | some x, some y => x == y
+      | _, _ => false
+    -- Also as one existing file by its device and inode (two hard links):
+    -- the object's write would truncate the record (`frozenSameFile`).
+    if same || (← frozenSameFile a.output [a.astRecord]) then
+      die s!"lean-cc: -fvcc-ast-record={a.astRecord}: the record and the object (-o) name one file"
+    -- No output is one of the inputs, by real path or by device and inode:
+    -- the documents, and the response files the arguments came from.
+    for (d, n) in [(a.output, "-o"), (a.astRecord, "-fvcc-ast-record=")] do
+      if ← frozenSameFile d [a.ast, a.record, a.manifest] then
+        die s!"lean-cc: --compile-frozen: {n} {d} names one of the inputs (--ast=, --pinned-record=, --manifest=); it is not overwritten"
+      if ← frozenSameFile d responseFiles then
+        die s!"lean-cc: --compile-frozen: {n} {d} names a response file the arguments were read from; it is not overwritten"
+    for (d, isRec) in [(a.output, false), (a.astRecord, true)] do
+      if let some e ← astRecordDestRefusal? d isRec then die e
+    let input : Frozen.Input := { program := p, record := r, manifest := m, package := a.package }
+    let settings : Frozen.Settings :=
+      { pie, optLevel := a.optLevel, functionSections := a.functionSections, dataSections := a.dataSections }
+    let out ← match Frozen.compile input settings with
+      | .ok o => pure o
+      | .error e => die (if e.startsWith "lean-cc:" then e else s!"lean-cc: --compile-frozen: {e}")
+    let desc := out.note.encode
+    let dir ← mkTempDir
+    try
+      let s := dir ++ "/unit.s"
+      let o := dir ++ "/unit.o"
+      CUnit.writeFileChecked s (out.asm ++ UnitRecord.noteAsm desc).toUTF8
+      let r ← IO.Process.output { cmd := "gcc", args := #["-c", "-x", "assembler", s, "-o", o] }
+      if r.exitCode != 0 then
+        die s!"lean-cc: --compile-frozen: the host assembler failed: {r.stderr.trimAscii}"
+      let bytes ← IO.FS.readBinFile o
+      -- The object the checker takes (`AstRecord.checkWith`): an ELF64
+      -- x86-64 relocatable object, carrying exactly the unit's record.
+      unless AstRecord.isRelocatable bytes && UnitRecord.elfForTarget bytes do
+        die "lean-cc: --compile-frozen: the host assembler did not make an ELF64 x86-64 relocatable object (is gcc a compiler for x86_64-linux?)"
+      unless (UnitRecord.notesOfElf bytes).toOption == some [desc] do
+        die "lean-cc: --compile-frozen: the assembled object does not carry exactly the unit's record"
+      if let some e ← astRecordDestRefusal? a.output false then die e
+      CUnit.writeFileChecked a.output bytes
+      -- The record is published only for an object that synchronises
+      -- (`sync FILE`, coreutils fsync of the file by its name, after the
+      -- write's handle is closed) and reads back exactly, as
+      -- `publishAstRecord` does for the record: the two conditions
+      -- observed, not crash durability of a new name (its directory is
+      -- not synchronised).
+      -- The path resolved here, not in the child (whose descriptors
+      -- differ: `/proc/self/fd/N/unit.o`).
+      let synced ← IO.FS.realPath a.output
+      let sy ← IO.Process.output { cmd := "sync", args := #["--", synced.toString] }
+      if sy.exitCode != 0 then
+        die s!"lean-cc: --compile-frozen: {a.output}: the object could not be synchronised ({sy.stderr.trimAscii}); no record is written"
+      unless (← IO.FS.readBinFile a.output) == bytes do
+        die s!"lean-cc: --compile-frozen: {a.output}: the object does not read back as written; no record is written"
+      let exe ← AstRecord.executableSha256
+      publishAstRecord a.astRecord (AstRecord.frozenEncode
+        { version := versionString, executableSha256 := exe, out, object := bytes })
+    finally
+      IO.FS.removeDirAll dir
+    return 0
+  catch e =>
+    IO.eprintln (toString e)
+    return 1
+
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Informational queries are answered and nothing is compiled, as in GCC.
   if !o.queries.isEmpty then
@@ -614,10 +833,24 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         let extra := outRecs.filter fun r => !here.any (·.record == r)
         if let some r := extra.find? fun r => !scannedRecs.contains r then
           unless staged do IO.FS.removeFile path
-          let what := match UnitRecord.decode r with
-            | .ok d => d.path
-            | .error e => e
-          die s!"lean-cc: {out}: the link put a lean-cc unit ({what}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; name the object or archive that holds it on the command line, or link its .c source here"
+          -- A frozen note by a short label: this link would not replay
+          -- it in any case, and a frozen unit has no .c source to link.
+          match UnitRecord.decodeFrozen r with
+          | .ok n =>
+            -- Named on the command line, it is found by the pre-scan: a
+            -- hosted link outside the check's scope then takes it; a
+            -- checked one refuses it (no replay of frozen units yet), and a
+            -- freestanding one (`-nostdlib`) is checked once it has a
+            -- recorded unit, whatever `-z lazy` or `-static` says.
+            let remedy := if unchecked.isSome && !isFreestanding o then "name the object or archive that holds it on the command line"
+              else if isFreestanding o then "a freestanding link (-nostdlib) of a frozen unit is checked, and that is not supported yet (docs/design/IMAGE-CHECK.md, section 9, PR 6): link with the host's gcc, with your own startup code, and check the object itself with lean-cc --check-ast-record"
+              else "a checked link of a frozen unit is not supported yet (docs/design/IMAGE-CHECK.md, section 9, PR 6): name its object or archive on the command line of a link outside the check's scope (-Wl,-z,lazy), or link with the host's gcc, and check the object itself with lean-cc --check-ast-record"
+            die s!"lean-cc: {out}: the link put a lean-cc unit (a frozen-AST unit, {n.root}/{n.path}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; {remedy}"
+          | .error _ =>
+            let what := match UnitRecord.decode r with
+              | .ok d => d.path
+              | .error e => e
+            die s!"lean-cc: {out}: the link put a lean-cc unit ({what}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; name the object or archive that holds it on the command line, or link its .c source here"
         if !exe then return
         -- A link outside the check's scope replays and checks nothing
         -- (PR 61's second review): it gets the note, and
@@ -794,7 +1027,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
           timed ref "check-image" (CheckImage.postLink path
             (us.map fun u => CUnit.unitOfObj u.path u.obj) (CUnit.foreignOf (us.map (·.prog)))
-            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag)))) (display := out))
+            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag))))
+            (protos := CUnit.protosOfTagged (us.map fun u => (u.prog, u.obj.tag))) (display := out))
           -- The freestanding startup's call reaches the checked main, not
           -- a wrapper or another definition (PR 21's seventh review).
           if free then
@@ -820,12 +1054,15 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
 
 def main (args : List String) : IO UInt32 := do
   try
-    let args ← expandResponse args
+    let rsp ← IO.mkRef (#[] : Array String)
+    let args ← expandResponse args (read := some rsp)
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
     if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf args
     -- `--check-ast-record=REC OBJ` (Driver/AstRecord.lean), likewise.
     if args.head?.any (·.startsWith "--check-ast-record=") then return ← AstRecord.main versionString args
+    -- `--compile-frozen ...` (`frozenMain`), likewise.
+    if args.head? == some "--compile-frozen" then return ← frozenMain args.tail (← rsp.get).toList
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>

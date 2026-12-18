@@ -617,7 +617,7 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
         hI.allocAt (n := n) (al := 1) (kind := .object true) (owner := .envHeap) hn (Nat.mod_one _) hpos hlt
           hclear fun i hi => (hfree i hi).2
       have hI₁ := hI₀.expose (b := m.next) (a := x) (sh := true) hblk₀ (by simp [extTa]) (fun _ => rfl)
-      have hext₀ := hI.memExt_alloc x n 1 [] (.object true) .envHeap
+      have hext₀ := hI.memExt_alloc x n 1 [] (.object true) .envHeap (rl := false)
       have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x true) O := by
         intro b blk a h hal hadd hta i hi
         by_cases hbb : b = m.next
