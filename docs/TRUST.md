@@ -3297,16 +3297,22 @@ relocations against `.text`. These unwind tables are
   (`--compile-frozen`) is not replayed from source
   (`UnitRecord.frozenRefusal`): the checked link replays it from the
   AST record given with `-fvcc-frozen-record=` (`--check-image`, with
-  `--ast-record=`), and accepts it only if that replay gives exactly
-  the note the object carries, its tag, assembly hash and PIE level
-  (`Driver/Main.lean`; docs/DRIVER.md, *Frozen units*). An AST record
-  is refused unless it names this lean-cc's version
-  (`AstRecord.checkParsed`). If a frozen object and its record from before
-  CFI are still accepted that far, the unit's replay now prints CFI for
-  each function within the limits, so its hash differs from the note's
-  and no record matches: the link is refused the same way, and the unit
-  must be compiled frozen again (its object and its AST record). A unit
-  with no such function gives the same note.
+  `--ast-record=`). An AST record is refused unless it names this
+  lean-cc's version (`AstRecord.checkParsed`); one that passes is
+  replayed, and the replay must print the assembly whose SHA-256 the
+  record names (`object.asmSha256`, `AstRecord.checkFrozen`); the object
+  is then accepted only if the replay gives exactly the note it carries
+  (its tag, assembly hash, PIE level, namespace, logical root and path;
+  `Driver/Main.lean`; docs/DRIVER.md, *Frozen units*). A frozen object
+  and its AST record from before CFI that still get that far fail at the
+  record's own assembly digest when the unit has a function within the
+  limits: its replay now prints CFI, and the check fails with the
+  record's message that its unit compiles to other assembly than the
+  record names. A new record given with the old object replays, but to a
+  hash other than the old note's, so it binds no note and the link is
+  refused all the same. Either way the unit must be compiled frozen
+  again, its object and its AST record together. A unit with no such
+  function prints the same assembly and gives the same note.
 - **Always on**, for every function within the bounds above. The driver
   accepts `-funwind-tables`, `-fasynchronous-unwind-tables` and
   `-fexceptions` (carried out), and `-fno-unwind-tables` with
