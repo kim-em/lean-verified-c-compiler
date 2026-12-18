@@ -611,9 +611,16 @@ comparison is of canonical encodings (`Ast.JsonCodec.encodeChecked`),
 so a consumer's proof is about the compared program only if its
 `Ast.Program` encodes to the certificate's text. Replay's check that
 `encode (decode doc) = doc` gives canonicality only. Linking the
-document to the proof's program also needs `decode (encode p) = p` on
-the supported domain, or injectivity of the encoding. That stays
-trusted unless it is proved, and PR 6 states which holds. Even with it,
+document to the proof's program also needs `decode (encode p) = p`,
+and that is false for the pinned codec: it writes an enum's compatible
+integer kind by name, so a `.bits` width is lost (`wEnumInfo`), and two
+programs that differ there, which `C.Linked.WF` can tell apart, share
+one document. So it is not trusted. It is checked instead, with
+`Ast.Program`'s `DecidableEq`. The consumer's handoff decodes the
+replayed documents and compares them structurally with the programs
+taken from its proof. The frozen API checks `decode (encode p) = p` on
+its input before it publishes a record, and refuses a program the codec
+cannot represent. The text comparison is then only a fast path. Even with that check,
 the reader's extraction of the programs from the right theorem stays
 trusted until it is proved separately.
 The consumer's proof, `toImage` and the `lean-cc` that replays must use
