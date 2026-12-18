@@ -41,6 +41,8 @@ def exprEarlyOk (calls : Bool) : Ast.Expr → Bool
 /-- `exprEarlyOk` of a node. -/
 def nodeEarlyOk (calls : Bool) : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType .. => true
+  -- A label's address reads nothing; outside the slice (`slice.label-address`).
+  | .labelAddr .. => true
   | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => exprEarlyOk calls e
   -- Complex types: a complex constant has no effect, and a part
