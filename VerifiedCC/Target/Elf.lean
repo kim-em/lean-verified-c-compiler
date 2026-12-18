@@ -2103,7 +2103,13 @@ def dynMeta (s : Section) : Bool :=
 /-- **lld's `.relro_padding`**: the zero-filled writable section lld
 appends to the RELRO region so that `PT_GNU_RELRO` ends on a boundary of
 lld's effective common page size (which `-z common-page-size` does not
-set alone: lld also bounds it by the maximum page size). It is not part of the program, and is left out
+set alone: lld also bounds it by the maximum page size). It is not part of the program.
+This rule, and the reading below, concern a nonempty padding section:
+`rawSections` reads only the nonempty allocated sections (other than
+`.tbss`), so an empty `.relro_padding` (lld emits one when the RELRO
+region already ends on that boundary) is never read, checked or in the
+section view, as no empty section is (#488's sixth review). A nonempty
+one is left out
 of the section view (docs/TRUST.md) only when all four hold: the
 section is named `.relro_padding`; it is `SHT_NOBITS` and writable; no
 symbol of the symbol table or the dynamic symbol table is in it; and it
@@ -2114,7 +2120,7 @@ reserved one such as `SHN_ABS` names no section, even where extended
 numbering gives a section that number; #488's fifth review). A symbol is also in it
 when its value is an address in it, unless it is thread-local: a
 thread-local symbol's value is an offset in the TLS block, not an
-address. It is still read as any
+address. A nonempty one is still read as any
 section first: its segment must load it and grant its flags
 (`rawSection`), and it may not overlap another nonempty allocated
 section in image memory (`sectionOverlapErrors`, which leaves out
