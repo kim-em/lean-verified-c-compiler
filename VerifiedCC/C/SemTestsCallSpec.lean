@@ -69,7 +69,7 @@ holds either way).
   `t_trap_rejected` (`__builtin_trap();`: `CallInTotal.trap`),
   `x_halt_rejected` (the environment exits during an `asm` block; the
   specification rejects every process end: `CallInTotal.halt`),
-  `x_abort_rejected` (an abort, which `noAbortSpec` alone rejects),
+  `x_abort_rejected` (the abort trace rejected by `noAbortSpec`),
   `x_trap_rejected` (the `asm` block's trap after its `.asm` event:
   `CallInTotal.trap`), each stated of `CallInTotal` at the configuration
   its run starts from.
@@ -1562,7 +1562,8 @@ theorem hN_unsafe : ¬ CImplements LN EnvSpec.any hSym (retSpec seven) := by
 
 /-! ### `int g() { while (1); }` -/
 
-/-- A specification every terminating call meets. -/
+/-- A specification that accepts every returned result, process end and
+trap (a call can still fail `CallInTotal`'s other fields). -/
 def anySpec : CallSpec where
   pre _ := True
   post _ _ _ _ := True
@@ -1604,8 +1605,8 @@ def gLoop : InfExec (openLTS LGd EnvSpec.any) (gSt 0, [.callIn 64 [] []]) where
     · exact Step.nullWhile
 
 /-- **A diverging call is rejected**: `g` loops for ever, with no
-waiting state, so the environment makes progress and `g` does not meet
-even the specification every terminating call meets
+waiting state, so the environment makes progress, and `g` fails `total`
+although every outcome predicate of `anySpec` is `True`
 (`CallInTotal.total`). -/
 theorem g_diverges : ¬ CImplements LGd EnvSpec.any gSym anySpec := by
   intro hI
@@ -2101,9 +2102,9 @@ def oSpec : CallSpec where
 theorem eq_envView_extDefs (m : Mem) : m = { m.envView with extDefs := m.extDefs } := by cases m; rfl
 
 /-- **The invariant must hold in every outcome of the operations**
-(`CImplementsFrom`): the only call `oSpec` admits reads the buffer, which
-may reveal `o` at 324, where `AtSixtyEight` fails, so no call is
-admitted and the statement holds. Were one outcome satisfying the
+(`CImplementsFrom`): every attempt meeting `oSpec.pre` reads the buffer,
+which may reveal `o` at 324, where `AtSixtyEight` fails, so none meets
+all of `CImplementsFrom`'s premises and the statement holds. Were one outcome satisfying the
 invariant enough (the reveal at 68), the call would be admitted, and
 `p`'s return after the reveal at 324 would break the invariant
 (`KeepsInv.ret`). -/
@@ -2450,8 +2451,9 @@ theorem x_runs_abort :
     ⟨Step.abort ⟨trivial, by simp [asmRespOK]⟩ .nil, rfl⟩
   simpa using Star.step h1 (Star.step h2 (Star.step h3 (.refl _)))
 
-/-- A specification that allows every outcome of `x` but its abort
-during the block: an `exit` meets `ends`. -/
+/-- A specification that rejects exactly the trace `[.asm xInfo [], .abort []]`
+in `ends` (an abort right after the block's event; an `exit`, or a
+longer trace, meets it). -/
 def noAbortSpec : CallSpec where
   pre _ := True
   post _ _ _ _ := True

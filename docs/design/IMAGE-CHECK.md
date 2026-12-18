@@ -314,11 +314,11 @@ environment transitions leave unchanged (an unescaped address alone is
 not enough: a permitted `EnvOp.alloc` can rule out a placement of an
 unrevealed static without touching its block) or a proof that every
 environment transition between entries preserves or re-establishes
-`Inv`, and that it holds in every `EnvOps` outcome of each entry's
-operations, before decoding and binding (a whole `Step` preserving it
-is not enough: an allocation can take `next` from 1 to 2 and the binding
-from 2 to 3, so `next ≠ 2` holds at both ends but not after the
-operations), it supplies `CImplementsFrom`'s `Inv` premise (the handoff
+`Inv`. Either way, the proof must establish `Inv` in every `EnvOps`
+outcome of each entry's operations, before decoding and binding (a whole
+`Step` preserving it is not enough: an allocation can take `next` from
+1 to 2 and the binding from 2 to 3, so `next ≠ 2` holds at both ends but
+not after the operations). With these, it supplies `CImplementsFrom`'s `Inv` premise (the handoff
 must establish its `SymAddr` premise for the attempt separately: in
 `fuMem` a read puts `p` at 64 in one outcome and at 320 in another, so
 even `Inv := True` gives no `SymAddr` at 64), and so derives the
