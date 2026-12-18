@@ -15,14 +15,21 @@ rel=tests/out/bench-smoke          # relative to $root, on purpose
 t="$root/$rel"
 rm -rf "$t"; mkdir -p "$t"
 fails=0; passes=0
-# Harness-owned cleanup, not the code under test's: at exit, each
-# process a fixture recorded (the *.pid files under micro/) that is still
-# one of the fixtures' sleepers (its command line `sleep 300`, so a reused
-# PID is left alone) is killed. The sleepers also end on their own.
+# Harness-owned cleanup, not the code under test's: at exit, every
+# fixture sleeper still running is killed, whether or not its PID file
+# survived (several fixtures reuse one). A sleeper is identified by its
+# command line (`sleep 300`) and by this run's token in its environment
+# (inherited from here through the scripts and stubs), so another
+# session's process, or a reused PID, is left alone. The sleepers also
+# end on their own.
+VCC_BENCH_SMOKE_TOKEN="$$.$RANDOM.$RANDOM.$(date +%s%N)"; export VCC_BENCH_SMOKE_TOKEN
 sweep() {
-  local f p
-  for f in "$t"/micro/*.pid; do
-    [ -s "$f" ] && p=$(cat "$f") && [ "$( { tr '\0' ' ' < "/proc/$p/cmdline"; } 2>/dev/null)" = "sleep 300 " ] && kill -KILL "$p" 2>/dev/null
+  local d
+  for d in /proc/[0-9]*; do
+    [ -O "$d" ] || continue
+    { [ "$(tr '\0' ' ' < "$d/cmdline")" = "sleep 300 " ] \
+      && tr '\0' '\n' < "$d/environ" | has -xF "VCC_BENCH_SMOKE_TOKEN=$VCC_BENCH_SMOKE_TOKEN" \
+      && kill -KILL "${d#/proc/}"; } 2>/dev/null
   done
   return 0
 }
@@ -1747,8 +1754,10 @@ def wall(ds):
     ts = iter([t for d in ds for t in (1000, 1000 + d)])
     time.monotonic_ns = lambda: next(ts)
     return measure.wall("exe", b"", len(ds), 1)
-got = [wall(d) for d in ([1, 9, 5, 7, 3], [5, 1, 9, 3, 7], [100000001, 500000002], [4, 1])]
-sys.exit(0 if got == [5, 5, 300000001, 2] else f"{got}")' "$root/bench/micro" 2> "$mm/wallclk.err" || mrc=$?
+# Asymmetric samples (their means 7.6 and 28.25 are not their medians
+# 5 and 6), the median at other positions in the unsorted order.
+got = [wall(d) for d in ([1, 9, 5, 20, 3], [5, 1, 20, 3, 9], [100000001, 500000002], [4, 1], [100, 2, 1, 10])]
+sys.exit(0 if got == [5, 5, 300000001, 2, 6] else f"{got}")' "$root/bench/micro" 2> "$mm/wallclk.err" || mrc=$?
 [ $mrc -eq 0 ] && pass "micro measure: the wall time is the sorted median of the timed runs, an even sample's mean rounded down" || fail "micro measure: controlled-clock median: $(cat "$mm/wallclk.err")"
 # An even number of timed runs: the mean of the middle two (0.1 s and
 # 0.5 s give 0.3 s, not the lower one), a whole number of nanoseconds;

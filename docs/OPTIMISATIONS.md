@@ -31,9 +31,13 @@ shipped before it.
   out or has no counters makes the report incomplete (exit 1). An
   enablement is decided only over all six programs (by default, with
   no programs named, or all six named) in a complete report (exit 0):
-  only there does the script give a verdict. Over a subset it prints
-  the mean with `no verdict`; in an incomplete report the verdict is
-  `inconclusive`. The verdict line names its scope.
+  only there does the script give a verdict. Over a subset, in a
+  complete report, it prints the mean with `no verdict`; in an
+  incomplete report (a subset or not) the verdict is `inconclusive`.
+  The verdict line names its scope. The level is the one requested:
+  `BASE` and the candidate must compile at the level they are given (a
+  wrapper adding or overriding an `-O` option compares other levels),
+  which the script does not check.
 * **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
   `8460710b`, the base and PR builds of `lean-cc` run from one directory): `.text` bytes,
   `compileUnit` time and the whole invocation's wall time (`wall_ns`) (docs/BENCHMARKS.md, *Code size and compile time on

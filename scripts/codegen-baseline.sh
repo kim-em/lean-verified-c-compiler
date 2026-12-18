@@ -16,7 +16,9 @@
 # systems generate), plus the difftest generator's programs at seeds 1..N
 # (default 50, at most 100000; 0 for none) with the default features and
 # with `+loops,+switch,+goto`, by DIR's own generator
-# (DIR/tests/difftest/gen_slice.py). Each file is compiled with `lean-cc -<level> -c` (`<level>` the `--level`, default `O0`) N
+# (DIR/tests/difftest/gen_slice.py). Each file is compiled with `lean-cc -<level> -c` (`<level>` the `--level`, default `O0`;
+# the level requested: a `--cc` wrapper must compile at the level it is
+# given, adding or overriding no `-O` option, which is not checked) N
 # times (default 3, from 1 to 1000). Code size is the object's `.text`
 # size (all sections named `.text`, summed). Compile time is the median over the repetitions (the mean of the
 # two middle readings, rounded down, for an even count) of the
@@ -49,7 +51,7 @@
 # without a valid positive integer `compileUnit:` reading, or
 # repetitions that disagree on the outcome or on the size).
 # A last row `TOTAL` sums the `ok` rows; its status column is the
-# level the files were compiled at (`--level`), so that a saved table
+# level requested (`--level`, which every compile is given), so that a saved table
 # names it. Rejected files stay in the
 # table, so that a later PR that accepts more is visible. If any file
 # failed, the script prints its diagnostics and exits 1 after writing the

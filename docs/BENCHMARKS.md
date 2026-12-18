@@ -372,8 +372,10 @@ milestone 7 (docs/design/SSA.md, section 9) tracks its passes on the test corpus
 instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH]
 [--corpus DIR] [--level L] [--out FILE]` (build the compiler first with `lake build
 lean-cc`; the script measures whatever binary is there; `--level`, from
-milestone 8's PR 1a, is the level of every compile, `O0` by default,
-named in the `TOTAL` row's status column) compiles every C
+milestone 8's PR 1a, is the level every compile is given, `O0` by
+default, named in the `TOTAL` row's status column as the level
+requested: a `--cc` wrapper must compile at the level it is given,
+adding or overriding no `-O` option, which the script does not check) compiles every C
 source under `tests/` (except `tests/out`, `tests/intake/reject` and the
 build-system fixtures `tests/build-systems`, whose `config.h` the build
 systems generate) and the difftest generator's programs at seeds 1 to 50

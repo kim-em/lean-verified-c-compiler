@@ -135,9 +135,14 @@ fcc=(gcc -c -O2 -fno-pic -ffreestanding -fno-stack-protector -fno-asynchronous-u
 #     (-nostdlib) links: by the driver, which requires the check to pass
 #     (-fvcc-require-image-check), and by ld itself from
 #     separately compiled objects, checked with lean-cc --check-image.
-check_run() { # name exe   (stdout compared byte for byte, and the exit status)
+check_run() { # name exe [SECS]   (stdout compared byte for byte, and the exit status)
+  # With SECS, the run is bounded (`timeout`), and a run still going
+  # after SECS seconds is a failure of its own.
   local rc
-  "$2" > "$out/stdout.txt"; rc=$?
+  if [ -n "${3:-}" ]; then
+    timeout --kill-after=10 "$3" "$2" > "$out/stdout.txt"; rc=$?
+    if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then fail "$1 (timed out after $3 s)"; return; fi
+  else "$2" > "$out/stdout.txt"; rc=$?; fi
   if cmp -s "$out/stdout.txt" "$exp_out" && [ "$rc" == "$exp_rc" ]; then pass "$1"
   else fail "$1 (stdout/exit differ: rc=$rc)"; fi
 }
@@ -962,6 +967,17 @@ assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
     else fail "level: the unit notes of $app are not removed (or its sections not read)"; fi
   done
   check_lv "a recordless image of a at -O0 and b at -O1 checks with -O0 a.c -O1 b.c" ok "$lv/app01-n" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  #   The frontend options reach the nonzero-level compile too: d.c's
+  #   code depends on a shared -DK=1 (and is compiled at -O1), so its
+  #   recordless image checks with -DK=1 and fails on the model with -DK=2.
+  printf 'long at_d(long *p, long i) { return p[i + K]; }\n' > "$lv/d.c"
+  printf 'long at_d(long *p, long i);\nlong w[3] = { 1, 2, 3 };\nint main(void) { return at_d(w, 1) == 2 + K ? 0 : 1; }\n' > "$lv/e.c"
+  if "$cc" -DK=1 -O0 -c "$lv/e.c" -o "$lv/e0.o" 2>"$out/stage.err" && "$cc" -DK=1 -O1 -c "$lv/d.c" -o "$lv/d1.o" 2>>"$out/stage.err" \
+     && "$cc" -fvcc-require-image-check "$lv/e0.o" "$lv/d1.o" -o "$lv/appde" 2>>"$out/stage.err" && timeout 60 "$lv/appde" \
+     && objcopy --remove-section=.note.vcc.unit "$lv/appde" "$lv/appde-n"; then
+    check_lv "a recordless image of e at -O0 and d at -O1, both under -DK=1, checks with -DK=1 -O0 e.c -O1 d.c" ok "$lv/appde-n" -DK=1 -O0 --c-unit="$lv/e.c" -O1 --c-unit="$lv/d.c"
+    check_lv "the same image fails on the model with -DK=2 (the -O1 unit's code depends on K)" mismatch "$lv/appde-n" -DK=2 -O0 --c-unit="$lv/e.c" -O1 --c-unit="$lv/d.c"
+  else fail "level: the -DK=1 mixed-level fixture: $(head -3 "$out/stage.err")"; fi
   check_lv "a recordless image of a at -O1 and b at -O0 checks with -O1 a.c -O0 b.c (an explicit -O0 resets the level)" ok "$lv/app10-n" -O1 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
   check_lv "the level persists over --c-units: -O1 a.c b.c fails on the model (b is -O0 there)" mismatch "$lv/app10-n" -O1 --c-unit="$lv/a.c" --c-unit="$lv/b.c"
   check_lv "a at the wrong level alone fails on the model" mismatch "$lv/app01-n" -O1 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
@@ -2310,7 +2326,7 @@ for f in "$root"/tests/intake/accept/*.c; do
   # fixture is PR 1b's).
   case $n in const-left|ptr-scaled)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
-      && run_as_gcc "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's" "$o/dyn1" \
+      && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
   esac
   if nm "$o/gcc.o" | has " T main$"; then

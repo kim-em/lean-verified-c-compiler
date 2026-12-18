@@ -11,7 +11,11 @@ twice is refused) with `lean-cc` at each level of `--levels` (default
 `O0,O1`; any of O0, O1, O2, O3, Os, Og), labelled `lean-cc-<L>`, with
 `gcc -O0` and `gcc -O1`, and, with `--base-cc`, with a second lean-cc at
 the same levels, labelled `base-<L>`. Each compile has a deadline of
-`--build-timeout` seconds (default 600).
+`--build-timeout` seconds (default 600). A row's level is the one
+requested (`-<L>` is passed): `--cc` and `--base-cc` must compile at the
+level they are given (a wrapper must not add or override an `-O`
+option), which the script does not check, so a verdict for `L` is a
+comparison at `L` only for such compilers.
 
 The reference output of a program is what its `gcc -O0` build prints. If
 that build cannot be built or run (exit 0 within `--timeout`, at most
@@ -104,7 +108,9 @@ The comparisons, on standard error:
   positive result. A comparison lacking any selected program, or in a
   report that is incomplete, is `inconclusive`. A verdict is given only
   over all six programs (named or, by default, not), in a complete
-  report; over a subset the line gives the mean with `no verdict`. The
+  report; over a subset, in a complete report, the line gives the mean
+with `no verdict` (an incomplete subset is `inconclusive`, and one with
+no program measured by both has no mean). The
   line names its scope (docs/OPTIMISATIONS.md: an enablement is decided
   on the whole suite, in a complete report). The geometric mean over the programs of the
   per-program median wall-time ratios is printed beside it, labelled
