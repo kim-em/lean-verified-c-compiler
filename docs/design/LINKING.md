@@ -326,16 +326,20 @@ review).
 * read-only `SHT_NOTE` sections (`.note.gnu.property`, which gcc emits)
   are loader metadata, like the ELF and program headers the first segment
   maps below `.text`, and are not part of the program. Bytes the ELF
-  file maps outside every section of the view are not described by any
-  section check. Inside the model's code range (a gap between `.text`
+  file maps outside every section of the view are not compared with the
+  model (the comparison reads `RawImage.sections`; an omitted note or
+  `.relro_padding` still had its header, load, permissions and overlaps
+  checked by the reader first). Inside the model's code range (a gap between `.text`
   and `.init`, say) they are no data memory (`Loaded.code`), and no
   instruction there is fetched as ours. Outside it, where the model maps
   them as data memory, they are environment data, under two separate
   rules: our instructions reach them as `Image.perms` allows (a write
   needs the span outside `Image.readOnly`, so not in a kept RELRO
-  range), and the environment's listed operations (`Open.Ops.read`,
-  `Open.Ops.write`) need only the byte mapped (its allocations,
-  `Open.Ops.alloc`, also no read-only byte);
+  range), and for the environment's listed operations (`Open.Ops.read`,
+  `Open.Ops.write`) the byte being mapped is the whole access
+  condition (its allocations, `Open.Ops.alloc`, also need no read-only
+  byte), a listed read still reporting the byte earlier operations
+  left;
 * lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO`, when
   nonempty (empty sections are absent from the section view), is left
   out of the section view, only under the conditions of

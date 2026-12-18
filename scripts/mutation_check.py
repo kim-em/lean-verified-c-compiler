@@ -1109,7 +1109,8 @@ MUTATIONS += [
 MUTATIONS += [
     dict(id="tgt-extent-codehi",
          what="Loaded.extent: the whole executable, data directives included, must end by codeHi "
-              "(as before PR 10's first review), so no linked program with data is loaded",
+              "(as before PR 10's first review), so no linked program whose executable runs past codeHi "
+              "(data above the code) is loaded",
          file=X64,
          hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
                  "  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi\n")],

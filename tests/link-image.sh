@@ -1349,17 +1349,21 @@ else fail "the unchanged wrapper must pass: $(head -3 "$out/err")"; fi
 # `.rodata` below `.text` (the two share `SecKind.rank`) and pads the
 # RELRO region with `.relro_padding` (`Elf.File.relroPadding`), each
 # image checked from its records and run; skipped without lld. The host
-# links use the host clang and libraries with the ld.lld on PATH, or the
-# Lean toolchain's when there is none. The Lake-profile cases are plain-C
+# links use the host clang and libraries with the ld.lld on PATH (LLD 18
+# or later), or the Lean toolchain's when there is none. The Lake-profile cases are plain-C
 # links with Lake's layout flags (not its full link line): the
 # toolchain's clang with its sysroot and its own ld.lld and
 # --gc-sections, plus -z now (eager binding), a PIE and a -no-pie link
 # (docs/DRIVER.md).
 lp=$(cd "$root" && lean --print-prefix 2>/dev/null || true)
 lld=$(command -v ld.lld || true)
+# lld writes `.relro_padding` from LLD 18 on: an older ld.lld on PATH
+# gives way to the toolchain's (#490's eighth review).
+lldmajor() { LC_ALL=C "$1" --version 2>/dev/null | sed -n 's/.*LLD \([0-9][0-9]*\)\..*/\1/p' | head -n 1; }
+if [ -n "$lld" ]; then lv=$(lldmajor "$lld"); [ -n "$lv" ] && [ "$lv" -ge 18 ] || lld=""; fi
 [ -n "$lld" ] || { [ -n "$lp" ] && [ -x "$lp/bin/ld.lld" ] && lld="$lp/bin/ld.lld"; }
 if [ -z "$lld" ]; then
-  echo "SKIP link-image: lld: no ld.lld on PATH or in the Lean toolchain"
+  echo "SKIP link-image: lld: no ld.lld (LLD 18 or later) on PATH or in the Lean toolchain"
 else
   ld2="$out/lld"; mkdir -p "$ld2"
   np=("$ld2/lld-a.np.o" "$ld2/lld-b.np.o"); pie=("$ld2/lld-a.pie.o" "$ld2/lld-b.pie.o")
@@ -1376,7 +1380,7 @@ else
   # (a nonempty `.relro_padding`, `SHT_NOBITS`, ending where
   # `PT_GNU_RELRO` ends; `.rodata` below `.text`), its ELF type is TYPE
   # (EXEC or DYN), with GC=1 lld_gc_unused is collected, with ER=1
-  # `.rela.text` keeps a relocation of the units' call of `sum`, both
+  # `.rela.text` keeps a relocation of `sum` at the call's displacement field, both
   # units' records are kept, the check from the records passes silently,
   # and the program writes exactly "4\n" and exits 0.
   lldrun() {
@@ -1402,9 +1406,18 @@ else
       if has -E ' lld_gc_unused$' <<< "$syms"; then fail "lld: $name: --gc-sections did not collect lld_gc_unused"; return; fi
       if ! has -E ' R lld_gc_kept$' <<< "$syms"; then fail "lld: $name: lld_gc_kept (retained) is missing: lld-gc.o was not linked"; return; fi
     fi
-    if [ "$er" = 1 ] && ! LC_ALL=C readelf -rW "$ld2/$name" | awk "/^Relocation section '\\.rela\\.text'/ { f = 1; next } /^Relocation section/ { f = 0 } f" \
-         | has -E ' R_X86_64_(PLT32|PC32) +[0-9a-f]+ +sum [+-]'; then
-      fail "lld: $name: --emit-relocs kept no R_X86_64_PLT32 or PC32 relocation of the call of sum in .rela.text"; return; fi
+    if [ "$er" = 1 ]; then
+      # The call's displacement field is one byte past the call's
+      # opcode (objdump's address of the `call <sum>`); the relocation
+      # must be at that field, not merely name sum.
+      local ca rl ok=0 r
+      ca=$(LC_ALL=C objdump -d --no-show-raw-insn "$ld2/$name" | awk '$2 == "call" && $NF ~ /^<sum>$/ { sub(":", "", $1); print $1; exit }')
+      rl=$(LC_ALL=C readelf -rW "$ld2/$name" | awk "/^Relocation section '\\.rela\\.text'/ { f = 1; next } /^Relocation section/ { f = 0 } f" \
+        | awk '$3 ~ /^R_X86_64_(PLT32|PC32)$/ && $5 == "sum" { print $1 }')
+      if [ -n "$ca" ]; then for r in $rl; do [ $((16#$r)) -eq $((16#$ca + 1)) ] && ok=1; done; fi
+      if [ "$ok" != 1 ]; then
+        fail "lld: $name: --emit-relocs kept no R_X86_64_PLT32 or PC32 relocation of sum at the call's displacement (call at ${ca:-none}; relocations of sum at ${rl:-none})"; return; fi
+    fi
     if ! LC_ALL=C readelf -p .note.vcc.unit "$ld2/$name" > "$ld2/$name.rec" 2>&1; then fail "lld: $name: readelf -p failed: $(head -3 "$ld2/$name.rec")"; return; fi
     if ! has '/lld-a\.c$' < "$ld2/$name.rec" || ! has '/lld-b\.c$' < "$ld2/$name.rec"; then fail "lld: $name: a unit record is missing"; return; fi
     if ! "$cc" --check-image="$ld2/$name" > "$ld2/$name.chk" 2>&1 || [ -s "$ld2/$name.chk" ]; then
@@ -1458,12 +1471,15 @@ else
       local_tx=$(LC_ALL=C readelf -S -W "$ld2/lake-np" | sed -n 's/^ *\[ *[0-9]*\] //p' | awk '$1 == ".text" { print $3, $4 }')
       if [ -n "$local_sum" ] && [ -n "$local_tx" ]; then
         off=$(( 16#$local_sum - 16#${local_tx% *} + 16#${local_tx#* } ))
-        cp "$ld2/lake-np" "$ld2/lake-np-b"
-        b=$(od -An -tu1 -j "$off" -N1 "$ld2/lake-np-b" | tr -d ' ')
-        printf "\\$(printf '%03o' $(( (b + 1) % 256 )))" | dd of="$ld2/lake-np-b" bs=1 seek="$off" conv=notrunc status=none
-        if "$cc" --check-image="$ld2/lake-np-b" > "$ld2/lake-np-b.chk" 2>&1; then
-          fail "lld: lake-np-b: an image whose second unit's code differs from its record must be refused"
-        else pass "lld: lake-np-b: the second unit's code is compared with its record (a changed byte of sum is refused)"; fi
+        if cp "$ld2/lake-np" "$ld2/lake-np-b" && b=$(od -An -tu1 -j "$off" -N1 "$ld2/lake-np-b" | tr -d ' ') && [ -n "$b" ] \
+            && printf "\\$(printf '%03o' $(( (b + 1) % 256 )))" | dd of="$ld2/lake-np-b" bs=1 seek="$off" conv=notrunc status=none \
+            && ! cmp -s "$ld2/lake-np" "$ld2/lake-np-b"; then
+          if "$cc" --check-image="$ld2/lake-np-b" > "$ld2/lake-np-b.chk" 2>&1; then
+            fail "lld: lake-np-b: an image whose second unit's code differs from its record must be refused"
+          elif has -F "decoder at $(printf '0x%x' $(( 16#$local_sum )))" < "$ld2/lake-np-b.chk"; then
+            pass "lld: lake-np-b: the second unit's code is compared with its record (a changed byte of sum is refused at sum)"
+          else fail "lld: lake-np-b: refused, but not at sum: $(head -3 "$ld2/lake-np-b.chk")"; fi
+        else fail "lld: lake-np-b: cannot prepare the changed image"; fi
       else fail "lld: lake-np-b: no sum or .text in lake-np"; fi
     fi
   else echo "SKIP link-image: lld: no Lean toolchain clang and ld.lld for the Lake profile"; fi

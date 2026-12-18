@@ -242,8 +242,10 @@ inductive LinkError where
   qualifies them per unit). -/
   | duplicateLabel (name : Label)
   /-- The piece at `base` comes after one (the previous in the list)
-  whose exclusive end exceeds `base` (an overlap, or a decreasing
-  address), or whose kind's rank exceeds its own (`SecKind.rank`:
+  whose exclusive end exceeds `base` (an overlap, a decreasing address,
+  or an empty piece inside the previous one: every piece, empty or not,
+  must start at or after the previous one's end), or whose kind's rank
+  exceeds its own (`SecKind.rank`:
   `.text` and `.rodata`, then `.data`, `.bss`). -/
   | layout (base : Nat)
   /-- A piece does not end in the canonical lower half (at most
