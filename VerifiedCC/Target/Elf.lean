@@ -29,7 +29,7 @@ used.
   bias 0; *Position-independent executables* below), or a shared object
   (`ET_DYN` without a program interpreter, read as a PIE is; `isShared`,
   milestone 6's PIC slice; no `R_X86_64_COPY`, an `R_X86_64_JUMP_SLOT`
-  only for a name it does not define, no `R_X86_64_64` taken for a bias
+  only for a name with no definition in `.dynsym`, no `R_X86_64_64` taken for a bias
   relocation, and each initialiser and finaliser tag at most once,
   `dynRelocErrors`, `selfObjects`, `initFiniTags`); no indirect-function (`STT_GNU_IFUNC`)
   symbols; thread-local storage only another object's (see `tlsErrors`,
@@ -1587,7 +1587,7 @@ def dynRelocErrors : R Unit := do
       if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")
       if f.isShared && r.type == 7 &&
           (match syms[r.sym]? with | some d => defNames.contains d.name | none => false) then
-        throw (.dynReloc rs.index i "R_X86_64_JUMP_SLOT for a name the shared object defines")
+        throw (.dynReloc rs.index i "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")
       if r.type != 7 && rs.index == jmp then throw (.dynReloc rs.index i "only R_X86_64_JUMP_SLOT in the DT_JMPREL table")
       -- A relative relocation names no symbol (`β + r_addend`); every other kind names one.
       if (r.sym == 0) != (r.type == R_X86_64_RELATIVE) then

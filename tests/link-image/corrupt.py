@@ -34,6 +34,7 @@ usage: corrupt.py IN OUT KIND ARG...
   reloff RELA I D   add D to r_offset of relocation I of RELA
   relat RELA I SYM  set r_offset of relocation I of RELA to the value of the symbol SYM
   dyntag TAG V      set the value of every dynamic-section entry with tag TAG to V
+  retag TAG NEW     set the tag of every dynamic-section entry with tag TAG to NEW
   relro D           add D to p_memsz of PT_GNU_RELRO
   phdrvaddr D       add D to p_vaddr of PT_PHDR
   secunalloc SECTION  clear SHF_ALLOC on SECTION (its address is kept)
@@ -247,13 +248,13 @@ def main():
         h = section(b, args[0])
         value, = struct.unpack_from("<Q", b, symbol(b, args[2]) + 8)
         struct.pack_into("<Q", b, h["off"] + 24 * int(args[1], 0), value)
-    elif kind == "dyntag":
+    elif kind in ("dyntag", "retag"):
         h = next(h for h in sections(b) if h["type"] == 6)
         n = 0
         for i in range(h["size"] // 16):
             t, = struct.unpack_from("<Q", b, h["off"] + 16 * i)
             if t == int(args[0], 0):
-                struct.pack_into("<Q", b, h["off"] + 16 * i + 8, int(args[1], 0))
+                struct.pack_into("<Q", b, h["off"] + 16 * i + (8 if kind == "dyntag" else 0), int(args[1], 0))
                 n += 1
         if n == 0:
             raise SystemExit(f"no dynamic tag {args[0]}")

@@ -1415,8 +1415,8 @@ another object's thread-local storage). It reads a shared object
   passing full check (not `--loader-only`) gives the `AtBias` facts at
   every bias `BiasOk` admits (`PieTransfer.checkFile_nil_at`,
   docs/design/CODE-MODELS.md). For a hosted link within the check's
-  scope, the driver's post-link check reads either kind, a PIE
-  included; a link outside it (`Driver.uncheckedReason`: lazy binding,
+  scope, the driver's post-link check reads a dynamically linked
+  `ET_EXEC` executable or a PIE; a link outside it (`Driver.uncheckedReason`: lazy binding,
   `-static`, …) is not checked, gets a note, and is refused under
   `-fvcc-require-image-check` (docs/DRIVER.md; #169's twenty-third and
   #187's twelfth reviews).

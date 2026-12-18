@@ -1950,8 +1950,8 @@ facts it trusts, are recorded here for that statement.
   adds), carry no promise: they are the environment's.
 - **Relocations, protection and initialisers** (PIC PR 4b):
   - **The relocations** (`Elf.File.dynRelocErrors`): no
-    `R_X86_64_COPY`, and an `R_X86_64_JUMP_SLOT` only for a name the
-    library does not define (D1), whatever PLT entry uses it;
+    `R_X86_64_COPY`, and an `R_X86_64_JUMP_SLOT` only for a name with
+    no definition in the library's `.dynsym` (D1), whatever PLT entry uses it;
     `R_X86_64_GLOB_DAT` fields, like every symbolic one, meet none of
     our pieces (`ImageCheck.dynamicProblems`).
   - **Protected slots and loader metadata**

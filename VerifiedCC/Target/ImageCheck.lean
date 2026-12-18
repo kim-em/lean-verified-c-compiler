@@ -1028,9 +1028,10 @@ def relroExecProblems (f : Elf.File) : List Problem :=
   ((relroRanges f).filter fun (lo, hi) => lo < hi).filterMap fun (lo, hi) =>
     if relroMeetsExec f lo hi then some (.relro lo hi) else none
 
-/-- **A shared object's slots and loader metadata are read-only when
-relocation and RELRO protection finish** (what must be preserved after
-that: docs/TRUST.md)
+/-- **A shared object's slots lie on the protected pages, and its loader
+metadata on no writable load's pages unless wholly on the protected
+ones** (backing by a load is not checked here; what must hold after
+relocation: docs/TRUST.md)
 (PIC PR 4b; docs/design/CODE-MODELS.md, section 10; docs/TRUST.md,
 *Shared objects*).
 * Every `R_X86_64_JUMP_SLOT` field lies wholly on the pages the one

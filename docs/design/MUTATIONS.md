@@ -4448,7 +4448,7 @@ tell it from a walk per export; it is not tested.
 
 The rules PIC PR 4b adds to the check of a shared object
 (`docs/design/CODE-MODELS.md`, section 10): no `R_X86_64_COPY`, an
-`R_X86_64_JUMP_SLOT` only for a name the object does not define, no `R_X86_64_64` taken
+`R_X86_64_JUMP_SLOT` only for a name with no definition in `.dynsym`, no `R_X86_64_64` taken
 for a bias relocation, and the initialiser and finaliser tags at most
 once, in `Target/Elf`; every slot on the `PT_GNU_RELRO` pages and the
 loader metadata meeting no writable load's pages or wholly on the

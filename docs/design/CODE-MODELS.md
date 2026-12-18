@@ -1727,7 +1727,7 @@ Each PR is reported before it starts.
    standalone check accepts a target in other foreign executable code.
 
    It accepts `R_X86_64_RELATIVE` relocations, `R_X86_64_JUMP_SLOT`
-   only for names the library does not define (D1), and
+   only for names with no definition in the library's `.dynsym` (D1), and
    `R_X86_64_GLOB_DAT` and symbolic `R_X86_64_64` relocations (whatever
    definition they name, the library's own included) only with their
    fields outside our pieces.
@@ -1866,7 +1866,8 @@ Each PR is reported before it starts.
    those on import destinations at each use stay with their scheduled
    work above). PR 4b, implemented: the relocation rules
    (`Elf.File.dynRelocErrors`: no `R_X86_64_COPY`, `R_X86_64_JUMP_SLOT`
-   only for names the library does not define; `Elf.File.selfObjects` has no object of a
+   only for names with no definition in `.dynsym`, each initialiser and
+   finaliser tag at most once; `Elf.File.selfObjects` has no object of a
    shared object, so an `R_X86_64_64` naming the library's own object is
    not a bias relocation), every `JUMP_SLOT` slot on the `PT_GNU_RELRO`
    pages and the loader metadata (lookup tables, `.dynamic`,
@@ -1878,7 +1879,7 @@ Each PR is reported before it starts.
    `-z norelro` does, is a recorded refusal, docs/COMPLETENESS.md), the initialiser and finaliser
    targets in foreign code outside our pieces, with the table and size
    pairing (the full check only; `--loader-only` checks neither)
-   (`ImageCheck.initFiniProblems`, each tag at most once), the bias
+   (`ImageCheck.initFiniProblems`), the bias
    transfer of a library (`Elf.File.BiasOk` a multiple of `biasAlign`,
    the page for a shared object, and `PieTransfer.checkFile_nil_at` for
    every `isPie` file that passes the full check, the entry point's

@@ -62,7 +62,9 @@ open VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.LinkCheck Ve
 documentation): `checkFile_nil`'s conclusions about the program at its
 addresses (not the checker's results, nor the placement-independent
 arity agreement), for the model moved by `β` (`Linked.rebase`) and the
-loader's memory at `β`. The entry point's facts are an executable's
+reader's view of the file moved by `β` (`Elf.dataByteAt`,
+`Elf.codeByteAt`). That our pieces' loaded bytes are this view's is
+trusted (docs/TRUST.md). The entry point's facts are an executable's
 (`f.isShared = false`), as in `checkFile_nil`. -/
 structure AtBias (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (ours : List Component)
     (fc : Component) (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (β : Nat) : Prop where

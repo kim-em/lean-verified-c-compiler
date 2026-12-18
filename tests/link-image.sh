@@ -1141,7 +1141,7 @@ outside_loads() {  # e_entry of SO.so is 0x12345678 and in no PT_LOAD
   done <<< "$l"
   [ "$n" -gt 0 ]
 }
-entry_ok=0 ptr_ok=0
+entry_ok=0 ptr_ok=0 ptrword_ok=0
 if solink lib entry $B -Wl,-e,0x12345678 && premise "entry.so: e_entry 0x12345678 outside every PT_LOAD" outside_loads entry; then
   acceptedso "e_entry outside every loadable segment is not validated as a startup address" entry lib && entry_ok=1
 fi
@@ -1237,9 +1237,9 @@ if solink ptr ptr $B && relocs ptr && premise "ptr.so: a R_X86_64_RELATIVE at p 
   # The loader writes the bias plus the addend: the file's word is not
   # read (0 there passes), and another addend is refused.
   pn=$(ptrname ptr p)
-  python3 -I "$src/corrupt.py" "$so/ptr.so" "$so/ptrword.so" symword "$pn" 0 2>"$so/corrupt-err" \
-    && acceptso "our relative word's file bytes changed, its addend kept" ptrword ptr \
-    || fail "shared object: fixture ptrword: $(head -3 "$so/corrupt-err")"
+  if python3 -I "$src/corrupt.py" "$so/ptr.so" "$so/ptrword.so" symword "$pn" 0 2>"$so/corrupt-err"; then
+    acceptedso "our relative word's file bytes changed, its addend kept" ptrword ptr && ptrword_ok=1
+  else fail "shared object: fixture ptrword: $(head -3 "$so/corrupt-err")"; fi
   python3 -I "$src/corrupt.py" "$so/ptr.so" "$so/ptraddend.so" reladdat .rela.dyn "$pn" 4 2>"$so/corrupt-err" \
     && reject "shared object: our relative word's addend changed" "the bias relocations at our address word" checkso ptraddend ptr \
     || fail "shared object: fixture ptraddend: $(head -3 "$so/corrupt-err")"
@@ -1335,7 +1335,7 @@ fi
 if solink call callplt && relocs callplt \
   && premise "callplt.so: a JUMP_SLOT for twice" grep -qE 'R_X86_64_JUMP_SLOT .* twice( |$)' "$so/callplt.rel"; then
   reject "shared object: a call to our own export through the PLT (no -Bsymbolic-functions)" \
-    "R_X86_64_JUMP_SLOT for a name the shared object defines" checkso callplt call
+    "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines" checkso callplt call
 fi
 
 # Shared objects, PIC PR 4b (docs/design/CODE-MODELS.md, section 10):
@@ -1409,6 +1409,15 @@ if [ -e "$so/plain.so" ]; then
       pass "shared object: --loader-only does not check DT_INIT's target (init0.so)"
     else fail "shared object: --loader-only on init0.so must pass: $(head -3 "$so/err")"; fi
   fi
+  # DT_INIT_ARRAYSZ made a DT_DEBUG: the table without its size tag is
+  # the full check's refusal, not the reader's or the loader's view's.
+  if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/initnosz.so" retag 27 21 2>"$so/corrupt-err"; then
+    reject "shared object: DT_INIT_ARRAY without DT_INIT_ARRAYSZ" \
+      "DT_INIT_ARRAY: a table without its size tag, or a size tag without its table" checkso initnosz lib
+    if "$cc" --check-image="$so/initnosz.so" --loader-only 2>"$so/err"; then
+      pass "shared object: --loader-only does not check the table's size tag (initnosz.so)"
+    else fail "shared object: --loader-only on initnosz.so must pass: $(head -3 "$so/err")"; fi
+  else fail "shared object: fixture initnosz: $(head -3 "$so/corrupt-err")"; fi
   tw=$(symhex plain twice) || fail "shared object: plain.so: twice has no value"
   # `relative_entry SO ADDR ADDEND`: SO's one dynamic relocation at ADDR
   # (hex, no leading zeros) is an R_X86_64_RELATIVE of addend ADDEND.
@@ -1541,6 +1550,11 @@ if gcc -o "$so/host" "$so/host.c" 2>"$so/link-err"; then
   if [ "$ptr_ok" = 1 ]; then
     if got=$(runso ptr bump v 2 2>&1) && [ "$got" = $'1\n2' ]; then pass "shared object: loaded run, our relocated R_X86_64_RELATIVE word (bump, bump)"
     else fail "shared object: loaded run of ptr.so: want 1 and 2, got: $got"; fi
+  fi
+  # Its file word 0: the loader writes the bias plus the addend.
+  if [ "$ptrword_ok" = 1 ]; then
+    if got=$(runso ptrword bump v 2 2>&1) && [ "$got" = $'1\n2' ]; then pass "shared object: loaded run, our relative word's file bytes 0 (bump, bump)"
+    else fail "shared object: loaded run of ptrword.so: want 1 and 2, got: $got"; fi
   fi
   if [ "$entry_ok" = 1 ]; then
     if got=$(runso entry twice i5 1 2>&1) && [ "$got" = 10 ]; then pass "shared object: loaded run with e_entry outside every PT_LOAD (twice)"
