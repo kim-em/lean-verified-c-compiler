@@ -1521,8 +1521,9 @@ theorem pie_reader : True := by
 /-! ### Shared objects (milestone 6, PIC PR 4a)
 
 docs/design/CODE-MODELS.md, section 10: `pieF` without its program
-interpreter and its `PT_PHDR`, and without `DF_1_PIE`; its dynamic
-relocation a relative one (`rel8`), since the checker's shared-object
+interpreter and its `PT_PHDR`, and without `DF_1_PIE`; `rel8` (a
+relative relocation) replaces the `.rela.dyn` COPY, and `plt7` stays in
+`.rela.plt`, since the checker's shared-object
 profile refuses `R_X86_64_COPY` (PIC PR 4b). -/
 
 /-- `DT_FLAGS_1` with `DF_1_NOW` alone. -/

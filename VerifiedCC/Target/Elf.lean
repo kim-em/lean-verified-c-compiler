@@ -2415,7 +2415,7 @@ addresses, `RawSection.withBias`) moved by a bias `β` that
 (`File.biasRelocs`) holding the 8 little-endian bytes of `β + v`. What
 is trusted of them (docs/TRUST.md): in the state after relocation and
 before any initialiser runs, our pieces hold these bytes at `a + β`
-(that relocations write none of our code bytes is the image check's).
+(under the pre-start premises there; that relocations write none of our code bytes is the image check's).
 Foreign bytes are not stated: the symbolic relocations' fields,
 `.dynamic` and foreign data the loader or foreign code may write are
 open in the model. For an `ET_EXEC` file `β = 0` and there is no bias

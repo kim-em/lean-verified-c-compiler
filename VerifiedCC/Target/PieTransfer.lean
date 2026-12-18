@@ -15,8 +15,8 @@ addresses. The kernel loads a PIE, and `ld.so` a shared object, at a
 bias `β` of its choosing (`Elf.File.BiasOk`: a multiple of
 `Elf.File.biasAlign`, a shared object's page). In the state after
 relocation, our pieces hold what `Elf.dataByteAt` and `Elf.codeByteAt`
-give at that bias; `AtBias` states nothing of a foreign byte's value
-(trusted,
+give at that bias, before any initialiser runs; `AtBias` states nothing
+of a foreign byte's value (trusted, with the pre-start premises,
 docs/TRUST.md, *Position-independent executables* and *Shared
 objects*), and the linked
 program the theorems are about is the model placed at its run-time

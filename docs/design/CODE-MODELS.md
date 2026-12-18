@@ -1757,7 +1757,8 @@ Each PR is reported before it starts.
    fixture uses a layout that leaves a slot writable. The same holds
    for the loader metadata, as the checker's protection policy:
    `.dynsym`, `.dynstr`, the hash tables, the version tables,
-   `.dynamic` and `PT_DYNAMIC` must be in a read-only segment or on
+   `.dynamic`, `PT_DYNAMIC` and the nonempty `DT_INIT_ARRAY` and
+   `DT_FINI_ARRAY` tables must meet no writable load's pages or lie on
    protected pages (on a later lookup `do_lookup_x` rereads the
    `DT_SYMTAB` and `DT_STRTAB` entries of `.dynamic`, then the symbol and
    string tables, and walks the hash table and `.gnu.version` through

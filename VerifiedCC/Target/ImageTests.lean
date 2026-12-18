@@ -1782,6 +1782,18 @@ theorem shared_slots : True := by
     expectEq (((dynamicProblems f fixtureL).map toString).filter (·.startsWith "the file has")) [toString (Problem.relroMultiple 2)]
     expectEq (((loaderFileProblems f { sections := [], symbols := [] } none).map toString).filter (·.startsWith "the file has"))
       [toString (Problem.relroMultiple 2)]
+  -- A slot in the first of two relocation sections.
+  run_tac (expectEq ((sharedLoadProblems { soLoadF 0x4000 with dynRelocs := (soLoadF 0x4000).dynRelocs ++
+      [soRelaSec 8 ".rela.dyn" [{ offset := 0x3ff0, type := 6, sym := 1, addend := 0 }]] }).map toString) (soSlotMsg "0x4000"))
+  -- No slot and no `PT_GNU_RELRO`: writable metadata is still refused,
+  -- by both entry points.
+  run_tac do
+    let f := { soLoadF 0x3ff8 (ds := 0x4100) (relro := false) with dynRelocs := [] }
+    expectEq ((sharedLoadProblems f).map toString) (soMetaMsg ".dynsym" "0x4100" "0x4130")
+    expectEq (((dynamicProblems f fixtureL).map toString).filter (·.startsWith "the dynamic loader's metadata"))
+      (soMetaMsg ".dynsym" "0x4100" "0x4130")
+    expectEq (((loaderFileProblems f { sections := [], symbols := [] } none).map toString).filter
+      (·.startsWith "the dynamic loader's metadata")) (soMetaMsg ".dynsym" "0x4100" "0x4130")
   -- A slot is found by its type, whatever its relocation section's name.
   run_tac (expectEq ((sharedLoadProblems { soLoadF 0x4000 with
       dynRelocs := (soLoadF 0x4000).dynRelocs.map fun rs => { rs with name := ".rela.other" } }).map toString) (soSlotMsg "0x4000"))

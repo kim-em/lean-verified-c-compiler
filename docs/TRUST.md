@@ -1980,7 +1980,8 @@ facts it trusts, are recorded here for that statement.
     read), and the nonempty `DT_INIT_ARRAY` and `DT_FINI_ARRAY` tables
     each meet no writable loadable segment's pages, or lie wholly on the
     protected pages (that a range is backed by a load is not checked
-    here; for the arrays the full check's section rule checks it). Two
+    here; for the arrays the full check requires one section with file
+    contents, and the reader that the section is backed by a load). Two
     more layers: the reader requires the dynamic
     section in a writable loadable segment and `PT_DYNAMIC` `PF_W`
     (`Elf.File.dynamicErrors`), and the full check (not `--loader-only`)

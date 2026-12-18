@@ -1341,10 +1341,10 @@ fi
 # Shared objects, PIC PR 4b (docs/design/CODE-MODELS.md, section 10):
 # the relocation rules, the slots and loader metadata on protected pages,
 # the initialiser and finaliser targets, and loaded runs. The writable
-# lookup metadata, a repeated initialiser tag and an unrelocated table
-# entry are the Lean tests' (ImageTests.shared_meta, shared_init_fini;
-# ElfTests.shared_relocs); a missing size tag is both theirs and
-# initnosz.so's here.
+# lookup metadata and an unrelocated table entry are the Lean tests'
+# (ImageTests.shared_meta, shared_init_fini; ElfTests.shared_relocs); a
+# repeated tag and a missing size tag are both theirs and fixtures here
+# (tagN.so, initnosz.so).
 # `dyntagval SO NAME`: the hex value (no 0x, no leading zeros, 0 kept) of the
 # dynamic tag readelf names (NAME); fails on a failed read or an absent tag.
 dyntagval() {
@@ -1410,6 +1410,17 @@ if [ -e "$so/plain.so" ]; then
       pass "shared object: --loader-only does not check DT_INIT's target (init0.so)"
     else fail "shared object: --loader-only on init0.so must pass: $(head -3 "$so/err")"; fi
   fi
+  # Each of the six tags repeated in the file's bytes (a spare DT_NULL
+  # made a second entry): refused by the reader, in both modes.
+  for t in 12 13 25 26 27 28; do
+    case $t in 27|28) v=8 ;; *) v=0x$(symhex plain twice) ;; esac
+    th=$(printf '0x%x' "$t")
+    if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/tag$t.so" dynadd "$t" "$v" 2>"$so/corrupt-err"; then
+      reject "shared object: dynamic tag $th twice" "dynamic tag $th more than once" checkso tag$t lib
+      reject "shared object: dynamic tag $th twice (--loader-only)" "dynamic tag $th more than once" \
+        "$cc" --check-image="$so/tag$t.so" --loader-only
+    else fail "shared object: fixture tag$t: $(head -3 "$so/corrupt-err")"; fi
+  done
   # DT_INIT_ARRAYSZ made a DT_DEBUG: the table without its size tag is
   # the full check's refusal, not the reader's or the loader's view's.
   if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/initnosz.so" retag 27 21 2>"$so/corrupt-err"; then

@@ -351,7 +351,7 @@ def main():
                   if struct.unpack_from("<Q", b, h["off"] + 24 * i)[0] == at), None)
         if o is None:
             raise SystemExit(f"no relocation of {args[0]} at {args[1]}")
-        struct.pack_into("<q", b, o + 16, value)
+        struct.pack_into("<Q", b, o + 16, value)
     elif kind in ("phdrnull", "phdrswap"):
         phoff, = struct.unpack_from("<Q", b, 32)
         phnum, = struct.unpack_from("<H", b, 56)

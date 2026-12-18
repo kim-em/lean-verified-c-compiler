@@ -293,7 +293,8 @@ inductive Problem where
   protects (`sharedLoadProblems`, PIC PR 4b). -/
   | slotUnprotected (addr : Nat) (name : String)
   /-- A shared object's loader metadata `name` at `[lo, hi)` (a lookup
-  table, the dynamic section, or an initialiser or finaliser table) has
+  table, the dynamic section, `PT_DYNAMIC`, or a nonempty initialiser or
+  finaliser table) has
   bytes on a writable loadable segment's pages and is not wholly on the
   pages its `PT_GNU_RELRO` range protects (`sharedLoadProblems`). -/
   | metaWritable (name : String) (lo hi : Nat)
@@ -1002,7 +1003,8 @@ in order of their starts, cover each of `relroRanges` without a gap
 (`relroCovered`): glibc's `mprotect` of an unmapped page fails, and at
 startup the loader aborts before `e_entry`. For a shared object this is
 a conservative restriction of the checker: glibc reserves the whole
-span, so a gap between loadable segments stays mapped `PROT_NONE`, but
+span, so a whole-page hole between loadable segments stays mapped
+`PROT_NONE`, but
 the check still asks the declared segments to cover the range. It depends on the file alone, so the
 loader's view (`loaderProblems`, `--loader-only`) checks it too, as does
 `dynamicProblems` (PR 21's eighth review). The count check
@@ -1048,8 +1050,9 @@ relocation: docs/TRUST.md)
   an empty one at an unaligned address included)
   or wholly on the protected pages. A range meeting no writable page
   needs no `PT_GNU_RELRO`; that it is backed by a load at all is not
-  this check's (for the arrays it is the full check's,
-  `initFiniProblems`). These ranges are:
+  this check's (for the arrays, the full check's `initFiniProblems`
+  checks that each lies in one section with file contents, and the
+  reader that the section is backed by a load). These ranges are:
   - the lookup tables: `.dynsym`, its string table, the hash tables and
     `.gnu.version` (through `l_versyms`), which glibc's lookups reread,
     and `.gnu.version_d` and `.gnu.version_r`, from which it builds the
