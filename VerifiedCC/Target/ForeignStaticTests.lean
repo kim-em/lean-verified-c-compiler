@@ -51,6 +51,14 @@ def announceOps : List EnvOp := [.alloc 4096 4, .write 4096 7, .write 4097 0, .w
 /-- `get`'s result: the address of `x`. -/
 def getRet : Option AbiVal := some (.mk 64 4096)
 
+/-- The event is a call of `get` with no arguments. -/
+def isGetCall : Event → Bool
+  | .extCall "get" [] => true
+  | _ => false
+
+@[simp] theorem filter_isGetCall_get :
+    [Event.extCall "get" []].filter isGetCall = [.extCall "get" []] := rfl
+
 /-- The contract of `get`: it returns the address of `x`; the first call's
 return announces `x`, a later one does not (the object is live, and a
 second allocation over it would be no valid address, `Mem.ValidAddr`). -/
@@ -58,7 +66,7 @@ def getSpec : EnvSpec :=
   { contract := fun f => if f = "get" then
       { type := none,
         allowed := fun _ log _ _ ev =>
-          ev = .extRet getRet (if (log.filter (· == .extCall "get" [])).length ≤ 1 then announceOps else []) }
+          ev = .extRet getRet (if (log.filter isGetCall).length ≤ 1 then announceOps else []) }
     else Contract.any }
 
 /-- The pending call of `get`, whose result is an `int *`. -/
@@ -166,6 +174,34 @@ allows. -/
 theorem announce_allowed :
     (getSpec.contract "get").allowed .c17 [.extCall "get" []] [] [] (.extRet getRet announceOps) := by
   simp [getSpec]
+
+/-- The history counts only calls of `get` with no arguments: not a
+return to the environment, a call of another function, or a call of
+`get` with arguments. -/
+theorem isGetCall_only (sn : Snapshot) :
+    isGetCall (.retOut none sn) = false ∧ isGetCall (.extCall "put" []) = false ∧
+      isGetCall (.extCall "get" [.mk 64 1]) = false ∧ isGetCall (.extCall "get" []) = true :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- So the first call of `get` after other events, a callback's return
+among them, is announced ... -/
+theorem announce_after_callback (sn : Snapshot) :
+    (getSpec.contract "get").allowed .c17
+      [.extCall "put" [], .callIn 0x10 [] [], .retOut none sn, .extCall "get" [.mk 64 1], .extCall "get" []] [] []
+      (.extRet getRet announceOps) := by
+  simp only [getSpec, ite_true]
+  split
+  · rfl
+  · rename_i h; exact absurd (Nat.le_of_ble_eq_true rfl) h
+
+/-- ... and the second is not. -/
+theorem second_get_unannounced (sn : Snapshot) :
+    (getSpec.contract "get").allowed .c17 [.extCall "get" [], .extRet getRet announceOps, .retOut none sn, .extCall "get" []]
+      [] [] (.extRet getRet []) := by
+  simp only [getSpec, ite_true]
+  split
+  · rename_i h; exact Bool.noConfusion (Nat.ble_eq_true_of_le h : false = true)
+  · rfl
 
 /-- **The announced return steps on**, with the pointer to `x` as the
 call's value (`Step.extRet` decodes it after the operations). -/

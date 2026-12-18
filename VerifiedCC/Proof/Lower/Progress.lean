@@ -135,9 +135,10 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   have hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀ := fun dst k' a'' stk₀ h =>
     hin ⟨dst, k', a'', stk₀, h⟩
   by_cases hr : ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r
-  · by_cases hx : ∃ m₁ r m₃, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧ (m₁.freeAll K.scopes).ExposeClosure [v] m₃
-    · obtain ⟨m₁, r, m₃, h₁, h₂⟩ := hx
-      exact .inr ⟨_, _, .retOut hn h₁ h₂⟩
+  · by_cases hx : ∃ m₁ r m₃ sn, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
+        (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
+    · obtain ⟨m₁, r, m₃, sn, h₁, h₂, h₃⟩ := hx
+      exact .inr ⟨_, _, .retOut hn h₁ h₂ h₃⟩
     · refine .inl ⟨id, id, id, id, id, fun l s' hst => ?_⟩
       cases hms with
       | ret hA hk _ hsk _ hm =>
@@ -148,13 +149,13 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
         cases hs' with
         | retInternal => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
-        | retOut _ h₁ h₂ =>
+        | retOut _ h₁ h₂ h₃ =>
           rw [retTyR_nonAtomic hrt] at h₁
           have h₁' := (toAbiRet_c hrt h₁).ext m'.extDefs
           rw [hm] at h₁'
           have h₂' := h₂.ext m'.extDefs
           rw [freeAll_ext, hk] at h₂'
-          exact hx ⟨_, _, _, h₁', h₂'⟩
+          exact hx ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extDefs⟩
         | retNoreturnUB h => exact hnr h
         | retOutShareUB hne' hna h₁ hcl => exact hbad ⟨hne', hna, h₁, hcl⟩
         | retOutUB _ _ _ hno =>

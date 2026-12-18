@@ -139,7 +139,7 @@ theorem callIn_sse_ret (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap
 theorem retOut_sse_value (I : Image) (s : MachineState) (sv : Saved) (ra : BitVec 64) (ctl : List Ctl) (h : Heap)
     (hpc : s.pc.toBitVec = ra) (hsv : sv.Holds s.data.regs) (hdf : s.data.df = false) :
     Open.Step I (.run s (.env sv ra (some (.sse 64)) :: ctl) h)
-      (some (.retOut (some (.sse 64 (s.data.zmms.zmm0.setWidth 64))))) (.wait s ctl h) :=
+      (some (.retOut (some (.sse 64 (s.data.zmms.zmm0.setWidth 64))) (X64.byte s.data.dmem))) (.wait s ctl h) :=
   .retOut hpc hsv hdf
 
 /-- Fourteen arguments: six INTEGER, eight SSE. -/

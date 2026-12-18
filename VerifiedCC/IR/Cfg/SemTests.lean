@@ -199,17 +199,22 @@ only then does the object die (C11 6.2.4p2 makes the pointer
 indeterminate afterwards, not before). -/
 theorem retOut_local_exposed (E : EnvSpec) :
     ∃ m', Step R [] E [] (.run [] (.ret (some ⟨_, .slot 0⟩)) (act ptrFn Temps.init (fun _ => some 0) [0]) [] exposedObj)
-      (some (.retOut (some (.mk 64 16)))) (.wait [] m') := by
+      (some (.retOut (some (.mk 64 16)) fun _ => none)) (.wait [] m') := by
   have hb : exposedObj.blocks 0 = some blkE := by simp [exposedObj, Mem.update]
+  -- After the return no block is alive, so nothing is shared.
+  have hdead : ∀ b blk', (((exposedObj.update 0 { blkE with exposed := true }).freeAll
+      (act ptrFn Temps.init (fun _ => some 0) [0]).live).blocks b = some blk') → blk'.alive = false := by
+    intro b blk' hb'
+    by_cases h : b = 0
+    · subst h
+      simp [act, Mem.freeAll, Mem.free, Mem.update, exposedObj, blkE] at hb'
+      subst hb'; rfl
+    · simp [act, Mem.freeAll, Mem.free, Mem.update, exposedObj, mem1, Mem.alloc, Mem.empty, h] at hb'
   refine ⟨_, .retOut (fun _ _ _ _ _ h => by cases h) rfl
     (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb))))
-    (.done fun b blk hr _ => ?_)⟩
+    (.done fun b blk hr _ => ?_) fun _ b blk' _ ⟨hb', ha, _⟩ => by simp [hdead b blk' hb'] at ha⟩
   obtain ⟨⟨blk', hb', ha⟩, -⟩ := hr
-  by_cases h : b = 0
-  · subst h
-    simp [act, Mem.freeAll, Mem.free, Mem.update, exposedObj, blkE] at hb'
-    subst hb'; simp at ha
-  · simp [act, Mem.freeAll, Mem.free, Mem.update, exposedObj, mem1, Mem.alloc, Mem.empty, h] at hb'
+  simp [hdead b blk' hb'] at ha
 
 /-! ### Calls -/
 

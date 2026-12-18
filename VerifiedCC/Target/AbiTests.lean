@@ -634,8 +634,9 @@ theorem not_abiMatch_extRet : ¬ AbiMatch X (.extRet (some (.mk 64 1)) []) (.ext
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide] at h
   revert h; decide
 
-theorem not_abiMatch_retOut : ¬ AbiMatch X (.retOut (some (.mk 64 1))) (.retOut { regs := { rdx := 1 } }) := by
-  rintro ⟨ty, hty, h⟩
+theorem not_abiMatch_retOut (sn : C.Snapshot) :
+    ¬ AbiMatch X (.retOut (some (.mk 64 1)) sn) (.retOut { regs := { rdx := 1 } }) := by
+  rintro ⟨⟨ty, hty, h⟩, -⟩
   cases hty
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide] at h
   revert h; decide
@@ -646,10 +647,78 @@ theorem abiMatch_extRet : AbiMatch X (.extRet (some (.mk 64 1)) []) (.extRet { r
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide]
   decide
 
-theorem abiMatch_retOut : AbiMatch X (.retOut (some (.mk 64 1))) (.retOut { regs := { rax := 1 } }) := by
-  refine ⟨_, rfl, ?_⟩
+/-- The machine data of a return of `1` in `%rax`, with no data memory. -/
+def dRax1 : MachineData := { regs := { rax := 1 } }
+
+/-- A return to the environment (`retOut`) carries the data memory
+(#36's snapshot part): the C event's snapshot is the machine's bytes. -/
+theorem abiMatch_retOut : AbiMatch X (.retOut (some (.mk 64 1)) (X64.byte dRax1.dmem)) (.retOut dRax1) := by
+  refine ⟨⟨_, rfl, ?_⟩, rfl⟩
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide]
   decide
+
+/-- A snapshot that holds a byte the machine's memory does not is no
+match (for the scalar result `1` in `%rax`). -/
+theorem not_abiMatch_retOut_snapshot :
+    ¬ AbiMatch X (.retOut (some (.mk 64 1)) fun _ => some 0) (.retOut dRax1) := by
+  rintro ⟨-, h⟩
+  have h0 := congrFun h 0
+  revert h0; decide +kernel
+
+/-- A snapshot that differs from the machine's only by a byte at `2 ^ 64`,
+past the address space (where `X64.byte` is `none`), is no match: the
+whole snapshot is compared, not only its 64-bit addresses. -/
+theorem not_abiMatch_retOut_past_space :
+    ¬ AbiMatch X (.retOut (some (.mk 64 1)) fun a => if a = 2 ^ 64 then some 0 else X64.byte dRax1.dmem a)
+      (.retOut dRax1) := by
+  rintro ⟨-, h⟩
+  have h0 := congrFun h (2 ^ 64)
+  simp [X64.byte] at h0
+
+/-- The machine data of a return of `1` in `%rax`, with `0x5A` at
+address 16. -/
+def dRax1m : MachineData := { regs := { rax := 1 }, dmem := (∅ : DataMem).insert (16 : BitVec 64) (0x5A : UInt8) }
+
+theorem byte_dRax1m : X64.byte dRax1m.dmem 16 = some 0x5A := by
+  simp [X64.byte, dRax1m]
+
+/-- A mapped nonzero byte is in the matching snapshot. -/
+theorem abiMatch_retOut_byte :
+    AbiMatch X (.retOut (some (.mk 64 1)) (X64.byte dRax1m.dmem)) (.retOut dRax1m) ∧ X64.byte dRax1m.dmem 16 = some 0x5A := by
+  refine ⟨⟨⟨_, rfl, ?_⟩, rfl⟩, byte_dRax1m⟩
+  rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide]
+  decide
+
+/-- A snapshot with the same addresses mapped and one byte different is
+no match. -/
+theorem not_abiMatch_retOut_value :
+    ¬ AbiMatch X (.retOut (some (.mk 64 1)) fun a => if a = 16 then some 0x5B else X64.byte dRax1m.dmem a)
+      (.retOut dRax1m) := by
+  rintro ⟨-, h⟩
+  have h16 := congrFun h 16
+  simp only [ite_true, byte_dRax1m] at h16
+  revert h16; decide
+
+/-- A snapshot that leaves a mapped byte out is no match. -/
+theorem not_abiMatch_retOut_omits :
+    ¬ AbiMatch X (.retOut (some (.mk 64 1)) fun a => if a = 16 then none else X64.byte dRax1m.dmem a)
+      (.retOut dRax1m) := by
+  rintro ⟨-, h⟩
+  have h16 := congrFun h 16
+  simp only [ite_true, byte_dRax1m] at h16
+  cases h16
+
+/-- A `void` function's return carries the snapshot too: the machine's
+memory matches, a wrong byte does not. -/
+theorem abiMatch_retOut_void : AbiMatch X (.retOut none (X64.byte dRax1m.dmem)) (.retOut dRax1m) :=
+  ⟨trivial, rfl⟩
+
+theorem not_abiMatch_retOut_void_value :
+    ¬ AbiMatch X (.retOut none fun a => if a = 16 then some 0x5B else X64.byte dRax1m.dmem a) (.retOut dRax1m) := by
+  rintro ⟨-, h⟩
+  have h16 := congrFun h 16
+  simp only [ite_true, byte_dRax1m] at h16
+  revert h16; decide
 
 /-- The environment's operations must be the same. -/
 theorem not_abiMatch_callIn_ops :
