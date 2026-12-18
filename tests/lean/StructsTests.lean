@@ -714,10 +714,11 @@ hand-made expressions over the table `cs` (entry 11 the union
   some ["slice.ptr-bytes"]
 #guard accepted "int f(void) { unsigned char saved, before; { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; before = q[0]; __builtin_memcpy(&saved, q, 1); } return saved == before; }"
 -- The two checks of the entry: an operand not converted to `void *` gets
--- `slice.expr` and passes the pairwise check; the range check applies
--- whatever the other operand's form; `&*` and a subscript applied to
--- an inline cast of `&p` end the chain (`slice.pun` refuses them; `&*q`
--- with a loaded `q` is admitted like `q`). The operands convert to
+-- `slice.expr`, and the pairwise check then returns true; the range
+-- check (`copyWithin`, which follows `&*`) can still refuse; `&*` and a
+-- subscript applied to an inline cast of `&p` end the type check's chain
+-- (`memcpyChain` stops at `&`; `slice.pun` refuses them; `&*q` with a
+-- loaded `q` is admitted like `q`). The operands convert to
 -- `void *` (destination) and `const void *` (source).
 #guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; void *d = &saved; __builtin_memcpy(d, &p, 1); return 0; }" ==
   some ["slice.expr"]

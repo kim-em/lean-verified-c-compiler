@@ -1146,8 +1146,9 @@ each:
 - the identities of a lost dead fragment's bits and their order with
   #267's representation read;
 - `c17-143` (#514): a byte `Red.memcpy` copied from a live pointer's
-  fragment into non-pointer storage (character data, or an `unsigned`
-  or a `_Bool` copied into directly) keeps the
+  fragment into storage outside any pointer object or pointer subobject
+  (character data, or an `unsigned`, a `_Bool` or a `float` copied into
+  directly) keeps the
   value C17 gives it (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime
   ends (today it is lost while the byte still holds the fragment, once
   the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
@@ -1265,8 +1266,9 @@ refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead, among th
 `c17-129` (a checked conversion whose alignment an unrevealed block may
 or may not meet), blocked on the choice-oracle work and #433; and
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
-from a pointer's fragment into non-pointer storage (character data, or
-an `unsigned` or a `_Bool` copied into directly), which loses its value while it still holds the fragment, once
+from a pointer's fragment into storage outside any pointer object or
+pointer subobject (character data, or an `unsigned`, a `_Bool` or a
+`float` copied into directly), which loses its value while it still holds the fragment, once
 the fragment's pointer, normalised, is into a dead block), blocked
 on C2 of #267's indeterminate-read fix, whose result PR 4 keeps, and
 tracked by #514 (*Deferred to PR 4*); and its sibling `c17-144` (a

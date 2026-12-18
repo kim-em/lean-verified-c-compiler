@@ -72,15 +72,16 @@ times are not those of an execution).
   `local` is dead gives a `mixed` value, and nothing else.
 
 These pin today's behaviour. The fix is C2 of #267's indeterminate-read
-fix (docs/design/CHOICE-ORACLE.md, section 9: an integer read of a
-pointer-fragment byte, at any width, live or dead, yields that byte of
-the pointer's address under the run's placement). When C2 lands,
+fix (docs/design/CHOICE-ORACLE.md, section 9: every decode through
+`Mem.intBytes` of a pointer-fragment byte, integer at any width,
+`_Bool` or floating, live or dead, yields that byte of the pointer's
+address under the run's placement). When C2 lands,
 `own_bytes_dead`, `own_copy_dead`, `wide_dead`, `bool_dead`, `float_dead`, `bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
 the first part of `lost_frag_use_no_step` (which consumes the conversion's
 actual result) fail, and are replaced by tests of the defined
 comparison, of the boundary's agreement (a foreign read of `saved`
 accepts `0x34` and rejects `0x35`) and of the wider, `_Bool` and floating loads. The replacements of `own_bytes_dead`,
-`own_copy_dead`, `wide_dead` and `bool_dead` should also cover a pointee
+`own_copy_dead`, `wide_dead`, `bool_dead` and `float_dead` should also cover a pointee
 that had no address when it died (`localBlk0` here has one).
 -/
 
@@ -194,7 +195,9 @@ theorem decode_live (m : Mem) (blk : Block) (hb : m.blocks 2 = some blk) (hal : 
   | int he hi' => rw [hm' _ he, hi] at hi'; cases hi'; exact ⟨rfl, hm' _ he⟩
   | indet _ _ he hi' => rw [hm' _ he, hi] at hi'; cases hi'
 
-/-- `q[0]` as an lvalue (`*(q + 0)`, a character view of `p`). -/
+/-- `q[0]` as an lvalue, a synthetic designator: a dereference of `q`
+standing for the elaborated `*(q + 0)` (its pointer addition and `q`'s
+lvalue conversion are already evaluated in the redex). -/
 def qElemL : Ast.Expr :=
   .mk (.deref (.mk (.var (.local "q")) (.mk (.pointer ucQT) {} none) .rvalue default) true) ucQT .lvalue default
 
