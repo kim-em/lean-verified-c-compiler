@@ -1261,23 +1261,36 @@ def strictC17 : LeanCFrontend.Options := { dialect := { std := .c17, gnu := fals
 /-- `sizeof (void)` and an overflow in a header marked as a system header. -/
 def sysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
 
+/-- A `void` function returning a `void` expression, in `sysh.h`. -/
+def sysVoidRetSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\nvoid g(void);\nstatic inline void h(void) { return g(); }\n# 2 \"m.c\" 2\nint main(void) { h(); return 0; }\n"
+
+/-- The first pass with `sysh.h` taken for a system header, as the
+preprocessor reports a header of a system directory (`systemFiles`). -/
+def firstPassSys (fo : LeanCFrontend.Options) (src : String) : Array LeanCFrontend.Diagnostic :=
+  let (tu, _, _) := LeanCFrontend.Syntax.parseTextFull fo.dialect "m.c" src
+  (LeanCFrontend.Elab.elaborate fo (({} : Std.HashSet String).insert "sysh.h") tu).2
+
 /-- `sizeof (void)` and an overflow in user code. -/
 def userVoidSrc : String := "_Bool flags[sizeof(void)] = {2147483647 + 1};\nint main(void) { return flags[0]; }\n"
 
 /-- PR #53, review 4: the check fails closed. An error of the second pass
 that the first did not report (here, given no first-pass diagnostics) makes
 the check incomplete; one the first pass reported does not. The pinned
-frontend's first pass has no leniency with system headers that the second
-lacks under strict C17 (it refuses `sizeof (void)` in a header marked as a
-system header too; its only system-header exemptions are those of profile
-classes the driver does not reject), so a real unit no longer reaches the
-incomplete case, and the check is kept as a guard. -/
+frontend's first pass refuses `sizeof (void)` in a header marked as a
+system header too, under strict C17. But a real unit reaches the
+incomplete case through another leniency: a system header's `return g();`
+with a `void` `g()` (a GNU extension, which the first pass allows in a
+system header since lean-c-frontend#231, and the second pass, with no
+system headers, refuses: `stmt.return-value`). -/
 theorem overflow_fail_closed : True := by
   run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) true
   run_tac expectEq (ovf strictC17 sysVoidSrc) 0
   run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" userVoidSrc #[] with
     | .incomplete _ => true | _ => false) true
   run_tac expectEq (ovf strictC17 userVoidSrc) 0
+  run_tac expectEq ((firstPassSys strictC17 sysVoidRetSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysVoidRetSrc (firstPassSys strictC17 sysVoidRetSrc) with
+    | .incomplete d => d.id == "stmt.return-value" | _ => false) true
   trivial
 
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
