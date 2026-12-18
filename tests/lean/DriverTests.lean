@@ -3572,16 +3572,16 @@ private def ppArgs (args : List String) : Option (Array (Array String)) :=
 #guard (ppArgs ["-Wp,-std=c99", "-E", "x.c"]).map (·.map fun a => a.contains "-Wp,-std=c99" && !a.contains "-std=gnu17") == some #[true]
 #guard (ppArgs ["-M", "-Wp,-MT,-std=c99", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
 #guard (ppArgs ["-E", "x.S"]).map (·.map (!·.contains "-std=gnu17")) == some #[true]
--- The same in a compile's own host preprocessing (`planBuild`: a
--- dependency file, `-save-temps`), with and without a dialect.
+-- The same in a compile's own host preprocessing (`planBuild`: the side
+-- pass of `-save-temps` and `-H`), with and without a dialect.
 private def buildHostArgs (args : List String) : Option (Array (Array String)) :=
   match parse args with
   | .error _ => none
   | .ok o => (planBuild o hostCpp "/T").toOption.map (·.steps.filterMap fun | .host _ _ a _ => some a | _ => none)
 -- (the host preprocessing step is the one with `-E`).
-#guard (buildHostArgs ["-c", "-MD", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
+#guard (buildHostArgs ["-c", "-H", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
 #guard (buildHostArgs ["-c", "-save-temps", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
-#guard (buildHostArgs ["-std=c99", "-c", "-MD", "x.c"]).map (fun h =>
+#guard (buildHostArgs ["-std=c99", "-c", "-save-temps", "x.c"]).map (fun h =>
   h.any (fun a => a.contains "-E" && a.contains "-std=c99") && h.all (!·.contains "-std=gnu17")) == some true
 -- `<threads.h>` read by a C99 unit (`threadsHeaderIn`): a file read whose
 -- identity is that of `threads.h` in a system include directory, in a C99
@@ -3857,3 +3857,80 @@ private def threadsRefusedAt (args : List String) : Option Bool :=
   Driver.AstRecord.profileOf? (Driver.AstRecord.profileJson (VerifiedCC.C.Profile.ofStd e)) == some (VerifiedCC.C.Profile.ofStd e)
 #guard Driver.AstRecord.profileOf? (.obj #[("aliasing", .str "unchecked"), ("restrict", .str "ignored"),
   ("fpContract", .str "off"), ("loops", .str "preserved"), ("overflow", .str "undefined")]) == none
+
+/-! ## The dependency file of compiled C (`Driver/DepFile.lean`, issue #540)
+
+The expected texts are the host gcc 11's, for the same targets and files
+(`gcc -ffreestanding -c -MD -MP -MT 'ta rg$t#:x' -MQ 'q a$r#:\ y%' -MT b`
+of a unit that includes them, in this order). -/
+
+open Driver.DepFile in
+#guard munge "sp ace/h.h" == "sp\\ ace/h.h" && munge "d$r" == "d$$r" && munge "h#sh" == "h\\#sh" &&
+  munge "co:lon%" == "co:lon%" && munge "b\\sl" == "b\\sl" && munge "bs\\ .h" == "bs\\\\\\ .h" &&
+  munge "bs2\\\\ .h" == "bs2\\\\\\\\\\ .h" && munge "tab\th" == "tab\\\th"
+open Driver.DepFile in
+#guard stripDot "./x.c" == "x.c" && stripDot ".//./x.c" == "x.c" && stripDot "../x.c" == "../x.c" && stripDot "/a/./b" == "/a/./b"
+open Driver.DepFile in
+#guard rule (orderTargets #[("ta rg$t#:x", false), ("q a$r#:\\ y%", true), ("b", false)])
+    #["x.c", "sp ace/h.h", "d$r/h.h", "h#sh/h.h", "co:lon/h.h", "b\\sl/h.h", "tab\th.h", "bs\\ .h", "bs2\\\\ .h",
+      "pct%.h", "./sp ace/../d$r/h.h", String.ofList (List.replicate 107 'a') ++ ".h"] true ==
+  "ta rg$t#:x b q\\ a$$r\\#:\\\\\\ y%: x.c sp\\ ace/h.h d$$r/h.h h\\#sh/h.h \\\n" ++
+  " co:lon/h.h b\\sl/h.h tab\\\th.h bs\\\\\\ .h bs2\\\\\\\\\\ .h pct%.h \\\n" ++
+  " sp\\ ace/../d$$r/h.h \\\n" ++
+  " " ++ String.ofList (List.replicate 107 'a') ++ ".h\n" ++
+  "sp\\ ace/h.h:\nd$$r/h.h:\nh\\#sh/h.h:\nco:lon/h.h:\nb\\sl/h.h:\ntab\\\th.h:\nbs\\\\\\ .h:\nbs2\\\\\\\\\\ .h:\n" ++
+  "pct%.h:\nsp\\ ace/../d$$r/h.h:\n" ++ String.ofList (List.replicate 107 'a') ++ ".h:\n"
+-- Targets that do not fit on one line (`-MT T -MT U -MQ T`, 40 letters each).
+open Driver.DepFile in
+#guard let t := String.ofList (List.replicate 40 'T'); let u := String.ofList (List.replicate 40 'U')
+  rule (orderTargets #[(t, false), (u, false), (t, true)]) #["s.c"] false ==
+    t ++ " \\\n " ++ u ++ " \\\n " ++ t ++ ": s.c\n"
+-- GCC's target order: each -MT in the place of the first quoted target,
+-- which moves to the end (observed with gcc 11: `-MQ a -MT b -MQ c -MT d`
+-- writes `b d a c`, `-MT x -MQ p -MQ q` `x q p`, `-MT x -MQ p -MQ q -MQ r`
+-- `x q r p`, `-MT x -MT y -MQ p -MQ q -MQ r` `x y r p q`, `-MT x -MT y -MT z
+-- -MQ p -MQ q` `x y z q p`, `-MT x -MT y -MQ p -MQ q -MQ r -MQ s -MQ t`
+-- `x y r s t p q`); a leading `./` dropped.
+open Driver.DepFile in
+#guard let names (ts : Array (String × Bool)) := (orderTargets ts).toList.map (·.1)
+  names #[("x", false), ("p", true), ("q", true)] == ["x", "q", "p"] &&
+  names #[("x", false), ("p", true), ("q", true), ("r", true)] == ["x", "q", "r", "p"] &&
+  names #[("x", false), ("y", false), ("p", true), ("q", true), ("r", true)] == ["x", "y", "r", "p", "q"] &&
+  names #[("x", false), ("y", false), ("z", false), ("p", true), ("q", true)] == ["x", "y", "z", "q", "p"] &&
+  names #[("p", true), ("q", true), ("x", false)] == ["x", "q", "p"] &&
+  names #[("x", false), ("y", false), ("p", true), ("q", true), ("r", true), ("s", true), ("t", true)] ==
+    ["x", "y", "r", "s", "t", "p", "q"] &&
+  (orderTargets #[("x", false), ("p", true), ("q", true)]).toList.map (·.2) == [false, true, true]
+open Driver.DepFile in
+#guard rule (orderTargets #[("a", true), ("b", false), ("c", true), ("d", false)]) #["s.c"] false == "b d a c: s.c\n" &&
+  rule (orderTargets #[("./t.o", false), ("./u.o", true)]) #["./s.c"] false == "t.o u.o: s.c\n"
+-- The dependencies: the main file, then each read once, in order, as the
+-- rule writes it (h.h and ./h.h one, the main file read again as ./x.c
+-- none), with -MP's rules.
+open Driver.DepFile in
+#guard deps "x.c" #["a.h", "/s/b.h", "a.h", "x.c", "e.bin"] == #["x.c", "a.h", "/s/b.h", "e.bin"] &&
+  deps "x.c" #["h.h", "./h.h", "./x.c"] == #["x.c", "h.h"] &&
+  rule #[("x.o", false)] (deps "x.c" #["h.h", "./h.h"]) true == "x.o: x.c h.h\nh.h:\n"
+-- The wrap threshold, against GCC 11: a target of 68 bytes keeps `s.c` on
+-- its line (column 72), one of 69 wraps before it.
+open Driver.DepFile in
+#guard rule #[("".pushn 'a' 68, false)] #["s.c", "b.h"] false == "".pushn 'a' 68 ++ ": s.c \\\n b.h\n" &&
+  rule #[("".pushn 'a' 69, false)] #["s.c", "b.h"] false == "".pushn 'a' 69 ++ ": \\\n s.c b.h\n" &&
+  -- counted in bytes: 34 two-byte letters are 68 bytes, one more byte 69;
+  -- a first target longer than the line stays on it.
+  rule #[("".pushn 'é' 34, false)] #["s.c"] false == "".pushn 'é' 34 ++ ": s.c\n" &&
+  rule #[("".pushn 'é' 34 ++ "a", false)] #["s.c"] false == "".pushn 'é' 34 ++ "a: \\\n s.c\n" &&
+  rule #[("".pushn 'a' 80, false)] #["s.c"] false == "".pushn 'a' 80 ++ ": \\\n s.c\n"
+-- The host preprocessor is given -M and -MD for -MM and -MMD (system
+-- headers listed too), in -Wp, and -Xpreprocessor as well, read across
+-- them as the preprocessor reads them: an operand spelled -MM (an
+-- -include file, a -MT target, split across -Wp, groups or
+-- -Xpreprocessor words) is left as it is.
+#guard (ok ["-MMD", "-MM", "-MT", "-MM", "x.c"]).map Driver.cppUser ==
+  some #["-MD", "-M", "-MT", "-MM"]
+#guard (ok ["-E", "-Wp,-MMD,d.d,-include,-MM", "-Wp,-MT", "-Wp,-MM", "-Wp,-MM", "x.c"]).map Driver.cppUser ==
+  some #["-Wp,-MD,d.d,-include,-MM", "-Wp,-MT", "-Wp,-MM", "-Wp,-M"]
+#guard (ok ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-MM", "-Xpreprocessor", "-include",
+    "-Xpreprocessor", "-MM", "x.c"]).map Driver.cppUser ==
+  some #["-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-M", "-Xpreprocessor", "-include",
+    "-Xpreprocessor", "-MM", "-M"]
