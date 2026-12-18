@@ -748,12 +748,23 @@ shref "a partial link with a UTF-8 section name" "the input section .text.café 
 # column reads as another name: still found, and refused.
 printf '\t.section\t".pdata ","aw"\n\t.long 5\n' > "$shd/sp.s"
 as "$shd/sp.s" -o "$shd/sp.o" && ld -r "$shd/d1g.o" "$shd/sp.o" -o "$shd/mixsp.o" || fail "shared: ld -r of a section named with a final space (test setup)"
-shref "a partial link with a section named with a final space" "has a space or a control character in its name" -shared "$shd/mixsp.o"
+shref "a partial link with a section named with a final space" "with a space or a control character" -shared "$shd/mixsp.o"
 # One whose name starts with a space, which the map prints where an
 # input row would be: refused.
 printf '\t.section\t" .rprobe","aw"\n\t.long 5\n' > "$shd/lp.s"
 as "$shd/lp.s" -o "$shd/lp.o" && ld -r "$shd/d1g.o" "$shd/lp.o" -o "$shd/mixlp.o" || fail "shared: ld -r of a section named with a leading space (test setup)"
-shref "a partial link with a section named with a leading space" "the output section \" .rprobe\" has a space" -shared "$shd/mixlp.o"
+shref "a partial link with a section named with a leading space" "has a section named \" .rprobe\", with a space" -shared "$shd/mixlp.o"
+# A line break in a section name puts a line of its own into the map
+# (here, an output section heading, or the discarded list's heading): a
+# file with records and such a name is refused.
+printf '\t.section\t".text.x\\n.comment","ax"\n\tret\n' > "$shd/nlc.s"
+printf '\t.section\t".text.x\\nDiscarded input sections","ax"\n\tret\n\t.section\t".text.y\\nLinker script and memory map","ax"\n' > "$shd/nld.s"
+for v in nlc nld; do
+  as "$shd/$v.s" -o "$shd/$v.o" && ld -r "$shd/d1g.o" "$shd/$v.o" -o "$shd/mix$v.o" || fail "shared: ld -r of a section name with a line break (test setup)"
+done
+shref "a section name with a line break (an output heading)" "with a space or a control character" -shared "$shd/mixnlc.o"
+shref "a section name with a line break (the discarded list)" "with a space or a control character" -shared "$shd/mixnld.o"
+shref "-fuse-ld=gold" "'-fuse-ld=gold' is not supported: a checked shared object is linked by GNU ld (bfd)" -fPIC -shared -fuse-ld=gold "$shd/d1g.c"
 if shared_ok "a partial link of lean-cc units" "$shd/libpure.so" -shared "$shd/pure.o"; then
   r=; if r=$(d1run "$shd/libpure.so") && [ "$r" = "11 2" ]; then
     pass "shared: a partial link of lean-cc's units alone links into a checked library"

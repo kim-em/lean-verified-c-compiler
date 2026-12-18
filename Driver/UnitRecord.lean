@@ -285,7 +285,7 @@ little-endian): the notes of every section named `sectionName`, and
 whether it has a section of GCC's LTO bytecode (`.gnu.lto_…`; PR 61's
 fifth review). A file whose section headers cannot be read is an error,
 not a file without records. -/
-def elfScan (b : ByteArray) : Except String (List String × Bool) := do
+def elfScan (b : ByteArray) (strict : Bool := false) : Except String (List String × Bool) := do
   unless isElf b do throw "not an ELF file"
   unless b.get! 4 == 2 && b.get! 5 == 1 do throw "not a 64-bit little-endian ELF file"
   let some shoff := readLE b 0x28 8 | throw "a truncated ELF header"
@@ -325,14 +325,25 @@ def elfScan (b : ByteArray) : Except String (List String × Bool) := do
   if stroff + strsz > b.size then throw "the section name table is outside the file"
   let mut out : List String := []
   let mut lto := false
+  let mut odd : Option String := none
   for i in List.range shnum do
     let (nm, ty, off, sz) ← hdr i
     let name := if nm < strsz then cstrAt b (stroff + nm) else ""
     if name.startsWith ".gnu.lto_" then lto := true
+    if odd.isNone && name.toList.any (fun (c : Char) => c.toNat ≤ 0x20 || c.toNat == 0x7f) then odd := some name
     -- SHT_NOBITS (8) has no bytes in the file.
     if ty != 8 && nm < strsz && name == sectionName then
       if off + sz > b.size then throw s!"the section {sectionName} is outside the file"
       out := out ++ (← notesOfSection (b.extract off (off + sz)))
+  -- A file with records whose section names have a space or a control
+  -- character (a line break among them) is refused: GNU ld prints the
+  -- names raw in its map, which the checks read by lines and columns, so
+  -- such a name could make the map misplace the file's bytes (round 8 of
+  -- the review of PR #667). lean-cc's own objects have none. Only with
+  -- `strict` (the inputs of a `-shared` link, `prescan`).
+  if let some nm := odd then
+    unless out.isEmpty || !strict do
+      throw s!"a file with lean-cc's unit records has a section named {repr nm}, with a space or a control character, for which the linker's map cannot be read with confidence"
   return (out, lto)
 
 /-- The unit records in the ELF file `b` (`elfScan`). -/
@@ -573,12 +584,12 @@ member whose file is gone (an error only if the link includes it, PR
 61's fifth review: ld does not read a member it does not need). A member
 that is no ELF file for the target (`elfForTarget`: a 32-bit object)
 carries none, as ld skips it (PR 61's fifth review). -/
-def memberNotes (path : String) (m : Member) : IO (Option (List String × Bool)) := do
+def memberNotes (path : String) (m : Member) (strict : Bool := false) : IO (Option (List String × Bool)) := do
   if let some f := memberFile path m then
     unless ← System.FilePath.pathExists f do return none
   let data ← memberData path m
   unless elfForTarget data do return some ([], false)
-  match elfScan data with
+  match elfScan data strict with
   | .ok r => return some r
   | .error e => throw (IO.userError s!"lean-cc: {path}({m.name}): {e}")
 
@@ -589,13 +600,13 @@ members are read from the files they name, relative to the archive's
 directory; one whose file is gone, or which is
 not for the target, has none, `memberNotes`). Any other file (a linker
 script) has none. -/
-def scanFile (path : String) :
+def scanFile (path : String) (strict : Bool := false) :
     IO (Kind × List String × Bool) := do
   let b ← IO.FS.readBinFile path
   if isElf b then
     let k := match elfType b with
       | some 1 => Kind.object | some 2 => .executable | some 3 => .shared | _ => .other
-    match elfScan b with
+    match elfScan b strict with
     | .ok (ns, lto) => return (k, ns, lto)
     | .error e => throw (IO.userError s!"lean-cc: {path}: {e}")
   match members b with
@@ -604,7 +615,7 @@ def scanFile (path : String) :
     let mut out : List String := []
     let mut lto := false
     for m in ms do
-      match ← memberNotes path m with
+      match ← memberNotes path m strict with
       | some (ns, l) => out := out ++ ns; lto := lto || l
       | none => pure ()
     return (.archive, out, lto)
@@ -975,8 +986,9 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
                 -- the link loaded compares them, `Driver/Main.lean`.)
                 let real (d : String) : IO String := do
                   try pure (← IO.FS.realPath d).toString catch _ => pure d
-                let parent ← real (((System.FilePath.mk p).parent.map (·.toString)).getD "")
-                let toolchain ← (gccDirs ++ defaults).anyM fun d => do pure ((← real d) == parent)
+                let toolchain ← if !o.shared then pure false else do
+                  let parent ← real (((System.FilePath.mk p).parent.map (·.toString)).getD "")
+                  (gccDirs ++ defaults).anyM fun d => do pure ((← real d) == parent)
                 if o.shared && !n.startsWith ":" && toolchain then pure ()
                 else if o.shared then
                   let b ← try (do (← IO.FS.Handle.mk p .read).read 8) catch _ => pure ByteArray.empty
@@ -992,7 +1004,7 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
         | throw (IO.userError s!"lean-cc: {f}: the assembly is not UTF-8 text")
       out := out ++ notesOfAsm text; continue
     if ← System.FilePath.isDir f then continue
-    let (k, ns, l) ← scanFile f
+    let (k, ns, l) ← scanFile f o.shared
     lto := lto || l
     if k == .shared && !ns.isEmpty then
       throw (IO.userError s!"lean-cc: {f}: a shared library with lean-cc's units: a link against a lean-cc shared object (the consumer side, PIC PR 6c) is not yet in the profile")

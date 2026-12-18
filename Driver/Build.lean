@@ -1729,6 +1729,8 @@ def sharedRefusal (o : Options) (records : Bool) : Option String :=
             (if a.startsWith "-Wl," && prev != .arg "-Xlinker" then a.splitOn "," else [a]).find? (·.startsWith "--sysroot=")
           | _ => none) then
       some (rejectMsg w "it changes which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links, and a checked shared object's are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
+    else if let some w := o.tools.flatten.find? (fun w => (w.startsWith "-fuse-ld=" || w.startsWith "--fuse-ld=") && w != "-fuse-ld=bfd" && w != "--fuse-ld=bfd") then
+      some (rejectMsg w "a checked shared object is linked by GNU ld (bfd), whose link map the driver reads")
     else if !(UnitRecord.linkScripts o.items).isEmpty || ld.any (fun n => sharedScriptOptions.contains n) then
       some (rejectMsg ((ld.find? fun n => sharedScriptOptions.contains n).getD "-T") "a linker script of the link's own can place, add or move the bytes of a checked shared object's CRT objects, which the driver compares with GCC's default link (D1, docs/design/CODE-MODELS.md section 10)")
     else if ld.any (fun n => ["-pie", "--pie", "-pic-executable", "--pic-executable", "-no-pie", "--no-pie"].contains n) then
