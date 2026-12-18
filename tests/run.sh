@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
@@ -4037,6 +4037,18 @@ passes=$((passes + $(grep -c '^PASS ' "$out/mutation-check-test.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/mutation-check-test.log")))
 if [ "$mrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/mutation-check-test.log"; then
   fail "mutation-check unit tests exited $mrc: $(tail -3 "$out/mutation-check-test.log")"; fi
+# The report step of scripts/daily-main.sh, the daily full run of main.
+python3 -I "$root/tests/daily_main_test.py" > "$out/daily-main-test.log" 2>&1; drc=$?
+grep -E '^(PASS|FAIL) ' "$out/daily-main-test.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/daily-main-test.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/daily-main-test.log")))
+if { [ "$drc" -ne 0 ] && ! grep -q '^FAIL ' "$out/daily-main-test.log"; } || [ "$drc" -gt 1 ]; then
+  # 1 is its status for failed tests; anything else is a crash.
+  fail "daily-main unit tests exited $drc: $(tail -3 "$out/daily-main-test.log")"
+elif dn=$(grep -c -E '^(PASS|FAIL) ' "$out/daily-main-test.log"); [ "$(tail -1 "$out/daily-main-test.log")" != "daily-main: $dn tests" ] \
+     || [ "$dn" -lt 1 ]; then
+  # Its last line counts its tests: a run cut short, or with none, fails.
+  fail "daily-main unit tests did not finish: $(tail -3 "$out/daily-main-test.log")"; fi
 fi # scripts
 
 if area tracker; then

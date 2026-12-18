@@ -171,10 +171,15 @@ query is not a link, and nothing it would publish has been checked. It
 publishes no image: a staged link leaves the file `-o` names as it was
 (but for the other outputs the user names, as *Staging* says). This holds
 whether or not the check takes the link (staged, or in place outside its
-scope, `-Wl,-z,lazy` say), with one exception in place: when the user's
-own dependency file has the output's name (not `/dev/null`), it is
-written as GCC writes it (*Dependency files*), and that write's changed
-stamp is taken for the link's output, which then succeeds as GCC's does; a partial link
+scope, `-Wl,-z,lazy` say), with one exception in place: when a
+dependency file is the output (by its name, the user's `-MF` or the
+default one, `-MD x.S -o app.d`, or as another name of it, a symbolic
+link; not `/dev/null`) and is written there (not when it is also a kept
+object, *Dependency files*), its rule as *Dependency files* says, that
+write's changed stamp is taken for the link's output (not for an output
+named `-`, #634), which is then read for records as a written output is (*Checking
+separate links*; so is any other write there before the link, an
+assembler listing `-Wa,-al=app` say); a partial link
 (`-r`) is not affected, and under `-fvcc-require-image-check` a link
 outside the scope is refused before ld runs. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
@@ -311,14 +316,50 @@ the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file; `-MF -` is standard output, never a file named
 `-`. The names are compared lexically when
 planning, `.` and empty components dropped (`./out.o` is `out.o`;
-`Driver.normPath`), and with `-c` again as files when the dependency
+`Driver.normPath`), though a name of a directory (ending in `/`, `/.` or
+`/..`) is no output's (`Driver.samePath`: `-MF out.o/` fails to be
+written, as in GCC; #634), and with `-c` again as files when the dependency
 file is published (after its unit's object, or the last sharing unit's,
 is written): a dependency path that is another name of an object of the
 invocation (`sub/../out.o`, a symbolic link to it; a `-c` object, or a
 link's object kept by `-save-temps`) is not copied there, so the object
 is kept, as GCC keeps its own unit's (#572; GCC's preprocessor of a later
 unit does replace an earlier unit's object, `-c -MD -MF a.o a.c b.c`, a
-departure). When compiling, assembling or linking (not `-E`, `-M` or
+departure). The same holds for a staged link's earlier output (#634:
+`app.d` a symbolic link to `app`, with `-MD a.c -o app`): the
+dependency file is not written through it, so a link or check that fails
+leaves `app` as it was (GCC's preprocessor writes it), and one that
+succeeds ends as GCC's, `app` the new executable (but for a hard link
+made before the build, which keeps the old executable, where GCC's holds
+the rule: a departure). A dangling symbolic link to the output not yet
+made is taken for it too, one link deep (ack 123): `app.d -> app`, its
+text read once and compared by directory (device and inode) and name. A
+longer chain of links to an `app` not yet made (`app.d -> x -> app`) is
+not followed, and the dependency file is written through it, so a link
+that fails leaves it there: those are unprotected (#634; with `app`
+existing, the chain is another name of it, and nothing is written). Only a
+regular file is protected (ack 129; `Driver.stagedKeep`): a staged
+output that is itself a symbolic link (`app -> app.d`, `app -> old-app`)
+adds no protection of its own (a saved object it links to, `-save-temps`,
+is still kept; and `/dev/null`, no link, stays kept, to no effect), and
+the dependency file is written as GCC's preprocessor writes
+it, through any link (with `app -> old-app` and `app.d -> app`, a link
+that fails leaves `old-app` holding the rule, as GCC's does). A link
+that succeeds replaces the link `app`, as GCC's does; one that fails
+leaves the link `app` as it was, where GCC's ld removes it, as for any
+staged link that fails. (The default dependency file named as the
+output itself, `-MD x.c -o app.d`, is never written, whatever `app.d`
+is: `depNamesLinkOutput`, planned before anything is looked up.) The
+one-level comparison of a dangling link does not establish that the
+kernel could create its target (a read-only directory, say), nor follow
+the kernel's own limits on a lookup; those are outside the protection
+(ack 123, #634). Assembly with
+preprocessing is covered when a forwarded option only sets the mode
+(`-Wp,-M`, `-Wp,-MM`), with `-MD` or with a direct `-MF` (which gcc's
+preprocessor then writes); one that names a file (`-Wp,-MF,F`, `-Wp,-MD,F`)
+leaves that file to gcc, and so does one that `DEPENDENCIES_OUTPUT` or
+`SUNPRO_DEPENDENCIES` selects for assembly (gcc's preprocessor writes it
+directly, unprotected; #634). When compiling, assembling or linking (not `-E`, `-M` or
 `-MM`, whose host preprocessor writes each unit's in turn), several units
 with one dependency file (a link of several inputs with `-o`, each
 unit's `OUT.d`, one `-MF` for several inputs, or two inputs with one
@@ -333,8 +374,16 @@ forwarded to the preprocessor of assembly (`-Wp,-MF,F`, `-Xpreprocessor`,
 which take precedence over a direct `-MF`) stays gcc's; with `-MD` or
 `-MMD` given directly, gcc ignores `DEPENDENCIES_OUTPUT` and
 `SUNPRO_DEPENDENCIES`, and so do the shared files. An assembler
-dependency file (`-Wa,--MD=F`) at the same path as a shared one is
-replaced by it. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+dependency file (`-Wa,--MD=F`), or any other assembler output, at the
+same path as a shared one is replaced by it, and so is one at the path of
+a lone `.S` unit's dependency file when that file is published by a copy
+(guarded: `-c`, which has objects to keep, a link that saves its objects,
+or a staged link; `-MD -Wa,--MD=app.d solo.S rec.o -o app` ends with the
+preprocessor's rule, where GCC's ends with the assembler's, a departure,
+#654): a copy that publishes (not one skipped as a kept file's) replaces
+what assembler steps before it wrote there,
+while a later step (another input's assembly, `tail.s` with
+`-Wa,-al=app.d`) can still write over it (the order is #663's). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
 while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).
@@ -1498,7 +1547,13 @@ note, and `-fvcc-require-image-check` refuses it after the link,
 publishing nothing. A link that is not checked (foreign objects only) writes its
 output in place; its records are read only if this link wrote it (its
 device, inode, size and time changed), so a linker query such as
-`-Wl,--version` neither reads nor removes an existing output. At
+`-Wl,--version` neither reads nor removes an existing output, with the
+exception *Inputs* gives: when an earlier step writes the output, a
+dependency file say (`-MD -MF app main.S -Wl,--version -o app`, the
+default of `-MD main.S -Wl,--version -o app.d`, or another name of it),
+that write's changed stamp is taken for the link's output (not for an
+output named `-`, whose stamp is read as standard input's, #634), so the file
+(now the dependency file) is read for records as a written output is. At
 `/dev/null`, whose stamp a write does not change, the link counts as
 written unless the linker is given an option after which GNU ld writes
 nothing (`Driver.linkerNoOutput`: `--version`, `--help`, `--target-help`,
