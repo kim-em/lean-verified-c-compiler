@@ -141,6 +141,7 @@ def whyFloat : String := "it changes floating-point semantics (results, exceptio
 def whyAbi : String := "it changes the ABI or the representation of types (the target is the System V x86-64 psABI)"
 def whyTarget : String := "lean-cc targets baseline x86-64 (SSE2), LP64, System V (docs/PROFILE.md, CPU features); further CPU features need an explicit option that does not exist yet"
 def whyPic : String := "a shared library is checked as one only from milestone 6's shared-library check (the reader and the library statement, docs/design/CODE-MODELS.md section 10, PIC PRs 4 and 5); -fpic and -fPIC objects for executables are accepted"
+def whyStaticPie : String := "a static PIE relocates itself before main, which nothing models (docs/design/CODE-MODELS.md section 6)"
 def whyHardening : String := "the hardening options arrive in milestone 11, each with its stated guarantee; accepting one now would silently drop the protection"
 def whyInstrument : String := "instrumentation (sanitizers, profiling, coverage) is not provided by this compiler"
 def whyTls : String := "TLS arrives in milestone 9"

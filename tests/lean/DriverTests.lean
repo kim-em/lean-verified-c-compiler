@@ -2398,6 +2398,10 @@ theorem unit_records : True := by
   run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 0, pic := 2 }.encode).toOption.map fun r => (r.pie, r.pic)) (some (0, 2))
   run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 0, pic := 1 }.encode).toOption.map fun r => (r.pie, r.pic)) (some (0, 1))
   run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 0, pic := 3 }.encode).toOption.isNone) true
+  -- A PIC level beside a PIE level is no code model: written so that it
+  -- is not read back (as the PIE level alone, say).
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 2, pic := 1 }.encode).toOption.isNone) true
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 1, pic := 2 }.encode).toOption.isNone) true
   run_tac expectEq (UnitRecord.codeModelWord 0 2, UnitRecord.codeModelWord 2 0, UnitRecord.codeModelWord 0 0) ("pic2", "2", "0")
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0, pic := 2 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 2)) (some true)
   -- A record of an older format is named as one, however short (#187's
@@ -3181,9 +3185,9 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option
 -- A PIC level with a PIE level, or above 2, is refused; so is a PIC
 -- compile whose note has another PIC level.
 #guard (match (recSource .pie 2 1).map Driver.AstRecord.encode with
-  | some (.error e) => e == "the PIC level is not 0, 1 or 2 with PIE level 0" | _ => false)
+  | some (.error e) => e == "a nonzero PIC level needs PIE level 0" | _ => false)
 #guard (match (recSource .pic 0 3).map Driver.AstRecord.encode with
-  | some (.error e) => e == "the PIC level is not 0, 1 or 2 with PIE level 0" | _ => false)
+  | some (.error e) => e == "the PIC level is not 0, 1 or 2" | _ => false)
 #guard (match (recSource .pic 0 1).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pic := 2 } }) with
   | some (.error e) => e == "the unit record's PIE or PIC level is not the compile's" | _ => false)
 #guard (match (recSource .pie 0 1).map Driver.AstRecord.encode with

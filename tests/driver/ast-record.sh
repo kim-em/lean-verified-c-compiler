@@ -273,6 +273,42 @@ for lv in "-fno-pie:0" "-fpie:1" "-fPIE:2"; do
   else fail "check: a $fl record ($(tail -2 lv$n.log; [ -e lv$n.chk ] && tail -2 lv$n.chk))"; fi
 done
 # The PIE level missing from codegen: refused, not defaulted.
+# The PIC levels (CODE-MODELS.md section 10, PR 6a): a -fpic and a
+# -fPIC record (PIE level 0, PIC level 1 or 2; the unit defines an
+# external function, so its assembly has the pic model's aliases), each
+# checked; then each field at its boundaries, the order of check 6, and
+# check 7's comparisons of each field alone.
+for pc in "-fpic:1" "-fPIC:2"; do
+  fl=${pc%%:*} n=${pc##*:}
+  rm -f pc$n.log pc$n.chk
+  if "$cc" "$fl" -c fnv1a.c -o pc$n.o -fvcc-ast-record=pc$n.rec > pc$n.log 2>&1 && [ -s pc$n.rec ] &&
+     py "import json; r = json.load(open('pc$n.rec')); c, s = r['config']['codegen'], r['source']; assert (c['pie'], c['pic'], s['pie'], s['pic']) == (0, $n, 0, $n), (c, s)" &&
+     "$cc" "$fl" -S fnv1a.c -o pc$n.s >> pc$n.log 2>&1 && grep -qE '^\.Lv[^ ]*_a:' pc$n.s &&
+     "$cc" --check-ast-record=pc$n.rec pc$n.o > pc$n.chk 2>&1 && has "matches pc$n.o" < pc$n.chk; then
+    pass "check: a $fl record (PIE level 0, PIC level $n, both fields; aliases in its assembly) and its object"
+  else fail "check: a $fl record ($(tail -2 pc$n.log; [ -e pc$n.chk ] && tail -2 pc$n.chk))"; fi
+done
+refused_by "no PIC level in codegen" "the record has no member 'config.codegen.pic'" pc2.rec pc2.o 'del r["config"]["codegen"]["pic"]'
+refused_by "a fractional PIC level in codegen" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = 1.5'
+refused_by "PIC level null in codegen" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = None'
+refused_by "PIC level \"2\" in codegen" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = "2"'
+refused_by "PIC level 3 in codegen" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = 3'
+refused_by "PIC level 2 with PIE level 1 in codegen" "the record's nonzero PIC level needs PIE level 0" pc2.rec pc2.o 'r["config"]["codegen"]["pie"] = 1'
+# The levels are checked before the assembly digest.
+refused_by "PIC level 3 and another assembly digest" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = 3; r["object"]["asmSha256"] = "0" * 64'
+# Another PIC level, the same model and assembly: check 7 compares each
+# field with the object's unit record, alone.
+refused_by "PIC level 1 in codegen, the object's 2" "another source, directory, dialect, PIE or PIC level" pc2.rec pc2.o 'assert r["config"]["codegen"]["pic"] == 2; r["config"]["codegen"]["pic"] = 1'
+refused_by "source.pic 1, the object's 2" "another source, directory, dialect, PIE or PIC level" pc2.rec pc2.o 'assert r["source"]["pic"] == 2; r["source"]["pic"] = 1'
+refused_by "no source.pic" "another source, directory, dialect, PIE or PIC level" pc2.rec pc2.o 'del r["source"]["pic"]'
+# The PIC levels by value: 2.0 and 20e-1 are 2.
+if mutate pc2.rec pcnum.rec 'pass' && py '
+s = open("pcnum.rec").read()
+for k, v in [("\"pic\":2,", "\"pic\":2.0,"), ("\"pic\":2,", "\"pic\":20e-1,")]:
+    assert k in s, k; s = s.replace(k, v, 1)
+open("pcnum.rec","w").write(s)' && "$cc" --check-ast-record=pcnum.rec pc2.o > r.log 2>&1 && has "matches pc2.o" < r.log; then
+  pass "check: the PIC levels spelled otherwise (2.0, 20e-1) pass"
+else fail "check: PIC levels by value ($(tail -2 r.log))"; fi
 refused_by "no PIE level in codegen" "the record has no member 'config.codegen.pie'" lv0.rec lv0.o 'del r["config"]["codegen"]["pie"]'
 # A string or Boolean level is not taken for 1.
 refused_by "PIE level \"1\" in codegen" "the record's PIE level is not 0, 1 or 2" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = "1"'

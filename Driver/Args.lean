@@ -448,8 +448,10 @@ where
              "-print-sysroot", "-print-sysroot-headers-suffix"].contains a then
       next { o with queries := o.queries.push (.printHost a) }
     -- Link.
-    else if a == "-shared" || a == "-symbolic" || a == "-static-pie" then
+    else if a == "-shared" || a == "-symbolic" then
       throw (rejectMsg a whyPic)
+    else if a == "-static-pie" then
+      throw (rejectMsg a whyStaticPie)
     else if a == "-l" || a == "-L" then
       needArg fun v => { o with items := o.items.push (.arg (a ++ v)) }
     else if a.startsWith "-l" || a.startsWith "-L" || a.startsWith "-Wl," then

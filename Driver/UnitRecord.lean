@@ -95,9 +95,12 @@ def hex16 (n : UInt64) : String :=
   String.ofList (List.replicate (16 - d.length) '0' ++ d)
 
 /-- The code-model field of a descriptor: the PIE level (`0`, `1` or
-`2`), or `pic1` or `pic2` for a PIC level without PIE. -/
+`2`), or `pic1` or `pic2` for a PIC level without PIE. A pair that is
+not one of those five (both levels nonzero, or a level above 2) gets a
+word `codeModelOfWord` refuses, so that it cannot be read back as
+another. -/
 def codeModelWord (pie pic : Nat) : String :=
-  if pie == 0 && pic != 0 then s!"pic{pic}" else toString pie
+  if pic == 0 then toString pie else if pie == 0 then s!"pic{pic}" else s!"{pie}+pic{pic}"
 
 /-- The PIE and PIC levels of a descriptor's code-model field
 (`codeModelWord`), or none if it is not one. -/

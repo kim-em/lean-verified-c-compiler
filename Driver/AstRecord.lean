@@ -143,8 +143,10 @@ def toJson (s : Source) : Except String Json := do
   -- The record names the code model by the PIE and PIC levels (`identity`).
   unless s.pieLevel ≤ 2 do
     throw "the PIE level is not 0, 1 or 2"
-  unless s.picLevel ≤ 2 && (s.picLevel == 0 || s.pieLevel == 0) do
-    throw "the PIC level is not 0, 1 or 2 with PIE level 0"
+  unless s.picLevel ≤ 2 do
+    throw "the PIC level is not 0, 1 or 2"
+  unless s.picLevel == 0 || s.pieLevel == 0 do
+    throw "a nonzero PIC level needs PIE level 0"
   unless s.opts.codeModel == CUnit.codeModelOf s.pieLevel s.picLevel do
     throw "the unit's code model is not the one of its PIE and PIC levels"
   unless s.note.pie == s.pieLevel && s.note.pic == s.picLevel do
@@ -246,8 +248,10 @@ def pieLevelOf (j : Json) : Except String Nat := do
 level is 0 (as a unit record's, `UnitRecord.codeModelOfWord`). -/
 def levelsOf (j : Json) : Except String (Nat × Nat) := do
   let pie ← pieLevelOf j
-  let some pic := (natOf? (← field j ["config", "codegen", "pic"])).filter fun k => k ≤ 2 && (k == 0 || pie == 0)
-    | throw "the record's PIC level is not 0, 1 or 2 with PIE level 0"
+  let some pic := (natOf? (← field j ["config", "codegen", "pic"])).filter (· ≤ 2)
+    | throw "the record's PIC level is not 0, 1 or 2"
+  unless pic == 0 || pie == 0 do
+    throw "the record's nonzero PIC level needs PIE level 0"
   return (pie, pic)
 
 /-- The name of a code model in a record's proof identity. -/

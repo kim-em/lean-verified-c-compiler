@@ -169,6 +169,13 @@ for f in -fpie -fPIE -fpic -fPIC -fno-pie -fno-PIE -fno-pic -fno-PIC -ffunction-
   case $f in -fwrapv-pointer) continue ;; esac
   macros_as_gcc "$f"
 done
+# The eight code-model flags are one family, the last winning, as in gcc:
+# mixed PIC and PIE flags in both orders, and each cancellation.
+for f in "-fPIC -fpie" "-fpie -fPIC" "-fPIE -fpic" "-fpic -fPIE" "-fPIC -fno-PIC" "-fpic -fno-PIE" \
+         "-fPIC -fno-pic" "-fpic -fno-pie" "-fno-pic -fPIC" "-fpie -fno-PIC" "-fPIC -fpic" "-fpic -fPIC"; do
+  # shellcheck disable=SC2086
+  macros_as_gcc $f
+done
 same_as_gcc "-ffile-prefix-map reaches the assembler's debug info" -c -g -ffile-prefix-map="$work"=/src main.S -o m.o
 for f in -fwrapv -ftrapv -fno-strict-overflow -fwrapv-pointer -funsigned-char -fshort-enums \
          -fshort-wchar -fpack-struct -fcommon -fno-delete-null-pointer-checks -fgnu89-inline \

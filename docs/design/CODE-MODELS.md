@@ -1832,14 +1832,20 @@ Each PR is reported before it starts.
    macros (`Frontend.pieMacros`), `CUnit.codeModelOf` selecting `pic`, the
    unit record's code-model word (`pic1`, `pic2`;
    `UnitRecord.codeModelWord`) and the AST record's `config.codegen.pic`
-   and `source.pic`, replayed by `compileRecorded`, `--c-unit`,
-   `--emit-c-unit` and `checkWith`. `compileProgram` and `emitText` take
+   and `source.pic`. Each replay takes the levels from its own input:
+   `compileRecorded` from the object's unit record note, `--c-unit` and
+   `--emit-c-unit` from the invocation's code-model flags or the host
+   default (as for PIE), and `checkWith` from the AST record's
+   `config.codegen`. `compileProgram` and `emitText` take
    the code model itself (`scripts/main-compiler.txt`). Tests
    (`tests/run.sh`, the driver area's code-model block): both PIC levels
    under either host default, the aliases in the assembly, a checked
    executable link from a `-fPIC -c` object and in one invocation, the
-   replays, the AST record's PIC level, `-fPIC -shared` refused, and the
-   `--allow-multiple-definition` override refused by the image check.
+   replays, a `-fPIC` unit with a `-fPIE` or `-fno-pie` one in one
+   executable, a stale `-fPIC` note refused, the AST record's PIC level
+   (and its boundaries, `tests/driver/ast-record.sh`), `-fPIC -shared`
+   refused, and the `--allow-multiple-definition` override refused by
+   the image check.
    **6b**, the checked `-shared` link with its library fixtures and the
    consumer relaxations below, waits for PRs 4 and 5.
    
