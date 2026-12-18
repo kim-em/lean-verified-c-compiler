@@ -1355,7 +1355,7 @@ def _terminate(signum, _frame):
     this in its wait as it takes one (its SystemExit going on through the
     cleanup), or as the mask is restored if one arrives while the group is
     killed and reaped: either way the step's process group is killed, and
-    reaped (the leader, then the rest for up to 60 s), before the exit
+    reaped (the leader, then an attempt at the rest for up to 60 s), before the exit
     goes on."""
     raise SystemExit(128 + signum)
 

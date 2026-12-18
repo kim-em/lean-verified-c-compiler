@@ -11,6 +11,7 @@ any fails.
 Usage: python3 -I tests/tracker_test.py"""
 import contextlib
 import errno
+import faulthandler
 import glob
 import io
 import json
@@ -2689,6 +2690,11 @@ try:
             except (OSError, ValueError):
                 return None
         return got_ if len(set(got_)) == len(got_) and all(v_ > 0 for v_ in got_) else None
+    # The in-process collections below run their waiter in this process:
+    # a waiter that never returns ends the whole test run (exit status
+    # nonzero, with every thread's traceback) after an hour, instead of
+    # hanging it.
+    faulthandler.dump_traceback_later(3600, exit=True)
     # A generation step that times out is killed with everything it
     # started: a background child must not outlive it.
     late_ = os.path.join(work, "gen-late-marker")
@@ -2699,13 +2705,13 @@ try:
         # Whether it was killed is read from its reaping (group_spy_), not
         # from a marker racing a clock.
         f.write(f'(end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done; '
-                f'touch "{late_}") &\necho $! > "{late_}.pid"\nsleep 300\n')
+                f'touch "{late_}") &\necho $! > "{late_}.pid.t" && mv "{late_}.pid.t" "{late_}.pid"\nsleep 300\n')
     gen_programs(slowgen_)
     old_timeout_ = collect.TIMEOUT
     # A timeout that fires before the step has published its child tests
     # nothing (there is no child yet): then again, with a longer one.
     try:
-        for t_ in (1, 4, 16, 64):
+        for t_ in (1, 4, 16, 64, 256):
             if os.path.exists(late_ + ".pid"):
                 os.remove(late_ + ".pid")
             collect.TIMEOUT = t_
@@ -2727,8 +2733,8 @@ try:
         # Two members left: the subshell and its sleep, each pid published
         # (the step exits only once both are) to check that each is reaped.
         f.write(open(genscript_).read()
-                + f'(sleep 300 & echo $! > "{late2_}.b"; wait; touch "{late2_}") &\n'
-                + f'echo $! > "{late2_}.a"\n'
+                + f'(sleep 300 & echo $! > "{late2_}.b.t" && mv "{late2_}.b.t" "{late2_}.b"; wait; touch "{late2_}") &\n'
+                + f'echo $! > "{late2_}.a.t" && mv "{late2_}.a.t" "{late2_}.a"\n'
                 + f'while [ ! -s "{late2_}.b" ]; do sleep 0.01; done\n')
     gen_programs(lingergen_)
     # Each is reaped by the step's wait, a member of its group (none is
@@ -2738,11 +2744,11 @@ try:
         if os.path.exists(x_):
             os.remove(x_)
 
-    # The children last 300 s, longer than the step's timeout (120 s): a
-    # collection that waited for them would time the step out (its row
-    # then missing), and they would not be reaped with SIGKILL. No clock
-    # is read on the passing path.
-    collect.TIMEOUT = 120
+    # The step's timeout (400 s) is longer than the children's 300 s: a
+    # collection that waited past the step's exit, for them or for the
+    # deadline, would find them ended by themselves, not reaped with
+    # SIGKILL. No clock is read on the passing path.
+    collect.TIMEOUT = 400
     try:
         with group_spy_() as spy_:
             rcl_, cl_ = run_gen(f'exec {host_gcc} "$@"\n', "cl.json")
@@ -2761,7 +2767,7 @@ try:
             os.remove(x_)
     old_so_ = os.environ.get("SHELLOPTS")
     os.environ["SHELLOPTS"] = "braceexpand:monitor"
-    collect.TIMEOUT = 120
+    collect.TIMEOUT = 400
     try:
         with group_spy_() as spy3_:
             rcm_, cm_ = run_gen(f'exec {host_gcc} "$@"\n', "cm.json")
@@ -2805,9 +2811,12 @@ try:
         # that it is killed and reaped. No check reads a clock: a
         # cancellation put off until the step ended by itself leaves
         # TICK.ended.
-        f.write(f'sleep 300 & echo $! > "{tick_}.pid"\n'
+        # TICK.ready marks the first tick written (the handshake waits for
+        # it, not for TICK, which exists from before its first byte).
+        f.write(f'sleep 300 & echo $! > "{tick_}.pid.t" && mv "{tick_}.pid.t" "{tick_}.pid"\n'
                 f'end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ] && [ ! -e "{tick_}.stop" ]; do '
-                f'echo x >> "{tick_}"; sleep 0.1; done\ntouch "{tick_}.ended"\n')
+                f'echo x >> "{tick_}"; [ -e "{tick_}.ready" ] || touch "{tick_}.ready"; sleep 0.1; done\n'
+                f'touch "{tick_}.ended"\n')
     gen_programs(tickgen_)
     stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
              f'exec {host_gcc} "$@"\n')
@@ -2821,7 +2830,7 @@ try:
         w_.start()
         return w_
     for sig_ in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        for x_ in (tick_, tick_ + ".pid", tick_ + ".stop", tick_ + ".ended"):
+        for x_ in (tick_, tick_ + ".pid", tick_ + ".stop", tick_ + ".ended", tick_ + ".ready"):
             if os.path.exists(x_):
                 os.remove(x_)
         # The collection gets the signal unblocked, whatever this process's
@@ -2837,10 +2846,10 @@ try:
         # The handshake: the step has started ticking (bounded, 300 s, for a
         # step that never starts).
         t0_ = time.monotonic()
-        while not os.path.exists(tick_) and time.monotonic() - t0_ < 300:
+        while not os.path.exists(tick_ + ".ready") and time.monotonic() - t0_ < 300:
             time.sleep(0.1)
-        wd_ = watchdog_()
         tp_.send_signal(sig_)
+        wd_ = watchdog_()
         try:
             trc_ = tp_.wait(timeout=300)
         except subprocess.TimeoutExpired:
@@ -2848,6 +2857,7 @@ try:
             tp_.wait()
             trc_ = None
         wd_.cancel()
+        wd_.join()
         tsz_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
         # The published member is no longer running (the collection, its
@@ -2867,7 +2877,7 @@ try:
         # then taken in the wait: _terminate, collect.py's own handler,
         # installed here for the in-process collection, exits, and the
         # step's group is still killed, its published member reaped.
-        for x_ in (tick_, tick_ + ".pid", tick_ + ".stop", tick_ + ".ended"):
+        for x_ in (tick_, tick_ + ".pid", tick_ + ".stop", tick_ + ".ended", tick_ + ".ready"):
             if os.path.exists(x_):
                 os.remove(x_)
         real_popen_ = collect.subprocess.Popen
@@ -2877,10 +2887,10 @@ try:
                 # The handshake: the step has started ticking (bounded,
                 # 300 s, for a step that never starts).
                 t1_ = time.monotonic()
-                while not os.path.exists(tick_) and time.monotonic() - t1_ < 300:
+                while not os.path.exists(tick_ + ".ready") and time.monotonic() - t1_ < 300:
                     time.sleep(0.05)
-                wds_.append(watchdog_())
                 os.kill(os.getpid(), sig_)
+                wds_.append(watchdog_())
             return p_
         collect.subprocess.Popen = popen_then_term_
         # Taken in the wait (its frame), not at the mask's restore once the
@@ -2905,11 +2915,13 @@ try:
             os.chdir(cwd)
             for w_ in wds_:
                 w_.cancel()
+                w_.join()
         tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
         check(f"collect: a {sig_.name} sent as a step's launch returns is held until the wait takes it, and the step's group is still killed",
               twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"])
               and not os.path.exists(tick_ + ".ended") and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_ and spy2_.killed(pids_(tick_ + ".pid")))
+    faulthandler.cancel_dump_traceback_later()
     # An ignored SIGCHLD, inherited from the launcher, would have the kernel
     # reap the step before waitid: collect.main sets it to SIG_DFL for the
     # whole collection, which goes on, and it is ignored again after.
