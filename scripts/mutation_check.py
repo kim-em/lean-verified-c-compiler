@@ -6259,10 +6259,10 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
     open at its end; "raws", the index of each `r`, `r#`, ... followed by a
     quote outside comments and strings (a raw-string opener, or an
     identifier ending in `r` before a string: either is refused);
-    "charq", the index of each `'"'` whose reading (a character literal
+    "charq", the index of each `'"'` or `'\"'` whose reading (a character literal
     or an identifier's apostrophe before a string) is uncertain (after
     anything but a space or one of `( [ { , ; = ⟨`); "interp", the index
-    of each `/-`, `--`, `r#`, `'"'`, or `r"` after no identifier character, inside an interpolated string (opened by
+    of each `/-`, `--`, `r#`, `'"'` or `'\"'`, or `r"` after no identifier character, inside an interpolated string (opened by
     `name!"`: `s!"`, `m!"`, ...) within a `{...}` (text that, in an
     interpolation, opens a comment or a raw string, or holds a quote). EV["brace"] carries
     across lines the open interpolated string's `{` depth (None for an
@@ -6368,9 +6368,9 @@ def refused_form(lines):
     comment still open at the end of the line where it opened, after a
     token on that line or on a line that began inside a comment or string
     (at any depth; closed on a later line, it may hide or expose a
-    command: `trivial /- c` then `-/ theorem u`); a `'"'` whose reading as a character literal is uncertain
+    command: `trivial /- c` then `-/ theorem u`); a `'"'` or `'\"'` whose reading as a character literal is uncertain
     (after anything but a space or an opening bracket, a comma, a
-    semicolon or `=`); a `/-`, `--`, `r#`, `'"'` or non-identifier `r"`
+    semicolon or `=`); a `/-`, `--`, `r#`, `'"'`, `'\"'` or non-identifier `r"`
     inside an interpolated string's `{...}` (a conservative text trigger, see
     lex_state; best effort, #417). The line is the earliest that holds
     one; on that line the checks run in this order: the `r#"` text, a
@@ -6389,10 +6389,12 @@ def refused_form(lines):
             return i + 1, 'a raw string literal (`r"..."`) or an identifier ending in `r` before a string'
         if ev["charq"]:
             j = ev["charq"][0]
-            return i + 1, (f"a `'\"'` after {l[j - 1]!r} (not a space or an opening bracket), which may "
+            q = CHAR_QUOTE.match(l, j).group()
+            return i + 1, (f"a `{q}` after {l[j - 1]!r} (not a space or an opening bracket), which may "
                            f"be a character literal or an identifier's apostrophe before a string")
         if ev["interp"]:
-            return i + 1, ("a `/-`, `--`, `r\"`, `r#` or `'\"'` inside an interpolated string's `{...}` "
+            return i + 1, ("a `/-`, `--`, `r\"`, `r#` or quote character literal (`'\"'`, `'\\\"'`) "
+                           "inside an interpolated string's `{...}` "
                            "(a conservative text trigger: there it may open a comment or a raw string, "
                            "or hold a quote, that the quote toggling does not see)")
         live = ev["live"]
@@ -6588,8 +6590,8 @@ def decl_span_lines(lines, name):
     A file holding a form the scan refuses rather than lexes (see
     refused_form, which lists them: a raw string, a block comment still
     open at the end of its line after a token or on a line that began
-    inside a comment or string, a `'"'` whose reading is uncertain, a
-    comment or raw-string opener or a quote character `'"'` in an
+    inside a comment or string, a `'"'` or `'\"'` whose reading is uncertain, a
+    comment or raw-string opener or a quote character (`'"'`, `'\"'`) in an
     interpolation's `{...}`) gives a
     SpanError for every name. Main's
     parser before #411 (`_main_decl_span_lines`) referees the rest: its

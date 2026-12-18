@@ -173,17 +173,17 @@ the form and its line:
   itself); inside one, `/--/` is a nested `/-` and its closer, as in
   Lean. A leading comment,
   alone on its lines, is judged as above;
-* a `'"'` after anything but a space, an opening bracket (`(`, `[`, `{`,
+* a `'"'` (or `'\"'`) after anything but a space, an opening bracket (`(`, `[`, `{`,
   `⟨`), a comma, a semicolon or `=`: it is a
   character literal after a prefix operator or notation (`!'"'`,
   `²'"'`) but an identifier's apostrophe before a string after an
   identifier (`get!'`, `f℀'`, `x'`), and the toggling cannot tell
   which, so a string may be misplaced;
-* a `/-`, `--`, `r#`, a `'"'`, or an `r"` after no identifier character, inside
+* a `/-`, `--`, `r#`, a `'"'` or `'\"'`, or an `r"` after no identifier character, inside
   the `{...}` of an interpolated string (opened by `s!"`, `m!"`, ...),
   as the toggling reads it (a conservative text trigger, best effort:
   #417 lists the interpolation forms it misses): there (`s!"{1 /- note "`) that text opens a
-  comment or a raw string, which the toggling takes for string text, so
+  comment or a raw string, or holds a quote, which the toggling takes for string text, so
   a quote in it would be misread. An ordinary string holding C code
   (`"{ n--; }"`) is no interpolation and is not refused.
 

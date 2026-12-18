@@ -309,7 +309,7 @@ try:
     check("a `'\"'` after `?` refuses the file at its line", e is not None and e.startswith("line 2 has a `'\"'`"))
     e = refusal('structure S where\n  x : Nat\ndef t : String := if !\'\\"\'.isAlpha then "\n'
                 'deriving noncomputable instance Repr for S\n-- end of the string" else ""\naxiom o : Nat\n')
-    check("an escaped `'\\\"'` after `!` refuses the file at its line", e is not None and e.startswith("line 3 has a `'\"'`"))
+    check("an escaped `'\\\"'` after `!` refuses the file at its line", e is not None and e.startswith("line 3 has a `'\\\"'`"))
     pre = "structure S where\n  x : Nat\ntheorem t : True := trivial\n"
     for ind in ("", "  "):
         check(f"{'an indented' if ind else 'a column-0'} `deriving  noncomputable instance` (two spaces) ends the span",
@@ -349,7 +349,7 @@ try:
                    ('def s : String := s!"{\'"\'}"\ndef t : Nat := 0 /- note\n-/ theorem u : True := trivial\ndef q : Char := \'"\'\naxiom o : Nat\n', 's')):
         e = refusal(src, q)
         check(f"a `'\"'` in an interpolation refuses the file at its line ({q})",
-              e is not None and e.startswith("line 1 has a `/-`, `--`, `r\"`, `r#` or `'\"'`"))
+              e is not None and e.startswith("line 1 has a `/-`, `--`, `r\"`, `r#` or quote character literal"))
     pre = "structure S where\n  x : Nat\n"
     check("a line quoting 'is declared more than once' is no duplicate: the deriving command ends the span",
           tryspan('def pick (_ : String) := Nat\ninductive S where\n  | a\ntheorem t : True := trivial\n'
@@ -498,6 +498,25 @@ try:
         check(f"{'still: an indented' if ind else 'a column-0'} Unicode letter after `deriving instance` is refused",
               tryspan('class instanceα (α : Type) where\n  n : Nat\ninstance : instanceα Nat := ⟨0⟩\ndef t := Nat\n'
                       + ind + 'deriving instanceα\naxiom o : Nat\n') == 'refused')
+    # Round 21: the order of the refusals, and the referee's `macro` and
+    # `elab` words alone.
+    e = refusal('namespace A\ntheorem t : True := trivial\nend A\nnamespace B\ntheorem t : True := trivial\nend B\n'
+                'def raw : String := r"x"\n')
+    check("a whole-file refusal is reported before a duplicate", e is not None and e.startswith("line 7 has a raw string literal"))
+    e = refusal('def t : String × Int := (r"x", -\'"\'.toNat)\naxiom o : Nat\n')
+    check("on one line, a raw opener is reported before an uncertain `'\"'`",
+          e is not None and e.startswith("line 1 has a raw string literal"))
+    e = refusal('def t : Int × String := (-\'"\'.toNat, s!"{1 /- note -/}")\naxiom o : Nat\n')
+    check("on one line, an uncertain `'\"'` is reported before the interpolation text",
+          e is not None and e.startswith("line 1 has a `\'\"\'` after \'-\'"))
+    e = refusal('def t := s!"{1 /- note -/}" /- late\n-/ theorem u : True := trivial\naxiom o : Nat\n')
+    check("on one line, the interpolation text is reported before a block comment still open",
+          e is not None and e.startswith("line 1 has a `/-`, `--`, `r\"`, `r#` or quote character literal"))
+    for decl in ('macro "deriving" "noncomputable" "instance" : term => return Lean.Syntax.mkNumLit "0"',
+                 'elab "deriving" "noncomputable" "instance" : term => return Lean.mkNatLit 0'):
+        e = refusal('import Lean\n' + decl + '\ndef t : Nat :=\nderiving noncomputable instance\naxiom o : Nat\n')
+        check(f"a file with `{decl.split()[0]}` alone: the referee refuses a span other than main's",
+              e is not None and "another span than main's parser" in e)
     # Lean's lines end at LF: a lone CR inside a string is no line break.
     with open(os.path.join(work, "Cr.lean"), "w", encoding="utf-8", newline="") as f:
         f.write('theorem t : True := trivial\naxiom o : Nat\ndef s := "x\ry"\ndef r0 := r"x"\n')
