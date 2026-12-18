@@ -10185,7 +10185,11 @@ ever, which `total` excuses; `pq_keeps` proves that `p`'s invocation keeps
 an invariant that a later top-level call breaks before it yields.
 `k_entry_unsafe` and `pqN_unsafe` reject calls whose runs
 (`k_entry_ub`, `pqN_runs`) reach undefined behaviour at the entry
-(`callInUB`) and inside a callback (`safe`), `w_loops_rejected`
+(`callInUB`) and inside a callback (`safe`), `ep_nested` proves a
+call in during an external call of `g` totally correct though its read
+of a shared pointer fragment fails for want of an address
+(`Step.envPlaceUB`, which `safe` excuses as `EnvPlaceStep` from a
+waiting state whose stack is not the top level's), `w_loops_rejected`
 rejects `while (1) asm ("nop");` (fresh operations at a reused depth:
 the environment makes progress), `g_cb_progress` finds progress in a
 callback that loops in the units, and `idle_excused`,

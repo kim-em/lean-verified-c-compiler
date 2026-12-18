@@ -988,7 +988,8 @@ are written to be read.
   a process end and a trap are checked with the entry and trace, and a
   block idling for ever is excused; an invariant is asked of the
   invocation's own yields, not a later call's; undefined behaviour at entry and inside a
-  callback is rejected; fresh operations at a reused depth and a
+  callback is rejected; the environment's placement failure in a call in
+  during an external call is excused; fresh operations at a reused depth and a
   callback looping in the units are not excused, an operation idling or
   calling back for ever, and a callback waiting for ever deeper, are),
   `VerifiedCC/C/SemTestsCallSpecObs.lean` (a postcondition of the entry's

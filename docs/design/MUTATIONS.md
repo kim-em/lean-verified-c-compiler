@@ -6456,7 +6456,7 @@ each killed by the named test.
 
 ### Callbacks, environment turns and observing specifications
 
-The callback fixtures (#239, 2a″) add 20 mutants. Their tests are in
+The callback fixtures (#239, 2a″) add 21 mutants. Their tests are in
 two modules. `VerifiedCC/C/SemTestsCallSpecCb.lean` imports only the shared
 fixtures (`SemTestsCallSpecBase`), not `SemTestsCallSpec`: some of these
 mutants break `h_total` or `g_diverges` there first, which
@@ -6477,6 +6477,12 @@ every named test be reached. Its tests are:
   yields (`pq_later_breaks`): only the invocation's own yields count;
 * undefined behaviour at entry (an unplaceable parameter) and inside the
   callback (a `_Noreturn` `q`);
+* the environment's placement failure during an external call
+  (`ep_nested`): `p` is called back while a call of `g` is pending, with
+  a read of a shared byte holding a fragment of a pointer to an object
+  that can get no address (the placed blocks fill the address space);
+  the call in is `Step.envPlaceUB` from a waiting state whose stack is
+  not the top level's, which `safe` excuses (`EnvPlaceStep`);
 * executions with environment turns, against `Progress`: a loop of fresh
   blocks at one depth (`w_loops_rejected`, through `CallInTotal.total`),
   one block idling for ever, one calling back for ever, a callback
@@ -6486,8 +6492,8 @@ every named test be reached. Its tests are:
 `VerifiedCC/C/SemTestsCallSpecObs.lean` imports `SemTestsCallSpec`,
 which none of its mutants breaks. It checks the entry's trace,
 operations and memory, the memory after the return and the trace that
-`post` receives. The 20 identifiers were run together
-(`python3 scripts/mutation_check.py -j 4` followed by the 20
+`post` receives. The 21 identifiers were run together
+(`python3 scripts/mutation_check.py -j 4` followed by the 21
 identifiers, with `LAKE_ARTIFACT_CACHE=false`), each killed by the named
 test.
 
@@ -6507,6 +6513,7 @@ test.
 | `cs-trap-trace-drop` | C/CallSpec | CallInTotal.trap: trap receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
 | `cs-trap-entry-log` | C/CallSpec | CallInTotal.trap: trap receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
 | `cs-trap-entry-ops` | C/CallSpec | CallInTotal.trap: trap receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-envplace-toplevel` | C/CallSpec | EnvPlaceStep: only a placement failure from the top-level waiting state is excused, not one during an external call | C/SemTestsCallSpecCb `ep_nested` | not measured |
 | `cs-keepsinv-yield-incall` | C/CallSpec | KeepsInv.yield: yields after the invocation has closed are asked about too | C/SemTestsCallSpecCb `pq_keeps` | not measured |
 | `cs-total-turn-none` | C/CallSpec | CallInTotal.total: the progress premise counts no state as the environment's turn | C/SemTestsCallSpecCb `pq_nested` | not measured |
 | `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |

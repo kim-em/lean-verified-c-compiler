@@ -18795,7 +18795,7 @@ MUTATIONS += [
     dict(id="cs-envplace-toplevel",
          what="EnvPlaceStep: only a placement failure from the top-level waiting state is excused, not one during an external call",
          file=C_CALLSPEC,
-         hunks=[("∃ stk m ev ops, c₀.1 = .wait stk m ∧", "∃ stk m ev ops, c₀.1 = .wait [] m ∧")],
+         hunks=[("∃ stk m ev ops, c₀.1 = .wait stk m ∧", "∃ m ev ops, c₀.1 = .wait [] m ∧")],
          test=(C_TESTS_CB, "ep_nested")),
     dict(id="cs-keepsinv-yield-incall",
          what="KeepsInv.yield: yields after the invocation has closed are asked about too",

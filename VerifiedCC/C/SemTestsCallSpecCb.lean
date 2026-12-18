@@ -29,6 +29,10 @@ with callbacks and environment turns:
   `KeepsInv.yield`'s `InCall` premise);
 * undefined behaviour inside a callback: `pqN_unsafe` (`q` is
   `_Noreturn`);
+* the environment's placement failure during an external call:
+  `ep_nested` (a call in while `g` is pending, whose read cannot place
+  the object a shared pointer fragment points to, `ep_step`, is excused
+  by `CallInTotal.safe`'s `EnvPlaceStep`);
 * executions with environment turns: `w_loops_rejected` (fresh
   operations at a reused depth are not excused), `idle_excused` and
   `cb_forever_excused` (one operation idling, or calling back, for ever
