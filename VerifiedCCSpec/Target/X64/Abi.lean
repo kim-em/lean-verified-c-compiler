@@ -81,8 +81,9 @@ open X86Asm.Call (Gpr Loc Piece ArgLoc ArgInfo RetLoc classify retLocOf)
 symbol (`Open.addrNat` of the linked program), and the byte ranges
 `[lo, hi)` of the volatile objects `Open.volRangesOf` selects: the
 globals whose type has a volatile part that the units define, and those
-they declare and use but foreign code defines (`extern volatile int device;`, a declaration that is no definition
-(C17 6.9.2), `Open.volsOf`). The selection does not look at storage
+they declare and use but foreign code defines (a declaration of a
+`volatile int device` with external linkage that is no definition, not
+a tentative one (C17 6.9.2p2), `Open.volsOf`). The selection does not look at storage
 duration; these are objects of static storage duration because the
 slice refuses `_Thread_local`. An access that performs no source event
 matches only if it touches none of them (`AccsMatch.skip`); one that
