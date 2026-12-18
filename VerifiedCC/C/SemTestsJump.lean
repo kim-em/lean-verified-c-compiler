@@ -436,6 +436,7 @@ theorem label_addr_stuck (X : Ctx) (f l : String) (ty : QualType) (cat : ValueCa
     | placed _ hs _ => exact hs
     | nullptrAccess hn _ _ => exact hn
     | bitField _ hb _ => cases hb
+    | picked _ _ _ hs _ => exact hs
     | volObj ha => simp [accessed] at ha
     | volBitField ha => simp [bfAccessed] at ha
     | volVa ha => simp [vaAccessed] at ha
