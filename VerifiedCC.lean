@@ -155,6 +155,7 @@ import VerifiedCC.Proof.WellTyped.Func
 import VerifiedCC.Proof.WellTyped.Scoped
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
+import VerifiedCC.Proof.Lower.RvalueAt
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total
 import VerifiedCC.Proof.Lower.GotoPaths

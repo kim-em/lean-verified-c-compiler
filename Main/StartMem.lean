@@ -684,7 +684,7 @@ theorem startMemPiece_of
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
   have hB : BlockFacts (srcOf .x86_64_linux units) := blockFacts_of hwf
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
-    (fun _ _ hP g hg hk => (typed_of_units hp.2.2.2.1 hP).globalSize g hg hk)
+    (fun _ _ hP g hg hk => VerifiedCC.Frontend.TypedAt.globalSize (fl := false) (typed_of_units hp.2.2.2.1 hP) g hg hk)
     (Proof.Lower.strs_nil_of_lower (by rw [List.mapM_map]; exact hp.1))
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
@@ -806,7 +806,7 @@ theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases fore
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
   have hB : BlockFacts (srcOf .x86_64_linux units) := blockFacts_of hwf
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
-    (fun _ _ hP g hg hk => (typed_of_units hp.2.2.2.1 hP).globalSize g hg hk)
+    (fun _ _ hP g hg hk => VerifiedCC.Frontend.TypedAt.globalSize (fl := false) (typed_of_units hp.2.2.2.1 hP) g hg hk)
     (Proof.Lower.strs_nil_of_lower (by rw [List.mapM_map]; exact hp.1))
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
