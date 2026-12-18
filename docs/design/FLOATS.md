@@ -1999,7 +1999,7 @@ Title: `[from lean-verified-c-compiler] Reject (or record) #pragma STDC FENV_ACC
 >
 > This is AI-generated (Claude Code).
 
-Now (lean-c-frontend f8a2f9da, `LeanCFrontend/Elab/Types.lean`): a
+Now (lean-c-frontend 92db4912, `LeanCFrontend/Elab/Types.lean`): a
 misplaced `FENV_ACCESS` pragma is diagnosed, and a valid one is
 recorded in the AST.
 

@@ -519,7 +519,7 @@ anyway; section 5.3 and 7.2 give the argument.
     `consume` a `seq_cst` clear, as for any runtime order. The order
     expression itself is evaluated, its reads and side effects included,
     unsequenced with the other operands (`memOrderOf` and `unseqRMW` at
-    the current pin, lean-c-frontend f8a2f9da; at `82abe900d` one without
+    the current pin, lean-c-frontend 92db4912; at `82abe900d` one without
     side effects was dropped).
 15. **The folded lock-free query's argument is not evaluated (restriction).**
     `atomic_is_lock_free(p++)` (7.17.5.1) is folded to a constant when
