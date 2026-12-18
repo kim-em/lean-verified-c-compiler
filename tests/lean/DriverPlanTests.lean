@@ -287,6 +287,17 @@ private def honoured (args : List String) : Bool := (ok args).isSome && refusal 
 #guard honoured ["f.c", "-ffunction-sections"]
 #guard honoured ["f.c", "-fdata-sections"]
 #guard honoured ["f.c", "-ffunction-sections", "-fdata-sections", "-fno-function-sections"]
+-- Each pair, both orders: the last wins, and the other field is kept.
+#guard (cg ["-ffunction-sections", "x.c"]).map (fun c => (c.functionSections, c.dataSections)) == some (true, false)
+#guard (cg ["-fdata-sections", "x.c"]).map (fun c => (c.functionSections, c.dataSections)) == some (false, true)
+#guard (cg ["-ffunction-sections", "-fdata-sections", "-fno-function-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (false, true)
+#guard (cg ["-fno-function-sections", "-ffunction-sections", "-fdata-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (true, true)
+#guard (cg ["-ffunction-sections", "-fdata-sections", "-fno-data-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (true, false)
+#guard (cg ["-fno-data-sections", "-fdata-sections", "-ffunction-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (true, true)
 -- -fstack-clash-protection: accepted under the dated exception of
 -- decision 62:b (no further stack probes until milestone 11), recorded.
 #guard honoured ["f.c", "-fstack-clash-protection"]
@@ -301,10 +312,10 @@ private def honoured (args : List String) : Bool := (ok args).isSome && refusal 
   (·.map fun a => ["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3"].all a.contains) == some #[true]
 #guard (cg ["-fstack-clash-protection", "x.c"]).map (·.stackClashProtection) == some true
 #guard (cg ["-fstack-clash-protection", "-fno-stack-clash-protection", "x.c"]).map (·.stackClashProtection) == some false
+#guard (cg ["-fno-stack-clash-protection", "-fstack-clash-protection", "x.c"]).map (·.stackClashProtection) == some true
 #guard (cg ["x.c"]).map (·.stackClashProtection) == some false
 -- The other hardening options stay refused until milestone 11.
 #guard (msg ["-fstack-protector-strong", "x.c"]).startsWith "lean-cc: '-fstack-protector-strong' is not supported: the hardening options arrive in milestone 11"
-#guard (msg ["-fstack-check", "x.c"]).startsWith "lean-cc: '-fstack-check' is not supported: the hardening options arrive in milestone 11"
 -- The flags `leanc --print-cflags` gives at v4.37.0, with Lake's
 -- `-O3 -DNDEBUG`: all accepted by the verified backend except `-fPIC`
 -- (PIC PR 6) and `-fvisibility=hidden` (#245).

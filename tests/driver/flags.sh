@@ -173,7 +173,7 @@ same_as_gcc "-ffile-prefix-map reaches the assembler's debug info" -c -g -ffile-
 for f in -fwrapv -ftrapv -fno-strict-overflow -fwrapv-pointer -funsigned-char -fshort-enums \
          -fshort-wchar -fpack-struct -fcommon -fno-delete-null-pointer-checks -fgnu89-inline \
          -fms-extensions -fopenmp -fpic -fPIC -fstack-protector -fstack-protector-strong \
-         -fstack-protector-all -fstack-check -fcf-protection -fcf-protection=full \
+         -fstack-protector-all -fcf-protection -fcf-protection=full \
          -fsanitize=address -fsanitize=undefined -fprofile-arcs -fprofile-generate -pg --coverage \
          -finstrument-functions -ftls-model=initial-exec -fexec-charset=latin1 -frounding-math \
          -fsignaling-nans -fmerge-all-constants; do
@@ -230,8 +230,10 @@ cat > "$work/lay.c" <<'EOF'
 int g1 = 1;
 int g2 = 2;
 static int s1;
+static int s2;
 static const int tbl[3] = {4, 5, 6};
-static int helper(int v) { return v * g2 + s1 + tbl[v & 1]; }
+static const int tbl2[3] = {7, 8, 9};
+static int helper(int v) { s2 += v; return v * g2 + s1 + s2 + tbl[v & 1] + tbl2[v & 1]; }
 int fa(int v) { return v + 1; }
 int loop(int n) { int s = 0; for (int i = 0; i < n; i++) s += helper(i); return s + g1; }
 int big(int i) {
@@ -240,30 +242,43 @@ int big(int i) {
   return a[i & 1023] + fa(i);
 }
 EOF
-# probes_ok FILE: every %rsp decrement is at most 4096 bytes and is
-# followed at once by its probe, and some frame takes two full steps.
+# probes_ok FILE: big's prologue is a run of steps, each a decrement of
+# %rsp by at most 4096 bytes followed at once by its probe, two of them
+# full, which together cover its 12000-byte array; no other instruction
+# of big moves %rsp down (a call's push aside); and every %rsp
+# decrement in the unit is such a step.
 probes_ok() {
   python3 -I - "$1" <<'PY'
 import re, sys
 ls = open(sys.argv[1]).read().split("\n")
-full = 0
+step = re.compile(r"\tsubq \$(\d+), %rsp")
+probe = "\tcmpb $0, (%rsp)"
+down = re.compile(r"\t(sub|lea|add|mov|and)[a-z]* [^#]*, %rsp$")
 for i, l in enumerate(ls):
-    m = re.fullmatch(r"\tsubq \$(\d+), %rsp", l)
-    if not m: continue
-    if int(m[1]) > 4096 or i + 1 >= len(ls) or ls[i + 1] != "\tcmpb $0, (%rsp)": sys.exit(1)
-    full += int(m[1]) == 4096
-sys.exit(0 if full >= 2 else 1)
+    m = step.fullmatch(l)
+    if m and (int(m[1]) > 4096 or i + 1 >= len(ls) or ls[i + 1] != probe): sys.exit(1)
+i = ls.index("big:") + 1
+total = full = 0
+while step.fullmatch(ls[i]) and ls[i + 1] == probe:
+    n = int(step.fullmatch(ls[i])[1]); total += n; full += n == 4096; i += 2
+if full < 2 or total < 12000: sys.exit(1)
+while i < len(ls) and not re.fullmatch(r"\.Lv\w*_end:", ls[i]):
+    if down.fullmatch(ls[i]) and not re.fullmatch(r"\taddq \$\d+, %rsp", ls[i]): sys.exit(1)
+    i += 1
+sys.exit(0 if i < len(ls) else 1)
 PY
 }
-# sections_ok FILE: one section of each kind the unit populates.
+# sections_ok OBJECT: the assembled object's text and data sections are
+# exactly one of each kind the unit populates (two live objects of each
+# data kind), whatever directive spelled them.
 sections_ok() {
-  [ "$(grep -E '^	\.section \.(text|rodata|data|bss)(\.|,)' "$1" | cut -d, -f1 | tr -d '\t' | paste -sd' ' -)" \
-    = ".section .text .section .rodata .section .data .section .bss" ]
+  [ "$(LC_ALL=C readelf -SW "$1" | sed -n 's/^ *\[ *[0-9]*\] \([^ ]*\) .*/\1/p' \
+       | grep -E '^\.(text|rodata|data|bss)(\.|$)' | LC_ALL=C sort | paste -sd' ' -)" = ".bss .data .rodata .text" ]
 }
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
 elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
-elif ! sections_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline has not one .text, .rodata, .data and .bss each"
+elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err" || ! sections_ok "$work/base.o"; then nop_ok=0; nop_err="the baseline has not one .text, .rodata, .data and .bss each"
 else
   for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
            "-O2 -fstack-clash-protection" "-O2 -fno-stack-clash-protection" "-O3"; do

@@ -422,11 +422,17 @@ fetch: ff867cb17ca3a9a871e2439eade038799d66ebdaa9c24e9d0d9a5f73a938ab29 tests/co
 [lean-toolchain-v4-37-0]
 kind: tool
 upstream: https://github.com/leanprover/lean4
-revision: v4.37.0 (release, the x86_64-unknown-linux-gnu toolchain; lean --githash 8ace68f13a4e75a6379035dc8cb6366221ca8c1d)
+revision: v4.37.0 (release, the x86_64-unknown-linux-gnu toolchain; lean --githash 8ace68f13a4e75a6379035dc8cb6366221ca8c1d; the release asset elan installs, lean-4.37.0-linux.tar.zst, sha256 7b808df6098591a7f3ce1d473e7a6d55043683fc9fb35242db744ce871f25a43, as the GitHub release records it)
 licence: Apache-2.0 (Lean, Lake and leanc), with the bundled third-party components (clang, lld, the C runtime libraries) under the licences the toolchain's LICENSES file lists
 licence-evidence: LICENSE (the Apache License 2.0 text) and LICENSES (each bundled component with its licence) at the root of the installed toolchain, read by hand; their sha256 are recorded below
 redistributed: nothing; elan installs the release on demand (elan run --install), and the test writes and builds a scratch package under /var/tmp, which it deletes
 used-by: tests/run.sh, area lake (a Lake package whose extern_lib C file lean-cc compiles; docs/DRIVER.md, *Lean's Lake*)
-note: Not fetched by bench/fetch.sh (kind tool, and no fetch lines): elan fetches the release. The area refuses a toolchain whose lean --githash or LICENSES checksum is not the one recorded here, before it builds anything.
+note: Not fetched by bench/fetch.sh (kind tool, and no fetch lines): elan fetches the release. The area refuses a toolchain whose lean --githash is not the one recorded here, or any of whose files below (the licence files, and the executables the test runs: lean, lake, leanc, and Lake's clang, ld.lld and llvm-ar) has another sha256, before it builds anything. Paths are relative to the installed toolchain's root.
 file: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE
 file: 0b3a608e1a0026e69d27a994a57717e2a31d0540104a86b4cdd1134f46f304aa LICENSES
+file: d42bdbe506509e88ecadfef183c0df6f55ddb4dd0c7a9933cb224000c0688490 bin/lean
+file: 2242a9c340f63af2aab8b8475030e2fcffaa3f24a46ce6851747a797e9e6b429 bin/lake
+file: d89b2e86402c95183f2d4dd3d457fef652af778dd18c96618497829176b467ce bin/leanc
+file: 081aec8397d784a522f97e2a962df1c80f1599c6834f7addaa5e0df61fe1e47a bin/clang
+file: 03c59488d228f2e84daab31232ef159174bc976ae268cfea9887e8fcfcc38c2a bin/ld.lld
+file: ad1b18fd1a56959505a7610a238e1ffeaa077cc9637a44806b4c0bcf7ae27bf9 bin/llvm-ar

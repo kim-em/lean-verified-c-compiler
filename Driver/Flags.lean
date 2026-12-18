@@ -10,7 +10,12 @@ import VerifiedCCSpec.C.Profile
 `lean-cc` accepts the GCC flags that real builds pass, under one rule
 (PLAN.md, *The compiler*, *Driver*): a flag that does not affect the
 semantics of the generated code is accepted; a flag that would change
-semantics is rejected, with the reason. This file is the single place that
+semantics is rejected, with the reason. Two kinds of accepted flag
+qualify this (docs/DRIVER.md, *The rule*): the layout requests
+`-ffunction-sections` and `-fdata-sections`, which change no C rule but
+can change placement-dependent observations under GCC, and which the
+verified backend accepts and keeps its layout for; and
+`-fstack-clash-protection`, a dated exception. This file is the single place that
 decides, for the single-word flag families: `-O…`, `-g…`, `-f…`, `-m…`,
 `-W…` (warnings), `-w`, `-pedantic…` and `--param`.
 
@@ -74,8 +79,9 @@ structure Codegen where
   pie : Option Nat := none
   visibility : Visibility := .default
   /-- `-ffunction-sections` and `-fdata-sections`: object-layout requests
-  (GCC puts each function or object in its own section, which lets the
-  linker drop unused ones and can change which objects end up adjacent).
+  (GCC puts each function it emits, and each eligible object of static
+  storage duration, in its own section, which lets the linker drop unused
+  ones and can change which objects end up adjacent).
   The verified backend accepts them and leaves its layout as it is
   without them: at most one section of each kind per unit
   (docs/DRIVER.md, *Code-generation settings*; the per-symbol split is

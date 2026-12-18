@@ -2096,8 +2096,10 @@ and its call reaches the compiled `main` of the checked model, so a
   probed. On a covered entry to a compiled prologue, with the prologue
   placed and runnable, the memory in the modelled shape (`MemShape`,
   `Proof/Emit/Correct.lean`), `%rsp` inside the modelled stack and the
-  guard unmapped and at least `guardSize` wide (*The guard width*, in
-  section 4), a frame that
+  guard unmapped and at least 4096 bytes wide (`GuardBig`,
+  `Proof/Emit/SimCallIn.lean`, and the well-formed executable,
+  `ExeGood`, `Proof/Emit/Exec.lean`, which `grow_fault` takes; a wider
+  modelled guard does not widen the compiler's steps), a frame that
   does not fit faults in the guard (`grow_fault`,
   `Proof/Emit/SimCallIn.lean`), so exhaustion stays a witnessed fault.
   What waits is the flag's own guarantee for the allocations it covers
