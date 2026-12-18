@@ -27,6 +27,7 @@ nightly job switch over on their own, with no change to the scripts.
 | `tests/abi/abi.py` | `run` a seed range in all four combinations and the delivery path; `slice`; `one` (a single combination, for the self-tests) |
 | `tests/abi/abi_rt.c`, `tests/abi/abi_asm.S` | the ABI tests' driver and hand-written assembly helpers |
 | `tests/abi/narrow/` | the narrow-integer ABI test: `narrow.c` (under test), `probe.c`, `dirty.S` and `ext.S` (gcc) |
+| `tests/abi/varargs/` | the varargs calls ABI test: `caller.c` (under test), `callee.c` and `al.S` (gcc) |
 | `tests/abi/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 
 Every script, generator and runtime file is original work. No third-party
@@ -845,7 +846,18 @@ that the program runs to completion: Clang's callees rely on their
 callers extending narrow arguments to 32 bits, so this shows the test can
 fail), and with the compiler under test.
 
-Floats, aggregates, unions, packed types, varargs and function pointers
+**Varargs calls** (`tests/abi/varargs/`, issue #687). `caller.c`,
+compiled by the compiler under test, calls `callee.c`'s variadic `vmix`
+(gcc), which reads its trailing arguments with `va_arg` at the types its
+first argument names and folds them into one value, with none to five
+trailing arguments of the integer types and pointers (`char`, `short`
+and `_Bool` among them, promoted to `int`); each call goes through
+`al.S`'s `vmix_al`, which records `%al`. The caller checks each value
+and that `%al` was 0, exiting with the failing check's number. The quick
+mode runs it built by gcc -O0 (the reference) and with the caller from
+the compiler under test.
+
+Floats, aggregates, unions, packed types, varargs definitions and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
 `gen_abi.py` gains those parameter kinds with them, and bumps
 `GENERATOR_VERSION`.

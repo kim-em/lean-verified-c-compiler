@@ -254,8 +254,10 @@ TODO (later slices): copies, arguments and results of structures and
 unions, bit-field accesses (the semantics has them, *Bit-fields*, but
 for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
-point*; the intake refuses it), variadic functions in the intake (the
-semantics has their rules: *Variadic functions*), volatile objects in the intake
+point*; the intake refuses it), variadic definitions in the intake (the
+semantics has their rules: *Variadic functions*; calls of variadic
+functions are in the slice, with at most six integer or pointer
+arguments in all, `slice.call`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
 those with a floating computation type have none yet), string literals as

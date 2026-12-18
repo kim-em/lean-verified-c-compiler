@@ -42,8 +42,8 @@ RUN_LEVELS = ["-O0", "-O1", "-O2", "-O3"]
 MAX_SHOWN_DIAGS = 50
 STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt", "banner.webp"]
 # An identifier in quotes, in a diagnostic: masked when reasons are
-# grouped, so that "function 'printf' is variadic" and "function 'scanf'
-# is variadic" are one reason. Quoted types ('pointer to const char')
+# grouped, so that "the function 'f' has a variadic definition" and "the
+# function 'g' has a variadic definition" are one reason. Quoted types ('pointer to const char')
 # contain spaces and are kept.
 # The quoted parts of a diagnostic ('pointer to const char'), paired from
 # the left.
@@ -157,14 +157,13 @@ def classify(code, message, rules):
     return r["unblocker"] if r else "unclassified"
 
 
-def classify_all(code, message, rules, primary=None):
+def classify_all(code, message, rules):
     """The unblocker ids of the diagnostic CODE/MESSAGE: its first match
-    (classify; or PRIMARY, when the caller has chosen it), then each other
-    unblocker an `also` rule that fits adds, in table order. A first match
-    whose rule is marked `alone` (a refusal naming its own cause) takes no
-    others."""
+    (classify), then each other unblocker an `also` rule that fits adds, in
+    table order. A first match whose rule is marked `alone` (a refusal
+    naming its own cause) takes no others."""
     r0 = first_rule(code, message, rules)
-    out = [primary if primary is not None else r0["unblocker"] if r0 else "unclassified"]
+    out = [r0["unblocker"] if r0 else "unclassified"]
     if code and not (r0 and r0.get("alone")):
         for r in rules:
             if r.get("also") and r["unblocker"] not in out and fits(r, code, message):
@@ -512,40 +511,12 @@ def program_status(p):
     return r.get("status", "error") if r else "missing"
 
 
-# A variadic definition gets two refusals at its own location (#335): the
-# slice.abi one, which says it is a definition, and slice.function's "is
-# variadic", which a call of a variadic function gets too (at the call).
-VARIADIC_DEF = re.compile(r"^the function '([^']*)' is variadic, and a variadic definition ")
-VARIADIC_FN = re.compile(r"^function '([^']*)' is variadic; ")
-
-
-def variadic_defs(diags, rules):
-    """{(file, line, col, name): unblocker} of each variadic definition
-    DIAGS refuse (slice.abi), with a location: the unblocker the table
-    gives that slice.abi diagnostic."""
-    out = {}
-    for d in diags:
-        m = VARIADIC_DEF.match(d.get("message", "")) if d.get("code") == "slice.abi" else None
-        if m and d.get("file") is not None and d.get("line") is not None:
-            out[(d.get("file"), d.get("line"), d.get("col"), m.group(1))] = classify(d["code"], d["message"], rules)
-    return out
-
-
 def reasons(p, rules):
     """{unblocker: {(code, normalised message): [diagnostics]}} of P. A
-    slice.function "is variadic" refusal at the location of the slice.abi
-    refusal of the same function's variadic definition is that definition's
-    (the unblocker the table gives that slice.abi refusal: varargs-defs),
-    not a call's. A diagnostic counts under each unblocker it needs
-    (classify_all)."""
+    diagnostic counts under each unblocker it needs (classify_all)."""
     out = {}
-    defs = variadic_defs(p.get("diagnostics", []), rules)
     for d in p.get("diagnostics", []):
         us = classify_all(d.get("code"), d.get("message", ""), rules)
-        m = VARIADIC_FN.match(d.get("message", "")) if d.get("code") == "slice.function" else None
-        key = (d.get("file"), d.get("line"), d.get("col"), m.group(1)) if m else None
-        if key in defs:
-            us = classify_all(d.get("code"), d.get("message", ""), rules, primary=defs[key])
         for u in us:
             out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
     if program_status(p) != "refused":

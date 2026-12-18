@@ -87,10 +87,10 @@ model*).
   integer conversion tagged otherwise with target `_Bool` is refused
   (`Slice.intToIntConv`; see *`_Bool`* below). The intake also accepts the tag
   `defaultArgPromotion` between integer types (`Slice.checkConv`, with
-  the same meaning, `convInt`), but the frontend makes it only for the
-  arguments of a call without a prototype and the trailing arguments of
-  a variadic call (6.5.2.2p6, p7), both outside the slice, so no in-slice
-  call has one.
+  the same meaning, `convInt`), which the frontend makes for the
+  arguments of a call without a prototype (outside the slice) and the
+  trailing arguments of a variadic call (6.5.2.2p6, p7; in the slice
+  since *Calls of variadic functions*, below).
 * Arithmetic, comparisons, compound assignment and `++`/`--` are in the
   intake at the frontend's `ArithKind` (`signed`/`unsigned` 32 and 64):
   `Typed.arithOk` states that the operation's kind is the one of its
@@ -251,9 +251,9 @@ test; it was refused, `slice.type`, before
 that slice), and so are the functions with `void *` and `const void *`
 parameters or results (`memcpy`, `memset`, `memcmp`, `malloc`, `free`,
 `fread`, `fwrite`). Those still refused fail for other reasons:
-`double` results (`atof`, `strtod`),
-variadic functions (`printf`, `sprintf`, `snprintf`), `_Noreturn`
-(`abort`, `exit`).
+`double` results (`atof`, `strtod`) and `_Noreturn`
+(`abort`, `exit`); the variadic ones (`printf`, `sprintf`, `snprintf`)
+are in since *Calls of variadic functions*, below.
 
 ## `do`, `for`, `break` and `continue` (milestone 4, lane B)
 
@@ -1129,3 +1129,44 @@ initialiser, though indexing its rows is outside the slice, and a
 standalone array of arrays is refused as a type outside the slice); a
 block-scope `static` array (refused as every block-scope static is,
 `names.symbol`).
+
+## Calls of variadic functions (decision 50 PR D, issue #687)
+
+The intake accepts calls of variadic functions (`printf`, `fprintf`,
+`snprintf`, and variadic functions of other units), not variadic
+definitions, `va_list` or `va_arg`. The design is ABI-MATCH.md 9: a
+variadic call is lowered as an ordinary call at its own signature,
+`Slice.callType fty args`, the fixed parameters followed by the
+trailing arguments' types (the frontend has already promoted them,
+`defaultArgPromotion`, C17 6.5.2.2p7), marked non-variadic. The C
+semantics' `CallStep.external` emits the call's event at those types,
+which AbiMatch's `callOut` relates to the argument registers; the
+emitted code sets `%al` to 0 before every call (no vector registers,
+psABI 3.5.7).
+
+* `Slice.checkVaArgs` refuses a variadic call passing more than six
+  arguments in all (`slice.call`: the rest would go on the stack, which
+  the slice does not pass), and a trailing argument whose type is not
+  an integer or pointer type of the slice (`slice.type`; a `double`
+  argument is refused even with floats on, since it would go in a
+  vector register). `Typed.callArity` states the count, which the
+  emission proof needs (`Bounds` bounds only the declarations'
+  parameters).
+* A variadic definition is refused (`slice.function`, "has a variadic
+  definition"), a distinct message from the calls' refusals (issue
+  #335).
+* The declarations (`Lc.FuncDecl.variadic`) of variadic functions match
+  a call whose parameters extend theirs (`Lc.DeclSigOK`, `Mx.declFits`,
+  `Emit.callDeclared`), and the linked-image check gives a variadic
+  prototype the arity of its fixed parameters (`ImageCheck.protosOf`,
+  `CUnit.foreignOf`).
+
+Tests: `tests/intake/accept-libc/printf.c` (`printf`, `fprintf` and
+`snprintf` with the integer types and pointers, up to six arguments,
+its output compared with gcc's), `tests/intake/reject/variadic.c` (a
+definition), `variadic-seven.c`, `variadic-double.c` and
+`variadic-struct.c`, and the ABI test's varargs calls
+(`tests/abi/varargs/`, TESTING.md). Missing: calls passing more than
+six arguments (stack arguments; the tracker's `varargs-calls`), floating
+and aggregate trailing arguments, and variadic definitions
+(`varargs-defs`).

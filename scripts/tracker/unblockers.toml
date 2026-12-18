@@ -96,7 +96,7 @@ issues = [361]
 
 [[unblocker]]
 id = "varargs-calls"
-title = "Calls of variadic functions (printf and friends)"
+title = "Calls of variadic functions passing more than six arguments (printf and friends, stack arguments)"
 order = 13
 plan = "milestones"
 milestone = "4 (varargs)"
@@ -511,7 +511,11 @@ also = true
 
 [[rule]]
 code = "slice.function"
-match = "\\bis variadic\\b"
+match = "\\bhas a variadic definition\\b"
+unblocker = "varargs-defs"
+
+[[rule]]
+code = "slice.call"
 unblocker = "varargs-calls"
 
 [[rule]]

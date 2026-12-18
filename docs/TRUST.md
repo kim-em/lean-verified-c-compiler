@@ -2121,7 +2121,8 @@ half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `zeroPieceProblems`), and, with the prototypes it is given (`protos`,
 `ImageCheck.protosOf` of the C units; whether or not it is also given
 their interface), that every declared foreign function is declared
-(`--foreign=NAME:ARITY`) with the arity of its prototype
+(`--foreign=NAME:ARITY`) with the arity of its prototype, for a
+variadic one (`printf`) its count of fixed parameters
 (`arityProblems`; PR 21's third review; it stays until PR C3 removes the
 arity-dependent checks); with the interface `F` it is given, that
 `Open.objsFit` and `Open.declsFit` hold (`ifaceProblems`, through the
