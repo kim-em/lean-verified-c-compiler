@@ -80,9 +80,7 @@ inductive Event where
   | extCall (f : String) (args : List AbiVal)
   /-- The pending external call at the head of the waiting stack
   returns, after the environment's operations `ops` (with an `asm` block
-  at the head, an `extRet` is no return: with a result that is not
-  `unread` (`RetShape`) and operations permitted or bad, it is a
-  violation, and otherwise no step, `EnvViolation`). -/
+  at the head, an `extRet` is no return: see `EnvViolation`). -/
   | extRet (v : Option AbiVal) (ops : List EnvOp)
   /-- The environment calls the units' function at address `fa` (the
   ABI calls an address: a function exported or whose address escaped,
@@ -116,8 +114,7 @@ inductive Event where
   /-- During the pending external call at the head of the waiting stack,
   the environment makes the operations `ops` and keeps control: the call
   is still pending (with an `asm` block at the head, an `envStep` is no
-  step of a call: a violation when its operations are permitted or bad,
-  and otherwise no step, `EnvViolation`; a block's are `asmStep`). So
+  step of a call: see `EnvViolation`; a block's are `asmStep`). So
   a function that writes a byte and then computes for ever has the
   byte in its trace (`Step.envStep`, then `Step.envIdle`). -/
   | envStep (ops : List EnvOp)
@@ -492,11 +489,9 @@ structure EnvSpec where
   `abort`. As `Contract.allowed` for the responses during an external
   call and `AsmContract.allowed` for those during an `asm` block, a
   response it forbids is a contract violation of the environment
-  (`Beh.envBad`), not undefined behaviour, when its values have the
-  applicable shapes (`CallInShape`, `RetShape`; no `unread` output of a
-  block) and its operations are permitted or bad (one whose read
-  disagrees with memory before any violation has no step:
-  `EnvViolation`, `AsmViolation`): so an exported
+  (`Beh.envBad`), not undefined behaviour (which responses are
+  violations and which have no step: `EnvViolation`, `AsmViolation`):
+  so an exported
   `int f(int x) { return 1 / x; }` is safe in an environment whose
   top-level caller never passes `0` (`C.ContractOK`). Any response, by
   default. -/

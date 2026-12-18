@@ -42,10 +42,8 @@ labelled transition system in the sense of `VerifiedCC.Sem`:
   to each external call and each `asm` block, and the top-level
   caller's contract (`EnvSpec.topLevel`) its responses with nothing
   pending. Breaking a contract leads to `envWrong` (`Sem.Beh.envBad`),
-  not to undefined behaviour, for a response of the applicable shapes
-  (`RetShape`, `CallInShape`; no `unread` output of a block) whose
-  operations are permitted or bad: one whose read disagrees with memory
-  before any violation has no step (`EnvViolation`, `AsmViolation`).
+  not to undefined behaviour; which responses are violations and which
+  have no step is `EnvViolation`'s and `AsmViolation`'s.
 -/
 
 namespace VerifiedCC.C
@@ -1135,10 +1133,8 @@ are always readable, and for the others (an aggregate result, which SysV
 may return through memory the caller provides) `unread` is excluded
 because it is reserved for a call in's arguments. Any other
 result passes the shape check when no call is at the head (nothing
-pending, or an `asm` block): such a return is a violation whatever it
-carries, when its operations are permitted or bad (`EnvViolation`
-classifies them; one whose read disagrees with memory before any
-violation has no step). -/
+pending, or an `asm` block); whether it is then a violation is
+`EnvViolation`'s. -/
 def RetShape : List Frame → Option AbiVal → Prop
   | _, some (.unread ..) => False
   | .pending _ _ _ rt _ _ _ a :: _, r =>
@@ -1176,9 +1172,8 @@ violation, is impossible: it is no violation either, whatever else is
 wrong with it, so that a disagreement about memory is never hidden in an
 `envBad` trace (docs/C-SEMANTICS.md, *The environment*). An `envStep`
 needs a pending external call at the head of the stack, which stays
-pending; with an `asm` block or nothing at the head it is a violation
-when its operations are permitted or bad, and otherwise no step, as
-above. -/
+pending; with an `asm` block or nothing at the head it is no response
+to a call, classified as above. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨

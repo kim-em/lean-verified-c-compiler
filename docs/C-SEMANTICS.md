@@ -7216,12 +7216,9 @@ own responses take the place of the successful `extRet`, `envIdle` and
 silently (`asmIdle`) or traps (`asmTrap`), and a callback, `exit` or
 `abort` is checked against the block's contract and permissions
 (*Inline assembly*). An `extRet` or `envStep` there is no response to
-a call: of the applicable shapes (an `extRet` result not `unread`) and
-with operations permitted or bad, it is a violation (`EnvViolation`),
-and one whose read disagrees with memory before any violation has no
-step; likewise an `asmRet` or `asmStep` with an external call or
-nothing at the head (`AsmViolation`; an `asmRet` with an `unread`
-output has none either).
+a call, and an `asmRet` or `asmStep` with an external call or nothing
+at the head none to a block; which of them are violations and which
+have no step is `EnvViolation`'s and `AsmViolation`'s.
 
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
@@ -7720,10 +7717,9 @@ the responses during a call are against the call's `allowed` and those
 during a block against the block's: a response
 it forbids is the environment's contract violation (`Step.envBad`, or
 `Step.asmBad` for a block's own `asmStep` or `asmRet`, to `envWrong`, so
-`Beh.envBad`), never undefined behaviour of the units, when its shapes
-apply and its operations are permitted or bad; one whose read disagrees
-with memory before any violation has no step (`EnvViolation`,
-`AsmViolation`). The default allows everything, so `EnvSpec.any` is
+`Beh.envBad`), never undefined behaviour of the units (for which
+responses are violations and which have no step, see `EnvViolation`
+and `AsmViolation`). The default allows everything, so `EnvSpec.any` is
 unchanged. So an exported `int f(int x) { return 1 / x; }` is safe in an
 environment whose top-level caller never passes `0`
 (`SemTestsR5.toplevel_zero_envBad`: the call `f(0)` steps only to
