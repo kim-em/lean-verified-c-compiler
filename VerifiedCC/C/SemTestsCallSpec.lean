@@ -32,7 +32,8 @@ holds either way).
   cannot share it: `CallInTotal.noStuck`);
 * a broken invariant is rejected: `h_breaks_priv` (`h`'s return shares
   an exposed private block: `KeepsInv.ret`), `y_breaks_priv` (so does
-  `int y() { asm ("nop"); }`'s block, before it yields: `KeepsInv.yield`);
+  the entry to `int y() { asm ("nop"); }`'s block, which yields:
+  `KeepsInv.yield`);
 * which events yield, checked directly: `yields_cases`;
 * the invariant is assumed after the call's operations:
   `h_flag_not_eight` (the operations make it true), and the

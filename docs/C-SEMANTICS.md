@@ -10048,8 +10048,8 @@ are about the open semantics `openLTS` in an environment `E`.
 `_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
 what the environment reaches (`h_stuck_rejected`, by `noStuck`), a
 return that breaks an invariant of the user's (`h_breaks_priv`, by
-`KeepsInv.ret`), a call whose `asm` block, which runs, breaks it before
-yielding (`y_breaks_priv`, a negated `KeepsInv` at that entry, by
+`KeepsInv.ret`), a call whose entry to an `asm` block breaks it as it
+yields (`y_breaks_priv`, a negated `KeepsInv` at that entry, by
 `KeepsInv.yield`), a trap and a process end the
 specification rules out (`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
 (`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
