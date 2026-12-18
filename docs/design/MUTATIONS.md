@@ -6065,4 +6065,7 @@ inject unchanged.
 | `ed-mainret-c99` | C/Closed | CStep.mainRet: the implicit exit is judged at C99 whatever main's unit's edition | C/SemTestsEdition `main_return_c17_calls_exit` | not measured |
 | `ed-mainret-ub-unit0` | C/Closed | CStep.mainRetUB: the implicit exit is judged at unit 0's edition, not main's unit's | C/SemTestsEdition `main_return_unit1_c99_ub` | not measured |
 | `ed-envstep-c17` | C/Step | Step.envStep: the environment's operations are judged at C17 whatever the call's edition | C/SemTestsEdition `envStep_c99_caller_envBad` | not measured |
+| `ed-mainret-unit0` | C/Closed | CStep.mainRet: the implicit exit is judged at unit 0's edition, not main's unit's | C/SemTestsEdition `main_return_unit1_c17_calls_exit` | not measured |
+| `ed-envviol-extret-c17` | C/Step | EnvViolation: a return is judged a violation at C17 whatever the call's edition | C/SemTestsEdition `response_c99_caller_envBad_step` | not measured |
+| `ed-envviol-envstep-c17` | C/Step | EnvViolation: the environment's operations are judged a violation at C17 whatever the call's edition | C/SemTestsEdition `envStep_c99_caller_envBad_step` | not measured |
 | `ed-base-c99` | C/Profile | Profile.base: the default profile is C99's | C/SemTestsEdition `base_is_c17` | not measured |

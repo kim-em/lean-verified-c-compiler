@@ -133,16 +133,19 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
       | .error e => die e
     let ik ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
     let p := ik.unit
+    -- The profile with the edition of the dialect the unit was elaborated
+    -- under (`Options.cProfile`), whatever `settings` says of it.
+    let profile := { settings.profile with std := o.cProfile.std }
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile o.pieLevel p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile o.pieLevel p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
       units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
-                             asm := if rec_ then asm else "", profile := settings.profile, pie := o.pieLevel })
+                             asm := if rec_ then asm else "", profile, pie := o.pieLevel })
       return asm ++ UnitRecord.noteAsm r
     | .error e => die e
   | .cpp_output =>

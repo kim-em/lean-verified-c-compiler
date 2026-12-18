@@ -2764,9 +2764,12 @@ printf '_Bool b;\nint x = (__typeof__(b))((int *)0 + 1);\nint main(void) { retur
 if "$cc" -std=gnu17 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser (booltypeof.c, -std=gnu17) must be refused"
 else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser refused (-std=gnu17)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
-# The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input on
-# each path that reads a dialect, through the command line; a C23-looking
-# operand of a forwarded option is no dialect; a C99 compile succeeds.
+# The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
+# -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
+# -Xpreprocessor (the separate-link replay and the standalone
+# record check are tested at the helper level, DriverTests and
+# ast-record.sh); a C23-looking operand of a forwarded option is no
+# dialect; a C99 compile succeeds.
 printf 'int main(void) { return 0; }\n' > "$out/ed.c"
 ed_ok=1
 for a in "-std=c23 -c" "-std=gnu2x -E" "-std=c2x -M" "-std=gnu23 -MM" "-Wp,-std=c23 -E" "-Xpreprocessor -std=c2x -M" "-std=c23 -fsyntax-only"; do

@@ -138,7 +138,10 @@ every proof of `WF`, the driver's link check among them, to show it),
 and `Linked.link` composes it by shifting the second program's indices
 by the first's length. `Correctness.lean` builds it from the `Opts` of
 each unit (`srcOf`, section 3.3). No rule reads it yet: with one value
-per field there is nothing to decide. The rules that will read it get
+per field there is nothing to decide. (That was the state at PR #232.
+Since CHOICE-ORACLE.md section 10's PR 2, the library clauses of the
+contracts read the edition, `std`, of the calling unit's profile:
+docs/C-SEMANTICS.md, *Edition-indexed library clauses*.) The rules that will read it get
 the current unit from the context (`Ctx.act.unit`), as they get its
 composite table now, except `restrict`, which C17 ties to a declaration
 rather than to the code running. The semantics stays one relation,
@@ -227,7 +230,10 @@ abstract `units`, `srcOf`'s lookup does not reduce to `fun _ =>
 Profile.base`). The PR that adds the first reader of a field, whether
 or not it adds a second value, makes `srcL` take the profile (as
 `strs_nil_of_lower`, `lower_syms`, `resolve_refOf`, `ofAbiRet_lc` and
-`ofAbiRet_c` already do).
+`ofAbiRet_c` already do). The edition was that first reader:
+CHOICE-ORACLE.md section 10's PR 2 made `srcL` take the profiles
+(`srcL ps`, with the class `Profiles ps`), and the Lower proof uses the
+supplied ones.
 
 ## 4. Part 3: typed blocks
 

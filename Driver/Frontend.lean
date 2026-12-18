@@ -285,11 +285,19 @@ def cEdition (o : Options) : Except String VerifiedCC.C.Std := do
   -- The forwarded words as the preprocessor reads them, with their
   -- operands (`parseCppForwarded`): in `-Wp,-MT,-std=c23` the dialect-like
   -- word is `-MT`'s target, not a dialect.
+  -- The origin blamed is that of the parsed occurrence, found by its
+  -- position among the forwarded words (each `Arg` records the words it
+  -- read), not by its text: in `-Wp,-MT,-std=c23 -Xpreprocessor -std=c23`
+  -- the first `-std=c23` is `-MT`'s target and the second the dialect.
+  let mut i := 0
   for a in (parseCppForwarded o.cppFwd.toList).toOption.getD [] do
     if let some w := a.name? then
       if w.startsWith "-std=" && (editionOf (some (dropS w 5))).isNone then
-        let src := ((o.cppFwd.find? (·.1 == w)).map (·.2)).getD w
+        let src := match o.cppFwd[i]? with
+          | some (w', s) => if w' == w then s else w
+          | none => w
         throw ((dialectRefusal (dropS w 5)).replace s!"'-std={dropS w 5}'" s!"'{src}'")
+    i := i + (match a with | .opt _ _ ws => ws.length | .operand _ => 1)
   match editionOf o.std with
   | some e => pure e
   | none => throw (dialectRefusal (o.std.getD ""))

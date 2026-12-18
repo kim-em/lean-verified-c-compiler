@@ -205,9 +205,12 @@ caller's contract when no call is pending (`C.ContractOK`). `Lc` does
 not check the library clauses of a function's contract (`C.Contract`:
 its precondition, its permitted responses), which `C.ContractOK` and
 `C.CallStep.external` read at the calling unit's edition, which `Lc`
-does not have: where C checks one and it fails, C is undefined or the
-environment has broken its contract, which every `Lc` behaviour
-refines. -/
+does not have: where C checks one and it fails, C is undefined (a
+failed precondition, `C.Step.callUB`) or the environment has broken its
+contract (a forbidden response, `C.EnvViolation`), which every `Lc`
+behaviour extending C's trace to that point refines (`Beh.Improves`:
+C's trace up to the undefined step, or up to and including the
+offending response, is a prefix of the `Lc` one). -/
 def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
   | [], ev => E.topLevel log ev
   | _, _ => True
@@ -233,8 +236,9 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
   /-- A call of a function of the environment: the arguments become ABI
   values, what they reach is shared, and the environment has control.
   The C semantics also checks the contract's precondition, at the
-  calling unit's edition (a call that violates it is undefined, which
-  every `Lc` behaviour refines; `ContractOK`), and checks the call against
+  calling unit's edition (a call that violates it is undefined,
+  `C.CallStep.external` and `C.Step.callUB`, which every `Lc` behaviour
+  extending C's trace to the call refines, `Beh.Improves`), and checks the call against
   the environment's definition of `sym`, fixed for the execution by the
   first call (`C.ExtCallOK`, recorded in `Mem.extDefs`); `Lc` has no C
   types to check it with, so it neither checks nor records it (its

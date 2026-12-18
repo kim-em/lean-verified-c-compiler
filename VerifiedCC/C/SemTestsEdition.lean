@@ -18,14 +18,16 @@ contract whose clauses tell the editions apart (`editionSpec`):
 * a response to a pending call is judged at the edition of the unit the
   call was made from, which the pending frame keeps (`ContractOK`):
   `response_c99_caller_checked`, `response_c17_caller_free`, and the
-  step it makes, `response_c99_caller_envBad`;
+  step it makes, `response_c99_caller_envBad` and
+  `response_c99_caller_envBad_step`;
 * the call of `exit` that returning from `main` is, at `main`'s unit's
   edition (`CStep.mainRet`, `CStep.mainRetUB`): `main_return_c99_ub`,
   `main_return_c17_calls_exit`;
 * the environment's operations during a call, at the call's edition
   (`Step.envStep`): `envStep_c17_caller_steps`,
-  `envStep_c99_caller_envBad`;
-* `main` in a later unit (`Lrev`): `main_return_unit1_c99_ub`;
+  `envStep_c99_caller_envBad`, `envStep_c99_caller_envBad_step`;
+* `main` in a later unit (`Lrev`, `Lrev17`): `main_return_unit1_c99_ub`,
+  `main_return_unit1_c17_calls_exit`;
 * the edition `Profile.ofStd` sets, and `Profile.base`'s:
   `ofStd_std`, `base_is_c17`.
 -/
@@ -90,6 +92,14 @@ theorem response_c99_caller_envBad (e : RExpr) (c : ExprCont) (k : Cont) (m : Me
   | envBad => rfl
   | asmBad h => simp [AsmViolation] at h
 
+/-- That step exists: the response is the environment's violation
+(`EnvViolation`'s `extRet` case, by the C99 clause), not an impossible
+one. -/
+theorem response_c99_caller_envBad_step (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem) :
+    Step Lmix editionSpec log (.wait [.pending "f" [] [] intTy e c k actA] m) (some (.extRet (some (.mk 32 1)) []))
+      .envWrong :=
+  .envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl (response_c99_caller_checked log e c k []))⟩⟩
+
 /-- The return of `main`'s step to the environment, in either link. -/
 theorem main_ret_step (profile : Nat → Profile) (E : EnvSpec) :
     Step { target := T, profile, units := [unitA, unitB] } E log (.ret (.int 0) .stop actA [] Mem.empty)
@@ -128,6 +138,12 @@ theorem envStep_c99_caller_envBad (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem
   | envBad => rfl
   | asmBad h => simp [AsmViolation] at h
 
+/-- That step exists: the operations are the environment's violation
+(`EnvViolation`'s `envStep` case, by the C99 clause). -/
+theorem envStep_c99_caller_envBad_step (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem) :
+    Step Lmix editionSpec log (.wait [.pending "f" [] [] intTy e c k actA] m) (some (.envStep [])) .envWrong :=
+  .envBad (.inr ⟨m, .nil, .inr (by simp [ContractOK, editionSpec, Lmix, actA, Act.start, Profile.ofStd])⟩)
+
 /-- `SemTests.L2`'s units in the other order, so that `main` is in unit
 1, C99, and unit 0 is C17: the implicit `exit` reads `main`'s unit, not
 unit 0. -/
@@ -142,5 +158,17 @@ theorem main_return_unit1_c99_ub :
   .mainRetUB (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
       (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     (by simp [editionSpec, Lrev, actMain1, Act.start, Profile.ofStd])
+
+/-- The same units with `main`'s unit 1 C17 and unit 0 C99: the implicit
+`exit` is called, as `main`'s unit's edition, not unit 0's, allows. -/
+def Lrev17 : Linked :=
+  { target := T, profile := fun u => if u = 1 then Profile.base else Profile.ofStd .c99, units := [unitB, unitA] }
+
+theorem main_return_unit1_c17_calls_exit :
+    CStep Lrev17 editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
+      (.run (.wait [exitFrame (.mk 32 0) actMain1] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) :=
+  .mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+      (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
+    (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
 
 end VerifiedCC.C.SemTestsEdition

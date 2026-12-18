@@ -3231,8 +3231,11 @@ private def c23Msg (w : String) : String :=
 -- Compilation (`frontendOptions`), each C23 spelling.
 #guard c23Std.all fun s => feErr [s!"-std={s}", "-c", "x.c"] == c23Msg s!"-std={s}"
 #guard ["c99", "gnu11", "c17", "gnu18", "iso9899:2018"].all fun s => feErr [s!"-std={s}", "-c", "x.c"] == ""
--- A later dialect of an edition undoes an earlier C23 one, as in GCC.
+-- A later dialect of an edition undoes an earlier C23 one, as in a GCC
+-- that recognises both spellings (GCC 11 refuses `-std=c23` itself, and
+-- takes `-std=c2x -std=c17`).
 #guard feErr ["-std=c23", "-std=c17", "-c", "x.c"] == ""
+#guard feErr ["-std=c2x", "-std=c17", "-c", "x.c"] == ""
 #guard feErr ["-std=c17", "-std=c23", "-c", "x.c"] == c23Msg "-std=c23"
 -- `-E`, `-M` and `-MM` of C, and of preprocessed C.
 #guard ppErr ["-std=gnu2x", "-E", "x.c"] == c23Msg "-std=gnu2x"
@@ -3255,7 +3258,12 @@ private def c23Msg (w : String) : String :=
 -- `-std=c23` as `-MT`'s target here.
 #guard ppErr ["-M", "-Wp,-MT,-std=c23", "x.c"] == ""
 #guard ppErr ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-std=c23", "x.c"] == ""
-#guard feErr ["-Wp,-MT,-std=c23", "-c", "x.c"] != c23Msg "-Wp,-MT,-std=c23"
+#guard feErr ["-Wp,-MT,-std=c23", "-c", "x.c"] ==
+  "lean-cc: '-Wp,-MT,-std=c23' is not supported with C input yet (lean-c-frontend does not take it)"
+-- With the same word as an operand and as a dialect, the refusal names
+-- the option that gave the dialect, not the one that gave the operand.
+#guard ppErr ["-M", "-Wp,-MT,-std=c23", "-Xpreprocessor", "-std=c23", "x.c"] == c23Msg "-Xpreprocessor -std=c23"
+#guard ppErr ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-std=c23", "-Wp,-std=c23", "x.c"] == c23Msg "-Wp,-std=c23"
 -- Assembly to preprocess is the host's: the C23 dialect is passed on.
 private def ppArgs (args : List String) : Option (Array (Array String)) :=
   match parse args with

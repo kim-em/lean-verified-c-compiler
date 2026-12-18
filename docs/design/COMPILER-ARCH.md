@@ -201,8 +201,10 @@ the target of its simulation).
   its environment steps reused, not restated; of the contract checks it
   keeps only the top-level caller's, since a response or call that a
   library clause forbids is C's undefined behaviour or environment
-  violation, which every `Lc` behaviour refines (the proof matches it by
-  C's `envBad` or `callUB`). The
+  violation, which every `Lc` behaviour extending C's trace to that
+  point refines (`Beh.Improves`: C's trace up to the undefined step, or
+  up to and including the offending response, is a prefix of the `Lc`
+  one; the proof matches it by C's `envBad` or `callUB`). The
   symbols of `us` are those of the C units in the same order, so the
   startup memory is the same `C.InitMem`.
 * **Symbol numbering (one order for the whole chain).** Block `i` of

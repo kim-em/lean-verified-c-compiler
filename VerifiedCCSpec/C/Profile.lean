@@ -87,7 +87,10 @@ inductive Std where
 
 /-- The profile of a translation unit: the choices that C17 leaves to the
 implementation and that GCC makes selectable by flags, and the edition
-(`std`, decision 70(b)), which has no default value. -/
+(`std`, decision 70(b)). `std` has no field default, so a structure
+literal must give it; the derived `Inhabited` instance is not
+`Profile.base` (its `std` is `.c99`, `Std`'s first constructor), and no
+rule reads `default : Profile`. -/
 structure Profile where
   aliasing : Aliasing
   restrict : Restrict
@@ -103,8 +106,9 @@ def Profile.ofStd (std : Std) : Profile :=
     overflow := .undefined, std }
 
 /-- The profile with today's choices at C11/17 (`Profile.ofStd .c17`):
-what a unit compiled with no `-std` gets, and what a unit index past a
-link's list is given. -/
+what a unit compiled with no `-std` gets, and what `Main.srcOf` gives
+a unit index past its list (`Linked.profile` is otherwise a supplied
+function, defined at every index). -/
 def Profile.base : Profile := Profile.ofStd .c17
 
 end VerifiedCC.C
