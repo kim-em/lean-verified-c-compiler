@@ -23,7 +23,7 @@ where a milestone waits on one.
 | 3 | First slice | done | |
 | 4 | Language slices | in progress | 2026-12-20 to 12-24 |
 | 5 | Driver for real builds | in progress | 2026-12-21 to 12-27 |
-| 6 | Code-model slices (PIE, then PIC) | in progress (PIE done; PIC PR 3 merged; PRs 4a and 6a in review) | 2026-12-20 to 12-24 |
+| 6 | Code-model slices (PIE, then PIC) | in progress (PIE done; PIC PRs 3 and 4a merged; PR 6a in review) | 2026-12-20 to 12-24 |
 | 7 | SSA and the proved allocator | done | |
 | 8 | Optimisation slices | in progress (design merged; PR 1a in review) | 2027-01-05 to 01-31 |
 | 9 | Further language slices | in progress (semantics) | 2026-12-24 to 2027-01-10 |
@@ -82,9 +82,9 @@ semantics' own gaps and restrictions are in `docs/C-SEMANTICS.md`.
 - **6.** PIE is done. Of the PIC shared-library series of
   `docs/design/CODE-MODELS.md` section 10, PR 2, `PT_GNU_RELRO` (#304),
   and PR 3, the code model in `Opts`, local aliases and the import
-  call's lowering (#419), are merged. In review: PR 4a, the reader and
-  the check of a shared object (#472), and PR 6a, `-fpic` and `-fPIC`
-  on the compile side (#470). Left: the rest of PR 4; PR 5, the
+  call's lowering (#419), and PR 4a, the reader and the check of a
+  shared object (#472), are merged. In review: PR 6a, `-fpic` and
+  `-fPIC` on the compile side (#470). Next: PR 4b. Left: PR 5, the
   library statement, which waits on the maintainer's review; and the
   rest of PR 6, the driver (`-shared`).
 - **8.** The design is on main (#295, `docs/design/OPT.md`), with the
@@ -166,7 +166,7 @@ described in another section, it is only named here.
   follows C2a.
 - Lake and visibility (milestone 14): #470 (#243, `-fpic` and
   `-fPIC`), #469 (#245, part a).
-- PIC (milestone 6): #472 (PR 4a).
+- PIC (milestone 6): PR 4a is merged (#472); PR 4b is next.
 - Language slices (milestone 4): #226.
 - Driver (milestone 5): #330 (placement attributes; milestones 4 and
   5).
@@ -219,8 +219,9 @@ Every issue here is open unless marked otherwise.
     `Pinned.sameProgram` (which can call two different programs the
     same under the lossy enumerated-type encoding) does not reach
     lean-cc, which never calls it and records only programs that round
-    trip; whether to raise the upstream fix awaits the maintainer's
-    decision.
+    trip. It is raised upstream as kim-em/lean-c-frontend#276, being
+    fixed there together with kim-em/lean-c-frontend#228 (helper call
+    sites).
 - **#243**: lean-cc as Lake's C compiler (milestone 14). PR A is on
   main (#466: `-fstack-clash-protection` under decision 62:b, the
   section flags as layout no-ops, and `docs/DRIVER.md`, *Lean's
