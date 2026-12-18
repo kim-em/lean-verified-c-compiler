@@ -539,43 +539,67 @@ try:
         # killed, its sleeps are reparented to the nearest subreaper, else
         # PID 1, and a PID 1 that never reaps (a container job's `tail -f
         # /dev/null` on the hosted runner) keeps them as zombies for good,
-        # which killpg(PG, 0) still finds. As a child subreaper
-        # (prctl PR_SET_CHILD_SUBREAPER, Linux) this process adopts them on
-        # every host alike, and waitpid(-PG) reaps the dead ones, so
-        # killpg's ESRCH means none is left, dead or alive.
-        def subreaper_(on):
+        # which killpg(PG, 0) still finds. While the fixture runs, this
+        # process is a child subreaper (prctl PR_SET_CHILD_SUBREAPER,
+        # Linux) with SIGCHLD at SIG_DFL, so on every host each member the
+        # shell leaves is its child and stays one, a zombie once dead,
+        # until it reaps it.
+        def prctl_(op, arg):
             libc = ctypes.CDLL(None, use_errno=True)
-            if libc.prctl(36, 1 if on else 0, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+            ulong = ctypes.c_ulong
+            if libc.prctl(ctypes.c_int(op), ulong(arg), ulong(0), ulong(0), ulong(0)) != 0:
                 e = ctypes.get_errno()
                 raise OSError(e, os.strerror(e))
 
-        def group_gone_(pg):
-            """Reap PG's dead members that are this process's children;
-            whether PG then has no member."""
+        def subreaper_():
+            """This process's PR_GET_CHILD_SUBREAPER flag."""
+            flag = ctypes.c_int(0)
+            prctl_(37, ctypes.addressof(flag))  # PR_GET_CHILD_SUBREAPER
+            return flag.value
+
+        def group_live_(pg):
+            """Reap PG's members that are this process's dead children;
+            whether one is still running. It asks only of this process's
+            children, whose ids an unreaped child keeps allocated, so a
+            recycled PG cannot answer."""
             while True:
                 try:
-                    if os.waitpid(-pg, os.WNOHANG)[0] == 0:
-                        break
+                    pid, _ = os.waitpid(-pg, os.WNOHANG)
                 except ChildProcessError:
-                    break
-            try:
-                os.killpg(pg, 0)
-            except ProcessLookupError:
-                return True
-            return False
+                    return False
+                if pid == 0:
+                    return True
+
+        def group_kill_(pg):
+            """Kill and reap PG's members that are this process's children.
+            The running one group_live_ found keeps PG allocated until it
+            is reaped, so the signal reaches PG and no other group."""
+            if group_live_(pg):
+                os.killpg(pg, signal.SIGKILL)
+            while True:
+                try:
+                    os.waitpid(-pg, 0)
+                except ChildProcessError:
+                    return
 
         # Its group is killed on a timeout and on an interrupt alike: a
         # shell that leaves a sleep behind, stopped either way, leaves none.
+        # The sleeps do not hold the captured pipes, so run_bounded's
+        # communicate() returns once the shell is gone, whatever is left.
         def group_left_(how):
             pidf = os.path.join(work, "run-bounded.pid")
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(pidf)
-            cmd = ["sh", "-c", f'echo $$ > "{pidf}"; sleep 77 & sleep 77; wait']
+            cmd = ["sh", "-c", f'echo $$ > "{pidf}"; sleep 77 >/dev/null 2>&1 & '
+                               'sleep 77 >/dev/null 2>&1; wait']
 
             def interrupt(*_):
                 raise KeyboardInterrupt
-            subreaper_(True)
+            was_subreaper = subreaper_()
+            old_chld = signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+            pg = None
             try:
+                prctl_(36, 1)  # PR_SET_CHILD_SUBREAPER
                 old_h = signal.signal(signal.SIGALRM, interrupt)
                 try:
                     if how == "interrupt":
@@ -588,19 +612,20 @@ try:
                     signal.signal(signal.SIGALRM, old_h)
                 with open(pidf) as f:
                     pg = int(f.read())
-                for _ in range(50):
-                    if group_gone_(pg):
+                for i in range(51):
+                    if not group_live_(pg):
                         return False
-                    time.sleep(0.1)
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(pg, signal.SIGKILL)
-                for _ in range(50):
-                    if group_gone_(pg):
-                        break
-                    time.sleep(0.1)
+                    if i < 50:
+                        time.sleep(0.1)
                 return True
             finally:
-                subreaper_(False)
+                if pg is None:
+                    with contextlib.suppress(OSError, ValueError), open(pidf) as f:
+                        pg = int(f.read())
+                if pg is not None:
+                    group_kill_(pg)
+                prctl_(36, was_subreaper)
+                signal.signal(signal.SIGCHLD, old_chld)
         check("demos: run_bounded kills the whole process group on a timeout and on an interrupt",
               not group_left_("timeout") and not group_left_("interrupt"))
 
