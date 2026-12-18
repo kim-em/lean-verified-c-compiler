@@ -1122,7 +1122,7 @@ bytes**, successful or failing (the settled exclusion, with
 generic compare-exchange fails only because the comparison resolved
 undefined bytes of a representation copy independently (2.6: the
 over-approximation that lets the first such attempt fail, which
-7.17.7.4p3 does not). They take 7.17.3p13 in its acyclicity reading
+7.17.7.4p3 does not; *less defined than C17 (7.17.7.4p3, 6.2.6.1p4–p5, 7.22.3.4p2), blocking* [#504](https://github.com/kim-em/lean-verified-c-compiler/issues/504): such a compare-exchange, inline or through a helper, goes `wrong` where C17 gives an unspecified result, as with an untouched `malloc` byte as `*expected`, until docs/design/C17-PROFILE.md 5.2's cas-padding comparison lifts it). They take 7.17.3p13 in its acyclicity reading
 (1.2.2, D15), not its literal one. And they use **byte-level memory
 locations** (1.2.11): the transcription `C17Exec.Consistent` takes as
 memory locations the bytes, and the runs of adjacent bit-fields (3.14's
