@@ -629,7 +629,8 @@ checks then judge: a unit with an object of internal linkage, `static
 int counter = 5;`, linked twice is refused by placement, its local anchor
 repeated, while two copies of a declaration-only unit are permitted by the copy rule, and accepted beside a kept unit with code or data), the C units'
 link (`C.Linked.WF`, `CLinkCheck`: `int g(int)` against `int
-g(unsigned)` is refused), and the comparison of the image's code and data
+g(unsigned)` is refused when a unit uses or defines `g`; declarations of
+a symbol no unit uses or defines are not compared, docs/C-SEMANTICS.md), and the comparison of the image's code and data
 with the model. Without `--certificate=`, source notes beside frozen
 ones keep their source replay.
 
