@@ -10780,19 +10780,9 @@ over-approximation, and refuses more than the programs it is for:
   refused, conservatively (issue #369); a pointer read from an object,
   or returned by a call, aimed at the subobject is not seen (*Not yet
   kept out*), nor is the conversion behind a pointer held in a variable
-  or returned by a call: the chain check does not see it, and the other
-  operand checks still govern admission: the type rule above on each
-  operand's visible pointee type (with an `unsigned char *v`
-  destination, `&zero` for an `unsigned char zero` passes and `&q` for
-  an `int *q` does not; with the `int **slot` below, `&q` and `sizeof
-  q` pass and `&zero` with 1 does not), the chain check
-  (`Slice.memcpyChainOk`) of both operands' visible value chains,
-  including both arms of a conditional, each stopping at a load or a
-  call result (so `flag ? v : (unsigned char *)&p` and `(unsigned char
-  *)(int **)base` are refused for the visible `&p` and `int **`), the
-  range check (`Slice.memcpyRangeOk`), which still examines both full
-  operand expressions, including visible arms of a conditional on the
-  side with the hidden conversion, and the size rules
+  or returned by a call: the checks of this guard (`Slice.memcpyChainOk`,
+  `Slice.memcpyRangeOk`) follow each operand's pointer value only as far
+  as a load or a call result, and still apply to what they see
   (*Not yet kept out*: the gap is a later
   relational comparison of distinct unresolved ambiguous pointers that
   share a candidate under which it is defined, #440). The type
@@ -10973,9 +10963,12 @@ profile refusal):
   refuses does; the pointer's target is not visible to a syntactic
   check. Under the project's whole-object reading of 7.24.2.1p2 (the
   copy bounded by the enclosing structure, as for the guard above),
-  `Red.memcpy` defines the copy, given a writable, non-volatile
-  destination (a `const` one is undefined, 6.7.3p6) and valid,
-  disjoint ranges; the gap is a later
+  `Red.memcpy` reduces the copy, given a writable destination, valid,
+  disjoint ranges and `words` holding integer bytes (a copied pointer's
+  fragments would carry through and reload whole, `Mem.Decode.ptrWhole`),
+  and the copy is defined where, besides, neither range touches a
+  volatile object (`RedUB.volCopy`; a `const` destination is undefined
+  too, 6.7.3p6); the gap is a later
   relational comparison of reloads of `s.p` that are distinct
   unresolved ambiguous pointers sharing a candidate under which it is
   defined (*Byte, member and union views through converted pointers*,
@@ -11050,7 +11043,8 @@ profile refusal):
   from the environment)
   spelling the address at the boundary of two adjacent live, exposed
   objects at the time of the load, the only candidates there (a
-  zero-size exposed block at the boundary would be a third),
+  zero-size exposed block at the boundary, in a manually constructed
+  `Mem` state, would be a third),
   each load decodes them as the ambiguity between the two
   (`Mem.Decode.ptrInts`, `Mem.IntToPtr.two`) with a fresh identifier
   (`ptrInts_amb_fresh`, `boundary_load_every` in
@@ -11069,7 +11063,7 @@ profile refusal):
   live and exposed at both reloads (`boundary_stored_chain`,
   `boundary_two_loads_stored`; the read exposes `x` itself, as the
   fragments are of `&x`: a one-past pointer `y + 4` spelling the same
-  address would expose `y` instead, and with `x` unexposed both reloads
+  address would expose `y` instead, by `Mem.ExposeFrags`, untested, and with `x` unexposed both reloads
   are `y + 4` and `p <= p` is defined), or a
   `__builtin_memcpy(v + 7, &zero, 1)` once both candidates are already
   exposed and the resulting bytes spell their boundary (copying an
@@ -11080,8 +11074,11 @@ profile refusal):
   through a call's result, is past `Slice.memcpyChainOk`. And of two
   ambiguities that share only one candidate: for three adjacent live,
   exposed objects `A`, `B`, `C`, the only candidates at their
-  boundaries, with `B` a complete array, the reloads of a pointer to the start of `B`
-  and of one to its end are ambiguities between `A` and `B` and between
+  boundaries, with `B` a complete array of `N` elements, and two pointer
+  slots both holding bytes that `Mem.Decode.ptrInts` decodes, spelling
+  `&B[0]` and `B + N` (intact fragments would reload as the block
+  pointers, and one ambiguity against a block pointer is resolved by
+  `SameObj.ambSecond`), the reloads are ambiguities between `A` and `B` and between
   `B` and `C`; only `B` makes `<` on them defined, and it has no rule
   in either order (`sameObj_shared_amb_none`). *Less defined than TS
   6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping
@@ -11118,8 +11115,8 @@ profile refusal):
     writable, non-volatile pointer object `p` holding the intact
     fragments of a pointer into a live object `x` whose dereference
     `*p` is valid (in bounds and aligned for its type, 6.3.2.3p7,
-    6.5.3.2p4). A copy of the pointer's bytes through `v` keeps `*p`
-    defined where the address has one candidate, or two of which `x`
+    6.5.3.2p4). The same-byte copy `v[7] = v[7]`, which keeps the
+    numeric address (unlike `v[0] = v[1]`), keeps `*p` defined where the address has one candidate, or two of which `x`
     is the upper (below): `v[7] = v[7]` reads the fragment, which exposes `x` (TS
     6010: a non-pointer read of a pointer's representation), so the
     reload of the bytes, no longer one pointer's fragments in order, is
@@ -11148,8 +11145,11 @@ profile refusal):
     `&a[1]`, at `0x1004`, has the one candidate even with such a block
     below `a`), the reload is an
     ambiguity, and `*p` accesses its upper candidate, `x`, and records
-    that choice (`boundary_deref`, `boundary_deref_every`). A zero-size
-    exposed block `z` at the boundary would be a third candidate, and
+    that choice (`boundary_deref`, `boundary_deref_every`). In a
+    manually constructed `Mem` state, not one a program reaches (the
+    intake refuses zero-length arrays and `EnvOps.alloc` needs a positive
+    size), a zero-size exposed block `z` at the boundary would be a
+    third candidate, and
     the outcome follows the upper candidate of the ambiguity chosen:
     `(z, x)` reads `x` and records it, while `(y, z)` has no access
     (`Mem.Resolve.amb` needs the upper block to hold the 4 bytes; the

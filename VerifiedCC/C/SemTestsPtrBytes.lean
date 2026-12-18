@@ -882,8 +882,9 @@ theorem sameObj_distinct_amb_none (m m' : Mem) (b₁ b₂ i j : Nat) (hij : i �
   exact hij rfl
 
 /-- Nor are two ambiguities that share only one candidate, in either
-order: `.amb a b i` and `.amb b c j`, for three adjacent objects `a`,
-`b`, `c` (the reloads of pointers to the start and to the end of `b`). -/
+order: `.amb a b i` and `.amb b c j` (what two reconstructed loads of
+pointers to the start and to the end of `b` give, for three adjacent
+objects `a`, `b`, `c`; the statement takes the two values as given). -/
 theorem sameObj_shared_amb_none (m m' : Mem) (a b c i j : Nat) (hab : a ≠ b) (bk : BlockId) (o₁ o₂ : Nat) :
     ¬ Mem.SameObj m (.amb a b i) (.amb b c j) m' bk o₁ o₂ ∧
       ¬ Mem.SameObj m (.amb b c j) (.amb a b i) m' bk o₁ o₂ := by
