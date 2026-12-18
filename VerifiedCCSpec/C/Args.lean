@@ -85,11 +85,7 @@ inductive ArgStrs : Mem → ProgArgs → Mem → List BlockId → Prop
 
 /-- **The memory at program startup with the arguments `args` in place**:
 `m` (the startup memory, `InitMem`), then the objects of the strings
-(`ArgStrs`) and the array `argv`, of `argc + 1` pointers of eight bytes,
-aligned for them (`char *`), whose block is `argv`. The addresses are the
-environment's choice, any for which the memory has a consistent placement
-(`Mem.Consistent`: nonzero, aligned, below the bound of the address
-space, disjoint, and consistent with every recorded comparison). Each
+(`ArgStrs`) and the array `argv` (see the constructor; issue #309). Each
 string is an object of its own, so reading past its null character is
 undefined although the host may store the strings contiguously (a model
 choice: the standard says nothing of their layout, so a program cannot
@@ -97,6 +93,7 @@ rely on any). -/
 inductive ArgsMem (m : Mem) (args : ProgArgs) : Mem → BlockId → Prop
   | mk {m₁ bs a} : ArgStrs m args m₁ bs →
       (∃ pl, Mem.Consistent (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1 pl) →
+      m.KeepsBound (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1 →
       ArgsMem m args (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1
         (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).2
 

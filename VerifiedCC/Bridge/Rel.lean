@@ -333,8 +333,9 @@ theorem consistent (hI : MemInv ta m f) : Mem.Consistent m (taTot ta) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' h1 h2 => ?_, fun c hc => ?_⟩
   · obtain ⟨a, ha, h8, hpos, hlt⟩ := hI.placed b blk hb
     simp only [taTot, ha, Option.getD_some]
-    exact ⟨h8, hpos, hlt, fun a' hadd => by
-      have := hI.revealed b blk a' hb hadd; rw [ha] at this; cases this; rfl⟩
+    have hrev : ∀ a', blk.addr = some a' → a = a' := fun a' hadd => by
+      have := hI.revealed b blk a' hb hadd; rw [ha] at this; cases this; rfl
+    exact ⟨h8, hpos, Block.fits_of_le h8 hpos hlt hrev, hrev⟩
   · obtain ⟨a, ha, -⟩ := hI.placed b blk hb
     obtain ⟨a', ha', -⟩ := hI.placed b' blk' hb'
     simp only [taTot, ha, ha', Option.getD_some]
@@ -342,12 +343,28 @@ theorem consistent (hI : MemInv ta m f) : Mem.Consistent m (taTot ta) := by
   · obtain ⟨t₁, t₂, h₁, h₂, h₃⟩ := hI.cons c hc
     rw [h₁.locOf, h₂.locOf]; exact h₃
 
+/-- The target addresses are a consistent placement (`hI.consistent`)
+and bounded (`hI.placed`), so they are a placement that counts
+(`Mem.Placement`). -/
+theorem placement (hI : MemInv ta m f) : Mem.Placement m (taTot ta) :=
+  Mem.placement_of_bounded hI.consistent fun b blk hb => by
+    obtain ⟨a, ha, -, -, hlt⟩ := hI.placed b blk hb
+    simp only [taTot, ha, Option.getD_some]; exact hlt
+
+/-- The target addresses are a bounded consistent placement of a memory
+related to a target memory. That is enough for `Mem.KeepsBound` from
+any predecessor `m₀`. -/
+theorem keepsBound (hI : MemInv ta m f) {m₀ : Mem} : Mem.KeepsBound m₀ m :=
+  Mem.keepsBound_of_bounded ⟨taTot ta, hI.consistent, fun b blk hb => by
+    obtain ⟨a, ha, -, -, hlt⟩ := hI.placed b blk hb
+    simp only [taTot, ha, Option.getD_some]; exact hlt⟩
+
 /-- The source can reveal a live block at its target address. -/
 theorem validAddr (hI : MemInv ta m f) {b : BlockId} {blk : Block} {a : Nat}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (ha : ta b = some a) : Mem.ValidAddr m b blk a := by
   obtain ⟨a', ha', h8, hpos, hlt⟩ := hI.placed b blk hb
   rw [ha] at ha'; cases ha'
-  refine ⟨h8, hpos, hlt, fun b' blk' a' hne hb' hadd hov => ?_, taTot ta, hI.consistent, by simp [taTot, ha]⟩
+  refine ⟨h8, hpos, hlt, fun b' blk' a' hne hb' hadd hov => ?_, taTot ta, hI.placement, by simp [taTot, ha]⟩
   have hta' := hI.revealed b' blk' a' hb' hadd
   have hd := (hI.aliveIff b blk hb).1 hal
   exact hI.disjoint b b' blk blk' a a' (Ne.symm hne) hb hb' ha hta' (by
