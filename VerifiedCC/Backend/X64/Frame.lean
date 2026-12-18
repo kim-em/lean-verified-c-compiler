@@ -45,10 +45,12 @@ semantics treats it as reserved).
   bits of their widths zero-extended.
 * Epilogue: the restores, `add rsp, size - 8` in steps below `2^31`,
   `ret`.
-* Call: each argument's 64 bits into its register, for a call through a
-  register the target into `r10`, `%al := 0` (`alZero`), `call f`, the result
-  from `rax`, zero-extended from its width, into its home. Only
-  caller-saved registers are written, so the callee-saved ones survive.
+* Call: each argument's 64 bits into its register, extended from its
+  width (`argExt`), for a call through a register the target into `r10`,
+  `%al := 0` (`alZero`), `call f`, the result from `rax`, zero-extended
+  from its width, into its home. Before the call only caller-saved
+  registers are written, so the callee-saved ones survive the callee
+  (psABI §3.2.1); the result's store after it may write any home.
 
 Every displacement and immediate has a general lowering: a frame offset
 that does not fit a signed 32-bit displacement goes through a scratch
@@ -298,9 +300,10 @@ registers the arguments use, at most 8 (psABI §3.5.7). The call does not
 say whether its callee is variadic, so every call sets it (decision 50,
 docs/design/ABI-MATCH.md, Q2): no argument is in a vector register yet
 (emission refuses floating signatures), so `0`. `rax` is caller-saved,
-holds no ordinary argument value in this slice (only its low byte, this
-count, is read by a callee), and holds no virtual register
-(`allocatable`). -/
+holds no ordinary argument value in this slice (its low byte, this
+count, is the only part of it with an argument-passing role, and only
+for a call that may reach a variadic function, psABI §§3.2.3, 3.5.7), and
+holds no virtual register (`allocatable`). -/
 def alZero : Directive := i64 (w := .W32) (.xor (.reg (r32 .rax)) (.reg (r32 .rax)))
 
 /-- A System V call through the address in `f`: the arguments as for

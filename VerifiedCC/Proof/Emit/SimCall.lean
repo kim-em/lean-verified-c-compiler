@@ -878,7 +878,9 @@ structure CallState (E : ECtx) (h : Open.Heap) (a : Mx.Act) (stk : List Mx.Frame
   rest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl
   low : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)
   /-- `rax` is `0`: `alZero` runs after the argument moves (and the
-  target's load), so `%al` is `0` at the call (`CallState.al_pushed`). -/
+  target's load), so `%al` is `0` at the call instruction
+  (`al_zero_of_rax hst.al`) and at the callee's entry, after the push
+  (`hst.al_pushed`). -/
   al : d.regs.get64 .rax = 0
 
 /-- **`%al` at the callee's entry**: the push of the return address

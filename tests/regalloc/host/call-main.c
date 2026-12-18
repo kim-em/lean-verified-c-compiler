@@ -6,8 +6,8 @@
    results, and those of the functions of RegallocTests.mxUnit
    (mx-ref.c in the host build).
 
-   %al at a call out: `ext` is a stub that records the incoming %al and
-   jumps to `ext_impl`; `kept_al` and `indy_al` enter `kept` (a direct
+   %al at a call out: `ext` is a stub that ORs the incoming %al into
+   `ext_al`, counts the call and jumps to `ext_impl`; `kept_al` and `indy_al` enter `kept` (a direct
    call of `ext`, through Compile.compileUnit) and `indy` (an indirect
    one, Mx.callInd) with %al = 0xab and the upper bits of %rax set.
    The compiled code zeroes %al before every call (Frame.alZero), so
@@ -22,14 +22,17 @@ int indy(int);
 long brArgs(long, long, long);
 long ldIdx(long *, long);
 static volatile long sink;
-/* The %al the last call of `ext` saw. */
+/* The bitwise OR of the %al every call of `ext` saw, and the number of
+calls, since they were last cleared. */
 volatile unsigned char ext_al;
+volatile int ext_calls;
 int kept_al(int);
 int indy_al(int);
 __asm__(".text\n"
         ".globl ext\n"
         "ext:\n"
-        "  movb %al, ext_al(%rip)\n"
+        "  orb %al, ext_al(%rip)\n"
+        "  incl ext_calls(%rip)\n"
         "  jmp ext_impl\n"
         "kept_al:\n"
         "  movabsq $0x123456789abcdeab, %rax\n"
@@ -55,12 +58,17 @@ int main(void) {
   long v1 = ldIdx(arr, 0), v2 = ldIdx(arr, 3);
   printf("%ld %ld %ld %ld %ld %ld %ld %ld\n", v1, v2, arr[0], arr[1], arr[2], arr[3], arr[4], arr[5]);
 #ifndef REF_BUILD
-  ext_al = 0x55;
+  /* kept calls ext twice, indy once; every call must see %al = 0. */
+  ext_al = 0; ext_calls = 0;
   int k = kept_al(4);
-  if (ext_al != 0) { fprintf(stderr, "call-main: kept's call of ext saw %%al = %#x\n", ext_al); return 1; }
-  ext_al = 0x55;
+  if (ext_al != 0 || ext_calls != 2) {
+    fprintf(stderr, "call-main: kept's %d calls of ext saw %%al bits %#x\n", ext_calls, (unsigned)ext_al); return 1;
+  }
+  ext_al = 0; ext_calls = 0;
   int y = indy_al(2);
-  if (ext_al != 0) { fprintf(stderr, "call-main: indy's call of ext saw %%al = %#x\n", ext_al); return 1; }
+  if (ext_al != 0 || ext_calls != 1) {
+    fprintf(stderr, "call-main: indy's %d calls of ext saw %%al bits %#x\n", ext_calls, (unsigned)ext_al); return 1;
+  }
   if (k != kept(4) || y != indy(2)) { fprintf(stderr, "call-main: kept_al/indy_al gave %d %d\n", k, y); return 1; }
 #endif
   return 0;
