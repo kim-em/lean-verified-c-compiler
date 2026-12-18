@@ -46,9 +46,9 @@ variable (log : List Event)
 
 /-! ### A target before the operations still steps -/
 
-/-- **`Step.callIn` with its target judged before the operations**: such
-a call in still enters its callee, under `MInv` and when no block at the
-address is the environment's allocation (`callInTarget_envOps`). -/
+/-- **A call in whose target is already there before the operations
+still enters its callee**, under `MInv` and when no block at the address
+has owner `.envHeap` (`callInTarget_envOps`). -/
 theorem callIn_of_before {L : Linked} {E : EnvSpec} {stk m f args ops u d body m₁ m₂ vs a' m₃ bs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
     (hc : ContractOK L E log stk (.callIn f args ops)) (ht : CallInTarget L m f u d body)
@@ -102,7 +102,8 @@ theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops u d bod
 callback whose parameters cannot be placed is still undefined. The
 premises on the target and the operations hold together
 (`after_ops_premises`); the failure to bind, `hno`, involves neither and
-is a premise here, as in `Step.callInUB` (a concrete witness is #350's). -/
+is a premise here, as in `Step.callInUB`. No test yet gives a concrete
+one; #350 tracks it. -/
 theorem callInUB_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops u d body m₁ m₂ vs}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
     (hc : ContractOK L E log stk (.callIn f args ops)) (ht : CallInTarget L m₁ f u d body)

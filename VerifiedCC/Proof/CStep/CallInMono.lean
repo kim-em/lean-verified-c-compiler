@@ -10,11 +10,10 @@ import VerifiedCC.Proof.CStep.Mem
 `CallInTarget` reads a function block's liveness, sharing, address and
 kind. From a memory with `MInv`, the environment's operations
 (`Mem.EnvOps`) keep each of these for every live, shared, revealed block
-the environment did not allocate (`FunKeep`, `funKeep_envOps`): reads
+whose owner is not `.envHeap` (`FunKeep`, `funKeep_envOps`): reads
 reveal, expose and share (they never clear a flag); writes change
 contents; an allocation takes a fresh block id (`MInv.bounded`); and a
-free needs a block the environment allocated (`EnvOps.free`'s
-`owner = .envHeap`). So a target before the operations is a target
+free needs a block with owner `.envHeap` (`EnvOps.free`). So a target before the operations is a target
 after them (`callInTarget_envOps`, `callInTarget_envOps_block`; see
 their premises).
 -/
@@ -23,8 +22,8 @@ namespace VerifiedCC.Proof.CStep
 
 open VerifiedCC.C VerifiedCC.C.Mem
 
-/-- Every live, shared, revealed block of `m` that the environment did not
-allocate is a block of `m'` with the same liveness, sharing, address, kind
+/-- Every live, shared, revealed block of `m` whose owner is not `.envHeap`
+is a block of `m'` with the same liveness, sharing, address, kind
 and owner. -/
 def FunKeep (m m' : Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → blk.owner ≠ .envHeap → blk.alive = true → blk.shared = true →
@@ -122,8 +121,8 @@ theorem funKeep_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : E
   | input _ ih => exact ih hw
 
 /-- **A call in's target before the environment's operations is one after
-them** (issue #487), under `MInv` and when no block at the address is
-the environment's allocation (for the target's block alone, see
+them** (issue #487), under `MInv` and when no block at the address has
+owner `.envHeap` (for the target's block alone, see
 `callInTarget_envOps_block`). -/
 theorem callInTarget_envOps {L : Linked} {A : Nat → Prop} {m m₁ : Mem} {ops : List EnvOp} {fa u : Nat}
     {d : LeanCFrontend.Ast.FunctionDecl} {body : LeanCFrontend.Ast.FunctionBody}
@@ -136,7 +135,7 @@ theorem callInTarget_envOps {L : Linked} {A : Nat → Prop} {m m₁ : Mem} {ops 
   exact ⟨b, blk', f, hb', hal', hsh', hr'.trans hr, hk'.trans hk, hdef, hv⟩
 
 /-- `callInTarget_envOps` for one block: from a memory with `MInv`, a
-live, shared function block at `fa` the environment did not allocate,
+live, shared function block at `fa` whose owner is not `.envHeap`,
 defining a non-variadic function, is a target at `fa` after the
 environment's operations. -/
 theorem callInTarget_envOps_block {L : Linked} {A : Nat → Prop} {m m₁ : Mem} {ops : List EnvOp} {fa u : Nat}
