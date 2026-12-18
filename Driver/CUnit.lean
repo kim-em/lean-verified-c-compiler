@@ -25,8 +25,8 @@ exit, never a crash.
 The same path serves `lean-cc --emit-c-unit=FILE.c [CODE-MODEL] [-O<level>] [-o OUT.s]`
 (a C file compiled on its own, `compileC`) and `--check-image=IMAGE [-O<level>]
 --c-unit=FILE.c`, each at its optimisation level (`Opts.optLevel`);
-`CODE-MODEL` is one of the accepted `-fpie`/`-fPIE`/`-fno-pie` spellings
-(docs/DRIVER.md).
+`CODE-MODEL` is one of `CheckImage.pieArgs`: `-fpie`, `-fPIE`, `-fno-pie`,
+`-fno-PIE`, `-fno-pic` or `-fno-PIC` (docs/DRIVER.md).
 -/
 
 namespace Driver.CUnit

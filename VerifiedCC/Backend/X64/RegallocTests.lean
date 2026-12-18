@@ -758,13 +758,16 @@ tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
 loaded by `load` (tests/regalloc-corpus.sh passes the
 driver's own preprocessing and intake, `Driver.frontendSlice`), is
 lowered and put through the middle end, whose output must pass
-`Cfg.Ssa.check` (SSA form, docs/design/SSA.md section 2), selected (by
-every nonzero level's selector and by `-O0`'s) and allocated; the
+`Cfg.Ssa.check` (SSA form, docs/design/SSA.md section 2), selected (with
+`-O1`'s options, as every nonzero level, and with `-O0`'s, each also
+emitting with them) and allocated; at both levels the
 allocated unit must pass
 `Mx.Unit.check`, and so must the allocated, destructed one (`prepare`,
-which `compileUnit` emits), which must emit; no function may use more
-registers than before, and the allocator must save some. Returns the sources checked
-and each function's counts (`FuncCounts`, of the nonzero levels' selection).
+which `compileUnit` emits), which must emit, and no function may use more
+registers than before. With `saves`, the allocator must save some
+registers over the recorded `-O1` counts (the aggregate is not checked
+at `-O0`). Returns the sources checked
+and each function's counts (`FuncCounts`, of the `-O1` selection).
 Run by tests/regalloc-corpus.sh, not by the build (it reads the
 fixtures, which the build does not track, and runs the preprocessor). -/
 def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.Program))

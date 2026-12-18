@@ -490,8 +490,9 @@ default, so that a unit compiled at another PIE level gives its
 assembly; #187's first and tenth reviews; an optimisation level, `-O`,
 `-O0` … `-Og`, applies to every `--c-unit` after it up to the next
 level, so that the units of one image may be checked each at the level
-it was compiled at, `-O0` when none is given; a level with no
-`--c-unit` after it is refused), and with the foreign functions the units call declared with
+it was compiled at, `-O0` when none is given; of consecutive levels
+the last applies; only a level after the last `--c-unit`, or one with
+no `--c-unit` at all, is refused), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
 with the prototype is refused; PR 21's eleventh review). Like

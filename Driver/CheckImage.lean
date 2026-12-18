@@ -55,8 +55,10 @@ elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
 An optimisation level (`levelArgs`: `-O`, `-O0`, `-O1`, `-O2`, `-O3`,
 `-Os`, `-Og`) applies to every `--c-unit` after it, up to the next level
 (the units of one image may be compiled at different levels, and each is
-recompiled at its own); without one, a unit is compiled at `-O0`, the
-driver's default, and a level with no `--c-unit` after it is refused.
+recompiled at its own); of consecutive levels the last applies (`-O1
+-O0 --c-unit=a.c` checks `a.c` at `-O0`); without one, a unit is compiled
+at `-O0`, the driver's default. Only a level after the last `--c-unit`,
+or a level with no `--c-unit` at all, is refused.
 
 Without `--unit`, `--c-unit` or `--loader-only`, the units are those
 whose records the image carries (`UnitRecord`: every object lean-cc

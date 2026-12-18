@@ -490,5 +490,19 @@ def isIdxLea (l : String) : Bool := l.startsWith "\tlea" && (l.splitOn ",8)").le
 -- The aliases do not depend on the level.
 #guard (labels (asmAt .pic .O1)).filter (isAliasOf "u1") == (labels (asmAt .pic .O0)).filter (isAliasOf "u1")
 #guard ((labels (asmAt .pic .O1)).filter (isAliasOf "u1")).length == 2
+-- The code model's other effect, the call targets (`callLabel`: an own
+-- external function by its alias, an undefined one and a static one by
+-- name), is the same at both levels; the code model changes nothing
+-- else in the emitted references (`hasAlias`), so a global's address is
+-- `w(%rip)` at both levels, under the level's own scaled-index code.
+#guard [OptLevel.O0, .O1].all fun l => callsOf (asmAt .pic l) "f:" == ["\tcall .Lvu1_1_a", "\tcall imp", "\tcall u1.st"]
+
+/-- A scaled index into a global array the unit defines. -/
+def idxGlobSrc : String := "long w[4];\nlong at(long i) { return w[i]; }"
+
+#guard (asmAt .pic .O1 idxGlobSrc).any (·.startsWith "\tlea w(%rip), ") && (asmAt .pic .O1 idxGlobSrc).any isIdxLea
+  && !(asmAt .pic .O1 idxGlobSrc).any (·.startsWith "\timulq")
+#guard (asmAt .pic .O0 idxGlobSrc).any (·.startsWith "\tlea w(%rip), ") && (asmAt .pic .O0 idxGlobSrc).any (·.startsWith "\timulq")
+  && !(asmAt .pic .O0 idxGlobSrc).any isIdxLea
 
 end VerifiedCC.Compile.CodeModelTests

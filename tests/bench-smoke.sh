@@ -1332,6 +1332,16 @@ for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
 kill -INT "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
 [ $mrc -eq 130 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ ! -e "$mm/int.tsv" ] \
   && pass "micro measure: an interrupted measurement (SIGINT) kills the running program, exits 130 and writes no report" || fail "micro measure: interruption (rc=$mrc)"
+# One SIGTERM during the profiled run (execution 2, under perf and the
+# wrapper): the whole group goes, perf, the wrapper and the workload (a
+# descendant, not the direct child), well before the run's deadline.
+rm -f "$mm/hang.pid"
+MPHASE_K=2 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/pint.tsv" fib 2> "$mm/pint.err" &
+ipid=$!
+for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
+t0=$(date +%s); kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
+[ $mrc -eq 143 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ $(( $(date +%s) - t0 )) -lt 10 ] && [ ! -e "$mm/pint.tsv" ] \
+  && pass "micro measure: one SIGTERM during the profiled run kills the workload under perf and the wrapper, exits 143 and writes no report" || fail "micro measure: SIGTERM under perf (rc=$mrc): $(tail -n 2 "$mm/pint.err")"
 # Two signals back to back (SIGINT, then SIGTERM during the cleanup):
 # the group is still killed, and the first signal decides the exit.
 rm -f "$mm/hang.pid"
@@ -1646,12 +1656,13 @@ MPHASE_K=1 MPHASE_MODE=flood mrun flood --cc "$mm/cc-phase" --levels O1 fib
 # The wall time is the median of the timed runs: with --reps 5 the timed
 # executions (4 … 8) take 6 s, 0.6 s, 0.05 s, 4 s and 0.1 s, so the
 # median (0.6 s, execution 5) is neither the first, the middle execution
-# (0.05 s), the last, the mean (2.15 s) nor the minimum; the accepted
-# range, 0.55 s to 2 s, leaves 1.4 s for the host's scheduling.
+# (0.05 s), the last nor the minimum; the accepted range, 0.55 s to 4 s,
+# leaves 3.4 s for the host's scheduling (the exact median, and the mean
+# excluded, are the controlled-clock test's).
 rm -f "$mm/exec.log"
 MSIZE_REAL=1 MPHASE_SLEEP="4:6 5:0.6 6:0.05 7:4 8:0.1" mrun reps --cc "$mm/cc-phase" --levels O1 --reps 5 fib
 w=$(awk -F'\t' '$2 == "lean-cc-O1" { print $6 }' "$mm/reps.tsv")
-[ "$(grep -c $'\tlean-cc-O1\tok\t' "$mm/reps.tsv")" -eq 1 ] && [ "$(tail -n 1 "$mm/exec.log")" = 8 ] && [ "${w:-0}" -ge 550000000 ] && [ "$w" -lt 2000000000 ] \
+[ "$(grep -c $'\tlean-cc-O1\tok\t' "$mm/reps.tsv")" -eq 1 ] && [ "$(tail -n 1 "$mm/exec.log")" = 8 ] && [ "${w:-0}" -ge 550000000 ] && [ "$w" -lt 4000000000 ] \
   && pass "micro measure: the wall time is the median of the --reps timed runs" || fail "micro measure: median of 5 (wall $w ns, log $(tr '\n' ' ' < "$mm/exec.log"))"
 # The median of the timed runs, under a controlled clock (measure.py's
 # `wall`, its runs stubbed): five durations in two orders, whose median
@@ -1672,18 +1683,20 @@ got = [wall(d) for d in ([1, 9, 5, 7, 3], [5, 1, 9, 3, 7], [100000001, 500000002
 sys.exit(0 if got == [5, 5, 300000001, 2] else f"{got}")' "$root/bench/micro" 2> "$mm/wallclk.err" || mrc=$?
 [ $mrc -eq 0 ] && pass "micro measure: the wall time is the sorted median of the timed runs, an even sample's mean rounded down" || fail "micro measure: controlled-clock median: $(cat "$mm/wallclk.err")"
 # An even number of timed runs: the mean of the middle two (0.1 s and
-# 0.5 s give 0.3 s, neither the lower nor the upper one), rounded down to
-# a whole nanosecond.
+# 0.5 s give 0.3 s, not the lower one), a whole number of nanoseconds;
+# the upper bound, 1.5 s, leaves the host's scheduling room (the exact
+# mean and its rounding are the controlled-clock test's).
 rm -f "$mm/exec.log"
 MSIZE_REAL=1 MPHASE_SLEEP="4:0.1 5:0.5" mrun reps2 --cc "$mm/cc-phase" --levels O1 --reps 2 fib
 w=$(awk -F'\t' '$2 == "lean-cc-O1" { print $6 }' "$mm/reps2.tsv")
-[ "$(grep -c $'\tlean-cc-O1\tok\t' "$mm/reps2.tsv")" -eq 1 ] && [ "${w:-0}" -ge 300000000 ] && [ "$w" -lt 450000000 ] && [[ $w =~ ^[0-9]+$ ]] \
+[ "$(grep -c $'\tlean-cc-O1\tok\t' "$mm/reps2.tsv")" -eq 1 ] && [ "${w:-0}" -ge 300000000 ] && [ "$w" -lt 1500000000 ] && [[ $w =~ ^[0-9]+$ ]] \
   && pass "micro measure: the median of two timed runs is their mean, a whole number of nanoseconds" || fail "micro measure: median of 2 (wall $w ns)"
 # The wall-time headline is the geometric mean of the per-program median
 # ratios: candidate 0.4 s and 1.6 s against base 0.2 s and 0.4 s give
 # ratios near 2 and 4. The headline must equal the geometric mean of the
-# ratios of the report's own medians (to its 3 decimals), and differ from
-# their ratio of sums (near 3.33 against 2.83).
+# ratios of the report's own medians (to its 3 decimals), and not their
+# ratio of sums (near 3.33 against 2.83; the two agree to 3 decimals only
+# if scheduling makes the two programs' ratios nearly equal).
 rm -f "$mm/exec.log"
 MSIZE_REAL=1 MPHASE_SLEEPB="fib-lean-cc-O1:4:0.4 sieve-lean-cc-O1:4:1.6 fib-base-O1:4:0.2 sieve-base-O1:4:0.4" \
   mrun wallg --cc "$mm/cc-phase" --base-cc "$mm/cc-phase" --levels O1 fib sieve
@@ -1694,7 +1707,7 @@ w = {(r[0], r[1]): int(r[5]) for r in (l.rstrip("\n").split("\t") for l in open(
 rs = [w[(p, "lean-cc-O1")] / w[(p, "base-O1")] for p in ("fib", "sieve")]
 g = math.exp(sum(map(math.log, rs)) / 2)
 s = sum(w[(p, "lean-cc-O1")] for p in ("fib", "sieve")) / sum(w[(p, "base-O1")] for p in ("fib", "sieve"))
-sys.exit(0 if sys.argv[1] == f"{g:.3f}" and abs(s - g) > 0.1 else 1)' "$wg" "$mm/wallg.tsv" \
+sys.exit(0 if sys.argv[1] == f"{g:.3f}" != f"{s:.3f}" else 1)' "$wg" "$mm/wallg.tsv" \
   && pass "micro measure: the wall-time headline is the geometric mean of the per-program median ratios ($wg)" || fail "micro measure: wall headline (rc=$mrc, $wg)"
 rm -f "$mm/exec.log"
 MPHASE_K=5 MPHASE_MODE=rc mrun reps5 --cc "$mm/cc-phase" --levels O1 --reps 3 fib

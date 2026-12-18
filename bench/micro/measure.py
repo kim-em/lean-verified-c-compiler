@@ -80,7 +80,8 @@ cycles (`perf stat`, one run), the median wall time of N runs (default
 5, at most 100) after a warm-up run, and the `.text` size (`size -A`).
 
 The comparisons, on standard error:
-* per lean-cc build, the geometric mean over the programs of its
+* per build other than `gcc-O1` (each lean-cc build, `gcc-O0`, and
+  each `--base-cc` build), the geometric mean over the programs of its
   instructions against `gcc -O1`;
 * with `--base-cc`, per level, the geometric mean over the programs of
   the candidate's instructions against the base's at the same level:

@@ -843,7 +843,7 @@ sep_checked "objects compiled elsewhere, with a relative -I" "$sl/app" "$sl/a.o"
 #     compiled program has a deadline (`timeout 60`).
 lv="$out/stage/lvl"; mkdir -p "$lv"
 printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/a.c"
-printf 'long at_a(long *p, long i);\nlong at_b(long *p, long i) { return p[i]; }\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long *q = v;\n  long r = at_a(v, 1);\n  return r + at_b(v, 2) + q[r - 2] == 6 ? 0 : 1;\n}\n' > "$lv/b.c"
+printf 'long at_a(long *p, long i);\nlong at_b(long *p, long i) { return p[i]; }\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long *q = v;\n  long r = at_a(v, 1);\n  return r + at_b(v, 2) + q[r] == 8 ? 0 : 1;\n}\n' > "$lv/b.c"
 idx='lea (%[a-z0-9]*,%[a-z0-9]*,8)'
 lvl_s() {  # FILE.s LEVEL: the assembly is that level's (imul at -O0, the indexed lea at -O1)
   case $2 in
@@ -965,6 +965,12 @@ if "$cc" -O0 -c "$lv/fa.c" -o "$lv/fa.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv
    && "$cc" -O1 -S "$lv/fb.c" -o "$lv/fb1.s" && lvl_s "$lv/fb1.s" O1 && "$cc" -O0 -S "$lv/fb.c" -o "$lv/fb0.s" && lvl_s "$lv/fb0.s" O0; then
   lv_link "a foreign call-in to -O0 while an -O1 caller is suspended, which resumes after the foreign return" "$lv/appf" "$lv/fa.o" "$lv/fb.o" "$lv/shim.o"
 else fail "level: the foreign call-in fixture: $(head -3 "$out/stage.err")"; fi
+#     And the other way round: the foreign call-in to an -O1 callee (its
+#     -S the indexed lea) while the -O0 caller is suspended.
+if "$cc" -O1 -c "$lv/fa.c" -o "$lv/fa1.o" 2>"$out/stage.err" && "$cc" -O0 -c "$lv/fb.c" -o "$lv/fb0.o" 2>>"$out/stage.err" \
+   && "$cc" -O1 -S "$lv/fa.c" -o "$lv/fa1.s" && lvl_s "$lv/fa1.s" O1; then
+  lv_link "a foreign call-in to -O1 while an -O0 caller is suspended, which resumes after the foreign return" "$lv/appf1" "$lv/fa1.o" "$lv/fb0.o" "$lv/shim.o"
+else fail "level: the reversed foreign call-in fixture: $(head -3 "$out/stage.err")"; fi
 #     The micro suite (bench/micro, docs/OPTIMISATIONS.md): each program
 #     compiles at -O0 and -O1 and prints what gcc -O0's build prints,
 #     each run within a deadline and its output kept to one byte more
@@ -1138,7 +1144,27 @@ else fail "separate link: unused archive: $(head -3 "$out/stage.err")"; fi
 #     refused by name (rebuild it) and nothing is published; a member the
 #     link does not take has its notes scanned but is not replayed, so the
 #     link is checked and runs.
-v3() { python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); n = b.count(b"vcc-unit-4"); assert n == 1, n; open(sys.argv[2], "wb").write(b.replace(b"vcc-unit-4", b"vcc-unit-3"))' "$1" "$2"; }
+#     (Only the format word, the first field of each VCC note's
+#     descriptor in the .note.vcc.unit sections, is rewritten: the same
+#     bytes elsewhere, such as in a recorded path, are left alone.)
+v3() { python3 -I -c '
+import struct, sys
+b = bytearray(open(sys.argv[1], "rb").read())
+shoff, = struct.unpack_from("<Q", b, 0x28); shent, shnum, shstr = struct.unpack_from("<HHH", b, 0x3a)
+sh = [struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * shent) for i in range(shnum)]
+name = lambda o: bytes(b[sh[shstr][4] + o:b.index(0, sh[shstr][4] + o)])
+n = 0
+for s in sh:
+    if name(s[0]) != b".note.vcc.unit": continue
+    o, end = s[4], s[4] + s[5]
+    while o + 12 <= end:
+        nsz, dsz, _ = struct.unpack_from("<III", b, o)
+        d = o + 12 + (nsz + 3) // 4 * 4
+        if bytes(b[o + 12:o + 12 + nsz]) == b"VCC\0" and b[d:d + 11] == b"vcc-unit-4\0":
+            b[d:d + 10] = b"vcc-unit-3"; n += 1
+        o = d + (dsz + 3) // 4 * 4
+assert n == 1, n
+open(sys.argv[2], "wb").write(b)' "$1" "$2"; }
 v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-4' (rebuild"
 if v3 "$sl/b.o" "$sl/b3.o" && v3 "$sl/unused.o" "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
