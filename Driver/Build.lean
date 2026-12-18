@@ -1207,28 +1207,31 @@ carry out. Its output addresses code and data PC-relatively and calls
 directly (so it is PIE-compatible, and also links without PIE), keeps no
 frame pointer (frames are addressed from `%rsp`), gives every definition
 default visibility in `.text`, `.rodata`, `.data` or `.bss`, contains no debug
-information, no CFI and no `.ident`, and gives no library
+information and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
 non-allocated note with its source path, `UnitRecord.noteAsm`, which no
-code-generation flag concerns). So it honours every setting except: debug
-information, a visibility other than `default`, keeping the frame
-pointer, either kind of unwind tables, `-fexceptions` and `-fno-plt`.
-Two settings are exceptions to "refused unless carried out", accepted
+code-generation flag concerns). It always emits CFI, from which the
+assembler writes asynchronous unwind tables (`.eh_frame`, precise at
+every instruction; `Backend/X64/Emit.lean`, *Call frame information*), so
+it honours `-funwind-tables`, `-fasynchronous-unwind-tables` and
+`-fexceptions` (unwinding through its frames). It honours every setting
+except: debug information, a visibility other than `default`, keeping the
+frame pointer and `-fno-plt`.
+Three settings are exceptions to "refused unless carried out", accepted
 though nothing is done for them: per-function and per-object sections
 (`-ffunction-sections`, `-fdata-sections`), object-layout requests for
 which, by this project's choice (#243; the split is #244's), the output
 keeps its layout, at most one section of each kind per unit
-(`Codegen.functionSections`); and `-fstack-clash-protection`, under its
-dated exception (`Codegen.stackClashProtection`). -/
+(`Codegen.functionSections`); `-fstack-clash-protection`, under its
+dated exception (`Codegen.stackClashProtection`); and
+`-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, under which the
+tables are emitted all the same, as unwinders expect of most code. -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
     | .default => #[] | .hidden => #["-fvisibility=hidden"]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
   (if c.omitFramePointer == some false then #["-fno-omit-frame-pointer"] else #[]) ++
-  (if c.unwindTables == some true then #["-funwind-tables"] else #[]) ++
-  (if c.asyncUnwindTables == some true then #["-fasynchronous-unwind-tables"] else #[]) ++
-  (if c.exceptions then #["-fexceptions"] else #[]) ++
   (if c.plt then #[] else #["-fno-plt"])
 
 /-- The refusal of the verified backend: for a C input, the first setting

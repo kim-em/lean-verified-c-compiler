@@ -207,8 +207,7 @@ echo "# code-generation settings reach the backend"
 # (docs/DRIVER.md, Code-generation settings). C inputs go through the
 # verified backend (compileUnit).
 for f in -fvisibility=hidden -fvisibility=protected -g -g3 \
-         -fexceptions -funwind-tables -fasynchronous-unwind-tables -fno-plt -fno-omit-frame-pointer \
-         "-funwind-tables -fno-asynchronous-unwind-tables" "-fasynchronous-unwind-tables -fno-unwind-tables"; do
+         -fno-plt -fno-omit-frame-pointer; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
   (cd "$work" && "$cc" $f -c a.c -o fx.o 2>"$out/cg.err"); r=$?
@@ -219,8 +218,12 @@ for f in -fvisibility=hidden -fvisibility=protected -g -g3 \
   elif [ -e "$work/fx.o" ]; then fail "$f with the verified backend: an output was written"
   else pass "$f refused by the verified backend, which does not carry it out"; fi
 done
+# The unwind tables are always emitted (CFI, docs/TRUST.md): asking for
+# them, or for unwinding through the frames, is honoured; asking for none
+# is accepted, and they are emitted all the same.
 for f in -O2 -fomit-frame-pointer -fpie -fno-pie -fno-builtin -fno-unwind-tables \
          -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt \
+         -funwind-tables -fasynchronous-unwind-tables -fexceptions \
          -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   (cd "$work" && "$cc" "$f" -c a.c -o fx.o 2>"$out/cg.err") && [ -s "$work/fx.o" ] \

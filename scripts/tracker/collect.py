@@ -450,7 +450,7 @@ OPTION_CODE = "driver.option"
 # The source's path is the unit's own (an argument), newlines and all.
 BACKEND_REFUSAL = re.compile(
     r"lean-cc: '(-g[0-9]?|-fvisibility=[a-z]+|-ffunction-sections|-fdata-sections|-fno-omit-frame-pointer"
-    r"|-funwind-tables|-fasynchronous-unwind-tables|-fexceptions|-fno-plt)' is not supported: "
+    r"|-fno-plt)' is not supported: "
     r"the verified backend that compiles '(?P<path>.+)' does not implement it "
     r"\(docs/DRIVER\.md, Code-generation settings\)", re.S)
 

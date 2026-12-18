@@ -225,12 +225,12 @@ by `A` (the epilogue with its CFI). -/
 def withEpilogues (E : Code) (A : List (Item X86Asm.x86_64)) : Code → List (Item X86Asm.x86_64)
   | [] => []
   | d :: ds =>
-    if h : E ≠ [] ∧ (d :: ds).take E.length = E then
+    if _h : E ≠ [] ∧ (d :: ds).take E.length = E then
       A ++ withEpilogues E A ((d :: ds).drop E.length)
     else .kraken d :: withEpilogues E A ds
 termination_by c => c.length
 decreasing_by
-  · have : 0 < E.length := List.length_pos_iff.mpr h.1
+  · have : 0 < E.length := List.length_pos_iff.mpr _h.1
     simp only [List.length_drop, List.length_cons]; omega
   · simp
 
@@ -498,11 +498,11 @@ theorem eraseCfi_krItems (c : Code) : eraseCfi (krItems c) = krItems c := by
 
 theorem eraseCfi_cfi (d : VerifiedAsm.CfiDirective) (b : List (Item X86Asm.x86_64)) :
     eraseCfi (.cfi d :: b) = eraseCfi b := by
-  simp [eraseCfi, List.filter_cons]
+  simp [eraseCfi]
 
 theorem eraseCfi_kraken (d : Directive) (b : List (Item X86Asm.x86_64)) :
     eraseCfi (.kraken d :: b) = .kraken d :: eraseCfi b := by
-  simp [eraseCfi, List.filter_cons]
+  simp [eraseCfi]
 
 theorem krItems_append (a b : Code) : krItems (a ++ b) = krItems a ++ krItems b := List.map_append ..
 
@@ -511,9 +511,9 @@ theorem eraseCfi_growCfi (cur n : Nat) : eraseCfi (growCfi cur n) = krItems (gro
   split
   · split
     · rfl
-    · simp [eraseCfi, krItems, growStep, List.filter_cons]
+    · simp [eraseCfi, krItems, growStep]
   · rw [eraseCfi_append, eraseCfi_growCfi, krItems_append]
-    simp [eraseCfi, krItems, growStep, List.filter_cons]
+    simp [eraseCfi, krItems, growStep]
 termination_by n
 decreasing_by unfold guardSize at *; omega
 
@@ -522,7 +522,7 @@ theorem eraseCfi_shrinkCfi (cur n : Nat) : eraseCfi (shrinkCfi cur n) = krItems 
   split
   · split
     · rfl
-    · simp [eraseCfi, krItems, List.filter_cons]
+    · simp [eraseCfi, krItems]
   · rw [eraseCfi_kraken, eraseCfi_cfi, eraseCfi_shrinkCfi]
     simp only [krItems, List.map_cons]
 termination_by n

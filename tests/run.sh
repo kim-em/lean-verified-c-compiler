@@ -25,6 +25,7 @@ area_list=(
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
+  "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the checker's limits"
   "emit: tests/emit/smoke.sh"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
@@ -3780,13 +3781,13 @@ if "$cc" --emit-c-unit="$s1/accept/control.c" -o - > "$out/emitD.s" 2>"$out/emit
    && cmp -s "$out/emitD.s" "$out/emitU.s"; then pass "--emit-c-unit -o - prints the text it writes with -o FILE"
 else fail "--emit-c-unit -o -: $(cmp "$out/emitD.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 # Settings the verified backend does not carry out are refused for C input.
-for f in -g -fno-omit-frame-pointer -fvisibility=hidden -fasynchronous-unwind-tables -fno-plt; do
+for f in -g -fno-omit-frame-pointer -fvisibility=hidden -fno-plt; do
   rm -f "$out/cg.o"
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err"; r=$?
   if [ "$r" -eq 1 ] && grep -qxF "lean-cc: '$f' is not supported: the verified backend that compiles '$s1/accept/control.c' does not implement it (docs/DRIVER.md, Code-generation settings)" "$out/s1.err" && [ ! -e "$out/cg.o" ]
   then pass "compile: $f refused with C input (exit 1)"; else fail "compile: $f: exit $r, $(head -3 "$out/s1.err")"; fi
 done
-for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
+for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -fasynchronous-unwind-tables -fexceptions -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
   rm -f "$out/cg.o"
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && [ -s "$out/cg.o" ] && pass "compile: $f honoured with C input" || fail "compile: $f with C input"
 done
@@ -4022,6 +4023,42 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/link-image.log")))
 if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/link-image.log"; then
   fail "link-image tests exited $lrc: $(tail -3 "$out/link-image.log")"; fi
 fi # link-image
+
+if area unwind; then
+# --- The emitted CFI (docs/TRUST.md, *Call frame information*): the
+#     system unwinder walks lean-cc's frames as it walks gcc's. h, g and f
+#     of tests/unwind/chain.c are compiled by lean-cc at each level, linked
+#     by lean-cc with the linked-image check required (non-PIE and PIE),
+#     and bt (gcc) prints the backtrace; it must be the all-gcc build's.
+#     The same code with its CFI directives deleted stops at h (the test
+#     tells the two apart).
+uw="$root/tests/unwind"; uo="$out/unwind"; mkdir -p "$uo"
+if gcc -O0 -fno-inline "$uw/chain.c" "$uw/bt.c" -o "$uo/ref" 2>"$uo/ref.err" && "$uo/ref" > "$uo/ref.txt" \
+   && [ "$(tr '\n' ' ' < "$uo/ref.txt")" = "h g f main " ]; then
+  gcc -O0 -fPIE -c "$uw/bt.c" -o "$uo/bt.o"
+  for lvl in -O0 -O1 -O2; do for pie in -no-pie -pie; do
+    rm -f "$uo/lcc"
+    if "$cc" $lvl $pie -fvcc-require-image-check "$uw/chain.c" "$uo/bt.o" -o "$uo/lcc" 2>"$uo/lcc.err" \
+       && "$uo/lcc" > "$uo/lcc.txt" && cmp -s "$uo/lcc.txt" "$uo/ref.txt"; then
+      pass "unwind: _Unwind_Backtrace through lean-cc $lvl frames ($pie, image checked) is gcc's"
+    else fail "unwind: $lvl $pie: $(head -2 "$uo/lcc.err") $(tr '\n' ' ' < "$uo/lcc.txt" 2>/dev/null)"; fi
+  done; done
+  if "$cc" -O1 -S "$uw/chain.c" -o "$uo/chain.s" && grep -v '\.cfi_' "$uo/chain.s" > "$uo/nocfi.s" \
+     && gcc -no-pie "$uo/nocfi.s" "$uw/bt.c" -o "$uo/nocfi" && "$uo/nocfi" > "$uo/nocfi.txt" \
+     && ! cmp -s "$uo/nocfi.txt" "$uo/ref.txt"; then pass "unwind: without its CFI the backtrace stops (the test sees the CFI)"
+  else fail "unwind: the backtrace without CFI is gcc's: the test does not see the CFI"; fi
+else fail "unwind: the all-gcc reference: $(head -2 "$uo/ref.err") $(tr '\n' ' ' < "$uo/ref.txt" 2>/dev/null)"; fi
+# A function whose frame's CFA offset would be 2^31 or more gets no CFI
+# (the checker's limit; approved narrowing, docs/TRUST.md); the others
+# keep theirs, and the unit still compiles and assembles.
+printf 'int big(int i) { char a[2147483648]; a[i] = 1; return a[i]; }\nint small(int i) { return i + 1; }\n' > "$uo/big.c"
+if "$cc" -S "$uo/big.c" -o "$uo/big.s" 2>"$uo/big.err" && "$cc" -c "$uo/big.c" -o "$uo/big.o" 2>>"$uo/big.err" \
+   && [ "$(grep -c '^\s*\.cfi_startproc' "$uo/big.s")" = 1 ] \
+   && awk '/^small:/{s=1} s && /\.cfi_startproc/{ok=1} END{exit !ok}' "$uo/big.s"; then
+  pass "unwind: a frame past the CFI limit gets no CFI, its neighbour keeps it"
+else fail "unwind: the frame past the CFI limit: $(head -2 "$uo/big.err")"; fi
+rm -f "$uo/big.s"
+fi # unwind
 
 if area emit; then
 # --- The emission smoke test (tests/emit/smoke.sh: the hand-built Mx

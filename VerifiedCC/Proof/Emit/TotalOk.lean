@@ -19,7 +19,9 @@ the asm library). This file
   `p.check = []` on the fragment of programs emission produces, read off
   the checker's code and its module documentation
   (`X86Asm/Program/Check.lean`): standard sections only, no `.loc`,
-  CFI, common symbols, thread-local symbols or relocation modifiers;
+  common symbols, thread-local symbols or relocation modifiers, and CFI
+  directives only in `.text`, of the absolute forms emission writes with
+  operands in range (`CfiOk`), balanced in each section (`cfiNest`);
 * states the name and size conditions on the source unit, `NamesOk`;
 * proves `Emit.total_of_spec`: given the checker's specification on the
   fragment (`CheckSpec`, the request), `CheckOk` of the emitted program
@@ -30,7 +32,8 @@ the asm library). This file
   giving the label table's keys), so that `CheckSpec` reduces to the
   symbol and reference passes (`check_nil_of`);
 * proves the clauses of `CheckOk (emitUnit o m al).asm` about
-  sections, files and data items (`emitUnit_items`), leaving the code's
+  sections, files, data items and the emitted CFI (`emitUnit_items`,
+  `funcItems_cfi`, `emitUnit_cfiNested`), leaving the code's
   items and the label and symbol tables as `EmitResidual`;
 * states `Emit.total` from `CheckSpec`, `NamesOk` and `EmitResidual`.
 -/
