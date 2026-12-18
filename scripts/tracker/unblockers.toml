@@ -292,7 +292,7 @@ issues = []
 
 [[unblocker]]
 id = "codegen-settings"
-title = "Code-generation settings the verified backend does not implement yet (frame pointer, unwind tables, -fexceptions, -fno-plt)"
+title = "Code-generation settings the verified backend does not implement yet (frame pointer, -fno-plt; unwind tables and -fexceptions until #247)"
 order = 41
 plan = "the-compiler"
 milestone = ""
