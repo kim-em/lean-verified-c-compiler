@@ -1,7 +1,7 @@
 """Unit tests of scripts/mutation_check.py's helpers (run by tests/run.sh):
 the named tests' ranges from the ilean (decl_range, test_ranges,
-classify; end to end through `lean -i` on fixtures that import nothing,
-so the toolchain is needed but no build), the private scratch
+classify; end to end through `lean -i` on fixtures that import nothing:
+`lean` must be on PATH, or those checks FAIL, but no build is needed), the private scratch
 copies (copy_private, copy_file), sharding (shard_of), the scope of
 the mutations (trusted) and that every hunk applies (hunk_errors). Prints one PASS/FAIL line per
 test; exits non-zero if any fails.
@@ -138,6 +138,15 @@ try:
     #     holding the forms the line heuristic misread (#410, #417), and
     #     its messages' positions fall in the right ranges. Needs the
     #     toolchain, no build (the fixtures import nothing).
+    have_lean = shutil.which("lean") is not None
+    check("end to end: `lean` is on PATH (these tests run the pinned toolchain through elan, no build; "
+          "without it they fail)", have_lean)
+
+    def lean_run(args):
+        if not have_lean:
+            return subprocess.CompletedProcess(args, 127, "", "lean not on PATH")
+        return subprocess.run(["lean"] + args, cwd=ROOT, capture_output=True, text=True, env=lenv)
+
     e2e = os.path.join(work, "e2e")
     os.makedirs(os.path.join(e2e, "T"))
     fixture = (
@@ -171,8 +180,7 @@ try:
     il = mc.ilean_path(e2e, "T/E.lean")
     os.makedirs(os.path.dirname(il))
     lenv = dict(os.environ, TMPDIR=work)  # lean leaves a file in TMPDIR per run
-    p = subprocess.run(["lean", "-R", e2e, "-i", il, os.path.join(e2e, "T", "E.lean")], cwd=ROOT,
-                       capture_output=True, text=True, env=lenv)
+    p = lean_run(["-R", e2e, "-i", il, os.path.join(e2e, "T", "E.lean")])
     check("end to end: lean writes the fixture's ilean", p.returncode == 0 and os.path.exists(il))
     want = {"S": ((1, 0), (4, 18)), "S2": ((5, 0), (8, 7)), "f": ((9, 0), (12, 23)),
             "t3": ((13, 0), (13, 28)), "t4": ((13, 29), (13, 57)), "s5": ((14, 0), (15, 1)),
@@ -191,7 +199,7 @@ try:
               .replace("theorem t15 : True := trivial", "theorem t15 : (2 : Nat) = 3 := rfl"))
     with open(os.path.join(e2e, "Bad.lean"), "w", encoding="utf-8") as f:
         f.write(badsrc)
-    q = subprocess.run(["lean", os.path.join(e2e, "Bad.lean")], cwd=ROOT, capture_output=True, text=True, env=lenv)
+    q = lean_run([os.path.join(e2e, "Bad.lean")])
     out = "".join(f"error: T/E.lean:{g.group(1)}:{g.group(2)}: x\n" for g in
                   (re.match(r".*?Bad\.lean:(\d+):(\d+): error", ln) for ln in q.stdout.split("\n")) if g)
     check("end to end: the erroneous copy has errors on lines 15 and 25",
@@ -209,8 +217,7 @@ try:
                 "coinductive m7 : Prop where\n  | mk : m7 → m7\n"
                 "def m8 (n : Nat) : Nat := if h : n = 0 then 0 else m8 (n - 1)\n  decreasing_by omega\n")
     il = mc.ilean_path(e2e, "T/M.lean")
-    p = subprocess.run(["lean", "-R", e2e, "-i", il, os.path.join(e2e, "T", "M.lean")], cwd=ROOT,
-                       capture_output=True, text=True, env=lenv)
+    p = lean_run(["-R", e2e, "-i", il, os.path.join(e2e, "T", "M.lean")])
     want = {"m1": ((3, 0), (3, 35)), "m2": ((5, 0), (5, 28)), "m3": ((7, 0), (7, 29)), "m4": ((8, 0), (8, 40)),
             "m5": ((9, 0), (10, 5)), "m6": ((11, 0), (11, 32)), "m7": ((12, 0), (13, 16)), "m8": ((14, 0), (15, 21))}
     for n, label in [("m1", "`public theorem`"), ("m2", "a theorem in a `public section`"),

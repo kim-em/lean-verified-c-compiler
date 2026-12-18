@@ -133,7 +133,9 @@ heads: `public`, `meta`, `class inductive`, `class abbrev`,
 `coinductive`, a doc comment on the line, `decreasing_by`),
 with Lean's messages for a copy of it with errors placed after another
 declaration's end on the same line; and the private copies (a
-symlinked `.lake/build`, a dangling symlink).
+symlinked `.lake/build`, a dangling symlink). The end-to-end checks need
+`lean` on PATH (the pinned toolchain through elan; no build): without
+it they FAIL, with a message saying so, rather than being skipped.
 
 Before the mutations, the unmutated copy must build every test module
 (`BASELINE`). The working tree is never modified. `--full` also runs a
