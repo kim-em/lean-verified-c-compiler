@@ -133,18 +133,34 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
     | .error e => return .error e
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  -- The one profile there is (`C.Profile.base`): every accepted flag
-  -- selects it (`Codegen.profile`), so the standalone check needs no
-  -- record of the flags; the unit record carries the profile once it
-  -- has a second value.
-  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base
+  -- The profile of the options (`Codegen.profile`): the edition of
+  -- their `-std=`, and choices that have one value each, which every
+  -- accepted flag selects, so the standalone check derives the semantic
+  -- profile from the dialect alone. The unit it reconstructs still
+  -- depends on the preprocessing flags (`-D`, `-U`, `-I`, ...) and the
+  -- PIE level (`pieMacros`), which it must be given as at the compile.
+  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) o.cProfile
       o.pieLevel p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
-pipeline, with the driver options `o` (`compileCSrc`), or say why it
-cannot be. -/
-def compileC (path : String) (o : Options := {}) : IO (Except String Backend.X64.Obj) :=
-  return (← compileCSrc path o).map (·.2)
+pipeline, with the driver options `o` (`frontendOptions`,
+`frontendSlice`, then `emitText`, as `compileCSrc` but for its text): on
+success, the object and its assembly text as `emitText` returns it,
+which the driver emits before the unit record's note (issue #110);
+otherwise why it cannot be. It is the text to which `-S` and `-c`
+append the note, before `-S` writes it and `-c` assembles it, for a compile of the one
+unit with the options `o`, and the unit's own tag, not one `uniqueTag`
+gives a repeated input (Codex round 9 on PR #206), for the same
+elaborated program: each command elaborates the file afresh, so a unit
+whose text depends on the translation (`__TIME__`, C17 6.10.8.1p1) can
+differ between two (Codex round 45 on PR #206). -/
+def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X64.Obj × String)) := do
+  let fo ← match frontendOptions o with
+    | .ok fo => pure fo
+    | .error e => return .error e
+  match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
+  | .error e => return .error e
+  | .ok p => return emitText path (uniqueTag [] (← canonical path)) o.cProfile o.pieLevel p
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 
@@ -196,6 +212,22 @@ def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Re
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
          noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
+/-- Write `bytes` to the file `path` (created, or truncated), flushed
+before it returns, so that a write the file system refuses only at the
+flush (a full device, a quota: `-o /dev/full`) is an error, not a short
+file reported as written: `IO.FS.writeBinFile` leaves the flush to the
+handle's finaliser, which drops its result (#385, a2). -/
+def writeFileChecked (path : String) (bytes : ByteArray) : IO Unit :=
+  IO.FS.withFile path .write fun h => do h.write bytes; h.flush
+
+/-- `bytes` written to standard output and flushed, so that a write error
+(`>/dev/full`) fails the command, as `writeFileChecked` does for a file
+(#442's first review). -/
+def writeStdoutChecked (bytes : ByteArray) : IO Unit := do
+  let h ← IO.getStdout
+  h.write bytes
+  h.flush
+
 /-- `s` quoted for the POSIX shell. -/
 def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
 
@@ -213,20 +245,101 @@ replay elaborates), with `replayClearedEnv`
 cleared. It runs in the directory the replay has entered
 (`withRecordedCwd`, which says why that is the recorded one), which it
 inherits, so that the probe runs where the built-in preprocessor reads
-the source (no second entry by path). -/
-def replayCppScript (cc : String) : String :=
+the source (no second entry by path). With `path`, the caller's `PATH`
+made absolute (`callerPathAbs`), it sets that `PATH`, so that what `cc`
+runs by name (a wrapper's companion beside it on a relative entry) is
+found as it was from the caller's directory (#442's fourth review), but
+for an entry beginning with `~`, kept for bash's reading of it
+(`absPathEntries`; docs/DRIVER.md states the limits). -/
+def replayCppScript (cc : String) (path : Option String := none) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
+    (match path with | some p => s!"PATH={shQuote p}\nexport PATH\n" | none => "") ++
     s!"exec {shQuote cc} \"$@\"\n"
+
+/-- The caller's `PATH`, each relative entry (an empty one, the current
+directory, too) made absolute against `base`, the caller's directory or
+an alias of it, which has no `:` (`callerPathAbs` makes sure). An entry
+beginning with `~` is kept: bash reads `~/bin` as the home directory's,
+from any directory, where a prefix would change it (#442's eighth
+review; its other forms, `~+` and `~-`, are among the documented limits,
+docs/DRIVER.md). -/
+def absPathEntries (path : String) (base : String) : String :=
+  ":".intercalate (path.splitOn ":" |>.map fun d =>
+    if d.startsWith "/" || d.startsWith "~" then d
+    else if d.isEmpty then base else (System.FilePath.mk base / d).toString)
+
+/-- `absPathEntries` of the caller's `PATH` for the replay, written in its
+private directory `dir`. A caller's directory with a `:`, which no `PATH`
+entry can hold, is named through a symbolic link `dir/caller` to it
+(#442's fifth review); a `dir` with a `:` itself then fails. -/
+def callerPathAbs (dir : String) : IO (Option String) := do
+  let some p ← IO.getEnv "PATH" | return none
+  let cwd := (← IO.currentDir).toString
+  let relative := (p.splitOn ":").any fun d => !d.startsWith "/" && !d.startsWith "~"
+  if !relative || !cwd.contains ':' then return some (absPathEntries p cwd)
+  if dir.contains ':' then
+    throw (IO.userError s!"the caller's directory {cwd} has a ':', which a PATH entry cannot hold, and so does the replay's scratch directory {dir}; set TMPDIR to a directory without one")
+  let link := dir ++ "/caller"
+  let r ← IO.Process.output { cmd := "/bin/ln", args := #["-s", "--", cwd, link] }
+  if r.exitCode != 0 then throw (IO.userError s!"{link}: {r.stderr.trimAscii}")
+  return some (absPathEntries p link)
+
+/-- The files the Lean runtime's process launcher (libuv's, an
+`execvp`-like search) would try for the name `cc` (no `/`) on the search
+path `path`, in order: each entry joined with `cc`, an empty entry the
+current directory (`.`), and an unset `PATH` libuv's default
+`/usr/bin:/bin` (not glibc `execvp`'s; #442's third review). -/
+def hostCCCandidates (path : Option String) (cc : String) : List String :=
+  (path.getD "/usr/bin:/bin").splitOn ":" |>.map fun d =>
+    (System.FilePath.mk (if d.isEmpty then "." else d) / cc).toString
+
+/-- The host compiler `cc` as the driver's own launch of it finds it,
+made absolute: the replay runs it after entering the recorded directory
+(`withRecordedCwd`), where a relative `PATH` entry (`PATH=tools/bin:$PATH`)
+would name another directory (#385, a1). The search models the Lean
+runtime's launcher (libuv's) in `hostCCCandidates`, here rather than by a
+shell, whose functions, builtins and default `PATH` differ (#442's second
+review): a name with a `/` is not searched for (a relative one is
+anchored to the caller's directory); otherwise the first
+candidate that is a regular file the caller may execute, checked before
+the replay. That is the launcher's choice but for a candidate it cannot
+run though it is one (a script whose interpreter is missing, which the
+launcher passes over): the replay takes it and then fails. A name not found fails here, before the recorded directory
+is entered, where the same search could find another compiler (#442's
+first review). -/
+def resolveHostCC (cc : String) : IO String := do
+  let cwd ← IO.currentDir
+  let abs (p : String) : String := if p.startsWith "/" then p else (cwd / p).toString
+  if cc.contains '/' then return abs cc
+  let cands := hostCCCandidates (← IO.getEnv "PATH") cc
+  -- The first candidate that is a regular file with execute permission,
+  -- printed as it is (a newline in it kept), by a shell given no
+  -- environment, so that no exported function stands for `[` or
+  -- `printf` (#442's third review).
+  let script := "for f do if [ -f \"$f\" ] && [ -x \"$f\" ]; then printf '%s' \"$f\"; exit 0; fi; done; exit 1"
+  let r ← IO.Process.output { cmd := "/usr/bin/env", args := #["-i", "/bin/sh", "-c", script, "sh"] ++ cands.toArray }
+  if r.exitCode != 0 || r.stdout.isEmpty then
+    throw (IO.userError s!"the host compiler '{cc}' is not found on PATH from {cwd}")
+  -- Spelled as the search found it: an absolute candidate is kept as it
+  -- is, so a wrapper that reads its own `$0` sees the launch's (an
+  -- absolute path that depends on the current directory, such as
+  -- `/proc/self/cwd/tools`, is outside the threat model; #442's seventh
+  -- review).
+  return abs r.stdout
+/-- The driver options of the record `r`: its preprocessor arguments, its
+dialect (and so the edition of its profile, `Options.withStd`), `-w`
+and its PIE level. -/
+def replayDriverOptions (r : UnitRecord.Record) : Options :=
+  ({ cppArgs := r.cppArgs.toArray,
+     cppFlags := if r.noWarnings then #["-w"] else #[],
+     codegen := { pie := some r.pie } } : Options).withStd (if r.std.isEmpty then none else some r.std)
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
 frontend's allowlist), or why they are not ones it takes. Nothing of a
 record reaches a subprocess but through these (PR 61's second review). -/
 def replayOptions (r : UnitRecord.Record) : Except String LeanCFrontend.Options :=
-  frontendOptions { cppArgs := r.cppArgs.toArray,
-                    std := if r.std.isEmpty then none else some r.std,
-                    cppFlags := if r.noWarnings then #["-w"] else #[],
-                    codegen := { pie := some r.pie } }
+  frontendOptions (replayDriverOptions r)
 
 /-- Run `act` with `CPATH` and `C_INCLUDE_PATH` (`includePathVars`) set as
 the record `r` has them (unset when empty), which the frontend's probe
@@ -325,7 +438,14 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
   try
     -- Named as the compiler it runs, which the frontend's diagnostics name.
     let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
-    IO.FS.writeFile script (replayCppScript fo.hostCC)
+    -- Found from the caller's directory, before the replay leaves it; a
+    -- failure is the replay's, which its caller names with the unit and
+    -- the image (#442's eleventh review).
+    let found : IO (String × Option String) := do return (← resolveHostCC fo.hostCC, ← callerPathAbs dir)
+    let (cc, path) ← match ← found.toBaseIO with
+      | .ok v => pure v
+      | .error e => return .error (toString e)
+    writeFileChecked script (replayCppScript cc path).toUTF8
     IO.setAccessRights script { user := { read := true, write := true, execution := true } }
     withRecordedCwd r (withRecordedSearchPaths r (k { fo with hostCC := script }))
   finally
@@ -354,8 +474,8 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
     | .error e => return .error e
     | .ok p =>
-      -- The one profile there is (as `compileCSrc`).
-      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base r.pie p).map fun ob =>
+      -- The profile of its dialect (as `compileCSrc`).
+      return (compileProgram r.path r.tag (replayDriverOptions r).cProfile r.pie p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The refusal of the image `out` for the recorded unit `d` whose

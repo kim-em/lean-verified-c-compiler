@@ -341,7 +341,7 @@ end SF
 
 open SF in
 /-- **The facts of the first slice, of units that lower.** -/
-theorem sliceFacts_setting {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .ok us) :
+theorem sliceFacts_setting {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hl : ps.mapM lower = .ok us) :
     DefsOK ps ∧ RetsOK ps ∧ ObjsPos ps := by
   refine ⟨fun u sym P d body fn hP hd hf => ?_, retsOKAt false ps, fun u sym d body hd => ?_⟩
   · obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
@@ -379,7 +379,7 @@ theorem unitsOf_get {L : C.Linked} {s : C.Sym} {u : Nat} {P : Program} (h : (u, 
     cases he
     exact List.mem_zipIdx_iff_getElem?.1 hm
 
-theorem objDef_pos {ps : List Program} (ht : ∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) {s : C.Sym}
+theorem objDef_pos {ps : List Program} [Profiles ps] (ht : ∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) {s : C.Sym}
     {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ (srcL ps).objDefs s) {n : Nat}
     (hn : C.objSize Target.x86_64_linux ((srcL ps).comps u) g.type.ty = some n) : 0 < n := by
   unfold C.Linked.objDefs at hd
@@ -398,7 +398,7 @@ theorem objDef_pos {ps : List Program} (ht : ∀ p ∈ ps, Frontend.Typed p ∧ 
 /-- **The objects of a startup memory have positive sizes**: the units'
 (`Typed`), the environment's external objects and its own static
 storage (`InitMem`, C17 6.2.6.1p2). -/
-theorem objPos_init {ps : List Program} {us : List Lc.Unit} {m₀ : C.Mem} (hl : ps.mapM lower = .ok us)
+theorem objPos_init {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem} (hl : ps.mapM lower = .ok us)
     (ht : ∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p)
     (hm : C.InitMem (srcL ps) m₀) : CStep.ObjPos m₀ := by
   intro b blk hb _ hob

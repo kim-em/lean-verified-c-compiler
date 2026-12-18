@@ -1165,8 +1165,6 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   cases hsr₁ with
   | pending ha₁ hs₁ =>
   rename_i args hist a stk'
-  have hc : (E.contract fname).allowed log args hist (.extRet r ops) :=
-    Classical.byContradiction fun hc => hv ⟨hsh, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
   have key : ∃ m₂ v, Cfg.OfAbiRet m₁ ret r m₂ v ∧ m₂.blocks = m₁.blocks ∧ MemInv ta₁ m₂ f' ∧
       TempsRel ta₁ m₂ (a.setDst dst v).temps temps := by
     cases ret <;> cases r <;> simp only [ofAbiRet, reduceCtorEq, Option.some.injEq, Option.map_eq_some_iff] at hres
@@ -1189,7 +1187,7 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
         · cases hset
   obtain ⟨m₂, v, hOf, hb₂, hI₂, hTR⟩ := key
   have hs : Step instrSem gs E log (.wait (.pending fname args hist ret dst rest term a :: stk') m)
-      (some (.extRet r ops)) (.run rest term (a.setDst dst v) stk' m₂) := .extRet hc hops hOf
+      (some (.extRet r ops)) (.run rest term (a.setDst dst v) stk' m₂) := .extRet hops hOf
   have he₂ : MemExt ta₁ ta₁ m₁ m₂ := MemExt.ofBlocks hb₂
   have hk₂ : Kept m₁ m₂ := Kept.ofBlocks hb₂
   have hg := hI.geo.2
@@ -1433,11 +1431,9 @@ theorem envStep_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotE
   cases hsr₁ with
   | pending ha₁ hs₁ =>
   rename_i args hist a stk'
-  have hc : (E.contract fname).allowed log args hist (.envStep ops) :=
-    Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, .inr hc⟩)
   have hs : Step instrSem gs E log (.wait (.pending fname args hist ret dst rest term a :: stk') m)
       (some (.envStep ops)) (.wait (.pending fname args (hist ++ [.envStep ops]) ret dst rest term a :: stk') m₁) :=
-    .envStep hc hops
+    .envStep hops
   refine .inr ⟨_, .inr (.inr ⟨ta₁, ?_⟩), plus1 hs⟩
   exact
     { reach := reach_step hI.reach hs

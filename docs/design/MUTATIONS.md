@@ -76,7 +76,10 @@ replaces a short distinctive piece of text in one definition, runs
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below);
 * `NOSPAN`: the named test's span cannot be determined (see below;
-  normally refused as a setup error before any mutant runs).
+  normally refused as a setup error before any mutant runs);
+* `NOTEST`: the file cannot be read, or a scan of it that completes
+  finds the named test declared nowhere (a scan that refuses first
+  gives `NOSPAN`; likewise normally a setup error).
 
 The copies share no file with the working tree or with each other: the
 baseline copy and every mutant's copy of it are made with every symlink
@@ -100,8 +103,9 @@ commands, so two kinds of line end a span:
 
 * a line in column 0 that is not a continuation of the declaration (a `|`
   match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
-  clause, `with`, `by`, `:=`, a closing bracket, a `--` comment or a
-  plain `/-` comment). Any other column-0 line starts a command
+  clause (see below), `with`, `by`, `:=`, a closing bracket, a `--`
+  comment or a plain `/-` comment). Any other column-0 line, a
+  `deriving` line aside (it has its own rule, below), starts a command
   (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
   `set_option`, a modifier, `macro`, ...), so no list of commands is
   needed there (twenty-first review; before it, a list of commands missed
@@ -110,7 +114,7 @@ commands, so two kinds of line end a span:
   modifiers, is a keyword that only starts a command: `theorem`, `def`,
   `opaque`, `axiom`, `instance`, `example`, `structure`, `namespace`,
   `section`, `end`, `mutual`, `variable`, `universe`, `attribute`,
-  `macro`, `syntax`, `notation`, `elab`, `deriving instance`, ...
+  `macro`, `syntax`, `notation`, `elab`, ...
   (`COMMAND` in the script). No term, tactic or clause of a declaration
   starts with one (twenty-second review: an indented `opaque` after the
   named theorem used to stay in its span, so an error there was
@@ -146,9 +150,94 @@ as if that token began the line: in column 0 if the line where the
 comments began does, indented otherwise. So `/- note -/ opaque other`
 ends the span (twenty-third review: before it, such a line was read as a
 comment, a continuation, and an error in `other` was `KILLED`); a line
-that is only comments continues it. A span that runs into a block
-comment (or string) never closed by the end of the file has no
-determinable end and is refused like an ambiguous line.
+that is only comments continues it.
+
+Four forms are refused rather than lexed (#411; no test file uses
+any). If a file holds one anywhere, every span in it is refused, naming
+the form and its line:
+
+* a raw string literal: an `r"`, `r#"`, ... outside comments and strings
+  as the quote toggling reads them, whatever precedes the `r` (so an
+  identifier ending in `r` directly before a string is refused too), or
+  the text `r#"`, `r##"`, ... anywhere, comments and strings included
+  (the error names the text found). A hashless `r"` inside a string
+  (`"+r"`, an asm constraint), outside an interpolation's `{...}`, is
+  text to the toggling and is not detected;
+* a block comment still open at the end of the line where it opened, if
+  a token comes before it on that line (`trivial /- note` followed by
+  `-/ theorem u`) or the line began inside a comment or a string (at
+  any depth: an inner `/-` in a comment counts). The line-based scan
+  would not see a command after it, or would take a constructor named
+  after a keyword for one. Outside a block comment, a doc comment's
+  opener `/--` or `/-!` is three characters (`/--/` does not close
+  itself); inside one, `/--/` is a nested `/-` and its closer, as in
+  Lean. A leading comment,
+  alone on its lines, is judged as above;
+* a `'"'` (or `'\"'`) after anything but a space, an opening bracket (`(`, `[`, `{`,
+  `⟨`), a comma, a semicolon or `=`: it is a
+  character literal after a prefix operator or notation (`!'"'`,
+  `²'"'`) but an identifier's apostrophe before a string after an
+  identifier (`get!'`, `f℀'`, `x'`), and the toggling cannot tell
+  which, so a string may be misplaced;
+* a `/-`, `--`, `r#`, a `'"'` or `'\"'`, or an `r"` after no identifier character, inside
+  the `{...}` of an interpolated string (opened by `s!"`, `m!"`, ...),
+  as the toggling reads it (a conservative text trigger, best effort:
+  #417 lists the interpolation forms it misses): there (`s!"{1 /- note "`) that text opens a
+  comment or a raw string, or holds a quote, which the toggling takes for string text, so
+  a quote in it would be misread. An ordinary string holding C code
+  (`"{ n--; }"`) is no interpolation and is not refused.
+
+A line beginning with `deriving`, in column 0 or indented, is judged
+alone: `deriving instance` and `deriving noncomputable instance`, with
+only spaces between the words, are commands and end the span. A
+clause `deriving C, ...` continues it in column 0 and is refused when
+indented, both as on main. The rule decides the `deriving` line only:
+the lines after it are judged by the rules above, as on main (so a
+class list continued on an indented line continues the span if that
+line passes the usual continuation checks, and one continued in
+column 0, `deriving Repr,` then `BEq`, ends it there).
+A column-0 identifier such as `deriving.x` or `deriving'` continues the
+span, as before; a non-ASCII character next to `deriving` or
+`deriving instance` (`deriving℀`, `derivingα`, `deriving§`,
+`deriving instanceα`) may continue an identifier and is refused.
+Any other spelling (a comment, a line break or whitespace other than
+spaces after `deriving` or `noncomputable`) is refused. This rule
+comes before the column-0 rule above: a column-0 `deriving` line that it
+refuses is not taken for a command.
+
+Strings are lexed as by main's parser: outside a recognised character
+literal (`'"'` after a space or bracket), a quote opens one and the next
+unescaped quote closes it, whatever introduces it (`s!"..."` included;
+its `{...}` terms are not lexed). That toggling misplaces text in an
+escaped identifier `«...»`, in an interpolation's `{...}`, in a
+syntax quotation `` `(...) `` and in a `raw⟦...⟧` term, where the `deriving` rules could act on
+text; and a file may declare syntax that makes a command's spelling a
+term (a notation `deriving noncomputable instance ...`, a
+`@[term_parser]`). So main's parser before #411, kept verbatim in the
+script (`_main_decl_span_lines`) and run on the same lines (Lean's: see
+below), referees the files the whole-file refusals above leave (they
+are checked first, so a raw string refuses a file that also declares a
+name twice). Its refusal of a duplicate declaration always stands. In a file that holds a `«`, a `` `( `` or a
+`⟦` (anywhere, comments included), a `{` inside an ordinary string as the
+toggling reads it (not in a comment), or a word that declares syntax
+(`notation`, `infix`, `prefix`, `postfix`, `syntax`, `macro`, `elab`,
+`declare_syntax_cat`, an attribute such as `term_parser` or
+`command_elab`, `run_cmd`, `run_elab`, `run_meta`, `run_tac`, `#eval`,
+`parserExtension` or `Parser`, which may register syntax; anywhere,
+with no left boundary: comments, qualified names (`Lean.Parser.node`)
+and a word glued to a literal (`0notation`) included), a span other
+than main's is refused. So the `deriving` rules give a span of their
+own only in files the toggling reads as Lean does, with Lean's own
+syntax; elsewhere the result is main's or a refusal. Syntax a file
+imports is not seen: no module of the repository declares a notation
+spelled like a command.
+
+Lines are counted as Lean counts them, by both parsers: a line ends at
+LF (CRLF is one break), not at a lone CR inside a string.
+
+A span that runs into a block comment (or string) never closed by the
+end of the file has no determinable end and is refused like an
+ambiguous line.
 
 An indented line that may start either a command or a part of the
 declaration (`open ... in` and `set_option ... in`, which are also
@@ -156,9 +245,11 @@ tactics and terms; a `/--` or `/-!` comment, `@[...]` or a modifier
 alone, which may begin a structure field; a `#` command such as
 `#guard`, which may also be a tactic) is not guessed at: if one occurs
 inside a named test's span, or the test's name is declared more than
-once or not at all, the script refuses to run (setup error, exit 2,
+once or not at all, or the span check finds its file missing,
+unreadable or not UTF-8, the script refuses to run (setup error, exit 2,
 before any mutant is built), and a mutant's classification reports
-`NOSPAN`. The test files are written so that this does not happen (none
+`NOSPAN` (`NOTEST` for a file that cannot be read, or a completed scan
+that finds the name nowhere). The test files are written so that this does not happen (none
 of the current named tests needs it). An error in the following
 declaration, whatever it is, is thus never attributed to the named test.
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the span
@@ -171,7 +262,9 @@ commands such as `register_option`, `declare_syntax_cat`, `add_decl_doc`,
 `initialize`, `builtin_initialize`, `run_cmd` and `#check`, also with a
 comment delimiter or other non-identifier character written directly
 after the word (`run_cmd/- c -/`, `run_cmd-- c`), and the
-tactic, term and identifier lines that continue a span) and the private copies (a symlinked `.lake/build`, a
+tactic, term and identifier lines that continue a span; the refused
+forms, the referee against main's parser, the `deriving` command
+spellings, Lean's line counting and an unreadable named-test file) and the private copies (a symlinked `.lake/build`, a
 dangling symlink).
 
 Before the mutations, the unmutated copy must build every test module
@@ -912,6 +1005,19 @@ With the milestone-3 branches together on `main`'s semantics (Kraken
 230 s). The span rules needed `truth`, `subobject`, `check`, `c` and `m`
 in `CONT_WORDS` (identifiers that begin continuation lines of the new
 tests; none is a command).
+
+#### The signed left shift (#451)
+
+Added with GCC's two's-complement signed `<<` (docs/C-SEMANTICS.md,
+c17-137), after the compiler's proofs came to use `intArith`. Each is
+killed by `shift_signed_gcc` in `VerifiedCC/C/SemTestsInts.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-shl-signed-checked` | C/Value | intArith: a signed left shift whose product is not representable is undefined (checkS, not GCC's two's complement) | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-signed-negative` | C/Value | intArith: a signed left shift of a negative value is undefined | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-signed-unreduced` | C/Value | intArith: a signed left shift is not reduced into the type's range | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-negative-count` | C/Value | intArith: a left shift by a negative amount is defined | C/SemTestsInts `shift_signed_gcc` | not measured |
 
 ### PR 10 review 1, C semantics
 
@@ -1745,7 +1851,7 @@ corrupted gcc-linked images (not measured as mutation kills).
 | `elf-dyn-meta` | Elf | dynMeta: `.dynsym` part of the program | ElfTests `dyn_meta` | not measured |
 | `elf-dyn-versioned` | Elf | versionedDynName: at any address | ElfTests `dyn_meta` | not measured |
 | `img-dyn-reloc` | ImageCheck | dynamicProblems: a relocation field in our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
-| `img-dyn-export` | ImageCheck | dynamicProblems: a dynamic symbol in our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
+| `img-dyn-export` | ImageCheck | dynamicProblems: a dynamic symbol in our pieces | ImageTests `shared_dyn_export` | ElfTests `dyn_problems`, tests/link-image.sh (not measured) |
 | `img-dyn-relro` | ImageCheck | dynamicProblems: RELRO over our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
 
 ## PR 21, round 6
@@ -2872,6 +2978,8 @@ both were run once, each killed in `cplx_part_update_touches`.
 After merging #173, `cx-scalar`'s hunk follows `IsScalar` to the
 definition now after it (`arrayBase`); rerun once, killed in
 `slice_convs`.
+After PR #441 (issue #418) removed `arrayBase`, the hunk follows
+`IsScalar` to `runtimeArray`, now after it.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3846,7 +3954,7 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 
 ## Arrays of arrays in the C semantics (semantics first)
 
-`objSize`, `objAlign`, `arrayBase` (`ptrAlign`) (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
+`objSize`, `objAlign`, `rowAlign` (`ptrAlign`) (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
 `subobject`, `holdsComp` (`C/Step.lean`) and `constObj`
 (`C/Program.lean`) through arrays of arrays at any depth, checked by
 `C/SemTestsMultidim.lean`. The intake still refuses arrays of arrays,
@@ -3860,7 +3968,7 @@ also as members on an initialiser's path (`Slice.rowsOnPath`).
 | `md-subobject-elem` | C/Subobject | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
 | `md-constobj-depth` | C/Program | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
 | `md-slice-rows` | Frontend/Slice | rowsOnPath: an initialiser through a member array of arrays is in the intake | tests/lean/StructsTests `comp_init_rows` | |
-| `md-ptralign-depth` | C/Value | ptrAlign: a pointer to an array of arrays asks no alignment | C/SemTestsMultidim `cast_mat_ptr_align` | |
+| `md-ptralign-depth` | C/Value | rowAlign (for ptrAlign and arrayExtent): an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a conversion to a pointer to one (`int (*)[2][3]`) and at the decay of an array whose element is one (`int[2][2][3]`; `arrayExtent` of `int[2][3]` asks `rowAlign` of `int[3]`, unchanged) | C/SemTestsMultidim `cast_mat_ptr_align` | |
 | `md-slice-rows-elem` | Frontend/Slice | rowsOnPath: a path through an element of an array of structures is not followed | tests/lean/StructsTests `comp_init_rows` | |
 | `md-holdscomp-depth` | C/Subobject | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |
 
@@ -4067,9 +4175,8 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-extent-valign` | C/Expr | arrayExtent: an array of variable or unknown length asks only its element's own alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
 | `vla-rowsize` | C/Expr | rowSize: an array of fixed rows has no static size, so it asks one byte | VerifiedCC/C/SemTestsVla `fixed_rows_extent` | not measured |
 | `vla-extent-fixalign` | C/Expr | arrayExtent: an array of statically sized rows asks only the row's own alignment | VerifiedCC/C/SemTestsVla `fixed_rows_extent` | not measured |
-| `vla-ptralign` | C/Value | ptrAlign: a pointer to a VLA type asks only alignOf of its innermost element, without the frontend's layout (long double) | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
-| `vla-runtimearray` | C/Value | runtimeArray: only the outermost length counts | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
-| `vla-inneralign` | C/Value | innerAlign: the alignment of the outermost element only | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-runtimearray` | C/Value | runtimeArray: only the outermost length counts | VerifiedCC/C/SemTestsVla `vla_decay_incomplete_rows` | not measured |
+| `vla-rowalign-outer` | C/Value | rowAlign: the immediate element's scalarAlign, 1 without one (no recursion, no frontend layout) | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
 | `vla-alloc-sizeok` | C/Step | Step.vlaAllocV: a wrapped or too large size is allocated | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_no_alloc` | not measured |
 | `vla-alloc-ub-size` | C/Step | Step.vlaAllocUB: a wrapped size is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
 | `vla-sizeok-exact` | C/Step | VlaSizeOk: the computed size need not be the exact size | VerifiedCC/C/SemTestsVla `vla_size_exact` | not measured |
@@ -4079,10 +4186,9 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-boundval` | C/Expr | boundVal: only the low four bytes of the bound are read | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
 | `vla-decay-min` | C/Expr | decayExtent: an exact size of 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_decay_zero_size_one_byte` | not measured |
 | `vla-decay-exact` | C/Expr | decayExtent: a VLA designator asks only one row, not its exact size | VerifiedCC/C/SemTestsVla `vla_decay_short_no_step` | not measured |
-| `vla-rowalign-quals` | C/Expr | rowAlign: an aligned typedef of a nested element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-rowalign-quals` | C/Value | rowAlign: an aligned typedef of a nested element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-extent-quals` | C/Expr | arrayExtent: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
-| `vla-inneralign-quals` | C/Value | innerAlign: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
-| `vla-ptralign-quals` | C/Value | ptrAlign: an aligned typedef of the VLA type itself is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-ptralign-quals` | C/Value | ptrAlign: an aligned typedef of the pointee type itself is not asked (also of a VLA type) | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-ret-stmtexpr-refused` | Frontend/Slice | Slice: a `return` with a statement expression in a VLA's scope is not refused for itself | tests/lean/IntakeTests `vla_ret_stmt_expr_rejected` | not measured |
 | `vla-anynode-complit` | Frontend/Slice | Slice.Expr.anyNode: a compound literal's initialiser is not searched | tests/lean/IntakeTests `vla_ret_stmt_expr_rejected` | not measured |
 | `vla-ptrdiff-fixed-refused` | Frontend/Slice | Slice: a fixed-stride pointer subtraction with a variably modified pointee is not refused as `slice.vla` | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
@@ -4119,10 +4225,9 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-decay-rows` | C/Expr | decayExtent: an array of unknown length of VLA rows asks one byte, not one row | VerifiedCC/C/SemTestsVla `vla_decay_incomplete_rows` | not measured |
 | `vla-extent-zero-rows` | C/Expr | arrayExtent: an array of unknown length of rows of size 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `incomplete_zero_rows_extent` | not measured |
 | `vla-ptrdiff-stride` | C/Expr | Red.vmPtrDiff: a stride of 0 is not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_diff_zero_stride_ub` | not measured |
-| `vla-inneralign-layout` | C/Value | innerAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
 | `vla-rowsize-enum` | C/Expr | rowSize: the frontend's layout without the unit's enumeration table | VerifiedCC/C/SemTestsVla `vla_enum_rows_extent` | not measured |
 | `vla-rowsize-layout` | C/Expr | rowSize: an element the slice has no values of has no size, so its rows ask one byte | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
-| `vla-rowalign-layout` | C/Expr | rowAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-rowalign-layout` | C/Value | rowAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
 | `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
 | `vla-exact-layout` | C/Expr | vlaExact: the innermost element is sized by the slice's scalars only, not the frontend's layout | VerifiedCC/C/SemTestsVla `vla_alloc_long_double_wrapped_ub` | not measured |
 | `vla-const-depth` | C/Vla | vlaConst: only the outermost element type's const counts | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
@@ -4202,12 +4307,12 @@ All 57, and those four, were run once locally: 61 KILLED.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m6-df1-pie` | Target/Elf | dynamicErrors: an ET_DYN without DF_1_PIE (a shared library) is read as a PIE | Target/ElfTests `pie_reader` | |
+| `m6-df1-pie` | Target/Elf | dynamicErrors: an ET_DYN with a program interpreter but without DF_1_PIE is read as a PIE | Target/ElfTests `pie_reader` | |
 | `m6-relative-nonpie` | Target/Elf | dynRelocErrors: R_X86_64_RELATIVE is allowed in a non-PIE | Target/ElfTests `pie_reader` | |
 | `m6-relative-sym` | Target/Elf | dynRelocErrors: R_X86_64_RELATIVE may name a symbol | Target/ElfTests `pie_reader` | |
 | `m6-relacount` | Target/Elf | relaCountOk: DT_RELACOUNT may count entries that are not R_X86_64_RELATIVE | Target/ElfTests `pie_relacount` | |
 | `m6-relacount-once` | Target/Elf | readTags: DT_RELACOUNT may occur more than once | Target/ElfTests `pie_loader` | |
-| `m6-static-pie` | Target/Elf | toRawImage: an ET_DYN without a program interpreter (a static PIE) is read | Target/ElfTests `pie_static` | |
+| `m6-static-pie` | Target/Elf | toRawImage: a static PIE (DF_1_PIE, no program interpreter) passes its own early refusal (the test's file is then refused by pieLayoutErrors: the test asserts the early diagnostic's precedence) | Target/ElfTests `pie_static` | |
 | `m6-vaddr0` | Target/Elf | pieLayoutErrors: a PIE's first loadable segment may be at a nonzero p_vaddr (a negative bias) | Target/ElfTests `pie_static` | |
 | `m6-pie-span` | Target/Elf | pieLayoutErrors: a PIE's loadable segment may end past pieSpan (beyond what the kernel's PIE base leaves room for) | Target/ElfTests `pie_span` | |
 | `m6-pie-align` | Target/Elf | pieLayoutErrors: a PIE may ask a loadAlign above pieAlignMax (which may round the kernel's base to 0) | Target/ElfTests `pie_span` | |
@@ -4249,9 +4354,9 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-rel-width` | Target/ImageCheck | relativeProblems: an address word of ours may be narrower than 8 bytes | Target/ElfTests `pie_relative` | Target/PieTransfer/Data (the transfer) |
 | `m6-rel-overlap` | Target/ImageCheck | relativeProblems: only the bias relocations at our address word count, not those meeting it | Target/ElfTests `pie_relative` | |
 | `m6-rel-elsewhere` | Target/ImageCheck | relativeProblems: a bias relocation may meet our pieces off our address words | Target/ElfTests `pie_relative` | |
-| `m6-bias-align` | Target/ImageCheck | biasAlignProblems: a piece of ours may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
-| `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
-| `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-bias-align` | Target/ImageCheck | biasAlignProblems: a piece of ours may need an alignment that does not divide biasAlign (one above loadAlign in a PIE, above the page in a shared object) | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
+| `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
+| `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
 | `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
 | `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
@@ -4259,6 +4364,85 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |
 | `m6-relro-dso-used` | Target/ImageCheck | dynamicProblems: a PIE's __dso_handle is exempt under PT_GNU_RELRO even when our units mention it | Target/ElfTests `relro_empty_object` | |
 | `m6-relro-dso-pie` | Target/ImageCheck | dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too | Target/ElfTests `relro_empty_object` | |
+
+## Milestone 6, PIC PR 4a (shared objects)
+
+The rules that let the check read a shared object
+(`docs/design/CODE-MODELS.md`, section 10): the reader's shared-object
+rules (no interpreter and no requirement of a `PT_PHDR` first, `DF_1_PIE` telling a static
+PIE, `DT_SONAME`, `p_align`, the local definitions) in `Target/Elf`, and
+the exports, the entry point, the startup symbol (`--loader-only` too),
+the bias alignment of the page, the piece ranges the exports are bisected
+in, and the gate that leaves a shared object's dynamic symbols to the
+export rules in `Target/ImageCheck`. The coverage is selective: one
+mutation per refusal rule and per gate that selects the shared-object
+rules. tests/link-image.sh links shared objects with GCC's toolchain and
+checks their corruptions too; that `toRawImage` does not validate a shared object's
+entry point and the driver's `--start` default (`CheckImage.startFor`)
+are covered there only. The sharing of the hash walks among exports
+(`sharedExportProblems`'s `walks`) changes no result, so no test can
+tell it from a walk per export; it is not tested.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `so-interp` | Target/Elf | dynamicErrors: a file without a program interpreter needs none, whatever its type | Target/ElfTests `shared_reader` | |
+| `so-df1-pie` | Target/Elf | dynamicErrors: a shared object needs DF_1_PIE, as a PIE does | Target/ElfTests `shared_reader` | |
+| `so-interp-count` | Target/Elf | dynamicErrors: a second PT_INTERP passes | Target/ElfTests `shared_phdr_counts` | |
+| `so-dyn-count` | Target/Elf | dynamicErrors: a second PT_DYNAMIC passes | Target/ElfTests `shared_phdr_counts` | |
+| `so-soname-utf8` | Target/Elf | dynamicErrors: DT_SONAME's string need not be UTF-8 | Target/ElfTests `shared_soname` | |
+| `so-soname-exec` | Target/Elf | dynamicErrors: DT_SONAME is accepted in an executable too | Target/ElfTests `shared_reader` | |
+| `so-soname-once` | Target/Elf | dynamicErrors: DT_SONAME may occur twice | Target/ElfTests `shared_reader` | |
+| `so-soname-string` | Target/Elf | dynamicErrors: DT_SONAME's offset need name no string | Target/ElfTests `shared_reader` | |
+| `so-phdr` | Target/Elf | dynamicErrors: a shared object needs a PT_PHDR first, as a PIE does | Target/ElfTests `shared_reader` | |
+| `so-not-dynamic` | Target/Elf | toRawImage: an ET_DYN without a program interpreter needs no dynamic linking information | Target/ElfTests `pie_static` | |
+| `so-align-zero` | Target/Elf | sharedLayoutErrors: p_align 0 passes | Target/ElfTests `shared_layout` | |
+| `so-align` | Target/Elf | sharedLayoutErrors: a shared object's p_align need not be a multiple of the page | Target/ElfTests `shared_layout` | |
+| `so-align-exec` | Target/Elf | sharedLayoutErrors: an executable's p_align must be a positive multiple of the page too | Target/ElfTests `shared_layout` | |
+| `so-locals-size` | Target/Elf | localCandidate: a shared object's local symbols of size 0 are in its loader view | Target/ElfTests `shared_locals` | |
+| `so-locals-type` | Target/Elf | localCandidate: a shared object's local labels of no type are in its loader view | Target/ElfTests `shared_locals` | |
+| `so-locals-section` | Target/Elf | localCandidate: a local may run past the end of the section its index names | Target/ElfTests `shared_locals` | |
+| `so-locals-lower` | Target/Elf | localCandidate: a local may start before the section its index names | Target/ElfTests `shared_locals` | |
+| `so-locals-alloc` | Target/Elf | localCandidate: a local may lie in a section that is not allocated | Target/ElfTests `shared_local_sections` | |
+| `so-locals-tls` | Target/Elf | localCandidate: a local may lie in a thread-local section | Target/ElfTests `shared_local_sections` | |
+| `so-locals-reserved` | Target/Elf | localCandidate: a reserved section index (SHN_ABS) names the section of its number | Target/ElfTests `shared_local_sections` | |
+| `so-locals-unique` | Target/Elf | rawSymbols: a local name two local symbols have is in a shared object's loader view | Target/ElfTests `shared_locals` | |
+| `so-locals-count-all` | Target/Elf | rawSymbols: only the candidates are counted, so a local beside one of no type or size 0 of its name is kept | Target/ElfTests `shared_locals` | |
+| `so-locals-taken` | Target/Elf | rawSymbols: a local of a name a global or dynamic symbol has is kept | Target/ElfTests `shared_locals` | |
+| `so-locals-undef` | Target/Elf | rawSymbols: a local of a name only an undefined global has (an import) is kept | Target/ElfTests `shared_locals` | |
+| `so-locals-dyn` | Target/Elf | rawSymbols: a local of a name only .dynsym has is kept | Target/ElfTests `shared_locals` | |
+| `so-locals-dyn-local` | Target/Elf | rawSymbols: a local of a name only a local .dynsym entry has is kept | Target/ElfTests `shared_locals` | |
+| `so-locals-unique-blocker` | Target/Elf | rawSymbols: a local of a name only a GNU-unique .symtab symbol has is kept | Target/ElfTests `shared_locals` | |
+| `so-locals-meta` | Target/Elf | rawSymbols: a section symbol of a local's name counts against it | Target/ElfTests `shared_locals` | |
+| `so-locals-file` | Target/Elf | rawSymbols: a file symbol of a local's name counts against it | Target/ElfTests `shared_locals` | |
+| `so-locals-exec` | Target/Elf | rawSymbols: an executable's local symbols are in its loader view | Target/ElfTests `shared_locals` | |
+| `so-bias-align` | Target/Elf | biasAlign: a shared object's bias is a multiple of its loadable segments' largest p_align | Target/ImageTests `shared_bias_align` | |
+| `so-start` | Target/ImageCheck | sharedStartProblems: a startup symbol asked of a shared object is not refused | Target/ImageTests `shared_entry` | |
+| `so-entry` | Target/ImageCheck | entryProblemsOf: a shared object's entry point is checked as an executable's | Target/ImageTests `shared_entry` | |
+| `so-loader-start` | Target/ImageCheck | loaderFileProblems: a shared object's startup symbol is checked as an executable's (--loader-only) | Target/ImageTests `shared_entry` | |
+| `so-dynexport` | Target/ImageCheck | dynamicProblemsWith: a shared object's function of ours in .dynsym is refused as a dynExport | Target/ImageTests `shared_dyn_export` | |
+| `so-exports-gate` | Target/ImageCheck | sharedExportProblems: an executable's dynamic symbols are checked as exports | Target/ImageTests `shared_exports` | |
+| `so-undef-value` | Target/ImageCheck | sharedExportProblems: an undefined dynamic symbol of nonzero value passes | Target/ImageTests `shared_exports` | |
+| `so-abs` | Target/ImageCheck | sharedExportProblems: an absolute dynamic symbol, global, weak or unique and of a type glibc's lookup returns, is not refused (found by a lookup or not) | Target/ImageTests `shared_exports` | |
+| `so-abs-unique` | Target/ImageCheck | sharedExportProblems: a GNU-unique absolute dynamic symbol passes | Target/ImageTests `shared_exports` | |
+| `so-abs-local` | Target/ImageCheck | sharedExportProblems: a local absolute dynamic symbol is refused too | Target/ImageTests `shared_exports` | |
+| `so-our-name` | Target/ImageCheck | sharedExportProblems: a dynamic entry of our definition's name outside our pieces need not be where the model has it | Target/ImageTests `shared_exports_name` | |
+| `so-our-name-unique` | Target/ImageCheck | sharedExportProblems: a GNU-unique dynamic entry of our definition's name outside our pieces passes | Target/ImageTests `shared_exports_name` | |
+| `so-in-ours` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces is passed over | Target/ImageTests `shared_exports` | |
+| `so-notfn` | Target/ImageCheck | sharedExportProblems: an object of ours, or a symbol of no type, in .dynsym passes the function rules | Target/ImageTests `shared_exports` | |
+| `so-entry-def` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces need not be one of our definitions (a dynamic alias passes) | Target/ImageTests `shared_exports` | |
+| `so-entry-iface` | Target/ImageCheck | sharedExportProblems: with C units, an export need not be an entry of the interface | Target/ImageTests `shared_exports` | |
+| `so-addr` | Target/ImageCheck | sharedExportProblems: an export need not be at its definition's checked address | Target/ImageTests `shared_exports` | |
+| `so-text` | Target/ImageCheck | sharedExportProblems: an export need not be in our code | Target/ImageTests `shared_exports` | |
+| `so-bind` | Target/ImageCheck | sharedExportProblems: a weak, unique or local export passes | Target/ImageTests `shared_exports` | |
+| `so-vis` | Target/ImageCheck | sharedExportProblems: an export of another visibility passes | Target/ImageTests `shared_exports` | |
+| `so-version` | Target/ImageCheck | sharedExportProblems: an export with a named version passes | Target/ImageTests `shared_exports` | |
+| `so-version-hidden` | Target/ImageCheck | sharedExportProblems: the hidden bit of an export's version index is ignored | Target/ImageTests `shared_exports` | |
+| `so-versym-tag` | Target/ImageCheck | sharedExportProblems: the version table is the first SHT_GNU_VERSYM section, not DT_VERSYM's | Target/ImageTests `shared_exports` | |
+| `so-lookup` | Target/ImageCheck | sharedExportProblems: an export glibc's lookup does not find passes | Target/ImageTests `shared_exports` | |
+| `so-ranges-merge` | Target/ImageCheck | rangesOf: overlapping or adjacent piece ranges are not merged | Target/ImageTests `shared_ranges` | |
+| `so-ranges-empty` | Target/ImageCheck | rangesOf: empty pieces are kept | Target/ImageTests `shared_ranges` | |
+| `so-ranges-bisect` | Target/ImageCheck | lastAtOrBelow: a range starting at the address is passed over | Target/ImageTests `shared_ranges` | |
+| `so-ranges-end` | Target/ImageCheck | inRanges: a range's end is inside it | Target/ImageTests `shared_ranges` | |
 
 ## Milestone 9, atomics: the C semantics
 
@@ -5621,7 +5805,7 @@ whose range rounds empty too (`ImageCheck.relroCountProblems`; a static
 passes the full check, tests/link-image.sh's `get-relro2`), and
 `ImageCheck.relroRanges` computes a shared object's RELRO ranges without
 a `PT_INTERP` (a constructed-input test of that predicate, ElfTests `relro_shared_object`: the checker's reader,
-`Elf.File.toRawImage`, still refuses such a file until PIC PR 4). The anchors of
+`Elf.File.toRawImage`, refuses a static PIE and reads a shared object since PIC PR 4a). The anchors of
 `link-ro-none`, `img-relro-static`, `img-relro-dynamic` and
 `m4vb-link-foreign` moved with these definitions. The killing test of
 `img-relro-static`, `img-relro-dynamic` and `r5-relro-round` is now
@@ -5941,3 +6125,93 @@ was run once and killed by its named test.
 | `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
+
+## The edition (CHOICE-ORACLE.md section 10, PR 2)
+
+The library clauses take the calling unit's edition: the hunks of the
+mutations of `Step.extRet`, `Step.envStep`, `Step.envIdle`, `ContractOK`,
+`EnvViolation`, `CallStep.external`, `FltCallOut`, `Step.callIn`,
+`Step.callInVol`, `Step.callInUB`, `CStep.mainRet`, `CStep.mainRetUB`
+and `Contract.chk` follow the edition-indexed forms, with the faults they
+inject unchanged.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ed-contractok-c17` | C/Step | ContractOK: a response is judged at C17 whatever the edition of the pending call's unit | C/SemTestsEdition `response_c99_caller_checked` | not measured |
+| `ed-contractok-c99` | C/Step | ContractOK: a response is judged at C99 whatever the edition of the pending call's unit | C/SemTestsEdition `response_c17_caller_free` | not measured |
+| `ed-mainret-ub-c17` | C/Closed | CStep.mainRetUB: the implicit exit is judged at C17 whatever main's unit's edition | C/SemTestsEdition `main_return_c99_ub` | not measured |
+| `ed-mainret-c99` | C/Closed | CStep.mainRet: the implicit exit is judged at C99 whatever main's unit's edition | C/SemTestsEdition `main_return_c17_calls_exit` | not measured |
+| `ed-mainret-ub-unit0` | C/Closed | CStep.mainRetUB: the implicit exit is judged at unit 0's edition, not main's unit's | C/SemTestsEdition `main_return_unit1_c99_ub` | not measured |
+| `ed-envstep-c17` | C/Step | Step.envStep: the environment's operations are judged at C17 whatever the call's edition | C/SemTestsEdition `envStep_c99_caller_envBad` | not measured |
+| `ed-mainret-unit0` | C/Closed | CStep.mainRet: the implicit exit is judged at unit 0's edition, not main's unit's | C/SemTestsEdition `main_return_unit1_c17_calls_exit` | not measured |
+| `ed-envviol-extret-c17` | C/Step | EnvViolation: a return is judged a violation at C17 whatever the call's edition | C/SemTestsEdition `response_c99_caller_envBad_step` | not measured |
+| `ed-envviol-envstep-c17` | C/Step | EnvViolation: the environment's operations are judged a violation at C17 whatever the call's edition | C/SemTestsEdition `envStep_c99_caller_envBad_step` | not measured |
+| `ed-mainret-c17` | C/Closed | CStep.mainRet: the implicit exit is judged at C17 whatever main's unit's edition | C/SemTestsEdition `main_return_c99_no_exit` | not measured |
+| `ed-mainret-ub-c99` | C/Closed | CStep.mainRetUB: the implicit exit is judged at C99 whatever main's unit's edition | C/SemTestsEdition `main_return_c17_no_ub` | not measured |
+| `ed-envviol-extret-c99` | C/Step | EnvViolation: a return is judged a violation at C99 whatever the call's edition | C/SemTestsEdition `response_c17_caller_no_violation` | not measured |
+| `ed-envviol-envstep-c99` | C/Step | EnvViolation: the environment's operations are judged a violation at C99 whatever the call's edition | C/SemTestsEdition `envStep_c17_caller_no_violation` | not measured |
+| `ed-base-c99` | C/Profile | Profile.base: the default profile is C99's | C/SemTestsEdition `base_is_c17` | not measured |
+
+## Issue #440: a pointer's bytes rewritten through a character view
+
+`C/SemTestsPtrBytes.lean` pins what the memory model does with `int x =
+0; int *p = &x; unsigned char *v = (unsigned char *)&p`, where `x` is
+not yet exposed. With `x` a scalar revealed at the fixed address
+`0x1000` and, after the read exposes it, the only candidate, every step of `v[7] = v[7]` then `*p`
+(the read exposes `x`, the store, the reload as `&x`, the read of 0) is
+checked for every execution; with `x`'s address not yet revealed, every
+read exposes it. After `v[7] = 0` with no read, at the fixed address
+every reload has empty provenance, or is the one-past pointer of an
+exposed object just below `x`; with `x`'s address not yet revealed, one
+reload is shown, and every pointer result has empty provenance. In `qm`, at the boundary of two adjacent live, exposed objects, `y` and
+`x`, the only candidates at `0x1000`, every load of `p`
+holding reconstructed bytes spelling `0x1000`, their shared boundary
+(`pInts`, `pStored`), is the ambiguity with the next identifier,
+so two loads are distinct ambiguities that `Mem.SameObj` does not
+relate; intact fragments of an ambiguous pointer reload as that one
+ambiguity.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c440-char-read-exposes` | C/Mem | Decode.int: an integer read of a pointer's fragment reveals its object without exposing it, so, for an object not yet exposed, v[7] = v[7] loses *p | C/SemTestsPtrBytes `char_read_exposes` | not measured |
+| `c440-expose-skip` | C/Mem | ExposeFrags.fragDead: a live pointer's fragment may be skipped, so a character read of it need not expose its object | C/SemTestsPtrBytes `expose_known` | not measured |
+| `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p | C/SemTestsPtrBytes `no_cand` | not measured |
+| `c440-inttoptr-none-any` | C/Mem | IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p | C/SemTestsPtrBytes `charcopy_reload_every` | not measured |
+| `c440-inttoptr-two-upper` | C/Mem | IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity | C/SemTestsPtrBytes `boundary_load` | not measured |
+| `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct ambiguities with the same candidates are in one object | C/SemTestsPtrBytes `sameObj_distinct_amb_none` | not measured |
+| `c440-ptrints-no-bump` | C/Mem | Decode.ptrInts: the ambiguity counter does not move, so consecutive decodes of one boundary address share an ambiguity | C/SemTestsPtrBytes `ptrInts_amb_fresh` | not measured |
+
+## Issue #418: conversions to pointers to structures, unions and enumerated types
+
+`C.ptrAlign` takes the unit's program: a structure's or union's alignment
+from its composite table, an enumerated type's from its compatible type
+(the frontend's layout of the unit), and the pointee's own `Quals.align`;
+the natural alignment falls back to 1 where neither gives one (an
+incomplete structure, union or GNU enumerated type, an `_Atomic` of an
+incomplete structure or union).
+`Slice.checkCompCast` refuses a conversion to a pointer to a structure or
+union, or to an array (of arrays) of them, from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) whose
+pointee type is less aligned as `Slice.srcAlign` estimates it (falling
+back to 1 where `objAlign` has no layout; PR #441).
+
+The program parameter of `Conv`, `VolRMW` and `AtomicRMWNew` moves the
+hunk text of 28 earlier mutations (the `Conv`, `VolRMW` and atomic rules
+they mutate are unchanged): they follow it and were not rerun.
+`c-r1-conv-align` follows `ptrAlign`'s new argument. `md-ptralign-depth`,
+`vla-rowalign-outer` (was `vla-inneralign`) and `vla-ptralign-quals` are
+retargeted to `rowAlign` and `ptrAlign`'s new body, and `vla-rowalign-layout`
+and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
+`vla-runtimearray` is now killed by a decay (`ptrAlign` no longer asks
+`runtimeArray`). `vla-ptralign`, `vla-inneralign-layout` and
+`vla-inneralign-quals` are retired with `innerAlign` and `arrayBase`:
+`vla-rowalign-layout` and `vla-rowalign-quals` mutate the same rules.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ca-rowalign-comp` | C/Value | rowAlign: a structure or union asks no alignment, so a misaligned char * converts to a structure pointer | C/SemTestsConvAlign `struct_conv_ub` | not measured |
+| `ca-rowalign-enum` | C/Value | rowAlign: without the unit's enumeration table, so a misaligned char * converts to an enumerated-type pointer | C/SemTestsConvAlign `enum_conv_ub` | not measured |
+| `ca-red-conv-unit` | C/Expr | Red.conv: converts with an empty program, not the acting unit's, so a misaligned char * casts to a structure pointer | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
+| `ca-red-conv-unit0` | C/Expr | Red.conv: converts with unit 0's program, not the acting unit's | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
+| `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |

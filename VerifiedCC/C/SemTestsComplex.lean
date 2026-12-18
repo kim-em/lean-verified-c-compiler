@@ -46,6 +46,8 @@ refuses (`frontend_refused`).
 
 namespace VerifiedCC.C.SemTestsComplex
 
+variable {Pu : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C IEEEFloat
 open VerifiedCC.C.SemTests (blk0 mem1)
 
@@ -511,8 +513,8 @@ theorem eq_values :
 imaginary part of `+0` (6.3.1.7p1): `3` to `double _Complex` is `3 + 0i`,
 `1u` to `float _Complex` `1 + 0i`. -/
 theorem int_to_cplx (m : Mem) :
-    Conv T m .usualArith (.int .int) (.complex .double) (.int 3) m (.c64 three64 z64) ∧
-      Conv T m .cast (.int .uint) (.complex .float) (.int 1) m (.c32 one32 0) :=
+    Conv T Pu m .usualArith (.int .int) (.complex .double) (.int 3) m (.c64 three64 z64) ∧
+      Conv T Pu m .cast (.int .uint) (.complex .float) (.int 1) m (.c32 one32 0) :=
   ⟨.intToCplx (.inl rfl) rfl (by decide) rfl rfl rfl (by decide +kernel),
    .intToCplx (.inr (.inr rfl)) rfl (by decide) rfl rfl rfl (by decide +kernel)⟩
 
@@ -522,8 +524,8 @@ theorem int_to_cplx (m : Mem) :
 _Complex)UINT128_MAX` is `+inf + 0i` (rounded to nearest, F.3, as GCC's
 `__floatuntisf`). -/
 theorem wide_to_cplx (m : Mem) :
-    Conv T m .cast (.int .int128) (.complex .double) (.int (2 ^ 100)) m (.c64 0x4630000000000000 z64) ∧
-      Conv T m .assign (.int .uint128) (.complex .float) (.int (2 ^ 128 - 1)) m
+    Conv T Pu m .cast (.int .int128) (.complex .double) (.int (2 ^ 100)) m (.c64 0x4630000000000000 z64) ∧
+      Conv T Pu m .assign (.int .uint128) (.complex .float) (.int (2 ^ 128 - 1)) m
         (.c32 SemTestsFloat.inf32 0) :=
   ⟨.wideToCplx (re := .f64 0x4630000000000000) (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel) rfl,
    .wideToCplx (re := .f32 SemTestsFloat.inf32) (.inr (.inl rfl)) rfl (by decide) rfl rfl (by decide +kernel) rfl⟩
@@ -531,7 +533,7 @@ theorem wide_to_cplx (m : Mem) :
 /-- ... by `wideToCplx`, not by the 64-bit conversion (`intToCplx`):
 `(double _Complex)(__int128)2^64` is never `0 + 0i` (its low 64 bits). -/
 theorem int128_toCplx_not_low64 (m m' : Mem) :
-    ¬ Conv T m .cast (.int .int128) (.complex .double) (.int (2 ^ 64)) m' (.c64 0 0) := by
+    ¬ Conv T Pu m .cast (.int .int128) (.complex .double) (.int (2 ^ 64)) m' (.c64 0 0) := by
   intro h
   cases h with
   | intToCplx _ hs hw => cases hs; exact absurd hw (by decide)
@@ -547,8 +549,8 @@ real part (6.3.1.7p2, 6.3.1.4p1): `(unsigned __int128)(0x1p127 + 1i)` is
 `2^127`, and `(__int128)(1e300 + 0i)` is out of range, so it has no
 conversion: undefined. -/
 theorem cplx_to_wide (m m' : Mem) (r : Val) :
-    Conv T m .cast (.complex .double) (.int .uint128) (.c64 0x47E0000000000000 one64) m (.int (2 ^ 127)) ∧
-      ¬ Conv T m .cast (.complex .double) (.int .int128) (.c64 SemTestsFloat.e300 z64) m' r := by
+    Conv T Pu m .cast (.complex .double) (.int .uint128) (.c64 0x47E0000000000000 one64) m (.int (2 ^ 127)) ∧
+      ¬ Conv T Pu m .cast (.complex .double) (.int .int128) (.c64 SemTestsFloat.e300 z64) m' r := by
   refine ⟨.cplxToWide (.inr rfl) rfl rfl rfl (by decide) rfl (by decide +kernel), fun h => ?_⟩
   cases h with
   | cplxToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
@@ -569,30 +571,30 @@ theorem wide_cplx_inSlice :
 /-- A real floating value converts with an imaginary part of `+0`:
 `(double _Complex)1.0f` is `1 + 0i`, and `-0.0` stays `-0 + 0i`. -/
 theorem flt_to_cplx (m : Mem) :
-    Conv T m .usualArith (.float .float) (.complex .double) (.f32 one32) m (.c64 one64 z64) ∧
-      Conv T m .assign (.float .double) (.complex .double) (.f64 nz64) m (.c64 nz64 z64) :=
+    Conv T Pu m .usualArith (.float .float) (.complex .double) (.f32 one32) m (.c64 one64 z64) ∧
+      Conv T Pu m .assign (.float .double) (.complex .double) (.f64 nz64) m (.c64 nz64 z64) :=
   ⟨.fltToCplx (.inl rfl) rfl rfl rfl rfl (.f32f64 (by decide +kernel)) rfl,
    .fltToCplx (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f64 (by simp only [IEEEFloat.C.ConvertPermitted, IEEEFloat.C.ConvertPermittedBy, ↓reduceDIte]; rfl)) rfl⟩
 
 /-- Between the complex types each part converts (6.3.1.6): `(float
 _Complex)(0.1 + 1i)` is `0.1f + 1i`, the real part rounded. -/
 theorem cplx_to_cplx (m : Mem) :
-    Conv T m .cast (.complex .double) (.complex .float) (.c64 tenth64 one64) m (.c32 tenth32 one32) :=
+    Conv T Pu m .cast (.complex .double) (.complex .float) (.c64 tenth64 one64) m (.c32 tenth32 one32) :=
   .cplxToCplx (.inr (.inr rfl)) rfl rfl rfl rfl rfl rfl (.f64f32 (by decide +kernel))
     (.f64f32 (by decide +kernel)) rfl
 
 /-- To a real type the imaginary part is discarded (6.3.1.7p2):
 `(double)(1 + 2i)` is `1`, `(int)(2.5 + 7i)` is `2`. -/
 theorem cplx_to_real (m : Mem) :
-    Conv T m .cast (.complex .double) (.float .double) (.c64 one64 two64) m (.f64 one64) ∧
-      Conv T m .assign (.complex .double) (.int .int) (.c64 twoPt5 seven64) m (.int 2) :=
+    Conv T Pu m .cast (.complex .double) (.float .double) (.c64 one64 two64) m (.f64 one64) ∧
+      Conv T Pu m .assign (.complex .double) (.int .int) (.c64 twoPt5 seven64) m (.int 2) :=
   ⟨.cplxToFlt (.inr rfl) rfl rfl rfl rfl rfl (.f64f64 (by simp only [IEEEFloat.C.ConvertPermitted, IEEEFloat.C.ConvertPermittedBy, ↓reduceDIte]; rfl)),
    .cplxToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) rfl (by decide +kernel)⟩
 
 /-- `(int)(3e9 + 0i)` has no conversion: the real part is out of range,
 undefined (6.3.1.4p1). -/
 theorem cplx_to_int_ub (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.complex .double) (.int .int) (.c64 threeE9 z64) m' v := by
+    ¬ Conv T Pu m .cast (.complex .double) (.int .int) (.c64 threeE9 z64) m' v := by
   intro h
   cases h with
   | cplxToInt _ hs hf hd _ _ hr hi =>
@@ -608,8 +610,8 @@ theorem cplx_to_int_ub (m m' : Mem) (v : Val) :
 `0` by a conversion of the real part; it is `1` by `toBool` (6.3.1.2:
 either part nonzero), the frontend's conversion for it. -/
 theorem cplx_to_bool (m m' : Mem) :
-    ¬ Conv T m .cast (.complex .double) (.int .bool) (.c64 z64 one64) m' (.int 0) ∧
-      Conv T m .toBool (.complex .double) (.int .bool) (.c64 z64 one64) m (.int 1) := by
+    ¬ Conv T Pu m .cast (.complex .double) (.int .bool) (.c64 z64 one64) m' (.int 0) ∧
+      Conv T Pu m .toBool (.complex .double) (.int .bool) (.c64 z64 one64) m (.int 1) := by
   refine ⟨fun h => ?_, .toBool (t := true) (by simp only [truth]; decide +kernel)⟩
   cases h with
   | cplxToInt _ _ _ hd hb => cases hd; exact hb rfl
@@ -619,7 +621,7 @@ theorem cplx_to_bool (m m' : Mem) :
 /-- The usual arithmetic conversions keep the domain (6.3.1.8p1): they
 never convert a complex operand to a real type. -/
 theorem usualArith_keeps_domain (m m' : Mem) (v : Val) :
-    ¬ Conv T m .usualArith (.complex .double) (.float .double) (.c64 one64 z64) m' v := by
+    ¬ Conv T Pu m .usualArith (.complex .double) (.float .double) (.c64 one64 z64) m' v := by
   intro h
   cases h with
   | cplxToFlt hk => rcases hk with h | h <;> cases h
@@ -767,7 +769,7 @@ theorem complexPart_packed_member (X : Ctx) (hX : X.L.target = T) :
 though the result is not aligned for `const double _Complex`: it only
 adds a qualifier (C11 6.3.2.3p2; `Conv.ptrToPtr`, `addsQuals`). -/
 theorem packed_qualcast_ok :
-    Conv T (cObj 24) .pointerToPointer (.pointer cdTy) (.pointer (.mk (.complex .double) { const := true } none))
+    Conv T Pu (cObj 24) .pointerToPointer (.pointer cdTy) (.pointer (.mk (.complex .double) { const := true } none))
       (.ptr (.blk 0 1)) (cObj 24) (.ptr (.blk 0 1)) :=
   .ptrToPtr rfl (.inr (.inl rfl))
 
@@ -775,7 +777,7 @@ theorem packed_qualcast_ok :
 the conversion (C11 6.3.2.3p7: a different object type, not correctly
 aligned). -/
 theorem packed_charcast_ub (m' : Mem) (v : Val) :
-    ¬ Conv T (cObj 24) .pointerToPointer (.pointer SemTestsR1.charQT)
+    ¬ Conv T Pu (cObj 24) .pointerToPointer (.pointer SemTestsR1.charQT)
       (.pointer (.mk (.complex .double) { const := true } none)) (.ptr (.blk 0 1)) m' v := by
   intro h
   cases h with
@@ -786,7 +788,7 @@ theorem packed_charcast_ub (m' : Mem) (v : Val) :
     · exact absurd ha (by decide)
     · have hc := SemTests.consistent_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
         (by decide) (by simp [blk0])
-      have e : ptrAlign T (.mk (.complex .double) { const := true } none) = 8 := rfl
+      have e : ptrAlign T Pu (.mk (.complex .double) { const := true } none) = 8 := rfl
       rw [e] at ha
       exact absurd (ha _ hc) (by simp [Mem.locOf, Mem.norm])
   | _ => first | contradiction | simp_all
@@ -1995,7 +1997,7 @@ theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
     (hkd : blk.kind = .function none "f") {h t knr} (hok : ExtCallOK L E m u₀ "f" fty [x.ty.ty] vs h t knr)
-    (hpre : (E.contract "f").pre log vs m.envView) {kids' fps'}
+    (hpre : (E.contract "f").pre (L.profile u₀).std log vs m.envView) {kids' fps'}
     (hk' : valsOf kids' = some ([.ptr p, .mixed (List.replicate 16 .undef)], fps')) :
     ¬ Step L E log (.ret (.c32 one32 two32) k a [] m) none .wrong ∧
       FltCallOut L E log u₀ m #[x] fty kids ∧
@@ -2892,7 +2894,7 @@ theorem cplx_to_enum_neg_half (m : Mem) :
 /-- `Conv` has no rule from a complex type to an enumerated type: its
 complex rules are to the integer and floating types. -/
 theorem no_conv_cplx_enum {k : ConvKind} {fk : FloatKind} {i : Nat} {m m' : Mem} {v v' : Val}
-    (hk : k = .assign ∨ k = .cast) : ¬ Conv T m k (.complex fk) (.enum i) v m' v' := by
+    (hk : k = .assign ∨ k = .cast) : ¬ Conv T Pu m k (.complex fk) (.enum i) v m' v' := by
   intro h
   rcases hk with rfl | rfl <;> cases h <;> simp_all
 
