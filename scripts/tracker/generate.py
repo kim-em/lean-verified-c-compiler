@@ -28,6 +28,7 @@ import re
 import shlex
 import shutil
 import sys
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
 import tomlsubset  # noqa: E402
@@ -836,31 +837,34 @@ BENCH_ID = "bench-measured"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
-def manifest_records(path):
+def manifest_records(text):
     """{record: dict(upstream, revision, fetch={dest: url}, unpack=[dest])}
-    of tests/MANIFEST at PATH."""
+    of the tests/MANIFEST TEXT, read as bench/fetch.sh reads it."""
     recs, cur = {}, None
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.rstrip("\n")
-            if not line.strip() or line.startswith("#"):
-                continue
-            m = re.fullmatch(r"\[([a-z0-9-]+)\]", line)
-            if m:
-                cur = recs.setdefault(m.group(1), dict(fetch={}, unpack=[]))
-                continue
-            m = re.fullmatch(r"([a-z-]+):\s*(.*)", line)
-            if not m or cur is None:
-                continue
-            k, v = m.groups()
-            if k == "fetch" and len(v.split(" ")) == 3:
-                _, dest, url = v.split(" ")
-                cur["fetch"][dest] = url
-            elif k == "unpack":
-                cur["unpack"].append(v)
-            elif k in ("upstream", "revision"):
-                cur.setdefault(k, v)
+    for line in text.split("\n"):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = re.fullmatch(r"\[([a-z0-9-]+)\]\s*", line)
+        if m:
+            cur = recs.setdefault(m.group(1), dict(fetch={}, unpack=[]))
+            continue
+        k, sep, v = line.partition(": ")
+        if not sep or cur is None:
+            continue
+        if k == "fetch" and len(v.split()) == 3:
+            _, dest, url = v.split()
+            cur["fetch"][dest] = url
+        elif k == "unpack":
+            cur["unpack"].append(v)
+        elif k in ("upstream", "revision"):
+            cur.setdefault(k, v.strip())
     return recs
+
+
+def manifest_file_records(path):
+    """manifest_records of the file PATH."""
+    with open(path, encoding="utf-8") as f:
+        return manifest_records(f.read())
 
 
 def blob_url(url):
@@ -900,56 +904,54 @@ def record_link(recs, rec, path):
     # GitHub's archive of a commit or tag has one top directory, REPO-REF.
     m = re.fullmatch(r"https://github\.com/([^/]+)/([^/]+)/archive/(?:refs/tags/)?([^/]+?)\.(?:tar\.gz|zip)", url)
     if m and inner:
-        return "https://github.com/{}/{}/blob/{}/".format(*m.groups()) + inner, None
+        return "https://github.com/{}/{}/blob/{}/".format(*m.groups()) + urllib.parse.quote(inner), None
     return url, rest
-
-
-def sha256_of(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def link_context(results, repo):
     """What the source links need: the repository, the revision the
-    results were collected at (None if not recorded), the paths the
-    collection's checkout had modified there (None if not recorded: then
-    every path counts as modified), and the manifest's records, read from
-    this checkout's tests/MANIFEST only when it is the one the collection
-    used (its sha256, results `inputs`), else None."""
+    results were collected at (None if not recorded), the repository
+    paths the collection checked it had as at that revision (`verified`;
+    a row's own are its build's, row_context), and the manifest's records,
+    read from this checkout's tests/MANIFEST only when it is the one the
+    collection used (its sha256, results `inputs`), else None."""
     commit = results.get("commit")
     commit = commit if isinstance(commit, str) and SHA.fullmatch(commit) else None
     inputs = results.get("inputs") if isinstance(results.get("inputs"), dict) else {}
-    mod = results.get("modified")
-    mod = set(mod) if isinstance(mod, list) and all(isinstance(x, str) for x in mod) else None
-    recs, mpath = None, os.path.join(REPO, "tests", "MANIFEST")
+    ver = results.get("verified")
+    ver = {x for x in ver if isinstance(x, str)} if isinstance(ver, list) else set()
+    recs = None
     try:
-        if inputs.get("manifest_sha256") and sha256_of(mpath) == inputs["manifest_sha256"]:
-            recs = manifest_records(mpath)
-    except OSError:
+        # Hashed and parsed from the same bytes.
+        with open(os.path.join(REPO, "tests", "MANIFEST"), "rb") as f:
+            data = f.read()
+        if inputs.get("manifest_sha256") and hashlib.sha256(data).hexdigest() == inputs["manifest_sha256"]:
+            recs = manifest_records(data.decode("utf-8"))
+    except (OSError, UnicodeDecodeError):
         pass
     wt = results.get("workloads") if isinstance(results.get("workloads"), dict) else None
     ri = results.get("repo_inputs") if isinstance(results.get("repo_inputs"), list) else []
-    return dict(repo=repo, commit=commit, recs=recs, inputs=inputs, modified=mod, workloads=wt, repo_inputs=ri)
+    pf = results.get("programs_file")
+    return dict(repo=repo, commit=commit, recs=recs, inputs=inputs, verified=ver, workloads=wt, repo_inputs=ri,
+                programs_file=pf if isinstance(pf, str) and pf else None,
+                inputs_checked=results.get("inputs_checked") is True)
 
 
-def is_modified(ctx, path, tree=False):
-    """Whether the collection's checkout had PATH (for a directory, any
-    file under it) other than at its revision."""
-    if ctx["modified"] is None:
-        return True
-    p = path.rstrip("/")
-    return any(m == p or m.startswith(p + "/") for m in ctx["modified"])
+def row_context(ctx, p):
+    """CTX for the row P: its build's `verified` paths in place of the
+    collection's."""
+    b = p.get("build") if isinstance(p.get("build"), dict) else {}
+    ver = b.get("verified")
+    return dict(ctx, verified={x for x in ver if isinstance(x, str)} if isinstance(ver, list) else set())
 
 
 def repo_url(ctx, path, tree=False):
     """PATH of this repository at the measured revision, or None (no
-    revision recorded, or the collection's checkout had it modified)."""
-    if not ctx["commit"] or is_modified(ctx, path, tree):
+    revision recorded, or the collection did not check that its checkout
+    had PATH as at the revision)."""
+    if not ctx["commit"] or path not in ctx["verified"]:
         return None
-    return f"{ctx['repo']}/{'tree' if tree else 'blob'}/{ctx['commit']}/{path}"
+    return f"{ctx['repo']}/{'tree' if tree else 'blob'}/{ctx['commit']}/{urllib.parse.quote(path)}"
 
 
 def a_href(url, inner):
@@ -962,7 +964,7 @@ def source_html(s, ctx, tree=False):
     if "repo" in s:
         url = repo_url(ctx, s["repo"], tree)
         why = ("" if url else " (no revision recorded: not linked)" if not ctx["commit"] else
-               " (modified in the collection's checkout, or not known not to be: not linked)")
+               " (not checked to be the revision's in the collection's checkout: not linked)")
         return a_href(url, f"<code>{esc(s['repo'] or '.')}</code>") + why
     if "record" in s:
         label = f"<code>{esc(s['record'])}/{esc(s.get('path'))}</code>"
@@ -995,8 +997,10 @@ def sources_html(srcs, ctx):
                      + ", ".join(f"<code>{esc(i)}</code>" for i in arcs[x]) for k, x in out)
 
 
-def records_html(srcs, ctx):
-    """The manifest records of SRCS, with their upstreams and revisions."""
+def records_html(srcs, ctx, host=True):
+    """The manifest records of SRCS, with their upstreams and revisions:
+    the pins of the collection's tests/MANIFEST (for HOST runs, which
+    bench/fetch.sh checked before the builds if `inputs_checked`)."""
     recs = sorted({s["record"] for s in srcs if "record" in s})
     if not recs:
         return ""
@@ -1012,7 +1016,10 @@ def records_html(srcs, ctx):
         up_html = a_href(up if isinstance(up, str) and up.startswith("https://") else None, esc(up or "upstream not recorded"))
         out.append(f"<code>[{esc(rec)}]</code> ({up_html}, {esc(r.get('revision') or 'revision not recorded')})")
     return ("<li>Third-party files are from the <code>tests/MANIFEST</code> records " + ", ".join(out)
-            + ", fetched at those pins and checked against the manifest's SHA-256 checksums.</li>")
+            + ", at the pins of the collection's manifest"
+            + ((", which bench/fetch.sh checked the cached files against (their SHA-256 checksums) before the builds"
+                if ctx["inputs_checked"] else ", which this collection did not check the cached files against "
+                "(collect.py --no-verify)") if host else "") + ".</li>")
 
 
 def bench_source(p):
@@ -1024,11 +1031,16 @@ def bench_source(p):
     return dict(record=rec, path=sub)
 
 
+class Ph(str):
+    """A placeholder in a command shown (CC, LEVEL, UNIT, ...), written as
+    it is rather than quoted as an argument."""
+
+
 def cmd_html(args):
-    """An argument vector as a shell would need it written (each argument
-    quoted where it has to be), so its boundaries show."""
-    return "<code>" + esc(" ".join(a if re.fullmatch(r"[A-Za-z0-9_@%+=:,./-]+|[A-Z][A-Z .]*", a) else shlex.quote(a)
-                                   for a in args)) + "</code>"
+    """An argument vector as a shell would need it written: each real
+    argument quoted where it has to be (shlex.quote), so its boundaries
+    show; placeholders (Ph) as they are."""
+    return "<code>" + esc(" ".join(a if isinstance(a, Ph) else shlex.quote(a) for a in args)) + "</code>"
 
 
 def check_build_rows(results):
@@ -1047,6 +1059,16 @@ def check_build_rows(results):
         raise DataError("host runtimes without run_reps and inputs (collect.py)")
 
 
+def programs_file_html(ctx):
+    """The collection's configuration, linked if it is this repository's."""
+    pf = ctx["programs_file"]
+    return source_html({"repo": pf}, ctx) if pf else \
+        "a programs file outside this repository (<code>collect.py --programs</code>; not linked)"
+
+
+INC_PH = Ph("-IDIR")  # one -IDIR per include directory, in order
+
+
 def host_measured_html(p, results, ctx):
     """The program page's account of its host runtimes."""
     b = p.get("build")
@@ -1058,7 +1080,9 @@ def host_measured_html(p, results, ctx):
                 else "a revision not recorded")
     out = [f'<h3 id="{HOST_ID}">What the host runtimes measure</h3>',
            f'<p>The runs above, as <code>collect.py</code> made them at revision {rev_html} '
-           f'(see <a href="../index.html#{RUNTIMES_ID}">what the runtimes measure</a>).</p><ul>']
+           f'(see <a href="../index.html#{RUNTIMES_ID}">what the runtimes measure</a>). A repository file is '
+           "linked at that revision only where the collection checked that its checkout had it as there, "
+           "before this row's builds and after them.</p><ul>"]
     srcs = b.get("sources", [])
     out.append("<li>Sources, each compiled separately: " + sources_html(srcs, ctx)
                + (f" (the build of the <code>bench/run.py</code> workload <code>{esc(p['bench'][0])}</code>)"
@@ -1070,24 +1094,30 @@ def host_measured_html(p, results, ctx):
     out.append(records_html(srcs + b.get("gen_inputs", []), ctx))
     incs = [source_html(i, ctx, tree=True) for i in b.get("incs", [])]
     if incs:
-        out.append("<li>Include directories, in order: " + ", ".join(incs) + ".</li>")
+        out.append("<li>Include directories, in order (each as <code>-IDIR</code>): " + ", ".join(incs) + ".</li>")
+    gcc = comps.get("gcc", {})
     if b.get("gen"):
         g = b["gen"]
         reads = [source_html(s, ctx) for s in b.get("gen_inputs", [])]
-        out.append("<li>Generation step, run once before the builds: <code>bash</code> "
-                   + source_html(g[0], ctx) + " " + cmd_html(["ROOT", "GENDIR"] + g[1:])
+        out.append("<li>Generation step, run once before the builds, from the repository's top directory with "
+                   f"<code>CC</code> set to the collection's gcc ({esc(gcc.get('version'))}): <code>bash</code> "
+                   + source_html(g[0], ctx) + " " + cmd_html([Ph("ROOT"), Ph("GENDIR")] + g[1:])
+                   + " (ROOT: the record's cache directory, or the repository's for this repository's files)"
                    + (", reading " + ", ".join(reads) if reads else "")
-                   + "; it writes the generated units and headers into <code>generated/</code>.</li>")
-    defs = list(b.get("defs", [])) + (['-DFLAGS_STR="LEVEL"'] if b.get("flags_str") else [])
+                   + "; it writes the generated units and headers into <code>generated/</code> (GENDIR), "
+                   "searched after the include directories.</li>")
+    defs = list(b.get("defs", [])) + ([Ph("'-DFLAGS_STR=\"LEVEL\"'")] if b.get("flags_str") else [])
     flags = {c: comps.get(c, {}).get("flags") or [] for c in COMPILERS}
     cc_list = "; ".join(f"{esc(c)}: {esc(comps[c].get('version'))}"
                         + (f" (given {cmd_html(flags[c])} first)" if flags[c] else "")
                         for c in COMPILERS if comps.get(c, {}).get("available"))
     out.append("<li>Build, for each compiler (" + cc_list + ") at each level: each unit as "
-               + cmd_html(["CC", "LEVEL", "-std=gnu17"] + ["-I DIR"] * bool(incs) + defs + ["-c", "-x", "c", "UNIT", "-o", "UNIT.o"])
-               + ", then linked as " + cmd_html(["CC", "LEVEL", "-std=gnu17", "OBJECTS", "-o", "PROGRAM"] + list(b.get("libs", [])))
+               + cmd_html([Ph("CC"), Ph("LEVEL"), "-std=gnu17"] + [INC_PH] * bool(incs or b.get("gen")) + defs
+                          + ["-c", "-x", "c", Ph("UNIT"), "-o", Ph("UNIT.o")])
+               + ", then linked as " + cmd_html([Ph("CC"), Ph("LEVEL"), "-std=gnu17", Ph("OBJECTS"), "-o", Ph("PROGRAM")]
+                                                 + list(b.get("libs", [])))
                + " (a toolchain file by its base name).</li>")
-    run = ["./PROGRAM"] + list(b.get("args", []))
+    run = [Ph("./PROGRAM")] + list(b.get("args", []))
     stdin = (" with standard input " + source_html(b["stdin"], ctx)) if b.get("stdin") else \
         " with standard input empty (/dev/null)"
     unset = (", with " + ", ".join(f"<code>{esc(v)}</code>" for v in b.get("unset_env", [])) + " unset") \
@@ -1096,38 +1126,86 @@ def host_measured_html(p, results, ctx):
     out.append("<li>Run: " + cmd_html(run) + stdin + unset + ", from its build directory"
                + ("; its data: " + ", ".join(data) if data else "") + ".</li>")
     n = results.get("run_reps")
-    out.append("<li>Timed: the whole process, from its launch to its exit (wall clock). gcc -O1's first run, "
-               "which must exit 0, is the reference; every other build's first run must match its standard "
-               "output and exit status. Each first run is the warm-up, then "
-               + (f"{esc(n)} timed runs" if isinstance(n, int) else "the timed runs")
-               + " follow, each matching the first again; the time shown is their median, on "
-               + esc(results.get("host", {}).get("cpu_model")) + ", " + esc(results.get("host", {}).get("os"))
-               + ".</li>")
-    out.append("<li>Defined by the row <code>" + esc(p["name"]) + "</code> of "
-               + source_html({"repo": "scripts/tracker/programs.toml"}, ctx)
+    where = (esc(results.get("host", {}).get("cpu_model")) + ", " + esc(results.get("host", {}).get("os")))
+    if n == 0:
+        out.append("<li>Not timed: this collection made no timed runs (<code>collect.py --run-reps 0</code>), "
+                   "only each build's checked run (gcc -O1's, which must exit 0, the reference; every other "
+                   f"build's matching its standard output and exit status), on {where}.</li>")
+    else:
+        out.append("<li>Timed: the whole process, from its launch to its exit (wall clock). gcc -O1's first run, "
+                   "which must exit 0, is the reference; every other build's first run must match its standard "
+                   "output and exit status. Each first run is the warm-up, then "
+                   + (f"{esc(n)} timed runs" if isinstance(n, int) else "the timed runs")
+                   + f" follow, each matching the first again; the time shown is their median, on {where}.</li>")
+    out.append("<li>Defined by the row <code>" + esc(p["name"]) + "</code> of " + programs_file_html(ctx)
                + (" and the workload table of " + source_html({"repo": "bench/run.py"}, ctx) if p.get("bench") else "")
                + "; collected and timed by " + source_html({"repo": "scripts/tracker/collect.py"}, ctx) + ".</li>")
     out.append("</ul>")
     return "".join(x for x in out if x)
 
 
+def args_html(args, ctx):
+    """A recorded bench/run.py argument list: strings quoted as a shell
+    needs them, files ((root, rel)) as their links."""
+    return " ".join(esc(shlex.quote(x)) if isinstance(x, str) else source_html(bench_source(x), ctx) for x in args)
+
+
 def bench_run_html(recipe, ctx, label):
     """One recorded run recipe (a workload_table mode) as a list item."""
-    args = [esc(x) if isinstance(x, str) else source_html(bench_source(x), ctx) for x in recipe.get("args", [])]
     ref, val = recipe.get("reference"), recipe.get("validate")
-    return ("<li>Run (" + esc(label) + "): <code>./PROGRAM</code> " + (" ".join(args) or "with no arguments")
-            + (", after an untimed run at <code>" + esc(" ".join(ref["args"])) + "</code> whose output must equal "
+    return ("<li>Run (" + esc(label) + "): <code>./PROGRAM</code> " + (args_html(recipe.get("args", []), ctx)
+                                                                       or "with no arguments")
+            + (", after an untimed run at " + cmd_html(ref["args"]) + " whose output must equal "
                "the upstream reference " + source_html(bench_source(("cache", ref["file"])), ctx) if ref else "")
-            + (", and an untimed validation build (" + cmd_html(val["defs"]) + " in place of the defines) run at <code>"
-               + esc(" ".join(val["args"])) + "</code>" if val else "")
+            + (", and an untimed validation run at " + cmd_html(val["args"]) + " of a validation build, which "
+               "this table gives as " + cmd_html(val["defs"]) + " in place of the defines (the results files "
+               "record its arguments, not its defines)" if val else "")
             + ".</li>")
+
+
+MODE_LABEL = {"target": "target mode", "smoke": "smoke mode", None: "mode not recorded"}
+
+
+def file_mode(f):
+    """A results file's protocol mode: "target", "smoke" or None (not
+    recorded, or another value)."""
+    m = (f.get("protocol") or {}).get("mode")
+    return m if m in ("target", "smoke") else None
+
+
+BUILD_KEYS = ("srcs", "incs", "defs", "libs", "flags_str")
+
+
+def bench_build_html(recipe, ctx):
+    """One mode's build (srcs, incs, defines, libraries) as list items,
+    with the repository paths it uses."""
+    srcs = [bench_source(s) for s in recipe["srcs"]]
+    used = [s["repo"] for s in srcs if "repo" in s]
+    incs = []
+    for i in recipe.get("incs", []):
+        s = bench_source(i)
+        incs.append(source_html(s, ctx, tree=True))
+        if "repo" in s:
+            # bench/run.py requires a repository include directory to
+            # hold exactly its REPO_INPUTS there (check_repo_include_dirs).
+            inside = [x for x in ctx["repo_inputs"] if os.path.dirname(x) == s["repo"]]
+            used += inside
+            incs[-1] += " (" + ", ".join(source_html({"repo": x}, ctx) for x in inside) + ")"
+    ul = ["<li>Sources: " + sources_html(srcs, ctx) + ".</li>"]
+    if incs:
+        ul.append("<li>Include directories (each as <code>-IDIR</code>): " + ", ".join(incs) + ".</li>")
+    defs = list(recipe.get("defs", [])) + ([Ph("'-DFLAGS_STR=\"CFLAGS\"'")] if recipe.get("flags_str") else [])
+    ul.append("<li>Defines: " + (cmd_html(defs) if defs else "none")
+              + "; libraries: " + (cmd_html(recipe.get("libs", [])) if recipe.get("libs") else "none") + ".</li>")
+    return ul, used, srcs
 
 
 def bench_measured_html(p, bench, results, ctx):
     """The program page's account of its benchmark-protocol runtimes: each
     workload's build and run from the collection revision's bench/run.py
-    (the results' `workloads`), checked against what the results files
-    recorded, and how each file timed it."""
+    (the results' `workloads`), in the modes of the results files shown,
+    checked against what those files recorded, and how each file timed
+    it."""
     wls = p.get("bench") or []
     if not wls:
         return ""
@@ -1135,8 +1213,8 @@ def bench_measured_html(p, bench, results, ctx):
            "<p>The protocol (" + source_html({"repo": "docs/BENCHMARKS.md"}, ctx) + ") builds and runs each "
            "workload with " + source_html({"repo": "bench/run.py"}, ctx) + ", as its table at the collection's "
            "revision gives it: every source compiled as "
-           + cmd_html(["CC", "CFLAGS", "-I DIR", "DEFINES", "-c", "-x", "c", "SOURCE", "-o", "SOURCE.o"])
-           + ", linked as " + cmd_html(["CC", "CFLAGS", "LDFLAGS", "OBJECTS", "-o", "PROGRAM", "LIBS"])
+           + cmd_html([Ph("CC"), Ph("CFLAGS"), INC_PH, Ph("DEFINES"), "-c", "-x", "c", Ph("SOURCE"), "-o", Ph("SOURCE.o")])
+           + ", linked as " + cmd_html([Ph("CC"), Ph("CFLAGS"), Ph("LDFLAGS"), Ph("OBJECTS"), "-o", Ph("PROGRAM"), Ph("LIBS")])
            + ", then run as a whole process (standard input empty), the warm-up and each timed run's output "
            "checked against the workload's expected value in " + source_html({"repo": "bench/expected.tsv"}, ctx)
            + " (this revision's table, which the results files do not fingerprint) "
@@ -1151,34 +1229,33 @@ def bench_measured_html(p, bench, results, ctx):
             continue
         files = [(k, f) for k in sorted(bench) for f in [bench_file(bench, k, "runtime", wl)]
                  if f is not None and measured(f, wl)]
-        target = modes["target"]
-        srcs = [bench_source(s) for s in target["srcs"]]
-        repo_used = [s["repo"] for s in srcs if "repo" in s]
-        incs = []
-        for i in target.get("incs", []):
-            s = bench_source(i)
-            incs.append(source_html(s, ctx, tree=True))
-            if "repo" in s:
-                # bench/run.py requires a repository include directory to
-                # hold exactly its REPO_INPUTS there (check_repo_include_dirs).
-                inside = [x for x in ctx["repo_inputs"] if os.path.dirname(x) == s["repo"]]
-                repo_used += inside
-                incs[-1] += " (" + ", ".join(source_html({"repo": x}, ctx) for x in inside) + ")"
-        arg_files = [bench_source(x) for m in ("target", "smoke") for x in modes[m]["args"] if not isinstance(x, str)]
-        repo_used += [s["repo"] for s in arg_files if "repo" in s]
-        has_records = any("record" in x for x in srcs + arg_files)
-        ul = ["<ul>", "<li>Sources: " + sources_html(srcs, ctx) + ".</li>", records_html(srcs + arg_files, ctx)]
-        if incs:
-            ul.append("<li>Include directories: " + ", ".join(incs) + ".</li>")
-        defs = list(target.get("defs", [])) + (['-DFLAGS_STR="CFLAGS"'] if target.get("flags_str") else [])
-        ul.append("<li>Defines: " + (cmd_html(defs) if defs else "none")
-                  + "; libraries: " + (cmd_html(target.get("libs", [])) if target.get("libs") else "none") + ".</li>")
-        shown = sorted({"target" if (f.get("protocol") or {}).get("mode") == "target" else "smoke" for _, f in files}) \
+        shown = sorted({file_mode(f) for _, f in files}, key=lambda m: ("target", "smoke", None).index(m)) \
             or ["target"]
-        for m in shown:
-            if m == "smoke" and "target" in shown and modes["smoke"] == modes["target"]:
-                continue
-            ul.append(bench_run_html(modes[m], ctx, "target mode" if m == "target" else "smoke and other modes"))
+        # The recipes the files shown could have been made by: a file of
+        # unrecorded mode by either.
+        cand = [m for m in ("target", "smoke") if m in shown or None in shown]
+        ul = ["<ul>"]
+        builds = {}
+        for m in cand:
+            builds.setdefault(tuple(json.dumps(modes[m].get(k)) for k in BUILD_KEYS), []).append(m)
+        repo_used, rec_srcs = [], []
+        for ms in builds.values():
+            items, used, srcs = bench_build_html(modes[ms[0]], ctx)
+            repo_used += used
+            rec_srcs += srcs
+            if len(builds) > 1:
+                items = [f"<li>Build ({esc(' and '.join(MODE_LABEL[m] for m in ms))}):<ul>"] + items + ["</ul></li>"]
+            ul += items
+        arg_files = [bench_source(x) for m in cand for x in modes[m]["args"] if not isinstance(x, str)]
+        repo_used += [s["repo"] for s in arg_files if "repo" in s]
+        has_records = any("record" in x for x in rec_srcs + arg_files)
+        ul.insert(1, records_html(rec_srcs + arg_files, ctx, host=False))
+        runs = {}
+        for m in cand:
+            runs.setdefault(json.dumps({k: v for k, v in modes[m].items() if k not in BUILD_KEYS}, sort_keys=True),
+                            []).append(m)
+        for ms in runs.values():
+            ul.append(bench_run_html(modes[ms[0]], ctx, " and ".join(MODE_LABEL[m] for m in ms)))
         # What the results files recorded against the collection's
         # revision: a build, arguments, untimed runs or repository input
         # that differs is named; the third-party files are pinned by
@@ -1187,31 +1264,44 @@ def bench_measured_html(p, bench, results, ctx):
         probs, other_manifest = [], []
         for k, f in files:
             rec = f["workloads"][wl]
-            want = modes["target" if (f.get("protocol") or {}).get("mode") == "target" else "smoke"]
             who = f"{k[0]} {k[1]}"
-            if rec.get("build_id") != want["build_id"]:
-                probs.append(f"{who}: its build ({rec.get('build_id')}) is not the one the collection's "
-                             f"bench/run.py gives ({want['build_id']})")
-            if rec.get("args") != want["recorded_args"]:
-                probs.append(f"{who}: it ran {' '.join(map(str, rec.get('args') or []))!r}")
-            for key, part in (("reference_check", "reference"), ("validation_run", "validate")):
-                if (key in rec) != (part in want) or (key in rec and (rec[key] or {}).get("args") != want[part]["args"]):
-                    probs.append(f"{who}: its {part} run is not the collection's")
+            mode = file_mode(f)
+            if mode is None:
+                probs.append(f"{who}: its mode is not recorded, so it is not checked against a recipe "
+                             f"(it ran {args_text(rec.get('args'))})")
+            else:
+                want = modes[mode]
+                if rec.get("build_id") != want["build_id"]:
+                    probs.append(f"{who}: its build ({rec.get('build_id')}) is not the one the collection's "
+                                 f"bench/run.py gives ({want['build_id']})")
+                if rec.get("args") != want["recorded_args"]:
+                    probs.append(f"{who}: it ran {args_text(rec.get('args'))}, not the recipe's arguments")
+                for key, part, fields in (("reference_check", "reference", ("args", "file")),
+                                          ("validation_run", "validate", ("args",))):
+                    got = rec.get(key) if isinstance(rec.get(key), dict) else None
+                    if (got is None) != (part not in want) or (
+                            got is not None and any(got.get(x) != want[part].get(x) for x in fields)):
+                        probs.append(f"{who}: its untimed {part} run is not the recipe's")
             fin = f.get("protocol", {}).get("inputs") or {}
             for path in sorted(set(repo_used)):
-                if (fin.get("repo") or {}).get(path) is None or fin["repo"][path] != have.get(path):
-                    probs.append(f"{who}: its {path} is not this revision's")
+                if have.get(path) is None:
+                    probs.append(f"{who}: {path} could not be read in the collection's checkout")
+                elif (fin.get("repo") or {}).get(path) != have[path]:
+                    probs.append(f"{who}: its {path} is not this revision's (by their SHA-256 fingerprints)")
             if has_records and fin.get("manifest_sha256") != ctx["inputs"].get("manifest_sha256"):
                 other_manifest.append(who)
         for path in sorted(set(repo_used)):
-            if is_modified(ctx, path):
-                probs.append(f"{path} was modified in the collection's checkout, or is not known not to be")
+            if path not in ctx["verified"]:
+                probs.append(f"{path} was not checked to be the revision's in the collection's checkout")
         if files:
             ul.append("<li>" + ("The results files' build ids (which cover the sources, include directories, "
-                                "defines and libraries, not whether FLAGS_STR is given), arguments, untimed runs and "
-                                "repository inputs (by their SHA-256 fingerprints) are the collection revision's, "
-                                "so the repository files linked are the ones measured."
-                                if not probs else "Not the files linked: " + esc("; ".join(probs)) + ".")
+                                "defines and libraries, not whether FLAGS_STR is given), arguments, untimed runs' "
+                                "arguments and reference files, and repository inputs (by their SHA-256 "
+                                "fingerprints) are the collection revision's, so the repository files linked are "
+                                "the ones measured."
+                                if not probs else "What the results files recorded is not all the collection "
+                                "revision's, so the recipe and files above are not claimed as what they measured: "
+                                + esc("; ".join(probs)) + ".")
                       + ("" if not has_records else
                          " The third-party files are not linked: this checkout's tests/MANIFEST is not the "
                          "collection's." if ctx["recs"] is None else
@@ -1228,16 +1318,23 @@ def bench_measured_html(p, bench, results, ctx):
             ld = " ".join(f.get("ldflags") or []) or "none"
             cpu = h.get("pinned_cpu")
             pin = (f"pinned to CPU {esc(cpu)} of" if isinstance(cpu, int) and not isinstance(cpu, bool)
-                   else "not pinned to a CPU, on")
+                   else "not pinned to a CPU, on" if "pinned_cpu" in h and cpu is None
+                   else "its CPU pinning not recorded, on")
             ul.append(f"<li>{esc(k[0])} {esc(k[1])}: {esc(f.get('cc_version'))}, CFLAGS <code>{esc(flags)}</code>, "
                       f"LDFLAGS <code>{esc(ld)}</code>; {esc(pr.get('metric') or 'wall-clock seconds')}, the "
                       f"{esc(pr.get('statistic') or 'median')} of {esc(pr.get('reps'))} timed runs after "
-                      f"{esc(pr.get('warmup'))} warm-up, {esc(pr.get('mode') or 'mode not recorded')} mode, "
+                      f"{esc(pr.get('warmup'))} warm-up, {esc(MODE_LABEL[file_mode(f)])}, "
                       f"protocol {esc(pr.get('version'))}, {pin} "
                       f"{esc(h.get('cpu_model'))} (<code>{esc(f.get('_file'))}</code>).</li>")
         ul.append("</ul>")
         out.append("".join(x for x in ul if x))
     return "\n".join(out)
+
+
+def args_text(args):
+    """A recorded argument list as text: strings quoted, files by path."""
+    return " ".join(shlex.quote(x) if isinstance(x, str) else "/".join(map(str, x)) if isinstance(x, list)
+                    else shlex.quote(str(x)) for x in (args if isinstance(args, list) else [])) or "no arguments"
 
 
 def runtimes_html(results, repo, ctx):
@@ -1246,13 +1343,15 @@ def runtimes_html(results, repo, ctx):
     out = [f'<h2 id="{RUNTIMES_ID}">What the runtimes measure</h2>']
     out.append("<p>Each ratio is lean-cc <code>-O1</code>'s median wall-clock time over the baseline's, for "
                "one whole run of the program, from its launch to its exit; each ratio links to its program's "
-               "page, which gives the exact sources at the revision measured, the defines, arguments and input "
-               "files, the compilers and the timing. A library with no <code>main</code> is run through a "
+               "page, which says what was measured: the sources, the defines, arguments and input files, the "
+               "compilers and the timing, with each file linked at the revision measured where the collection "
+               "has the evidence that it was the file measured (a page says why a file is not linked, or "
+               "where the results files record something else). A library with no <code>main</code> is run through a "
                "driver of ours, and its page says what the driver calls, and how many times.</p>")
     out.append("<p><strong>Host runtime</strong>: the tracker's own runs, on the collection host (not the "
                "benchmark protocol), at revision "
                + (a_href(f"{repo}/commit/{rev}", f"<code>{esc(rev[:12])}</code>") if rev else "not recorded")
-               + ": the program is built as its row of " + source_html({"repo": "scripts/tracker/programs.toml"}, ctx)
+               + ": the program is built as its row of " + programs_file_html(ctx)
                + " gives it (every unit with <code>-std=gnu17</code> at the level and the row's defines), run "
                "with the row's arguments and standard input, once to check its output and exit status against "
                "gcc <code>-O1</code>'s, then "
@@ -1260,9 +1359,10 @@ def runtimes_html(results, repo, ctx):
                + ", each checked again, by " + source_html({"repo": "scripts/tracker/collect.py"}, ctx) + ".</p>")
     out.append("<p><strong>Runtime</strong> (the benchmark protocol, " + source_html({"repo": "docs/BENCHMARKS.md"}, ctx)
                + "): from the results files of " + source_html({"repo": "bench/run.py"}, ctx)
-               + ", each workload built with the sources, defines and libraries its table gives, run in target "
-               "mode with its arguments, pinned to one CPU, its output checked on every run; the median of the "
-               "timed runs after the warm-up. The repository's own inputs are the Embench harness "
+               + ", each workload built with the sources, defines and libraries its table gives, run with its "
+               "arguments (target mode, pinned to one CPU, for the protocol's numbers; a page says when a "
+               "results file records otherwise), its output checked on every run; the median of the timed "
+               "runs after the warm-up. The repository's own inputs are the Embench harness "
                + source_html({"repo": "bench/embench"}, ctx, tree=True) + ", the Lua scripts "
                + source_html({"repo": "bench/lua"}, ctx, tree=True) + " and the classics in "
                + source_html({"repo": "scripts/tracker/classics"}, ctx, tree=True) + ".</p>")
@@ -1478,7 +1578,10 @@ def program_html(p, results, bench, ubs, rs, repo):
         else:
             out.append(f"<tr><th>{esc(k)}</th><td>{esc(v)}</td></tr>")
     if p.get("record") == "repo":
-        units = ", ".join(source_html({"repo": u}, ctx) for u in p.get("units", []))
+        # The build's sources, as it classified them; else the units by name.
+        srcs = (p.get("build") or {}).get("sources") if isinstance(p.get("build"), dict) else None
+        units = (sources_html(srcs, row_context(ctx, p)) if isinstance(srcs, list) and srcs
+                 else ", ".join(f"<code>{esc(u)}</code>" for u in p.get("units", [])))
         out.append(f"<tr><th>Source</th><td>{units} (this repository)</td></tr>")
     if p.get("bench"):
         out.append(f"<tr><th>Benchmark workloads</th><td>{esc(', '.join(p['bench']))}</td></tr>")
@@ -1555,7 +1658,7 @@ def program_html(p, results, bench, ubs, rs, repo):
                          and r["runtime"].get("median") is not None})
         if runs_n:
             out.append(f'<p class="small">Timed runs per time shown: {esc(", ".join(map(str, runs_n)))}.</p>')
-        out.append(host_measured_html(p, results, ctx))
+        out.append(host_measured_html(p, results, row_context(ctx, p)))
 
     # Runtimes.
     w = bench_workload(p)

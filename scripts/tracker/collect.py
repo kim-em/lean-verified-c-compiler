@@ -1129,11 +1129,12 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
     return res, exe, diags, other
 
 
-def modified_paths():
-    """This checkout's paths that differ from HEAD, untracked ones too
-    (git status), or None if git cannot say."""
-    r = subprocess.run(["git", "-C", REPO, "status", "--porcelain=v1", "-z", "--untracked-files=all"],
-                       capture_output=True)
+def changed_paths(paths):
+    """This checkout's paths under PATHS (repository-relative) that differ
+    from HEAD: modified, staged, untracked or ignored (git status), or None
+    if git cannot say."""
+    r = subprocess.run(["git", "-C", REPO, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                        "--ignored=matching", "--"] + [":(literal)" + p for p in paths], capture_output=True)
     if r.returncode != 0:
         return None
     out, items = [], r.stdout.decode("utf-8", "replace").split("\0")
@@ -1143,11 +1144,70 @@ def modified_paths():
         i += 1
         if len(e) < 4:
             continue
-        out.append(e[3:])
+        out.append(e[3:].rstrip("/"))
         if e[0] in "RC":  # a rename's or copy's source follows
-            out.append(items[i])
+            out.append(items[i].rstrip("/"))
             i += 1
     return sorted(set(out))
+
+
+def clean_at(commit, paths):
+    """The PATHS (repository-relative files or directories) that this
+    checkout has as they are at COMMIT, which must still be its HEAD: each
+    is in COMMIT, and git status shows nothing under it (modified, staged,
+    untracked or ignored). Only these are linked at the revision
+    (results.json `verified`, and each row's build `verified`); none if
+    git cannot say."""
+    paths = sorted({p for p in paths if isinstance(p, str) and p and "\n" not in p})
+    if not commit or not paths:
+        return set()
+    head = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
+    changed = changed_paths(paths)
+    if head.returncode != 0 or head.stdout.strip() != commit or changed is None:
+        return set()
+    r = subprocess.run(["git", "-C", REPO, "cat-file", "--batch-check"], capture_output=True, text=True,
+                       input="".join(f"{commit}:{p}\n" for p in paths))
+    lines = r.stdout.splitlines()
+    if r.returncode != 0 or len(lines) != len(paths):
+        return set()
+    return {p for p, line in zip(paths, lines)
+            if len(line.split()) == 3 and line.split()[1] in ("blob", "tree")
+            and not any(m == p or m.startswith(p + "/") for m in changed)}
+
+
+def repo_paths(x):
+    """Every repository path ({"repo": P}) in the build description X."""
+    if isinstance(x, dict):
+        return ([x["repo"]] if isinstance(x.get("repo"), str) else []) + [p for v in x.values() for p in repo_paths(v)]
+    if isinstance(x, list):
+        return [p for v in x for p in repo_paths(v)]
+    return []
+
+
+def input_fingerprints(br):
+    """bench/run.py's input fingerprints (the manifest's sha256 and each
+    REPO_INPUTS file's), with None for a file that cannot be read: a
+    missing benchmark input does not stop a collection of other rows."""
+    def fp(path):
+        try:
+            return br.sha256_file(path)
+        except OSError:
+            return None
+    return dict(manifest_sha256=fp(br.manifest_path()),
+                repo={p: fp(os.path.join(REPO, p)) for p in br.REPO_INPUTS})
+
+
+def method_paths(br, programs_file):
+    """The repository files and directories the pages link for every row:
+    the collector, its configuration, the protocol's runner, document,
+    expected values and workload inputs, and the index's directories."""
+    out = ["scripts/tracker/collect.py", "bench/run.py", "docs/BENCHMARKS.md", "bench/expected.tsv",
+           "bench/embench", "bench/lua", "scripts/tracker/classics"] + list(br.REPO_INPUTS)
+    out += [programs_file] if programs_file else []
+    for w in br.WORKLOADS + [br.target_mode(w) for w in br.WORKLOADS]:
+        out += [rel for root, rel in list(w.get("srcs", [])) + list(w.get("incs", [])) if root == "repo"]
+        out += [x[1] for x in w.get("args", []) if not isinstance(x, str) and x[0] == "repo"]
+    return out
 
 
 def workload_table(br):
@@ -1328,18 +1388,30 @@ def _collect(argv):
             compilers["clang"]["flags"] = flags
 
     git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
+    commit = git.stdout.strip() if git.returncode == 0 else None
+    # The configuration's path in this repository, or None (a --programs
+    # file elsewhere, which the pages cannot link).
+    pf = os.path.realpath(a.programs)
+    programs_file = (os.path.relpath(pf, os.path.realpath(REPO))
+                     if pf.startswith(os.path.realpath(REPO) + os.sep) else None)
+    methods = method_paths(br, programs_file)
+    verified = clean_at(commit, methods)
     out = dict(schema=SCHEMA,
                date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-               commit=git.stdout.strip() if git.returncode == 0 else None,
+               commit=commit,
                levels=levels, diag_level=DIAG_LEVEL, reps=a.reps, run_reps=a.run_reps,
+               programs_file=programs_file,
+               # Whether bench/fetch.sh checked the cached inputs against
+               # the manifest's checksums before the builds.
+               inputs_checked=not a.no_verify,
                # The benchmark protocol's input fingerprints at this
                # revision: a results file with the same ones measured the
                # files this revision has (generate.py links them).
-               inputs=br.input_fingerprints(),
-               # The files of the checkout that differ from `commit`
-               # (modified, staged or untracked; None if git cannot say),
-               # which the page does not link at the revision.
-               modified=modified_paths(),
+               inputs=input_fingerprints(br),
+               # Of the paths the pages link for every row, those the
+               # checkout had as at `commit` at the start and the end of
+               # the collection (clean_at); each row's build has its own.
+               verified=[],
                # bench/run.py's workload table at this revision, which
                # the program pages describe the protocol runs by.
                workloads=workload_table(br), repo_inputs=list(br.REPO_INPUTS),
@@ -1366,6 +1438,11 @@ def _collect(argv):
                 out["programs"].append(entry)
                 print(f"  missing inputs; run bench/fetch.sh {prog.record}", flush=True)
                 continue
+            # The row's repository files, as at the revision before its
+            # generation step and builds and still after them (clean_at).
+            row_paths = repo_paths(prog.describe()) + ["scripts/tracker/collect.py"] \
+                + ([programs_file] if programs_file else []) + (["bench/run.py"] if prog.spec.get("bench") else [])
+            before = clean_at(commit, row_paths)
             why = prog.generate(tmp, gcc)
             if why:
                 entry["missing"] = [f"generated inputs ({why})"]
@@ -1421,9 +1498,11 @@ def _collect(argv):
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
+            entry["build"]["verified"] = sorted(before & clean_at(commit, repo_paths(entry["build"]) + row_paths))
             out["programs"].append(entry)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    out["verified"] = sorted(verified & clean_at(commit, methods))
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1)
