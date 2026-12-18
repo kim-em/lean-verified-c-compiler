@@ -6047,6 +6047,35 @@ was run once and killed by its named test.
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
 
+## Issue #440: a pointer's bytes rewritten through a character view
+
+`C/SemTestsPtrBytes.lean` pins what the memory model does with `int x =
+0; int *p = &x; unsigned char *v = (unsigned char *)&p`, where `x` is
+not yet exposed. With `x` a scalar revealed at the fixed address
+`0x1000` and, after the read exposes it, the only candidate, every step of `v[7] = v[7]` then `*p`
+(the read exposes `x`, the store, the reload as `&x`, the read of 0) is
+checked for every execution; with `x`'s address not yet revealed, every
+read exposes it. After `v[7] = 0` with no read, at the fixed address
+every reload has empty provenance, or is the one-past pointer of an
+exposed object just below `x`; with `x`'s address not yet revealed, one
+reload is shown, and every pointer result has empty provenance. In `qm`, at the boundary of two adjacent live, exposed objects, `y` and
+`x`, the only candidates at `0x1000`, every load of `p`
+holding reconstructed bytes spelling `0x1000`, their shared boundary
+(`pInts`, `pStored`), is the ambiguity with the next identifier,
+so two loads are distinct ambiguities that `Mem.SameObj` does not
+relate; intact fragments of an ambiguous pointer reload as that one
+ambiguity.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c440-char-read-exposes` | C/Mem | Decode.int: an integer read of a pointer's fragment reveals its object without exposing it, so, for an object not yet exposed, v[7] = v[7] loses *p | C/SemTestsPtrBytes `char_read_exposes` | not measured |
+| `c440-expose-skip` | C/Mem | ExposeFrags.fragDead: a live pointer's fragment may be skipped, so a character read of it need not expose its object | C/SemTestsPtrBytes `expose_known` | not measured |
+| `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p | C/SemTestsPtrBytes `no_cand` | not measured |
+| `c440-inttoptr-none-any` | C/Mem | IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p | C/SemTestsPtrBytes `charcopy_reload_every` | not measured |
+| `c440-inttoptr-two-upper` | C/Mem | IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity | C/SemTestsPtrBytes `boundary_load` | not measured |
+| `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct ambiguities with the same candidates are in one object | C/SemTestsPtrBytes `sameObj_distinct_amb_none` | not measured |
+| `c440-ptrints-no-bump` | C/Mem | Decode.ptrInts: the ambiguity counter does not move, so consecutive decodes of one boundary address share an ambiguity | C/SemTestsPtrBytes `ptrInts_amb_fresh` | not measured |
+
 ## Issue #418: conversions to pointers to structures, unions and enumerated types
 
 `C.ptrAlign` takes the unit's program: a structure's or union's alignment

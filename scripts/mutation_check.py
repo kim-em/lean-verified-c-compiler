@@ -17529,6 +17529,53 @@ MUTATIONS += [
          test=(C_TESTS_QC, "implicit_align_no_step")),
 ]
 
+# --- Issue #440: a pointer's bytes rewritten through a character view.
+C_TESTS_PB = "VerifiedCC/C/SemTestsPtrBytes.lean"
+MUTATIONS += [
+    dict(id="c440-char-read-exposes",
+         what="Decode.int: an integer read of a pointer's fragment reveals its object without exposing it, so, for an object not yet exposed, v[7] = v[7] loses *p",
+         file=C_MEM,
+         hunks=[("  | int {n s bs m' ints} : ExposeFrags m bs m' → intBytes m' bs = some ints →",
+                 "  | int {n s bs m' ints} : RevealFrags m bs m' → intBytes m' bs = some ints →")],
+         test=(C_TESTS_PB, "char_read_exposes")),
+    dict(id="c440-expose-skip",
+         what="ExposeFrags.fragDead: a live pointer's fragment may be skipped, so a character read of it need not expose its object",
+         file=C_MEM,
+         hunks=[("  | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'",
+                 "  | fragDead {m m' p i bs} : True → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'")],
+         test=(C_TESTS_PB, "expose_known")),
+    dict(id="c440-cand-unexposed",
+         what="Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p",
+         file=C_MEM,
+         hunks=[("blk.isObject ∧ blk.exposed ∧ blk.addr = some a ∧ a ≤ v ∧",
+                 "blk.isObject ∧ True ∧ blk.addr = some a ∧ a ≤ v ∧")],
+         test=(C_TESTS_PB, "no_cand")),
+    dict(id="c440-inttoptr-none-any",
+         what="IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p",
+         file=C_MEM,
+         hunks=[("  | none : (∀ b blk a, ¬ Cand m v.toNat b blk a) → IntToPtr m v (.addr v)",
+                 "  | none : (∀ b blk a, ¬ Cand m v.toNat b blk a ∨ True) → IntToPtr m v (.addr v)")],
+         test=(C_TESTS_PB, "charcopy_reload_every")),
+    dict(id="c440-inttoptr-two-upper",
+         what="IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity",
+         file=C_MEM,
+         hunks=[("      v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.amb b₁ b₂ m.ambNext)",
+                 "      v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.blk b₂ 0)")],
+         test=(C_TESTS_PB, "boundary_load")),
+    dict(id="c440-amb-same-any",
+         what="SameObj.ambSame: two distinct ambiguities with the same candidates are in one object",
+         file=C_MEM,
+         hunks=[("  | ambSame {b₁ b₂ i} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ i) m b₂ 0 0",
+                 "  | ambSame {b₁ b₂ i j} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m b₂ 0 0")],
+         test=(C_TESTS_PB, "sameObj_distinct_amb_none")),
+    dict(id="c440-ptrints-no-bump",
+         what="Decode.ptrInts: the ambiguity counter does not move, so consecutive decodes of one boundary address share an ambiguity",
+         file=C_MEM,
+         hunks=[("      IntToPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .ptr bs m'.bumpAmb (.ptr p)",
+                 "      IntToPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .ptr bs m' (.ptr p)")],
+         test=(C_TESTS_PB, "ptrInts_amb_fresh")),
+]
+
 # --- Conversions to pointers to structures, unions and enumerated types
 # (issue #418, PR #441): `C.ptrAlign` asks the unit's composite and
 # enumeration tables and the pointee's own alignment, and
