@@ -843,8 +843,10 @@ inductive AbiVal where
   bit pattern of a `float` (`w = 32`) or a `double` (`w = 64`), of class
   SSE (psABI §3.2.3), wherever the psABI places it. The event records
   the class, so an `int` and a `float` of one width, which the psABI
-  places by different rules, are different values (a call through a
-  mismatched declaration cannot match a trace of the other class).
+  places by different rules, are different values. The class comes from
+  the source's types, and the relation reads each value where a value of
+  its class goes; a machine label has no class, so it may match events of
+  either class when its registers hold both values.
   `ToAbi` and `OfAbi` convert a `float` or `double` to and from one; the
   boundary relation finds it where the shared classifier places a value
   of its class (`Target.Abi.ArgsAt`, `Target.Abi.RetAt`). -/

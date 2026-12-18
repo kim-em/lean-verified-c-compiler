@@ -27,7 +27,9 @@ The C semantics' environment rules (`EnvViolation`) make a call in to a
 definition the environment may call (`CallInTarget`) that is not
 `DefCovered` a violation with its own event (`Event.callInUncovered`);
 where `CallInTarget` fails, a call in is the no-target violation
-instead, with any arguments (`CallInShape`). They also read the shapes of the values the
+instead, with any arguments (`CallInShape`), if its operations are
+admissible (a read that disagrees with memory before any violation makes
+any response impossible, `EnvViolation`). They also read the shapes of the values the
 environment passes (`AbiShape`, `tyShape`): a response whose values do
 not have the shapes of the callee's parameters or the pending call's
 result is impossible, not a violation, so that the source cannot choose

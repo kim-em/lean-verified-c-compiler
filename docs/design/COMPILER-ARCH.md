@@ -1109,8 +1109,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   lane E; see it, and TARGET-SEMANTICS.md, *Known gaps*, for the
   reason). Lane E's `RetNotExt` is
   `ForeignRet`'s second half. (Since decision 50's PR C2c, `ForeignRet`
-  excludes the foreign function symbols and our relocations' targets
-  instead, and `RetNotExt`, `Image.ext`, `Open.extOf` and
+  excludes the foreign function symbols and the addresses of the labels
+  our placed pieces mention (`ourRefs`) instead, and `RetNotExt`, `Image.ext`, `Open.extOf` and
   `Open.extOf_lookup` are gone: docs/design/ABI-MATCH.md, section 3.)
 * The target's interface ties `Image.ext` to the units' declarations
   (lane G3): `Open.extOf` takes some of the units' declarations (see

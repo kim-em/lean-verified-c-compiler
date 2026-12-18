@@ -7350,9 +7350,15 @@ cases are `Abi.AbiMatch` (docs/design/ABI-MATCH.md); before it,
 `RefinesAt` compared them by equality, and the target read a call's
 arguments with its signature. `AbiMatch` reads the shapes of a call's
 values (their count, class and width) from the C event, and the machine
-state has no signatures. So the C side must make the event
-unique given the machine event, and give a matchable event for every
-machine call. Four rules do it (ABI-MATCH.md, section 4).
+state has no signatures. So the C side must say which event a machine
+event matches. Given the source state, the event's shapes fix which
+locations the relation reads, so two events that match one machine
+event do not differ in what they claim about it; and a covered call
+whose operations are admissible has a matching event. Four rules do it
+(ABI-MATCH.md, section 4), with exceptions: a no-target call in matches
+several argument lists, and a machine call the compiler never makes may
+match no event (a call out with `%al` above 8 matches no `extCall`,
+`Abi.AlOk`).
 
 * **The shape rule** (`CallInShape`, `RetShape`, with `AbiShape`,
   `AbiVal.shape` and `tyShape` in `C/AbiDomain.lean`). A response whose
@@ -7377,9 +7383,15 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   ruling Q3:a during PR C2's planning; docs/TRUST.md): the environment
   cannot have obtained such an address from our units by name (C17
   6.2.2p2–3), and a static function whose address escaped is a
-  `CallInTarget`. Every argument list fits there, so the machine's call
-  in is matched by a violation, by `callIn fa [] ops` for one (the
-  matching event is not unique there; follow-up #518). A value of the right shape that is no value of its
+  `CallInTarget` if it is not variadic (the model's restriction, not
+  C17's: a variadic definition is no call target). Every argument list
+  fits there, so a machine call in there whose operations are admissible
+  (a violation, `Mem.EnvBadOps`, or permitted, `Mem.EnvOps`) is matched
+  by a violation, by `callIn fa [] ops` for one (the matching event is
+  not unique there; follow-up #518). One whose operations include a read
+  that disagrees with memory before any violation has no matching event:
+  such a response is impossible, whatever its arguments, and no violation
+  (*The environment* above, `impossible_read_not_envbad`). A value of the right shape that is no value of its
   type, a `_Bool` of 2, is still the environment's violation
   (`callIn_no_target`, `callIn_arity_impossible`, `callIn_dbl_readable`,
   `extRet_missing_impossible`, `extRet_void_violation`,

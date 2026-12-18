@@ -916,7 +916,9 @@ no size; `vols`: the objects with a volatile part (*Volatile accesses*
 below). The open process `image L st F` records our code (`ourText`:
 our `.text` pieces), the foreign code (the foreign `.text` pieces), every
 piece's range, the foreign function symbols' addresses (`foreignFuns`),
-the targets of our pieces' relocations (`ourRefs`), `extNames`, and the
+the addresses of the labels our placed pieces mention (`ourRefs`, from
+`ourMentionsOf`: instruction operands and branch targets, plain or with
+a relocation modifier, and data words), `extNames`, and the
 bytes the units' objects may occupy (`visible`: our units' pieces,
 `ourRanges`, and the extent `[addr, addr + size)` of every object symbol
 of the symbol table that the interface declares, `objRanges L
@@ -950,10 +952,12 @@ one C event (`AbiMatch`):
 - `callOut pc d top` is `extCall f vs` when `pc` is the address the link
   gives `f`, the arguments `vs` are where the System V psABI puts them
   as lean-verified-asm's shared classifier (`X86Asm.Call.classify`)
-  places them (`ArgsAt`: counted per class, the k-th INTEGER argument in
-  the k-th of `%rdi, %rsi, %rdx, %rcx, %r8, %r9` and the k-th SSE one in
-  `%xmmk`, Kraken's `zmmk`, whatever their order in the parameter list,
-  then stack slots above the return address, inside `[rsp + 8, top)`),
+  places them (`ArgsAt`, psABI §3.2.3: by eightbytes, each INTEGER
+  eightbyte in the next of `%rdi, %rsi, %rdx, %rcx, %r8, %r9` and each
+  SSE one in the next of `%xmm0`–`%xmm7`, Kraken's `zmm0`–`zmm7`, whatever
+  their order in the parameter list; an argument whose eightbytes do not
+  all fit in the registers its class has left goes wholly to the stack,
+  in slots above the return address, inside `[rsp + 8, top)`),
   `%al` bounds the vector registers used, at most 8 (`AlOk`, psABI
   §3.5.7, on every call out: decision 50, Q2), the direction flag is
   clear, and `rsp + 8` is a multiple of 16. So `double f(int a, double
@@ -972,9 +976,15 @@ one C event (`AbiMatch`):
 - `envStep`, `exit` and `abort` carry the same operations and status;
   `mainExit s` is `extCall "exit" [s]`.
 
-The event records each value's class (`AbiVal.sse` for SSE), so a target
-that passes a `float` where the source passes an `int` of the same width
-has a different trace. Aggregates, `_Complex`, `long double` (class X87)
+The event records each value's class (`AbiVal.sse` for SSE), and the
+class decides where the relation reads it: an `int` in the next INTEGER
+register, a `float` in the next `%xmm` register. The machine label
+carries no class, so one machine call whose `%edi` holds `1` and whose
+`%xmm0` holds the bits of `1.0f` matches both an `int` and a `float`
+argument list; which of them the source has is the source's (the type it
+calls through at that state, `ToAbi`), so the relation checks the
+locations the source's types give, and a target that passes the value in
+the other class's register does not match. Aggregates, `_Complex`, `long double` (class X87)
 and a result of class MEMORY have no case, so no event with one matches:
 such calls are outside the domain (`C.SigCovered`, `C.DefCovered`).
 Every `%xmm` register is caller-saved
@@ -1067,8 +1077,9 @@ theorems compare the traces (`Sem.RefinesBy`).
   and record `env sv ra`. Which addresses are functions the environment
   may call, and with which arguments, is the C semantics'
   (`C.CallInTarget`, `C.CallInShape`): a call in where no function may
-  be called is the environment's violation there, whatever it passes
-  (docs/TRUST.md). The return address is the environment's choice for
+  be called is the environment's violation there, whatever arguments it
+  passes, if its operations are admissible (a read that disagrees with
+  memory before any violation makes the response impossible; docs/TRUST.md). The return address is the environment's choice for
   each call in, so a callback from inside an external call returns into
   the caller's code (this resolves the open point of COMPILER-ARCH.md:
   the milestone-2 lifting had one `envRet` label for every call in).
@@ -1135,14 +1146,19 @@ listed operations in order, then unlisted changes again:
 **The loader assumption** (`Open.LinkLoaded L st F s₀`): the linked
 program's `Link.LinkLoaded L st s₀`, and `Open.Boundary`: no foreign
 function symbol lies in our code (`extOutside`); two functions our units
-call (`extNames`) are at different addresses (`extInj`; foreign aliases
-at one address that no unit names are allowed); the foreign code lies
+call (`extNames`) are at different addresses (`extInj`; `Open.Boundary`
+allows foreign aliases at one address that no unit names, but the
+legacy `X64.Boundary.extInj` below still refuses two externs with arity
+metadata at one address); the foreign code lies
 inside the code range (`foreignInCode`); and the guard below the stack is at
 least `guardMin` (4096) bytes, a page, the stride of the compiled code's
 stack probes (the spike's `hguard`; a Linux loader's stack guard gap is
-larger, `guard`). Since PR C2c it asks no arity and no entry of the
-source's: the signatures and the entry list are gone with the source's
-signatures from the target. Besides `Boundary`, `Open.LinkLoaded` asks `objsFit`: every
+larger, `guard`). Since PR C2c `Open.Boundary` asks no arity and no entry
+of the source's: the signatures and the entry list are gone with the
+source's signatures from the target. `Link.LinkLoaded`'s `X64.Loaded`
+still carries the closed path's `X64.Boundary`, with its `arity` (at most
+six) and legacy `extInj` over the link's externs, until their removal
+from the open path (#552). Besides `Boundary`, `Open.LinkLoaded` asks `objsFit`: every
 object in `objs` whose name the symbol table defines as an object is
 defined at least as large as its declarations (the C semantics gives an
 environment object a block of the declared size, `C.InitBlock.objEnv`;
@@ -1207,13 +1223,19 @@ closed C semantics boots (the other, `int main(int argc, char
 docs/C-SEMANTICS.md, *The program's arguments*). Then every open step
 except a call in with nothing pending, a return to the top level, and a
 return from a pending call that never returns (`NoReturn`: a call out
-to the address of `exit`, or the exit processing after `main`). The
+to the address of `exit` when our units call `exit`, `"exit" ∈
+extNames`, so that by `Open.Boundary.extInj` no other function our units
+call is at that address; or the exit processing after `main`). The
 return of `main` is the machine event `mainExit s`, `s` the low 32 bits
 of `%rax`, which `AbiMatch` matches to `extCall "exit" [s]` (as in
 `C.closedLTS`, where the C runtime passes `main`'s result to `exit`),
 leaving an `exit` frame (`exitCtl`, whose destination is `.noReturn`)
 pending; the environment then ends the process (`exit`/`abort`, to
-`halted`) or computes idly, but never returns from it. The frame records
+`halted`) or computes idly, but never returns from it. Before it ends the
+process it may take its own steps (`envStep`, output) and call in to our
+code, an `atexit` handler say, which returns to it (C17 7.22.4.4p3–5, as
+the source model allows), so such events may lie between `mainExit` and
+`exit`. The frame records
 the stack pointer at the synthetic call's entry, `rsp - 8` (`rsp` after
 `main` returned), as every call out's frame does, so the free stack
 during exit processing ends at `rsp` and the startup code's live stack
@@ -1425,11 +1447,16 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
 - The open semantics (`Target/X64/Open.lean`): the environment may call
   in at any address of our code, and a call in where the C semantics has
   no function it may call (`C.CallInTarget`) is the environment's
-  violation there, whatever it passes, so the guarantee ends at it (by
+  violation there, whatever arguments it passes (if its operations are
+  admissible: a read that disagrees with memory before any violation
+  makes it impossible), so the guarantee ends at it (by
   design: docs/TRUST.md, *The shape of a call in or a return*). The
   environment's return address of a call in is assumed to be no foreign
-  function's address, nor the target of a relocation in our pieces
-  (`ForeignRet`): there `retOut` and `callOut` would both apply, and
+  function's address, nor the address of a label our placed pieces
+  mention (`ForeignRet`, `ourRefs`): reaching such an address while it is
+  the innermost call in's return address is taken as a return
+  (`InnerRet` disables `callOut` there), so a transfer meant as a call
+  would be classified as a return to the environment, or be stuck, and
   neither priority is right for both directions (a
   return address equal to a function's entry needs the environment's call
   to be the last instruction before that function, which compilers emit

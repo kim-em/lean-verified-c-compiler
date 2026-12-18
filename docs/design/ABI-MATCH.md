@@ -39,8 +39,11 @@ After this work:
    instruction's data accesses.
 3. `va_list` is an abstract cursor at the C level. Passing `ap` to the
    environment is a case of `AbiMatch`.
-4. The volatile table stays, but it is untrusted: the compiler emits it, the
-   linked-image check verifies it, and the spec does not mention it.
+4. The volatile table stays, but becomes untrusted: the compiler emits it, the
+   linked-image check verifies it, and the spec does not mention it. That
+   move is PR E (§7, §10). After C2c no step reads the table, but
+   `Object.vols`, `Component.vols` and `Linked.vols` are still in the
+   trusted link text, and the image check has no table to verify yet.
 5. No per-call-site variadic table. A `printf` call is an ordinary `extCall`
    event, which `AbiMatch` relates to the machine.
 
@@ -196,8 +199,11 @@ holds the return address and the second is empty.
   environment's `ops` checked as now, a violation that matches the
   machine call uniquely (Codex's sixth and seventh reviews of PR #230).
   *As built (C1, C2c):* `C.CallInShape` admits any argument list there
-  (its first disjunct, `¬ CallInTarget`), so every such call in is the
-  environment's violation, whatever it carries, and the emission proof
+  (its first disjunct, `¬ CallInTarget`), so every such call in whose
+  operations are admissible is the environment's violation, whatever
+  arguments it carries (a read that disagrees with memory before any
+  violation makes it impossible instead: §4, *Open for PR C*, *Call-ins
+  at non-exported entries*), and the emission proof
   uses the canonical `callIn fa [] ops` (`ArgsInAt []` holds of every
   machine call). The match is then not unique: another argument list
   whose layout the machine data satisfies matches too. Narrowing it to
@@ -241,8 +247,10 @@ are in `Proof/Iface/Mx.lean`, over `Iface.extNames`.
   `qsort` calling a compiled comparator (Codex's twenty-sixth review of PR
   #230). Within the image, a return address is in foreign code, and is
   neither a link-marked
-  foreign function symbol nor the target of a relocation in our pieces,
-  whatever the target label's kind. These exclusions are linked-image
+  foreign function symbol nor the address of a label our placed pieces
+  mention (`ourRefs`, from `ourMentionsOf`: instruction operands and
+  branch targets, plain or with a modifier, and data words), whatever
+  the label's kind. These exclusions are linked-image
   facts, so they depend on the machine and the link only (Codex's
   fifteenth review of PR #230). Other foreign labels may be return
   addresses. That keeps the driver's checked freestanding startup in the
@@ -255,8 +263,7 @@ are in `Proof/Iface/Mx.lean`, over `Iface.extNames`.
   record of which objects our units share. 50:b moved the ABI out of
   `Open.lts`, not the visibility of shared objects (Codex's sixteenth
   review of PR #230). A source-declared callee is no return address. A
-  direct call's target is the target of a relocation in our pieces
-  (`ourRefs`). An indirect call's need not be, since the pointer may come
+  direct call's target is a label our pieces mention (`ourRefs`). An indirect call's need not be, since the pointer may come
   from the environment, so `declsFit` (c) asks that every declared
   foreign function have an address, a link symbol marked as a function,
   and a definition in the foreign `.text` piece it lies in
@@ -271,10 +278,13 @@ are in `Proof/Iface/Mx.lean`, over `Iface.extNames`.
 - `Boundary` reduced to `foreignInCode`, `guard`, `extInj`, and a new
   `extOutside`: every foreign function symbol lies outside `ourText`.
   `extInj` (distinct addresses) stays, independent of arity and metadata,
-  for the source-relevant names: those in `C.Linked.syms` that resolve to
-  foreign code, `Iface.extNames` included, whatever the kind of their link
-  symbol (Codex's fourteenth review of PR #230). Foreign-only aliases at
-  one address, which no unit names, are allowed. `C.InitMem.blocks` and
+  for the names of `Iface.extNames` (as built: the design named the
+  source-relevant names, those in `C.Linked.syms` that resolve to foreign
+  code, whatever the kind of their link symbol; Codex's fourteenth review
+  of PR #230). Foreign-only aliases at one address, which no unit names,
+  are allowed by `Open.Boundary`; until #552 the legacy
+  `X64.Boundary.extInj` (§4) still refuses two such names that carry
+  arity metadata. `C.InitMem.blocks` and
   `LayoutGaps.disjoint` concern only the source's symbols (Codex's
   fifteenth review of PR #230). `C.InitMem` gives each symbol its own block, and
   `ImageMem` pins each to its link address, so two labels at one byte
@@ -336,11 +346,15 @@ callbacks, ABI-valid calls to listed entries that a contract forbids, were
 already admitted by today's target, and the closed C model already
 rejected them (Codex's twenty-first review of PR #230).
 
-**Aliases of `exit`.** For a closed image, `extInj` also covers `exit`:
-its address is distinct from every foreign function our units call. So
-`dest = .at (L.addr "exit")` identifies actual calls to `exit`, and a
-foreign-only alias of `exit` cannot suppress the return of a call to `f`
-(Codex's eighteenth review of PR #230).
+**Aliases of `exit`.** The design had `extInj` cover `exit` for a closed
+image. As built, `NoReturn`'s `.at pc` case asks that our units call
+`exit` (`"exit" ∈ extNames`) as well as `pc = L.addr "exit"`; then
+`Open.Boundary.extInj` makes that address distinct from every other
+foreign function our units call. So `dest = .at (L.addr "exit")`
+identifies actual calls to `exit`, and a label `exit` no unit names
+(a foreign-only alias, or a foreign unit's own `static int exit(void)`
+at the address of a returning `f`) cannot suppress the return of a call
+to `f` (Codex's eighteenth review of PR #230; PR #558's first review).
 
 The closed LTS (`CStep`) boots at `L.addr "main"`. The `int main(void)`
 restriction, which `Open.CStep.boot` checked before C2c through
@@ -355,8 +369,9 @@ pushes for the return from `main` has an explicit no-return marker in
 place of a destination (`Ctl.ext`'s `dest` is `.noReturn` or `.at pc`).
 So an image with no `exit` symbol, such as `int main(void) { return 0; }`,
 still enters exit processing (Codex's tenth review of PR #230). An
-explicit call to `exit` has `dest = .at pc` with `pc = L.addr "exit"`,
-from which `CStep` refuses a return as now. On return from `main`, `CStep.mainRet` makes the C
+explicit call to `exit` has `dest = .at pc` with `pc = L.addr "exit"`
+(and `exit` among the interface's names, since a unit calls it), from
+which `CStep` refuses a return as now. On return from `main`, `CStep.mainRet` makes the C
 event `extCall "exit" [status]` from `%rax` without executing a call.
 So its machine label is a dedicated `X64Event.mainExit (status : BitVec 32)`,
 and `AbiMatch` has the one case
@@ -541,7 +556,9 @@ Notes:
   the source state (whose memory decides `CallInTarget` and the callee,
   and whose pending call gives the result's shape), the matching C event
   of a call in to a target, or of a return, is unique. A call in where
-  `CallInTarget` fails is not (§3, follow-up #518).
+  `CallInTarget` fails is not (§3, follow-up #518), and it has a match
+  only if its operations are admissible (the precedence rule below,
+  *Open for PR C*, *Call-ins at non-exported entries*).
 - A call in through a signature `AbiMatch` does not cover (an aggregate
   parameter) must not make the theorem false. So the C semantics gets
   `SigCovered : Dir → Target → composites → enums → FunType → Bool`
@@ -718,7 +735,7 @@ Notes:
   thread-local instances a new thread cannot get), and has no rule in
   the target's `Open.Ops`.
 
-## 5. Traces through the relation (`VerifiedCCSpec/Sem/Match.lean`, trusted defs; proofs in `VerifiedCC/Sem/MatchSim.lean`)
+## 5. Traces through the relation (`VerifiedCCSpec/Sem/Match.lean`, trusted defs; proofs in `VerifiedCCSpec/Sem/MatchSim.lean`)
 
 Generic over `EM : τ → List σ → Prop`, where a target event matches a block
 of source events, possibly empty:
@@ -805,7 +822,8 @@ diff at the top of its body under "Statement change (needs Kim)".
 
 ### Design
 
-The table is untrusted:
+The table is untrusted (PR E; until it lands, the table's fields stay in
+the trusted link text, unread by any step):
 - `Link.VolAcc`, `Component.vols`, `ownVols`, `Linked.vols` and
   `Object.vols` leave the spec.
 - The compiler's `Backend.X64.Obj` keeps its table, as a compiler-side field
@@ -946,8 +964,10 @@ This section's items are filed as #489, a decision-72 constraint on PR F.
   live cursor with the activation's arguments. **`va_arg`** needs a live
   cursor whose token the bytes still hold. It pops and type-checks the head
   (`VaArgOK`, unchanged), and keeps today's saved-bound check (`VaShape`):
-  an argument recorded with a known array bound must be retrieved at a
-  type with the same bound, so `&row` for an `int row[3]` passed through
+  where both the recorded type and the retrieval type have a known array
+  bound at a dimension, the two must be equal (a retrieval type with no
+  bound there, `int (*)[]`, compares nothing and stays defined, C17
+  6.7.6.2p6), so `&row` for an `int row[3]` passed through
   `...` and retrieved as `int (*)[n]` with `n == 2` stays undefined (C17
   6.7.6.2p6, 7.16.1.1p2), and its regression test carries forward
   (#489). **`va_copy(d, s)`** needs a live cursor at `s`
