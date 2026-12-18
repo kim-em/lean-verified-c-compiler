@@ -1896,8 +1896,10 @@ the piece that labels them: the labels clause (c) of `declsFit` admits a
 function at, computed with one pass over the pieces. -/
 def textFunLabels (addr : Label → Option Nat) (L : Linked) : List Label :=
   L.pieces.flatMap fun p => if p.foreign && p.kind == .text then
+    -- The piece's end once per piece (`Piece.hi` sums its directives).
+    let hi := p.hi
     p.labels.filter fun g => match addr g with
-      | some a => decide (p.base ≤ a) && decide (a < p.hi)
+      | some a => decide (p.base ≤ a) && decide (a < hi)
       | none => false
   else []
 
@@ -1988,7 +1990,8 @@ second review), with the source interface `F` of our units and the
 labels' addresses `addr` (`addrOfMap (labelMap L)` on the driver's path,
 #558's first review: `Linked.addr` lays the link out for each label):
 the problems unless `Open.objsFit L F` and `Open.declsFit L F` hold (the
-decisions are those functions, `declsFitWith`; the names only say which
+decisions are `Open.objsFit` and `declsFitFast`, equal to `declsFitWith`
+by `declsFitFast_eq`; the names only say which
 objects, functions and labels fail, each clause on its own). -/
 def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := Open.addrNat L) : List Problem :=
   (if Open.objsFit L F then [] else
@@ -1997,8 +2000,10 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
   (if declsFitFast addr L F then [] else
     let tl := Std.HashSet.ofList (textFunLabels addr L)
     let fs := Std.HashSet.ofList ((L.symbols.filter (·.func)).map (·.name))
-    let funs := (F.extNames ++ L.externs.map (·.1)).eraseDups.filter fun g => !funFits addr tl fs g
-    let unaddressed := (Open.ourMentionsOf L).eraseDups.filter fun l => (addr l).isNone
+    -- Filtered before the (quadratic) duplicates' removal, which then
+    -- sees only the failing names (#558's third review).
+    let funs := ((F.extNames ++ L.externs.map (·.1)).filter fun g => !funFits addr tl fs g).eraseDups
+    let unaddressed := ((Open.ourMentionsOf L).filter fun l => (addr l).isNone).eraseDups
     -- (a): placed, aligned, in foreign data, an object symbol.
     let placedBad (x : Label × Nat × Nat) : Bool := !(decide (0 < x.2.2) &&
       match addr x.1 with

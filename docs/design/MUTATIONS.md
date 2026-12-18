@@ -6479,8 +6479,10 @@ Retired, with the signature-driven events (`abiOf`, `argVals`, `sseOf`,
 `fabi-retval-xmm1` went with the signature-driven events in C2c (their
 tests were in `Target/ClassifyAgree.lean`, deleted with
 `Target/OpenIface.lean` by ABI-MATCH section 11); their rows above are
-removed. Retired with the volatile table (`Image.vol`, `Ordinary`,
-`FaultOk`, `Step.vol`, `VolMatch`, `loadLE`), now that every access is
+removed. Retired with the open step rules that consulted the volatile
+table (`Image.vol`, `Ordinary`, `FaultOk`, `Step.vol`, `VolMatch`,
+`loadLE`; the table itself, `Object.vols`, `Component.vols` and
+`Linked.vols`, stays until PR E moves it out of the trusted link text), now that every access is
 in its step's event and `Abi.AccsMatch` decides which are volatile
 events and which are forbidden (the `m50-accs-*`, `c2a-xchg-*`,
 `c2a-forbidden-*` and `c2a-lift-*` mutants): `m4vb-ordinary-table`,

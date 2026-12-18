@@ -1169,7 +1169,8 @@ assumes of the other code in the process:
   (The image check's object-kind rule does add a refusal: a declared
   foreign function whose selected ELF symbol is an `STT_OBJECT`, global,
   weak or a shared object's localised definition, `RawSym.obj`, is not
-  made a function by its contract; an `STT_FUNC` or `STT_NOTYPE` one is.)
+  made a function by its contract; one of any other kind the reader keeps
+  is, `STT_FUNC` and `STT_NOTYPE` among them.)
   That makes its
   address a foreign function symbol's, which `ForeignRet` excludes as a
   return address: a call in's return address can equal the start of a
@@ -1779,11 +1780,14 @@ well-formedness and `InitMem` parts of `LinkLoaded`, the unmapped code
 point (a shared object's is not validated; its exports pass
 `sharedExportProblems` instead), the static
 half of `Link.LinkLoaded.pieces` (no piece at address 0,
-`zeroPieceProblems`), and, with C units' interface, that every declared
-foreign function the units call is declared (`--foreign=NAME:ARITY`)
-with the arity of their prototype (`arityProblems`, over
-`ImageCheck.protosOf`; PR 21's third review; it stays until PR C3
-removes the arity-dependent checks). The driver runs one-pass versions of four of these checks (the
+`zeroPieceProblems`), and, with the prototypes it is given (`protos`,
+`ImageCheck.protosOf` of the C units; whether or not it is also given
+their interface), that every declared foreign function is declared
+(`--foreign=NAME:ARITY`) with the arity of its prototype
+(`arityProblems`; PR 21's third review; it stays until PR C3 removes the
+arity-dependent checks); with the interface `F` it is given, that
+`Open.objsFit` and `Open.declsFit` hold (`ifaceProblems`, through the
+one-pass `declsFitFast`). The driver runs one-pass versions of four of these checks (the
 image check, the read-back, the relocations and our branches' targets:
 `checkFast`, `readBackProblemsFast`, `relocProblemsFast` and
 `callTargetProblemsFast`; `Target/ImageFast.lean`, issues #70, #94 and

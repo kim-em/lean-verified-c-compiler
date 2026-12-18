@@ -376,9 +376,10 @@ So an image with no `exit` symbol, such as `int main(void) { return 0; }`,
 still enters exit processing (Codex's tenth review of PR #230). An
 explicit call to `exit` has `dest = .at pc` with `pc = L.addr "exit"`
 (and `exit` among the interface's names, since a unit calls it), from
-which `CStep` refuses a return as now. On return from `main`, `CStep.mainRet` makes the C
-event `extCall "exit" [status]` from `%rax` without executing a call.
-So its machine label is a dedicated `X64Event.mainExit (status : BitVec 32)`,
+which `CStep` refuses a return as now. On return from `main` (C17 5.1.2.2.3p1), the C
+side makes the event `extCall "exit" [status]`, without executing a call.
+`CStep.mainRet` emits the dedicated machine label
+`X64Event.mainExit (status : BitVec 32)`, the status from `%eax`,
 and `AbiMatch` has the one case
 `.extCall "exit" [.mk 32 s], .mainExit s' => s = s'`. It is not a
 `callOut`, which would read the status from `%rdi` and check the call

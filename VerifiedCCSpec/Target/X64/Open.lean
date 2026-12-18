@@ -118,8 +118,10 @@ environment may (`Scribble`):
   (`footprint`) are wider: every object symbol's extent.
 
 `Image.visible`, from the interface's objects, is the one input from the
-source to this file's steps, and it is not about the ABI: it is the
-loader's record of which objects our units share.
+source to the open steps (`Step`), and it is not about the ABI: it is the
+loader's record of which objects our units share. The closed steps
+(`CStep`) also read `Image.extNames`, the interface's functions: whether
+a call out at `exit`'s address returns (`NoReturn`).
 
 The loader assumption is `X64.Loaded` of the linked image (in
 `Link.LinkLoaded`) and this file's `Boundary`.

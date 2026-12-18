@@ -945,18 +945,27 @@ theorem linked_xchg_matches (L : Link.Linked) (st : Link.Linked.Stack) (F : Ifac
       | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
       | xchg hx => cases hx
 
+/-- The byte-wide memory `xchg` at `0x400f12` has the `xchg` tag too
+(Codex's third review of PR #558). -/
+theorem xchg_ro_tag (L : Link.Linked) (hL : xchgLink = .ok L) (st : Link.Linked.Stack) :
+    xchgAt (L.toImage st) (Int64.ofNat 0x400f12) = true := by
+  obtain ⟨-, hat, -⟩ := xchg_run_at L hL
+  have he : (L.toImage st).exe = L.exe := rfl
+  unfold xchgAt; rw [he, hat]; decide
+
 /-- **The linked `xchg` of read-only data faults after its read**
 (Codex's second review of PR #558): `xchg [rip + msg], al` at
 `0x400f12` of `xchgLink`, with `msg`'s first byte `b` mapped. The read
 is granted and the write refused (`msg` is in `.rodata`), so the open
 process steps to `failHw` with the refused write, labelled by the read
-alone, with the byte before the step. -/
+alone, with the byte before the step, and tagged as an `xchg`. -/
 theorem linked_xchg_ro_fault (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : xchgLink = .ok L)
     (s : MachineState) (ctl : List Ctl) (h : Heap) (hpc : s.pc = Int64.ofNat 0x400f12)
     (hoc : OurCode (image L st F) s.pc) (hni : ¬ InnerRet ctl s.pc) {b : BitVec 8}
     (hb : byte s.data.dmem 0x402000 = some b) :
-    Step (image L st F) (.run s ctl h) (some (.mem (xchgAt (image L st F).base s.pc) [.read 0x402000 1 (some [b])]))
+    Step (image L st F) (.run s ctl h) (some (.mem true [.read 0x402000 1 (some [b])]))
       (.failHw s (.noWrite (sp 0x402000 0x402001))) := by
+  have htag : xchgAt (image L st F).base s.pc = true := hpc ▸ xchg_ro_tag L hL st
   obtain ⟨-, hat, -, hl, hh, hr, hk, hre⟩ := xchg_run_at L hL
   have he : (image L st F).base.exe = L.exe := rfl
   have hcode : (image L st F).base.codeLo = 0x400f00 ∧ (image L st F).base.codeHi = 0x401020 := by
@@ -1010,7 +1019,7 @@ theorem linked_xchg_ro_fault (L : Link.Linked) (st : Link.Linked.Stack) (F : Ifa
     have : a = 0x402000 := by simp [sp] at h1 h2; omega
     subst this; rw [hb] at h3; cases h3
   have hs := Step.hwFault hoc hni hf ho (fun hg => hng hg.1) (by simp) (h := h)
-  simpa [memLabel, liftAccesses, Abi.liftFrom, Abi.liftAccess, Abi.accByte, Abi.writesAt, sp, DataAccess.span,
+  simpa [memLabel, htag, liftAccesses, Abi.liftFrom, Abi.liftAccess, Abi.accByte, Abi.writesAt, sp, DataAccess.span,
     List.range, List.range.loop, hb] using hs
 
 end VerifiedCC.Target.OpenVolTests
