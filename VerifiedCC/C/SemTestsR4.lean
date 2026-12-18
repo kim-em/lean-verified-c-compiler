@@ -462,7 +462,8 @@ def putcharMustSpec : EnvSpec :=
 /-- A silent step of the environment during an external call at the
 head of the stack keeps the call pending, whatever its contract
 (`Step.envIdle`, the only one; with an `asm` block at the head, the
-silent steps are `Step.asmIdle` and `Step.asmTrap`). -/
+silent steps are `Step.asmIdle`, and `Step.asmTrap` when
+`AsmContract.trap` permits it). -/
 theorem pending_silent_step {E : EnvSpec} {log : List Event} {fr : Frame} {stk : List Frame} {m : Mem} {s' : State}
     (hp : ∃ f args hist rt e c k a, fr = .pending f args hist rt e c k a)
     (h : Step L2 E log (.wait (fr :: stk) m) none s') : s' = .wait (fr :: stk) m := by

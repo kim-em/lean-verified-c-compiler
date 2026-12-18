@@ -11,9 +11,10 @@ import VerifiedCCSpec.C.Profile
 The linked units interact with an environment (PLAN.md, *Open
 semantics*): it answers external calls and runs the units' `asm`
 blocks, calls into the units (also as callbacks during an external call
-or an `asm` block), and reads and writes the memory shared with it
-(during a block, the memory the block may access, which includes its
-memory operands: `Mem.AsmOps`, `Mem.AsmBadOps`). This file defines
+or an `asm` block), and reads and writes the memory shared with it;
+in a block's own responses it accesses what the block's permissions
+allow instead, its memory operands, shared or not, included
+(`Mem.AsmOps`, `Mem.AsmBadOps`). This file defines
 
 * the trace events (`Event`), with ABI-level values;
 * the environment's operations on memory (`EnvOp`), carried by its

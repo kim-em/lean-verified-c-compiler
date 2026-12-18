@@ -581,8 +581,8 @@ theorem mFr_no_envOps (v : BitVec 8) :
     · simp [mFr] at hb
 
 /-- **`env_read_place_ub`'s read with no call pending is not `.wrong`**
-(see `EnvRespOK`, which asks for an external call at the head of the
-stack, so the same holds with an `asm` block there; this test takes the
+(see `EnvRespOK`, which for an `envStep` asks for an external call at
+the head of the stack, so the same holds with an `asm` block there; this test takes the
 empty stack; mutant `rf-envresp-pending`). -/
 theorem env_read_no_pending (log : List Event) (v : BitVec 8) :
     ¬ Step SemTests.L2 {} log (.wait [] mFr) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by

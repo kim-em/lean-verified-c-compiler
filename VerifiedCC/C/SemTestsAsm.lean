@@ -711,9 +711,9 @@ theorem asm_idle (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ins : Li
     Step L E log (.wait [.asm addInfo ins [] [] [] k a] mem) none (.wait [.asm addInfo ins [] [] [] k a] mem) :=
   .asmIdle
 
-/-- **Events during a block** (a callback's return) go to the block's
-history, for its contract, and not to any pending frame below it (here
-an external call). -/
+/-- **A callback's return during a block** is recorded in the history of
+the block at the head, for its contract (`recordEv`), and not in any
+pending frame below it (here an external call). -/
 theorem asm_record (ins : List (Option AbiVal)) (k : Cont) (a : Act) (f : String) (args : List AbiVal) (rt : QualType)
     (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) (sn : Snapshot) :
     recordEv [.asm addInfo ins [] [] [] k a, .pending f args [] rt e c k' a'] (.retOut none sn) =

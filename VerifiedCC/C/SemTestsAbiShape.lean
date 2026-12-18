@@ -28,9 +28,10 @@ checks (docs/design/MUTATIONS.md, *The ABI relation's C side*). Like
 * the call-in steps need a covered definition: `callIn_uncovered_no_step`;
 * the shape rule for a return (`RetShape`): `extRet_void_violation` (a
   `void` call returns no value), `extRet_missing_impossible` (a value
-  call returns one), `extRet_no_pending_violation` (with nothing pending,
-  a return of no `unread` result with permitted operations is a
-  violation, as it is with an `asm` block at the head), `extRet_atomic_result` (an atomic result
+  call returns one), `extRet_no_pending_violation` (with the empty stack,
+  an `extRet` whose result, if any, is not `unread` and whose operations
+  `Mem.EnvOps` permits is a violation; by `RetShape` and `EnvViolation`
+  so is one with an `asm` block at the head), `extRet_atomic_result` (an atomic result
   has its non-atomic type's shape), `extRet_agg_violation` (a structure
   result has its size's shape), `extRet_incomplete_enum` (an incomplete
   enumerated type has none), `extRet_packed_enum` (a complete one has
@@ -218,8 +219,8 @@ theorem extRet_missing_impossible (L : Linked) (E : EnvSpec) {f args hist rt e c
   cases hrt
   exact fun h => h.1
 
-/-- **With nothing pending, a return with permitted operations is a
-violation**, whatever it carries, but an `unread` result
+/-- **With nothing pending, an `extRet` whose operations `Mem.EnvOps`
+permits is a violation**, whatever it carries, but an `unread` result
 (`extRet_unread_impossible`). The same holds with an `asm` block at the
 head of the stack, even above a suspended external call (`RetShape`,
 `EnvViolation`); this test takes the empty stack. -/

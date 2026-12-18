@@ -5519,9 +5519,10 @@ which is also recorded in the history of the innermost pending frame
 (an external call or an `asm` block), past the frames of internal calls
 above it (an access in a
 callback, or in a function a callback calls, happens during the
-external call or block: `recordEv`; the tests `vol_step_event`,
-`vol_step_event_internal` and `vol_step_event_nearest`, that only the
-nearest pending frame records it, use external calls, and `asm_record`
+external call or block: `recordEv`; the tests use external calls:
+`vol_step_event` the recording, `vol_step_event_internal` the walk past
+an internal frame, and `vol_step_event_nearest` that only the nearest
+pending frame records it; `asm_record`
 shows `recordEv` giving an event to a block's frame).
 `Red` has no rule for them (`Red.load` and `Red.assign` ask a
 non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
@@ -7226,9 +7227,10 @@ have no step is `EnvViolation`'s and `AsmViolation`'s.
 
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
-environment's state across calls and blocks, which the contracts see
-(`Contract.allowed`, `Contract.diverge`, `AsmContract.allowed`,
-`EnvSpec.topLevel`), so a completed call (an
+environment's state across calls and blocks, which the rules give the
+contracts (`Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
+and `trap`, `EnvSpec.topLevel`; the `diverge` clauses also take it, as
+obligations no rule checks), so a completed call (an
 `atexit` registration) constrains later ones (the `exit` that runs the
 handler; `exit_sees_atexit`, `open_step_logs`, `closed_step_logs`).
 
@@ -8129,10 +8131,12 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   pending frame records an event: if an external call's callback starts
   block A, and A's callback starts block B, then A's history gets B's
   start (`Event.asm`, recorded before B's frame is pushed) and its
-  successful end (`Event.asmRet`, recorded after the pop: an end that
-  is undefined, `Step.asmStoreUB`, records nothing), with the callback's
-  `callIn` and `retOut` and the volatile accesses made outside B, but
-  not B's operations (`Event.asmStep`, in B's own history only), and the
+  successful end (`Event.asmRet`, with the operations it carries,
+  recorded after the pop; an end that is undefined, `Step.asmStoreUB` or
+  `Step.asmRetVolUB`, has its event in the trace but updates no frame's
+  history), with the callback's `callIn` and `retOut` and the volatile
+  accesses made outside B, but not B's intermediate `asmStep` events
+  (in B's own history only), and the
   external call's history gets none of them. An external call made in a
   callback is not recorded in the block's history either: neither its
   start (`Event.extCall`, `CallStep.external`) nor its return
@@ -10898,9 +10902,9 @@ justified*):
    carries its whole data memory. That fixes the bytes
    at the boundary only: what the environment does afterwards is in a
    trace only as the operations of a later event that carries them (a
-   call in, `exit` or `abort`, I/O only with an `asm` block at the head
-   of the waiting stack, and a call in then only from one with
-   `asmMemory`; with an
+   call in, `exit` or `abort`, which with an `asm` block at the head of
+   the waiting stack carry only I/O, a call in then coming only from a
+   block with `asmMemory`; with an
    external call at the head of the waiting stack, `envStep` or
    `extRet`; with an `asm` block at the head, its `asmStep` or
    `asmRet`);

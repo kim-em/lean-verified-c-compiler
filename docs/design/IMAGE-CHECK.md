@@ -75,7 +75,9 @@ relies on; #236 cites this section for them.
   - Its **safety part** holds with no progress premise: no finite prefix
     of the call reaches undefined behaviour, including a prefix that
     ends inside a callback that never returns or after the environment
-    idles (`envIdle`, or `asmIdle` during an inline-assembly block). `toImage` uses it to discharge `compile_safe`'s
+    idles (`envIdle`). In the general C-level statement this includes
+    `asmIdle` during an inline-assembly block; units `toImage` takes
+    have none (section 4). `toImage` uses it to discharge `compile_safe`'s
     premise for every source execution.
   - Its **totality part** has the environment-progress premise: between
     control passing to the environment and its next transfer of control
