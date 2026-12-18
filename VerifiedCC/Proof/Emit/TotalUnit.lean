@@ -626,7 +626,8 @@ theorem declLinkage_fun (hn : Names p) {s : String} {d : FunctionDecl}
     exact (List.nodup_append.1 hnd).2.2 _ (List.mem_map.2 ⟨g, hgm, hgs⟩) _ (List.mem_map.2 ⟨d, hdm, hds⟩) rfl
 
 /-- What a selected call (`MCall`) calls: a function `d` of the unit,
-used by it, by its reference, whose type has the call's signature. -/
+used by it, by its reference, whose type's signature is the call's or,
+for a variadic type, a prefix of it with the same result. -/
 theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)}
     (h : MCall p (C.usedSyms p) (.call f rs ret)) :
     ∃ d ∈ p.functions.toList, ∃ dsig sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧

@@ -310,8 +310,9 @@ theorem sigOf?_callType {fl : Bool} {T : Target} {fty : FunType} {args : Array E
 /-- **C's check of an external call gives `Lc`'s** (`Lc.ExtSigOK`): if the
 C call of the environment's function `sym` through the prototyped type
 `fty` is checked against the definition type `t` (`C.ExtCallOK`), then
-its signature `sig` (`sigOf? T fty`) is that of every `Lc` declaration
-of `sym` lowered from a prototyped C declaration of `sym` (the lowering's
+its signature `sig` (`sigOf? T (callType fty args)`) agrees with every
+`Lc` declaration (`Lc.DeclSigOK`: equal, or, for a variadic one, its
+result and its parameters as a prefix) of `sym` lowered from a prototyped C declaration of `sym` (the lowering's
 fact `hd`). The declaration is compatible with `t` (`ExtDefOK`, C17
 6.2.7p2), and `t` with `fty` (`ExtTypeOK`, 6.5.2.2p9); all three are
 prototyped (`t` by `ExtDefOK`). `t` itself need not lower (`sigOf?`):

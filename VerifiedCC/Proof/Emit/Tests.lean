@@ -440,6 +440,32 @@ theorem seven_args_unchecked :
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) [] = true := by
   decide
 
+/-- **A variadic declaration's calls** (issue #687, `callDeclared`): a
+call of `int vext(int, ...)` may pass more arguments than its one named
+parameter, and must pass that one at its width, with the declaration's
+result width; a non-variadic `int vext(int)` takes exactly its one. -/
+def vaDecl (variadic : Bool) : VerifiedCC.IR.Lc.FuncDecl :=
+  { name := { name := "vext" }, sig := { params := [.cint], ret := some .cint }, variadic }
+theorem variadic_call_declared :
+    let ok := fun (args : List Mx.Arg) (ret : Option (VerifiedCC.IR.Bits × Option Mx.VReg)) (va : Bool) =>
+      unitChecks (badUnit .b32 [.call { name := "vext" } args ret] [vaDecl va]) []
+    (ok (argsN 3) (some (.b32, some (v 1))) true, ok (argsN 1) (some (.b32, some (v 1))) true,
+      ok [] (some (.b32, some (v 1))) true, ok [⟨.b64, true, v 0⟩, ⟨.b32, true, v 0⟩] (some (.b32, some (v 1))) true,
+      ok (argsN 3) (some (.b64, some (v 1))) true, ok (argsN 3) (some (.b32, some (v 1))) false) =
+    (true, true, false, false, false, false) := by
+  decide +kernel
+
+/-- `Lc.DeclSigOK`: a variadic declaration agrees with a call's
+signature that starts with its parameters and has its result; a
+non-variadic one only with its own signature. -/
+theorem variadic_declSigOK :
+    VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [.cint, .cint], ret := some .cint } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [], ret := some .cint } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [.cint, .cint], ret := none } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint, .cint], ret := some .cint } ∧
+      VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint], ret := some .cint } := by
+  unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
+
 /-! `Emit.symName` (5fc22a0): a symbol of internal linkage has a name only
 if its unit defines the label `tag.name`; an internal object the unit
 declares and does not define (synthetic IR: in C, an unused `static int

@@ -193,9 +193,11 @@ def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
 
 /-- A function type of the slice: not variadic and prototyped
 (`Slice.checkFunType`), its parameters and result slice types (or
-`void`). A call's type is prototyped, so C's check of an external call
-against the environment's definition gives the call's signature to every
-declaration (`Proof.Common.extSigOK_of_extCallOK`). Variadic definitions
+`void`). A call is typed at `Slice.callType` (for a variadic type, its
+parameters followed by the trailing arguments' types, not variadic), and
+its type is prototyped, so C's check of an external call against the
+environment's definition gives the call's signature to every declaration,
+as a prefix for a variadic one (`Proof.Common.extSigOK_of_extCallOK`). Variadic definitions
 have a semantics (`CallStep.internalVa`) that the progress proofs do not
 cover yet; the compiler's slice refuses them too. -/
 def funTypeOk (f : FunType) : (floats : Bool := false) → Bool

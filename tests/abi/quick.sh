@@ -250,24 +250,21 @@ else
   if [ "$rc" -eq 0 ]; then pass "narrow integers: $cut with a PIE-default gcc (links are -no-pie)"
   else fail "narrow integers: $cut with a PIE-default gcc (exit $rc): $(head -3 "$no/cut-pie.out")"; fi
 fi
-# Varargs calls (decision 50 PR D, ABI-MATCH.md 9): a caller compiled by
-# the compiler under test calls the GCC-compiled variadic vmix, which reads
-# its trailing arguments with va_arg (tests/abi/varargs). Each call's value
-# is checked against vmix's fold, so an argument in the wrong register or at
-# the wrong promoted type fails it, and the %al of each call is checked to
-# be 0. The same caller built by gcc -O0 is the reference.
-vd="$root/tests/abi/varargs"; vo="$out/varargs"; mkdir -p "$vo"
-if gcc -O0 -fno-pie -c "$vd/callee.c" -o "$vo/callee.o" && gcc -c "$vd/al.S" -o "$vo/al.o" \
-     && gcc -O0 -fno-pie -no-pie "$vd/caller.c" "$vo/callee.o" "$vo/al.o" -o "$vo/gcc" 2> "$vo/gcc.err"; then
-  "$vo/gcc"; rc=$?
-  if [ "$rc" -eq 0 ]; then pass "varargs calls: gcc -O0 reference"
-  else fail "varargs calls: gcc -O0 reference (check $rc failed)"; fi
-else fail "varargs calls: building the gcc reference: $(head -3 "$vo/gcc.err")"; fi
+# Varargs calls (issue #687, ABI-MATCH.md 9): caller.c, compiled by the
+# compiler under test, calls the GCC-compiled variadic vmix, which reads its
+# trailing arguments with va_arg (tests/abi/varargs, `abi.py varargs`).
+# Each call's value is checked against vmix's fold, so an argument in the
+# wrong register, or not extended to its promoted type's width, fails it,
+# and each call's %al must be at most 8 (psABI 3.5.7). The same caller
+# built by gcc -O0 is the reference.
+vo="$out/varargs"; mkdir -p "$vo"
+abi varargs --cc "gcc -O0" > "$vo/gcc.out" 2>&1; rc=$?
+if [ "$rc" -eq 0 ]; then pass "varargs calls: gcc -O0 reference"
+else fail "varargs calls: gcc -O0 reference (exit $rc): $(head -3 "$vo/gcc.out")"; fi
 if [ "$prc" -ne 0 ]; then skip "varargs calls: compiler under test does not compile C"
-elif "$cut" -c "$vd/caller.c" -o "$vo/caller.o" > "$vo/cut.err" 2>&1 \
-     && gcc -no-pie "$vo/caller.o" "$vo/callee.o" "$vo/al.o" -o "$vo/cut" 2>> "$vo/cut.err"; then
-  "$vo/cut"; rc=$?
-  if [ "$rc" -eq 0 ]; then pass "varargs calls: $cut caller of a GCC variadic callee using va_arg, %al 0"
-  else fail "varargs calls: $cut caller (check $rc failed; above 100: %al not 0)"; fi
-else fail "varargs calls: compiling the caller with $cut: $(head -3 "$vo/cut.err")"; fi
+else
+  abi varargs --cc "$cut" > "$vo/cut.out" 2>&1; rc=$?
+  if [ "$rc" -eq 0 ]; then pass "varargs calls: $cut caller of a GCC variadic callee using va_arg"
+  else fail "varargs calls: $cut (exit $rc): $(head -3 "$vo/cut.out")"; fi
+fi
 [ "$fails" -eq 0 ]

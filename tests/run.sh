@@ -2437,6 +2437,7 @@ done
 #     none is an inline copy).
 libc_wrap="$out/accept-libc-wrap.c"
 cat > "$libc_wrap" <<'WRAP'
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2444,10 +2445,20 @@ void *__real_malloc(size_t n);
 void __real_free(void *p);
 void *__real_memset(void *d, int c, size_t n);
 void *__real_memcpy(void *d, const void *s, size_t n);
-void *__wrap_malloc(size_t n) { fprintf(stderr, "malloc %zu\n", n); return __real_malloc(n); }
-void __wrap_free(void *p) { fprintf(stderr, "free %s\n", p ? "ptr" : "null"); __real_free(p); }
-void *__wrap_memset(void *d, int c, size_t n) { fprintf(stderr, "memset %zu %d\n", n, c); return __real_memset(d, c, n); }
-void *__wrap_memcpy(void *d, const void *s, size_t n) { fprintf(stderr, "memcpy %zu\n", n); return __real_memcpy(d, s, n); }
+/* The record goes through vfprintf, which is not wrapped: fprintf is. */
+static void trace(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap); }
+void *__wrap_malloc(size_t n) { trace("malloc %zu\n", n); return __real_malloc(n); }
+void __wrap_free(void *p) { trace("free %s\n", p ? "ptr" : "null"); __real_free(p); }
+void *__wrap_memset(void *d, int c, size_t n) { trace("memset %zu %d\n", n, c); return __real_memset(d, c, n); }
+void *__wrap_memcpy(void *d, const void *s, size_t n) { trace("memcpy %zu\n", n); return __real_memcpy(d, s, n); }
+/* The variadic ones forward their arguments through the v* functions. */
+int __wrap_printf(const char *f, ...) {
+  va_list ap; va_start(ap, f); trace("printf\n"); int r = vprintf(f, ap); va_end(ap); return r; }
+int __wrap_fprintf(FILE *s, const char *f, ...) {
+  va_list ap; va_start(ap, f); trace("fprintf %s\n", s == stdout ? "stdout" : s == stderr ? "stderr" : "file");
+  int r = vfprintf(s, f, ap); va_end(ap); return r; }
+int __wrap_snprintf(char *d, size_t n, const char *f, ...) {
+  va_list ap; va_start(ap, f); trace("snprintf %zu\n", n); int r = vsnprintf(d, n, f, ap); va_end(ap); return r; }
 WRAP
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
@@ -2473,15 +2484,17 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
     else fail "accept-libc $n: lean-cc's object has too few call relocations:$miss"; fi
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
-  # wrappers (ld --wrap) that count the calls of malloc, free, memset and
-  # memcpy, one line per call in order with its byte count (and free's
-  # null arguments), and forward them to the C library, must both exit 0
+  # wrappers (ld --wrap) that count the calls of malloc, free, memset,
+  # memcpy, printf, fprintf and snprintf, one line per call in order with
+  # its byte count (and free's null arguments, fprintf's stream and
+  # snprintf's size), and forward them to the C library (the variadic ones
+  # through vprintf, vfprintf and vsnprintf), must both exit 0
   # printing NAME.stdout and record the same calls, every wrapped call
   # (also of a function the `calls:` line does not name), each function
   # the line names called at least as often as it names it (a skipped,
   # inlined, added or misdirected call changes the record). The relocation
   # count above is a separate, static check.
-  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy"
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf"
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
@@ -2923,6 +2936,20 @@ if [ -f "$e" ] \
    && grep -F -- "$f:10:" "$e" | has -F -- "has the address of a label ('&&label', a GNU extension), outside the slice [slice.label-address]"; then
   pass "intake: a label's address in a static initialiser is refused for its owner and its flattened item"
 else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
+# Calls of variadic functions (issue #687): each refusal is the variadic
+# call's own (Slice.checkVaArgs), at the call, beside whatever else the
+# unit's types give (variadic-double.c's float parameter, the conversions
+# of its argument), and a definition's message is not a call's. From the
+# loop's run.
+for t in "variadic-double:7:a variadic argument of 'printf' has type 'double', outside the slice" \
+         "variadic-struct:8:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
+         "variadic-seven:6:a call of the variadic function 'printf' passes 7 arguments; the slice passes at most 6, all in registers [slice.call]" \
+         "variadic:6:the function 'first' has a variadic definition; variadic definitions are a later slice [slice.function]"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | has -F -- "$msg"; then pass "intake: $n.c is refused by its variadic check, at line $ln"
+  else fail "intake: $n.c: expected at line $ln: $msg; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the

@@ -1145,8 +1145,10 @@ emitted code sets `%al` to 0 before every call (no vector registers,
 psABI 3.5.7).
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than six
-  arguments in all (`slice.call`: the rest would go on the stack, which
-  the slice does not pass), and a trailing argument whose type is not
+  arguments in all (`slice.call`: with integer and pointer arguments
+  only, a seventh would go on the stack, which the slice does not pass;
+  the count is a total, also with the internal floats flag, under which
+  a floating fixed parameter would take a vector register instead), and a trailing argument whose type is not
   an integer or pointer type of the slice (`slice.type`; a `double`
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
@@ -1163,7 +1165,10 @@ psABI 3.5.7).
 
 Tests: `tests/intake/accept-libc/printf.c` (`printf`, `fprintf` and
 `snprintf` with the integer types and pointers, up to six arguments,
-its output compared with gcc's), `tests/intake/reject/variadic.c` (a
+its output and its library calls compared with gcc's), the Lean tests
+`variadic_call_checked`, `variadic_callType` and
+`variadic_definition_refused` (tests/lean/IntakeTests.lean) and
+`typed_callArity` (IR/Lc/LowerTests), with their mutations, `tests/intake/reject/variadic.c` (a
 definition), `variadic-seven.c`, `variadic-double.c` and
 `variadic-struct.c`, and the ABI test's varargs calls
 (`tests/abi/varargs/`, TESTING.md). Missing: calls passing more than

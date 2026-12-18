@@ -158,7 +158,7 @@ theorem frontend_va_start_nonvariadic : True := by
   trivial
 
 /-- **The compiler's intake refuses variadic definitions** (the semantics
-comes first; `Slice.checkFunType`): a definition with no call, so that
+comes first; `Slice.checkFunction`): a definition with no call, so that
 the refusal is the definition's. -/
 theorem intake_refuses_variadic : True := by
   run_tac do

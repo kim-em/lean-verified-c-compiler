@@ -23,6 +23,7 @@ int main(void) {
   char got[] = "snprintf wrote [%s], %d\n";
   char word[] = "word";
   char buf[16];
+  char ch = 'A';
   signed char sc = -5;
   unsigned char uc = 250;
   short sh = -1234;
@@ -35,7 +36,7 @@ int main(void) {
   int n;
   printf(hello);
   printf(ints, -42, twice(21), 4000000000u, 255u, 8u);
-  printf(small, 'A', sc, uc, sh, us);
+  printf(small, ch, sc, uc, sh, us);
   printf(wide, l, ul, ll, ull, sizeof buf);
   printf(str, word, word, 7, b);
   fprintf(stdout, to, twice(b), word);

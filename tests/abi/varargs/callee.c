@@ -2,12 +2,12 @@
    Released under the Apache License 2.0; see LICENSE and NOTICE.
 
    tests/abi/varargs/callee.c: the GCC-compiled variadic callee of the
-   varargs calls test (tests/abi/quick.sh). vmix reads its trailing
-   arguments with va_arg at the promoted types its kinds string names
-   (i int, u unsigned, l long, m unsigned long, p pointer to int, read
-   through), and folds them into one value, so that a caller placing any
-   argument wrongly (in register or type) gets another result; vmix_al
-   (al.S) records the %al vmix is entered with first. */
+   varargs calls test (tests/abi/abi.py varargs). vmix reads its trailing
+   arguments with va_arg at the types its kinds string names (i int, u
+   unsigned, l long, m unsigned long, p pointer to int, read through, n
+   pointer to int, 1 if null and 0 otherwise), and folds them into one
+   value, so that a caller placing an argument wrongly gets another
+   result; vmix_al (al.S) records the %al vmix is entered with first. */
 #include <stdarg.h>
 
 unsigned char vmix_al_seen;
@@ -24,6 +24,7 @@ long vmix(const char *kinds, ...) {
     case 'l': v = va_arg(ap, long); break;
     case 'm': v = (long)va_arg(ap, unsigned long); break;
     case 'p': v = *va_arg(ap, int *); break;
+    case 'n': v = va_arg(ap, int *) == 0; break;
     default: v = -1000000; break;
     }
     acc = acc * 31 + v;

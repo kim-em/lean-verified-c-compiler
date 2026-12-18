@@ -857,7 +857,9 @@ The design:
   depends on anyway (milestone 9's "seven named `double`s" test).
 - **Varargs** (a later slice): `%al` (the classifier's `CallLayout.al`)
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
-  Until then variadic functions stay rejected (`Slice`).
+  Until then a call of a variadic function passes integer and pointer
+  arguments only (`Slice.checkVaArgs`), and variadic definitions stay
+  rejected (`Slice.checkFunction`).
 
 ## 9. The compiler
 

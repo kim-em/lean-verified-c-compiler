@@ -443,8 +443,9 @@ slice): for a variadic function type `fty`, the prototype extended by the
 types of the trailing arguments `args` (past the named parameters; they
 have had the default argument promotions, C17 6.5.2.2p7, which the
 frontend applies as `defaultArgPromotion`), and not variadic; for any
-other type, `fty` itself. A call is typed at it (`Typed.funTypeOk`, `Typed.argList`), bounded at it (`Bounds`),
-and lowered to its signature (`Lower.sigOf?`), each argument at its own
+other type, `fty` itself. A call is typed at it (`Typed.funTypeOk`, `Typed.argList`), its
+argument count bounded at it (`checkVaArgs`, `Typed.callArity`; `Bounds`
+bounds only the declared parameters), and lowered to its signature (`Lower.sigOf?`), each argument at its own
 type; the call's own type `fty` is what C checks against the callee
 (6.5.2.2p9, `Typed.calleeCompat`). -/
 def callType (fty : FunType) (args : Array Expr) : FunType :=
@@ -1433,8 +1434,10 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
 argument registers (psABI §3.2.3; the emitter has no stack arguments
 yet). `Bounds` bounds a function type the unit declares, defines or
 uses by it (`Bounds.maxParams`); a call of a variadic function, which
-passes more than its type's parameters, is bounded by it here
-(`checkVaArgs`). -/
+can pass more than its type's parameters (or only them, C17 6.5.2.2p7),
+is bounded by it here (`checkVaArgs`, `Typed.callArity`), as a total
+count, though with the floats flag a floating fixed parameter would go
+in a vector register. -/
 def maxCallArgs : Nat := 6
 
 /-- The trailing arguments of a call through a variadic function type

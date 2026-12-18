@@ -350,6 +350,7 @@ def cmd_one(a):
 
 
 NARROW = os.path.join(HERE, "narrow")
+VARARGS = os.path.join(HERE, "varargs")
 
 
 def cmd_narrow(a):
@@ -396,6 +397,49 @@ def cmd_narrow(a):
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def cmd_varargs(a):
+    """The varargs calls ABI test (tests/abi/varargs/): caller.c compiled by
+    the compiler under test (--cc, split as a command line, with the
+    harness's non-PIE code model), linked by gcc with callee.c (gcc -O0, its
+    variadic vmix reading the trailing arguments with va_arg) and al.S
+    (-no-pie), and run. Exit 0 if every check passes; 1 if the program ran
+    and reported a mismatch (the caller's status names the failing call: 1
+    to 7 a wrong value, 101 to 107 a %al above 8); 2 if a part does not
+    build or link, or the program did not run to completion (a crash, a
+    timeout or another status), which is never taken for a mismatch."""
+    cc = harness.cut_argv(a.cc)
+    scratch = tempfile.mkdtemp(prefix="abi-varargs-", dir=os.environ.get("TMPDIR"))
+    try:
+        objs = []
+        for argv, src in [(["gcc", "-O0"], os.path.join(VARARGS, "callee.c")), (["gcc"], os.path.join(VARARGS, "al.S")),
+                          (cc, os.path.join(VARARGS, "caller.c"))]:
+            o = os.path.join(scratch, os.path.basename(src) + ".o")
+            st, _, err = harness.run(argv + harness.CODE_MODEL_CC + ["-c", src, "-o", o], timeout=300)
+            if st != 0 or not os.path.exists(o):
+                print(f"abi: varargs: {os.path.basename(src)} does not compile with {' '.join(argv)}: "
+                      + harness.decode(err), file=sys.stderr)
+                return 2
+            objs.append(o)
+        exe = os.path.join(scratch, "varargs")
+        st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + objs + ["-o", exe], timeout=300)
+        if st != 0:
+            print("abi: varargs: link failure: " + harness.decode(err), file=sys.stderr)
+            return 2
+        st, _, _ = harness.run([exe], timeout=60)
+        if st == 0:
+            print("varargs abi ok")
+            return 0
+        if isinstance(st, int) and 1 <= st <= 7:
+            print(f"FAIL varargs: call {st} of caller.c: vmix's value differs from its fold")
+            return 1
+        if isinstance(st, int) and 101 <= st <= 107:
+            print(f"FAIL varargs: call {st - 100} of caller.c: %al above 8 (psABI 3.5.7)")
+            return 1
+        print(f"abi: varargs: the test did not run to completion (status {st})", file=sys.stderr)
+        return 2
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -417,12 +461,15 @@ def main(argv):
     o.add_argument("--caller", required=True)
     o.add_argument("--callee", required=True)
     o.add_argument("--skip-probes", action="store_true", help="skip abi_probes (abi_run is still probed)")
+    v = sub.add_parser("varargs")
+    v.add_argument("--cc", help="compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)")
     n = sub.add_parser("narrow")
     n.add_argument("--cc", help="compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)")
     n.add_argument("--values", action="store_true", help="skip the probes that index with an argument")
     a = ap.parse_args(argv)
     try:
-        return {"run": cmd_run, "slice": cmd_slice, "one": cmd_one, "narrow": cmd_narrow}[a.cmd](a)
+        return {"run": cmd_run, "slice": cmd_slice, "one": cmd_one, "narrow": cmd_narrow,
+                "varargs": cmd_varargs}[a.cmd](a)
     except ValueError as e:
         print(f"abi: {e}", file=sys.stderr)
         return 2

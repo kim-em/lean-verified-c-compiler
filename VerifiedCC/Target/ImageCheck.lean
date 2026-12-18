@@ -2405,7 +2405,10 @@ def protosOf (S : C.Linked) : List (Label × Nat) :=
 third review): every foreign function of the units' prototypes (`protos`,
 `protosOf`, by label with its number of parameters) that is declared
 (`ForeignFn`, the arity of its contract, which the link model's externals
-carry) is declared with as many arguments as the prototype has.
+carry) is declared with as many arguments as the prototype has
+parameters; for a variadic prototype (`printf`) that is its fixed
+parameters' count, metadata only: a call's actual arguments are the
+ABI relation's (`AbiMatch`, the event's values).
 `--foreign=get:1` against the units' `int get(void);` is refused: the
 contract describes another calling convention than the one the units'
 calls follow. C3: kept until PR C3 removes the arity-dependent checks. -/

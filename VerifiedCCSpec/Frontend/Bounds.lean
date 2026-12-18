@@ -20,12 +20,13 @@ frontend's `WellTyped` does not say so).
 
 Justification: the first slice passes every argument in the six integer
 argument registers of the System V AMD64 ABI (`rdi`, `rsi`, `rdx`, `rcx`,
-`r8`, `r9`; psABI §3.2.3), and the target lifting's external calls read
-exactly those (`Boundary.arity`). Arguments on the stack come with the
-varargs and ABI slice, which removes this bound. The bound here is on
-declared parameters; a call of a variadic function passes its trailing
-arguments too, and the intake bounds those calls' arguments in all
-(`Slice.checkVaArgs`, `Typed.callArity`). The object size bound is
+`r8`, `r9`; psABI §3.2.3), where the ABI relation places them
+(`AbiMatch`'s `ArgsAt`). Arguments on the stack are a later slice, which
+removes this bound. The bound here is on declared parameters; a call of
+a variadic function passes its trailing arguments too, and the intake
+bounds those calls' arguments in all (`Slice.checkVaArgs`,
+`Typed.callArity`), so a seventh argument of such a call is refused
+there. The object size bound is
 an implementation limit (C17 5.2.4.1 allows translation limits; no object
 can exceed the address space, x86-64 user space being `2 ^ 47` bytes):
 emission's sizes and padding are 63-bit assembler operands. Nothing else
