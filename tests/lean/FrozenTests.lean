@@ -360,7 +360,7 @@ int f(int x) { return x + g; }
 -- tells them apart (#483's settled ruling 15).
 def bitsEnum (w : Nat) : Option Ast.Program :=
   (LeanCFrontend.elaborate { dialect := (Dialect.parse? "gnu23").getD default }
-    s!"struct S \{ unsigned long b : {w}; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W \{ A = 1 };\nextern enum E x;\nint f(void) \{ return 7; }\n"
+    s!"struct S \{ unsigned long b : {w}; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W \{ A = 1 };\nenum E x;\nint f(void) \{ return 7; }\n"
     "src/m.c").toOption.map (·.program)
 #guard ((bitsEnum 40).map fun p => p.enums.toList.map (·.compatible)) == some [.bits false 40]
 #guard ((bitsEnum 40).map fun p => (Frozen.roundTrip "p" p).toOption.isSome) == some true

@@ -3442,7 +3442,7 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option
 -- both programs, each by its own diagnostic: the elaborated program over
 -- the type-tree bound (4096 pointer levels, 4097 nodes) ...
 def deepProg : Option LeanCFrontend.Ast.Program :=
-  (LeanCFrontend.elaborate {} ("extern int " ++ String.ofList (List.replicate 4096 '*') ++ "p;\nint f(void) { return 7; }\n")
+  (LeanCFrontend.elaborate {} ("int " ++ String.ofList (List.replicate 4096 '*') ++ "p;\nint f(void) { return 7; }\n")
     "deep.c").toOption.map (·.program)
 def recDeep : Option Driver.AstRecord.Source := do
   let s ← recSource .pie 2
