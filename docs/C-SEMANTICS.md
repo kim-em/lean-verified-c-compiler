@@ -791,13 +791,26 @@ bytes** (`Red.memcpyZero`) accesses nothing: C17 7.24.1p2 still requires
 valid pointers (`Mem.ZeroArg`), so a null or dangling pointer, or one
 beyond just past an object, is undefined and a pointer just past an
 object is not (`memcpy_zero_null_ub`, `memcpy_zero_beyond_ub`,
-`memcpy_zero_past_ok`), but the memory is unchanged. An ambiguous
-pointer is valid if either of its blocks makes it so, just past the
-lower one or at the start of the upper one, and keeps both, by the
-first-use rule (`docs/design/MEMORY-SPIKE.md`): it may be a destination
-just past a writable object although the next object is read-only
-(`memcpy_zero_amb_lo_ok`), and a later `p - 1` stays defined
-(`memcpy_zero_keeps_amb`). The value is `d` with the operands
+`memcpy_zero_past_ok`), but no byte is accessed. An ambiguous pointer
+is valid if either of its blocks makes it so, just past the lower one or
+at the start of the upper one (`Mem.ZeroArg`; for the destination, in a
+writable block, `Mem.ZeroDst`). Valid under both, it keeps both, and a
+later `p - 1` stays defined (`memcpy_zero_keeps_amb`, memory unchanged).
+Valid under only one, the use tells the candidates apart (TS 6010 user
+disambiguation), and that pick is recorded, as an access records the
+block it reads (`Mem.ZeroPick`, `Mem.commit`): a destination just past a
+writable object whose next object is read-only commits to the lower one
+(`memcpy_zero_amb_lo_ok`), one at the start of a writable object after a
+read-only one to the upper, after which `p - 1` has no step
+(`memcpy_zero_amb_hi_commits`), the pick reaches an alias linked to it
+(`memcpy_zero_linked_alias`, by the representative, *Pointer operations*),
+an already committed pointer is taken as the block it normalises to and
+is not picked again (`memcpy_zero_committed`), with both candidates
+read-only the copy has no step (`memcpy_zero_amb_none_writable`), and in
+`memcpy(p, p, 0)` the destination's pick comes first and the source,
+normalised after it, is then the picked block
+(`memcpy_zero_same_amb`; IR `InstrStep.copyZero` takes the same picks in
+the same order, `lc_copyZero_pick`). The value is `d` with the operands
 settled (`memcpy_zero_result`). The source must be valid too
 (`memcpy_zero_null_src_ub`), and the destination writable: a pointer to
 storage that cannot be modified is an invalid argument for the builtin's

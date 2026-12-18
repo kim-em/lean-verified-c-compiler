@@ -650,13 +650,33 @@ through it (C17 7.24.1p2: a pointer into, or just past, a live object;
 `__builtin_memcpy` of 0 bytes, `Red.memcpyZero`), and an object `b` it
 may point into or just past. Unlike `Resolve`, an unresolved ambiguous
 pointer may be taken as either of its blocks, just past the lower one
-(`ambLo`) or at the start of the upper one (`ambHi`): no access tells
-them apart, so neither is picked. -/
+(`ambLo`) or at the start of the upper one (`ambHi`): `ZeroArg` itself
+picks nothing; `ZeroPick` records a pick when only one candidate is
+valid. -/
 inductive ZeroArg (m : Mem) : Ptr → BlockId → Prop
   | blk {b off blk} : m.blocks b = some blk → blk.alive → blk.isObject → off ≤ blk.size →
       ZeroArg m (.blk b off) b
   | ambLo {b₁ b₂ i blk} : m.blocks b₁ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i) b₁
   | ambHi {b₁ b₂ i blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i) b₂
+
+/-- A valid destination of a copy that accesses no byte: a valid pointer
+argument (`ZeroArg`) whose block `b` is writable (C17 7.24.1p2, 7.1.4p1). -/
+def ZeroDst (m : Mem) (p : Ptr) (b : BlockId) : Prop :=
+  ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable
+
+/-- What a check that accesses no byte learns about a pointer `p`, valid
+as `ok p b`. A block pointer learns nothing. An ambiguous one valid under
+both candidates keeps both. One valid under only one candidate has had
+that use tell them apart (TS 6010 user disambiguation), so the choice is
+recorded, as `Load` records the block it reads. -/
+inductive ZeroPick (m : Mem) (ok : Ptr → BlockId → Prop) : Ptr → BlockId → Mem → Prop
+  | blk {b off} : ok (.blk b off) b → ZeroPick m ok (.blk b off) b m
+  | both {b₁ b₂ i b} : ok (.amb b₁ b₂ i) b₁ → ok (.amb b₁ b₂ i) b₂ → (b = b₁ ∨ b = b₂) →
+      ZeroPick m ok (.amb b₁ b₂ i) b m
+  | lo {b₁ b₂ i} : ok (.amb b₁ b₂ i) b₁ → ¬ ok (.amb b₁ b₂ i) b₂ →
+      ZeroPick m ok (.amb b₁ b₂ i) b₁ (m.commit (.amb b₁ b₂ i) false)
+  | hi {b₁ b₂ i} : ¬ ok (.amb b₁ b₂ i) b₁ → ok (.amb b₁ b₂ i) b₂ →
+      ZeroPick m ok (.amb b₁ b₂ i) b₂ (m.commit (.amb b₁ b₂ i) true)
 
 /-! ### Bytes, chunks, loads and stores -/
 

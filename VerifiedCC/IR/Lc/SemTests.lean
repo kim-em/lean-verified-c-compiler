@@ -489,6 +489,42 @@ theorem lc_amb_alias :
       simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr] at hs
       cases hs
 
+/-- `irM` with block 0 read-only: `.amb 0 1 0` is a valid destination of
+an empty copy only at the start of block 1. -/
+def blkRO : Block := { blkAt 0x100 with kind := .object false }
+
+abbrev irZ : Mem :=
+  { irM (fun _ => none) with
+    blocks := (fun b => if b = 0 then some blkRO else (irM fun _ => none).blocks b) }
+
+/-- **`copyZero` takes the pick `Red.memcpyZero` takes**, in every step:
+`*p := *p` for 0 bytes with `p` the ambiguity `.amb 0 1 0` between the
+read-only block 0 and the writable block 1 records the upper choice for
+the destination (`Mem.ZeroPick.hi`), and the source, normalised after it,
+is then `&b1[0]`, taken as it is. -/
+theorem lc_copyZero_pick :
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρI (irZ.commit (.amb 0 1 0) true) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρ' m' →
+        m' = irZ.commit (.amb 0 1 0) true := by
+  have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
+  have h1 : (irZ.commit (.amb 0 1 0) true).norm (.amb 0 1 0) = .blk 1 0 := by
+    simp [Mem.norm, Mem.commit, Mem.choiceOf, irM]
+  have bad : ¬ Mem.ZeroDst irZ (.amb 0 1 0) 0 := fun ⟨_, _, hb, hw⟩ => by
+    simp at hb; subst hb; simp [blkRO, Block.isWritable] at hw
+  have ok : Mem.ZeroDst irZ (.amb 0 1 0) 1 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+  refine ⟨.copyZero ρI_eval.1 ρI_eval.1 (by rw [hn]; exact .hi bad ok)
+    (by rw [h1]; exact .blk (.blk rfl rfl rfl (by decide))), fun ρ' m' h => ?_⟩
+  cases h with
+  | copy hpos => exact absurd hpos (by decide)
+  | copyZero hd hs hZd hZs =>
+    rw [ρI_eval.1] at hd hs; cases hd; cases hs
+    rw [hn] at hZd
+    cases hZd with
+    | both h₁ => exact absurd h₁ bad
+    | lo h₁ => exact absurd h₁ bad
+    | hi => rw [h1] at hZs; cases hZs; rfl
+
 /-- A member `ptrAdd` with an offset beyond the structure has no step,
 although the block it is in is large enough: the member is in the
 structure (`Red.member`). -/

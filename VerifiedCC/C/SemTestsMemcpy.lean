@@ -89,6 +89,16 @@ theorem aligned_one (m : Mem) (p : Ptr) : Mem.Aligned m p 1 := fun _ _ => Nat.mo
 theorem noConflict_nil3 : NoConflict [[], [], []] := by
   rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
 
+/-- An empty copy's destination pick on a block pointer into a writable object. -/
+theorem zd {m : Mem} {b off blk} (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true)
+    (hs : off ≤ blk.size) (hw : blk.isWritable = true) : Mem.ZeroPick m (Mem.ZeroDst m) (.blk b off) b m :=
+  .blk ⟨.blk hb ha ho hs, blk, hb, hw⟩
+
+/-- An empty copy's source pick on a block pointer. -/
+theorem zs {m : Mem} {b off blk} (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true)
+    (hs : off ≤ blk.size) : Mem.ZeroPick m (Mem.ZeroArg m) (.blk b off) b m :=
+  .blk (.blk hb ha ho hs)
+
 /-- The memory after copying `n` bytes from block 0 at `os` to block 1 at `od`. -/
 def copied (m : Mem) (od os n : Nat) : Mem :=
   match m.blocks 1, m.blocks 0 with
@@ -147,7 +157,7 @@ theorem memcpy_count_settled :
 /-- Copying 0 bytes to just past an object is defined. -/
 theorem memcpy_zero_past_ok :
     ∃ r m', Red ctxA (mcR (.blk 1 16) (.blk 0 0) 0) mcMem r m' :=
-  ⟨_, _, .memcpyZero noConflict_nil3 rfl (.blk rfl rfl rfl (by decide)) (.blk rfl rfl rfl (by decide)) rfl rfl⟩
+  ⟨_, _, .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl) (zs rfl rfl rfl (by decide))⟩
 
 /-- Copying 0 bytes to a pointer beyond just past an object is undefined
 (7.24.1p2). -/
@@ -158,10 +168,13 @@ theorem memcpy_zero_beyond_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 17) (.blk 0 0
   | memcpy _ hn => simp at hn
   | memcpyZero _ _ hd =>
     cases hd with
-    | blk hb _ _ hs =>
-      simp only [mcMem] at hb
-      simp at hb; subst hb
-      simp [obj16] at hs
+    | blk hd =>
+      obtain ⟨hd, -⟩ := hd
+      cases hd with
+      | blk hb _ _ hs =>
+        simp only [mcMem] at hb
+        simp at hb; subst hb
+        simp [obj16] at hs
 
 /-- Copying 0 bytes to a null pointer is undefined (C17 7.24.1p2): the
 redex is in the slice and has no step. -/
@@ -189,39 +202,70 @@ theorem memcpy_zero_result :
     (∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false, false, false, .plain⟩]) mcMem r m') ∧
       ∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false, false, false, .plain⟩]) mcMem r m' →
         r = .val (.ptr (.blk 1 0)) [⟨true, 3, 0, 4, true, true, false, .plain⟩] ∧ m' = mcMem := by
-  refine ⟨⟨_, _, .memcpyZero ?_ rfl (.blk rfl rfl rfl (by decide)) (.blk rfl rfl rfl (by decide)) rfl rfl⟩,
+  refine ⟨⟨_, _, .memcpyZero ?_ rfl (zd rfl rfl rfl (by decide) rfl) (zs rfl rfl rfl (by decide))⟩,
     fun r m' h => ?_⟩
   · rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
   · cases h with
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | memcpy _ hn => simp at hn
-    | memcpyZero => exact ⟨rfl, rfl⟩
+    | memcpyZero _ _ hd hs => cases hd; cases hs; exact ⟨rfl, rfl⟩
 
-/-- **An empty copy picks no block.** `p`, ambiguous between the end of
-block 1 and the start of block 2 (an integer-to-pointer cast at their
-common address), is valid for `memcpy(p, s, 0)`, and the copy leaves it
-ambiguous: whatever step the copy takes, `p - 1` is then defined (into
-block 1), as it is without the copy. -/
+/-- **An empty copy valid under both candidates picks no block.** `p`,
+ambiguous between the end of block 1 and the start of block 2 (an
+integer-to-pointer cast at their common address), both writable, is valid
+for `memcpy(p, s, 0)` under either, and the copy leaves it ambiguous:
+whatever step the copy takes, the memory is unchanged, and `p - 1` is
+then defined (into block 1), as it is without the copy. -/
 theorem memcpy_zero_keeps_amb :
     (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcMem r m') ∧
       ∀ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcMem r m' →
-        Mem.PtrAdd m' (m'.norm (.amb 1 2 0)) (-1) (.blk 1 15) := by
-  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (.ambHi rfl rfl rfl) (.blk rfl rfl rfl (by decide)) rfl rfl⟩,
-    fun r m' h => ?_⟩
+        m' = mcMem ∧ Mem.PtrAdd m' (m'.norm (.amb 1 2 0)) (-1) (.blk 1 15) := by
+  have hn : mcMem.norm (.amb 1 2 0) = .amb 1 2 0 := by simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
+    (by rw [hn]; exact .both (b := 2) ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩ (.inr rfl))
+    (zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ hn => simp at hn
-  | memcpyZero =>
-    show Mem.PtrAdd mcMem (.amb 1 2 0) (-1) (.blk 1 15)
-    exact .ambDown (blk := { obj16 (fun _ => .int 0) true with alive := true }) rfl rfl (by decide) (by decide)
+  | memcpyZero _ _ hd hs =>
+    rw [hn] at hd
+    cases hd with
+    | both =>
+      cases hs with
+      | blk =>
+        refine ⟨rfl, ?_⟩
+        show Mem.PtrAdd mcMem (.amb 1 2 0) (-1) (.blk 1 15)
+        exact .ambDown (blk := { obj16 (fun _ => .int 0) true with alive := true }) rfl rfl (by decide) (by decide)
+    | lo _ h => exact absurd ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩ h
+    | hi h _ => exact absurd ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ h
 
-/-- **An empty copy may take an ambiguous destination as just past its
-lower object.** `p`, ambiguous between the end of block 1 (writable) and
-the start of block 2 (read-only), is a valid destination for
-`memcpy(p, s, 0)` (just past block 1); no byte is accessed, so the
-read-only block 2 is never picked. -/
-theorem memcpy_zero_amb_lo_ok : ∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcMem true true false) r m' :=
-  ⟨_, _, .memcpyZero noConflict_nil3 rfl (.ambLo rfl rfl rfl) (.blk rfl rfl rfl (by decide)) rfl rfl⟩
+/-- **An empty copy valid under only the lower candidate picks it.** `p`,
+ambiguous between the end of block 1 (writable) and the start of block 2
+(read-only), is a valid destination for `memcpy(p, s, 0)` only as just
+past block 1, so this use tells the candidates apart (TS 6010 user
+disambiguation): every step records the lower choice, after which `p`
+is one past block 1. -/
+theorem memcpy_zero_amb_lo_ok :
+    (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcMem true true false) r m') ∧
+      ∀ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcMem true true false) r m' →
+        m' = (mcMem true true false).commit (.amb 1 2 0) false ∧ m'.norm (.amb 1 2 0) = .blk 1 16 := by
+  have hn : (mcMem true true false).norm (.amb 1 2 0) = .amb 1 2 0 := by
+    simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
+  have hno : ¬ Mem.ZeroDst (mcMem true true false) (.amb 1 2 0) 2 := fun ⟨_, _, hb, hw⟩ => by
+    simp [mcMem] at hb; subst hb; simp [obj16, Block.isWritable] at hw
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
+    (by rw [hn]; exact .lo ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ hno)
+    (zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd hs =>
+    rw [hn] at hd
+    cases hd with
+    | both _ h₂ => exact absurd h₂ hno
+    | lo => cases hs with
+      | blk => exact ⟨rfl, by simp [Mem.norm, Mem.commit, Mem.choiceOf, mcMem, Mem.blockSize, obj16]⟩
+    | hi h _ => exact absurd ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ h
 
 /-- Copying 0 bytes into an object defined `const` is undefined: a
 pointer to storage that cannot be modified is an invalid argument for the
@@ -231,11 +275,161 @@ theorem memcpy_zero_readonly_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ hn => simp at hn
-  | memcpyZero _ _ hd _ hb hw =>
-    cases hd
-    simp only [mcMem] at hb
-    simp at hb; subst hb
-    simp [obj16, Block.isWritable] at hw
+  | memcpyZero _ _ hd =>
+    cases hd with
+    | blk hd =>
+      obtain ⟨-, _, hb, hw⟩ := hd
+      simp only [mcMem] at hb
+      simp at hb; subst hb
+      simp [obj16, Block.isWritable] at hw
+
+/-! ### Picks of an empty copy (`Mem.ZeroPick`) -/
+
+/-- Block 1 read-only, block 2 writable: `.amb 1 2 0` is a valid
+destination only at the start of block 2. -/
+abbrev mcHi : Mem := mcMem false
+
+theorem mcHi_norm : mcHi.norm (.amb 1 2 0) = .amb 1 2 0 := by
+  simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
+
+theorem mcHi_lo_bad (m : Mem) (hm : m.blocks = mcHi.blocks) (p : Ptr) : ¬ Mem.ZeroDst m p 1 :=
+  fun ⟨_, _, hb, hw⟩ => by rw [hm] at hb; simp [mcMem] at hb; subst hb; simp [obj16, Block.isWritable] at hw
+
+theorem mcHi_hi_ok : Mem.ZeroDst mcHi (.amb 1 2 0) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+
+/-- **An empty copy valid under only the upper candidate picks it**, in
+every step: `p`, ambiguous between the end of the read-only block 1 and
+the start of the writable block 2, is a valid destination only as the
+start of block 2 (C17 7.1.4p1), so the use tells them apart (TS 6010
+user disambiguation): the choice is recorded, `p` is then `&b2[0]`, and
+`p - 1` has no step (6.5.6p8). -/
+theorem memcpy_zero_amb_hi_commits :
+    (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcHi r m') ∧
+      ∀ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcHi r m' →
+        m' = mcHi.commit (.amb 1 2 0) true ∧ m'.norm (.amb 1 2 0) = .blk 2 0 ∧
+          ∀ q, ¬ Mem.PtrAdd m' (m'.norm (.amb 1 2 0)) (-1) q := by
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
+    (by rw [mcHi_norm]; exact .hi (mcHi_lo_bad mcHi rfl _) mcHi_hi_ok) (zs rfl rfl rfl (by decide))⟩,
+    fun r m' h => ?_⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd hs =>
+    rw [mcHi_norm] at hd
+    cases hd with
+    | both h₁ => exact absurd h₁ (mcHi_lo_bad mcHi rfl _)
+    | lo h₁ => exact absurd h₁ (mcHi_lo_bad mcHi rfl _)
+    | hi =>
+      cases hs with
+      | blk =>
+        have hn : (mcHi.commit (.amb 1 2 0) true).norm (.amb 1 2 0) = .blk 2 0 := by
+          simp [Mem.norm, Mem.commit, Mem.choiceOf, mcMem]
+        refine ⟨rfl, hn, fun q hp => ?_⟩
+        rw [hn] at hp
+        cases hp with
+        | blk _ _ _ _ h0 => exact absurd h0 (by decide)
+
+/-- `mcHi` with identifiers 0 and 1 one class (representative 0), as a
+relation of the two at the boundary links them (`Mem.link`). -/
+abbrev mcLinked : Mem := { mcHi with ambRep := fun k => if k = 1 then 0 else k }
+
+/-- **The pick reaches a linked alias**: the empty copy through
+`.amb 1 2 1` records the upper choice for the class, so the alias
+`.amb 1 2 0` then normalises to `&b2[0]` too. The choice is recorded
+under the representative (`Mem.commit`), so this fails if it were keyed
+on the identifier itself. -/
+theorem memcpy_zero_linked_alias :
+    (∃ r m', Red ctxA (mcR (.amb 1 2 1) (.blk 0 0) 0) mcLinked r m') ∧
+      ∀ r m', Red ctxA (mcR (.amb 1 2 1) (.blk 0 0) 0) mcLinked r m' →
+        m'.norm (.amb 1 2 0) = .blk 2 0 ∧ m'.norm (.amb 1 2 1) = .blk 2 0 := by
+  have hn : mcLinked.norm (.amb 1 2 1) = .amb 1 2 1 := by
+    simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
+    (by rw [hn]; exact .hi (mcHi_lo_bad mcLinked rfl _) ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩)
+    (zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd hs =>
+    rw [hn] at hd
+    cases hd with
+    | both h₁ => exact absurd h₁ (mcHi_lo_bad mcLinked rfl _)
+    | lo h₁ => exact absurd h₁ (mcHi_lo_bad mcLinked rfl _)
+    | hi =>
+      cases hs with
+      | blk => exact ⟨by simp [Mem.norm, Mem.commit, Mem.choiceOf, mcMem],
+          by simp [Mem.norm, Mem.commit, Mem.choiceOf, mcMem]⟩
+
+/-- `mcHi` with identifier 0's choice already recorded, `s` (an earlier
+use picked a block). -/
+abbrev mcChosen (s : Bool) : Mem := { mcHi with ambChoice := fun k => if k = 0 then some s else none }
+
+/-- **An ambiguity already committed is a block pointer to the copy**:
+committed to the upper block, `Mem.norm` gives `&b2[0]` and the copy
+takes it as it is (`ZeroPick.blk`), in every step leaving the memory as
+it was; committed to the read-only lower block, `p` is one past block 1,
+an invalid destination, and the copy has no step (the earlier choice is
+not revisited). -/
+theorem memcpy_zero_committed :
+    (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcChosen true) r m') ∧
+      (∀ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcChosen true) r m' → m' = mcChosen true) ∧
+      ¬ ∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcChosen false) r m' := by
+  have hT : (mcChosen true).norm (.amb 1 2 0) = .blk 2 0 := by simp [Mem.norm, Mem.choiceOf, mcMem]
+  have hF : (mcChosen false).norm (.amb 1 2 0) = .blk 1 16 := by
+    simp [Mem.norm, Mem.choiceOf, Mem.blockSize, mcMem, obj16]
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (by rw [hT]; exact zd rfl rfl rfl (by decide) rfl)
+    (zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_, fun ⟨r, m', h⟩ => ?_⟩
+  · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | memcpy _ hn => simp at hn
+    | memcpyZero _ _ hd hs => rw [hT] at hd; cases hd; cases hs; rfl
+  · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | memcpy _ hn => simp at hn
+    | memcpyZero _ _ hd => rw [hF] at hd; cases hd with
+      | blk h₁ => exact mcHi_lo_bad (mcChosen false) rfl _ h₁
+
+/-- **`memcpy(p, p, 0)` with one ambiguous `p`**: the destination's pick
+(the upper block, the only writable one) is recorded first, and the
+source, normalised in the memory after it, is then `&b2[0]`, taken as it
+is: every step records exactly the upper choice. -/
+theorem memcpy_zero_same_amb :
+    (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.amb 1 2 0) 0) mcHi r m') ∧
+      ∀ r m', Red ctxA (mcR (.amb 1 2 0) (.amb 1 2 0) 0) mcHi r m' → m' = mcHi.commit (.amb 1 2 0) true := by
+  have h1 : (mcHi.commit (.amb 1 2 0) true).norm (.amb 1 2 0) = .blk 2 0 := by
+    simp [Mem.norm, Mem.commit, Mem.choiceOf, mcMem]
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
+    (by rw [mcHi_norm]; exact .hi (mcHi_lo_bad mcHi rfl _) mcHi_hi_ok)
+    (by rw [h1]; exact zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd hs =>
+    rw [mcHi_norm] at hd
+    cases hd with
+    | both h₁ => exact absurd h₁ (mcHi_lo_bad mcHi rfl _)
+    | lo h₁ => exact absurd h₁ (mcHi_lo_bad mcHi rfl _)
+    | hi => rw [h1] at hs; cases hs; rfl
+
+/-- **Neither candidate writable**: with both blocks read-only, `p` is no
+valid destination under either interpretation, and the copy has no step
+(7.1.4p1). -/
+theorem memcpy_zero_amb_none_writable :
+    ¬ ∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcMem false true false) r m' := by
+  rintro ⟨r, m', h⟩
+  have hn : (mcMem false true false).norm (.amb 1 2 0) = .amb 1 2 0 := by
+    simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
+  have bad : ∀ b, ¬ Mem.ZeroDst (mcMem false true false) (.amb 1 2 0) b := fun b ⟨ha, _, hb, hw⟩ => by
+    cases ha <;> (simp [mcMem] at hb; subst hb; simp [obj16, Block.isWritable] at hw)
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd =>
+    rw [hn] at hd
+    cases hd with
+    | both h₁ => exact bad _ h₁
+    | lo h₁ => exact bad _ h₁
+    | hi _ h₂ => exact bad _ h₂
 
 /-! ### Ambiguous pointers -/
 
@@ -452,7 +646,7 @@ theorem memcpy_volatile_zero_ok (h : RedUB ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (m
 (`Red.memcpyZero`): the destination, memory unchanged. -/
 theorem memcpy_volatile_zero_steps :
     Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (mcVolMem false) (.val (.ptr (.blk 1 0)) []) (mcVolMem false) :=
-  .memcpyZero noConflict_nil3 rfl (.blk rfl rfl rfl (by decide)) (.blk rfl rfl rfl (by decide)) rfl rfl
+  .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl) (zs rfl rfl rfl (by decide))
 
 /-- `mcMem` with bytes 4 to 16 of the source volatile (an object with a
 volatile member after an ordinary one). -/

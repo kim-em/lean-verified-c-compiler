@@ -137,14 +137,15 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od) →
       InstrStep X ρ (.copy d s n) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
-  /-- `*d := *s` for 0 bytes (`Red.memcpyZero`, the same conditions):
-  both pointers valid arguments (`Mem.ZeroArg`, into or just past a live
-  object), the destination's object writable; no byte is accessed, so the
-  memory is unchanged and no ambiguous pointer is committed. -/
-  | copyZero {d s m pd ps bd bs blkd} : d.eval X ρ = some (.ptr pd) → s.eval X ρ = some (.ptr ps) →
-      Mem.ZeroArg m (m.norm pd) bd → Mem.ZeroArg m (m.norm ps) bs →
-      m.blocks bd = some blkd → blkd.isWritable →
-      InstrStep X ρ (.copy d s 0) m ρ m
+  /-- `*d := *s` for 0 bytes (`Red.memcpyZero`, the same conditions and
+  picks): the destination a valid, writable argument (`Mem.ZeroDst`), the
+  source a valid one (`Mem.ZeroArg`), into or just past a live object; no
+  byte is accessed, and an ambiguous pointer valid under only one
+  candidate records that pick (`Mem.ZeroPick`), the destination's first,
+  then the source's, normalised in the memory after it. -/
+  | copyZero {d s m pd ps bd bs m₁ m₂} : d.eval X ρ = some (.ptr pd) → s.eval X ρ = some (.ptr ps) →
+      Mem.ZeroPick m (Mem.ZeroDst m) (m.norm pd) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm ps) bs m₂ →
+      InstrStep X ρ (.copy d s 0) m ρ m₂
   -- The floats slice (docs/design/FLOATS.md, F14).
   /-- `x := a op b` in format `f` (C11 6.5.5, 6.5.6, F.3; `C.FltArith`,
   as `Red.farith`): any result the C view permits; never undefined for

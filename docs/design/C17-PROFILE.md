@@ -474,7 +474,8 @@ other than the one last stored) waits for a further rule (section 8):
   7.24.1p2: the storage kind, `ZeroArg`, a valid pointer) plus one
   conservative constness rule: undefined only when every
   interpretation `ZeroArg` admits is read-only storage, judged by its
-  bytes' `ConstAt`. That is more
+  bytes' `ConstAt` (main already records the pick when only one
+  interpretation is a valid destination, `Mem.ZeroPick`). That is more
   defined than C17 for a pointer to a `const` member, named under the
   convention (c17-7), until decision 52.
   `objKind` and `localKind` go: the block's type says it. `constObj`
