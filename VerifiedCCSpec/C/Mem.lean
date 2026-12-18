@@ -97,6 +97,19 @@ structure Block where
   undefined when it meets one. Set at every allocation, with no
   default. -/
   volatile : List (Nat × Nat)
+  /-- An automatic object that could have been declared with the
+  `register` storage class and is uninitialised (C17 6.3.2.1p2), as
+  `regLikeIn` takes it: named, not a parameter, declared with no
+  alignment and no initialiser, never addressed nor assigned to. A
+  character read of an indeterminate byte of such an object yields an indeterminate value, as
+  any read does (`LoadChar.regLike`), whichever member's lvalue names the
+  byte (C-SEMANTICS.md `c17-146`), where a byte stored as `.undef` in a
+  block with `regLike = false` yields an unspecified byte
+  (`LoadChar.pick`); a byte holding anything else (a dead pointer's
+  fragment) is read as `Load` reads it. The default, `false`, is the more
+  defined side (docs/design/CHOICE-ORACLE.md, section 9, the
+  indeterminate-read fix). -/
+  regLike : Bool := false
 
 /-- The block is an object (not a function designator). -/
 def Block.isObject (blk : Block) : Bool :=
@@ -286,9 +299,9 @@ def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
 indeterminate contents; `volatile` is the bytes of its volatile-qualified
 subobjects (`Block.volatile`). -/
 def alloc (m : Mem) (size align : Nat) (volatile : List (Nat × Nat)) (kind : BlockKind := .object true)
-    (owner : Owner := .unit) : Mem × BlockId :=
+    (owner : Owner := .unit) (regLike : Bool := false) : Mem × BlockId :=
   let blk : Block := { size, align, contents := fun _ => .undef, alive := true, addr := none,
-                       exposed := false, born := m.clock, died := none, kind, owner, volatile }
+                       exposed := false, born := m.clock, died := none, kind, owner, volatile, regLike }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
 /-- End the lifetime of a block. -/
@@ -830,6 +843,92 @@ its second block. -/
 inductive Load (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) : BlockId → Nat → Mem → Val → Prop
   | mk {b off blk m' v} : Resolve m (m.norm p) c.size al b off → m.blocks b = some blk →
       Decode (m.commit p true) c (getBytes blk off c.size) m' v → Load m c al p b off m' v
+
+/-- A character-typed read (`signed char`, `unsigned char`, `char`; not
+`_Bool`): as `Load`, except that a byte whose current contents are
+indeterminate (`.undef`: never written, or since made so by a copy of
+an indeterminate byte, by `va_end`, by an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or by reaching
+the object's declaration again, `Step.initIndet`, C17 6.8p3, 6.7.9p10)
+of a block with `regLike = false` (the two premises: the byte stored is
+`.undef`, and the block is not `register`-like, which covers 6.3.2.1p2's
+case and, for a member's lvalue, more, C-SEMANTICS.md `c17-146`) reads as an unspecified
+byte, chosen here and written back, so that the byte stays fixed and
+later reads of it with the same signedness agree (C17 3.19.3,
+6.2.6.1p4, p5: a read through a character lvalue is exempt from the
+trap-representation rule; every byte is a value of `unsigned char`,
+6.2.6.1p3, and, on this target, whose `signed char` is two's complement
+with `SCHAR_MIN` equal to -128 and no trap encoding, of `signed char`
+too, 6.2.6.2p2, which would allow a trap encoding elsewhere; so the
+value is unspecified; the access's own checks,
+`Load`'s, still apply). Chosen
+once and then kept: σ_gcc's outcome, the stable one. That the bits stay
+fixed is within what DR 260's response allows, not a requirement it
+makes; that the value read is determinate, so that an operation on it
+gives the result of its chosen bits, is this model's choice under C17
+3.19.3 and 6.2.6.1p4, p5 (an unspecified value is a valid value), and
+DR 451's proposed response is the source of the alternative it does not
+install, indeterminacy that propagates. DR 260's committee response says that for an indeterminate value "all
+bit-patterns are valid representations and the actual bit-pattern may
+change without direct action of the program", and DR 451's proposed
+committee response (for types
+with no trap representation) that "an uninitialized value under the
+conditions described can appear to change its value" and that "any
+operation performed on indeterminate values will have an indeterminate
+value as a result". An execution in which the value never changes, and
+an operation on it gives the result of its chosen bits, is so this
+model's choice; the executions in which it changes are PR 4's unstable
+alternative, behind its guard (docs/design/CHOICE-ORACLE.md, sections 3
+and 9; docs/SOURCES.md). A `register`-like
+object's byte stored as `.undef` reads as an indeterminate value (`regLike`), which may be
+copied or discarded where no read or write needs a determinate value (a
+volatile access does, for its event), while a use that needs one goes
+`wrong` (6.3.2.1p2, `c17-2`). A dead pointer's fragment is read
+as `Load` reads it (`undef`; the choice-oracle plan's C2). -/
+inductive LoadChar (m : Mem) (s : Bool) (al : Nat) (p : Ptr) : BlockId → Nat → Mem → Val → Prop
+  | load {b off m' v} : Load m (.int 1 s) al p b off m' v → v ≠ .undef → LoadChar m s al p b off m' v
+  | regLike {b off blk m'} : Load m (.int 1 s) al p b off m' .undef → m.blocks b = some blk → blk.regLike →
+      LoadChar m s al p b off m' .undef
+  | undef {b off blk m'} : Load m (.int 1 s) al p b off m' .undef → m.blocks b = some blk →
+      blk.contents off ≠ .undef → LoadChar m s al p b off m' .undef
+  | pick {b off blk m' x} : Load m (.int 1 s) al p b off m' .undef → m.blocks b = some blk →
+      blk.regLike = false → blk.contents off = .undef →
+      LoadChar m s al p b off (m'.update b (setBytes blk off [.int x])) (.int (intOfBytes s [x]))
+
+/-- The pick of the byte at offset `off` of block `b` as `x`, as a
+character read makes it (`LoadChar.pick`): a byte whose current
+contents are `.undef` (`LoadChar`'s indeterminate byte) of an object
+that is not `register`-like. It checks no access: its callers
+(`RedUB.picked`, `RevealPick.pick`) ask for the redex's own character
+read of the byte (`RedReadsChar`, which resolves it). `RedUB.picked`
+is witnessed by one pick that leaves the redex no step (`c += INT_MAX`
+picked as 1), as `RedUB.placed` is by one placement; showing it does not
+apply means considering every pick of the byte the redex reads. -/
+inductive PickAt (m : Mem) (b off : Nat) (x : BitVec 8) : Mem → Prop
+  | mk {blk} : m.blocks b = some blk → blk.alive → blk.regLike = false → blk.contents off = .undef →
+      PickAt m b off x (m.update b (setBytes blk off [.int x]))
+
+/-- A scalar read at chunk `c`: a character read (`LoadChar`) for a
+one-byte integer chunk (the character types', `chunkOf`), `Load`
+otherwise. -/
+inductive LoadV (m : Mem) : Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
+  | char {s al p b off m' v} : LoadChar m s al p b off m' v → LoadV m (.int 1 s) al p b off m' v
+  | other {c al p b off m' v} : (∀ s, c ≠ .int 1 s) → Load m c al p b off m' v → LoadV m c al p b off m' v
+
+/-- A `Load` of a value other than `.undef` is a `LoadV`: only an
+indeterminate character read can pick. -/
+theorem LoadV.ofLoad {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
+    (h : Load m c al p b off m' v) (hv : v ≠ .undef) : LoadV m c al p b off m' v := by
+  by_cases hc : ∃ s, c = .int 1 s
+  · obtain ⟨s, rfl⟩ := hc; exact .char (.load h hv)
+  · exact .other (fun s e => hc ⟨s, e⟩) h
+
+/-- A `LoadV` makes the checks of a `Load`: every read resolves to a
+live object and decodes its bytes. -/
+theorem LoadV.toLoad {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
+    (h : LoadV m c al p b off m' v) : ∃ m₀ v₀, Load m c al p b off m₀ v₀ := by
+  cases h with
+  | char h => cases h <;> exact ⟨_, _, ‹_›⟩
+  | other _ h => exact ⟨_, _, h⟩
 
 /-- Store (C11 6.5.16.1p2). The object must be writable (C11 6.7.3p6). -/
 inductive Store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) : BlockId → Nat → Mem → Prop
