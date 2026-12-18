@@ -2782,7 +2782,8 @@ done
 rvf="$root/tests/intake/accept/return-void-expr.c"
 if "$cc" -std=c17 -fsyntax-only "$rvf" 2>"$out/rv.err"; then
   fail "intake: -std=c17 refuses returning a void expression (it was accepted)"
-elif grep -F -- "[stmt.return-value]" "$out/rv.err" | has -F -- "$rvf:9:" \
+elif rvl=$(grep -n 'return g();' "$rvf" | cut -d: -f1) && [ -n "$rvl" ] \
+     && grep -F -- "[stmt.return-value]" "$out/rv.err" | has -F -- "$rvf:$rvl:" \
      && "$cc" -std=gnu17 -fsyntax-only "$rvf" 2>"$out/rv.err"; then
   pass "intake: returning a void expression is refused under -std=c17 (stmt.return-value), accepted under -std=gnu17"
 else fail "intake: return of a void expression under c17/gnu17: $(head -3 "$out/rv.err")"; fi

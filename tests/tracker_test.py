@@ -289,7 +289,8 @@ fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "comp
        ("unsupported.builtin", "the builtin '__builtin_ceil' is not supported", "math-builtins"),
        ("unsupported.builtin", "the builtin '__builtin_copysign' is not supported", "math-builtins"),
        ("stmt.return-value", "'return' with a value, in function returning void", "return-void-expr"),
-       # The intake's check of the same extension, once the frontend admits it.
+       # The intake's defensive check of the raw node (the frontend lowers the
+       # GNU form to `e; return;` since f8a2f9da): a classification fixture.
        ("slice.return-void", "a return statement with a void expression is outside the slice", "return-void-expr"),
        ("unsupported.builtin", "the builtin '__builtin_floorl' is not supported", "frontend"),
        # Since lean-c-frontend f8a2f9da: the nodes and the static GNU form,

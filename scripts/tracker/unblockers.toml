@@ -391,7 +391,7 @@ milestone = ""
 prs = []
 issues = [537]
 frontend_issues = [214]
-note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and the intake refuses it (slice.init, lvcc's semantics: #537); the frontend's unsupported.flexible-init still refuses its other forms"
+note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and the intake refuses it (slice.init, lvcc's semantics: #537); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a compound literal (init.flexible-nonstatic and init.flexible-member go to frontend)"
 
 [[unblocker]]
 id = "math-builtins"
@@ -402,7 +402,7 @@ milestone = ""
 prs = []
 issues = [536]
 frontend_issues = [230]
-note = "since lean-c-frontend f8a2f9da these are nodes, which the intake refuses (slice.builtin) until the semantics has rules for them (#536); the frontend's unsupported.builtin rule stays for older pins and the forms it still refuses"
+note = "since lean-c-frontend f8a2f9da these are nodes, which the intake refuses (slice.builtin) until the semantics has rules for them (#536); the elementwise ones only with the frontend's elementwiseBuiltins option, which lean-cc does not set (without it they are the frontend's unsupported.builtin, under frontend); the unsupported.builtin rule here stays for older pins"
 
 [[unblocker]]
 id = "return-void-expr"

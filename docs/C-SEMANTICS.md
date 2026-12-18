@@ -852,16 +852,20 @@ the intake still refuses it, like every complex form (`Slice`,
 roundings to an integral value and Clang's elementwise minimum and maximum,
 lean-c-frontend#230, #195; the elementwise ones are nodes only with the
 frontend's `Options.elementwiseBuiltins`, which the driver does not set,
-so from the driver they are the frontend's `unsupported.builtin`) are
+so from the driver an undeclared use of one is the frontend's
+`unsupported.builtin`, and a use of one the program declares as a
+function is an ordinary call) are
 outside the slice (`slice.builtin`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated.
 At the builtin's own position the execution is stuck, not undefined in an
 operand (`unsupported_builtin_stuck`; for `copysign`, the roundings and the
 elementwise builtins, `nodes_without_rule_stuck`). An operand of the
-enclosing expression that is not inside the builtin is still evaluated,
-unsequenced with it (C17 6.5p3), and can still be undefined: in
+enclosing expression that is unsequenced with the builtin (C17 6.5p3) may
+still be evaluated, and can be undefined: in
 `__builtin_copysign(1.0, 1.0) + *(double *)0` the right operand's
-indirection is (6.5.3.2p4). The same holds for a byte swap or bit
+indirection is (6.5.3.2p4). One sequenced after it is never reached: in
+`(__builtin_copysign(1.0, 1.0), *(double *)0)` the comma's right operand
+(6.5.17p2) is not, as `kidsOf` exposes only its left operand first. The same holds for a byte swap or bit
 count at a width outside this slice's set (`bitWidthOk`: 16, 32 and 64
 bits for a byte swap, 32 and 64 for a count), such as an AST node for a
 128-bit byte swap, which the frontend never gives: `kidsOf` does not
@@ -2903,14 +2907,17 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   `maximum`, `minimumnum` and `maximumnum` (`Builtin.elementwise`), which
   are Clang extensions (C17's `fmin` and `fmax` are 7.12.12.2–3) and nodes
   only with the frontend's `Options.elementwiseBuiltins`, which the driver
-  does not set (from the driver they are `unsupported.builtin`). Where each one
+  does not set (from the driver an undeclared use is `unsupported.builtin`,
+  and a use of one the program declares as a function is an ordinary
+  call). Where each one
   gets stuck (outside the semantics, not undefined) differs:
   - `fabsf` and `fabsl`: `kidsOf` unfolds `fabs`'s operand at every type
     (`nodes_without_rule_kids`), so the operand is evaluated first, and
     that evaluation can itself be undefined or stuck, as
     `__builtin_fabsf(*(float *)0)` is undefined in its operand (C17
-    6.5.3.2p4; `nodes_without_rule_operand_boundary`). Once the operand
-    is a value, the node is stuck.
+    6.5.3.2p4; `nodes_without_rule_operand_boundary` shows it for any
+    operand redex in the slice with no step, which the null load
+    illustrates). Once the operand is a value, the node is stuck.
     `Red.fltBuiltin` asks for the node's type to be `double`, so
     `fabsf` and `fabsl` have no step on any operand value, a `.f64`
     included. Such a value is a `long double` of `double`'s format

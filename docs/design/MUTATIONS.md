@@ -6365,7 +6365,7 @@ GCC's static flexible-member initialiser (#214).
 | `b2-flt-double` | C/Expr | Red.fltBuiltin: a fabs node at long double steps on a binary64 operand | C/SemTestsBuiltins2 `fabs_off_double_stuck` | not measured |
 | `b2-flt-nis-any` | C/Expr | NodeInSlice: fabs is in the slice at every type (fabsf undefined, not stuck) | C/SemTestsBuiltins2 `fabs_off_double_stuck` | not measured |
 | `s1-generated-call` | Frontend/Slice | Slice.ExprNode.forbidden?: a call the frontend generates for an atomic operation is in the slice | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
-| `s1-to-integral` | Frontend/Slice | Slice.ExprNode.forbidden?: the roundings to an integral value are in the slice | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
-| `s1-copysign` | Frontend/Slice | Slice.ExprNode.forbidden?: __builtin_copysign is in the slice | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
-| `s1-elementwise` | Frontend/Slice | Slice.ExprNode.forbidden?: the elementwise minimum and maximum are in the slice | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
-| `s1-flex-init` | Frontend/Slice | Slice.checkGlobal: a static initialiser of a flexible array member with one element is in the slice | tests/lean/IntakeTests `flex_init_rejected` | not measured |
+| `s1-to-integral` | Frontend/Slice | Slice.ExprNode.forbidden?: the roundings to an integral value lose their slice.builtin refusal | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-copysign` | Frontend/Slice | Slice.ExprNode.forbidden?: __builtin_copysign loses its slice.builtin refusal | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-elementwise` | Frontend/Slice | Slice.ExprNode.forbidden?: the elementwise minimum and maximum lose their slice.builtin refusal | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-flex-init` | Frontend/Slice | Slice.checkGlobal: a static initialiser of a flexible array member with one element loses its slice.init refusal (its type keeps slice.type) | tests/lean/IntakeTests `flex_init_rejected` | not measured |

@@ -1497,6 +1497,14 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard genCallNode?.map (fun n => match n with
   | .call (.mk (.conv .functionDecay (.mk (.var (.global "__atomic_load" none)) ..) ..) ..) _ _ true => true
   | _ => false) == some true
+-- The other generic helpers the lowering calls (the buffer forms, with a
+-- run-time order): each is one generated call, refused exactly so.
+#guard ["int x, v; void f(int o) { __atomic_store(&x, &v, o); }",
+    "int x, v, r; void f(int o) { __atomic_exchange(&x, &v, &r, o); }",
+    "int x, v, r; void f(int o) { __atomic_compare_exchange(&x, &r, &v, 0, o, o); }"].all fun src =>
+  (elab? src).map (fun p => (p.helperSites.size, (check p).toList.map (fun r => (r.id, r.message)))) ==
+    some (1, [("slice.atomic",
+      "a call of a libatomic helper that the lowering of an atomic operation generates is outside the slice")])
 #guard genCallNode?.map (fun n => ExprNode.forbidden? (withGen n false)) == some none
 #guard genCallNode?.map (fun n => (ExprNode.forbidden? (withGen n true)).map (·.1)) == some (some "slice.atomic")
 -- A statement expression around the value form, whose write before it the
@@ -1901,8 +1909,11 @@ private def floatsOnly (src : String) : Bool :=
 nodes themselves: a call flagged as generated (`slice.atomic`; the same
 call unflagged is not refused), and every rounding to an integral value,
 `copysign` and every elementwise minimum and maximum (`slice.builtin`),
-also in the scope of `FENV_ACCESS` (the node's flag: `slice.builtin`
-comes before `slice.fenv`). -/
+with either value of the node's `FENV_ACCESS` flag (`slice.builtin` comes
+before `slice.fenv`). Both values are set on every constructor here; from
+source the frontend sets the flag only on its floating operations
+(`Builtin.floatingOp`: the roundings and the elementwise ones, not
+`copysign`). -/
 theorem new_nodes_forbidden :
     ((ExprNode.forbidden? (.call (.mk (.var (.global "__atomic_load" none)) intQ .rvalue (at_ "t.c")) #[] default false)).map (·.1),
       (ExprNode.forbidden? (.call (.mk (.var (.global "__atomic_load" none)) intQ .rvalue (at_ "t.c")) #[] default true)).map (·.1),
