@@ -15,9 +15,9 @@ definition refers to (`[slice.attribute]`), and applies `common` and
 `nocommon` (`GlobalVar.common` records whether the result is a common
 symbol, which `[slice.global]` refuses), except when they are written in
 the pointer part of a declarator, after a `*`: there the frontend's
-`declarator` keeps only `aligned`, and GCC applies them to the
-declaration (`int * __attribute__((section(".bank"))) x;` is in
-`.bank`). So those four, and the other symbol attributes the frontend
+`declarator` keeps only `aligned`, while GCC attaches them to the
+declaration and honours most of them there
+(`int * __attribute__((section(".bank"))) x;` is in `.bank`). So those four, and the other symbol attributes the frontend
 keeps elsewhere (`weak`, `alias`, `visibility`, `tls_model`,
 `gnu_inline`: GCC makes `int * __attribute__((weak)) x;` weak), are
 refused in that position (`pointerAttrs`). The frontend discards
@@ -97,9 +97,11 @@ discards when they are written after a pointer declarator's `*` (its
 `declarator` keeps only `aligned` there), which GCC can apply to the
 declaration: every symbol attribute the frontend keeps other than
 `aligned` (`Ast.SymbolAttrs`, `GlobalVar.common`, the TLS model and
-`gnu_inline`). GCC does not always apply them there (it ignores
-`visibility` there, and `used` on a declaration that is no definition);
-they are refused all the same. The function hints `noinline`,
+`gnu_inline`). GCC does not always honour them there (it ignores
+`visibility` there, `used` on an object declaration that is no
+definition, and `nocommon` makes no difference under the default
+`-fno-common`, which is the only mode `lean-cc` accepts); they are
+refused all the same, conservatively. The function hints `noinline`,
 `always_inline` and `noreturn` are not refused there: they change no
 linkage and no symbol resolution (whether a local out-of-line copy of an
 inline function is emitted is left to inlining). Each reason is the
@@ -108,7 +110,7 @@ def pointerAttrs : List (String × String) :=
   [("section", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and put the object or function in the named section, so lean-cc could place it differently from GCC"),
    ("used", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and force an otherwise unreferenced definition to be emitted, so lean-cc could omit it"),
    ("common", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the object a common symbol, so lean-cc could emit an ordinary definition instead"),
-   ("nocommon", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make a tentative definition an ordinary one under -fcommon, so lean-cc could emit a different kind of symbol"),
+   ("nocommon", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC can apply it to the declaration and so keep a tentative definition from being a common symbol, which under lean-cc's -fno-common changes nothing, but it is refused with the other symbol attributes written there"),
    ("weak", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol weak, so lean-cc could emit a strong one"),
    ("alias", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol an alias of another, so lean-cc could emit a different symbol"),
    ("visibility", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC 11.5 and 14 ignore it there, with a warning, but it is refused with the other symbol attributes written there"),

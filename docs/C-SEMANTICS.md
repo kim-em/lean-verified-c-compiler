@@ -11124,7 +11124,8 @@ intake on definitions and on declarations that a definition refers to,
 `[slice.attribute]`, and `common` and `nocommon` are applied by the
 frontend, the intake refusing a resulting common symbol,
 `[slice.global]`, except after a pointer declarator's `*`, where the frontend keeps only
-`aligned` and GCC applies them to the declaration: there the driver
+`aligned` while GCC attaches them to the declaration (and honours most
+of them there): there the driver
 refuses them, and the other symbol attributes the frontend keeps
 elsewhere (`weak`, `alias`, `visibility`, `tls_model`, `gnu_inline`),
 too, `[slice.placement-attribute]`); a

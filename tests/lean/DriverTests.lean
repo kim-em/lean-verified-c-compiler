@@ -1132,7 +1132,7 @@ theorem case_ranges : True := by
 `[slice.placement-attribute]`). -/
 
 /-- The lines and names of the refused placement attributes of `src`,
-lexed as C17 (`c23 = false`) or C23. -/
+lexed as gnu17 (`c23 = false`) or gnu23. -/
 def placementLines (src : String) (c23 : Bool := false) : List (Nat × String) :=
   let d : LeanCFrontend.Dialect := if c23 then { std := .c23, gnu := true } else .default
   (PlacementAttr.placementAttrsIn d "test.c" src).map fun (p, n, _) => (p.line, n)

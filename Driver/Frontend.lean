@@ -574,10 +574,10 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
         | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
 
 /-- The rejections of `PlacementAttr.placementAttrsIn`: an attribute
-that the frontend discards and with which GCC can place or emit an
-object or function differently (`PlacementAttr.placementAttrs`
-anywhere, `PlacementAttr.pointerAttrs` after a pointer declarator's
-`*`). -/
+that the frontend discards, of those listed in
+`PlacementAttr.placementAttrs` (anywhere) and `PlacementAttr.pointerAttrs`
+(after a pointer declarator's `*`, some of them refused conservatively,
+where GCC ignores them too). -/
 def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
     (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
   (PlacementAttr.placementAttrsIn d file text prov?).toArray.map fun (pos, n, why) =>
