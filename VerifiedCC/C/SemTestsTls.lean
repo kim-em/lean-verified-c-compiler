@@ -782,6 +782,49 @@ theorem init_read_picks {L : Linked} {m m' : Mem} {s : Bool} {al : Nat} {p : Ptr
     m.LoadChar s al p b off (m'.update b (Mem.setBytes blk off [.int x])) (.int (intOfBytes s [x])) :=
   .pick hl hb (hm.notRegLike _ _ hb) hu
 
+/-- A never-written automatic `unsigned char c` (block 4), addressed, so
+not `register`-like, beside `LV`'s startup memory `mV`. -/
+def cLocal : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
+    died := none, shared := false, kind := .object true, owner := .unit, volatile := [] }
+def mC : Mem := { mV with blocks := fun b => if b = 4 then some cLocal else mV.blocks b, next := 5 }
+/-- `mC` after `__builtin_memcpy(&g, &c, 1)`: `g`'s byte 0 is now `.undef`. -/
+def gBlk : Block := vBlk 4 4 32 (fun i => bytesG.getD i .undef) (.object true)
+def mC' : Mem := mC.update 1 (Mem.setBytes gBlk 0 [.undef])
+
+/-- **The startup scenario `init_read_picks` names, from a startup
+memory**: from `mV` (a startup memory of `LV`, `LV_initMem`) with a
+never-written local `c` beside it, `__builtin_memcpy(&g, &c, 1)` copies
+`c`'s indeterminate byte into the static `g` (C17 7.24.2.1p2), and the
+next character read of `g`'s byte picks (`Mem.LoadChar.pick`): `g` is no
+`register`-like object, as `InitMem.notRegLike` has it for every startup
+block, so `static unsigned char s; unsigned char c;
+__builtin_memcpy(&s, &c, 1); return s + 1;` is defined. -/
+theorem memcpy_then_read_picks (X : Ctx) (ty : QualType) (x : BitVec 8) :
+    Red X (.op (.builtin .memcpy ⟨[]⟩ "__builtin_memcpy" false) ty
+        [.val (.ptr (.blk 1 0)) [], .val (.ptr (.blk 4 0)) [], .val (.int 1) []]) mC
+      (.val (.ptr (.blk 1 0)) []) mC' ∧
+    mC'.LoadV (.int 1 false) 1 (.blk 1 0) 1 0 (mC'.update 1 (Mem.setBytes (Mem.setBytes gBlk 0 [.undef]) 0 [.int x]))
+      (.int (intOfBytes false [x])) := by
+  have hg : mV.blocks 1 = some gBlk := rfl
+  have hrl : gBlk.regLike = false := LV_initMem.notRegLike 1 _ hg
+  refine ⟨?_, .char (.pick (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.indet (by simp [Mem.getBytes, Mem.setBytes, Chunk.size]) (by simp [Mem.getBytes, Mem.setBytes, Chunk.size])
+      (.other (fun _ _ h => by simp [Mem.getBytes, Mem.setBytes, Chunk.size] at h) .nil) rfl)) rfl hrl
+    (by simp [Mem.setBytes]))⟩
+  have h := Red.memcpy (X := X) (args := ⟨[]⟩) (nm := "__builtin_memcpy") (fe := false) (ty := ty)
+    (d := .blk 1 0) (s := .blk 4 0) (n := 1) (fd := []) (fs := []) (fn := []) (m := mC) (bd := 1) (od := 0)
+    (bs := 4) (os := 0) (blkd := gBlk) (blks := cLocal)
+    (by
+      intro i j f g' _ hf _ hc
+      obtain ⟨y, hy, _⟩ := hc
+      have hf' := List.mem_of_getElem? hf
+      simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hf'
+      subst hf'; cases hy)
+    (by decide) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
+    (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl (.inl (by decide))
+  simpa [Mem.commit, Mem.getBytes, cLocal, mC', mC, Footprint.settleCall] using h
+
 /-- **No later thread's instance is `register`-like** (`TlsInstance.regLike`):
 a block marked so is no instance of `x`, whatever else it holds. -/
 theorem regLike_not_instance (t : Nat) (blk : Block) :

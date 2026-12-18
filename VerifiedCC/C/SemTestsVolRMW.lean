@@ -1181,6 +1181,86 @@ theorem sadd_pick_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
       (by simp [upick, Mem.update, Mem.commit]) rfl rfl) (.int rfl), rfl⟩)
     sadd_no_step_pick1
 
+/-! ### Defined read-modify-writes of a never-written volatile character
+
+`volatile unsigned char c` (block 0 of `mem 8 undefs`, at 16), never
+written and not `register`-like (its address is taken, as a volatile
+object's is for its events). The read picks (`Mem.LoadV`, C1), so
+`c += 1` and `c++` take their steps from the picked byte. -/
+
+def ucharQT : QualType := .mk (.int .uchar) {} none
+
+/-- The read of `c` picks `x`. -/
+theorem undefs_pick (s : Bool) (x : BitVec 8) :
+    (mem 8 undefs).LoadV (.int 1 s) 1 (.blk 0 0) 0 0 (upick x) (.int (intOfBytes s [x])) :=
+  .char (.pick (.mk (.blk rfl rfl rfl (by simp [blk, Chunk.size]) (fun _ _ => Nat.mod_one _)) rfl
+    (.indet (by simp) (by simp [Chunk.isByte, Chunk.size])
+      (.other (fun _ _ h => by simp [Mem.getBytes, blk, undefs, Chunk.size] at h) .nil) rfl)) rfl rfl rfl)
+
+theorem upick_reveal (x : BitVec 8) : (upick x).Reveal 0 (upick x) 16 :=
+  .known (blk := Mem.setBytes (blk 8 undefs) 0 [.int x]) (by simp [upick, Mem.update]) rfl rfl
+
+/-- `c += 1`. -/
+def uaddN : ExprNode := .compoundAssign .add (.signed 32) (lv vucharTy) (rv intTy) intTy .usualArith .assign false
+def uadd : RExpr := .op uaddN ucharQT [.loc (.blk 0 0) [], .val (.int 1) []]
+
+/-- **`c += 1` on a never-written volatile `c` reads the pick and writes
+the sum** (`VolRMW.compound`, whose read is `Mem.LoadV`): with 255
+picked, `255 + 1` is 256 in `int`, converted back to `unsigned char` as
+0 (C17 6.3.1.3p2, 6.5.16.2p3); the events are the read of 255 and the
+write of 0, and `c`'s byte is 0 after it. -/
+theorem uadd_pick_steps : ∃ fp m', VolRMW T P uadd (mem 8 undefs)
+    [.vol false 16 (.mk 8 255), .vol true 16 (.mk 8 0)] (.val (.int 0) fp) m' ∧
+    (m'.blocks 0).map (·.contents 0) = some (.int 0) := by
+  refine ⟨_, _, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (base := 16) (x := .int 255) (a := 255)
+    (s := true) (w := 32) (z := 256) (z' := .int 0) (m₁ := upick 255) (m₂ := upick 255) (m₃ := upick 255)
+    (m₄ := upick 255) (m₅ := upick 255)
+    rfl rfl (compoundNC_of (noConflict_nil_right _)) (undefs_pick false 255) (upick_reveal 255) (.int rfl)
+    ?_ rfl (by decide) ?_
+    (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) rfl rfl)
+    (noClash_nil _) (.int rfl), ?_⟩
+  · exact .int (by simp) rfl rfl
+  · exact .int (by simp) rfl rfl
+  · simp [Mem.update, Mem.commit, Mem.setBytes, upick, mem, blk]; decide
+
+/-- `c++`. -/
+def uinc : RExpr := .op (.incDec false true (lv vucharTy) (.signed 32) intTy false) ucharQT [.loc (.blk 0 0) []]
+
+/-- **`c++` on a never-written volatile `c` reads the pick and writes
+its successor** (`VolRMW.incDec`, whose read is `Mem.LoadV`): with 255
+picked, the events are the read of 255 and the write of 0, the
+expression's value is 255 (postfix, C17 6.5.2.4p2), and `c`'s byte is 0
+after it (6.3.1.3p2). -/
+theorem uinc_pick_steps : ∃ fp m', VolRMW T P uinc (mem 8 undefs)
+    [.vol false 16 (.mk 8 255), .vol true 16 (.mk 8 0)] (.val (.int 255) fp) m' ∧
+    (m'.blocks 0).map (·.contents 0) = some (.int 0) := by
+  refine ⟨_, _, .incDec (pre := false) (inc := true) (kl := .uchar) (kc := .int) (c := .int 1 false) (al := 1)
+    (b := 0) (off := 0) (base := 16) (s := true) (w := 32) (x := 255) (r := 256)
+    (m₁ := upick 255) (m₂ := upick 255) (m₃ := upick 255) (m₄ := upick 255 |>.update 0 (Mem.setBytes (Mem.setBytes (blk 8 undefs) 0 [.int 255]) 0 [.int 0]))
+    rfl rfl rfl rfl rfl (undefs_pick false 255) (upick_reveal 255) (.int rfl) (by decide)
+    (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) rfl rfl)
+    (noClash_nil _) (.int rfl), ?_⟩
+  simp [Mem.update, Mem.setBytes, upick, mem, blk]
+
+/-- `c /= 0`. -/
+def udivN : ExprNode := .compoundAssign .div (.signed 32) (lv vucharTy) (rv intTy) intTy .usualArith .assign false
+def udiv : RExpr := .op udivN ucharQT [.loc (.blk 0 0) [], .val (.int 0) []]
+
+/-- **The read of `c /= 0` is made before its undefined division**
+(`VolRMWRead`, whose read is `Mem.LoadV`): in the memory as it is, with
+`c` never written, the read picks and has its event, so the events
+`Step.volRMWUB` gives before `wrong` (`VolRMWReadEvs`) are that read's,
+never the empty prefix (C17 6.5.5p5; *Volatile read-modify-write*). -/
+theorem udiv_read_event (x : BitVec 8) :
+    VolRMWRead T udiv (mem 8 undefs) (.vol false 16 (.mk 8 (BitVec.ofInt 8 (intOfBytes false [x])))) :=
+  .mk (b := 0) (off := 0) (m₁ := upick x) (base := 16) rfl rfl (undefs_pick false x) (upick_reveal x) (.int rfl)
+
+theorem udiv_not_empty : ¬ VolRMWReadEvs T udiv (mem 8 undefs) [] := by
+  rintro (⟨_, _, h⟩ | ⟨hn, -⟩)
+  · cases h
+  · exact hn ⟨_, .mk (b := 0) (off := 0) (m₁ := upick 0) (base := 16) rfl rfl (undefs_pick false 0) (upick_reveal 0)
+      (.int rfl)⟩
+
 /-! ### Pointer read-modify-write exposes nothing
 
 `p++` and `p += 1` reveal `x`'s address (it is in the events), but do not

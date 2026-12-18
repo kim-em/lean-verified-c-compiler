@@ -1209,8 +1209,8 @@ format has no rule). -/
   | unfold {n ty cat loc es m} : kidsOf n = some es →
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
   /-- Lvalue conversion (C11 6.3.2.1p2): read the object (`Mem.LoadV`:
-  a character read of a never-written byte of an object that is not
-  `register`-like picks the byte, `Mem.LoadChar`). Undefined if
+  a character read of an indeterminate (`.undef`) byte of an object
+  that is not `register`-like picks the byte, `Mem.LoadChar`). Undefined if
   the access is (`Mem.Load`: dead object, out of bounds, misaligned,
   empty provenance, a `_Bool` holding neither 0 nor 1). Undefined too if
   the designator's evaluation has a side effect on the object read that
@@ -2339,7 +2339,7 @@ has a volatile member. -/
   picks no byte, `Mem.LoadChar.pick`); a
   read that would change it is made when the compound steps, so no
   order joins an early read's value to a late read's effects (and a
-  character read of a never-written byte is not held as `.undef` while
+  character read of an indeterminate (`.undef`) byte is not held as `.undef` while
   the right operand picks it: `a[0] += a[0]` reads one byte). Bytes read as a pointer are held only
   when they are a pointer copied whole (`heldBytes`): the conversion of
   an integer's bytes to a pointer depends on when it is made. -/
@@ -3311,8 +3311,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') →
       RedUB X r m
   /-- A redex of the slice that has no step once the byte it reads as a
-  character is picked (`RedReadsChar`, `Mem.PickAt`: a never-written
-  byte of an object that is not `register`-like, read as
+  character is picked (`RedReadsChar`, `Mem.PickAt`: an indeterminate
+  (`.undef`) byte of an object that is not `register`-like, read as
   `Mem.LoadChar.pick` reads it), in some placement (as `placed`), is
   undefined: the byte is the implementation's choice, not the program's,
   so a step that reads it and computes with it must be defined for every

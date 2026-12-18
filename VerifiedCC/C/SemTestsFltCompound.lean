@@ -676,6 +676,37 @@ theorem fcompound_snan_ub :
     rfl rfl (.other (by intro _ h; cases h) load_i) (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (fun ⟨m₃, z', hc⟩ => qnan_no_int _ _ _ hc)
 
+theorem uchar_int64 : IsInt64 T (.int .uchar) := by unfold IsInt64; decide
+
+theorem qnan_no_uchar (m m₃ : Mem) (z' : Val) :
+    ¬ Conv T P m .assign (.float .double) (.int .uchar) (.f64 qnan64') m₃ z' := by
+  intro hc
+  cases hc with
+  | fltToInt _ hs hf hd _ _ hr =>
+    cases hs; cases hd
+    rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
+    rw [show fltToInt T .uchar .f64 (.f64 qnan64') = none by decide +kernel] at hr; cases hr
+  | fltToFlt _ _ _ hd => cases hd
+  | fltToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
+  | _ => simp_all
+
+/-- **`c += x` on a never-written `unsigned char c`, `x` a signaling
+NaN, is undefined** (`RedUB.fcompoundBack`, whose read is `Mem.LoadV`):
+`c` picked as 0, the sum may be the quiet NaN, which has no `unsigned
+char` value (C17 6.3.1.4p1), though the sum `0.0` it may also be
+converts back: `RedUB.fcompoundBack` judges the redex from the byte its
+read picks. -/
+theorem fcompound_pick_snan_ub :
+    RedUB ctxA (.op (caN .add .double ucQT dQT) ucQT [.loc (.blk 0 0) [], .val (.f64 snan64') []]) ucObj :=
+  .fcompoundBack (a := .f64 0) (z := .f64 qnan64')
+    ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inl ⟨.inl rfl, uchar_int64, flt_dbl⟩),
+      .inr (.inr (.inl ⟨.inl rfl, flt_dbl, uchar_int64, fun h => by cases h⟩))⟩
+    rfl rfl
+    (.char (.pick (x := 0) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl))
+    (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
+    (fun ⟨m₃, z', hc⟩ => qnan_no_uchar _ _ _ hc)
+
 /-- A node whose conversion back is not one of the slice is stuck, not
 undefined: `RedUB.fcompoundBack` does not apply to it, although its
 conversion back has no result (`fcompound_back_out`). -/

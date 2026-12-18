@@ -526,6 +526,75 @@ theorem regLike_load_steps :
       rMem :=
   .load (c := .int 1 false) (al := 1) rfl rfl (regLike_read false) (by simp [WriteClash])
 
+/-- `ldR` steps as a `register`-like read in `rMem` placed anywhere. -/
+theorem ldR_steps_regLike (o : Option Nat) : ∃ r' m', Red ctxA ldR (mem1 { rBlk with addr := o }) r' m' :=
+  ⟨_, _, .load (c := .int 1 false) (al := 1) rfl rfl
+    (.char (.regLike (.mk (.blk rfl rfl rfl (by simp [rBlk, uBlk, blk0, Chunk.size]) (fun _ _ => Nat.mod_one _)) rfl
+      (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl))
+    (by simp [WriteClash])⟩
+
+/-- **No rule makes the `register`-like read undefined** (`c17-2`): it
+steps in every placement, and its byte is no pick (`Mem.PickAt` asks
+for an object that is not `register`-like), so neither `RedUB.placed`
+nor `RedUB.picked` applies, and `Step.exprUBSome` has no `RedUB` to
+take. -/
+theorem regLike_ldR_not_ub : ¬ RedUB ctxA ldR rMem := by
+  intro h
+  cases h with
+  | placed hm _ hn => obtain ⟨o, rfl⟩ := revealMore_one hm; exact hn (ldR_steps_regLike o)
+  | picked hm hc hp _ _ =>
+    obtain ⟨o, rfl⟩ := revealMore_one hm
+    obtain ⟨_, _, _, _, ht, -, hr⟩ := hc
+    cases ht; cases hr
+    cases hp with
+    | mk hb _ hr _ =>
+      simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [rBlk] at hr
+  | volCplxLoad _ hc => cases hc
+  | nullptrAccess hn => cases hn.2
+  | volAgg ha _ _ hc => simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hc
+  | volObj ha _ _ _ _ hb ht _ =>
+    simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, -, rfl⟩ := ha
+    simp only [rMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
+    simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc ucTy) = none from rfl] at ht
+    simp [VolHit, rBlk, uBlk, blk0] at ht
+  | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
+
+/-- The footprint of `ldR`'s read. -/
+def ldFp : Footprint := [⟨false, 0, 0, 1, false, false, lvRepr (lc ucTy), touchKind (.int 1 false) (lc ucTy)⟩]
+
+theorem ldR_noConflict : ¬ ExprConflict ldR := by
+  rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hij, hi, hj, -⟩
+  cases hp with
+  | here =>
+    have hi' := unseqKids_getElem? hi
+    have hj' := unseqKids_getElem? hj
+    match i, j with
+    | 0, 0 => exact hij rfl
+    | _ + 1, _ => simp at hi'
+    | 0, _ + 1 => simp at hj'
+  | kid hk hp' =>
+    rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, h⟩
+    · cases hp'
+    · cases h
+
+/-- **`(void)c;` on a `register`-like `c` completes** (C17 6.3.2.1p2 as
+`c17-2` refines it): the read steps to `.undef`, the discarded value ends
+the statement, and the memory is unchanged. -/
+theorem regLike_discard_steps (E : EnvSpec) (log : List Event) (k : Cont) :
+    Step SemTests.L2 E log (.expr ldR .discard k SemTests.actA [] rMem) none (.expr (.val .undef ldFp) .discard k SemTests.actA [] rMem) ∧
+    Step SemTests.L2 E log (.expr (.val .undef ldFp) .discard k SemTests.actA [] rMem) none (.stmt .null k SemTests.actA [] rMem) :=
+  ⟨.exprStep ldR_noConflict (.of_plug (by rfl) .here) regLike_load_steps, .discardV⟩
+
+/-- **The initialiser of `unsigned char d = c;` stores the `.undef` it
+read** (a copy, `c17-2`): `Step.initV` takes the value, and `d`'s byte
+is `.undef` after it. -/
+theorem regLike_init_steps (E : EnvSpec) (log : List Event) (k : Cont) :
+    ∃ m', Step SemTests.L2 E log (.expr (.val .undef ldFp) (.init 0 0 ucTy) k SemTests.actA [] uMem) none
+      (.stmt .null k SemTests.actA [] m') ∧ (m'.blocks 0).map (·.contents 0) = some .undef :=
+  ⟨_, .initV (c := .int 1 false) (al := 1) rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl),
+    by simp [Mem.update, Mem.commit, Mem.setBytes, uMem, mem1, uBlk, blk0, Chunk.size]⟩
+
 /-- Two bytes: byte 0 written (7), byte 1 never written. -/
 def wBlk : Block := { blk0 2 2 (.object true) .unit none false .undef with
   contents := fun i => if i = 0 then .int 7 else .undef }
@@ -639,6 +708,59 @@ theorem frontend_regLike_erased : True := by
     | .error e => throwError m!"{e}"
     | .ok got =>
       let want := [("s", true), ("g", true), ("h", true), ("k", true), ("z", true), ("b", false)]
+      for (n, r) in want do
+        match got.find? (·.1 == n) with
+        | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"
+        | none => throwError m!"no local {n} in {got}"
+  trivial
+
+/-- More uses the frontend erases (`c17-140`): type names' bounds under
+`_Alignof`, `_Alignas` and `__builtin_types_compatible_p`, a prototype
+parameter's bound (a block-scope declaration and a `typedef`), the
+operands of `__alignof__`, `__typeof__` and `__builtin_constant_p` (in
+an expression and in an enumerator), and the second argument of
+`__builtin_expect`. -/
+def erasedSrc2 : String :=
+  "int f(void) {\n" ++
+  "  unsigned char a1, a2, a3, a3t, a4, a5, a6, a6e, a7, a8, n;\n" ++
+  "  (void)_Alignof(int (*)[(&a1, 1)]);\n" ++
+  "  _Alignas(int (*)[(&a2, 1)]) long d;\n" ++
+  "  int g(int x[(&a3, 1)]);\n" ++
+  "  typedef int F(int x[(&a3t, 1)]);\n" ++
+  "  (void)__alignof__(&a4);\n" ++
+  "  __typeof__(&a5) p;\n" ++
+  "  (void)__builtin_constant_p(&a6);\n" ++
+  "  enum { K = __builtin_constant_p(&a6e) };\n" ++
+  "  (void)__builtin_types_compatible_p(int (*)[(&a7, 1)], int (*)[1]);\n" ++
+  "  (void)__builtin_expect(0, (long)&a8);\n" ++
+  "  (void)&n;\n" ++
+  "  d = 0;\n" ++
+  "  return a1 + a2 + a3 + a3t + a4 + a5 + a6 + a6e + a7 + a8 + n + (int)d;\n" ++
+  "}\n"
+
+/-- The locals of `erasedSrc2`'s `f` by source name, with whether each is
+`register`-like. -/
+def erasedLikes2 : Except String (List (String × Bool)) :=
+  match parse erasedSrc2 with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv))
+    | _ => .error "no function f with a body"
+
+/-- **The further erased uses of `c17-140`** (round 4 of #532): each of
+`a1`..`a8` has its address taken where the frontend keeps no trace, so it
+is taken as `register`-like, though none could have been declared
+`register` (6.5.3.2p1). `n`, whose `&n` is kept, is not; `d` has an
+explicit alignment. Pinned until the frontend keeps the uses
+(lean-c-frontend#285). -/
+theorem frontend_regLike_erased2 : True := by
+  run_tac do
+    match erasedLikes2 with
+    | .error e => throwError m!"{e}"
+    | .ok got =>
+      let want := [("a1", true), ("a2", true), ("a3", true), ("a3t", true), ("a4", true),
+        ("a5", true), ("a6", true), ("a6e", true), ("a7", true), ("a8", true),
+        ("n", false), ("d", false)]
       for (n, r) in want do
         match got.find? (·.1 == n) with
         | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"

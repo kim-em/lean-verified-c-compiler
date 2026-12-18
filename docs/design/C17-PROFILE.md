@@ -1237,8 +1237,7 @@ refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead:
 `c17-129` (a checked conversion whose alignment an unrevealed block may
 or may not meet), blocked on the choice-oracle work and #433; and
 `c17-140` (a local taken as `register`-like because the frontend erases
-its only address use or alignment specifier: `sizeof`, `_Generic`'s
-controlling expression and unselected associations, `_Alignas(0)`), blocked on lean-c-frontend#285,
+its only address use or alignment specifier, any such use; examples: `sizeof`, `_Alignof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` operands, type names' array bounds (`_Alignof`, `_Alignas`, `__builtin_types_compatible_p`), a prototype parameter's bound, `__builtin_expect`'s second argument, `_Generic`'s controlling expression and unselected associations, `_Alignas(0)`), blocked on lean-c-frontend#285,
 a frontend change that keeps those facts in the AST. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by

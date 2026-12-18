@@ -539,6 +539,43 @@ theorem intPtrAdd_long :
     decide
   · intro _ _ h h'; cases h; cases h'
 
+def ucIQT : QualType := .mk (.int .uchar) {} none
+def cVar : Ast.Expr := .mk (.var (.local "c")) ucIQT .lvalue default
+
+/-- Two bytes at address 16: `c` (offset 0, never written, not
+`register`-like) and the `char` it is added to (offset 1). -/
+def cBlk : Block := blk0 2 1 (.object true) .unit (some 16) true .undef
+def cObj : Mem := mem1 cBlk
+/-- `cObj` once `c`'s byte is picked as 0. -/
+def cBlk0 : Block := Mem.setBytes cBlk 0 [.int 0]
+def cObj0 : Mem := cObj.update 0 cBlk0
+def cObj0' : Mem := cObj0.update 0 { cBlk0 with exposed := true }
+
+/-- **GNU `c += a` on a never-written `unsigned char c` steps from the
+picked byte** (`Red.intPtrAdd`, whose read is `Mem.LoadV`): picked as 0,
+`a + 0` is at 17, which an `unsigned char` holds, and `c` becomes 17
+(GNU's `c = (unsigned char)(c + a)`; other picks may put the pointer out
+of its object, 6.5.6p8). -/
+theorem intPtrAdd_char_pick :
+    ∃ m', Red ctxA (.op (.intPtrAddAssign cVar pE 1 .pointerToInt) ucIQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 1)) []])
+      cObj (.val (.int 17) [⟨false, 0, 0, 1, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' := by
+  apply Exists.intro
+  apply Red.intPtrAdd (x := 0) (c := .int 1 false) (al := 1) (b := 0) (off := 0) (m₁ := cObj0) (q' := .blk 0 1)
+    rfl rfl (compoundNC_nil_right _ _)
+  · exact .char (.pick (x := 0) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl)
+  · exact .blk (blk := cBlk0) rfl rfl rfl (by decide) (by decide) (by decide)
+  · show Conv T _ cObj0 .pointerToInt ptrTy.ty ucIQT.ty (.ptr (.blk 0 1)) cObj0' (.int 17)
+    refine .ptrToInt (k := .uchar) (a := BitVec.ofNat 64 (16 + 1)) rfl ?_ ?_ ?_
+    · exact ⟨_, rfl, rfl⟩
+    · exact Mem.PtrToInt.blk (blk := cBlk0) rfl (by decide) (.mk (blk := cBlk0) (.known rfl rfl rfl) rfl)
+    · decide
+  · exact .mk (m := cObj0') (blk := { cBlk0 with exposed := true })
+      (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+  · unfold WriteClash Touch.Same
+    decide
+  · intro _ _ h h'; cases h; cases h'
+
 /-- `long i = 1; i += g(i = 1);` with `g` returning an `int *` to offset
 8 of the object: the argument's write of `i` was settled by the call
 (`Touch.byCall`), so it comes before the call's body and before the read

@@ -759,7 +759,9 @@ inductive Load (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) : BlockId → Nat → 
 /-- A character-typed read (`signed char`, `unsigned char`, `char`; not
 `_Bool`): as `Load`, except that a byte whose current contents are
 indeterminate (`.undef`: never written, or since made so by a copy of
-an indeterminate byte, by `va_end` or by an `asm` clobber) of an object
+an indeterminate byte, by `va_end`, by an `asm` clobber or by reaching
+the object's declaration again, `Step.initIndet`, C17 6.8p3, 6.7.9p10)
+of an object
 outside 6.3.2.1p2's case (not `Block.regLike`) reads as an unspecified
 byte, chosen here and written back, so that the byte stays fixed and
 later reads of it with the same signedness agree (C17 3.19.3,
@@ -800,8 +802,9 @@ inductive LoadChar (m : Mem) (s : Bool) (al : Nat) (p : Ptr) : BlockId → Nat �
       LoadChar m s al p b off (m'.update b (setBytes blk off [.int x])) (.int (intOfBytes s [x]))
 
 /-- The pick of the byte at offset `off` of block `b` as `x`, as a
-character read makes it (`LoadChar.pick`): a never-written byte of an
-object that is not `register`-like. It checks no access: its callers
+character read makes it (`LoadChar.pick`): a byte whose current
+contents are `.undef` (`LoadChar`'s indeterminate byte) of an object
+that is not `register`-like. It checks no access: its callers
 (`RedUB.picked`, `RevealPick.pick`) ask for the redex's own character
 read of the byte (`RedReadsChar`, which resolves it). `RedUB.picked`
 asks for every pick of the byte its redex reads, as `RedUB.placed` does

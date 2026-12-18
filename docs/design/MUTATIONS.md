@@ -6343,7 +6343,8 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 
 A character read (`Mem.LoadV`, chunk `.int 1 s`) of a never-written byte
 (here and below: a byte whose current contents are `.undef`, never
-written or since made so by a copy, `va_end` or an `asm` clobber)
+written or since made so by a copy, `va_end`, an `asm` clobber or a
+declaration reached again, `Step.initIndet`)
 of an object that is not `register`-like picks the byte and writes it
 back (`Mem.LoadChar.pick`); a `register`-like object's byte
 (`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
@@ -6352,15 +6353,16 @@ makes a redex undefined when some pick of the byte it reads as a
 character (`RedReadsChar`, `readTarget`) leaves it no step.
 
 The read rules' move to `Mem.LoadV` moves the hunk text of 20 earlier
-mutations (`eo-compoundread-call`, `eo-compoundread-noexpose`, `m4vc1-early-volobj-calls`, `m4vc1-early-volobj-expose`, `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
+mutations (`eo-compoundread-call`, `eo-compoundread-noexpose`, `m4vc1-early-volobj-calls`, `m4vc1-early-volobj-expose`, whose rules C1 changed, and 16 others: `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
 `cc-compound-call-read`, `cc-fcompound-call-read`, `sg-intptradd-read`,
 `sg-intptradd-call`, `lc-load-clash`, `cm-compound-repr`,
 `cm-volrmw-compound-repr`, `cm-compound-read-flagged`,
 `cm-load-clash-repr`, `cm-load-clash-member`,
 `cm-fcompound-read-member`, `cm-volrmw-compound-read-flagged`, and
 `m4vc1-alloc-locals`, which follows `AllocLocals`' new `regLike`
-argument): the rules they mutate are otherwise unchanged; they follow it
-and were not rerun.
+argument). The first four were rerun on the branch and killed (their
+rows' tests unchanged). The other 16 mutate rules otherwise unchanged;
+they follow the move and were not rerun.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6393,3 +6395,8 @@ and were not rerun.
 | `ix-initmem-reglike` | C/Program | InitMem: a startup block may be register-like (drops notRegLike's content) | C/SemTestsTls `regLike_not_init` | not measured |
 | `ix-initmem-reglike-pick` | C/Program | InitMem: a startup block may be register-like, so a never-written byte need not pick | C/SemTestsTls `init_read_picks` | not measured |
 | `ix-tlsinstance-reglike` | C/Tls | TlsInstance: a later thread's instance may be register-like (drops regLike's content) | C/SemTestsTls `regLike_not_instance` | not measured |
+| `ix-volrmw-compound-load` | C/VolRMW | VolRMW.compound: the read is a Load, so c += 1 on a never-written volatile character has no step | C/SemTestsVolRMW `uadd_pick_steps` | not measured |
+| `ix-volrmw-incdec-load` | C/VolRMW | VolRMW.incDec: the read is a Load, so c++ on a never-written volatile character has no step | C/SemTestsVolRMW `uinc_pick_steps` | not measured |
+| `ix-volrmwread-load` | C/VolRMW | VolRMWRead: the read is a Load, so c /= 0 on a never-written volatile character goes wrong with no read event | C/SemTestsVolRMW `udiv_not_empty` | not measured |
+| `ix-fcompoundback-load` | C/Expr | RedUB.fcompoundBack: the read is a Load, so a picked character's NaN result is not judged | C/SemTestsFltCompound `fcompound_pick_snan_ub` | not measured |
+| `ix-intptradd-load` | C/Expr | Red.intPtrAdd: the read is a Load, so GNU c += p on a never-written character has no step | C/SemTestsSmallGaps `intPtrAdd_char_pick` | not measured |

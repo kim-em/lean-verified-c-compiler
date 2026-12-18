@@ -27,11 +27,18 @@ marks such an object's block (`Block.regLike`), at its allocation
 An object declared with an alignment is not `register`-like either (C17
 6.7.5p2). The search reaches every expression of the body: compound
 literals' initialisers and statement expressions included. Whatever the
-frontend folds away before the body is built is not seen: the operand of
-`sizeof`, a `_Generic` selection's controlling expression and unselected
-associations, and `_Alignas(0)`: such an object is taken as
-`register`-like, less defined than C17 (docs/C-SEMANTICS.md, `c17-140`,
-blocked on lean-c-frontend#285).
+frontend folds away or discards before the body is built is not seen,
+whatever the construct; the forms reproduced are the operand of
+`sizeof`, `_Alignof`, `__alignof__`, `__typeof__` and
+`__builtin_constant_p` (an enumerator's included); an array bound in a
+type name under `_Alignof`, `_Alignas` or `__builtin_types_compatible_p`;
+a bound in a prototype's parameter (a block-scope declaration or
+`typedef`); the second argument of `__builtin_expect`; a `_Generic`
+selection's controlling expression and unselected associations; and
+`_Alignas(0)`. An object whose only address use or alignment the
+frontend erases is taken as `register`-like, less defined than C17
+(docs/C-SEMANTICS.md, `c17-140`, blocked on lean-c-frontend#285, which
+covers every use the frontend erases).
 
 Within what the AST keeps, it over-approximates the objects C17
 6.3.2.1p2 excludes, statically (an assignment anywhere excludes the
