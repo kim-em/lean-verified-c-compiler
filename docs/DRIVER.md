@@ -1858,7 +1858,9 @@ assembly hash, PIE level, namespace, root and path), as `--check-image
 or a stale one, of a unit rebuilt since) refuses the link, by name,
 before anything is published; a record given twice is refused; a record
 of a unit the link did not include (an archive member it took nothing
-from, say) is not used. The replayed frozen units are then checked with
+from, say) is neither used nor refused (unlike `--check-image`, which
+refuses an `--ast-record=` of a unit the image does not have: there the
+records are of one image's units, here of the link's inputs). The replayed frozen units are then checked with
 the link's source units, as source units are: one tag per unit (two
 frozen units of one package name, manifest and path have one tag, so
 two packages' units of one path link only under distinct manifests), the
