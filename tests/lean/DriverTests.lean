@@ -1164,6 +1164,7 @@ groups), `section`, `used`, `common`, `nocommon`, `weak`, `alias`,
 they are not, nor `aligned` and the function hints there. -/
 theorem placement_attrs_pointer : True := by
   run_tac expectEq (placementLines "int * __attribute__((section(\".b\"))) x;\nint * const __attribute__((aligned(8))) volatile __attribute__((used, __common__)) y;\nint *z __attribute__((section(\".b\"), nocommon));\nint a = 2 * (int)sizeof (int __attribute__((used)));") [(1, "section"), (2, "used"), (2, "common")]
+  run_tac expectEq (placementLines "int * __attribute__((nocommon)) a;\nint * restrict __attribute__((section(\".b\"))) b;\nint * _Atomic __attribute__((used)) c;") [(1, "nocommon"), (2, "section"), (3, "used")]
   run_tac expectEq (placementLines "int * __attribute__((weak)) a;\nint *y; extern int * __attribute__((alias(\"y\"))) b;\nint * __attribute__((visibility(\"hidden\"), tls_model(\"local-exec\"))) c;\nextern inline int * __attribute__((gnu_inline, noinline, always_inline, noreturn)) d(void);\nint *e __attribute__((weak));") [(1, "weak"), (2, "alias"), (3, "visibility"), (3, "tls_model"), (4, "gnu_inline")]
   trivial
 

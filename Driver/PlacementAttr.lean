@@ -9,10 +9,11 @@ import LeanCFrontend.Frontend
 
 GCC has attributes that change where an object (or a function) is
 placed in the object file, or how its symbol is emitted. The pinned
-lean-c-frontend keeps `section` and `used` (`Ast.SymbolAttrs`) and
-`common`/`nocommon` (`GlobalVar.common`), which the intake checks on
-every definition and on every declaration that a definition refers to
-(`[slice.attribute]`, `[slice.global]`), except when they are written in
+lean-c-frontend keeps `section` and `used` (`Ast.SymbolAttrs`), which
+the intake refuses on every definition and on every declaration that a
+definition refers to (`[slice.attribute]`), and applies `common` and
+`nocommon` (`GlobalVar.common` records whether the result is a common
+symbol, which `[slice.global]` refuses), except when they are written in
 the pointer part of a declarator, after a `*`: there the frontend's
 `declarator` keeps only `aligned`, and GCC applies them to the
 declaration (`int * __attribute__((section(".bank"))) x;` is in
@@ -60,11 +61,13 @@ their arguments, so an argument that happens to spell one
 arguments of another is found too, except inside the arguments of a
 C23 attribute that the parser keeps as unparsed tokens (one neither
 under `gnu` nor the standard `deprecated` or `nodiscard`), which GCC
-ignores with its arguments. The refusals are reported in source order.
+ignores with its arguments. The refusals are reported in the order of
+the preprocessed tokens (after macro replacement, which can reorder
+them).
 
 Positions: with the built-in preprocessor's provenance each token gets
-its exact column (`placementAttrsIn`), but its line is its line in the
-preprocessed text. After a backslash-newline splice (C17 5.1.1.2p1,
+its exact column (`placementAttrsIn`), but its line is the presumed
+line that the preprocessed text's line markers give it. After a backslash-newline splice (C17 5.1.1.2p1,
 phase 2) that can be the line where the logical line starts, so the
 refusal can point at the wrong line of the splice; the unit is refused
 all the same. The pinned frontend's provenance has no line for each
@@ -85,27 +88,32 @@ open LeanCFrontend LeanCFrontend.Syntax
 /-- The attributes refused, by their names without the `__…__`
 decoration, with what GCC does with them. -/
 def placementAttrs : List (String × String) :=
-  [("noinit", "can put an object with static storage and no explicit initialiser in .noinit"),
-   ("persistent", "can put an initialised object with static storage in .persistent"),
-   ("retain", "can flag the section of an object or function SHF_GNU_RETAIN, which --gc-sections does not discard, possibly a section of its own such as .data.x or .text.f")]
+  [("noinit", "GCC can put an object with static storage and no explicit initialiser declared with it in .noinit, and lean-c-frontend discards it, so lean-cc could place the object differently from GCC"),
+   ("persistent", "GCC can put an initialised object with static storage declared with it in .persistent, and lean-c-frontend discards it, so lean-cc could place the object differently from GCC"),
+   ("retain", "GCC can flag the section of an object or function declared with it SHF_GNU_RETAIN, which --gc-sections does not discard (possibly a section of its own, such as .data.x or .text.f), and lean-c-frontend discards it, so lean-cc could place the object or function differently from GCC")]
 
 /-- The placement and symbol attributes the frontend keeps elsewhere but
 discards when they are written after a pointer declarator's `*` (its
-`declarator` keeps only `aligned` there), which GCC applies to the
+`declarator` keeps only `aligned` there), which GCC can apply to the
 declaration: every symbol attribute the frontend keeps other than
 `aligned` (`Ast.SymbolAttrs`, `GlobalVar.common`, the TLS model and
-`gnu_inline`). The function hints `noinline`, `always_inline` and
-`noreturn` are not refused there: dropping them changes no symbol. -/
+`gnu_inline`). GCC does not always apply them there (it ignores
+`visibility` there, and `used` on a declaration that is no definition);
+they are refused all the same. The function hints `noinline`,
+`always_inline` and `noreturn` are not refused there: they change no
+linkage and no symbol resolution (whether a local out-of-line copy of an
+inline function is emitted is left to inlining). Each reason is the
+whole diagnostic after the attribute's name. -/
 def pointerAttrs : List (String × String) :=
-  [("section", "applies it after a pointer declarator's '*' and can put the object or function in the named section"),
-   ("used", "applies it after a pointer declarator's '*' and then emits an unreferenced object or function"),
-   ("common", "applies it after a pointer declarator's '*' and can make the object a common symbol"),
-   ("nocommon", "applies it after a pointer declarator's '*' and can make the object an ordinary definition"),
-   ("weak", "applies it after a pointer declarator's '*' and can make the symbol weak"),
-   ("alias", "applies it after a pointer declarator's '*' and can make the symbol an alias of another"),
-   ("visibility", "can apply symbol attributes after a pointer declarator's '*', and this one would change the symbol's visibility (GCC 11.5 and 14 ignore it there, with a warning; refused all the same)"),
-   ("tls_model", "applies it after a pointer declarator's '*' and can change how a thread-local object is accessed"),
-   ("gnu_inline", "applies it after a pointer declarator's '*' and can make an inline definition emit no symbol")]
+  [("section", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and put the object or function in the named section, so lean-cc could place it differently from GCC"),
+   ("used", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and force an otherwise unreferenced definition to be emitted, so lean-cc could omit it"),
+   ("common", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the object a common symbol, so lean-cc could emit an ordinary definition instead"),
+   ("nocommon", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make a tentative definition an ordinary one under -fcommon, so lean-cc could emit a different kind of symbol"),
+   ("weak", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol weak, so lean-cc could emit a strong one"),
+   ("alias", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol an alias of another, so lean-cc could emit a different symbol"),
+   ("visibility", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC 11.5 and 14 ignore it there, with a warning, but it is refused with the other symbol attributes written there"),
+   ("tls_model", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and change the code that accesses the thread-local object, which lean-cc would not"),
+   ("gnu_inline", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make an inline definition emit no symbol, so lean-cc could emit a different set of symbols")]
 
 /-- `__name__` is the same attribute as `name` (the frontend's
 `Elab.normAttrName`). -/
@@ -258,7 +266,7 @@ def pointerNames (toks : Array Token) : List Nat :=
       (pointerRun toks (i + 1)).flatMap fun j => (groupAt toks j).map (·.name)
     else []
 
-/-- The refused placement attributes of the tokens `toks`, in source
+/-- The refused placement attributes of the tokens `toks`, in token
 order, with their positions, names and what GCC does with them: those
 of the entries of every group (`placementAttrs`), and of every group
 written after a pointer declarator's `*` (`pointerAttrs`), except inside
@@ -267,7 +275,7 @@ def scan (toks : Array Token) : List (SrcPos × String × String) :=
   let es := allEntries toks
   let spans := (es.filter (opaqueArgs toks)).filterMap (·.args)
   let hidden (k : Nat) : Bool := spans.any fun (o, c) => o < k && k < c
-  let ptrs := pointerNames toks
+  let ptrs : Std.HashSet Nat := Std.HashSet.ofList (pointerNames toks)
   let hits := es.filterMap fun e =>
     if hidden e.name then none else
     match toks[e.name]?, refused? toks (ptrs.contains e.name) e with

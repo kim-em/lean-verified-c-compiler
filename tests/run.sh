@@ -2386,8 +2386,9 @@ if "$cc" -fsyntax-only "$out/pa-sec.c" 2>"$out/s1.err"; then fail "intake: retai
 else pa_at "$out/pa-sec.c:1:5" slice.attribute && pa_at "$out/pa-sec.c:1:22" slice.placement-attribute \
   && pass "intake: retain with section is refused with both reasons" || fail "intake: pa-sec.c: $(head -3 "$out/s1.err")"; fi
 # An attribute written after a macro expansion on the same line keeps its
-# own column, and a unit the intake accepts gets both driver reasons
-# (a member's alignment specifier and the placement attribute).
+# own column, and a unit gets both driver reasons
+# (a member's alignment specifier and the placement attribute) when
+# Compile.sourceCheck accepts it.
 printf '#define DECL int ordinary_var;\nDECL int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-col.c"
 if "$cc" -fsyntax-only "$out/pa-col.c" 2>"$out/s1.err"; then fail "intake: retain after a macro expansion (pa-col.c) must be refused"
 else pa_at "$out/pa-col.c:2:27" slice.placement-attribute \
@@ -2420,8 +2421,8 @@ if C_INCLUDE_PATH="$out/pa-sys2" "$cc" -fsyntax-only "$out/pa-used.c" 2>"$out/s1
 else pa_at "$out/pa-sys2/pa2.h:1:29" slice.placement-attribute \
   && pass "intake: used after a pointer's '*' in a system header is refused" || fail "intake: pa-used.c: $(head -3 "$out/s1.err")"; fi
 if "$cc" -w -fsyntax-only "$root/tests/intake/reject/placement-ptr-common.c" 2>"$out/s1.err"; then fail "intake: placement-ptr-common.c under -w must be refused"
-else grep -qF "[slice.placement-attribute]" "$out/s1.err" \
-  && pass "intake: common after a pointer's '*' is refused under -w" || fail "intake: placement-ptr-common.c under -w: $(head -3 "$out/s1.err")"; fi
+else grep -qF "[slice.placement-attribute]" "$out/s1.err" && ! grep -qF "[attr.ignored]" "$out/s1.err" \
+  && pass "intake: common after a pointer's '*' is refused under -w, with no frontend warning shown" || fail "intake: placement-ptr-common.c under -w: $(head -3 "$out/s1.err")"; fi
 printf 'int x __attribute__((retain));\nint pick(int u) { switch (u) { case 0 ... 1: return 1; default: return x; } }\nint main(void) { return pick(0) - 1; }\n' > "$out/pa-first.c"
 if "$cc" -fsyntax-only "$out/pa-first.c" 2>"$out/s1.err"; then fail "intake: pa-first.c must be refused"
 else grep -qF "[slice.case-range]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
