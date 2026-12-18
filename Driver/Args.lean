@@ -130,6 +130,10 @@ structure Options where
   (`uncheckedFinalLink`; PR 21's ninth and tenth reviews), is refused before anything runs, instead of
   being done with a note (`Driver/Main.lean`, `docs/DRIVER.md`). -/
   requireImageCheck : Bool := false
+  /-- `-shared`: the final link makes a shared object (milestone 6, PIC PR
+  6b; `Driver.sharedLink`, `Driver.sharedRefusal`), of PIC units only,
+  checked as a library (docs/design/CODE-MODELS.md, section 10). -/
+  shared : Bool := false
   /-- `-fvcc-ast-record=FILE`: with `-c` of one C file, write the unit's AST
   record to `FILE` after the object (`Driver.AstRecord`, docs/LVCC-COMPILE.md). -/
   astRecord : Option String := none
@@ -518,8 +522,7 @@ where
              "-print-sysroot", "-print-sysroot-headers-suffix"].contains a then
       next { o with queries := o.queries.push (.printHost a) }
     -- Link.
-    else if a == "-shared" then
-      throw (rejectMsg a whyPic)
+    else if a == "-shared" then next { o with shared := true }
     else if a == "-symbolic" then
       throw (rejectMsg a whySymbolic)
     else if a == "-static-pie" then

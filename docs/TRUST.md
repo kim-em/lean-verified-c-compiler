@@ -2644,8 +2644,9 @@ here.
     nonempty one has a size that is a multiple of 8, lies inside one
     allocated section with file contents and meets none of our pieces.
     Not checked here: that they are GCC's CRT code, the
-    authenticated objects the driver links. That is PR 6's, with the link
-    map (`link.shared.foreign`); until then the standalone check trusts
+    authenticated objects the driver links. The driver's `-shared` link
+    checks that, with the link map (`link.shared.foreign`, PIC PR 6b,
+    below); the standalone check of a library linked elsewhere trusts
     the foreign code those tags name as the environment's.
 - **Trusted, beyond the PIE case:**
   - **glibc 2.34 protects the `PT_GNU_RELRO` range of a shared object**
@@ -2756,10 +2757,22 @@ here.
     exports, as a dependency's IFUNC resolver could return), which stays
     mapped and executable at each use (docs/design/CODE-MODELS.md,
     section 10).
-- **Not yet checked**: the refusal of a foreign object other than
-  GCC's authenticated CRT objects (`link.shared.foreign`), which also
-  authenticates the initialiser and finaliser targets, is the
-  driver's, with the link map (PR 6). `tests/link-image.sh` loads
+- **Checked by the driver's `-shared` link** (PIC PR 6b; docs/DRIVER.md,
+  *Shared objects*), not by the standalone check: every object the
+  link map shows contributing an input section is a recorded lean-cc
+  unit or one of GCC's `crti.o`, `crtbeginS.o`, `crtendS.o` and
+  `crtn.o`, the paths `gcc -print-file-name` gives, compared by real
+  path (`link.shared.foreign`); this also authenticates the initialiser
+  and finaliser targets as those objects' code. Trusted: that the
+  map lists every contributing object (as for an executable's link,
+  *Checking separate links*), and that the files at those paths are the
+  host GCC's CRT objects. Every unit is compiled as PIC, and the link
+  has `-z now`, `-z relro` and `-Bsymbolic-functions` (D1), the last
+  binding the library's calls of its own functions. These need no
+  trust either: the shared-object check itself requires eager binding,
+  the import slots in the `PT_GNU_RELRO` range, and no
+  `R_X86_64_JUMP_SLOT` for a name the library defines (D1, above).
+- **Not proved**: `tests/link-image.sh` loads
   checked libraries with `dlopen(RTLD_LAZY)` and runs them (an import
   from a separate dependency, our relocated `R_X86_64_RELATIVE` word,
   a library with `e_entry` outside every loadable segment), and checks

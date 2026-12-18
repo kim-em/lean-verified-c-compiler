@@ -114,7 +114,8 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard rejected ["-gsplit-dwarf", "x.c"]
 #guard rejected ["-fbogus", "x.c"]
 #guard rejected ["-ansi", "x.c"]
-#guard (msg ["-shared", "x.o"]).startsWith "lean-cc: '-shared' is not supported: lean-cc's own shared-library link waits for milestone 6's checked -shared link"
+#guard (ok ["-shared", "x.o"]).any (·.shared)
+#guard (msg ["-Wl,-shared", "x.o"]).startsWith "lean-cc: '-Wl,-shared' is not supported: a shared object is linked by the driver's -shared"
 #guard msg ["-static-pie", "x.o"] == "lean-cc: '-static-pie' is not supported: lean-cc does not link static PIEs: a hosted one relocates itself before main (the C library's startup), which nothing models, and no milestone plans them (docs/design/CODE-MODELS.md section 6)"
 #guard (msg ["-symbolic", "x.o"]).startsWith "lean-cc: '-symbolic' is not supported: symbolic binding (-symbolic) is not modelled"
 #guard (msg ["-Wl,-soname,x,-shared", "x.o"]).startsWith "lean-cc: '-Wl,-soname,x,-shared' is not supported"

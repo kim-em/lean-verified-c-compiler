@@ -1546,11 +1546,19 @@ review). A user's `-pie` or `-no-pie` selects the kind; a `-static` or
 `-z lazy` is outside the check's scope (`uncheckedReason`). -/
 def hostLinkArgs : Array String := CheckImage.dynLinkFlags.toArray
 
+/-- The driver's own flags of a `-shared` link (milestone 6, PIC PR 6b;
+docs/design/CODE-MODELS.md, section 10), after `hostLinkArgs`: a shared
+object, its `PT_GNU_RELRO` protection (the check asks every import slot
+on it, `ImageCheck.sharedLoadProblems`), and D1's local binding of the
+library's calls to the functions it defines
+(`-Bsymbolic-functions`), with `hostLinkArgs`' eager binding. -/
+def sharedLinkArgs : Array String := #["-shared", "-Wl,-z,relro", "-Wl,-Bsymbolic-functions"]
+
 /-- The options of a link of C compiled here with the host C library:
 `hostLinkArgs` before the user's link items (as link arguments, not
 inputs). -/
 def hostLink (o : Options) : Options :=
-  { o with items := hostLinkArgs.map LinkItem.arg ++ o.items }
+  { o with items := (hostLinkArgs ++ (if o.shared then sharedLinkArgs else #[])).map LinkItem.arg ++ o.items }
 
 /-- The `-z` keywords of the user's link items: the operands of the
 driver's `-z KEYWORD` (`driverLinkArgs`), then those the linker reads
@@ -1651,6 +1659,33 @@ def uncheckedFinalLink (o : Options) : Bool :=
     | .ok p => p.linksExecutable o && p.compiledUnits == 0
     | .error _ => false
 
+/-- Why a `-shared` link (`Options.shared`) cannot go ahead, decided
+before anything runs (milestone 6, PIC PR 6b): a shared object is always
+checked, so each option that would put it outside the check's scope is
+refused, not noted: a partial link (`-r`), a freestanding one
+(`-nostdlib`: no CRT, `crti.o` and the rest, which the check
+authenticates), `-static`, lazy binding (`effectiveLazy`), `-z norelro`
+(the import slots must be protected), an executable kind (`-pie`,
+`-no-pie`), `-Bsymbolic` (it also binds data references locally, which
+D1 does not model; `-Bsymbolic-functions` is the driver's own), and a
+link with no lean-cc unit (neither C compiled here nor `records`), which
+the driver has nothing to check with. With `-shared` the units must
+also all be PIC, which `Driver/Main.lean` checks once it knows them. -/
+def sharedRefusal (o : Options) (records : Bool) : Option String :=
+  if !o.shared || o.mode != .link then none
+  else
+    let items := (hostLink o).items
+    let ld := (ldArgs o.items).filterMap (·.name?)
+    if isPartialLink o then some (rejectMsg "-shared" "a partial link (-r) is an object, not a shared object")
+    else if isFreestanding o then some (rejectMsg "-shared" "a freestanding link (-nostdlib) has none of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o), the only foreign objects a checked shared object may hold")
+    else if hasDriverFlag items "-static" then some (rejectMsg "-static" "a shared object is linked against the shared C library")
+    else if effectiveLazy items then some (rejectMsg "-z lazy" "a checked shared object binds eagerly (-z now): its import slots must be filled before the RELRO protection the check relies on")
+    else if (zKeywords items).contains "norelro" then some (rejectMsg "-z norelro" "a checked shared object's import slots must lie in its PT_GNU_RELRO range")
+    else if (effectivePie o.items).isSome then some (rejectMsg "-shared" "-pie and -no-pie select an executable's kind, which a shared object is not")
+    else if ld.contains "-Bsymbolic" || ld.contains "--Bsymbolic" then some (rejectMsg "-Bsymbolic" "it also binds the library's data references locally, which the model does not cover (D1, docs/design/CODE-MODELS.md section 10); the driver's own -Bsymbolic-functions binds its calls")
+    else if !(o.inputs.any (·.lang == .c) || records) then some "lean-cc: -shared: a link with no C compiled in this invocation and no lean-cc unit record in its inputs: the driver checks the shared objects it links, and has no unit to check this one with; link it with gcc"
+    else none
+
 /-- Why a link cannot go ahead, decided before anything runs: under
 `-fvcc-require-image-check`, a final link for which the plan compiles no
 unit here (`uncheckedFinalLink`, which the driver cannot check; PR 21's
@@ -1668,7 +1703,8 @@ compiled here (but for a pure linker query, refused only with C compiled
 here: with records alone it writes no output, which the driver then
 says, `Driver/Main.lean`). -/
 def linkRefusal (o : Options) (records : Bool := false) : Option String :=
-  if o.requireImageCheck && uncheckedFinalLink o && !records then
+  if let some e := sharedRefusal o records then some e
+  else if o.requireImageCheck && uncheckedFinalLink o && !records then
     some "lean-cc: -fvcc-require-image-check: a link of an executable with no C compiled in this invocation and no lean-cc unit record in its inputs: the linked-image check has no unit to check (docs/DRIVER.md); link objects lean-cc compiled, or the .c sources"
   else if o.mode != .link || !(o.inputs.any (·.lang == .c) || records) || isPartialLink o then none
   -- A pure linker query writes no image, so a link of C compiled here
@@ -1721,6 +1757,20 @@ def hostOutput (args : Array String) : IO String := do
     IO.print out.stdout
     die s!"lean-cc: the host gcc failed to answer '{" ".intercalate args.toList}' (exit status {out.exitCode})"
   return out.stdout
+
+/-- GCC's CRT objects of a shared object (`gcc -shared`'s startfiles and
+endfiles on GNU/Linux: `crti.o`, `crtbeginS.o`, `crtendS.o`, `crtn.o`),
+as the host gcc of the invocation finds them (`-print-file-name`), each
+by its real path; a name gcc does not find is left out. A checked shared
+object's foreign objects are these alone (`link.shared.foreign`,
+`Driver/Main.lean`; milestone 6, PIC PR 6b). -/
+def sharedCrtObjects (o : Options) : IO (List String) := do
+  let mut out := []
+  for n in ["crti.o", "crtbeginS.o", "crtendS.o", "crtn.o"] do
+    let p := (← hostOutput (hostQueryArgs o ++ #[s!"-print-file-name={n}"])).trimAscii.toString
+    if p.startsWith "/" then
+      try out := out ++ [(← IO.FS.realPath p).toString] catch _ => pure ()
+  return out
 
 def usage : String :=
   "Usage: lean-cc [options] file...\n" ++

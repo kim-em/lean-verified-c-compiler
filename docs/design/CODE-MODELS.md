@@ -3,8 +3,9 @@
 Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
 (section 10), its PRs 2 (#304), 3, 4a, 4b (PIC PRs 4a and 4b read and
 check a shared object, section 10) and 6a (the compile side: `-fpic` and
-`-fPIC` objects for executables) implemented; lean-cc's own checked
-`-shared` link (6b) waits for PR 5.** PLAN.md, milestone 6, asks for the
+`-fPIC` objects for executables), 5 (the library statement) and 6b
+(lean-cc's own checked `-shared` link) implemented; a checked consumer
+of a checked library (6c) is next.** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -593,7 +594,7 @@ Then:
   macros' values select (its level's, unless an override such as
   `-U__PIE__` changes them). `-fpic`/`-fPIC` were refused until PIC PR
   6a, which accepts them for executables under the `pic` model (section
-  10, PR 6's status); `-shared` stays refused until 6b;
+  10, PR 6's status); PIC PR 6b's checked `-shared` link takes only `pic` units;
 * a configure-time probe that links a `-fno-pie` object of ours into a
   PIE, or the other way round, links: the code-model flags never stop
   our objects linking into either kind of executable. They are not
@@ -943,8 +944,9 @@ names another, and that PR may refine, merge or replace them.
   an ordinary call in of `Open.lts` from that state, under the usual
   call-in conditions (its other calls, `malloc` say, are the
   environment's own). Our units contribute no initialiser of their own.
-  A positive fixture, planned for PR 6b with the checked `-shared`
-  link (not yet in tests/link-image.sh), will test that boundary. A foreign constructor, in a
+  A positive fixture, added in PR 6b with the checked `-shared` link
+  (`tests/run.sh`, the driver area's shared-object block), tests that
+  boundary. A foreign constructor, in a
   separate dependency (a first-slice library holds no foreign object
   but the CRT's, D1), calls a checked export during the same `dlopen`,
   after relocation and before `dlopen` returns. The export updates a
@@ -1776,7 +1778,8 @@ Each PR is reported before it starts.
    the same list.
    
    Refusing a foreign object other than GCC's CRT objects
-   (`link.shared.foreign`, D1) is PR 6's, with the link map; the
+   (`link.shared.foreign`, D1) is PR 6b's, in the driver's `-shared`
+   link (`Driver/Main.lean`), with the link map; the
    standalone check accepts a target in other foreign executable code.
 
    It accepts `R_X86_64_RELATIVE` relocations, `R_X86_64_JUMP_SLOT`
@@ -1786,7 +1789,7 @@ Each PR is reported before it starts.
    fields outside our pieces.
    
    Eager binding carries over from the PIE check. The driver is to link
-   with `-Wl,-z,now` (PR 6; today `lean-cc -shared` is refused), and the
+   with `-Wl,-z,now` (PR 6b's `lean-cc -shared` does), and the
    check requires `DF_BIND_NOW` (or `DF_1_NOW`,
    or a `DT_BIND_NOW` tag),
    which makes `ld.so` bind the library's slots when it loads it, even
@@ -1946,7 +1949,7 @@ Each PR is reported before it starts.
    loadable segment). The refusal
    of other foreign objects (`link.shared.foreign`), which also
    authenticates the initialiser and finaliser targets as GCC's CRT
-   code, needs the link map and goes with the driver (PR 6).
+   code, needs the link map and is the driver's (PR 6b).
 5. The library statement (D4), through Kim's review: start-only, PR 5
    (#646, above); the work after the start is #645.
 6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
@@ -2012,10 +2015,27 @@ Each PR is reported before it starts.
    replays, a `-fPIC` unit with a `-fPIE` or `-fno-pie` one in one
    executable, a stale `-fPIC` note refused, the AST record's PIC level
    (and its boundaries, `tests/driver/ast-record.sh`), `-fPIC -shared`
-   refused, and the `--allow-multiple-definition` override refused by
-   the image check.
-   **6b**, the checked `-shared` link with its library fixtures and the
-   consumer relaxations below, waits for PR 5 (4a and 4b have landed).
+   refused (until 6b), and the `--allow-multiple-definition` override
+   refused by the image check.
+   **6b**, the checked `-shared` link (#660; docs/DRIVER.md, *Shared
+   objects*). The driver's `-shared` adds `-z now`, `--emit-relocs`,
+   `-z relro` and `-Bsymbolic-functions`, takes only `pic` units,
+   refuses every foreign object but GCC's `crti.o`, `crtbeginS.o`,
+   `crtendS.o` and `crtn.o`, by real path against `gcc
+   -print-file-name` (`link.shared.foreign`), and checks the image as a
+   shared object, with `_fini` as the environment's return label and no
+   start symbol. `VerifiedCC/Target/LibLink.lean` relates the check's
+   link to PR 5's `.lib` profile: a link that succeeds under either
+   profile succeeds under `.lib`, with the same pieces. Tests
+   (`tests/run.sh`, the driver area): `-fpic` and `-fPIC` libraries in
+   one invocation and from a `-fPIC -c` object, the D1 two-unit test
+   (the library's call of its own `g` binds to it though the
+   executable defines another), the initialiser fixture above, and the
+   refusals (a `-fPIE` unit or object, a foreign object, `-z lazy`,
+   `-z norelro`, `-Bsymbolic`, `-nostdlib`, `-static`, `-pie`, a link
+   with no lean-cc unit, the linker's own `-shared`).
+   **6c**, the consumer relaxations below: a checked link against a
+   checked library.
    
    A checked library also carries its units' records (`.note.vcc.unit`,
    which GNU ld keeps in a shared object). Today a link that loads a

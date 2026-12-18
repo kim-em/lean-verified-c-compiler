@@ -378,7 +378,7 @@ else fail "code model: the -fpie unit's replay: $(head -3 "$out/fakepie/err")"; 
 #     unit calls its own function, so a replay under another model has
 #     other assembly, which the stale-unit gate and the AST record's digest
 #     refuse. An object for an executable links checked under either
-#     default; -shared stays refused.
+#     default; the checked -shared link is below (PIC PR 6b).
 cat > "$out/fakepie/pc.c" <<'EOF'
 static int k = 3;
 int helper(int v) { return v + k; }
@@ -616,12 +616,62 @@ json.dump(r, open(sys.argv[2], "w"))' "$app.rec" "$app.bad.rec" \
    && has -Fx "lean-cc: $app.bad.rec: the record's unit compiles to other assembly than the record names" < "$out/fakepie/err2"; then
   pass "code model: an AST record of a -fPIC compile with its PIC level removed replays under nonPic, and check 6 refuses its assembly"
 else fail "code model: the AST record's PIC level: $(head -3 "$out/fakepie/err2" 2>/dev/null)"; fi
-# A shared library is still refused, with -fPIC as without.
-if ! fp -pie "$cc" -fPIC -shared "$out/fakepie/pc.c" -o "$out/fakepie/pc.so" 2>"$out/fakepie/err" \
-   && has -F "'-shared' is not supported: lean-cc's own shared-library link waits for milestone 6's checked -shared link" < "$out/fakepie/err" \
-   && [ ! -e "$out/fakepie/pc.so" ]; then
-  pass "code model: -fPIC -shared is refused (the checked shared link is PIC PR 6b, after PIC PRs 4b and 5)"
-else fail "code model: -fPIC -shared: $(head -3 "$out/fakepie/err")"; fi
+# The checked -shared link (milestone 6, PIC PR 6b; docs/design/
+# CODE-MODELS.md section 10): PIC units only, the driver's own -z now,
+# -z relro and -Bsymbolic-functions (D1), GCC's CRT objects the only
+# foreign objects (link.shared.foreign), the image checked as a shared
+# object. D1: the library's own call of g binds to its own g, though the
+# executable defines another.
+shd="$out/shared"; mkdir -p "$shd"
+printf 'int g(void) { return 1; }\nint f(void) { return g() + 10; }\n' > "$shd/d1.c"
+printf '#include <stdio.h>\nint g(void) { return 2; }\nint f(void);\nint main(void) { printf("%%d %%d\\n", f(), g()); return 0; }\n' > "$shd/main.c"
+if "$cc" -fPIC -shared "$shd/d1.c" -o "$shd/libd1.so" 2>"$shd/err" \
+   && readelf -d "$shd/libd1.so" | has -E 'FLAGS_1.*NOW' \
+   && gcc "$shd/main.c" -L"$shd" -ld1 -Wl,-rpath,"$shd" -o "$shd/main" \
+   && [ "$("$shd/main")" = "11 2" ]; then
+  pass "shared: -fPIC -shared links a checked library; its call of its own g binds locally (D1), the executable's g its own"
+else fail "shared: -fPIC -shared: $(head -3 "$shd/err")"; fi
+if "$cc" -fpic -shared "$shd/d1.c" -o "$shd/libd1p.so" 2>"$shd/err"; then
+  pass "shared: -fpic -shared links a checked library"
+else fail "shared: -fpic -shared: $(head -3 "$shd/err")"; fi
+# A -fPIC -c object, then a separate checked -shared link (its records).
+if "$cc" -fPIC -c "$shd/d1.c" -o "$shd/d1.o" 2>"$shd/err" && "$cc" -shared "$shd/d1.o" -o "$shd/libd1.so" 2>>"$shd/err" \
+   && [ "$("$shd/main")" = "11 2" ]; then
+  pass "shared: a -fPIC -c object links into a checked library in a separate -shared link"
+else fail "shared: separate -shared link: $(head -3 "$shd/err")"; fi
+# The initialiser boundary (CODE-MODELS section 10, Initialisers): a
+# foreign constructor in a separate dependency calls a checked export
+# during dlopen; the export's update of its static object is seen after.
+printf 'static int count;\nint bump(void) { count = count + 1; return count; }\nint get(void) { return count; }\n' > "$shd/ctr.c"
+printf 'int bump(void);\n__attribute__((constructor)) static void init(void) { bump(); }\n' > "$shd/ctor.c"
+printf '#include <dlfcn.h>\n#include <stdio.h>\nint main(int c, char **v) { void *h = dlopen(v[1], RTLD_NOW); if (!h) { puts(dlerror()); return 1; }\n  void *l = dlopen(v[2], RTLD_NOW | RTLD_NOLOAD); int (*get)(void) = (int (*)(void))dlsym(l, "get"); printf("%%d\\n", get()); return 0; }\n' > "$shd/host.c"
+if "$cc" -fPIC -shared "$shd/ctr.c" -o "$shd/libctr.so" 2>"$shd/err" \
+   && gcc -fPIC -shared "$shd/ctor.c" -L"$shd" -lctr -Wl,-rpath,"$shd" -o "$shd/libctor.so" \
+   && gcc "$shd/host.c" -o "$shd/host" -ldl \
+   && [ "$("$shd/host" "$shd/libctor.so" "$shd/libctr.so")" = "1" ]; then
+  pass "shared: a foreign constructor in a dependency calls a checked export during dlopen, and the update is seen after"
+else fail "shared: initialiser fixture: $(head -3 "$shd/err")"; fi
+# Refusals: each leaves no output.
+gcc -fPIC -c -x c - -o "$shd/foreign.o" <<<'int z(void) { return 3; }'
+shref() { # NAME EXPECTED ARGS...
+  local name=$1 want=$2; shift 2
+  rm -f "$shd/r.so"
+  if ! "$cc" "$@" -o "$shd/r.so" 2>"$shd/err" && has -F -- "$want" < "$shd/err" && [ ! -e "$shd/r.so" ]; then
+    pass "shared: refused: $name"
+  else fail "shared: $name: $(head -3 "$shd/err")"; fi
+}
+"$cc" -fPIE -c "$shd/d1.c" -o "$shd/d1pie.o" 2>/dev/null
+shref "a -fPIE unit" "was not compiled as PIC" -fPIE -shared "$shd/d1.c"
+shref "a -fPIE object" "was not compiled as PIC" -shared "$shd/d1pie.o"
+shref "a foreign object" "link.shared.foreign" -fPIC -shared "$shd/d1.c" "$shd/foreign.o"
+shref "-z lazy" "'-z lazy'" -fPIC -shared -Wl,-z,lazy "$shd/d1.c"
+shref "-z norelro" "'-z norelro'" -fPIC -shared -Wl,-z,norelro "$shd/d1.c"
+shref "-Bsymbolic" "D1, docs/design" -fPIC -shared -Wl,-Bsymbolic "$shd/d1.c"
+shref "-nostdlib" "a freestanding link (-nostdlib)" -fPIC -shared -nostdlib "$shd/d1.c"
+shref "-static" "linked against the shared C library" -fPIC -shared -static "$shd/d1.c"
+shref "-pie" "select an executable's kind" -fPIC -shared -pie "$shd/d1.c"
+shref "a foreign link alone" "no lean-cc unit record" -shared "$shd/foreign.o"
+shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shared "$shd/d1.c"
 # A foreign strong helper first, under --allow-multiple-definition: the
 # public helper is the foreign body while the unit's alias calls its
 # own, and the image check refuses the link.
@@ -1408,7 +1458,7 @@ printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
   || { grep -q "two lean-cc units with the tag" "$out/stage.err" && [ ! -e "$sl/app-twice" ] \
     && pass "separate link: one source compiled twice into one link is refused (one tag)" || fail "separate link: twice: $(head -3 "$out/stage.err")"; }
 #     A shared library with a record (t1.o has no relocations, so gcc
-#     makes one of it) is outside the profile.
+#     makes one of it) is outside the profile until PIC PR 6c (a consumer of a checked library).
 if gcc -shared "$sl/t1.o" -o "$sl/libvccsh.so" 2>"$out/stage.err"; then
   "$cc" "$sl/a.o" "$sl/b.o" -L"$sl" -lvccsh -o "$sl/app-so" 2>"$out/stage.err" && fail "separate link: a shared library with a record must be refused" \
     || { grep -q "a shared library with lean-cc's units" "$out/stage.err" && [ ! -e "$sl/app-so" ] \

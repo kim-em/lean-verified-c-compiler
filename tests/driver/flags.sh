@@ -107,7 +107,7 @@ rejected() {
     -Wa,*|-Xassembler) ctl=(-c f.s -o ctl.o) ;;
     -Wl,*|-Xlinker) ctl=(-nostartfiles f.s -o ctl.o) ;;
     # A link without the C library (the host may have no static one).
-    -shared|-static-pie) ctl=(-nostdlib f.s -Wl,-e,f -o ctl.o) ;;
+    -static-pie) ctl=(-nostdlib f.s -Wl,-e,f -o ctl.o) ;;
     *) ctl=(-E -x c /dev/null -o /dev/null) ;;
   esac
   if (cd "$work" && "$cc" "$@" -c f.s -o rej.o 2>"$out/rej.err"); then
@@ -1145,7 +1145,7 @@ rm -f "$work/-shared"
 (cd "$work" && "$cc" main.S f.s -Wl,-Map,-shared -o prog) && [ -s "$work/-shared" ] && [ -x "$work/prog" ] \
   && pass "-Wl,-Map,-shared: -shared is the map's file name, as in gcc" || fail "-Wl,-Map,-shared"
 # Each is controlled by a link with gcc that gives what it asks for.
-KIND="shared object" rejected -shared
+# -shared itself is the driver's checked shared link (PIC PR 6b; tests/run.sh).
 KIND="pie executable" NOKIND="interpreter" rejected -static-pie
 for f in -Wl,-shared -Wl,--shared "-Xlinker -shared" -Wl,-G "-Xlinker -G" \
          -Wl,-Map,m.map,-shared -Wl,-Bshareable -Wl,--share -Wl,-sh -Wl,-Bsh "-Xlinker --sha"; do
@@ -1374,7 +1374,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(x.o)\n' > "$work/8"
 # A separate signed size is no size to ld: -G +8 is a shared request and
 # an input +8; joined, -G+8 is a size (Codex round 16 on PR #155).
 printf 'INPUT(x.o)\n' > "$tmpl/+8"
-refused_with "-Wl,-G,+8 (a shared request, +8 an input)" "lean-cc's own shared-library link waits for milestone 6's checked -shared link" -nostdlib -Wl,-e,f f.s -Wl,-G,+8 -o g1
+refused_with "-Wl,-G,+8 (a shared request, +8 an input)" "a shared object is linked by the driver's -shared" -nostdlib -Wl,-e,f f.s -Wl,-G,+8 -o g1
 rm -f "$tmpl/+8"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null) \
@@ -1425,7 +1425,7 @@ refused_with "-Wl,-entr,-shared (the entry -shared, not a shared request)" "is a
 refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: '-entr' is a prefix of a long option" -nostdlib f.s -Wl,-entr=main -o f
 # Read as ld reads it: after -entry, -entr is its operand, and the
 # -shared after it is the shared request.
-refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "lean-cc's own shared-library link waits for milestone 6's checked -shared link" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
+refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "a shared object is linked by the driver's -shared" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
 for w in aux,--version:auxiliary auxiliary,--version:auxiliary fil,x:filter; do
   refused_with "-### -Wl,-${w%%:*} (ld's -${w#*:}, which the table leaves out, not a short option joined)" "ld reads '-${w%%,*}' as its option --${w#*:}, which lean-cc does not support" -### -nostdlib f.s -Wl,-${w%%:*} -o f
 done

@@ -1534,8 +1534,9 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
 another object's thread-local storage). It reads a shared object
   (`ET_DYN` without `PT_INTERP`) under the checker's shared-object
   profile (PIC PRs 4a and 4b; docs/TRUST.md, *Shared objects*), which
-  the standalone `lean-cc --check-image` checks; the driver's `-shared`
-  delivery path is PIC PR 6's. A PIE or shared object given
+  the standalone `lean-cc --check-image` checks, and so does the
+  driver's checked `-shared` link (PIC PR 6b; docs/DRIVER.md, *Shared
+  objects*). A PIE or shared object given
   to `lean-cc --check-image` is checked at its link addresses; a
   passing full check (not `--loader-only`) gives the `AtBias` facts at
   every bias `BiasOk` admits (`PieTransfer.checkFile_nil_at`,

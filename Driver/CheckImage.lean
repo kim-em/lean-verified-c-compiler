@@ -287,12 +287,15 @@ the verified backend compiled for it (and, given their source interface
 `ImageCheck.ifaceProblems`), and fail if it does not match. With
 no verified units there is no model to check, and nothing is done (the
 driver calls it only with units). `display` names the output in the
-diagnostic (the driver checks its staged file, `Driver.build`). -/
+diagnostic (the driver checks its staged file, `Driver.build`). The
+startup symbol is `start`, `none` for a shared object, which has none
+(`ImageCheck.sharedStartProblems`; the driver's `-shared` link, milestone
+6, PIC PR 6b). -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (iface : Option VerifiedCC.Target.Open.Iface := none) (protos : List (String × Nat) := [])
-    (envRet : Option String := none) (start : String := defaultStart) (display : String := out) : IO Unit := do
+    (envRet : Option String := none) (start : Option String := some defaultStart) (display : String := out) : IO Unit := do
   if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet (some (some start)) (← defaultObjdump) iface protos
+  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface protos
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))

@@ -885,8 +885,8 @@ other spellings) where they appear, `--push-state` saving the state and
 `--pop-state` restoring it (PR 61's first review). What the scan cannot
 model (a `--pop-state` without a `--push-state`, a `-L` read against the
 sysroot, `=DIR` or `$SYSROOT…`) refuses a link with records. A shared
-library with a record is refused: lean-cc makes no shared objects
-(milestone 6), so it is outside the profile. A file that cannot be found
+library with a record is refused: a link against a lean-cc shared
+object (the consumer side, PIC PR 6c) is not yet in the profile. A file that cannot be found
 or read has no records here; the link's own map then decides
 (`Driver/Main.lean`): every record in the output must be one this scan
 found, and every record of an input the link included must be in the
@@ -971,7 +971,7 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
     let (k, ns, l) ← scanFile f
     lto := lto || l
     if k == .shared && !ns.isEmpty then
-      throw (IO.userError s!"lean-cc: {f}: a shared library with lean-cc's units: lean-cc makes no shared objects (milestone 6), so a link with one is outside the profile")
+      throw (IO.userError s!"lean-cc: {f}: a shared library with lean-cc's units: a link against a lean-cc shared object (the consumer side, PIC PR 6c) is not yet in the profile")
     out := out ++ ns
   if let some why := unmodelled then
     unless out.isEmpty do
