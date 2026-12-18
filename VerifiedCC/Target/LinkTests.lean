@@ -368,8 +368,8 @@ theorem data_before_text : errors (link [{ unitA with pieces := unitA.pieces ++
 
 /-- `.text` and `.rodata` share a rank (`SecKind.rank`; issue #244,
 ledger 86): a `.rodata` piece below the code, as lld places it, links,
-and so does a `.text` piece after `.rodata`; that an image's code and
-read-only data do not interleave is the image check's
+and so does a `.text` piece after `.rodata`; that an image has no
+read-only section inside the code hull is the image check's
 (`check_code_mapped_ro`). -/
 theorem rodata_before_text : errors (link [{ unitA with pieces := unitA.pieces ++
     [{ foreign := false, kind := .rodata, base := 0x400000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }, libc] envRetL) =

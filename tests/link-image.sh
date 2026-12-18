@@ -1382,7 +1382,7 @@ else
   lldrun() {
     local name=$1 ty=$2 gc=$3 er=$4 st; shift 4
     if ! "$@" -o "$ld2/$name" > "$ld2/$name.log" 2>&1; then fail "lld: $name: the link failed: $(head -3 "$ld2/$name.log")"; return; fi
-    if ! readelf -S -W "$ld2/$name" > "$ld2/$name.sec" 2>&1 || ! readelf -l -W "$ld2/$name" > "$ld2/$name.seg" 2>&1; then
+    if ! LC_ALL=C readelf -S -W "$ld2/$name" > "$ld2/$name.sec" 2>&1 || ! LC_ALL=C readelf -l -W "$ld2/$name" > "$ld2/$name.seg" 2>&1; then
       fail "lld: $name: readelf failed: $(head -3 "$ld2/$name.sec" "$ld2/$name.seg")"; return; fi
     local pad pa ps re ro tx
     pad=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".relro_padding" && $2 == "NOBITS" { print $3, $5 }')
@@ -1395,16 +1395,17 @@ else
     ro=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".rodata" { print $3 }')
     tx=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".text" { print $3 }')
     if [ -z "$ro" ] || [ -z "$tx" ] || [ $((16#$ro)) -ge $((16#$tx)) ]; then fail "lld: $name: .rodata (${ro:-none}) is not below .text (${tx:-none})"; return; fi
-    if ! readelf -h "$ld2/$name" | has -E "Type: +$ty "; then fail "lld: $name: not of ELF type $ty"; return; fi
+    if ! LC_ALL=C readelf -h "$ld2/$name" | has -E "Type: +$ty "; then fail "lld: $name: not of ELF type $ty"; return; fi
     if [ "$gc" = 1 ]; then
       local syms
       if ! syms=$(nm "$ld2/$name" 2>&1); then fail "lld: $name: nm failed: $syms"; return; fi
       if has -E ' lld_gc_unused$' <<< "$syms"; then fail "lld: $name: --gc-sections did not collect lld_gc_unused"; return; fi
+      if ! has -E ' R lld_gc_kept$' <<< "$syms"; then fail "lld: $name: lld_gc_kept (retained) is missing: lld-gc.o was not linked"; return; fi
     fi
-    if [ "$er" = 1 ] && ! readelf -rW "$ld2/$name" | awk "/^Relocation section '\\.rela\\.text'/ { f = 1; next } /^Relocation section/ { f = 0 } f" \
+    if [ "$er" = 1 ] && ! LC_ALL=C readelf -rW "$ld2/$name" | awk "/^Relocation section '\\.rela\\.text'/ { f = 1; next } /^Relocation section/ { f = 0 } f" \
          | has -E ' R_X86_64_(PLT32|PC32) +[0-9a-f]+ +sum [+-]'; then
       fail "lld: $name: --emit-relocs kept no R_X86_64_PLT32 or PC32 relocation of the call of sum in .rela.text"; return; fi
-    if ! readelf -p .note.vcc.unit "$ld2/$name" > "$ld2/$name.rec" 2>&1; then fail "lld: $name: readelf -p failed: $(head -3 "$ld2/$name.rec")"; return; fi
+    if ! LC_ALL=C readelf -p .note.vcc.unit "$ld2/$name" > "$ld2/$name.rec" 2>&1; then fail "lld: $name: readelf -p failed: $(head -3 "$ld2/$name.rec")"; return; fi
     if ! has '/lld-a\.c$' < "$ld2/$name.rec" || ! has '/lld-b\.c$' < "$ld2/$name.rec"; then fail "lld: $name: a unit record is missing"; return; fi
     if ! "$cc" --check-image="$ld2/$name" > "$ld2/$name.chk" 2>&1 || [ -s "$ld2/$name.chk" ]; then
       fail "lld: $name: $(head -3 "$ld2/$name.chk")"; return
@@ -1450,6 +1451,20 @@ else
         fail "lld: lake-np-q: an image whose second record names a missing source must be refused"
       elif has 'lld-q\.c' < "$ld2/lake-np-q.chk"; then pass "lld: lake-np-q: the second unit's record is replayed (a renamed source is refused, by name)"
       else fail "lld: lake-np-q: $(head -3 "$ld2/lake-np-q.chk")"; fi
+      # Both records replayable, but the first byte of the second unit's
+      # `sum` changed in the image: refused, so `sum` is compared as
+      # lld-b's code, not taken for a foreign function.
+      local_sum=$(nm "$ld2/lake-np" | awk '$3 == "sum" { print $1 }')
+      local_tx=$(LC_ALL=C readelf -S -W "$ld2/lake-np" | sed -n 's/^ *\[ *[0-9]*\] //p' | awk '$1 == ".text" { print $3, $4 }')
+      if [ -n "$local_sum" ] && [ -n "$local_tx" ]; then
+        off=$(( 16#$local_sum - 16#${local_tx% *} + 16#${local_tx#* } ))
+        cp "$ld2/lake-np" "$ld2/lake-np-b"
+        b=$(od -An -tu1 -j "$off" -N1 "$ld2/lake-np-b" | tr -d ' ')
+        printf "\\$(printf '%03o' $(( (b + 1) % 256 )))" | dd of="$ld2/lake-np-b" bs=1 seek="$off" conv=notrunc status=none
+        if "$cc" --check-image="$ld2/lake-np-b" > "$ld2/lake-np-b.chk" 2>&1; then
+          fail "lld: lake-np-b: an image whose second unit's code differs from its record must be refused"
+        else pass "lld: lake-np-b: the second unit's code is compared with its record (a changed byte of sum is refused)"; fi
+      else fail "lld: lake-np-b: no sum or .text in lake-np"; fi
     fi
   else echo "SKIP link-image: lld: no Lean toolchain clang and ld.lld for the Lake profile"; fi
 fi

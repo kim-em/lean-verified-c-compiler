@@ -87,7 +87,11 @@ share a rank, so their pieces may come in any order, interleaved too
 issue #244, ledger 86), then `.data`, then `.bss`. In an image, code
 and read-only data still may not interleave: no non-executable section
 meets the model's code range, the hull of its `.text` pieces, even in
-part (`LinkCheck.codeUnmappedOk`). Permissions:
+part (`LinkCheck.codeUnmappedOk`), and, in the full ELF check, no
+writable or executable loadable segment maps memory in the model's
+`.rodata` hull (`ImageCheck.roSegmentProblems`), so code between two
+read-only pieces is refused too, and no non-executable loadable segment
+maps memory in the code range (`segmentProblems`). Permissions:
 
 | Section | Kraken | Data memory | Read | Write | Execute |
 |---|---|---|---|---|---|

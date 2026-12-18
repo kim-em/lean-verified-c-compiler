@@ -241,8 +241,10 @@ inductive LinkError where
   symbols of different units must have distinct names; the compiler
   qualifies them per unit). -/
   | duplicateLabel (name : Label)
-  /-- The piece at `base` overlaps the previous one, or is out of section
-  order (`SecKind.rank`: `.text` and `.rodata`, then `.data`, `.bss`). -/
+  /-- The piece at `base` comes after one (the previous in the list)
+  whose exclusive end exceeds `base` (an overlap, or a decreasing
+  address), or whose kind's rank exceeds its own (`SecKind.rank`:
+  `.text` and `.rodata`, then `.data`, `.bss`). -/
   | layout (base : Nat)
   /-- A piece does not end in the canonical lower half (at most
   `2 ^ 47`, as `X64.Canonical` and `X64.Loaded.extent` ask). -/

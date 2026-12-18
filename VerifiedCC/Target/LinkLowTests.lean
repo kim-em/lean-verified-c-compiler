@@ -284,8 +284,9 @@ theorem ld_boundary : Boundary ldI where
     rw [ld_exp hf]
     exact ⟨_, by rw [ld_addr, ld_addrs.1], ld_fetch⟩
 
-/-- **The linked fixture is loaded** (a non-vacuity test of `LinkLoaded`,
-PR 10's first review): with the stack `ldSt`, the memory `ldMem` (the
+/-- **The linked fixture is loaded** with its `.rodata` below the code (a
+non-vacuity test of `LinkLoaded` for lld's layout, #490; based on
+`LinkTests.fixture_loaded`, PR 10's first review): with the stack `ldSt`, the memory `ldMem` (the
 image's data sections and the stack) satisfies the loader assumption of
 the fixture, data sections and all. -/
 theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by

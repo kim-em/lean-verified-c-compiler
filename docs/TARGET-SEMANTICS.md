@@ -213,15 +213,14 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   there, and `retOut` stepped). For a compiled unit the stubs are in the
   code, so `boundary_of_compile` no longer takes `hsep`.
 - **Executable extent** (`extent`): the executable's start address plus
-  the sum of its directives' sizes is at most `2^47` (so no directive's
-  address wraps, and every byte it occupies lies in the canonical lower
-  half; a zero-sized label at its end may be at `2^47` itself). The executable may extend past
+  the sum of its directives' sizes is at most `2^47`: no directive's
+  address wraps, every byte it occupies lies in the canonical lower half,
+  and only a zero-sized directive at its end (a label, say, or empty
+  data) may be at `2^47` itself. The executable may extend past
   the code range on either side: a linked program's executable is its
   pieces in address order, and the labels and data directives of its
-  data sections give the data labels their addresses, and only an instruction does work when fetched (`Fetch` asks, of the group of directives at `pc`, for an instruction of positive size, every instruction of positive size, every other directive inert, and every directive's extent inside the code range). The bound is on
-  the end: the last byte is below `2^47` (`edge_extent_inclusive`,
-  `edge_loaded`, `edge_not_loaded`), and a zero-sized label may sit at
-  `2^47` itself. Until PR 10's first review
+  data sections give the data labels their addresses, and only an instruction does work when fetched (`Fetch` asks, of the group of directives at `pc`, for an instruction of positive size, every instruction of positive size, every other directive inert, and every directive's extent inside the code range). Tests:
+  `edge_extent_inclusive`, `edge_loaded`, `edge_not_loaded`. Until PR 10's first review
   the bound was `codeHi`, which no linked program with data could meet,
   so its loader assumption was vacuous; `fixture_loaded`
   (`Target/LinkTests.lean`) shows a linked program with `.rodata`,
