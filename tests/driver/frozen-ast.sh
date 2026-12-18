@@ -9,8 +9,12 @@
 # Usage: tests/driver/frozen-ast.sh LEAN-CC FIXTURE-TOOL OUTDIR
 set -uo pipefail
 cc=$1; fx=$2; out=$3
-case $cc in */*) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;; esac
-case $fx in */*) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;; esac
+# Each tool given by command name is resolved on PATH before the tests
+# change directory (the digest test reads the executable's bytes).
+case $cc in */*) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;;
+  *) cc=$(command -v "$cc") || { echo "frozen-ast.sh: no command $1" >&2; exit 2; } ;; esac
+case $fx in */*) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;;
+  *) fx=$(command -v "$fx") || { echo "frozen-ast.sh: no command $2" >&2; exit 2; } ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
 pass() { passes=$((passes+1)); echo "PASS $1"; }
@@ -701,7 +705,7 @@ else fail "check-image: gcc cannot link the fixture"; fi
 printf 'INPUT(a.o)\n' > in.ld
 "$cc" main.o in.ld -o scripted > l4.log 2>&1 && fail "link: a frozen note from a linker script accepted" \
   || { has "did not find in its inputs before the link" < l4.log && has "frozen-AST unit" < l4.log && [ ! -e scripted ] \
-       && pass "link: an unchecked final link refuses a frozen note a linker script brought in, publishing nothing" \
+       && pass "link: an unchecked final link refuses a frozen note a linker script brought in, and removes the rejected output" \
        || fail "link: linker script: $(tail -1 l4.log)"; }
 
 echo "frozen-ast: $passes passed, $fails failed"

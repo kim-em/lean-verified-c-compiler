@@ -51,20 +51,26 @@ of the manifest and the record alone, so it replays exactly
 * the roles are the lookup roles: a user-root header that
   `#pragma GCC system_header` makes a system header, and the files it
   includes beside itself, stay user (their definitions kept); and,
-  conversely, a system header whose GNU linemarker without the flag `3`
-  makes the pinned preprocessor treat it as user code stays system, as
-  do the files it then includes beside itself, which can then lose
-  unused definitions the source path keeps (docs/LVCC-COMPILE.md,
-  *Frozen units*, states the limitation);
+  conversely, a GNU linemarker without the flag `3` in a system header,
+  which makes the pinned preprocessor treat the rest of it as user code,
+  leaves its lookup role, and so the roles of the files it then includes
+  beside itself, unchanged: the other rules here (a conflicting role, the
+  identity vetoes) still decide whether those files are system, and one
+  they leave system can lose unused definitions the source path keeps
+  (docs/LVCC-COMPILE.md, *Frozen units*, states the limitation);
 * a path the record names with conflicting roles, or whose role it does
   not show (an unrecognised `#line` or GNU linemarker name, whatever the
   marker's system flag, a file found by no recorded search), is user (a
   `#line` or linemarker naming a recorded system lookup path makes
   its definitions that file's: docs/LVCC-COMPILE.md, *Frozen units*,
   states the limitation);
-* a location's file is the lookup path, mapped through the record's
-  `identity` observations: a file is system only if every lookup path of
-  its canonical identity is, and no file with the primary file's
+* the system set is a set of recorded lookup spellings, and a location
+  is system only if its file name is one of them, spelled the same (a
+  location spelled `sys/h.h` is user when only `<./h.h>` was found, even
+  if the record maps `sys/./h.h` to that file's identity); the
+  `identity` observations decide which lookup paths stay in the set: a
+  lookup path is system only if every lookup path of its canonical
+  identity is, and no file with the primary file's
   identity is, nor, when the record lacks the identity of either, one
   with its bytes (the record keeps their digests). A file these
   rules make user is no includer's system evidence: the fixed point is
@@ -142,8 +148,9 @@ def roles (m : Pinned.Manifest) (r : Pinned.Record) : Std.HashMap String (Array 
   return out
 
 /-- The lookup paths the record `r` maps to a canonical identity
-(`Event.identity`): the identity of each, itself when the record has
-none. -/
+(`Event.identity`), each to its first recorded identity. A path without
+an identity observation has no entry; `systemFiles`'s `idOf` takes such
+a path as its own identity. -/
 def identities (r : Pinned.Record) : Std.HashMap String String := Id.run do
   let mut out : Std.HashMap String String := {}
   for e in r.events do
@@ -214,7 +221,10 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
       if next.isEmpty then break
       reached := next.foldl (·.insert ·) reached
     return reached
-  -- The vetoes, through the identities: a canonical identity is system
+  -- The vetoes, through the identities (`idOf`: a path's recorded
+  -- identity, or the path itself without one); they remove lookup
+  -- spellings, and `Slice.prune` tests a location's file name against
+  -- the spellings left. A canonical identity is system
   -- only if every path of it is, and it is not the primary file's: its
   -- identity, or, when the record lacks either file's identity, its bytes
   -- (two files with known, distinct identities and equal bytes are

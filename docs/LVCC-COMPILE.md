@@ -270,7 +270,9 @@ naming the first check that failed (`AstRecord.checkWith`):
    `retain`, which the frontend drops, the symbol attributes after a
    pointer declarator's `*` (`int * __attribute__((section(".bank"))) x;`),
    and an evaluated `__has_attribute`, `__has_c_attribute` or
-   `__has_cpp_attribute` query on one of these attributes (except a
+   `__has_cpp_attribute` query on one of these attributes, unscoped or
+   in the `gnu::` or `__gnu__::` namespace (another namespace, as in
+   `__has_c_attribute(project::retain)`, is accepted; and except a
    plain `__has_attribute` the frontend answers 1), and, in a C99 unit,
    a read of the contents of the system `<threads.h>` (an inclusion, or
    an evaluated `__has_embed` that reads it; a `__has_include` lookup
@@ -534,10 +536,13 @@ per-definition origins (lean-c-frontend#200) remove. A linemarker can
 also change a file's system status without renaming another file: in a
 system header, `# 1 "sys/wrapper.h"` without the flag `3` makes the
 pinned preprocessor treat the rest of the header, and the files it
-then includes beside itself, as user code, while the classification,
-from the lookup roles, still reaches those children from the header's
-system lookup and can prune their unused definitions (an unused
-`long double` helper the source path would keep, and refuse). That is
+then includes beside itself, as user code, while the linemarker leaves
+the lookup roles unchanged: the classification still reaches those
+children from the header's system lookup, and, unless its other rules
+make a child user (a conflicting user lookup of it, such as the
+primary file's `#include "../sys/child.h"`, or an identity veto), can
+prune their unused definitions (an unused `long double` helper the
+source path would keep, and refuse). That is
 the same limitation, on the side of pruning more: the theorems are
 about the unit as pruned, and per-definition origins remove it too.
 
@@ -557,7 +562,10 @@ as above (the AST given, last):
 5. `ast.document` is checked as above, and its frozen intake gives
    exactly `unit.document`: the target and the checks before pruning
    (*The intake*), then the classification from `intakeInputs` and the
-   pruning, then the checks after it;
+   pruning. When the pruned unit's document is `unit.document`, that is
+   the whole check (check 4 has checked that unit); when it differs, the
+   checks after pruning run on the pruned unit first, so an intake
+   refusal is reported before the mismatch;
 6. the unit tag's `root` and `path` are the primary file's (a
    normalized path without a NUL byte), its `namespace` is a package
    name (nonempty, without `@` or a NUL byte) with the manifest's

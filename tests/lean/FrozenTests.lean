@@ -222,10 +222,10 @@ def manifestSrcSys : Pinned.Manifest :=
                 find "sub/b.h" false none "src/sub/b.h"] } == #["src/sub/b.h"]
 
 -- Tags: the namespace (package name and manifest digest), the root and
--- the path all count; equal inputs give equal tags.
+-- the path all count (equal inputs from independent compiles giving equal
+-- tags is tested in tests/driver/frozen-ast.sh).
 #guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d2") "src" "m.c"
 #guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "q" "d1") "src" "m.c"
-#guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" == Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c"
 #guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "n/m.c"
 #guard (Frozen.tagOf "p@d" "src" "m.c").startsWith "m_"
 #guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d1") "lib" "m.c"
