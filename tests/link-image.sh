@@ -1461,8 +1461,8 @@ if [ -e "$so/plain.so" ]; then
   # (hex, no leading zeros) is an R_X86_64_RELATIVE of addend ADDEND.
   relative_entry() {
     relocs "$1" || return 1
-    awk -v o="$2" -v a="$3" '{ x = $1; sub(/^0+/, "", x) } x == o { n++; t = $3; v = $NF; sub(/^0+/, "", v) }
-      END { exit !(n == 1 && t == "R_X86_64_RELATIVE" && v == a) }' "$so/$1.rel"
+    awk -v o="$2" -v a="$3" '{ x = $1; sub(/^0+/, "", x) } ("x" x) == ("x" o) { n++; t = $3; v = $NF; sub(/^0+/, "", v) }
+      END { exit !(n == 1 && t == "R_X86_64_RELATIVE" && ("x" v) == ("x" a)) }' "$so/$1.rel"
   }
   for arr in init fini; do
     up=$(tr a-z A-Z <<< "$arr")

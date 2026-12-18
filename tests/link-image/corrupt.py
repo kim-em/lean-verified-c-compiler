@@ -230,9 +230,15 @@ def main():
         a, t = section(b, args[0]), section(b, args[1])
         struct.pack_into("<QQ", b, a["o"] + 24, t["off"], t["size"])
     elif kind in ("symword", "symwordis"):
-        addr, = struct.unpack_from("<Q", b, symbol(b, args[0]) + 8)
-        t = next(t for t in sections(b) if t["addr"] <= addr and addr + 8 <= t["addr"] + t["size"] and t["type"] != 8
-                 and t["flags"] & 2)
+        so = symbol(b, args[0])
+        addr, = struct.unpack_from("<Q", b, so + 8)
+        shndx, = struct.unpack_from("<H", b, so + 6)
+        ss = sections(b)
+        if not 0 < shndx < len(ss):
+            raise SystemExit(f"{args[0]} is not defined in a section")
+        t = ss[shndx]
+        if not (t["addr"] <= addr and addr + 8 <= t["addr"] + t["size"] and t["type"] != 8 and t["flags"] & 2):
+            raise SystemExit(f"{args[0]}'s word is not in its section's file contents")
         if kind == "symword":
             struct.pack_into("<Q", b, t["off"] + addr - t["addr"], int(args[1], 0))
         elif struct.unpack_from("<Q", b, t["off"] + addr - t["addr"])[0] != int(args[1], 0):
@@ -317,6 +323,8 @@ def main():
     elif kind == "dynpad":
         h = next(h for h in sections(b) if h["type"] == 6)
         tags = [struct.unpack_from("<Q", b, h["off"] + 16 * i)[0] for i in range(h["size"] // 16)]
+        if 0 not in tags:
+            raise SystemExit("no DT_NULL entry")
         if len(tags) < 3 or tags.index(0) >= len(tags) - 2 or tags[-1] != 0 or tags[-2] != 0:
             raise SystemExit("no two DT_NULL entries after the terminator")
         struct.pack_into("<QQ", b, h["off"] + 16 * (len(tags) - 2), int(args[0], 0), int(args[1], 0))

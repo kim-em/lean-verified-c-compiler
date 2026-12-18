@@ -4472,7 +4472,7 @@ covered by the Lean tests alone.
 
 After the first 40, a sweep of single-edit narrowings of each of these
 guards (first-only, last-only, one-type-only, one-section-only, a
-dropped conjunct) added the 72 rows from `sb-copy-weak` on, all killed
+dropped conjunct) added the 89 rows from `sb-copy-weak` on, all killed
 by their named tests.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -4589,6 +4589,23 @@ by their named tests.
 | `sb-init-code-last` | Target/ImageCheck | initFiniProblems: only the last executable section is code | Target/ImageTests `shared_init_fini` | |
 | `sb-init-sec-first` | Target/ImageCheck | initFiniProblems: a table must lie in the first allocated section | Target/ImageTests `shared_init_fini` | |
 | `sb-init-sec-last` | Target/ImageCheck | initFiniProblems: a table must lie in the last allocated section | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-hdrname` | Target/Elf | dynRelocErrors: only a COPY in a section headed .rela.dyn is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-hdrname` | Target/Elf | dynRelocErrors: the defined-name slot rule only in a section headed .rela.plt | Target/ElfTests `shared_relocs` | |
+| `sb-defn-symtab-name` | Target/Elf | dynRelocErrors: defined names only from a section named .dynsym | Target/ElfTests `shared_relocs` | |
+| `sb-copy-target0` | Target/Elf | dynRelocErrors: only a COPY in a table with sh_info 0 is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-target` | Target/Elf | dynRelocErrors: the defined-name slot rule only in a table with a nonzero sh_info | Target/ElfTests `shared_relocs` | |
+| `sb-defn-version` | Target/Elf | dynRelocErrors: only definitions of version index 0 or 1 name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-copy-jmprel` | Target/Elf | dynRelocErrors: a COPY is refused only with a DT_JMPREL table | Target/ElfTests `shared_relocs` | |
+| `sb-slot-rela` | Target/Elf | dynRelocErrors: the defined-name slot rule only with a DT_RELA table | Target/ElfTests `shared_relocs` | |
+| `sb-slots-func` | Target/ImageCheck | sharedLoadProblems: only slots of STT_FUNC symbols are checked | Target/ImageTests `shared_slots` | |
+| `sb-slots-ends` | Target/ImageCheck | sharedLoadProblems: only the first and last slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-tables-ends` | Target/ImageCheck | sharedLoadProblems: only the first and last lookup table sections are metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-ends` | Target/ImageCheck | sharedLoadProblems: only the first and last writable loads count | Target/ImageTests `shared_meta` | |
+| `sb-init-walk-type` | Target/ImageCheck | initFiniProblems: entries are checked only in an SHT_INIT_ARRAY or SHT_FINI_ARRAY section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-zero-target` | Target/ImageCheck | initFiniProblems: an entry relocated to 0 is an empty callback | Target/ImageTests `shared_init_fini` | |
+| `sb-init-entry-ends` | Target/ImageCheck | initFiniProblems: only a table's first and last entries are checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-wired-noinitarray` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with DT_INIT, DT_FINI or DT_FINI_ARRAY | Target/ImageTests `shared_init_fini` | |
+| `sb-init-short` | Target/ImageCheck | initFiniProblems: a table shorter than one entry is empty | Target/ImageTests `shared_init_fini` | |
 
 ## Milestone 9, atomics: the C semantics
 

@@ -2309,9 +2309,6 @@ theorem shared_relocs : True := by
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
   run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with bind := 0 } else d })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
-  -- Relocation and dynamic sections by their tags and type, not their
-  -- names: a COPY in a renamed `.rela.dyn`, a defined slot in a renamed
-  -- `DT_JMPREL` table, a repeated tag in a renamed `.dynamic`.
   -- `DT_RELACOUNT` in a shared object: over the relative relocation it
   -- passes; over a symbolic record, or past the table, it is refused.
   run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(0x6ffffff9, 1)]))) none
@@ -2351,13 +2348,45 @@ theorem shared_relocs : True := by
     let g : Elf.File := { g with sections := g.sections.map fun x => if x.name == ".dynbss" then { x with type := 8 } else x }
     expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
   run_tac do
-    let ren (f : Elf.File) : Elf.File := { f with dynRelocs := f.dynRelocs.map fun rs => { rs with name := ".rela.foreign" } }
+    -- Relocation and dynamic sections by their tags and type, not their
+    -- names (the decoded table's and the section header's).
+    let ren (f : Elf.File) : Elf.File :=
+      { f with dynRelocs := f.dynRelocs.map fun rs => { rs with name := ".rela.foreign" },
+               sections := f.sections.map fun x => if x.type == 4 then { x with name := ".rela.foreign" } else x }
     expectEq (dynErr (ren (sharedF (dynRel := copy5)))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
     expectEq (dynErr (ren { sharedF with dynsyms := defSlotSyms }))
       (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
     let g := sharedF (tags := sharedTags ++ [(12, 0x400050), (12, 0x400058)])
     let g : Elf.File := { g with sections := g.sections.map fun x => if x.type == 6 then { x with name := ".dyn2" } else x }
     expectEq (dynErr g) (some (.dynamic s!"dynamic tag {Elf.hex 12} more than once"))
+  -- The defined names from `SHT_DYNSYM` under another name; a COPY in a
+  -- table whose `sh_info` names a section, a defined slot in one whose
+  -- `sh_info` is 0; a COPY with no `DT_JMPREL` table, a defined slot with
+  -- no `DT_RELA` table.
+  run_tac do
+    let g : Elf.File := { sharedF with dynsyms := defSlotSyms }
+    let g : Elf.File := { g with sections := g.sections.map fun x => if x.type == 11 then { x with name := ".dsym" } else x }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g := sharedF (dynRel := copy5)
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.map fun rs => if rs.index == 8 then { rs with target := 6 } else rs }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    let g : Elf.File := { sharedF with dynsyms := defSlotSyms }
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.map fun rs => if rs.index == 7 then { rs with target := 0 } else rs }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g := sharedF (dynRel := copy5) (tags := sharedTags.filter fun (t, _) => ![2, 20, 23].contains t)
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.filter (·.index == 8) }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    let g := sharedF (tags := sharedTags.filter fun (t, _) => ![7, 8, 9].contains t)
+    let g : Elf.File := { g with dynsyms := defSlotSyms, dynRelocs := g.dynRelocs.filter (·.index == 7) }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+  -- A versioned definition (version index 2) of the slot's name.
+  run_tac do
+    let f := pieG (bytes := lkBytes (glast := envHash ||| 1) (bloomw := envBloom) (versym := [0, 1, 2]))
+    let segments := f.segments.filter fun g => g.type != Elf.PT_INTERP && g.type != Elf.PT_PHDR
+    let g : Elf.File := { f with segments, header := { f.header with phnum := segments.length } }
+    let g : Elf.File := { g with dynamic := g.dynamic.map fun (t, v) => if t == 0x6ffffffb then (t, 1) else (t, v) }
+    let g : Elf.File := { g with dynsyms := g.dynsyms.map fun d => if d.index == 2 then { d with name := "labs" } else d }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
   -- An `ET_EXEC`'s defined slot is not this rule's.
   run_tac expectEq (dynErr { dynF with dynsyms := defSlotSyms }) none
   -- A COPY after a relative relocation is refused at its index (its
