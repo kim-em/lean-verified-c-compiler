@@ -1487,13 +1487,13 @@ for order in "val.c decl.c" "decl.c val.c"; do
       || fail "--check-image beside declarations, code mismatch ($order): $(head -3 "$out/stage.err")"; }
 done
 #     A unit with only data (.data, .bss or .rodata) has bytes to compare:
-#     NAME, its definition, its main's declaration, a changed definition
-#     whose image check must fail with ImageError.data (none for .bss,
-#     whose zeros have no other value in that section: it is checked
-#     to be accepted only).
-while IFS='|' read -r dn ddef dext dbad; do
+#     NAME, its definition, its main's declaration, a changed definition,
+#     and the ERE of the line its image check must then fail with (for
+#     .bss, whose zeros have no other value, a larger object that does
+#     not fit the image's section).
+while IFS='|' read -r dn ddef dext dbad dpat; do
   dd="$out/stage/dat-$dn"; mkdir -p "$dd"
-  printf '%s\n' "$ddef" > "$dd/d.c"; printf '%s\nint main(void) { return v; }\n' "$dext" > "$dd/main.c"
+  printf '%s\n' "$ddef" > "$dd/d.c"; printf '%s\nint main(void) { return v[0]; }\n' "$dext" > "$dd/main.c"
   if ! { "$cc" -c "$dd/d.c" -o "$dd/d.o" && "${fcc[@]}" "$dd/main.c" -o "$dd/main.o" \
       && ld -static --emit-relocs "$out/start.o" "$dd/main.o" "$dd/d.o" -o "$dd/app"; } 2>"$dd/setup.err"; then
     fail "--check-image $dn only: setup: $(head -3 "$dd/setup.err")"; continue; fi
@@ -1503,21 +1503,20 @@ while IFS='|' read -r dn ddef dext dbad; do
       && pass "--check-image of a unit with $dn only beside declarations checks ($order)" \
       || fail "--check-image $dn only ($order): $(head -3 "$dd/err")"
   done
-  [ -n "$dbad" ] || continue
-  #   The same path, so the same tag: only the initializer differs.
+  #   The same path, so the same tag: only the definition differs.
   printf '%s\n' "$dbad" > "$dd/d.c"
   for order in "d.c decl.c" "decl.c d.c"; do
     args=(); for d in $order; do [ "$d" = d.c ] && args+=(--c-unit="$dd/d.c") || args+=(--c-unit="$out/stage/$d"); done
     "$cc" --check-image="$dd/app" "${args[@]}" 2>"$dd/err"; drc=$?
-    [ "$drc" = 0 ] && fail "--check-image must compare a $dn-only unit's data beside declarations ($order, a changed initializer)" \
-      || { [ "$drc" = 1 ] && grep -Eq '^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$' "$dd/err" \
-        && pass "--check-image compares a $dn-only unit's data beside declarations ($order; a changed initializer is rejected)" \
+    [ "$drc" = 0 ] && fail "--check-image must compare a $dn-only unit's data beside declarations ($order, a changed definition)" \
+      || { [ "$drc" = 1 ] && grep -Eq "$dpat" "$dd/err" \
+        && pass "--check-image compares a $dn-only unit's data beside declarations ($order; a changed definition is rejected)" \
         || fail "--check-image $dn mismatch ($order): rc=$drc $(head -3 "$dd/err")"; }
   done
 done <<'DATA'
-.data|int v = 7;|extern int v;|int v = 8;
-.bss|int v;|extern int v;|
-.rodata|const int v = 7;|extern const int v;|const int v = 8;
+.data|int v[1] = {7};|extern int v[];|int v[1] = {8};|^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$
+.bss|int v[1];|extern int v[];|int v[4096];|^  unit .*/dat-\.bss/d\.c: the piece placed by __vcc_bss\..* is not inside the section its symbol names$
+.rodata|const int v[1] = {7};|extern const int v[];|const int v[1] = {8};|^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$
 DATA
 #     ... and -pthread (_REENTRANT; PR 50's first review): a unit compiled
 #     separately with -pthread, linked by the driver from its object (as
