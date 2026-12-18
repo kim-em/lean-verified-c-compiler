@@ -401,14 +401,17 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
   That `q` is what the C source means rests on the frontend's
   elaboration, which is trusted (docs/TRUST.md, *Trusted base*).
 - **No Lake link guarantee yet.** `lean-cc --check-image=FILE` checks
-  an `lld` link of C alone, with Lake's link flags (the toolchain's
-  `clang` with `lld`, a PIE, `--gc-sections`) and eager binding,
+  an `lld` link of C alone linked as Lake links (the toolchain's
+  `clang` with `lld`, a PIE, `--gc-sections`) with eager binding added,
   `-z now` (lld's layout: `SecKind.rank`, `Elf.File.relroPadding`;
-  tests/link-image.sh). It refuses lazy binding, which Lake's default
-  link uses. It also refuses Lake's link of a Lean executable, even
-  with `moreLinkArgs := #["-Wl,-z,now"]`: the Lean runtime has data objects in
-  `PT_GNU_RELRO`, which the check counts as objects our units may
-  modify ("the candidate range [0x3fa000, 0x413000) a header describes
+  tests/link-image.sh), when the link keeps or discards each recorded
+  unit whole (a unit kept in part is refused; docs/DRIVER.md, *Units the
+  link discarded*). It refuses lazy binding, which Lake's default link
+  uses. It also refuses Lake's link of a Lean executable, even with
+  `moreLinkArgs := #["-Wl,-z,now"]`: the Lean runtime has objects in
+  `PT_GNU_RELRO`, and the check (`ImageCheck.dynamicProblemsWith`)
+  refuses a RELRO range that meets the extent of an object of the
+  model's symbol table, foreign ones included ("the candidate range [0x3fa000, 0x413000) a header describes
   (PT_GNU_RELRO) meets our pieces, code or an object"; #244).
 
 ### What a consumer trusts at `lvcc-compile`

@@ -178,6 +178,9 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   instruction round onto an external's stub, where `Boundary.stub`, which
   sees only the first group of directives at an address, cannot see it,
   is not loaded (`Loaded.extent`; twenty-fourth review);
+* `edge_extent_inclusive`, `edge_not_loaded` (#490's second review): an
+  executable ending exactly at `2 ^ 47` meets `Loaded.extent`'s bound,
+  and one ending a byte past it is not loaded;
 * `missJcc_not_loaded`: an image whose `jz` targets a label it does not
   have, fetchable and with its boundary holding, is not loaded
   (`Loaded.labels`; twenty-fifth review);
@@ -2255,6 +2258,30 @@ theorem wrapStub_env : wrapStubImage.addr "env" = none := by
 theorem wrapStub_at : wrapStubImage.exe.directivesAtAddress (Int64.ofNat 0x1000) =
     [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }] := by
   simp [wrapStubImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, bigNop, nop1]
+
+/-- An executable of one data directive of `n` bytes from `2 ^ 47 - 1`
+(no code; #490's second review): with `n = 1` its extent ends exactly at
+`2 ^ 47`, which `Loaded.extent` allows; with `n = 2` it ends past it,
+and the image is not loaded. -/
+def edgeImage (n : Nat) : Image where
+  exe := ⟨Int64.ofNat (2 ^ 47 - 1), [{ directive := .byteArray ⟨Array.replicate n 0⟩, size := n }], fun _ => none⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0
+  codeHi := 0
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem edge_extent_inclusive :
+    (edgeImage 1).exe.startAddr.toBitVec.toNat + ((edgeImage 1).exe.program.map (·.size)).sum = 2 ^ 47 := by
+  decide
+
+theorem edge_not_loaded (s : MachineState) : ¬ Loaded (edgeImage 2) s := fun hL => by
+  have h := hL.extent
+  revert h
+  decide
 
 /-- **No directive wraps round the address space** (twenty-fourth
 review). In `wrapStubImage` the NOP after `bigNop` is at `0x1000`, the

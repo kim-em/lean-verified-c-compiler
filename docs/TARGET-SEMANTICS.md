@@ -217,8 +217,11 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   label lies in the canonical lower half). The executable may extend past
   the code range on either side: a linked program's executable is its
   pieces in address order, and the labels and data directives of its
-  data sections give the data labels their addresses and are never
-  fetched (`Fetch` asks for the code range). Until PR 10's first review
+  data sections give the data labels their addresses, and no data
+  directive is fetched (`Fetch` asks for the code range; a zero-sized
+  data label at an instruction's address is inert there). The bound is on
+  the end: the last byte is below `2^47`, and a zero-sized label may sit
+  at `2^47` itself (`edge_extent_inclusive`, `edge_not_loaded`). Until PR 10's first review
   the bound was `codeHi`, which no linked program with data could meet,
   so its loader assumption was vacuous; `fixture_loaded`
   (`Target/LinkTests.lean`) shows a linked program with `.rodata`,
@@ -730,7 +733,7 @@ modifier Kraken would use its unresolved-symbol fallback.
 **The executable** (`Linked.exe`): the pieces' directives in address
 order, gaps `blank`, starting at the first piece. It may extend past the
 code range on either side (lld puts `.rodata` below `.text`): the data
-pieces' labels and directives are never fetched; their bytes are data
+pieces' data directives are never fetched; their bytes are data
 memory (`InitMem`), and `Loaded.extent` bounds the executable by `2^47`,
 not by the code range. Kraken resolves labels
 within it (`addr_eq`: `exe.labels.label? l = Linked.addr l`, computed
@@ -837,7 +840,10 @@ segment (see `File.rawSections`, `File.tlsErrors`); with its segment's permissio
 for; the entry point executable;
 read-only notes and the dynamic linking metadata left out (loader
 metadata, `File.dynMeta`), as is lld's `.relro_padding` under the
-conditions of `File.relroPadding`; its symbols as
+conditions of `File.relroPadding`: the notes and metadata only where
+their segment grants neither write nor execute, the padding only where
+it grants no execute, and each after being read as any section
+(`File.rawSections` gives the full rule); its symbols as
 `Target/Elf.lean` describes them. **The model** (`Target/ImageCheck.lean`, `model`): our units'
 pieces placed at their anchor labels' addresses in the symbol table, every
 other part of an allocated section an opaque foreign piece labelled with

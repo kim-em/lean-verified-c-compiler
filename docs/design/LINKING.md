@@ -55,10 +55,10 @@ from the trace. So a linked program is again one `Image`:
 * its code range is the `.text` hull, its read-only data the `.rodata`
   hull and the kept `PT_GNU_RELRO` ranges (`Linked.toImage`,
   `Linked.relro`); the stack is the loader's (`Linked.Stack`).
-  The executable is the pieces in address order, so it extends past
+  The executable is the pieces in address order, so it may extend past
   the code range on either side (lld puts `.rodata` below `.text`): the
   labels and data directives of `.rodata`, `.data` and `.bss` give the
-  data labels their addresses and are never fetched (`Fetch` asks for
+  data labels their addresses; no data directive is fetched (`Fetch` asks for
   the code range). `Loaded.extent` therefore bounds the executable only
   by the canonical lower half (`2^47`), neither by `codeHi` nor by
   `codeLo` (issue #244; PR 10's first review:
@@ -322,12 +322,15 @@ review).
   that name are this section's;
 * read-only `SHT_NOTE` sections (`.note.gnu.property`, which gcc emits)
   are loader metadata, like the ELF and program headers the first segment
-  maps below `.text`, and are not part of the program. Mapped bytes
-  outside every section of the view are environment memory, whose
-  contents no section check establishes: `X64.Fetch` never executes
-  them (it asks for the code range), but they are mapped, so the image's
+  maps below `.text`, and are not part of the program. Bytes the ELF
+  file maps outside every section of the view are not described by any
+  section check. Inside the model's code range (a gap between `.text`
+  and `.init`, say) they are no data memory (`Loaded.code`), and no
+  instruction there is fetched as ours. Outside it, where the model maps
+  them as data memory, they are environment data: the image's
   permissions (`Image.perms`) and the open environment's reads and
-  writes (`Open.Ops.read`, `Open.Ops.write`) may still reach them;
+  writes (`Open.Ops.read`, `Open.Ops.write`) may reach them under their
+  rules;
 * lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO` is left
   out of the section view, only under the conditions of
   `Elf.File.relroPadding` and in a non-executable load segment, so that
@@ -548,9 +551,12 @@ the invocation (objects, archives, `-l` libraries, assembly alone;
 [--objdump=CMD]` runs the check alone against registered units, and
 `lean-cc --emit-unit=NAME` prints one. The mode option must come first
 (so a value of another option, `-o --emit-unit=x`, never selects a
-mode). The units come from one of three sources: registered units
-(`--unit`), C files compiled again (`--c-unit`), or, with neither, the
-unit records the image carries (`UnitRecord`). With no unit from any of
+mode). The units come from registered units (`--unit`) and C files
+compiled again (`--c-unit`), both together when both are given, or, with
+neither, from the unit records the image carries (`UnitRecord`). With
+any `--unit`, the C-source interface and the C link check
+(`CLinkCheck`) are skipped for the whole invocation, so a mixed one
+checks its C units' images but not their C interface. With no unit from any of
 them every byte would be foreign and the comparisons vacuous, so the
 check refuses to run unless `--loader-only` asks for the loader's view
 alone (`ImageCheck.loaderProblems`: the

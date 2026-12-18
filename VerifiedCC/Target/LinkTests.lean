@@ -223,14 +223,35 @@ theorem check_code_mapped :
       rodataS, dataS, bssS] } = [.outside ".data.x", .codeMapped, .piece 0x401010] := by
   decide +kernel
 
-/-- A read-only section inside the code range, as an interleaving of
-code and read-only data would put it (which the model's layout allows
-since `.text` and `.rodata` share a rank): the code range is mapped as
-data, refused. -/
+/-- An interleaving of code and read-only data, which the model's layout
+allows since `.text` and `.rodata` share a rank (#490's second review):
+`unitA` with its `.rodata` piece in the gap `[0x40100d, 0x401010)`
+between its code and the foreign code, which links. -/
+def unitIL : Component :=
+  { unitA with
+    pieces := unitA.pieces.map fun p =>
+      if p.kind == .rodata then { p with base := 0x40100d }
+      else if p.kind == .data then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "msg"), 8⟩] }
+      else p }
+
+def ilL : Linked := match link [unitIL, libc] envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- The image of `ilL`, matching it in every byte and symbol: `.text`
+split around a read-only section holding `msg`, and `.data`'s word the
+new address. -/
+def ilImage : RawImage :=
+  { sections := [{ textS with size := 0xd, bytes := textBytes.extract 0 0xd },
+      { name := ".rodata", addr := 0x40100d, size := 3, bytes := ⟨#[0x68, 0x69, 0x00]⟩ },
+      { textS with name := ".text.f", addr := 0x401010, size := 0x10, bytes := textBytes.extract 0x10 0x20 },
+      { dataS with bytes := ⟨#[0x0d, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00]⟩ }, bssS],
+    symbols := syms }
+
+/-- The interleaving links, and its image, otherwise matching the model,
+is refused for the code range mapped as data alone (`codeUnmappedOk`). -/
 theorem check_code_mapped_ro :
-    check fixtureL { image with sections := [{ textS with size := 0x10 },
-      { name := ".rodata.x", addr := 0x401010, size := 0x10, bytes := ⟨Array.replicate 16 0⟩ },
-      rodataS, dataS, bssS] } = [.outside ".rodata.x", .codeMapped, .piece 0x401010] := by
+    (link [unitIL, libc] envRetL).toBool = true ∧ check ilL ilImage = [.codeMapped] := by
   decide +kernel
 
 /-! ### Relocation range -/

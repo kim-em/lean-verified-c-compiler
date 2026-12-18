@@ -377,10 +377,10 @@ could otherwise wrap a later instruction round onto an intercepted
 address, which Kraken's `directivesAtAddress` hides from `Boundary.stub`).
 The executable may extend past the code range on either side: a linked
 program's executable is its pieces in address order (`Link.Linked.exe`);
-its data sections' labels and directives are never fetched (`Fetch` asks
-for the code range; their bytes are data memory). Until PR 10's first
-review `extent` bounded it by `codeHi`, which no linked program with data
-satisfies; until issue #244 it began at `codeLo`, which no lld link with
+no data directive is fetched (`Fetch` asks for the code range, where a
+zero-sized data label beside an instruction is inert; data bytes are data
+memory). Until PR 10's first review `extent` bounded it by `codeHi`; until
+issue #244 it also asked `codeLo ≤` its start, which no lld link with
 `.rodata` below `.text` satisfies. Every label the
 executable references resolves (`labels`, `LabelsResolve`; twenty-fifth
 review); and the code, the stack and every mapped byte lie in the

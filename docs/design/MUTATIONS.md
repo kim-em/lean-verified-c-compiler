@@ -6254,7 +6254,8 @@ read-only data (`LinkCheck.codeUnmappedOk`, tested by LinkTests
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `x64-extent-code-start` | X64/Machine | Loaded.extent: the executable must start in the code range again, so a link with .rodata below .text is never loaded | LinkLowTests `fixture_loaded` | not measured |
+| `x64-extent-ceiling` | X64/Machine | Loaded.extent: the bound is 2^64, not 2^47, so an executable running a byte past the canonical lower half is loaded | TargetTests `edge_not_loaded` | not measured |
+| `x64-extent-code-start` | X64/Machine | Loaded.extent: the executable's start address must again be at least codeLo, so a link with .rodata below .text is never loaded | LinkLowTests `fixture_loaded` | not measured |
 | `link-rank-rodata-split` | Link | SecKind.rank: .rodata ranks after .text again, so lld's .rodata below the code is out of section order | LinkTests `rodata_before_text` | not measured |
 | `link-rank-data-ro` | Link | SecKind.rank: .data shares the read-only rank, so a .data piece below .rodata links | LinkTests `data_before_rodata` | not measured |
 | `link-rank-bss-data` | Link | SecKind.rank: .bss shares .data's rank, so a .bss piece below .data links | LinkTests `bss_before_data` | not measured |

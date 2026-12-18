@@ -920,15 +920,21 @@ Lake then links the archive into the package's executables itself
 that link, so the linked-image check does not run on it. `lean-cc
 --check-image=FILE` checks an image from its records afterwards
 (*Checking separate links*), GNU `ld`'s or `lld`'s, for a link of C
-alone with eager binding (lazy binding is refused). `tests/link-image.sh`
-checks `lld` links of lean-cc's objects, non-PIE and PIE, with and
-without Lake's link flags (the toolchain's `clang` with its sysroot,
-`-pie`, `--gc-sections`, `-z now`). Lake's link of a Lean executable is
-not yet checked, even with `moreLinkArgs := #["-Wl,-z,now"]`. The Lean
-runtime it links has data objects in `PT_GNU_RELRO` (lld puts
-`.data.rel.ro` there). The check counts every foreign data object as one
-our units may modify, and refuses a `PT_GNU_RELRO` range that meets one,
-for example:
+alone with eager binding (lazy binding is refused), when the link keeps
+each recorded unit whole or discards it whole (a unit `--gc-sections`
+keeps in part is refused: *Units the link discarded*).
+`tests/link-image.sh` checks `lld` links of lean-cc's objects whose
+units are all kept: host links (PIE and non-PIE, `-z now`), and links
+with the toolchain's `clang`, its sysroot and its `ld.lld` and
+`--gc-sections`, as Lake links, with `-z now` added: once with the
+toolchain's default, a PIE (as Lake links), and once with `-no-pie`. Lake's link of a Lean
+executable is not yet checked, even with `moreLinkArgs :=
+#["-Wl,-z,now"]`. The Lean runtime it links has objects in
+`PT_GNU_RELRO` (lld puts `.data.rel.ro` there), and the check
+(`ImageCheck.dynamicProblemsWith`) refuses a `PT_GNU_RELRO` range that
+meets the extent of an object of the model's symbol table, foreign ones
+included (only an unreferenced 8-byte `__dso_handle` of a PIE is
+exempt), for example:
 
 ```
 the candidate range [0x3fa000, 0x413000) a header describes (PT_GNU_RELRO) meets our pieces, code or an object

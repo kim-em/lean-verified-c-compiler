@@ -772,6 +772,13 @@ MUTATIONS += [
          hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
                  "  extent : I.exe.startAddr.toBitVec.toNat < 2 ^ 47\n")],
          test=(TGTTESTS, "wrapStub_not_loaded")),
+    dict(id="x64-extent-ceiling",
+         what="Loaded.extent: the bound is 2^64, not 2^47, so an executable running a byte past "
+              "the canonical lower half is loaded (#490's second review)",
+         file=X64,
+         hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
+                 "  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 64\n")],
+         test=(TGTTESTS, "edge_not_loaded")),
     dict(id="src-envbad-extret",
          what="EnvViolation: a return with a bad access is a violation with no external call "
               "pending (the prerequisite becomes True), so an unsolicited return from the "
@@ -18109,7 +18116,7 @@ MUTATIONS += [
 # --- .text and .rodata share SecKind.rank (issue #244, ledger 86) ---
 MUTATIONS += [
     dict(id="x64-extent-code-start",
-         what="Loaded.extent: the executable must start in the code range again, so a link with .rodata below .text is never loaded",
+         what="Loaded.extent: the executable's start address must again be at least codeLo, so a link with .rodata below .text is never loaded",
          file=X64,
          hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47",
                  "  extent : I.codeLo ≤ I.exe.startAddr.toBitVec.toNat ∧\n    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47")],
