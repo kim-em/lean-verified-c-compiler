@@ -116,6 +116,14 @@ def labels (p : Piece) : List Label :=
     | .label l => some l
     | _ => none
 
+/-- The names the directives of `p` refer to (instruction operands and
+branch targets, data words). -/
+def mentions (p : Piece) : List Label :=
+  p.dirs.flatMap fun d => match d.directive with
+    | .instr i => X86Asm.X86.instrRefs i
+    | .word _ e => X86Asm.X86.constRefs e
+    | _ => []
+
 /-- Each directive with its load address. -/
 def withAddrs (p : Piece) : List (Nat × SDir) :=
   (p.dirs.foldl (fun (acc : List (Nat × SDir) × Nat) d => (acc.1 ++ [(acc.2, d)], acc.2 + d.size)) ([], p.base)).1
@@ -183,11 +191,7 @@ def labels (c : Component) : List Label := c.pieces.flatMap Piece.labels
 
 /-- The names the directives of `c` refer to (instruction operands and
 branch targets, data words). -/
-def mentions (c : Component) : List Label :=
-  c.pieces.flatMap fun p => p.dirs.flatMap fun d => match d.directive with
-    | .instr i => X86Asm.X86.instrRefs i
-    | .word _ e => X86Asm.X86.constRefs e
-    | _ => []
+def mentions (c : Component) : List Label := c.pieces.flatMap Piece.mentions
 
 /-- The names `c` refers to and does not define: its undefined symbols. -/
 def refs (c : Component) : List Label := c.mentions.filter (· ∉ c.labels)

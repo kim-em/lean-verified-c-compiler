@@ -79,7 +79,7 @@ theorem comp_labels (c : Component) : (c.rebase β).labels = c.labels := by
   simp [Component.labels, List.flatMap_map]
 
 theorem comp_mentions (c : Component) : (c.rebase β).mentions = c.mentions := by
-  simp [Component.mentions, List.flatMap_map]
+  simp [Component.mentions, Piece.mentions, List.flatMap_map]
 
 theorem comp_refs (c : Component) : (c.rebase β).refs = c.refs := by
   simp [Component.refs, comp_mentions, comp_labels]

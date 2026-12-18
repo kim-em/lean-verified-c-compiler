@@ -1048,8 +1048,17 @@ its boundary assumes of the other code in the process:
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
   non-`.text` piece, disjoint from the other declared objects; every
-  declared foreign function (`F.ext`) and every external lies inside a
-  foreign `.text` piece (`declsFit`). Both are
+  declared foreign function (`F.extNames`) and every external lies, if
+  it has an address, inside a foreign `.text` piece whose labels include
+  it, and its link symbol is marked as a function (`declsFit`). That makes its
+  address a foreign function symbol's, which `ForeignRet` excludes as a
+  return address: a call in's return address can equal the start of a
+  function when a `noreturn` call ends the previous function, and our
+  indirect call there would otherwise be a return out. Every label our
+  pieces mention has an address (`declsFit` (e)), as a link resolving
+  every reference of the sections it keeps gives; the pieces are those
+  the link placed, so a section `--gc-sections` discarded is not one.
+  Both are
   decidable checks of the linked program (as is `LinkLoaded.volsFit`,
   milestone 4: every volatile object of no C size has an object symbol
   whose size is a positive whole number of elements, and at an address

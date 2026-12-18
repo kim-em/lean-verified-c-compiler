@@ -245,6 +245,13 @@ def foreignFunsOf (L : Link.Linked) : List Nat :=
   (L.symbols.filter fun d => d.func && L.pieces.any fun p => p.foreign && p.labels.contains d.name).filterMap
     fun d => addrNat L d.name
 
+/-- The labels our pieces mention (`Link.Piece.mentions`: instruction
+operands, branch targets, data words). The pieces are those the link
+placed in the image: a section a `--gc-sections` link discarded is not
+one, and the link resolves no reference of it. -/
+def ourMentionsOf (L : Link.Linked) : List Label :=
+  (L.pieces.filter (!·.foreign)).flatMap Link.Piece.mentions
+
 /-- The addresses of the labels our pieces refer to: the labels of the
 symbol references of their directives (`Directive.symMods`), the
 targets of their relocations. -/
@@ -618,13 +625,22 @@ its size is the symbol table's. The check asks:
   every foreign function the units may call; every foreign function our
   units refer to is one, since `link` fails with `LinkError.noArity`
   otherwise) lies, if it has an address `a`, inside a foreign `.text`
-  piece (`a` before the piece's end). A unit that declares `f` a
-  function while the foreign side defines `f` as an object in `.data` is
-  so rejected: a jump there would be a call out that `Abi.AbiMatch`
-  matches to `f` by its address alone.
+  piece (`a` before the piece's end) whose labels include it, and its
+  symbol is marked as a function (`SymDef.func`): so `a` is a foreign function
+  symbol's (`Image.foreignFuns`), which `ForeignRet` excludes as a
+  return address. A call in's return address could otherwise be the
+  start of a function our units call, when a `noreturn` call ends the
+  function before it, and our call there would be a return out. A unit
+  that declares `f` a function while the foreign side defines `f` as an
+  object in `.data` is so rejected: a jump there would be a call out
+  that `Abi.AbiMatch` matches to `f` by its address alone.
 * (d) every object of `F.objAligns` (a declaration without a size, of an
   object `F.objs` lists from its other declarations, with alignment
   `al`) has an address that is a multiple of `al > 0`.
+* (e) every label our pieces mention has an address (`ourMentionsOf`).
+  A link resolves every reference of a section it keeps, so a direct
+  call's target has one, which (c) then places; (c) asks no address,
+  since `F.extNames` may list a function that only dead code names.
 
 An image failing it is rejected, which is sound: a foreign definition
 incompatible with the units' declarations (of the other kind, smaller,
@@ -646,12 +662,16 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
     | _, _ => true) &&
   ((F.extNames ++ L.externs.map (·.1)).all fun g =>
     match addrNat L g with
-    | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)
+    | some a =>
+      L.pieces.any (fun p => p.foreign && p.kind == .text && p.labels.contains g && decide (p.base ≤ a) &&
+        decide (a < p.hi)) &&
+      L.symbols.any fun d => d.name == g && d.func
     | none => true) &&
   (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
     match addrNat L l with
     | some a => decide (a % al = 0)
-    | none => false)
+    | none => false) &&
+  (ourMentionsOf L).all fun l => (addrNat L l).isSome
 
 /-- **Every volatile object of no C size has the extent of a foreign
 object** (`volsFit`): an array of unknown length that no declaration

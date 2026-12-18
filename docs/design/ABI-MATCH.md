@@ -216,9 +216,18 @@ because `AbiMatch` uses the classifier directly.
   a listed write (`Private`, `Scribble`), as today. It is the loader's
   record of which objects our units share. 50:b moved the ABI out of
   `Open.lts`, not the visibility of shared objects (Codex's sixteenth
-  review of PR #230). A source-declared callee placed in foreign
-  `.text`, whose link symbol is not marked as a function, is still no
-  return address, because our call to it is a relocation to its label. Otherwise a callback
+  review of PR #230). A source-declared callee is no return address. A
+  direct call's target is the target of a relocation in our pieces
+  (`ourRefs`). An indirect call's need not be, since the pointer may come
+  from the environment, so `declsFit` (c) asks that every declared
+  foreign function with an address have a link symbol marked as a
+  function and defined by the foreign `.text` piece it lies in
+  (`foreignFuns`; PR C2c). That covers direct calls too, and the
+  emission proof uses it for both. A direct call's target has an
+  address by `declsFit` (e): every label our placed pieces mention has
+  one. A
+  call in's return address can equal the start of a function when a
+  `noreturn` call ends the previous function. Otherwise a callback
   returning there, which then calls `f`, would have `callOut` disabled
   (its `pc` is the return address) and `retOut` unable to fire (Codex's
   eleventh review of PR #230).
