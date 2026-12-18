@@ -47,7 +47,7 @@ same check as with the load's (`bfClash_read`), and
 
 namespace VerifiedCC.C.SemTestsLoadClash
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 /-! ### Fixtures -/
@@ -268,7 +268,7 @@ theorem nc_src {e : Ast.Expr} : ¬ ExprConflict (.src e) := by
 theorem nc_one {n : ExprNode} {ty : QualType} {k : RExpr} (h : ¬ ExprConflict k) : ¬ ExprConflict (.op n ty [k]) := by
   rintro ⟨n', ty', kids, r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
   cases hp with
-  | here => exact one hij hi hj
+  | here => exact one hij (unseqKids_getElem? hi) (unseqKids_getElem? hj)
   | kid hk hp => obtain rfl := get_single hk; exact h ⟨_, _, _, _, _, hp, i, j, ki, kj, hij, hi, hj, hc⟩
 
 theorem nc_seqd {n : ExprNode} {ty : QualType} {fp : Footprint} {k : RExpr} (h : ¬ ExprConflict k) :
@@ -282,6 +282,7 @@ theorem nc_pair {n : ExprNode} {ty : QualType} {v : Val} {k : RExpr} (h : ¬ Exp
   rintro ⟨n', ty', kids, r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
   cases hp with
   | here =>
+    replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
     obtain ⟨x, hx, y, hy, -⟩ := hc
     rcases get_pair hi with rfl | rfl
     · simp [RExpr.touched] at hx
@@ -301,6 +302,7 @@ theorem nc_wrap {x : RExpr} (h : ¬ ExprConflict x) : ¬ ExprConflict (wrapE x) 
 
 theorem nc_inc : ¬ ExprConflict incE := by
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here => exact one hij hi hj
   | kid hk hp => obtain rfl := get_single hk; cases hp

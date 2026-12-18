@@ -274,11 +274,11 @@ def valueOf (pre a : String) : Option String :=
 /-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie]`: the
 verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
-(`hostPieLevel`, `Driver.pieLevelOf`, which refuses a unit whose
-options change it; #187's first, sixth and twelfth reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
-third review). The output may not be the source nor a header the
-code-model probes read (`isOneOf`). -/
-def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String → List String → IO Bool)
+(`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
+once, whatever the unit's other options; #187's first review and #324),
+unless a code-model flag (`pieArgs`) gives the level (#187's third
+review). -/
+def emitC (hostPieLevel : Options → IO Nat)
     (path : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   let mut out : Option String := none
@@ -294,15 +294,7 @@ def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
     | .error e => return ← fail e
-  let (o, reads) ← if o.codegen.pie.isSome then pure (o, []) else do
-    let (n, rs) ← hostPieLevel o
-    pure ({ o with hostPieLevel := n }, rs)
-  -- Not over the source or a header the probes read (#187's twentieth
-  -- review).
-  if let some f := out then
-    if f != "-" then
-      if ← isOneOf f (path :: reads) then
-        return ← fail s!"lean-cc: {f}: --emit-c-unit would write over a file it reads; refused"
+  let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o) }
   match ← CUnit.compileC path o with
   | .ok o =>
     -- `-o -` is standard output, as the driver's (#187's twenty-first
@@ -331,17 +323,15 @@ def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List Forei
 /-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit
 status. `scratch` makes the replay's private directory
 (`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
-host gcc's compile default for the frontend options given
-(`Driver.pieLevelOf`, as the driver reads it
-for a compile; #187's sixth review), which a C unit
+host gcc's compile default (`Driver.pieLevelOf`: of the bare baseline,
+as the driver reads it for a compile; #324), which a C unit
 given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
 driver compiles it (#187's first review); a unit record carries its
 level. -/
-def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List String))
-    (isOneOf : String → List String → IO Bool) (args : List String) : IO UInt32 := do
+def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
-    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel isOneOf v rest
+    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel v rest
   let mut image : Option String := none
   let mut emit : Option String := none
   let mut out : Option String := none
@@ -351,7 +341,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
   let mut start : Option String := some defaultStart
   let mut loaderOnly := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
-  let mut srcs : Array (CFrontend.Ast.Program × String) := #[]
+  let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
@@ -382,9 +372,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
     else if let some v := valueOf "--objdump=" a then objdump := v
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
     else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
-  -- `--emit-unit` writes a registered unit: a C unit would be compiled
-  -- for nothing, its probes' reads unprotected from `-o` (#187's
-  -- twenty-third review).
+  -- `--emit-unit` writes a registered unit (of the registry, not of C):
+  -- a C unit would be compiled for nothing (#187's twenty-third review).
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
@@ -394,10 +383,10 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
       | .ok o => pure o
       | .error e => return ← fail e
     -- What the frontend refuses (a newline in a `-D` operand), before
-    -- the code-model probes, which run gcc (#278's first review), as the
+    -- the PIE probe, which runs gcc (#278's first review), as the
     -- driver does (`Driver.main`).
     if let .error e := Driver.frontendOptions o then return ← fail e
-    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o).1 }
+    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o) }
     -- The units' tags as the driver allocates them for one invocation
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).

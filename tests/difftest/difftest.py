@@ -130,9 +130,23 @@ class Config:
         """The lexical fallback checks the first slice, as the real check
         does: an opt-in future-slice feature (fnptr) is generated but never
         allowed into it; the integer types (ints), the byte swaps and
-        bit counts (bits), __builtin_memcpy (memcpy) and the qualifiers
-        const and restrict (const) are in it."""
-        return tuple(f for f in ("ints", "bits", "memcpy", "const") if f in self.features)
+        bit counts (bits), __builtin_memcpy (memcpy), the qualifiers
+        const and restrict (const) and void * (voidptr) are in it."""
+        return tuple(f for f in ("ints", "bits", "memcpy", "const", "voidptr") if f in self.features)
+
+    def lexical_unreducible(self):
+        """Why a case of this run cannot be reduced under the lexical
+        check, or None. Under voidptr the lexical check admits a cast to
+        `int *` or `void *` of any operand but a standalone nonzero integer
+        literal:
+        it cannot tell an identity pointer cast from the permitted
+        conversions, so a reducer could
+        turn `*(int *)(void *)&x` into `*(int *)&x`, an identity cast the
+        intake refuses, and keep a cut-compile-fail for the wrong reason:
+        a +voidptr case is reduced under the real slice check only."""
+        if self.slice_argv is None and "voidptr" in self.features:
+            return "a +voidptr case is reduced only under the real slice check (lean-cc -fsyntax-only)"
+        return None
 
 
 def observe(exe, timeout, env=None, merge=False):
@@ -620,6 +634,10 @@ def cmd_run(a):
                 # of the tool (the case keeps the original diagnostic).
                 if c in NOT_REDUCIBLE:
                     continue
+                why = cfg.lexical_unreducible()
+                if why:
+                    print(f"difftest: seed {seed} not reduced: {why}")
+                    continue
                 r = reduce_with(case, a.reducer)
                 reduced.append({"seed": seed, "class": c, "reproducer": r})
         n = len(seeds)
@@ -651,9 +669,9 @@ def cmd_run(a):
 
 # ---- corpora ----
 
-# The Lake package of lean-c-frontend is `CFrontend` (its checkout directory and
+# The Lake package of lean-c-frontend is `LeanCFrontend` (its checkout directory and
 # its name in lake-manifest.json); the repository keeps its name.
-FRONTEND = os.path.join(harness.REPO, ".lake", "packages", "CFrontend")
+FRONTEND = os.path.join(harness.REPO, ".lake", "packages", "LeanCFrontend")
 
 
 def bench_cache():
@@ -717,8 +735,8 @@ def frontend_files():
         corpus_die("--frontend: tests/MANIFEST has no [lean-c-frontend-corpus] record with a git revision")
     with open(os.path.join(harness.REPO, "lake-manifest.json")) as f:
         pins = {p.get("name", "").strip("\u00ab\u00bb"): p.get("rev") for p in json.load(f).get("packages", [])}
-    if pins.get("CFrontend") != rev:
-        corpus_die(f"--frontend: lake-manifest.json pins lean-c-frontend (package CFrontend) at {pins.get('CFrontend')}, "
+    if pins.get("LeanCFrontend") != rev:
+        corpus_die(f"--frontend: lake-manifest.json pins lean-c-frontend (package LeanCFrontend) at {pins.get('LeanCFrontend')}, "
                    f"tests/MANIFEST records {rev}; update the record first")
     st, out, _ = harness.run(["git", "-C", FRONTEND, "rev-parse", "HEAD"], timeout=60)
     if st != 0 or out.decode().strip() != rev:
@@ -955,6 +973,9 @@ def make_checker(meta_path, scratch, timeout=None):
         # Such a class does not establish slice membership (or anything
         # about the program), so no candidate could be judged by it.
         raise ValueError(f"a {want} case has no interestingness test")
+    why = cfg.lexical_unreducible()
+    if why:
+        raise ValueError(why)
     count = [0]
 
     def check(path, verbose=False):

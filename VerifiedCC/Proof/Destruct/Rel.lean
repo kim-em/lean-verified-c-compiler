@@ -76,8 +76,8 @@ inductive RunRel : Nat → Act → List Mx.Instr → Term → Act → List Mx.In
       RunRel ((seqF a.fn e).length - k) a' ((emF a.fn e).drop k) (.jmp ⟨e.target, []⟩) a [] term stk m
 
 /-- Suspended activations, at the point after a call. -/
-structure SuspRel (a' : Act) (ret' : Option (Bits × VReg)) (rest' : List Mx.Instr) (term' : Term)
-    (a : Act) (ret : Option (Bits × VReg)) (rest : List Mx.Instr) (term : Term) : Prop where
+structure SuspRel (a' : Act) (ret' : Option (Bits × Option VReg)) (rest' : List Mx.Instr) (term' : Term)
+    (a : Act) (ret : Option (Bits × Option VReg)) (rest : List Mx.Instr) (term : Term) : Prop where
   same : Same a' a
   fn : a'.fn = func a.fn
   ok : a.fn.Ok
@@ -201,20 +201,20 @@ theorem envWrong_rel {stk' stk : List Frame} (h : StkRel stk' stk) (m : FMem) (s
   cases ev with
   | extRet v ops =>
     simp only [EnvWrong]
-    rw [envResp_rel FL P h, envRespBad_rel FL P h]
+    rw [envRespBad_rel FL P h]
     constructor
-    · rintro ⟨a', r', rest', t', stk'', rfl, hb⟩
+    · rintro ⟨a', r', rest', t', stk'', rfl, hfit, hb⟩
       cases h with
       | cons hf _ =>
         cases hf with
-        | pending hs => exact ⟨_, _, _, _, _, rfl, by rw [hs.eret] at hb; exact hb⟩
-    · rintro ⟨a, r, rest, t, stk'', rfl, hb⟩
+        | pending hs => exact ⟨_, _, _, _, _, rfl, by rw [hs.eret] at hfit; exact hfit, hb⟩
+    · rintro ⟨a, r, rest, t, stk'', rfl, hfit, hb⟩
       cases h with
       | cons hf _ =>
         cases hf with
-        | pending hs => exact ⟨_, _, _, _, _, rfl, by rw [hs.eret]; exact hb⟩
+        | pending hs => exact ⟨_, _, _, _, _, rfl, by rw [hs.eret]; exact hfit, hb⟩
   | callIn fa args ops =>
-    simp only [EnvWrong]
+    simp only [EnvWrong, CallInShape]
     rw [envResp_rel FL P h, envRespBad_rel FL P h, findByAddr_unit]
     cases findByAddr P FL fa with
     | none => simp
@@ -222,6 +222,10 @@ theorem envWrong_rel {stk' stk : List Frame} (h : StkRel stk' stk) (m : FMem) (s
       rcases p with ⟨u, fn⟩
       simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, reduceCtorEq, and_false, exists_false,
         false_or]
+      refine and_congr ?_ ?_
+      · constructor
+        · rintro ⟨u', fn', ⟨rfl, rfl⟩, h2⟩; exact ⟨_, _, ⟨rfl, rfl⟩, h2⟩
+        · rintro ⟨u', fn', ⟨rfl, rfl⟩, h2⟩; exact ⟨_, _, ⟨rfl, rfl⟩, h2⟩
       constructor
       · rintro (h1 | ⟨u', fn', m', ⟨rfl, rfl⟩, hr, hb⟩)
         · exact .inl h1
@@ -244,8 +248,11 @@ theorem envWrong_rel {stk' stk : List Frame} (h : StkRel stk' stk) (m : FMem) (s
   | extCall f args => simp [EnvWrong]
   | retOut v => simp [EnvWrong]
   | vol w x v => simp [EnvWrong]
+  | volRMW x o v => simp [EnvWrong]
   | asm info ins => simp [EnvWrong]
   | asmRet outs ops l => simp [EnvWrong]
   | asmStep ops => simp [EnvWrong]
+  | callInUncovered fa ops => simp [EnvWrong]
+  | forbidden => simp [EnvWrong]
 
 end VerifiedCC.Proof.Destruct

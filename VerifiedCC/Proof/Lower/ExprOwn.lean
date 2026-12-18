@@ -20,7 +20,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
@@ -127,6 +127,7 @@ theorem conv_flt_wrongs {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
       rcases hck with rfl | rfl | rfl | rfl | rfl <;> cases hc <;>
         first | (simp_all [TyOK]; done) | (cases x <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltToInt])
     | castAgg _ hty' => rw [hty] at hty'; cases hty'
+    | convQualImplicit hq => rw [he, hty] at hq; simp [C.qualsOnly] at hq
     | convEnumFlt _ hs => rw [hty, enumFltConvTys_int] at hs; cases hs
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   · exact hw.ctx (isCtx_one _ _)
@@ -135,7 +136,7 @@ section
 variable (hA : AtomR X G L a)
 include hA
 
-theorem head_unary {fl : Bool} (hP : StepParts) {op ak e ty k n w s v n₁} (hg : GR L a (.op (.unary op ak e) ty [k]))
+theorem head_unary {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ak e ty k n w s v n₁} (hg : GR L a (.op (.unary op ak e) ty [k]))
     (ht : TRAt Y fl (.op (.unary op ak e) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁)
     (hk : KindR ak (.int w s)) :
     HeadOKAt L a X G ρ m fl (.op (.unary op ak e) ty [k]) n
@@ -244,7 +245,7 @@ theorem head_ptrDiff {fl : Bool} {x y sz ty ka kb n pa n₁ pb n₂} (hT : X.T =
       step_ptrDiff hn hk₂ hs hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_ptrDiff_stuck hn hk₂ hs hca hcb)
 
-theorem head_cmpPtr {fl fe : Bool} (hP : StepParts) {op x y ty ka kb n pa n₁ pb n₂}
+theorem head_cmpPtr {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op x y ty ka kb n pa n₁ pb n₂}
     (hg : GR L a (.op (.cmp op .pointer x y fe) ty [ka, kb]))
     (ht : TRAt Y fl (.op (.cmp op .pointer x y fe) ty [ka, kb])) (ha : MRAt X G ρ m fl ka n [] (some ⟨.ptr, pa⟩) n₁)
     (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.ptr, pb⟩) n₂) :
@@ -278,10 +279,11 @@ theorem cmp_nonInt_wrongs {fe : Bool} {op ck x y ty ka kb w s} {ea eb : Expr (.i
   | cmpCplx _ _ _ hce =>
     cases xv <;> (try cases ‹C.FFmt›) <;> simp [C.cplxEq, C.FFmt.partsOf] at hce <;> simp [TyOK] at hxo
   | _ => first | (simp_all; done) |
+    (rename_i hk; simp [C.vmStride] at hk; done) |
     (rename_i hi; exact absurd (List.mem_of_getElem? hi) (by simp)) |
     (cases xv <;> cases yv <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltCmp])
 
-theorem head_cmpInt {fl fe : Bool} (hP : StepParts) {op ck x y ty ka kb n w s ea n₁ eb n₂} (hck : ck ≠ .pointer)
+theorem head_cmpInt {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op ck x y ty ka kb n w s ea n₁ eb n₂} (hck : ck ≠ .pointer)
     (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y fl (.op (.cmp op ck x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m fl ka n [] (some ⟨.int w s, ea⟩) n₁) (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.int w s, eb⟩) n₂) :
     HeadOKAt L a X G ρ m fl (.op (.cmp op ck x y fe) ty [ka, kb]) n
@@ -388,20 +390,11 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
       | indet h₁ h₂ he hi =>
         exact CUm.red (.load hv hacc (.mk hres hb (.indet (by simp) (by simp) he hi)) hc) hok
 
-/-- A floating lvalue's access, with the flag: its format's chunk. -/
-theorem flt_access {T : Target} {q : QualType} {fk : FloatKind} {fl : Bool} {t : Sty} {al : Nat}
-    (hq : q.ty = .float fk) (hs : styOf? T q.ty fl = some t) (hal : C.alignOf T q.ty = some al) :
-    C.accessOf T q = some (Cfg.chunkOf t, al) := by
-  have hs' : styOf? T q.ty true = some t := by cases fl <;> simp_all [styOf?]
-  refine accessOf_styT hs' (by rw [hq]; exact fun h => by cases h) ?_ hal
-  rw [hq] at hs'; simp only [styOf?, Option.map_eq_some_iff] at hs'
-  obtain ⟨_, -, rfl⟩ := hs'; exact fun h => by cases h
-
 section
 variable (hA : AtomR X G L a)
 include hA
 
-theorem head_load {fl cf fe : Bool} (hP : StepParts) {e ty k n p n₁ t al} (hT : X.T = L.target)
+theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
     (hT' : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
     (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe) ty [k]))
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al) :
@@ -436,7 +429,7 @@ theorem head_load {fl cf fe : Bool} (hP : StepParts) {e ty k n p n₁ t al} (hT 
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadBool hw hpos hv hacc' hcu hb.2.2 hi) (rb_temp (by omega))
       (by omega) (hP.loadStuck hv hacc' (.inr ⟨rfl, rfl⟩) hcu)
 
-theorem head_assign {fl : Bool} (hP : StepParts) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
+theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
     (hT' : L.target = Target.x86_64_linux)
     (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.T lv.ty.ty fl = some t)

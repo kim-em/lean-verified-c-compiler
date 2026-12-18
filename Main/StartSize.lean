@@ -20,7 +20,7 @@ gives every one a size).
 
 namespace VerifiedCC.Main
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL)
 open VerifiedCC.Proof.Iface (lower_get_left kept mem_of_global global_ok funcsOf_mem_left cfg_symOfRef_refOf
   mem_objDecls objDecls_inv mem_funDecls funDecls_inv funDefs_inv objDefs_iff kept_of_def)

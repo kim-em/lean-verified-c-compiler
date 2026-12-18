@@ -31,7 +31,7 @@ defines or uses (`Slice.checkLinkReach`).
 
 namespace Driver.CLinkCheck
 
-open VerifiedCC.C CFrontend CFrontend.Ast
+open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
 /-- `C.DeclTypeOK`, decided. -/
 def declTypeOKB (T : Target) (cs : Array Composite) (t : CType) : Bool :=

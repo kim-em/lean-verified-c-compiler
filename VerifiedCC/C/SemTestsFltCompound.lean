@@ -49,7 +49,7 @@ the frontend's nodes for the same expressions.
 
 namespace VerifiedCC.C.SemTestsFltCompound
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 /-! ### Fixtures -/
@@ -662,7 +662,19 @@ theorem fcompound_back_out_no_ub :
   | fcompoundBack hs => exact fcompound_back_out ⟨rfl, rfl, .inr hs⟩
   | nullptrAccess h => exact h.elim
   | bitField _ hb _ => cases hb
+  | volBitField ha => cases ha
+  | volVa ha => cases ha
+  | volAgg ha _ _ hc => cases ha <;> cases hc
+  | volObj hacc _ _ _ _ hb ht =>
+    simp only [accessed] at hacc
+    obtain ⟨rfl, rfl, rfl⟩ := hacc
+    simp [dObj, mem1] at hb
+    obtain ⟨-, rfl⟩ := hb
+    have h0 : namedObj ctxA (lvx intTy) = none := by rfl
+    simp only [VolTouch, Option.bind_some, h0] at ht
+    simp [VolHit, blk0] at ht
   | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
+  | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
 
 /-- `x += 4.0` on `SemTestsR3`'s `int x` whose low byte is the low byte of
 a pointer to block 1: the read exposes block 1, and in the executions
@@ -774,9 +786,21 @@ theorem fcompound_bool_back_total
   | placed hm _ hn => exact ⟨_, hm, hn⟩
   | nullptrAccess h => exact h.elim
   | bitField _ hb _ => cases hb
+  | volBitField ha => cases ha
+  | volVa ha => cases ha
+  | volAgg ha _ _ hc => cases ha <;> cases hc
   | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
+  | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
   | fcompoundBack _ _ _ _ _ _ ha hn =>
     cases ha with
     | f64 _ _ => exact absurd ⟨_, _, .toBool (t := X86Float.C.Double.ne _ 0) rfl⟩ hn
+  | volObj hacc _ _ _ _ hb ht =>
+    simp only [accessed] at hacc
+    obtain ⟨rfl, rfl, rfl⟩ := hacc
+    simp [dObj, mem1] at hb
+    obtain ⟨-, rfl⟩ := hb
+    have h0 : namedObj ctxA (lvx bQT) = none := by rfl
+    simp only [VolTouch, Option.bind_some, h0] at ht
+    simp [VolHit, blk0] at ht
 
 end VerifiedCC.C.SemTestsFltCompound

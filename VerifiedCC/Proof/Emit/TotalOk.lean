@@ -56,7 +56,7 @@ def Known (p : Program x86_64) (l : String) : Prop :=
 /-- An item that establishes no data: it may lie between an alignment and
 the label it aligns. -/
 def Item.transparent : Item x86_64 → Bool
-  | .kraken (.label _) | .align .. | .zero 0 | .loc .. | .cfi _ | .comment _ => true
+  | .kraken (.label _) | .align .. | .zero 0 | .loc .. | .cfi _ | .comment _ | .comm _ => true
   | _ => false
 
 /-- Label `n` is defined in section `sec`, preceded in its section by an
@@ -89,7 +89,7 @@ def ItemOk (p : Program x86_64) (sec : SectionName) : Item x86_64 → Prop
       l ∉ VerifiedAsm.Check.reservedNames
   | .zero n => n < 2 ^ 63
   | .align k _ => k ≤ VerifiedAsm.maxLog2Align
-  | .loc .. | .cfi _ | .comment _ => False
+  | .loc .. | .cfi _ | .comment _ | .comm _ => False
 
 /-- The section names a label or symbol may not take. -/
 def sectionNames (p : Program x86_64) : List String :=
@@ -191,7 +191,7 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
   refs : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks,
     (∀ i ∈ lb.2.body, ∀ g ∈ instrSyms i, g ∈ unitRefs o m) ∧ ∀ g ∈ termSyms lb.2.term, g ∈ unitRefs o m
   dataRefs : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
-    CFrontend.Ast.DataItem.addr s off ∈ items.toList → s ∉ VerifiedAsm.Check.reservedNames
+    LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → s ∉ VerifiedAsm.Check.reservedNames
 
 /-! ## Totality from the specification -/
 
@@ -265,6 +265,7 @@ theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSecti
       | loc => exact hit.elim
       | cfi => exact hit.elim
       | comment => exact hit.elim
+      | comm => exact hit.elim
       | zero n =>
         have : ¬ n ≥ 2 ^ 63 := Nat.not_le.mpr hit
         rcases hstd with rfl | rfl | rfl | rfl <;> (simp [this, SectionName.isNobits, SectionName.flags]; try rfl)
@@ -491,7 +492,7 @@ theorem emitUnit_files (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment)
 theorem emitUnit_mem_sections {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} {s : Section x86_64}
     (hs : s ∈ (emitUnit o m alloc).asm.sections) :
     ∃ k es, s = { name := secName k, items := (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem } ∧
-      (k = .text ∧ es = (m.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o fi f (alloc f))).flatMap
+      (k = .text ∧ es = (m.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o (funcNames m) fi f (alloc f))).flatMap
           (fun (_, c) => EItem.ofCode c) ∨
        k ≠ .text ∧ es = ((m.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
           (·.2.2 == k)).flatMap fun (g, items, _) => emitGlobal o m g items (k == .bss)) := by
@@ -522,8 +523,8 @@ theorem mem_names_undef {A : List Symbol} {R : List String} {n : String} (hn : n
 /-- A name a defined object's initialiser refers to is a symbol of the
 emitted program. -/
 theorem emitUnit_ref_symbol {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
-    {g : Lc.Global} {items : Array CFrontend.Ast.DataItem} (hg : g ∈ m.globals) (hi : g.init = some items)
-    {s : String} {off : Int} (hs : CFrontend.Ast.DataItem.addr s off ∈ items.toList) :
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ m.globals) (hi : g.init = some items)
+    {s : String} {off : Int} (hs : LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList) :
     refLabel o m s ∈ (emitUnit o m alloc).asm.symbols.map (·.name) := by
   simp only [emitUnit]
   apply mem_names_undef
@@ -556,10 +557,10 @@ theorem sum_le_of_mem {l : List Nat} {x : Nat} (h : x ∈ l) : x ≤ l.sum := by
     · exact Nat.le_trans (ih h) (Nat.le_add_left _ _)
 
 theorem emitGlobal_itemOk {o : Opts} {m : Mx.Unit} {p : Program x86_64} {g : Lc.Global}
-    {items : Array CFrontend.Ast.DataItem} {k : Target.Link.SecKind}
+    {items : Array LeanCFrontend.Ast.DataItem} {k : Target.Link.SecKind}
     (halign : ∃ j, g.align = 2 ^ j ∧ j ≤ 16) (hsize : g.size < 2 ^ 63)
     (hlen : (items.toList.map DataItem.size).sum < 2 ^ 63)
-    (hrefs : ∀ s off, CFrontend.Ast.DataItem.addr s off ∈ items.toList →
+    (hrefs : ∀ s off, LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList →
       refLabel o m s ∈ p.symbols.map (·.name) ∧ s ∉ VerifiedAsm.Check.reservedNames) :
     ∀ e ∈ emitGlobal o m g items (k == .bss), ItemOk p (secName k) (EItem.toItem e) := by
   intro e he
@@ -605,7 +606,7 @@ theorem emitGlobal_itemOk {o : Opts} {m : Mx.Unit} {p : Program x86_64} {g : Lc.
 the items of the functions' code are (`text`, owed: the instruction forms
 and references of `Backend/X64/Seq.lean`'s sequences). -/
 theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} (hn : NamesOk o m)
-    (text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o fi f (alloc f),
+    (text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o (funcNames m) fi f (alloc f),
       ItemOk (emitUnit o m alloc).asm .text (.kraken d)) :
     ∀ s ∈ (emitUnit o m alloc).asm.sections, ∀ it ∈ s.items, ItemOk (emitUnit o m alloc).asm s.name it := by
   intro s hs it hit
@@ -638,7 +639,7 @@ theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
 references), and the label and symbol tables (validity and distinctness
 of the generated names). -/
 structure EmitResidual (o : Opts) (m : Mx.Unit) (al : Mx.Func → Assignment) : Prop where
-  text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o fi f (al f),
+  text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o (funcNames m) fi f (al f),
     ItemOk (emitUnit o m al).asm .text (.kraken d)
   labelsNodup : ((labelsOf (emitUnit o m al).asm).map (·.1)).Nodup
   labels : ∀ l ∈ (labelsOf (emitUnit o m al).asm).map (·.1), VerifiedAsm.Names.validName l = true ∧

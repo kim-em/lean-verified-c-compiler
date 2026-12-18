@@ -6,11 +6,17 @@ gcc and clang and record what happened (docs/TRACKER.md).
 For each program of scripts/tracker/programs.toml and each optimisation
 level, every source is compiled separately with -c by each compiler, and
 timed. Where every unit compiles and the program links, it is linked; a
-classic is also run, and its output is compared with gcc -O1's. lean-cc's
-diagnostics at -O1 (the "... [CODE]" error lines) are recorded, with their
-locations relative to the program's record. The inputs come from
-bench/fetch.sh's cache ($BENCH_CACHE, default .cache/bench), which is
-verified (bench/fetch.sh --verify-only) before anything is compiled.
+row with `run = true` (a classic, or a package row such as sqlite3-shell)
+is also run, and its output is compared with gcc -O1's. lean-cc's
+diagnostics at -O1 (the "... [CODE]" error lines, and the driver's
+uncoded refusals as driver.option or driver.refusal) are recorded, with
+their locations relative to the program's record, to this repository or,
+for a file under the generation directory, as generated/FILE (system headers keep their path). The fetched
+inputs come from bench/fetch.sh's cache ($BENCH_CACHE, default
+.cache/bench), which is verified (bench/fetch.sh --verify-only) before
+anything is compiled; a row may also use this repository's files, what
+its generation step writes, and (the Lean rows) the toolchain's lean.h
+and runtime archives.
 
 Run with python3 -I. Usage:
   collect.py --lean-cc PATH --out FILE [--gcc gcc] [--clang auto|none|PATH]
@@ -25,6 +31,8 @@ import os
 import platform
 import re
 import shutil
+import signal
+import stat
 import statistics
 import subprocess
 import sys
@@ -36,7 +44,7 @@ import tomlsubset  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-SCHEMA = "lvcc-tracker-results/1"
+SCHEMA = "lvcc-tracker-results/2"
 LEVELS = ["-O0", "-O1", "-O2", "-O3", "-Os"]
 DIAG_LEVEL = "-O1"
 TIMEOUT = 900
@@ -46,7 +54,7 @@ TIMEOUT = 900
 STD = "-std=gnu17"
 # A diagnostic line: "FILE:LINE:COL: error: MESSAGE [CODE]", or without a
 # location "error: MESSAGE [CODE]" or "TOOL: error: MESSAGE [CODE]" (the
-# frontend's form, "lean-cfront: error: ...", CFrontend/Diagnostic.lean).
+# frontend's form, "lean-cfront: error: ...", LeanCFrontend/Diagnostic.lean).
 DIAG_RE = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): |[A-Za-z][\w-]*: )?error: "
                      r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
 DIAG_CODE = re.compile(r"\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
@@ -422,6 +430,82 @@ def join_refusals(lines, src=None):
 # The driver's own refusals without a diagnostic code are recorded with
 # this code, so that they are classified like the others.
 DRIVER_CODE = "driver.refusal"
+# The driver's or backend's refusal of a requested option or setting
+# (`lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
+# the program's build needs it, so the unit is refused, with this code.
+# The driver quotes the whole argument, which may hold spaces or quotes
+# (`-fprofile-generate=/a b`), so the line is matched against the
+# arguments the unit was compiled with, not a pattern for one.
+# (scripts/codegen-baseline.sh, which passes no such option, has no such
+# case.)
+OPTION_CODE = "driver.option"
+
+
+# The verified backend's refusal (Driver/Build.lean, verifiedRefusal)
+# names the code-generation setting in its canonical spelling, not the
+# argument that chose it: `-g` for -g2, -ggdb or -gdwarf-4, `-gN` for
+# another level, `-fvisibility=X`. Such a refusal counts when the unit was
+# given an option of that setting's family.
+# The source's path is the unit's own (an argument), newlines and all.
+BACKEND_REFUSAL = re.compile(
+    r"lean-cc: '(-g[0-9]?|-fvisibility=[a-z]+|-ffunction-sections|-fdata-sections|-fno-omit-frame-pointer"
+    r"|-funwind-tables|-fasynchronous-unwind-tables|-fexceptions|-fno-plt)' is not supported: "
+    r"the verified backend that compiles '(?P<path>.+)' does not implement it "
+    r"\(docs/DRIVER\.md, Code-generation settings\)", re.S)
+
+
+# The spellings the driver rewrites before it quotes them in a refusal
+# (Driver/Args.lean, Driver/Frontend.lean): an alias (`--pedantic-errors`
+# is `-pedantic-errors`) and an option whose operand is the next argument
+# (`-D N` is quoted as '-D N', `--sysroot V` as '--sysroot=V'). A row of
+# programs.toml gives an option in the spelling the driver quotes, joined
+# (`-DN`, `--sysroot=V`, `-Wp,X` for `-Xpreprocessor X`), so that a
+# refusal names one of the row's arguments as written; the collector
+# refuses the others rather than modelling the driver's rewriting.
+# The aliases, with the spelling the driver quotes them in.
+OPTION_ALIASES = {"--pedantic-errors": "-pedantic-errors", "--pedantic": "-pedantic"}
+REWRITTEN_OPTIONS = frozenset([
+    *OPTION_ALIASES, "-D", "-U", "-I", "-include", "-imacros", "-isystem", "-iquote",
+    "-idirafter", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot", "-imultilib",
+    "-Xpreprocessor", "-Xassembler", "-Xlinker", "--sysroot", "-B", "-MF", "-MT", "-MQ", "-T", "-u",
+    "-z", "-o", "-x", "--param"])
+
+
+def terminal_option_refusal(lines, argv):
+    """The driver's refusal of one of ARGV's options as the last of LINES
+    (trailing blank lines aside), over as many lines as that option has:
+    (the refusal's text, its lines), or None."""
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    for n in sorted({a.count("\n") + 1 for a in argv}):
+        if n <= len(lines) and option_refusal("\n".join(lines[-n:]), argv):
+            return "\n".join(lines[-n:]), lines[-n:]
+    return None
+
+
+def option_refusal(line, argv):
+    """Whether LINE is the driver's refusal of one of ARGV's options: by
+    its own spelling, or (the verified backend's) by its setting's."""
+    for a in argv:
+        head = f"lean-cc: '{a}' is not supported"
+        # LINE spans lines only as far as the argument does (a path with a
+        # newline); the reason after it is one line. The reason follows
+        # `: `, or, for C input (Driver/Frontend.lean), ` with C input: `,
+        # ` with C input yet (` or ` with C input by `.
+        rest = line[len(head):] if line.startswith(head) else None
+        if a.startswith("-") and rest is not None and "\n" not in rest \
+                and re.match(r"(: | with C input(: | yet \(| by ))\S", rest):
+            return True
+        # The other form (Driver/Flags.lean, Driver/Args.lean), for an
+        # option the driver does not know to be harmless.
+        if a.startswith("-") and line == f"lean-cc: unsupported option '{a}' (rejected because it may change semantics)":
+            return True
+    m = BACKEND_REFUSAL.fullmatch(line)
+    if m and m.group("path") in argv:
+        flag = m.group(1)
+        family = "-g" if flag.startswith("-g") else "-fvisibility=" if flag.startswith("-fvisibility=") else None
+        return any(a.startswith(family) for a in argv) if family else flag in argv
+    return False
 
 
 def load_bench_run():
@@ -548,6 +632,48 @@ OPEN_ERROR = re.compile(r"^(/[^\n]*): (?:" + "|".join(
                                         errno.ELOOP, errno.ENAMETOOLONG)) + r")$")
 
 
+# The options a path operand may be joined to (`-I/x`, `-isystem/x`,
+# `-MF/x`): any one-letter option, and the longer ones GCC's driver and
+# preprocessor take a joined path after.
+JOINED_PATH_OPTION = (r"-(?:isystem|iquote|idirafter|imacros|include|iprefix|iwithprefixbefore|iwithprefix"
+                      r"|isysroot|imultilib|MF|MT|MQ|[A-Za-z])")
+
+
+def redact_arg(a, roots):
+    """Argument A as published: an absolute path operand in it (the `/`
+    that begins the argument or its operand: after `=`, a space or a
+    comma, or an option it is joined to, JOINED_PATH_OPTION,
+    `-fprofile-generate=/a b/c`, `-I/x`, `-isystem/x`, `-D N=/x`) shown as
+    display_path shows it, whole, spaces and all, which strip_paths, not
+    knowing where the operand ends, could not do. A relative operand
+    (`-fprofile-generate=logs/current`, `-Ilogs/x`) is no host path and
+    stays as it is."""
+    j = re.match(JOINED_PATH_OPTION + "(?=/)", a)
+    m = re.search(r"(?:^|(?<=[= ,]))/", a)
+    i = j.end() if j else m.start() if m else None
+    return a if i is None else a[:i] + display_path(a[i:], roots)
+
+
+def redact_args(text, argv, roots):
+    """TEXT with each of ARGV's arguments quoted in it ('A') redacted."""
+    for a in sorted(set(argv), key=len, reverse=True):
+        if a.startswith("-") and "/" in a:
+            text = text.replace(f"'{a}'", f"'{redact_arg(a, roots)}'")
+    return text
+
+
+def publish_option_refusal(text, argv, roots):
+    """The driver's refusal TEXT of one of ARGV's options as published,
+    without `lean-cc: `: the verified backend's quoted source path
+    (BACKEND_REFUSAL's, the unit's own, quotes, newlines and all) shown
+    whole as display_path shows it, the options' path operands redacted
+    (redact_args), then any other path (strip_paths)."""
+    m = BACKEND_REFUSAL.fullmatch(text)
+    if m:
+        text = text[:m.start("path")] + display_path(m.group("path"), roots) + text[m.end("path"):]
+    return strip_paths(redact_args(text[len("lean-cc: "):], argv, roots), roots)
+
+
 def strip_paths(text, roots):
     """TEXT with every absolute path in it shown as display_path shows it:
     first a path that begins the message: up to the reason it could not
@@ -562,6 +688,10 @@ def strip_paths(text, roots):
         text = re.sub(r"^(/[^:\n]+)(?=: )", lambda t: display_path(t.group(1), roots), text)
     text = re.sub(r"(['\"])(/(?:(?!\1)[^\n])+)\1",
                   lambda t: t.group(1) + display_path(t.group(2), roots) + t.group(1), text)
+    # A path joined to an option (`-isystem/x`), which the next pattern,
+    # not taking a path inside a word, leaves.
+    text = re.sub(r"(?<![\w.-])(" + JOINED_PATH_OPTION + r")(/[^\s:'\"]+)",
+                  lambda t: t.group(1) + display_path(t.group(2), roots), text)
     return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), text)
 
 
@@ -650,10 +780,10 @@ def clang_version(path):
     return v, None
 
 
-def run_timed(cmd, cwd, stdin=subprocess.DEVNULL):
+def run_timed(cmd, cwd, stdin=subprocess.DEVNULL, env=None):
     t0 = time.perf_counter()
     try:
-        p = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, timeout=TIMEOUT)
+        p = subprocess.run(cmd, cwd=cwd, stdin=stdin, env=env, capture_output=True, timeout=TIMEOUT)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         rc, out, err = "timeout", e.stdout or b"", e.stderr or b""
@@ -677,23 +807,146 @@ class Program:
             self.flags_str = bool(w.get("flags_str"))
             self.libs = list(w.get("libs", []))
             self.link, self.run, self.args, self.stdin = True, False, [], None
+            self.unset_env = []
+            self.gen, self.gen_srcs = [], []
             self.roots = [(os.path.join(cache, self.record), self.record), (REPO, "")]
         else:
             self.record = spec["record"]
             base = REPO if self.record == "repo" else cache
             root = os.path.join(base, spec["root"])
-            self.srcs = [os.path.join(root, s) for s in spec["srcs"]]
+            self.root = root
+            # The record's sources, then this repository's (a driver, glue).
+            self.srcs = ([os.path.join(root, s) for s in spec.get("srcs", [])] +
+                         [os.path.join(REPO, s) for s in spec.get("repo_srcs", [])])
             self.incs = ([os.path.join(REPO, i) for i in spec.get("repo_incs", [])] +
                          [os.path.join(root, i) for i in spec.get("incs", [])])
+            self.gen = list(spec.get("gen", []))
+            self.gen_srcs = list(spec.get("gen_srcs", []))
+            # A row with no unit (a missing or misspelt `srcs`) would
+            # compile nothing and still count as compiling.
+            if not self.srcs and not (self.gen and self.gen_srcs):
+                raise SystemExit(f"collect: {self.name}: no translation unit (srcs, repo_srcs or gen_srcs)")
+            # Generated units with no step to write them (a missing or
+            # misspelt `gen`) would be silently left out.
+            if self.gen_srcs and not self.gen:
+                raise SystemExit(f"collect: {self.name}: gen_srcs without a generation step (gen)")
             self.defs = list(spec.get("defs", []))
+            bad = [d for d in self.defs if d in REWRITTEN_OPTIONS]
+            if bad and bad[0] in OPTION_ALIASES:
+                raise SystemExit(f"collect: {self.name}: give '{OPTION_ALIASES[bad[0]]}', the spelling lean-cc "
+                                 f"quotes, not its alias '{bad[0]}' (REWRITTEN_OPTIONS)")
+            if bad:
+                raise SystemExit(f"collect: {self.name}: give '{bad[0]}' joined to its operand, in the spelling "
+                                 "lean-cc quotes (-DN, --sysroot=V, -Wp,X; REWRITTEN_OPTIONS)")
             self.flags_str = False
             self.libs = list(spec.get("libs", []))
             self.link = bool(spec.get("link", False))
             self.run = bool(spec.get("run", False))
             self.args = list(spec.get("args", []))
+            self.unset_env = list(spec.get("unset_env", []))
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(root, self.record), (REPO, "")])
+
+    def generate(self, tmp, gcc):
+        """Run the program's generation step, if it has one (`gen`: a
+        script of this repository and its arguments), as
+        `bash SCRIPT ROOT GENDIR ARGS...` from the repository, with CC set
+        to the host gcc: it writes into GENDIR, a fresh directory, the
+        sources `gen_srcs` names, any headers the units include (GENDIR is
+        searched after repo_incs) and, optionally, `link-args`, link
+        arguments one per line. The same generated files serve every
+        compiler. None, or why it failed."""
+        if not self.gen:
+            return None
+        gendir = os.path.join(tmp, self.name + "-generated")
+        # A step must stay waitable (waitid below): an inherited ignored
+        # SIGCHLD would have the kernel reap it at exit.
+        if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        os.makedirs(gendir)
+        env = dict(os.environ, CC=gcc)
+        g = os.path.join(REPO, self.gen[0])
+        # Published (results.json, the program page): the step's path in
+        # this repository, or its basename, never a host path.
+        shown = os.path.relpath(g, REPO) if os.path.realpath(g).startswith(os.path.realpath(REPO) + os.sep) \
+            else os.path.basename(g)
+        cmd = ["bash", g, self.root, gendir] + self.gen[1:]
+        # In its own process group (session), which is killed when the step
+        # exits or times out, so that no compiler or generator it started
+        # keeps running (or writing into GENDIR) after it. Its output goes
+        # to files, not pipes, so the wait is for the step itself: a child
+        # left holding the output open cannot hold it up.
+        with tempfile.TemporaryFile(dir=tmp) as fo, tempfile.TemporaryFile(dir=tmp) as fe:
+            # A SIGTERM or SIGHUP (_terminate) between the launch and the
+            # `try` that owns the child would leave its group running: it
+            # is held until that `try` is entered, and acted on there.
+            _CANCEL["defer"] = True
+            try:
+                p = subprocess.Popen(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
+                                     stdout=fo, stderr=fe, start_new_session=True)
+            except OSError as e:
+                _CANCEL["defer"] = False
+                if _CANCEL["pending"] is not None:
+                    raise SystemExit(128 + _CANCEL["pending"])
+                return f"{shown}: {type(e).__name__}"
+            # The leader is waited for without being reaped (WNOWAIT), so
+            # its PID, the group's ID, cannot be reused before the group is
+            # signalled; only then is it reaped.
+            deadline = time.monotonic() + TIMEOUT
+            timed_out = True
+            try:
+                _CANCEL["defer"] = False
+                if _CANCEL["pending"] is not None:
+                    raise SystemExit(128 + _CANCEL["pending"])
+                while True:
+                    if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                        timed_out = False
+                        break
+                    # The status is checked once more at the deadline: a
+                    # step that exited during the last sleep has not timed
+                    # out.
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.02)
+            finally:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                p.wait()
+            if timed_out:
+                return f"{shown}: TimeoutExpired"
+            if p.returncode != 0:
+                for fh in (fo, fe):
+                    # Only the tail is read: a verbose log is not loaded whole.
+                    fh.seek(max(0, os.fstat(fh.fileno()).st_size - 4000))
+                    sys.stderr.write(fh.read(4000).decode("utf-8", "replace"))
+                return f"{shown} exited with status {p.returncode}"
+        absent = [s for s in self.gen_srcs if not os.path.isfile(os.path.join(gendir, s))]
+        if absent:
+            return f"{shown} did not write {', '.join(absent)}"
+        self.incs.insert(len(self.spec.get("repo_incs", [])), gendir)
+        self.srcs += [os.path.join(gendir, s) for s in self.gen_srcs]
+        la = os.path.join(gendir, "link-args")
+        if os.path.lexists(la):
+            # A link-args file that cannot be read or decoded fails this
+            # row, not the collection; so does one that is not a regular
+            # file (a FIFO would block the read, past the step's timeout).
+            if not stat.S_ISREG(os.lstat(la).st_mode):
+                return f"{shown} wrote a link-args that is not a regular file"
+            try:
+                with open(la, encoding="utf-8") as f:
+                    largs = [x for x in f.read().split("\n") if x]
+            except (OSError, UnicodeDecodeError) as e:
+                return f"{shown} wrote a link-args that cannot be read ({type(e).__name__})"
+            # A NUL cannot be in an argument (it would end the linker's
+            # launch with a ValueError): this row fails, not the collection.
+            if any("\0" in x for x in largs):
+                return f"{shown} wrote a link-args with a NUL byte"
+            self.libs += largs
+        self.roots.insert(0, (gendir, "generated"))
+        return None
 
     def compile_cmd(self, cc, level, src, obj, cc_flags=()):
         cmd = [cc, *cc_flags, level, STD] + ["-I" + i for i in self.incs] + self.defs
@@ -717,30 +970,57 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         # Each attempt's failures are read from its refusals put back
         # together, so that a fragment of a `#line` name in a refusal
         # split over lines is not taken for a failure line.
+        cmd = prog.compile_cmd(cc, level, src, obj, cc_flags)
+
+        def split(text):
+            """lean-cc's lines with its refusals put back together, a
+            terminal option refusal taken out first, from the lines as
+            written (its lines quote an argument, which may hold anything:
+            a failure-like line, or one join_refusals would join)."""
+            ls = lines_of(text)
+            opt = terminal_option_refusal(ls, cmd)
+            if opt:
+                while ls and not ls[-1].strip():
+                    ls = ls[:-1]
+                ls = ls[:-len(opt[1])]
+            return join_refusals(ls, src), opt
+
         for _ in range(max(1, reps)):
-            rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj, cc_flags), bdir)
+            rc, sec, _, err = run_timed(cmd, bdir)
             best = sec if best is None else min(best, sec)
-            if lean and failure_in(join_refusals(lines_of(err), src)):
+            if lean and failure_in(split(err)[0]):
                 failed = True
                 fail_err = fail_err if fail_err is not None else err
             if rc != 0:
                 break
-        if fail_err is not None and not failure_in(join_refusals(lines_of(err), src)):
+        if fail_err is not None and not failure_in(split(err)[0]):
             err = fail_err  # publish the attempt that failed, not a later clean one
-        lines = join_refusals(lines_of(err), src) if lean else lines_of(err)
+        lines, opt = split(err) if lean else (lines_of(err), None)
         d, o = parse_diagnostics(err, lean, lines)
         # A refusal is lean-cc's exit status 1 whose last line is one of the
         # driver's rejections, with no failure; anything else that fails is
         # an error.
         last = [x for x in lines if x.strip()][-1:]
-        rejected = bool(last) and bool(REJECTED.search(last[0]))
+        # An option refusal counts only as the unit's last line or lines
+        # (the refusal itself, over as many lines as the argument it
+        # quotes; split took it out); an option-shaped line before it
+        # stays an other error.
+        rejected = bool(opt) or (bool(last) and bool(REJECTED.search(last[0])))
         refused_unit = lean and rc == 1 and rejected and not failed
         if lean:
             for x in o:
                 if REJECTED.search(x) and not SUMMARY.match(x):
                     d.append(driver_refusal(x, src))
+            if opt:
+                d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
+        if lean:
+            # Whether one of the unit's own reasons has a code, recorded
+            # before the program's diagnostics are deduplicated: a unit
+            # refused without one gives its program an unknown reason
+            # (generate.py, reasons).
+            res["units"][unit]["coded"] = any(x.get("code") for x in d)
         res["compile_seconds"] += best
         if rc != 0 or failed:
             ok = False
@@ -798,7 +1078,7 @@ def run_verdict(ref, got):
     return "same" if got == ref else "differs"
 
 
-def time_runs(exe, args, cwd, stdin_path, reps, expect):
+def time_runs(exe, args, cwd, stdin_path, reps, expect, unset=()):
     """The median wall-clock seconds of REPS runs of EXE (after the checked
     run, which serves as the warm-up), with every sample; None as the median,
     and why, if any run's (status, output) is not EXPECT, the checked run's.
@@ -806,7 +1086,7 @@ def time_runs(exe, args, cwd, stdin_path, reps, expect):
     (docs/BENCHMARKS.md)."""
     samples = []
     for _ in range(reps):
-        rc, out, sec = run_exe(exe, args, cwd, stdin_path)
+        rc, out, sec = run_exe(exe, args, cwd, stdin_path, unset)
         if (rc, out) != tuple(expect):
             why = run_failure(rc) or "differs"
             return dict(median=None, samples=[round(x, 6) for x in samples], failed=why)
@@ -814,17 +1094,20 @@ def time_runs(exe, args, cwd, stdin_path, reps, expect):
     return dict(median=round(statistics.median(samples), 6), samples=[round(x, 6) for x in samples])
 
 
-def run_exe(exe, args, cwd, stdin_path):
+def run_exe(exe, args, cwd, stdin_path, unset=()):
     """One run of EXE: (status, stdout, seconds). The status is the exit
     status, "timeout", or "not started" if the executable cannot be
     launched (OSError: a linker that wrote no valid executable), which
-    is recorded as the run's verdict rather than ending the collection."""
+    is recorded as the run's verdict rather than ending the collection.
+    UNSET: environment variables removed for the run (the row's
+    `unset_env`)."""
+    env = {k: v for k, v in os.environ.items() if k not in unset} if unset else None
     try:
         if stdin_path is None:
-            rc, sec, out, _ = run_timed([exe] + args, cwd)
+            rc, sec, out, _ = run_timed([exe] + args, cwd, env=env)
         else:
             with open(stdin_path, "rb") as f:
-                rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f)
+                rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f, env=env)
     except OSError:
         return "not started", b"", 0.0
     return rc, out, sec
@@ -845,7 +1128,7 @@ def main(argv=None):
     ap.add_argument("--levels", default=",".join(LEVELS))
     ap.add_argument("--reps", type=int, default=1, help="compiles per unit; the fastest is kept")
     ap.add_argument("--run-reps", type=int, default=5,
-                    help="timed runs of each classic that runs correctly; the median is kept (0: none)")
+                    help="timed runs of each row with run = true that runs correctly; the median is kept (0: none)")
     ap.add_argument("--only", help="comma-separated program names")
     ap.add_argument("--programs", default=os.path.join(HERE, "programs.toml"))
     ap.add_argument("--no-verify", action="store_true",
@@ -868,6 +1151,16 @@ def main(argv=None):
     for v in br.UNSET_ENV:
         os.environ.pop(v, None)
     specs = tomlsubset.load(a.programs)["program"]
+    # A row's name names its build directories and its page (p/NAME.html):
+    # lower-case letters, digits and dashes, one row each.
+    seen = set()
+    for s in specs:
+        n = s.get("name")
+        if not isinstance(n, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", n):
+            ap.error(f"program name {n!r}: lower-case letters, digits and dashes only")
+        if n in seen:
+            ap.error(f"program name {n!r} is used by more than one row")
+        seen.add(n)
     if a.only:
         names = set(a.only.split(","))
         unknown = names - {s["name"] for s in specs}
@@ -939,12 +1232,23 @@ def main(argv=None):
                          licence=rec.get("licence"),
                          units=[display_path(s, prog.roots) for s in prog.srcs],
                          results={}, diagnostics=[], other_errors=[])
+            if "witness" in prog.spec:
+                entry["witness"] = prog.spec["witness"]
             missing = [s for s in prog.srcs if not os.path.isfile(s)]
             if missing:
                 entry["missing"] = [display_path(s, prog.roots) for s in missing]
                 out["programs"].append(entry)
                 print(f"  missing inputs; run bench/fetch.sh {prog.record}", flush=True)
                 continue
+            why = prog.generate(tmp, gcc)
+            if why:
+                entry["missing"] = [f"generated inputs ({why})"]
+                # The configured units, the ones it would have generated too.
+                entry["units"] += [f"generated/{s}" for s in prog.gen_srcs]
+                out["programs"].append(entry)
+                print(f"  generation failed: {why}", flush=True)
+                continue
+            entry["units"] = [display_path(s, prog.roots) for s in prog.srcs]
             ref_out = None
             order = ["gcc", "clang", "lean-cc"]
             for cname in order:
@@ -971,7 +1275,7 @@ def main(argv=None):
                         other.sort(key=lambda x: not x[0])
                         entry["other_errors"] = [x[1] for x in other[:MAX_OTHER]]
                     if prog.run and exe:
-                        got = run_exe(exe, prog.args, bdir, prog.stdin)[:2]
+                        got = run_exe(exe, prog.args, bdir, prog.stdin, prog.unset_env)[:2]
                         if cname == "gcc" and lv == "-O1":
                             # Only a run that exits 0 is a reference (every
                             # program run exits 0 on success): two launches
@@ -982,7 +1286,7 @@ def main(argv=None):
                         else:
                             res["run"] = run_verdict(ref_out, got)
                         if res["run"] in ("reference", "same") and a.run_reps > 0:
-                            res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps, got)
+                            res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps, got, prog.unset_env)
                             if res["run"] == "reference" and res["runtime"]["median"] is None:
                                 # gcc -O1 disagreed with itself: no reference.
                                 ref_out = None
@@ -1041,5 +1345,26 @@ def cpu_model():
     return platform.processor() or None
 
 
+# Cancellation held while a generation step is being launched (see
+# Program.generate): `pending` is the signal that arrived meanwhile.
+_CANCEL = {"defer": False, "pending": None}
+
+
+def _terminate(signum, _frame):
+    """SIGTERM, SIGHUP or SIGINT: unwind as an exit, so that every `finally` runs
+    (a generation step's process group, in its own session, is killed;
+    the scratch directory is removed). Held, while a step is being
+    launched, until the code that will kill it owns it."""
+    if _CANCEL["defer"]:
+        _CANCEL["pending"] = signum
+        return
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _terminate)
+    signal.signal(signal.SIGHUP, _terminate)
+    # Ctrl-C too, so that it is held across a step's launch like the others
+    # (a KeyboardInterrupt there would leave the step's session running).
+    signal.signal(signal.SIGINT, _terminate)
     sys.exit(main())

@@ -405,10 +405,11 @@ is the image's read-only data (`X64.Image.ReadOnlyAt`: an allocation the
 C library hands out, such as `malloc`'s, is writable storage, C17
 7.22.3p1), and is recorded; a free of `a` ends the recorded allocation at
 `a`, if any; an output or input of a byte touches no memory. The image's
-read-only data is one range, the hull of its `.rodata` pieces, so an
-allocation in an unmapped gap of that hull is refused: the environment
-of an image with such a gap is to keep it free (docs/C-SEMANTICS.md,
-*Restrictions*, 12; PR 21's eighth review). A thread start or
+read-only data (`Linked.toImage`) is the hull of its `.rodata` pieces,
+one range, when there are `.rodata` pieces, and the `PT_GNU_RELRO`
+ranges the link keeps (`Linked.relro`; docs/design/CODE-MODELS.md, D5),
+so an allocation touching a byte of either is refused
+(docs/C-SEMANTICS.md, *Restrictions*, 12; PR 21's eighth review). A thread start or
 the end of the main thread (`EnvOp.threadStart`, `EnvOp.threadExit`)
 has no rule: the target model is single-threaded,
 as the source is, where it is a contract violation
@@ -870,14 +871,14 @@ ABI, PR 2): an integer or a pointer is INTEGER, of its ABI width
 bits, psABI §3.2.3); anything else (`long double`, by the slice's
 policy whatever its format, `C.abiFmt`; aggregates) is outside the
 slice. -/
-def abiSlot (T : CFrontend.Target) (t : CFrontend.Ast.CType) : Option AbiSlot :=
+def abiSlot (T : LeanCFrontend.Target) (t : LeanCFrontend.Ast.CType) : Option AbiSlot :=
   match t with
   | .float k => (C.abiFmt T k).map fun f => .sse (8 * f.bytes)
   | t => (C.abiWidth T t).map .int
 
 /-- The signature of a function with parameter types `params` and result
 type `ret`, when every one is of the slice (`abiSlot`). -/
-def abiSig (T : CFrontend.Target) (params : List CFrontend.Ast.CType) (ret : CFrontend.Ast.CType) :
+def abiSig (T : LeanCFrontend.Target) (params : List LeanCFrontend.Ast.CType) (ret : LeanCFrontend.Ast.CType) :
     Option AbiSig := do
   let args ← params.mapM (abiSlot T)
   let r ← match ret with

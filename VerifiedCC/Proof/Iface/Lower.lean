@@ -35,7 +35,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Proof.Iface
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
 open VerifiedCC.Proof.Lower (Pw forall₂_of_mapM pw_getElem? FuncsOf lower_ok unit_decls unit_funcs srcL bind_ok
   liftOpt_ok func_inv)
 
@@ -186,13 +186,13 @@ theorem decl_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit
 and the selection of the linearisation of each of its functions. -/
 theorem select_linearise (U : Lc.Unit) :
     (select (middle U)).globals = U.globals ∧ (select (middle U)).decls = U.decls ∧
-      (select (middle U)).funcs = U.funcs.map fun f => Select.selFunc [] (middleFunc f) := by
+      (select (middle U)).funcs = U.funcs.map fun f => Select.selFunc Rules.opt (middleFunc f) := by
   refine ⟨rfl, rfl, ?_⟩
   simp [select, selectWith, middle_eq, List.map_map, Function.comp_def]
 
 theorem selFunc_lin (f : Lc.Func) :
-    (Select.selFunc [] (middleFunc f)).name = f.name ∧ (Select.selFunc [] (middleFunc f)).sig = f.sig ∧
-      (Select.selFunc [] (middleFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
+    (Select.selFunc Rules.opt (middleFunc f)).name = f.name ∧ (Select.selFunc Rules.opt (middleFunc f)).sig = f.sig ∧
+      (Select.selFunc Rules.opt (middleFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
   ⟨rfl, rfl, rfl⟩
 
 /-- The allocated selection of a unit's linearisation: its globals and
@@ -204,14 +204,14 @@ theorem unit_select_linearise (U : Lc.Unit) :
     (prepare (select (middle U))).globals = U.globals ∧
       (prepare (select (middle U))).decls = U.decls ∧
       (prepare (select (middle U))).funcs =
-        U.funcs.map fun f => prepareFunc (Select.selFunc [] (middleFunc f)) := by
+        U.funcs.map fun f => prepareFunc (Select.selFunc Rules.opt (middleFunc f)) := by
   refine ⟨rfl, rfl, ?_⟩
   simp [prepare, select, selectWith, middle_eq, List.map_map, Function.comp_def]
 
 theorem funcA_lin (f : Lc.Func) :
-    (prepareFunc (Select.selFunc [] (middleFunc f))).name = f.name ∧
-      (prepareFunc (Select.selFunc [] (middleFunc f))).sig = f.sig ∧
-      (prepareFunc (Select.selFunc [] (middleFunc f))).params.map (·.1) =
+    (prepareFunc (Select.selFunc Rules.opt (middleFunc f))).name = f.name ∧
+      (prepareFunc (Select.selFunc Rules.opt (middleFunc f))).sig = f.sig ∧
+      (prepareFunc (Select.selFunc Rules.opt (middleFunc f))).params.map (·.1) =
         f.params.zipIdx.map fun p => Mx.width p.1.2 := by
   refine ⟨rfl, rfl, ?_⟩
   rw [Destruct.prepareFunc_params_fst, (selFunc_lin f).2.2, List.map_map]; rfl
@@ -323,6 +323,7 @@ def stySl : Frontend.Slice.Ty → Sty
   | .int k => Proof.Lower.sty (.int k)
   | .ptr _ => .ptr
   | .comp _ => .ptr
+  | .void => .ptr
 
 theorem styOf?_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Frontend.Slice.QualType.slice? q = some τ) :
     styOf? Target.x86_64_linux q.ty = some (stySl τ) := by

@@ -44,7 +44,7 @@ with no conflict yet (`nc_of`); the last is a `Step.exprConflictUB`:
 
 namespace VerifiedCC.C.SemTestsEvalOrderSteps
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests (T intTy)
 open VerifiedCC.C.SemTestsStructs (ex charTy ptComp)
 open VerifiedCC.C.SemTestsCharMember (rv ptrTo)
@@ -102,7 +102,7 @@ theorem nc_of {e : RExpr} (h : ncB e = true) : ¬ ExprConflict e := by
   rintro ⟨n, ty, kids, r', e', hp, hk⟩
   generalize hx : RExpr.op n ty kids = x at hp
   induction hp with
-  | here => subst hx; simp only [ncB, Bool.and_eq_true] at h; exact pairsOk_kids h.1 hk
+  | here => subst hx; simp only [ncB, Bool.and_eq_true] at h; exact pairsOk_kids h.1 hk.of_unseq
   | kid hi _ ih => simp only [ncB, Bool.and_eq_true] at h; exact ih (ncL_get h.2 hi) hx
   | seqd _ ih => exact ih h hx
   | pend _ ih => exact ih h hx
@@ -145,7 +145,7 @@ address `addr`, as an external object is (`InitMem`). -/
 def zeroBlk (n al addr : Nat) : Block :=
   { size := n, align := al, contents := fun i => (List.replicate n (.int 0 : AByte)).getD i .undef, alive := true,
     addr := some addr, exposed := true, born := 0, died := none, shared := true, kind := .object true,
-    owner := .unit }
+    owner := .unit, volatile := [] }
 
 /-- `g` (block 0, `g.i` zero) and `a` (block 1, zeros). -/
 def gBlk : Block := zeroBlk 4 4 4096
@@ -168,9 +168,9 @@ theorem m0_init : InitMem LW m0 := by
     rw [hs] at h
     rcases b with _ | _ | b
     · cases h
-      exact ⟨gBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl), rfl, rfl, rfl⟩
+      exact ⟨gBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
     · cases h
-      exact ⟨aBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl), rfl, rfl, rfl⟩
+      exact ⟨aBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
     · simp at h
   · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | _ | b <;> simp [m0] at h1 h2 <;> omega
   · intro b h; rcases b with _ | _ | b <;> simp [m0] at h ⊢
@@ -497,7 +497,7 @@ theorem e0_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk
   refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl .deref ?_
   refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl a0_load ?_
   -- The `+`'s operands conflict: the increment of `a[0]` and its read.
-  exact .step (.exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by decide⟩) .refl
+  exact .step (.exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl, by decide⟩) .refl
 
 /-- **`a[g.b[g.i++]]++ + a[0]` is undefined** (C17 6.5p2), from its
 source expression (`fullE`, the frontend's: `frontend_deferred_shape`),

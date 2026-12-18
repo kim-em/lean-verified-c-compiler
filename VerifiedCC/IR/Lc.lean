@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Instr
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 
 /-!
 # `Lc`: lowered C
@@ -265,7 +265,7 @@ structure Global where
   align : Nat
   readOnly : Bool
   /-- `none` for a declaration (defined elsewhere). -/
-  init : Option (Array CFrontend.Ast.DataItem)
+  init : Option (Array LeanCFrontend.Ast.DataItem)
   deriving Repr
 
 /-- A function the unit declares but does not define, with its
@@ -289,7 +289,7 @@ def ExtSigOK (decls : List (List FuncDecl)) (sym : String) (sig : Sig) : Prop :=
 
 /-- A translation unit. -/
 structure Unit where
-  /-- The frontend's target name (`CFrontend.Target.name`). -/
+  /-- The frontend's target name (`LeanCFrontend.Target.name`). -/
   target : String
   /-- Every symbol the C unit declares or defines, in the C semantics'
   order (its globals, then its functions: `C.unitSyms`), including

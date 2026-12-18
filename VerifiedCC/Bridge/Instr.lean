@@ -438,7 +438,7 @@ theorem fconv_permitted (fm fm' : FFmt) (x : BitVec fm.bits) :
   · exact .f64f32 (X86Float.C.convertEval_permitted IEEEFloat.Format.binary64 _ IEEEFloat.Format.binary32_wf (by decide) x)
   · exact .f64f64 (IEEEFloat.C.convertPermitted_self _)
 
-theorem fltArith_fmt {fm : FFmt} {o : CFrontend.Ast.ArithOp} {a b r : Val} (h : FltArith fm o a b r) :
+theorem fltArith_fmt {fm : FFmt} {o : LeanCFrontend.Ast.ArithOp} {a b r : Val} (h : FltArith fm o a b r) :
     isFltOf fm a = true ∧ isFltOf fm b = true := by
   cases h <;> exact ⟨rfl, rfl⟩
 

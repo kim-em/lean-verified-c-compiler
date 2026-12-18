@@ -31,7 +31,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower.TInvTests
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests
 
 /-- A floating condition is a controlling expression only with the flag. -/
@@ -112,9 +112,9 @@ example {L : C.Linked} (m : C.Mem) :
 
 /-- Every C step from the waiting state of `dblUnit`, a call in from the
 environment among them (`Step.callIn`), keeps the invariant at `true`
-(`TInvAt.cstep`), for a source state with `SInv`. -/
+(`TInvAt.cstep`), for a source state with `SInvAt true`. -/
 example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hsi : Progress.SInv (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    (hsi : Progress.SInvAt true (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
     TInvAt [dblUnit] true s' :=
   TInvAt.cstep dblUnit_typedAt h hsi fun _ h => nomatch h
 

@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Spike.Mem
-import CFrontend.Ast.Types
+import LeanCFrontend.Ast.Types
 
 /-!
 # The memory model of the C semantics
@@ -83,6 +83,17 @@ structure Block where
   shared : Bool := false
   kind : BlockKind := .object true
   owner : Owner := .unit
+  /-- The bytes of the volatile-qualified subobjects of the object, as
+  ranges `[lo, hi)` (`C.volRanges` of the type it is defined with;
+  milestone 4, volatile). They judge an access through a non-volatile
+  lvalue (C17 6.7.3p6, `RedUB.volObj`, `RedUB.volCopy`) only where its
+  designation does not (`C.VolTouch`): a named lvalue, `u.i` beside a
+  volatile `u.v`, is judged by the object it designates, so a hit on
+  these bytes alone is not undefined; an access through a pointer the
+  designation does not follow, or out of the named object's bytes, is
+  undefined when it meets one. Set at every allocation, with no
+  default. -/
+  volatile : List (Nat × Nat)
 
 /-- The block is an object (not a function designator). -/
 def Block.isObject (blk : Block) : Bool :=
@@ -234,7 +245,7 @@ structure Mem where
   environment's definitions do not change during an execution (C11
   6.5.2.2p6, p9 are about the one definition of the function), so every
   later call is checked against the same one. -/
-  extDefs : String → Option (Nat × CFrontend.Ast.FunType × Bool) := fun _ => none
+  extDefs : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool) := fun _ => none
   -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
   /-- The variadic argument slots of the register save areas and overflow
   areas of the variadic activations (`Mem.vaInstall`): the slot at offset
@@ -245,7 +256,7 @@ structure Mem where
   `va_arg` can check that it reads the next argument, in the call's order,
   and its type against the argument's (C11 7.16.1.1p2). The bytes of the
   argument are in the block itself. -/
-  vaSlots : BlockId → Nat → Option (Nat × CFrontend.Ast.CType × Nat × BlockId × Nat)
+  vaSlots : BlockId → Nat → Option (Nat × LeanCFrontend.Ast.CType × Nat × BlockId × Nat)
   /-- The `va_list` structures that a `va_start` or `va_copy` initialised
   and no `va_end` has ended since: the one at offset `off` of block `b`.
   C makes that state abstract: after `ap` is passed to a function that
@@ -263,11 +274,12 @@ def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }
 
 /-- Allocate a fresh block of `size` bytes, alignment `align`, with
-indeterminate contents. -/
-def alloc (m : Mem) (size align : Nat) (kind : BlockKind := .object true) (owner : Owner := .unit) :
-    Mem × BlockId :=
+indeterminate contents; `volatile` is the bytes of its volatile-qualified
+subobjects (`Block.volatile`). -/
+def alloc (m : Mem) (size align : Nat) (volatile : List (Nat × Nat)) (kind : BlockKind := .object true)
+    (owner : Owner := .unit) : Mem × BlockId :=
   let blk : Block := { size, align, contents := fun _ => .undef, alive := true, addr := none,
-                       exposed := false, born := m.clock, died := none, kind, owner }
+                       exposed := false, born := m.clock, died := none, kind, owner, volatile }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
 /-- End the lifetime of a block. -/

@@ -269,7 +269,7 @@ def dxUnit : Mx.Unit where
 
 /-- The destructed unit's assembly. -/
 def dxAsm : Except String String := do
-  match emit { unitTag := "dx", profile := VerifiedCC.C.Profile.base } (Destruct.unit dxUnit) spillAll with
+  match emit { unitTag := "dx", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (Destruct.unit dxUnit) spillAll with
   | .error e => throw s!"the destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 
@@ -277,10 +277,23 @@ def dxAsm : Except String String := do
 it, under other names. -/
 def dxAllocAsm : Except String String := do
   let m := { dxUnit with funcs := dxUnit.funcs.map fun f => { f with name := { name := f.name.name ++ "_ra" } } }
-  match emit { unitTag := "dxra", profile := VerifiedCC.C.Profile.base } (prepare m) place with
+  match emit { unitTag := "dxra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (prepare m) place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 
 #guard dxAsm.toOption.isSome && dxAllocAsm.toOption.isSome
+
+/-- A call whose result is discarded (a width and no register) emits no
+result move: its code is that of a call with no result. -/
+theorem call_discarded_no_move (c : SCtx) (f : SymRef) (args : List Mx.Arg) :
+    c.instr (.call f args (some (.b32, none))) = c.instr (.call f args none) := rfl
+
+theorem callInd_discarded_no_move (c : SCtx) (f : Mx.VReg) (args : List Mx.Arg) :
+    c.instr (.callInd f args (some (.b32, none))) = c.instr (.callInd f args none) := rfl
+
+/-- A kept result does move: the code differs from a discarded one's. -/
+theorem call_kept_moves (c : SCtx) (f : SymRef) (args : List Mx.Arg) (v : Mx.VReg) :
+    c.instr (.call f args (some (.b32, some v))) ≠ c.instr (.call f args none) := by
+  simp [SCtx.instr, callSeq, callRet, Mx.Instr.retReg, zext]
 
 end VerifiedCC.Backend.X64.DestructTests

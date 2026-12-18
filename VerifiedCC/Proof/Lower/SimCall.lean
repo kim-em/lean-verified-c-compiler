@@ -29,8 +29,8 @@ The steps of `Lc` at a call instruction, once C has its operands ready
 * `call_reach`, the `call` of `StmtFacts`: an
   internal call of `Lc` is C's, into the definition whose lowering it
   runs; the activations, the callee's body and the suspended caller match
-  (`actR_entry`, `FrameR.internal`). An external call of `Lc` is C's,
-  with the same event; the pending call is related (`FrameR.pending`,
+  (`actR_entry`, `FrameRAt.internal`). An external call of `Lc` is C's,
+  with the same event; the pending call is related (`FrameRAt.pending`,
   `retTyR_of_sig`). An undefined call of `Lc` is C's (`lc_of_c`).
 
 `stmtFacts_of` builds `StmtFacts` from its `stmt` field, with
@@ -41,7 +41,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Frontend
 
 variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
@@ -152,7 +152,8 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
       simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1.2])
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
-    obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind hok.entry.params hids
+    have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
+    obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind (by rw [hcs]; exact hok.entry.params) hids
     have hbl' := hbl.ext m'.extDefs
     rw [hm₁] at hbl'
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
@@ -195,14 +196,14 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
-  have hinv₁ : Inv ps (.expr e₁ c k a stk m₁) := Inv.star hS.units hS.objs hst hinv
+  have hinv₁ : Inv ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs hst hinv
   obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
   have hsusp' : SuspR EM ps us e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
   case neg =>
     exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe'
-      (Progress.not_fltCallOut (Progress.argList_notFlt hal)
-        (Progress.funType_notFlt hft))
+      (Progress.not_fltCallOut (fun x hx => CStep.noAbiTy_false (Progress.argList_notFlt hal x hx))
+        (CStep.noAbiTy_false (Progress.funType_notFlt hft)))
       (Progress.not_vaCallOut fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
       ⟨Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
           Progress.extVarAggs_args (Progress.argList_notComp hal),

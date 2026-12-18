@@ -50,7 +50,7 @@ with at most two operands (no held read, `Red.compoundHeld`), has no
 step if it has none but `Red.defer`'s (docs/C-SEMANTICS.md, *Deferred
 stores and early reads*): that rule steps only where another steps to a
 value. -/
-theorem noStep_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast.QualType} {kids : List RExpr} {m : Mem}
+theorem noStep_of_imm {X : Ctx} {n : LeanCFrontend.Ast.ExprNode} {ty : LeanCFrontend.Ast.QualType} {kids : List RExpr} {m : Mem}
     (hk : ∀ k ∈ kids, k.done.isSome) (hl : kids.length ≤ 2)
     (h : ∀ r' m', Red X (.op n ty kids) m r' m' → (∀ st e, r' ≠ .pend st e) → False) :
     ∀ r' m', ¬ Red X (.op n ty kids) m r' m' := by
@@ -65,7 +65,7 @@ theorem noStep_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast
 
 /-- `noStep_of_imm`'s converse form: a step of such a redex gives one to
 no pending store. -/
-theorem nonPend_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast.QualType} {kids : List RExpr}
+theorem nonPend_of_imm {X : Ctx} {n : LeanCFrontend.Ast.ExprNode} {ty : LeanCFrontend.Ast.QualType} {kids : List RExpr}
     {m : Mem} {r' : RExpr} {m' : Mem} (hk : ∀ k ∈ kids, k.done.isSome) (hl : kids.length ≤ 2)
     (h : Red X (.op n ty kids) m r' m') :
     ∃ r'' m'', Red X (.op n ty kids) m r'' m'' ∧ ∀ st e, r'' ≠ .pend st e :=
@@ -85,7 +85,7 @@ end VerifiedCC.C
 
 namespace VerifiedCC.C.SemTests
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -227,6 +227,7 @@ theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualTy
   intro h
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-- A byte swap or bit count at a width outside this slice's set
 (`bitWidthOk`; here a 128-bit byte swap, which the frontend never gives)
@@ -242,6 +243,7 @@ theorem bswap128_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : 
   intro h
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-- A bit count at a width outside the slice's set (`.clz 16`) is stuck
 too: `kidsOf` does not unfold it, and with an evaluated operand it is not
@@ -255,6 +257,7 @@ theorem clz16_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : Val
   intro h
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-! ### Arrays (`int table[4]`, as in the shared two-unit fixture) -/
 
@@ -279,7 +282,7 @@ def fd (n : String) (l : Linkage) (d : FunctionDef) (b : Option FunctionBody) : 
   { name := n, symbol := n, type := addTy, linkage := l, definition := d, isInline := false, noreturn := false,
     body := b, loc := default }
 
-def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy, false⟩
+def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy, false, none⟩
 
 def addBody : FunctionBody := { params := #[param "a", param "b"], locals := #[], body := .ret none }
 
@@ -381,7 +384,7 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
 `align`, holding `byte`. -/
 def blk0 (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Nat) (shared : Bool)
     (byte : AByte := .int 0) : Block :=
-  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none,
+  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none, volatile := [],
     shared, kind, owner }
 
 def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
@@ -496,6 +499,7 @@ theorem unseq_write_read_ub (m : Mem) :
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp [vmStride, plusNode] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)

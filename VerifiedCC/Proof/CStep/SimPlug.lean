@@ -20,7 +20,7 @@ convention: lane A3's files here are prefixed `Sim`.
 
 namespace VerifiedCC.Proof.CStep
 
-open VerifiedCC.C VerifiedCC.Sem CFrontend CFrontend.Ast
+open VerifiedCC.C VerifiedCC.Sem LeanCFrontend LeanCFrontend.Ast
 
 /-! ### `Plug` -/
 
@@ -137,8 +137,7 @@ theorem RStar.ctx {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x x' : RExpr} 
 (`Step.exprConflictUB`). -/
 theorem silentBad_of_conflict {a : Act} {x : RExpr} {m : Mem} {c : ExprCont} {k : Cont} {stk : List Frame}
     {log : List Event} (h : ExprConflict x) : SilentBad (openLTS L E) (.expr x c k a stk m, log) := by
-  obtain ⟨n, ty, kids, r', e', hp, hk⟩ := h
-  exact ⟨(.wrong, log), Star.single (l := none) ⟨Step.exprConflictUB hp hk, by simp⟩, .inl trivial⟩
+  exact ⟨(.wrong, log), Star.single (l := none) ⟨Step.exprConflictUB h, by simp⟩, .inl trivial⟩
 
 /-- A silent step before a state that silently goes bad. -/
 theorem silentBad_prepend {s s' : State × List Event} (h : (openLTS L E).step s none s')

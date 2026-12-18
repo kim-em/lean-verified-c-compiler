@@ -173,7 +173,7 @@ theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
-    {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) :
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
     ∃ (o : Obj) (b : List Nat) (j base : Nat) (A G C : List Link.SDir),
       objs[u]? = some o ∧ bases[u]? = some b ∧ b[j]? = some base ∧ o.sections[j]?.map (·.kind) = some (globalKind g items) ∧
       ({ foreign := false, kind := globalKind g items, base, dirs := A ++ ⟨.label (symLabel (optsOf os u) g.name), 0⟩ :: (G ++ C) } : Link.Piece) ∈ L.pieces ∧
@@ -201,7 +201,7 @@ theorem global_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
-    {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) :
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
     ∃ p a, LabelRunIn L (symLabel (optsOf os u) g.name) g.size p ∧ p.foreign = false ∧ p.kind ≠ .text ∧
       symNat L (symLabel (optsOf os u) g.name) = some a ∧ p.base ≤ a ∧ (a - p.base) % 2 ^ Nat.log2 g.align = 0 := by
   obtain ⟨o, b, j, base, A, G, C, -, -, -, -, hmem, hG, hn, hal, -⟩ := global_run he hl hb hbs hL hu hg hi
@@ -242,13 +242,13 @@ theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
   obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj
-  let c := sctxOf (optsOf os u) fi fn (al fn)
+  let c := sctxOf (optsOf os u) (funcNames un) fi fn (al fn)
   let G := sized (prologue c.toFCtx fn.params ++ jumpTo (blockLabel (optsOf os u) fi fn.entry))
   let C := sized (blocksCode c 0 fn.blocks ++ trampsCode c 0 fn.blocks ++ [.label (endLabel (optsOf os u) fi)]) ++ post
-  have hdirs : o.sections[j].dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre) ++
-      ⟨.label (symLabel (optsOf os u) fn.name), 0⟩ :: (G ++ C) := by
+  have hdirs : o.sections[j].dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++
+      sized (aliasCode (optsOf os u) fi fn)) ++ ⟨.label (symLabel (optsOf os u) fn.name), 0⟩ :: (G ++ C) := by
     rw [hd, emitFunc_eq]
-    simp only [G, C, c, sized_append, List.append_assoc, List.cons_append, sized_cons]
+    simp only [G, C, c, entryLabels, sized_append, List.append_assoc, List.cons_append, sized_cons]
     rfl
   have hp : ({ foreign := false, kind := o.sections[j].kind, base, dirs := o.sections[j].dirs } : Link.Piece) ∈ L.pieces :=
     hmem

@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.CallCatchUp
 /-!
 # The own code of the overflow-checking builtins
 
-`StepParts.ovf`, at either flag, as `ovf_headsAt`.
+`StepPartsAt.ovf`, at either flag, as `ovf_headsAt`.
 
 * At the start (`OvfHeadAt.start`, the operands' code all run): C catches
   up on the operands (`MArgsAt.catchUp`). If they are not two integers and
@@ -29,7 +29,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 /-- The object of an overflow-checking builtin has an integer type other

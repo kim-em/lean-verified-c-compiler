@@ -37,7 +37,7 @@ builds, beyond `C.InitMem`.
 
 namespace VerifiedCC.Main
 
-open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Backend
+open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Backend
 
 /-- The premises of `bridge_init`: those of `RefinesStatement`
 (`LinkedFrom`, `C.Linked.WF`, the loader assumption) for the pipeline's

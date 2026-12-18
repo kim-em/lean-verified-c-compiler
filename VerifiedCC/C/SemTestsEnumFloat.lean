@@ -24,8 +24,8 @@ with `unsigned char`, an incomplete `enum F`, C23 `enum B : bool` and
   `benum_to_double`;
 * from it: `double_to_enum`, `negPoint9_to_enum`, `double_to_senum`,
   `double_to_penum`, `double_to_wenum`;
-* undefined (6.3.1.4p1: out of the compatible type's range, NaN, an
-  indeterminate value): `negOne_to_enum_ub`, `two32_to_enum_ub`,
+* undefined (6.3.1.4p1: out of the compatible type's range; 4p2: NaN;
+  an indeterminate value): `negOne_to_enum_ub`, `two32_to_enum_ub`,
   `nan_to_enum_ub`, `undef_to_enum_ub`, `two56_to_penum_ub`;
 * defined, so not undefined: `enum_to_double_not_ub`;
 * the activation's unit's table: `unit1_to_enum`, `unit1_to_enum_ub`;
@@ -41,7 +41,7 @@ with `unsigned char`, an incomplete `enum F`, C23 `enum B : bool` and
 
 namespace VerifiedCC.C.SemTestsEnumFloat
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -201,6 +201,7 @@ theorem flt_to_enum_no_step_in {X : Ctx} (hX : X.L.target = T) {k : ConvKind} {i
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => rw [hX] at hc; exact no_conv_to_enum hk hc
+  | convQualImplicit => rcases hk with h | h <;> cases h
   | convEnumFlt _ hs hc =>
     have e : enumFltConvTys (X.L.enums X.act.unit) (rv (.float .double)).ty.ty (qt (.enum i)).ty =
         some (.float .double, .int ek) := by
@@ -305,6 +306,10 @@ theorem incomplete_enum_stuck (m : Mem) :
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
+  | volObj ha => simp [accessed, cv] at ha
+  | volBitField ha => simp [bfAccessed, cv] at ha
+  | volVa ha => simp [vaAccessed, cv] at ha
+  | volAgg ha => simp [accessed, cv] at ha
 
 /-- `enum B : bool` from `double`: the conversion is `_Bool`'s, which
 `Conv` has by kind `toBool` only, not by `assign`, so it is outside the
@@ -325,6 +330,10 @@ theorem benum_from_double_stuck (m : Mem) :
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
+  | volObj ha => simp [accessed, cv] at ha
+  | volBitField ha => simp [bfAccessed, cv] at ha
+  | volVa ha => simp [vaAccessed, cv] at ha
+  | volAgg ha => simp [accessed, cv] at ha
 
 /-- A defined conversion is not undefined: `(double)e` for `e` holding
 `2` steps (`enum_to_double`), so `RedUB.enumFlt` does not apply. -/
@@ -338,6 +347,10 @@ theorem enum_to_double_not_ub (m : Mem) :
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
+  | volObj ha => simp [accessed, cv] at ha
+  | volBitField ha => simp [bfAccessed, cv] at ha
+  | volVa ha => simp [vaAccessed, cv] at ha
+  | volAgg ha => simp [accessed, cv] at ha
 
 /-- Only the kinds of `Conv`'s floating rules: a node tagged
 `pointerToInt` from `double` to `enum U` (which the frontend never
@@ -380,6 +393,10 @@ theorem enumFlt_ub_kinds (m : Mem) :
       simp [ConvInSlice, IsScalar])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
+  | volObj ha => simp [accessed, cv] at ha
+  | volBitField ha => simp [bfAccessed, cv] at ha
+  | volVa ha => simp [vaAccessed, cv] at ha
+  | volAgg ha => simp [accessed, cv] at ha
 
 /-! ### The activation's unit -/
 
@@ -493,9 +510,9 @@ theorem frontend_enum_cast_flag : True := by
 open Lean Elab Tactic in
 /-- The compatible integer types and completeness the frontend gives:
 `unsigned int` for nonnegative constants, `int` with a negative one,
-`unsigned char` for a packed enumeration, and an incomplete `enum F`
-(a GNU forward declaration, which GCC refuses to convert to) whose cast
-from `double` the frontend accepts; in C23, `enum B : bool` and `enum W
+`unsigned char` for a packed enumeration; a cast to an incomplete `enum F`
+(a GNU forward declaration) the frontend refuses, as GCC does
+(`conv.incomplete`, lean-c-frontend 1fc0531, #176); in C23, `enum B : bool` and `enum W
 : __int128` with those compatible types, a `double` returned from an
 `enum B` function converted by `assign` (not `toBool`:
 `benum_from_double_stuck`). -/
@@ -509,15 +526,16 @@ theorem frontend_enum_compat : True := by
     check "enum U { A, B }; double f(enum U e) { return e; }" [(.uint, true)]
     check "enum S { M = -1, N }; double f(enum S e) { return e; }" [(.int, true)]
     check "enum __attribute__((packed)) P { PA }; enum P f(double d) { return d; }" [(.uchar, true)]
-    check "enum F; double f(double d) { return (enum F)d; }" [(.uint, false)]
-    -- Completed after the cast: GCC refuses the cast, the frontend records
-    -- `F` as complete (docs/C-SEMANTICS.md, *Known imprecisions*;
-    -- kim-em/lean-c-frontend#176).
-    check "enum F; double f(double d) { return (enum F)d; } enum F { A };" [(.uint, true)]
+    let rejects (src : String) : TacticM Unit :=
+      match SemTestsSmallGapsFrontend.parse "" src with
+      | .ok _ => throwError m!"accepted {src}"
+      | .error e => unless e.contains "conv.incomplete" do throwError m!"rejected {src} without conv.incomplete: {e}"
+    rejects "enum F; double f(double d) { return (enum F)d; }"
+    -- Completed after the cast: refused too, as GCC does.
+    rejects "enum F; double f(double d) { return (enum F)d; } enum F { A };"
     check "enum B : bool { BF, BT }; enum B f(double d) { return d; }" [(.bool, true)] "c23"
     expectConv "enum B : bool { BF, BT }; enum B f(double d) { return d; }" .assign (.float .double) (.enum 0) "c23"
     check "enum W : __int128 { X }; enum W f(double d) { return d; }" [(.int128, true)] "c23"
-    expectConv "enum F; double f(double d) { return (enum F)d; }" .assign (.enum 0) (.float .double)
   trivial
 
 end VerifiedCC.C.SemTestsEnumFloat

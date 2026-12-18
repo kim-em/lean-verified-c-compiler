@@ -243,7 +243,7 @@ decreasing_by unfold guardSize at *; omega
 call in returns to foreign code. -/
 theorem placed_func_runnable {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func}
     {ctl : List Open.Ctl} (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f) (henv : EnvForeign E.I ctl) :
-    ORunnable E.I ctl (E.pl.entry u fi) (sized (emitFunc (E.opts u) fi f (E.al f))) := by
+    ORunnable E.I ctl (E.pl.entry u fi) (sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f))) := by
   intro m c hm hc
   rcases hP.kinds u un fi f hu hf m c hc with ⟨i, hdc⟩ | hz
   · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf m c hc i hdc
@@ -262,25 +262,25 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
   refine .inr (evI_fault_of_oreach (n := (grow ((Frame.ofFunc f (E.al f)).size - 8)).length) ?_)
   have hpl := hP.func u un fi f hu hf
   have hrun := placed_func_runnable hP hu hf henv
-  have hcode : sized (emitFunc (E.opts u) fi f (E.al f)) =
-      ⟨.label (symLabel (E.opts u) f.name), 0⟩ ::
+  have hcode : sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)) =
+      sized (entryLabels (E.opts u) fi f) ++
         (sized (grow ((Frame.ofFunc f (E.al f)).size - 8)) ++
-          sized ((sctxOf (E.opts u) fi f (E.al f)).fr.saves.flatMap
-              (fun (r, o) => stRsp ((sctxOf (E.opts u) fi f (E.al f)).fr.rspOff o) r) ++
+          sized ((sctxOf (E.opts u) (E.fns u) fi f (E.al f)).fr.saves.flatMap
+              (fun (r, o) => stRsp ((sctxOf (E.opts u) (E.fns u) fi f (E.al f)).fr.rspOff o) r) ++
             (f.params.zip argRegs).flatMap (fun ((w, v), r) =>
-              movReg .rax r :: zext w .rax ++ (sctxOf (E.opts u) fi f (E.al f)).toFCtx.stV v .rax) ++
+              movReg .rax r :: zext w .rax ++ (sctxOf (E.opts u) (E.fns u) fi f (E.al f)).toFCtx.stV v .rax) ++
             jumpTo (blockLabel (E.opts u) fi f.entry) ++
-            blocksCode (sctxOf (E.opts u) fi f (E.al f)) 0 f.blocks ++
-            trampsCode (sctxOf (E.opts u) fi f (E.al f)) 0 f.blocks ++ [.label (endLabel (E.opts u) fi)])) := by
+            blocksCode (sctxOf (E.opts u) (E.fns u) fi f (E.al f)) 0 f.blocks ++
+            trampsCode (sctxOf (E.opts u) (E.fns u) fi f (E.al f)) 0 f.blocks ++ [.label (endLabel (E.opts u) fi)])) := by
     rw [emitFunc_eq]
     simp only [prologue, sized, List.map_append, List.map_cons, List.map_nil, List.append_assoc, List.cons_append,
       List.nil_append]
     rfl
   rw [hcode] at hpl hrun
-  obtain ⟨hc0, hpl1⟩ := hpl.cons
-  have hrun1 := hrun.cons.2
-  have hpc1 : s.pc = E.I.base.exe.addrOf (E.pl.entry u fi + 1) := by
-    rw [← addrOf_succ_eq hc0, hpc]; simp; rfl
+  obtain ⟨hpl0, hpl1⟩ := hpl.append
+  have hrun1 := hrun.append.2
+  have hpc1 : s.pc = E.I.base.exe.addrOf (E.pl.entry u fi + (sized (entryLabels (E.opts u) fi f)).length) := by
+    rw [entryLabels_addr hpl0, hpc]; rfl
   have h16 := size_ge16 f (E.al f)
   exact grow_fault hP.good hGB _ _ _ s hpl1 hrun1 hpc1 hi.1 (by omega) (by omega) (by omega)
 
@@ -442,10 +442,6 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   subst hsp
   cases hst with
   | @callIn _ _ _ e pc _ M' h' d' ra he hpc hlen henv h16 hlo hbnd hfr hra hdm hdf =>
-  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
-  case inr =>
-    exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad (.inl hbad)), trivial⟩
-  obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   obtain ⟨u, un, fn, hfind, hu, hfm, haddr, hargs, hret⟩ := hEI.entry e he
   have hpcE : pc = E.addr (E.pl.entry u (un.funcs.idxOf fn)) := Option.some.inj (hpc.symm.trans haddr)
   have hfind := hfind pc hpc
@@ -470,6 +466,11 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rw [List.map_map]; rfl, Open.argVals_int]; rfl
   rw [hvals]
   have hfit := argsFit_entry fn.params _ hlen'
+  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+  case inr =>
+    exact ⟨.envWrong, plus_one (L := E.src) (l := some _)
+      (Mx.Step.envBad ⟨.inr ⟨u, fn, hfind, Mx.argsShape_of_argsFit hfit⟩, .inl hbad⟩), trivial⟩
+  obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   have henvsp : Mx.EnvSP E.FL stk (Open.bound E.I ctl) (r + 8) :=
     ⟨by omega, by omega, by rw [pend_envTop hpend]; exact hbnd⟩
   have hsz : (frameOf fn (E.al fn)).size = (Frame.ofFunc fn (E.al fn)).size := rfl
