@@ -210,8 +210,10 @@ driver's own, so the write could not be kept private; given directly, the
 same options work, `-MF`, `-MT`, `-MQ`, `-MP` and `-MG` only in a
 dependency mode (`-M`, `-MM`, `-MD`, `-MMD`; `-MG` with `-M` or `-MM`), as
 GCC's preprocessor requires when no dependency variable (refused above)
-supplies a mode; `-MG` needs `-M` or `-MM` even then. A plan (`-###`),
-which preprocesses nothing, is not refused, as GCC's is not. When the dependency file has
+supplies a mode; `-MG` needs `-M` or `-MM` even then. A plan (`-###`) of
+`-c`, `-S` or a link, which preprocesses nothing, is not refused, as
+GCC's is not (a syntax check, `-fsyntax-only` without `-M` or `-MM`,
+refuses these options and `-MD`/`-MMD`, a plan included). When the dependency file has
 the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file; `-MF -` is standard output, never a file named
 `-`. The names are compared lexically when
@@ -1110,7 +1112,8 @@ beginning with `~` read any other way (literally, as `execvp` does, or
 bash's `~+`), an absolute path whose meaning depends on the current
 directory (`/proc/self/cwd`, or a link into it), a candidate that fails
 with an error other than not being there (a symbolic-link loop), which
-the launcher would stop at and the replay passes over, a wrapper that
+the launcher would stop at and the replay passes over (a file it may
+not execute, `EACCES`, both pass over), a wrapper that
 chooses its toolchain by the directory of its own `$0`, and a `PATH`
 that grows past the system's limits once made absolute. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
 its own headers) or `TZDIR` (the time zone database of `__DATE__` and
@@ -1140,12 +1143,13 @@ is.
   (or that of the `SOURCE_DATE_EPOCH` in effect), and a unit whose
   assembly then hashes differently from its record's fails this way (a refusal,
   never an unchecked image; #385). The standalone `--check-image` of a
-  recorded image has the same limit: a changed assembly hash is this
-  stale-record refusal, and a matching one lets the other checks
-  proceed. One `SOURCE_DATE_EPOCH` (digits only, a Unix time GCC
+  recorded image, when it replays the image's records (not under
+  `--loader-only`, nor with the units given by `--unit` or `--c-unit`),
+  has the same limit: a changed assembly hash is this stale-record
+  refusal, and a matching one lets the other checks proceed. One `SOURCE_DATE_EPOCH` (digits only, a Unix time GCC
   accepts: a sign, which GCC takes and the replay's built-in preprocessor
   does not, can itself make the two disagree) in effect at the unit's
-  compilation, the link and any `--check-image` makes those expansions
+  compilation, the link and any replaying `--check-image` makes those expansions
   reproducible (a rebuild alone can fail again a second later);
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous;

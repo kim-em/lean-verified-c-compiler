@@ -257,8 +257,10 @@ def replayCppScript (cc : String) (path : Option String := none) : String :=
 /-- The caller's `PATH`, each relative entry (an empty one, the current
 directory, too) made absolute against `base`, the caller's directory or
 an alias of it, which has no `:` (`callerPathAbs` makes sure). An entry
-beginning with `~` is kept: bash reads it as the home directory's, from
-any directory, where a prefix would change it (#442's eighth review). -/
+beginning with `~` is kept: bash reads `~/bin` as the home directory's,
+from any directory, where a prefix would change it (#442's eighth
+review; its other forms, `~+` and `~-`, are among the documented limits,
+docs/DRIVER.md). -/
 def absPathEntries (path : String) (base : String) : String :=
   ":".intercalate (path.splitOn ":" |>.map fun d =>
     if d.startsWith "/" || d.startsWith "~" then d
