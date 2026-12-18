@@ -3239,6 +3239,127 @@ and its call reaches the compiled `main` of the checked model, so a
 (a link with the C library) is not checked this way.
 
 
+### Call frame information (issue #247, ledger 63:a)
+
+The verified backend writes CFI directives (`.cfi_startproc`,
+`.cfi_def_cfa_offset`, `.cfi_offset`, `.cfi_restore`,
+`.cfi_remember_state`, `.cfi_restore_state`, `.cfi_endproc`; absolute
+forms only) into each function's `.text` items
+(`Backend/X64/Emit.lean`, *Call frame information*, `funcItems`), and
+GNU `as` builds the unit's `.eh_frame` from them: one FDE for each
+function with CFI, referring to a CIE it may share with the others, with
+relocations against `.text`. These unwind tables are
+**emitted but not verified**:
+
+- **What the proofs say.** Nothing about the rows. The object model
+  passes over CFI directives (`itemsModel`, *Object.Models* above), so
+  every statement about the compiled code is the same with or without
+  them. `Emit.total` covers them only as far as the asm library's checker
+  goes, and a little further (`CheckOk`'s `CfiOk` and `cfiNested`,
+  `Proof/Emit/TotalOk.lean`): the operands are in range, every procedure
+  is closed, no `.cfi_restore_state` lacks its `.cfi_remember_state`,
+  and (stricter than the checker, which does not ask it) each
+  procedure's remembered states are all restored before its
+  `.cfi_endproc`. The CFA and register-recovery rules the rows state
+  are unverified. That the rows describe the frames (the CFA is the
+  frame base, at offset 8 at the entry and `size` after the prologue's
+  last `sub rsp`; each saved register is at its save slot from its store
+  until its reload in an epilogue; the body's rows hold again after each
+  epilogue's `ret`) is not proved; tests/run.sh's `unwind` area checks it
+  against gcc's backtrace on one program at each optimisation level, at
+  call sites (the rows an unwinder reads in a caller's frame), one of
+  them after an epilogue in address order: that each step of the walk
+  reaches the caller's function (the FDE region each recovered return
+  address lies in), so the CFA rules at those calls; it does not compare
+  the exact return addresses, nor check the recovered values of the
+  saved registers, nor the rows between a prologue's or an epilogue's
+  instructions.
+- **What trusts them.** Only unwinders, at run time, in a link that
+  lets them find the FDEs (the linker's `.eh_frame_hdr` and its
+  `PT_GNU_EH_FRAME`, which `ld` makes when asked with `--eh-frame-hdr`:
+  GCC's driver, and so lean-cc's link through it, asks for every link
+  but a plain `-static` one (including the freestanding links to which
+  lean-cc adds `-static`); a direct `ld` call must ask itself for
+  header-based discovery; without the
+  header and without frame registration libgcc finds no FDE, though a
+  debugger may still read `.eh_frame` from the file): `_Unwind_Backtrace`
+  and other backtraces (a debugger's, a profiler's), C++ exceptions and
+  `pthread_exit`'s forced unwind passing through compiled frames to the
+  foreign frames below them, and `-fexceptions` code generally. None of
+  these is a behaviour of the C or target model. A C++ exception thrown
+  through compiled frames leaves them without their epilogues, a
+  control transfer outside the modelled calls and returns (*Not
+  modelled* above, as `longjmp`), so a program that does it is outside
+  the theorem; the tables only make it go where gcc's would. The C and
+  target execution rules do not consult the rows, but a program that
+  unwinds can observe them (the `unwind` area's prints different output
+  without them).
+- **In the loaded image.** The contents of `.eh_frame` (and of the
+  linker's `.eh_frame_hdr`) are not modelled. The linked-image check
+  reads these sections as it reads any allocated section of foreign
+  bytes: their address ranges are opaque foreign pieces
+  (`ImageCheck.foreignPieces`), placed, mapped and laid out by the same
+  rules (a read-only one counts in the `.rodata` hull), whoever
+  contributed them, our own objects included (whose `.eh_frame` the
+  assembler wrote with input relocations against `.text`, which the link
+  applies, and may retain), in non-PIE, PIE and Lake links alike. Those
+  relocations are 32-bit PC-relative (`R_X86_64_PC32`, whose value
+  `S + A - P` must lie in `[-2^31, 2^31)`), so a link that places a
+  function more than about 2 GiB from the `.eh_frame` field that refers
+  to it (a custom linker script) fails in `ld` with a relocation
+  overflow, as it does for gcc's objects. It does not
+  interpret the FDEs, and no compiled code reads them; their consumers
+  are unwinders (and tools that inspect the ELF).
+- **Not every function gets CFI.** A function whose frame's CFA offset
+  would be `2 ^ 31` or more (the asm library checker's `badCfiOffset`
+  limit), or whose code might be `2 ^ 31` bytes or more (15 bytes per
+  directive; a bound of this backend's own, so that the FDE's signed
+  32-bit address range covers the function), gets none, so an unwinder
+  is no longer guaranteed to pass its frame (libgcc's stops there, as the
+  `unwind` area's control without CFI shows; a debugger may still
+  analyse the prologue). This is an approved narrowing (decisions ledger 97); the `unwind` area covers a frame on each side of the
+  frame bound, and `cfiFitsN`'s guards in `VerifiedCC/Proof/Emit/Tests.lean`
+  both exact cutoffs.
+- **Separate links.** An object lean-cc compiled from source before CFI
+  was emitted, whose unit record has this lean-cc's format, records the
+  hash of its assembly then. When a checked link or `--check-image`
+  replays its unit with the inputs it records, and the replay's assembly
+  hashes differently (the unit's assembly differs when it has a function
+  that now gets CFI), record-based verification fails as stale: a checked link
+  publishes no image, a standalone `--check-image` fails, and the
+  message asks for the object to be rebuilt. For a unit with no such
+  function (data only, or only functions past the limits) the CFI change
+  itself leaves the printed assembly unchanged; replay's other
+  requirements still apply (a unit whose output depends on something
+  the record does not hold, such as `__TIME__`, can be stale anyway). An object
+  whose record has an older format never reaches that comparison: it
+  is refused by its format, CFI or not. A frozen unit's object
+  (`--compile-frozen`) is not replayed from source
+  (`UnitRecord.frozenRefusal`): the checked link replays it from the
+  AST record given with `-fvcc-frozen-record=` (`--check-image`, with
+  `--ast-record=`). An AST record is refused unless it names this
+  lean-cc's version (`AstRecord.checkParsed`); one that passes is
+  replayed, and the replay must print the assembly whose SHA-256 the
+  record names (`object.asmSha256`, `AstRecord.checkFrozen`); the object
+  is then accepted only if the replay gives exactly the note it carries
+  (its tag, assembly hash, PIE level, namespace, logical root and path;
+  `Driver/Main.lean`; docs/DRIVER.md, *Frozen units*). A frozen object
+  and its AST record from before CFI that still get that far fail at the
+  record's own assembly digest when the unit has a function within the
+  limits: its replay now prints CFI, and the check fails with the
+  record's message that its unit compiles to other assembly than the
+  record names. A new record given with the old object passes its own
+  assembly-digest check, and when its replay's assembly hashes
+  differently from the old note's it binds no note, so the link is
+  refused all the same. Either way the unit must be compiled frozen
+  again, its object and its AST record together. A unit with no such
+  function prints the same assembly and gives the same note.
+- **Always on**, for every function within the bounds above. The driver
+  accepts `-funwind-tables`, `-fasynchronous-unwind-tables` and
+  `-fexceptions` (carried out), and `-fno-unwind-tables` with
+  `-fno-asynchronous-unwind-tables`, under which the tables are emitted
+  all the same (docs/DRIVER.md).
+
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 
 - **Exhaustion is a behaviour only when witnessed.** The only permitted
