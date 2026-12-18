@@ -63,8 +63,8 @@ used.
   maps: they are not part of the program and are left out, as is a
   dynamically linked file's read-only dynamic-linking metadata
   (`dynMeta`); so is lld's zero-filled `.relro_padding` at the end of
-  `PT_GNU_RELRO`, under the conditions of `relroPadding` (out of the
-  section view, not unmapped);
+  `PT_GNU_RELRO`, under the conditions of `relroPadding` and in a
+  non-executable load segment (out of the section view, not unmapped);
 * the symbols: see `rawSymbols`, `dynDefSymbols` and `pltSymbols`;
   a symbol's section index names a section, or is `SHN_ABS`;
 * the program-header table is one Linux loads: one to 73 entries (at

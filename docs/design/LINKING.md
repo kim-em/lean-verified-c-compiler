@@ -319,7 +319,8 @@ review).
   writes or executes them (`X64.Fetch` and the permissions refuse);
 * lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO` is left
   out of the section view, only under the conditions of
-  `Elf.File.relroPadding`, so that no piece of the model is there; what
+  `Elf.File.relroPadding` and in a non-executable load segment, so that
+  no piece of the model is there; what
   is trusted of its memory is in docs/TRUST.md, *lld's `.relro_padding`*;
 * each symbol name once.
 

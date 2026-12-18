@@ -95,8 +95,8 @@ section-name table, a symbol table with a local and two global symbols.
   symbol of either table in it by address or section index, ending where
   `PT_GNU_RELRO` ends; and when its segment is executable) and
   `relro_padding_read_first` (a section meeting them is still refused
-  for an overlap, a missing permission, no loading segment, or file
-  contents).
+  for an overlap, a missing permission, no loading segment, or a range in
+  its segment's file-backed part).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -2625,15 +2625,16 @@ none when not `padSeg`), with `PT_GNU_RELRO` from `0x402000` to
 `relroEnd`, then `.data` (8 bytes) in segment 1. `pad` varies the padding
 section; `syms` and `dsyms` are the symbol tables after entry 0. -/
 def rpF (pad : Elf.Section := rpSec) (syms dsyms : List Elf.Symbol := []) (relroEnd : Nat := 0x403000)
-    (gotSize : Nat := 0x20) (padSeg : Bool := true) (padFlags : Nat := 6) (padFilesz : Nat := 0) : Elf.File :=
+    (gotSize : Nat := 0x20) (padSeg : Bool := true) (padFlags : Nat := 6) (padFilesz : Nat := 0)
+    (relro : Bool := true) : Elf.File :=
   let y0 : Elf.Symbol := { index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 }
   { bytes := ⟨(List.replicate 0x2008 (0 : UInt8)).toArray⟩
     header := { type := 2, entry := 0, phoff := 0, shoff := 0, phnum := 0, shnum := 4, shstrndx := 0 }
     segments :=
       [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0x1000, vaddr := 0x402000, filesz := 0x20, memsz := 0x20, align := 0x1000 },
        { index := 1, type := Elf.PT_LOAD, flags := 6, offset := 0x2000, vaddr := 0x403000, filesz := 8, memsz := 8, align := 0x1000 },
-       { index := 2, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x1000, vaddr := 0x402000, filesz := 0x20,
-         memsz := relroEnd - 0x402000, align := 1 }] ++
+       { index := 2, type := if relro then Elf.PT_GNU_RELRO else Elf.PT_GNU_STACK, flags := 4, offset := 0x1000,
+         vaddr := 0x402000, filesz := 0x20, memsz := relroEnd - 0x402000, align := 1 }] ++
       (if padSeg then [rpLoad padFlags padFilesz] else [])
     sections := [ImageTests.sec0,
       { index := 1, name := ".got", type := 1, flags := 3, addr := 0x402000, offset := 0x1000, size := gotSize, link := 0, info := 0, entsize := 0 },
@@ -2654,8 +2655,8 @@ def rpErr (f : Elf.File) : Option Elf.Error :=
 
 /-- The symbol `name`, entry `index` of its table, at `value` in section
 `shndx`, of type `type` (an object by default). -/
-def rpSym (index : Nat) (name : String) (value shndx : Nat) (type : Nat := 1) : Elf.Symbol :=
-  { index, name, value, size := 0, bind := 1, type, shndx }
+def rpSym (index : Nat) (name : String) (value shndx : Nat) (type : Nat := 1) (bind : Nat := 1) : Elf.Symbol :=
+  { index, name, value, size := 0, bind, type, shndx }
 
 theorem relro_padding_out : True := by
   run_tac expectEq ((rpF).relroPadding rpSec) true
@@ -2683,8 +2684,18 @@ theorem relro_padding_kept : True := by
   run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "c" 0x402fff 1]))) rpKept
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "e" 0x403000 2]))) rpKept
   run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "f" 0x403000 2]))) rpKept
-  -- Not ending where `PT_GNU_RELRO` ends.
+  -- Local symbols too: a section symbol naming it, and an ordinary
+  -- local one at an address in it; and a thread-local symbol naming it
+  -- by index, whatever its value.
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "" 0x402020 2 (type := 3) (bind := 0)]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "l" 0x402100 1 (bind := 0)]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "t" 0x10 2 (type := Elf.STT_TLS)]))) rpKept
+  -- Not ending where `PT_GNU_RELRO` ends: before it, or past it in the
+  -- same page (no rounding), or with no `PT_GNU_RELRO` at all (the
+  -- padding's own `PT_LOAD` still ends with it).
   run_tac expectEq (rpNames (rpF (relroEnd := 0x402020))) rpKept
+  run_tac expectEq (rpNames (rpF (relroEnd := 0x403010))) rpKept
+  run_tac expectEq (rpNames (rpF (relro := false))) rpKept
   run_tac expectEq (rpNames (rpF { rpSec with size := 0xfd0 })) rpKept
   -- In an executable segment: kept, so that the writable-and-executable
   -- check sees it.

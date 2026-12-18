@@ -2076,16 +2076,19 @@ is kept when its segment is executable, so that the
 writable-and-executable check still sees it.
 
 Left out, it is no piece of the model: nothing of ours is placed there.
-Its bytes are still mapped writable memory until the dynamic loader, if
-there is one, makes the pages of `PT_GNU_RELRO` that its rounding to the
-system page covers read-only, which can be none of the padding (with
-`-z common-page-size` below the system page) and, in a freestanding
-link with no `PT_INTERP`, is nothing (startup there is the
-environment's, C17 5.1.2.1p1). What is trusted is that the section is
+Its bytes are still mapped writable memory until something makes the
+pages of `PT_GNU_RELRO` read-only. With a dynamic loader, that is the
+pages its rounding to the system page covers, which can be none of the
+padding (with `-z common-page-size` below the system page). An
+executable with no `PT_INTERP` relies on the premise of *The dynamic
+loader* above: its startup code is trusted not to apply RELRO
+(`relroRanges` gives none there); `ld.so` still applies it to an
+`ET_DYN` file it loads without one. What is trusted is that the section is
 lld's padding: no part of the program, which no code of the link
 addresses. A section failing any condition is left to the reader's
-ordinary rules; as lld writes it, a writable `SHT_NOBITS` section below
-`.data`, the model's layout then refuses it. `Target/ElfTests.lean`
+ordinary rules; as lld writes it, a writable `SHT_NOBITS` section, the
+model's layout then refuses it when a nonempty writable file-backed
+section (`.data`) follows it. `Target/ElfTests.lean`
 (`relro_padding_out`, `relro_padding_kept`, `relro_padding_read_first`)
 tests which files keep it in the section view and which are refused, and
 docs/design/MUTATIONS.md lists one mutant per condition.

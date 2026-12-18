@@ -6195,8 +6195,9 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 The ELF reader leaves lld's zero-filled padding at the end of
 `PT_GNU_RELRO` out of the section view only under all of
 `Elf.File.relroPadding`'s conditions (docs/TRUST.md); one mutant drops
-each, one reads a thread-local symbol's offset as an address, and one
-drops the padding from an executable segment.
+each (the fourth twice: the end, and that the segment is
+`PT_GNU_RELRO`), one reads a thread-local symbol's offset as an address,
+and one drops the padding from an executable segment.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6206,6 +6207,7 @@ drops the padding from an executable segment.
 | `elf-relro-pad-sym-addr` | Elf | File.relroPadding: a symbol whose address is in the section does not keep it | ElfTests `relro_padding_kept` | not measured |
 | `elf-relro-pad-sym-index` | Elf | File.relroPadding: a symbol of the section's index (at another address) does not keep it | ElfTests `relro_padding_kept` | not measured |
 | `elf-relro-pad-dynsym` | Elf | File.relroPadding: the dynamic symbol table's parsed entries are not consulted, so a dynamic symbol in the section does not keep it | ElfTests `relro_padding_kept` | not measured |
-| `elf-relro-pad-end` | Elf | File.relroPadding: the section need not end where PT_GNU_RELRO ends | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-end` | Elf | File.relroPadding: the section need not end where PT_GNU_RELRO ends (any PT_GNU_RELRO header suffices) | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-relro-type` | Elf | File.relroPadding: the end of any segment counts, not only PT_GNU_RELRO's, so the padding's own PT_LOAD ending with it suffices | ElfTests `relro_padding_kept` | not measured |
 | `elf-relro-pad-tls` | Elf | File.relroPadding: a thread-local symbol's value, an offset in the TLS block, is read as an address, so it keeps the padding | ElfTests `relro_padding_out` | not measured |
 | `elf-relro-pad-exec` | Elf | rawSections: the padding is left out even in an executable segment, so the writable-and-executable check does not see it | ElfTests `relro_padding_kept` | not measured |
