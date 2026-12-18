@@ -174,8 +174,9 @@ under the context's assignment. -/
 def ectxOf (E : ECtx) (u fi : Nat) (f : Mx.Func) : SCtx := sctxOf (E.opts u) (E.fns u) fi f (E.al f)
 
 /-- The code of a call before its result's store (`callRet`): the
-argument moves, `%al := 0` (`alZero`) and the `call` (for an indirect
-call, the target into `r10` first). Empty for other instructions. -/
+argument moves, for an indirect call the target into `r10`, then
+`%al := 0` (`alZero`) and the `call`, in that order. Empty for other
+instructions. -/
 def callPre (c : SCtx) : Mx.Instr → Code
   | .call f args _ => argMoves c.toFCtx args ++ [alZero, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)]
   | .callInd g args _ =>

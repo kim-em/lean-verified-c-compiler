@@ -65,9 +65,10 @@ end AlZero
 with `rax = 0`, as `alZero` leaves it at every `call` the emitter makes
 (`CallState.al` records it at the call instruction, for both
 `simAt_call_body` and `simAt_callInd_body`, and `CallState.al_pushed`
-gives this at the callee's entry), the low 8 bits of `rax` are `0`, so `%al`
-bounds the vector registers of any argument list of the slice (none) and
-is at most 8. -/
+gives this at the linked call target, which for an import can be a PLT
+entry), the low 8 bits of `rax` are `0`, so `%al = 0`
+is an upper bound on the vector registers of any argument list of the
+slice (none), at most 8, and satisfies `Abi.AlOk` there. -/
 theorem al_zero_of_rax {d : MachineData} (h : d.regs.get64 .rax = 0) :
     (d.regs.rax.toBitVec.setWidth 8).toNat = 0 := by
   have h' : d.regs.rax.toBitVec = 0 := h
@@ -879,13 +880,15 @@ structure CallState (E : ECtx) (h : Open.Heap) (a : Mx.Act) (stk : List Mx.Frame
   low : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)
   /-- `rax` is `0`: `alZero` runs after the argument moves (and the
   target's load), so `%al` is `0` at the call instruction
-  (`al_zero_of_rax hst.al`) and at the callee's entry, after the push
-  (`hst.al_pushed`). -/
+  (`al_zero_of_rax hst.al`) and at the linked call target, after the
+  push (`hst.al_pushed`). -/
   al : d.regs.get64 .rax = 0
 
-/-- **`%al` at the callee's entry**: the push of the return address
-leaves `rax`, so at a call's target (the external function's entry, for
-a call out) the low 8 bits of `rax` are `0`, as `Abi.AlOk` asks. -/
+/-- **`%al` at the call target**: the push of the return address
+leaves `rax`, so in the state after it, at the linked call target (for a
+call out the import's address, which can be a PLT entry), the low 8 bits
+of `rax` are `0`, which satisfies `Abi.AlOk` for the slice's
+INTEGER-only argument lists (`alOk_of_al_zero`). -/
 theorem CallState.al_pushed {E : ECtx} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     {m : Mx.FMem} {args : List Mx.Arg} {d : MachineData} (hst : CallState E h a stk ctl m args d) (v : BitVec 64) :
     ((pushed d v).regs.rax.toBitVec.setWidth 8).toNat = 0 :=

@@ -655,7 +655,8 @@ theorem al_before : (R3.rax.toBitVec.setWidth 8).toNat = 0xab := by decide
 
 /-- **`%al` at `g`'s entry**: from `R3` (`%al = 0xab`, upper bits set),
 `xor eax, eax` and the push of `call g` reach `g` with the low 8 bits
-of `rax` `0` (`Abi.AlOk`), and all of `rax` `0`. -/
+of `rax` `0`, which satisfies `Abi.AlOk` for `g`'s empty argument list,
+and all of `rax` `0`. -/
 theorem cc_al_at_g {s : MachineState} (hs : Is R3 ccMem (TI.base.exe.addrOf 10) s) :
     ∃ s', Open.Step TI (.run s ctl0 []) none (.run s' ctl0 []) ∧
       Open.Step TI (.run s' ctl0 []) none (.run ⟨pushed s'.data raG, Int64.ofNat 0x401030⟩ ctl0 []) ∧

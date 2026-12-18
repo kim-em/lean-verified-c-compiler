@@ -45,8 +45,8 @@ semantics treats it as reserved).
   bits of their widths zero-extended.
 * Epilogue: the restores, `add rsp, size - 8` in steps below `2^31`,
   `ret`.
-* Call: each argument's 64 bits into its register, extended from its
-  width (`argExt`), for a call through a register the target into `r10`,
+* Call: each argument's 64 bits into its register, an 8- or 16-bit one
+  then extended to 32 bits by its signedness (`argExt`), for a call through a register the target into `r10`,
   `%al := 0` (`alZero`), `call f`, the result from `rax`, zero-extended
   from its width, into its home. Before the call only caller-saved
   registers are written, so the callee-saved ones survive the callee
