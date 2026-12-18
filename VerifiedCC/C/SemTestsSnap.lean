@@ -228,8 +228,8 @@ theorem snapOK_elsewhere_any : mD.SnapOK snapD' := by
 
 /-! ## A read-only foreign object -/
 
-/-- A shared `const` object of the environment (`extern const unsigned
-char k = 9;` defined outside the units), at 64. -/
+/-- A shared `const` object of the environment (`const unsigned char
+k = 9;` defined in a foreign component, outside the units), at 64. -/
 def kBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 9, alive := true, addr := some 64, exposed := true,
     born := 0, died := none, volatile := [], shared := true, kind := .object false, owner := .env }
