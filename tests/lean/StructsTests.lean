@@ -1012,7 +1012,7 @@ def ptrQ : QualType := .mk (.pointer intTy) {} none
 def pickFn : QualType := .mk (.function (.mk ptrQ [] false true)) {} none
 def pickE : Expr :=
   .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "pick")) pickFn .lvalue pos0) false false)
-      (.mk (.pointer pickFn) {} none) .rvalue pos0) #[] (.mk ptrQ [] false true)) ptrQ .rvalue pos0
+      (.mk (.pointer pickFn) {} none) .rvalue pos0) #[] (.mk ptrQ [] false true) false) ptrQ .rvalue pos0
 def starPick : Expr := .mk (.deref pickE false) intTy .lvalue pos0
 def xG : Expr := .mk (.var (.global "x")) intTy .lvalue pos0
 def pG : Expr := .mk (.var (.global "p")) ptrQ .lvalue pos0
@@ -1027,7 +1027,7 @@ def hFn : QualType := .mk (.function (.mk intTy [intTy] false true)) {} none
 /-- `h(a)`, with `int h(int)`. -/
 def callOf (a : Expr) : Expr :=
   .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "h")) hFn .lvalue pos0) false false)
-      (.mk (.pointer hFn) {} none) .rvalue pos0) #[a] (.mk intTy [intTy] false true)) intTy .rvalue pos0
+      (.mk (.pointer hFn) {} none) .rvalue pos0) #[a] (.mk intTy [intTy] false true) false) intTy .rvalue pos0
 /-- `a + q` for an integer `a` and a pointer `q` (pointer arithmetic,
 C17 6.5.6p2). -/
 def addP (a q : Expr) : Expr := .mk (.ptrAdd q a 4 false) ptrQ .rvalue pos0

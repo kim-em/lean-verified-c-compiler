@@ -73,7 +73,7 @@ def scN (B : List String) : ExprNode → Bool
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b | .assign a b
   | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ => scE B a && scE B b
   | .cond c a b => scE B c && scE B a && scE B b
-  | .call f args _ => scE B f && scArgs B args
+  | .call f args _ _ => scE B f && scArgs B args
   | .builtin _ args _ _ => scArgs B args
   | _ => true
 

@@ -998,8 +998,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   restriction: docs/C-SEMANTICS.md, *Restrictions*), as is passing the
   missing value of a call (6.9.1p12), a variadic argument too, which no
   parameter binds. -/
-  | internal {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs} :
-      Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
+  | internal {e c k a stk m fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
       L.funDefIn u sym = some (d, body) → d.type.variadic = false →
@@ -1013,8 +1013,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   them initialises them, so the function first writes each of them,
   volatile writes with their events (`volEntry`, docs/C-SEMANTICS.md,
   *Volatile accesses*). -/
-  | internalVol {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs} :
-      Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
+  | internalVol {e c k a stk m fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
       L.funDefIn u sym = some (d, body) → d.type.variadic = false →
@@ -1043,8 +1043,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   `internalVol`). The layout is System V's, so the target must use it
   (`Target.vaList`; a call on another target is outside the domain,
   `VaCallOut`). -/
-  | internalVa {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz} :
-      Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
+  | internalVa {e c k a stk m fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
       L.funDefIn u sym = some (d, body) → d.type.variadic = true → (∀ c, d.type.ret.ty.nonAtomic ≠ .composite c) →
@@ -1080,8 +1080,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   everything reachable from them is shared (`ExposeClosure`), and the
   environment has control. The result must not be a `long double`: it
   would have no ABI value to return (`FltCallOut`). -/
-  | external {e c k a stk m fn args fty ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} :
-      Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
+  | external {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
@@ -1800,7 +1800,7 @@ inductive Step : State → Option Event → State → Prop
   p6, p9, 6.3.2.3p8; the library's clause for a contract's precondition;
   docs/C-SEMANTICS.md, *Restrictions*, 1), and for a read-modify-write in
   progress, `RExpr.rmwOpen`. -/
-  | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
+  | callUB {e fn args fty gen ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty gen) ty kids) r' e' →
       ¬ FltCallOut L E log a.unit m args fty kids → ¬ VaCallOut L a.unit m args fty kids →
       CallUBGuard L E log a.unit m args fty kids →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) → e.rmwOpen = false →

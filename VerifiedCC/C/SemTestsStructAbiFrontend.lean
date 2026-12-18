@@ -110,7 +110,7 @@ entry `i` of the call's value, no lvalue. -/
 def callerShape (i : Nat) (b : FunctionBody) : Option (List (List (Nat × Nat)) × Bool) :=
   match b.body with
   | .block _ ss => match ss.toList with
-    | [.init _ steps, .ret (some (.mk (.member (.mk (.call _ args _) ct .rvalue _) i' 1) xt .rvalue _))] =>
+    | [.init _ steps, .ret (some (.mk (.member (.mk (.call _ args _ _) ct .rvalue _) i' 1) xt .rvalue _))] =>
       (steps.toList.mapM storePath).map fun ps =>
         (ps, i' == i && isComp i ct && isInt xt && args.size == 1 && args.all (argShapeOf i))
     | _ => none
@@ -123,7 +123,7 @@ def wholeInitShape (i : Nat) (b : FunctionBody) : Bool :=
   match b.body with
   | .block _ ss => match ss.toList with
     | .init _ steps :: _ => match steps.toList with
-      | [.store path (.mk (.call _ _ _) vt .rvalue _)] => path.isEmpty && isComp i vt && wholeInit steps
+      | [.store path (.mk (.call _ _ _ _) vt .rvalue _)] => path.isEmpty && isComp i vt && wholeInit steps
       | _ => false
     | _ => false
   | _ => false
