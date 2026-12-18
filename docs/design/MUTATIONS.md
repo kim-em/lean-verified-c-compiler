@@ -179,7 +179,7 @@ the form and its line:
   `²'"'`) but an identifier's apostrophe before a string after an
   identifier (`get!'`, `f℀'`, `x'`), and the toggling cannot tell
   which, so a string may be misplaced;
-* a `/-`, `--`, `r#`, or an `r"` after no identifier character, inside
+* a `/-`, `--`, `r#`, a `'"'`, or an `r"` after no identifier character, inside
   the `{...}` of an interpolated string (opened by `s!"`, `m!"`, ...),
   as the toggling reads it (a conservative text trigger, best effort:
   #417 lists the interpolation forms it misses): there (`s!"{1 /- note "`) that text opens a
@@ -193,8 +193,9 @@ only spaces between the words, are commands and end the span. A
 clause `deriving C, ...` continues it in column 0 and is refused when
 indented, both as on main. The rule decides the `deriving` line only:
 the lines after it are judged by the rules above, as on main (so a
-class list continued on an indented line continues the span, and one
-continued in column 0, `deriving Repr,` then `BEq`, ends it there).
+class list continued on an indented line continues the span if that
+line passes the usual continuation checks, and one continued in
+column 0, `deriving Repr,` then `BEq`, ends it there).
 A column-0 identifier such as `deriving.x` or `deriving'` continues the
 span, as before; a non-ASCII character next to `deriving` or
 `deriving instance` (`deriving℀`, `derivingα`, `deriving§`,

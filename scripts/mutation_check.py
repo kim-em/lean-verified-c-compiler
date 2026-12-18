@@ -6258,8 +6258,8 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
     identifier ending in `r` before a string: either is refused);
     "charq", the index of each `'"'` whose reading (a character literal
     or an identifier's apostrophe before a string) is uncertain (after
-    anything but a space or one of `( [ { , ; = ⟨`); "interp", the index of each `/-`, `--`, `r#`, or `r"` after no
-    identifier character, inside an interpolated string (opened by
+    anything but a space or one of `( [ { , ; = ⟨`); "interp", the index
+    of each `/-`, `--`, `r#`, `'"'`, or `r"` after no identifier character, inside an interpolated string (opened by
     `name!"`: `s!"`, `m!"`, ...) within a `{...}` (text that, in an
     interpolation, opens a comment or a raw string). EV["brace"] carries
     across lines the open interpolated string's `{` depth (None for an
@@ -6274,7 +6274,7 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
                 i += 2
                 continue
             if ev is not None and ev.get("brace") and (
-                    line.startswith(("/-", "--", "r#"), i)
+                    line.startswith(("/-", "--", "r#"), i) or CHAR_QUOTE.match(line, i)
                     or (line.startswith('r"', i) and not (i and (line[i - 1].isalnum() or line[i - 1] in "_'.!?")))):
                 ev["interp"].append(i)
             if c == '"':
@@ -6389,9 +6389,9 @@ def refused_form(lines):
             return i + 1, (f"a `'\"'` after {l[j - 1]!r} (not a space or an opening bracket), which may "
                            f"be a character literal or an identifier's apostrophe before a string")
         if ev["interp"]:
-            return i + 1, ("a `/-`, `--`, `r\"` or `r#` inside an interpolated string's `{...}` (a "
-                           "conservative text trigger: there it may open a comment or raw string the "
-                           "quote toggling does not see)")
+            return i + 1, ("a `/-`, `--`, `r\"`, `r#` or `'\"'` inside an interpolated string's `{...}` "
+                           "(a conservative text trigger: there it may open a comment or a raw string, "
+                           "or hold a quote, that the quote toggling does not see)")
         live = ev["live"]
         if live and (d0 > 0 or s0):
             return i + 1, ("a block comment opened on a line that began inside a comment or string, "
@@ -6605,7 +6605,7 @@ def decl_span_lines(lines, name):
     try:
         main = ("span", _main_decl_span_lines(lines, name))
     except SpanError as e:
-        if "is declared more than once" in str(e):
+        if str(e).startswith(f"{name} is declared more than once (lines "):  # not quoted source text
             raise
         main = ("refused", e)
     murky, span = _head_span_lines(lines, name)  # raises SpanError when refused
@@ -6670,6 +6670,11 @@ def _head_span_lines(lines, name):
                 elif eff[:1] not in ("", " ", "\t") and not re.match(
                         r"deriving *(?:$|/-|--)|deriving +noncomputable(?![A-Za-z0-9_'!?.])|deriving +instance(?![A-Za-z0-9_])", tok):
                     pass  # a column-0 clause continues the span, as on main
+                elif re.match(r"deriving *(?:$|/-|--)|deriving +noncomputable *(?:$|/-|--)", tok):
+                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has a comment or a "
+                                    f"line break after a `deriving` keyword, so it is neither of the "
+                                    f"two command spellings nor a clause; cannot determine where "
+                                    f"{name} ends")
                 elif eff[:1] in (" ", "\t"):
                     raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} is an indented "
                                     f"`deriving` line other than `deriving instance` or `deriving "

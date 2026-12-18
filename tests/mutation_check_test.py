@@ -344,6 +344,22 @@ try:
     for pre in ("def t : Char :=", "def t : List Char := [' ',"):
         check(f"still: a `'\"'` after {pre[-1]!r} is a character literal, as on main",
               tryspan(pre + '\'"\'' + (']' if '[' in pre else '') + '\naxiom o : Nat\n') == (1, 2))
+    # Round 19: a `'"'` inside an interpolation; the duplicate referee.
+    for src, q in (('def t : String := s!"{\'"\'}" /- note\n-/ theorem u : True := trivial\ndef q : Char := \'"\'\naxiom o : Nat\n', 't'),
+                   ('def s : String := s!"{\'"\'}"\ndef t : Nat := 0 /- note\n-/ theorem u : True := trivial\ndef q : Char := \'"\'\naxiom o : Nat\n', 's')):
+        e = refusal(src, q)
+        check(f"a `'\"'` in an interpolation refuses the file at its line ({q})",
+              e is not None and e.startswith("line 1 has a `/-`, `--`, `r\"`, `r#` or `'\"'`"))
+    pre = "structure S where\n  x : Nat\n"
+    check("a line quoting 'is declared more than once' is no duplicate: the deriving command ends the span",
+          tryspan('def pick (_ : String) := Nat\ninductive S where\n  | a\ntheorem t : True := trivial\n'
+                  'deriving noncomputable instance Repr for\n  pick "is declared more than once"\n') == (4, 5))
+    check("a comment quoting 'is declared more than once' is no duplicate: the deriving command ends the span",
+          tryspan('def A := Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for\n'
+                  '  open Nat -- is declared more than once\n  in A\n') == (2, 3))
+    e = refusal(pre + 'theorem t : True := trivial\n  deriving /- c -/ instance Repr for S\naxiom o : Nat\n')
+    check("an indented `deriving` with a comment is refused as such, not as a clause",
+          e is not None and "has a comment or a line break after a `deriving` keyword" in e)
     # Round 14: a `'"'` after `!`, `?` or a non-ASCII symbol.
     for opener in ('"', 's!"{1} '):
         for ind in ("", "  "):
