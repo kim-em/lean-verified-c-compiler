@@ -628,22 +628,25 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         let ownerRecs ← UnitRecord.ownersRecords owners (!scannedRecs.isEmpty || !here.isEmpty)
         let recsOf : Std.HashMap String (List String) := ownerRecs.foldl (fun m (n, rs) => m.insert n rs) {}
         -- Each input section of unit records the map lists, one by one
-        -- (#467's eighth to tenth reviews): one of a file with records
-        -- that a linker script discarded (`/DISCARD/`) or placed in
-        -- another output section, where it is not read, is refused; and
+        -- (#467's eighth to tenth reviews): one a linker script discarded
+        -- (`/DISCARD/`) or placed in another output section, where it is
+        -- not read, is refused, whatever file it came from; and
         -- each one kept counts its file's records once, so a file the
         -- link included twice (directly and as a thin archive's member)
         -- counts twice.
         let mut expected : Std.HashMap String (Nat × String) := {}
         let mut placed : Std.HashSet String := {}
         for row in noteRows do
-          let rs := recsOf.getD row.owner []
-          if rs.isEmpty then continue
+          -- Only the shape the reader understands is accepted (#467's
+          -- checkpoint ruling): every input section of that name, of any
+          -- file, placed in the output section of that name.
           match row.out with
-          | none => die s!"lean-cc: {out}: the linker's map lists a unit record of {row.owner} ({UnitRecord.sectionName}) among its discarded input sections (a linker script discarded it?), so a lean-cc unit would not be checked; not supported"
+          | none => die s!"lean-cc: {out}: the linker's map lists an input section {UnitRecord.sectionName} of {row.owner} among its discarded input sections (a linker script discarded it?), so a lean-cc unit would not be checked; not supported"
           | some o =>
             if o != UnitRecord.sectionName then
-              die s!"lean-cc: {out}: the linker's map shows a unit record of {row.owner} ({UnitRecord.sectionName}) placed in another output section ({o}; a linker script moved it?), where it would not be read, so a lean-cc unit would not be checked; not supported"
+              die s!"lean-cc: {out}: the linker's map shows an input section {UnitRecord.sectionName} of {row.owner} placed in another output section ({o}; a linker script moved it?), where it would not be read, so a lean-cc unit would not be checked; not supported"
+          let rs := recsOf.getD row.owner []
+          if rs.isEmpty then continue
           placed := placed.insert row.owner
           for r in rs do
             expected := expected.insert r ((expected.getD r (0, row.owner)).1 + 1, row.owner)

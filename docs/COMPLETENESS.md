@@ -83,6 +83,18 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   configuration (`Main.LinkedFrom`);
 * final placement (relocation ranges, the linked image's bytes):
   `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F);
+* the reading of the linker map of the driver's own checked links
+  (`UnitRecord.mapNoteRows`, `UnitRecord.mapOwners`; #467): a recorded
+  restriction, refused rather than read, is any map shape the reader does
+  not fully understand. A link whose linker script discards, moves or
+  renames an input `.note.vcc.unit` section (of any file, a foreign note
+  of that name included), whose map has a line the reader cannot parse,
+  or that leaves the discarded input sections out of its map
+  (`--no-print-map-discarded`) is refused. Accepted: the driver's own
+  GNU ld links, PIE and non-PIE, with `--gc-sections` and
+  `--emit-relocs`; links the driver does not make (gcc/ld, lld, Lake's
+  profile) are checked by `--check-image=FILE` from the image's records,
+  with no map (docs/DRIVER.md, *Units the link discarded*);
 * host resource limits.
 
 ## Current behaviour

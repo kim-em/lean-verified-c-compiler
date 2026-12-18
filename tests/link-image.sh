@@ -1305,9 +1305,10 @@ rm -f "$gc/libthin.a"; (cd "$gc" && ar crT libthin.a "$gc/gc-static.o") || fail 
 dropthin() { own "$@" -Wl,--whole-archive "$gc/libthin.a" -Wl,--no-whole-archive "$src/gc-drop-thin.ld"; }
 movethin() { own "$@" -Wl,--whole-archive "$gc/libthin.a" -Wl,--no-whole-archive "$src/gc-move-thin.ld"; }
 movethin2() { own "$@" -Wl,--whole-archive "$gc/libthin.a" -Wl,--no-whole-archive "$src/gc-move-thin2.ld"; }
-# Foreign note sections that only resemble the unit records' (another
-# name, or that name with another owner's note), discarded or moved by a
-# script: the records are intact, so the link is checked.
+# A foreign note section of another name (gc-fnote1), discarded or moved
+# by a script: the records are intact, so the link is checked. One of the
+# records' own name, even with another owner's note (gc-fnote2), is
+# refused: only the map's shape the reader understands is accepted.
 dropfnote() { own "$@" "$src/gc-drop-fnote.ld"; }
 movefnote() { own "$@" "$src/gc-move-fnote.ld"; }
 # The last of --print-map-discarded and --no-print-map-discarded wins.
@@ -1336,8 +1337,8 @@ for c in "own|own-twice|6|gc-main gc-used gc-static gc-static|gc-static gc-stati
          "own|own-ucall|6|gc-main gc-used gc-ucall fext|gc-ucall" \
          "own|own-agg3|6|gc-main gc-used agg3|gc-static gc-static" \
          "free|own-free|6|gc-main gc-used gc-unused|gc-unused" \
-         "dropfnote|own-dropfnote|6|gc-main gc-used gc-unused gc-fnote1 gc-fnote2|gc-unused" \
-         "movefnote|own-movefnote|6|gc-main gc-used gc-unused gc-fnote1 gc-fnote2|gc-unused"; do
+         "dropfnote|own-dropfnote|6|gc-main gc-used gc-unused gc-fnote1|gc-unused" \
+         "movefnote|own-movefnote|6|gc-main gc-used gc-unused gc-fnote1|gc-unused"; do
   IFS='|' read -r how img st ins lst <<< "$c"
   objs=(); for i in $ins; do objs+=("$gc/$i.o"); done
   if $how "${objs[@]}" -o "$gc/$img" > "$gc/r.out" 2>"$out/err" && listed "$gc/r.out" "$gc/$img" "" $lst \
@@ -1375,6 +1376,8 @@ for c in "own|own-partial|only a whole unit may be discarded|gc-pmain gc-partial
          "dropsaved|own-dropsaved|among its discarded input sections|gc-main gc-used saved|" \
          "dropthin|own-dropthin|among its discarded input sections|gc-main gc-used gc-static|" \
          "movethin|own-movethin|placed in another output section (.notes.backup|gc-main gc-used gc-static|" \
+         "dropfnote|own-dropfnote2|among its discarded input sections|gc-main gc-used gc-unused gc-fnote2|" \
+         "movefnote|own-movefnote2|placed in another output section (.notes.backup|gc-main gc-used gc-unused gc-fnote2|" \
          "movethin2|own-movethin2|placed in another output section (.note.vcc.unit backup|gc-main gc-used gc-static|" \
          "pmdlast|own-pmd-last|--no-print-map-discarded, which leaves them out, is not supported|gc-main gc-used gc-unused|" \
          "own|own-copies-listed|the image carries 2 identical records of it but fewer copies|agg gc-static gc-unused|gc-unused"; do

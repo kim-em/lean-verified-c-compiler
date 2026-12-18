@@ -1289,13 +1289,14 @@ Its record stays: the notes are not allocated, and unless a linker script
 discards them (*The check after the link* refuses that for the driver's
 own links: it reads each input section named `.note.vcc.unit` its map
 lists (`UnitRecord.mapNoteRows`, one per row, so a file included twice,
-directly and as a thin archive's member, counts twice). One of a file
-with records among the map's discarded input sections (a script's
-`/DISCARD/` of it) or placed in an output section other than
-`.note.vcc.unit` (a script moving it, where it is not read) is refused;
-each one kept counts its file's records once, and the image must carry
-each record at least as many times; an input section of another name, or
-of another owner's notes, is foreign and not read;
+directly and as a thin archive's member, counts twice). The reader
+accepts only that shape: one among the map's discarded input sections (a
+script's `/DISCARD/` of it) or placed in an output section other than
+`.note.vcc.unit` (a script moving or renaming it, where it is not read)
+is refused, whatever file it came from, as is a map line the reader
+cannot parse (docs/COMPLETENESS.md); each one kept counts its file's
+records once, and the image must carry each record at least as many
+times; an input section of another name is foreign and not read;
 `--no-print-map-discarded`, which would leave the discarded input
 sections out of the map, is refused with a checked
 link; the standalone check has only the image's notes and cannot tell),
