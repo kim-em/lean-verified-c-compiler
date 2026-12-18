@@ -10,6 +10,9 @@
 # exp(mean(ln r)). Only workloads whose output was checked in both files
 # take part; any other workload is listed as excluded, and with --targets an
 # excluded workload is a failure (a workload cannot drop out silently).
+# Workloads outside the targets' suite (run.py's targets=False: the
+# classics) are reported with their ratios but take no part in the
+# summaries, the worst ratio or the exclusions the targets count.
 #
 # --targets evaluates the PLAN's thresholds against BASE, which must be the
 # pinned gcc -O1 baseline:
@@ -181,7 +184,7 @@ def main():
     names = list(dict.fromkeys(list(bw) + list(nw) + list(base.get("failures", {}))
                                + list(new.get("failures", {}))))
     names = [n for n in names if n != "compile-time"]
-    out = dict(base=label(base), new=label(new), runtime={}, size={}, excluded={})
+    out = dict(base=label(base), new=label(new), runtime={}, size={}, excluded={}, excluded_reported={})
 
     print(f"BASE: {label(base)}")
     print(f"NEW:  {label(new)}")
@@ -200,9 +203,13 @@ def main():
             why = "output not checked"
         elif b.get("args") != w.get("args") or b.get("build_id") != w.get("build_id"):
             why = "different run arguments or build (e.g. smoke against target mode)"
+        target = bench_run.in_targets(n)
         if why:
-            out["excluded"][n] = why
-            print(f"{n:22} {'-':>9} {'-':>9} {'-':>7}  excluded: {why}")
+            # A workload outside the targets' suite (a classic) is listed,
+            # but its exclusion does not fail "no excluded workloads".
+            out["excluded" if target else "excluded_reported"][n] = why
+            print(f"{n:22} {'-':>9} {'-':>9} {'-':>7}  excluded: {why}"
+                  + ("" if target else " (not in the targets)"))
             continue
         rb, rn = b["runtime"]["median"], w["runtime"]["median"]
         r = rn / rb
@@ -211,15 +218,18 @@ def main():
             notes.append(f"noisy (spread {b['runtime']['rel_spread']:.0%}/{w['runtime']['rel_spread']:.0%})")
         if r > RUNTIME_WORST_MAX:
             notes.append("> 2x")
-        timed.append(r)
-        out["runtime"][n] = dict(base=rb, new=rn, ratio=round(r, 4))
+        if target:
+            timed.append(r)
+        else:
+            notes.append("not in the targets")
+        out["runtime"][n] = dict(base=rb, new=rn, ratio=round(r, 4), targets=target)
         print(f"{n:22} {rb:9.4f} {rn:9.4f} {r:7.3f}  {'; '.join(notes)}")
     gm = geomean(timed)
     worst = max(timed) if timed else None
     out["runtime_geomean"] = rnd(gm)
     out["runtime_worst"] = rnd(worst)
-    print(f"{'runtime geomean':22} {'':9} {'':9} {fmt(gm)}  over {len(timed)} workloads; "
-          f"worst {fmt(worst, 0)}")
+    print(f"{'runtime geomean':22} {'':9} {'':9} {fmt(gm)}  over {len(timed)} workloads "
+          f"(the targets' suite); worst {fmt(worst, 0)}")
 
     print("\ncode size (one entry per distinct build):")
     seen = {}
@@ -241,14 +251,15 @@ def main():
             x, y = bw[n]["size"][m[0]].get(m[1]), nw[n]["size"][m[0]].get(m[1])
             if x and y:
                 r = y / x
-                per_metric[m].append(r)
+                if bench_run.in_targets(n):
+                    per_metric[m].append(r)
                 out["size"][n][f"{m[0]}.{m[1]}"] = dict(base=x, new=y, ratio=round(r, 4))
                 row.append(f" {r:16.3f}")
             else:
                 row.append(f" {'-':>16}")
-        print(f"{n:22}{''.join(row)}")
+        print(f"{n:22}{''.join(row)}" + ("" if bench_run.in_targets(n) else "  (not in the targets)"))
     gms = {m: geomean(v) for m, v in per_metric.items()}
-    print(f"{'geomean':22}" + "".join(f" {fmt(gms[m], 16)}" for m in SIZE_METRICS))
+    print(f"{'geomean (targets)':22}" + "".join(f" {fmt(gms[m], 16)}" for m in SIZE_METRICS))
     out["size_geomean"] = {f"{m[0]}.{m[1]}": rnd(g) for m, g in gms.items()}
 
     ct = None

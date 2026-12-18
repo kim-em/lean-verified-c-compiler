@@ -515,6 +515,20 @@ try:
           all(os.path.isfile(os.path.join(ROOT, p["root"], s))
               for p in progs if p.get("record") == "repo" for s in p["srcs"]))
     check("programs.toml: includes hello world", "hello" in names)
+    # fib and hanoi are classics and bench/run.py workloads: built as the
+    # workload is (its sources and defines), still run and checked as
+    # classics, with this repository as their only root.
+    wl_ = {w["name"]: w for w in br.WORKLOADS}
+    cl_ = {p["name"]: collect.Program(p, br, "/c/bench") for p in progs if p["name"] in ("fib", "hanoi")}
+    check("programs.toml: the classics fib and hanoi take their build from bench/run.py and are still run",
+          set(cl_) == {"fib", "hanoi"}
+          and all(cl_[n].spec["kind"] == "classic" and cl_[n].spec["bench"] == [n] and cl_[n].run and cl_[n].link
+                  and cl_[n].srcs == [br.resolve(s) for s in wl_[n]["srcs"]] and cl_[n].defs == wl_[n]["defs"]
+                  and cl_[n].record == "repo" and cl_[n].roots == [(collect.REPO, "")]
+                  and not any(k in cl_[n].spec for k in ("srcs", "defs", "root", "record"))
+                  for n in cl_)
+          and cl_["fib"].defs == ["-DFIB_MAX=38"] and cl_["hanoi"].defs == ["-DDISCS=27"]
+          and not wl_["fib"]["targets"] and not wl_["hanoi"]["targets"])
     # The classics' size knobs: an expression-valued override out of range
     # is rejected at compile time (the macro parenthesised at each use).
     with open(os.path.join(ROOT, "scripts", "tracker", "classics", "hanoi.c"), encoding="utf-8") as f:

@@ -38,7 +38,7 @@ EXPECTED = os.path.join(REPO, "bench", "expected.tsv")
 SCHEMA = "lvcc-bench-results/1"
 # The measurement protocol's version (docs/BENCHMARKS.md). compare.py
 # --targets accepts only results recorded under this version in target mode.
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 # The idle rule (docs/BENCHMARKS.md, *Quiet host*): every load average at
 # most IDLE_START_MAX when the run starts, and at most IDLE_END_MAX when it
 # ends. The end allows for the benchmark's own pinned process, which by
@@ -135,6 +135,12 @@ LUA = {
     "libs": ["-Wl,-E", "-ldl", "-lm"],
 }
 
+# The tracker's classics that lean-cc compiles (scripts/tracker/classics,
+# this repository's own sources, docs/TRACKER.md): no manifest record
+# ("repo"), so nothing is fetched or verified for them; their sources are
+# fingerprinted in REPO_INPUTS instead.
+CLASSICS = "scripts/tracker/classics"
+
 SQ_AMALG = "sqlite/unpacked/sqlite-amalgamation-3550000"
 SQ_DEFS = ["-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION"]
 
@@ -194,7 +200,30 @@ WORKLOADS = [
          args=[("repo", "bench/lua/tables.lua"), "4"], check=dict(value="sha256")),
     dict(name="lua-objects", suite="Lua", record="lua", **LUA,
          args=[("repo", "bench/lua/objects.lua"), "2"], check=dict(value="sha256")),
+    # fib(0) to fib(38), one per line: the last is fib(38) = 39088169.
+    dict(name="fib", suite="Classics", record="repo", targets=False,
+         srcs=[("repo", f"{CLASSICS}/fib.c")], defs=["-DFIB_MAX=38"], args=[],
+         check=dict(require=[r"\A0\n1\n1\n2\n3\n5\n", r"\n24157817\n39088169\n\Z"],
+                    value="sha256")),
+    # 27 discs: 2^27 - 1 = 134217727 moves, then the checksum of the moves.
+    dict(name="hanoi", suite="Classics", record="repo", targets=False,
+         srcs=[("repo", f"{CLASSICS}/hanoi.c")], defs=["-DDISCS=27"], args=[],
+         check=dict(require=[r"\A134217727 [0-9]+\n\Z"], value="sha256")),
 ]
+
+# The record name of a workload whose inputs are all this repository's own.
+REPO_RECORD = "repo"
+
+
+def in_targets(name):
+    """Whether workload NAME is in the suite the PLAN's targets are over
+    (PLAN.md, *Testing* item 9: CoreMark, Embench-IoT, Benchmarks Game,
+    SQLite, Lua). A workload with targets=False (the classics) is measured
+    and reported like any other, but takes no part in the targets' geometric
+    means, worst ratio or exclusions (docs/BENCHMARKS.md, *Targets*). A
+    name this table does not have counts as in the suite, so that it is
+    never left out of a summary unnoticed."""
+    return not any(w["name"] == name and w.get("targets", True) is False for w in WORKLOADS)
 
 
 def target_mode(w):
@@ -231,7 +260,8 @@ def canonical_target():
 # that no stray header can shadow a system or workload header), and their
 # contents are fingerprinted into every results file.
 REPO_INPUTS = ["bench/embench/harness.c", "bench/embench/support.h",
-               "bench/lua/objects.lua", "bench/lua/tables.lua"]
+               "bench/lua/objects.lua", "bench/lua/tables.lua",
+               f"{CLASSICS}/fib.c", f"{CLASSICS}/hanoi.c"]
 
 
 def manifest_path():
@@ -937,7 +967,7 @@ def main():
                   "directory itself, not a file of a manifest record", file=sys.stderr)
             return 1
     records = list(dict.fromkeys(
-        [w["record"] for w in sel]
+        [w["record"] for w in sel if w["record"] != REPO_RECORD]
         + ([COMPILE_TIME["record"]] if do_compile_time and not a.compile_input else [])
         + ci_records))
     try:

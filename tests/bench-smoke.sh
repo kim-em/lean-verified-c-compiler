@@ -458,6 +458,11 @@ json_has "$t/full.json" '"compile_time" in d and d["compile_time"]["sqlite3.c"][
   && pass "a full run includes the compile-time experiment" || fail "full run: compile time"
 json_has "$t/full.json" '"WRONG OUTPUT" in d["failures"]["bg-nbody"] and "bg-nbody" not in d["workloads"]' \
   && pass "a wrong timed output fails the workload" || fail "bg-nbody wrong output not recorded as a failure"
+# The classics are this repository's own sources (no manifest record, so
+# nothing to fetch or verify): built, run and checked against
+# bench/expected.tsv in a full run, and fingerprinted.
+json_has "$t/full.json" 'all(d["workloads"][n]["check"] == "ok" and d["workloads"][n]["manifest_record"] == "repo" and d["workloads"][n]["suite"] == "Classics" for n in ("fib", "hanoi")) and all(len(d["protocol"]["inputs"]["repo"]["scripts/tracker/classics/" + f]) == 64 for f in ("fib.c", "hanoi.c"))' \
+  && pass "a full run measures and checks the classics fib and hanoi, with no manifest record" || fail "classics in a full run"
 py bench/compare.py "$t/full.json" "$t/full.json" --json "$t/cmp-full.json" > /dev/null \
   && json_has "$t/cmp-full.json" '"bg-nbody" in d["excluded"] and "bg-nbody" not in d["runtime"]' \
   && pass "compare.py excludes a workload with wrong output" || fail "compare.py: wrong-output workload not excluded"
@@ -517,7 +522,7 @@ py -c 'import json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
 import run
 d = json.load(open(os.path.join(sys.argv[1], "bench/results/gcc-O1.json")))
-d["protocol"].update(version=3, mode="target", reps=5, warmup=1, size_only=False,
+d["protocol"].update(version=run.PROTOCOL_VERSION, mode="target", reps=5, warmup=1, size_only=False,
                      workloads="all", compile_reps=3, compile_input=None, manifest="tests/MANIFEST",
                      inputs=run.input_fingerprints(os.path.join(sys.argv[1], "tests/MANIFEST")))
 d["cc_version"] = "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"
@@ -551,6 +556,17 @@ write("endload", lambda e: e["host"].update(loadavg_end=[1.9, 0.9, 0.4]))
 write("startload", lambda e: e["host"].update(loadavg_start=[1.2, 0.3, 0.1]))
 write("endload2", lambda e: e["host"].update(loadavg_end=[2.1, 1.0, 0.5]))
 write("repoinput", lambda e: e["protocol"]["inputs"]["repo"].update({"bench/lua/tables.lua": "0" * 64}))
+# The classics are outside the targets: a failed classic, or a slow one,
+# changes no target; a failed target workload still does.
+def classicfail(e):
+    e["workloads"].pop("fib")
+    e.setdefault("failures", {})["fib"] = "compile failed (1)"
+write("classicfail", classicfail)
+write("classicslow", lambda e: e["workloads"]["hanoi"]["runtime"].update(median=e["workloads"]["hanoi"]["runtime"]["median"] * 10))
+def targetfail(e):
+    e["workloads"].pop("bg-fasta")
+    e.setdefault("failures", {})["bg-fasta"] = "compile failed (1)"
+write("targetfail", targetfail)
 ' "$root" "$t"
 py bench/compare.py "$t/proto-O1.json" "$t/proto-O1.json" --targets > "$t/c1.txt"; rc=$?
 [ $rc -eq 0 ] && grep -q "PASS  runtime geomean" "$t/c1.txt" && pass "compare.py --targets: PASS on protocol-grade inputs" \
@@ -567,6 +583,20 @@ no_verdict() { # variant which(base|new|both) expected-problem-regex description
   if [ $rc -eq 2 ] && ! grep -q "PASS" "$t/cv.txt" && grep -q -- "$3" "$t/cv.txt"; then pass "compare.py --targets: no verdict for $4"
   else fail "compare.py --targets: $4 (rc=$rc)"; fi
 }
+py bench/compare.py "$t/proto-O1.json" "$t/proto-classicfail.json" --targets --json "$t/ccf.json" > "$t/ccf.txt"; rc=$?
+[ $rc -eq 0 ] && grep -q "PASS  no excluded workloads" "$t/ccf.txt" \
+  && json_has "$t/ccf.json" 'd["excluded"] == {} and "fib" in d["excluded_reported"] and "fib" not in d["runtime"]' \
+  && pass "compare.py --targets: a failed classic is listed but does not fail the targets" \
+  || fail "compare.py --targets with a failed classic (rc=$rc)"
+py bench/compare.py "$t/proto-O1.json" "$t/proto-classicslow.json" --targets --json "$t/ccs.json" > "$t/ccs.txt"; rc=$?
+[ $rc -eq 0 ] && json_has "$t/ccs.json" 'abs(d["runtime"]["hanoi"]["ratio"] - 10) < 1e-3 and d["runtime"]["hanoi"]["targets"] is False and d["runtime_geomean"] == 1.0 and d["runtime_worst"] == 1.0 and d["runtime"]["coremark"]["targets"] is True' \
+  && grep -q '^hanoi .*not in the targets' "$t/ccs.txt" \
+  && pass "compare.py --targets: a classic's ratio is reported but not in the geometric mean or the worst ratio" \
+  || fail "compare.py --targets with a slow classic (rc=$rc)"
+py bench/compare.py "$t/proto-O1.json" "$t/proto-targetfail.json" --targets --json "$t/ctf.json" > "$t/ctf.txt"; rc=$?
+[ $rc -eq 1 ] && grep -q "FAIL  no excluded workloads" "$t/ctf.txt" && json_has "$t/ctf.json" '"bg-fasta" in d["excluded"]' \
+  && pass "compare.py --targets: a failed workload of the targets' suite still fails the targets" \
+  || fail "compare.py --targets with a failed target workload (rc=$rc)"
 no_verdict ccargs base "is not a single program" "extra arguments in the --cc command"
 no_verdict cpu9 new "pinned to CPU 9, not 8" "a different pinned CPU"
 no_verdict othermachine new "different hosts (machine_id" "a different machine"

@@ -12,10 +12,12 @@
 #            with a letter or digit; also the details page's file name)
 #   title    shown on the page
 #   kind     "benchmark", "software" or "classic"
-#   bench    benchmark programs: the bench/run.py workloads this program
-#            is the build of; sources, include directories, defines and
-#            libraries are bench/run.py's (WORKLOADS), so the two agree.
-#            Every listed workload must have the same build.
+#   bench    the bench/run.py workloads this program is the build of;
+#            sources, include directories, defines and libraries are
+#            bench/run.py's (WORKLOADS), so the two agree, and srcs,
+#            root, record and the like are not given. Every listed workload
+#            must have the same build. A classic with bench (fib, hanoi)
+#            keeps its run, args and stdin
 #   record   other programs: the tests/MANIFEST record, or "repo" for this
 #            repository's own files
 #   root     the directory srcs and incs are relative to: under
@@ -347,15 +349,15 @@ srcs = ["hello.c"]
 link = true
 run = true
 
+# fib and hanoi are also bench/run.py workloads (docs/BENCHMARKS.md), so
+# their build (sources, defines) is the workload's, sized for runs of
+# about 0.5 s at gcc -O1 on the pinned machine; they are still run and
+# checked as classics.
 [[program]]
 name = "fib"
 title = "Recursive Fibonacci"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["fib.c"]
-# Large enough for its run to be timed (about 0.2 s at gcc -O1).
-defs = ["-DFIB_MAX=36"]
+bench = ["fib"]
 link = true
 run = true
 
@@ -363,11 +365,7 @@ run = true
 name = "hanoi"
 title = "Towers of Hanoi"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["hanoi.c"]
-# Large enough for its run to be timed (about 0.2 s at gcc -O1).
-defs = ["-DDISCS=26"]
+bench = ["hanoi"]
 link = true
 run = true
 

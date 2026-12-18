@@ -14,6 +14,14 @@ Protocol changes:
   machine is a dedicated instance (kernel, OS build and glibc release as
   in the table below), and the idle rule allows an end load of up to 2 for
   the benchmark's own process. The sample results were re-measured.
+- **Version 4** (2026-12-18): two workloads, `fib` and `hanoi`, the
+  tracker's classics of those names (`scripts/tracker/classics`), which
+  `lean-cc` compiles today, so that its runtime and code size can be
+  measured under this protocol before it compiles the suite. They are
+  measured and reported like every workload, but are outside the suite
+  the PLAN's targets are over (see *Targets*). Their sources are
+  repository inputs (`protocol.inputs`). The sample results were
+  re-measured.
 
 The scripts are:
 
@@ -84,6 +92,8 @@ for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine.
 | `sqlite-speedtest1` | SQLite 3.55.0 amalgamation + `test/speedtest1.c` from `sqlite-src-3550000` | blessing (public domain) | `sqlite3.c` and `speedtest1.c`, `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION`, `-lm` | `--verify --memdb --size 25` (default test set `mix1`, in-memory database) | `Verification Hash:` line equals the recorded value |
 | `lua-tables` | Lua 5.4.9 interpreter (`src/*.c` except `luac.c`) running `bench/lua/tables.lua` (ours) | Lua: MIT; script: Apache-2.0 (ours) | `-DLUA_COMPAT_5_3 -DLUA_USE_LINUX`, `-Wl,-E -ldl -lm` (upstream's `linux` target) | `bench/lua/tables.lua 4` | sha256 of stdout |
 | `lua-objects` | same interpreter, `bench/lua/objects.lua` (ours) | Lua: MIT; script: Apache-2.0 (ours) | same | `bench/lua/objects.lua 2` | sha256 of stdout (the script also asserts its VM result against a direct computation) |
+| `fib` | `scripts/tracker/classics/fib.c` (ours; not in the targets) | Apache-2.0 (ours) | `-DFIB_MAX=38` | (none) | sha256 of stdout; and stdout begins `0 1 1 2 3 5` and ends `24157817 39088169` (fib(37), fib(38)), one number per line |
+| `hanoi` | `scripts/tracker/classics/hanoi.c` (ours; not in the targets) | Apache-2.0 (ours) | `-DDISCS=27` | (none) | sha256 of stdout; and stdout is one line, `134217727` (2^27 - 1 moves) and the moves' checksum |
 
 Notes on the selection:
 
@@ -114,6 +124,18 @@ Notes on the selection:
   result, which is the correctness check.
 - **Lua:** the scripts are this repository's own (Apache-2.0). Their output does
   not depend on `pairs` order or addresses.
+- **Classics** (`fib`, `hanoi`; suite `Classics`): two of the software
+  tracker's small programs (docs/TRACKER.md), and the only workloads
+  `lean-cc` compiles today. Recursive calls and integer arithmetic only:
+  they say nothing about the suite's mix, so they are **not in the
+  targets' suite** (`targets=False` in `bench/run.py`): `compare.py`
+  reports their ratios but leaves them out of the geometric means, the
+  worst ratio and the exclusions that the targets count. Their sizes
+  (`FIB_MAX`, `DISCS`) are also what the tracker builds, since the
+  tracker takes their build from `bench/run.py`. They belong to no
+  `tests/MANIFEST` record (`record` is `repo`), so nothing is fetched or
+  verified for them; their two sources are fingerprinted in
+  `protocol.inputs`, like the other repository inputs.
 
 ### Expected values
 
@@ -199,14 +221,19 @@ mismatch in a record the run does not use is not.
 
 For each workload, `ratio = median(new) / median(base)`; above 1 means the
 compiler under test is slower. The suite summary is the geometric mean
-`exp(mean(ln ratio))` over the workloads whose output was checked in both
-files. Every workload counts once: the suite is not weighted by suite or
+`exp(mean(ln ratio))` over the workloads of the targets' suite (all but
+the classics) whose output was checked in both files. Every workload counts once: the suite is not weighted by suite or
 by runtime. A workload that failed to build, run or check in either file
 is listed as excluded, and with `--targets` any exclusion is a failure.
 
 ## Targets
 
-From PLAN.md, *Testing* item 9. The base is `gcc -O1`.
+From PLAN.md, *Testing* item 9. The base is `gcc -O1`. The targets are
+over the PLAN's suite: CoreMark, Embench-IoT, the Benchmarks Game,
+SQLite and Lua. The classics (`fib`, `hanoi`) are not in it; their
+ratios are reported beside it, and a classic that fails or is missing
+in one file is listed (`excluded_reported`) without failing "no
+excluded workloads".
 
 - **Runtime:** geometric mean of the ratios **at most 1.15**, and **no
   single workload above 2.0**. Per-workload ratios are always reported.
@@ -222,15 +249,17 @@ time, no exclusions) fails; the code-size target is reported only.
 **A verdict needs protocol-grade inputs.** `--targets` gives PASS or FAIL
 only when both results files were measured under this protocol:
 
-- protocol version 3, `--mode target`, 5 timed runs after 1 warm-up, and
+- protocol version 4, `--mode target`, 5 timed runs after 1 warm-up, and
   the pinned compile-time experiment (`sqlite3.c`, 3 times);
-- every workload of the suite accounted for (measured, or recorded as a
-  failure, which then fails the "no excluded workloads" target), no
+- every workload of the table, the classics too, accounted for
+  (measured, or recorded as a failure, which then fails the "no excluded
+  workloads" target unless it is a classic), no
   unknown workload, and every measured workload run with the canonical
   target-mode arguments and build (for CoreMark, 400000 iterations);
 - the same input fingerprints as the checkout running `compare.py`: the
   sha256 of `tests/MANIFEST` (which pins every fetched file) and of each
-  repository-owned workload input (`bench/embench/*`, `bench/lua/*.lua`),
+  repository-owned workload input (`bench/embench/*`, `bench/lua/*.lua`,
+  `scripts/tracker/classics/fib.c` and `hanoi.c`),
   recorded by `run.py` as `protocol.inputs`;
 - the compiler command (`--cc`) a single program, with every flag in the
   checked flag list; BASE the pinned GCC with exactly `-O1` and no link
@@ -367,7 +396,7 @@ compiled).
 
 ## Code size and compile time on the test corpus
 
-The workloads above are outside the slices `lean-cc` compiles today, so
+The workloads above, apart from the classics, are outside the slices `lean-cc` compiles today, so
 milestone 7 (docs/design/SSA.md, section 9) tracks its passes on the test corpus
 instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH]
 [--corpus DIR] [--out FILE]` (build the compiler first with `lake build
