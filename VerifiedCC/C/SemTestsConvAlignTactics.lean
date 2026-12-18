@@ -23,7 +23,11 @@ open VerifiedCC.C.SemTests (intTy)
 open VerifiedCC.C.SemTestsR1 (charQT aligned_of)
 open VerifiedCC.C.SemTests (intObj consistent_one blk0)
 
-/-- No conversion at `a`: the alignment `ptrAlign` gives does not divide it. -/
+/-- No conversion at `a` in the concrete cases it is used for, a checked
+`CharTo` conversion between object pointer types (C17 6.3.2.3p7) whose
+alignment, as `ptrAlign` gives it, does not divide `a`; the forms the
+alignment check exempts (from `void *`, a qualification-only change,
+6.3.2.3p1 and p2) are not closed by it. -/
 macro "no_conv" : tactic => `(tactic| (
   intro h
   cases h with

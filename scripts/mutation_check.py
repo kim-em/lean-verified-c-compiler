@@ -49,15 +49,17 @@ checked), may reach the mutated module, nor may the test's own module
 declare syntax, nor may its closure hold compiled parser code outside
 Lean's own modules or add or expand a command outside them, and the
 mutated module must be in the test's import closure, and the test's file
-may hold no dynamic quotation `(p| ...)` (quotation_errors; env_errors, a setup error after the build; env_recheck
+may hold no dynamic quotation ``` `(p| ...) ``` (quotation_errors; env_errors, a setup error after the build; env_recheck
 for each KILLED mutant; and, on the merge path, no line holding
 `run_cmd`, `run_elab`, `run_meta` or `#eval` but EVAL_EXEMPT's;
 `run_tac` is outside this, issue #507).
 An error in the test's file makes a candidate kill if it starts inside
 that range, by line and column (env_recheck then makes it KILLED,
 ENVCHANGED or ENVFAIL); an error in another file never counts.
-After a baseline build that passes, a named test with no recorded range
-or more than one candidate, whose file cannot be read, or whose ilean
+Before the build, a named test file that cannot be read or is not UTF-8
+is a setup error (quotation_errors reads it). After a baseline build
+that passes, a named test with no recorded range or more than one
+candidate, whose file cannot be read (it has gone since), or whose ilean
 is missing, malformed, of another version than ILEAN_VERSION or fails
 the source checks (a stale one) is a setup error (exit 2), before any
 mutant is built. A named-test file that Lean cannot parse fails the
@@ -6919,10 +6921,27 @@ def source_module(file):
     return module_of(file[len(pkg) + 1:] if pkg else file)
 
 
+def module_components(mod):
+    """The components of the module name MOD as Lean prints it, an escaped
+    one (`«Pointer-Rules»`) unescaped: `A.«B-C».D` is A, B-C, D."""
+    out, cur, i = [], "", 0
+    while i < len(mod):
+        if mod[i] == "«":
+            e = mod.find("»", i)
+            e = len(mod) if e < 0 else e
+            cur, i = cur + mod[i + 1:e], e + 1
+        elif mod[i] == ".":
+            out, cur, i = out + [cur], "", i + 1
+        else:
+            cur, i = cur + mod[i], i + 1
+    return out + [cur]
+
+
 def root_module(base, mod):
     """MOD is a module of the repository itself (the root package): its
-    source is in the tree BASE, outside .lake, or under tests/lean."""
-    p = mod.replace(".", "/") + ".lean"
+    source is in the tree BASE, outside .lake, or under tests/lean (its
+    components, escaped ones unescaped, are the path's)."""
+    p = "/".join(module_components(mod)) + ".lean"
     return os.path.isfile(os.path.join(base, p)) or os.path.isfile(os.path.join(base, TESTS_SRC, p))
 
 
@@ -7278,7 +7297,7 @@ def package_prefix_errors(base, tfiles):
     return bad
 
 
-# A dynamic quotation `(p| ...)`: Lean resolves the parser's name p as a
+# A dynamic quotation ``` `(p| ...) ```: Lean resolves the parser's name p as a
 # global name, at the quotation, through the test file's own `open`,
 # `export` and `namespace` commands, and falls back to a parser alias.
 
@@ -7334,7 +7353,7 @@ def dynamic_quotation(text):
 
 def quotation_errors(base, tfile):
     """The named test file TFILE (in the tree BASE) if it holds a dynamic
-    quotation `(p| ...)` anywhere, comments and strings included: what p
+    quotation ``` `(p| ...) ``` anywhere, comments and strings included: what p
     resolves to can change with a declaration of the mutated module that
     is no syntax (one nearer the quotation, an `open` or `export` that
     now fails on a deleted name, an alias spelling), and with it where
@@ -7378,6 +7397,19 @@ def setup_errors(base, muts, built):
     # extent away from the baseline's range.
     bad += [f"{m['id']} changes its named test's own file {m['file']}: name a test in another file"
             for m in muts if m["file"] == m["test"][0]]
+    # The mutated file's module is found in the reports by its name, which
+    # Lean escapes (`«Pointer-Rules»`) when a component is no plain
+    # identifier: such a file, or a dotted basename, is refused, as for a
+    # named test's file (test_module_error).
+    for m in muts:
+        f = m["file"]
+        pkg = package_root(f)
+        rel = f[len(pkg) + 1:] if pkg else f
+        comps = rel[:-len(".lean")].split("/") if rel.endswith(".lean") else None
+        if comps is None or not all(MODULE_COMPONENT.fullmatch(c) for c in comps):
+            bad.append(f"{m['id']}: the mutated file {f} is no `.lean` file whose module's components are all "
+                       f"plain identifiers (letters, digits, `_` and `'`, not starting with a digit): Lean would "
+                       f"escape its name, which the environment check does not match")
     # The named test's file must be the source of the module built for it
     # (module_of): an existing `.lean` file whose path has no other `.`
     # (`Spike.SemTests.lean` would name Spike/SemTests's module), and the

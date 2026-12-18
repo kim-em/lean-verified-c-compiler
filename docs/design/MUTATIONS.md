@@ -271,7 +271,7 @@ exposure today is Kraken.X64.Sha256's scoped notation (`Σ₀`,
 `.lean` file of the repository uses `open scoped`, and no registered
 mutation adds or removes a namespace.
 
-A named test's file may not hold a dynamic quotation `(p| ...)`
+A named test's file may not hold a dynamic quotation ``` `(p| ...) ```
 (`quotation_errors`, a setup error before the build; comments and
 strings count, and so do comments inside the quotation's head and an
 escaped name, `«foo bar»`). Lean resolves `p` as a global name at the quotation,
@@ -283,7 +283,7 @@ unprotected, or with an alias's spelling, or one deleted that an `open
 Outer (num gone)` or `export` names, which then fails and installs none
 of its names. No record of the imported modules catches every such
 resolution, and no named test's file holds one, so they are
-refused. A category's quotation, `(term| ...)`, is refused too, though
+refused. A category's quotation, ``` `(term| ...) ```, is refused too, though
 Lean resolves a category by its exact name first.
 
 Recorded restrictions (P3, over-refusal): a mutation whose module such
@@ -344,7 +344,9 @@ The ilean format is pinned (`ILEAN_VERSION`, 6): an ilean of another
 version stops the run, so a toolchain that changes the format fails
 loudly instead of being misread. After a baseline build that passes, a
 named test with no recorded range or more than one candidate, a test
-file that cannot be read or is not UTF-8, or an ilean that is missing,
+file that cannot be read or is not UTF-8 (already refused before the
+build, when the quotation check reads it, unless it has gone since), or
+an ilean that is missing,
 not JSON (`NaN` and `Infinity` included), of another module, without `decls`, `references` or a
 `directImports` list of `[module, isPrivate, isAll, isMeta]` entries,
 with a malformed record (eight natural numbers, each range non-empty)
@@ -377,7 +379,10 @@ by it could have gained one; only the named test's own module is
 checked: another module of its closure whose first component a
 package's output also has can make the report miss its `.olean`, which
 fails the report, a setup error or `ENVFAIL`, not a wrong verdict, and
-no registered test's closure has one), a mutation of
+no registered test's closure has one), a mutated file whose module's
+components are not all plain identifiers (`Pointer-Rules.lean`, or a
+dotted basename: Lean escapes such a name, `«Pointer-Rules»`, which the
+environment check would not match to the file), a mutation of
 its named test's own file, and a stale
 hunk in a repository file: one whose text occurs other than exactly
 once, overlapping occurrences counted, or that replaces the empty text
@@ -1198,7 +1203,7 @@ killed by `shift_signed_gcc` in `VerifiedCC/C/SemTestsInts.lean`.
 ### PR 10 review 1, C semantics
 
 The fixes of the first review of the C semantics (PR 10, "Codex review of
-408934b") have their own block at the very end of the list, each killed
+408934b") have their own block at the end of the list as it then was, each killed
 by a definitions-only test in `VerifiedCC/C/SemTestsR1.lean` on its
 meaning: a `decide` evaluating to `false`, or a step or proof whose
 premise no longer holds. The span rules needed `stk` and `h` in
@@ -1251,7 +1256,7 @@ the 61 blocks of `X64`, `TargetTests` and `Guard` kills 61/61.
 ### PR 10 review 2, C semantics
 
 The fixes of the second review of the C semantics (PR 10, round 2) have
-their own block at the very end of the list, each killed by a
+their own block at the end of the list as it then was, each killed by a
 definitions-only test in `VerifiedCC/C/SemTestsR2.lean`. Three earlier
 hunks follow the new text: `c-callext-defined` (`CallStep.external` now
 checks `ExtCallOK`), `c-r1-openinit-wf` (`openInit` checks `StartupOK`)
@@ -1283,7 +1288,7 @@ on the whole list kills 171/171 mutants by their named tests.
 ### PR 10 review 3, C semantics
 
 The fixes of the third review of the C semantics (PR 10, round 3) have
-their own block at the very end of the list, each killed by a
+their own block at the end of the list as it then was, each killed by a
 definitions-only test in `VerifiedCC/C/SemTestsR3.lean`. Six earlier
 hunks follow the new text: `c-contract-extret` and `c-r2-idle-contract`
 (the contracts now see the trace, `allowed log ...`, `diverge log ...`),
@@ -1451,7 +1456,7 @@ contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
 The ELF reader (`Target/Elf.lean`), the model of a linked file
 (`Target/ImageCheck.lean`) and the read-back of our code by the asm
 library's decoder and by `objdump` (`Target/Disasm.lean`) have their own
-block at the very end of the list, killed by `Target/ElfTests.lean` and
+block at the end of the list as it then was, killed by `Target/ElfTests.lean` and
 `Target/ImageTests.lean`. Most of those tests compare strings or parse
 bytes with functions the kernel does not reduce, so they are proofs of
 `True` whose `run_tac expectEq a b` fails the elaboration unless `a == b`;

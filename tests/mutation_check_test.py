@@ -403,6 +403,15 @@ try:
     check("setup_errors: a mutation of another file is not refused as same-file", same(r5, [("x", "y")], "F.lean") == [])
     check("the mutation list has no mutation of its named test's own file",
           [m["id"] for m in mc.MUTATIONS if m["file"] == m["test"][0]] == [])
+    for f in ("VerifiedCCSpec/C/Pointer-Rules.lean", "VerifiedCCSpec/C/Pointer.Rules.lean",
+              ".lake/packages/P/A/Bad-Name.lean"):
+        e = mc.setup_errors(ROOT, [dict(id="esc", file=f, hunks=[], test=("VerifiedCC/C/SemTests.lean", "t"))],
+                            built=False)
+        check(f"setup_errors: a mutated file whose module Lean would escape ({f}) is refused (r24's P2)",
+              any("whose module's components are all plain identifiers" in x for x in e))
+    check("module_components: escaped components are unescaped",
+          mc.module_components("VerifiedCC.C.«Pointer-RulesTactics»") == ["VerifiedCC", "C", "Pointer-RulesTactics"]
+          and mc.module_components("A.«B.C».D") == ["A", "B.C", "D"])
 
     # --- What a test is parsed with (env_errors, env_recheck): code that
     #     a parser, macro, elaborator or initializer in the mutated module,
@@ -458,6 +467,13 @@ try:
     check("env_scope: the mutated module and the repository's modules between it and the test, the test included "
           "(Pkg, with no source in the tree, and Side, which does not import M, are not)",
           mc.env_scope(envt, report(), "M", "Tst") == {"M", "Mid", "Tst"})
+    with open(os.path.join(envt, "Odd-Mid.lean"), "w", encoding="utf-8") as fh:
+        fh.write("\n")
+    om = report()
+    om["«Odd-Mid»"] = rec(["M"])
+    om["Tst"] = rec(["Mid", "Side", "«Odd-Mid»"])
+    check("env_scope: a repository module with an escaped name is in the scope (r24's P3: its source is found)",
+          "«Odd-Mid»" in mc.env_scope(envt, om, "M", "Tst"))
     sp = report()
     sp["PkMid"] = rec(["M"])  # a package's module between M and the test: no source in the tree
     sp["Tst"] = rec(["Mid", "Side", "PkMid"])
@@ -941,7 +957,7 @@ try:
           "the mutant's other parser (same entries, another value)",
           res2 is not None and len(res2[0]) == 1 and "pivotSuffix, compiled parser code of P" in res2[0][0]
           and res2[1] is None and res2[2] is not None and res2[2][0] == "ENVCHANGED"
-          and "P" in res2[2][1])
+          and res2[2][1].startswith("the records of P (reach) differ"))  # only the hash: r24's P3
     # The import flags (what an importer that is itself a `module` file
     #     receives; a plain file sees the whole closure whatever they
     #     say): `public import K` and `import K` in a `module`
@@ -1631,22 +1647,30 @@ try:
                 and a.elts[0].value == "lake")
 
     def lake_calls(src):
-        """Each call in SRC with an inline command list starting with
-        "lake", positional (first) or as `args=`, alone or concatenated:
-        the called expression's source (`run`, `subprocess.run`). A list
-        built in a variable first is not seen (mutation_check.py has
-        none)."""
-        return [ast.unparse(n.func) for n in ast.walk(ast.parse(src))
-                if isinstance(n, ast.Call) and ((n.args and is_lake(n.args[0]))
-                                                or any(k.arg == "args" and is_lake(k.value) for k in n.keywords))]
+        """Each call in SRC with a command list starting with "lake",
+        positional (first) or as `args=`, alone or concatenated, inline or
+        through a name some assignment in SRC binds to such a list (any
+        scope: a name bound so anywhere counts): the called expression's
+        source (`run`, `subprocess.run`)."""
+        tree = ast.parse(src)
+        names = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) and is_lake(n.value)
+                 for t in n.targets if isinstance(t, ast.Name)}
+
+        def cmd(a):
+            a = lead(a)
+            return is_lake(a) or (isinstance(a, ast.Name) and a.id in names)
+        return [ast.unparse(n.func) for n in ast.walk(tree)
+                if isinstance(n, ast.Call) and ((n.args and cmd(n.args[0]))
+                                                or any(k.arg == "args" and cmd(k.value) for k in n.keywords))]
     calls_src = lake_calls(msrc)
     check("run: every lake command of mutation_check.py goes through run (by its syntax tree: r18's pre-existing "
           "P2)", calls_src and set(calls_src) == {"run"})
     check("run: a direct subprocess.run of lake is seen by the check",
           lake_calls('subprocess.run(["lake", "build"], cwd=b)\nrun(["lake", "env"], b)\n'
                      'subprocess.run(["lake", "build"] + mods + more, cwd=b)\n'
-                     'subprocess.run(args=["lake", "env"])\n')
-          == ["subprocess.run", "run", "subprocess.run", "subprocess.run"])
+                     'subprocess.run(args=["lake", "env"])\n'
+                     'cmd = ["lake", "build", "X"]\nsubprocess.run(cmd)\n')
+          == ["subprocess.run", "run", "subprocess.run", "subprocess.run", "subprocess.run"])
     check("run: the check sees mutation_check.py's four lake calls, the concatenated ones included (r19's P2-5)",
           len(calls_src) == 4)
 
