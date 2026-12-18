@@ -34,7 +34,13 @@ With `-MMD`, a header entered as a system header is left out, and so is
 one entered from such a header, directly or not (GCC's manual, `-MM`). A
 header is entered as a system header if the built-in preprocessor's line
 marker that enters it has flag `3` (`systemEntries`). A file read but never
-entered (an `#embed` or `__has_embed` resource) is always listed.
+entered (an `#embed` or `__has_embed` resource) is always listed. The
+inheritance follows the includer's first entry only: after a `#pragma GCC
+system_header` in a header entered as a user header, a header found
+beside it is entered with flag `3` (the frontend gives it the includer's
+current status) and left out, but one found through the search list is
+entered without it and listed, which GCC would leave out. Listing more is
+never stale; leaving out a header the unit read would be.
 -/
 
 namespace Driver.DepFile
