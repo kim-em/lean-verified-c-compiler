@@ -9,7 +9,9 @@
 # frontend's preprocessing, compared with gcc's where both read the same
 # files),
 # lean-cc and gcc are run with the same arguments (gcc with -M and -MD for
-# -MM and -MMD, which lean-cc reads so) in the same directory,
+# -MM and -MMD, which lean-cc reads so; where units share a dependency
+# file, lean-cc's is compared with gcc's rule for each unit alone) in the
+# same directory,
 # and their exit statuses (zero or not), their standard output and every
 # file they leave behind must be identical. Flags lean-cc rejects are
 # checked to be rejected with a diagnostic naming them, and to be accepted
@@ -465,14 +467,18 @@ same_as_gcc "-c -MD with odd names" -c -MD "odd name.S" -o "sub/odd out.o"
 same_as_gcc "-E -MD -o" -E -MD main.S -o out.i
 same_as_gcc "link -MD -o" -MD main.S f.s -o prog
 same_as_gcc "link -MD without -o" -MD main.S f.s
-same_as_gcc "link -MMD -MP -o with a space" -MMD -MP "odd name.S" f.s -o "my prog"
+same_as_gcc "link -MMD -MP -o with a space" -MMD -MP main.S f.s -o "my prog"
+[ -x "$out/l/my prog" ] || fail "link -MMD -MP -o with a space: no program linked"
 # Two preprocessed units of one link: gcc's "my prog.d" keeps the last
 # one's rule (odd name.S), lean-cc's both, in order (#634).
 rm -rf "$work"; cp -a "$tmpl" "$work"
-(cd "$work" && gcc "${base[@]}" -MMD -MP main.S "odd name.S" f.s -o "my prog" && grep -q 'main\.S' "my prog.d") \
-  && fail "link of main.S and odd name.S (control): gcc's dependency file has main.S's rule too" || true
-(cd "$work" && for u in main "odd name"; do gcc "${base[@]}" -c -MD -MP -MF "g-$u.d" -MQ "my prog" -x assembler-with-cpp "$u.S" -o /dev/null; done \
-  && cat g-main.d "g-odd name.d" > g-both.d && rm -f "my prog" "my prog.d")
+(cd "$work" && gcc "${base[@]}" -MMD -MP main.S "odd name.S" f.s -o "my prog" && grep -q 'odd\\ name\.S' "my prog.d" \
+   && ! grep -q 'main\.S' "my prog.d") \
+  && pass "link of main.S and odd name.S (control): gcc's dependency file has the last unit's rule only" \
+  || fail "link of main.S and odd name.S (control): $(tr '\n' '|' < "$work/my prog.d" 2>/dev/null)"
+(cd "$work" && gcc "${base[@]}" -c -MD -MP -MF g-main.d -MQ "my prog" -x assembler-with-cpp main.S -o /dev/null \
+  && gcc "${base[@]}" -c -MD -MP -MF "g-odd name.d" -MQ "my prog" -x assembler-with-cpp "odd name.S" -o /dev/null \
+  && cat g-main.d "g-odd name.d" > g-both.d && rm -f "my prog" "my prog.d") || fail "link of two .S: the gcc references failed"
 if (cd "$work" && "$cc" -MMD -MP main.S "odd name.S" f.s -o "my prog" 2>"$out/l.stderr") && cmp -s "$work/g-both.d" "$work/my prog.d"; then
   pass "link -MMD -MP of main.S and odd name.S -o 'my prog': both units' rules, each gcc's"
 else fail "link -MMD -MP of two .S: $(head -1 "$out/l.stderr") $(tr '\n' '|' < "$work/my prog.d" 2>/dev/null)"; fi
@@ -858,26 +864,42 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 # dependency file its preprocessor wrote there, and so does lean-cc's
 # (the copy is skipped when it is the object's file). With -S, gcc's
 # dependency file replaces the assembly, and so does lean-cc's.
-for mf in "sub/../out.o" "lnk.o"; do
+# (A hard link to the object, made before the build, is another file once
+# the assembler replaces out.o, as gcc's does; then both write it.)
+for mf in "sub/../out.o" "lnk.o" "hl.o"; do
   for who in gcc lean; do
     rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sub"; ln -s out.o "$work/lnk.o"
-    if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.err")
+    printf 'old\n' > "$work/out.o"; ln "$work/out.o" "$work/hl.o"
+    if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -ffreestanding -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.err")
     else (cd "$work" && "$cc" -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.err"); fi
-    k=$(file -b "$work/out.o" 2>/dev/null); eval "al_$who=\$k"
+    rc=$?; k="exit $rc: $(file -b "$work/out.o" 2>/dev/null); $(file -b "$work/$mf" 2>/dev/null)"; eval "al_$who=\$k"
   done
-  case $al_gcc in *relocatable*) ;; *) fail "-c -MD -MF $mf -o out.o: gcc leaves no object (the control): $al_gcc" ;; esac
-  [ "$al_lean" = "$al_gcc" ] && pass "-c -MD -MF $mf -o out.o: the object is kept, as gcc keeps it" \
-    || fail "-c -MD -MF $mf -o out.o: out.o is $al_lean, gcc's $al_gcc"
+  case $al_gcc in "exit 0: "*relocatable*) ;; *) fail "-c -MD -MF $mf -o out.o: gcc (the control): $al_gcc" ;; esac
+  [ "$al_lean" = "$al_gcc" ] && pass "-c -MD -MF $mf -o out.o: the object and the dependency path as gcc leaves them" \
+    || fail "-c -MD -MF $mf -o out.o: lean-cc $al_lean; gcc $al_gcc"
 done
+# Several -c units whose shared dependency file is another name of one
+# object (-MF sub/../b.o a.S b.S): gcc's last assembly leaves b.o an
+# object, and so does lean-cc.
+for who in gcc lean; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sub"; cp "$work/main.S" "$work/a.S"; cp "$work/main.S" "$work/b.S"
+  if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -c -MD -MF sub/../b.o a.S b.S 2>"$out/al.err")
+  else (cd "$work" && "$cc" -c -MD -MF sub/../b.o a.S b.S 2>"$out/al.err"); fi
+  rc=$?; k="exit $rc: $(file -b "$work/b.o" 2>/dev/null)"; eval "al_$who=\$k"
+done
+case $al_gcc in "exit 0: "*relocatable*) [ "$al_lean" = "$al_gcc" ] \
+    && pass "-c -MD -MF sub/../b.o a.S b.S: b.o is the object, as gcc leaves it" || fail "-c -MD -MF sub/../b.o a.S b.S: lean-cc $al_lean" ;;
+  *) fail "-c -MD -MF sub/../b.o a.S b.S: gcc (the control): $al_gcc" ;; esac
+al_ok=1
 for who in gcc lean; do
   rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sub"
   if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -ffreestanding -S -MD -MF sub/../out.s t.c -o out.s 2>"$out/al.err")
-  else (cd "$work" && "$cc" -S -MD -MF sub/../out.s t.c -o out.s 2>"$out/al.err"); fi
-  cp "$work/out.s" "$out/al-$who.s" 2>/dev/null
+  else (cd "$work" && "$cc" -S -MD -MF sub/../out.s t.c -o out.s 2>"$out/al.err"); fi || al_ok=0
+  cp "$work/out.s" "$out/al-$who.s" || al_ok=0
 done
-cmp -s "$out/al-gcc.s" "$out/al-lean.s" && grep -q '^out\.s: t\.c' "$out/al-lean.s" \
+[ $al_ok = 1 ] && cmp -s "$out/al-gcc.s" "$out/al-lean.s" && grep -q '^out\.s: t\.c' "$out/al-lean.s" \
   && pass "-S -MD -MF sub/../out.s -o out.s: the dependency file replaces the assembly, as in gcc" \
-  || fail "-S -MD -MF sub/../out.s -o out.s: $(head -1 "$out/al-lean.s" 2>/dev/null) (gcc: $(head -1 "$out/al-gcc.s"))"
+  || fail "-S -MD -MF sub/../out.s -o out.s: $(head -1 "$out/al-lean.s" 2>/dev/null) (gcc: $(head -1 "$out/al-gcc.s" 2>/dev/null))"
 # Several units with one dependency file (a link of several inputs with
 # -o: each unit's is app.d; or one -MF): gcc writes each unit's rule
 # there in turn, so only the last survives (the control) and a change to
@@ -888,7 +910,8 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 printf 'int ha;\n' > "$work/ha.h"; printf 'int hb;\n' > "$work/hb.h"; printf '#define HS 1\n' > "$work/hs.h"
 printf '#include "ha.h"\nint main(void) { return 0; }\n' > "$work/ma.c"; printf '#include "hb.h"\nint fb;\n' > "$work/mb.c"
 printf '#include "hs.h"\n\t.section .note.GNU-stack,"",@progbits\n' > "$work/ms.S"
-(cd "$work" && for u in ma mb; do gcc "${base[@]}" -ffreestanding -E -MD -MF g$u.d -MQ app $u.c -o /dev/null; done \
+(cd "$work" && gcc "${base[@]}" -ffreestanding -E -MD -MF gma.d -MQ app ma.c -o /dev/null \
+  && gcc "${base[@]}" -ffreestanding -E -MD -MF gmb.d -MQ app mb.c -o /dev/null \
   && gcc "${base[@]}" -c -MD -MF gms.d -MQ app -x assembler-with-cpp ms.S -o /dev/null && cat gma.d gmb.d > gab.d && cat gma.d gms.d > gas.d) \
   || fail "multi-unit dependency references: gcc failed"
 (cd "$work" && gcc "${base[@]}" -MD ma.c mb.c -o gapp && grep -q 'hb\.h' gapp.d && ! grep -q 'ha\.h' gapp.d) \
@@ -901,7 +924,8 @@ rm -f "$work/app.d"
 if (cd "$work" && "$cc" -MD ma.c ms.S -o app 2>"$out/mu.err") && cmp -s "$work/gas.d" "$work/app.d"; then
   pass "-MD ma.c ms.S -o app: app.d has the C unit's and the assembly's rules"
 else fail "-MD ma.c ms.S -o app: $(head -1 "$out/mu.err") $(tr '\n' '|' < "$work/app.d" 2>/dev/null)"; fi
-(cd "$work" && for u in ma mb; do gcc "${base[@]}" -ffreestanding -E -MD -MF g$u.d $u.c -o /dev/null; done && cat gma.d gmb.d > gall.d)
+(cd "$work" && gcc "${base[@]}" -ffreestanding -E -MD -MF gma.d ma.c -o /dev/null \
+  && gcc "${base[@]}" -ffreestanding -E -MD -MF gmb.d mb.c -o /dev/null && cat gma.d gmb.d > gall.d) || fail "-c -MF all.d: the gcc references failed"
 if (cd "$work" && "$cc" -c -MD -MF all.d ma.c mb.c 2>"$out/mu.err") && cmp -s "$work/gall.d" "$work/all.d"; then
   pass "-c -MD -MF all.d ma.c mb.c: all.d has both units' rules"
 else fail "-c -MD -MF all.d ma.c mb.c: $(head -1 "$out/mu.err") $(tr '\n' '|' < "$work/all.d" 2>/dev/null)"; fi
