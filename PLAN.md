@@ -1301,33 +1301,25 @@ frontend, report it to `lean-c-frontend` as an issue.
       compile and replay chain (PRs 5, 6 and 7a) needs neither
       (`docs/design/IMAGE-CHECK.md`, sections 8 and 9).
       Consumers still prove the source `C.StartupOK`
-      for their units (below). `lean-ffi-proofs` milestone 1 and
-      `verified_extern`'s `clang` level (its milestone 1) need no other
-      exit of this milestone, but they also need the later repin to the
-      frontend commit that completes milestone 16 (*Prerequisites*),
-      since their gates take real occurrence-bearing artifacts, not
-      supplied lists. The further C-level slices are prerequisites of
-      later `clang`-level bindings, by phase: the borrowed-read bindings
-      (FNV-1a, UTF-8) need the memory-aware contracts, foreign storage
-      announcements and the source FOLLOWUP-7 step with its lifetime
-      update (*Prerequisites*), and the allocating phase
-      (`lean-ffi-proofs` milestone 3's ByteArray map) also needs the
-      contract libraries and a checked source-only admission of
-      retained string literals, before literal lowering. They are not
-      prerequisites of this exit, and are not ordered after it either (#237 can land
-      before #241's part of the first exit), nor wait for `toImage`; `verified_extern`'s object-built `lvcc` level
-      (its milestone 1b) uses the existing `lvcc-compile` interface on
-      clang's preprocessed snapshot with an AST record checked by
-      `--check-ast-record` (#290, #298), not this milestone's work, and
-      the compile-AST API, the linked-image check and per-call transport
-      are its image-checked `lvcc` level (its milestone 8), which also
-      needs #293's origin-aware replay (`docs/design/IMAGE-CHECK.md`
-      section 9, PR 8, after the later frontend repin) for
-      occurrence-bearing units, and so is #239's `ImageGuarantee` (designed in
-      #293, `docs/design/IMAGE-CHECK.md`, section 9: the trusted statement
-      is its PR 2, ahead of the call-local refinement theorem, PR 3, which
-      is proved against it, and `toImage`, PR 4). Memory-aware contracts and contract libraries
-      are not prerequisites of the first exit: scalar specifications use
+      for their units (below). This exit delivers the C-level
+      statements (#239, landed), `VerifiedCCLogic` with `c_exec` and the
+      checked admission tool (#241), and the occurrence-aware intake API;
+      it is what the downstream `clang`-level scalar milestones consume
+      from this milestone. Which further compiler work each downstream
+      milestone needs (frontend repins, the further C-level slices of
+      this milestone, #293's image chain) is as the downstream plans
+      state, not restated here: `lean-ffi-proofs` `PLAN.md`, milestones
+      1 to 3 (*Skeleton and scalars*, *The heap model and borrowed
+      reads*, *Allocation and object results*), and `verified_extern`
+      `PLAN.md`, milestones 1, 1b and 8 (*The attribute and the C
+      backend, scalars*, *The `lvcc` compiler, object-built*, *The
+      `lvcc` level, image-checked*). The further C-level slices
+      (memory-aware contracts, contract libraries, foreign storage
+      announcements) are not prerequisites of this exit and are not
+      ordered after it (#237 can land before #241's part), nor do they
+      wait for `toImage`; #239's `ImageGuarantee` and `toImage` are
+      #293's (`docs/design/IMAGE-CHECK.md`, section 9). Scalar
+      specifications need no memory-aware contracts: they use
       today's contracts and already read the memory around the call
       (`Mem.envView`, as the landed `flag_observed` fixture does), and
       responses can already depend on memory through the trace (a
