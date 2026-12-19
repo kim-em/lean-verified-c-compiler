@@ -172,6 +172,13 @@ EOF
 gen_manifest "$t/MANIFEST"
 export BENCH_MANIFEST="$t/MANIFEST" BENCH_CACHE="$rel/cache"
 
+# A stand-in curl for the tests that must not download: it logs each call
+# to $NONET_LOG and fails (as for a host it cannot resolve), unless
+# NONET_SERVE names a file, which it writes to its -o file; with
+# NONET_WAIT, it first waits for that file to exist.
+mkdir -p "$t/nonet"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$NONET_LOG"\nif [ -n "${NONET_WAIT:-}" ]; then while [ ! -e "$NONET_WAIT" ]; do sleep 0.05; done; fi\n[ -n "${NONET_SERVE:-}" ] || exit 6\nprev=; for a in "$@"; do [ "$prev" = -o ] && cp -- "$NONET_SERVE" "$a"; prev=$a; done; exit 0\n' > "$t/nonet/curl"
+chmod +x "$t/nonet/curl"
 bench/fetch.sh --help | has "verify-only" && pass "fetch.sh --help" || fail "fetch.sh --help"
 bench/fetch.sh > "$t/fetch.log" 2>&1 && pass "fetch.sh unpacks a cached record offline" \
   || { fail "fetch.sh (offline)"; cat "$t/fetch.log"; }
@@ -179,7 +186,7 @@ bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only on
   || fail "fetch.sh --verify-only on a good cache"
 # A record of kind tool (never in this cache) is skipped unless named.
 if bench/fetch.sh --verify-only demotool > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only demotool must refuse (not cached)"
-elif grep -q "missing or corrupt" "$t/v.log"; then pass "fetch.sh processes a tool record when named"
+elif grep -q "demotool: not in the cache" "$t/v.log"; then pass "fetch.sh processes a tool record when named"
 else fail "fetch.sh demotool: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
 rm -rf "$t/cache/demotool"
 for k in '' 'kind: other' 'kind: bench
@@ -212,6 +219,387 @@ printf '#error stale\n' > "$t/cache/demo/stdio.h"
 expect_refused "unexpected file in a record directory"; rm -f "$t/cache/demo/stdio.h"
 bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only after removing the stray file" \
   || fail "fetch.sh after removing the stray file"
+
+# Tool records are named: --kind=tool with none named is refused, not a
+# fetch of every tool record.
+# (Both with --verify-only and for a fetch, whose refusal comes before
+# anything is read, made or downloaded: the cache is left as it was.)
+# (A stand-in curl records any download attempted; and the manifest is
+# also missing, which a fetch reaching it would report instead.)
+ls -A "$t/cache" > "$t/cache.before"
+for vo in --verify-only ""; do
+  for mf in "$t/MANIFEST" "$t/no-such-MANIFEST"; do
+    rm -f "$t/nonet.log"
+    if BENCH_MANIFEST=$mf PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" bench/fetch.sh $vo --kind=tool > "$t/v.log" 2>&1; then
+      fail "fetch.sh $vo --kind=tool with no records must be refused (manifest $mf)"
+    elif grep -q "needs the tool records named" "$t/v.log" && ls -A "$t/cache" | cmp -s - "$t/cache.before" \
+         && [ ! -e "$t/nonet.log" ]; then
+      pass "fetch.sh ${vo:+$vo }--kind=tool with no records named is refused (manifest ${mf##*/})"
+    else fail "fetch.sh $vo --kind=tool alone: wrong diagnostic or the cache changed: $(tail -1 "$t/v.log")"; fi
+  done
+done
+# A missing unpacked tree: --verify-only refuses it, saying so, and leaves
+# no scratch (its scratch is in $TMPDIR, never in the cache); a fetch
+# extracts it again.
+mv "$t/cache/demo/unpacked" "$t/demo-unpacked.away"
+rm -rf "$t/vtmp"; mkdir "$t/vtmp"
+if TMPDIR="$t/vtmp" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only must refuse a missing unpacked tree"
+elif grep -q "demo: unpacked tree missing" "$t/v.log" && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
+     && [ -z "$(ls -A "$t/vtmp")" ]; then
+  pass "fetch.sh --verify-only refuses a missing unpacked tree, leaving no scratch"
+else fail "fetch.sh --verify-only, missing unpacked tree: $(tail -2 "$t/v.log"); scratch: $(compgen -G "$t/cache/.tmp.*" | head -1) $(ls -A "$t/vtmp")"; fi
+# (Also with no scratch directory to compare in: none is needed.)
+TMPDIR="$t/no-such-tmp" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; mt_rc=$?
+[ "$mt_rc" != 0 ] && grep -q "demo: unpacked tree missing" "$t/v.log" \
+  && pass "fetch.sh --verify-only refuses a missing unpacked tree before it needs scratch" \
+  || fail "fetch.sh --verify-only, missing unpacked tree and TMPDIR: $(tail -1 "$t/v.log")"
+rm -rf "$t/demo-unpacked.away"
+bench/fetch.sh demo > /dev/null 2>&1 && grep -q "DEMO 1" "$u/b.h" \
+  && pass "fetch.sh extracts a missing unpacked tree again" || fail "fetch.sh re-extraction of a missing tree"
+# --verify-only writes nothing in the cache: it passes on a cache that is
+# read-only (skipped as root, who can write it anyway), and on a cache or
+# record directory that does not exist it refuses without making it.
+chmod a-w "$t/cache" "$t/cache/demo"
+if [ -w "$t/cache" ]; then pass "fetch.sh --verify-only on a read-only cache (skipped: the cache is writable to this user)"
+elif TMPDIR="$t/vtmp" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then pass "fetch.sh --verify-only passes on a read-only cache"
+else fail "fetch.sh --verify-only on a read-only cache: $(tail -1 "$t/v.log")"; fi
+chmod u+w "$t/cache" "$t/cache/demo"
+# A TMPDIR inside the cache, directly or through a symlink, is refused
+# before anything is written there.
+ln -sfn "$t/cache" "$t/cachelink"
+for tdir in "$t/cache/scratch" "$t/cachelink/scratch"; do
+  mkdir -p "$tdir"; ls -A "$t/cache" > "$t/cache.before"; ls -A "$tdir" > "$t/tdir.before"
+  if TMPDIR="$tdir" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only with TMPDIR=$tdir must be refused"
+  elif grep -q "is inside the cache" "$t/v.log" && ls -A "$t/cache" | cmp -s - "$t/cache.before" \
+       && ls -A "$tdir" | cmp -s - "$t/tdir.before"; then
+    pass "fetch.sh --verify-only refuses a TMPDIR inside the cache (${tdir#"$t/"}), writing nothing"
+  else fail "fetch.sh --verify-only, TMPDIR=$tdir: $(tail -1 "$t/v.log")"; fi
+done
+# A record with no archive needs no scratch: it verifies whatever TMPDIR is.
+TMPDIR="$t/cache/scratch" bench/fetch.sh --verify-only coremark > "$t/v.log" 2>&1 \
+  && pass "fetch.sh --verify-only of a record without archives ignores a TMPDIR inside the cache" \
+  || fail "fetch.sh --verify-only coremark, TMPDIR inside the cache: $(tail -1 "$t/v.log")"
+rm -rf "$t/cache/scratch"; rm -f "$t/cachelink"
+# The same through a cache that is a symlink to a directory whose name
+# ends in a newline (which a command substitution would drop).
+nl=$'\n'; mkdir -p "$t/nl$nl"; cp -a "$t/cache/demo" "$t/nl$nl/demo"; ln -sfn "$t/nl$nl" "$t/nlcache"; mkdir -p "$t/nl$nl/scratch"
+if BENCH_CACHE="$t/nlcache" TMPDIR="$t/nlcache/scratch" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then
+  fail "fetch.sh --verify-only, a cache whose name ends in a newline: TMPDIR inside it must be refused"
+elif grep -q "is inside the cache" "$t/v.log" && [ -z "$(ls -A "$t/nl$nl/scratch")" ]; then
+  pass "fetch.sh --verify-only refuses a TMPDIR inside a cache whose name ends in a newline"
+else fail "fetch.sh --verify-only, a cache whose name ends in a newline: $(tail -1 "$t/v.log")"; fi
+rm -rf "$t/nl$nl"; rm -f "$t/nlcache"
+# A manifest larger than a pipe's buffer (here, with filler tool records),
+# which bash would write to a temporary file in $TMPDIR for a here-string
+# (made and unlinked at once, so seen through inotify, not a listing):
+# with a TMPDIR inside the cache, a record without archives still
+# verifies and one with an archive is refused for its TMPDIR, neither
+# making a file there.
+cp "$t/MANIFEST" "$t/MANIFEST-big"
+for i in $(seq 500); do
+  printf '\n[fill-%s]\nkind: tool\nfetch: %064d fill/f https://example.invalid/%0200d\n' "$i" 0 0
+done >> "$t/MANIFEST-big"
+# watch-create DIR LOG CMD...: CMD run, its output in LOG; prints the
+# names of the files made in DIR meanwhile; exits with CMD's status.
+cat > "$t/watch-create.py" << 'EOF'
+import ctypes, os, struct, subprocess, sys
+d, log, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
+libc = ctypes.CDLL(None, use_errno=True)
+fd = libc.inotify_init1(os.O_NONBLOCK)
+if fd < 0 or libc.inotify_add_watch(fd, d.encode(), 0x100) < 0:  # IN_CREATE
+    sys.exit(f"watch-create: cannot watch {d}")
+with open(log, "w") as f:
+    rc = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT).returncode
+buf = b""
+while True:
+    try:
+        buf += os.read(fd, 65536)
+    except BlockingIOError:
+        break
+while buf:
+    n = struct.unpack_from("iIII", buf)[3]
+    print(buf[16:16 + n].rstrip(b"\0").decode(errors="replace"))
+    buf = buf[16 + n:]
+sys.exit(rc)
+EOF
+mkdir -p "$t/cache/scratch"
+if [ "$(wc -c < "$t/MANIFEST-big")" -lt 131072 ]; then fail "the large manifest is too small: $(wc -c < "$t/MANIFEST-big") bytes"
+elif ! made=$(BENCH_MANIFEST="$t/MANIFEST-big" TMPDIR="$t/cache/scratch" python3 -I "$t/watch-create.py" "$t/cache/scratch" \
+                "$t/v.log" bench/fetch.sh --verify-only coremark) || [ -n "$made" ]; then
+  fail "fetch.sh --verify-only coremark, a large manifest and TMPDIR in the cache: made [${made//$'\n'/ }]: $(head -1 "$t/v.log")"
+elif made=$(BENCH_MANIFEST="$t/MANIFEST-big" TMPDIR="$t/cache/scratch" python3 -I "$t/watch-create.py" "$t/cache/scratch" \
+              "$t/v.log" bench/fetch.sh --verify-only demo) || [ -n "$made" ] || ! grep -q "is inside the cache" "$t/v.log"; then
+  fail "fetch.sh --verify-only demo, a large manifest and TMPDIR in the cache: made [${made//$'\n'/ }]: $(tail -1 "$t/v.log")"
+else pass "fetch.sh --verify-only reads a large manifest without making a file in TMPDIR"; fi
+rm -rf "$t/cache/scratch"
+# Fields longer than a pipe's buffer, each read on its own: a fetch's URL
+# and a select line's trailing blanks (which the read drops), in a record
+# that verifies, extraction and all, with TMPDIR outside the cache: no
+# here-string file is made (only the extraction's scratch directory).
+awk -v pad="$(printf '%070000d' 0)" '
+  /^\[/ { demo = ($0 == "[demo]") }
+  demo && /^fetch: .* plain\.txt / { $0 = $0 pad }
+  demo && /^select: / { $0 = $0 sprintf("%70000s", "") }
+  { print }' "$t/MANIFEST" > "$t/MANIFEST-long"
+rm -rf "$t/vtmp-long"; mkdir "$t/vtmp-long"
+if [ "$(grep -c '^fetch: .*0000000000$\|^select: .*          $' "$t/MANIFEST-long")" -lt 2 ]; then fail "the long-field manifest was not made"
+elif ! made=$(BENCH_MANIFEST="$t/MANIFEST-long" TMPDIR="$t/vtmp-long" python3 -I "$t/watch-create.py" "$t/vtmp-long" \
+                "$t/v.log" bench/fetch.sh --verify-only demo) || printf '%s\n' "$made" | grep -v '^vcc-fetch\.' | grep . > /dev/null \
+     || ! printf '%s\n' "$made" | grep '^vcc-fetch\.' > /dev/null || [ -n "$(ls -A "$t/vtmp-long")" ]; then
+  fail "fetch.sh --verify-only demo with long fields (its scratch made in TMPDIR, then removed): made [${made//$'\n'/ }]: $(tail -1 "$t/v.log")"
+else pass "fetch.sh --verify-only reads fields longer than a pipe's buffer without making a file in TMPDIR"; fi
+rm -rf "$t/vtmp-long"
+# The cache bind-mounted at another path, in a user and mount namespace
+# of this test's own (skipped where one cannot be made): a TMPDIR inside
+# that path is inside the cache.
+mkdir -p "$t/bindcache"
+mkdir -p "$t/bindprobe"
+if ! unshare -rm sh -c 'mount --bind "$1" "$2"' _ "$t/bindprobe" "$t/bindcache" 2> /dev/null; then
+  pass "fetch.sh --verify-only, a bind-mounted cache (skipped: no user namespace, or no bind mount in it)"
+elif unshare -rm bash -c 'mount --bind "$1" "$2" && mkdir -p "$2/scratch" && TMPDIR="$2/scratch" bench/fetch.sh --verify-only demo' \
+       _ "$t/cache" "$t/bindcache" > "$t/v.log" 2>&1; then
+  fail "fetch.sh --verify-only must refuse a TMPDIR inside the cache seen through a bind mount"
+elif grep -q "is inside the cache" "$t/v.log"; then pass "fetch.sh --verify-only refuses a TMPDIR inside a bind mount of the cache"
+else fail "fetch.sh --verify-only, a bind-mounted cache: $(tail -1 "$t/v.log")"; fi
+rm -rf "$t/cache/scratch"; rmdir "$t/bindcache" "$t/bindprobe"
+# A relative TMPDIR whose name starts with a dash is a path, not an option.
+mkdir -p "$t/-vtmp"
+(cd "$t" && BENCH_CACHE="$t/cache" TMPDIR=-vtmp "$root/bench/fetch.sh" --verify-only demo) > "$t/v.log" 2>&1 \
+  && [ -z "$(ls -A "$t/-vtmp")" ] && pass "fetch.sh --verify-only with a relative TMPDIR starting with a dash" \
+  || fail "fetch.sh --verify-only, TMPDIR=-vtmp: $(tail -1 "$t/v.log")"
+rm -rf "$t/-vtmp"
+# An `unpacked` that is not a directory is said to be one.
+mv "$t/cache/demo/unpacked" "$t/demo-unpacked.away"; printf 'x\n' > "$t/cache/demo/unpacked"
+if bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only must refuse a file at unpacked"
+elif grep -q "demo/unpacked is not a directory" "$t/v.log"; then pass "fetch.sh --verify-only says a file at unpacked is not a directory"
+else fail "fetch.sh --verify-only, a file at unpacked: $(tail -1 "$t/v.log")"; fi
+rm -f "$t/cache/demo/unpacked"; mv "$t/demo-unpacked.away" "$t/cache/demo/unpacked"
+# A lock file another user made, not writable to this one: the fetch only
+# reads it (skipped as root, who can write it anyway).
+: >> "$t/cache/.lock.demo"; chmod a-w "$t/cache/.lock.demo"
+if [ -w "$t/cache/.lock.demo" ]; then pass "fetch.sh with a read-only lock file (skipped: it is writable to this user)"
+elif bench/fetch.sh demo > "$t/v.log" 2>&1; then pass "fetch.sh takes a record's lock through a lock file it cannot write"
+else fail "fetch.sh with a read-only lock file: $(tail -1 "$t/v.log")"; fi
+chmod u+w "$t/cache/.lock.demo"
+# A lock file this fetch makes is readable to all, whatever its umask.
+rm -f "$t/cache/.lock.demo"
+( umask 077 && bench/fetch.sh demo > "$t/v.log" 2>&1 ) && [ "$(stat -c %a "$t/cache/.lock.demo")" = 644 ] \
+  && pass "fetch.sh makes a record's lock file readable to all, under umask 077" \
+  || fail "fetch.sh's lock file under umask 077: mode $(stat -c %a "$t/cache/.lock.demo" 2>&1)"
+# ... and whatever the cache's default ACL, which a new file inherits in
+# place of the umask, with its entries for named users (here, nobody
+# denied everything): the lock has no extended ACL entry left (skipped
+# where ACLs cannot be set or read). No scratch is left.
+rm -f "$t/cache/.lock.demo"
+if ! command -v getfacl > /dev/null || ! setfacl -d -m u::rwx,u:nobody:---,g::---,o::--- "$t/cache" 2> /dev/null; then
+  pass "fetch.sh's lock file under a default ACL (skipped: cannot set one)"
+else
+  bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?; setfacl -k "$t/cache"
+  acl=$(getfacl -c -- "$t/cache/.lock.demo" 2> /dev/null | grep -v '^$')
+  [ "$acl_rc" = 0 ] && [ "$(stat -c %a "$t/cache/.lock.demo")" = 644 ] && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
+    && [ "$acl" = "$(printf 'user::rw-\ngroup::r--\nother::r--')" ] \
+    && pass "fetch.sh makes a record's lock file readable to all, under a default ACL naming a user" \
+    || fail "fetch.sh's lock file under a default ACL: exit $acl_rc, mode $(stat -c %a "$t/cache/.lock.demo" 2>&1), ACL ${acl//$'\n'/ }"
+  # A setfacl that fails, leaving the named entry: the lock is not
+  # published, and no scratch is left.
+  rm -f "$t/cache/.lock.demo"; mkdir -p "$t/badacl"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$t/badacl/setfacl"; chmod +x "$t/badacl/setfacl"
+  setfacl -d -m u::rwx,u:nobody:---,g::---,o::--- "$t/cache"
+  PATH="$t/badacl:$PATH" bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?; setfacl -k "$t/cache"
+  [ "$acl_rc" != 0 ] && grep -q "cannot make the lock file" "$t/v.log" && [ ! -e "$t/cache/.lock.demo" ] \
+    && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
+    && pass "fetch.sh does not publish a lock file whose named ACL entries it could not remove" \
+    || fail "fetch.sh with a failing setfacl: exit $acl_rc, $(tail -1 "$t/v.log")"
+  rm -rf "$t/badacl"
+fi
+# Two first fetches meeting at an absent lock: another one makes it
+# between this one's check and its publication (a stand-in chmod, run on
+# the scratch file just before, makes it). The other's lock stays, the
+# same inode, and this fetch takes it, leaving no scratch.
+rm -f "$t/cache/.lock.demo" "$t/race.ino"; mkdir -p "$t/racechmod"
+printf '#!/usr/bin/env bash\nif [ ! -e "$RACE_LOCK" ]; then : > "$RACE_LOCK"; stat -c %%i -- "$RACE_LOCK" > "$RACE_INO"; fi\nexec %q "$@"\n' \
+  "$(command -v chmod)" > "$t/racechmod/chmod"
+chmod +x "$t/racechmod/chmod"
+PATH="$t/racechmod:$PATH" RACE_LOCK="$t/cache/.lock.demo" RACE_INO="$t/race.ino" bench/fetch.sh demo > "$t/v.log" 2>&1 \
+  && [ -s "$t/race.ino" ] && [ "$(stat -c %i "$t/cache/.lock.demo")" = "$(cat "$t/race.ino")" ] \
+  && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
+  && pass "fetch.sh keeps a lock another fetch made first, and takes it" \
+  || fail "fetch.sh and a lock another fetch made first: $(tail -1 "$t/v.log"); inode $(stat -c %i "$t/cache/.lock.demo" 2>&1) vs $(cat "$t/race.ino" 2>&1)"
+rm -rf "$t/racechmod"
+if BENCH_CACHE="$t/nocache" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/nocache" ]; then
+  fail "fetch.sh --verify-only must refuse a missing cache without making it"
+elif grep -q "no cache at" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing cache, and does not make it"
+else fail "fetch.sh --verify-only, missing cache: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+mv "$t/cache/demo" "$t/demo.away"
+if bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/cache/demo" ]; then
+  fail "fetch.sh --verify-only must refuse a missing record without making its directory"
+elif grep -q "demo: not in the cache" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing record, and does not make its directory"
+else fail "fetch.sh --verify-only, missing record: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+mv "$t/demo.away" "$t/cache/demo"
+# --verify-only takes no lock: while an exclusive lock on the record is
+# held, it verifies the good archive and tree, extraction and all. A fetch
+# that may write waits for the record's lock: once it is seen waiting (its
+# flock in /proc/locks, blocked behind the holder's), it has not touched
+# the record's files, nor downloaded anything (the tree and the archive
+# are corrupted first, so it must download the archive again, through a
+# stand-in curl that serves the good one); once the lock is released, the
+# same fetch goes on, downloads it, succeeds and repairs the tree, and a
+# second fetch waits for it until the repaired tree is published, and
+# then through the record's checks after it (a stand-in mv pauses at the
+# publication, a stand-in find at the scan for unlisted files). A waiter is known by its flock's PID (a
+# stand-in flock records it, then runs the real one), not by the lock
+# file's device, which /proc/locks may give otherwise (on Btrfs, say).
+# (Each process's group is killed at the end; its leader is waited for
+# without being reaped until then, so that the group's id cannot be
+# reused.)
+cp "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz"
+rm -f "$t/nonet.log"
+rm -f "$t/curl-go"
+rm -f "$t/flock.pids"
+rm -f "$t/mv-at"
+rm -f "$t/mv-go"
+rm -f "$t/find-at"
+rm -f "$t/find-go"
+mkdir -p "$t/lockwrap"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$$" >> "$FLOCK_PIDS"\nexec %q "$@"\n' "$(command -v flock)" > "$t/lockwrap/flock"
+printf '#!/usr/bin/env bash\nif [ "${1:-}" = -T ]; then : > "$MV_AT"; while [ ! -e "$MV_GO" ]; do sleep 0.05; done; fi\nexec %q "$@"\n' "$(command -v mv)" > "$t/lockwrap/mv"
+# (find pauses only once the publication has gone on: the --verify-only
+# run before it scans too.)
+printf '#!/usr/bin/env bash\nif [ -e "$MV_GO" ]; then : > "$FIND_AT"; while [ ! -e "$FIND_GO" ]; do sleep 0.05; done; fi\nexec %q "$@"\n' "$(command -v find)" > "$t/lockwrap/find"
+chmod +x "$t/lockwrap/flock" "$t/lockwrap/mv" "$t/lockwrap/find"
+PATH="$t/lockwrap:$t/nonet:$PATH" FLOCK_PIDS="$t/flock.pids" MV_AT="$t/mv-at" MV_GO="$t/mv-go" \
+FIND_AT="$t/find-at" FIND_GO="$t/find-go" \
+NONET_LOG="$t/nonet.log" NONET_SERVE="$t/good.tar.gz" NONET_WAIT="$t/curl-go" python3 -I -c '
+import fcntl, os, signal, subprocess, sys, time
+lock, a_c, log, curl_log, arch, good, curl_go, pids, mv_at, mv_go, find_at, find_go = sys.argv[1:13]
+fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+fcntl.flock(fd, fcntl.LOCK_EX)
+procs = []
+
+def start(argv, **kw):
+    p = subprocess.Popen(argv, start_new_session=True, **kw)
+    procs.append(p)
+    return p
+
+def ended(p):
+    """The exit status of P if it has ended, else None; it is not reaped."""
+    r = os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    if r is None or r.si_pid == 0:
+        return None
+    return r.si_status if r.si_code == os.CLD_EXITED else -r.si_status
+
+def wait_unreaped(p, timeout):
+    deadline = time.monotonic() + timeout
+    while (rc := ended(p)) is None:
+        if time.monotonic() > deadline:
+            sys.exit(f"{p.args} did not end within {timeout} s")
+        time.sleep(0.05)
+    return rc
+
+try:
+    verr = os.path.join(os.path.dirname(log), "lock-verify.err")
+    v = start(["bench/fetch.sh", "--verify-only", "demo"], stdout=subprocess.DEVNULL, stderr=open(verr, "w"))
+    if wait_unreaped(v, 120) != 0:
+        sys.exit(f"--verify-only did not verify the good record while the lock was held: {open(verr).read()[-200:]}")
+    with open(a_c, "a") as f:
+        f.write("x\n")
+    with open(arch, "ab") as f:
+        f.write(b"x")
+    p = start(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT)
+
+    def waiting(k):
+        """Is the Kth flock run (from 0) blocked on a lock? (A blocked
+        request is listed with "->" before its type, then its PID.)"""
+        try:
+            with open(pids) as f:
+                ps = f.read().split()
+        except FileNotFoundError:
+            return False
+        if len(ps) <= k:
+            return False
+        with open("/proc/locks") as f:
+            return any(l.split()[1:3] == ["->", "FLOCK"] and l.split()[5] == ps[k] for l in f)
+    deadline = time.monotonic() + 60
+    while not waiting(0):
+        if (rc := ended(p)) is not None:
+            sys.exit(f"the fetch ended (exit {rc}) while the lock was held")
+        if time.monotonic() > deadline:
+            sys.exit("the fetch was not seen waiting for the lock within 60 s")
+        time.sleep(0.05)
+    with open(a_c) as f:
+        if f.read().splitlines()[-1:] != ["x"]:
+            sys.exit("the fetch changed the record while the lock was held")
+    if os.path.exists(curl_log):
+        sys.exit("the fetch downloaded while the lock was held")
+    os.close(fd)
+    # The fetch then holds the lock through its download (the stand-in
+    # curl waits for curl_go): a second fetch of the record waits for it.
+    deadline = time.monotonic() + 60
+    while not os.path.exists(curl_log):
+        if (rc := ended(p)) is not None or time.monotonic() > deadline:
+            sys.exit(f"the fetch did not start its download after the lock was released (exit {rc})")
+        time.sleep(0.05)
+    p2 = start(["bench/fetch.sh", "demo"], stdout=open(log + ".2", "w"), stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + 60
+    while not waiting(1):
+        if (rc := ended(p2)) is not None:
+            sys.exit(f"a second fetch ended (exit {rc}) while the first was downloading under the lock")
+        if time.monotonic() > deadline:
+            sys.exit("a second fetch was not seen waiting for the first one'"'"'s lock within 60 s")
+        time.sleep(0.05)
+    open(curl_go, "w").close()
+    # At the publication of the repaired tree, the second still waits.
+    deadline = time.monotonic() + 120
+    while not os.path.exists(mv_at):
+        if (rc := ended(p)) is not None or time.monotonic() > deadline:
+            sys.exit(f"the fetch did not reach the publication of the tree (exit {rc})")
+        time.sleep(0.05)
+    if ended(p2) is not None or not waiting(1):
+        sys.exit("a second fetch did not wait while the first published the repaired tree")
+    open(mv_go, "w").close()
+    # And at its scan for unlisted files, after the publication.
+    deadline = time.monotonic() + 120
+    while not os.path.exists(find_at):
+        if (rc := ended(p)) is not None or time.monotonic() > deadline:
+            sys.exit(f"the fetch did not reach its scan for unlisted files (exit {rc})")
+        time.sleep(0.05)
+    if ended(p2) is not None or not waiting(1):
+        sys.exit("a second fetch did not wait while the first checked the published tree")
+    open(find_go, "w").close()
+    if (rc := wait_unreaped(p, 120)) != 0:
+        sys.exit(f"the fetch failed (exit {rc}) after the lock was released")
+    if (rc := wait_unreaped(p2, 120)) != 0:
+        sys.exit(f"the second fetch failed (exit {rc}) after the first one")
+    with open(a_c) as f:
+        if f.read().splitlines()[-1:] == ["x"]:
+            sys.exit("the fetch did not repair the tree after the lock was released")
+    with open(arch, "rb") as f, open(good, "rb") as g:
+        if f.read() != g.read() or not os.path.exists(curl_log):
+            sys.exit("the fetch did not download the archive again after the lock was released")
+finally:
+    # Each group, even if its leader has exited (a descendant may remain),
+    # its leader not yet reaped; then the leader is reaped.
+    for q in procs:
+        try:
+            os.killpg(q.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        q.wait()
+' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" "$t/nonet.log" "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz" "$t/curl-go" \
+  "$t/flock.pids" "$t/mv-at" "$t/mv-go" "$t/find-at" "$t/find-go" 2> "$t/lock.err" \
+  && pass "fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record, holding the lock throughout; --verify-only takes no lock" \
+  || fail "fetch.sh and the record's lock: $(tail -1 "$t/lock.err")"
+cp "$t/good.tar.gz" "$t/cache/demo/demo.tar.gz"; bench/fetch.sh demo > /dev/null 2>&1
+# nightly caches the cache's entries, all but build, results, .tmp.* and
+# .lock.*, not the directory (whose exclusions tar would not apply).
+python3 -I -c '
+import re, sys
+wf = open(sys.argv[1]).read()
+m = re.search(r"(?m)- name: Restore benchmark downloads\n(?:        [^\n]*\n)*?        with:\n          path: \|\n((?:            [^\n]*\n)+)", wf)
+want = [".cache/bench/*", "!.cache/bench/build", "!.cache/bench/results", "!.cache/bench/.tmp.*", "!.cache/bench/.lock.*"]
+sys.exit(0 if m and [l.strip() for l in m.group(1).splitlines()] == want else 1)
+' .github/workflows/nightly.yml && pass "nightly.yml caches the benchmark cache's entries, the build, results, scratch and locks excluded" \
+  || fail "nightly.yml: the benchmark cache paths"
 
 # --- run.sh as documented. Before building, it verifies exactly the
 #     records the selected workloads and the compile-time experiment use.
@@ -993,14 +1381,15 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/med3.tsv" | cut -f4 | sort -u)" = 7 ] \
     && pass "codegen-baseline: the median of three readings is the middle one" \
     || fail "codegen-baseline's median of three (rc=$rc): $(cut -f1,4 "$cb/med3.tsv" | tr '\n' ' ')"
-  # A failing `sort -n` (the medians) must fail the run, not give zero timings.
+  # A failing median computation (median.py) must fail the run, not give
+  # zero timings: a python3 on PATH that fails it and runs anything else.
   mkdir -p "$cb/badsort"
-  printf '#!/usr/bin/env bash\nif [ "${1-}" = -n ]; then exit 1; fi\nexec %q "$@"\n' "$(command -v sort)" > "$cb/badsort/sort"
-  chmod +x "$cb/badsort/sort"
+  printf '#!/usr/bin/env bash\ncase "${2-}" in */median.py) exit 1 ;; esac\nexec %q "$@"\n' "$(command -v python3)" > "$cb/badsort/python3"
+  chmod +x "$cb/badsort/python3"
   rc=0; PATH="$cb/badsort:$PATH" cbrun warnhost --seeds 0 --reps 1 --out "$cb/badsort.tsv" 2> "$cb/badsort.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/badsort.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'timing medians' < "$cb/badsort.err" \
     && pass "codegen-baseline: a failed median computation fails the file and the run" \
-    || fail "codegen-baseline with a failing sort (rc=$rc)"
+    || fail "codegen-baseline with a failing median.py (rc=$rc)"
   # A missing include is a failure even when the compiler exits 0.
   stub incl0 "echo 'x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun incl0 --seeds 0 --reps 1 --out "$cb/incl0.tsv" 2> "$cb/incl0.err" || rc=$?
@@ -1240,6 +1629,41 @@ PY
      && [ "$(tail -n 1 "$cb/ok.tsv" | cut -f1,4)" = "$(printf 'TOTAL(4 ok)\t12000000004')" ]; then
     pass "codegen-baseline: the corpus (exclusions pruned, both generator variants), the median of two readings, totals above 2^31"
   else fail "codegen-baseline with an accepting stub (rc=$rc): $(cut -f1,2,4 "$cb/ok.tsv" | tr '\n' ' ')"; fi
+  # A reading above 2^53, 2^53 + 1, which a double rounds to 2^53: the
+  # median of one reading, the median of two (their mean), and the total
+  # of four are exact.
+  stub big "cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 9007199254740993}]}' > \"\$r\""
+  for reps in 1 2; do
+    rc=0; cbrun big --seeds 1 --reps $reps --out "$cb/big.tsv" 2> "$cb/big.err" || rc=$?
+    # (Every column of TOTAL is checked against the rows' exact sums.)
+    if [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/big.tsv" | cut -f4 | sort -u)" = 9007199254740993 ] \
+       && [ "$(tail -n 1 "$cb/big.tsv" | cut -f1,4)" = "$(printf 'TOTAL(4 ok)\t36028797018963972')" ] \
+       && python3 -I -c '
+import sys
+rows = [l.split("\t") for l in open(sys.argv[1]).read().splitlines()[1:]]
+ok, tot = [r for r in rows[:-1] if r[1] == "ok"], rows[-1]
+sys.exit(0 if all(int(tot[i]) == sum(int(r[i]) for r in ok) > 0 for i in (2, 3, 4)) else 1)' "$cb/big.tsv"; then
+      pass "codegen-baseline: the median of $reps reading(s) and the totals are exact above 2^53"
+    else fail "codegen-baseline with readings above 2^53, $reps repetition(s) (rc=$rc): $(cut -f1,2,4 "$cb/big.tsv" | tr '\n' ' ')"; fi
+  done
+  # total.py itself, on rows each of whose columns is above 2^53: every
+  # column of the total is exact.
+  sed -n "/^cat > \"\$work\/total.py\" <<'PY'\$/,/^PY\$/p" scripts/codegen-baseline.sh | sed '1d;$d' > "$cb/total.py"
+  printf 'a.c\tok\t9007199254740993\t9007199254740995\t9007199254740997\nb.c\tfail\t1\t1\t1\nc.c\tok\t9007199254740993\t9007199254740995\t9007199254740997\n' > "$cb/total.rows"
+  [ -s "$cb/total.py" ] && [ "$(python3 -I "$cb/total.py" "$cb/total.rows" O1)" \
+    = "$(printf 'TOTAL(2 ok)\tO1\t18014398509481986\t18014398509481990\t18014398509481994')" ] \
+    && pass "codegen-baseline's total.py sums every column exactly above 2^53" \
+    || fail "codegen-baseline's total.py above 2^53: $(python3 -I "$cb/total.py" "$cb/total.rows" O1 2>&1)"
+  # Two different readings above 2^53, 2^53 + 1 and 2^53 + 2 (each file
+  # gets one of each, by a count per file): their exact median, 2^53 + 1
+  # (floored), which a double makes 2^53 or 2^53 + 2.
+  stub bigtwo "k=\$(printf '%s' \"\$src\" | cksum | cut -d' ' -f1); n=\$(cat '$cb'/big2-\$k 2> /dev/null || echo 0)
+echo \$((n + 1)) > '$cb'/big2-\$k
+cp '$cb/tiny.o' \"\$o\"; echo \"{\\\"passes\\\": [{\\\"pass\\\": \\\"compileUnit:select\\\", \\\"ns\\\": \$((9007199254740993 + n % 2))}]}\" > \"\$r\""
+  rc=0; cbrun bigtwo --seeds 1 --reps 2 --out "$cb/big2.tsv" 2> "$cb/big2.err" || rc=$?
+  [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/big2.tsv" | cut -f4 | sort -u)" = 9007199254740993 ] \
+    && pass "codegen-baseline: the median of two different readings above 2^53 is exact" \
+    || fail "codegen-baseline with two different readings above 2^53 (rc=$rc): $(cut -f1,2,4 "$cb/big2.tsv" 2>&1 | tr '\n' ' ')"
   printf 'previous line\n' > "$cb/append.tsv"
   rc=0; cbrun ok --seeds 0 --reps 1 >> "$cb/append.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \
