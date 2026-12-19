@@ -450,12 +450,13 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 (so shards 1/N to N/N run the list once; with `--list`, lists them);
 mutation identifiers as arguments select a subset (of the shard, if one
 is given). SIGTERM, SIGHUP and SIGINT (`timeout`, a closed terminal,
-Ctrl-C; not one the run was started to ignore) stop the run, once its
+Ctrl-C; not one the run was started to ignore; a second one is ignored) stop the run, once its
 handlers are installed at start-up: the process
 group of each running `lake` (started in a session of its own) is sent
 SIGTERM, and what is left of it SIGKILL 10 s later; no further mutant
-starts; the scratch directory is removed (unless `--keep`); the exit
-status is 128 plus the signal's number (#779;
+starts; the scratch directory is removed (unless `--keep`); the
+script's exit status is 128 plus the signal's number (`timeout` itself
+reports 124 unless given `--preserve-status`) (#779;
 `tests/mutation_check_test.py` stops a run, and itself, to check it).
 SIGKILL cannot be handled, and leaves the scratch directory.
 

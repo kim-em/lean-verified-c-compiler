@@ -6411,11 +6411,14 @@ def _end_children(sig):
 
 def _reaper():
     """The reaper thread: once the run is stopping, kill the groups still
-    running at the deadline. Started before any child, so a stop needs no
-    new thread."""
+    running at the deadline, and from then on, every half second, any
+    group still tracked (one registered late). Started before any child,
+    so a stop needs no new thread."""
     _STOPPING.wait()
     time.sleep(max(0.0, _stop_deadline() - time.monotonic()))
-    _end_children(signal.SIGKILL)
+    while True:
+        _end_children(signal.SIGKILL)
+        time.sleep(0.5)
 
 
 def _on_stop(signum, frame):
@@ -6479,7 +6482,8 @@ def child(start):
     child not started. On leaving the block: once the run is stopping,
     the group has until the stop's deadline to exit (its output still
     read, so a child writing as it cleans up is not blocked), then what
-    is left of it is killed and waited for (at most STOP_GRACE more);
+    is left of it is killed, the child waited for, and, once it is
+    reaped, the rest of its group for at most STOP_GRACE more;
     otherwise a child still running (the block left by an exception) is
     killed. The child is waited for."""
     if _STOPPING.is_set():
@@ -6489,7 +6493,7 @@ def child(start):
         _CHILDREN.add(p)
     if _STOPPING.is_set():  # the handler listed the children before this one was added
         with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(p.pid, signal.SIGTERM)
+            os.killpg(p.pid, signal.SIGTERM if time.monotonic() < _stop_deadline() else signal.SIGKILL)
     try:
         yield p
     finally:
@@ -6542,7 +6546,12 @@ def pool_map(fn, items, workers):
         return fn(x)
     ex = ThreadPoolExecutor(max_workers=workers)
     try:
-        futs = [ex.submit(call, x) for x in items]
+        futs = []
+        with stop_deferred():  # a worker starting is joined below (it may be running before submit returns)
+            for x in items:
+                if _STOPPING.is_set():
+                    break
+                futs.append(ex.submit(call, x))
         return [f.result() for f in futs]
     finally:
         with stop_deferred():
@@ -6571,29 +6580,58 @@ def remove_scratch(d):
             _SCRATCH.remove(d)
 
 
+def _finish_output():
+    """Flush stdout and stderr. Once the run is stopping, a pipe is
+    written without blocking (a reader that has stopped reading cannot
+    hold the stop up), and output that cannot be written (the reader
+    gone, or not reading) is dropped, the stream sent to /dev/null, so
+    the interpreter's own last flush can neither block nor fail (exit
+    status 120)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if _STOPPING.is_set():
+                fd = stream.fileno()
+                if stat.S_ISFIFO(os.fstat(fd).st_mode):
+                    os.set_blocking(fd, False)
+            stream.flush()
+        except (OSError, ValueError, AttributeError):
+            if _STOPPING.is_set():
+                with contextlib.suppress(OSError, ValueError, AttributeError):
+                    null = os.open(os.devnull, os.O_WRONLY)
+                    os.dup2(null, stream.fileno())
+                    os.close(null)
+                with contextlib.suppress(OSError, ValueError, AttributeError):
+                    stream.flush()  # the rest of the buffer, to /dev/null
+
+
+@atexit.register
+def _flush_on_stop():
+    """A run a stop ends by an exception (not through exit_status) keeps
+    its status: registered first, so it runs after the other exit hooks."""
+    if _STOPPING.is_set():
+        _finish_output()
+
+
+def exit_status(fn, *args):
+    """The exit status of a run of FN(*ARGS): its return value or its
+    SystemExit's code; 128 plus the signal's number if a stop signal came
+    by the time its output is flushed (_finish_output). From here on a
+    stop signal is recorded (its children ended) but not raised, so the
+    status decided here holds through the exit."""
+    try:
+        status = fn(*args)
+    except SystemExit as e:  # Stopped too
+        status = e.code
+    _STOP["defer"] += 1  # never ended: the exit path is not interrupted
+    _finish_output()
+    return 128 + _STOP["signum"] if _STOPPING.is_set() else status
+
+
 @atexit.register
 def _remove_left_scratch():
     for d in list(_SCRATCH):
         with contextlib.suppress(Stopped):
             remove_scratch(d)
-
-
-@atexit.register
-def _flush_on_stop():
-    """A stopped run's exit status stays 128 plus the signal's number when
-    its output cannot be written (the reader of a pipe gone): the output
-    still buffered is flushed now, and if that fails it is dropped, so the
-    interpreter's own last flush does not fail (exit status 120)."""
-    if not _STOPPING.is_set():
-        return
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.flush()
-        except (OSError, ValueError, AttributeError):
-            with contextlib.suppress(OSError, ValueError, AttributeError):
-                null = os.open(os.devnull, os.O_WRONLY)
-                os.dup2(null, stream.fileno())
-                os.close(null)
 
 
 class CopyError(Exception):
@@ -7180,7 +7218,7 @@ def env_report(base, modules, mode="test"):
     its own, removed afterwards (`lean` leaves a file there). Any failure,
     to start it included, is an EnvError."""
     try:
-        tmp = tempfile.mkdtemp(prefix="vcc-mutation-env-")
+        tmp = scratch_dir("vcc-mutation-env-")  # removed at exit if a stop skips the removal below
     except OSError as e:
         raise EnvError(f"no scratch directory for {ENV_SCRIPT}: {e}")
     try:
@@ -7200,8 +7238,7 @@ def env_report(base, modules, mode="test"):
         except (OSError, ValueError, RecursionError, SpanError) as e:
             raise EnvError(f"{ENV_SCRIPT} wrote no report that can be read: {e}")
     finally:
-        with stop_deferred():  # the harness runs it in the main thread
-            shutil.rmtree(tmp, ignore_errors=True)
+        remove_scratch(tmp)  # not interrupted (the harness runs it in the main thread)
     mods = data.get("modules") if isinstance(data, dict) else None
     if not isinstance(mods, dict) or set(data) != {"modules"}:
         raise EnvError(f"{ENV_SCRIPT}'s report is not an object with one member, `modules`")
@@ -21656,4 +21693,4 @@ MUTATIONS += [
 
 if __name__ == "__main__":
     install_stop_handlers()
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(exit_status(main, sys.argv[1:]))

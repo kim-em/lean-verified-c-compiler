@@ -1668,20 +1668,23 @@ try:
     real_popen = mc.subprocess.Popen
 
     class _P:
-        pid, returncode = 0, 0
+        pid, returncode, stdout = 0, 0, None
 
-        def communicate(self):
+        def communicate(self, timeout=None):
             return "", None
 
         def poll(self):
             return 0
 
-        def wait(self):
+        def wait(self, timeout=None):
             return 0
+
+    def no_group(*a):
+        raise ProcessLookupError(3, "No such process")
     real_killpg = mc.os.killpg
     try:
         mc.subprocess.Popen = lambda cmd, **kw: seen.append((cmd, kw.get("env"), kw.get("start_new_session"))) or _P()
-        mc.os.killpg = lambda *a: None  # the fake's pid 0 is no group to signal, even if a stop comes now
+        mc.os.killpg = no_group  # the fake's pid 0 is no group to signal or wait for, even if a stop comes now
         mc.run(["lake", "build", "X"], work)
         mc.run(["git", "status"], work)
     finally:
@@ -1782,6 +1785,12 @@ if mode == "ign":  # started ignoring SIGHUP (nohup): that one stays ignored
     sys.exit(0)
 mc.STOP_GRACE = 1
 n = 5 if mode == "env" else 2 if mode == "join" else 3
+if mode == "join":  # a marker from inside the pool's shutdown, before its wait
+    class TPE(mc.ThreadPoolExecutor):
+        def shutdown(self, *a, **kw):
+            enter("shutdown")
+            return super().shutdown(*a, **kw)
+    mc.ThreadPoolExecutor = TPE
 mc.MUTATIONS = [dict(id=f"s{i}", file="T/F.lean", hunks=[], test=(f"T/H{i}.lean", "t"), what="") for i in range(n)]
 mc.make_copy = lambda dest: os.makedirs(dest)
 mc.setup_errors = lambda *a, **k: []
@@ -1792,10 +1801,14 @@ real_run = mc.run
 # A shell recording its pid and its sleep's, and, on SIGTERM, its pid again
 # in the TERM file; under "trap" it and its sleep ignore SIGTERM; under
 # "base" it writes more than a pipe holds as it cleans up.
-on_term = {"trap": "trap '' TERM; ",
+on_term = {"trap": "trap '' TERM; ", "twice": "trap '' TERM; ",
            "base": 'trap \\'head -c 300000 /dev/zero; sleep 0.3; echo $$ >> "$1"; exit 143\\' TERM; '}.get(
     mode, 'trap \\'echo $$ >> "$1"; exit 143\\' TERM; ')
 def shell(cwd):
+    if mode == "orphan":  # the leader exits on SIGTERM; its sleep ignores it, its output pipe closed
+        return real_run(["sh", "-c", "(trap '' TERM; exec sleep 120 >/dev/null 2>&1 </dev/null) & "
+                         'echo "$! $$" >> "$0"; trap \\'echo $$ >> "$1"; exit 143\\' TERM; wait',
+                         files + ".pids", files + ".terms"], cwd)
     return real_run(["sh", "-c", on_term + 'sleep 120 & echo $! >> "$0"; echo $$ >> "$0"; wait',
                      files + ".pids", files + ".terms"], cwd)
 def enter(what):
@@ -1808,7 +1821,9 @@ else:
     mc.env_reports = lambda *a: {}
 def check(base, work, m, *a):
     enter(m["id"])
-    if mode == "join" and m["id"] == "s0":  # fails at once: main waits for s1 in the pool's shutdown
+    if mode == "join" and m["id"] == "s0":  # fails once s1 runs: main waits for s1 in the pool's shutdown
+        while len(open(files + ".pids").read().split()) < 2 if os.path.exists(files + ".pids") else True:
+            time.sleep(0.02)
         raise OSError("s0 fails")
     if mode not in ("rm", "exit"):
         shell(work)
@@ -1839,7 +1854,8 @@ if mode == "exit":  # the stop signal skips main's removal (at the entry to its 
         time.sleep(0.2)  # the handler raises here
     mc.remove_scratch = remove_scratch
 mc.install_stop_handlers()
-sys.exit(mc.main(["-j", "2"] + [m["id"] for m in mc.MUTATIONS]))
+sys.exit(mc.exit_status(mc.main, ["-j", "2"] + (["--keep"] if mode == "keep" else [])
+                        + [m["id"] for m in mc.MUTATIONS]))
 ''')
 
     def gone(pid):
@@ -1887,22 +1903,41 @@ sys.exit(mc.main(["-j", "2"] + [m["id"] for m in mc.MUTATIONS]))
     # output's reader gone ("pipe"), in the environment reports' pool
     # ("env"), during the pool's wait after a mutant failed ("join").
     # The shells to wait for (two pids each) before the signal.
-    shells = {"": 2, "trap": 2, "base": 1, "pipe": 2, "env": 4, "join": 1, "rm": 0, "exit": 0}
+    # Also: a second signal during the grace ("twice"), a group whose
+    # leader is gone but not its sleep ("orphan"), `--keep` ("keep").
+    shells = {"": 2, "trap": 2, "base": 1, "pipe": 2, "env": 4, "join": 1, "rm": 0, "exit": 0, "twice": 2,
+              "orphan": 2, "keep": 2}
+
+    def sweep(pids):
+        """PIDS, given 10 s to exit; those left are killed (a failing run's
+        children are not left behind by the test either)."""
+        t_end = _stime.monotonic() + 10
+        while not all(gone(p) for p in pids) and _stime.monotonic() < t_end:
+            _stime.sleep(0.05)
+        left = [p for p in pids if not gone(p)]
+        for p in left:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(p, signal.SIGKILL)
+        return left
     if not os.environ.get("VCC_MC_STOP_CHILD"):  # not in the run stopped below, which must not start its own
         for sig, mode in [(signal.SIGTERM, ""), (signal.SIGHUP, ""), (signal.SIGINT, ""), (signal.SIGTERM, "trap"),
                           (signal.SIGTERM, "rm"), (signal.SIGTERM, "exit"), (signal.SIGTERM, "base"),
-                          (signal.SIGTERM, "pipe"), (signal.SIGTERM, "env"), (signal.SIGTERM, "join")]:
+                          (signal.SIGTERM, "pipe"), (signal.SIGTERM, "env"), (signal.SIGTERM, "join"),
+                          (signal.SIGTERM, "twice"), (signal.SIGTERM, "orphan"), (signal.SIGTERM, "keep")]:
             stmp = tempfile.mkdtemp(dir=work, prefix="stop-tmp-")
             files = os.path.join(work, f"stop-{int(sig)}-{mode}")
-            npids, alive_mid = 2 * shells[mode], None
+            npids, alive_mid, t_gone = 2 * shells[mode], None, None
             # In a session of its own, tracked (mc.child): a stop of this
-            # harness stops the fixture too, which ends its own children.
-            with mc.child(lambda: subprocess.Popen(
+            # harness stops the fixture too, which ends its own children
+            # (and the sweep below runs whatever happens).
+            try:
+              with mc.child(lambda: subprocess.Popen(
                     [sys.executable, "-I", stop_script, os.path.join(ROOT, "scripts"), files, mode],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                     env=dict(os.environ, TMPDIR=stmp), start_new_session=True)) as cp:
                 t_end = _stime.monotonic() + 60
-                while len(lines(files + ".pids")) < npids and cp.poll() is None and _stime.monotonic() < t_end:
+                while (len(lines(files + ".pids")) < npids or (mode == "join" and "shutdown" not in
+                       lines(files + ".entered"))) and cp.poll() is None and _stime.monotonic() < t_end:
                     _stime.sleep(0.05)
                 started = len(lines(files + ".pids")) == npids
                 if mode == "pipe":  # its output is still buffered: the flush at exit fails
@@ -1910,25 +1945,44 @@ sys.exit(mc.main(["-j", "2"] + [m["id"] for m in mc.MUTATIONS]))
                 t_sig = _stime.monotonic()
                 if npids:
                     cp.send_signal(sig)
-                if mode == "trap":  # still running halfway through the grace
+                if mode in ("trap", "twice", "orphan"):  # the TERM-ignoring sleeps: alive halfway through the grace
+                    ignoring = [int(p) for p in lines(files + ".pids")]
+                    if mode == "orphan":  # each shell writes its sleep's pid, then its own, in one line
+                        ignoring = ignoring[0::2]
                     _stime.sleep(0.5)
-                    alive_mid = all(not gone(int(p)) for p in lines(files + ".pids"))
+                    alive_mid = all(not gone(p) for p in ignoring)
+                    if mode == "twice":
+                        cp.send_signal(signal.SIGINT)
+                    t_end = _stime.monotonic() + 10
+                    while not all(gone(p) for p in ignoring) and _stime.monotonic() < t_end:
+                        _stime.sleep(0.02)
+                    t_gone = _stime.monotonic() - t_sig
                 sout = stop_wait(cp)
                 took = _stime.monotonic() - t_sig
-            pids = [int(x) for x in lines(files + ".pids")]
-            t_end = _stime.monotonic() + 10
-            while not all(gone(p) for p in pids) and _stime.monotonic() < t_end:
-                _stime.sleep(0.05)
-            left = [p for p in pids if not gone(p)]
-            for p in left:  # a failing run's children: not left behind by the test either
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(p, signal.SIGKILL)
+            finally:
+                left = sweep([int(x) for x in lines(files + ".pids")])
             scratch = sorted(os.listdir(stmp))
             entered, terms = lines(files + ".entered"), lines(files + ".terms")
             seen = (f"exit {cp.returncode}, scratch left {scratch}, children left {left}, entered {entered}, "
                     f"shells sent SIGTERM {len(terms)}, {took:.1f}s{'' if started else '; not started: ' + sout[-500:]}")
             ok = started and cp.returncode == 128 + sig and scratch == [] and left == []
-            if mode == "rm":
+            grace = alive_mid and t_gone is not None and 0.9 <= t_gone < 5  # killed at the 1 s deadline
+            if mode == "keep":
+                kept = [e for e in scratch if e.startswith("vcc-mutation-")]
+                check(f"stop: SIGTERM of a `--keep` run: exit 143, the children ended, the scratch directory kept "
+                      f"({seen})", started and cp.returncode == 143 and left == [] and len(kept) == 1
+                      and len(terms) == 2)
+                for e in kept:
+                    shutil.rmtree(os.path.join(stmp, e), ignore_errors=True)
+            elif mode == "twice":
+                check(f"stop: a second signal (SIGINT) during the grace is ignored: exit 143, the children ended "
+                      f"at the deadline, the scratch directory removed ({seen})",
+                      ok and len(entered) == 2 and grace and terms == [])
+            elif mode == "orphan":
+                check(f"stop: a group whose leader exits on SIGTERM, its output pipe closed, but whose sleep "
+                      f"ignores SIGTERM: the sleep has the rest of the grace, then is killed; exit 143 ({seen})",
+                      ok and len(entered) == 2 and grace and len(terms) == 2)
+            elif mode == "rm":
                 check(f"stop: SIGTERM inside the scratch directory's removal: the removal finishes, then exit 143 "
                       f"({seen}, removals {lines(files + '.removed')})",
                       ok and len(lines(files + ".removed")) >= 1 and "mutants killed" in sout)
@@ -1949,15 +2003,33 @@ sys.exit(mc.main(["-j", "2"] + [m["id"] for m in mc.MUTATIONS]))
             elif mode == "join":
                 check(f"stop: SIGTERM while the pool waits for a mutant after another failed: raised after the "
                       f"wait, so the mutant finishes and the scratch directory, written to after its child ends, is "
-                      f"removed; exit 143 ({seen})", ok and sorted(entered) == ["s0", "s1", "s1-done"])
+                      f"removed; exit 143 ({seen})", ok and sorted(entered) == ["s0", "s1", "s1-done", "shutdown"])
             else:
-                how = ("the children ignoring SIGTERM, alive halfway through the 1 s grace, killed after it"
+                how = ("the children ignoring SIGTERM, alive halfway through the 1 s grace, gone at its end"
                        if mode else "each shell sent SIGTERM")
                 check(f"stop: {signal.Signals(sig).name} while two of three mutants run: exit {128 + sig}, the "
                       f"scratch directory removed, the children ended ({how}), the third mutant never started "
                       f"({seen})",
                       ok and len(entered) == 2 and "mutants killed" not in sout
-                      and ((terms == [] and alive_mid and 0.9 <= took < 5) if mode else len(terms) == 2))
+                      and ((terms == [] and grace) if mode else len(terms) == 2))
+        shutdowns = []
+        real_tpe = mc.ThreadPoolExecutor
+
+        class _TPE(real_tpe):
+            def shutdown(self, *a, **kw):
+                shutdowns.append(kw)
+                return super().shutdown(*a, **kw)
+        try:
+            mc.ThreadPoolExecutor = _TPE
+            try:
+                mc.pool_map(lambda x: 1 // x, [0, 1], 1)
+                raised = False
+            except ZeroDivisionError:
+                raised = True
+        finally:
+            mc.ThreadPoolExecutor = real_tpe
+        check("stop: pool_map's exception cancels the calls not started and waits for the running ones",
+              raised and shutdowns == [dict(wait=True, cancel_futures=True)])
         try:
             r = subprocess.run([sys.executable, "-I", stop_script, os.path.join(ROOT, "scripts"), "-", "ign"],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
@@ -2864,5 +2936,11 @@ sys.exit(mc.main(["-j", "2"] + [m["id"] for m in mc.MUTATIONS]))
 finally:
     mc.remove_scratch(work)
 
-print(f"mutation-check: {nresults} results")
-sys.exit(1 if fails else 0)
+
+
+def finish():
+    print(f"mutation-check: {nresults} results")
+    return 1 if fails else 0
+
+
+sys.exit(mc.exit_status(finish))  # a stop by the time the output is flushed: 128 plus its number (#779)
