@@ -397,7 +397,7 @@ literals*). The bootstrap is last.
 | `-fno-omit-frame-pointer` | CPython 3.15 | refused until the backend keeps a frame pointer (`codegen-settings`) | the `codegen-settings` unblocker |
 | `-fstack-clash-protection` | the bootstrap (`leanc`'s flags) | accepted under the dated exception (decision 62:b, `docs/DRIVER.md`) | milestone 11 (the hardening options) |
 | `visibility("internal")` | Lua | refused (`driver.visibility`) | RC-12 |
-| `visibility("hidden")` before `extern` on a data declaration (`LUAI_DATA`: `__attribute__((visibility("hidden"))) extern const TValue luaO_nilobject_;`) | Redis's bundled Lua 5.1 (15 units) | refused (`driver.visibility`); why this placement is refused is not analysed here | to be routed with #245 |
+| `visibility("hidden")` before `extern` on a data declaration (`LUAI_DATA`: `__attribute__((visibility("hidden"))) extern const TValue luaO_nilobject_;`) | Redis's bundled Lua 5.1 (15 units) | refused (`driver.visibility`); why this placement is refused is not analysed here | issue #787 |
 
 musl under `lean-cc` is built without `-frounding-math`. That says
 nothing about which libc-test cases run: those that change the rounding
@@ -528,12 +528,12 @@ refusing stage only; musl past `hidden`):
 | jumps | 4 (`goto`) | issue #72 | SQLite, Redis, curl, musl | |
 | provenance | — | issue #361 | Redis (63), musl, CPython, SQLite, Expat | |
 | d72-unions | — | issues #435 (member addresses), #455 (member-aware access tracking) | SQLite (159 `slice.union-addr`, 11 `slice.union-unseq`), Redis, curl, musl, Lua | D4 |
-| d72-sequencing | — | issue #319 (`slice.builtin-rmw`); `slice.call-order` has no issue | Lua, Redis, SQLite (13, all `slice.call-order`), zlib, curl, musl | the survey met `slice.call-order`, which #319 does not cover: an issue for it is needed (C17 6.5.2.2p10) |
+| d72-sequencing | — | issue #319 (`slice.builtin-rmw`), issue #786 (`slice.call-order`) | Lua, Redis, SQLite (13, all `slice.call-order`), zlib, curl, musl | the survey met `slice.call-order` (#786, C17 6.5.2.2p10), which #319 does not cover |
 | functions | 4 | none | Autoconf (4.3), Redis (44 units), musl, CPython | RC-7 |
 | gnu-ext | 4 | none | SQLite's shell (104 diagnostics), Redis (9), curl (2) | no PR here yet |
 | attributes | 4 | none | musl (166: `weak`, `alias`), Redis (1) | D3 for musl |
 | pragma | 4 | none | Redis (7: `#pragma` in a function body; 7: `FENV_ACCESS`), musl | `FENV_ACCESS` stays refused (4.1) |
-| pic (visibility) | 6 | issue #245 (parts a and b merged) | Lua (`internal`), Redis's bundled Lua (15, 4.1), musl (`hidden` library names) | RC-12, D3 |
+| pic (visibility) | 6 | issue #245 (parts a and b merged) | Lua (`internal`), Redis's bundled Lua (15, 4.1, #787), musl (`hidden` library names) | RC-12, D3 |
 | driver | — | issue #54 | 8 projects (4.2) | RC-1, RC-2 |
 | atomics | 9; 10 | semantics merged (#165), concurrency design merged (#149) | SQLite (relaxed load and store), Redis, CPython, the bootstrap | RC-15 is the first, sequential subset |
 | asm | 9 | issue #23 | musl (system calls) | |
@@ -717,7 +717,7 @@ not enough:
 After these, `sqlite3.c`, `shell.c` and `speedtest1.c` are expected to
 stop at what this list leaves: d72-unions (D4), provenance (#361),
 jumps (#72), the identity pointer casts and other void-ptr conversions,
-`slice.call-order` (an issue to open), the abi-domain cases the PRs
+`slice.call-order` (#786), the abi-domain cases the PRs
 above leave, `shell.c`'s gnu-ext (104), and `__int128` unless built
 with `-DSQLITE_DISABLE_INTRINSIC`. Then come the backend and, once
 unpatched `sqlite3.c` compiles to an object, the protocol compile-time
