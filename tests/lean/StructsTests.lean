@@ -386,7 +386,8 @@ theorem comp_init :
 #guard ids? "struct s { unsigned char c; }; int f(void) { struct s v; return v.c + 1; }" == some ["slice.init"]
 -- A union held through a member array is held by value.
 #guard ids? "union u { int i; char c; }; struct o { union u a[2]; int k; }; void g(struct o *); int f(void) { struct o v; g(&v); return v.k; }" == some ["slice.init"]
--- Intake only: a character view of the padding (in the semantics, a read
+-- Intake only: a character view of the padding (in the semantics, on the
+-- `Step.initIndet` path and while the byte still holds `.undef`, a read
 -- that picks, `c17-13`).
 #guard ids? "struct s { char c; int i; }; void g(struct s *); int f(void) { struct s v; g(&v); unsigned char *p = (unsigned char *)&v; return p[1]; }" == some []
 -- A jump past the declaration is admitted; one back to before it, which

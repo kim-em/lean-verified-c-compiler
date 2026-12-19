@@ -3097,9 +3097,9 @@ from one of the list's own expressions, or a scalar store of an
 indeterminate value through a character view) brings them back
 (docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
 (`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed: its
-members' bytes are the value's, and its padding bytes are chosen
-concrete bytes, which may differ from the value's (`C.PadStore`, C17
-6.2.6.1p6, 6.7.9p13). -/
+bytes outside padding are the value's, and its padding bytes, those of
+nested members included (`C.PadAt`), are chosen concrete bytes, which
+may differ from the value's (`C.PadStore`, C17 6.2.6.1p6, 6.7.9p13). -/
 def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List String) (fn : String)
     (v : LocalVar) : Result :=
   match QualType.heldComp? v.type with
