@@ -33,8 +33,11 @@ holds either way).
   (in a memory where the environment reaches a private block with no
   placement, `h`'s return cannot share it, `Step.retOutShareUB`:
   `CallInTotal.safe`, whose exception, `EnvPlaceStep`, is only the
-  environment's); `h_seven` needs that exception, at an entry whose
-  operations cannot be placed (`Step.envPlaceUB`);
+  environment's); `CallInTotal` excuses it at an entry whose operations
+  cannot be placed (`Step.envPlaceUB`), though `CImplementsFrom`'s
+  permission premise, which needs an outcome of the operations (#237),
+  admits no such entry; within an admitted invocation it arises at a
+  callback (`ep_nested`);
 * a stuck call is rejected: `q_stuck_rejected` (a body reaching a pragma
   of the floating-point environment: `CallInTotal.noStuck`);
 * a broken invariant is rejected: `h_breaks_priv` (`h`'s return shares
