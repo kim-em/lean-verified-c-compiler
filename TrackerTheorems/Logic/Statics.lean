@@ -322,4 +322,83 @@ theorem Keeps.callN_consistent {m m' m₂ : Mem} {k : Nat} {pl : BlockId → Nat
     simp only [Mem.freeAll, hF]
     exact consistent_free hj' hF hdn
 
+/-! ### Stores into given blocks -/
+
+/-- **`m'` is `m` with stores into the blocks `S`**, any number, in any
+order. -/
+inductive Stores (S : List BlockId) (m : Mem) : Mem → Prop
+  | refl : Stores S m m
+  | store {m' b n v} : Stores S m m' → b ∈ S → Stores S m (VerifiedCC.Logic.storeMem m' b n v)
+
+namespace Stores
+
+variable {S : List BlockId}
+
+theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Stores S m₁ m₂) (h₂ : Stores S m₂ m₃) : Stores S m₁ m₃ := by
+  induction h₂ with
+  | refl => exact h₁
+  | store _ hb ih => exact .store ih hb
+
+theorem next {m m' : Mem} (h : Stores S m m') : m'.next = m.next := by
+  induction h with
+  | refl => rfl
+  | store _ _ ih => rw [storeMem_next, ih]
+
+/-- **A frame, then stores**: stores after a frame are stores before it,
+made on both sides. -/
+theorem keeps {m₂ M m₃ : Mem} (hk : Keeps m₂ M) (hs : Stores S M m₃) (hS : ∀ b ∈ S, b < m₂.next) :
+    ∃ m'', Stores S m₂ m'' ∧ Keeps m'' m₃ := by
+  induction hs with
+  | refl => exact ⟨m₂, .refl, hk⟩
+  | @store m' b n v _ hb ih =>
+    obtain ⟨m'', hs'', hk''⟩ := ih
+    refine ⟨_, .store hs'' hb, hk''.storeMem ?_ n v⟩
+    rw [hs''.next]; exact hS b hb
+
+end Stores
+
+theorem Pushed.storeMem {m E : Mem} {k : Nat} (h : Pushed m E k) {b : BlockId} (hb : b < m.next) (n : Nat) (v : Int) :
+    Pushed (VerifiedCC.Logic.storeMem m b n v) (VerifiedCC.Logic.storeMem E b n v) k where
+  next := by rw [storeMem_next, storeMem_next, h.next]
+  clock := by rw [storeMem_clock, storeMem_clock, h.clock]
+  old b' hb' := by
+    rw [storeMem_next] at hb'
+    rw [storeMem_blocks, storeMem_blocks, h.old b hb, h.old b' hb']
+  new b' h1 h2 := by
+    rw [storeMem_next] at h1 h2
+    have hne : b' ≠ b := by bomega
+    rw [storeMem_blocks_ne hne]; exact h.new b' h1 h2
+  rest := by
+    have e := h.rest
+    rw [storeMem_eq E, storeMem_eq m]
+    cases m; cases E
+    simp only [Mem.mk.injEq] at e ⊢
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
+    exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
+  ext := by rw [storeMem_extDefs', storeMem_extDefs', h.ext]
+
+/-- **Stores above pushed blocks** are stores below them. -/
+theorem Stores.pushed {S : List BlockId} {m E m' : Mem} {k : Nat} (hp : Pushed m E k) (hs : Stores S E m')
+    (hS : ∀ b ∈ S, b < m.next) : ∃ m₀, Stores S m m₀ ∧ Pushed m₀ m' k := by
+  induction hs with
+  | refl => exact ⟨m, .refl, hp⟩
+  | @store m' b n v _ hb ih =>
+    obtain ⟨m₀, hs₀, hp₀⟩ := ih
+    refine ⟨_, .store hs₀ hb, hp₀.storeMem ?_ n v⟩
+    rw [hs₀.next]; exact hS b hb
+
+theorem freeAll_blocks_notMem : ∀ (m : Mem) (bs : List BlockId) {b : BlockId}, b ∉ bs →
+    (m.freeAll bs).blocks b = m.blocks b
+  | _, [], _, _ => rfl
+  | m, b' :: bs, b, h => by
+    simp only [List.mem_cons, not_or] at h
+    simp only [Mem.freeAll]
+    split
+    · rw [freeAll_blocks_notMem _ bs h.2]; simp [Mem.free, Mem.update, h.1]
+    · exact freeAll_blocks_notMem m bs h.2
+
+theorem cellVal_freeAll {m : Mem} {bs : List BlockId} {b : BlockId} (h : b ∉ bs) (n : Nat) (s : Bool) (al : Nat) :
+    cellVal (m.freeAll bs) b n s al = cellVal m b n s al := by
+  simp only [cellVal, freeAll_blocks_notMem m bs h]
+
 end VerifiedCC.Logic
