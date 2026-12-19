@@ -700,8 +700,11 @@ temporaries agreeing on every temporary live at the current point, as
 another relation (facts at points, bytes deferred in memory, hoisted
 values) introduces it in its PR, once, for the passes after it to
 reuse. Any relation that lets memory differ must make it equal in every
-state where the environment, a callee or a contract can run, since
-contracts see the whole memory (`Mem.envView`).
+state where the environment, a callee or a contract can run: an `asm`
+block's precondition sees the whole memory (`AsmContract.pre` takes
+`Mem.envView`), and an external contract the blocks shared with the
+environment, by address, with their bytes (`Mem.sharedView`, after the
+call has shared what its arguments reach).
 
 **SSA facts.** Passes that rely on single definitions and dominance use
 SSA of the non-floating temporaries (`Cfg.SsaInt`), which M2 proves of
@@ -1381,8 +1384,10 @@ enable its optimisation (section 7).
 ## 10. Left out, deliberately
 
 * Removing unused slots and splitting aggregate slots above the bridge
-  (M8's former items). Contracts see the block table (`Mem.envView`), so
-  these change what a precondition can observe. They need a pass below
+  (M8's former items). An `asm` block's precondition sees the whole
+  block table (`AsmContract.pre` takes `Mem.envView`), and an external
+  contract each shared block's extent and bytes (`Mem.sharedView`,
+  `ShBlock`), so these change what a precondition can observe. They need a pass below
   the bridge, or a C-semantics change to what contracts may see, which
   would be a trusted change and is not proposed.
 * Profile-guided decisions: there is no profiling run in the build.

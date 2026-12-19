@@ -1209,8 +1209,9 @@ names another, and that PR may refine, merge or replace them.
   contract's answer is therefore invariant when only the witness
   changes and its source-visible inputs stay the same. That is all the
   projection hides. A layout change can still move a revealed object:
-  if an export calls `host(&local)`, `local`'s address is in
-  `Mem.envView`, and a contract may tell two such addresses apart, as
+  if an export calls `host(&local)`, `local`'s block is shared, so its
+  address is in the shared view (`Mem.sharedView`) and in the
+  argument's `PtrView`, and a contract may tell two such addresses apart, as
   it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
   call's `rsp + 8 + Open.argWindow`, the end of its argument window
@@ -1282,7 +1283,8 @@ names another, and that PR may refine, merge or replace them.
   Which announcements end must not depend on the layout. Two runs with
   the same events can place one buffer in an older caller's frame in
   one layout and in the returning callee's in another, and
-  `Contract.pre` sees block liveness through `Mem.envView`. So lifetime
+  `Contract.pre` sees which shared blocks are live (`Mem.sharedView`,
+  whose blocks are the live shared ones). So lifetime
   ends are source-visible operations. The environment ends its
   announcements explicitly, in the operations that the return event
   carries, as it makes them. The witness only checks the result: at

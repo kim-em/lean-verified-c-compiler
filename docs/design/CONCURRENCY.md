@@ -3545,8 +3545,8 @@ and after a failing relaxed one it races (5.1.2.4p11, p35).
 during the call (the arguments, the thread's own state and the
 bookkeeping); a contract that depends on the contents of shared memory
 reads them by a modelled access (an `EnvOp` read, race-checked and
-ordered like any other), since `Mem.envView` holds each location's
-modification-order tip, which a peer on TSO may not yet see
+ordered like any other), since the shared view it is given
+(`Mem.sharedView`) holds each shared location's modification-order tip, which a peer on TSO may not yet see
 (5.1.2.4p23, p31; 7.1.4p5). The concurrent theorems enforce this by a
 hypothesis on the environment, `PreLocal`, beside `LibatomicOK`: each
 `Contract.pre` gives the same answer on two memories that differ only
@@ -3554,11 +3554,14 @@ in state another thread can change (the bytes of locations it can
 access, and the liveness and bookkeeping of blocks it can free or
 allocate). `AsmContract.pre` needs no such premise: no thread but the
 `asm` frame's own is live during the frame's lifetime (1.4, N7). The three Part B statements
-bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` sees
-`Mem.envView`, which already erases `extDefs` so that a contract cannot
+bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` and
+`Contract.allowed` see the shared view (`Mem.sharedView`, with the
+arguments as `Mem.argView` presents them), which has no block
+identifiers, `extDefs` or other bookkeeping, so that a contract cannot
 tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
-environment*). PR C3 erases `journal` in `envView` too, with the lemma
-`env_view_ignores_journal`. Otherwise a contract could distinguish two
+shared view*); `AsmContract.pre` sees `Mem.envView`, which erases
+`extDefs`. PR C3 keeps `journal` out of both, with lemmas that each
+ignores it (`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two
 byte-identical memories by a silent load. The alternative is to change `Step`'s signature to return the
 accesses, which would touch every rule. Decision D6. The journal is a
 change to a shared definition (`Mem`), so it has its own small PR, C3,

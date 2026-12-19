@@ -5863,8 +5863,14 @@ A call node whose operands are all evaluated is either:
   argument, a union, is not compatible with unit 0's `struct pt`
   (`ext_bind_second_ub`, `ext_bind_second_own_table`; 6.5.2.2p6). Tests
   in `VerifiedCC/C/SemTestsExtDef.lean`.
-  The contract's precondition, given the trace so far and the memory as
-  the environment sees it (`Mem.envView`), must hold. The arguments become ABI values
+  The contract's precondition must hold, given the trace so far, the
+  arguments as a contract sees them (`Mem.argView`, `ArgView`: each
+  pointer by its address and the shared blocks its provenance may
+  designate) and the shared view of memory (`Mem.sharedView`, *The
+  shared view*), both taken after the call has shared what its
+  arguments reach, as below: the call is undefined at each placement
+  that sharing may choose at which the precondition fails
+  (`Step.callPreUB`). The arguments become ABI values
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
   pointer has none; a structure or union, its bytes, `ToAbi.agg`),
   everything reachable from them is shared
@@ -5978,9 +5984,11 @@ upper half of a register holding a 4-byte argument is indeterminate
 (§3.2.3 leaves it undefined). The ABI's `%al` (an upper bound, 0 to 8,
 on the number of vector registers a call uses) is not part of the trace: the event of an
 external variadic call has the promoted arguments as ABI values
-(`ToAbi`), which is what the callee may rely on. (A contract's
-precondition, unlike an `EnvOp`, sees the semantics' record of the slots,
-`Mem.vaSlots`, through `Mem.envView`; see *Refused or limited*.)
+(`ToAbi`), which is what the callee may rely on. (A contract, unlike an
+`EnvOp`, sees the semantics' record of the slots, by address, for the
+slots inside a live shared object: `SharedView.vaSlot`, projected from
+`Mem.vaSlots`, and `SharedView.vaLive`, from `Mem.vaLive`; *The shared
+view*, and see *Refused or limited*.)
 
 **Entry** (`CallStep.internalVa`). A call to a variadic definition of
 the units is as `internal` (`CallStep.internal` and `internalVol` ask a
@@ -6285,9 +6293,17 @@ the case as unreachable, and some forbid more, as said:
   promoted types, which tell apart arguments of the same width (`long`
   and `long long`);
 * the record of the slots (`Mem.vaSlots`) is the semantics', not
-  memory's: the environment's view (`Mem.envView`) keeps it, and the
-  environment's writes to an area do not change it. No `EnvOp` reads it,
-  but a contract's precondition (`Contract.pre`) is given the view, so
+  memory's, and the environment's writes to an area do not change it.
+  The shared view projects it by address (`SharedView.vaSlot`: the
+  passing unit, the promoted type, the cursor position at which the
+  slot is next, and the overflow area's address if that area is
+  shared), with the initialised lists (`SharedView.vaLive`), for the
+  records inside a live shared object (*The shared view*). A list's
+  areas enter it when they are shared: a `va_list` the units pass to the
+  environment shares the register save and overflow areas its pointers
+  reach (`ExposeClosure`), and an area the units never share stays out
+  of the view. No `EnvOp` reads the record, but a contract's checks
+  (`Contract.pre`, `Contract.allowed`) are given the view, so
   a contract could tell apart two `va_list`s with the same bytes by the
   promoted types or units recorded. That is what a contract for a
   function taking a `va_list` (`vprintf`, none yet) needs for its C
@@ -11260,10 +11276,14 @@ are about the open semantics `openLTS` in an environment `E`.
   the entry too, a postcondition on the result, the memory after the
   matching `retOut` and the invocation's trace, and what a process end
   (`ends`) and a trap (`trap`) during the call must satisfy, given the
-  invocation's trace up to them. Memory is seen as a contract's
-  precondition sees it (`Mem.envView`, private blocks included; the
-  response checks, `Contract.allowed`, receive no `Mem` argument,
-  though they may see a `retOut`'s snapshot in the trace).
+  invocation's trace up to them. Memory is given as `Mem.envView`: the
+  whole source memory but the definitions external calls bound
+  (`extDefs`), private blocks included. That is the specification's
+  interface, not a contract's: an external contract's checks
+  (`Contract.pre`, `Contract.allowed`) see only the shared view
+  (`Mem.sharedView`) and the arguments as `ArgView`s (*The shared
+  view*), so a specification can state source facts about private
+  blocks that no contract can.
 * **`CallInTotal`**, from a waiting configuration whose top frame is no
   internal one (with one, the callee could return into it with no
   `retOut`): no execution of the

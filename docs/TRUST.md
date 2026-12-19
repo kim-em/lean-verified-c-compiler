@@ -1025,13 +1025,14 @@ are written to be read.
     `Step.callIn` starts one when its entry premises hold; its entry
     checks and their precedence are `Step.callIn`'s and
     `EnvViolation`'s);
-  - the specification sees memory as a contract's precondition does
-    (`Mem.envView`): the whole source memory but the definitions
-    external calls bound (`extDefs`), private blocks included,
-    until the shared projection of memory-aware contracts (#237)
-    replaces it for both (the response checks, `Contract.allowed`,
-    receive no `Mem` argument, though they may see a `retOut`'s
-    snapshot in the trace);
+  - the specification sees memory as `Mem.envView`: the whole source
+    memory but the definitions external calls bound (`extDefs`),
+    private blocks included. The external contracts have a separate,
+    narrower interface: `Contract.pre` and `Contract.allowed` see only
+    the shared view (`Mem.sharedView`, the live shared blocks by
+    address, #237, #703), `pre` with the arguments as `Mem.argView`
+    presents them, after the call has shared what they reach, and
+    `allowed` with the ABI values of the events;
   - the configurations are any waiting ones whose top frame is no
     internal one (`CallerStack`), whose memory is well formed (`MInv`:
     blocks below `next`, live blocks not dead, a consistent placement;
