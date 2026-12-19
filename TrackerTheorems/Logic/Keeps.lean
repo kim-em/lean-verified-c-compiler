@@ -10,8 +10,11 @@ import VerifiedCCLogic
 `Keeps m m₂`: the memory `m₂` after a call that started in `m` has the
 blocks of `m` as they were, and every block the call allocated is dead
 (died before the current clock). Every other part of the memory is as
-it was, except the definitions external calls bound (`Mem.bindExt`). So the caller's cells survive (`Keeps.cellVal`), and the blocks
+it was. So the caller's cells survive (`Keeps.cellVal`), and the blocks
 the call left behind never overlap in lifetime a block allocated later.
+`KeepsE m m₂` is `Keeps` for a call that may call the environment, which
+binds the definitions of its functions (`Mem.bindExt`): the definitions
+bound are set aside.
 -/
 
 namespace VerifiedCC.Logic
@@ -33,9 +36,9 @@ structure Keeps (m m₂ : Mem) : Prop where
   priv : ∀ b blk, m.next ≤ b → m₂.blocks b = some blk → blk.shared = false ∧ blk.exposed = false
   fresh : Mem.Fresh m₂
   clock_le : m.clock ≤ m₂.clock
-  /-- Every other part is as it was, except the definitions external
-  calls bound (`Mem.bindExt`). -/
   rest : { m₂ with blocks := m.blocks, next := m.next, clock := m.clock, extDefs := m.extDefs } = m
+  /-- No external call bound a definition (`Mem.bindExt`). -/
+  ext : m₂.extDefs = m.extDefs
 
 namespace Keeps
 
@@ -47,6 +50,7 @@ theorem refl {m : Mem} (h : Mem.Fresh m) : Keeps m m where
   fresh := h
   clock_le := Nat.le_refl _
   rest := rfl
+  ext := rfl
 
 theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Keeps m₁ m₂) (h₂ : Keeps m₂ m₃) : Keeps m₁ m₃ where
   next_le := Nat.le_trans h₁.next_le h₂.next_le
@@ -71,6 +75,7 @@ theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Keeps m₁ m₂) (h₂ : Keeps m₂
     obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7⟩ := e₂
     exact ⟨trivial, trivial, trivial, g1.trans h1, g2.trans h2, g3.trans h3, g4.trans h4, trivial, g6.trans h6,
       g7.trans h7⟩
+  ext := h₂.ext.trans h₁.ext
 
 /-- The caller's cells survive. -/
 theorem cellVal {m m₂ : Mem} (h : Keeps m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s : Bool) (al : Nat) :
@@ -82,17 +87,6 @@ theorem blocks_of {m m₂ : Mem} (hk : Keeps m m₂) (hf : Mem.Fresh m) {b : Blo
     (hb : m.blocks b = some blk) : m₂.blocks b = some blk := by
   have hlt : b < m.next := Nat.lt_of_not_le fun h => by rw [hf b h] at hb; cases hb
   rw [hk.old b hlt, hb]
-
-/-- What an external call binds is outside the frame. -/
-theorem bindExt {m m₂ : Mem} (hk : Keeps m m₂) (sym : String) (h : Nat) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
-    Keeps m (m₂.bindExt sym h t knr) where
-  next_le := hk.next_le
-  old := hk.old
-  dead := hk.dead
-  priv := hk.priv
-  fresh := hk.fresh
-  clock_le := hk.clock_le
-  rest := hk.rest
 
 theorem constraints {m m₂ : Mem} (h : Keeps m m₂) : m₂.constraints = m.constraints := by
   have e := h.rest; rw [← e]
@@ -122,7 +116,7 @@ theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : Bl
     simp [storeMem, Mem.alloc, Mem.update, Mem.setBytes] at hblk
     rw [← hblk]; exact ⟨rfl, rfl⟩
   rw [hfa]
-  refine ⟨?_, fun b hb => ?_, fun b blk' hb h' => ?_, fun b blk' hb h' => ?_, fun b hb => ?_, ?_, ?_⟩
+  refine ⟨?_, fun b hb => ?_, fun b blk' hb h' => ?_, fun b blk' hb h' => ?_, fun b hb => ?_, ?_, ?_, ?_⟩
   · simp [Mem.free, Mem.update]; bomega
   · have hne : b ≠ m.next := by bomega
     simp only [Mem.free, Mem.update, hne, ↓reduceIte]
@@ -147,7 +141,79 @@ theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : Bl
     cases m₂; cases m
     simp only [storeMem, Mem.alloc, Mem.update, Mem.free, Mem.mk.injEq] at e ⊢
     simp_all
+  · have := h.ext
+    simpa [Mem.free, Mem.update, storeMem, Mem.alloc] using this
+
+/-- The frame with the definitions bound set to `X` on both sides. -/
+theorem setExt {m m₂ : Mem} (h : Keeps m m₂) (X : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
+    Keeps { m with extDefs := X } { m₂ with extDefs := X } where
+  next_le := h.next_le
+  old := h.old
+  dead := h.dead
+  priv := h.priv
+  fresh := h.fresh
+  clock_le := h.clock_le
+  rest := by
+    have e := h.rest
+    cases m; cases m₂
+    simp only [Mem.mk.injEq] at e ⊢
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
+    exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
+  ext := rfl
 
 end Keeps
+
+theorem freeAll_setExt (X : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
+    ∀ (m : Mem) (bs : List BlockId), ({ m with extDefs := X } : Mem).freeAll bs = { m.freeAll bs with extDefs := X }
+  | _, [] => rfl
+  | m, b :: bs => by
+    simp only [Mem.freeAll]
+    split
+    · next blk hb =>
+      have := freeAll_setExt X (m.free b blk) bs
+      simp only [Mem.free, Mem.update] at this ⊢
+      exact this
+    · exact freeAll_setExt X m bs
+
+/-- **The frame of a call that may call the environment** (module
+documentation). -/
+def KeepsE (m m₂ : Mem) : Prop := Keeps m { m₂ with extDefs := m.extDefs }
+
+namespace KeepsE
+
+theorem of_keeps {m m₂ : Mem} (h : Keeps m m₂) : KeepsE m m₂ := by
+  unfold KeepsE; rw [← h.ext]; exact h
+
+theorem refl {m : Mem} (h : Mem.Fresh m) : KeepsE m m := Keeps.refl h
+
+theorem bindExt {m m₂ : Mem} (hk : KeepsE m m₂) (sym : String) (h : Nat) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
+    KeepsE m (m₂.bindExt sym h t knr) := hk
+
+theorem trans {m₁ m₂ m₃ : Mem} (h₁ : KeepsE m₁ m₂) (h₂ : KeepsE m₂ m₃) : KeepsE m₁ m₃ :=
+  Keeps.trans h₁ (h₂.setExt m₁.extDefs)
+
+theorem next_le {m m₂ : Mem} (h : KeepsE m m₂) : m.next ≤ m₂.next := by
+  unfold KeepsE at h; exact h.next_le
+
+theorem cellVal {m m₂ : Mem} (h : KeepsE m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s : Bool) (al : Nat) :
+    VerifiedCC.Logic.cellVal m₂ b n s al = VerifiedCC.Logic.cellVal m b n s al := by
+  unfold KeepsE at h; exact h.cellVal hb n s al
+
+theorem blocks_of {m m₂ : Mem} (hk : KeepsE m m₂) (hf : Mem.Fresh m) {b : BlockId} {blk : Block}
+    (hb : m.blocks b = some blk) : m₂.blocks b = some blk := by
+  unfold KeepsE at hk; exact hk.blocks_of hf hb
+
+/-- **A whole call** (`Keeps.call`). -/
+theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat} {x : Int}
+    (hf : Mem.Fresh m) (h : KeepsE (storeMem (m.alloc size align vr kd).1 m.next n x) m₂) :
+    KeepsE m (m₂.freeAll [m.next]) := by
+  have e : (storeMem (m.alloc size align vr kd).1 m.next n x).extDefs = m.extDefs := by
+    unfold storeMem; split <;> rfl
+  unfold KeepsE at h ⊢
+  rw [e] at h
+  have := Keeps.call hf h
+  rwa [freeAll_setExt] at this
+
+end KeepsE
 
 end VerifiedCC.Logic

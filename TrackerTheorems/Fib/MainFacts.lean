@@ -114,7 +114,7 @@ structure LInv (L : Linked) (E : EnvSpec) (u bf bp bc N : Nat) (bi : BlockId) (j
 section
 variable {L : Linked} {E : EnvSpec} {u bf bp bc N : Nat} {bi : BlockId} {j : Nat} {m m' : Mem}
 
-theorem LInv.keeps (h : LInv L E u bf bp bc N bi j m) (hk : Keeps m m') (hok : MemOK m')
+theorem LInv.keeps (h : LInv L E u bf bp bc N bi j m) (hk : KeepsE m m') (hok : MemOK m')
     (hext : ExtInv L E u pcFty m') : LInv L E u bf bp bc N bi j m' where
   ok := hok
   ext := hext
@@ -189,7 +189,7 @@ theorem outL_prefix {j n : Nat} (h : j ≤ n) : ∃ rest, outL n = outL j ++ res
 
 theorem charArg_nl : Common.charArg '\n' = BitVec.ofInt 32 10 := by decide
 
-theorem Common.WritesPre.prepend {cs ds : List Char} {evs p : List Event} (hw : Common.Writes cs evs)
+theorem _root_.TrackerTheorems.Common.WritesPre.prepend {cs ds : List Char} {evs p : List Event} (hw : Common.Writes cs evs)
     (h : Common.WritesPre ds p) : Common.WritesPre (cs ++ ds) (evs ++ p) := by
   obtain ⟨ds₁, ds₂, e₂, rfl, hw₂, hp⟩ := h
   refine ⟨cs ++ ds₁, ds₂, evs ++ e₂, by simp, hw.append hw₂, ?_⟩

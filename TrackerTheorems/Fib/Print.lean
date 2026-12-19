@@ -107,7 +107,7 @@ def PBlocks (u bp bc : Nat) (m : Mem) : Prop :=
   (∃ blk, m.blocks bp = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) "print_ulong") ∧
     ∃ blk, m.blocks bc = some blk ∧ blk.alive = true ∧ blk.kind = .function none "putchar"
 
-theorem PBlocks.keeps {u bp bc : Nat} {m m₂ : Mem} (h : PBlocks u bp bc m) (hk : Keeps m m₂)
+theorem PBlocks.keeps {u bp bc : Nat} {m m₂ : Mem} (h : PBlocks u bp bc m) (hk : KeepsE m m₂)
     (hf : VerifiedCC.Logic.Mem.Fresh m) : PBlocks u bp bc m₂ := by
   obtain ⟨⟨blk, hb, ha, hk'⟩, blk', hb', ha', hk''⟩ := h
   exact ⟨⟨blk, hk.blocks_of hf hb, ha, hk'⟩, blk', hk.blocks_of hf hb', ha', hk''⟩
@@ -224,7 +224,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     (hW : ∀ c, PutW c → W c) (v : Nat) (hv : v < 2 ^ 64) :
     ∀ (m : Mem) (log : List Event) (stk : List Frame), MemOK m → ExtInv L E u pcFty m → PBlocks u bp bc m →
       (∀ p, WritesPre (digits v) p → P (log ++ p)) →
-      (∀ evs m₂, Writes (digits v) evs → Keeps m m₂ → MemOK m₂ → ExtInv L E u pcFty m₂ →
+      (∀ evs m₂, Writes (digits v) evs → KeepsE m m₂ → MemOK m₂ → ExtInv L E u pcFty m₂ →
         Reach (openLTS L E) (fun c => P c.2) W Q (.ret .void .stop (puAct u m.next) stk m₂, log ++ evs)) →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.stmt puBody.body (.endBlock [m.next] .stop) (puAct u m.next) stk (puEntry L u m v), log) := by
@@ -245,7 +245,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
   have hd10 : (v % 10) < 10 := Nat.mod_lt _ (by decide)
   -- The call of `putchar`, and the end.
   have tail : ∀ pre, digits v = pre ++ [(v % 10).digitChar] → ∀ m' evs₁, Writes pre evs₁ →
-      Keeps (puEntry L u m v) m' → MemOK m' → ExtInv L E u pcFty m' → PBlocks u bp bc m' →
+      KeepsE (puEntry L u m v) m' → MemOK m' → ExtInv L E u pcFty m' → PBlocks u bp bc m' →
       cellVal m' m.next 8 false 8 = some (v : Int) →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.stmt (.expr (call1E (.global "putchar" none) gnT d₁ gT e₁ (digitV l₃) pcFty false tInt .rvalue f₁))
@@ -270,7 +270,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     refine reach_of_rule exec_bodyEnd hPb ?_
     obtain ⟨blkb, hbb, halb⟩ := pu_entry_block (L := L) (u := u) (m := m) v
     have hbb' := hk'.blocks_of hok₁.fresh hbb
-    have hk₃ := Keeps.call (m := m) hok.fresh (hk'.bindExt "putchar" h t' knr)
+    have hk₃ := KeepsE.call (m := m) hok.fresh (hk'.bindExt "putchar" h t' knr)
     refine hk _ _ hw' hk₃ ((hok'.bindExt "putchar" h t' knr).freeAll_one hbb' halb) ?_
     exact (ExtInv.bindExt rfl hx).of_ext (freeAll_extDefs _ _)
   refine reach_of_rule exec_block_nil hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
@@ -300,7 +300,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     refine reach_of_rule exec_nullSeq hP₀ ?_
     have hdg : digits v = [] ++ [(v % 10).digitChar] := by
       rw [digits_lt (by omega), Nat.mod_eq_of_lt (by omega)]; rfl
-    simpa using tail [] hdg _ [] .nil (Keeps.refl hok₁.fresh) hok₁ hext₁ hblk₁ hc₁
+    simpa using tail [] hdg _ [] .nil (KeepsE.refl hok₁.fresh) hok₁ hext₁ hblk₁ hc₁
 end
 
 end TrackerTheorems.Fib
