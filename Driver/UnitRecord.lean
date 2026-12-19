@@ -213,7 +213,10 @@ def decodeFrozen (s : String) : Except String FrozenNote := do
   -- stack-clash field) is named as one, not as a malformed current one.
   if let v :: _ := s.splitOn "\x00" then
     if v != frozenVersion && v.startsWith "vcc-unit-frozen-" && s.endsWith "\x00" then
-      throw s!"a frozen unit record of format '{v}', not this lean-cc's '{frozenVersion}' (rebuild the frozen objects an older lean-cc compiled)"
+      -- The earlier formats are an older lean-cc's; any other word is
+      -- another lean-cc's, older or not.
+      let who := if v == "vcc-unit-frozen-1" || v == "vcc-unit-frozen-2" then "an older" else "another"
+      throw s!"a frozen unit record of format '{v}', not this lean-cc's '{frozenVersion}' (rebuild the frozen objects {who} lean-cc compiled)"
   match s.splitOn "\x00" with
   | [v, tag, hash, pie, level, scp, ns, root, path, ""] =>
     unless v == frozenVersion do throw s!"a unit record of format '{v}', not a frozen unit's '{frozenVersion}'"
@@ -240,7 +243,10 @@ def decode (s : String) : Except String Record := do
   if let some v := fs.head? then
     if v == frozenVersion then throw frozenRefusal
     if v != version then
-      throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives an older lean-cc compiled)"
+      -- The earlier formats (`vcc-unit-1` to `vcc-unit-5`) are an older
+      -- lean-cc's; any other word is another lean-cc's, older or not.
+      let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5"].contains v then "an older" else "another"
+      throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives {who} lean-cc compiled)"
   match fs with
   | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: scp :: cpath :: cIncludePath :: n :: args =>
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"

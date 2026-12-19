@@ -90,23 +90,28 @@ if frozen a fa pkg sc.o -fPIE -fno-stack-clash-protection -fstack-clash-protecti
    && "$cc" --check-ast-record=sc.o.vcc.json sc.o > sc-k.log 2>&1 && has "matches" < sc-k.log; then
   pass "compile: -fstack-clash-protection is recorded in the frozen note and the record, and replays"
 else fail "compile: -fstack-clash-protection: $(cat sc.log sc-k.log 2>/dev/null | tail -2)"; fi
-py 'import json; r=json.load(open("sc.o.vcc.json")); r["config"]["codegen"]["stackClashProtection"]=False
-open("sc-off.json","w").write(json.dumps(r,separators=(",",":"))+"\n")'
-"$cc" --check-ast-record=sc-off.json sc.o > sc-off.log 2>&1 && fail "check: a record whose stack-clash setting is not the note's accepted" \
-  || { has "stack-clash setting" < sc-off.log && pass "check: a record whose stack-clash setting is not the note's is refused" \
-       || fail "check: stack-clash setting: $(tail -1 sc-off.log)"; }
+# Each fixture is written to its own file, and a check runs only once
+# its fixture was written.
+rm -f sc-off.json sc-bad-0.json sc-bad-1.json sc-bad-2.json sc-del.json
+if ! py 'import json; r=json.load(open("sc.o.vcc.json")); r["config"]["codegen"]["stackClashProtection"]=False
+open("sc-off.json","w").write(json.dumps(r,separators=(",",":"))+"\n")'; then fail "check: the flipped stack-clash fixture was not written"
+elif "$cc" --check-ast-record=sc-off.json sc.o > sc-off.log 2>&1; then fail "check: a record whose stack-clash setting is not the note's accepted"
+elif has "stack-clash setting" < sc-off.log; then pass "check: a record whose stack-clash setting is not the note's is refused"
+else fail "check: stack-clash setting: $(tail -1 sc-off.log)"; fi
+k=0
 for v in 'None' '"true"' '1'; do
-  py 'import json,sys; r=json.load(open("sc.o.vcc.json")); r["config"]["codegen"]["stackClashProtection"]=eval(sys.argv[1])
-open("sc-bad.json","w").write(json.dumps(r,separators=(",",":"))+"\n")' "$v"
-  "$cc" --check-ast-record=sc-bad.json sc.o > sc-bad.log 2>&1 && fail "check: a stack-clash setting $v accepted" \
-    || { has "stack-clash setting is not a boolean" < sc-bad.log && pass "check: a stack-clash setting $v (not a Boolean) is refused" \
-         || fail "check: stack-clash setting $v: $(tail -1 sc-bad.log)"; }
+  if ! py 'import json,sys; r=json.load(open("sc.o.vcc.json")); r["config"]["codegen"]["stackClashProtection"]=eval(sys.argv[1])
+open(sys.argv[2],"w").write(json.dumps(r,separators=(",",":"))+"\n")' "$v" "sc-bad-$k.json"; then fail "check: the stack-clash $v fixture was not written"
+  elif "$cc" --check-ast-record="sc-bad-$k.json" sc.o > sc-bad.log 2>&1; then fail "check: a stack-clash setting $v accepted"
+  elif has "stack-clash setting is not a boolean" < sc-bad.log; then pass "check: a stack-clash setting $v (not a Boolean) is refused"
+  else fail "check: stack-clash setting $v: $(tail -1 sc-bad.log)"; fi
+  k=$((k + 1))
 done
-py 'import json; r=json.load(open("sc.o.vcc.json")); del r["config"]["codegen"]["stackClashProtection"]
-open("sc-del.json","w").write(json.dumps(r,separators=(",",":"))+"\n")'
-"$cc" --check-ast-record=sc-del.json sc.o > sc-del.log 2>&1 && fail "check: a record without the stack-clash setting accepted" \
-  || { has "no member 'config.codegen.stackClashProtection'" < sc-del.log && pass "check: a record without the stack-clash setting (an older one) is refused" \
-       || fail "check: no stack-clash setting: $(tail -1 sc-del.log)"; }
+if ! py 'import json; r=json.load(open("sc.o.vcc.json")); del r["config"]["codegen"]["stackClashProtection"]
+open("sc-del.json","w").write(json.dumps(r,separators=(",",":"))+"\n")'; then fail "check: the stack-clash-less fixture was not written"
+elif "$cc" --check-ast-record=sc-del.json sc.o > sc-del.log 2>&1; then fail "check: a record without the stack-clash setting accepted"
+elif has "no member 'config.codegen.stackClashProtection'" < sc-del.log; then pass "check: a current record without only the stack-clash setting is refused by the member's name"
+else fail "check: no stack-clash setting: $(tail -1 sc-del.log)"; fi
 rm -f sc0.o sc0.o.vcc.json
 frozen a fa pkg sc0.o -fPIE -fstack-clash-protection -fno-stack-clash-protection > sc0.log 2>&1 \
   && [ "$(member sc0.o.vcc.json config.codegen.stackClashProtection)" = False ] \

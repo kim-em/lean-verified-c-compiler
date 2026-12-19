@@ -137,10 +137,14 @@ The driver's gate under `-fstack-clash-protection` (`CUnit.dynAllocGate`,
 docs/DRIVER.md, *The rule*; docs/design/HARDENING.md
 section 5, S2a) refuses a unit for which this holds, on every path that
 compiles or replays one. Milestone 9's admission PR (7b) uses this same
-definition as the no-dynamic-allocation premise of
-`Main.StackFrontierStatement`, `emit_stackProbed` and
-`compileObj_stackProbed`, which the gate establishes for every unit it
-lets through under the flag. Milestone 9's 7c retargets the `alloca`
+definition as the no-dynamic-allocation premise of the C-level
+statements, `Main.StackFrontierStatement` and `compileObj_stackProbed`,
+which the gate establishes for every unit it lets through under the
+flag. `emit_stackProbed` (and S1b2's `emit` corollary) quantifies over
+an `Mx.Unit`, which has no C AST, so 7b gives it a machine-IR premise of
+its own (no dynamic frame in the unit) and connects the two by a
+lowering fact: a unit without a dynamic allocation lowers to one without
+a dynamic frame. Milestone 9's 7c retargets the `alloca`
 case to lean-c-frontend#365's own node for `__builtin_alloca` once the
 frontend is repinned to it. -/
 
@@ -222,11 +226,14 @@ def Stmt.listDynAlloc (P : Program) : List Stmt → Bool
 end
 
 mutual
-/-- A dynamic allocation in a static initialiser. An evaluated `alloca`
-call is not allowed in a constant expression (C17 6.6p3; an unevaluated
-one is, `sizeof(__builtin_alloca(12))`, 6.5.3.4p2, and the frontend folds
-it, keeping no allocation node), so a checked unit has none here; the
-case is covered so that the predicate does not depend on that. -/
+/-- A dynamic allocation in a static initialiser. A static initialiser
+is a constant expression (C17 6.7.9p4), in which an evaluated call is
+not allowed (6.6p3); an unevaluated one is (6.6p3's exception:
+`sizeof(__builtin_alloca(12))`, whose operand is not evaluated,
+6.5.3.4p2). C does not erase that operand: that the unit keeps no
+allocation node for it is the frontend's (it folds the `sizeof`), and
+that a checked unit has none here is the intake's. The case is covered
+so that the predicate depends on neither. -/
 def StaticInit.hasDynAlloc (P : Program) : StaticInit → Bool
   | .scalar e => Expr.hasDynAlloc P e
   | .array ⟨xs⟩ | .struct ⟨xs⟩ => StaticInit.listDynAlloc P xs

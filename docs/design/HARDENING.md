@@ -843,8 +843,11 @@ design note before its first PR*.
   `Mx.Unit`, below the C intake, so a dynamic restore reachable from
   `emit` would falsify it (and S1b2's `emit` corollary) before any C
   source is admitted. The admission PR below is the one that makes them
-  reachable from `emit`, and it adds the no-dynamic-allocation premise
-  to `emit_stackProbed` and S1b2's `emit` corollary as well. Admitting a dynamic
+  reachable from `emit`, and it adds a no-dynamic-frame premise on the
+  `Mx.Unit` to `emit_stackProbed` and S1b2's `emit` corollary as well
+  (they have no C AST to state `hasDynAlloc` of), with the lowering fact
+  that a unit without a dynamic allocation lowers to one without a
+  dynamic frame. Admitting a dynamic
   allocation (lifting the driver profile's VLA refusal and the intake's
   `slice.vla`, or the frontend's `__builtin_alloca` refusal) changes
   the trusted intake, so it is milestone 9's separately marked TRUSTED
@@ -876,13 +879,23 @@ design note before its first PR*.
   (`replayDriverOptions`; `AstRecord.stackClashOf` for the AST records
   and the frozen replays, `CheckImage.replaySidecar`), so that the
   compile path, record replay, the checked link and a standalone image
-  check all re-check the refusal from the recorded setting; a note
-  lacking the field is of an earlier format, which every path refuses by
-  name, so no unit is given the interim guarantee without it. The static theorems quantify over every
+  check from the image's notes or AST records all re-check the refusal
+  from the recorded setting (a standalone check of explicit sources,
+  `--check-image --c-unit`, runs it under the flags given instead, which
+  its caller supplies as the image was compiled); a note of an earlier
+  format, which has no field for the setting, is refused by name on every
+  path that decodes the note for replay, and a current-format note
+  lacking the field is malformed and refused as such, so no unit is
+  replayed without the setting. (An unchecked hosted link, which only
+  inventories the notes, does not decode them and gives no
+  guarantee.) The static theorems quantify over every
   `compileObj` code section, and a dynamic frame (which restores `%rsp`
   from a saved mark) is outside `StackProbed`, so from that admission PR
-  until S2b, S1a's `emit_stackProbed` and `compileObj_stackProbed` and S1b2's guarantee carry
-  the premise that the unit has no dynamic allocation: the admission PR
+  until S2b, S1a's `compileObj_stackProbed` and S1b2's guarantee carry
+  the premise that the unit has no dynamic allocation (`¬ hasDynAlloc`),
+  and `emit_stackProbed` and S1b2's `emit` corollary, which quantify over
+  an `Mx.Unit`, the premise that it has no dynamic frame, connected to
+  the first by lowering: the admission PR
   adds it (it must, since the proof no longer holds without it), and,
   as it changes the text of S1b2's trusted statement, it is TRUSTED on
   that account too.
@@ -1437,7 +1450,7 @@ sketched:
 | S1a (landed, #792), P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 (landed, #834) | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED admission PR (7b) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise (`¬ hasDynAlloc`) on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements; the recording of the flag in the notes and the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged) landed early in milestone 9's 7a (vacuous for every compiled body; #880's frozen `sharedFunctions` case aside) |
+| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED admission PR (7b) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise (`¬ hasDynAlloc`) on `compileObj_stackProbed` and S1b2's C-level statement, and a no-dynamic-frame premise on the `Mx.Unit` of `emit_stackProbed` and S1b2's `emit` corollary, connected through lowering; the recording of the flag in the notes and the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged) landed early in milestone 9's 7a (vacuous for every compiled body; #880's frozen `sharedFunctions` case aside) |
 | S2b | S2a, S1b2, milestone 9's admission PR (which needs the frontend's registration of `__builtin_alloca` and its repin, section 8) |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
@@ -1551,9 +1564,13 @@ the field to the records (P3 for the mode) carries the replayed value
 into the reconstruction, never a default, with a frozen-image fixture
 whose mode is observable in the resulting identity.
 
-A record made before a field existed has an older format version and is
-refused by the dispatcher once the writers produce the new one (R2b's
-rule, no default values). Each such PR
+A unit note made before a field existed has an older format version and
+is refused by the dispatcher once the writers produce the new one (R2b's
+rule, no default values). An AST record's version changes when a new
+member is a theorem input (in `Opts` or the proof identity); a member
+that is not (as 7a's `config.codegen.stackClashProtection`, the gate's
+setting) leaves the version and is required by the check, which refuses
+a record lacking it by the member's name (no default value either). Each such PR
 adds cross-path fixtures: the same unit through each record-producing
 path that admits the setting, each replayed (the record-free paths as
 above); a negative fixture on each path that

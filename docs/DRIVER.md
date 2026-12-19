@@ -104,8 +104,10 @@ match: `--check-ast-record`, and the frozen units' replays of the checked
 link, `-fvcc-frozen-record=`, and of `--check-image`, `--ast-record=`,
 through `CheckImage.replaySidecar`). A note of an earlier format, which
 has no field for the setting (`vcc-unit-5`, `vcc-unit-frozen-2`), is
-refused by name on every path that reads it, so no unit is replayed
-without the gate's setting. The gate is vacuous for every body compiled
+refused by name on every path that decodes the note for replay, and a
+current-format note lacking the field is malformed and refused as such,
+so no unit is replayed without the gate's setting (an unchecked hosted
+link only inventories the notes, and gives no guarantee). The gate is vacuous for every body compiled
 today: the driver profile's VLA refusal (`Driver.frontendProfile`), the
 intake's `slice.vla` and the frontend's refusal of `__builtin_alloca`
 (`unsupported.builtin`) keep every dynamic allocation out of them. One

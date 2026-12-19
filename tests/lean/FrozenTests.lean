@@ -268,6 +268,11 @@ def noteText (fs : List String) : String := String.join (fs.map (· ++ "\x00"))
   | .error e => e == "a frozen unit record of format 'vcc-unit-frozen-2', not this lean-cc's 'vcc-unit-frozen-3' (rebuild the frozen objects an older lean-cc compiled)"
   | .ok _ => false
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
+-- A format word this lean-cc does not know is another lean-cc's, not
+-- necessarily an older one's.
+#guard match UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-4", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"]) with
+  | .error e => e == "a frozen unit record of format 'vcc-unit-frozen-4', not this lean-cc's 'vcc-unit-frozen-3' (rebuild the frozen objects another lean-cc compiled)"
+  | .ok _ => false
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "02", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "-O1", "", "p@d", "src", "m.c"])).toOption.isNone
@@ -340,6 +345,26 @@ def compileScp (src : String) (scp : Bool) : Except String Frozen.Output :=
 #guard (compileScp sharedVlaSrc false).toOption.map (fun o => (VerifiedCC.C.hasDynAlloc o.unit, o.unit.sharedFunctions.size)) == some (true, 1)
 #guard match compileScp sharedVlaSrc true with
   | .error e => e.startsWith "lean-cc: src/m.c (frozen): a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
+  | .ok _ => false
+/-- The replay's gate (`AstRecord.checkFrozen`, which the standalone
+frozen record check, the checked link and `CheckImage.replaySidecar`
+share): the flag-off compile's record replays; the same record naming the
+setting on is refused by the gate, before any note comparison. -/
+def sharedVlaReplay (scp : Bool) : Except String String :=
+  match compileScp sharedVlaSrc false with
+  | .ok o =>
+    let out : Frozen.Output := { o with settings := { o.settings with stackClashProtection := scp } }
+    let src : AstRecord.FrozenSource := { version := "v", executableSha256 := String.ofList (List.replicate 64 (Char.ofNat 48)), object := .empty, out }
+    let rec_ := (AstRecord.frozenToJson src).render ++ "\n"
+    match AstRecord.producerOf rec_ with
+    | .ok (j, input) => match (AstRecord.replayFrozen j input "v").2 with
+      | .ok _ => .ok "replayed"
+      | .error e => .error e
+    | .error e => .error e
+  | .error e => .error e
+#guard (sharedVlaReplay false).toOption == some "replayed"
+#guard match sharedVlaReplay true with
+  | .error e => e.startsWith "lean-cc: the record's unit: a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
   | .ok _ => false
 -- The PIE levels the library takes, and the code model it returns.
 #guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 0)).toOption.map (·.opts.codeModel)) == some .nonPic

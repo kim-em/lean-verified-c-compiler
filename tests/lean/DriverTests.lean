@@ -2822,6 +2822,13 @@ theorem unit_records : True := by
   run_tac expectEq ((UnitRecord.decode ({ sampleRecord with stackClash := true }.encode.replace "\x00stack-clash\x00" "\x00stack-clash-protection\x00")).toOption.isNone) true
   run_tac expectEq ((CUnit.replayDriverOptions { sampleRecord with stackClash := true }).codegen.stackClashProtection,
     (CUnit.replayDriverOptions sampleRecord).codegen.stackClashProtection) (true, false)
+  -- A current-format note lacking only the stack-clash field (field 11)
+  -- is refused, not read as the setting off.
+  run_tac expectEq ((UnitRecord.decode ("\x00".intercalate (({ sampleRecord with stackClash := true }.encode.splitOn "\x00").eraseIdx 11))).toOption.isNone) true
+  run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 11))).toOption.isNone) true
+  -- A format word this lean-cc does not know is another lean-cc's.
+  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-6".length).toString) with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-7', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives another lean-cc compiled)")
   -- The previous format, `vcc-unit-5`, which has no stack-clash field, is
   -- refused by name: no unit is replayed without the gate's setting.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
