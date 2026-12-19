@@ -1206,8 +1206,15 @@ names another, and that PR may refine, merge or replace them.
   PLAN.md asks for the environment to be specified at the source
   level, and a C state has neither the caller's `%rsp` nor the lowest
   address our frames reach. So the draft separates two checks. The
-  source contract checks object lifetimes: an announcement must not
-  overlap a live source object. The stack ranges of the active calls
+  source memory transition checks object lifetimes: an announcement
+  must not overlap a live source object, a private one included
+  (`Mem.EnvOps.alloc`). A contract cannot make that check in full: it
+  reads its own inputs only (`Contract.pre` and `Contract.allowed`,
+  VerifiedCCSpec/C/Env.lean: among them the edition, the trace, the
+  arguments and their views, `SharedView` and, for `allowed`, the
+  response), and a private live block is in none of them, so two states whose inputs to the contract agree, one of them
+  with a private live block in the proposed range, get the same answer.
+  The stack ranges of the active calls
   are a layout witness carried with the trace. They are not part of the
   events that source contracts read: `Contract.allowed` and
   `Contract.pre` see the event log with the witness projected out. A
