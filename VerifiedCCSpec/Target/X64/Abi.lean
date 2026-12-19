@@ -25,10 +25,10 @@ it (`Sem.RefinesBy`, `Sem/Match.lean`):
   (`rsp + 8` a multiple of 16 at the callee's entry) and the direction
   flag is clear (§3.2.1, §3.2.2), with the layout witness `sp` the end
   of the argument window (`outWitness`);
-* a call into our code is `callIn fa vs ops top` at the address `fa`, with
+* a call into our code is `callIn fa vs ops lo top` at the address `fa`, with
   the arguments where the psABI puts them (an argument in a stack slot
   the environment could not pass is `AbiVal.unread`), the same
-  operations and the stack top `top` the caller's `%rsp` (`inWitness`), or, for a definition the C semantics may call in to
+  operations, the stack's low end `lo` the machine event's (`Image.stackLo`) and the stack top `top` the caller's `%rsp` (`inWitness`), or, for a definition the C semantics may call in to
   (`C.CallInTarget`) that the domain does not cover,
   `callInUncovered fa ops`;
 * a return is `extRet v ops` or `retOut v mem` with the result in the
@@ -211,8 +211,9 @@ def ArgsAt (vs : List AbiVal) (d : MachineData) (top : Nat) : Prop :=
 
 /-- A stack argument the environment may pass, at a call in: its value
 bytes, the type's size from the slot's start (not the slot's padding to
-eight bytes), lie in the free stack, ending at or below `top` (the end
-of the free stack: the end of the pending call's return slot, past
+eight bytes), lie in the geometric stack window, ending at or below
+`top` (not checked against the live recorded allocations; `top` is
+`Open.bound`: the end of the pending call's return slot, past
 which is our suspended caller's frame, or the top of the stack when no
 call is pending, `Open.bound`), and are mapped. A register argument is
 always readable. -/
@@ -223,7 +224,7 @@ def Readable (d : MachineData) (top : Nat) (i : ArgInfo) : Prop :=
 
 /-- **The arguments `vs` of a call in are where the psABI puts them**,
 with `d` the machine data at the callee's first instruction and `top`
-the end of the free stack: classified as for `ArgsAt` (an argument the
+the end of the geometric stack window (`Open.bound`): classified as for `ArgsAt` (an argument the
 environment did not pass, `AbiVal.unread`, by its class and width, so
 the list has the layout of its own shapes, which `C.CallInShape` makes
 a covered callee's incoming parameter shapes, `abiTy`), each passed argument is in a
@@ -267,7 +268,8 @@ def outWitness (d : MachineData) (top : Nat) : Nat := min (d.regs.rsp.toNat + 8 
 
 /-- **A call in's layout witness** (`C.Event.callIn`), with `d` the
 machine data at the callee's first instruction: the call's stack top,
-the caller's `%rsp` before the call, `rsp + 8` past the return slot. -/
+the caller's `%rsp` before the call, `rsp + 8` past the return slot. Its
+other part, the low end of the stack, is the machine event's `lo`. -/
 def inWitness (d : MachineData) : Nat := d.regs.rsp.toNat + 8
 
 /-- **The C event `c` is the machine event `t`.** A call out reaches the
@@ -279,7 +281,7 @@ psABI's registers, and a return to the environment carries the data
 memory at the return, byte by byte (#36's snapshot part). The layout
 witnesses are the machine's (docs/design/CODE-MODELS.md, section 10): a
 call out's is the end of its argument window (`outWitness`), a call
-in's its stack top (`inWitness`). The closed machine's return from
+in's the bottom of the stack and its stack top (`inWitness`). The closed machine's return from
 `main` (`mainExit`) carries no stack pointer, and leaves the witness of
 its `exit` call free. The
 environment's operations and an exit status are
@@ -301,8 +303,8 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs sp, .callOut pc d top =>
     X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0 ∧
       sp = outWitness d top
-  | .callIn fa vs ops w, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ w = inWitness d
-  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
+  | .callIn fa vs ops lo w, .callIn pc d lo' top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ lo = lo' ∧ w = inWitness d
+  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops, .extRet d ops' => ops = ops' ∧ RetAt v d
   | .retOut v mem, .retOut d => RetAt v d ∧ mem = X64.byte d.dmem
   | .envStep ops, .envStep ops' => ops = ops'

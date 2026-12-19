@@ -641,7 +641,7 @@ def ObjAt (V : SharedView) (a n : Nat) : Prop :=
 /-- The top-level caller calls in only with a pointer to aligned storage
 for an `int` in a live shared object. -/
 def objE : EnvSpec :=
-  { topLevel := fun _ V ev => ∀ fa args ops top, ev = .callIn fa args ops top → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
+  { topLevel := fun _ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
 
 theorem callIn_g {m : Mem} (h : m.blocks 0 = some gBlk) : CallInTarget LG m 64 0 gDecl gBody :=
   ⟨0, _, "g", h, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -660,15 +660,15 @@ theorem memG_obj {a n : Nat} (h : ObjAt memG.sharedView a n) : 0x3000 ≤ a ∧ 
     omega
 
 /-- **A call in with a pointer to the object is allowed.** -/
-theorem toplevel_obj_ok : ContractOK LG objE log memG.sharedView [] (.callIn 64 [a64 0x3000] [] 0) := by
-  intro fa args ops top h
+theorem toplevel_obj_ok : ContractOK LG objE log memG.sharedView [] (.callIn 64 [a64 0x3000] [] 0 0) := by
+  intro fa args ops lo top h
   cases h
   exact ⟨0x3000#64, rfl, ⟨0x3000, 4, .object true .envHeap⟩, ⟨1, rfl⟩, ⟨true, .envHeap, rfl⟩, by decide, by decide, by decide⟩
 
 /-- **A call in with a pointer to nothing is refused** ... -/
-theorem toplevel_dangling_refused : ¬ ContractOK LG objE log memG.sharedView [] (.callIn 64 [a64 0x5000] [] 0) := by
+theorem toplevel_dangling_refused : ¬ ContractOK LG objE log memG.sharedView [] (.callIn 64 [a64 0x5000] [] 0 0) := by
   intro h
-  obtain ⟨a, ha, hobj⟩ := h _ _ _ _ rfl
+  obtain ⟨a, ha, hobj⟩ := h _ _ _ _ _ rfl
   simp only [a64, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at ha
   subst ha
   have := memG_obj hobj
@@ -678,8 +678,8 @@ theorem toplevel_dangling_refused : ¬ ContractOK LG objE log memG.sharedView []
 is the only one on that event: `g` is not entered, so its body cannot be
 blamed. -/
 theorem toplevel_dangling_envBad :
-    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0)) .envWrong ∧
-      ∀ s', Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0)) s' → s' = .envWrong := by
+    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0 0)) .envWrong ∧
+      ∀ s', Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0 0)) s' → s' = .envWrong := by
   have hc := toplevel_dangling_refused log
   refine ⟨.envBad (.inr ⟨memG, .nil, shape_g rfl _, .inl hc⟩), fun s' h => ?_⟩
   cases h with
@@ -711,9 +711,9 @@ theorem toplevel_free_ops : memG.EnvOps objE.imageArea [.free 0x3000] memGf := .
 /-- After them, no object is in the view, so a call in with the pointer
 that was the object's is refused. -/
 theorem toplevel_freed_refused :
-    ¬ ContractOK LG objE log memGf.sharedView [] (.callIn 64 [a64 0x3000] [.free 0x3000] 0) := by
+    ¬ ContractOK LG objE log memGf.sharedView [] (.callIn 64 [a64 0x3000] [.free 0x3000] 0 0) := by
   intro h
-  obtain ⟨a, -, B, ⟨b, hb⟩, ⟨w, o, hk⟩, -⟩ := h _ _ _ _ rfl
+  obtain ⟨a, -, B, ⟨b, hb⟩, ⟨w, o, hk⟩, -⟩ := h _ _ _ _ _ rfl
   rw [memGf_shBlock hb] at hk
   cases hk
 
@@ -722,7 +722,7 @@ in whose operations free the object first passes a pointer to nothing,
 so it is the environment's violation, though the object was there
 before the operations (`toplevel_obj_ok`). -/
 theorem toplevel_freed_envBad :
-    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0)) .envWrong :=
+    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0 0)) .envWrong :=
   .envBad (.inr ⟨memGf, toplevel_free_ops, shape_g rfl _, .inl (toplevel_freed_refused log)⟩)
 
 end VerifiedCC.C.SemTestsEnvMem

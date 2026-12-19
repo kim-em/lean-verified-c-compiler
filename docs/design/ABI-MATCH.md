@@ -71,7 +71,7 @@ inductive Access where
 inductive X64Event where
   | callOut (pc : Nat) (a : ArgState) (top : Nat)  -- our code reaches pc outside our .text; top: the stack's end
   | extRet  (r : RetState) (ops : List EnvOp)      -- the environment returns
-  | callIn  (pc : Nat) (a : ArgState) (top : Nat) (ops : List EnvOp)  -- top: the free stack's end
+  | callIn  (pc : Nat) (a : ArgState) (lo top : Nat) (ops : List EnvOp)  -- lo: the stack's bottom; top: Open.bound (the return slot's limit; unlisted changes use Open.envBound)
   | retOut  (r : RetState)                         -- control reaches the innermost call in's ra
   | mem     (xchg : Bool) (accs : List Access)     -- the data accesses of one instruction of ours, in order;
                                                    -- xchg: the instruction is an xchg with a memory operand (§7)
@@ -141,7 +141,7 @@ holds the return address and the second is empty.
 
 ## 3. `Open.lean` after the change
 
-**Steps** (the machine, the guard and fault rules, and `Ops`/`EnvMem`/`Scribble` stay as they are):
+**Steps** (the machine, the guard and fault rules, and `Ops`/`EnvMem`/`Scribble` stay as they were at decision 50's switch; `Scribble` has since kept the live recorded allocations, `Open.FreeStack`, #645 PR C1):
 
 - `exec`: an instruction of ours (`pc` in our `.text`, `ourText I`, from the
   link's pieces). The label is `none` if the step makes no data access, and
@@ -178,12 +178,14 @@ holds the return address and the second is empty.
   which `AbiMatch` matches to `C.Event.extRet v ops` with `RetAt v d'`,
   as it matches `retOut` (below).
 - `callIn`: the environment transfers to any `pc ∈ ourText`, with a return
-  address satisfying `ForeignRet`. It is labelled `.callIn pc d' (bound I ctl) ops`.
-  `bound I ctl` is the end of the free stack, where a callback's return
+  address satisfying `ForeignRet`. It is labelled `.callIn pc d' I.base.stackLo (bound I ctl) ops`.
+  `bound I ctl` is the end of the geometric stack window (not checked
+  against the live recorded allocations), where a callback's return
   slot must lie: our pending frames, if any, lie above it. The event
   carries it so that `ArgsInAt` reads a callback's stack arguments only
-  from the free stack. The stack memory the environment may change
-  (`EnvMem`) ends higher, at `envBound I ctl`, the end of a pending call
+  from the geometric window below it. The stack memory the environment
+  may change (`EnvMem`, outside the live recorded allocations,
+  `Open.FreeStack`) ends higher, at `envBound I ctl`, the end of a pending call
   out's argument window (section 4).
   Only the guards that depend on the callee's signature go, with the entry
   list (`e ∈ I.entries`, `e.sig.fitsRegs`). The signature-independent
@@ -209,17 +211,17 @@ holds the return address and the second is empty.
   arguments it carries (a read that disagrees with memory before any
   violation makes it impossible instead: §4, *Open for PR C*, *Call-ins
   at non-exported entries*), and the emission proof
-  uses the canonical `callIn fa [] ops` (`ArgsInAt []` holds of every
+  uses the canonical `callIn fa [] ops stackLo (Abi.inWitness d)` (`ArgsInAt []` holds of every
   machine call). The match is then not unique: another argument list
   whose layout the machine data satisfies matches too. Narrowing it to
   the canonical payload is follow-up #518. The three cases are disjoint:
-  - `¬ CallInTarget`: `callIn fa vs ops`, with any `vs`, canonically
+  - `¬ CallInTarget`: `callIn fa vs ops lo top`, with any `vs`, canonically
     `[]`;
   - `CallInTarget` but not `DefCovered` (its result and variadicity from
     its type, its parameters from its body, with or without a prototype;
     Codex's seventh, ninth and tenth reviews of PR #260):
     `callInUncovered fa ops`;
-  - otherwise, `callIn fa vs ops` with the callee's shapes.
+  - otherwise, `callIn fa vs ops lo top` with the callee's shapes.
 - `retOut`: labelled `.retOut s.data`, the machine data, the data
   memory included, which `AbiMatch` matches to `C.Event.retOut v mem`
   with `RetAt v` and `mem = X64.byte d.dmem` (the snapshot, #36;
@@ -459,9 +461,9 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs sp,  .callOut pc a top => X.addr f = some pc ∧ ArgsAt vs a top ∧ AlOk vs a ∧
                                             a.df = false ∧ (a.rsp.toNat + 8) % 16 = 0 ∧
                                             sp = outWitness a top  -- the layout witness (#645, PR B)
-  | .callIn fa vs ops w, .callIn pc a top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top ∧
-                                            w = inWitness a        -- the layout witness (#645, PR B)
-  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
+  | .callIn fa vs ops lo w, .callIn pc a lo' top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top ∧
+                                            lo = lo' ∧ w = inWitness a  -- the layout witness (#645, PRs B, C1)
+  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops,     .extRet r ops'    => ops = ops' ∧ RetAt v r
   | .retOut v mem,     .retOut r         => RetAt v r ∧ mem = X64.byte r.dmem
                                             -- the snapshot (#36; IMAGE-CHECK.md, PR 1)
@@ -527,9 +529,9 @@ Notes:
   `sv.rsp + 8 + argWindow` for every compiled call, whose frame holds the
   window below the top, `envBound_pend`; the bound of `Scribble` in
   `extRet`, `envStep`, and in `callIn`, `exit` and `abort` while a call
-  out is pending). `Open.bound`, the end of the free stack where a call
-  in's return slot may lie and the `bound` its event carries, is
-  unchanged. The window gives the environment more freedom than the
+  out is pending; outside the live recorded allocations, `Open.FreeStack`).
+  `Open.bound`, the geometric limit below which a call in's return slot
+  may lie and the `bound` its event carries, is unchanged. The window gives the environment more freedom than the
   psABI does, which only strengthens the theorem, provided our code keeps
   nothing there across a call. A function that may call out
   (`Frame.callsOut`: an indirect call, or a direct call of an
@@ -702,7 +704,7 @@ Notes:
   entry (the middle of a function), or at a static function's entry
   that the environment has not obtained when the call's eligibility is
   checked (its block unshared in that memory), is the environment's
-  violation, matched by the canonical `callIn fa [] ops` (`CallInTarget`
+  violation, matched by the canonical `callIn fa [] ops stackLo (Abi.inWitness d)` (`CallInTarget`
   fails). `AbiMatch` compares the address and the ordered operation
   lists of the canonical event; eligibility, and whether the
   source has the event, are `C.EnvViolation`'s, which checks the
@@ -736,7 +738,7 @@ Notes:
   by C2 via AbiMatch"). It is excused, but explicit in the violation
   list. The lower languages do the same where no function is, and call
   in at any function of the units. C2 must turn this violation back
-  into a real guarantee. §3's canonical `callIn fa [] ops` does not do
+  into a real guarantee. §3's canonical `callIn fa [] ops stackLo (Abi.inWitness d)` does not do
   that by itself: it is still the environment's violation, which excuses
   the rest of the trace. So C2's design must say how a machine call in at
   a static function's address is matched, for example by the target
@@ -1111,7 +1113,7 @@ This section's items are filed as #489, a decision-72 constraint on PR F.
 - **Restriction: inbound `va_list`s (Q4 a).** A call in to a callable
   definition (`CallInTarget` holds) with a `va_list` parameter is
   `callInUncovered`. If `CallInTarget` fails, it is §3's canonical
-  `callIn fa [] ops` instead, so the three cases stay disjoint (Codex's
+  `callIn fa [] ops stackLo (Abi.inWitness d)` instead, so the three cases stay disjoint (Codex's
   twentieth review of PR #230). The restriction also covers *indirect*
   handoffs, which no signature reveals. The environment can pass `&ap` as
   a `void *` to a covered callback that casts it back. So `va_arg`,

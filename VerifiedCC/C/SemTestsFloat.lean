@@ -818,9 +818,9 @@ theorem callIn_flt_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
     (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L m' f u d body)
     (huniq : ∀ m', CallInMem E.imageArea m ops m' →
       ∀ u' d' body', CallInTarget L m' f u' d' body' → u' = u ∧ body' = body)
-    (hq : q ∈ body.params.toList) (hl : q.incoming.ty = .float .longDouble) (args : List AbiVal) (top : Nat) :
-    EnvViolation L E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L E log stk m (.callIn f args ops top) ∧
-      ∀ s, ¬ Step L E log (.wait stk m) (some (.callIn f args ops top)) s := by
+    (hq : q ∈ body.params.toList) (hl : q.incoming.ty = .float .longDouble) (args : List AbiVal) (lo top : Nat) :
+    EnvViolation L E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L E log stk m (.callIn f args ops lo top) ∧
+      ∀ s, ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) s := by
   have hnc : ∀ m', CallInMem E.imageArea m ops m' → ∀ u' d' body', CallInTarget L m' f u' d' body' →
       DefCovered L.target (L.comps u') (L.enums u') d'.type body' = false := by
     intro m' hm' u' d' body' h
@@ -831,7 +831,7 @@ theorem callIn_flt_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
     rintro m' hm' (hn | ⟨u', d', body', h, hc, -⟩)
     · exact hn ⟨_, _, _, ht m' hm'⟩
     · rw [hnc m' hm' _ _ _ h] at hc; cases hc
-  have hnv : ¬ EnvViolation L E log stk m (.callIn f args ops top) := by
+  have hnv : ¬ EnvViolation L E log stk m (.callIn f args ops lo top) := by
     rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
     · exact hns m (.inl rfl) h
     · exact hns m' (.inr h') h
@@ -861,8 +861,8 @@ theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
     {p₁ p₂ : Param} (hb : body.params.toList = [p₁, p₂]) (h₁ : p₁.incoming.ty = .int .int)
     (h₂ : p₂.incoming.ty = .float .double) :
     OfAbiList L.target (L.comps u) (L.enums u) m₁ [.int .int, .float .double] [.mk 32 i, .sse 64 x] m₁ [.int i.toInt, .f64 x] ∧
-      ¬ EnvViolation L E log stk m (.callIn f [.mk 32 i, .mk 64 x] ops 0) ∧
-      EnvViolation L E log stk m (.callIn f [.mk 32 i, .unread true 64] ops 0) := by
+      ¬ EnvViolation L E log stk m (.callIn f [.mk 32 i, .mk 64 x] ops 0 0) ∧
+      EnvViolation L E log stk m (.callIn f [.mk 32 i, .unread true 64] ops 0 0) := by
   refine ⟨.cons (OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl)) (.cons (.f64 (by rw [hT]; rfl)) .nil),
     ?_, .inr ⟨m₁, hops, .inr ⟨u, d, body, ht m₁ (.inr hops), hcov,
         by simp only [hb, List.map_cons, List.map_nil, h₁, h₂, hT]; rfl⟩,
@@ -886,11 +886,11 @@ theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
 /-- **A callback whose arguments cannot be read has no step to `.wrong`**
 (see `Step.callInUB`, `callIn_dbl_readable`, `EnvViolation`). The
 operations are permitted (`hok`; see `Step.envPlaceUB`). -/
-theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops top}
+theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops lo top}
     (hok : ∃ m₁, m.EnvOps E.imageArea ops m₁)
     (hno : ∀ u d body m₁, CallInTarget L m₁ f u d body → m.EnvOps E.imageArea ops m₁ →
       ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs) :
-    ¬ Step L E log (.wait stk m) (some (.callIn f args ops top)) .wrong := by
+    ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   intro h
   cases h with
   | callInUB _ ht _ hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, hv⟩
@@ -930,13 +930,13 @@ theorem bindParams_knr_float (L : Linked) (hT : L.target = T) {a m q a' m' bs} (
 the promoted `double` argument is read from SSE and bound rounded
 (`BindParams.consFlt`), as for a call from the units. -/
 theorem callIn_knr_float (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK L E log m₁.sharedView stk (.callIn f [.sse 64 x] ops 0))
+    {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK L E log m₁.sharedView stk (.callIn f [.sse 64 x] ops 0 0))
     (ht : CallInTarget L m₁ f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hops : m.EnvOps E.imageArea ops m₁)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (hvol : hasVolParam body = false)
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
-    Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0))
-      (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops 0)) m₃) := by
+    Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0))
+      (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops 0 0)) m₃) := by
   refine .callIn hc ht hcov hops ?_ hvol hb
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
@@ -947,12 +947,12 @@ with the promoted `double` read from SSE, no binding exists. The
 conversion adds no premise to the rule; `SemTestsVolatile.knr_float_callIn_linked_no_ub`
 is the other side, a placeable callback with no such step. -/
 theorem callIn_knr_float_unplaceable_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m f ops u d body m₁} (x : BitVec 64) (hc : ContractOK L E log m₁.sharedView stk (.callIn f [.sse 64 x] ops 0))
+    {stk m f ops u d body m₁} (x : BitVec 64) (hc : ContractOK L E log m₁.sharedView stk (.callIn f [.sse 64 x] ops 0 0))
     (ht : CallInTarget L m₁ f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hops : m.EnvOps E.imageArea ops m₁)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double])
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
-    Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0)) .wrong := by
+    Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0)) .wrong := by
   refine .callInUB hc ht hcov hops ?_ hno
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
@@ -962,10 +962,10 @@ def ldQT : QualType := .mk (.float .longDouble) {} none
 /-- **A callback into `int f(long double x)` has no step to undefined
 behaviour**: no `long double` argument can be read (`OfAbi`), so
 `Step.callInUB` does not apply. The callback is outside the domain. -/
-theorem callIn_ldouble_no_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event) {stk m f args ops top}
+theorem callIn_ldouble_no_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event) {stk m f args ops lo top}
     (hld : ∀ m' u d body, CallInMem E.imageArea m ops m' → CallInTarget L m' f u d body →
       ∃ q, body.params.toList = [q] ∧ q.incoming.ty = .float .longDouble ∧ q.var.type = ldQT) :
-    ¬ Step L E log (.wait stk m) (some (.callIn f args ops top)) .wrong := by
+    ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   intro h
   cases h with
   | envPlaceUB _ _ hr =>
@@ -1159,13 +1159,13 @@ theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
 /-- **A callback into `int g(double)` with an SSE argument is made**
 (`Step.callIn`): the parameter is bound to the argument's bits. -/
 theorem callIn_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK L E log m₁.sharedView stk (.callIn f [.sse 64 x] ops 0))
+    {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK L E log m₁.sharedView stk (.callIn f [.sse 64 x] ops 0 0))
     (ht : CallInTarget L m₁ f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hops : m.EnvOps E.imageArea ops m₁)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (hvol : hasVolParam body = false)
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
-    Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0))
-      (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops 0)) m₃) := by
+    Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0))
+      (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops 0 0)) m₃) := by
   refine .callIn hc ht hcov hops ?_ hvol hb
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
