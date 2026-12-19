@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Frontend.TypedFacts
+import VerifiedCC.Frontend.CallTypeFacts
 
 /-!
 # From the source predicates to the expression invariant
@@ -791,11 +792,12 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨hf, hft⟩, hrm⟩, -⟩, hargs⟩, -⟩ := h₁
     refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_noAbiAt hargs x hx).1,
-      fun x hx => (argList_noAbiAt hargs x hx).2, hc.target ▸ (funType_noAbiAt hft).1⟩)) (fun e he => ?_)
+      fun x hx => (argList_noAbiAt hargs x hx).2,
+      hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).1)⟩)) (fun e he => ?_)
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact ge_callee hc hf (refs_sub h₃).1
-    · exact ge_args hc fl args fty.params hargs h₂.2 (refs_sub h₃).2 e he
+    · exact ge_args hc fl args _ hargs h₂.2 (refs_sub h₃).2 e he
   | fl, _, _, _, .var _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .floatConst _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .stringLit _, h, _, _ => by cases fl <;> simp [Typed.node'] at h

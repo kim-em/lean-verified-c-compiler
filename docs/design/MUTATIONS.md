@@ -1794,8 +1794,8 @@ since PR 21's first review (below).
 `Typed` asks a call's function type to be compatible with the unit's
 declaration of the callee (`Typed.calleeCompat`; C17 6.5.2.2p2, p9 and
 6.7.6.3p15), so that the signature the lowering gives a direct call
-(`sigOf?` of the call's type) is that of the callee's lowered
-declaration (emission's `callDeclared`, `IfaceMx.callDecl`).
+(`sigOf?` of `Slice.callType` of the call's type) is that of the callee's
+lowered declaration, or extends its parameters for a variadic one (emission's `callDeclared`, `IfaceMx.callDecl`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -1808,7 +1808,9 @@ its definition in its unit for internal linkage) says nothing of it, and
 `IfaceMx.sameSize` and `objLocalDef` would not hold of it.
 
 Emission checks that a direct call of an external function the unit does
-not define has a declaration of the call's widths (`callDeclared` in
+not define has a declaration of the call's widths, or, for a variadic
+declaration, whose parameters' widths start the call's, with the
+call's result width (`callDeclared` in
 `unitChecks`, internal error otherwise, owed by `Emit.total`; true of
 the lowering since `Typed.calleeCompat`), which `IfaceMx.callDecl`
 takes.
@@ -3960,7 +3962,7 @@ add.
 | `fabi-callin-total` | Target/X64/Open | Step.callIn: at most six arguments in all | Target/OpenFloatTests `callIn_full_banks_steps` | not measured |
 | `fabi-extof-variadic` | Target/X64/Open | extOf: a variadic declaration is intercepted | Target/OpenFloatTests `iface_variadic` | not measured |
 | `fabi-entries-variadic` | Target/X64/Open | entriesOf: a variadic definition is an entry | Target/OpenFloatTests `iface_variadic` | not measured |
-| `fabi-typed-variadic` | Frontend/Typed | Typed.check: a used declaration may be variadic | IR/Lc/LowerTests `typed_decl_variadic` | not measured |
+| `fabi-typed-variadic` | Frontend/Typed | retired (issue #687): a used declaration may now be variadic, its calls typed at `Slice.callType` | — | — |
 | `fabi-entries-fit` | Target/X64/Open | entriesOf: an entry whose signature does not fit the registers is listed | Target/OpenFloatTests `iface_entries_fit` | not measured |
 | `fabi-entries-declared` | Target/X64/Open | entriesOf: slots of the declared parameter types, not the types passed | Target/OpenFloatTests `iface_knr_float` | not measured |
 | `fabi-callin-ret-int` | Target/X64/Open | Step.callIn: the frame records an INTEGER result slot | Target/OpenFloatTests `callIn_sse_ret` | not measured |
@@ -7473,3 +7475,17 @@ each killed by the named test.
 | `img-arity-ignored` | Target/ImageCheck | checkFile: the declared arities are not compared with the prototypes (retargeted in #558's second review: the comparison moved from `ifaceProblems` to `checkFile`, which runs it with or without the interface) | Target/ImageTests `checkFile_arity` | not measured |
 | `so-entry-def` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces need not be one of our definitions (a dynamic alias passes) | Target/ImageTests `shared_exports` | not measured |
 | `fabi-slot-ldbl64` | C/Float | abiFmt: a binary64 long double has an ABI format (an SSE slot) | Target/OpenFloatTests `abiFmt_ldouble_ldbl64` | not measured |
+
+## Calls of variadic functions (issue #687)
+
+Registered, not run (the merge policy runs mutations weekly on the
+hosted runner, never on the merge path). `typed1-decl-proto`'s hunk
+follows the declaration conjunct, which lost its `!f.type.variadic`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `va-call-bound` | Frontend/Slice | checkVaArgs: a variadic call may pass seven arguments | tests/lean/IntakeTests `variadic_call_checked` | not measured |
+| `va-call-trailing` | Frontend/Slice | checkVaArgs: the trailing arguments' types are not checked | tests/lean/IntakeTests `variadic_call_checked` | not measured |
+| `va-def-accepted` | Frontend/Slice | checkFunction: a variadic definition is not refused as one | tests/lean/IntakeTests `variadic_definition_refused` | not measured |
+| `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
+| `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass seven arguments | IR/Lc/LowerTests `typed_callArity` | not measured |

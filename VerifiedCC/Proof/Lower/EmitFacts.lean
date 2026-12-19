@@ -16,7 +16,9 @@ the unit declares, by their linkage (`SymGood`: `refOf s ln` with
 `C.declLinkage P s = some ln`), and only to symbols its definitions
 use (`s ∈ C.usedSyms P`); and every call is a direct call of a function
 the unit declares, through a prototyped type compatible with the
-declaration's, at the signature of that type (`CallGood`).
+declaration's, at the signature of its call type (`Slice.callType`:
+that type, extended by the trailing arguments' types for a variadic
+one; `CallGood`).
 
 `lowR_good` (expressions, by induction on `LowR`) and `lowS_good`
 (statements, by induction on `LowS`) state it with `Lc.Stmt.Every`
@@ -109,11 +111,14 @@ def SymGood (P : Ast.Program) (S : List String) (r : SymRef) : Prop :=
 
 /-- A call is a direct call of a function `d` the unit declares (the first
 of that symbol), used by the unit's definitions (`S`), through a
-prototyped type `fty` compatible with `d`'s, at `fty`'s signature. -/
+prototyped type `fty` compatible with `d`'s, at the signature of the type
+it passes its arguments `args` as (`Slice.callType`: `fty`'s, or for a
+variadic `fty`, extended by the trailing arguments). -/
 def CallGood (P : Ast.Program) (S : List String) : IR.Instr → Prop
-  | .call dst f sig _ => ∃ s ln d fty, f = .direct (refOf s ln) ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
+  | .call dst f sig _ => ∃ s ln d fty args, f = .direct (refOf s ln) ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      fty.prototyped = true ∧ sigOf? Target.x86_64_linux fty = some sig ∧ dst.map (·.1) = sig.ret
+      fty.prototyped = true ∧ sigOf? Target.x86_64_linux (Slice.callType fty args) = some sig ∧
+      dst.map (·.1) = sig.ret ∧ Typed.callArity fty args = true
   | _ => True
 
 /-- What the lowered code's instructions satisfy. -/
@@ -526,9 +531,10 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     subst hcc
     refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨.inl ⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.none⟩
     have hf := ht.1.1.1.1.2
+    have har := ht.1.1.2
     simp only [Typed.funTypeOk, Bool.and_eq_true] at ht
-    exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1.2, hT ▸ (sigOf?_fl hf).symm.trans hsig,
-      hret.symm⟩
+    exact ⟨s, ln, d, fty, args, rfl, hl, hs, hY ▸ hfd, hcomp, by simpa using ht.1.1.1.1.2.1.1.2,
+      hT ▸ (sigOf?_fl hf).symm.trans hsig, hret.symm, har⟩
   case callVal =>
     intro _ fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
@@ -539,9 +545,10 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     subst hcc
     refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨.inl ⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.temp⟩
     have hf := ht.1.1.1.1.2
+    have har := ht.1.1.2
     simp only [Typed.funTypeOk, Bool.and_eq_true] at ht
-    exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1.2, hT ▸ (sigOf?_fl hf).symm.trans hsig,
-      hret.symm⟩
+    exact ⟨s, ln, d, fty, args, rfl, hl, hs, hY ▸ hfd, hcomp, by simpa using ht.1.1.1.1.2.1.1.2,
+      hT ▸ (sigOf?_fl hf).symm.trans hsig, hret.symm, har⟩
   case fconst32 => intro _ _ _ _ _ _ ht _; simp [Typed.expr, Typed.node'] at ht
   case fconst64 => intro _ _ _ _ _ _ ht _; simp [Typed.expr, Typed.node'] at ht
   case fltConv =>

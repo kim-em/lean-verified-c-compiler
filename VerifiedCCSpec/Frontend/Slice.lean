@@ -45,8 +45,9 @@ docs/design/SLICES.md).
   table entry's alignment (or 16, at most: `checkCompObj`), and pointers
   may point to structures and unions (`Ty.comp`) and to `void`
   (`Ty.void`: `void *` and `const void *`, qualified as the others are).
-  Function types are prototyped, not variadic, take slice types and
-  return a slice type or `void`. Nothing else: not `__int128`
+  Function types are prototyped, take slice types and return a slice
+  type or `void`; they may be variadic, but a variadic function is only
+  declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
   or `unsigned __int128`, no
   pointer to `volatile void`, no multidimensional arrays or pointers to arrays, no
   structure or union parameters or results, no enums, floating types or
@@ -121,7 +122,10 @@ docs/design/SLICES.md).
   `--` on integers other than `_Bool` and on pointers; `.` and `->` of a member that is no
   bit-field (`checkMember`); string literals, as lvalues (their
   objects checked by `checkStrings`); and direct calls of a named function
-  (the callee is the decayed designator of a function the unit declares);
+  (the callee is the decayed designator of a function the unit declares),
+  a variadic one included, whose trailing arguments are of the slice's
+  scalar types after the default argument promotions (C17 6.5.2.2p7;
+  `defaultArgPromotion` between integer types is in `checkConv`);
   the byte swap (of its operand's type, `checkBuiltinTy`) and bit-count builtins, `__builtin_unreachable`,
   `__builtin_trap`, and the overflow-checking builtins
   `__builtin_add_overflow`, `__builtin_sub_overflow` and
@@ -421,15 +425,31 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
     | false => reject "slice.type" loc
       s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types and to structures and unions, structures and unions, and one-dimensional arrays of them, const or not, not volatile)"
 
-/-- Check a function type: prototyped, not variadic, slice parameters and
-a slice or `void` result. -/
+/-- Check a function type: prototyped, slice parameters and a slice or
+`void` result. It may be variadic (`...`): a variadic function may be
+declared and called (the varargs calls slice, docs/design/SLICES.md), but
+not defined (`checkFunction`). -/
 def checkFunType (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) : Result :=
   (if f.prototyped then ok else
     reject "slice.function" loc s!"function '{name}' has no prototype; the slice needs prototypes") ++
-  (if f.variadic then
-    reject "slice.function" loc s!"function '{name}' is variadic; varargs are a later slice" else ok) ++
   (if isVoidTy f.ret then ok else checkTy loc s!"the result of '{name}'" f.ret floats) ++
   f.params.foldl (fun acc q => acc ++ checkTy loc s!"a parameter of '{name}'" q floats) ok
+
+/-- **The type a call passes its arguments as** (the varargs calls
+slice): for a variadic function type `fty`, the prototype extended by the
+types of the trailing arguments `args` (past the named parameters; they
+have had the default argument promotions, C17 6.5.2.2p7, which the
+frontend applies as `defaultArgPromotion`), and not variadic; for any
+other type, `fty` itself. A call is typed at it (`Typed.funTypeOk`, `Typed.argList`), its
+argument count bounded at it (`checkVaArgs`, `Typed.callArity`; `Bounds`
+bounds only the declared parameters), and lowered to its signature (`Lower.sigOf?`), each argument at its own
+type; the call's own type `fty` is what is checked for compatibility
+(6.5.2.2p9): against the callee's declaration in the unit
+(`Typed.calleeCompat`), and, by C, against the definition the call
+reaches (`C.ExtCallOK`, `C.ExtTypeOK`, for a foreign one). -/
+def callType (fty : FunType) (args : Array Expr) : FunType :=
+  if fty.variadic then .mk fty.ret (fty.params ++ (args.toList.drop fty.params.length).map (·.ty)) false fty.prototyped
+  else fty
 
 /-! ## Expressions and statements -/
 
@@ -1453,7 +1473,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a (floats := true)
   | .ptrIncDec _ _ a _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl)
-  | .call fn args fty _, fl => checkCallee loc fn fty fl ++ checkArgs args fl
+  | .call fn args fty _, fl => checkCallee loc fn fty args fl ++ checkArgs args fl
   -- `__builtin_memcpy(d, s, n)`: two pointers converted to `void *` and
   -- `const void *` (the frontend's form), whose operands are checked, and
   -- a constant size (`memcpyLen?`).
@@ -1491,11 +1511,41 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
 
+/-- The most arguments a call passes: all of them in the six integer
+argument registers (psABI §3.2.3; the emitter has no stack arguments
+yet). `Bounds` bounds by it the parameters of the unit's definitions,
+of the declarations it uses and of its calls' function types
+(`Bounds.maxParams`); a call of a variadic function, which
+can pass more than its type's parameters (or only them, C17 6.5.2.2p7),
+is bounded by it here (`checkVaArgs`, `Typed.callArity`), as a total
+count, though with the floats flag a floating fixed parameter would go
+in a vector register. -/
+def maxCallArgs : Nat := 6
+
+/-- The trailing arguments of a call through a variadic function type
+`fty` (those past its named parameters, `Slice.callType`): each has a
+scalar type of the slice after the default argument promotions (C17
+6.5.2.2p7), not a floating type, whatever `floats` says (`%al` stays
+zero before a call, `Frame.alZero`), and not a structure or union
+(`C.VarAggs`); and the call passes at most `maxCallArgs` arguments in
+all. -/
+def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
+  if fty.variadic then
+    (if args.size ≤ maxCallArgs then ok else
+      reject "slice.call" loc
+        s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}, all in registers") ++
+    (args.toList.drop fty.params.length).foldl
+      (fun acc a => acc ++ checkTy loc s!"a variadic argument of '{name}'" a.ty) ok
+  else ok
+
 /-- The callee of a call: the decayed designator of a named function,
-called through a function type of the slice. -/
-def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (floats : Bool := false) : Result :=
+called through a function type of the slice, with its trailing
+arguments, if it is variadic, of the slice's scalar types
+(`checkVaArgs`). -/
+def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (floats : Bool := false) : Result :=
   match fn with
-  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => refer f ++ checkFunType loc f fty floats
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+    refer f ++ checkFunType loc f fty floats ++ checkVaArgs loc f fty args
   | .mk (.conv .functionDecay (.mk (.var (.global _ (some n))) _ _ _) _ _) _ _ _ =>
     reject "slice.asm-shared" loc s!"a call through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   | _ => reject "slice.expr" loc "only direct calls of a named function are in the slice"
@@ -2419,6 +2469,12 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
 def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
   checkFunType f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
+  -- A variadic definition (its own message, so that the software
+  -- tracker tells it from a call, #335): defining variadic functions,
+  -- `va_start` and `va_arg`, is a later slice; calling them is in.
+  (if f.type.variadic && (f.body.isSome || f.definition != .none) then
+    reject "slice.function" f.loc s!"{what} has a variadic definition; variadic definitions are a later slice"
+   else ok) ++
   (if f.noreturn then reject "slice.function" f.loc s!"{what} is _Noreturn, outside the slice" else ok) ++
   -- `aligned(N)` on any declaration of the function (the frontend keeps the
   -- largest): the slice does not place code at a requested alignment.

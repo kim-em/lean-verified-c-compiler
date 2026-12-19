@@ -623,7 +623,7 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
         · rw [List.contains_iff_mem.2 hs] at h; cases h
         · exact h
       obtain ⟨sig, hsig⟩ := sliceSig_sig hsl
-      refine List.mem_append_right _ (List.mem_map.2 ⟨{ name := Lower.refOf fd.symbol fd.linkage, sig }, ?_, rfl⟩)
+      refine List.mem_append_right _ (List.mem_map.2 ⟨{ name := Lower.refOf fd.symbol fd.linkage, sig, variadic := fd.type.variadic }, ?_, rfl⟩)
       rw [(select_linearise q).2.1, Proof.Lower.unit_decls hu]
       refine List.mem_filterMap.2 ⟨fd, hfd, ?_⟩
       simp [hb, hs, hsig]
@@ -730,22 +730,32 @@ theorem declLinkage_fun (hn : Names p) {s : String} {d : FunctionDecl}
     exact (List.nodup_append.1 hnd).2.2 _ (List.mem_map.2 ⟨g, hgm, hgs⟩) _ (List.mem_map.2 ⟨d, hdm, hds⟩) rfl
 
 /-- What a selected call (`MCall`) calls: a function `d` of the unit,
-used by it, by its reference, whose type has the call's signature. -/
+used by it, by its reference, whose type's signature is the call's or,
+for a variadic type, a prefix of it with the same result. -/
 theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)}
     (h : MCall p (C.usedSyms p) (.call f rs ret)) :
-    ∃ d ∈ p.functions.toList, ∃ sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧
-      Lower.sigOf? Target.x86_64_linux d.type = some sig ∧ rs.map (·.w) = sig.params.map Mx.width ∧
-      ret.map (·.1) = sig.ret.map Mx.width := by
+    ∃ d ∈ p.functions.toList, ∃ dsig sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧
+      Lower.sigOf? Target.x86_64_linux d.type = some dsig ∧ dsig.params <+: sig.params ∧ dsig.ret = sig.ret ∧
+      (d.type.variadic = false → dsig = sig) ∧ (d.type.variadic = true → sig.params.length ≤ Slice.maxCallArgs) ∧
+      rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width := by
   obtain ⟨hs, -, hn, -, -⟩ := src_of_lower hq
-  obtain ⟨s, ln, d, fty, sig, rfl, hl, hu, hd, hc, hpr, hsig, hw, hr⟩ := h
+  obtain ⟨s, ln, d, fty, args, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, hw, hr⟩ := h
   obtain ⟨hdm, hds⟩ := find_mem hd
   have hds : d.symbol = s := beq_iff_eq.1 hds
   subst hds
   rw [declLinkage_fun hn hd] at hl
   cases hl
   have hdp := Proof.Lower.SliceRefs.used_decl_prototyped hs hdm hu
-  refine ⟨d, hdm, sig, rfl, hu, ?_, hw, hr⟩
-  rw [Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hsig
+  obtain ⟨s₀, hs₀, hpre, hret⟩ := Proof.Common.sigOf?_callType hsig
+  have hvar : d.type.variadic = fty.variadic := Proof.Common.funCompat_variadic hc hdp hpr
+  refine ⟨d, hdm, s₀, sig, rfl, hu, ?_, hpre, hret, fun hv => ?_, fun hv => ?_, hw, hr⟩
+  · rw [Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hs₀
+  · rw [Frontend.Slice.callType_of_not_variadic (hvar ▸ hv), hs₀] at hsig
+    exact Option.some.inj hsig
+  · simp only [Frontend.Typed.callArity, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+      decide_eq_true_eq] at har
+    rw [sig_params_length hsig]
+    exact har.2.resolve_left (by rw [← hvar, hv]; decide)
 
 theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p = .ok q) {d : FunctionDecl} (hd : d ∈ p.functions.toList)
     {b : FunctionBody} (hb : d.body = some b) :
@@ -763,7 +773,7 @@ theorem callResolved_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
   obtain ⟨hs, -, -, -, hu⟩ := src_of_lower hq
   cases i with
   | call f rs ret =>
-    obtain ⟨d, hd, sig, rfl, hdu, -⟩ := call_facts hq h
+    obtain ⟨d, hd, -, sig, rfl, hdu, -⟩ := call_facts hq h
     simp only [callResolved]
     by_cases hl : d.linkage = .external
     · have : (Linkage.external != Linkage.external) = false := by decide
@@ -779,40 +789,50 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
   obtain ⟨-, hb, -, -, -⟩ := src_of_lower hq
   cases i with
   | call f rs ret =>
-    obtain ⟨d, hd, sig, -, hu, hsig, hw, -⟩ := call_facts hq h
+    obtain ⟨d, hd, dsig, sig, -, hu, hsig, -, -, hnv, hv, hw, -⟩ := call_facts hq h
     unfold callArgsOk
     have hl : rs.length = sig.params.length := by
       have := congrArg List.length hw; simpa using this
-    rw [decide_eq_true_eq, hl, sig_params_length hsig]
-    exact bounds_fun hb hd (.inr hu)
+    rw [decide_eq_true_eq, hl]
+    cases hvd : d.type.variadic with
+    | false => rw [← hnv hvd, sig_params_length hsig]; exact bounds_fun hb hd (.inr hu)
+    | true => exact hv hvd
   | callInd _ _ _ => exact h.elim
   | _ => rfl
 
 /-- **`unitChecks`: a selected call of a function the unit does not
-define calls a declaration of the unit with its widths.** -/
+define calls a declaration of the unit with its widths** (for a
+variadic declaration, the call's widths start with its parameters' and
+its result width is the declaration's). -/
 theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
     callDeclared (selectWith opt (middle q)) i = true := by
   obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq
   cases i with
   | call f rs ret =>
-    obtain ⟨d, hd, sig, rfl, hus, hsig, hw, hr⟩ := call_facts hq h
+    obtain ⟨d, hd, dsig, sig, rfl, hus, hsig, hpre, hret, hnv, -, hw, hr⟩ := call_facts hq h
     simp only [callDeclared]
     cases hb : d.body with
     | some b => rw [mfunc_named hu hd hb]; simp
     | none =>
-      have hm : ({ name := Lower.refOf d.symbol d.linkage, sig } : Lc.FuncDecl) ∈ (selectWith opt (middle q)).decls := by
+      have hm : ({ name := Lower.refOf d.symbol d.linkage, sig := dsig, variadic := d.type.variadic } : Lc.FuncDecl) ∈
+          (selectWith opt (middle q)).decls := by
         rw [(select_linearise q).2.1, Proof.Lower.unit_decls hu]
         refine List.mem_filterMap.2 ⟨d, hd, ?_⟩
         simp [hb, hus, hsig]
       have hany : (selectWith opt (middle q)).decls.any (fun d' => d'.name == Lower.refOf d.symbol d.linkage &&
-          d'.sig.params.map (fun t => (Mx.width t).n) == rs.map (·.w.n) &&
+          (if d'.variadic then (d'.sig.params.map (fun t => (Mx.width t).n)).isPrefixOf (rs.map (·.w.n))
+           else d'.sig.params.map (fun t => (Mx.width t).n) == rs.map (·.w.n)) &&
           d'.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)) = true := by
         refine List.any_eq_true.2 ⟨_, hm, ?_⟩
         have hw' : rs.map (·.w.n) = sig.params.map (fun t => (Mx.width t).n) := by
           have := congrArg (List.map Bits.n) hw; simpa [List.map_map, Function.comp_def] using this
         have hr' : ret.map (·.1.n) = sig.ret.map (fun t => (Mx.width t).n) := by
           have := congrArg (Option.map Bits.n) hr; simpa [Option.map_map, Function.comp_def] using this
-        simp [hw', hr']
+        cases hvd : d.type.variadic with
+        | false => cases hnv hvd; simp [hw', hr']
+        | true =>
+          simp only [beq_self_eq_true, ite_true, Bool.true_and, Bool.and_eq_true, beq_iff_eq, hw', hr', hret]
+          exact ⟨List.isPrefixOf_iff_prefix.2 (hpre.map _), trivial⟩
       rw [hany]; simp
   | _ => rfl
 

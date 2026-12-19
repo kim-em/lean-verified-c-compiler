@@ -1811,7 +1811,7 @@ theorem asm_shared_rejected :
       (ExprNode.forbidden? (.var (.global "s" none))).map (·.1),
       idsOf (checkNode (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
       idsOf (checkCallee (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
-        (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true)).rejections) =
+        (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true) #[]).rejections) =
     (some "slice.asm-shared", none, ["slice.asm-shared"], ["slice.asm-shared"]) := by
   decide +kernel
 private def ipQ : QualType := .mk (.pointer intQ) {} none
@@ -2370,3 +2370,77 @@ theorem visibility_attrs : True := by
         some ["slice.attribute"]] do
       throwError m!"got {repr r}"
   trivial
+
+/-! Calls of variadic functions (issue #687): a call is typed at its own
+signature, `callType` (the fixed parameters, then the promoted trailing
+arguments' types), with at most `maxCallArgs` arguments in all, each
+trailing one of the slice's integer or pointer types; a variadic
+definition is refused with its own message (#335). -/
+
+/-- `int g(int, ...)`, the callee of the tests below. -/
+private def vaTy : FunType := .mk intQ [intQ] true true
+private def vaFn : Expr :=
+  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
+private def lQ : QualType := .mk (.int .long) {} none
+private def l0 : Expr := .mk (.intConst 0) lQ .rvalue (at_ "t.c")
+
+/-- Six arguments in all are accepted, seven are `slice.call`; a
+trailing `double` is `slice.type`, with floats on too, and so is a
+trailing structure (its type only is read); the same seven
+through a non-variadic type are not `checkVaArgs`' to refuse. -/
+theorem variadic_call_checked :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0] true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")]).rejections,
+      idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) #[i0, i0, i0, i0, i0, i0, i0]).rejections) =
+    ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
+  decide +kernel
+
+/-- Six fixed parameters and six arguments (none trailing) are accepted;
+a seventh, trailing, is `slice.call`. -/
+theorem variadic_six_fixed :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        #[i0, i0, i0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        #[i0, i0, i0, i0, i0, i0, i0]).rejections) = ([], ["slice.call"]) := by
+  decide +kernel
+
+/-- With floats on, a floating *named* argument of a variadic call is not
+`checkVaArgs`' to refuse (its type is `checkFunType`'s, at the flag); a
+trailing one is. -/
+theorem variadic_named_double :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, i0] true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, d0] true).rejections) =
+    ([], ["slice.type"]) := by
+  decide +kernel
+
+/-- Seven arguments with a trailing `double` (floats on) get both
+refusals, the count's first, so neither hides the other. -/
+theorem variadic_call_both_refusals :
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, d0] true).rejections =
+      ["slice.call", "slice.type"] := by
+  decide +kernel
+
+/-- `callType` appends the trailing arguments' types and is not
+variadic; a non-variadic type is its own (`Typed.callArity`'s tests are
+`IR/Lc/LowerTests`' `typed_callArity`). -/
+theorem variadic_callType :
+    (callType vaTy #[i0, l0, i0] == .mk intQ [intQ, lQ, intQ] false true,
+      callType (.mk intQ [intQ] false true) #[i0, l0] == .mk intQ [intQ] false true) = (true, true) := by
+  decide +kernel
+
+/-- `int f(int n, ...) { return 0; }` is refused as a variadic
+definition (`slice.function`, with its own message; also `slice.abi`,
+since `C.DefCovered` excludes it), and a declaration `int g(int, ...);`
+called as `g(0, 0L)` is not refused. -/
+theorem variadic_definition_refused :
+    (idsOf (check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])),
+      idsOf (check (unit #[{ mkFn "g" "t.c" .external [intQ] #[] ret0 with
+          type := vaTy, body := none, definition := .none },
+        mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (.mk (.call vaFn #[i0, l0] vaTy false) intQ .rvalue (at_ "t.c")))])])),
+      ((check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])).toList.map (·.message)).contains
+        "the function 'f' has a variadic definition; variadic definitions are a later slice") =
+    (["slice.function", "slice.abi"], [], true) := by
+  decide +kernel

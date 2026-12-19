@@ -34,7 +34,8 @@ Rejections have one of these reasons, each with its own message:
 | changes floating-point semantics (Annex F, default MXCSR) | `-ffast-math` and its parts, `-Ofast`, `-fno-math-errno`, `-frounding-math`, `-fsignaling-nans` |
 | changes the ABI or type representation | `-funsigned-char`, `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-m32`, `-mx32`, `-mno-red-zone`, `-mabi=ms`, `-mcmodel=large`, `-mlong-double-64` |
 | beyond the baseline x86-64 target (`docs/PROFILE.md`, *CPU features*) | `-march=` other than `x86-64`, `-mavx2`, `-msse4.2`, `-mpopcnt` |
-| arrives in a later milestone | `-shared`, `-Wl,-shared`, `-Xlinker -shared` (milestone 6's checked `-shared` link, PIC PR 6b, after its prerequisite, PIC PR 5 (4a and 4b, the shared-object reader and check, have landed); `-fpic` and `-fPIC` objects for executables are accepted); `-fstack-protector*`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection; `-fstack-clash-protection` is the exception, below); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
+| asked of the driver, not the linker | `-Wl,-shared`, `-Xlinker -shared` and the linker's other spellings of a shared request (a shared object is linked by the driver's own `-shared`, which adds its linker flags and checks the library, *Shared objects* below) |
+| arrives in a later milestone | `-fstack-protector*`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection; `-fstack-clash-protection` is the exception, below); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
 | not modelled, and no milestone plans it | `-static-pie` (a hosted static PIE relocates itself before `main`, through the C library's startup, which nothing models; docs/design/CODE-MODELS.md section 6); `-symbolic` (the SVR4 driver spelling of symbolic binding, which GCC turns into a linker option only on some targets, none on GNU/Linux; libraries' checked local binding is a separate policy, 6b's GNU ld `-Bsymbolic-functions` link) |
 | instrumentation not provided | `-fsanitize=`, `-fprofile-*`, `-fprofile-arcs`, `--coverage`, `-pg`, `-finstrument-functions` |
 | dialect outside `lean-c-frontend`'s | `-ansi`, `-std=c89`, `-std=c++17`, `-traditional-cpp`, `-x c++`, `-x c-header`, C++/Fortran/… source suffixes |
@@ -389,7 +390,7 @@ while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).
 
 **Link.** `-l`, `-L` (joined or separate), `-Wl,…`, `-Xlinker`, `-static`,
-`-pie`, `-no-pie`, `-rdynamic`, `-s`, `-r`, `-nostdlib`, `-nostartfiles`,
+`-shared` (*Shared objects*), `-pie`, `-no-pie`, `-rdynamic`, `-s`, `-r`, `-nostdlib`, `-nostartfiles`,
 `-nodefaultlibs`, `-nolibc`, `-static-libgcc`, `-shared-libgcc`, `-T`,
 `-u`, `-z`, `-pthread` (also during preprocessing), `-flto…`,
 `-fuse-ld=`, `-fuse-linker-plugin`. Inputs and these arguments keep their
@@ -405,8 +406,9 @@ operand boundaries. GCC passes the inputs, `-l`, the words of `-Wl,…` and
 the operands of `-Xlinker` in command-line order, and its other link flags
 (`-L`, `-u`, `-z`, `-T`, …) elsewhere; so in `-Wl,-Map,-shared` and in
 `-Wl,-Map -L. -Wl,-shared` the word `-shared` is the map's file name, and
-is accepted. A request for a shared object in any spelling GNU ld reads as
-one is refused: ld takes long options with one dash or two and any
+is accepted. A request to the linker for a shared object, in any
+spelling GNU ld reads as one, is refused (the driver's own `-shared` is
+how one is asked for): ld takes long options with one dash or two and any
 unambiguous abbreviation, so every abbreviation of `--shared` from `-sh`
 on (`--share`, …), of `-Bshareable` from `-Bsh` on, and `-G` without a
 numeric small-data size (decimal or `0x` hexadecimal, as `strtoul`
@@ -430,7 +432,8 @@ the same way, and `-format`, which ld 2.41 reads as `--format` but ld
 through gcc against the host's tools. Not in the tables, and so refused:
 the target switches and requests for shared objects (below); the options
 of the PE emulations (`--kill-at`, `--subsystem`, …); options this linker
-refuses in every link lean-cc allows, or ignores (`-EB`, a change of
+refuses in every executable link lean-cc allows (a checked shared object
+does not need them), or ignores (`-EB`, a change of
 target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
 `-F`/`--filter` and `--no-define-common`, which need `-shared`;
 `--architecture`, which ld 2.41 refuses as ambiguous, while `-A` works);
@@ -493,13 +496,13 @@ asks of the backend:
 | `optLevel` | run no optional pass at `O0` (the verified backend: `Opts.optLevel`; at `O0` instruction selection uses no optional rule, `X64.rulesFor`) |
 | `debugLevel`, `dwarfVersion` | emit line information from level 1 (milestone 11 for variable locations; the verified backend emits CFI at every level) |
 | `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and, with the PIC level, it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf pie pic`: `pie` at a PIE level above 0, else `pic` at a PIC level above 0, else `nonPic`). For one elaborated unit and tag `nonPic` and `pie` give the same code, since neither has aliases. `-fpic` and `-fPIC` give level `some 0` here, and their PIC level in `pic` |
-| `pic` | compile under the `pic` code model at a PIC level above 0: 1 from `-fpic`, 2 from `-fPIC`, when one of them is the last of the eight code-model flags (`-fPIC -fpie` is PIE level 1, `-fPIE -fpic` PIC level 1, `-fPIC -fno-pie` neither, as in gcc), else 0 (`Options.picLevel`; the driver accepts only a non-PIC or a PIE compile default, refusing a PIC-only one when it probes). This is the PIC-only level: when it is nonzero it seeds `__pic__` and `__PIC__` as it, leaving `__pie__` and `__PIE__` undefined, and selects `pic` (`CUnit.codeModelOf`): each external function the unit defines gets a local alias, which the unit's own direct calls of it target (docs/design/CODE-MODELS.md, section 10, D1); a unit that defines no external function has none, and its code is `nonPic`'s. Such an object can go into an executable, PIE or not, and the link is checked under the same conditions as any other (eager binding; *Checking separate links* gives every outcome. Some hosted links succeed unchecked, with a note saying why, when the host link does: the documented hosted exceptions (`Driver.uncheckedReason`, such as `-Wl,-z,lazy`), a link whose lean-cc units have no code or data (declarations alone), and one whose list of included lean-cc units is empty (an archive of recorded units the link took no member from, say). `-fvcc-require-image-check` refuses each of those. A freestanding link (`-nostdlib`) is refused instead unless its `main` is a checked unit's, as those rules require). A shared library (`-shared`) is refused until lean-cc's own checked `-shared` link lands (PIC PR 6b; PIC PR 4a's `--check-image` already checks a shared object linked elsewhere). The alias binds only the defining unit's own calls: one PIC object's calls of a function another defines stay ordinary calls, so library-wide local binding is 6b's planned checked `-Bsymbolic-functions` link, not this compile side's (D1) |
+| `pic` | compile under the `pic` code model at a PIC level above 0: 1 from `-fpic`, 2 from `-fPIC`, when one of them is the last of the eight code-model flags (`-fPIC -fpie` is PIE level 1, `-fPIE -fpic` PIC level 1, `-fPIC -fno-pie` neither, as in gcc), else 0 (`Options.picLevel`; the driver accepts only a non-PIC or a PIE compile default, refusing a PIC-only one when it probes). This is the PIC-only level: when it is nonzero it seeds `__pic__` and `__PIC__` as it, leaving `__pie__` and `__PIE__` undefined, and selects `pic` (`CUnit.codeModelOf`): each external function the unit defines gets a local alias, which the unit's own direct calls of it target (docs/design/CODE-MODELS.md, section 10, D1); a unit that defines no external function has none, and its code is `nonPic`'s. Such an object can go into an executable, PIE or not, and the link is checked under the same conditions as any other (eager binding; *Checking separate links* gives every outcome. Some hosted links succeed unchecked, with a note saying why, when the host link does: the documented hosted exceptions (`Driver.uncheckedReason`, such as `-Wl,-z,lazy`), a link whose lean-cc units have no code or data (declarations alone), and one whose list of included lean-cc units is empty (an archive of recorded units the link took no member from, say). `-fvcc-require-image-check` refuses each of those. A freestanding link (`-nostdlib`) is refused instead unless its `main` is a checked unit's, as those rules require). A shared library is linked by the driver's checked `-shared` (PIC PR 6b, *Shared objects* below), which takes only `pic` units. The alias binds only the defining unit's own calls: one PIC object's calls of a function another defines stay ordinary calls in the object, and library-wide local binding is the `-shared` link's `-Bsymbolic-functions` (D1), not this compile side's |
 | `visibility` | give external definitions without a `visibility` attribute that visibility: `default` or `hidden` (`Compile.Opts.hiddenDefault`, `Codegen.hidden`; issue #245); `protected` and `internal` are refused (they matter for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | nothing yet: object-layout requests. GCC splits under them (`.text.f`, `.data.x`), which lets the linker drop unused sections and can change which objects are adjacent (so, for example, whether a pointer one past one array equals the start of another, C17 6.5.9p6; docs/C-SEMANTICS.md). The verified backend does not split, by this project's choice (#243): it keeps its layout, at most one section of each kind per unit, as without them. The per-symbol split, with its placement in the checked object model, is #244's |
 | `stackClashProtection` | nothing before milestone 11 (the dated exception above) |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
 | `noBuiltin`, `noBuiltinFns`, `freestanding` | give the named library functions (all, for `noBuiltin`) only the generic external-call contract |
-| `plt`, `semanticInterposition` | call through the GOT when `plt` is false; while `semanticInterposition` holds, never assume a non-interposable definition, except for the `pic` model's own-unit aliases (executables only), as follows. Under the `pic` model the unit's direct calls of the external-linkage functions it defines target their local aliases whatever `semanticInterposition` says (calls of its `static` functions use their unit-qualified labels, as in every model; this is lean-cc's rule, not a copy of GCC's code generation: GCC under `-fPIC -fsemantic-interposition` emits `call f@PLT` for an ordinary call of one default-visibility function from another, but binds some calls locally itself, such as a recursive call, `call g.localalias`): only executables are accepted as final links (a partial link, `-r`, makes an object that carries its units' records forward to a final link, which is checked or not by the rules of the `pic` row above, *Checking separate links*), and a definition in an executable comes first in the dynamic linker's lookup order, so nothing a shared library supplies could interpose on it; the image check refuses a link where another definition took its place (`--allow-multiple-definition`, say) |
+| `plt`, `semanticInterposition` | call through the GOT when `plt` is false; while `semanticInterposition` holds, never assume a non-interposable definition, except for the `pic` model's own-unit aliases, as follows. Under the `pic` model the unit's direct calls of the external-linkage functions it defines target their local aliases whatever `semanticInterposition` says (calls of its `static` functions use their unit-qualified labels, as in every model; this is lean-cc's rule, not a copy of GCC's code generation: GCC under `-fPIC -fsemantic-interposition` emits `call f@PLT` for an ordinary call of one default-visibility function from another, but binds some calls locally itself, such as a recursive call, `call g.localalias`): the final links are executables and the driver's checked shared objects (a partial link, `-r`, makes an object that carries its units' records forward to a final link, which is checked or not by the rules of the `pic` row above, *Checking separate links*). A definition in an executable comes first in the dynamic linker's lookup order, so nothing a shared library supplies could interpose on it; a shared object is linked with `-Bsymbolic-functions`, so its own calls of the functions it defines bind to them whatever another object defines (D1, *Shared objects* below); the image check refuses a link where another definition took its place (`--allow-multiple-definition`, say) |
 | `prefixMaps` | apply the maps to paths in debug information and `__FILE__` |
 | `ident` | omit the `.ident` note when false |
 | `tuning` | nothing: GCC's optimiser-tuning flags (`-funroll-loops`, `-fno-tree-*`, `-finline-limit=`, `--param`, …) cannot change a program's meaning and are recorded only so that nothing is dropped unseen |
@@ -638,23 +641,25 @@ otherwise `lean-cc` fails listing every problem:
   PIE by its marker, `DF_1_PIE` (an `ET_DYN` image with `PT_INTERP`
   and without the marker is refused as a PIE missing it; one with
   neither `PT_INTERP` nor `DF_1_PIE` is a shared object, which this
-  delivery path does not make before PIC PR 6:
-  `-shared` and the linker's spellings of it are refused; the standalone
-  `--check-image` reads an externally linked shared object by
-  docs/design/CODE-MODELS.md, section 10, and docs/TRUST.md, *Shared
-  objects*. A fixed-address `-pie` link, `ET_EXEC` with the marker, is
+  path makes only under the driver's `-shared` and then checks as one
+  (*Shared objects* below; the linker's spellings of `-shared` are
+  refused); the standalone `--check-image` reads an externally linked
+  shared object by docs/design/CODE-MODELS.md, section 10, and
+  docs/TRUST.md, *Shared objects*. A fixed-address `-pie` link, `ET_EXEC` with the marker, is
   refused, with a note to link it with `-no-pie`; `docs/design/CODE-MODELS.md`, section 6,
   #187's sixth and twenty-eighth reviews). The
-  driver's post-link path supports an `ET_DYN` image only as GNU ld links a PIE: with
+  driver's post-link path supports an executable `ET_DYN` image only as GNU ld links a PIE (a
+  shared object only under `-shared`, *Shared objects* below): with
   `DF_1_PIE` in `DT_FLAGS_1`, the psABI's program interpreter
   `/lib64/ld-linux-x86-64.so.2` (`PT_INTERP`), and its first loadable
   segment at 0 (CODE-MODELS.md, section 4). An `ET_DYN` image without
-  them (a shared object, a static PIE, one another linker made) is
-  refused, even if it runs (#187's eleventh review). The image is
+  them (a shared object outside `-shared`, a static PIE, one another
+  linker made) is refused, even if it runs (#187's eleventh review). The image is
   eagerly bound, with its relocations, which the check reads (*Dynamically
   linked executables* in `docs/design/LINKING.md`; the environment's
-  return label is glibc's `_start`, `CheckImage.envRetFor`). The user's
-  `-pie` or `-no-pie` selects the kind, and that kind is checked too.
+  return label of an executable is `__vcc_env_ret` if the image defines it,
+  else glibc's `_start`, `CheckImage.envRetFor`). The user's
+  `-pie` or `-no-pie` selects an executable's kind, and that kind is checked too.
   A PIE linked at a fixed address (`-Wl,-Ttext-segment=`, which GNU ld
   then makes an `ET_EXEC` that still has `DF_1_PIE`) is refused with a
   note to link it with `-no-pie` (#187's eighth review). A PIE is checked
@@ -676,8 +681,10 @@ otherwise `lean-cc` fails listing every problem:
   before anything sets it up can fault, and the image check, which does
   not model TLS set-up, can pass such a link.
 
-Only a link the user asks to be outside the check's scope is not
-checked (`Driver.uncheckedReason`): their hosted `-static` (a static glibc; it
+Of an executable's links with checked bytes, only one the user asks to
+be outside the check's scope is not checked (`Driver.uncheckedReason`;
+under `-shared` each of these is refused, *Shared objects*; a link with
+no checked bytes, below, gets a note): their hosted `-static` (a static glibc; it
 also overrides `-pie`, as in GCC) or `-z lazy` (`-Wl,-z,lazy`,
 `-Xlinker`), which win over the driver's flags. Each is decided on the
 effective options, in link order: the last of the linker's `-z lazy` and
@@ -880,7 +887,7 @@ the initialisers' item lengths, so a large tentative array costs no
 memory; PR 21's fifth review). A partial
 link (`-r`) of C produces an object: it gets neither the driver's
 startup code or C library flags nor the check. A later link of that
-object into an executable is checked, from the unit records the object
+object into an executable, or into a shared object under `-shared`, is checked, from the unit records the object
 carries (*Checking separate links*). The link options are read with
 their operands (`Driver.driverLinkArgs`, `Driver.ldArgs`, ld's
 operand-aware table): `-Wl,-Map,-r` is a map named `-r`, not a partial
@@ -923,7 +930,7 @@ say) reads no map, so it gets the user's as asked. The link runs with
 `LC_ALL=C`, and so does `gcc -print-search-dirs` for the pre-scan, as
 the driver reads their output (ld's map, the `libraries:` line); no
 other variable is changed. A link outside the check's
-scope (`-static`, `-z lazy`: noted, or refused under
+scope (`-static`, `-z lazy`, in an executable's link; `-shared` refuses them: noted, or refused under
 `-fvcc-require-image-check`) is not staged (`Driver.stagedLink`), so
 these restrictions do not apply to it (PR 21's eleventh review). A checked link to `/dev/null` is staged in the private scratch
 directory, checked and discarded; one to another existing file that is
@@ -960,6 +967,137 @@ PR 21's fifth and tenth reviews). `--check-image
 --c-unit` replays the driver's unit tags (`CUnit.uniqueTag`, in the
 order of the `--c-unit`s), so a link with one file given twice is
 checked as it was linked.
+
+**Shared objects** (milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md,
+section 10, D1). `-shared` links a shared object of C units compiled in
+the same invocation or of objects lean-cc compiled earlier (their
+records, *Checking separate links*), and checks it as one
+(`--check-image`'s shared-object profile; docs/TRUST.md, *Shared
+objects*). With `-c`, `-S` or `-E` it changes nothing. The driver adds
+its linker flags: the dynamic link's `-z now` and `--emit-relocs`, then
+`-shared -z relro -Bsymbolic-functions` (`Build.sharedLinkArgs`). What
+the check establishes does not rest on the flags alone: it requires
+eager binding and the `R_X86_64_JUMP_SLOT` fields wholly on the pages `PT_GNU_RELRO`
+protects, and
+refuses an `R_X86_64_JUMP_SLOT` for a name the library's `.dynsym`
+defines, so a call of ours that `-Bsymbolic-functions` failed to bind
+locally is refused (D1). Every unit must be compiled as PIC (`-fpic` or
+`-fPIC`; a `-fPIE` or non-PIC unit is refused, as its code may assume an
+executable's addresses). What the library is made of is checked from
+the link map (`link.shared.foreign`):
+* every file that gives the image an input section is a file with
+  lean-cc unit records or one of GCC's own `crti.o`, `crtbeginS.o`,
+  `crtendS.o` and `crtn.o`, as the host gcc names them with no option of
+  the invocation and with `GCC_EXEC_PREFIX`, `COMPILER_PATH` and
+  `LIBRARY_PATH` cleared (`Build.sharedCrtObjects`), compared by real
+  path, not by name, each of the four once. Any other object that gives
+  an input section, kept or discarded (gcc's, assembly, a member of
+  `libgcc.a` or `libc_nonshared.a` the link takes), is refused;
+* each nonempty input section that a file with records gives to an
+  allocated output section is exactly the pieces of its units in the
+  model, one after another from its first byte to its last
+  (`CheckImage.sharedProvenanceProblems`; the pieces are the checked
+  image's, found by address, which the image comparison attributes to
+  their units). The exception is an input section `.eh_frame` or
+  `.eh_frame_hdr` (call frame information) in the output section of
+  its name, wholly within a section the image reader keeps and the
+  loader maps neither writable nor executable: the image check reads
+  those bytes as opaque foreign bytes, a unit's own included
+  (docs/TRUST.md, *Call frame information*). So a link with
+  `-z noseparate-code`, which maps `.eh_frame` with the code, is refused
+  for its units' call frame information, and a note named
+  `.eh_frame_hdr` is not exempt. Otherwise a partial link (`-r`) of a
+  lean-cc unit with another object's bytes that the link places in the
+  image, or with a common symbol's storage, is refused; one whose other
+  bytes the link does not place (a unit of typedefs, a section
+  `--gc-sections` discards) is not, as nothing of them reaches the
+  image. A partial link of lean-cc's units alone, with no padding
+  between them, passes this rule (the other rules of a partial link
+  still apply: *Checking separate links*);
+* the output `.init` and `.fini` are `crti.o`'s part then `crtn.o`'s
+  right after it, alone and filling the section, with `DT_INIT` and
+  `DT_FINI` at their start, and the target of each entry of
+  `DT_INIT_ARRAY` and `DT_FINI_ARRAY` is in a CRT object's input
+  sections in executable output sections;
+* no output section's name, nor any section name of a file with
+  records, has an ASCII space, a C0 control character or DEL (GNU ld prints names raw
+  in the map, which is read by lines and columns: a line break in one
+  can add a line of its own), and
+  each kept nonempty row of a file with records is in an output section
+  the image has;
+* the output is a shared object (`ET_DYN` without `PT_INTERP`, and
+  not `DF_1_PIE`).
+
+The check has no start symbol, and the environment's return label is
+`_fini` (`CheckImage.sharedEnvRet`, passed whatever the image defines;
+the standalone `--check-image` takes `__vcc_env_ret` when the image
+defines it).
+Refused with `-shared`, each with no new image published (an earlier
+output of the name is left as it was, though an auxiliary output the
+user names, such as `--time-report=`, may still be written, as *Staging* says, at its own path,
+which should differ from the output's: *Staging*, *The threat model*):
+* what changes which CRT objects or linker gcc uses: `-nostdlib`,
+  `-nostartfiles`, `-B`, `--sysroot`, a `-fuse-ld=` other than `bfd`
+  (the checks read GNU ld's map), and `GCC_EXEC_PREFIX`,
+  `COMPILER_PATH` or `LIBRARY_PATH` set (the first and last change
+  which CRT objects gcc links, the second which programs it runs);
+* a linker script of the user's: `-T`, and the linker's `-T`,
+  `--script`, `-dT`/`--dT`/`--default-script`, `-c`/`--mri-script` and
+  `--section-ordering-file`, and a linker input that is neither an ELF
+  file nor an archive (GNU ld reads it as a script), given directly or
+  named by `-l:FILE`, or found by `-lNAME` in a `-L` directory of the
+  user's (`UnitRecord.prescan`), and, after the link, any script its
+  map says it loaded (`LOAD`) that is not in one of gcc's or ld's own
+  library directories, by real path, such as a copy of `libc.so` that
+  gcc's own `-lc` finds in a `-L` directory of the user's. The
+  toolchain's scripts there (as `-lc` finds the C library's `libc.so`)
+  are read. A `--sysroot=` word anywhere among the link's arguments (an
+  option's operand too) is refused, and so is a library search the
+  pre-scan does not model (`-L=DIR`). (The scan is of words starting
+  `--sysroot=`: a direct argument whole, a `-Wl,` list word by word.) Whatever a script adds to the output
+  `.init` or `.fini` is refused in any case: each must be exactly
+  `crti.o`'s and `crtn.o`'s parts (above);
+* any linker option not in the driver's list (`Build.sharedLdOptions`:
+  `-soname`, `-rpath`, `--as-needed`, `--gc-sections`, `--build-id`,
+  `--version-script`, `-Map`, the library and group options, …) and any
+  `-z` keyword not in `Build.sharedZKeywords`, as they can change which
+  inputs or definitions the link uses (`--remap-inputs`, `--defsym`,
+  `--allow-multiple-definition`, `-z muldefs`), and an input given to
+  the linker itself (`-Wl,FILE`, `-Xlinker FILE`) rather than to the
+  driver (one spelled as an input the driver is also given names that
+  same file, and passes: the link reads it as the input; a direct `-u`
+  can make the link extract any archive member that defines the
+  symbol, recorded or not, and each member extracted goes through the
+  record and owner checks of every input, so a foreign one is refused,
+  `link.shared.foreign`);
+* among those, with reasons of their own: the linker's
+  `-Bsymbolic` (it also binds data references locally, which the model
+  does not cover) and every other `-Bsymbolic` variant but
+  `-Bsymbolic-functions`, `-Bno-symbolic`, the `--dynamic-list`
+  options, `-init` and `-fini`;
+* a partial link (`-r`), `-static`, `-s`, any `-z lazy` (even one a later
+  `-z now` overrides, which an executable's link takes, *The link and
+  the linked-image check*), `-z norelro`, `-pie` and `-no-pie` and the
+  linker's `-pie`, `--pic-executable` and `-no-pie`;
+* a link with no lean-cc unit, one that includes none of the units its
+  inputs record (an archive of which it takes no member), and one whose
+  units have no code or data (declarations alone): unlike an
+  executable's, these get no note but a refusal.
+
+GCC's default link passes the C library (`-lc`); whether the library
+keeps a dependency on it is the linker's choice (with `--as-needed`, by
+whether the library resolves a symbol the link still needs, its own
+units' or another needed library's; `readelf -d` shows the `NEEDED`
+entries). `-nolibc` drops gcc's own C library arguments and keeps its
+libgcc ones (`-lgcc`, `-lgcc_s`), and `-nodefaultlibs` drops all of
+gcc's default libraries; an explicit `-lc` still links the C library. Under `-###` the plan shown is the checked shared link;
+for an invocation that compiles no C it is conditional on the inputs'
+records, which `-###` does not read. A link against such a library (the consumer side) is PIC PR
+6c's; until then a link whose inputs include a shared library with
+records is refused, as below. `-fvisibility=hidden` and `hidden`
+attributes are taken as for an executable (#245), but a hidden
+definition the link localises is refused by the image check for a
+shared object (`hiddenLocalized`, #245's second part).
 
 **Diagnostics.** `-W…` (all warning options; an unknown `-Wfoo` is an
 error from the host preprocessor, as in GCC, an unknown `-Wno-foo` is not),
@@ -1288,7 +1426,7 @@ passes them itself, as the example and the test do.
 | `-O3` | accepted; it selects `-O2`'s optional rules (the same code), and its unit records name `O3` |
 | `-ffunction-sections`, `-fdata-sections` | accepted, as layout no-ops (*Code-generation settings*) |
 | `-fstack-clash-protection` | accepted under the dated exception (*The rule*, decision 62:b) |
-| `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link Lake does not have `lean-cc` check; `lean-cc --check-image` checks it afterwards in the eager configuration (`moreLinkArgs := #["-Wl,-z,now"]`, *Lean's Lake*). Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, which does not have `lean-cc` check them (a shared object linked externally can still be checked by `--check-image`, PIC PR 4a's profile; this PR's Lake test is of the eager executable link): PIC PR 6b's planned check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
+| `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link Lake does not have `lean-cc` check; `lean-cc --check-image` checks it afterwards in the eager configuration (`moreLinkArgs := #["-Wl,-z,now"]`, *Lean's Lake*). Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, which does not have `lean-cc` check them (a shared object linked externally can still be checked by `--check-image`, PIC PR 4a's profile; this PR's Lake test is of the eager executable link): PIC PR 6b's check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
 | `-fvisibility=hidden` | accepted: external definitions without a `visibility` attribute are hidden (#245; *Code-generation settings*) |
 
 So the whole set is accepted: with it, the build, the link and the program's tests pass (`tests/run.sh`,
@@ -1490,12 +1628,15 @@ archive named on the command line) carries no records, as ld skips it,
 and a thin archive's member whose file is gone is no error unless the
 link includes it, which its map then shows (`memberNotes`; PR 61's fifth
 review). Only a static input can carry records into a link. A shared library with a record is
-refused: lean-cc makes no shared objects (milestone 6), so a link with
-one is outside the profile. A link whose inputs carry records is a link
+refused: a link against one of lean-cc's checked shared objects (the
+consumer side, PIC PR 6c) is not yet in the profile. A link whose inputs carry records is a link
 of C units: it gets the check's flags and the check, and is held to the
-check's scope (`linkRefusal o true`: a user's `-static` or `-z lazy`
-gets the note, or the refusal under `-fvcc-require-image-check`). A
-link of purely foreign objects is linked as before, with gcc's defaults.
+check's scope (`linkRefusal o true`: in an executable's link a user's
+`-static` or `-z lazy` gets the note, or the refusal under
+`-fvcc-require-image-check`; under `-shared` both are refused, *Shared
+objects*). A
+link of purely foreign objects is linked as before, with gcc's defaults
+(under `-shared` it is refused: *Shared objects*).
 
 **The check after the link** (`Driver/Main.lean`). The linker
 concatenates the notes of exactly the inputs it links, archive members
@@ -1540,8 +1681,8 @@ read, write and search, `tempDirUsable`; Codex round 6 on PR 61 and round
 link with an input of GCC LTO bytecode (a `.gnu.lto_` section): their
 code is foreign, as lean-cc's objects are never LTO bytecode (PR 61's
 fifth review). A link
-outside the check's scope (a user's `-static` or `-z lazy`)
-replays nothing: it gets the note, and `-fvcc-require-image-check`
+outside the check's scope (a user's `-static` or `-z lazy` in an
+executable's link; `-shared` refuses them) replays nothing: it gets the note, and `-fvcc-require-image-check`
 refused it before it ran. Each other source unit's record is replayed
 (`CUnit.compileRecorded`; a frozen unit's from its AST record, *Frozen
 units*): the frontend runs with the recorded options,
@@ -1576,8 +1717,9 @@ discarded whole is listed, not compared, and its declarations are not
 checked against the kept units. The output is published only
 if the check passes. A link that included none of the recorded units (an
 archive of which it took no member), or whose units have no code or data
-(declarations alone, `CUnit.hasCheckedBytes`), checks nothing: it gets a
-note, and `-fvcc-require-image-check` refuses it after the link,
+(declarations alone, `CUnit.hasCheckedBytes`), checks nothing: in an
+executable's link it gets a note (under `-shared` it is refused, *Shared
+objects*), and `-fvcc-require-image-check` refuses it after the link,
 publishing nothing. A link that is not checked (foreign objects only) writes its
 output in place; its records are read only if this link wrote it (its
 device, inode, size and time changed), so a linker query such as
@@ -1792,7 +1934,9 @@ one recorded unit's anchors in an aggregate whose code the final link
 keeps), is outside what the check defends against (*The threat model*); whatever
 it makes the check call discarded is foreign code to the model, of which
 no theorem says anything, as for an object whose note was removed
-(*Foreign code*). Units given with `--unit` or `--c-unit` are not read
+(*Foreign code*; in an executable's link: under `-shared` an input
+section of an object without records, other than GCC's CRT objects', is
+refused, *Shared objects*). Units given with `--unit` or `--c-unit` are not read
 this way: every piece of each must be placed in the image (a unit of
 declarations alone has none), and nothing is listed. Only the check from
 the image's records lists discarded units.
@@ -2047,10 +2191,10 @@ then runs it (`execute`), or prints it for `-###`.
 | preprocess C (`-E`, `-M`, `-MM`, and the side pass of compiled C under `-save-temps` or `-H`, which writes no dependency file) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
-| link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
+| link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), then, under `-shared`, `-shared -Wl,-z,relro -Wl,-Bsymbolic-functions` (`Driver.sharedLinkArgs`, *Shared objects*); for an executable no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
 | write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. A record is written only of a unit whose elaborated program and post-intake unit are exactly what their encodings decode to (`Frozen.roundTrip`, #480): a program the frontend's encoding does not read back as (the pinned codec gives none: it keeps a `bits` width since lean-c-frontend#276, and refuses at encoding the floating constants and depths it cannot keep), or one with a type-table entry of more than 4096 nodes as a tree (4096 levels of pointers, say), fails the compile after its object is written, publishing no new record (an earlier one at the destination is kept, beside the new object), where `-c` without `-fvcc-ast-record=` compiles it. When that refusal fires, compile the unit without `-fvcc-ast-record=` (it has no record a consumer could compare; a frozen compile, which always writes one, refuses the unit instead: *Frozen units*); for the first, should one arise, the frontend's encoding would have to carry the field (#480); for the second, make the type's expanded tree smaller (a typedef is a synonym, C17 6.7.8p3, so renaming one, or spelling it out, changes nothing: fewer levels of function types taking the last, or fewer parameters of it) (docs/COMPLETENESS.md, *Current behaviour*). `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
 | compile a frozen unit (`--compile-frozen`) | the driver (`frozenMain`, `Driver/Main.lean`; `Frozen.compile`, `Driver/Frozen.lean`), then `gcc -c -x assembler` in a private directory: *Frozen units* |
-| check the linked image | the driver, after a successful link (not under `-###`): the post-link gate of `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse first), then the image comparison, the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead for a user's `-static` or `-z lazy` link with the host C library (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses; a freestanding (`-nostdlib`) link is first refused without a checked `main` (above), whatever the option. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
+| check the linked image | the driver, after a successful link (not under `-###`): the post-link gate of `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse first), then the image comparison, the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding, with the C library, or `-shared`, with or without it), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead, in an executable's link (`-shared` refuses each: *Shared objects*), for a user's `-static` or `-z lazy` link with the host C library (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses; a freestanding (`-nostdlib`) link is first refused without a checked `main` (above), whatever the option. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
 
 Every host preprocessing step the driver plans (`-E`, `-M` and `-MM`,
 and the host preprocessor of C and `.S`: `Driver.cppCommon`,
@@ -2117,7 +2261,7 @@ compiler detection, and each is tested:
   it in an environment variable.
 - Each rejection in `tests/driver/flags.sh` is controlled by gcc at the
   stage the flag is for (an assembly for `-Wa`/`-Xassembler`, a link for
-  `-Wl`/`-Xlinker`, `-shared` and `-static-pie`), and, where the flag
+  `-Wl`/`-Xlinker` and `-static-pie`), and, where the flag
   selects an output kind (an ELF32 object, a shared object, a static PIE),
   gcc's output is checked to be of that kind.
 - `tests/driver/tooltables.sh`, run by `tests/run.sh`: every entry of the

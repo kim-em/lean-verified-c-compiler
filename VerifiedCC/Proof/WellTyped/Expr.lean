@@ -1038,17 +1038,97 @@ theorem ite_not_ok {b : Bool} {id : String} {loc : SrcPos} {msg : String}
 
 theorem funType_parts {loc : SrcPos} {name : String} {f : FunType}
     (h : (Slice.checkFunType loc name f).rejections.isEmpty = true) :
-    f.prototyped = true ∧ f.variadic = false ∧ Typed.sliceSig f = true := by
+    f.prototyped = true ∧ Typed.sliceSig f = true := by
   have hs := checkFunType_sliceSig h
   unfold Slice.checkFunType at h
   simp only [rej_append, isEmpty_append] at h
-  exact ⟨ite_ok h.1.1.1, ite_not_ok h.1.1.2, hs⟩
+  exact ⟨ite_ok h.1.1, hs⟩
 
 theorem funType_of_checkFunction {f : FunctionDecl} (h : (Slice.checkFunction f).rejections.isEmpty = true) :
     (Slice.checkFunType f.loc f.name f.type).rejections.isEmpty = true := by
   unfold Slice.checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  exact h.1.1.1.1.1
+  exact h.1.1.1.1.1.1
+
+/-- **A checked definition is not variadic** (`Slice.checkFunction`:
+variadic definitions are a later slice). -/
+theorem notVariadic_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
+    (h : (Slice.checkFunction f).rejections.isEmpty = true) : f.type.variadic = false := by
+  unfold Slice.checkFunction at h
+  simp only [rej_append, isEmpty_append] at h
+  have h' := h.1.1.1.1.2
+  cases hv : f.type.variadic
+  · rfl
+  · simp [hv, hb, reject_ne] at h'
+
+/-- **The trailing arguments of a checked variadic call** (`Slice.checkVaArgs`):
+at most `Slice.maxCallArgs` arguments in all, the trailing ones of slice
+types. -/
+theorem checkVaArgs_parts {loc : SrcPos} {name : String} {fty : FunType} {args : Array Expr}
+    (h : (Slice.checkVaArgs loc name fty args).rejections.isEmpty = true) (hv : fty.variadic = true) :
+    args.size ≤ Slice.maxCallArgs ∧
+      ∀ a ∈ args.toList.drop fty.params.length, (Slice.QualType.slice? a.ty).isSome = true := by
+  unfold Slice.checkVaArgs at h
+  rw [if_pos hv] at h
+  simp only [rej_append, isEmpty_append] at h
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨?_, fun a ha => ?_⟩
+  · split at h1
+    · assumption
+    · simp [reject_ne] at h1
+  · have := (Lower.SliceCheck.foldl_empty _ (fun a => (Slice.checkTy loc s!"a variadic argument of '{name}'" a.ty).rejections)
+      (fun acc a => rfl) _ _ h2).2 a ha
+    unfold Slice.checkTy at this
+    split at this
+    · rename_i t ht; simp [ht]
+    · simp [reject_ne] at this
+
+/-- The parameters of the type a call passes its arguments as
+(`Slice.callType`): the named ones, then the trailing arguments' types;
+for a type that is not variadic, the call has no trailing arguments. -/
+theorem callType_params_eq {fty : FunType} {args : Array Expr}
+    (h : fty.variadic = false → args.size = fty.params.length) :
+    (Slice.callType fty args).params = fty.params ++ (args.toList.drop fty.params.length).map (·.ty) := by
+  unfold Slice.callType
+  split
+  · rfl
+  · rename_i hv
+    have hs := h (by simpa using hv)
+    simp [← hs]
+
+theorem callType_variadic (fty : FunType) (args : Array Expr) : (Slice.callType fty args).variadic = false := by
+  unfold Slice.callType
+  split
+  · rfl
+  · rename_i hv; simpa using hv
+
+theorem mem_zip_take {α β : Type} : ∀ (l : List α) (ps : List β) (n : Nat) (ap : α × β),
+    ap ∈ (l.take n).zip ps → ap ∈ l.zip ps
+  | [], _, _, _, h => by simp at h
+  | _ :: _, [], _, _, h => by simp at h
+  | _ :: _, _ :: _, 0, _, h => by simp at h
+  | a :: l, p :: ps, n + 1, ap, h => by
+    simp only [List.take_succ_cons, List.zip_cons_cons, List.mem_cons] at h ⊢
+    exact h.imp_right (mem_zip_take l ps n ap)
+
+/-- The trailing arguments, typed at their own types (`Typed.argList`). -/
+theorem argList_self {X : Typed.Ctx} : ∀ es : List Expr,
+    (∀ e ∈ es, Typed.expr X e = true) → (∀ e ∈ es, (Slice.QualType.slice? e.ty).isSome = true) →
+    Typed.argList X es (es.map (·.ty)) = true
+  | [], _, _ => by simp [Typed.argList]
+  | e :: es, he, hs => by
+    simp only [List.map_cons, Typed.argList, Bool.and_eq_true, Typed.tyOf, beq_self_eq_true, and_true]
+    exact ⟨⟨he e (by simp), hs e (by simp)⟩,
+      argList_self es (fun e h => he e (by simp [h])) (fun e h => hs e (by simp [h]))⟩
+
+theorem argList_append {X : Typed.Ctx} : ∀ (es₁ : List Expr) (qs₁ : List QualType) {es₂ : List Expr}
+    {qs₂ : List QualType}, Typed.argList X es₁ qs₁ = true → Typed.argList X es₂ qs₂ = true →
+    Typed.argList X (es₁ ++ es₂) (qs₁ ++ qs₂) = true
+  | [], [], _, _, _, h => h
+  | e :: es, q :: qs, _, _, h₁, h₂ => by
+    simp only [List.cons_append, Typed.argList, Bool.and_eq_true] at h₁ ⊢
+    exact ⟨h₁.1, argList_append es qs h₁.2 h₂⟩
+  | [], _ :: _, _, _, h, _ | _ :: _, [], _, _, h, _ => by simp [Typed.argList] at h
 
 theorem find_symbol_eq {l : List FunctionDecl} (hnd : (l.map (·.symbol)).Nodup) {f : FunctionDecl} (hf : f ∈ l) :
     l.find? (·.symbol == f.symbol) = some f := by
@@ -1200,15 +1280,16 @@ theorem compat_fun_left {T : Target} {P : Program} {f : FunType} {t : CType} (h 
   | funProtoOld _ _ _ => exact ⟨_, rfl⟩
   | funOldProto _ _ _ => exact ⟨_, rfl⟩
 
-theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType}
-    (h : (Slice.checkCallee loc fn fty).rejections.isEmpty = true) :
+theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType} {args : Array Expr}
+    (h : (Slice.checkCallee loc fn fty args).rejections.isEmpty = true) :
     ∃ f xt xc xl fc fe ft fcat floc,
       fn = .mk (.conv .functionDecay (.mk (.var (.global f)) xt xc xl) fc fe) ft fcat floc ∧
-      (Slice.checkFunType loc f fty).rejections.isEmpty = true := by
+      (Slice.checkFunType loc f fty).rejections.isEmpty = true ∧
+      (Slice.checkVaArgs loc f fty args).rejections.isEmpty = true := by
   unfold Slice.checkCallee at h
   split at h
   · simp only [rej_append, isEmpty_append] at h
-    exact ⟨_, _, _, _, _, _, _, _, _, rfl, h.2⟩
+    exact ⟨_, _, _, _, _, _, _, _, _, rfl, h.1.2, h.2⟩
   all_goals simp [reject_ne] at h
 
 theorem prototyped_erase (f : FunType) : f.erase.prototyped = f.prototyped := by
@@ -1225,8 +1306,8 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
   simp only [checkNode, rej_append, isEmpty_append] at hn
   simp only [compNode, rej_append, isEmpty_append] at hc
   obtain ⟨hcal, hargs⟩ := hn
-  obtain ⟨f, xt, xc, xl, fc, fe, ft, fcat, floc, rfl, hft⟩ := callee_shape hcal
-  obtain ⟨hpro, hvar, hsig⟩ := funType_parts hft
+  obtain ⟨f, xt, xc, xl, fc, fe, ft, fcat, floc, rfl, hft, hva⟩ := callee_shape hcal
+  obtain ⟨hpro, hsig⟩ := funType_parts hft
   have hargs' : ∀ a ∈ args.toList, (checkExpr a).rejections.isEmpty = true := by
     obtain ⟨es⟩ := args; exact checkExprList_mem hargs
   have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites a).rejections.isEmpty = true := by
@@ -1275,7 +1356,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
           rw [hft'] at hcomp
           have hf' : _ ∈ X.P.functions.toList := hS.prog ▸ hf
           have hfc := funType_parts (funType_of_checkFunction (hS.funChecked _ hf' (hfs ▸ hfu)))
-          have he := fun_erase hsig' hfc.2.2 hpro' hfc.1 hcomp
+          have he := fun_erase hsig' hfc.2 hpro' hfc.1 hcomp
           have hfind := find_symbol_eq hS.funSyms hf'
           rw [hfs] at hfind
           simp only [Typed.expr, Typed.node', Typed.callee, Typed.calleeCompat, hfind, Bool.and_eq_true]
@@ -1285,23 +1366,52 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
           obtain ⟨hqr, sr⟩ := sigTy_of_ret (q := fty.ret)
             (by simp only [Typed.sliceSig, Bool.and_eq_true] at hsig; exact hsig.2)
           rw [nonAtomic_sig sr] at hTe
-          have hlen : (args.size == fty.params.length) = true := by
+          -- The call passes at least the named parameters' number of
+          -- arguments, exactly that number unless `fty` is variadic.
+          have hge : fty.params.length ≤ args.size := by
+            rcases hproto hpro with h | ⟨-, h⟩ <;> omega
+          have hnv : fty.variadic = false → args.size = fty.params.length := fun hv' => by
             rcases hproto hpro with h | ⟨h, -⟩
             · simpa using h
-            · rw [hvar] at h; cases h
-          refine ⟨⟨⟨⟨⟨declLinkage_of_fun hf' hfs, ?_⟩, ?_⟩, hlen⟩, ?_⟩,
-            funCompat_of_erase hfc.2.2 hfc.1 (he.symm.trans (sigErase_of_erase hfe))⟩
-          · simp only [Typed.funTypeOk, Bool.and_eq_true]
-            simp only [Typed.sliceSig, Bool.and_eq_true] at hsig
-            exact ⟨⟨⟨by simp [hvar], hpro⟩, hsig.1⟩, hsig.2⟩
+            · rw [hv'] at h; cases h
+          have hct := callType_params_eq hnv
+          -- The trailing arguments have slice types (`Slice.checkVaArgs`).
+          have htr : ∀ a ∈ args.toList.drop fty.params.length, (Slice.QualType.slice? a.ty).isSome = true := by
+            cases hvf : fty.variadic
+            · intro a ha
+              rw [List.drop_eq_nil_of_le (by simp [hnv hvf])] at ha; cases ha
+            · exact (checkVaArgs_parts hva hvf).2
+          have hlen : args.size = (Slice.callType fty args).params.length := by
+            rw [hct]; simp; omega
+          simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hsig
+          refine ⟨⟨⟨⟨⟨declLinkage_of_fun hf' hfs, ?_⟩, ?_⟩, ?_⟩, ?_⟩,
+            funCompat_of_erase hfc.2 hfc.1 (he.symm.trans (sigErase_of_erase hfe))⟩
+          · simp only [Typed.funTypeOk, Bool.and_eq_true, callType_variadic, Frontend.Slice.callType_prototyped,
+              Frontend.Slice.callType_ret, hpro, List.all_eq_true]
+            refine ⟨⟨⟨by decide, trivial⟩, fun q hq => ?_⟩, hsig.2⟩
+            rw [hct, List.mem_append, List.mem_map] at hq
+            rcases hq with hq | ⟨a, ha, rfl⟩
+            · exact hsig.1 q hq
+            · exact htr a ha
           · simp only [Typed.retMatches, Bool.and_eq_true, beq_iff_eq]
             exact ⟨slice_eq_of_erase hqr hv.quals hTe.symm, isVoidTy_eq_of_erase hrv hv hTe.symm⟩
-          · have hz : ∀ ap ∈ args.toList.zip fty.params, ap.1.ty.ty.erase = ap.2.ty.nonAtomic.erase := by
+          · simp only [Typed.callArity, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true',
+              decide_eq_true_eq]
+            refine ⟨hlen, ?_⟩
+            cases hvf : fty.variadic
+            · exact .inl rfl
+            · exact .inr (hlen ▸ (checkVaArgs_parts hva hvf).1)
+          · have hz : ∀ ap ∈ (args.toList.take fty.params.length).zip fty.params,
+                ap.1.ty.ty.erase = ap.2.ty.nonAtomic.erase := by
               intro ap h
-              have := hzip ap (by simpa [hpro] using h)
+              have h' : ap ∈ args.toList.zip fty.params := mem_zip_take _ _ _ _ h
+              have := hzip ap (by simpa [hpro] using h')
               exact this.1
-            simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hsig
-            exact argList_of _ _ (by simpa using beq_iff_eq.1 hlen) hra hsig.1 hz
+            rw [hct, ← List.take_append_drop fty.params.length args.toList]
+            refine argList_append _ _ ?_ ?_
+            · exact argList_of _ _ (by simp; omega) (fun a ha => hra a (List.mem_of_mem_take ha)) hsig.1 hz
+            · rw [List.take_append_drop]
+              exact argList_self _ (fun a ha => (hra a (List.mem_of_mem_drop ha)).1) htr
       · exact hxt.elim
 
 /-! ### Builtins -/
