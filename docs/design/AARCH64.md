@@ -103,7 +103,7 @@ The milestone's exit, as this plan reads it:
    AArch64 output, and the c-testsuite subset the x86-64 intake
    accepts.
 
-Not in this milestone, unless Kim rules otherwise (Q4): the concurrency
+Not in this milestone, assuming Q4's recommended option *(pending Q4)*: the concurrency
 theorem on AArch64. Milestone 10's theorem is an x86-TSO lifting, and
 Arm's memory model (the Arm ARM, *The AArch64 Application Level Memory
 Model*) is a separate lifting. Kraken also has no exclusive,
@@ -159,7 +159,7 @@ on AArch64, before an AArch64 theorem can mean what it says:
 Also: `C.fltFmt` gives AArch64's binary128 `long double` no format, so
 a unit that uses a `long double` object fails `C.Linked.WF.objTypes`, as
 x86-64's x87 one does. The AArch64 intake refuses `long double` as the
-x86-64 intake does (Q5 covers binary128).
+x86-64 intake does *(pending Q5, which covers binary128)*.
 
 ### 2.2 The compiler (`VerifiedCC`)
 
@@ -384,7 +384,7 @@ lands first, in phase S. The FP part lands in phase F.
   The x86-64 baseline here is the benchmark machine's GCC 11.5 and
   binutils 2.41 (`docs/TOOLCHAIN.md`). The AArch64 baseline is a
   separate pin (Q3).
-- **Areas.** A new `tests/run.sh` area, `aarch64`, holds the AArch64
+- **Areas** *(pending Q3)*. A new `tests/run.sh` area, `aarch64`, holds the AArch64
   counterparts of `fixtures`, `abi`, `difftest`, `link-image` and
   `separate-link`. It runs only where the tools are present, and reports
   a skip as a skip, never as a pass.
@@ -408,6 +408,14 @@ lands first, in phase S. The FP part lands in phase F.
 Each PR is one PR-brief unit with its own Codex rounds. "TRUSTED" marks
 a change to `VerifiedCCSpec`. A change to `Correctness.lean`'s statement
 text waits for Kim.
+
+**Pending Kim's answers.** This sequence assumes the recommended option
+of each question in section 8. Each step that depends on one is marked
+*(pending Qn)*: R5 and B3 (Q2), S6 (Q1), the `aarch64` test area and
+its tool pins (Q3), the refusal of atomics and `_Thread_local` in S2
+(Q4), and the refusal of `long double` in S2 (Q5). If Kim chooses
+another option, those steps change and the rest stand. R1–R4, S1, S3–S5,
+B1, B2 and B4–B6 do not depend on any of the five questions.
 
 **Phase R: refactors, x86-64 unchanged.** Each keeps every emitted
 `.s`/`.o` byte-identical and every statement in `scripts/main-statements.txt`
@@ -439,7 +447,7 @@ moved modules).
   `Target.Supported aarch64_linux` are each proved by `decide`. The
   x86-64 theorems become instances. This is the largest refactor, and
   phase B's theorem needs it. It can run in parallel with phase S.
-- **R5. Generic machine-level passes** (Q2). Liveness, the allocator,
+- **R5. Generic machine-level passes** *(pending Q2)*. Liveness, the allocator,
   destruction and their proofs become generic over a machine language
   given by a structure: blocks, terminators, edges, uses and defines of
   virtual registers, renaming, and a semantics with the rename lemma
@@ -453,8 +461,8 @@ reviews it, and Kim's ledger gets each new TRUST premise):
   `internalVa`. Each rule gets its own mutants. x86-64's values are
   unchanged.
 - **S2. Intake per target**: `Slice`, `Typed` and `Bounds` take `T`,
-  and the AArch64 refusals of section 1 (atomics, TLS, `long double`;
-  FP until phase F) are rows of `docs/C-SEMANTICS.md`. The x86-64
+  and the AArch64 refusals of sections 1 and 2.1 (atomics and TLS,
+  *pending Q4*; `long double`, *pending Q5*; FP until phase F) are rows of `docs/C-SEMANTICS.md`. The x86-64
   intake keeps exactly its current acceptance, and the intake fixtures
   are unchanged.
 - **S3. `Target/AArch64/{Kraken,Machine}.lean`** and the loader
@@ -464,7 +472,7 @@ reviews it, and Kim's ledger gets each new TRUST premise):
   object interface, with veneers refused.
 - **S5. `Target/AArch64/{Event,Abi,Open}.lean`**: the integer part of
   the ABI relation and the open semantics.
-- **S6. The AArch64 statements** in the form Kim chooses (Q1).
+- **S6. The AArch64 statements** in the form Kim chooses *(pending Q1)*.
 
 **Phase B: the integer back end** (needs R1, R3 and R5, and asm
 milestone 17 for B4):
@@ -472,7 +480,7 @@ milestone 17 for B4):
   tests.
 - **B2.** Selection from proved rules with the coverage check, as
   SSA.md section 10 did for x86-64.
-- **B3.** Allocation, destruction and placement, through R5's generic
+- **B3** *(pending Q2)*. Allocation, destruction and placement, through R5's generic
   passes (or copies, Q2).
 - **B4.** Frames, calls and emission against `Kraken.AArch64`, with
   `Emit.correct` for AArch64. This needs the asm library's frames and
