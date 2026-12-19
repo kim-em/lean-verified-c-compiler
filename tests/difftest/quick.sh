@@ -263,9 +263,10 @@ if dt run --seeds "$SEEDS" --cc "$fcc --fault=none" --out "$d" $san > "$d.log" 2
 else fail "fault wrapper without a fault: $(grep -E '^FAIL' "$d.log" | head -2)"; fi
 for m in sub-as-add xor-as-or sar-as-shr lt-as-le stack-arg-shift clobber-rbx misalign-stack; do
   d="$out/fault-$m"
-  # Stack arguments are outside the slice (Bounds), so the generator
-  # makes them only with +manyargs, and the slice check (which would call
-  # those programs out of slice) is off for this fault.
+  # The generator's +manyargs programs pass stack arguments to fixed-arity
+  # functions of more than six parameters, outside the slice (Bounds), so
+  # the slice check (which would call them out of slice) is off for this
+  # fault.
   extra=""; [ "$m" = stack-arg-shift ] && extra="--features +manyargs --slice off"
   dt run --seeds "$SEEDS" --cc "$fcc --fault=$m" --out "$d" $san $extra > "$d.log" 2>&1; rc=$?
   if [ "$rc" -eq 1 ] && summary "$d" "d['disagreements'] >= 1"; then

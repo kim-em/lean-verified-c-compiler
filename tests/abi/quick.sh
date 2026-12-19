@@ -254,8 +254,12 @@ fi
 # compiler under test, calls the GCC-compiled variadic vmix, which reads its
 # trailing arguments with va_arg (tests/abi/varargs, `abi.py varargs`).
 # Each call's value is compared with the fold of the values it passes,
-# and each call's %al must be at most 8 (psABI 3.5.7). The same caller
-# built by gcc -O0 is the reference.
+# and the %al of each call through a shim (all but the direct calls of
+# vmix2 and vclob) must be at most 8 (psABI 3.5.7). Calls of up to 22
+# arguments put the seventh on the stack, and vclob overwrites its
+# stack arguments, after which the caller's values (their addresses
+# escaped) must be intact. The
+# same caller built by gcc -O0 is the reference.
 vo="$out/varargs"; mkdir -p "$vo"
 abi varargs --cc "gcc -O0" > "$vo/gcc.out" 2>&1; rc=$?
 if [ "$rc" -eq 0 ]; then pass "varargs calls: gcc -O0 reference"
@@ -268,7 +272,8 @@ else
 fi
 # lean-cc's checked link of its caller with the GCC objects, whatever the
 # compiler under test: the image check validates the compiled caller's
-# call targets (vmix_al, vput_al, vmix2 in the objects' own .text); the
+# call targets (vmix_al, vput_al, vmix2, vclob and vkeep in the objects'
+# own .text); the
 # shims' jumps into vmix and vput are foreign code, which the executable
 # test's values check.
 lc="$root/.lake/build/bin/lean-cc"

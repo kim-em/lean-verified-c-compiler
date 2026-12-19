@@ -6,7 +6,7 @@
  *
  * A static table of string literals' addresses (the words, C17 6.6p9),
  * which lean-cc's intake now takes; it was the strings demo until then.
- * It calls no variadic function.
+ * It makes no variadic call.
  */
 #include <stdio.h>
 
