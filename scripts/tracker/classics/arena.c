@@ -6,10 +6,11 @@
  * uintptr_t, as small embedded allocators do (software tracker,
  * docs/TRACKER.md).
  *
- * The void-ptr demo: its only construct outside lean-cc's intake is the
- * conversions between pointers and uintptr_t (C17 6.3.2.3p5 and p6,
- * 7.20.1.4), so it needs no other unblocker. It prints with putchar, and
- * reports offsets into the arena, not addresses.
+ * It was the void-ptr demo (its only construct outside lean-cc's intake
+ * was the conversions between pointers and uintptr_t, C17 6.3.2.3p5 and
+ * p6, 7.20.1.4) until #440 PR 3b admitted them; revcast.c is the demo
+ * now. It prints with putchar, and reports offsets into the arena, not
+ * addresses.
  */
 #include <stdint.h>
 #include <stdio.h>
