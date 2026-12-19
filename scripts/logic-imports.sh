@@ -24,8 +24,10 @@ root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 # The module of every .lean file under the directory $1 (tracked or not,
 # so a new file is checked before it is added), and its root module.
 # The probes other checks write into VerifiedCC/ for a moment, and
-# remove (statement-deps.sh, audit-selftest.sh), are not listed.
-probes=(VerifiedCC/StatementDepsProbe.lean VerifiedCC/AuditProbe.lean VerifiedCC/AuditProbeDep.lean)
+# remove (statement-deps.sh, audit-selftest.sh, kernel-check.sh), are not
+# listed.
+probes=(VerifiedCC/StatementDepsProbe.lean VerifiedCC/AuditProbe.lean VerifiedCC/AuditProbeDep.lean
+  VerifiedCC/KernelProbe.lean)
 mods_of() {
   echo "$1"
   find "$1" -name '*.lean' -type f | LC_ALL=C sort | { grep -vxF "${probes[@]/#/-e}"; [ $? -le 1 ]; } \

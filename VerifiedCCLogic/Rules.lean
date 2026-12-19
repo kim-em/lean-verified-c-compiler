@@ -317,9 +317,10 @@ theorem exec_init {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : Lo
 /-- **A declaration with no initialiser**, `int x;`: the object's bytes
 stay as they are or become indeterminate (`ResetOf`), and every execution
 goes on from either. -/
-theorem exec_initNone {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} (hb : a.locals x = some b)
+theorem exec_initNone {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n : Nat} (hb : a.locals x = some b)
     (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false)
-    (h : ∀ m', ResetOf m b m' → Exec L E log Q (.stmt .null k a stk m')) :
+    (hn : objSize L.target (L.comps a.unit) lv.type.ty = some n)
+    (h : ∀ m', ResetOf m b n m' → Exec L E log Q (.stmt .null k a stk m')) :
     Exec L E log Q (.stmt (.init x #[]) k a stk m) := by
   refine .step ⟨_, .initS hb hlv (.inl hcomp)⟩ ?_ ?_
   · intro l st hs; cases hs <;> rfl
@@ -329,7 +330,9 @@ theorem exec_initNone {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} (hb
       rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'
       exact Exec.det .initNil (by intro l st hs; cases hs <;> simp_all) (h m (.inl rfl))
     | initAgg hb' hlv' hc' => rw [hlv] at hlv'; cases hlv'; simp [hcomp] at hc'
-    | initIndet hb' _ _ hblk => rw [hb] at hb'; cases hb'; exact h _ (.inr ⟨_, _, hblk, rfl⟩)
+    | initIndet hb' hlv' hn' hblk hal hsz =>
+      rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'; rw [hn] at hn'; cases hn'
+      exact h _ (.inr ⟨_, hblk, hal, hsz, rfl⟩)
 
 /-! ### Postconditions that are not vacuous -/
 

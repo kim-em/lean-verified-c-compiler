@@ -120,11 +120,23 @@ def applyRule (g : MVarId) (rule : Name) : MetaM (List MVarId × List MVarId × 
 /-- Argument `i`, if there is one. -/
 def argN (args : Array Expr) (i : Nat) : Expr := args.getD i (.const .anonymous [])
 
+/-- Whether the type `t` may be an integer type (`.int`, of any kind):
+false only when it is known not to be. -/
+def intDestShape (t : Expr) : MetaM Bool := do
+  let (qh, qargs) ← headOf t
+  unless qh == ``LeanCFrontend.Ast.QualType.mk do return true
+  let (ch, _) ← headOf (argN qargs 0)
+  return ch == .anonymous || ch == ``LeanCFrontend.Ast.CType.int
+
 /-- Whether the type `t` may be one `intTy` accepts: false only when it is
-known not to be (not an integer type, or `_Bool`). -/
+known not to be (not an integer type, `_Bool`, or `volatile`). -/
 def intTyShape (t : Expr) : MetaM Bool := do
   let (qh, qargs) ← headOf t
   unless qh == ``LeanCFrontend.Ast.QualType.mk do return true
+  let (uh, uargs) ← headOf (argN qargs 1)
+  if uh == ``LeanCFrontend.Ast.Quals.mk then
+    let (vh, _) ← headOf (argN uargs 1)
+    if vh == ``Bool.true then return false
   let (ch, cargs) ← headOf (argN qargs 0)
   if ch == .anonymous then return true
   unless ch == ``LeanCFrontend.Ast.CType.int do return false
@@ -170,10 +182,11 @@ partial def pureShape (e : Expr) : MetaM Bool := do
     if kh == ``LeanCFrontend.Ast.ConvKind.intPromotion || kh == ``LeanCFrontend.Ast.ConvKind.usualArith ||
         kh == ``LeanCFrontend.Ast.ConvKind.defaultArgPromotion || kh == ``LeanCFrontend.Ast.ConvKind.assign ||
         kh == ``LeanCFrontend.Ast.ConvKind.cast then
-      return ← operandShape pureShape (argN nargs 1)
+      return (← intDestShape (argN args 1)) && (← operandShape pureShape (argN nargs 1))
     -- An unknown kind: an lvalue read or a value conversion.
     if kh == .anonymous then
-      return (← varShape (argN nargs 1)) || (← operandShape pureShape (argN nargs 1))
+      return (← varShape (argN nargs 1)) ||
+        ((← intDestShape (argN args 1)) && (← operandShape pureShape (argN nargs 1)))
     return false
   | ``LeanCFrontend.Ast.ExprNode.arith | ``LeanCFrontend.Ast.ExprNode.cmp =>
     return (← operandShape pureShape (argN nargs 2)) && (← operandShape pureShape (argN nargs 3))
@@ -342,6 +355,23 @@ the other way. -/
 def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
   -- Decided by an earlier branch's hypothesis.
   if let some [] ← tryTac g (← `(tactic| contradiction)) then return true
+  -- Decided by a hypothesis giving a value: `pureVal … = some v` or
+  -- `valOf … = v`.
+  let mut eqs : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail || d.fvarId == h then continue
+    let ty ← instantiateMVars d.type
+    if let some (_, l, _) := ty.eq? then
+      if l.isAppOf ``VerifiedCC.Logic.pureVal || l.isAppOf ``VerifiedCC.Logic.valOf then
+        eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(mkIdent d.userName):ident))
+  unless eqs.isEmpty do
+    let hid0 := mkIdent (← h.getUserName)
+    let base ← [``VerifiedCC.Logic.valOf, ``Option.getD_some, ``ne_eq, ``not_true_eq_false].mapM fun n =>
+      `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
+    let lemmas := eqs ++ base.toArray
+    if let some [] ← tryTac g (← `(tactic|
+        (simp (config := { decide := true }) only [$lemmas,*] at $hid0:ident; done))) then
+      return true
   let saved ← saveState
   try
     let t ← astCtors (← instantiateMVars (← h.getType))

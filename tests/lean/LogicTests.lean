@@ -676,13 +676,19 @@ example : Exec L E log (fun st => st = .stmt .null k a stk m ∨
   c_exec
   exact .done (.inl rfl)
 
-/-- `int x;` is run by `exec_initNone`: the memory after it is any
-`ResetOf` the one before. -/
+/-- `int x;` is run by `exec_initNone`: the memory after it is the one
+before, or that with the object's 4 bytes (not fewer) made
+indeterminate. -/
 example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.localVar "x" = some lv)
-    (hcomp : holdsComp lv.type.ty = false) :
-    Exec L E log (fun st => ∃ m', ResetOf m b m' ∧ st = .stmt .null k a stk m') (.stmt (.init "x" #[]) k a stk m) := by
+    (hcomp : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps a.unit) lv.type.ty = some 4) :
+    Exec L E log (fun st => st = .stmt .null k a stk m ∨ ∃ blk, m.blocks b = some blk ∧
+      st = .stmt .null k a stk (m.update b (Mem.setBytes blk 0 (List.replicate 4 .undef))))
+      (.stmt (.init "x" #[]) k a stk m) := by
   c_exec
-  exact .done ⟨_, ‹_›, rfl⟩
+  rename_i hr
+  rcases hr with rfl | ⟨blk, hblk, -, -, rfl⟩
+  · exact .done (.inl rfl)
+  · exact .done (.inr ⟨blk, hblk, rfl⟩)
 
 /-- `return n--;` is outside `pureVal`: `c_exec` leaves the goal as it is
 rather than applying `exec_ret_auto` with an unprovable side condition. -/
@@ -742,6 +748,42 @@ example (hv : (pureVal ⟨L, a⟩ m (rd "n" 1)).isSome) :
         .null) k a stk m) := by
   c_exec
   all_goals exact .done ⟨_, rfl⟩
+
+def tDouble : QualType := .mk (.float .double) {} none
+def tVolInt : QualType := .mk (.int .int) { volatile := true } none
+
+/-- `return (double)1;` converts to a floating type, outside `pureVal`:
+the goal is left. -/
+example {Q : State → Prop}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false) tDouble .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false) tDouble .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A read of a `volatile int` is outside `pureVal`, and an assignment
+to one outside `exec_assign`: the goals are left. -/
+example {Q : State → Prop}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) false
+      false) tInt .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) false
+      false) tInt .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact h
+
+example {Q : State → Prop}
+    (h : Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) (lit 1 1)) tVolInt
+      .rvalue (pos 1))) k a stk m)) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) (lit 1 1)) tVolInt
+      .rvalue (pos 1))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `if (n) s = s + 2;` with `n` known to be 0: the branch that assigns
+is closed by that hypothesis, though nothing gives the cell of `s`. -/
+example (hz : pureVal ⟨L, a⟩ m (rd "n" 1) = some 0) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite (rd "n" 1) (.expr incS) .null) k a stk m) := by
+  c_exec
+  exact .done rfl
 
 end Edges
 

@@ -509,27 +509,30 @@ theorem consistent_spread {m : Mem} {K : Nat} (hK : 0 < K)
 
 /-! ### A declaration with no initialiser -/
 
-/-- `m'` is `m`, or `m` with the first bytes of block `b` made
-indeterminate: what reaching `int x;` may do to `x`'s block (`Step.initS`,
+/-- `m'` is `m`, or `m` with the first `n` bytes of block `b` (the
+object's size), live and at least that large, made indeterminate: exactly
+what reaching `int x;` may do to `x`'s block (`Step.initS`,
 `Step.initIndet`). -/
-def ResetOf (m : Mem) (b : BlockId) (m' : Mem) : Prop :=
-  m' = m ∨ ∃ n blk, m.blocks b = some blk ∧ m' = m.update b (Mem.setBytes blk 0 (List.replicate n .undef))
+def ResetOf (m : Mem) (b : BlockId) (n : Nat) (m' : Mem) : Prop :=
+  m' = m ∨ ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ n ≤ blk.size ∧
+    m' = m.update b (Mem.setBytes blk 0 (List.replicate n .undef))
 
-theorem resetOf_blocks_ne {m m' : Mem} {b b' : BlockId} (h : ResetOf m b m') (hne : b' ≠ b) :
+theorem resetOf_blocks_ne {m m' : Mem} {b b' : BlockId} {n : Nat} (h : ResetOf m b n m') (hne : b' ≠ b) :
     m'.blocks b' = m.blocks b' := by
-  rcases h with rfl | ⟨n, blk, -, rfl⟩
+  rcases h with rfl | ⟨blk, -, -, -, rfl⟩
   · rfl
   · simp [Mem.update, hne]
 
-theorem resetOf_cellVal_ne {m m' : Mem} {b b' : BlockId} (h : ResetOf m b m') (hne : b' ≠ b) (n : Nat) (s : Bool)
+theorem resetOf_cellVal_ne {m m' : Mem} {b b' : BlockId} {n₀ : Nat} (h : ResetOf m b n₀ m') (hne : b' ≠ b) (n : Nat)
+    (s : Bool)
     (al : Nat) : cellVal m' b' n s al = cellVal m b' n s al := by
   simp only [cellVal, resetOf_blocks_ne h hne]
 
-theorem resetOf_cellAt {m m' : Mem} {b b' : BlockId} {n al : Nat} (h : ResetOf m b m') (hc : CellAt m b' n al) :
-    CellAt m' b' n al := by
+theorem resetOf_cellAt {m m' : Mem} {b b' : BlockId} {n' n al : Nat} (h : ResetOf m b n' m')
+    (hc : CellAt m b' n al) : CellAt m' b' n al := by
   by_cases hne : b' = b
   · subst hne
-    rcases h with rfl | ⟨n', blk, hb, rfl⟩
+    rcases h with rfl | ⟨blk, hb, -, -, rfl⟩
     · exact hc
     · obtain ⟨blk', hb', hok⟩ := hc
       rw [hb] at hb'; cases hb'
@@ -537,7 +540,7 @@ theorem resetOf_cellAt {m m' : Mem} {b b' : BlockId} {n al : Nat} (h : ResetOf m
   · obtain ⟨blk', hb', hok⟩ := hc
     exact ⟨blk', by rw [resetOf_blocks_ne h hne, hb'], hok⟩
 
-theorem resetOf_next {m m' : Mem} {b : BlockId} (h : ResetOf m b m') : m'.next = m.next := by
-  rcases h with rfl | ⟨n, blk, -, rfl⟩ <;> rfl
+theorem resetOf_next {m m' : Mem} {b : BlockId} {n : Nat} (h : ResetOf m b n m') : m'.next = m.next := by
+  rcases h with rfl | ⟨blk, -, -, -, rfl⟩ <;> rfl
 
 end VerifiedCC.Logic
