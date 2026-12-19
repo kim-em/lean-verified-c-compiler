@@ -1323,9 +1323,9 @@ GCC folds a byte swap or bit count of a constant to an integer constant
 expression, so it can use one where C requires a constant expression,
 such as an enumeration constant or a case label. lean-c-frontend folds
 them the same way, and the intake sees only the folded constant
-(`tests/intake/accept/builtin-const.c`), also in the static initialiser
-of an integer object (`static unsigned int k = __builtin_bswap32(1u);`,
-`tests/intake/accept/static-int-idents.c`). Operands that are
+(`tests/intake/accept/builtin-const.c`). In the static initialiser of an
+integer object one is still refused, before the intake, by lean-cc's scan
+of the initialiser's tokens, which names there only enumeration constants, typedef names of integer types other than `_Bool`, tags and `offsetof` members (milestone 12's RC-1). Operands that are
 not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 `sizeof(int)`, since `sizeof` does not evaluate its operand (C17
 6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
@@ -5851,8 +5851,11 @@ A call node whose operands are all evaluated is either:
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
   pointer has none; a structure or union, its bytes, `ToAbi.agg`),
   everything reachable from them is shared
-  (`ExposeClosure`), and the event `extCall f args` hands control to the
-  environment.
+  (`ExposeClosure`), and the event `extCall f args sp` hands control to the
+  environment. Its layout witness `sp`, the end of the call's argument
+  window, is any value here: the source does not know the stack, and the
+  ABI relation fixes it to the machine's (`Abi.AbiMatch`; docs/TRUST.md,
+  *The layout witness*). No contract sees it (`Event.erase`).
 
 For when a call is undefined, see `CallStep`, `Step.callUB` and
 `VaCallOut` (C17 6.5.2.2p1, p6, p9, 6.3.2.3p8; the library's clause for
@@ -6359,7 +6362,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   covers). The modelled writes are an `EnvOp.write` to a shared object
   (`Mem.EnvOps`) in its responses during an external call, or in the
   operations of the event that ends its turn at the top level (a call
-  in, `callIn fa args ops`, `exit` or `abort`); and, during an `asm`
+  in, `callIn fa args ops top`, `exit` or `abort`); and, during an `asm`
   block, a write in the block's own `asmStep` or `asmRet` to memory the
   block may write (`Mem.AsmOps`: its memory output operands, shared or
   not, and with `asmMemory` the writable shared objects), since the block's callbacks,
@@ -8008,8 +8011,10 @@ environment has control (`State.wait`), it may:
 
 * return from the pending external call at the head of the waiting
   stack (`extRet v ops`);
-* call any function shared with it (`callIn fa args ops`), by its
-  address `fa`, as the ABI does: an exported function (external
+* call any function shared with it (`callIn fa args ops top`), by its
+  address `fa`, with the stack top `top` (the caller's `%rsp`, a layout
+  witness of the environment's choice that no contract sees,
+  `Event.erase`; docs/TRUST.md, *The layout witness*), as the ABI does: an exported function (external
   linkage), or one whose address has escaped, at the top level or as a
   callback during an external call or an `asm` block, from a block only
   if `asmMemory` holds (`asmRespOK`, *Inline assembly*). The target is
@@ -8062,7 +8067,8 @@ have no step is `EnvViolation`'s and `AsmViolation`'s.
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
 environment's state across calls and blocks, which the rules give the
-contracts (`Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
+contracts with the layout witnesses erased (`Event.eraseLog`;
+`Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
 and `trap`, `EnvSpec.topLevel`; the `diverge` clauses also take it, as
 obligations no rule checks), so a completed call (an
 `atexit` registration) constrains later ones (the `exit` that runs the
@@ -8209,7 +8215,7 @@ match no event (a call out with `%al` above 8 matches no `extCall`,
   C17's: a variadic definition is no call target). Every argument list
   fits there, so a machine call in there whose operations are admissible
   (a violation, `Mem.EnvBadOps`, or permitted, `Mem.EnvOps`) is matched
-  by a violation, by `callIn fa [] ops` for one (the matching event is
+  by a violation, by `callIn fa [] ops (Abi.inWitness d)` for one (the matching event is
   not unique there; follow-up #518). One whose operations include a read
   that disagrees with memory before any violation has no matching event:
   such a response is impossible, whatever its arguments, and no violation
@@ -8389,8 +8395,8 @@ missing value of a call, an indeterminate value or a dangling pointer
 environment's function with an enumerated parameter is checked as any
 other (`ExtCallOK`; `take_ext_call_ok`, `take_enum_step`: the call
 `take(get())` for `void take(enum u)` and `enum u get(void)`: the call of
-`get` makes `extCall "get" []`, its return of 7 fills `take`'s operand,
-and the call of `take` makes the event `extCall "take" [.mk 32 7]`;
+`get` makes `extCall "get" [] sp₁`, its return of 7 fills `take`'s operand,
+and the call of `take` makes the event `extCall "take" [.mk 32 7] sp₂`;
 `get_call_step`, `take_get_trace`; the pinned frontend gives `take` the
 call of `get` itself as its argument, of type `enum u`, with no
 conversion between: `SemTestsEnumAbiFrontend.frontend_take_get`).
@@ -8726,9 +8732,9 @@ The milestone 14 plan (#236) asks for more than this slice gives (follow-up
 environment and kept per pending call; allocator identity in each
 pointer's presentation (which needs an origin on `EnvOp.alloc`); the
 typed `va_list` cursor projection (AbiMatch PR F) in place of the raw
-slot records; AbiMatch's proof that it preserves the view at the target;
-and the move of function specifications (`CallSpec`) to the view, which
-is #239.
+slot records; and AbiMatch's proof that it preserves the view at the
+target. Function specifications (`CallSpec`, `CallEntry`) see the view
+too (#239, *Function specifications*).
 
 **Foreign static storage exposed through a call** (PR 21's third
 review). A foreign function that hands the units the address of storage
@@ -11243,10 +11249,33 @@ are about the open semantics `openLTS` in an environment `E`.
   the entry too, a postcondition on the result, the memory after the
   matching `retOut` and the invocation's trace, and what a process end
   (`ends`) and a trap (`trap`) during the call must satisfy, given the
-  invocation's trace up to them. Memory is seen as a contract's
-  precondition sees it (`Mem.envView`, private blocks included; the
-  response checks, `Contract.allowed`, receive no `Mem` argument,
-  though they may see a `retOut`'s snapshot in the trace).
+  invocation's trace up to them. Memory is the shared view
+  (`Mem.sharedView`, *The shared view*; #239): the live shared blocks
+  with a revealed address, their defined integer bytes and their
+  `va_list` records, by address, as the response
+  checks (`Contract.allowed`, `EnvSpec.topLevel`) see it, of the waiting
+  memory before the entry's operations and of the waiting memory the
+  matching `retOut` reaches. The two interfaces differ otherwise: an
+  external precondition (`Contract.pre`) receives the arguments as unit
+  values with their provenance (`Mem.argView`) and the view after the
+  call shares their blocks, while a specification receives the ABI
+  arguments of the `callIn`. Neither memory view has a private block
+  (its descriptor or its bytes), but the views and the trace can still
+  carry facts about private storage, which a specification may use: a
+  shared pointer fragment to a private pointee with a revealed address
+  has a value, one byte of the pointer's numeric representation; each
+  `retOut`'s snapshot, the matching return's included, is in the trace,
+  constrained by the source only at the bytes of live shared objects
+  (`Mem.SnapOK`: at a private address a source return admits any byte
+  or none) and equated by the boundary relation with the target's whole
+  data memory (until #699); and an access to a private `volatile`
+  object is an event with its value. Facts that need the raw memory (an
+  unobserved private `static`'s contents) are
+  `CImplementsFrom`'s invariant, over the raw memory. The
+  specification's predicates are over the source projection: carrying
+  one to an image needs a proved correspondence for what it observes
+  (a byte the source masks may hold any value in the image;
+  `docs/design/IMAGE-CHECK.md`, section 4).
 * **`CallInTotal`**, from a waiting configuration whose top frame is no
   internal one (with one, the callee could return into it with no
   `retOut`): no execution of the
@@ -12219,7 +12248,7 @@ justified*):
    environment's memory operations and observable I/O, as normal
    responses, an event only as the operations of an event it makes
    while it has control: whenever it has control, a call in
-   (`callIn fa args ops`), `exit` or `abort` (with a C `asm` block at
+   (`callIn fa args ops top`), `exit` or `abort` (with a C `asm` block at
    the head of the waiting stack, with input and output only, and a
    call in only from a block with `asmMemory`, `asmRespOK`); with an external call at the head of the
    waiting stack also `envStep` and `extRet`; in the source, with a C
@@ -12678,11 +12707,12 @@ long t = (unsigned long)&x;`, an extension 6.6p10 allows and GCC takes),
 is refused, conservatively (`slice.init`, `Slice.checkStaticInit`; a
 numeric value it folds, `(unsigned char)(void *)256`, is an integer
 constant there and exposes nothing; through lean-cc, the driver's
-earlier check of an integer object's static initializer with an
-identifier outside the operand of `sizeof` or an alignof,
-`Driver.BoolInit`, admits it, so the scalar `unsigned long t = (unsigned
-long)&x;` (`tests/intake/reject/static-ptrtoint-obj.c`), `long t = (long)(int *)sizeof x;` and an aggregate member, `struct S { unsigned
-long n; } s = { (unsigned long)&x };`, all reach `slice.init`): the semantics checks the
+earlier check of an integer object's static initializer,
+`Driver.BoolInit`, refuses the scalars `unsigned long t = (unsigned
+long)&x;` (an object's name) and `long t = (long)(int *)0;` and `long
+t = (long)(int *)sizeof x;` (a pointer declarator outside the operand
+of `sizeof`) first, while an aggregate member, `struct S { unsigned
+long n; } s = { (unsigned long)&x };`, reaches `slice.init`, issue #807): the semantics checks the
 initializer's evaluation (`InitExprsOK`) but starts from memory that
 does not keep a new exposure it may make (`InitMem.exposedShared`
 exposes only the objects shared with the environment, such as one of
@@ -12757,7 +12787,8 @@ promises only that its side effects happen once) by `slice.range`
 its typed and flattened values (`Slice.checkStaticInit`), where neither
 refusal applies (`int *p[2] = { [0 ... 1] = (int *)16 };` at file
 scope is admitted). Tests: tests/intake/accept/ptr-int.c;
-tests/intake/reject/static-ptrtoint-null.c and static-ptrtoint-agg.c;
+tests/intake/reject/static-ptrtoint-agg.c (the scalars: DriverTests'
+`bool_init_idents`, tests/run.sh's `ri-obj` and `ri-lit`);
 `conv_ptr_int_edges`, `intToPtr_pun`, `ptr_int_conv_impure`,
 `static_ptrToInt_rejected` and the #440 PR 3b source guards in
 tests/lean/IntakeTests.lean; `voidptr_outside` in
@@ -13232,11 +13263,20 @@ behaviour (the elaborated program has the folded value, not the 6.5.6p8
 violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
-`typeof_unqual` or GNU `__typeof__`/`__typeof` (C23
-`(typeof(true))p` converts to `_Bool`: issue #62) and no typedef name
-(`BoolInit.boolTypedefs`: every identifier a `typedef` declaration
-with one of those keywords or such a name declares, anywhere in the
-unit, conservatively) outside the operand of
+`typeof_unqual` or GNU `__typeof__`/`__typeof` (C23 `(typeof(true))p`
+converts to `_Bool`: issue #62), no typedef name declared with one
+(`BoolInit.boolTypedefs`), no identifier but an enumeration constant, a
+typedef name of an integer type other than `_Bool` (the unit declaring
+neither name as anything else, in any scope: `BoolInit.intNames`), a
+tag or a member designator of `__builtin_offsetof` (with no index: the
+frontend does not check an index against its bound), and nothing that
+forms a pointer (a pointer declarator, a `*` followed by `)`, `*`, `[`,
+`,` or a qualifier; a string literal but as a whole element; a compound
+literal or a brace after `(`; `nullptr`; `->`), since the pinned
+frontend also folds a pointer's arithmetic in `(int)((char *)0 + I)`
+and `(int)(void *)(I + 1)` without its 6.5.6p8 or overflow check and
+drops a reference to an undefined name in `0 && &missing` (6.9p5;
+milestone 12's RC-1, Codex round 1 on PR #795, issue #807) outside the operand of
 `sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
 evaluated (a conservative token scan: a parenthesised operand, or a
 unary one of primary expressions and postfix operators, is skipped, and
@@ -13245,21 +13285,9 @@ alignof(typeof(true));` passes in C23, issue #54),
 and a structure or union's none of these `_Bool` and `typeof`
 keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
 objects, `&g`; this also refuses the defined
-`_Bool f = a;` and `_Bool b = (_Bool)1;`; TODO: the frontend keeps the converted operand, as it
-does for a pointer converted to an integer, then a repin). Other
-identifiers in an integer object's initialiser pass (issue #54's
-integer scanner narrowed): enumerators, typedef names of other types,
-`offsetof`'s member designators, builtin names and object names. At
-the pinned lean-c-frontend (`92db4912`, checked 2026-12-19) each form
-that could convert a pointer to `_Bool` without one of those tokens is
-refused as `init.not-constant` before the driver's check (`!p`, `&&`,
-`||`, `?:`, comparisons, pointer subtraction, `__builtin_object_size`,
-the member of a compound literal with a `_Bool` member), and a pointer
-converted to an integer type is retained and reaches `slice.init` (or
-`init.not-constant` for a type narrower than a pointer); the frontend's
-fix of lean-c-frontend#68 keeps the conversion only for a `_Bool`
-object's own initialiser and still folds a nested `(_Bool)p`, which is
-why the keyword and typedef refusals stay; a GNU `case`
+`_Bool f = a;`, `_Bool b = (_Bool)1;`, `_Bool c = E;` with an
+enumerator and an integer object's `__builtin_bswap32(1u)`; TODO: the frontend keeps the converted operand, as it
+does for a pointer converted to an integer, then a repin); a GNU `case`
 range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside
 parentheses, brackets and braces before the `:` that ends it (a `:`

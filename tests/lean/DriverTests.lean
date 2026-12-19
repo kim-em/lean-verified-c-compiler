@@ -1441,23 +1441,49 @@ theorem bool_init_zero : True := by
   trivial
 
 /-- Milestone 12, RC-1 (docs/design/REAL-CODE.md, section 4.2): in an
-integer object's initialiser, an identifier passes unless it is a
-typedef name that may name `_Bool` (`boolTypedefs`). The pinned frontend
-refuses every other operation on a pointer there as not constant, so
-only a conversion to `_Bool` spelled with `_Bool`, `bool`, such a typedef
-name or `typeof` folds a pointer (BoolInit's module doc). The accepted
-forms are real code's: a cast to an integer typedef (CoreMark, Lua,
-`sqlite3.c`, musl), an enumeration constant (curl, musl), an `offsetof`
-designator (musl) and a folded builtin. -/
+integer object's initialiser, an identifier passes only if it is an
+enumeration constant or a typedef name of an integer type other than
+`_Bool` that the unit declares nothing else as (`BoolInit.intNames`), a
+tag, or a member designator of `__builtin_offsetof` with no index; and
+no pointer is formed outside an unevaluated operand (no pointer
+declarator, string literal but as a whole element, compound literal,
+`nullptr` or `->`). The accepted forms are real code's: a cast to an
+integer typedef (CoreMark, Lua, `sqlite3.c`, musl), an enumeration
+constant (curl, musl, Lua) and an `offsetof` member (musl). -/
 theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "typedef unsigned short u16;\nstatic u16 k[] = { (u16)0xd4b0, (u16)7 };") (some [])
   run_tac expectEq (boolInitCols "typedef long long i64;\nint f(void) { static const i64 e = 24405875*(i64)8640000; return (int)e; }") (some [])
-  run_tac expectEq (boolInitCols "enum { A = 1, B = 2 };\nstatic int o[2] = { A, B };") (some [])
-  run_tac expectEq (boolInitCols "struct S { int m[2]; };\nunsigned long x = __builtin_offsetof(struct S, m[1]);") (some [])
-  run_tac expectEq (boolInitCols "unsigned x = __builtin_bswap32(1u);") (some [])
-  -- An object passes the driver; the slice refuses its retained
-  -- pointer-to-integer conversion (`slice.init`).
-  run_tac expectEq (boolInitCols "int a[2];\nlong t = (long)&a[0];") (some [])
+  run_tac expectEq (boolInitCols "enum { A = 1, B = 2 };\nstatic int o[2] = { A, B };\nstatic unsigned char m[2] = { ((A)<<7) | ((B)<<4), [B - 1] = A };") (some [])
+  run_tac expectEq (boolInitCols "typedef unsigned int uint32_t;\nstatic const uint32_t bt[] = { (uint32_t)((1 == 0x80 ? 0x40u - 2 : 0u - 1) << 23) };") (some [])
+  run_tac expectEq (boolInitCols "struct S { int pad; int m[2]; };\nstruct T { int q; struct S s; };\nstatic unsigned short off[2] = { __builtin_offsetof(struct S, m), __builtin_offsetof(struct T, s.m) };") (some [])
+  run_tac expectEq (boolInitCols "char s[] = \"ab\" \"c\";\nchar t[2][3] = { \"ab\", \"c\" };\nunsigned long n = sizeof \"abc\" - 1;") (some [])
+  -- Refused: a builtin, an object (whose retained pointer-to-integer
+  -- conversion the slice would refuse too), an offsetof index.
+  run_tac expectEq (boolInitCols "unsigned x = __builtin_bswap32(1u);") (some [(1, 14)])
+  run_tac expectEq (boolInitCols "int a[2];\nlong t = (long)&a[0];") (some [(2, 17)])
+  run_tac expectEq (boolInitCols "struct S { int a[2]; };\nenum { I = 7 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);") (some [(3, 49)])
+  -- Codex round 1 on PR #795: forms the pinned frontend folds with no
+  -- check of the pointer arithmetic (C17 6.5.6p8), its overflow, or the
+  -- definition of a name it uses (6.9p5): each is refused.
+  run_tac expectEq (boolInitCols "enum { I = 5 };\nint x = (int)((char *)0 + I);") (some [(2, 22)])
+  run_tac expectEq (boolInitCols "enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);") (some [(2, 21)])
+  run_tac expectEq (boolInitCols "enum { I = 2 };\nint x = (int)(unsigned *)(int *)I;") (some [(2, 25)])
+  run_tac expectEq (boolInitCols "int a[2];\nint x = (int)((a - 1) ? (void *)1 : (void *)0);") (some [(2, 16)])
+  run_tac expectEq (boolInitCols "extern int missing;\nint x = 0 && &missing;") (some [(2, 15)])
+  run_tac expectEq (boolInitCols "extern int missing;\nint x = 1 ? 7 : !&missing;") (some [(2, 19)])
+  run_tac expectEq (boolInitCols "extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);") (some [(2, 19)])
+  run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);") (some [(3, 10)])
+  -- The literal forms main admitted too (issue #807): a pointer
+  -- declarator, a string literal's pointer, a compound literal.
+  run_tac expectEq (boolInitCols "int x = (int)((char *)0 + 5);\nlong y = (long)(int *)0;") (some [(1, 22), (2, 22)])
+  run_tac expectEq (boolInitCols "long x = (long)\"ab\";\nint y[2] = { 1, (int)sizeof(int[2]) };") (some [(1, 16)])
+  -- A name an enumeration constant or integer typedef shares with a
+  -- declaration in a block (an object, a parameter, a typedef of a
+  -- pointer type) is refused everywhere.
+  run_tac expectEq (boolInitCols "typedef int T;\nint f(void) { typedef char *T; static long x = (long)((T)0 + 5); return (int)x; }") (some [(2, 56)])
+  run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(int A) { return A; }\nint x = A;") (some [(3, 9)])
+  run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(void) { static int A[2]; return A[0]; }\nint x = A;") (some [(3, 9)])
+  run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(void) { static int A[2]; static int y = 0 && A; return A[0] + y; }") (some [(2, 52)])
   -- A typedef name of `_Bool`, directly, through another typedef name,
   -- declared in a block (shadowing a file-scope typedef of `int`), or
   -- declared with `typeof`, is refused.
@@ -1500,8 +1526,8 @@ def lexToks (src : String) : List LeanCFrontend.Syntax.Token :=
 
 /-- `intInitBad` is `intInitBadBy` with no counting (issue #125), so the
 steps counted below are the driver's scan's. -/
-theorem intInitBad_eq (bt : Std.HashSet String) (ts : List LeanCFrontend.Syntax.Token) (sd m : Nat) :
-    BoolInit.intInitBad bt ts sd m = Id.run (BoolInit.intInitBadBy (pure ()) bt ts sd m) :=
+theorem intInitBad_eq (c : BoolInit.IntNames) (ts : List LeanCFrontend.Syntax.Token) :
+    BoolInit.intInitBad c ts = Id.run (BoolInit.intInitBadBy (pure ()) c ts {}) :=
   rfl
 
 /-- `boolInitBad` is `boolInitBadBy` with no counting. -/
@@ -1521,7 +1547,7 @@ theorem boolScan_find (l : List LeanCFrontend.Syntax.Token) :
 
 /-- The scan of `ts` (from the start, mode 0), counting its steps. -/
 def countedScan (ts : List LeanCFrontend.Syntax.Token) : Option LeanCFrontend.SrcPos × Nat :=
-  (BoolInit.intInitBadBy (M := StateM Nat) (modify (· + 1)) {} ts 0 0).run 0 |>.run
+  (BoolInit.intInitBadBy (M := StateM Nat) (modify (· + 1)) {} ts {}).run 0 |>.run
 
 /-- The `_Bool` scan of `ts`, counting its steps. -/
 def countedBoolScan (ts : List LeanCFrontend.Syntax.Token) : Option LeanCFrontend.SrcPos × Nat :=
@@ -1554,7 +1580,7 @@ theorem bool_init_linear : True := by
     -- and a state monad do the same work.
     for src in ["sizeof (int) + sizeof x[1] + (_Bool)g", "sizeof a.b->c + (_Bool)y", "1 + 2", "sizeof a + y"] do
       let ts := lexToks src
-      if (countedScan ts).1 != BoolInit.intInitBad {} ts 0 0 then
+      if (countedScan ts).1 != BoolInit.intInitBad {} ts then
         throwError s!"the driver's scan of {src} disagrees with the counted one"
     let big := lexToks (String.join ((List.range 2000).map fun _ => "sizeof (int) + ") ++ "(_Bool)g")
     let (r, c) := countedScan big

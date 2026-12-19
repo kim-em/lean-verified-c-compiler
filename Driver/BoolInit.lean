@@ -14,9 +14,11 @@ may keep a top-level conversion to `_Bool` with its operand (`_Bool b =
 &x;`, flattened to the byte 1); a pointer-to-integer
 conversion it does not fold (`unsigned long t = (unsigned long)&x;`) is
 kept as a `pointerToInt` expression, which the slice refuses
-(`Slice.checkStaticInit`) after this check. For an arithmetic type the
+(`Slice.checkStaticInit`) after this check. For an arithmetic type one
 pointer operand its fold admits is the operand of a conversion to
-`_Bool` (`evalArith`, `.conv .toBool`), which it folds with `ptrConst`:
+`_Bool` (`evalArith`, `.conv .toBool`), which it folds with `ptrConst`
+(an integer-valued pointer converted to an integer is folded too,
+below):
 an address constant is 1 and an integer-valued pointer is compared with
 0. `ptrConst` neither checks that the pointer arithmetic stays inside its
 object (C17 6.5.6p8) nor reports an overflow of the integer index (it
@@ -28,8 +30,8 @@ constant) can see the undefined behaviour (PR #53, reviews 1 and 2; a
 kim-em/lean-c-frontend#68, below).
 
 Until the frontend keeps every such operand, the driver checks the initialiser
-of every object with static storage holding integers (an integer type or
-an array of one) against an allowlist of its tokens (`intInitBad`), from
+of every object with static or thread storage duration holding integers
+(an integer type or an array of one) against an allowlist of its tokens (`intInitBad`), from
 the `=` after the object's declarator to the end of its initialiser (a
 `;`, or a `,` at nesting depth 0 outside the middle operand of a `?:`),
 in one pass over the unit's tokens (PR #53, review 3). An object declared
@@ -40,47 +42,53 @@ allowlists:
   parentheses, commas, the arithmetic, bitwise, relational, logical and
   conditional operators, and one outer pair of braces. No identifier,
   keyword (so no cast and no `sizeof`), string or other brace;
-* any other integer object: no `_Bool` (or C23 `bool`) keyword, no
-  `typeof`, `typeof_unqual` or `__typeof__`, and no typedef name that
-  may name `_Bool` (`boolTypedefs`) (no conversion to `_Bool` by a cast,
-  written, through a typedef name or through `typeof`, as
-  `(typeof(true))p` in C23: issue #62), outside the operand of `sizeof`
-  or `_Alignof` (C23 `alignof`, GNU `__alignof__`), which is not
-  evaluated, so C23's `alignof(typeof(true))` passes. Other identifiers
-  pass: an object (`(long)&x` reaches the slice, which refuses the
-  retained pointer-to-integer conversion, `slice.init`), an enumeration
-  constant, a typedef name of another type (`(uint32_t)1`), an
-  `offsetof` designator or a builtin the frontend folds
-  (`__builtin_bswap32(1u)`).
+* any other integer object, outside the operand of `sizeof` or
+  `_Alignof` (C23 `alignof`, GNU `__alignof__`), which is not evaluated
+  (so C23's `alignof(typeof(true))` passes): no `_Bool` (or C23 `bool`)
+  keyword, no `typeof`, `typeof_unqual` or `__typeof__`, and no typedef
+  name that may name `_Bool` (`boolTypedefs`) (no conversion to `_Bool`
+  by a cast, written, through a typedef name or through `typeof`, as
+  `(typeof(true))p` in C23: issue #62); no identifier but an
+  enumeration constant or a typedef name of an integer type other than
+  `_Bool` that the unit declares as nothing else, in any scope
+  (`intNames`), a tag, or a member designator of `__builtin_offsetof`
+  with no index; and nothing that forms a pointer (`ordStep`).
+
+The second allowlist is milestone 12's RC-1 (docs/design/REAL-CODE.md,
+section 4.2, issue #54), which admits real code's enumeration constants,
+integer typedef casts and `offsetof` members. It is narrow because the
+pinned frontend folds more than the conversion to `_Bool` without a
+check (Codex round 1 on PR #795): a pointer's arithmetic converted to an
+integer (`(int)((char *)0 + I)`, 6.5.6p8), the overflow of the integer
+in a pointer (`(int)(void *)(I + 1)`), a reference to a name with no
+definition in an operand it does not evaluate (`0 && &missing`,
+`_Generic(&missing, ...)`, 6.9p5) and an `offsetof` index past its
+array's bound. With no object or function named and no pointer formed
+(no pointer declarator, string literal but as a whole element, compound
+literal, `nullptr` or `->`), none of these has an operand: an
+enumeration constant's value is an integer constant expression, which
+forms no pointer either. A name an enumeration constant or typedef name
+shares with an object, function, parameter, automatic object or block-
+scope typedef name is refused everywhere, so a declaration in a block
+cannot make an admitted name an object or a pointer type there.
 
 lean-c-frontend's fix of kim-em/lean-c-frontend#68 (`ad84c0b`, in the
 pinned `92db4912`) keeps the conversion of a `_Bool` object's own
 initialiser (`_Bool f = a + 100;` elaborates to `conv toBool (ptrAdd
 ...)`), but a conversion inside an integer object's or a member's
 initialiser is still folded with no check (`int x = (_Bool)(a - 1);`
-elaborates to the constant 1; checked on 2026-12-19). There the only
-operations that take a pointer operand and give an integer constant are
-the conversion to `_Bool` and those whose operand is not evaluated
-(`sizeof`, an alignof, `_Generic`'s controlling expression, the right
-operand of `0 &&` or `1 ||`, `__builtin_constant_p`): the frontend
-refuses `!p`, `p && 1`, `p ? 1 : 2`, comparisons, pointer subtraction,
-`__builtin_object_size` and a conversion of a pointer to a narrower
-integer as not constant (`init.not-constant`), and keeps a conversion to
-a wide enough integer type as `pointerToInt`. So an integer object's
-initialiser converts a pointer to `_Bool`, evaluated, only by a cast (or
-a compound literal) whose type name says `_Bool`, `bool`, a typedef name
-of it or `typeof`, which this check refuses; a compound literal's member
-read (`(struct S){ a - 1 }.b`) is not constant either.
+elaborates to the constant 1; checked on 2026-12-19), which is why the
+keyword and typedef refusals stay.
 
-A pointer, and so a conversion of one to `_Bool`, needs an identifier, a
-string, a compound literal (braces), `nullptr` (C23) or a cast. Defined
-initialisers are refused too (`_Bool f = a;`, `_Bool b = (_Bool)1;`,
-`int x = (B)1;` with `typedef _Bool B;`, and every identifier in a
-`_Bool` object's initialiser, an enumerator's too): a restriction, not a
-semantic rule (docs/C-SEMANTICS.md, *Restrictions of the supported
-domain*). An overflow in the constants is reported by the fold
+Defined initialisers are refused too (`_Bool f = a;`, `_Bool b =
+(_Bool)1;`, `int x = (B)1;` with `typedef _Bool B;`, every identifier
+in a `_Bool` object's initialiser, an enumerator's too, and an integer
+object's `__builtin_bswap32(1u)` or `(long)(int *)0`): a restriction,
+not a semantic rule (docs/C-SEMANTICS.md, *Restrictions of the
+supported domain*). An overflow in the constants is reported by the fold
 (`const.overflow`), which the driver refuses wherever it is
-(`Driver.Overflow`).
+(`Driver.Overflow`). A structure or union's initialiser
+(`compInitBad`) may still name objects and form pointers (issue #807).
 -/
 
 namespace Driver.BoolInit
@@ -177,77 +185,166 @@ def boolInitBadBy (ts : List Token) : M (Option SrcPos) :=
   let inner : List Token := if braced then (ts.drop 1).take (ts.length - 2) else ts
   boolScanBy tick inner
 
-/-- One token of the scan below: the position of `t` if it is an
-identifier or `_Bool` keyword outside a `sizeof` or `_Alignof` operand
-(`.inl`), else the next depth and mode (`.inr`). It is pure and makes no
-call, so the scan takes one step per token in every monad (Codex round 1
-on PR #136: an ordinary step built eagerly was run at every token by
-`Id` and deferred by a state monad). -/
-def initStep (bt : Std.HashSet String) (t : Token) (sd m : Nat) : SrcPos ⊕ (Nat × Nat) :=
+/-- What an integer object's initialiser may name (`intInitBad`): `bt`,
+the typedef names that may name `_Bool` (`boolTypedefs`), refused; and
+`ok`, the identifiers admitted as ordinary identifiers (`intNames`):
+enumeration constants and typedef names of integer types other than
+`_Bool`, none of which the unit also declares as anything else. -/
+structure IntNames where
+  bt : Std.HashSet String := {}
+  ok : Std.HashSet String := {}
+
+/-- The state of the scan below: `sd` and `m` as in `intInitBadBy`; `pk`
+the kind of the previous token if the ordinary step took it (`none`
+otherwise, and at the start); `str` whether that token was a string
+literal; `off` the position in a `__builtin_offsetof` (0 outside; 1
+after the keyword; 2 in its type name, at parenthesis depth `od`; 3
+before a member designator's first identifier; 4 after an identifier
+of it; 5 after a `.` in it). -/
+structure ScanSt where
+  sd : Nat := 0
+  m : Nat := 0
+  pk : Option TokKind := none
+  str : Bool := false
+  off : Nat := 0
+  od : Nat := 0
+
+/-- A qualifier or attribute keyword: after a `*` it makes the `*` a
+pointer declarator (`(char * const)`). -/
+def afterStarDecl : TokKind → Bool
+  | .kw .const | .kw .volatile | .kw .restrict | .kw .atomic | .kw .attribute => true
+  | .punct .rparen | .punct .star | .punct .lbracket | .punct .comma => true
+  | _ => false
+
+/-- The previous token is `struct`, `union` or `enum`: an identifier
+after it is a tag. -/
+def tagKw : Option TokKind → Bool
+  | some (.kw .struct) | some (.kw .union) | some (.kw .enum) => true
+  | _ => false
+
+/-- The ordinary step of `initStep`: the position of `t` if it is refused
+outside an unevaluated operand (`.inl`), else the next state, in mode 0
+(`.inr`). Refused: a `_Bool` or `typeof` keyword; a typedef name of
+`c.bt`; an identifier that is not a tag (after `struct`, `union` or
+`enum`) and not one of `c.ok` (so no object, function, builtin or label
+is named); a `*` of a pointer declarator (followed by `)`, `*`, `[`, `,`
+or a qualifier or attribute keyword); a string literal anywhere but as
+a whole element (after the start, `{`, `,`, `=` or another string, and
+before `,`, `}`, another string or the end); a brace after `(` or `)`
+(a compound literal or a statement expression); `nullptr`; and `->`.
+So no pointer is formed outside an unevaluated operand. -/
+def ordStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
+  let k := t.kind
+  let next : ScanSt := { s with sd := 0, m := 0, pk := some k, str := k matches .str _ }
+  let strBefore : Bool := match s.pk with
+    | none | some (.punct .lbrace) | some (.punct .comma) | some (.punct .assign) | some (.str _) => true
+    | _ => false
+  let strAfter : Bool := match k with
+    | .punct .comma | .punct .rbrace | .str _ => true
+    | _ => false
+  if s.str && !strAfter then .inl t.pos
+  else if s.pk == some (.punct .star) && afterStarDecl k then .inl t.pos
+  else match k with
+    | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => .inr { next with m := 1 }
+    | .ident n =>
+      if c.bt.contains n then .inl t.pos
+      else if tagKw s.pk || c.ok.contains n then .inr next
+      else .inl t.pos
+    | .kw .bool | .kw .typeof | .kw .typeofUnqual | .kw .nullptr | .punct .arrow => .inl t.pos
+    | .str _ => if strBefore then .inr next else .inl t.pos
+    | .punct .lbrace =>
+      if s.pk == some (.punct .lparen) || s.pk == some (.punct .rparen) then .inl t.pos else .inr next
+    | .kw .builtinOffsetof => .inr { next with off := 1 }
+    | _ => .inr next
+
+/-- One token of the scan below: the position of `t` if it is refused
+(`.inl`), else the next state (`.inr`). It is pure and makes no call, so
+the scan takes one step per token in every monad (Codex round 1 on PR
+#136: an ordinary step built eagerly was run at every token by `Id` and
+deferred by a state monad). Inside a `__builtin_offsetof` the type name
+is scanned by `ordStep` (with no `sizeof`, alignof, `_Generic` or nested
+`__builtin_offsetof`), and the member designator must be identifiers
+separated by `.`: no `[` (an index is not checked against the bound). -/
+def initStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
   let k := t.kind
   let op := k == .punct .lparen || k == .punct .lbracket
   let cl := k == .punct .rparen || k == .punct .rbracket
-  let ordinary : SrcPos ⊕ (Nat × Nat) := match k with
-    | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => .inr (0, 1)
-    -- A typedef name that may name `_Bool` (`boolTypedefs`): a cast to
-    -- it converts to `_Bool`. Any other identifier (an object, an
-    -- enumeration constant, another typedef name, a builtin) passes.
-    | .ident n => if bt.contains n then .inl t.pos else .inr (0, 0)
-    | .kw .bool => .inl t.pos
-    -- A type name spelled with `typeof` (C23, GNU `__typeof__`) may be
-    -- `_Bool` (`(typeof(true))p`, issue #62).
-    | .kw .typeof | .kw .typeofUnqual => .inl t.pos
-    | _ => .inr (0, 0)
-  if sd > 0 then
-    if op then .inr (sd + 1, m)
-    else if cl then (if sd == 1 then .inr (0, 2) else .inr (sd - 1, m))
-    else .inr (sd, m)
-  else if m == 1 then
-    if op then .inr (1, m)
+  if s.off == 1 then
+    if k == .punct .lparen then .inr { s with off := 2, od := 1, pk := some k, str := false } else .inl t.pos
+  else if s.off == 2 then
+    match k with
+    | .kw .sizeof | .kw .alignof | .kw .gnuAlignof | .kw .generic | .kw .builtinOffsetof => .inl t.pos
+    | .punct .comma => if s.od == 1 then .inr { s with off := 3, pk := some k, str := false } else
+        match ordStep c t s with
+        | .inl q => .inl q
+        | .inr s' => .inr { s' with off := 2 }
+    | _ =>
+      let od := if k == .punct .lparen then s.od + 1 else if k == .punct .rparen then s.od - 1 else s.od
+      if k == .punct .rparen && s.od == 1 then .inl t.pos
+      else match ordStep c t s with
+        | .inl q => .inl q
+        | .inr s' => .inr { s' with off := 2, od := od }
+  else if s.off == 3 || s.off == 5 then
+    match k with
+    | .ident _ => .inr { s with off := 4, pk := some k, str := false }
+    | _ => .inl t.pos
+  else if s.off == 4 then
+    if k == .punct .dot then .inr { s with off := 5, pk := some k, str := false }
+    else if k == .punct .rparen then .inr { s with off := 0, od := 0, pk := some k, str := false }
+    else .inl t.pos
+  else if s.sd > 0 then
+    if op then .inr { s with sd := s.sd + 1, pk := none, str := false }
+    else if cl then (if s.sd == 1 then .inr { s with sd := 0, m := 2, pk := none, str := false }
+      else .inr { s with sd := s.sd - 1, pk := none, str := false })
+    else .inr { s with pk := none, str := false }
+  else if s.m == 1 then
+    if op then .inr { s with sd := 1, pk := none, str := false }
     else match k with
       | .kw .sizeof | .kw .alignof | .kw .gnuAlignof
       | .punct .star | .punct .amp | .punct .minus | .punct .plus | .punct .bang | .punct .tilde
-      | .punct .inc | .punct .dec => .inr (0, 1)
+      | .punct .inc | .punct .dec => .inr { s with m := 1, pk := none, str := false }
       -- A generic selection: its parenthesised group is skipped next.
-      | .kw .generic => .inr (0, 1)
-      | .ident _ | .int _ | .char _ | .float _ | .str _ => .inr (0, 2)
-      | _ => ordinary
-  else if m == 2 then
-    if op then .inr (1, 2)
+      | .kw .generic => .inr { s with m := 1, pk := none, str := false }
+      | .ident _ | .int _ | .char _ | .float _ | .str _ => .inr { s with m := 2, pk := none, str := false }
+      | _ => ordStep c t s
+  else if s.m == 2 then
+    if op then .inr { s with sd := 1, pk := none, str := false }
     else match k with
-      | .punct .dot | .punct .arrow => .inr (0, 3)
-      | .punct .inc | .punct .dec => .inr (0, 2)
-      | _ => ordinary
-  else if m == 3 then
+      | .punct .dot | .punct .arrow => .inr { s with m := 3, pk := none, str := false }
+      | .punct .inc | .punct .dec => .inr { s with m := 2, pk := none, str := false }
+      | _ => ordStep c t s
+  else if s.m == 3 then
     match k with
-    | .ident _ => .inr (0, 2)
-    | _ => ordinary
-  else ordinary
+    | .ident _ => .inr { s with m := 2, pk := none, str := false }
+    | _ => ordStep c t s
+  else ordStep c t s
 
-/-- The first identifier or `_Bool` keyword of an integer object's
-initialiser, outside the operands of `sizeof` and `_Alignof` (not
+/-- The first refused token of an integer object's initialiser
+(`initStep`), outside the operands of `sizeof` and `_Alignof` (not
 evaluated, C17 6.5.3.4p2), which are skipped: a parenthesised group, or
-unary operators, a primary token (or `_Generic` and its group) and its postfix groups (`[...]`,
-`(...)`), members (`.`, `->`) and `++`/`--` (`sizeof a[0]`). Skipping
-less than the operand only refuses more. `sd` is the nesting depth inside
-a skipped group (0 outside); `m` the mode: 0 ordinary, 1 after `sizeof`
-or `_Alignof` (or a unary operator of its operand), 2 after a primary of
-the operand (postfix may follow), 3 after `.` or `->` in it
-(`initStep`). `tick` runs once per token visited (issue #125), so that a
-test can count the scan's steps in a state monad. -/
-def intInitBadBy (bt : Std.HashSet String) : List Token → Nat → Nat → M (Option SrcPos)
-  | [], _, _ => pure none
-  | t :: ts, sd, m => do
+unary operators, a primary token (or `_Generic` and its group) and its
+postfix groups (`[...]`, `(...)`), members (`.`, `->`) and `++`/`--`
+(`sizeof a[0]`). Skipping less than the operand only refuses more. In
+the state, `sd` is the nesting depth inside a skipped group (0 outside);
+`m` the mode: 0 ordinary, 1 after `sizeof` or `_Alignof` (or a unary
+operator of its operand), 2 after a primary of the operand (postfix may
+follow), 3 after `.` or `->` in it. `tick` runs once per token visited
+(issue #125), so that a test can count the scan's steps in a state
+monad. -/
+def intInitBadBy (c : IntNames) : List Token → ScanSt → M (Option SrcPos)
+  | [], _ => pure none
+  | t :: ts, s => do
     tick
-    match initStep bt t sd m with
+    match initStep c t s with
     | .inl p => pure (some p)
-    | .inr (sd', m') => intInitBadBy bt ts sd' m'
+    | .inr s' => intInitBadBy c ts s'
 
 end
 
-/-- `intInitBadBy` run with no counting: the scan the driver uses. -/
-def intInitBad (bt : Std.HashSet String) (ts : List Token) (sd m : Nat) : Option SrcPos :=
-  Id.run (intInitBadBy (pure ()) bt ts sd m)
+/-- `intInitBadBy` run with no counting, from the start: the scan the
+driver uses. -/
+def intInitBad (c : IntNames) (ts : List Token) : Option SrcPos :=
+  Id.run (intInitBadBy (pure ()) c ts {})
 
 /-- `boolInitBadBy` run with no counting: the scan the driver uses. -/
 def boolInitBad (ts : List Token) : Option SrcPos :=
@@ -259,27 +356,87 @@ def cHasComp : CType → Bool
   | .array (.mk t _ _) _ => cHasComp t
   | _ => false
 
-/-- The step of `boolTypedefs` at token `t`: `st` is `none` outside a
-`typedef` declaration, or the identifiers it has declared so far and
-whether its specifiers may name `_Bool`. -/
-def typedefStep (acc : Std.HashSet String × Option (List String × Bool)) (t : Token) :
-    Std.HashSet String × Option (List String × Bool) :=
-  let (set, st) := acc
-  match st, t.kind with
-  | none, .kw .typedef => (set, some ([], false))
-  | none, _ => (set, none)
-  | some (ns, b), .punct .semi => (if b then ns.foldl (·.insert ·) set else set, none)
-  | some (ns, _), .kw .bool | some (ns, _), .kw .typeof | some (ns, _), .kw .typeofUnqual => (set, some (ns, true))
-  | some (ns, b), .ident n => (set, some (n :: ns, b || set.contains n))
-  | some st, _ => (set, some st)
+/-- The state of `typedefScan`: `bool`, the names so far of `typedef`
+declarations that may name `_Bool`; `block`, the names so far of
+`typedef` declarations at block scope (inside braces); `depth`, the
+brace depth outside `typedef` declarations; `cur`, inside a `typedef`
+declaration, the identifiers it has so far, whether its specifiers may
+name `_Bool`, its own nesting depth (parentheses, brackets and braces)
+and whether it is at block scope. -/
+structure TdSt where
+  bool : Std.HashSet String := {}
+  block : Std.HashSet String := {}
+  depth : Nat := 0
+  cur : Option (List String × Bool × Nat × Bool) := none
 
-/-- The typedef names of the unit that may name `_Bool`: every identifier
-of a `typedef` declaration (to its `;`) with a `_Bool` or `typeof`
-keyword or such a name in it, in source order. More than the names of
-`_Bool` (`typedef _Bool B, *PB;` gives `PB` too, and a structure's
-member names): that only refuses more. One pass over the tokens. -/
+/-- The step of `typedefScan` at token `t`. A `typedef` declaration ends
+at a `;` at its own depth 0, so a `;` inside a structure or union it
+declares (`typedef _Bool P(struct { int k; } *), B;`) does not end it. -/
+def typedefStep (a : TdSt) (t : Token) : TdSt :=
+  match a.cur, t.kind with
+  | none, .kw .typedef => { a with cur := some ([], false, 0, a.depth > 0) }
+  | none, .punct .lbrace => { a with depth := a.depth + 1 }
+  | none, .punct .rbrace => { a with depth := a.depth - 1 }
+  | none, _ => a
+  | some (ns, b, 0, blk), .punct .semi =>
+    { a with bool := if b then ns.foldl (·.insert ·) a.bool else a.bool,
+             block := if blk then ns.foldl (·.insert ·) a.block else a.block, cur := none }
+  | some (ns, _, d, blk), .kw .bool | some (ns, _, d, blk), .kw .typeof
+  | some (ns, _, d, blk), .kw .typeofUnqual => { a with cur := some (ns, true, d, blk) }
+  | some (ns, b, d, blk), .ident n => { a with cur := some (n :: ns, b || a.bool.contains n, d, blk) }
+  | some (ns, b, d, blk), k =>
+    if opens k then { a with cur := some (ns, b, d + 1, blk) }
+    else if closes k then { a with cur := some (ns, b, d - 1, blk) }
+    else a
+
+/-- The `typedef` declarations of the unit, in one pass over its tokens:
+`bool`, every identifier of a `typedef` declaration (to its `;`) with a
+`_Bool` or `typeof` keyword or such a name in it, in source order (more
+than the names of `_Bool`: `typedef _Bool B, *PB;` gives `PB` too, and
+a structure's member names, which only refuses more); `block`, every
+identifier of a `typedef` declaration at block scope. -/
+def typedefScan (toks : Array Token) : TdSt :=
+  toks.foldl typedefStep {}
+
+/-- The typedef names of the unit that may name `_Bool` (`typedefScan`). -/
 def boolTypedefs (toks : Array Token) : Std.HashSet String :=
-  (toks.foldl typedefStep ({}, none)).1
+  (typedefScan toks).bool
+
+/-- The type is an integer type other than `_Bool`. -/
+def intNotBool : QualType → Bool
+  | .mk (.int .bool) _ _ => false
+  | .mk (.int _) _ _ => true
+  | _ => false
+
+/-- What an integer object's initialiser may name (`IntNames`): `bt`, the
+typedef names that may name `_Bool`; `ok`, the enumeration constants of
+`p` and its file-scope typedef names of integer types other than
+`_Bool`, less every name the unit also declares otherwise: as an object
+or function (with static storage or linkage: `globals`, `functions` and
+their shared names), a parameter or automatic object of a function
+definition (`locals`, by their names as written), or a typedef name at
+block scope (`typedefScan`), so that a declaration in a block cannot
+make an admitted name an object or a pointer type. -/
+def intNames (p : Program) (td : TdSt) : IntNames :=
+  let other : Std.HashSet String := Id.run do
+    let mut o := td.block
+    for g in p.globals do o := o.insert g.name
+    for g in p.sharedGlobals do o := o.insert g.name
+    for f in p.functions ++ p.sharedFunctions do
+      o := o.insert f.name
+      if let some b := f.body then
+        for q in b.params do o := o.insert q.var.source
+        for l in b.locals do o := o.insert l.source
+    return o
+  let ok : Std.HashSet String := Id.run do
+    let mut s : Std.HashSet String := {}
+    for e in p.enums do
+      for (n, _) in e.enumerators do
+        if !other.contains n then s := s.insert n
+    for (n, t) in p.typedefs do
+      if intNotBool t && !other.contains n then s := s.insert n
+    return s
+  { bt := td.bool, ok }
 
 /-- The first token of a structure or union object's initialiser that
 may convert to `_Bool`: a `_Bool` or `typeof` keyword, or a typedef name
@@ -313,7 +470,9 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
   let idx : Std.HashMap SrcPos Nat :=
     (toks.foldl (init := (({} : Std.HashMap SrcPos Nat), 0)) fun (m, i) t =>
       (m.insertIfNew t.pos i, i + 1)).1
-  let bt := boolTypedefs toks
+  let td := typedefScan toks
+  let bt := td.bool
+  let c := intNames p td
   p.globals.toList.filterMap fun g =>
     if g.init.isSome && (cHasInt g.type.ty || cHasComp g.type.ty) then
       match idx[g.loc]? with
@@ -326,7 +485,7 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
         | some j =>
           let it := (toks.extract j (initEnd toks j 0 0)).toList
           if cHasComp g.type.ty then compInitBad bt it
-          else if qHasBool g.type then boolInitBad it else intInitBad bt it 0 0
+          else if qHasBool g.type then boolInitBad it else intInitBad c it
     else none
 
 /-- `boolInitPtrs` of the tokens of the preprocessed `text` of `file` (as

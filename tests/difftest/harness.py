@@ -275,14 +275,18 @@ FOLDED_REM_MSG = (
     "(C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is "
     "discarded [driver.folded-rem]")
 BOOL_INIT_MSG = (
-    "this token of the initialiser of an integer, structure or union object with static storage "
-    "could convert a pointer to _Bool, which the frontend folds without checking its arithmetic "
-    "(C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside "
-    "the verified subset (a _Bool's static initialiser may have only integer and character "
-    "constants and operators, another integer object's no _Bool or typeof keyword (_Bool, C23 "
-    "bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) and no typedef name of _Bool "
-    "outside the operand of sizeof or an alignof, a structure or union's none of those keywords and no "
-    "typedef name of _Bool) [driver.bool-init]")
+    "this token of the initialiser of an integer, structure or union object with static or "
+    "thread storage duration could form a pointer, or could convert a pointer to _Bool, which "
+    "the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its "
+    "index or that the names it uses are defined (6.9p5), so it could hide undefined "
+    "behaviour; outside the verified subset (a _Bool's static initialiser may have only "
+    "integer and character constants and operators; another integer object's, outside the "
+    "operand of sizeof or an alignof, no _Bool or typeof keyword (_Bool, C23 bool, typeof, "
+    "typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant or "
+    "a typedef name of an integer type other than _Bool that the unit declares as nothing "
+    "else, a tag or an offsetof member, and no pointer declarator, string literal but a whole "
+    "element, compound literal, nullptr or ->; a structure or union's none of those keywords "
+    "and no typedef name of _Bool) [driver.bool-init]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
