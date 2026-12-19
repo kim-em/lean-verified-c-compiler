@@ -757,7 +757,10 @@ unblocker that no program, demo or not, is left blocked by alone is
 retired, its rules routed to the unblocker that owns the refusals:
 `varargs-calls`, when calls passed stack arguments (`times.c`, its
 demo, compiles), its one refusal left, a call of more than 22
-arguments, going to `bounds`.
+arguments, going to `bounds`. A demo that compiles is replaced if its
+unblocker still blocks programs: `rgb.c`, `bounds`' demo until
+definitions took stack parameters, by `words.c`, a byte pointer
+converted back to a word pointer.
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its
@@ -848,7 +851,9 @@ or its correctness theorems import depends on it
   has undefined behaviour and every behaviour `Common.Says` the fact: the
   characters the program passes to `putchar` (`Common.text`, the bytes
   the calls attempt) have the property (for fib, `Common.Piece '\n' 38
-  "39088169"`: line 38, counting from 0, is `39088169`), or, where the
+  "39088169"`: line 38, counting from 0, is `39088169`; for hanoi,
+  built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
+  number, the moves for 27 discs, is `2 ^ 27 - 1`), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing

@@ -489,7 +489,7 @@ proved form is `TotalIntakeStatement compileObj`, with
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
-`Frontend.Bounds` (six parameters per defined function, per declaration
+`Frontend.Bounds` (22 parameters per defined function, per declaration
 the unit uses and per call's function type, a variadic call's arguments in all being bounded by the trusted
 slice check instead, `Slice.checkVaArgs`, at most 22, six in
 registers and 16 on the stack, `Slice.maxCallArgs`; objects below
@@ -1450,16 +1450,30 @@ assumes of the other code in the process:
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
   and its live allocations); it may map and unmap private bytes. A
-  foreign object no unit declares (a GCC unit's own `count`, which its
-  `next()` increments) is private, so the environment changes it
-  unlisted (PR 21's sixth review); it stays in the loaded image's
-  footprint (`Open.footprint`, every object symbol's extent), which the
-  environment never allocates over, so the environment cannot announce
-  it to the units either: a foreign function returning the address of
-  such a global (one with a symbol that no unit declares) hands out a
-  pointer with no provenance in the source, and the guarantee ends after
-  that return (PR 21's seventh review; docs/C-SEMANTICS.md,
-  *Restrictions*, 8 (d); declaring it in a unit avoids this). Every other change is
+  foreign object no unit declares under any of its names (a GCC unit's
+  own `count`, which its `next()` increments) has private bytes where
+  they satisfy `Private` (outside the `.text` hull and the other
+  ranges above, and no live allocation of the environment covers
+  them), so the environment changes them unlisted (PR 21's sixth review). Where the
+  linked model keeps its symbol, its modelled extent is in the loaded
+  image's footprint (`Open.footprint`, `Open.objRanges`: half-open, so
+  a symbol of modelled size 0 reserves no byte; the kept symbols and
+  their sizes come from the ELF reader, `ImageCheck.modelWith`,
+  `Elf.File.dsoHandleSize`), and under the theorems' premise that
+  `E.imageArea` covers the footprint, an allocation over that extent
+  is a bad operation (`EnvBadOps.allocBad`), even where the target's
+  `Open.Ops.alloc` would take it, so the environment cannot announce
+  the object to the units where the announcement's span meets it. A foreign function returning its address then hands
+  out a pointer rebuilt from the candidate blocks at the return
+  (`C.OfAbi.ptr`, `C.Mem.IntToPtr`), which can lack the object's
+  provenance, so a later use that needs it can fail, where the
+  guarantee ends (a return with no announcement can continue, its
+  pointer with empty provenance, where the contract allows it); a
+  response that fails is classified by `C.EnvViolation` (of which
+  `C.Mem.EnvBadOps` is one premise) or `C.Step.envPlaceUB` under
+  `C.Mem.EnvPlaceFail`'s guards (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
+  8 (d); declaring and using it, or another name for it, in a unit
+  avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
@@ -1591,22 +1605,59 @@ assumes of the other code in the process:
   by the placement facts the initial memory records, `Main.pin`, ledger
   decision 49:d; a foreign object's bytes the loaded bytes as integers),
   and the safe-program corollary asks safety
-  of these only. Excluded from the guarantee: **a pointer that a foreign
-  component stores in its data at startup** (a relocated `int *p = &x;`
-  of a foreign `static int x`) is an integer there, with no provenance,
-  and the foreign private storage it points to has no block, so a
-  dereference of it in our units is undefined in the source and the
-  guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7).
+  of these only. Excluded from the guarantee: **the uses of a pointer
+  that a foreign component stores in its data at startup that need
+  provenance its load does not rebuild** (a relocated `int *p = &x;` of a foreign
+  `static int x`). Such a pointer is integer bytes in the initial
+  memory, and a unit's load of it (an object or `void *` pointer)
+  rebuilds it from the candidate blocks live
+  and exposed at the load (`C.Mem.Decode.ptrInts`, `C.Mem.IntToPtr`;
+  docs/C-SEMANTICS.md, *Restrictions*, 7, gives the cases), which need
+  not include the original object, so a later use that needs its
+  provenance can fail where C17 defines it, and the guarantee ends
+  there. This is the same exclusion as the foreign thread-local
+  premise's (*What the concurrent semantics assumes of the
+  environment*, below), for foreign data: an execution in which a unit's
+  use of the rebuilt pointer, or of a pointer, integer or byte derived
+  from it, has a source outcome other than the one C17 gives the
+  original pointer is outside the guarantee. Examples, not a complete
+  list, are those docs/C-SEMANTICS.md, `c17-154`, gives (blocking on
+  #818): once the block the pointer normalises to at the use
+  (`C.Mem.norm`) has died, an equality comparison, a test against null
+  or for truth, a conversion to an integer, passing or returning it, and
+  a read of a byte copied from it that still holds a fragment of it. A foreign object that the linked units declare and one of
+  them uses has its block from startup (`C.Linked.syms`, `C.usedSyms`,
+  `C.InitBlock.objEnv`, under the conditions given there), so it is
+  among the candidates: a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
+  declared and used in our units, gives `*p` the current value of
+  `a[1]` where the load of `p` still reads the startup address.
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
   whether its static initialisers are defined (`C.StartupOK`) is decided
-  under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). Foreign
-  pointers in foreign data are outside the slice-1 guarantee. A
-  foreign function that hands out a pointer to its own storage must
-  announce the object in that response (`EnvOp.alloc` and `EnvOp.write`
-  of its bytes), and its contract should require it; otherwise the
-  pointer has no provenance and the guarantee ends after that return.
+  under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). A
+  foreign function that hands out a pointer to its own storage with no
+  block (no linked unit declares and uses it under any name, and no
+  earlier announcement gave it a block still live) must announce the
+  storage by an allocation (`EnvOp.alloc`, in that response or an
+  earlier one) for the units to recover its provenance, with writes of
+  its bytes (`EnvOp.write`) where a later read needs their values (the
+  return's contract sees the shared view from before the response's
+  operations, `C.Step.extRet`, so it checks a write of the same
+  response through the event's operation list): the returned pointer is rebuilt from the candidate
+  blocks live and exposed after the response's operations
+  (`C.Step.extRet`, `C.OfAbi.ptr`, `C.Mem.IntToPtr`), so it recovers the
+  storage only where the storage's block is among them, and otherwise
+  a later use that needs that provenance can fail, where the guarantee
+  ends. Whether the contract requires the announcement is the
+  contract's own choice (in VerifiedCC/Target/ForeignStaticTests.lean,
+  `unannounced_envBad`, `announce_allowed` and `second_get_unannounced`:
+  a first `get` without the announcement is not allowed, one with it
+  is, and a later one is without it). A permitted return that decodes continues (`C.Step.extRet`,
+  `announce_step`); among the other responses, `C.EnvViolation` gives
+  an `envBad` step (`C.Mem.EnvBadOps` is one of its premises) and
+  `C.Step.envPlaceUB` a `wrong` one under `C.Mem.EnvPlaceFail`'s
+  guards (`env_ret_place_ub`); the exact cases are those definitions'.
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment
@@ -1909,7 +1960,7 @@ with the concurrency statements. **Handing over covers every form of the address
 - **Foreign code hands units no pointer into or just past private
   thread-local storage** (CONCURRENCY.md, 2.3): a foreign operation that gives a unit a
   pointer into or just past a thread-local object no unit declares (a foreign `tls_end()` returning `local + 2` for its `_Thread_local int local[2]`), in any form (above), by a response, by
-  publishing it in memory a unit reads, or as an argument of a call into a unit (a callback's or a start routine's), is `envBad`; separately, a foreign thread-local object's initial pointer to or just past a foreign private object (`static int payload = 7; _Thread_local int *p = &payload;`, or `&payload + 1`, in a foreign unit, a `.tdata` initialiser) is an integer of no provenance in the source, at startup and at each `spawn`, as a pointer in foreign data is (*The source's initial state* above), so a unit's dereference of it, arithmetic on it, or same-object comparison with it would be `wrong` where C17 defines it (6.6p7, p9, 6.7.9p4, 6.2.4p4, 6.5.6p7-p9, 6.5.8p5); the premise is that **no unit uses such a pointer where its provenance is needed**: an execution in which a unit, on the initial value of a foreign thread-local `p` whose initialiser points into or just past foreign private storage (in the initial thread's instance or in one created at a `spawn`), or on a pointer derived from it, evaluates any operation whose source rule has no case for an address of empty provenance (an access through it, `Mem.Resolve`; pointer arithmetic, `Mem.PtrAdd`, `p + n`, `p++`, `&p[i]` and `&p->m` included; a pointer subtraction or relational comparison, `Mem.SameObj`; a zero-length `__builtin_memcpy`, `Mem.ZeroArg`, 7.24.1p2), or in which such a pointer, or its integer or byte representation (`(uintptr_t)(void *)p`, 7.20.1.4, 6.3.2.3p1), reaches, as an argument or through memory, a contract whose rule validates it or accesses through it for the program (a named library contract or a foreign function's own, CONCURRENCY.md 2.6: `strlen(p)`, whose program-origin read cannot pass `SharedAt`, since `ExposeClosure` has no block to share; a zero-length `memcpy`'s validation, 7.24.1p2), is outside the theorem; copying the pointer, comparing it for equality, testing it against null, converting it to an integer, or passing it to a call whose rules never use its block stays in. This is a hypothesis on the execution, not a condition the loader can check (foreign bytes are integers and the link model has no foreign relocations), and the implementing PR states it for the startup state and for each `spawn`, with regressions, at startup and at a `spawn`, that evaluate `p + 1` without a dereference and, for an initialiser `&payload + 1`, `p - 1`, and one in which a foreign `tls_end()` returns `local + 2` and the unit evaluates `tls_end() - 1`, `envBad` at the return, with its integer-return variant (CONCURRENCY.md 6.2; docs/C-SEMANTICS.md, *Restrictions*, 7). The `envBad` premise holds
+  publishing it in memory a unit reads, or as an argument of a call into a unit (a callback's or a start routine's), is `envBad`; separately, a foreign thread-local object's initial pointer to or just past a foreign private object (`static int payload = 7; _Thread_local int *p = &payload;`, or `&payload + 1`, in a foreign unit, a `.tdata` initialiser) is integer bytes in the source, at startup and at each `spawn`, as a pointer in foreign data is (*The source's initial state* above). The original object has no block at startup, so a unit's load rebuilds it from the candidate blocks live and exposed at the load (`C.Mem.IntToPtr`): empty provenance, one candidate's block (an exposed neighbour's, an announced mapping's, or the object's own where restriction 8 of docs/C-SEMANTICS.md lets an announcement before the load give it one), or an ambiguity between a block that ends at the address and one that begins there. The rebuilt pointer behaves as its provenance does, not as the original pointer's, so a use that C17 defines for the original can be `wrong` in the source, or give another result. For example, with empty provenance: an access through it, `Mem.Resolve`; pointer arithmetic, `Mem.PtrAdd`, `p + n`, `p++`, `&p[i]` and `&p->m` included; a pointer subtraction or relational comparison, `Mem.SameObj`; a zero-length `__builtin_memcpy`, `Mem.ZeroArg`, 7.24.1p2 (6.6p7, p9, 6.7.9p4, 6.2.4p4, 6.5.6p7-p9, 6.5.8p5). With a block's provenance: such an operation outside that block, as `p - 1` from its start, and, once the block the value normalises to at the use (`C.Mem.norm`) has died, every use that needs the pointer live (`C.Mem.LivePtr`: an equality comparison, both operands normalised, a test against null or for truth, a conversion to an integer, passing or returning it, a volatile access of a pointer object holding it), and, read after that block has died, a byte copied from its representation that still holds a fragment of the rebuilt pointer, which then reads as indeterminate (`C.Mem.intByte`; a byte already read as an integer keeps its value) ([docs/C-SEMANTICS.md, `c17-154`](C-SEMANTICS.md#c17-154)). The premise is that **no unit's execution depends on the original pointer's provenance**: an execution in which a unit, on the initial value of a foreign thread-local `p` whose initialiser points into or just past foreign private storage (in the initial thread's instance or in one created at a `spawn`), or on a pointer, integer or byte derived from it, evaluates an operation whose source outcome for the rebuilt pointer is not the one C17 gives the original (the uses above are examples, not a complete list; [docs/C-SEMANTICS.md, `c17-154`](C-SEMANTICS.md#c17-154), blocking on [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818)), or in which such a pointer, or its integer or byte representation (`(uintptr_t)(void *)p`, 7.20.1.4, 6.3.2.3p1), reaches, as an argument or through memory, a contract whose rule validates it or accesses through it for the program (a named library contract or a foreign function's own, CONCURRENCY.md 2.6) and whose check or access then fails, or gives another result, where C17's would succeed (`strlen(p)`, whose program-origin read fails `SharedAt` when no block shared at the read covers the address; a zero-length `memcpy`'s validation, 7.24.1p2), is outside the theorem. An execution in which every use of such a pointer has the outcome C17 gives the original stays in; a non-volatile copy of the whole pointer (`C.Mem.Decode.ptrWhole`) always does. This is a hypothesis on the execution, not a condition the loader can check (foreign bytes are integers and the link model has no foreign relocations), and the implementing PR (C6, CONCURRENCY.md 6.2, which lists them) states it for the startup state and for each `spawn`, with regressions, at startup and at a `spawn`, that evaluate `p + 1` without a dereference and, for an initialiser `&payload + 1`, `p - 1`, each with no candidate at the load (empty provenance), one at each that loads `p` while an exposed neighbour that begins at its address lives, saves it, and tests the saved copy against null after the neighbour has died, and one in which a foreign `tls_end()` returns `local + 2` and the unit evaluates `tls_end() - 1`, `envBad` at the return, with its integer-return variant (CONCURRENCY.md 6.2; docs/C-SEMANTICS.md, *Restrictions*, 7). The `envBad` premise holds
   except `errno`'s slot, shared through `tlsShare`, which its owning thread registers before any foreign operation, on any thread, exposes it or before another thread accesses it, even when the address stays in foreign code (exposing an unregistered slot, or another thread's access to one, is `envBad`). This is apart from
   the premise on foreign C++ thread-local destructors.
 - **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4): the premise is 2.4's whole layout predicate, with its owner-only rule for the library's part of a TLS area (a thread-library contract's access to another thread's descriptor at and above `fsBase`, a joiner's futex wait, is that contract's, and a foreign POSIX call's on any thread whose ID foreign code holds, `pthread_getschedparam`, or on every thread for a process-wide call, the `setuid` family's `__nptl_setxid`, the foreign contract's and not sharing (above), as is the loader's copy of a module's initial-exec TLS initialiser into every thread's static TLS on a foreign `dlopen`, except a foreign join or detach of a thread a unit created, which stays `envBad` above). Among its conditions, each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, the guard page is unmapped and adjacent, the area is disjoint from the image and live environment allocations, no thread's buffer holds a store to it, and it misses every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`). Likewise no later foreign object announcement (`EnvOp.alloc`, a POSIX-created worker's `&local` passed to a callback) overlaps a region reserved for a thread's stack or TLS area: such an announcement has no target transition and is outside the concurrent target's coverage.
