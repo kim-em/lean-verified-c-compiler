@@ -685,7 +685,7 @@ theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel
 theorem call_args_signedness :
     (selInstr [] (.call none (.direct { name := "f" }) { params := [.int .b8 true, .int .b8 false], ret := none }
       [⟨.int .b8 true, .temp ⟨0⟩⟩, ⟨.int .b8 false, .temp ⟨1⟩⟩]) 0).1.getLast? =
-    some (.call { name := "f" } [⟨.b8, true, tempReg (⟨0⟩ : Temp (.int .b8 true))⟩, ⟨.b8, false, tempReg (⟨1⟩ : Temp (.int .b8 false))⟩]
+    some (.call { name := "f" } [⟨.b8, true, tempReg (⟨0⟩ : Temp (.int .b8 true)), false⟩, ⟨.b8, false, tempReg (⟨1⟩ : Temp (.int .b8 false)), false⟩]
       none) := by decide +kernel
 
 /-- A call whose `int` result is discarded (`dst = none`) keeps the
@@ -694,11 +694,11 @@ selects no result move: the call is the last instruction, directly and
 through a pointer. -/
 theorem call_discarded_keeps_width :
     (selInstr [] (.call none (.direct { name := "f" }) { params := [], ret := some .cint } []) 0).1.getLast? =
-      some (.call { name := "f" } [] (some (.b32, none))) := by decide +kernel
+      some (.call { name := "f" } [] (some (.b32, false, none))) := by decide +kernel
 
 theorem callInd_discarded_keeps_width :
     (selInstr [] (.call none (.indirect (.temp pt)) { params := [], ret := some .cint } []) 0).1.getLast? =
-      some (.callInd (tempReg pt) [] (some (.b32, none))) := by decide +kernel
+      some (.callInd (tempReg pt) [] (some (.b32, false, none))) := by decide +kernel
 
 theorem regs_disjoint : tempReg (⟨0⟩ : Temp .cint) ≠ tempReg (⟨0⟩ : Temp .ptr) ∧
     tempReg (⟨0⟩ : Temp .cint) ≠ tmpReg 0 ∧ tmpReg 0 ≠ paramReg 0 := by decide +kernel

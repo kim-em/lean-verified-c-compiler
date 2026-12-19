@@ -111,6 +111,11 @@ theorem selArgs_w (T : Rules.ETiler) : ∀ (args : List AExpr) (k : Nat),
   | [], _ => rfl
   | ⟨t, e⟩ :: es, k => by simp only [selArgs, List.map_cons, selArgs_w T es]
 
+theorem selArgs_flt (T : Rules.ETiler) : ∀ (args : List AExpr) (k : Nat),
+    (selArgs T args k).2.1.all (!·.flt) = args.all (!·.1.isFlt)
+  | [], _ => rfl
+  | ⟨t, e⟩ :: es, k => by simp only [selArgs, List.all_cons, selArgs_flt T es]
+
 theorem selArgs_length' (T : Rules.ETiler) (args : List AExpr) (k : Nat) :
     (selArgs T args k).2.1.length = args.length := by
   have := congrArg List.length (selArgs_w T args k); simpa using this
@@ -152,7 +157,8 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
       fty.prototyped = true ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
       Frontend.Typed.callArity fty args = true ∧
-      rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width
+      rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
+      rs.all (!·.flt) = true ∧ ret.all (!·.2.1) = true
   | .callInd .. => False
   | _ => True
 
@@ -342,17 +348,24 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
     obtain ⟨⟨hs, s, ln, d, fty, cargs, hf, hl, hu, hd, hc, hpr, hsig, hdst, har⟩, hok⟩ := h
     subst hf
     have hpre := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) opt args k hs.2)
-    cases hr : sig.ret.all (!·.isFlt)
-    case false => rw [selInstr_call_flt _ _ _ _ _ hr]; intro x hx; exact nomatch hx
-    rw [selInstr_direct _ _ _ _ _ hr]
+    rw [selInstr_direct]
     intro x hx
     rcases List.mem_append.1 hx with hx | hx
     · exact hpre x hx
     · rw [List.mem_singleton] at hx; subst hx
       simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
-      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, ?_, ?_⟩
+      have hff := Proof.Lower.sigOf?_fltFree hsig
+      simp only [sigFltFree, Bool.and_eq_true] at hff
+      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, ?_, ?_,
+        ?_, ?_⟩
       · rw [selArgs_w, ← hok.1, List.map_map]; rfl
       · rw [← hdst]; cases dst <;> rfl
+      · have h1 := hff.1
+        rw [← hok.1] at h1
+        rw [selArgs_flt]; simpa [List.all_map] using h1
+      · rcases hr : sig.ret with _ | t
+        · rfl
+        · simpa [selDst, hr] using hff.2
   | _ =>
     exact mGood_of_syms (selInstr_syms opt _ h.1.1 trivial k)
 
@@ -391,9 +404,7 @@ theorem selTerm_good {ret : Option Sty} {t : Cfg.Term} (h : TermGood p ret t) (k
     | some v =>
       obtain ⟨t, e⟩ := v
       have he := selExpr_syms (G := SymGood p (C.usedSyms p)) opt e k (h.1 _ rfl)
-      cases ht : t.isFlt
-      case true => rw [selTerm_ret_flt _ _ ht]; exact ⟨by simp, by simp [termSyms], by simp⟩
-      rw [selTerm_ret _ _ ht]
+      rw [selTerm_ret]
       refine ⟨mGood_of_syms (toReg_syms he.1 he.2), by simp [termSyms], ?_⟩
       intro w r hr
       simp only [Mx.Term.ret.injEq, Option.some.injEq, Prod.mk.injEq] at hr
