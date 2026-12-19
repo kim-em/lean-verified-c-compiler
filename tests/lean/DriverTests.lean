@@ -1427,7 +1427,7 @@ theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 12), (2, 11)])
   run_tac expectEq (boolInitCols "int f(void) { static _Bool s = (char **)8; return s; }") (some [(1, 33)])
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
-  run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18), (5, 9)])
+  run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18)])
   run_tac expectEq (boolInitCols "int g[4];\nunsigned long n = sizeof(g) / sizeof (g[0]) + (unsigned char)300;\nint m = sizeof g + sizeof g[1] * sizeof *g;\nint q = sizeof g[0] + (_Bool)g;") (some [(4, 24)])
   run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nint q = _Generic(0, int: (_Bool)g);") (some [(3, 27)])
   trivial
@@ -1438,6 +1438,35 @@ and integer arrays; one with an initialiser is still checked. -/
 theorem bool_init_zero : True := by
   run_tac expectEq (boolInitCols "int f(void) {\n  static int x;\n  static _Bool b;\n  static _Bool ba[3];\n  static long la[2];\n  return x + b + ba[0] + (int)la[1];\n}") (some [])
   run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  static int x;\n  static _Bool c = (_Bool)a;\n  return x + c;\n}") (some [(4, 21)])
+  trivial
+
+/-- Milestone 12, RC-1 (docs/design/REAL-CODE.md, section 4.2): in an
+integer object's initialiser, an identifier passes unless it is a
+typedef name that may name `_Bool` (`boolTypedefs`). The pinned frontend
+refuses every other operation on a pointer there as not constant, so
+only a conversion to `_Bool` spelled with `_Bool`, `bool`, such a typedef
+name or `typeof` folds a pointer (BoolInit's module doc). The accepted
+forms are real code's: a cast to an integer typedef (CoreMark, Lua,
+`sqlite3.c`, musl), an enumeration constant (curl, musl), an `offsetof`
+designator (musl) and a folded builtin. -/
+theorem bool_init_idents : True := by
+  run_tac expectEq (boolInitCols "typedef unsigned short u16;\nstatic u16 k[] = { (u16)0xd4b0, (u16)7 };") (some [])
+  run_tac expectEq (boolInitCols "typedef long long i64;\nint f(void) { static const i64 e = 24405875*(i64)8640000; return (int)e; }") (some [])
+  run_tac expectEq (boolInitCols "enum { A = 1, B = 2 };\nstatic int o[2] = { A, B };") (some [])
+  run_tac expectEq (boolInitCols "struct S { int m[2]; };\nunsigned long x = __builtin_offsetof(struct S, m[1]);") (some [])
+  run_tac expectEq (boolInitCols "unsigned x = __builtin_bswap32(1u);") (some [])
+  -- An object passes the driver; the slice refuses its retained
+  -- pointer-to-integer conversion (`slice.init`).
+  run_tac expectEq (boolInitCols "int a[2];\nlong t = (long)&a[0];") (some [])
+  -- A typedef name of `_Bool`, directly, through another typedef name,
+  -- declared in a block (shadowing a file-scope typedef of `int`), or
+  -- declared with `typeof`, is refused.
+  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nint x = (B)(a - 1);") (some [(3, 10)])
+  run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = (C)(a - 1);") (some [(4, 10)])
+  run_tac expectEq (boolInitCols "typedef int T;\nint a[2];\nint f(void) { typedef _Bool T; static int x = (T)(a - 1); return x; }") (some [(3, 48)])
+  run_tac expectEq (boolInitCols "typedef __typeof__(1) I;\nint x = (I)1;") (some [(2, 10)])
+  -- A `_Bool` object's initialiser still allows no identifier.
+  run_tac expectEq (boolInitCols "enum { E = 1 };\n_Bool b = E;") (some [(2, 11)])
   trivial
 
 /-- Rebased onto PR #53: a static structure or union's initialiser is
@@ -1467,8 +1496,8 @@ def lexToks (src : String) : List LeanCFrontend.Syntax.Token :=
 
 /-- `intInitBad` is `intInitBadBy` with no counting (issue #125), so the
 steps counted below are the driver's scan's. -/
-theorem intInitBad_eq (ts : List LeanCFrontend.Syntax.Token) (sd m : Nat) :
-    BoolInit.intInitBad ts sd m = Id.run (BoolInit.intInitBadBy (pure ()) ts sd m) :=
+theorem intInitBad_eq (bt : Std.HashSet String) (ts : List LeanCFrontend.Syntax.Token) (sd m : Nat) :
+    BoolInit.intInitBad bt ts sd m = Id.run (BoolInit.intInitBadBy (pure ()) bt ts sd m) :=
   rfl
 
 /-- `boolInitBad` is `boolInitBadBy` with no counting. -/
@@ -1488,7 +1517,7 @@ theorem boolScan_find (l : List LeanCFrontend.Syntax.Token) :
 
 /-- The scan of `ts` (from the start, mode 0), counting its steps. -/
 def countedScan (ts : List LeanCFrontend.Syntax.Token) : Option LeanCFrontend.SrcPos × Nat :=
-  (BoolInit.intInitBadBy (M := StateM Nat) (modify (· + 1)) ts 0 0).run 0 |>.run
+  (BoolInit.intInitBadBy (M := StateM Nat) (modify (· + 1)) {} ts 0 0).run 0 |>.run
 
 /-- The `_Bool` scan of `ts`, counting its steps. -/
 def countedBoolScan (ts : List LeanCFrontend.Syntax.Token) : Option LeanCFrontend.SrcPos × Nat :=
@@ -1519,13 +1548,13 @@ theorem bool_init_linear : True := by
     -- initialiser: Codex round 1 on PR #136). The scan makes one call of
     -- `initStep`, which is pure, and one recursive call per token, so `Id`
     -- and a state monad do the same work.
-    for src in ["sizeof (int) + sizeof x[1] + (_Bool)g", "sizeof a.b->c + y", "1 + 2"] do
+    for src in ["sizeof (int) + sizeof x[1] + (_Bool)g", "sizeof a.b->c + (_Bool)y", "1 + 2", "sizeof a + y"] do
       let ts := lexToks src
-      if (countedScan ts).1 != BoolInit.intInitBad ts 0 0 then
+      if (countedScan ts).1 != BoolInit.intInitBad {} ts 0 0 then
         throwError s!"the driver's scan of {src} disagrees with the counted one"
     let big := lexToks (String.join ((List.range 2000).map fun _ => "sizeof (int) + ") ++ "(_Bool)g")
     let (r, c) := countedScan big
-    if r.isNone then throwError "the identifier at the end is not found"
+    if r.isNone then throwError "the cast at the end is not found"
     if c != upToBool big then throwError s!"the scan took {c} steps for {upToBool big} tokens"
     -- The `_Bool` scan (Codex round 1 on PR #136), counted the same way: up
     -- to the first token outside the allowlist, or the whole of what is

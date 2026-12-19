@@ -20,13 +20,14 @@ pointer operand its fold admits is the operand of a conversion to
 an address constant is 1 and an integer-valued pointer is compared with
 0. `ptrConst` neither checks that the pointer arithmetic stays inside its
 object (C17 6.5.6p8) nor reports an overflow of the integer index (it
-drops `evalIntConst`'s overflow flag), so `int a[2]; _Bool f = a + 100;`
-and `int x = (_Bool)(a + 100);` fold to 1 with no diagnostic, and neither
-the driver (`const.overflow`) nor the semantics (`InitExprsOK`, which
-sees only the constant) can see the undefined behaviour (PR #53, reviews
-1 and 2).
+drops `evalIntConst`'s overflow flag), so `int a[2]; int x = (_Bool)(a +
+100);` folds to 1 with no diagnostic, and neither the driver
+(`const.overflow`) nor the semantics (`InitExprsOK`, which sees only the
+constant) can see the undefined behaviour (PR #53, reviews 1 and 2; a
+`_Bool` object's own conversion, `_Bool f = a + 100;`, is kept since
+kim-em/lean-c-frontend#68, below).
 
-Until the frontend keeps the operand, the driver checks the initialiser
+Until the frontend keeps every such operand, the driver checks the initialiser
 of every object with static storage holding integers (an integer type or
 an array of one) against an allowlist of its tokens (`intInitBad`), from
 the `=` after the object's declarator to the end of its initialiser (a
@@ -39,20 +40,43 @@ allowlists:
   parentheses, commas, the arithmetic, bitwise, relational, logical and
   conditional operators, and one outer pair of braces. No identifier,
   keyword (so no cast and no `sizeof`), string or other brace;
-* any other integer object: no identifier, no `_Bool` (or C23 `bool`)
-  keyword and no `typeof`, `typeof_unqual` or `__typeof__` (no
-  conversion to `_Bool` by a cast, written, through a typedef name or
-  through `typeof`, as `(typeof(true))p` in C23: issue #62), outside the
-  operand of `sizeof` or `_Alignof` (C23 `alignof`, GNU `__alignof__`),
-  which is not evaluated, so C23's `alignof(typeof(true))` passes.
+* any other integer object: no `_Bool` (or C23 `bool`) keyword, no
+  `typeof`, `typeof_unqual` or `__typeof__`, and no typedef name that
+  may name `_Bool` (`boolTypedefs`) (no conversion to `_Bool` by a cast,
+  written, through a typedef name or through `typeof`, as
+  `(typeof(true))p` in C23: issue #62), outside the operand of `sizeof`
+  or `_Alignof` (C23 `alignof`, GNU `__alignof__`), which is not
+  evaluated, so C23's `alignof(typeof(true))` passes. Other identifiers
+  pass: an object (`(long)&x` reaches the slice, which refuses the
+  retained pointer-to-integer conversion, `slice.init`), an enumeration
+  constant, a typedef name of another type (`(uint32_t)1`), an
+  `offsetof` designator or a builtin the frontend folds
+  (`__builtin_bswap32(1u)`).
+
+lean-c-frontend's fix of kim-em/lean-c-frontend#68 (`ad84c0b`, in the
+pinned `92db4912`) keeps the conversion of a `_Bool` object's own
+initialiser (`_Bool f = a + 100;` elaborates to `conv toBool (ptrAdd
+...)`), but a conversion inside an integer object's or a member's
+initialiser is still folded with no check (`int x = (_Bool)(a - 1);`
+elaborates to the constant 1; checked on 2026-12-19). There the only
+operations that take a pointer operand and give an integer constant are
+the conversion to `_Bool` and those whose operand is not evaluated
+(`sizeof`, an alignof, `_Generic`'s controlling expression, the right
+operand of `0 &&` or `1 ||`, `__builtin_constant_p`): the frontend
+refuses `!p`, `p && 1`, `p ? 1 : 2`, comparisons, pointer subtraction,
+`__builtin_object_size` and a conversion of a pointer to a narrower
+integer as not constant (`init.not-constant`), and keeps a conversion to
+a wide enough integer type as `pointerToInt`. So an integer object's
+initialiser converts a pointer to `_Bool`, evaluated, only by a cast (or
+a compound literal) whose type name says `_Bool`, `bool`, a typedef name
+of it or `typeof`, which this check refuses; a compound literal's member
+read (`(struct S){ a - 1 }.b`) is not constant either.
 
 A pointer, and so a conversion of one to `_Bool`, needs an identifier, a
-string, a compound literal (braces), `nullptr` (C23) or a cast; an
-integer object's initialiser converts to `_Bool` only by a cast (or a
-compound literal) whose type name says `_Bool`, `bool`, a typedef name or
-`typeof`. Defined initialisers are
-refused too (`_Bool f = a;`, `int x = E;` with an enumerator `E`,
-`_Bool b = (_Bool)1;`): a restriction, not a
+string, a compound literal (braces), `nullptr` (C23) or a cast. Defined
+initialisers are refused too (`_Bool f = a;`, `_Bool b = (_Bool)1;`,
+`int x = (B)1;` with `typedef _Bool B;`, and every identifier in a
+`_Bool` object's initialiser, an enumerator's too): a restriction, not a
 semantic rule (docs/C-SEMANTICS.md, *Restrictions of the supported
 domain*). An overflow in the constants is reported by the fold
 (`const.overflow`), which the driver refuses wherever it is
@@ -159,13 +183,17 @@ identifier or `_Bool` keyword outside a `sizeof` or `_Alignof` operand
 call, so the scan takes one step per token in every monad (Codex round 1
 on PR #136: an ordinary step built eagerly was run at every token by
 `Id` and deferred by a state monad). -/
-def initStep (t : Token) (sd m : Nat) : SrcPos ⊕ (Nat × Nat) :=
+def initStep (bt : Std.HashSet String) (t : Token) (sd m : Nat) : SrcPos ⊕ (Nat × Nat) :=
   let k := t.kind
   let op := k == .punct .lparen || k == .punct .lbracket
   let cl := k == .punct .rparen || k == .punct .rbracket
   let ordinary : SrcPos ⊕ (Nat × Nat) := match k with
     | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => .inr (0, 1)
-    | .ident _ | .kw .bool => .inl t.pos
+    -- A typedef name that may name `_Bool` (`boolTypedefs`): a cast to
+    -- it converts to `_Bool`. Any other identifier (an object, an
+    -- enumeration constant, another typedef name, a builtin) passes.
+    | .ident n => if bt.contains n then .inl t.pos else .inr (0, 0)
+    | .kw .bool => .inl t.pos
     -- A type name spelled with `typeof` (C23, GNU `__typeof__`) may be
     -- `_Bool` (`(typeof(true))p`, issue #62).
     | .kw .typeof | .kw .typeofUnqual => .inl t.pos
@@ -207,19 +235,19 @@ or `_Alignof` (or a unary operator of its operand), 2 after a primary of
 the operand (postfix may follow), 3 after `.` or `->` in it
 (`initStep`). `tick` runs once per token visited (issue #125), so that a
 test can count the scan's steps in a state monad. -/
-def intInitBadBy : List Token → Nat → Nat → M (Option SrcPos)
+def intInitBadBy (bt : Std.HashSet String) : List Token → Nat → Nat → M (Option SrcPos)
   | [], _, _ => pure none
   | t :: ts, sd, m => do
     tick
-    match initStep t sd m with
+    match initStep bt t sd m with
     | .inl p => pure (some p)
-    | .inr (sd', m') => intInitBadBy ts sd' m'
+    | .inr (sd', m') => intInitBadBy bt ts sd' m'
 
 end
 
 /-- `intInitBadBy` run with no counting: the scan the driver uses. -/
-def intInitBad (ts : List Token) (sd m : Nat) : Option SrcPos :=
-  Id.run (intInitBadBy (pure ()) ts sd m)
+def intInitBad (bt : Std.HashSet String) (ts : List Token) (sd m : Nat) : Option SrcPos :=
+  Id.run (intInitBadBy (pure ()) bt ts sd m)
 
 /-- `boolInitBadBy` run with no counting: the scan the driver uses. -/
 def boolInitBad (ts : List Token) : Option SrcPos :=
@@ -298,7 +326,7 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
         | some j =>
           let it := (toks.extract j (initEnd toks j 0 0)).toList
           if cHasComp g.type.ty then compInitBad bt it
-          else if qHasBool g.type then boolInitBad it else intInitBad it 0 0
+          else if qHasBool g.type then boolInitBad it else intInitBad bt it 0 0
     else none
 
 /-- `boolInitPtrs` of the tokens of the preprocessed `text` of `file` (as

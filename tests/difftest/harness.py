@@ -279,9 +279,9 @@ BOOL_INIT_MSG = (
     "could convert a pointer to _Bool, which the frontend folds without checking its arithmetic "
     "(C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside "
     "the verified subset (a _Bool's static initialiser may have only integer and character "
-    "constants and operators, another integer object's no identifier and no _Bool or typeof "
-    "keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the "
-    "operand of sizeof or an alignof, a structure or union's none of those keywords and no "
+    "constants and operators, another integer object's no _Bool or typeof keyword (_Bool, C23 "
+    "bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) and no typedef name of _Bool "
+    "outside the operand of sizeof or an alignof, a structure or union's none of those keywords and no "
     "typedef name of _Bool) [driver.bool-init]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's

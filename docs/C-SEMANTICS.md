@@ -1323,9 +1323,9 @@ GCC folds a byte swap or bit count of a constant to an integer constant
 expression, so it can use one where C requires a constant expression,
 such as an enumeration constant or a case label. lean-c-frontend folds
 them the same way, and the intake sees only the folded constant
-(`tests/intake/accept/builtin-const.c`). In the static initialiser of an
-integer object one is still refused, before the intake, by lean-cc's scan
-of the initialiser's tokens, which allows no identifier there. Operands that are
+(`tests/intake/accept/builtin-const.c`), also in the static initialiser
+of an integer object (`static unsigned int k = __builtin_bswap32(1u);`,
+`tests/intake/accept/static-int-idents.c`). Operands that are
 not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 `sizeof(int)`, since `sizeof` does not evaluate its operand (C17
 6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
@@ -12680,9 +12680,9 @@ numeric value it folds, `(unsigned char)(void *)256`, is an integer
 constant there and exposes nothing; through lean-cc, the driver's
 earlier check of an integer object's static initializer with an
 identifier outside the operand of `sizeof` or an alignof,
-`Driver.BoolInit`, refuses the scalar `unsigned long t = (unsigned
-long)&x;` first, while `long t = (long)(int *)sizeof x;` and an aggregate member, `struct S { unsigned
-long n; } s = { (unsigned long)&x };`, reach `slice.init`): the semantics checks the
+`Driver.BoolInit`, admits it, so the scalar `unsigned long t = (unsigned
+long)&x;` (`tests/intake/reject/static-ptrtoint-obj.c`), `long t = (long)(int *)sizeof x;` and an aggregate member, `struct S { unsigned
+long n; } s = { (unsigned long)&x };`, all reach `slice.init`): the semantics checks the
 initializer's evaluation (`InitExprsOK`) but starts from memory that
 does not keep a new exposure it may make (`InitMem.exposedShared`
 exposes only the objects shared with the environment, such as one of
@@ -13231,9 +13231,12 @@ a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
 behaviour (the elaborated program has the folded value, not the 6.5.6p8
 violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
-another integer object's no identifier, no `_Bool` (or C23 `bool`) and
-no `typeof`, `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23
-`(typeof(true))p` converts to `_Bool`: issue #62) outside the operand of
+another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
+`typeof_unqual` or GNU `__typeof__`/`__typeof` (C23
+`(typeof(true))p` converts to `_Bool`: issue #62) and no typedef name
+(`BoolInit.boolTypedefs`: every identifier a `typedef` declaration
+with one of those keywords or such a name declares, anywhere in the
+unit, conservatively) outside the operand of
 `sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
 evaluated (a conservative token scan: a parenthesised operand, or a
 unary one of primary expressions and postfix operators, is skipped, and
@@ -13242,9 +13245,21 @@ alignof(typeof(true));` passes in C23, issue #54),
 and a structure or union's none of these `_Bool` and `typeof`
 keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
 objects, `&g`; this also refuses the defined
-`_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
-enumerator; TODO: the frontend keeps the converted operand, as it
-does for a pointer converted to an integer, then a repin); a GNU `case`
+`_Bool f = a;` and `_Bool b = (_Bool)1;`; TODO: the frontend keeps the converted operand, as it
+does for a pointer converted to an integer, then a repin). Other
+identifiers in an integer object's initialiser pass (issue #54's
+integer scanner narrowed): enumerators, typedef names of other types,
+`offsetof`'s member designators, builtin names and object names. At
+the pinned lean-c-frontend (`92db4912`, checked 2026-12-19) each form
+that could convert a pointer to `_Bool` without one of those tokens is
+refused as `init.not-constant` before the driver's check (`!p`, `&&`,
+`||`, `?:`, comparisons, pointer subtraction, `__builtin_object_size`,
+the member of a compound literal with a `_Bool` member), and a pointer
+converted to an integer type is retained and reaches `slice.init` (or
+`init.not-constant` for a type narrower than a pointer); the frontend's
+fix of lean-c-frontend#68 keeps the conversion only for a `_Bool`
+object's own initialiser and still folds a nested `(_Bool)p`, which is
+why the keyword and typedef refusals stay; a GNU `case`
 range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside
 parentheses, brackets and braces before the `:` that ends it (a `:`
