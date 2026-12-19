@@ -129,7 +129,7 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   precondition of `exit`'s contract; a return from a later call of `main`, a
   callback during an external call or a block, is forwarded). -/
   | step {s log l s'} : Step L E log s l s' → s' ≠ .envWrong →
-      (∀ f args ops m, l = some (.callIn f args ops) → s ≠ .wait [] m) →
+      (∀ f args ops top m, l = some (.callIn f args ops top) → s ≠ .wait [] m) →
       (∀ r ops args hist rt e c k a stk m, l = some (.extRet r ops) →
         s ≠ .wait (.pending "exit" args hist rt e c k a :: stk) m) →
       (∀ r sn m, l = some (.retOut r sn) → s' ≠ .wait [] m) →
@@ -139,16 +139,20 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   contract of `exit` as an explicit call is: the event of that call,
   after which the environment has control during
   `exit` (`exitFrame`). The process terminates when the environment ends
-  it (`Step.exit`), after the exit processing. -/
-  | mainRet {v k a m₀ log r sn m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
-      (E.contract "exit").pre (L.profile a.unit).std log [m.argView v] m.sharedView →
-      CStep L E (.run (.ret v k a [] m₀) log) (some (.extCall "exit" [r]))
-        (.run (.wait [exitFrame r a] m) (log ++ [.extCall "exit" [r]]))
+  it (`Step.exit`), after the exit processing. The call's layout witness
+  `sp` is any, as for an explicit call (`CallStep.external`): the closed
+  machine's return from `main` carries no stack pointer, and the ABI
+  relation leaves the witness free there (`Abi.AbiMatch`'s `mainExit`
+  case). -/
+  | mainRet {v k a m₀ log r sn m sp} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
+      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView →
+      CStep L E (.run (.ret v k a [] m₀) log) (some (.extCall "exit" [r] sp))
+        (.run (.wait [exitFrame r a] m) (log ++ [.extCall "exit" [r] sp]))
   /-- The call of `exit` that returning from `main` is violates the
   precondition of `exit`'s contract: undefined, as the explicit call
   would be (`CallStep.external`, `Step.callUB`). -/
   | mainRetUB {v k a m₀ log r sn m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
-      ¬ (E.contract "exit").pre (L.profile a.unit).std log [m.argView v] m.sharedView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
+      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
 
 /-- The whole-program semantics of linked units `L`, closed by the
 library contracts `E`. -/

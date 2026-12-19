@@ -547,12 +547,12 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
   writable : ∀ (j : Nat) (c : Link.Component), foreign[j]? = some c → ∀ p ∈ c.pieces,
     ∀ l ∈ (Link.erase foreign j p c).labels, l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss
 
-/-- **Theorem 1 (totality), its statement.** For a unit tag the asm
-library accepts (`Opts.TagOk`), every unit that satisfies the
+/-- **Theorem 1 (totality), its statement.** Under options satisfying
+`Opts.TagOk`, every unit that satisfies the
 totality premises `Accepted` compiles to the asm library's checked
 program (`X64.Object`, whose `checked` field is the checker's acceptance);
-and units that satisfy them, with distinct tags the asm library accepts,
-that link as C units (`C.Linked.WF`), compile to objects that link
+and units that satisfy them, each under options satisfying
+`Opts.TagOk` and the tags distinct, that link as C units (`C.Linked.WF`), compile to objects that link
 (`Link.link`) with any foreign components fit for them (`ForeignFor`:
 among others, defining the symbols the units refer to and do not
 define, `foreignSyms`), at any placement apart from them (`Placed`),
@@ -587,15 +587,19 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
 that passes the intake check (`Intake`: the first slice, `Typed` and
 `Scoped`) and the first slice's implementation limits, `Bounds` (at
-most six parameters per function type; objects and initialisers below
+most 22 parameters per defined function, used declaration and called
+function type; objects and initialisers below
 `2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol, other than a string
 literal's `.str.N` an initialiser takes the address of, an ASCII
-identifier, not reserved, C17 7.1.3, or a block-scope static object's
+identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
+`__vcc_` (`Names.nameOk`; other identifiers C17 7.1.3 reserves are
+accepted), or a block-scope static object's
 `name.N` (`Names.blockStatic`: `name` taken by `Names.nameOk`, not `str`);
-distinct symbols), compiles, for every unit tag
-the asm library accepts, to the asm library's checked program; and the
-objects of such units, with distinct tags, that link as C units, link
-with any foreign components fit for them (`TotalStatement`). -/
+distinct symbols), compiles, under options satisfying `Opts.TagOk`, to
+the asm library's checked program; and the objects of such units, each
+under options satisfying `Opts.TagOk` and the tags distinct, that link
+as C units, link with any foreign components fit for them
+(`TotalStatement`). -/
 def TotalIntakeStatement (compile : Compiler) : Prop :=
   TotalStatement compile (fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
 
@@ -605,8 +609,9 @@ that satisfies the pinned frontend's `WellTyped` judgement for x86-64
 Linux (`LeanCFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
 the named source predicates, the first slice (`Slice.InSlice`), its
 implementation limits (`Bounds`) and its names (`Names`), compiles,
-for every unit tag the asm library accepts, to the asm library's
-checked program, and the objects of such linked units link
+under options satisfying `Opts.TagOk`, to the asm library's checked
+program, and the objects of such linked units, each under options
+satisfying `Opts.TagOk` and the tags distinct, link
 (`TotalStatement`). Proved as `Main.compile_total_wt`: it follows from
 `TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
 (`Proof.WellTyped.typed_of`, `Proof.WellTyped.scoped_of_wt`),

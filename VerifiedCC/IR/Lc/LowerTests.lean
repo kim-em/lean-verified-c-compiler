@@ -17,7 +17,7 @@ Build-time tests, on C sources parsed and elaborated by the frontend
   the call), structured control flow (`loop`, `block`, `exit`), scopes,
   initialisations;
 * the source predicates: a unit outside the slice or with a
-  function of seven parameters is rejected with its reasons (`Slice`,
+  function of 23 parameters is rejected with its reasons (`Slice`,
   `Bounds`);
 * every program of `tests/intake/accept` satisfies `Typed` and lowers
   to a well-formed unit
@@ -429,11 +429,21 @@ local aggregate having its padding zeroed). -/
 #guard rejections "int f(int n) { switch (n) { int x; case 1: x = 1; return x; } return 0; }" = []
 #guard rejections "int f(int n) { int x = 1; switch (n) { case 1: return x; } return 0; }" = []
 
-/- Seven parameters: rejected by `Bounds`, at the definition and at the
-call; six are accepted. -/
+/- 23 parameters: rejected by `Bounds`, at the definition and at the
+call; 22 are accepted, six in registers and the rest on the stack, as are
+seven. -/
 #guard rejections "int g(int a, int b, int c, int d, int e, int f, int h) { return a; }
-  int k(void) { return g(1, 2, 3, 4, 5, 6, 7); }" = ["bounds.params", "bounds.params"]
+  int k(void) { return g(1, 2, 3, 4, 5, 6, 7); }" = []
 #guard rejections "int g(int a, int b, int c, int d, int e, int f) { return a; }" = []
+#guard rejections "int g(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9,
+  int a10, int a11, int a12, int a13, int a14, int a15, int a16, int a17, int a18, int a19, int a20,
+  int a21) { return a21; }
+  int k(void) { return g(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21); }" = []
+#guard rejections "int g(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9,
+  int a10, int a11, int a12, int a13, int a14, int a15, int a16, int a17, int a18, int a19, int a20,
+  int a21, int a22) { return a22; }
+  int k(void) { return g(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22); }" =
+  ["bounds.params", "bounds.params"]
 
 /-! ### The typing facts `lower` checks (`Typed.check`)
 
@@ -1347,6 +1357,19 @@ theorem typed_callArity :
       Frontend.Typed.callArity (.mk intTy [intTy] false true) #[i0],
       Frontend.Typed.callArity (.mk intTy [intTy] false true) #[i0, i0]) =
     (false, true, true, false, true, false) := by
+  decide +kernel
+
+/-- `Typed.callArity` counts a variadic call's arguments per register
+class: 22 `int`s and eight named `double`s pass, a ninth `double` or a
+23rd `int` does not. -/
+theorem typed_callArity_per_class :
+    let i0 : Ast.Expr := .mk (.intConst 0) intTy .rvalue { file := "t.c", line := 1, col := 1 }
+    let dQ : Ast.QualType := .mk (.float .double) {} none
+    let d0 : Ast.Expr := .mk (.intConst 0) dQ .rvalue { file := "t.c", line := 1, col := 1 }
+    (Frontend.Typed.callArity (.mk intTy (List.replicate 8 dQ) true true) (Array.replicate 8 d0 ++ Array.replicate 22 i0),
+      Frontend.Typed.callArity (.mk intTy (List.replicate 9 dQ) true true) (Array.replicate 9 d0),
+      Frontend.Typed.callArity (.mk intTy [dQ] true true) (#[d0] ++ Array.replicate 23 i0)) =
+    (true, false, false) := by
   decide +kernel
 
 theorem typed_funType_proto :

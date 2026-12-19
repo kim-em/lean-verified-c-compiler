@@ -1472,20 +1472,24 @@ theorem notVariadic_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb :
   · simp [hv, hb, reject_ne] at h'
 
 /-- **The trailing arguments of a checked variadic call** (`Slice.checkVaArgs`):
-at most `Slice.maxCallArgs` arguments in all, the trailing ones of slice
-types. -/
+at most `Slice.maxCallArgs` arguments of class INTEGER and
+`Slice.maxSseArgs` of class SSE, the trailing ones of slice types. -/
 theorem checkVaArgs_parts {loc : SrcPos} {name : String} {fty : FunType} {args : Array Expr}
     (h : (Slice.checkVaArgs loc name fty args).rejections.isEmpty = true) (hv : fty.variadic = true) :
-    args.size ≤ Slice.maxCallArgs ∧
+    (Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
+      Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs) ∧
       ∀ a ∈ args.toList.drop fty.params.length, Typed.sigTyOk a.ty = true := by
   unfold Slice.checkVaArgs at h
   rw [if_pos hv] at h
   simp only [rej_append, isEmpty_append] at h
-  obtain ⟨h1, h2⟩ := h
-  refine ⟨?_, fun a ha => ?_⟩
+  obtain ⟨⟨h1, h1'⟩, h2⟩ := h
+  refine ⟨⟨?_, ?_⟩, fun a ha => ?_⟩
   · split at h1
     · assumption
     · simp [reject_ne] at h1
+  · split at h1'
+    · assumption
+    · simp [reject_ne] at h1'
   · exact checkTy_sig ((Lower.SliceCheck.foldl_empty _
       (fun a => (Slice.checkTy loc s!"a variadic argument of '{name}'" a.ty).rejections)
       (fun acc a => rfl) _ _ h2).2 a ha)
@@ -1800,11 +1804,13 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
       exact (iha a h hwa' (hsa a h)).1 (hac a h).1
     refine Res.rv hcat ?_ hv
     -- What both kinds of callee give: the call's type has a signature of
-    -- the slice, and its trailing arguments, if any, slice types holding
-    -- no pointer to a function, at most `maxCallArgs` in all.
+    -- the slice, and its trailing arguments, if any, slice types (a
+    -- pointer to a function among them, fn-ptr F3b-i), at most
+    -- `maxCallArgs` of class INTEGER and `maxSseArgs` of class SSE.
     have hcommon : ∀ {nm : String}, (Slice.checkFunType loc nm fty).rejections.isEmpty = true →
         (∀ a ∈ args.toList.drop fty.params.length, Typed.sigTyOk a.ty = true) →
-        (fty.variadic = true → args.size ≤ Slice.maxCallArgs) →
+        (fty.variadic = true → Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
+          Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs) →
         Typed.funTypeOk (Slice.callType fty args) = true ∧ Typed.retMatches fty ty = true ∧
           Typed.callArity fty args = true ∧ Typed.argList X args.toList (Slice.callType fty args).params = true := by
       intro nm hft htr hmax
@@ -1841,7 +1847,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
         refine ⟨hlen, ?_⟩
         cases hvf : fty.variadic
         · exact .inl rfl
-        · exact .inr (hlen ▸ hmax hvf)
+        · exact .inr (hmax hvf)
       · have hz : ∀ ap ∈ (args.toList.take fty.params.length).zip fty.params,
             ap.1.ty.ty.erase = ap.2.ty.nonAtomic.erase := by
           intro ap h

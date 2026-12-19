@@ -80,7 +80,7 @@ FEATURES = {
     "bitwise": (True, "& | ^ ~ on int"),
     "shift": (True, "<< and >> on int (guarded or masked operands)"),
     "rawarith": (True, "+ - * / % applied directly to range-limited operands"),
-    "manyargs": (False, "functions and calls with more than six arguments (outside the slice's Bounds, [bounds.params])"),
+    "manyargs": (False, "functions and calls with more than six arguments, some on the stack (in the slice since stack parameters)"),
     "static": (True, "static functions and globals (internal linkage)"),
     "nested": (True, "declarations in nested blocks"),
     "arrays": (True, "one-dimensional int arrays, indexing and pointer + int"),

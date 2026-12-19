@@ -760,6 +760,26 @@ root = "scripts/tracker/classics"
 srcs = ["rgb.c"]
 link = true
 run = true
+
+[[program]]
+name = "words"
+title = "A word checksum through byte pointers (a byte pointer back to a word pointer)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["words.c"]
+link = true
+run = true
+
+[[program]]
+name = "records"
+title = "A record checksum through byte pointers (a byte pointer back to a structure pointer)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["records.c"]
+link = true
+run = true
 witness = "bounds"
 
 [[program]]

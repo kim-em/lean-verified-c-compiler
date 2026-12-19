@@ -1935,8 +1935,8 @@ reserves both; an `__asm__` label is outside C17), and two entities of
 the unit with one symbol. `Bounds` rejects an object of the unit of
 `2 ^ 62` bytes or more, by type or by initialiser. Unused declarations
 are no symbols or objects of the unit and are not checked. The slice
-rejects every static function without a body, whatever its `definition`
-field says.
+rejects every used static function without a body (one in `C.usedSyms`
+of the checked unit), whatever its `definition` field says.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -1958,6 +1958,8 @@ field says.
 | `bounds1-init` | Frontend/Bounds | checkGlobal: initialiser length not bounded | IntakeTests `bounds_init_rejected` | not measured |
 | `bounds1-kept` | Frontend/Bounds | checkGlobal: unused declarations bounded | IntakeTests `bounds_unused_decl_accepted` | not measured |
 | `bounds1-used-decl` | Frontend/Bounds | check: a used declaration never called is not bounded | IntakeTests `bounds_used_decl_rejected` | not measured |
+| `bounds-params-up` | Frontend/Bounds | maxParams: `Slice.maxCallArgs + 1` (23 parameters accepted) | IntakeTests `bounds_used_decl_rejected` | not measured |
+| `bounds-params-down` | Frontend/Bounds | maxParams: `Slice.maxCallArgs - 1` (22 parameters refused) | IntakeTests `bounds_used_decl22_accepted` | not measured |
 | `s1-nolink-bodyless` | Frontend/Slice | checkStaticDecl: only internal linkage, not no linkage (C17 6.2.2) | IntakeTests `nolink_bodyless_rejected` | not measured |
 
 ## PR 21, round 2: idling during an external call is unconditional
@@ -3464,7 +3466,7 @@ sixth review of PR #142).
 | `m4vb-ownvols-label` | Target/X64/Link | ownVols: entries at labels of no instruction kept | OpenVolTests `own_vols` | not measured |
 | `m4vb-instrlabels-size` | Target/X64/Link | instrLabels: a sized label before an instruction kept | OpenVolTests `own_vols` | not measured |
 | `m4vb-component-vols` | Target/X64/Obj | component: the object's table dropped | OpenVolTests `component_vols` | not measured |
-| `m4vb-outa-read` | Target/X64/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
+| `m4vb-outa-read` | Target/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
 | `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |
 
 ## Linkage attributes and inline-only definitions: symbol resolution (semantics first)
@@ -6089,9 +6091,7 @@ conversions between pointer types of the slice pass the type check
 | `vp-backcast-roundtrip` | Frontend/Slice | checkBackCast: a round trip not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-null` | Frontend/Slice | checkBackCast: a null pointer constant not recognised (`p == (void *)0` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-nullstart-chain` | Frontend/Slice | nullStart: a chain of pointer conversions not followed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-align-off` | Frontend/Slice | checkBackCast: a conversion to a stricter alignment from a pointer other than `void *` accepted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-align-void` | Frontend/Slice | checkBackCast: a conversion from `void *` to a stricter alignment refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-align-equal` | Frontend/Slice | checkBackCast: a conversion from a pointer other than `void *` to an equal alignment refused (`(int *)p` of an `unsigned *p`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-align-restored` | Frontend/Slice | checkBackCast: the scalar size refusal restored (before #755 PR 2: `(int *)(unsigned char *)p` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-lvalue` | Frontend/Slice | directBase: a pointer read from an object not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-call` | Frontend/Slice | directBase: a call's result not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-chain` | Frontend/Slice | directBase: a chain of conversions not followed (`(struct s *)(void *)p` refused) | tests/lean/VoidPtrTests `voidptr_conversions` | not measured |
@@ -7551,6 +7551,28 @@ mutations weekly on the hosted runner, never on the merge path).
 | `typed-isptr-fn` | Frontend/Typed | isPtr: a function pointer is an object pointer (arithmetic and relational comparison on it) | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
 | `typed-ptrptr-fn` | Frontend/Typed | node': a function pointer converts to any type (the destination unchecked, void * included) | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
 | `typed-addrof-fn` | Frontend/Typed | node': &f may be at a pointer to another function type | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
+
+## Parameters and arguments per register class (floats S2b2b, #692, F16)
+
+`Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` count a
+signature's parameters and a variadic call's arguments per register
+class (`Slice.sseTy`: `float` and `double` are SSE): 22 INTEGER (six in
+registers, the rest on the stack) and
+eight SSE parameters, 22 INTEGER and eight SSE arguments. `va-call-bound`'s
+and `va-callarity-bound`'s hunks follow the INTEGER count. Run of
+2026-12-19 (`scripts/mutation_check.py -j 4` on these eight, without
+the artifact cache): see the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `f16-sse-ty` | Frontend/Slice | sseTy: no type is of class SSE | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
+| `f16-bounds-total` | Frontend/Bounds | tooMany: every parameter counts as INTEGER | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
+| `f16-bounds-int` | Frontend/Bounds | tooMany: a 23rd INTEGER parameter passes | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
+| `f16-bounds-sse` | Frontend/Bounds | tooMany: a ninth SSE parameter passes | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
+| `f16-va-total` | Frontend/Slice | checkVaArgs: every argument counts as INTEGER | tests/lean/IntakeTests `variadic_per_class` | not measured |
+| `f16-va-sse` | Frontend/Slice | checkVaArgs: a ninth SSE argument passes | tests/lean/IntakeTests `variadic_per_class` | not measured |
+| `f16-callarity-total` | Frontend/Typed | callArity: every argument counts as INTEGER | IR/Lc/LowerTests `typed_callArity_per_class` | not measured |
+| `f16-callarity-sse` | Frontend/Typed | callArity: a ninth SSE argument passes | IR/Lc/LowerTests `typed_callArity_per_class` | not measured |
 
 ## Literal addresses in static initialisers (strings PR 3)
 

@@ -10,6 +10,10 @@ import VerifiedCC.Proof.Destruct.Names
 /-!
 # The compiled objects link (Theorem 1's link conjunct)
 
+Part of totality: proved for the units `middle` gives, through
+`Main.middleAt_totality`, so only for a schedule where `middleAt_eq`
+holds (today's, empty); issue #770 and docs/design/OPT.md, section 2.4.
+
 `total_of_compiles`: if every accepted unit compiles (`TotalStatement`'s
 first conjunct), then units that compile, with distinct tags, that link
 as C units (`C.Linked.WF`), compile to objects that the model's linker
@@ -809,9 +813,10 @@ theorem Setting.ps_get (hS : Setting units lcs objs bases) {i : Nat} {o : Opts} 
 /-- Unit `i` of the allocated selected units of the link is `mOf o U`:
 the link's selection uses unit `i`'s options' rules (`rulesOf`). -/
 theorem At.ms_get {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
-    ((Select.selUnits (rulesOf (units.map (·.1))) (lcs.map middle)).map prepare)[i]? = some (mOf o U) := by
+    ((Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map prepare)[i]? =
+      some (mOf o U) := by
   have h : rulesOf (units.map (·.1)) i = rulesFor o := by simp [rulesOf, optsOf, List.getElem?_map, hA.unit]
-  rw [ms_get_of hA.lc, h]; rfl
+  rw [ms_get_of hA.lc, h, middleAt_totality]; rfl
 
 theorem Setting.objs_len (hS : Setting units lcs objs bases) : objs.length = lcs.length := by
   have he := emit_of_pipeline hS.pipe
@@ -830,13 +835,13 @@ theorem Setting.at_of_lt (hS : Setting units lcs objs bases) {i : Nat} (hi : i <
   have he := emit_of_pipeline hS.pipe
   obtain ⟨obj, ho, hem⟩ := objs_get _ _ _ he.1 he.2 i _ (ms_get_of hU)
   have hopt : optsOf (units.map (·.1)) i = o := by simp [optsOf, List.getElem?_map, hu]
-  simp only [rulesOf, hopt] at hem
+  simp only [rulesOf, hopt, middleAt_totality] at hem
   obtain ⟨b, hb⟩ : ∃ b, bases[i]? = some b := ⟨_, List.getElem?_eq_getElem (by rw [hS.blen]; exact hi)⟩
   have hmem : lcs[i] ∈ lcs := List.getElem_mem hlc
   have htag : TagOk o.unitTag := hS.tags _ (List.mem_of_getElem? hu)
   refine ⟨o, P, lcs[i], obj, b, hu, hU, hlow, ho, hb, hS.bs i obj b ho hb, hem, ?_, ?_, htag⟩
   · exact Proof.Destruct.prepare_ok (Select.Select.ok_of_cfgOk (middle_ok (hS.pipe.2.2.2.2.1 _ hmem))
-      (hS.pipe.2.2.2.2.2 _ hmem).1)
+      (hS.pipe.2.2.2.2.2 _ (by rw [middles_totality]; exact List.mem_map_of_mem hmem)).1)
   · exact Proof.Destruct.namesOk'_prepare (namesOk'_of hlow htag)
 
 theorem placedComps_get {i : Nat} {obj : Obj} {b : List Nat} (ho : objs[i]? = some obj) (hb : bases[i]? = some b) :
@@ -1110,7 +1115,8 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     rw [hjx.1, hPu] at hP'
     cases hP'
     refine .inl ?_
-    have hri := DataImageProof.refInternal_lit (opt := rulesFor o) hA.low hd
+    have hri := DataImageProof.refInternal_lit (opt := rulesFor o) (o := o) hA.low hd
+    rw [middleAt_totality] at hri
     rw [hjx.2] at hri
     have hlab : refLabel o (mOf o U) s =
         symLabel o (Lower.strGlobal LeanCFrontend.Target.x86_64_linux ((srcL (units.map (·.2))).strs[j]).2).name := by
@@ -1130,7 +1136,9 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     split at hblk
     · exact ⟨hdl, by assumption⟩
     · cases hblk
-  have hri : refInternal (mOf o U) s = _ := DataImageProof.refInternal_eq (opt := rulesFor o) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
+  have hri : refInternal (mOf o U) s = (l != .external) := by
+    have h := DataImageProof.refInternal_eq (opt := rulesFor o) (o := o) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
+    rw [middleAt_totality] at h; exact h
   have hlab : refLabel o (mOf o U) s = symLabel o (Lower.refOf s l) := by simp only [refLabel, hri]; rfl
   by_cases hext : l = .external
   · subst hext
@@ -1142,7 +1150,9 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
   · refine .inl ?_
     rw [hlab]
     have hsl' : (⟨some i, s⟩ : C.Sym) ∈ (srcL (units.map (·.2))).syms := by simpa [C.symOf, hext] using hsl
-    exact defIn_uLabels (DataImageProof.defIn_of hP hA.low hwf hext hsl')
+    have h := DataImageProof.defIn_of (opt := rulesFor o) (o := o) hP hA.low hwf hext hsl'
+    rw [middleAt_totality] at h
+    exact defIn_uLabels h
 
 theorem quals_const {a b : LeanCFrontend.Ast.Quals} (h : (a.cvr == b.cvr) = true) : a.const = b.const := by
   cases a; cases b
@@ -1507,16 +1517,20 @@ theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} :
     obtain ⟨bs, hbs⟩ := mapM_ok_of (l := l) fun a ha => h a (List.mem_cons_of_mem _ ha)
     exact ⟨b :: bs, by simp [List.mapM_cons, hb, hbs, bind, Except.bind, pure, Except.pure]⟩
 
-/-- **The compiled objects link** with any foreign components fit for the
-units, at any placement apart from them. -/
+/-- **The compiled objects link**: units compiled under tags satisfying `Opts.TagOk`, distinct, that link as C units (`C.Linked.WF`), compile
+to objects that link with any foreign components fit for the
+units (`ForeignFor`), at any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
+section, every two pieces `Apart`, each ending at most at `2 ^ 47`). As all of totality, proved only
+for a schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
+section 2.4). -/
 theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
     (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
     (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} (hP : Placed objs bases foreign)
     (hF : ForeignFor units foreign envRet prof) : ∃ L, Link.link (placedComps objs bases ++ foreign) envRet prof = .ok L ∧
       ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units := by
-  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
-    (g := Obj.toObject) hc
+  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
+    (g := Obj.toObject) (mapM_compileObj units ▸ hc)
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
   obtain ⟨hbl, hbs, hhi, hap⟩ := hP
   have hS : Setting units lcs objsO bases :=
@@ -1531,8 +1545,8 @@ theorem defs_of_compile {units : List (Opts × Ast.Program)} {objs : List Object
     (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) :
     ∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
       (d.func = true ↔ n ∈ definedFuns units) := by
-  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
-    (g := Obj.toObject) hc
+  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
+    (g := Obj.toObject) (mapM_compileObj units ▸ hc)
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
   let bases := objsO.map fun o : Obj => o.sections.map fun _ => (0 : Nat)
   have hS : Setting units lcs objsO bases :=
@@ -1559,8 +1573,8 @@ theorem defs_only_of_compile {units : List (Opts × Ast.Program)} {objs : List O
     (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
     (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) :
     ∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units := by
-  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
-    (g := Obj.toObject) hc
+  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
+    (g := Obj.toObject) (mapM_compileObj units ▸ hc)
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
   let bases := objsO.map fun o : Obj => o.sections.map fun _ => (0 : Nat)
   have hS : Setting units lcs objsO bases :=
@@ -1574,8 +1588,14 @@ theorem defs_only_of_compile {units : List (Opts × Ast.Program)} {objs : List O
   have hb : bases[i]? = some (o'.sections.map fun _ => 0) := by simp [bases, List.getElem?_map, hi]
   exact hS.oursOk.defDefined _ (mem_placedComps hi hb) d hd
 
-/-- **Theorem 1 from its first conjunct**: units that each compile, with
-distinct tags, that link as C units, compile to objects that link. -/
+/-- **Theorem 1 from its first conjunct**: units that each compile
+(every accepted unit under options satisfying `Opts.TagOk`),
+with distinct tags satisfying `Opts.TagOk`, that link as C units, compile to objects
+that link with any foreign components fit for them (`ForeignFor`), at
+any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
+section, every two pieces `Apart`, each ending at most at `2 ^ 47`).
+Proved only for a schedule where `middleAt_eq` holds (issue #770,
+docs/design/OPT.md, section 2.4). -/
 theorem total_of_compiles {Accepted : Ast.Program → Prop}
     (h : ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj) :
     TotalStatement compileObj Accepted := by
