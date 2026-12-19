@@ -101,10 +101,11 @@ inductive ToAbiList : Mem → List (Sty × Val) → Mem → List AbiVal → Prop
 
 /-- An ABI value from the environment as a unit value of IR type `t.ty` (as
 `C.OfAbi`): the width must be the type's; an integer is read with the
-type's signedness; a pointer to an object gets its provenance as by an
-integer-to-pointer conversion (`Mem.IntToPtr`, as `C.OfAbi.ptr`), and a
-pointer to a function (`t.fn`) designates the function exposed at that
-address (`Mem.IntToFunPtr`, as `C.OfAbi.funPtr`). The mark `t.fn` means
+type's signedness; a pointer to an object or to `void` gets its
+provenance as by an integer-to-pointer conversion (`Mem.IntToPtr`, as
+`C.OfAbi.ptr`), and a pointer to a function (`t.fn`) designates the
+function exposed at that address if there is one, else the bare address
+(`Mem.IntToFunPtr`, as `C.OfAbi.funPtr`). The mark `t.fn` means
 nothing for the other types. -/
 inductive OfAbi : Mem → AbiTy → AbiVal → Mem → Val → Prop
   | int {m w s fn} {v : BitVec w.n} : OfAbi m ⟨.int w s, fn⟩ (.mk w.n v) m (.int (if s then v.toInt else v.toNat))

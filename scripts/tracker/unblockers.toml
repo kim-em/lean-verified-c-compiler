@@ -151,7 +151,7 @@ order = 21
 plan = "milestones"
 milestone = "4 (language slices)"
 prs = [712, 726]
-issues = []
+issues = [727]
 
 [[unblocker]]
 id = "functions"

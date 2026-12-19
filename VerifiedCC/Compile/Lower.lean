@@ -190,8 +190,8 @@ def retOf (T : Target) (q : QualType) (floats : Bool := false) : LM (Option Sty)
 
 /-- A pointer to a function type, which C accesses at its own chunk
 (`C.Chunk.fnPtr`) and reads from the ABI as the function exposed at the
-address (`C.OfAbi.funPtr`), where a pointer to an object type is read
-as by an integer-to-pointer conversion. Its IR type is `ptr` as for any
+address if there is one (`C.OfAbi.funPtr`), where a pointer to an
+object type or to `void` is read as by an integer-to-pointer conversion. Its IR type is `ptr` as for any
 pointer; its loads and its values from the environment are marked
 (`LoadKind.fnPtr`, `Sig.fnParams`, `Sig.fnRet`). -/
 def isFnPtr : CType → Bool

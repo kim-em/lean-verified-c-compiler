@@ -119,8 +119,20 @@ at the positions where `fnParams` is `true` (by position, `false` past
 its end) and, with `fnRet`, the result. The environment's values of
 those are read as C reads a pointer to a function type
 (`C.OfAbi.funPtr`, `Mem.IntToFunPtr`: the function exposed at exactly
-that address), not as a pointer to an object (`C.OfAbi.ptr`,
-`Mem.IntToPtr`); see `AbiTy`. -/
+that address if there is one, else the bare address, such as the null
+pointer), not as a pointer to an object or to `void` (`C.OfAbi.ptr`,
+`Mem.IntToPtr`); see `AbiTy`.
+
+Signatures are compared literally (`Lc.ExtSigOK`, the internal calls'
+checks), so two signatures that differ only in marks that mean nothing
+(a `false` past the end of `fnParams`, a mark on a type other than
+`ptr`, `fnRet` with no pointer result) are different signatures, and a
+call between them is undefined in the IR. The IR is stricter there than
+C, never laxer. Lowering emits one canonical form (`Lower.sigOf?`): a
+mark for every parameter, `true` exactly at the pointers to functions,
+and `fnRet` exactly for such a result. Compatible C types get equal
+marks (`Proof.Common.map_isFnPtr_compatIn`), so the calls it emits
+match. -/
 structure Sig where
   params : List Sty
   ret : Option Sty
@@ -132,10 +144,11 @@ structure Sig where
 chunk (`Mem.Load`); `char`, a read through a character type
 (`Mem.LoadV`, which may pick an indeterminate byte), which the IR type
 alone does not tell apart from a `_Bool`'s; `fnPtr`, a read of a pointer
-to a function type, at C's function-pointer chunk (`Chunk.fnPtr`: bytes
+to a function type, at C's function-pointer chunk (`Chunk.fnPtr`: integer bytes
 that are no whole pointer designate the function exposed at the address
-they spell, `Mem.Decode.fnInts`), which the IR type `ptr` alone does not
-tell apart from a pointer to an object (`Chunk.ptr`). -/
+they spell if there is one, else the bare address, `Mem.Decode.fnInts`;
+with an indeterminate byte they read as `.mixed`, `Mem.Decode.fnIndet`), which the IR type `ptr` alone does not
+tell apart from a pointer to an object or to `void` (`Chunk.ptr`). -/
 inductive LoadKind where
   | plain
   | char

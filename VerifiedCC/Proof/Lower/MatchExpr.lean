@@ -70,7 +70,10 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 /-- **A lowered read is the C read**: the `load` of an lvalue of type `q`
 is marked with the kind of the read (`readKind`: a character read, a read
 of a pointer to a function, or neither), so its step (`IR.LoadAt`) is the
-C semantics' `C.Mem.LoadV` at the chunk of `q`. -/
+C semantics' `C.Mem.LoadV` at the chunk of `q`. Both lemmas start
+from the C chunk `c` (`.fnPtr` for a pointer to a function), so they do
+not show that the `load`'s own chunk (`Cfg.chunkOf .ptr`, `.ptr`) reads
+at `.fnPtr`; `fnChunk` does that (`Lc.SemTests.lc_load_fnPtr`). -/
 theorem loadAt_readKind {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat} {m m' : C.Mem} {p : C.Ptr}
     {b off : Nat} {v : C.Val} (hacc : C.accessOf T q = some (c, al'))
     (h : IR.LoadAt (readKind T q) m c al p b off m' v) : m.LoadV c al p b off m' v := by

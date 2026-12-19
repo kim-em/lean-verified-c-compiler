@@ -1825,8 +1825,10 @@ def strSrc2 : String :=
 #guard (bodyOf strSrc2 "g").map (UnionZero.consts · |>.2) = some [0, 0x6867666564636261, 0, 0x10ffff, 0x1234, 0]
 /-! ### Reads of pointers to functions are marked
 
-Outside the slice for now (`Slice.checkFunType`), so lowered without the
-source predicates (`Lower.unit`). A load of a pointer to a function is
+Outside the slice for now (`Slice.checkFunType` refuses a parameter or
+result that is one, the object type checks a local one, and only direct
+calls are taken), so lowered without the source predicates
+(`Lower.unit`). A load of a pointer to a function is
 marked (`LoadKind.fnPtr`), so that it reads C's chunk (`Chunk.fnPtr`); a
 load of an object pointer is not. A parameter or result that is a
 pointer to a function is marked in the signature (`Sig.fnParams`,
@@ -1852,5 +1854,36 @@ def abiTysAny (src : String) (f : String) : Option (List AbiTy × Option AbiTy) 
 #guard abiTysAny "int (*h(int (*q)(void), int *r))(void) { (void)r; return q; }" "h" =
   some ([⟨.ptr, true⟩, ⟨.ptr, false⟩], some ⟨.ptr, true⟩)
 #guard abiTysAny "int *h(int *r) { return r; }" "h" = some ([⟨.ptr, false⟩], some ⟨.ptr, false⟩)
+
+-- A member read through a typedef and a qualifier, and a parameter of
+-- function type (adjusted to a pointer, C17 6.7.6.3p8), are marked too.
+#guard bodyTagsAny "typedef int F(void); struct S { F *const cb; }; int g(struct S *s) { return s->cb(); }" "g" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrAdd 1", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value",
+    "end"]
+#guard bodyTagsAny "typedef int F(void); int g(F cb) { return cb(); }" "g" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value", "end"]
+#guard abiTysAny "typedef int F(void); int g(F cb) { return cb(); }" "g" = some ([⟨.ptr, true⟩], some ⟨.cint, false⟩)
+
+/-- The signatures of the calls of a statement. -/
+def callSigs : Lc.Stmt → List Sig
+  | .instr (.call _ _ sig _) => [sig]
+  | .seq a b | .ite _ a b => callSigs a ++ callSigs b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => callSigs b
+  | _ => []
+
+/-- The declared signatures of `d` and the signatures of the calls in
+function `f`, lowered without the source predicates. -/
+def extSigsAny (src : String) (d f : String) : Option (List Sig × List Sig) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p with
+    | .ok u => (u.funcs.find? (·.name.name == f)).map fun fn =>
+        ((u.decls.filter (·.name.name == d)).map (·.sig), callSigs fn.body)
+    | .error _ => none
+
+-- An external function's declaration and its call carry the same marks.
+#guard extSigsAny "typedef int (*FP)(void); FP pick(FP, int *); FP g(FP f, int *p) { return pick(f, p); }" "pick" "g" =
+  let s : Sig := { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, false], fnRet := true }
+  some ([s], [s])
 
 end VerifiedCC.IR.Lc.LowerTests
