@@ -1137,8 +1137,8 @@ names another, and that PR may refine, merge or replace them.
   export. So ownership is per call. The footprint's stack is, for each
   active call into our units, the range from that call's top down to
   its live frames' lowest point: the current stack pointer while it
-  runs, and the call out's witness (`rsp + 8 + Open.argWindow`, below) while it is
-  suspended. Space that a completed internal helper used below that
+  runs, and the call out's witness (`rsp + 8 + Open.argWindow`, cut at
+  the stack's top, below) while it is suspended. Space that a completed internal helper used below that
   point is dead and is not ours. A foreign callee may put a buffer
   there and pass it to a callback. While a nested call runs, the
   outer call's live frames are suspended but stay ours: the environment
@@ -1165,7 +1165,11 @@ names another, and that PR may refine, merge or replace them.
   The restriction covers the whole announced range, not only the
   object the announcement names: no `const`- or `volatile`-qualified
   subobject may lie anywhere in it. It is a premise on the concrete
-  caller, in docs/TRUST.md, not a source-level `envBad` case.
+  caller, in docs/TRUST.md, not a source-level `envBad` case. (Superseded
+  by #645's Q2: a breach of a caller-side premise is the environment's
+  violation, `envBad`, including a qualified subobject in the range under
+  C17 6.7.3p6; PR C records how. The rest of this paragraph is the
+  earlier reasoning.)
   `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
   writable block for an `int` and a `volatile int` with the same
   address, size and bytes, so the source events cannot tell them
@@ -1213,9 +1217,9 @@ names another, and that PR may refine, merge or replace them.
   `Mem.envView`, and a contract may tell two such addresses apart, as
   it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
-  call's `rsp + 8 + Open.argWindow`, the end of its argument window
+  call's `min (rsp + 8 + Open.argWindow) top`, the end of its argument window
   (since stack arguments, `Open.envBound`: the environment may change
-  the 128 bytes above the return slot, where our suspended frame keeps
+  at most 128 bytes above the return slot, ending before the stack top, where our suspended frame keeps
   only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
   free stack for a callback's return slot still ends at its `rsp + 8`, the end of its return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the
@@ -1223,7 +1227,7 @@ names another, and that PR may refine, merge or replace them.
   reuse it for a callback's return address, an ordinary call and not
   the tail-jump case. The ownership check, that an announcement lies
   outside the witnessed ranges, reads the witness. The source semantics
-  admits any witness in the stack, and the simulation fixes it to the
+  admits any witness (PR C may confine it to the stack), and the simulation fixes it to the
   machine's, as it fixes other compiler-chosen addresses. Two runs with
   the same trace and witness give the environment the same freedom,
   and the contracts see the same log whatever the witness. The machine
@@ -1240,6 +1244,17 @@ names another, and that PR may refine, merge or replace them.
   behaviour. With matching witnesses, lifetimes and memory permissions
   agree in both directions. This is part of the proposed shape for
   Kim, not settled text.
+  Since #645's PR B the events carry the witness: a call out's is
+  `C.Event.extCall`'s `sp`, a call in's `C.Event.callIn`'s `top`.
+  `Abi.AbiMatch` fixes them to the machine's (`Abi.outWitness`, the
+  argument window's end cut at the top as `Open.envBound` is, and
+  `Abi.inWitness`, the callee's `rsp + 8`), the source's steps admit any
+  witness, and every rule that consults a contract gives it the erased
+  events (`C.Event.erase`, `C.Event.eraseLog`, in `C.ContractOK` and at
+  each `pre`, `allowed` and `trap`). Apart from `Abi.AbiMatch`, no
+  source step or memory-ownership check reads the witness yet: the
+  environment's area that depends on the state, the footprint, the
+  caller-side premises and the simulation over them are PR C.
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from

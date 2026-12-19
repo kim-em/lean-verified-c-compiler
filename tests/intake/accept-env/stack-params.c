@@ -17,7 +17,8 @@ long env_drive(long seed) {
   long y = seed * 7, z = -seed;
   long r = mix14(9, 8, 7, 6, 5, 4, -128, 1, 2, seed, 200, 300, 5u, &y);
   r = r * 31 + mix14(1, 1, 1, 1, 1, 1, 127, 2, -3, -seed, 0, -1, 0xffffffffu, &z);
-  /* All 22 slots, the last one (shifted by 21) the seed's, so the 22nd
-     parameter decides the result's top bits. */
-  return r ^ (long)many22(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, (unsigned long)seed << 40);
+  /* All 22 slots: parameter k + 1 (k < 21) is 1, so it alone sets bit k
+     of many22's result (a zero there clears it), and the last one
+     (shifted by 21) is the seed's, deciding the result's top bits. */
+  return r ^ (long)many22(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, (unsigned long)seed << 40);
 }

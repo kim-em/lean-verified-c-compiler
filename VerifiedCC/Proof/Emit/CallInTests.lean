@@ -171,4 +171,79 @@ theorem inArgs_pay_val :
     (inArgs seven sevenFl payEntry 0x100C)[6]? = some (.mk 32 0x04030201) := by
   rw [inArgs_pay]; rfl
 
+/-! ### An aligned call in at the bound
+
+A call in has `rsp + 8` 16-byte aligned, so take `%rsp = 0x1008`: the
+stack slots are at `0x1010` and `0x1018`, and an eighth, 64-bit argument
+(zero-based index 7, the second slot) ends at `0x1020`, a 16-byte-aligned
+`top`. It is passed when `top` is `0x1020` and `unread` when `top` is
+`0x1018`, the slot wholly past it; and an argument list with that
+`unread` fits no parameters, so the source goes to `envWrong`
+(`argsFit_unread`), as `emitSim_callIn` takes it before the frame. -/
+
+/-- Bytes 1 to 16 at `[0x1010, 0x1020)`. -/
+def pay2 : DataMem := fill (fun b => BitVec.ofNat 8 (b - 0x100F)) ∅ 0x1010 16
+
+def alignedEntry : MachineData := { regs := { rsp := 0x1008 }, dmem := pay2 }
+
+theorem byte_pay2 (a : Nat) :
+    X64.byte pay2 a = if 0x1010 ≤ a ∧ a < 0x1010 + 16 then some (BitVec.ofNat 8 (a - 0x100F)) else none := by
+  unfold pay2; rw [byte_fill _ _ _ _ (by omega)]
+  have : X64.byte (∅ : DataMem) a = none := by unfold X64.byte; split <;> simp
+  rw [this]
+
+theorem memBytes_pay2 : Abi.memBytes pay2 0x1018 8 = some [9, 10, 11, 12, 13, 14, 15, 16] := by
+  rw [Abi.memBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_pay2]
+  decide
+
+theorem ofBytes_pay2 : Mx.ofBytes [9, 10, 11, 12, 13, 14, 15, 16] = 0x100F0E0D0C0B0A09 := by decide
+
+/-- The second slot's 64-bit value, ending exactly at `top`. -/
+theorem stackIn_aligned_at_top : stackIn alignedEntry 0x1020 .b64 1 = some 0x100F0E0D0C0B0A09 := by
+  show (if 0x1018 + 8 ≤ 0x1020 then (Abi.memBytes pay2 0x1018 8).map Mx.ofBytes else none) = _
+  rw [memBytes_pay2, ← ofBytes_pay2]; rfl
+
+/-- The same slot with `top` at its start: not readable, though mapped. -/
+theorem stackIn_aligned_past_top : stackIn alignedEntry 0x1018 .b64 1 = none := by
+  show (if 0x1018 + 8 ≤ 0x1018 then (Abi.memBytes pay2 0x1018 8).map Mx.ofBytes else none) = _
+  rfl
+
+/-- Eight 64-bit INTEGER parameters. -/
+def eight : List (Bits × Mx.VReg) := (List.range 8).map fun i => (.b64, ⟨i⟩)
+
+def eightFl : List Bool := List.replicate 8 false
+
+theorem inArgs_aligned_at_top' :
+    (inArgs eight eightFl alignedEntry 0x1020)[7]? =
+      some (.mk Bits.b64.n ((0x100F0E0D0C0B0A09 : BitVec 64).setWidth Bits.b64.n)) := by
+  have h : inVal eightFl alignedEntry 0x1020 7 .b64 = some 0x100F0E0D0C0B0A09 := by
+    rw [inVal_stack (k := 1) (by decide) (by decide)]; exact stackIn_aligned_at_top
+  rw [inArgs_getElem?, show eight[7]? = some (.b64, ⟨7⟩) from rfl, show eightFl[7]? = some false from rfl]
+  simp only [Option.bind_some, Option.map_some, h]; rfl
+
+theorem inArgs_aligned_at_top :
+    (inArgs eight eightFl alignedEntry 0x1020)[7]? = some (.mk 64 0x100F0E0D0C0B0A09) := by
+  rw [inArgs_aligned_at_top']; rfl
+
+theorem inArgs_aligned_past_top :
+    (inArgs eight eightFl alignedEntry 0x1018)[7]? = some (.unread false Bits.b64.n) := by
+  have h : inVal eightFl alignedEntry 0x1018 7 .b64 = none := by
+    rw [inVal_stack (k := 1) (by decide) (by decide)]; exact stackIn_aligned_past_top
+  rw [inArgs_getElem?, show eight[7]? = some (.b64, ⟨7⟩) from rfl, show eightFl[7]? = some false from rfl]
+  simp only [Option.bind_some, Option.map_some, h]
+
+/-- The verdict: with the eighth argument `unread`, the arguments fit no
+parameter list, whatever the floating classes (`Mx.argsFit` false, the
+`envWrong` disjunct of `Mx.EnvWrong`). -/
+theorem argsFit_aligned_past_top (fl : List Bool) :
+    Mx.argsFit eight fl (inArgs eight eightFl alignedEntry 0x1018) = false := by
+  cases hf : Mx.argsFit eight fl (inArgs eight eightFl alignedEntry 0x1018) with
+  | false => rfl
+  | true =>
+    have hm : C.AbiVal.unread false Bits.b64.n ∈ inArgs eight eightFl alignedEntry 0x1018 :=
+      List.mem_of_getElem? inArgs_aligned_past_top
+    have := argsFit_unread hf _ hm
+    simp [C.AbiVal.isUnread] at this
+
 end VerifiedCC.Proof.Emit.CallInTests

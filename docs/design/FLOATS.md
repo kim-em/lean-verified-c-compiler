@@ -774,11 +774,14 @@ where the classifier does (docs/design/ABI-MATCH.md):
   and INTEGER parameters as since #755, six in registers and the rest,
   up to 16, on the stack, so that a signature the intake admits today
   stays admitted. This signature predicate (`AbiSig.fitsSig`, planned)
-  is not the foreign boundary's register predicate (`fitsRegs`, applied
-  to the `Mx` signature with its register classes), which bounds only
-  the register parameters of a foreign callee, whose arity gate stays
-  at six INTEGER until abi-match PR C3; a seven-`long` internal
-  signature passes the first and fails the second. The outgoing-call check
+  is not the foreign boundary's check, which is count-based: the
+  driver's `ImageCheck.ForeignFn` counts a foreign callee's INTEGER and
+  SSE parameters, and the link refuses more than six INTEGER
+  (`ForeignFn.arity`, `LinkError.arity`, until abi-match PR C3) and the
+  image more than eight SSE (`ImageCheck.sseProblems`); the register
+  predicate `AbiSig.fitsRegs` planned for it was removed by decision
+  50's PR C2c (below). A seven-`long` internal signature passes the
+  first and fails the second. The outgoing-call check
   (`callArgsOk`) keeps the stack: at most 6 + 16 INTEGER arguments, the
   ones after the sixth on the stack (`Emit.maxArgs`), and at most 8 SSE
   arguments, all in registers (SSE stack arguments are out of scope).
@@ -803,9 +806,12 @@ where the classifier does (docs/design/ABI-MATCH.md):
   in all), called from the same unit, which the signature check admits
   and a total count of 22 refuses (a foreign prototype with 22 INTEGER
   parameters would be refused by the foreign arity gate either way); and
-  a call out to a foreign variadic prototype that satisfies that gate,
-  with 22 INTEGER arguments plus a `double` (23 in all), which tests the
-  outgoing-call check alone, since the prototype's fixed signature
+  a call out through a foreign variadic prototype that satisfies that
+  gate, `int v(double, ...)`, with the `double` named first and 22
+  trailing INTEGER arguments (23 in all; a trailing `double` would be
+  refused as a trailing floating argument, and the fixed parameter's
+  conversion is not the trailing promotion, C17 6.5.2.2p7), which tests
+  the outgoing-call check alone, since the prototype's fixed signature
   passes a total count too. All are compiled through the intake before
   their ABI is checked. A mutation that reverts either check to the
   total count is killed by them. These end-to-end tests need floating
@@ -1550,10 +1556,14 @@ definition, a declaration that is used, or a call's type
 (`Bounds.tooMany`), so seven `double` parameters pass the count and a
 ninth is refused. A definition with seven `double` parameters that
 passes the count is refused until S3 by the intake's type check
-(`Slice.checkTy`, `slice.type`), which `lower` runs, unless the lowering
-flag is on; with the flag on it lowers, and the floating CFG is refused
-downstream by the pipeline's `checkLinearised` (the selection's
-`ShapeExtra`, whose `FuncExtra` includes `Select.funcFltFree`).
+(`Slice.checkTy`, `slice.type`), which the shipped pipeline's `lower`
+runs (it takes no flag). It lowers through the separate `lowerAt true`.
+If the pipeline called `lowerAt true` with nothing else changed, the
+next gate, `checkLowered`, would refuse it first, since it runs
+`Frontend.Typed.check` at the flag off; only a floating CFG that reached
+`checkLinearised` would be refused there (the selection's `ShapeExtra`,
+whose `FuncExtra` includes `Select.funcFltFree`). The pin flip must move
+all three.
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on

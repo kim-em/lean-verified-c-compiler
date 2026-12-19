@@ -15,12 +15,17 @@ import VerifiedCC.Proof.Emit.SimEnv
   to the loader assumption), and faults there: every path of the open
   process reaches its permitted `fault`.
 * **`callIn`** (`emitSim_callIn`): the environment's memory is mirrored
-  (`envMirror`; a contract violation is the source's `envBad`), then the
-  source calls in at the same stack pointer (`rsp + 8`), the parameters
-  holding the argument registers zero-extended (`entryRegs`) and every
-  other register its home's bytes, matching at the function's label
-  (`EntryAt`, with the environment's frame `Rest.env`), or, when the frame
-  does not fit, faults (`callInFault`, matched by `PFault`). What it
+  (`envMirror`; a contract violation is the source's `envBad`). The
+  event's arguments are `inArgs`: the argument registers, then each
+  stack slot's value bytes (`[rsp + 8 + 8 j]`) where readable, else
+  `unread`. An `unread` argument fits no parameter list
+  (`argsFit_unread`), so the source takes `envWrong` (`Mx.EnvWrong`),
+  whether or not the frame fits. Otherwise the source calls in at the
+  same stack pointer (`rsp + 8`), the parameters holding the argument
+  registers zero-extended and the stack values (`entryRegs` of `inXs`)
+  and every other register its home's bytes, matching at the function's
+  label (`EntryAt`, with the environment's frame `Rest.env`), or, when
+  the frame does not fit, faults (`callInFault`, matched by `PFault`). What it
   assumes of the link, the interface and `Mx.Ok` is `EntryIface`; it also
   takes `SlotsNodup`, `EnvAgree`, `WaitFrames` and `ShapeStep` (the
   memory after the environment's turn has the stack's shape).
@@ -455,8 +460,11 @@ def inArgs (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top
     | some x => Mx.abiOf b p.1 (x.setWidth p.1.n)
     | none => .unread b p.1.n
 
-/-- The 64-bit values a call in passes to parameters `ps` (`inVal`;
-zero for an unreadable slot). -/
+/-- The 64-bit values of a call in to parameters `ps` (`inVal`), with
+zero as a placeholder for an unreadable slot, which the call does not
+pass: there the event has `unread` (`inArgs`) and the simulation takes
+`envWrong` before any entry is built. Only when every slot is readable
+are these the entry's values (`inArgs_eq`). -/
 def inXs (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top : Nat) : List (BitVec 64) :=
   ps.zipIdx.map fun (p, i) => (inVal fl d top i p.1).getD 0
 
@@ -816,27 +824,27 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   cases hfind : Mx.findByAddr E.P E.FL pc.toBitVec.toNat with
   | none =>
     have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
-        [.callIn pc.toBitVec.toNat [] ops] :=
-      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp)⟩
+        [.callIn pc.toBitVec.toNat [] ops (Abi.inWitness d')] :=
+      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp), rfl⟩
     obtain ⟨-, hgood | hbad⟩ := hmir
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-        (Mx.Step.envBad (ev := .callIn _ [] ops) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
+        (Mx.Step.envBad (ev := .callIn _ [] ops _) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-        (Mx.Step.envBad (ev := .callIn _ [] ops) ⟨.inl hfind, .inl hbad⟩), trivial⟩
+        (Mx.Step.envBad (ev := .callIn _ [] ops _) ⟨.inl hfind, .inl hbad⟩), trivial⟩
   | some p =>
   obtain ⟨u, fn⟩ := p
   obtain ⟨un, hu, hfm, hpcE⟩ := hEI.entry pc u fn hfind
   have hpl := hEI.pfltLen u un fn hu hfm
   have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
-      [.callIn pc.toBitVec.toNat (inArgs fn.params fn.pflt d' (Open.bound E.I ctl)) ops] :=
+      [.callIn pc.toBitVec.toNat (inArgs fn.params fn.pflt d' (Open.bound E.I ctl)) ops (Abi.inWitness d')] :=
     Abi.EvMatch.one ⟨rfl, rfl, argsInAt_inArgs fn.params fn.pflt d' _ (hEI.regsFit u un fn hu hfm) hpl
-      (sse_param_width (hEI.sig u un fn hu hfm))⟩
+      (sse_param_width (hEI.sig u un fn hu hfm)), rfl⟩
   have hshape := argsShape_inArgs fn.params fn.pflt d' (Open.bound E.I ctl) hpl
   obtain ⟨hheap, hgood | hbad⟩ := hmir
   case inr =>
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inl hbad⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inl hbad⟩),
       trivial⟩
   -- a stack argument the environment did not pass: the source goes wrong
   by_cases hall : ∀ i p, fn.params[i]? = some p → (inVal fn.pflt d' (Open.bound E.I ctl) i p.1).isSome
@@ -857,7 +865,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
           cases this
     obtain ⟨m', hresp, -⟩ := hgood
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inr (.inr ⟨u, fn, m', hfind, hresp, hfalse⟩)⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inr (.inr ⟨u, fn, m', hfind, hresp, hfalse⟩)⟩),
       trivial⟩
   have hin := inArgs_eq hall
   rw [hin] at hlbl

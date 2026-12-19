@@ -390,10 +390,12 @@ call left at `[rsp + 8 + 8 j]` on entry, `[rsp + size + 8 j]` once the
 frame is grown, `j` counting the INTEGER stack parameters only
 (`stackParams`). A stack parameter is read at its own width, not the
 slot's eight bytes: the caller need not have the padding mapped
-(`Abi.Readable`). `rcx` and `rax` are argument and scratch registers,
-holding no virtual register (`allocatable`), and the register parameters
-are in their homes before the first stack one is read; no vector
-register is written after the SSE ones are read. -/
+(`Abi.Readable`). The stack moves use `rcx` and `rax` as scratch
+registers, holding no virtual register (`allocatable`): `rax` carries no
+parameter, and `rcx`'s incoming value (the fourth INTEGER parameter) is
+already in its home, since the register parameters are in their homes
+before the first stack one is read; no vector register is written after
+the SSE ones are read. -/
 def prologue (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) : Code :=
   grow (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => stRsp (c.fr.rspOff o) r) ++
