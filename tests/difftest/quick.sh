@@ -36,39 +36,23 @@ pass() { echo "PASS difftest: $1"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted log would be lost.
 fail() { fails=$((fails+1)); printf 'FAIL difftest: %s\n' "${1//$'\n'/ }"; }
-# corpus_reasons LOG: why a corpus run failed, from its log: the first
-# three failing cases (FAIL file ...) and harness errors (difftest: ...,
-# each with the lines that continue it: a verifier's or a compiler's
-# diagnostics), the number of further ones, and the run's summary, kept
-# whatever the count; without the informational lines every run prints
-# (the exclusions of tests/MANIFEST, the slice check used, the candidate
-# count, the uninitialised-read guard's absence). The last Python
-# exception line is kept too, wherever it falls (stdout is buffered, so
-# a traceback can come before the case lines). A log with none of these
-# gives its last other line, or says it has none; a log that cannot be
-# read says so. A traceback's frames are not taken as the continuation
-# of a case (its exception line is kept). Callers add the run's exit
-# status, which a killed run's log may not show.
-corpus_reasons() {
-  [ -r "$1" ] || { echo "the corpus log $1 cannot be read"; return; }
-  awk '
-    /^difftest: (corpus: excluded by tests\/MANIFEST: |slice check: |corpus: [0-9]+ candidate files; |corpus: no compiler with -ftrivial-auto-var-init here)/ { cont = 0; next }
-    /^difftest: corpus: .* tested, [0-9]+ failing/ { summ = $0; cont = 0; next }
-    /^(FAIL|difftest: )/ { n++; cont = (n <= 3); extra = 0; if (cont) out = out (out == "" ? "" : "\n") $0; next }
-    /^Traceback \(most recent call last\):$/ { tb = 1; cont = 0; next }
-    tb && /^[ \t]/ { next }
-    /^([A-Za-z_][A-Za-z0-9_.]*)?(Error|Exception|Interrupt|Exit|StopIteration)(: |$)/ { exc = $0; cont = 0; tb = 0; next }
-    /^(PASS|SKIP|NOTE|#) / { cont = 0; next }
-    cont && extra < 4 && NF { out = out " " $0; extra++; next }
-    NF { last = $0 }
-    END {
-      if (n > 3) out = out "\n(and " n - 3 " more)"
-      if (summ != "") out = out (out == "" ? "" : "\n") summ
-      if (exc != "") out = out (out == "" ? "" : "\n") exc
-      if (out == "") out = (last == "" ? "the log has only informational lines, or none" : "no failure or summary line; the log ends: " last)
-      print out
-    }' "$1"
+# log_reasons LOG [DROP]: a failed step's log for its FAIL line: every
+# non-empty line, in order, joined by " | ", but those matching the
+# extended regular expression DROP; past 1400 characters it is cut, and
+# says so and where the whole log is (the daily run keys a failure by
+# its first 1500: scripts/daily_main.py). No line is chosen or dropped
+# by guessing what it means, so no reason is lost or moved to another.
+# A log that is missing, not a regular file or unreadable says so.
+log_reasons() {
+  local f=$1 drop=${2:-'^$'} t
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then echo "the log $f is missing or cannot be read"; return; fi
+  t=$(grep -vE "$drop" "$f" | grep -v '^[[:space:]]*$' | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
+  if [ "${#t}" -gt 1400 ]; then t="${t:0:1400} ... (cut; the whole log: $f)"; fi
+  printf '%s\n' "${t:-the log $f has no line to report}"
 }
+# The informational line every corpus run prints for each exclusion of
+# tests/MANIFEST, which used to fill the FAIL line, is the one dropped.
+corpus_drop='^difftest: corpus: excluded by tests/MANIFEST: '
 skip() { echo "SKIP difftest: $1"; }
 py() { python3 -I "$@"; }
 # The self-tests assume a two-way comparison (or bring their own stand-in
@@ -573,7 +557,7 @@ elif [ "$cts" = ok ]; then
   corpora+=(--c-testsuite)
   d="$out/c-testsuite-gcc"
   if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'c-testsuite: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
-  else rc=$?; fail "c-testsuite with gcc: $(corpus_reasons "$d.log") (exit status $rc)"; fi
+  else rc=$?; fail "c-testsuite with gcc: $(log_reasons "$d.log" "$corpus_drop") (the step's exit status $rc)"; fi
 else skip "c-testsuite corpus not fetched (bench/fetch.sh c-testsuite)"; fi
 if [ -d "$root/.lake/packages/LeanCFrontend/tests" ]; then
   corpora+=(--frontend)
@@ -584,7 +568,7 @@ if [ -d "$root/.lake/packages/LeanCFrontend/tests" ]; then
   else fail "corpus --frontend with a wrong checksum: $(tail -1 "$out/fe-bad.log")"; fi
   d="$out/frontend-gcc"
   if dt corpus --frontend --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'frontend: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
-  else rc=$?; fail "frontend corpus with gcc: $(corpus_reasons "$d.log") (exit status $rc)"; fi
+  else rc=$?; fail "frontend corpus with gcc: $(log_reasons "$d.log" "$corpus_drop") (the step's exit status $rc)"; fi
 else skip "frontend corpus (lean-c-frontend is not a dependency of this checkout)"; fi
 
 # --- The compiler under test.
@@ -642,6 +626,6 @@ sys.exit(0 if a > 0 else 1)' "$d/summary.json")
   else fail "$cut vs gcc -O0 (+voidptr,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
-  else rc=$?; fail "$cut on the corpora: $(corpus_reasons "$d.log") (exit status $rc)"; fi
+  else rc=$?; fail "$cut on the corpora: $(log_reasons "$d.log" "$corpus_drop") (the step's exit status $rc)"; fi
 fi
 [ "$fails" -eq 0 ]

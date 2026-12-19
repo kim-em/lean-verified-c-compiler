@@ -330,16 +330,19 @@ compile_level() {
   CL_LEVEL=$seen
 }
 
-# ctest_reasons LOG: why ctest failed, from its output: the failed
-# tests' records (N - NAME (Failed), (SEGFAULT), ...) and the count
-# summary (NN% tests passed, ...), else its last three lines (a ctest
-# stopped before either: the test it had started), rather than ctest's
-# closing hints, which name no test.
-ctest_reasons() {
-  local r
-  r=$(grep -E '^[[:space:]]*[0-9]+ - .+ \([^)]+\)$|tests passed, [0-9]+ tests? failed out of [0-9]+' "$1" 2>/dev/null | head -4)
-  [ -n "$r" ] || r=$(grep . "$1" 2>/dev/null | tail -3)
-  printf '%s\n' "${r:-the ctest log $1 is empty or cannot be read}"
+# log_reasons LOG [DROP]: a failed step's log for its FAIL line: every
+# non-empty line, in order, joined by " | ", but those matching the
+# extended regular expression DROP; past 1400 characters it is cut, and
+# says so and where the whole log is (the daily run keys a failure by
+# its first 1500: scripts/daily_main.py). No line is chosen or dropped
+# by guessing what it means, so no reason is lost or moved to another.
+# A log that is missing, not a regular file or unreadable says so.
+log_reasons() {
+  local f=$1 drop=${2:-'^$'} t
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then echo "the log $f is missing or cannot be read"; return; fi
+  t=$(grep -vE "$drop" "$f" | grep -v '^[[:space:]]*$' | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
+  if [ "${#t}" -gt 1400 ]; then t="${t:0:1400} ... (cut; the whole log: $f)"; fi
+  printf '%s\n' "${t:-the log $f has no line to report}"
 }
 
 # clean_failure NAME DIR BUILD-RC [ALLOW]: a failed build is clean: the

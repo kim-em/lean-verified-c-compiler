@@ -15,7 +15,7 @@
 # refusal, a negative probe that never reached the linker, a changed
 # pinned file, a demo that hangs, a cache verified against an overriding
 # manifest, a unit optimisation level that is not recorded or not one,
-# ctest failure text without the failed test,
+# a failed step's log not reported whole and in order,
 # and required parts that do not run. Fast: no build tool runs.
 #
 # OUTDIR must not exist or be an empty real directory (as run.sh's); it
@@ -388,15 +388,25 @@ level_is "a compile with a response file has no level read" "$I" r.c - "response
 inv levels-two; args_rec "$I" 0 -O2 -c ../src/a.c; args_rec "$I" 0 -O1 -c ../src/a.c
 level_is "two compiles of one source at different levels have no level" "$I" a.c - "a.c was compiled at -O1 and at -O2 in"
 
-# --- ctest's failure text names the failed test.
-newdir ctest
-printf '%s\n' "1/1 Test #1: test-mini ........***Failed    0.01 sec" "" "0% tests passed, 1 tests failed out of 1" "" \
-  "Total Test time (real) =   0.02 sec" "" "The following tests FAILED:" "	  1 - test-mini (Failed)" \
-  "Errors while running CTest" "Output from these tests are in: /x/LastTest.log" "Use \"--rerun-failed --output-on-failure\" to re-run the failed cases verbosely." > "$D/ct.log"
-g=$(ctest_reasons "$D/ct.log")
-[ "$g" = "0% tests passed, 1 tests failed out of 1
-	  1 - test-mini (Failed)" ] && ok "ctest_reasons: a failed test's record and the count, not ctest's closing hints" \
-  || bad "ctest_reasons: got: ${g//$'\n'/ | }"
+# --- A failed step's log for its FAIL line (log_reasons).
+newdir logr
+printf '%s\n' "Start 1: test-mini" "1/1 Test #1: test-mini ........***Failed    0.01 sec" "" "0% tests passed, 1 tests failed out of 1" \
+  "The following tests FAILED:" "	  1 - test-mini (Failed)" "Errors while running CTest" > "$D/ct.log"
+g=$(log_reasons "$D/ct.log")
+[ "$g" = "Start 1: test-mini | 1/1 Test #1: test-mini ........***Failed    0.01 sec | 0% tests passed, 1 tests failed out of 1 | The following tests FAILED: | 	  1 - test-mini (Failed) | Errors while running CTest" ] \
+  && ok "log_reasons: every non-empty line, in order, on one line" || bad "log_reasons: got: $g"
+printf '%s\n' "difftest: corpus: excluded by tests/MANIFEST: x.c: no licence" "FAILED: configure" "# build details" "Error: missing toolchain" > "$D/c.log"
+g=$(log_reasons "$D/c.log" '^difftest: corpus: excluded by tests/MANIFEST: ')
+[ "$g" = "FAILED: configure | # build details | Error: missing toolchain" ] \
+  && ok "log_reasons: only the lines DROP matches are left out" || bad "log_reasons: drop: got: $g"
+{ for i in $(seq 1 100); do echo "line $i of a long log, padded to some length"; done; } > "$D/long.log"
+g=$(log_reasons "$D/long.log")
+[[ $g == "line 1 of"* && $g == *" ... (cut; the whole log: $D/long.log)" && ${#g} -lt 1500 ]] \
+  && ok "log_reasons: a long log is cut, and says so and where it is" || bad "log_reasons: long: ${g:0:100}"
+g=$(log_reasons "$D/none.log"); [ "$g" = "the log $D/none.log is missing or cannot be read" ] \
+  && ok "log_reasons: a missing log says so" || bad "log_reasons: missing: $g"
+g=$(log_reasons "$D"); [ "$g" = "the log $D is missing or cannot be read" ] \
+  && ok "log_reasons: a directory is not read as an empty log" || bad "log_reasons: directory: $g"
 
 # --- A pinned file changed by the build.
 # The fixture is a new regular file (cat, never a copy of a link), so the
