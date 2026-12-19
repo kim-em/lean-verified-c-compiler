@@ -1150,34 +1150,25 @@ names another, and that PR may refine, merge or replace them.
   host's frames and buffers, are the environment's, and the environment
   may announce them (`C.EnvOps.alloc`). `Mem.EnvOps.alloc` always
   creates a writable source block, so in the first slice the
-  environment announces only storage its own C program may modify. A
-  caller's `const` automatic object can sit on a writable stack page,
-  which the page-permission premise does not exclude. If it were
-  announced, an export that casts away `const` and stores through the
-  pointer would make a store that C17 6.7.3p7 (N1570's p6) leaves undefined, and the
-  model would allow it. So a caller that announces a `const`-defined
-  object is outside the guarantee's premise, and so is one that
-  announces a `volatile`-defined object in the first slice. If a caller passes
-  `(int *)&x` for a `volatile int x`, the export gets an unqualified
-  writable block, and the access that C17 6.7.3p7 (N1570's p6) leaves undefined (a
-  volatile object through a non-volatile lvalue) would pass unseen,
-  defeating the qualifier checks that docs/design/C17-PROFILE.md plans.
-  The restriction covers the whole announced range, not only the
-  object the announcement names: no `const`- or `volatile`-qualified
-  subobject may lie anywhere in it. It is a premise on the concrete
-  caller, in docs/TRUST.md, not a source-level `envBad` case. (Superseded
-  by #645's Q2: a breach of a caller-side premise is the environment's
-  violation, `envBad`, including a qualified subobject in the range under
-  C17 6.7.3p7 (N1570's p6); PR C records how. The rest of this paragraph is the
-  earlier reasoning.)
-  `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
-  writable block for an `int` and a `volatile int` with the same
-  address, size and bytes, so the source events cannot tell them
-  apart. A source-level violation there would also excuse a
-  continuation after a valid announcement. The premise instead
-  restricts which real executions the guarantee covers. An unqualified
-  `struct S { volatile int v; }` whose `&s.v` reaches an export as an
-  `int *` is excluded with the rest.
+  environment announces only storage its own C program may modify.
+  The R3 premise (docs/TRUST.md, *The environment announces no
+  qualified object*, since PR C2a) states which: while an announcement
+  is live, no byte in its range belongs to an object or subobject whose
+  effective type (C17 6.5p6) is `const`- or `volatile`-qualified (C17
+  6.7.3). For example, a caller's `volatile int x` passed as
+  `(int *)&x` is not announced: the export would get an unqualified
+  writable block, and a read through a non-volatile lvalue, which C17
+  6.7.3p7 leaves undefined, would pass unseen. `EnvOp.alloc` carries
+  no type, so the source events cannot tell a qualified announcement
+  from an unqualified one; the premise restricts which real executions
+  the guarantee covers instead of being a source-level `envBad` case.
+  (#645's Q2 made a breach of a caller-side premise the environment's
+  violation, `envBad`; for qualified objects ruling R3(a) keeps the
+  premise instead. An allocation over a held range, after operations
+  that are each possible, is a bad operation (`EnvBadOps.allocBad`),
+  and the two stack-ownership breaches below need a response of an
+  admissible shape whose operations have an outcome; each is then
+  `envBad`.)
   Carrying source-level qualifiers in the announcement is the later
   alternative, through Kim's review with the D4 text. Once announced,
   a stack buffer is a shared object. It must keep its contents between
@@ -1194,10 +1185,14 @@ names another, and that PR may refine, merge or replace them.
   
   This is not a change to the loading premise alone. One stack address
   can be a library frame's on one call and a caller-owned buffer's on a
-  later one. Today `C.EnvSpec.imageArea` is a fixed address predicate,
-  which `Mem.EnvOps.alloc` tests on every transition: reserving the
+  later one. Before PR C2a, `Mem.EnvOps.alloc` tested the fixed address
+  predicate `C.EnvSpec.imageArea` on every transition: reserving the
   address refuses the later buffer, and leaving it unreserved does not
-  protect the earlier frame. So the draft makes the environment's area
+  protect the earlier frame. Since PR C2a the step rules pass the
+  source's `C.EnvSpec.area log` to the operation rules instead: the
+  image's area together with the stack the calls in progress hold. The
+  linked theorem still asks the `imageArea` component to cover the whole
+  stack. So the draft makes the environment's area
   depend on the state. The open LTS tracks the active calls (each
   one's top and lowest frame) and the live announcements, and `alloc`
   and `Scribble` test that state, not a fixed set. This is a trace
@@ -1266,10 +1261,10 @@ names another, and that PR may refine, merge or replace them.
   `Abi.inWitness`, the callee's `rsp + 8`), the source's steps admit any
   witness, and every rule that consults a contract gives it the erased
   events (`C.Event.erase`, `C.Event.eraseLog`, in `C.ContractOK` and at
-  each `pre`, `allowed` and `trap`). Apart from `Abi.AbiMatch`, no
-  source step or memory-ownership check reads the witness yet: the
-  environment's area that depends on the state, the footprint, the
-  caller-side premises and the simulation over them are PR C.
+  each `pre`, `allowed` and `trap`). Until PR C2a, no source step or
+  memory-ownership check read the witness apart from `Abi.AbiMatch`;
+  PR C2a's reads are below, and the footprint and the simulation over
+  them are PR C2b.
   Besides the `lo` field above, PR C1's only change on the machine
   side is to what the environment may do to memory unlisted: `Open.Scribble` changes the stack below `Open.envBound` only
   outside the live recorded allocations (`Open.FreeStack`), so an
@@ -1278,6 +1273,27 @@ names another, and that PR may refine, merge or replace them.
   announcement can meet it yet; PR C2 permits announcements in the
   caller-owned ranges, under the state-dependent check (a suspended
   frame of ours stays the units' and cannot be announced).
+  PR C2a gives the source that check. `C.activeCalls` reads the calls in
+  progress off the trace's witnesses (a call in's `[lo, top)`; while it
+  waits for a call out with witness `sp`, `[sp, top)`, a narrowing on the
+  ABI-matched witnesses, where `lo ≤ sp`), and
+  the environment's area is the image's and the stack they hold
+  (`C.EnvSpec.area`, which every `EnvOps` and `EnvBadOps` of a step now
+  takes). Two more caller-side breaches are `envBad` (`C.EnvViolation`),
+  each judged in the memory after the response's operations, for a
+  response of an admissible shape (`C.CallInShape`, `C.RetShape`) whose
+  operations have an outcome: a call in after which a live
+  announcement meets `[lo, top)` (`C.Mem.EnvMeets`), and a return from
+  a call out after which one meets `[lo, sp)`, the innermost call's
+  `lo` to the call out's witness, when the innermost call
+  `C.activeCalls` records waits on that call out (`C.RetBreach`; a call
+  out of the closed startup call of `main` has no such range); one below `lo` may stay
+  live, and the response's own `.free` ends one before the check. The
+  good rules take their negation.
+  While the footprint reserves the whole stack these change no matched
+  execution: no announcement can lie in the stack, so the area adds
+  nothing to the image's on the stack and neither breach can hold. They
+  take effect with PR C2b, whose library footprint drops the stack.
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
