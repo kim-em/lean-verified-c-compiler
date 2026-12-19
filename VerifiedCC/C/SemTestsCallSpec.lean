@@ -676,6 +676,41 @@ theorem hMem2_minv {b₁ : Block} (hs : b₁.size = 1) (ha : b₁.align = 1) (hp
 theorem hMem2_target (b₁ : Block) : CallInTarget LH (hMem2 b₁) 64 0 hF hBody :=
   ⟨0, _, "h", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-! ### A call in over a live announcement (#645 PR C2a) -/
+
+/-- A 16-byte buffer the environment announced at `0x7f00`. -/
+def stkBuf : Block :=
+  { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
+    born := 0, died := none, shared := true, owner := .envHeap, volatile := [] }
+
+theorem stkBuf_meets : (hMem2 stkBuf).EnvMeets 0x7000 0x8000 :=
+  ⟨1, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
+
+theorem stkBuf_below : ¬ (hMem2 stkBuf).EnvMeets 0x7000 0x7f00 := by
+  rintro ⟨b, blk, a, hb, -, ho, ha, -, -, h, -⟩
+  rcases hMem2_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · simp [hBlk, blk0] at ho
+  · simp [stkBuf] at ha; omega
+
+/-- **A call in of `h`, callable and permitted, whose stack `[lo, top)`
+meets a live announcement is the environment's violation**, and it does
+not enter `h`; the same call with its top at the buffer's start does. -/
+theorem h_callIn_overlap :
+    Step LH EnvSpec.any [] (.wait [] (hMem2 stkBuf)) (some (.callIn 64 [] [] 0x7000 0x8000)) .envWrong ∧
+      (∀ s, Step LH EnvSpec.any [] (.wait [] (hMem2 stkBuf)) (some (.callIn 64 [] [] 0x7000 0x8000)) s →
+        s = .envWrong) ∧
+      Step LH EnvSpec.any [] (.wait [] (hMem2 stkBuf)) (some (.callIn 64 [] [] 0x7000 0x7f00))
+        (.stmt hBody.body (.endBlock [] .stop) hAct [] (hMem2 stkBuf)) := by
+  refine ⟨.envBad (.inr ⟨_, .nil, .inr ⟨0, hF, hBody, hMem2_target _, by decide, rfl⟩,
+      .inr (.inr (.inr stkBuf_meets))⟩), fun s h => ?_,
+    Step.callIn (bs := []) trivial (hMem2_target _) (by decide) .nil .nil rfl .nil stkBuf_below⟩
+  cases h
+  all_goals try rfl
+  case envPlaceUB => rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he; cases hf
+  case callIn => rename_i hops hbr _; cases hops; exact absurd stkBuf_meets hbr
+  case callInVol => rename_i hops hbr _; cases hops; exact absurd stkBuf_meets hbr
+  case callInUB => rename_i hops hbr _; cases hops; exact absurd stkBuf_meets hbr
+
 /-- Wherever a call in at 64 may start `h`, it calls `h`: `LH` defines
 no other function. -/
 theorem h_symAddr_of {m ops} (ht : ∀ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ → CallInTarget LH m₁ 64 0 hF hBody) :

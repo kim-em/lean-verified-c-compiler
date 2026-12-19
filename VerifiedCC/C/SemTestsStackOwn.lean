@@ -65,6 +65,12 @@ def nestLog : List Event := outLog ++ [.callIn 64 [] [] 0x7000 0x7a00, .extCall 
 theorem callIn_meets_below : (bufMem 0x7f00).EnvMeets 0x7000 0x8000 :=
   ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
 
+/-- Buffers straddling either end meet it too. -/
+theorem callIn_meets_ends :
+    (bufMem 0x6ff8).EnvMeets 0x7000 0x8000 ∧ (bufMem 0x7ff8).EnvMeets 0x7000 0x8000 :=
+  ⟨⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩,
+    ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩⟩
+
 /-- So the call in is the environment's violation. -/
 theorem callIn_meets_envBad :
     EnvViolation L0 .any [] [] (bufMem 0x7f00) (.callIn 64 [] [] 0x7000 0x8000) := by
@@ -95,6 +101,22 @@ theorem callIn_below_lo_ok : ¬ (bufMem 0x6ff0).EnvMeets 0x7000 0x8000 := by
 theorem empty_range_ok : ¬ (bufMem 0x6ff8).EnvMeets 0x7000 0x7000 := by
   rintro ⟨-, -, -, -, -, -, -, h, -⟩
   exact absurd h (by decide)
+
+/-- A memory holding only `blk` (block 0). -/
+def oneMem (blk : Block) : Mem :=
+  { blocks := fun b => if b = 0 then some blk else none,
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- Only the environment's announcements count: a unit's shared object
+in the call's stack, and an empty announcement inside it, meet nothing. -/
+theorem unit_and_empty_ok :
+    ¬ (oneMem { bufBlk 0x7f00 with owner := .unit }).EnvMeets 0x7000 0x8000 ∧
+      ¬ (oneMem { bufBlk 0x7f00 with size := 0 }).EnvMeets 0x7000 0x8000 := by
+  refine ⟨?_, ?_⟩ <;> rintro ⟨b, blk, a, hb, -, ho, -, -, hs, -⟩ <;> by_cases h0 : b = 0
+  · subst h0; simp [oneMem] at hb; subst hb; simp [bufBlk] at ho
+  · simp [oneMem, h0] at hb
+  · subst h0; simp [oneMem] at hb; subst hb; simp [bufBlk] at hs
+  · simp [oneMem, h0] at hb
 
 /-- A buffer that died does not meet the stack either. -/
 theorem callIn_dead_ok : ¬ (Mem.free (bufMem 0x7f00) 0 (bufBlk 0x7f00)).EnvMeets 0x7000 0x8000 := by
@@ -160,6 +182,29 @@ theorem active_returned : activeCalls (outLog ++ [.extRet none [], .retOut none 
 theorem active_after_ret :
     activeCalls (nestLog ++ [.extRet none []]) = [⟨0x7000, 0x7a00, none⟩, ⟨0x7000, 0x8000, some 0x7c00⟩] := rfl
 
+/-- The same return without the buffer's end steps to `envWrong`... -/
+theorem ret_leak_step :
+    Step SemTests.L2 .any outLog (.wait [gFrame] (bufMem 0x7b00)) (some (.extRet (some (.mk 32 0)) [])) .envWrong :=
+  .envBad ret_breach_envBad
+
+/-- ... and the return that ends it (`.free`) resumes the caller: the
+check reads the memory after the return's operations. -/
+theorem ret_free_step :
+    Step SemTests.L2 .any outLog (.wait [gFrame] (bufMem 0x7b00)) (some (.extRet (some (.mk 32 0)) [.free 0x7b00]))
+      (.expr (.val (.int 0) (Footprint.settleCall [])) .discard .stop SemTests.actA []
+        (Mem.free (bufMem 0x7b00) 0 (bufBlk 0x7b00))) := by
+  refine .extRet trivial (.free rfl rfl rfl rfl .nil) (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here ?_
+  show ¬ (Mem.free (bufMem 0x7b00) 0 (bufBlk 0x7b00)).EnvMeets 0x7000 0x7c00
+  rintro ⟨b, blk, a, hb, hal, -⟩
+  by_cases h0 : b = 0
+  · subst h0; simp only [Mem.free, Mem.update, if_pos] at hb; cases hb; simp at hal
+  · simp [Mem.free, Mem.update, bufMem, h0] at hb
+
+/-- When the callback returns out, the outer call waits on with its
+witness. -/
+theorem active_callback_returned :
+    activeCalls (nestLog ++ [.extRet none [], .retOut none fun _ => none]) = [⟨0x7000, 0x8000, some 0x7c00⟩] := rfl
+
 /-! ### (c) An announcement over the frames of a call in progress -/
 
 /-- During the call out, the call holds `[0x7c00, 0x8000)`. -/
@@ -167,10 +212,19 @@ theorem area_frames : EnvSpec.any.area outLog 0x7d00 :=
   .inr ⟨_, List.mem_singleton.2 rfl, by decide, by decide⟩
 
 /-- So an announcement there, during the call out, is the environment's
-violation. -/
+violation, the call out pending. -/
 theorem alloc_frames_envBad :
-    EnvViolation L0 .any outLog [] (bufMem 0x100) (.envStep [.alloc 0x7d00 16]) :=
+    EnvViolation SemTests.L2 .any outLog [gFrame] (bufMem 0x100) (.envStep [.alloc 0x7d00 16]) :=
   .inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames⟩)))
+
+/-- The held stack starts at the witness itself, and the byte below it
+is free. -/
+theorem area_at_witness : EnvSpec.any.area outLog 0x7c00 ∧ ¬ EnvSpec.any.area outLog 0x7bff := by
+  refine ⟨.inr ⟨_, List.mem_singleton.2 rfl, by decide, by decide⟩, ?_⟩
+  rintro (h | ⟨c, hc, hh⟩)
+  · exact h
+  · simp [outLog, inLog, activeCalls, ActiveCall.next] at hc
+    subst hc; simp [ActiveCall.Holds] at hh
 
 /-- With the callback in progress, the outer call still holds its frames,
 and the callback holds its own above its witness. -/

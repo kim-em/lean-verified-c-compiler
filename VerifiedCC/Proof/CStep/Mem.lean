@@ -830,7 +830,8 @@ theorem envOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m m' : Mem
   | output _ ih => exact .output ih
   | input _ ih => exact .input ih
 
-/-- Operations with no allocation are permitted over any area. -/
+/-- Operations with no allocation that are permitted over one area are
+permitted, with the same outcome, over any other. -/
 theorem envOps_noAlloc {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp}
     (h : m.EnvOps A ops m') (hn : ∀ a n, EnvOp.alloc a n ∉ ops) : m.EnvOps A' ops m' := by
   induction h with

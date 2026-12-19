@@ -1170,9 +1170,11 @@ names another, and that PR may refine, merge or replace them.
   `envBad`; for qualified objects ruling R3(a) keeps the premise instead,
   since the events cannot tell a qualified announcement from an
   unqualified one, as below: docs/TRUST.md, *The environment announces no
-  qualified object*, since PR C2a. The allocation over a held range and
-  the two stack-ownership breaches below are `envBad`, given a response
-  of an admissible shape.)
+  qualified object*, since PR C2a. An allocation over a held range,
+  after operations that are each possible, is a bad operation
+  (`EnvBadOps.allocBad`), and the two stack-ownership breaches below
+  need a response of an admissible shape whose operations have an
+  outcome; each is then `envBad`.)
   `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
   writable block for an `int` and a `volatile int` with the same
   address, size and bytes, so the source events cannot tell them
@@ -1276,10 +1278,15 @@ names another, and that PR may refine, merge or replace them.
   ABI-matched witnesses, where `lo ≤ sp`), and
   the environment's area is the image's and the stack they hold
   (`C.EnvSpec.area`, which every `EnvOps` and `EnvBadOps` of a step now
-  takes). Two more caller-side breaches are `envBad` (`C.EnvViolation`):
-  a call in while a live announcement meets `[lo, top)`
-  (`C.Mem.EnvMeets`), and a return from a call out that leaves one
-  below its witness (`C.RetBreach`); the good rules take their negation.
+  takes). Two more caller-side breaches are `envBad` (`C.EnvViolation`),
+  each judged in the memory after the response's operations, for a
+  response of an admissible shape (`C.CallInShape`, `C.RetShape`) whose
+  operations have an outcome: a call in after which a live
+  announcement meets `[lo, top)` (`C.Mem.EnvMeets`), and a return from
+  a call out after which one meets `[lo, sp)`, the innermost call's
+  `lo` to the call out's witness (`C.RetBreach`); one below `lo` may stay
+  live, and the response's own `.free` ends one before the check. The
+  good rules take their negation.
   While the footprint reserves the whole stack these change no matched
   execution: no announcement can lie in the stack, so the area adds
   nothing to the image's on the stack and neither breach can hold. They

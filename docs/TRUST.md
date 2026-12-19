@@ -1416,10 +1416,16 @@ assumes of the other code in the process:
   keeps the witnesses of its events. Since #645's PR C2a the source reads
   the witnesses too: the environment's area is `EnvSpec.imageArea` and
   the stack the calls in progress hold (`C.activeCalls`,
-  `C.EnvSpec.area`), and a call in while a live announcement meets its
-  `[lo, top)` (`C.Mem.EnvMeets`), or a call out's return leaving one below
-  the call out's witness (`C.RetBreach`), is the environment's violation
-  (`envBad`, docs/design/CODE-MODELS.md, section 10). So in a source
+  `C.EnvSpec.area`), and a call in after whose operations a live
+  announcement meets its `[lo, top)` (`C.Mem.EnvMeets`), or a call out's
+  return after whose operations one meets `[lo, sp)`, from the
+  innermost call's `lo` to the call out's witness `sp` (`C.RetBreach`),
+  is the environment's violation (`envBad`, `C.EnvViolation`: for a
+  response of an admissible shape, `C.CallInShape` and `C.RetShape`,
+  whose operations have an outcome; docs/design/CODE-MODELS.md,
+  section 10). An announcement below `lo`, a heap buffer say, may stay
+  live, and a response's own `.free` ends an announcement before the
+  check. So in a source
   execution of its own, say under `EnvSpec.any`, a different witness can
   change whether a response is a violation; the contracts still see the
   erased events. The linked footprint still reserves the whole stack,
@@ -1773,9 +1779,14 @@ assumes of the other code in the process:
   apart. Were such an object announced, an export that stores through a
   pointer with the `const` cast away, or reads a `volatile` object
   through a non-volatile lvalue, would perform an access that C17
-  6.7.3p6 leaves undefined, and the model would admit it. Allocated
-  storage has no declared type (C17 6.5p6) and is not covered by this
-  premise. Carrying the qualifiers in the announcement is the later
+  6.7.3p6 leaves undefined, and the model would admit it. The premise
+  covers allocated storage too wherever a qualified object lies in it: a
+  `struct S { volatile int v; }` stored through a `struct S *` into
+  `malloc`ed storage gives that storage the structure's effective type
+  (C17 6.5p6), and its member `v` is a `volatile int` (6.5.2.3p4), so an
+  announcement covering `v`'s bytes is excluded; allocated storage that
+  holds no qualified object (no declared type, and no effective type
+  with a qualified member) is not. Carrying the qualifiers in the announcement is the later
   alternative (docs/design/CODE-MODELS.md, section 10, which records
   this ruling as superseding the `envBad` reading of #645's Q2 for
   qualifiers). How it was checked of a concrete environment: the gcc

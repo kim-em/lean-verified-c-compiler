@@ -1378,7 +1378,7 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
     (hops : m.EnvOps (E.area log) ops m₁) (hnb : ¬ m.EnvBadOps (E.area log) ops) (f : String) (args : List AbiVal)
     (hist : List Event) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit = 1) (stk : List Frame)
     (hal : (E.contract f).allowed .c17 (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops))
-    (hlog : activeCalls log = []) :
+    (hbr : ∀ m₂, m.EnvOps (E.area log) ops m₂ → ¬ RetBreach log m₂) :
     ¬ EnvViolation L2u E log (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m
         (.extRet (some (.agg (List.replicate 16 0))) ops) ∧
       ¬ EnvViolation L2u E log (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m
@@ -1397,7 +1397,7 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
     · exact hnc hal
     · cases hst
       exact hnr ⟨_, _, by rw [ha]; exact .val (.agg rfl)⟩
-    · simp [RetBreach, hlog] at hr
+    · exact hbr _ hops₂ hr
 
 /-- The successful step reads with the unit's table too: an external
 result of 4 bytes resumes the caller in unit 1 (`Step.extRet`). -/

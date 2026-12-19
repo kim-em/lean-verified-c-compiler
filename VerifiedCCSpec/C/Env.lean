@@ -791,7 +791,9 @@ hold is read off the trace from the layout witnesses the events carry
 (`Event.callIn`'s `lo` and `top`, `Event.extCall`'s `sp`): the
 environment may not announce storage there (`EnvSpec.area`), and two of
 its responses that would leave an announcement where the units' frames
-go are violations (`Mem.EnvMeets`, `C.EnvViolation`). The linked
+go are violations (`Mem.EnvMeets`, `C.EnvViolation`, judged after the
+response's operations, for a response of an admissible shape whose
+operations have an outcome). The linked
 environment's `EnvSpec.imageArea` still covers the whole modelled stack
 (`Target.Open.footprint`, of either profile), so no caller may announce
 storage of its stack yet, and these rules refuse nothing more for an
