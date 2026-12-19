@@ -2628,6 +2628,43 @@ theorem variadic_callType :
       callType (.mk intQ [intQ] false true) #[i0, l0] == .mk intQ [intQ] false true) = (true, true) := by
   decide +kernel
 
+/-- `g`, the `_Noreturn` callee of `noreturn_checked`. -/
+private def nrFn : Expr :=
+  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
+
+/-- `_Noreturn` functions (C17 6.7.4p8): a `_Noreturn` definition `f`,
+and a used `_Noreturn` declaration `g` that `f` calls, are not refused.
+`checkNoreturn` refuses `main` declared `_Noreturn` (6.7.4p4), by its C
+name (also with another symbol) or by its symbol. -/
+theorem noreturn_checked :
+    (idsOf (check (unit #[{ mkFn "g" "t.c" .external [] #[] ret0 with
+          noreturn := true, body := none, definition := .none },
+        { mkFn "f" "t.c" .external [] #[] (.block #[] #[.expr (.mk (.call nrFn #[] (.mk intQ [] false true) false) intQ .rvalue (at_ "t.c")),
+          .ret (some (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))]) with noreturn := true }])),
+      idsOf (check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with noreturn := true }])),
+      idsOf (check (unit #[{ mkFn "entry" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "main" }])),
+      idsOf (check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "start" }]))) =
+    ([], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+  decide +kernel
+
+/-- `noreturn_checked`, continued: an unused `_Noreturn` declaration of
+`main`, a `_Noreturn` function with another symbol, one whose symbol
+another name shares, and the messages. -/
+theorem noreturn_checked_names :
+    (idsOf (check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with
+          noreturn := true, body := none, definition := .none }, mkFn "h" "t.c" .external [] #[] ret0])),
+      idsOf (check (unit #[{ mkFn "h" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "h2" }])),
+      idsOf (check { unit #[{ mkFn "h" "t.c" .external [] #[] ret0 with noreturn := true }] with
+        sharedFunctions := #[{ mkFn "k" "t.c" .external [] #[] ret0 with
+          symbol := "h", body := none, definition := .none }] }),
+      ((check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with noreturn := true }])).toList.map (·.message)).contains
+        "the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main",
+      ((check (unit #[{ mkFn "h" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "h2" }])).toList.map
+        (·.message)).contains
+        "the function 'h' is _Noreturn and its symbol 'h2' has another name (__asm__), outside the slice") =
+    (["slice.function"], ["slice.function"], ["slice.function"], true, true) := by
+  decide +kernel
+
 /-- `int f(int n, ...) { return 0; }` is refused as a variadic
 definition (`slice.function`, with its own message; also `slice.abi`,
 since `C.DefCovered` excludes it), and a declaration `int g(int, ...);`

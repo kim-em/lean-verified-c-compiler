@@ -247,9 +247,9 @@ enumerated values), abi-domain (`gzvprintf`'s `va_list` parameter) and
 one variadic definition (`gzprintf`, varargs-defs). The two test
 programs also call `exit`, which C17 makes `_Noreturn` (7.22.4.4p1) and
 glibc's `<stdlib.h>` declares with GNU `__noreturn__`, a declaration the
-frontend records as `noreturn` and the intake refuses (`slice.function`)
-until the declaration-only admission of `noreturn` functions (the
-`functions` row, 5.1) lands.
+frontend records as `noreturn`, which the intake refused (`slice.function`)
+until the admission of `noreturn` functions (the `functions` row, 5.1;
+docs/design/SLICES.md, *`_Noreturn` functions*).
 
 `make test` is more than those units: it runs `teststatic` and
 `testshared` (the same programs linked against the shared library,
@@ -352,8 +352,9 @@ jumps work. The gnu-ext statement expressions are glibc's expansion of its `asse
 `Tcl_ExitThread`, declared with GNU `__noreturn__` (glibc) and
 `noreturn` (Tcl's `TCL_NORETURN`), which the frontend records as
 `noreturn` (C17 7.22.4.1p1, 7.22.4.4p1 and 6.7.4p8 for the standard
-forms), refused (`slice.function`) until the declaration-only
-admission of `noreturn` functions lands (the `functions` row, 5.1), whether or
+forms), refused (`slice.function`) until the
+admission of `noreturn` functions (the `functions` row, 5.1;
+docs/design/SLICES.md, *`_Noreturn` functions*), whether or
 not a run takes those paths. The testfixture is 90 units:
 `sqlite3.c` again and 89 test and extension units (`test1.c`,
 `tclsqlite-ex.c`, `fts5_tcl.c` and so on). Its Makefile builds the
@@ -404,12 +405,13 @@ driver admits only `default` and `hidden`. The others need fn-ptr (the
 `~(utfint)0`). Lua raises errors with `_setjmp`/`_longjmp` (`LUAI_THROW`
 on POSIX), which PLAN.md compiles as external calls outside the theorem
 (*Language scope*, *Not supported*), so its test suite runs through
-calls the theorem does not cover; that is an exclusion to record. It
-is also an intake gap: the host glibc declares `_longjmp` with GNU's
-`__noreturn__` attribute, which the frontend records and the intake
-refuses on a retained declaration (`Slice.checkFunction`, under
-`functions`), so a unit calling it needs that admitted, as a
-declaration attribute. `_longjmp` is POSIX's interface, not C17's;
+calls the theorem does not cover; that is an exclusion to record. In
+the survey build it was also an intake gap: the host glibc declares
+`_longjmp` with GNU's `__noreturn__` attribute, which the frontend
+records and the intake refused on a retained declaration
+(`Slice.checkFunction`, under `functions`); the admission of `noreturn`
+functions (docs/design/SLICES.md, *`_Noreturn` functions*) has cleared
+that, and the exclusion of the nonlocal transfer itself stays. `_longjmp` is POSIX's interface, not C17's;
 C17 7.13.2.1 specifies the analogous `longjmp`.
 
 ### 3.4 curl
@@ -830,7 +832,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | provenance | — | issue #361 | Redis (63), musl, CPython, SQLite, Expat | |
 | d72-unions | — | issues #435 (member addresses), #455 (member-aware access tracking) | SQLite (159 `slice.union-addr`, 11 `slice.union-unseq`), Redis, curl, musl, Lua | D4 |
 | d72-sequencing | — | issue #319 (`slice.builtin-rmw`), issue #786 (`slice.call-order`) | Lua, Redis, SQLite (13, all `slice.call-order`), zlib, curl, musl | the survey met `slice.call-order` (#786, C17 6.5.2.2p10), which #319 does not cover |
-| functions | 4 | semantics merged for a call without a prototype, checked against the definition (`docs/C-SEMANTICS.md`), and for a return from a function declared `_Noreturn` (#176); the intake work remains | Autoconf (4.3), Redis (44 units), musl, CPython, Lua (the `__noreturn__` `_longjmp`, 3.3), zlib's test programs and SQLite's `speedtest1.c` and testfixture (`exit`, `abort`, `Tcl_ExitThread`, 3.1, 3.2) | RC-7 for unprototyped calls; the declaration-only admission of `_Noreturn` (C17 6.7.4p8) has no PR here, and is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
+| functions | 4 | semantics merged for a call without a prototype, checked against the definition (`docs/C-SEMANTICS.md`), and for a return from a function declared `_Noreturn` (#176); the intake admits `_Noreturn` functions (docs/design/SLICES.md, *`_Noreturn` functions*), the intake work for calls without a prototype remains | Autoconf (4.3), Redis (44 units), musl and CPython; in the survey also Lua (the `__noreturn__` `_longjmp`, 3.3), zlib's test programs and SQLite's `speedtest1.c` and testfixture (`exit`, `abort`, `Tcl_ExitThread`, 3.1, 3.2), for `_Noreturn` alone, which the admission of `_Noreturn` functions has cleared | RC-7 for unprototyped calls; the admission of `_Noreturn` (C17 6.7.4p8) is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
 | gnu-ext | 4 | statement-expression semantics merged (#174; the survey does not say what share of the 104 that construct is) | SQLite's shell (104 diagnostics) and `speedtest1.c` (2: glibc's `assert` expansion), Redis (9), curl (2) | no PR here yet |
 | attributes | 4 | linkage-attribute semantics merged (#171); intake and checked linking remain | musl (166: `weak`, `alias`), Redis (1) | D3 for musl |
 | pragma | 4 | the no-op step of a retained function-body pragma merged (#176, `Step.pragmaS`); no `FENV_ACCESS` semantics | Redis (7: `#pragma` in a function body; 7: floating operations under `FENV_ACCESS ON`), musl | `FENV_ACCESS` is not implemented: those refusals stay (4.1) |
@@ -1125,7 +1127,7 @@ here addresses, d72-unions (D4), provenance and the alignment
 conversions (#361), jumps (#72), the identity pointer casts (#808) and
 the other void-ptr conversions, `slice.call-order` (#786), the abi-domain cases
 the PRs above leave, the gnu-ext of `shell.c` (104) and `speedtest1.c`
-(2), the declaration-only admission of `_Noreturn` (`exit`), and
+(2), and
 `__int128` unless
 built with `-DSQLITE_DISABLE_INTRINSIC`. Then come the backend, the
 links and the image checks, the shell's tests, `speedtest1`'s run with

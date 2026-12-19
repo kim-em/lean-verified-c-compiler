@@ -252,8 +252,8 @@ test; it was refused, `slice.type`, before
 that slice), and so are the functions with `void *` and `const void *`
 parameters or results (`memcpy`, `memset`, `memcmp`, `malloc`, `free`,
 `fread`, `fwrite`). Those still refused fail for other reasons:
-`double` results (`atof`, `strtod`) and `_Noreturn`
-(`abort`, `exit`); the variadic ones (`printf`, `sprintf`, `snprintf`)
+`double` results (`atof`, `strtod`); `abort` and `exit`, refused as
+`_Noreturn` before, are in since *`_Noreturn` functions*, below; the variadic ones (`printf`, `sprintf`, `snprintf`)
 are in since *Calls of variadic functions*, below.
 
 ## `do`, `for`, `break` and `continue` (milestone 4, lane B)
@@ -1256,3 +1256,66 @@ eight SSE arguments (`unclassified` on the tracker since `bounds` was
 retired, #755), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
+
+## `_Noreturn` functions (the `functions` unblocker)
+
+The intake accepts functions declared `_Noreturn` (C17 6.7.4p8) or with
+GNU's `noreturn` attribute, which the frontend merges into
+`FunctionDecl.noreturn` over a unit's declarations: declarations without
+a body (the C library's `exit` and `abort`, which glibc declares
+`__attribute__((__noreturn__))`; C17 7.22.4.4p1 and 7.22.4.1p1 make them
+`_Noreturn`) and definitions in the units alike. `Slice.checkFunction`
+no longer refuses `f.noreturn`. (C23's `[[noreturn]]` sets the same flag
+in the AST, but the driver does not accept it: it refuses `-std=c23`, and
+the attribute syntax in its default GNU17 dialect.)
+
+Nothing else changes. The C semantics already makes a return from such
+a function undefined (`Step.retNoreturnUB` for a function of the units,
+also one only another unit declares so, `Linked.NoreturnFn`;
+`Step.extRetNoreturnUB` for one the environment defines, when its return
+is one `Step.extRet` would take: allowed by its contract, with valid
+operations on memory and an ABI value of the result type; any other
+return is the environment's violation, `envBad`; docs/C-SEMANTICS.md,
+*Returning from a `_Noreturn` function*), the proofs already cover those
+steps (`Proof/Lower/Progress.lean`, and the preservation proofs), and the
+lowering compiles the calls and returns of a `_Noreturn` function as any
+function's: it does not use the promise.
+
+Refused (`Slice.checkNoreturn`, `slice.function`), for every function of
+the unit, its entries and the other C names of their symbols
+(`sharedFunctions`), used or not:
+
+* `main` declared `_Noreturn` (or with GNU's attribute), by its C name
+  ("is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"):
+  6.7.4p4 is a constraint in a hosted environment, and the closed
+  semantics gives such a program no start (`Linked.noInlineMain`). The
+  intake also refuses a `_Noreturn` function whose symbol is `main`
+  under another C name (`int entry(void) __asm__("main")`, which the
+  closed semantics refuses too, `main_asm_refused`), even an internal
+  helper the closed semantics would allow beside another unit's `main`.
+* A `_Noreturn` function whose symbol is not its C name, or whose symbol
+  another C name of the unit shares (`__asm__` labels): the semantics
+  finds the promise by symbol (`Linked.NoreturnFn`), while GCC keeps it
+  on the declarations of the name, so a call through another name of the
+  symbol would be undefined in the model and not in GNU C.
+
+Unchanged, at the link: a `_Noreturn` alias of a target its own unit does
+not declare `_Noreturn` (`ResolveOK.aliasNoreturn`; the intake refuses
+the alias attribute itself, `tests/intake/reject/noreturn-alias.c`), and
+an inline-only definition declared `_Noreturn` or reached by such a
+declaration (`ResolveOK.inlineNoreturn`). The intake refuses an
+inline-only entry of the unit (`checkFunction`) and calls through another
+name of a shared symbol (`checkCallee`, `slice.asm-shared`); an
+inline-only body in `sharedFunctions` that no call reaches is left to
+the link check.
+
+Tests: `tests/intake/accept-libc/noreturn.c` (replacing the rejection
+fixture `noreturn.c`: `exit` and `abort` called, a `_Noreturn`
+declaration of a definition without the specifier, and a static
+function with GNU's attribute; run against gcc, with its library calls),
+`tests/intake/reject/noreturn-main.c` and the GNU-attribute form of it
+in `tests/run.sh`, each checked by its message, and
+`tests/lean/IntakeTests.lean` (`noreturn_checked`,
+`noreturn_checked_names`, with the mutations `nr-main-accepted`,
+`nr-main-symbol`, `nr-main-name`, `nr-asm-accepted`,
+`nr-shared-accepted` and `nr-unused-decls`).
