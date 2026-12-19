@@ -251,17 +251,13 @@ theorem abiArgs_rename {ρ' ρ : Regs} (args : List Arg) (h : ∀ x ∈ args, ρ
   intro x hx
   simp [Arg.rename, h x hx]
 
-theorem argsFit_rename : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
-    argsFit (ps.map fun p => (p.1, σ p.2)) vs = argsFit ps vs
-  | [], [] => rfl
-  | [], _ :: _ => rfl
-  | _ :: _, [] => rfl
-  | (w, r) :: ps, .mk n x :: vs => by
-    simp only [List.map_cons, argsFit]
-    rw [argsFit_rename ps vs]
-  | _ :: _, .sse _ _ :: _ => rfl
-  | _ :: _, .agg _ :: _ => rfl
-  | _ :: _, .unread _ _ :: _ => rfl
+theorem argsFit_rename : ∀ (ps : List (Bits × VReg)) (fl : List Bool) (vs : List C.AbiVal),
+    argsFit (ps.map fun p => (p.1, σ p.2)) fl vs = argsFit ps fl vs
+  | [], fl, vs => by cases fl <;> cases vs <;> rfl
+  | _ :: _, [], vs => by cases vs <;> rfl
+  | (w, r) :: ps, b :: fl, [] => by cases b <;> rfl
+  | (w, r) :: ps, b :: fl, v :: vs => by
+    cases b <;> cases v <;> simp only [List.map_cons, argsFit] <;> rw [argsFit_rename ps fl vs]
 
 theorem argsIn_rename {ρ' : Regs} : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
     ArgsIn (ps.map fun p => (p.1, σ p.2)) vs ρ' ↔ ArgsIn ps vs (fun v => ρ' (σ v))
@@ -271,7 +267,9 @@ theorem argsIn_rename {ρ' : Regs} : ∀ (ps : List (Bits × VReg)) (vs : List C
   | (w, r) :: ps, .mk n x :: vs => by
     simp only [List.map_cons, ArgsIn]
     rw [argsIn_rename ps vs]
-  | _ :: _, .sse _ _ :: _ => Iff.rfl
+  | (w, r) :: ps, .sse n x :: vs => by
+    simp only [List.map_cons, ArgsIn]
+    rw [argsIn_rename ps vs]
   | _ :: _, .agg _ :: _ => Iff.rfl
   | _ :: _, .unread _ _ :: _ => Iff.rfl
 
@@ -284,7 +282,10 @@ theorem argsIn_congr {ρ₁ ρ₂ : Regs} : ∀ (ps : List (Bits × VReg)) (vs :
     obtain ⟨hn, hx, hr⟩ := h
     refine ⟨hn, ?_, argsIn_congr ps vs (fun p hp => he p (List.mem_cons_of_mem _ hp)) hr⟩
     rw [← he (w, r) List.mem_cons_self]; exact hx
-  | _ :: _, .sse _ _ :: _, _, h => h
+  | (w, r) :: ps, .sse n x :: vs, he, h => by
+    obtain ⟨hn, hx, hr⟩ := h
+    refine ⟨hn, ?_, argsIn_congr ps vs (fun p hp => he p (List.mem_cons_of_mem _ hp)) hr⟩
+    rw [← he (w, r) List.mem_cons_self]; exact hx
 
 /-- Registers for the renamed parameters from registers for the original
 ones, when the renaming separates the parameters. -/

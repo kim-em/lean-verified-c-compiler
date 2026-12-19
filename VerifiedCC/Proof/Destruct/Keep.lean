@@ -220,7 +220,6 @@ theorem func_ok {f : Func} (hok : f.Ok) : (func f).Ok where
   params := hok.params
   sig := hok.sig
   slots := hok.slots
-  sigNoFlt := hok.sigNoFlt
   slotRefs := by
     intro lb hlb s hs
     rw [func_blocks] at hlb
