@@ -42,7 +42,7 @@ left so marked.
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)
    ▼
- Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8) ──
+ Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8, with its limits) ──
    │  B.select   (B = x64)  ────────  Backend/X64/Select.lean     (lane D)
    ▼
  Mx.Unit                              x86-64 operations over virtual registers, flags fused
@@ -146,7 +146,10 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   checks between the passes are fixed too: `progExtra`'s slot alignment
   (positive and dividing 16) is x86-64's frame's, and `compileWith B`
   checks it before `B.select`, whatever `B` is (`Compile/Pipeline.lean`),
-  so a backend could not receive a unit it refuses. What `Backend`
+  so a backend could not receive a unit it refuses, and the flat layout
+  bounds the stack's top by the source's address bound
+  (`FlatLayout.WF.top`, `C.Mem.addrBound`), which excludes, for example,
+  an AArch64 stack above `2^47`. What `Backend`
   supplies today is its selection premise, the selection, the emission
   and the artifact below `Cfg`; a second target needs the intake's
   target check, the lowering's target and that check made parameters
@@ -655,8 +658,13 @@ the target of its simulation).
   milestone 7, `place` on the allocated unit's colours: the heaviest in
   the allocatable callee-saved registers, saved by the prologue and
   restored by each return, the rest in spill slots): the frame
-  (`frameOf`: slots at their offsets, spill slots, the return address at
-  `B - 8`, `B` being the caller's `rsp` at its `call`; size, which
+  (`Frame.ofFunc`, the backend's layout: slots at their offsets, spill
+  slots, the return address at `B - 8`, `B` being the caller's `rsp` at
+  its `call`, and, in a protected frame only (`Frame.ofFunc f a true`;
+  emission builds only unprotected frames today, and milestone 11's P2b1
+  wires protection into it), the stack protector's canary at `[B - 16, B - 8)`, above
+  every slot; `frameOf`, the flat semantics' view of its size and slot
+  offsets, projects the unprotected frame; size, which
   counts the return address, a multiple of 16, so that `rsp = B - size`
   is aligned at calls); the prologue (grow the stack, probing each new page as the
   spike does, so exhaustion faults in the guard by a stack access); each

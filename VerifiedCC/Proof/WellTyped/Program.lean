@@ -189,7 +189,7 @@ theorem global_pos {cs : Array Composite} {g : GlobalVar} (h1 : (checkGlobal g t
   | some tn =>
     obtain ⟨t, n⟩ := tn
     obtain ⟨hn, hs⟩ := object_size ho
-    rw [CStep.objSize_of_sizeOf hs]
+    rw [hs cs]
     simpa using Nat.mul_pos hn (Lower.SliceCheck.ty_size_pos t)
   | none =>
     rw [ho] at hobj

@@ -140,8 +140,8 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | the volatile read before, during or after the right operand's evaluation, once the left operand's designator identifies the object and after any call in the right operand; an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first, read and write consecutive |
 | `assignReread` | the footnote to 6.5.16p3 | an assignment's value (simple, compound, prefix `++`/`--`) taken from the stored value, or read back after the write, for volatile and ordinary objects; not postfix `++`/`--`, whose value is the old one (6.5.2.4p2); a compound assignment's reread stays inside its single evaluation | **fixed**: the stored value, no reread |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | a bit-field store deferred as any store; a compound assignment's read early or late, as `order.compoundRead` | **fixed**: made at once; a compound assignment reads last |
-| `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | the initialiser evaluations in any order, each indeterminately sequenced with the others (not interleaved); an overridden initialiser evaluated or not, but never stored (one that a nested designator overrides only in part is evaluated); the implicit zeroing of an omitted subobject at any point relative to them, scalar by scalar or a subobject at once (a union through its first named member, 6.7.9p10) | **fixed** for a declared object: the frontend's step order, the zero steps among the stores in layout order; an overridden initialiser not evaluated |
-| `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5 | as `order.init`, for a compound literal; also the last initialiser's pending side effect before or after the literal's value is used (6.8p4) | **partly fixed**: kept initialisers may be held before their writes (`lit_both_picks`, `lit_write_waits`); the last side effect stored first; an overridden initialiser not evaluated |
+| `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | the initialiser evaluations in any order, each indeterminately sequenced with the others (not interleaved); an overridden initialiser evaluated or not, but never stored (one that a nested designator overrides only in part is evaluated); the implicit zeroing of an omitted subobject at any point relative to them, scalar by scalar or a subobject at once (a union through its first named member, 6.7.9p10) | **partly fixed** for a declared object: the evaluations of the retained values of one elaborated initialiser with a destination (`InitStoreOK`) in any order, a value held before its write (`Step.initEarly`, issue #688), except while a GNU range temporary's assignment is pending, and a value with the implicit conversion as if by assignment (`convAtWrite`) evaluated only after every earlier step's write (its conversion is the write's, #812); each write between whole evaluations, not between a sibling's sequence points (#812); a value the frontend hoists (`hoistSelfReads`) evaluated before every store, refused by `Slice.checkHoisted` unless it is a `hoistSafe` address; the writes in the frontend's step order (list order), the zero steps at their places among the stores; an overridden initialiser not evaluated |
+| `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5 | as `order.init`, for a compound literal; also the last initialiser's pending side effect before or after the literal's value is used (6.8p4) | **partly fixed**: kept initialisers may be held before their writes (`lit_both_picks`, `lit_write_waits`), one with the implicit conversion as if by assignment picked only at the head step (`Red.litPick`, `Red.litPickBF`, `convAtWrite`; `Red.litHold` still gives its result to the other stores of a GNU range); the last side effect stored first; an overridden initialiser not evaluated |
 | `order.paramWrites` | 6.9.1p10, p11 | the parameters' writes in any order, each before a variably modified parameter's bound that reads it | **fixed**: declaration order |
 | `padding.store` | 6.2.6.1p6 and its footnote; 6.7.2.1p18 and Example 2 for a flexible array member | the padding bytes of a stored structure or union take unspecified values: any byte, or the source's byte as a whole-representation copy leaves it, pointer fragments included; in a byte shared with a named bit-field, only the padding bits free; for the bytes from a flexible array member's offset to the end, also the destination's old bytes, or indeterminate bytes | **partly fixed**: any integer byte for whole padding bytes; padding bits shared with a bit-field kept; the fragment-preserving and indeterminate outcomes excluded |
 | `padding.member` | 6.2.6.1p7 | after a store to a union member, the bytes outside that member that correspond to another member take any value, or keep theirs, fragments included | **fixed**: unchanged |
@@ -164,11 +164,13 @@ signalling NaN generally raises an exception), so that is more-defined
 dialect behaviour (section 2), not a choice.
 
 The order of the explicit stores is not a choice. 6.7.9p19 initialises
-the explicitly initialised subobjects in list order, while the
-frontend's steps are in layout order. The intake refuses a list where
-the difference can be observable (`Slice.checkInitOrder`, until
-lean-c-frontend#166, and `Driver/VolInit.lean` for the volatile case).
-These are restrictions of the supported domain, not σ choices. The place
+the explicitly initialised subobjects in list order, and the frontend's
+steps are in list order since lean-c-frontend 63fa194 (an out-of-layout
+designation such as `{[2] = 3, [0] = 1}` writes `a[2]` first). The
+intake refuses a list where GCC's layout order can be observably
+different (`Slice.checkInitOrder`, and `Driver/VolInit.lean` for the
+volatile case). These are restrictions of the supported domain, not σ
+choices. The place
 of an omitted subobject's zeroing among those stores is a choice
 (`c17-57`), part of `order.init` and `order.litInit`.
 
@@ -829,7 +831,9 @@ imprecisions*, *Less defined than C17* and *Restrictions of the supported
 domain*. Each extra behaviour is fixed first, or the construct is left
 out of the widening's domain explicitly. The known ones are VLA pointer
 updates lowered to plain assignments (met by lean-c-frontend 2ea5ed2 and
-#294), initialiser stores in layout order (lean-c-frontend#166),
+#294), initialiser stores in layout order (resolved: lean-c-frontend
+63fa194, #166, puts the explicit stores in list order; the implicit
+zero steps' placement, `c17-57`, remains a choice to widen),
 aggregate pre-zeroing of explicitly initialised members (`Step.initAgg`),
 the ended `va_list`'s `.undef` bytes, and a compound literal's
 zero-step footprint. Compound literals and backward jumps over

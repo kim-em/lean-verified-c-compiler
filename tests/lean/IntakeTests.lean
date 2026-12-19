@@ -85,9 +85,9 @@ private def initialised : String :=
 
 -- A GNU range initialiser with a side effect goes through a `__range.N`
 -- temporary of the enclosing block (an `int` local, assigned by the first
--- store and read by the others). The semantics may perform the stores in
--- any order, so a read could precede the assignment: outside the slice
--- (Codex review of PR 15, round 1).
+-- store and read by the others). The semantics evaluates no value early
+-- while the assignment is pending (`RangeTemp`), so no read precedes it;
+-- the temporary is still outside the slice (Codex review of PR 15, round 1).
 private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] = g()}; return a[0]; }"
 -- Refused for the temporary, and for the replicated read of it
 -- (`checkReplicated`).

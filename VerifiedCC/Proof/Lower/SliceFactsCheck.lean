@@ -262,40 +262,41 @@ theorem checkFunction_incoming {fl : Bool} {f : FunctionDecl} {b : FunctionBody}
     ∀ p ∈ b.params.toList, QualType.slice? p.incoming = QualType.slice? p.var.type :=
   fun p hp => ((checkFunction_factsAt hb h).2 p hp).2.1
 
-/-- An object type of the slice has a positive size: its elements' size
-times their number. -/
-theorem object_size {q : QualType} {t : Ty} {n : Nat} (h : QualType.object? q = some (t, n)) :
-    0 < n ∧ C.sizeOf Target.x86_64_linux q.ty = some (n * t.size) := by
-  have key : ∀ {e : QualType} {t : Ty}, QualType.slice? e = some t → C.scalarSize Target.x86_64_linux e.ty = some t.size :=
-    fun he => by
-      obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty he
-      rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
-  obtain ⟨ty, qs, w⟩ := q
-  unfold QualType.object? at h
-  split at h
-  · rename_i e n' qs' w' heq
-    cases heq
+/-- A slice type's size, with any table. -/
+theorem slice_objSize {q : QualType} {t : Ty} (h : QualType.slice? q = some t) (cs : Array Composite) :
+    C.objSize Target.x86_64_linux cs q.ty = some t.size := by
+  obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+
+/-- An object type of the slice has a positive size, with any table: its
+scalar elements' size times their number (`QualType.object?` flattens an
+array of arrays to its scalar elements). -/
+theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q = some (t, n) →
+    0 < n ∧ ∀ cs, C.objSize Target.x86_64_linux cs q.ty = some (n * t.size)
+  | .mk (.array e (.fixed k)) qs w, t, n, h => by
+    simp only [QualType.object?] at h
     split at h
     · rename_i hc
-      cases he : QualType.slice? e with
-      | none => rw [he] at h; cases h
-      | some t' =>
-        rw [he] at h; cases h
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-        refine ⟨hc.2, ?_⟩
-        obtain ⟨et, eq, ew⟩ := e
-        simp only [QualType.ty, C.sizeOf]
-        rw [show C.scalarSize Target.x86_64_linux et = some t.size from key he]; rfl
-    · cases h
-  · cases hs : QualType.slice? (QualType.mk ty qs w) with
-    | none => rw [hs] at h; cases h
-    | some t' =>
-      rw [hs] at h; cases h
-      refine ⟨by omega, ?_⟩
-      obtain ⟨t'', qs'', w'', heq, -, ht⟩ := slice_ty hs
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨⟨t', m⟩, he, heq⟩ := Option.map_eq_some_iff.1 h
       cases heq
-      rw [Nat.one_mul]
-      rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+      obtain ⟨hm, hs⟩ := object_size he
+      refine ⟨Nat.mul_pos hc.2 hm, fun cs => ?_⟩
+      obtain ⟨et, eq, ew⟩ := e
+      simp only [QualType.ty, C.objSize] at hs ⊢
+      rw [hs cs]; simp [Nat.mul_assoc]
+    · cases h
+  | .mk (.array _ .incomplete) _ _, _, _, h | .mk (.array _ (.variable _)) _ _, _, _, h
+  | .mk (.array _ .unspecified) _ _, _, _, h => by
+    simp [QualType.object?, QualType.slice?, CType.slice?] at h
+  | .mk .void _ _, _, _, h | .mk (.int _) _ _, _, _, h | .mk (.enum _) _ _, _, _, h
+  | .mk (.float _) _ _, _, _, h | .mk (.complex _) _ _, _, _, h | .mk (.pointer _) _ _, _, _, h
+  | .mk (.function _) _ _, _, _, h | .mk (.composite _) _ _, _, _, h | .mk .nullptr _ _, _, _, h
+  | .mk (.atomic ..) _ _, _, _, h => by
+    simp only [QualType.object?] at h
+    obtain ⟨t', hs, heq⟩ := Option.map_eq_some_iff.1 h
+    cases heq
+    exact ⟨by omega, fun cs => by rw [Nat.one_mul]; exact slice_objSize hs cs⟩
 
 /-- A slice type's size. -/
 theorem slice_size {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
@@ -312,6 +313,7 @@ theorem ty_size_pos (t : Ty) : 0 < t.size := by
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
   | void => simp [Ty.size]
+  | arr => simp [Ty.size]
 
 /-- A slice type is its object type, of one element. -/
 theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
