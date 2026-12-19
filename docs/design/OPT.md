@@ -1512,8 +1512,8 @@ enable its optimisation (section 7).
   caller's contract on the shared view (`Cfg.ContractOK`, with each
   shared block's extent and bytes, `Mem.sharedView`, `ShBlock`), the
   environment's operations and the returns' snapshots, and the
-  placement-dependent outcomes of every object, private ones included
-  (a comparison such as `s.a + 1 == s.b` of a private `struct { int
+  observable outcomes that depend on placement, private objects'
+  included (a comparison such as `s.a + 1 == s.b` of a private `struct { int
   a[1], b[1]; } s`, whose members a split places apart, and whether an
   allocation can be placed at all). The shared view's observations
   arise, for example, for a slot that is shared, and for a private slot

@@ -566,7 +566,9 @@ placed for the bytes to have an integer value (`RevealFrags`,
 objects, or for a function pointer the functions, exposed and alive, and
 for an object pointer the ambiguity identifier it takes), or
 indeterminate: none, conservatively, so that read is made when the
-compound steps. -/
+compound steps (for an object pointer; no compound assignment reads a
+function pointer, C17 6.5.16.2p1, so the `.fnPtr` case is only this
+helper's conservative answer). -/
 def heldBytes (c : Chunk) (raw : List AByte) : Option (List AByte) :=
   match c with
   | .ptr | .fnPtr => (Mem.wholePtr raw).map fun _ => raw

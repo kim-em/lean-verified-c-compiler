@@ -1520,8 +1520,10 @@ assumes of the other code in the process:
   (docs/design/COMPILER-ARCH.md, *Open points*; PR 21's tenth review).
 - **Foreign definitions of the declarations** (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`, integration round 3): every object our units
-  declare with a size and use (`F.objs`; a declaration no unit uses is
-  not listed) and no unit defines is defined by a
+  declare with a size and use (`F.objs`: a symbol no unit uses is not
+  listed, and a used one contributes every unit's sized declaration of
+  it, used there or not, so `declsFit` checks each one's alignment) and
+  no unit defines is defined by a
   foreign object symbol at
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign

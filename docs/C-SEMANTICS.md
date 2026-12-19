@@ -882,10 +882,12 @@ comparison needs, has no step (`SemTestsLostFrag.own_bytes_dead`).
 This entry also covers a pointer object whose bytes came to represent
 a pointer to or just past the dying object through a byte copy made
 while it lived (the zero top byte of `&x[0]` copied into a `dst`
-holding `x + 1`): after the death a character read of the copied byte
+holding `x + 1`): after the death, where the copied fragment's own
+referent (normalised) is dead too, a character read of the copied byte
 gives `undef` (`LoadChar.undef`), where C17 gives an unspecified byte
-(6.2.6.1p4, p5); its boundary reads allow any byte (`Mem.ReadOK`,
-`Mem.SnapOK`), as C17 does. <a id="c17-144"></a>*Less
+(6.2.6.1p4, p5), and its boundary reads allow any byte (`Mem.ReadOK`,
+`Mem.SnapOK`), as C17 does; a byte whose fragment refers to a live,
+placed object still reads as that byte (`intByte`). <a id="c17-144"></a>*Less
 defined than C17 (6.2.4p2, 6.2.6.1p4, p5): blocking* C2 of #267's
 indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9 and its
 `indet.charRead` row: the byte of a live pointer object whose pointee
@@ -4157,7 +4159,10 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean` and
   `Mem.ambNext`), none of which the early read keeps, as it leaves the
   memory as it is. So such a read, or
   an indeterminate one, is not made early, conservatively, but when the
-  compound steps (`compound_read_ptr_ints_refused`, the object-pointer
+  compound steps, for the compound operands C17 allows (an object
+  pointer; no compound assignment reads a function pointer, 6.5.16.2p1,
+  so `heldBytes`'s `.fnPtr` case is only the helper's conservative
+  answer) (`compound_read_ptr_ints_refused`, the object-pointer
   witness; for a function pointer, `heldBytes`'s `.fnPtr` case).
   The right operand must have no builtin left to evaluate, as the read
   comes after the builtin's accesses (`RExpr.earlyOk true`, also in the
@@ -6358,7 +6363,8 @@ the case as unreachable, and some forbid more, as said:
   an address, the overflow block's base plus the recorded offset, which
   is `none` unless that block is live, shared and has an address,
   `Mem.shBlock?`), for a slot starting inside a live shared object, with the
-  initialised lists (`SharedView.vaLive`), for a `va_list` whose 24
+  lists' recorded initialisation status (`SharedView.vaLive`, from
+  `Mem.vaLive`), for a `va_list` whose 24
   bytes lie inside one (*The shared view*). A list's
   areas enter it when they are shared: a `va_list` the units pass to the
   environment shares the register save and overflow areas its pointers

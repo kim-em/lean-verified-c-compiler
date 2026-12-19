@@ -326,7 +326,7 @@ def selftest_cases(repo, tmp):
     # and every other file the real tree's links resolve to, at the same
     # relative paths, with the symlinks on their paths), with one numeric
     # anchor of docs/C-SEMANTICS.md planted again at its end.
-    def plant(src, name, desc):
+    def plant(src, name, desc, want=None):
         # The copy's diagnostics: one per scanned name of the planted file.
         real = os.path.join(tmp, name)
         copy_docs(src, real)
@@ -338,8 +338,9 @@ def selftest_cases(repo, tmp):
             return None
         with open(sem, "a", encoding="utf-8") as f:
             f.write(f'\n<a id="{first.group(1)}"></a>planted\n')
-        names = [q for q in md_files(real) if os.path.realpath(q) == os.path.realpath(sem)]
-        return (desc, real, 1, [f'id="{first.group(1)}" appears 2 times'] * len(names))
+        if want is not None:
+            return (desc, real, 1, [f'{w}: anchor id="{first.group(1)}" appears 2 times' for w in want])
+        return (desc, real, 1, [f'id="{first.group(1)}" appears 2 times'])
 
     c = plant(repo, "realdup", "a copy of the documents with an anchor of docs/C-SEMANTICS.md planted twice fails")
     if c is None:
@@ -349,7 +350,8 @@ def selftest_cases(repo, tmp):
         cases.append(c)
     d = tree("alias", good)
     os.symlink("C-SEMANTICS.md", os.path.join(d, "docs", "Semantics.md"))
-    cases.append(plant(d, "aliasdup", "a planted duplicate is reported once per scanned name of its file"))
+    cases.append(plant(d, "aliasdup", "a planted duplicate is reported once per scanned name of its file",
+                       [os.path.join("docs", "C-SEMANTICS.md"), os.path.join("docs", "Semantics.md")]))
     for desc, d, want_rc, want_out in cases:
         r = run(d)
         if want_rc == 0:
