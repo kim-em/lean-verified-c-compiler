@@ -98,8 +98,14 @@ import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
 import VerifiedCC.Compile.Ssa
 import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Slots
+import VerifiedCC.Compile.Opt.SlotsTests
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.Slots
+import VerifiedCC.Proof.Opt.SlotsSsa
+import VerifiedCC.Proof.Opt.SlotsLinearise
+import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.X64
 import VerifiedCC.Proof.Opt.PassTests
 import VerifiedCC.Backend.Target

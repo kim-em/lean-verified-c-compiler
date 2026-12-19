@@ -1,0 +1,85 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Compile.Opt.Slots
+import VerifiedCC.Compile.Pipeline
+import VerifiedCC.IR.Lc.LowerTests
+
+/-!
+# Tests of the slot discipline's checker
+
+docs/design/OPT.md, section 2.2. `SlotDisc.check` accepts the middle
+end's output for lowered programs with scopes, loops, `goto` into and out
+of scopes, and `switch` (`linearise_slotDisc` and `ssa_slotDisc` prove
+it of every `Lc.Ok` unit; these check the inference finds the
+annotation), and rejects hand-built functions that allocate a live slot.
+-/
+
+namespace VerifiedCC.Compile.Opt.SlotsTests
+
+open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile
+
+/-- The middle end's output for a source unit (the empty unit if it does
+not lower). -/
+def mid (src : String) : Cfg.Unit :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => match lower p with
+    | .ok lc => middle lc
+    | .error _ => { target := "", globals := [], decls := [], funcs := [] }
+  | .error _ => { target := "", globals := [], decls := [], funcs := [] }
+
+def progScopes : String :=
+  "int f(int x) { int a = x; { int b = a; int *p = &b; a = *p; } { int c = 2; a += c; } return a; }\n"
+
+def progLoop : String :=
+  "int g(int n) { int s = 0; for (int i = 0; i < n; i++) { int t = i; int *q = &t; s += *q; } " ++
+  "while (n > 0) { int u = n; n = n - u; } return s; }\n"
+
+def progGoto : String :=
+  "int h(int n) { int r = 0; again: { int k = n; r += k; if (n > 0) { n--; goto again; } } " ++
+  "{ int m = r; if (m > 3) goto out; r = m + 1; } out: return r; }\n"
+
+def progSwitch : String :=
+  "int s(int x) { int r = 0; switch (x) { case 0: { int a = 1; r = a; break; } case 1: { int b = 2; r = b; } " ++
+  "default: r += 3; } return r; }\n"
+
+#guard (mid progScopes).funcs.length == 1 && SlotDisc.check (mid progScopes)
+#guard (mid progLoop).funcs.length == 1 && SlotDisc.check (mid progLoop)
+#guard (mid progGoto).funcs.length == 1 && SlotDisc.check (mid progGoto)
+#guard (mid progSwitch).funcs.length == 1 && SlotDisc.check (mid progSwitch)
+-- Several functions in one unit, with calls.
+#guard SlotDisc.check (mid (progScopes ++ progLoop ++ progGoto ++ progSwitch ++
+  "int main(void) { return f(1) + g(2) + h(3) + s(4); }\n"))
+
+/-! ### Hand-built functions -/
+
+def slot (i : Nat) : SlotDecl := { id := i, size := 4, align := 4, volatile := [] }
+
+def fn (params : List (SlotId × Sty)) (blocks : List (IR.Label × Block)) : Cfg.Func :=
+  { name := { name := "t" }, sig := { params := params.map (·.2), ret := none }, slots := [slot 0, slot 1],
+    params := params, entry := 0, blocks := blocks }
+
+def unitOf (f : Cfg.Func) : Cfg.Unit := { target := "", globals := [], decls := [], funcs := [f] }
+
+def jmp (l : IR.Label) : Term := .jump ⟨l, []⟩
+
+-- A scope allocated and freed on each trip round a loop: accepted.
+#guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [.alloc [1], .free [1]], jmp 1⟩)]))
+-- Allocated on each trip and never freed: the second `alloc` finds the
+-- slot live, so no annotation exists and the check rejects it.
+#guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [.alloc [1]], jmp 1⟩)]))
+-- A parameter's slot allocated again.
+#guard !SlotDisc.check (unitOf (fn [(0, .cint)] [(0, ⟨[], [.alloc [0]], .ret none⟩)]))
+-- One `alloc` naming a slot twice.
+#guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [1, 1]], .ret none⟩)]))
+-- Freed on one path only, then allocated again where the paths join.
+#guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [1]], .branch (Expr.const (w := .b32) (s := true) 1) ⟨1, []⟩ ⟨2, []⟩⟩),
+  (1, ⟨[], [.free [1]], jmp 2⟩), (2, ⟨[], [.alloc [1]], .ret none⟩)]))
+-- Freed on both paths: accepted.
+#guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [1]], .branch (Expr.const (w := .b32) (s := true) 1) ⟨1, []⟩ ⟨3, []⟩⟩),
+  (1, ⟨[], [.free [1]], jmp 2⟩), (3, ⟨[], [.free [1]], jmp 2⟩), (2, ⟨[], [.alloc [1]], .ret none⟩)]))
+-- An unreachable block is checked too (from the empty set).
+#guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], .ret none⟩), (5, ⟨[], [.alloc [1], .alloc [1]], .ret none⟩)]))
+
+end VerifiedCC.Compile.Opt.SlotsTests

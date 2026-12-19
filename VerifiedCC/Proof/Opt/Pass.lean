@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Slots
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.IR.Cfg.Lts
 import VerifiedCC.IR.Cfg.Check
@@ -17,9 +18,10 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 (`run_refines`).
 
 * `Pre`: what every pass may assume of each unit and must keep: `Cfg.Ok`,
-  the blocks' parameters without duplicates, and `ProgCommon`, the
-  target-independent part of `Bridge.ProgOk`. (The slot discipline,
-  section 2.2, joins it in PR 1b-ii.)
+  the blocks' parameters without duplicates, `ProgCommon`, the
+  target-independent part of `Bridge.ProgOk`, and the slot discipline
+  (`SlotDisc`, section 2.2, `Compile/Opt/Slots.lean`), which gives
+  `Bridge.FreshAllocs'` (`Proof/Opt/Slots.lean`).
 * `Header`: a function's name, signature, slots and parameters (F7),
   which a pass keeps.
 * `Refs` and `Foreign`: the references a unit's blocks make, which a pass
@@ -71,6 +73,9 @@ structure Pre (g : Cfg.Unit) : Prop where
   ok : Cfg.Ok g
   nodup : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup
   prog : ProgCommon g
+  /-- The slot discipline (section 2.2): no `alloc` finds one of its
+  slots live (`freshAllocs_of_slotDisc`). -/
+  slots : SlotDisc g
 
 /-! ## References -/
 
