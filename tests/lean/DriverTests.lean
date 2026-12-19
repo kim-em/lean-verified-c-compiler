@@ -1402,8 +1402,9 @@ theorem overflow_fail_closed : True := by
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
 without checking its arithmetic (`Driver.BoolInit`). -/
 
-/-- The positions (line, column) of the static `_Bool` initialisers of
-`src` that could form a pointer (`BoolInit.boolInitPtrsIn`). -/
+/-- The positions (line, column) of the tokens of `src`'s static
+initialisers (of `_Bool`, integer, structure and union objects) that
+`BoolInit.boolInitPtrsIn` refuses. -/
 def boolInitCols (src : String) : Option (List (Nat × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
   | .ok p => some ((BoolInit.boolInitPtrsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map
@@ -1438,17 +1439,20 @@ theorem bool_init_typeof : True := by
 /-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,
 also a block-scope static) may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces;
-another integer object's no identifier or `_Bool` outside `sizeof`
-(PR #53, reviews 1 and 2). Pointer objects are not checked. -/
+another integer object's no `_Bool` and only the identifiers RC-1
+admits (`bool_init_idents`) outside `sizeof` (PR #53, reviews 1 and 2). Pointer objects are not checked. -/
 theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;\n_Bool g = 7, h = -1;\nint *p = a + 1;") (some [(2, 11)])
   run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
   run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 12), (2, 11)])
   run_tac expectEq (boolInitCols "int f(void) { static _Bool s = (char **)8; return s; }") (some [(1, 33)])
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
-  run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18), (5, 9)])
+  run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18)])
   run_tac expectEq (boolInitCols "int g[4];\nunsigned long n = sizeof(g) / sizeof (g[0]) + (unsigned char)300;\nint m = sizeof g + sizeof g[1] * sizeof *g;\nint q = sizeof g[0] + (_Bool)g;") (some [(4, 24)])
-  run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nint q = _Generic(0, int: (_Bool)g);") (some [(3, 27)])
+  -- A generic selection in a `sizeof` operand is skipped whole (with no
+  -- identifier in it, or one: the unit has no scope hazard); outside one
+  -- it is scanned.
+  run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nunsigned long m = sizeof _Generic(0, int: (_Bool)1);\nint q = _Generic(0, int: (_Bool)g);") (some [(4, 27)])
   trivial
 
 /-- PR #53, review 3: block-scope statics without an initialiser (the
@@ -1457,6 +1461,203 @@ and integer arrays; one with an initialiser is still checked. -/
 theorem bool_init_zero : True := by
   run_tac expectEq (boolInitCols "int f(void) {\n  static int x;\n  static _Bool b;\n  static _Bool ba[3];\n  static long la[2];\n  return x + b + ba[0] + (int)la[1];\n}") (some [])
   run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  static int x;\n  static _Bool c = (_Bool)a;\n  return x + c;\n}") (some [(4, 21)])
+  trivial
+
+/-- Milestone 12, RC-1 (the milestone 12 plan, PR #777; issue #54): in an
+integer object's initialiser, an identifier passes only if it is an
+enumeration constant or a typedef name of an integer type other than
+`_Bool` or an enumerated type that the unit declares nothing else as
+(`BoolInit.intNames`), a
+tag, or a member designator of `__builtin_offsetof` with no index; and
+no pointer value is formed outside an unevaluated operand (no abstract
+pointer declarator but as a generic association's type, no function or
+parenthesised declarator, no `__attribute__`, string literal but as a whole element or a comma
+operand, compound literal, `nullptr`, `->` or unary `&&`). The accepted forms are real code's: a cast to an
+integer typedef (CoreMark, Lua, `sqlite3.c`, musl), an enumeration
+constant (curl, musl, Lua) and an `offsetof` member (musl). -/
+theorem bool_init_idents : True := by
+  run_tac expectEq (boolInitCols "typedef unsigned short u16;\nstatic u16 k[] = { (u16)0xd4b0, (u16)7 };") (some [])
+  run_tac expectEq (boolInitCols "typedef long long i64;\nint f(void) { static const i64 e = 24405875*(i64)8640000; return (int)e; }") (some [])
+  run_tac expectEq (boolInitCols "enum { A = 1, B = 2 };\nstatic int o[2] = { A, B };\nstatic unsigned char m[2] = { ((A)<<7) | ((B)<<4), [B - 1] = A };") (some [])
+  run_tac expectEq (boolInitCols "typedef unsigned int uint32_t;\nstatic const uint32_t bt[] = { (uint32_t)((1 == 0x80 ? 0x40u - 2 : 0u - 1) << 23) };") (some [])
+  run_tac expectEq (boolInitCols "struct S { int pad; int m[2]; };\nstruct T { int q; struct S s; };\nstatic unsigned short off[2] = { __builtin_offsetof(struct S, m), __builtin_offsetof(struct T, s.m) };") (some [])
+  run_tac expectEq (boolInitCols "char s[] = \"ab\" \"c\";\nchar t[2][3] = { \"ab\", \"c\" };\nunsigned long n = sizeof \"abc\" - 1;") (some [])
+  -- Refused: a builtin, an object (whose retained pointer-to-integer
+  -- conversion the slice would refuse too), an offsetof index.
+  run_tac expectEq (boolInitCols "unsigned x = __builtin_bswap32(1u);") (some [(1, 14)])
+  run_tac expectEq (boolInitCols "int a[2];\nlong t = (long)&a[0];") (some [(2, 17)])
+  run_tac expectEq (boolInitCols "struct S { int a[2]; };\nenum { I = 7 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);") (some [(3, 49)])
+  -- Codex round 1 on PR #795: forms the pinned frontend folds with no
+  -- check of the pointer arithmetic (C17 6.5.6p8), its overflow, or the
+  -- definition of a name it uses (6.9p5): each is refused.
+  run_tac expectEq (boolInitCols "enum { I = 5 };\nint x = (int)((char *)0 + I);") (some [(2, 22)])
+  run_tac expectEq (boolInitCols "enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);") (some [(2, 21)])
+  run_tac expectEq (boolInitCols "enum { I = 2 };\nint x = (int)(unsigned *)(int *)I;") (some [(2, 25)])
+  run_tac expectEq (boolInitCols "int a[2];\nint x = (int)((a - 1) ? (void *)1 : (void *)0);") (some [(2, 16)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint x = 0 && &missing;") (some [(2, 15)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint x = 1 ? 7 : !&missing;") (some [(2, 19)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint x = _Generic(&missing, int *: 1, default: 2);") (some [(2, 19)])
+  -- The structure in the prototype makes this a scope-hazard unit, so
+  -- the strict scan refuses `B` (the typedef scan's depth fix is tested
+  -- by the structure and block cases below).
+  run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);") (some [(3, 10)])
+  -- The literal forms main admitted too (issue #807): a pointer
+  -- declarator, a string literal's pointer, a compound literal.
+  run_tac expectEq (boolInitCols "int x = (int)((char *)0 + 5);\nlong y = (long)(int *)0;") (some [(1, 22), (2, 22)])
+  run_tac expectEq (boolInitCols "long x = (long)\"ab\";\nint y[2] = { 1, (int)sizeof(int[2]) };") (some [(1, 16)])
+  -- A name an enumeration constant or integer typedef shares with a
+  -- declaration in a block (an object, a parameter, a typedef of a
+  -- pointer type) is refused everywhere.
+  run_tac expectEq (boolInitCols "typedef int T;\nint f(void) { typedef char *T; static long x = (long)((T)0 + 5); return (int)x; }") (some [(2, 56)])
+  run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(int A) { return A; }\nint x = A;") (some [(3, 9)])
+  run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(void) { static int A[2]; return A[0]; }\nint x = A;") (some [(3, 9)])
+  run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(void) { static int A[2]; static int y = 0 && A; return A[0] + y; }") (some [(2, 52)])
+  -- An enumeration constant declared in a block does not admit the name
+  -- where it is a file-scope pointer typedef (Claude stand-in for Codex
+  -- round 2 on PR #795; the first two cases). In a prototype or a
+  -- `sizeof` operand the enumeration is inside parentheses, a scope
+  -- hazard, so the strict scan refuses it there (the last two).
+  run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);") (some [(3, 16)])
+  run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)(P)(2147483647 + 1);") (some [(3, 15)])
+  run_tac expectEq (boolInitCols "typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);") (some [(3, 16)])
+  run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { return sizeof(enum { P = 3 }); }\nint y = (int)((P)0 + 5);") (some [(3, 16)])
+  -- The typedef scan's depth: a `;` inside a structure the declaration
+  -- declares does not end it, for a structure object's initialiser
+  -- (`compInitBad`, where `boolTypedefs` is the only guard) and for a
+  -- block-scope typedef name declared after such a structure.
+  run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };") (some [(3, 26)])
+  run_tac expectEq (boolInitCols "typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }") (some [(2, 70)])
+  -- A typedef name of `_Bool`, directly, through another typedef name,
+  -- or declared in a block (shadowing a file-scope typedef of `int`), is
+  -- refused; so is one declared with `typeof` after `typedef` (here of
+  -- `int`: the scan does not look inside `typeof`), a restriction.
+  -- Written before `typedef` (`__typeof__(1) typedef I;`) the name is
+  -- `p.typedefs`' `int` and passes.
+  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nint x = (B)(a - 1);") (some [(3, 10)])
+  run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = (C)(a - 1);") (some [(4, 10)])
+  -- Nested inside an ordinary integer initialiser too (C17 6.5.6p8: the
+  -- folded `a + 100` is undefined).
+  run_tac expectEq (boolInitCols "int a[2];\nint x = 1 + (_Bool)(a + 100);") (some [(2, 14)])
+  run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);") (some [(4, 14)])
+  run_tac expectEq (boolInitCols "typedef int T;\nint a[2];\nint f(void) { typedef _Bool T; static int x = (T)(a - 1); return x; }") (some [(3, 48)])
+  run_tac expectEq (boolInitCols "typedef __typeof__(1) I;\nint x = (I)1;") (some [(2, 10)])
+  run_tac expectEq (boolInitCols "__typeof__(1) typedef I;\nint x = (I)1;") (some [])
+  -- A typedef name of an enumerated type is refused (a restriction).
+  run_tac expectEq (boolInitCols "enum E { X };\ntypedef enum E Et;\nint x = (Et)1;") (some [(3, 10)])
+  -- Every identifier of a typedef declaration that may name `_Bool` is
+  -- excluded, a member's or a parameter's too (a restriction).
+  run_tac expectEq (boolInitCols "enum { A = 1 };\ntypedef struct { _Bool A; } S;\nint x = A;") (some [(3, 9)])
+  -- A tag spelt as a `_Bool` typedef name is refused (a restriction).
+  run_tac expectEq (boolInitCols "typedef _Bool B;\nstruct B { int m; };\nunsigned long n = __builtin_offsetof(struct B, m);") (some [(3, 45)])
+  -- Concatenated strings in a `sizeof` operand: only the first is
+  -- skipped (a restriction).
+  run_tac expectEq (boolInitCols "unsigned long n = sizeof \"a\" \"b\" - 1;") (some [(1, 34)])
+  -- Forming a pointer: a compound literal, a qualified or attributed
+  -- pointer declarator (`->` is tested on the tokens below, as the
+  -- frontend rejects its static uses first).
+  run_tac expectEq (boolInitCols "int x = (int){ 3 };") (some [(1, 14)])
+  run_tac expectEq (boolInitCols "long x = (long)(int * const)0;") (some [(1, 23)])
+  run_tac expectEq (boolInitCols "long x = (long)(int * __attribute__((aligned(8))))0;") (some [(1, 23)])
+  -- offsetof: a token after a member other than `.` or `)` (`sizeof`
+  -- in the type name is tested on the tokens below).
+  run_tac expectEq (boolInitCols "struct S { int m[2]; };\nunsigned long n = __builtin_offsetof(struct S, m[1]);") (some [(2, 49)])
+  -- The forms the documentation cites.
+  run_tac expectEq (boolInitCols "int x;\nunsigned long a[1] = { (unsigned long)&x };") (some [(2, 40)])
+  run_tac expectEq (boolInitCols "unsigned char n = (unsigned char)(void *)256;") (some [(1, 41)])
+  run_tac expectEq (boolInitCols "int x;\nlong t = (long)(int *)sizeof x;") (some [(2, 22)])
+  -- Codex rounds 4 and 5 on PR #795 (Astra): a unit with a scope
+  -- hazard (`BoolInit.scopeHazard`) admits no identifier at all. An
+  -- enumeration whose constants have the enumerated type, also through
+  -- another enumeration's constant.
+  run_tac expectEq (boolInitCols "enum { LOW = 0, HIGH = 1u << 31 };\nint x = LOW - 1 < 0;") (some [(2, 9)])
+  run_tac expectEq (boolInitCols "enum { LOW = 0, HIGH = 1u << 31 };\nenum { K = LOW - 1 < 0 };\nint x = K;") (some [(3, 9)])
+  -- A tag body in a generic selection or `__builtin_constant_p` (issue
+  -- #837), also reaching the initialiser through another declaration,
+  -- or in a `sizeof` operand.
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  (void)_Generic(0, int: 0, default: sizeof(enum { N = 2 }));\n  static int x = N;\n  return x;\n}") (some [(4, 18)])
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  static int x = _Generic(0, int: N, enum { N = 2 }: 3);\n  return x;\n}") (some [(3, 35)])
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  (void)__builtin_constant_p(sizeof(enum { N = 3 }));\n  static unsigned long x = sizeof(int[N]);\n  return x;\n}") (some [(4, 39)])
+  run_tac expectEq (boolInitCols "struct S { int m; };\nint f(void) {\n  (void)_Generic(0, int: 0, default: sizeof(struct S { int pad; int m; }));\n  static unsigned long x = __builtin_offsetof(struct S, m);\n  return x;\n}") (some [(4, 28)])
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  (void)_Generic(0, int: 0, default: sizeof(enum { N = 2 }));\n  enum { K = N };\n  static int x = K;\n  return x;\n}") (some [(5, 18)])
+  run_tac expectEq (boolInitCols "enum { N = 5 };\nint f(void) {\n  static int a[] = { sizeof(enum { N = 2 }), [N] = 9 };\n  return sizeof a;\n}") (some [(3, 36)])
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}") (some [(4, 18)])
+  -- A GNU compound literal's `__typeof__` type name.
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  int t = (__typeof__((int)sizeof(enum { N = 2 }))){3};\n  static int x = N;\n  return x + t;\n}") (some [(4, 18)])
+  -- A tag body after an attribute argument naming an identifier; an
+  -- attribute whose arguments name none is no hazard.
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  typedef __attribute__((aligned(N))) enum { N = 16 } T;\n  struct S { char c; T m; };\n  static int x = __builtin_offsetof(struct S, m);\n  return x;\n}") (some [(5, 18)])
+  run_tac expectEq (boolInitCols "struct __attribute__((aligned(8))) S { int a; };\nenum { A = 3 };\nint x = A + sizeof(struct S);") (some [])
+  -- A hazard unit's `sizeof` operands are scanned too.
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint g(void) { return sizeof(struct { int a; }); }\nunsigned long x = sizeof(int[N]);\nunsigned long y = sizeof(int[2]);") (some [(3, 30)])
+  -- Unary `&&`, a label's address, is refused: after an operator, and
+  -- after a cast's `)` (a keyword's or a typedef name's); binary `&&` is
+  -- not, after a parenthesised operand.
+  run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  static int x = _Generic(0, int: 7, default: !&&L);\n  return x;\n}") (some [(3, 48)])
+  run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  L: ;\n  static long x = 0 && (long)&&L;\n  return x;\n}") (some [(4, 30)])
+  run_tac expectEq (boolInitCols "typedef int T;\nint f(void) {\n  enum { L };\n  L: ;\n  static long x = 1 ? 7 : (T)&&L;\n  return x;\n}") (some [(5, 30)])
+  run_tac expectEq (boolInitCols "enum { A = 1, B = 2 };\nint x = (A) && B;\nint y = (A + 1) && (B);") (some [])
+  -- The first failing token is reported (`_Bool`, not the later object
+  -- `g`).
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint g;\nint f(void) { return _Generic(N, int: 1); }\nint x = (_Bool)0 + (1 ? N : g);\nunsigned long y = sizeof N;") (some [(4, 10)])
+  -- The fallback is unit-wide: a use before the hazard is refused too; a
+  -- unit naming `N` in `_Generic` and `__builtin_constant_p` but defining
+  -- no tag there admits it.
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint x = N;\nint f(void) { return sizeof(enum { M = 2 }); }") (some [(2, 9)])
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) { return _Generic(N, int: 1) + __builtin_constant_p(N); }\nint x = N;") (some [])
+  -- A string as a comma operand passes.
+  run_tac expectEq (boolInitCols "enum { A = 3 };\nint x = 0 ? 2, \"ab\", 3 : A;") (some [])
+  -- Codex round 6 on PR #795: unary `&&` after an attributed cast (now
+  -- refused at the attribute) and after a tag's cast; a prototype's parameter; a parenthesised
+  -- declarator after `*`; the strict scan's first token, `offsetof`, in
+  -- a `sizeof` operand.
+  run_tac expectEq (boolInitCols "enum { L };\nint f(void) {\n  L: ;\n  static int x = _Generic(0, int: 7, default: (long __attribute__(()))&&L);\n  return x;\n}") (some [(4, 53)])
+  run_tac expectEq (boolInitCols "enum E { L };\nint f(void) {\n  L: ;\n  static int x = 1 ? 7 : (enum E)&&L;\n  return x;\n}") (some [(4, 34)])
+  run_tac expectEq (boolInitCols "enum { A, B };\nint f(void) {\n  static int x = __builtin_types_compatible_p(int(int *A, int B[_Generic(A, default: 1)]), int(int *A, int B[1]));\n  return x;\n}") (some [(3, 50)])
+  run_tac expectEq (boolInitCols "enum { I = 5 };\nint x = (int)((char *(__attribute__(())))0 + I);") (some [(2, 22)])
+  run_tac expectEq (boolInitCols "struct S { int m; }; int f(void) { (void)sizeof(enum { N=2 }); static int x = sizeof(__builtin_offsetof(struct S,m)); return x; }") (some [(1, 86)])
+  -- Codex round 7 on PR #795 (Astra): a tag sharing an enumerator's
+  -- spelling ends no value; a function or parenthesised declarator (a
+  -- `(` after a type name, tag or declarator `*`), whatever the name's
+  -- other meanings, also around an attribute (refused at the `(`); a
+  -- `__builtin_` spelling as an enumeration constant.
+  run_tac expectEq (boolInitCols "enum E { E, L };\nint f(void) {\n  L: ;\n  static int x = 1 ? 7 : (enum E)&&L;\n  return x;\n}") (some [(4, 34)])
+  run_tac expectEq (boolInitCols "typedef int A;\nint x = __builtin_types_compatible_p(int(int *A, int [_Generic(A, default: 1)]), int(int *A, int [1]));") (some [(2, 41)])
+  run_tac expectEq (boolInitCols "enum { A };\nint x = __builtin_types_compatible_p(int(int (A)[3], int [_Generic(A, default: 1)]), int(int [], int [1]));") (some [(2, 41)])
+  run_tac expectEq (boolInitCols "enum { A };\nint x = sizeof(int) + __builtin_types_compatible_p(int(int __attribute__(()) A[]), int(int []));") (some [(2, 55)])
+  run_tac expectEq (boolInitCols "enum { A };\nint x = _Generic(0, __int128_t (*)[1]: 1, default: A);") (some [(2, 32)])
+  run_tac expectEq (boolInitCols "struct S { int m; };\nint x = (int)((struct S *(*))0);") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "int x = (int)((char (*(__attribute__(()))))0);") (some [(1, 21)])
+  run_tac expectEq (boolInitCols "int f(void) { enum { __builtin_memcpy }; return 0; }\nint x = _Generic(__builtin_memcpy(0, 0, 0), default: 7);") (some [(2, 18)])
+  -- Claude stand-in for Codex round 8 on PR #795: `__builtin_va_list`
+  -- is a type keyword (a `(` after it, or after its declarator `*`,
+  -- begins a declarator); an attribute with no declarator around it; a
+  -- `*` before `__builtin_offsetof`'s separator.
+  run_tac expectEq (boolInitCols "enum { A = 5 };\nint x = __builtin_types_compatible_p(__builtin_va_list *(__builtin_va_list *A), int) + A;") (some [(2, 57)])
+  run_tac expectEq (boolInitCols "enum { A = 1 };\nint x = (int __attribute__((unused))) A;") (some [(2, 14)])
+  -- A generic association's pointer type forms no value.
+  run_tac expectEq (boolInitCols "int x = _Generic(0, int *: 2, default: 1);") (some [])
+  -- A statement expression in a generic selection is a scope hazard: its
+  -- automatic objects are kept only in the source.
+  run_tac expectEq (boolInitCols "enum { A };\nint f(void) {\n  return _Generic(0, int: 1, default: ({ int A = 2; A; }));\n}\nint x = A;") (some [(5, 9)])
+  -- A function name and a name shared with another symbol.
+  run_tac expectEq (boolInitCols "int f(void);\nint g(void) { enum { f }; return 0; }\nint x = 0 && f();") (some [(3, 14)])
+  run_tac expectEq (boolInitCols "int owner(void) { return 0; }\nint alias(void) __asm__(\"owner\");\nint g(void) { enum { alias }; return 0; }\nint x = 0 && alias();") (some [(4, 14)])
+  -- A `__builtin_constant_p` argument naming a tag with no body, in a
+  -- unit whose initialiser's alignof operand is then scanned.
+  run_tac expectEq (boolInitCols "enum {N=2}; int f(void){return __builtin_constant_p(sizeof(struct P *));} int x=_Alignof(int[N]);") (some [(1, 94)])
+  -- Thread storage duration is checked the same way.
+  run_tac expectEq (boolInitCols "enum { A = 2 };\nint a[2];\n_Thread_local int t = A;\n_Thread_local int u = (_Bool)(a - 1);") (some [(4, 24)])
+  run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  L: ;\n  static int x = 0 && &&L;\n  return x;\n}") (some [(4, 23)])
+  run_tac expectEq (boolInitCols "enum { A = 1 };\nint x = A && 2;") (some [])
+  -- An automatic object of a function definition is excluded (not only a
+  -- block-scope static, which is in `p.globals` too).
+  run_tac expectEq (boolInitCols "enum { A };\nint f(void) { int A = 0; static int x = 0 && &A; return x + A; }") (some [(2, 47)])
+  -- A statement expression (a brace after `(`).
+  run_tac expectEq (boolInitCols "enum { OFF };\nint f(void) { static int x = OFF && ({ 1; }); return x; }") (some [(2, 38)])
+  -- (A pragma the parser lifts out does not hide a pointer declarator:
+  -- tests/run.sh's `ri-pragma`, through the driver's lexing.)
+  -- A `_Bool` object's initialiser still allows no identifier.
+  run_tac expectEq (boolInitCols "enum { E = 1 };\n_Bool b = E;") (some [(2, 11)])
   trivial
 
 /-- Rebased onto PR #53: a static structure or union's initialiser is
@@ -1486,8 +1687,8 @@ def lexToks (src : String) : List LeanCFrontend.Syntax.Token :=
 
 /-- `intInitBad` is `intInitBadBy` with no counting (issue #125), so the
 steps counted below are the driver's scan's. -/
-theorem intInitBad_eq (ts : List LeanCFrontend.Syntax.Token) (sd m : Nat) :
-    BoolInit.intInitBad ts sd m = Id.run (BoolInit.intInitBadBy (pure ()) ts sd m) :=
+theorem intInitBad_eq (c : BoolInit.IntNames) (ts : List LeanCFrontend.Syntax.Token) :
+    BoolInit.intInitBad c ts = Id.run (BoolInit.intInitBadBy (pure ()) c ts {}) :=
   rfl
 
 /-- `boolInitBad` is `boolInitBadBy` with no counting. -/
@@ -1507,7 +1708,7 @@ theorem boolScan_find (l : List LeanCFrontend.Syntax.Token) :
 
 /-- The scan of `ts` (from the start, mode 0), counting its steps. -/
 def countedScan (ts : List LeanCFrontend.Syntax.Token) : Option LeanCFrontend.SrcPos × Nat :=
-  (BoolInit.intInitBadBy (M := StateM Nat) (modify (· + 1)) ts 0 0).run 0 |>.run
+  (BoolInit.intInitBadBy (M := StateM Nat) (modify (· + 1)) {} ts {}).run 0 |>.run
 
 /-- The `_Bool` scan of `ts`, counting its steps. -/
 def countedBoolScan (ts : List LeanCFrontend.Syntax.Token) : Option LeanCFrontend.SrcPos × Nat :=
@@ -1538,13 +1739,56 @@ theorem bool_init_linear : True := by
     -- initialiser: Codex round 1 on PR #136). The scan makes one call of
     -- `initStep`, which is pure, and one recursive call per token, so `Id`
     -- and a state monad do the same work.
-    for src in ["sizeof (int) + sizeof x[1] + (_Bool)g", "sizeof a.b->c + y", "1 + 2"] do
+    -- `sizeof` in an offsetof's type name is refused (Claude stand-in for
+    -- Codex round 3 on PR #795).
+    for kw in ["sizeof(int)", "_Alignof(int)", "__alignof__(int)", "_Generic(0, int: 1)", "__builtin_offsetof(struct T, a)"] do
+      if ((BoolInit.intInitBad {} (lexToks s!"__builtin_offsetof(struct S[{kw}], m)")).map fun q => (q.line, q.col)) != some (1, 29) then
+        throwError s!"the scan admits {kw} in an offsetof type name"
+    -- A `*` before the separator is an abstract pointer declarator's
+    -- (Claude stand-in for Codex round 8 on PR #795).
+    if ((BoolInit.intInitBad {} (lexToks "__builtin_offsetof(struct S *, m)")).map fun q => (q.line, q.col)) != some (1, 30) then
+      throwError "the scan admits a pointer type in an offsetof type name"
+    -- The `offsetof` type name's depth counts brackets: a `,` inside
+    -- them is not the separator (Codex round 6 on PR #795).
+    if (BoolInit.intInitBad { ok := {"A", "B"} } (lexToks "__builtin_offsetof(struct S[A, B], m)")).isSome then
+      throwError "the scan takes a comma inside brackets as offsetof's separator"
+    -- A unit with a scope hazard: no identifier, in a `sizeof` operand
+    -- too (Codex round 5 on PR #795).
+    if ((BoolInit.intInitBad { strict := true } (lexToks "1 + sizeof x")).map fun q => (q.line, q.col)) != some (1, 12) then
+      throwError "the strict scan admits an identifier in a sizeof operand"
+    -- The hazards `scopeHazard` finds in the tokens (the enumeration
+    -- hazard is in `bool_init_idents`).
+    for (src, hz) in [("int n = sizeof(struct { int a; });", true), ("int n = _Generic(0, struct T *: 1, default: 0);", true),
+        ("[[gnu::aligned(N)]] enum { N = 16 } x;", true), ("[[gnu::aligned(8)]] enum { N = 16 } x;", false),
+        ("struct S { _Alignas(N) struct { char c; } m; };", true), ("struct S { int a, b; } s = { 1, 2 };", false),
+        ("__attribute__((format(printf, 1, 2))) int f(const char *, ...);\nstruct S { int a; };", false),
+        ("struct S { int a; };\nint g(void) { return ((struct S){1}).a; }", false), ("int a[sizeof(enum { N = 2 })];", true),
+        -- Codex round 6 on PR #795: a comma in an attribute between the
+        -- tag keyword and its body; a brace in a later `_Alignas` operand.
+        ("int n = sizeof(enum __attribute__((packed, unused)) { N = 2 });", true),
+        ("__attribute__((aligned(N))) _Alignas(sizeof((long){0})) struct S { int m; } *p;", true),
+        -- Codex round 7 on PR #795: a statement expression in a generic
+        -- selection; a parenthesised `__builtin_constant_p`; a tag named
+        -- in an attribute between the outer tag keyword and its body; a
+        -- `;` in a later `_Alignas` operand.
+        ("int n = _Generic(0, default: ({ 1; }));", true), ("int n = (__builtin_constant_p)(sizeof(struct Y *));", true),
+        ("int n = sizeof(struct __attribute__((aligned(sizeof(struct Q)))) S { int n; });", true),
+        ("struct __attribute__((aligned(sizeof(struct Q)))) S { int n; } v;", true),
+        ("__attribute__((aligned(N))) _Alignas(sizeof(({ 1; }))) struct S { int c; } p;", true),
+        ("int f(void) { return ({ 1; }); }", false)] do
+      if ((lexToks src).toArray.foldl BoolInit.hazardStep {}).hz != hz then
+        throwError s!"scopeHazard is wrong on {src}"
+    -- `->` outside an unevaluated operand is refused (Claude stand-in for
+    -- Codex round 3 on PR #795).
+    if ((BoolInit.intInitBad {} (lexToks "1 -> 2")).map fun q => (q.line, q.col)) != some (1, 3) then
+      throwError "the scan admits ->"
+    for src in ["sizeof (int) + sizeof x[1] + (_Bool)g", "sizeof a.b->c + (_Bool)y", "1 + 2", "sizeof a + y"] do
       let ts := lexToks src
-      if (countedScan ts).1 != BoolInit.intInitBad ts 0 0 then
+      if (countedScan ts).1 != BoolInit.intInitBad {} ts then
         throwError s!"the driver's scan of {src} disagrees with the counted one"
     let big := lexToks (String.join ((List.range 2000).map fun _ => "sizeof (int) + ") ++ "(_Bool)g")
     let (r, c) := countedScan big
-    if r.isNone then throwError "the identifier at the end is not found"
+    if r.isNone then throwError "the cast at the end is not found"
     if c != upToBool big then throwError s!"the scan took {c} steps for {upToBool big} tokens"
     -- The `_Bool` scan (Codex round 1 on PR #136), counted the same way: up
     -- to the first token outside the allowlist, or the whole of what is
@@ -3608,7 +3852,8 @@ them a replay of another source and tag, whose rows must carry its own;
 with different nonempty counts and a fallback among them. The first's counts are attached by hand (`Backend.report`,
 `X64.Obj.withPasses`); the second's come from a test-only pass list run
 through the pipeline's own attachment (`compileWithPasses`; the
-shipped schedule is empty). Both are recorded as the driver records
+shipped schedule, constant folding, reports nothing at the default
+`-O0` and its own counts at `-O1`). Both are recorded as the driver records
 them (`recordOutcomes`) and written by `writeTiming`. Each record
 carries its unit's source, tag, origin and compilation, in order. -/
 def timingOutcomes : IO Bool := do
@@ -3620,9 +3865,12 @@ def timingOutcomes : IO Bool := do
   let viaPasses (lvl : VerifiedCC.Compile.OptLevel) :=
     VerifiedCC.Compile.compileWithPasses [refusing] VerifiedCC.Backend.x64 { o with optLevel := lvl, unitTag := "r" } p
   let (.ok a, .ok b, .ok b0) := (VerifiedCC.Compile.compileUnit o p, viaPasses .O1, viaPasses .O0) | return false
-  -- The shipped schedule reports nothing; the test list reports its one
-  -- function's fallback at `-O1` and is not run at `-O0`.
-  unless a.passes.isEmpty && b0.passes.isEmpty && b.passes == [{ name := "refusing", fallback := 1 }] do return false
+  -- The shipped schedule reports nothing at `-O0`, and at `-O1` constant
+  -- folding's one function, with nothing to fold; the test list reports
+  -- its one function's fallback at `-O1` and is not run at `-O0`.
+  let .ok a1 := VerifiedCC.Compile.compileUnit { o with optLevel := .O1 } p | return false
+  unless a.passes.isEmpty && a1.passes == [{ name := "fold", noChange := 1 }] && b0.passes.isEmpty &&
+    b.passes == [{ name := "refusing", fallback := 1 }] do return false
   -- The passes' output is what is checked and selected: a pass adding an
   -- unreachable block that returns 7 changes the emitted assembly, and
   -- passes whose output fails one of the checks after the middle end
