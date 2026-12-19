@@ -86,4 +86,4 @@ root = "OptTimer"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests", "FrozenTests", "FrozenKernelTests", "SystemFilesTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "HandoffTests", "LogicTests"]
+roots = ["DriverTests", "FrozenTests", "FrozenKernelTests", "SystemFilesTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests"]
