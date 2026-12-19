@@ -33,7 +33,7 @@ def execs (R : Nat → Bool) (a : Act) (m : FMem) : List Instr → Res (Regs × 
       | .wrong => .wrong
       | .stuck => .stuck
 
-variable {P FL}
+variable {P FL} {O : EnvStack}
 
 theorem execs_append {R : Nat → Bool} {a : Act} {m : FMem} {is is' : List Instr} {ρ : Regs} {m' : FMem}
     (h : execs P FL R a m is = .ok (ρ, m')) :
@@ -52,7 +52,7 @@ theorem Act.reserved_regs (a : Act) (ρ : Regs) : ({ a with regs := ρ } : Act).
 
 theorem execs_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame} {m : FMem} {ρ : Regs} {m' : FMem}
     (h : execs P FL (fun x => a.reserved x || stkReserved stk x) a m is = .ok (ρ, m')) :
-    Star (lts P FL) (.run a (is ++ rest) t stk m) [] (.run { a with regs := ρ } rest t stk m') := by
+    Star (lts P FL O) (.run a (is ++ rest) t stk m) [] (.run { a with regs := ρ } rest t stk m') := by
   induction is generalizing a m with
   | nil => simp only [execs] at h; cases h; exact .refl _
   | cons i is ih =>
@@ -66,7 +66,7 @@ theorem execs_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame
 
 theorem execs_wrong_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame} {m : FMem}
     (h : execs P FL (fun x => a.reserved x || stkReserved stk x) a m is = .wrong) :
-    Star (lts P FL) (.run a (is ++ rest) t stk m) [] .wrong := by
+    Star (lts P FL O) (.run a (is ++ rest) t stk m) [] .wrong := by
   induction is generalizing a m with
   | nil => simp only [execs] at h; cases h
   | cons i is ih =>

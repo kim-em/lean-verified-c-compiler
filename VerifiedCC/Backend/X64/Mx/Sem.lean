@@ -11,7 +11,7 @@ import VerifiedCCSpec.Sem.Behaviour
 /-!
 # The semantics of `Mx`
 
-`Mx.lts P FL` (docs/design/COMPILER-ARCH.md, *Instruction selection*):
+`Mx.lts P FL O` (docs/design/COMPILER-ARCH.md, *Instruction selection*):
 an open semantics of a list of `Mx` units over flat memory, with the C
 semantics' events (`C.Event`) and the environment as the rest of the
 process. It is the target of selection's simulation (against the flat
@@ -59,8 +59,10 @@ are dead, its spill slots and return address are the code generator's).
 **The environment** behaves as in the flat `Cfg` semantics
 (`IR/Cfg/Flat.lean`), with the same definitions (`Bridge.Flat.Scribble`,
 `FlatLayout.Private`, `Bridge.Flat.EnvOps`, `Bridge.Flat.heapAfter`):
-while it has control it may use (clobber) the free stack below the stack
-pointer and change, map or unmap the bytes private to it (outside the
+while it has control it may use (clobber) the free stack, the part of the
+stack nobody else owns (`EnvStack`, a parameter of the semantics: today
+the bytes below the wait state's bound, `EnvStack.below`), and change,
+map or unmap the bytes private to it (outside the
 stack, the units' symbols and its live allocations, which the state
 records: `Act.heap`, the heap of a wait state; as `Target.Open`), its
 operations (`C.EnvOp`) read and
@@ -158,16 +160,56 @@ def stkReserved : List Frame → Nat → Bool
   | .pending a _ _ _ :: stk, x =>
       a.reserved x || (decide (frameBase a.sp ≤ x) && decide (x < a.sp)) || stkReserved stk x
 
+/-- The highest stack pointer the environment may call in with: at a
+pending external call, the aligned stack pointer of the call; otherwise
+its own. -/
+def envTop : List Frame → Nat → Nat
+  | .pending .. :: _, sp => frameBase sp
+  | _, sp => sp
+
+/-- **The stack nobody owns**, a parameter of the semantics: the part of
+the stack that is the environment's while it has control, at a wait
+state with call stack `stk`, bound `sp` and live allocations `h`.
+`free stk sp h` holds the bytes it may change unlisted (`EnvResp`, with
+the allocations before and after its operations), which a snapshot
+leaves unconstrained (`SnapAt`); `top stk sp h` the stack tops it may
+call in with (`EnvSP`, which adds the alignment and the room above the
+guard). The live allocations are an argument so that an instance can
+leave out the stack buffers the environment announces. Today's instance
+is `EnvStack.below`. -/
+structure EnvStack where
+  free : List Frame → Nat → Heap → Nat → Prop
+  top : List Frame → Nat → Heap → Nat → Prop
+
+/-- Today's share of the stack: the fixed free stack `[FL.stackLo, sp)`
+below the bound, calls in at or below `envTop`. -/
+def EnvStack.below (FL : FlatLayout) : EnvStack where
+  free _ sp _ := Flat.below FL.stackLo sp
+  top stk sp _ sp' := sp' ≤ envTop stk sp
+
+@[simp] theorem EnvStack.below_free {FL : FlatLayout} {stk : List Frame} {sp : Nat} {h : Heap} {x : Nat} :
+    (EnvStack.below FL).free stk sp h x ↔ FL.stackLo ≤ x ∧ x < sp := Iff.rfl
+
+@[simp] theorem EnvStack.below_top {FL : FlatLayout} {stk : List Frame} {sp : Nat} {h : Heap} {sp' : Nat} :
+    (EnvStack.below FL).top stk sp h sp' ↔ sp' ≤ envTop stk sp := Iff.rfl
+
+instance {FL : FlatLayout} {stk : List Frame} {sp : Nat} {h : Heap} {x : Nat} :
+    Decidable ((EnvStack.below FL).free stk sp h x) := inferInstanceAs (Decidable (Flat.below _ _ _))
+
+instance {FL : FlatLayout} {stk : List Frame} {sp : Nat} {h : Heap} {sp' : Nat} :
+    Decidable ((EnvStack.below FL).top stk sp h sp') := inferInstanceAs (Decidable (_ ≤ _))
+
 /-- **The snapshot at a return to the environment** (`C.Event.retOut`,
 as `Cfg.SnapAt`): `s` holds the memory `m` the environment resumes with
-at every byte that is neither in the free stack `[FL.stackLo, sp)` nor
-a reserved byte of the suspended frames `stk` (an alignment pad
-included); an unreserved byte at `sp` itself must agree. Those are the
-bytes where emission keeps `Mx`'s memory (the byte equality of
-`Proof.Emit.WaitAgree`). The free stack and the reserved bytes are
-unconstrained. -/
-def SnapAt (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (s : C.Snapshot) : Prop :=
-  ∀ x, stkReserved stk x = false → ¬ (FL.stackLo ≤ x ∧ x < sp) → s x = m x
+(at a wait state with bound `sp` and live allocations `h`) at every byte
+that is neither in the free stack (`O.free stk sp h`; today
+`[FL.stackLo, sp)`) nor a reserved byte of the suspended frames `stk`
+(an alignment pad included); under `EnvStack.below`, an unreserved byte
+at `sp` itself must agree. Those are the bytes where emission keeps
+`Mx`'s memory (the byte equality of `Proof.Emit.WaitAgree`). The free
+stack and the reserved bytes are unconstrained. -/
+def SnapAt (O : EnvStack) (stk : List Frame) (sp : Nat) (h : Heap) (m : FMem) (s : C.Snapshot) : Prop :=
+  ∀ x, stkReserved stk x = false → ¬ O.free stk sp h x → s x = m x
 
 inductive State where
   /-- Running `code` then `term` in activation `a`. -/
@@ -295,24 +337,19 @@ theorem argsShape_of_argsFit : ∀ {ps : List (Bits × VReg)} {args : List C.Abi
     | _ => simp [argsFit] at h
   | [], _ :: _, h | _ :: _, [], h => by simp [argsFit] at h
 
-/-- The highest stack pointer the environment may call in with: at a
-pending external call, the aligned stack pointer of the call; otherwise
-its own. -/
-def envTop : List Frame → Nat → Nat
-  | .pending .. :: _, sp => frameBase sp
-  | _, sp => sp
-
 /-- The stack pointers the environment may call in with: 16-byte
-aligned, above the guard with room for a return address, at or below
-`envTop` (as `Cfg.EnvSP`). -/
-def EnvSP (FL : FlatLayout) (stk : List Frame) (sp sp' : Nat) : Prop :=
-  sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ sp' ≤ envTop stk sp
+aligned, above the guard with room for a return address, and where the
+environment's share of the stack `O` puts a call in's stack top (at a
+wait state with call stack `stk`, bound `sp` and live allocations `h`;
+today at or below `envTop`, as `Cfg.EnvSP`). -/
+def EnvSP (FL : FlatLayout) (O : EnvStack) (stk : List Frame) (sp : Nat) (h : Heap) (sp' : Nat) : Prop :=
+  sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ O.top stk sp h sp'
 
 /-! ### Instructions -/
 
 section Semantics
 
-variable (P : List Unit) (FL : FlatLayout)
+variable (P : List Unit) (FL : FlatLayout) (O : EnvStack)
 
 /-- The bytes of the read-only globals the units define. -/
 def readOnly (x : Nat) : Bool :=
@@ -508,17 +545,17 @@ def enter (u : Nat) (fn : Func) (fr : FrameLayout) (B outSP : Nat) (ρ : Regs) (
 
 /-- The environment's operations at a wait state (call stack `stk`, stack
 pointer `sp`, live allocations `h`): its unlisted changes to the free
-stack and its private bytes, its operations, and its unlisted changes
-again, private as the operations left its allocations (as
-`Cfg.EnvResp`). The units' memory is not protected from allocation here
-(`O` is empty). -/
+stack (`O.free`) and its private bytes, its operations, and its unlisted
+changes again, to the free stack and private bytes as the operations
+left its allocations (as `Cfg.EnvResp`). The units' memory is not
+protected from allocation here (`EnvOps`'s owned bytes are none). -/
 def EnvResp (stk : List Frame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) (m' : FMem) : Prop :=
-  ∃ m₁ m₂, Scribble (FL.Private (symsOf P) h) FL.stackLo sp m m₁ ∧
+  ∃ m₁ m₂, Scribble (FL.Private (symsOf P) h) (O.free stk sp h) m m₁ ∧
     EnvOps (fun x => stkReserved stk x = true) (fun _ => False) (fun x => readOnly P FL x = true) m₁ ops m₂ ∧
-    Scribble (FL.Private (symsOf P) (heapAfter h ops)) FL.stackLo sp m₂ m'
+    Scribble (FL.Private (symsOf P) (heapAfter h ops)) (O.free stk sp (heapAfter h ops)) m₂ m'
 
 def EnvRespBad (stk : List Frame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) : Prop :=
-  ∃ m₁, Scribble (FL.Private (symsOf P) h) FL.stackLo sp m m₁ ∧
+  ∃ m₁, Scribble (FL.Private (symsOf P) h) (O.free stk sp h) m m₁ ∧
     EnvBadOps (fun x => stkReserved stk x = true) (fun _ => False) (fun x => readOnly P FL x = true) m₁ ops
 
 /-- The shape rule for a call in (as `Cfg.FCallInShape`): where the
@@ -537,13 +574,13 @@ of the parameters' shapes are not their values (an `unread` one), or operations 
 address where the units define no function, after permitted operations (as `Cfg.EnvWrong`); or an `exit` or `abort` whose operations are impermissible. A response without the shapes of the pending call's result or the callee's parameters is none (`resultFits`, `CallInShape`). -/
 def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet v ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ resultFits r v = true ∧
-      EnvRespBad P FL stk sp m h ops
+      EnvRespBad P FL O stk sp m h ops
   | .callIn fa args ops => CallInShape P FL fa args ∧ (
-      EnvRespBad P FL stk sp m h ops ∨ (∃ m', EnvResp P FL stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨
-        ∃ u fn m', findByAddr P FL fa = some (u, fn) ∧ EnvResp P FL stk sp m h ops m' ∧
+      EnvRespBad P FL O stk sp m h ops ∨ (∃ m', EnvResp P FL O stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨
+        ∃ u fn m', findByAddr P FL fa = some (u, fn) ∧ EnvResp P FL O stk sp m h ops m' ∧
           argsFit fn.params args = false)
-  | .exit _ ops | .abort ops => EnvRespBad P FL stk sp m h ops
-  | .envStep ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ EnvRespBad P FL stk sp m h ops
+  | .exit _ ops | .abort ops => EnvRespBad P FL O stk sp m h ops
+  | .envStep ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ EnvRespBad P FL O stk sp m h ops
   | _ => False
 
 /-- The step relation. -/
@@ -627,7 +664,7 @@ inductive Step : State → Option C.Event → State → Prop
   /-- Return to the environment, with the value of the register, if
   any, ... -/
   | retOut {a v stk m m' s} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
-      (v = none → a.fn.sig.ret = none) → FrameMem a.sp a.base m m' → SnapAt FL stk a.outSP m' s →
+      (v = none → a.fn.sig.ret = none) → FrameMem a.sp a.base m m' → SnapAt O stk a.outSP a.heap m' s →
       Step (.run a [] (.ret v) stk m) (some (.retOut (v.map fun (w, r) => .mk w.n (low w (a.regs r))) s))
         (.wait stk m' a.outSP a.heap)
   /-- ... or, for a `ret none` of a non-`void` function (it reached the
@@ -637,7 +674,7 @@ inductive Step : State → Option C.Event → State → Prop
   violates the constraint of 6.8.6.4p1). Into a caller of the units (`retInt`), the
   destination register likewise receives any bits. -/
   | retOutMissing {a t y stk m m' s} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
-      a.fn.sig.ret = some t → FrameMem a.sp a.base m m' → SnapAt FL stk a.outSP m' s →
+      a.fn.sig.ret = some t → FrameMem a.sp a.base m m' → SnapAt O stk a.outSP a.heap m' s →
       Step (.run a [] (.ret none) stk m) (some (.retOut (some (.mk (width t).n y)) s)) (.wait stk m' a.outSP a.heap)
   /-- A trap (`Cfg.FStep.trap`). -/
   | trap {a stk m} : Step (.run a [] .trap stk m) none .trapped
@@ -645,29 +682,29 @@ inductive Step : State → Option C.Event → State → Prop
   /-- The pending external call returns, after the environment's use of
   the free stack and its operations. -/
   | extRet {a ret is t stk m sp h v ops m' ρ} : resultFits ret v = true →
-      EnvResp P FL (.pending a ret is t :: stk) sp m h ops m' → ResultIn a.regs ρ ret v →
+      EnvResp P FL O (.pending a ret is t :: stk) sp m h ops m' → ResultIn a.regs ρ ret v →
       Step (.wait (.pending a ret is t :: stk) m sp h) (some (.extRet v ops))
         (.run { a with regs := ρ, heap := heapAfter h ops } is t stk m')
   /-- The environment calls a function of the units, with a 16-byte
   aligned stack pointer `sp'` of its choice, above the guard with room for
-  a return address, at or below `envTop`. -/
+  a return address, where `O` lets it call in (`EnvSP`). -/
   | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
-      EnvResp P FL stk sp m h ops m' →
+      EnvResp P FL O stk sp m h ops m' →
       findByAddr P FL f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      EnvSP FL stk sp sp' → FL.stackLo + fr.size ≤ sp' →
+      EnvSP FL O stk sp (heapAfter h ops) sp' → FL.stackLo + fr.size ≤ sp' →
       fn.block fn.entry = some b → ArgsIn fn.params args ρ →
       Step (.wait stk m sp h) (some (.callIn f args ops))
         (.run (enter u fn fr sp' sp ρ (heapAfter h ops)) b.body b.term stk m')
   /-- A call in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h f args ops m' u fn fr sp'} :
-      EnvResp P FL stk sp m h ops m' →
+      EnvResp P FL O stk sp m h ops m' →
       findByAddr P FL f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      EnvSP FL stk sp sp' → sp' < FL.stackLo + fr.size →
+      EnvSP FL O stk sp (heapAfter h ops) sp' → sp' < FL.stackLo + fr.size →
       Step (.wait stk m sp h) (some (.callIn f args ops)) .fault
   /-- The environment terminates the process, after its operations. -/
-  | exit {stk m sp h s ops m'} : EnvResp P FL stk sp m h ops m' →
+  | exit {stk m sp h s ops m'} : EnvResp P FL O stk sp m h ops m' →
       Step (.wait stk m sp h) (some (.exit s ops)) .halted
-  | abort {stk m sp h ops m'} : EnvResp P FL stk sp m h ops m' →
+  | abort {stk m sp h ops m'} : EnvResp P FL O stk sp m h ops m' →
       Step (.wait stk m sp h) (some (.abort ops)) .halted
   /-- During an external call the environment may compute silently (for
   ever: no contract is checked here, as in the flat semantics). -/
@@ -675,16 +712,17 @@ inductive Step : State → Option C.Event → State → Prop
       Step (.wait (.pending a ret is t :: stk) m sp h) none (.wait (.pending a ret is t :: stk) m sp h)
   /-- During an external call the environment makes operations and keeps
   control; the call stays pending (as `Cfg.FStep.envStep`). -/
-  | envStep {a ret is t stk m sp h ops m'} : EnvResp P FL (.pending a ret is t :: stk) sp m h ops m' →
+  | envStep {a ret is t stk m sp h ops m'} : EnvResp P FL O (.pending a ret is t :: stk) sp m h ops m' →
       Step (.wait (.pending a ret is t :: stk) m sp h) (some (.envStep ops))
         (.wait (.pending a ret is t :: stk) m' sp (heapAfter h ops))
-  | envBad {stk m sp h ev} : EnvWrong P FL stk m sp h ev → Step (.wait stk m sp h) (some ev) .envWrong
+  | envBad {stk m sp h ev} : EnvWrong P FL O stk m sp h ev → Step (.wait stk m sp h) (some ev) .envWrong
 
 end Semantics
 
-/-- The semantics of the linked `Mx` units `P` under the flat layout `FL`. -/
-def lts (P : List Unit) (FL : FlatLayout) : LTS State C.Event where
-  step := Step P FL
+/-- The semantics of the linked `Mx` units `P` under the flat layout `FL`,
+with the environment's share of the stack `O` (today `EnvStack.below FL`). -/
+def lts (P : List Unit) (FL : FlatLayout) (O : EnvStack) : LTS State C.Event where
+  step := Step P FL O
   final := fun | .wait [] _ _ _ => True | .halted => True | _ => False
   ub := fun | .wrong => True | _ => False
   fault := fun | .fault => True | _ => False

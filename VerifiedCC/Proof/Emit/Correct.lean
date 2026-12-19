@@ -320,8 +320,14 @@ def fnsOf (ms : List Mx.Unit) (u : Nat) : List SymRef := ((ms[u]?).map funcNames
 theorem fnsOf_of {ms : List Mx.Unit} {u : Nat} {un : Mx.Unit} (h : ms[u]? = some un) : fnsOf ms u = funcNames un := by
   simp [fnsOf, h]
 
+/-- The environment's share of the stack in the source semantics
+(`Mx.EnvStack`): today's, the free stack below the wait state's bound
+(`Mx.EnvStack.below`), as the open process's `Open.Scribble` below
+`Open.bound`. -/
+def ECtx.O (E : ECtx) : Mx.EnvStack := .below E.FL
+
 /-- The source semantics. -/
-def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts E.P E.FL
+def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts E.P E.FL E.O
 
 /-- The target semantics. -/
 def ECtx.tgt (E : ECtx) : LTS Open.OState Abi.X64Event := Open.lts E.I
@@ -465,18 +471,17 @@ instance {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMe
     CoeFun (MemAgree E h R M m) (fun _ => ∀ x, R x = false → byte M x = m x) := ⟨MemAgree.agree⟩
 
 /-- Memory agrees outside the reserved bytes `R` while the environment
-has control with free stack below `sp`: on the free stack only the
-mapping (the environment may change those bytes, and the target's `call`
-has written its return address there), elsewhere the bytes. -/
-structure WaitAgree (E : ECtx) (R : Nat → Bool) (sp : Nat) (M : DataMem) (m : Mx.FMem) : Prop where
-  agree : ∀ x, R x = false → (E.I.base.stackLo ≤ x ∧ x < sp → (byte M x).isSome = (m x).isSome) ∧
-    (¬ (E.I.base.stackLo ≤ x ∧ x < sp) → byte M x = m x)
+has control with free stack `F` (the source's, `Mx.EnvStack.free`): on
+the free stack only the mapping (the environment may change those bytes,
+and the target's `call` has written its return address there), elsewhere
+the bytes. -/
+structure WaitAgree (E : ECtx) (R : Nat → Bool) (F : Nat → Prop) (M : DataMem) (m : Mx.FMem) : Prop where
+  agree : ∀ x, R x = false → (F x → (byte M x).isSome = (m x).isSome) ∧ (¬ F x → byte M x = m x)
   mapped : StackMapped E m
 
-instance {E : ECtx} {R : Nat → Bool} {sp : Nat} {M : DataMem} {m : Mx.FMem} :
-    CoeFun (WaitAgree E R sp M m) (fun _ => ∀ x, R x = false →
-      (E.I.base.stackLo ≤ x ∧ x < sp → (byte M x).isSome = (m x).isSome) ∧
-        (¬ (E.I.base.stackLo ≤ x ∧ x < sp) → byte M x = m x)) := ⟨WaitAgree.agree⟩
+instance {E : ECtx} {R : Nat → Bool} {F : Nat → Prop} {M : DataMem} {m : Mx.FMem} :
+    CoeFun (WaitAgree E R F M m) (fun _ => ∀ x, R x = false →
+      (F x → (byte M x).isSome = (m x).isSome) ∧ (¬ F x → byte M x = m x)) := ⟨WaitAgree.agree⟩
 
 /-- **The snapshot at a return to the environment** (#36's snapshot
 part): when the target's memory `M` agrees with `Mx`'s memory `m` at a
@@ -484,13 +489,13 @@ wait state, the target's bytes (`byte M`, the snapshot its `retOut`
 carries) are a snapshot of `m` (`Mx.SnapAt`). Kept for the switch to
 machine events, where `Abi.AbiMatch`'s `retOut` case compares the C
 snapshot with the machine's data memory. -/
-theorem WaitAgree.snapAt {E : ECtx} {stk : List Mx.Frame} {sp : Nat} {M : DataMem} {m : Mx.FMem}
-    (hA : WaitAgree E (Mx.stkReserved stk) sp M m) (hlo : E.FL.stackLo = E.I.base.stackLo) :
-    Mx.SnapAt E.FL stk sp m (byte M) :=
-  fun x hr hfs => (hA x hr).2 (by rw [← hlo]; exact hfs)
+theorem WaitAgree.snapAt {E : ECtx} {O : Mx.EnvStack} {stk : List Mx.Frame} {sp : Nat} {h : Bridge.Flat.Heap}
+    {M : DataMem} {m : Mx.FMem} (hA : WaitAgree E (Mx.stkReserved stk) (O.free stk sp h) M m) :
+    Mx.SnapAt O stk sp h m (byte M) :=
+  fun x hr hfs => (hA x hr).2 hfs
 
 theorem MemAgree.wait {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
-    (hA : MemAgree E h R M m) (sp : Nat) : WaitAgree E R sp M m :=
+    (hA : MemAgree E h R M m) (F : Nat → Prop) : WaitAgree E R F M m :=
   ⟨fun x hx => ⟨fun _ => by rw [hA x hx], fun _ => hA x hx⟩, hA.mapped⟩
 
 /-- `MemAgree` for other reserved bytes and heap, from agreement outside them. -/
@@ -578,7 +583,8 @@ def Match (E : ECtx) : Open.OState → Mx.State → Prop
       ∃ l b k, a.fn.block l = some b ∧ code = b.body.drop k ∧ term = b.term ∧ k ≤ b.body.length ∧
         (BodyAt E s a l k stk ctl ∨ EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl)
   | .wait s ctl h, .wait stk m sp hp =>
-      Pend E s.data.dmem stk ctl ∧ WaitAgree E (Mx.stkReserved stk) sp s.data.dmem m ∧ sp = Open.bound E.I ctl ∧
+      Pend E s.data.dmem stk ctl ∧ WaitAgree E (Mx.stkReserved stk) (E.O.free stk sp hp) s.data.dmem m ∧
+        sp = Open.bound E.I ctl ∧
         hp = h
   | .run s ctl _, .fault => PFault E s ctl
   | .fault, .fault => True
@@ -773,7 +779,7 @@ def ctxOf (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (ob
 /-- **`Emit.correct` from its obligations**, for one context. -/
 theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
     (hi : MemShape E.I s₀.data.dmem) :
-    RefinesBy E.EM (Open.lts E.I) (Open.init s₀) (Mx.lts E.P E.FL) (Mx.init E.FL (flatOf s₀)) :=
+    RefinesBy E.EM (Open.lts E.I) (Open.init s₀) (Mx.lts E.P E.FL E.O) (Mx.init E.FL (flatOf s₀)) :=
   refines_of_sim (open_clean E.I) hs.shape (sim_of hs) (show OInv E.I (Open.init s₀) from ⟨hi, fun _ hr => by cases hr⟩)
     (init_match E htop s₀ hi)
 
@@ -875,7 +881,7 @@ def EmitCorrectStatement : Prop :=
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
     Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
     RefinesBy (Abi.EvMatch ⟨Open.addrNat L, []⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
-      (Mx.lts ms (Emit.layout L objs st)) (Mx.init (Emit.layout L objs st) (flatOf s₀))
+      (Mx.lts ms (Emit.layout L objs st) (.below (Emit.layout L objs st))) (Mx.init (Emit.layout L objs st) (flatOf s₀))
 
 /-- **The reduction**: `Emit.correct` follows from a placement with the
 obligations for every link of emitted units. The obligations may assume

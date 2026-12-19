@@ -103,12 +103,21 @@ def heapAfter : Heap → List C.EnvOp → Heap
   | h, .free a :: ops => heapAfter (unrecord a h) ops
   | h, _ :: ops => heapAfter h ops
 
+/-- The bytes `[lo, sp)`: the free stack below the bound `sp`, the
+environment's while it has control in today's semantics (as
+`Target.Open.Scribble`'s `[stackLo, bound)`). -/
+@[simp] def below (lo sp a : Nat) : Prop := lo ≤ a ∧ a < sp
+
+instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidable (_ ∧ _))
+
 /-- What the environment may do to memory unlisted while it has control
-(`Target.Open.Scribble`): the free stack `[lo, sp)` may hold anything,
-with the mapping unchanged; the bytes private to it (`Pv`) may hold
-anything and be mapped or unmapped; every other byte is as before. -/
-def Scribble (Pv : Nat → Prop) (lo sp : Nat) (m m' : FMem) : Prop :=
-  ∀ a, (lo ≤ a ∧ a < sp → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < sp) → ¬ Pv a → m' a = m a)
+(`Target.Open.Scribble`): the free stack `F`, the stack nobody else owns,
+may hold anything, with the mapping unchanged; the bytes private to it
+(`Pv`) may hold anything and be mapped or unmapped; every other byte is
+as before. Each semantics says which bytes `F` holds (today the fixed
+range `below stackLo sp`). -/
+def Scribble (Pv F : Nat → Prop) (m m' : FMem) : Prop :=
+  ∀ a, (F a → (m' a).isSome = (m a).isSome) ∧ (¬ F a → ¬ Pv a → m' a = m a)
 
 /-- What a returning activation leaves in memory: its frame `[lo, hi)`
 may hold anything (the back end kept its return address, saved

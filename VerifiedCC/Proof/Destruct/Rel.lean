@@ -174,8 +174,8 @@ theorem envTop_rel {stk' stk : List Frame} (h : StkRel stk' stk) (sp : Nat) : en
   | nil => rfl
   | cons hf _ => cases hf <;> rfl
 
-theorem EnvSP_rel {stk' stk : List Frame} (h : StkRel stk' stk) : EnvSP FL stk' = EnvSP FL stk := by
-  funext sp sp'; unfold EnvSP; rw [envTop_rel h]
+theorem EnvSP_rel {stk' stk : List Frame} (h : StkRel stk' stk) : EnvSP FL (.below FL) stk' = EnvSP FL (.below FL) stk := by
+  funext sp hp sp'; unfold EnvSP; simp only [EnvStack.below_top]; rw [envTop_rel h]
 
 theorem notInternal_rel {stk' stk : List Frame} (h : StkRel stk' stk) :
     (∀ c ret is t stk'', stk' ≠ .internal c ret is t :: stk'') ↔ (∀ c ret is t stk'', stk ≠ .internal c ret is t :: stk'') := by
@@ -189,15 +189,15 @@ theorem notInternal_rel {stk' stk : List Frame} (h : StkRel stk' stk) :
 variable (P : List Mx.Unit)
 
 theorem envResp_rel {stk' stk : List Frame} (h : StkRel stk' stk) :
-    EnvResp (P.map Destruct.unit) FL stk' = EnvResp P FL stk := by
-  rw [EnvResp_unit]; funext sp m hp ops m'; unfold EnvResp; rw [stkReserved_rel h]
+    EnvResp (P.map Destruct.unit) FL (.below FL) stk' = EnvResp P FL (.below FL) stk := by
+  rw [EnvResp_unit]; funext sp m hp ops m'; unfold EnvResp; rw [stkReserved_rel h]; rfl
 
 theorem envRespBad_rel {stk' stk : List Frame} (h : StkRel stk' stk) :
-    EnvRespBad (P.map Destruct.unit) FL stk' = EnvRespBad P FL stk := by
-  rw [EnvRespBad_unit]; funext sp m hp ops; unfold EnvRespBad; rw [stkReserved_rel h]
+    EnvRespBad (P.map Destruct.unit) FL (.below FL) stk' = EnvRespBad P FL (.below FL) stk := by
+  rw [EnvRespBad_unit]; funext sp m hp ops; unfold EnvRespBad; rw [stkReserved_rel h]; rfl
 
 theorem envWrong_rel {stk' stk : List Frame} (h : StkRel stk' stk) (m : FMem) (sp : Nat) (hp : Bridge.Flat.Heap)
-    (ev : C.Event) : EnvWrong (P.map Destruct.unit) FL stk' m sp hp ev ↔ EnvWrong P FL stk m sp hp ev := by
+    (ev : C.Event) : EnvWrong (P.map Destruct.unit) FL (.below FL) stk' m sp hp ev ↔ EnvWrong P FL (.below FL) stk m sp hp ev := by
   cases ev with
   | extRet v ops =>
     simp only [EnvWrong]
