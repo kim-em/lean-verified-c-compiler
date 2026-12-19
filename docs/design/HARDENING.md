@@ -1177,7 +1177,7 @@ sketched:
   the same with and without them, and that a `Program.files` table
   changes neither; mutants as #637's. This is the model only:
   `Emit.total`'s acceptance of rows and files is D1b2's.
-- **D1b1. Positions through the passes.** Needs nothing. Each
+- **D1b1. Positions through the passes.** Needs nothing. Each full
   expression's presumed file and line (`SrcPos`) carried through `Lc`,
   `Cfg` and `Mx` as annotations no semantics reads; statements without
   an expression (a bare `return`, `break`, `goto`) get the position of
@@ -1193,8 +1193,8 @@ sketched:
   instruction of each tile), and register assignment and SSA
   destruction keep them (a parallel move and a block on an edge have
   none). The function declaration's position is the defining
-  declaration's (`DeclLoc` with status `definition`), and the prologue
-  selection adds has none. `Mx.Func.posAligned` is the check D1b2 calls
+  declaration's (the last `DeclLoc` with status `definition`), and the
+  prologue selection adds has none. `Mx.Func.posAligned` is the check D1b2 calls
   before writing rows.
 - **D1b2. Line rows and the file table.** Needs D1a and D1b1. One `.loc`
   before the first instruction of each sequence that has one, coalesced,

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.IR.Lc.LowerTests
+import Lean.Elab.Tactic
 
 /-!
 # Tests of the positions through the passes (M11 D1b1, `IR/Pos.lean`)
@@ -22,13 +23,22 @@ C sources with known lines, through the frontend, then each pass:
   assignment and SSA destruction (the prepared unit emission reads): a
   call's tile has the call's line, a branch the condition's, a `break`'s
   jump the enclosing statement's, a return the returned expression's;
-* a line marker (`# 40 "other.c"`) gives the presumed file and line;
+* a line marker (`# 40 "other.c"`) gives the presumed file and line, to
+  the instructions and the terminators;
+* a `for` with only a first clause gives a `break` in it the first
+  clause's line, and a string initialiser has its declarator's line;
+* `defPos` takes the last defining declaration; `PosTable.misaligned`
+  finds each kind of misalignment, and the first;
 * over the intake's accepted programs (`tests/intake/accept`, those
   without `#include`), every table is aligned (`posAligned`) after every
-  pass, at `-O0` and `-O1`, and the printed assembly is byte-identical
-  with the positions and with every position erased after every pass.
+  pass (register assignment checked apart from destruction), at `-O0`
+  and `-O1`, and the printed assembly is byte-identical with the
+  positions, with every position erased, and with every position
+  replaced by one no source has (and an entry for no block), after every
+  stage, the prepared unit included, the pipeline's checks run.
 
-An exception fails the build.
+The checks run when the file is elaborated (`run_tac`); an exception fails
+the build.
 -/
 
 namespace VerifiedCC.Compile.PosTests
@@ -44,7 +54,11 @@ structure Stages where
   lin : Cfg.Unit
   ssa : Cfg.Unit
   opt : Cfg.Unit
+  /-- The middle-end passes' outcome counts. -/
+  counts : List (String × Nat × Nat × Nat)
   sel : X64.Mx.Unit
+  /-- After register assignment alone. -/
+  ra : X64.Mx.Unit
   prep : X64.Mx.Unit
 
 def stages (o : Opts) (p : LeanCFrontend.Ast.Program) : Except String Stages :=
@@ -53,9 +67,10 @@ def stages (o : Opts) (p : LeanCFrontend.Ast.Program) : Except String Stages :=
   | .ok lc =>
     let lin := linearise lc
     let s := ssa lin
-    let g := (Opt.run o s).1
-    let m := X64.selectFor o g
-    .ok { lc, lin, ssa := s, opt := g, sel := m, prep := X64.prepare m }
+    let r := Opt.run o s
+    let m := X64.selectFor o r.1
+    .ok { lc, lin, ssa := s, opt := r.1, counts := r.2, sel := m,
+          ra := { m with funcs := m.funcs.map X64.Regalloc.func }, prep := X64.prepare m }
 
 def parse (src : String) : Except String LeanCFrontend.Ast.Program :=
   (Lc.LowerTests.parse src).map (Frontend.Slice.prune (fun _ => false))
@@ -204,7 +219,11 @@ def checkFixture1 (l : OptLevel) : IO Unit := do
   checkCfg1 "ssa" (← cfgFn s.ssa "f") (← cfgFn s.ssa "h")
   checkCfg1 s!"passes at {reprStr l}" (← cfgFn s.opt "f") (← cfgFn s.opt "h")
   checkMx1 "select" (← mxFn s.sel "f") (← mxFn s.sel "h")
+  checkMx1 "regalloc" (← mxFn s.ra "f") (← mxFn s.ra "h")
   checkMx1 "prepare" (← mxFn s.prep "f") (← mxFn s.prep "h")
+  -- At `-O1` folding changed `f` (`1 + 1`): the positions above survived a change.
+  if l != .O0 then
+    check (s.counts.any fun c => c.1 == "fold" && c.2.1 > 0) s!"folding changed nothing: {s.counts}"
 
 /-! ### Fixture 2: `for`, `do`, `switch` -/
 
@@ -245,7 +264,7 @@ def checkFixture2 (l : OptLevel) : IO Unit := do
     -- `t = 5; break;`: the `break` jumps at the `switch`'s line.
     check (cfgJumpAfter g 14 12) s!"{what}: no block of `t = 5` (line 14) ending in the break's jump at line 12: {reprStr (cfgBlocks g)}"
     check (cfgRetLines g == [some 19]) s!"{what}: return lines {cfgRetLines g}"
-  for (what, g) in [("select", ← mxFn s.sel "s"), ("prepare", ← mxFn s.prep "s")] do
+  for (what, g) in [("select", ← mxFn s.sel "s"), ("regalloc", ← mxFn s.ra "s"), ("prepare", ← mxFn s.prep "s")] do
     check g.posAligned s!"{what}: s's table is not aligned"
     check ([some 5, some 11, some 12].all (· ∈ mxBranchLines g)) s!"{what}: branch lines {mxBranchLines g}"
     check ([4, 6, 7, 10, 14, 17, 19].all (· ∈ mxLines g)) s!"{what}: lines {mxLines g}"
@@ -267,23 +286,108 @@ def checkFixture3 : IO Unit := do
   let m ← mxFn s.prep "k"
   check ((mxBlocks m).any fun b => match b.2.1 with | .ret _ => true | _ => false)
     "prepare: k has no return"
-  check (((m.blocks.map fun lb => m.pos.termOf lb.1).filterMap id).all (· == { file := "other.c", line := 40 }))
+  check ((m.pos.flatMap fun lb => lb.2.term :: lb.2.body).filterMap id |>.all (· == { file := "other.c", line := 40 }))
     s!"prepare: k's positions {reprStr m.pos}"
+  check (!((m.pos.flatMap fun lb => lb.2.body).filterMap id).isEmpty) "prepare: k's body has no position"
   check (mxRetLines m == [some 40]) s!"prepare: k's return lines {mxRetLines m}"
+
+/-! ### Fixture 4: a `for` with only a first clause, a string initialiser -/
+
+def src4 : String := "void f(int x)
+{
+  for (x = 1;;) {
+    break;
+  }
+  for (int i = 0;;) {
+    break;
+  }
+  char s[] = \"hi\";
+}
+"
+
+def checkFixture4 : IO Unit := do
+  let p ← get "fixture 4" (parse src4)
+  let s ← get "fixture 4" (stages (optsAt .O0) p)
+  let g ← cfgFn s.lin "f"
+  check g.posAligned "fixture 4: not aligned"
+  -- Each `break` jumps at its `for`'s first clause's line (3, 6), not the definition's (1).
+  let jumps := (cfgBlocks g).filterMap fun b => match b.2.1 with | .jump _ => b.2.2 | _ => none
+  check (3 ∈ jumps && 6 ∈ jumps) s!"fixture 4: jump lines {jumps}"
+  -- The string's stores have the declarator's line, 9.
+  check (9 ∈ cfgLines g) s!"fixture 4: lines {cfgLines g}"
+  check ((cfgLines g).all (· ∈ [1, 3, 6, 9])) s!"fixture 4: lines {cfgLines g}"
+
+/-! ### The definition's position (`defPos`) -/
+
+def posAt (l : Nat) : LeanCFrontend.SrcPos := { file := "d.c", line := l, col := 1 }
+
+def declAt (l : Nat) (st : LeanCFrontend.Ast.DefStatus) : LeanCFrontend.Ast.DeclLoc :=
+  { (default : LeanCFrontend.Ast.DeclLoc) with loc := posAt l, status := st }
+
+def checkDefPos : IO Unit := do
+  let f : LeanCFrontend.Ast.FunctionDecl := { (default : LeanCFrontend.Ast.FunctionDecl) with loc := posAt 1 }
+  -- No declarations recorded: the function's own position.
+  check ((LowerPos.defPos f).line == 1) "defPos: no declLocs"
+  -- A prototype at 1, the definition at 5: the definition's, whatever `loc` says.
+  check ((LowerPos.defPos { f with declLocs := #[declAt 1 .declaration, declAt 5 .definition] }).line == 5)
+    "defPos: the definition after a prototype"
+  -- A GNU `extern inline` body at 3 replaced by the definition at 7: the last.
+  check ((LowerPos.defPos { f with declLocs := #[declAt 3 .definition, declAt 7 .definition] }).line == 7)
+    "defPos: the last of two definitions"
+
+/-! ### The alignment check (`PosTable.misaligned`) -/
+
+def bp (n : Nat) : BlockPos := { body := List.replicate n none }
+
+def checkAligned : IO Unit := do
+  let lens : List (IR.Label × Nat) := [(0, 2), (1, 0)]
+  check (PosTable.misaligned lens []).isNone "an empty table is aligned"
+  check (PosTable.misaligned lens [(1, bp 0)]).isNone "a sparse table is aligned"
+  check (PosTable.misaligned lens [(0, bp 2), (1, bp 0)]).isNone "a full table is aligned"
+  check (PosTable.misaligned lens [(2, bp 0)] == some 2) "an unknown label"
+  check (PosTable.misaligned lens [(0, bp 2), (0, bp 2)] == some 0) "a label twice"
+  check (PosTable.misaligned lens [(0, bp 1)] == some 0) "a short body"
+  check (PosTable.misaligned lens [(0, bp 3)] == some 0) "a long body"
+  check (PosTable.misaligned lens [(1, bp 1), (0, bp 1)] == some 1) "the first offender"
 
 /-! ### The corpus: alignment after every pass, and the same output -/
 
-/-- The pipeline of `compileWith`, with every position erased after
-every stage. -/
-def erasedObj (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
+/-- The pipeline of `compileWithPasses` (its checks included), with
+every position changed by `er`, `erC` and `erM` after every stage, the
+last after preparation, just before placement and emission. -/
+def objWith (erL : Lc.Func → Lc.Func) (erC : Cfg.Func → Cfg.Func) (erM : X64.Mx.Func → X64.Mx.Func)
+    (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
   let lc ← lower p
-  let lc := { lc with funcs := lc.funcs.map Lc.Func.erasePos }
-  let er : Cfg.Unit → Cfg.Unit := fun g => { g with funcs := g.funcs.map Cfg.Func.erasePos }
+  checkLowered p lc
+  let lc := { lc with funcs := lc.funcs.map erL }
+  let er : Cfg.Unit → Cfg.Unit := fun g => { g with funcs := g.funcs.map erC }
   let g := er (ssa (er (linearise lc)))
   let r := Opt.run o g
-  let m := X64.selectFor o (er r.1)
-  let obj ← Backend.x64.emit o { m with funcs := m.funcs.map X64.Mx.Func.erasePos }
+  let g := er r.1
+  checkLinearised Backend.x64 g
+  let m := X64.selectFor o g
+  let m := { m with funcs := m.funcs.map erM }
+  let u := X64.prepare m
+  let u := { u with funcs := u.funcs.map erM }
+  let obj ← X64.emit o u (X64.placeFrom (X64.placeTable u))
   pure (Backend.x64.report obj r.2)
+
+/-- Every position erased. -/
+def erasedObj : Opts → LeanCFrontend.Ast.Program → Except CompileError X64.Obj :=
+  objWith Lc.Func.erasePos Cfg.Func.erasePos X64.Mx.Func.erasePos
+
+/-- A position no source has. -/
+def junk : LinePos := { file := "junk.c", line := 123456789 }
+
+def scrambleT (t : PosTable) : PosTable :=
+  (t.map fun lb => (lb.1, { body := lb.2.body.map fun _ => some junk, term := some junk })) ++
+    [(1000000, { body := [none], term := some junk })]
+
+/-- Every position replaced by `junk`, and an entry for no block added. -/
+def scrambledObj : Opts → LeanCFrontend.Ast.Program → Except CompileError X64.Obj :=
+  objWith (fun f => { f with pos := f.pos.map fun _ => junk, declPos := some junk })
+    (fun f => { f with pos := scrambleT f.pos, declPos := some junk })
+    (fun f => { f with pos := scrambleT f.pos, declPos := some junk })
 
 def checkCorpus : IO Unit := do
   let dir : System.FilePath := "tests/intake/accept"
@@ -302,14 +406,15 @@ def checkCorpus : IO Unit := do
       for (what, u) in [("linearise", s.lin), ("ssa", s.ssa), ("passes", s.opt)] do
         for fn in u.funcs do
           check fn.posAligned s!"{f.path} {reprStr l}: {what} {fn.name.name}: misaligned at {fn.posMisaligned}"
-      for (what, u) in [("select", s.sel), ("prepare", s.prep)] do
+      for (what, u) in [("select", s.sel), ("regalloc", s.ra), ("prepare", s.prep)] do
         for fn in u.funcs do
           check fn.posAligned s!"{f.path} {reprStr l}: {what} {fn.name.name}: misaligned at {fn.posMisaligned}"
-      match compileUnit o p, erasedObj o p with
-      | .ok a, .ok b =>
+      match compileUnit o p, erasedObj o p, scrambledObj o p with
+      | .ok a, .ok b, .ok c =>
         check (a.asm.print == b.asm.print) s!"{f.path} {reprStr l}: the output differs with the positions erased"
+        check (a.asm.print == c.asm.print) s!"{f.path} {reprStr l}: the output differs with the positions scrambled"
         n := n + 1
-      | _, _ => throw (IO.userError s!"{f.path}: not compiled")
+      | _, _, _ => throw (IO.userError s!"{f.path}: not compiled")
   if n == 0 then throw (IO.userError "no program compared")
 
 def main : IO Unit := do
@@ -317,8 +422,14 @@ def main : IO Unit := do
     checkFixture1 l
     checkFixture2 l
   checkFixture3
+  checkFixture4
+  checkDefPos
+  checkAligned
   checkCorpus
 
-#eval main
+/-- Every check above, run when the file is elaborated. -/
+theorem positions_through_passes : True := by
+  run_tac (main : IO Unit)
+  trivial
 
 end VerifiedCC.Compile.PosTests

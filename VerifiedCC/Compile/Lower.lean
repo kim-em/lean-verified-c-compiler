@@ -1272,7 +1272,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
   -- which no semantics reads.
   let d := LowerPos.defPos f
   pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b,
-         pos := LowerPos.sitePos d body.body b, declPos := some d }
+         pos := LowerPos.sitePos d body b, declPos := some d }
 
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a

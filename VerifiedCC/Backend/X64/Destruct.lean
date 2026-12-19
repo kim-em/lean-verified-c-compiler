@@ -61,6 +61,26 @@ def dropSelfPos : List Mx.Instr → List (Option IR.LinePos) → List (Option IR
   | [], _ => []
   | i :: is, ps => if isSelf i then dropSelfPos is ps.tail else ps.head?.join :: dropSelfPos is ps.tail
 
+/-- `dropSelfPos` with an accumulator, so a long body does not grow the
+native stack. -/
+def dropSelfPosTR : List Mx.Instr → List (Option IR.LinePos) → Array (Option IR.LinePos) → List (Option IR.LinePos)
+  | [], _, acc => acc.toList
+  | i :: is, ps, acc => dropSelfPosTR is ps.tail (if isSelf i then acc else acc.push ps.head?.join)
+
+theorem dropSelfPosTR_eq : ∀ (is : List Mx.Instr) (ps : List (Option IR.LinePos)) (acc : Array (Option IR.LinePos)),
+    dropSelfPosTR is ps acc = acc.toList ++ dropSelfPos is ps
+  | [], _, _ => by simp [dropSelfPosTR, dropSelfPos]
+  | i :: is, ps, acc => by
+    by_cases h : isSelf i <;> simp [dropSelfPosTR, dropSelfPos, h, dropSelfPosTR_eq is ps.tail]
+
+def dropSelfPosImpl (is : List Mx.Instr) (ps : List (Option IR.LinePos)) : List (Option IR.LinePos) :=
+  dropSelfPosTR is ps #[]
+
+/-- The compiled code runs `dropSelfPosTR`. -/
+@[csimp] theorem dropSelfPos_eq_dropSelfPosImpl : @dropSelfPos = @dropSelfPosImpl := by
+  funext is ps
+  simp [dropSelfPosImpl, dropSelfPosTR_eq]
+
 theorem dropSelfPos_length : ∀ (is : List Mx.Instr) (ps : List (Option IR.LinePos)),
     (dropSelfPos is ps).length = (dropSelf is).length
   | [], _ => rfl
@@ -173,7 +193,7 @@ A kept instruction keeps its position (`dropSelfPos`, in step with
 the blocks on the edges have none (`IR/Pos.lean`). -/
 
 /-- The positions of `dBlock l b`, from the table `pt`. -/
-def dBlockPos (pt : IR.PosTable) (l : IR.Label) (b : Block) : IR.BlockPos :=
+def dBlockPos (pt : IR.PosIndex) (l : IR.Label) (b : Block) : IR.BlockPos :=
   { body := dropSelfPos b.body (pt.bodyOf l b.body.length) ++ List.replicate (tailMoves blk t b.term).length none,
     term := pt.termOf l }
 
@@ -184,7 +204,8 @@ def splitsPos (lb : IR.Label × Block) : IR.PosTable :=
 /-- Destruction of `f`, over the block lookup `blk`. -/
 def funcAt (f : Func) : Func :=
   { f with blocks := f.blocks.map (fun lb => (lb.1, dBlock blk t base lb.1 lb.2)) ++ f.blocks.flatMap (splits blk t base),
-           pos := f.blocks.map (fun lb => (lb.1, dBlockPos blk t f.pos lb.1 lb.2)) ++ f.blocks.flatMap (splitsPos blk t base) }
+           pos := let pt := f.pos.index
+             f.blocks.map (fun lb => (lb.1, dBlockPos blk t pt lb.1 lb.2)) ++ f.blocks.flatMap (splitsPos blk t base) }
 
 /-- **The table has the blocks' shape**: one entry per block, in order,
 with as many body positions as the block has instructions. -/

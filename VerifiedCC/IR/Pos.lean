@@ -4,6 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Types
 import LeanCFrontend.Diagnostic
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 /-!
 # Source positions through the passes
@@ -17,10 +19,14 @@ emission's line rows (D1b2) consume. The main theorems are about the
 compiled code, whatever the positions say.
 
 * `Lc.Func.pos`: one position per node of the body, in pre-order
-  (`Lc.Stmt.size` of them).
+  (`Lc.Stmt.size` of them, for a lowered function: `sitePos_length`; a
+  function built otherwise may have none).
 * `Cfg.Func.pos` and `Mx.Func.pos`: a table by block label (`PosTable`),
   each block's `BlockPos` listing one position per instruction of its
-  body, index by index, and one for its terminator.
+  body, index by index, and one for its terminator. A table may leave a
+  block out (all its code then has no position); `posAligned` checks
+  that every block it lists is one of the function's, listed once, with
+  as many body positions as instructions.
 * `declPos`, at every level: the position of the function's definition,
   for code with no position of its own (a function's prologue).
 
@@ -31,19 +37,23 @@ nearest enclosing statement that has one, or, with none, the
 definition's (until D1b4).
 
 **The rule for passes.** A pass that rebuilds a function keeps `pos` in
-step with its code: an instruction it adds takes the position of the
-instruction it derives from, or none for code no source construct gives
-(a parallel move); one it removes takes its position with it; a block it
-adds has its own entry or none. `posAligned` (here, for any code) checks
-the table's shape, and the tests run it after every pass.
+step with its code, by label and index: a kept instruction or
+terminator keeps its position; an instruction it adds takes the
+position of the instruction it derives from, or none for code no source
+construct gives (a parallel move); one it removes takes its position
+with it; instructions it reorders take theirs with them; a block it adds
+has its own entry or none, and a block it deletes loses its entry.
+`posAligned` (`PosTable.aligned`, for any code) checks the table's
+shape, and the tests run it after every pass.
 -/
 
 namespace VerifiedCC.IR
 
 /-- A presumed source position (C17 6.10.4: after `#line`): the file
 name, as spelled, and the line, of a frontend `SrcPos`. No column: the
-debug information has none (HARDENING.md, D1b3). Neither is checked
-here; what the line table accepts is D1b2's. -/
+line rows D1b2 plans write none (D1b3 refuses `-gcolumn-info`), though
+DWARF's line program has a column. Neither is checked here; what the
+line table accepts is D1b2's. -/
 structure LinePos where
   file : String
   line : Nat
@@ -69,27 +79,40 @@ def PosTable.find (t : PosTable) (l : Label) : Option BlockPos := (t.find? (·.1
 labels with their bodies' lengths), or is listed twice, or whose body
 positions are not as many as the block's instructions. -/
 def PosTable.misaligned (lens : List (Label × Nat)) (t : PosTable) : Option Label :=
-  go [] t
+  let m : Std.HashMap Label Nat := lens.foldl (fun m ln => if m.contains ln.1 then m else m.insert ln.1 ln.2) {}
+  go m {} t
 where
-  go (seen : List Label) : PosTable → Option Label
+  go (m : Std.HashMap Label Nat) (seen : Std.HashSet Label) : PosTable → Option Label
     | [] => none
     | (l, bp) :: t =>
       if seen.contains l then some l
-      else match lens.find? (·.1 == l) with
-        | some (_, n) => if bp.body.length == n then go (l :: seen) t else some l
+      else match m.get? l with
+        | some n => if bp.body.length == n then go m (seen.insert l) t else some l
         | none => some l
 
 /-- The table's shape is that of the blocks `lens`. -/
 def PosTable.aligned (lens : List (Label × Nat)) (t : PosTable) : Bool := (t.misaligned lens).isNone
 
+/-- A table, indexed by label (its first entry for each). -/
+abbrev PosIndex := Std.HashMap Label BlockPos
+
+def PosTable.index (t : PosTable) : PosIndex :=
+  t.foldl (fun m lb => if m.contains lb.1 then m else m.insert lb.1 lb.2) {}
+
 /-- The positions of block `l`'s body, with none for each of its `n`
 instructions when the table does not list it. -/
-def PosTable.bodyOf (t : PosTable) (l : Label) (n : Nat) : List (Option LinePos) :=
-  match t.find l with
+def PosIndex.bodyOf (t : PosIndex) (l : Label) (n : Nat) : List (Option LinePos) :=
+  match t.get? l with
   | some bp => bp.body
   | none => List.replicate n none
 
 /-- The position of block `l`'s terminator. -/
-def PosTable.termOf (t : PosTable) (l : Label) : Option LinePos := (t.find l).bind (·.term)
+def PosIndex.termOf (t : PosIndex) (l : Label) : Option LinePos := (t.get? l).bind (·.term)
+
+/-- `PosIndex.bodyOf` of the table. -/
+def PosTable.bodyOf (t : PosTable) (l : Label) (n : Nat) : List (Option LinePos) := t.index.bodyOf l n
+
+/-- `PosIndex.termOf` of the table. -/
+def PosTable.termOf (t : PosTable) (l : Label) : Option LinePos := t.index.termOf l
 
 end VerifiedCC.IR

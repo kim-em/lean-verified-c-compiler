@@ -1683,17 +1683,18 @@ removed to pay for it without a measurement.
   presumed positions of its code, `pos`, a table by block label with one
   entry per instruction of a body, index by index, and one for the
   terminator (`VerifiedCC/IR/Pos.lean`; no semantics reads it). A pass
-  that rebuilds a function with `{ f with blocks := ... }` keeps the
-  table, which is right when every block keeps its label and its number
-  of instructions (M1's `mapFunc` does). A pass that adds, removes or
-  reorders instructions of a block, or adds or relabels blocks, updates
-  `pos` in step: a kept instruction keeps its position, a new one takes
-  the position of the instruction it replaces or derives from, or none
-  for code no source construct gives, and a new block has its own entry
-  or none. `Cfg.Func.posAligned` checks the shape;
+  keeps the positions in step with its code, by label and index: a kept
+  instruction or terminator keeps its position, an added one takes the
+  position of the instruction it replaces or derives from (or none, for
+  code no source construct gives), a removed one takes its position with
+  it, reordered instructions take theirs with them, an added block has
+  its own entry or none, and a deleted block loses its entry. So a pass
+  that rewrites instructions in place, keeping every block's label and
+  its instructions' order (M1's `mapFunc`), keeps the table as it is
+  (`{ f with blocks := ... }`). `Cfg.Func.posAligned` checks the shape;
   `VerifiedCC/Compile/PosTests.lean` checks it after every pass of the
-  schedule over the intake's accepted programs, and that the output does
-  not change with the positions erased.
+  schedule over the intake's accepted programs that have no `#include`,
+  and that the output does not change with the positions erased.
 * **Interposition.** Only definitions known to bind locally are inlined
   or assumed (M9). No pass assumes anything about a foreign function
   beyond its contract.

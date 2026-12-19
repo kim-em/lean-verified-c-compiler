@@ -144,7 +144,8 @@ theorem foreignCallB_iff (g : Cfg.Unit) (r : SymRef) :
 /-! ## The startup memory -/
 
 /-- A function with its blocks dropped: its header (`Header`) and an
-entry label of 0 (and no positions, which belong to the blocks). -/
+entry label of 0, without its source positions (`pos`, `declPos`:
+annotations `Header` leaves out). -/
 def funcHead (f : Func) : Func := { f with entry := 0, blocks := [], pos := [], declPos := none }
 
 /-- A unit with its functions' blocks dropped. -/

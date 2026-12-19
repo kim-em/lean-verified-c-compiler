@@ -223,14 +223,16 @@ def body (b : Lc.Stmt) : Label × St :=
 `goP` is `go` carrying the presumed positions of `Lc.Func.pos` (one per
 node of the statement, in pre-order) to the code it builds, as the
 table `Cfg.Func.pos` (`IR/Pos.lean`). It builds the same blocks, labels
-and tails as `go` (`goP_erase`), so the table lines up with the blocks
-by proof. The code of a node has the node's position: an instruction
+and tails as `go` (`goP_erase`), and its table has those blocks' labels
+and lengths, in order (`bodyPos_shape`, through `StP.Shaped`). The code of a node has the node's position: an instruction
 its own, a `branch` its `ite`'s or `switch`'s (the compare chain and
 the jumps into the cases too), an `exit`'s or `goto`'s frees, allocs
 and jump the statement's, a scope's `alloc` and `free` the scope's, a
 `ret` or `trap` its own; a jump `go` adds to join control flow (an arm's
-end, a loop's back edge, a label's entry, the fall off the end) has
-none. -/
+end, a loop's back edge, a label's entry) and the `ret none` of falling
+off the end of the body (`body`) have none. (A hosted `main`'s falling
+off the end is the frontend's own `return 0`, a statement with the
+definition's position.) -/
 
 /-- A tail with the position of each instruction and of the terminator. -/
 abbrev TailP := List (Cfg.Inst × Option LinePos) × (Cfg.Term × Option LinePos)
