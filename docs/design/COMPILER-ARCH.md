@@ -125,11 +125,14 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   allocations, frees, `exit` and `abort` (`C.Event`). Lane G adds
   `Target/X64/Open.lean`: the same `X64.Step` for the unit's instructions,
   with boundary steps labelled by a target event type of its own,
-  `Abi.X64Event` (calls in and out with their register and stack
-  arguments, returns, the environment's operations, `exit`, `abort`, and
-  one `mem` event per instruction's data accesses), which the statements
-  relate to `C.Event` blocks through the ABI relation (`Abi.EvMatch`,
-  `RefinesBy`) rather than by equality. The spike's lifting and theorems
+  `Abi.X64Event` (calls in and out and returns, each carrying the
+  machine data, every register and the data memory, and for a call in
+  the stack's bounds; the environment's operations, `exit`, `abort`; and
+  one `mem` event for each instruction that makes data accesses, none
+  for one with an empty access list), which the statements relate to
+  `C.Event` blocks through the ABI relation (`Abi.EvMatch`, `RefinesBy`)
+  rather than by equality: the relation, not the event, reads the
+  arguments and results from the machine data (`Abi.AbiMatch`). The spike's lifting and theorems
   stay as milestone-2 evidence. This is a trusted-base change
   (`needs-human-review`).
 * **D8. The target is a parameter below `Cfg`** (`Backend.Backend`,
@@ -717,9 +720,10 @@ the target of its simulation).
   true → ∃ o', emit o m al = .ok o'`, for every assignment `al` (the
   pipeline uses `place` on the allocated unit). `Mx.Ok` alone is not
   enough: `unitChecks` refuses, whatever the assignment, a unit that
-  emission's call sequences cannot carry, such as a function or call
-  with more than 22 INTEGER or 8 SSE arguments (`Emit.regsFit`; 7 and
-  22 INTEGER parameters emit, 23 are refused). `Main.total_intake` discharges these premises for the
+  emission's call sequences cannot carry: a function or declaration
+  with more than 22 INTEGER or 8 SSE parameters (`Emit.regsFit`; 7 and
+  22 INTEGER parameters emit, 23 are refused), or a call with more such
+  operands (`Emit.callArgsOk`). `Main.total_intake` discharges these premises for the
   compiler's own pipeline.
 
 ### 3.6 Output, linking and the linked-image check (lane F)
@@ -750,14 +754,19 @@ default or the user asks (`-Wl,-z,now -Wl,--emit-relocs` and no `-pie`
 or `-no-pie` of the driver's, `Driver.hostLinkArgs`,
 `CheckImage.dynLinkFlags`; docs/design/CODE-MODELS.md)
 and checked by the dynamic reader (lane D; the dynamic loader's
-assumptions are in `docs/TRUST.md`). The user's `-static` or `-z lazy`
-puts a link outside the check (`Driver.uncheckedReason`), and a final
+assumptions are in `docs/TRUST.md`). In a hosted executable's link, a
+static or lazily bound link by the effective linker options (the
+user's `-static`, or `-z lazy` as the last binding option) is outside
+the check (`Driver.uncheckedReason`; a freestanding `-nostdlib` link,
+which the driver links `-static` itself, is checked), and a final
 link checks nothing when it has no lean-cc unit to check: no C compiled
 in the invocation and no unit record in its inputs
 (`Driver.uncheckedFinalNote`), or records none of whose units the link
-kept or whose units have no code or data. In each case the driver notes
-on standard error that the check was not run, or refuses the link under
-`-fvcc-require-image-check` (a temporary deviation from PLAN.md,
+kept or whose units have no code or data. In each such executable link
+the driver notes on standard error that the check was not run, or
+refuses the link under `-fvcc-require-image-check`; a `-shared` link
+refuses each of these cases, and static and lazy links, outright
+(docs/DRIVER.md, *Shared objects*) (the note is a temporary deviation from PLAN.md,
 *Testing* item 6, recorded in `docs/TRUST.md`, *The linked-image check
 in the driver*, which lists the cases). The placeholder backend
 (`Skeleton/Backend.lean`) and the hand-built fixture ASTs
@@ -780,7 +789,9 @@ the units are a `List (Opts × Ast.Program)` (each unit with its options,
 so no unit can be left out of the compilation by a short `opts`); each
 statement quantifies the link's profile `prof : Link.Profile` (an
 executable or a shared object, CODE-MODELS.md section 10) and passes it
-to the link and load premises; the
+to its link premises (and the three semantic statements to their load
+premise; totality has none, and passes `prof` to `ForeignFor` and
+`Link.link`); the
 link premise is `LinkedFrom compile units bases foreign envRet L prof`, for
 the compiler `compile : Compiler` the statement is applied to (`bases`
 one per object, foreign components marked foreign), and the proved
@@ -792,9 +803,13 @@ from `Open.init s₀` (`ifaceOf T units` in the target-parametric
 `RefinesAt` and `SafeAt`, of which the statements are the instances at
 `Target.x86_64_linux`)
 under `Open.LinkLoaded … prof` (`Link.LinkLoaded` and the boundary's
-addresses); the conclusion is `RefinesBy (abiRel T units L st)`, a
-refinement through the boundary relation (`Abi.EvMatch`), not a plain
-`Refines` on equal traces; `ArityAgrees` is gone, since the open semantics takes the
+addresses); the conclusions are stated through the boundary relation
+`abiRel T units L st` (`Abi.EvMatch`), not on equal traces: refinement's
+is `RefinesBy (abiRel …)`; no-stuck's, for every target behaviour, a
+source behaviour it improves (`ImprovesBy (abiRel …)`) that is not
+stuck; safety's, a source behaviour that the target's matches
+(`SameBy`), or an environment violation (`envBad`) after a matched
+prefix, or a stack-exhaustion fault after a chopped one; `ArityAgrees` is gone, since the open semantics takes the
 widths of every boundary function from the source declarations
 (`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
 parameter of `TotalStatement`, proved at two instances:
@@ -958,13 +973,17 @@ behaviour is a source behaviour, or an `envBad` extension, or a
 permitted fault after a source prefix.
 
 **Corollary (whole program).** With the foreign components the C
-library and the startup files, the closed target (`Open.closedLTS`, the
-startup's one `callIn main`; the return of `main` is the event
-`X64Event.mainExit n`, `Open.CStep.mainRet`, with the status from
+library and the startup files, the closed target (`Open.closedLTS`:
+the startup's call in at `main` is the silent `Open.CStep.boot`; the
+return of that initial invocation, to an empty pending stack, is the
+event `X64Event.mainExit n`, `Open.CStep.mainRet`, with the status from
 `%eax`, after which the environment has control with exit processing
-pending; on the source side the return becomes a call of `exit`,
-`.extCall "exit" [r] sp`, `C.Closed`'s `mainRet`, and the ABI relation
-matches the two, leaving `sp` free; lane G) refines
+pending, while a return from a later call of `main`, a callback, is an
+ordinary `retOut`; on the source side the initial return becomes a call
+of `exit`, `.extCall "exit" [r] sp`, `C.Closed`'s `mainRet`, when the
+status meets the precondition of `exit`'s contract, and is undefined
+otherwise, `mainRetUB`, with no event to match; the ABI relation
+matches the call with `mainExit`, leaving `sp` free; lane G) refines
 `C.closedLTS (srcOf units) E` from `.start m₀ args`, where `args` are
 the arguments the target was started with (`ProgArgs.OK`), placed in
 the source memory as the startup placed them on the target (`ArgsMem`:
@@ -1315,9 +1334,11 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   PR 21's first review, `tests/intake/accept/unused-*.c`.)
 * The closed corollary is planned to assume that the units define
   `int main(void)` with external linkage. That is the proposed theorem's
-  own restriction, not the target's: `Open.CStep.boot` boots whatever
-  function the label `main` names (a `main` that takes parameters passes
-  it too), and C17 5.1.2.2.1p1 also allows `int main(int argc, char
+  own restriction, not the target's: `Open.CStep.boot` boots at the
+  address of the label `main` when that is a valid call in (an address of
+  our code, `OurCode`, with the call-in conditions on the incoming stack
+  and return address, `Open.Step.callIn`), and checks no C signature (a
+  `main` that takes parameters passes it too), and C17 5.1.2.2.1p1 also allows `int main(int argc, char
   *argv[])`, which the closed C semantics boots (`C.MainDef`) and whose
   corollary needs a target start with the System V entry stack
   (docs/C-SEMANTICS.md, *The program's arguments*).
@@ -1465,7 +1486,11 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     from C's check, for lane A), `Mx.callIndExt` asks `Mx.declFits`.
     `ExtIntercepted.indirect` then followed from `ExtDecl` (the units'
     declared foreign functions of at most six parameters are `F`'s at
-    their declared widths; now `EmitGaps.extIndirect`, `extIndirect_of`).
+    their declared widths). Today the two facts are apart: the call's
+    signature against the declaration is `Mx.declFits`'s, checked at the
+    call, and `EmitGaps.extIndirect` (`extIndirect_of`) gives only that
+    an indirect foreign call's target address is outside our code and
+    is no admissible return address of the environment.
     Proved: see `emitGaps_of`, from `IfaceMx`,
     which the composition gets from `Main.iface_lower`. `ExtDecl` ranged over the unit's
     declarations (see it), and lowering keeps only the used ones (`C.usedSyms`, as `C.unitSyms`;

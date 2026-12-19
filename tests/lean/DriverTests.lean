@@ -2001,9 +2001,11 @@ def alignDecl (spec : String) : IO String := linkUnit (if spec == "" then "inc-d
 
 /-- Issue #91 (Codex round 1 on PR #102): the link check does not compare
 alignment specifiers, only, as `C.Linked.WF` does, that each
-declaration's alignment divides the definition's. The frontend records
-each declaration's `_Alignas` specifiers apart from GNU's `aligned`
-(`DeclLoc.alignas`, `DeclLoc.gnuAligned`), but the check reads only the
+declaration's alignment divides the definition's. The frontend records,
+for each declaration, the largest nonzero alignment of its `_Alignas`
+specifiers and, apart, the effective request of its GNU `aligned`
+attributes (`DeclLoc.alignas`, `DeclLoc.gnuAligned`; `_Alignas(4)
+_Alignas(16)` gives `some 16`, `_Alignas(0)` alone `none`), but the check reads only the
 effective alignment per object, merged over its declarations, so it does
 not tell `_Alignas` (C17 6.7.5p8: equivalent specifiers) from GNU's
 `aligned` (a minimum), an explicit specifier equal to the type's

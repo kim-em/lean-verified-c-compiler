@@ -83,10 +83,14 @@ into it with P2b1 (the mode itself comes with P1).
 Every frame offset and immediate has a general lowering: a frame offset
 that does not fit a signed 32-bit displacement goes through a scratch
 register (`ldRsp`, `stRsp`, `leaRsp`), so no frame is too large. A
-label's RIP-relative displacement has none: a direct call or branch
-(`relTo`) and `leaLabel` keep a fixed 32-bit field, which the assembler
-refuses when the label is out of its range (docs/COMPLETENESS.md,
-*Failures at their own boundaries*).
+label's PC-relative displacement has none: a direct call (`relTo`) and
+the RIP-relative `lea` of a label (`leaLabel`, which the code's branches
+use: a block or trampoline address loaded, then an indirect jump) keep a
+signed 32-bit field. The assembler refuses a locally resolved
+displacement out of that range; one it leaves to the linker as a
+relocation (a call to an external symbol, `R_X86_64_PLT32`) fails at
+the link instead (docs/COMPLETENESS.md, *Failures at their own
+boundaries*).
 -/
 
 namespace VerifiedCC.Backend.X64

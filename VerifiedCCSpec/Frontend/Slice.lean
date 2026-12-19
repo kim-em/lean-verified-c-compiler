@@ -2807,8 +2807,12 @@ def reachAll (cs : Array Composite) (p : Composite → Bool) (roots : List Nat) 
 
 /-- No member of the entry names an enumerated type (`CType.hasEnum`)
 or holds a complex or atomic type (`CType.unmodelled`). A restriction
-of the slice, which admits no members of these types in structures and
-unions; their compatibility across units the link check establishes as
+of the slice, which admits no members of these types in the structures
+and unions reachable from the declarations it checks (`checkLinkReach`'s
+roots): an unused declaration reaching such a structure passes the
+intake, and the separate-link check refuses it when another unit
+contributes the symbol (`CLinkCheck.enumUnitsOK`; DriverTests
+`link_enum_unused`); their compatibility across units the link check establishes as
 C17 6.2.7p1 does (`C.tyCompatIn`), so it is not what this keeps out. -/
 def linkFree (d : Composite) : Bool :=
   d.members.all fun m => !QualType.hasEnum m.type && !CType.unmodelled m.type.ty
@@ -2827,10 +2831,11 @@ rather than modelling at the granularity of members); not `volatile`
 (neither are the slice's scalars, `QualType.slice?`: a structure with a
 `volatile` member would otherwise be zeroed, initialised and copied by
 accesses that are not the member's volatile ones); of a type naming
-no enumerated type (`CType.hasEnum`: an intake restriction, not a gap
-in the semantics, which represents an enumerated type's values through
-its compatible integer type, C17 6.7.2.2p4; the slice keeps them out of
-structures and unions, as it does elsewhere);
+no enumerated type (`CType.hasEnum`: the semantics carries an enumerated
+type's values through its compatible integer type, C17 6.7.2.2p4, but
+has no load of an enumerated member object, and the aggregate store
+layout is unchecked for one, so the slice keeps them out of structures
+and unions, as it does elsewhere);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
@@ -4007,11 +4012,16 @@ definition when nothing the unit keeps refers to it (`prune`), and then
 checks the rest (`check`): a use of a helper, through a macro or
 directly, keeps it, and it is checked whole like any other definition.
 
-On the ordinary source path the provenance is the frontend's: the files
-that the preprocessor's line markers flag as system headers (flag 3,
-`LeanCFrontend.FrontendResult.systemFiles`). These are the host's
-headers and the frontend's own, which it puts on the `-isystem` path; a
-user file is one only with `#pragma GCC system_header`. A frozen unit's
+On the ordinary source path the provenance is the frontend's: the
+presumed file names of the tokens whose file is a system header by its
+include context (`sysFile`, which the lexer takes from a line marker's
+flag 3 only when the marker enters a file, returns to one or names
+another file; `LeanCFrontend.FrontendResult.systemFiles`). These are the
+headers found through the system search path (the frontend's own, which
+it puts on the `-isystem` path, the host's, and those of
+`C_INCLUDE_PATH`), and a user file only by `#pragma GCC system_header`,
+under the conditions docs/LVCC-COMPILE.md gives (*The record*, the
+`intakeInputs` row). A frozen unit's
 system files are not these: they are classified from its pinned record's
 recorded inclusion searches, where a linemarker's flag is no evidence
 (docs/LVCC-COMPILE.md, *Frozen units*, *The classification*).

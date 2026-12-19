@@ -626,9 +626,12 @@ started.
 Nothing exported quotes a corpus file. The summary lists each selected
 file by path and checksum, with its origin, its class and its exit
 statuses, and no reason; a failing case's `meta.json` records the same
-and the reason, without the diagnostics or output it quoted (the text up
-to its first `: `, `difftest.redact`); and the log prints each failing or
-noted file's path, class and that reason, without the statuses. Compiler diagnostics quote source lines and observations are
+and, when the case has one, the reason, without the diagnostics or
+output it quoted (the text up to its first `: `, at most 200
+characters, `difftest.redact`); and the log prints each failing or
+noted file's path, class and that reason, without the `statuses` map
+(a reason can itself name a status, `reference compiler failed (status
+timeout)`). Compiler diagnostics quote source lines and observations are
 the program's output, so the raw results of failing and inconclusive
 files are written only with `--raw-out DIR`, a local directory that CI
 never sets or uploads. So nothing third-party is redistributed. At the

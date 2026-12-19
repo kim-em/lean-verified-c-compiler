@@ -953,10 +953,13 @@ these restrictions do not apply to it (PR 21's eleventh review). A checked link 
 directory, checked and discarded; one to another existing file that is
 not a regular file (a device, a FIFO, a directory) is refused, as the
 rename would replace it. A freestanding link calls `main` with no
-arguments (`Driver.startupAsm`), so only `int main(void)` is accepted
-there (C23's `int main()`, a prototype there, too; under the default
-dialect a bare `int main() { ... }` is refused by the intake,
-`slice.function`, as *Checking separate links* says), and it must be defined, with external
+arguments (`Driver.startupAsm`), so only a `main` of type `int (void)`
+is accepted there: `int main(void) { ... }`, or a definition whose
+merged declaration has that prototype (`int main(void);` before or after
+`int main() { ... }`); a bare `int main() { ... }` alone is refused by
+the intake (`slice.function`, as *Checking separate links* says), and the
+driver admits no C23 dialect, where `int main()` would be a prototype.
+It must be defined, with external
 linkage, by a lean-cc C unit of the link: compiled in this invocation,
 or recompiled from the record of an object compiled earlier
 (`CLinkCheck.mainProblem`). A `main` only a foreign object defines (GCC's
@@ -978,8 +981,10 @@ the environment in control, neither require nor make a call of `main`,
 and establish nothing about process startup and exit, whatever `main`'s
 signature (`int main(void)` included). The `int main(void)` restriction
 belongs to the freestanding startup check above and to the proposed
-whole-program corollary's own premise: the closed target boots whatever
-function the label `main` names (`Open.CStep.boot`), and the closed C
+whole-program corollary's own premise: the closed target boots at the
+address of the label `main` when that is a valid call in (`Open.CStep.boot`:
+an address of our code, with the call-in conditions on the incoming
+stack and return address), and checks no C signature; the closed C
 semantics, `C.closedLTS`, boots `int main(void)` and `int main(int argc,
 char *argv[])` (`C.MainDef`); the
 whole-program corollary, that the closed target refines the closed

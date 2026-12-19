@@ -320,7 +320,7 @@ C17 says "pointer to void" and "pointer to a character type", so the
 pointed-to types are unqualified (C23 allows qualified versions too).
 Otherwise the behaviour is undefined. `T` arrives without its top-level
 qualifiers and `_Atomic` (the frontend's `unqualNonAtomic`), so a
-`va_arg(ap, const int)` of an `int` argument, undefined in C17 (6.7.3p11),
+`va_arg(ap, const int)` of an `int` argument, undefined in C17 (N2176 6.7.3p11, N1570's p10; 7.16.1.1p2),
 is defined here: a deviation the frontend induces (docs/C-SEMANTICS.md).
 
 Compatibility is C17 6.2.7p1's (`tyCompatIn`): an enumerated type with
