@@ -286,11 +286,22 @@ structure Mem where
   `va_end` asks this record, or a structure that reads as a `va_list`
   (`Red.vaEnd`); nothing else reads it. -/
   vaLive : BlockId → Nat → Bool
+  /-- **The masks of the past returns' snapshots** (#699, the projected
+  history): for each return to the environment so far (`Step.retOut`),
+  in order, the addresses inside live objects shared with the
+  environment at that return (`SharedAt`). The semantics' bookkeeping,
+  not state of the program: no operation of the units or of the
+  environment reads it. A contract and a function specification receive
+  the history with each `retOut`'s snapshot restricted to its mask
+  (`Mem.histView`), so that they see no byte that was private at that
+  return; the full snapshot stays in the trace for the boundary
+  relation. -/
+  retMasks : List (Nat → Prop)
 
 namespace Mem
 
 def empty : Mem :=
-  { blocks := fun _ => none, next := 0, clock := 0, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun _ => none, next := 0, clock := 0, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [] }
 
 def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }
@@ -815,10 +826,14 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
   /-- A function pointer copied whole keeps its provenance. -/
   | fnWhole {bs p} : wholePtr bs = some p → Decode m .fnPtr bs m (.ptr p)
   /-- Other bytes read as a pointer to a function type (integer bytes the
-  environment wrote, say): the function exposed at the address they
-  spell, as for an integer-to-pointer conversion to a function pointer
-  type (`IntToFunPtr`, C11 6.3.2.3p5), so that the environment can store
-  a callback the units then call. -/
+  environment wrote, say), each of a determinate integer value: the
+  function exposed at the address they spell, or, with none there, that
+  address with empty provenance (the null pointer among them), as for an
+  integer-to-pointer conversion to a function pointer type
+  (`IntToFunPtr`, C11 6.3.2.3p5), so that the environment can store a
+  callback the units then call. When the fragments are revealed
+  (`RevealFrags`) and a byte then has no integer value, `fnIndet` gives
+  `mixed`. -/
   | fnInts {bs m' ints p} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = some ints →
       IntToFunPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .fnPtr bs m' (.ptr p)
   | fnIndet {bs m'} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = none →
@@ -1036,7 +1051,9 @@ any byte; an address that no shared object holds may be anything,
 mapped or not. Taking the snapshot changes no block's address,
 exposure or sharing (unlike a read, `ReadOK`): it is a condition on the
 memory, not a step of it, though the bytes it carries are in the trace,
-where a contract may read them. -/
+where the boundary relation compares them with the target's; a contract
+sees a past snapshot only at the addresses its return shared
+(`Mem.histView`, #699). -/
 def SnapOK (m : Mem) (s : Nat → Option (BitVec 8)) : Prop :=
   ∀ a b blk base, SharedAt m a b blk base →
     ∃ v, s a = some v ∧ ∀ w, intByte m (blk.contents (a - base)) = some w → v = w

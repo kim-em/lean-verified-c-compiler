@@ -54,10 +54,15 @@ it (`Sem.RefinesBy`, `Sem/Match.lean`):
   starting address, in
   order (an `xchg`'s read and write of one span together performing one
   volatile write), and none is missing; an unmatched access to one ends
-  the matched part (`forbidden`). The ranges are addresses: until #29
-  pins each symbol's block to its link address, the source may place an
-  unshared static volatile object at another's address, so the guarantee
-  is per address, not per object (docs/design/ABI-MATCH.md §7). For an
+  the matched part (`forbidden`). The ranges are addresses; since #29
+  the initial states pin the block of each static object whose label
+  the link places to that address (`Main.pins`), revealed or not, so the source cannot place an unshared
+  static volatile object at another's address, and the guarantee is per
+  object over the bytes of its range inside its pinned block. For an
+  object of no C size the range is its symbol's extent, which need not
+  be its block's size, and the bytes of the range past the block are
+  matched by address only: another source object may be placed there
+  (docs/design/ABI-MATCH.md §7). For an
   automatic volatile object, and a
   volatile access to an object outside `volRanges`, every source access
   is made in order, and the target may make others.
