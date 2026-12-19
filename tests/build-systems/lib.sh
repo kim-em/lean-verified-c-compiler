@@ -501,7 +501,8 @@ make_workspace() {
 }
 
 # publish_results WORK OUTDIR: the logs of WORK (every regular *.log,
-# *.yaml and meson-log.txt, as plain files, no link followed or copied)
+# *.yaml, meson-log.txt and lean-link-times.jsonl, as plain files, no
+# link followed or copied)
 # copied into a new directory OUTDIR/logs.XXXXXX, written from inside it
 # (the shell's working directory), so that an entry another process adds
 # to OUTDIR cannot redirect a write. Sets RESULTS.
@@ -559,7 +560,17 @@ verify_record() {
 # when it does not exist yet: a mark taken before a build, so that
 # link_checked reads only the lines that build appended. Autoconf's and
 # Meson's initial builds and their rebuilds append to one report (#748).
-times_mark() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
+# A report that exists but cannot be read is a failure (status 1, no
+# output), never a mark of 0, which would let an earlier build's links
+# count.
+times_mark() {
+  local n
+  [ -e "$1" ] || { echo 0; return 0; }
+  n=$(wc -l < "$1") || return 1
+  n=${n//[[:space:]]/}
+  case $n in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$n"
+}
 
 # link_checked TIMES MARK PROG: a line of the time report TIMES after its
 # first MARK lines is a link of PROG, and every such line has a
@@ -572,10 +583,13 @@ times_mark() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
 # their links name the output with -o FILE or -oFILE, never a forwarded
 # linker option). A
 # line that is not a report line (an object with an `args` list of
-# strings and a `passes` list of objects with a string `pass`) fails.
+# strings and a `passes` list of objects with a string `pass`) fails,
+# with status 3; a MARK that is not a line count (times_mark failed)
+# fails with status 2; no link, or an unchecked one, with status 1.
 link_checked() {
+  case $2 in ''|*[!0-9]*) return 2 ;; esac
   tail -n +"$(( $2 + 1 ))" -- "$1" 2>/dev/null | python3 -I -c 'import json, os, sys
-prog, links, bad = sys.argv[1], 0, False
+prog, links, bad, unchecked = sys.argv[1], 0, False, False
 for line in sys.stdin:
     try:
         r = json.loads(line)
@@ -600,8 +614,8 @@ for line in sys.stdin:
         i += 1
     if out is not None and os.path.basename(out) == prog:
         links += 1
-        bad = bad or "check-image" not in passes
-sys.exit(0 if links and not bad else 1)' "$3"
+        unchecked = unchecked or "check-image" not in passes
+sys.exit(3 if bad else 0 if links and not unchecked else 1)' "$3"
 }
 
 # published LOG: LOG's name for a reader of the published logs (finish_run
@@ -610,10 +624,17 @@ published() { printf '%s under the published logs (OUTDIR/logs.*)' "${1#"$WORK"/
 
 # own_link_checked NAME TIMES MARK PROG: image_checks's verdict on the
 # build's own link of PROG (link_checked after line MARK of TIMES), as
-# pass or fail.
+# pass or fail; a report or a mark that cannot be read has its own
+# diagnostic.
 own_link_checked() {
-  if link_checked "$2" "$3" "$4"; then pass "$1: the build's own link of $4 ran the linked-image check"
-  else fail "$1: the build's own link of $4 ran no linked-image check (a link of it with no check-image pass, or none, in $(published "$2") after line $3)"; fi
+  local rc=0
+  link_checked "$2" "$3" "$4" || rc=$?
+  case $rc in
+    0) pass "$1: the build's own link of $4 ran the linked-image check" ;;
+    2) fail "$1: the build's own link of $4 could not be checked: no line count of $(published "$2") was taken before the build (mark \"$3\")" ;;
+    3) fail "$1: the build's own link of $4 could not be checked: a line of $(published "$2") after line $3 is not a time-report line" ;;
+    *) fail "$1: the build's own link of $4 ran no linked-image check (a link of it with no check-image pass, or none, in $(published "$2") after line $3)" ;;
+  esac
 }
 
 # rebuilt_after NAME TREE STAMP MIN: every object under TREE is newer

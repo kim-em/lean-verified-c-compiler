@@ -2311,7 +2311,8 @@ compiler detection, and each is tested:
   during detection must be one gcc refuses too. CI installs the three
   tools.
 - `tests/run.sh`, area `lake`: a Lake package pinned to Lean `v4.37.0`,
-  written out under `$TMPDIR` (default `/var/tmp`) from heredocs (the repository tracks no
+  written out under `$TMPDIR` (default `/var/tmp`; it must allow
+  execution) from heredocs (the repository tracks no
   Lean file with the FFI attribute), whose `extern_lib` C file `lean-cc`
   compiles under an unmodified Lake (*Lean's Lake*). It checks that the
   pinned `leanc --print-cflags` is the expected set; that each of its

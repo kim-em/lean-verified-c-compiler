@@ -138,10 +138,10 @@ icc="python3 -I $here/fake_interp.py"
 
 # --- Unit tests.
 py "$here/harness_test.py" > "$out/unit.log" 2>&1; urc=$?
-grep -E '^(PASS|FAIL|SKIP) ' "$out/unit.log" | sed 's/^\(PASS\|FAIL\|SKIP\) difftest unit: /\1 difftest: unit: /'
-head -c "$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/unit.log")" /dev/zero | tr '\0' . >> "$results"
-fails=$((fails + $(grep -c '^FAIL ' "$out/unit.log")))
-[ "$urc" -ne 0 ] && ! grep -q '^FAIL ' "$out/unit.log" && fail "unit tests exited $urc: $(tail -3 "$out/unit.log")"
+grep -aE '^(PASS|FAIL|SKIP) ' "$out/unit.log" | sed 's/^\(PASS\|FAIL\|SKIP\) difftest unit: /\1 difftest: unit: /'
+head -c "$(grep -acE '^(PASS|FAIL|SKIP) ' "$out/unit.log")" /dev/zero | tr '\0' . >> "$results"
+fails=$((fails + $(grep -ac '^FAIL ' "$out/unit.log")))
+[ "$urc" -ne 0 ] && ! grep -aq '^FAIL ' "$out/unit.log" && fail "unit tests exited $urc: $(tail -3 "$out/unit.log")"
 
 # --- The compiler under test, and the slice check. The real slice check
 #     (lean-cc -fsyntax-only) is required as soon as lean-cc has a
@@ -511,7 +511,7 @@ else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
 # The summary records each selected file's exit statuses (tests/MANIFEST,
 # docs/TESTING.md): the runs of the reference and of the compiler under
 # test, for the cases that ran; none for the compile-only file (#748).
-if summary "$d" "sorted([(s['class'], s['statuses']) for s in d['selected']], key=str) == sorted([('agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0})] * 2 + [('compile-only', {})], key=str)"
+if summary "$d" "sorted([(s['class'], s['statuses']) for s in d['selected']], key=str) == sorted([('agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0})] * 2 + [('compile-only', {})], key=str) and all(type(v) is int for s in d['selected'] for v in s['statuses'].values())"
 then pass "corpus mode: the summary records each selected file's exit statuses"
 else fail "corpus mode: the summary's statuses: $(field "$d" '[(s["class"], s.get("statuses")) for s in d["selected"]]')"; fi
 # A corpus run's PASS line counts the classes: with a compile-only file it
@@ -537,13 +537,19 @@ for edit in "del d['counts']['compile-only']; d['counts']['invalid'] = 1" "d['co
 d = json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-bad/summary.json" "$edit"
   case $(results=/dev/null corpus_pass dir "$out/cp-bad") in "FAIL difftest: corpus dir with gcc exited 0 without consistent evidence"*) ;; *) cp_bad=1 ;; esac
 done
+# The inconclusive classes are accepted and counted (positive fixtures).
+rm -rf "$out/cp-inc"; mkdir -p "$out/cp-inc"; cp "$d.log" "$out/cp-inc.log"
+py -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["counts"] = {"agree": 1, "reference-rejects": 1, "uninit-dependent": 1}; json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-inc/summary.json"
+case $(results=/dev/null corpus_pass dir "$out/cp-inc") in
+  "PASS difftest: corpus dir: 3 of 4 in the slice ("*" check), zero failing cases: 1 agree, 1 reference-rejects, 1 uninit-dependent") ;; *) cp_bad=1 ;; esac
 # The corpus success paths print corpus_pass's line, never their own.
 for cpn in c-testsuite frontend; do
   [ "$(grep -cE "^  if dt corpus --$cpn --cc gcc --out \"\\\$d\" \\\$SL > \"\\\$d\\.log\" 2>&1; then corpus_pass $cpn \"\\\$d\"\$" "$here/quick.sh")" = 1 ] || cp_bad=1
 done
 true \
   && ! grep -q 'all agree'' with gcc' "$here/quick.sh" || cp_bad=1
-if [ "$cp_bad" = 0 ]; then pass "corpus mode: the corpus PASS line is refused for a failing class, a non-integer or zero count and a tally that is not the log's; both corpus success paths print it"
+if [ "$cp_bad" = 0 ]; then pass "corpus mode: the corpus PASS line is refused for a failing class, a non-integer or zero count and a tally that is not the log's, and counts the inconclusive classes; both corpus success paths print it"
 else fail "corpus mode: corpus_pass accepted inconsistent evidence, or a corpus success path does not print its line"; fi
 # A string-initialised array in a corpus: the real slice check takes it,
 # the lexical fallback excludes it (corpus mode keeps the base fallback,
@@ -572,8 +578,10 @@ if py -c 'import glob, json, sys
 d = json.load(open(sys.argv[1] + "/summary.json"))
 [s] = [s for s in d["selected"] if s["class"] == "disagree"]
 [m] = [json.load(open(f))["result"] for f in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
-sys.exit(0 if s["statuses"] and s["statuses"] == m["statuses"] and s["path"] == m["path"] else 1)' "$d" 2>/dev/null
-then pass "corpus mode: a failing file's summary entry has the exit statuses its case records"
+st = s["statuses"]
+sys.exit(0 if st == m["statuses"] and s["path"] == m["path"] and type(st.get("ref")) is int and st["ref"] == 0
+         and type(st.get("cut")) is int and st["cut"] != 0 else 1)' "$d" 2>/dev/null
+then pass "corpus mode: a failing file's summary entry has the exit statuses its case records (the reference's 0, the faulty compiler's nonzero)"
 else fail "corpus mode: a failing file's summary entry lacks its case's statuses: $(field "$d" '[s for s in d["selected"] if s["class"] == "disagree"]')"; fi
 d="$out/corpus-expected"
 dt corpus --dir "$lc/bad" --cc gcc --out "$d" $san $SL > "$d.log" 2>&1; rc=$?

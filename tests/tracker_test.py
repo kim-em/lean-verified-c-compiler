@@ -797,7 +797,12 @@ try:
                 if subprocess.run(["gcc", "-std=gnu17", "-O1", d, os.path.join(ROOT, src), "-o", exe],
                                   capture_output=True).returncode != 0:
                     return None
-                r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+                try:
+                    r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+                except OSError as e:
+                    # A TMPDIR mounted noexec, say: the check that needs it fails.
+                    print(f"# classics: {exe} could not be run ({e}; TMPDIR must allow execution)")
+                    return None
                 return r.stdout if r.returncode == 0 else None
             finally:
                 shutil.rmtree(bd, ignore_errors=True)

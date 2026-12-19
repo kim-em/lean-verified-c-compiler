@@ -302,7 +302,7 @@ else
     [ "$ok" -eq 1 ] && pass "autoconf: the dependency files (.deps/*.Po) are gcc's, without its implicit <stdc-predef.h>" || fail "autoconf: the dependency files differ from gcc's"
     grep -q "mini.h" "$ldir/.deps/arith.Po" || fail "autoconf: .deps/arith.Po does not list mini.h"
     sleep 1; touch "$d/src/mini.h" "$d/stamp"
-    new_invocations "$d" inv-rebuild; tmark=$(times_mark "$d/lean-link-times.jsonl")
+    new_invocations "$d" inv-rebuild; tmark=$(times_mark "$d/lean-link-times.jsonl") || fail "autoconf: the time report could not be read for its line count before the rebuild"
     # make check, so that the check program (check_PROGRAMS) is rebuilt
     # too, before its image is checked (PR 50's third review).
     (cd "$ldir" && timeout 1800 make check > rebuild.log 2>&1) || fail "autoconf: make check after mini.h changed: $(tail -3 "$ldir/rebuild.log")"
@@ -336,7 +336,7 @@ else
   probe_reached_linker "cmake: configure" "$LEANCC_INVOCATIONS" mini_no_such_function
   grep -q "^CMAKE_C_COMPILER:[A-Z]*=$lcc$" "$d/lean/CMakeCache.txt" && pass "cmake: CMAKE_C_COMPILER is lean-cc (through the recording wrapper)" || fail "cmake: CMAKE_C_COMPILER is not lean-cc"
   same_header cmake "$d/lean/config.h" "$d/gcc/config.h"
-  new_invocations "$d" inv-build; inv_build=$LEANCC_INVOCATIONS; tmark=$(times_mark "$d/lean-link-times.jsonl")
+  new_invocations "$d" inv-build; inv_build=$LEANCC_INVOCATIONS; tmark=$(times_mark "$d/lean-link-times.jsonl") || fail "cmake: the time report could not be read for its line count before the build"
   if (cd "$d" && timeout 1800 cmake --build lean -j $jobs > lean-build.log 2>&1); then
     crc=0; (cd "$d/lean" && timeout 600 ctest > ctest.log 2>&1) || crc=$?
     if [ "$crc" -eq 0 ] && grep -qE "100% tests passed(, 0 tests failed)? out of 1$" "$d/lean/ctest.log"; then
@@ -428,7 +428,7 @@ PY
     pass "meson: Ninja's dependency log is gcc's, without its implicit <stdc-predef.h>"
   else fail "meson: Ninja's dependency log differs from gcc's: $(diff "$d/lean-deps.txt" "$d/gcc-deps.txt" | head -3 | tr '\n' ' ')"; fi
   sleep 1; touch "$d/src/mini.h" "$d/stamp"
-  new_invocations "$d" inv-rebuild; tmark=$(times_mark "$d/lean-link-times.jsonl")
+  new_invocations "$d" inv-rebuild; tmark=$(times_mark "$d/lean-link-times.jsonl") || fail "meson: the time report could not be read for its line count before the rebuild"
   (cd "$d/lean" && timeout 1800 ninja > rebuild.log 2>&1) || fail "meson: ninja after mini.h changed: $(tail -3 "$d/lean/rebuild.log")"
   rebuilt_after meson "$d/lean" "$d/stamp" 4
   build_ok "meson: the rebuild" "$LEANCC_INVOCATIONS"
