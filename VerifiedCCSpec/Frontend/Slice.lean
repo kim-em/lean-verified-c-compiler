@@ -1955,9 +1955,13 @@ def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitS
       selfReadAt? x dirty (path.toList :: stored) rest
     else if !dirty && Expr.selfUsesStored x [] (stored ++ nonzeroStored rest) v then
       selfReadAt? x true (path.toList :: stored) rest
-    else if dirty then some (v.loc, "an initialiser names the object it initialises after an earlier one stored an address in it or wrote it, after which what the earlier stores wrote is no longer known to the slice (a stored pointer may reach any subobject, a write to a union member leaves its other bytes unspecified)")
-    else if Expr.anyNode (fun | .assign l _ => Expr.namesLocal x l | _ => false) v then
-      some (v.loc, "an initialiser writes the object it initialises other than by a simple assignment to a subobject an earlier initialiser stored or a later one stores a nonzero integer constant into, or reads it besides: a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
+    else if dirty then some (v.loc, "an initialiser names the object it initialises after an earlier stored initialiser named it while reading nothing (an address in it, or a value computed from one) or wrote it: the slice does not track what such a value leaves reachable (a stored pointer may reach any subobject) or what a write leaves of the object, so a later initialiser naming it must read nothing")
+    else if Expr.anyNode (fun
+        | .assign l _ | .compoundAssign _ _ l .. | .ptrCompoundAssign l .. | .intPtrAddAssign l ..
+        | .vmPtrCompoundAssign l .. | .incDec _ _ l .. | .ptrIncDec _ _ l .. | .vmPtrIncDec _ _ l .. =>
+          Expr.namesLocal x l
+        | _ => false) v then
+      some (v.loc, "an initialiser modifies the object it initialises other than by a simple assignment, without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a nonzero integer constant into: an increment or compound assignment is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
     else some (v.loc, "an initialiser names the object it initialises in a way the slice cannot show reads only subobjects earlier initialisers stored: a subobject read before its store has no value C17 fixes, which the semantics need not give")
   | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
 
