@@ -160,8 +160,14 @@ type `intTy` may accept. -/
 def varShape (e : Expr) : MetaM Bool := do
   let (h, args) ← headOf e
   unless h == ``LeanCFrontend.Ast.Expr.mk do return true
-  let (vh, _) ← headOf (argN args 0)
+  let (vh, vargs) ← headOf (argN args 0)
   unless vh == ``LeanCFrontend.Ast.ExprNode.var || vh == .anonymous do return false
+  if vh == ``LeanCFrontend.Ast.ExprNode.var then
+    -- A global named by another name of its symbol has no block (`refBlock`).
+    let (rh, rargs) ← headOf (argN vargs 0)
+    if rh == ``LeanCFrontend.Ast.VarRef.global then
+      let (oh, _) ← headOf (argN rargs 1)
+      if oh == ``Option.some then return false
   let (ch, _) ← headOf (argN args 2)
   unless ch == ``LeanCFrontend.Ast.ValueCat.lvalue || ch == .anonymous do return false
   intTyShape (argN args 1)
@@ -363,14 +369,14 @@ def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
     let ty ← instantiateMVars d.type
     if let some (_, l, _) := ty.eq? then
       if l.isAppOf ``VerifiedCC.Logic.pureVal || l.isAppOf ``VerifiedCC.Logic.valOf then
-        eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(mkIdent d.userName):ident))
+        eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax (mkFVar d.fvarId)):term))
   unless eqs.isEmpty do
     let hid0 := mkIdent (← h.getUserName)
     let base ← [``VerifiedCC.Logic.valOf, ``Option.getD_some, ``ne_eq, ``not_true_eq_false].mapM fun n =>
       `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
     let lemmas := eqs ++ base.toArray
     if let some [] ← tryTac g (← `(tactic|
-        (simp (config := { decide := true }) only [$lemmas,*] at $hid0:ident; done))) then
+        (simp (config := { decide := true }) only [$lemmas,*] at $hid0:ident; first | done | contradiction))) then
       return true
   let saved ← saveState
   try
@@ -380,13 +386,24 @@ def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
     if let some [] ← tryTac g (← `(tactic|
         (simp (config := { decide := true }) only [VerifiedCC.Logic.valOf, VerifiedCC.Logic.pureVal,
           LeanCFrontend.Ast.Expr.ty, Option.getD_some, Option.map_some, ne_eq, not_true_eq_false,
-          Int.reduceEq, Int.reduceNe, Bool.and_true, Bool.true_and, ↓reduceIte] at $hid:ident; done))) then
+          Int.reduceEq, Int.reduceNe, Bool.and_true, Bool.true_and, ↓reduceIte] at $hid:ident;
+          first | done | contradiction))) then
       return true
     saved.restore
     return false
   catch _ =>
     saved.restore
     return false
+
+/-- The side condition `g` is decided false: `¬ P` by `decide`, or by
+`simp` with the context's hypotheses. -/
+def decidedFalse (g : MVarId) : TacticM Bool := g.withContext do
+  let p ← instantiateMVars (← g.getType)
+  if p.hasExprMVar then return false
+  let ng ← mkFreshExprMVar (mkNot p)
+  let some [] ← tryTac ng.mvarId! (← `(tactic| first | decide | (simp (config := { decide := true }) [*]; done)))
+    | return false
+  return true
 
 /-- Run the goal forward. `stepped`: a rule has been applied to it.
 `seen`: the loop heads met on the way, not cut, so that meeting one again
@@ -422,6 +439,12 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) (s
   let mut sideLeft := []
   for sg in side do
     sideLeft := sideLeft ++ (← discharge cfg sg)
+  -- A side condition decided false (a `volatile` or aggregate declaration,
+  -- say): the rule does not apply, and the goal is left as it was.
+  for sg in sideLeft do
+    if ← decidedFalse sg then
+      saved.restore
+      return ([g], [], names)
   for dg in data do
     unless ← dg.isAssigned do sideLeft := sideLeft ++ [dg]
   let mut mainLeft := []

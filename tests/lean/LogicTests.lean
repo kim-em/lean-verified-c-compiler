@@ -681,14 +681,14 @@ before, or that with the object's 4 bytes (not fewer) made
 indeterminate. -/
 example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.localVar "x" = some lv)
     (hcomp : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps a.unit) lv.type.ty = some 4) :
-    Exec L E log (fun st => st = .stmt .null k a stk m ∨ ∃ blk, m.blocks b = some blk ∧
+    Exec L E log (fun st => st = .stmt .null k a stk m ∨ ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ 4 ≤ blk.size ∧
       st = .stmt .null k a stk (m.update b (Mem.setBytes blk 0 (List.replicate 4 .undef))))
       (.stmt (.init "x" #[]) k a stk m) := by
   c_exec
   rename_i hr
-  rcases hr with rfl | ⟨blk, hblk, -, -, rfl⟩
+  rcases hr with rfl | ⟨blk, hblk, hal, hsz, rfl⟩
   · exact .done (.inl rfl)
-  · exact .done (.inr ⟨blk, hblk, rfl⟩)
+  · exact .done (.inr ⟨blk, hblk, hal, hsz, rfl⟩)
 
 /-- `return n--;` is outside `pureVal`: `c_exec` leaves the goal as it is
 rather than applying `exec_ret_auto` with an unprovable side condition. -/
@@ -784,6 +784,39 @@ example (hz : pureVal ⟨L, a⟩ m (rd "n" 1) = some 0) :
     Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite (rd "n" 1) (.expr incS) .null) k a stk m) := by
   c_exec
   exact .done rfl
+
+/-- The same with the value hypothesis named `hc`, the name `c_exec`
+gives a branch hypothesis it is not given a name for. -/
+example (hc : pureVal ⟨L, a⟩ m (rd "n" 1) = some 0) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite (rd "n" 1) (.expr incS) .null) k a stk m) := by
+  c_exec
+  exact .done rfl
+
+/-- `if (e) ; else s = s + 2;` with `e`'s value some `i ≠ 0`: the
+`else` branch is closed. -/
+example {e : Expr} {i : Int} (hv : pureVal ⟨L, a⟩ m e = some i) (hi : i ≠ 0) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite e .null (.expr incS)) k a stk m) := by
+  c_exec
+  exact .done rfl
+
+def lvVol : LocalVar := { name := "x", source := "x", type := tVolInt, align := 4, loc := pos 1 }
+def tS : QualType := .mk (.composite 0) {} none
+def lvS0 : LocalVar := { name := "s", source := "s", type := tS, align := 4, loc := pos 1 }
+
+/-- `volatile int x = 1;` is outside `exec_init`: the goal is left. -/
+example {Q : State → Prop} {b : BlockId} (_hb : a.locals "x" = some b) (_hlv : a.localVar "x" = some lvVol)
+    (h : Exec L E log Q (.stmt (.init "x" #[.store #[] (lit 1 1)]) k a stk m)) :
+    Exec L E log Q (.stmt (.init "x" #[.store #[] (lit 1 1)]) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `struct S s;` is outside `exec_initNone` (it may be zeroed,
+`initAgg`): the goal is left. -/
+example {Q : State → Prop} {b : BlockId} (_hb : a.locals "s" = some b) (_hlv : a.localVar "s" = some lvS0)
+    (h : Exec L E log Q (.stmt (.init "s" #[]) k a stk m)) :
+    Exec L E log Q (.stmt (.init "s" #[]) k a stk m) := by
+  c_exec
+  exact h
 
 end Edges
 
