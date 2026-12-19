@@ -450,6 +450,15 @@ match = "\\(no C17 conversion, 6\\.3\\.2\\.3p"
 unblocker = "gnu-ext"
 alone = true
 
+# A conversion between two pointers to function types, defined by C17
+# (6.3.2.3p8), one of whose function types is outside the slice: that
+# type's (fn-ptr's: F3b-ii, a variadic one; the type rules add another
+# owner the quoted types name), not void-ptr's.
+[[rule]]
+code = "slice.conv"
+match = "between two pointers to function types, one of them a function type outside the slice"
+unblocker = "fn-ptr"
+
 # An identity cast of a pointer to a function: refused as every identity
 # pointer cast is (C.Conv has no identity pointer-cast case, #808), with
 # the other pointer conversions, not for its function type.

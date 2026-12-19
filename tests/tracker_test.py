@@ -615,6 +615,10 @@ check("classify: a conversion between a function pointer and an object pointer o
       == ["gnu-ext"]
       and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'pointer to const "
               "void' (no C17 conversion, 6.3.2.3p8) is outside the slice") == ["gnu-ext"])
+check("classify: a conversion between two function pointer types, one outside the slice, is fn-ptr's, not void-ptr's",
+      ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to 'pointer "
+          "to a function type', between two pointers to function types, one of them a function type outside the "
+          "slice, is outside the slice") == ["fn-ptr"])
 check("classify: an identity cast of a function pointer is void-ptr's, as every identity pointer cast (#808), not fn-ptr's",
       ca_("slice.conv", "a cast of 'pointer to a function type' to its own type (an identity cast of a pointer to a "
           "function, refused as every identity pointer cast is, #808) is outside the slice") == ["void-ptr"])
