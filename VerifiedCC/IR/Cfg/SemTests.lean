@@ -414,7 +414,7 @@ theorem vol_records (E : EnvSpec) (m : Mem) (e₀ e₁ : Event) (a₁ a₂ : Act
       (.run [] (.ret none) { a₁ with temps := a₁.temps }
         [.internal none [] (.ret none) a₂, .pending "f" [] [e₀, rd] none none [] (.ret none) a₂,
           .pending "g" [] [e₁] none none [] (.ret none) a₂] m) :=
-  .vol rfl trivial ⟨rfl, rfl, rfl⟩
+  .vol rfl rfl ⟨rfl, rfl, rfl⟩
 
 /-- Rules giving a volatile access a write event: a load cannot make it
 (`VolEv`), so it has no step but `volUB`; nor can rules give it an
@@ -424,6 +424,19 @@ theorem vol_wrong_dir (E : EnvSpec) (m : Mem) (l : Event) (s' : State) :
     ¬ Step (RVol (.exit 0 [])) [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) (some l) s' := by
   refine ⟨fun h => ?_, fun h => ?_⟩ <;> cases h <;> rename_i he hx <;> obtain ⟨rfl, -, -⟩ := hx <;> exact he
 
+/-- `*t1 = 7`, a volatile byte store. -/
+def vs : Instr := .vstore (t := .int .b8 false) (.temp ⟨1⟩) (.const 7) 1
+
+/-- ... but goes wrong (`volUB`), as does a store given a read, or a
+write of the wrong width: rules' events outside `VolEv` are no step. -/
+theorem vol_bad_rules_wrong (E : EnvSpec) (m : Mem) :
+    Step (RVol (.vol true 0x10 (.mk 8 7))) [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) none .wrong ∧
+    Step (RVol (.exit 0 [])) [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) none .wrong ∧
+    Step (RVol rd) [] E [] (.run [.op vs] (.ret none) (act twoWay Temps.init) [] m) none .wrong ∧
+    Step (RVol (.vol true 0x10 (.mk 64 7))) [] E [] (.run [.op vs] (.ret none) (act twoWay Temps.init) [] m) none .wrong := by
+  refine ⟨.volUB rfl ?_, .volUB rfl ?_, .volUB rfl ?_, .volUB rfl ?_⟩ <;>
+    rintro ⟨_, _, _, he, rfl, -, -⟩ <;> first | exact he | exact absurd (show 64 = 8 from he) (by decide)
+
 /-- With rules giving the load its event, it has no silent step to
 `.wrong`: not `opUB` (it is volatile), not `volUB` (it has a step). -/
 theorem vol_defined_not_wrong (E : EnvSpec) (m : Mem) :
@@ -431,6 +444,6 @@ theorem vol_defined_not_wrong (E : EnvSpec) (m : Mem) :
   intro h
   cases h
   · rename_i hv _; cases hv
-  · rename_i hno; exact hno ⟨rd, _, _, trivial, rfl, rfl, rfl⟩
+  · rename_i hno; exact hno ⟨rd, _, _, rfl, rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.Cfg.SemTests

@@ -226,10 +226,10 @@ inductive VolVal (m : Mem) : (t : Sty) → Val → Mem → BitVec t.width → Pr
 docs/C-SEMANTICS.md, *Volatile accesses*), in context `X`, with
 temporaries `ρ` and memory `m`: its event, and the temporaries and the
 memory after it. Each follows a rule of `C.VolStep`, applied to the values of
-the operands: the access of `load` or `store`, then the block's address
-revealed (`Mem.Reveal`: it is in the trace, but the block is not
-exposed), and the value read or written as the event's (`VolVal`). The
-event's address is the accessed byte's. The access, the reveal and the
+the operands: the access of `load` or `store`, then the block's base
+fixed (`Mem.Reveal`, without exposing the block), and the value read or
+written as the event's (`VolVal`). The event's address is the accessed
+byte's, the base plus the access's offset. The access, the reveal and the
 event are `C.VolStep`'s: the access keeps its ordinary effects (a
 pointer fragment's integer decoding may expose its block, as a plain
 load's does), and the event's reveal places the block without exposing
@@ -250,9 +250,12 @@ theorem VolInstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} 
     {m' : Mem} (h : VolInstrStep X ρ i m ev ρ' m') : Cfg.isVol i = true := by
   cases h <;> rfl
 
+theorem volWidth_eq (t : Sty) : Cfg.volWidth t = t.width := by
+  cases t <;> rfl
+
 theorem VolInstrStep.volEv {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps}
     {m' : Mem} (h : VolInstrStep X ρ i m ev ρ' m') : Cfg.VolEv i ev := by
-  cases h <;> trivial
+  cases h <;> exact (volWidth_eq _).symm
 
 theorem InstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
     (h : InstrStep X ρ i m ρ' m') : Cfg.isVol i = false := by

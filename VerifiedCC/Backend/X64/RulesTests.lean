@@ -675,4 +675,26 @@ one kept, a tie keeps the earlier. -/
 theorem larger_fold :
     [("a", 1), ("b", 3), ("c", 3), ("d", 2)].foldl (larger (·.2)) none = some ("b", 3) := by decide
 
+/-! ### Volatile accesses: their own signatures and patterns -/
+
+def vlI : IR.Instr := .vload (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 4 .plain
+def ldI : IR.Instr := .load (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 4 .plain
+def vsI : IR.Instr := .vstore (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 4
+def stI : IR.Instr := .store (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 4
+
+/-- A volatile load and store have their own table signatures, not the
+ordinary load's and store's ... -/
+theorem vol_sigs : sigOf vlI = .table (.vload .cint) ∧ sigOf vsI = .table (.vstore .cint) ∧
+    sigOf vlI ≠ sigOf ldI ∧ sigOf vsI ≠ sigOf stI := by decide
+
+/-- ... and their own patterns: each matches its instruction, binding
+the alignment, and not the ordinary one, nor the ordinary patterns
+them. -/
+theorem vol_pats :
+    ((Pat.vload .cint .expr).matchI vlI).map (·.metas) = some [.nat 4] ∧
+    ((Pat.vstore .cint .expr .expr).matchI vsI).map (·.metas) = some [.nat 4] ∧
+    (Pat.vload .cint .expr).matchI ldI = none ∧ (Pat.load .cint .expr).matchI vlI = none ∧
+    (Pat.vstore .cint .expr .expr).matchI stI = none ∧ (Pat.store .cint .expr .expr).matchI vsI = none :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 end VerifiedCC.Backend.X64.RulesTests

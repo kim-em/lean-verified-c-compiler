@@ -243,12 +243,21 @@ def isVol : Instr → Bool
   | .vload .. | .vstore .. => true
   | _ => false
 
+/-- The width of a volatile access's value at IR type `t` (as
+`Sty.width`, `IR/Expr/Flat.lean`, which imports this module). -/
+def volWidth : Sty → Nat
+  | .int w _ => w.n
+  | .ptr => 64
+  | .flt f => f.bits
+
 /-- The events a volatile access may make, whatever the rules: a load's
-is a read, a store's a write (their values are the rules', `IR.VolVal`'s
-for `Cfg.lts`). -/
+is a read, a store's a write, of the bits of a value of the type's width
+(`C.Event.vol`, as `C.VolAbi` gives them: `.mk`, a floating value's
+included); the address and the bits are the rules' (`IR.VolVal`'s for
+`Cfg.lts`). -/
 def VolEv : Instr → Event → Prop
-  | .vload .., .vol false _ _ => True
-  | .vstore .., .vol true _ _ => True
+  | @Instr.vload t _ _ _ _, .vol false _ (.mk w _) => w = volWidth t
+  | @Instr.vstore t _ _ _, .vol true _ (.mk w _) => w = volWidth t
   | _, _ => False
 
 /-- Evaluate a list of expressions. -/
@@ -512,9 +521,9 @@ inductive Step : State → Option Event → State → Prop
   every defined case). -/
   | opUB {i body term a stk m} : isCall i = false → isVol i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
       Step (.run (.op i :: body) term a stk m) none .wrong
-  /-- A volatile access, by the shared rules, with its event, recorded for
-  the innermost pending external call's contract (`recordEv`, as
-  `C.Step.vol`). -/
+  /-- A volatile access, by the shared rules, with its event, appended to
+  the innermost pending external call's history (`recordEv`), to mirror
+  `C.Step.vol`. -/
   | vol {i body term a stk m ev ρ' m'} : isVol i = true → VolEv i ev → R.vexec (a.ctx gs) a.temps m i ev ρ' m' →
       Step (.run (.op i :: body) term a stk m) (some ev) (.run body term { a with temps := ρ' } (recordEv stk ev) m')
   /-- A volatile access with no step is undefined. -/

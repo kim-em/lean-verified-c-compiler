@@ -625,17 +625,22 @@ def memAt (s : FState) (a : Nat) : Option (BitVec 8) :=
   match s with | .run _ _ _ _ m => m a | _ => none
 def dstAt (s : FState) : Option (BitVec 8) :=
   match s with | .run fa _ _ _ _ => some (fa.temps.get (⟨2⟩ : Temp (.int .b8 false))) | _ => none
+def dst32At (s : FState) : Option (BitVec 32) :=
+  match s with | .run fa _ _ _ _ => some (fa.temps.get (⟨2⟩ : Temp (.int .b32 false))) | _ => none
+/-- The address temporary 1 of a running state. -/
+def adrAt (s : FState) : Option (BitVec 64) :=
+  match s with | .run fa _ _ _ _ => some (fa.temps.get (⟨1⟩ : Temp .ptr)) | _ => none
 
 /-- A volatile store is `store`'s, with an event of its address and the
 bits written, and it writes them; a volatile load is `load`'s, with an
 event of its address and the bits read, and it sets its destination to
 them. -/
 theorem vstore_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9013) (some (.vol true 0x9013 (.mk 8 7))) s ∧
-    memAt s 0x9013 = some 7 :=
-  ⟨_, .vol rfl rfl, rfl⟩
+    memAt s 0x9013 = some 7 ∧ memAt s 0x9012 = some 0 ∧ memAt s 0x9014 = some 0 ∧ adrAt s = some 0x9013 :=
+  ⟨_, .vol rfl rfl, rfl, rfl, rfl, rfl⟩
 theorem vload_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadIt 0x9013 mV5) (some (.vol false 0x9013 (.mk 8 5))) s ∧
-    dstAt s = some 5 :=
-  ⟨_, .vol rfl rfl, rfl⟩
+    dstAt s = some 5 ∧ memAt s 0x9013 = some 5 ∧ adrAt s = some 0x9013 :=
+  ⟨_, .vol rfl rfl, rfl, rfl, rfl⟩
 
 /-- A defined volatile access has no silent step to `.wrong` (neither
 `instrWrong`, which excludes it, nor `volWrong`). -/
@@ -686,6 +691,37 @@ theorem vstore4_reserved_wrong : (flatLTS [unitW] FLW).step (vstW vstore4It 0x1f
   .volWrong rfl rfl
 theorem vload4_slot_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vload4It 0x1fff4) (some (.vol false 0x1fff4 (.mk 32 0))) s :=
   ⟨_, .vol rfl rfl⟩
+
+/-- Nor a suspended caller's: with `g` suspended and the access made by
+an activation below it (frame base `0x1ff00`), the same span reaches
+`g`'s reserved `0x1fff8`. -/
+def vstWS (i : Inst) (x : BitVec 64) : FState :=
+  .run { wAct x [] with base := 0x1ff00 } [i] (.ret none) [.internal gAct none [] (.ret none)] m3
+theorem vload4_caller_reserved_wrong : (flatLTS [unitW] FLW).step (vstWS vload4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+theorem vstore4_caller_reserved_wrong : (flatLTS [unitW] FLW).step (vstWS vstore4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+
+/-- A wide load reads its bytes little-endian into its destination. -/
+def mV7 : FMem := fun a =>
+  if a = 0x9010 then some 1 else if a = 0x9011 then some 2 else if a = 0x9012 then some 3
+  else if a = 0x9013 then some 4 else m3 a
+theorem vload4_bytes : ∃ s, (flatLTS [unitW] FLW).step (vstW vload4It 0x9010 mV7)
+      (some (.vol false 0x9010 (.mk 32 0x04030201))) s ∧ dst32At s = some 0x04030201 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+
+/-- A wide store into `w` with an unmapped byte inside it is undefined. -/
+theorem vstore4_partly_unmapped_wrong : (flatLTS [unitW] FLW).step (vstW vstore4It 0x9010 mV6) none .wrong :=
+  .volWrong rfl rfl
+
+/-- An access whose address has no value (a symbol no unit or layout
+defines) is undefined. -/
+def vloadSymIt : Inst := .op (.vload (t := .int .b8 false) ⟨2⟩ (Expr.sym ⟨"nope", false⟩) 1 .plain)
+def vstoreSymIt : Inst := .op (.vstore (Expr.sym ⟨"nope", false⟩) (Expr.const (w := .b8) (s := false) 7) 1)
+theorem vload_sym_wrong : (flatLTS [unitW] FLW).step (vstW vloadSymIt 0x9013) none .wrong :=
+  .volWrong rfl rfl
+theorem vstore_sym_wrong : (flatLTS [unitW] FLW).step (vstW vstoreSymIt 0x9013) none .wrong :=
+  .volWrong rfl rfl
 
 /-- A volatile store whose value has none (a division by zero, C17
 6.5.5p5) is undefined, at a writable address. -/

@@ -1101,6 +1101,45 @@ theorem lc_volVal_ptr_fresh : VolVal memArr .ptr (.ptr (.blk 0 4))
           Mem.Placement (C.SemTests.mem1 arr) _), rfl⟩))
     (by simp [Mem.norm, Mem.ptrAddr, Mem.update, arr]), by simp [Mem.update, arr]⟩
 
+/-- Every result of that event value leaves `a` unexposed: no rule of
+`VolVal` exposes the block it reveals. -/
+theorem lc_volVal_ptr_unexposed (m' : Mem) (x : BitVec 64) (h : VolVal memArr .ptr (.ptr (.blk 0 4)) m' x) :
+    (m'.blocks 0).map (·.exposed) = some false := by
+  cases h with
+  | ptr _ hr _ =>
+    simp only [Mem.norm] at hr
+    rcases hr with ⟨hr'⟩
+    rcases hr' with ⟨hb, -, -⟩ | ⟨hb, -, -, -⟩
+    · rfl
+    · simp [memArr] at hb; subst hb; simp [Mem.update, arr]
+  | indet => rfl
+
+/-- `a` after `a[1] = 7`: `memArr'` is the one-block memory of its new
+bytes. -/
+def arr7 : Block := Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)
+
+theorem memArr'_eq : memArr' = C.SemTests.mem1 arr7 := by
+  simp only [memArr', Mem.update, memArr, C.SemTests.mem1, arr7]
+  congr 1; funext b; by_cases h : b = 0 <;> simp [h]
+
+/-- A volatile store `*t1 = 7` with `t1 = &a[1]` and `a` unplaced: it
+writes the bytes of 7 at offset 4 (`Mem.Store`), places `a` (here at
+`0x1000`), and its event is a write of 7's bits at `0x1004`, the base
+plus the offset (C17 6.5.16.1p2, 6.7.3p7). -/
+theorem lc_vstore_event :
+    VolInstrStep ctxArr ρ₁ (.vstore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memArr
+      (.vol true (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7))) ρ₁ (memArr'.update 0 { arr7 with addr := some 0x1000 }) := by
+  refine .store (q := .blk 0 4) (v := .int 7) (b := 0) (off := 4) (by decide) (by decide)
+    (.mk (blk := arr) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (memArr_aligned 4 (by decide)))
+      (by simp [memArr]) rfl rfl)
+    (Mem.Reveal.fresh (m := memArr') (b := 0) (blk := arr7) (a := 0x1000) (by simp [memArr', Mem.update, arr7]) rfl rfl
+      ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' _ _ => (by
+        have h0 : memArr'.blocks b' = none := by simp [memArr', Mem.update, memArr, hne]
+        rw [h0] at hb'; cases hb'),
+        _, (memArr'_eq ▸ C.SemTests.placement_one arr7 0x1000 (by decide) (by decide) (by decide)
+          (by simp [arr7, Mem.setBytes, arr]) : Mem.Placement memArr' _), rfl⟩)
+    .int
+
 /-- A volatile access one internal frame above a pending external call
 records its event in that call's history, after what is there (as
 `C.Step.vol`), and in no other frame's. -/
