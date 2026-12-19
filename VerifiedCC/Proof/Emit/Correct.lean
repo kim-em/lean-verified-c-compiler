@@ -543,7 +543,7 @@ def StackParam (M : DataMem) (A : Nat) (w : Bits) (x : BitVec 64) : Prop :=
 `rsp`, the parameters in the argument registers (zero-extended, as the
 prologue stores them) and, past the sixth, in their eightbyte stack
 slots above the return address (`StackParam`, psABI §3.2.3: parameter
-`6 + j` at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`), every
+`7 + j`, zero-based index `6 + j`, at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`), every
 other home holding its value, the callee-saved registers the caller's. -/
 def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=

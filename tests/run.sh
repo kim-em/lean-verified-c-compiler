@@ -3699,13 +3699,16 @@ elif "$cc" "$out/va-seven-main.c" "$out/va-seven-def.o" -o "$out/va-seven" 2>"$o
 elif grep -q 'LinkError.arity "v"' "$out/s1.err" && [ ! -e "$out/va-seven" ]; then
   pass "link: a foreign variadic callee with seven fixed parameters is refused by the arity gate, no image"
 else fail "link: va-seven: $(head -4 "$out/s1.err")"; fi
-# 23 fixed parameters: the call's bound (slice.call), then both
-# parameter bounds (bounds.params, at the declaration and at the call),
-# in that order.
+# 23 fixed parameters: the call's bound (slice.call, at the call on line
+# 2), then both parameter bounds (bounds.params, at the declaration on
+# line 1 and at the call on line 2), in that order.
 printf 'int v(%s...);\nint f(void) { return v(%s22); }\n' "$(printf 'int, %.0s' $(seq 23))" "$(printf '%s, ' $(seq 0 21))" \
   > "$out/va-many-fixed.c"
 if "$cc" -fsyntax-only "$out/va-many-fixed.c" 2>"$out/s1.err"; then fail "intake: va-many-fixed.c must be refused"
-elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[slice.call] [bounds.params] [bounds.params] " ]; then
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[slice.call] [bounds.params] [bounds.params] " ] \
+     && [ "$(grep -cE 'va-many-fixed\.c:2:23: error: a call of the variadic function .v. passes 23 arguments.*\[slice\.call\]$' "$out/s1.err")" -eq 1 ] \
+     && [ "$(grep -cE 'va-many-fixed\.c:1:5: error: the function .v. has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ] \
+     && [ "$(grep -cE 'va-many-fixed\.c:2:23: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
   pass "intake: a call through a 23-fixed-parameter variadic prototype gets slice.call and both bounds.params"
 else fail "intake: va-many-fixed.c: $(head -4 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
@@ -4555,13 +4558,14 @@ else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/float.o" ] && pass "
 # CompileError.rejected) gets its reason and a non-zero exit from -c and
 # from --emit-c-unit (and from -fsyntax-only, reject/many-params.c); no
 # object is written.
-printf 'int f(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10, int a11, int a12, int a13, int a14, int a15, int a16, int a17, int a18, int a19, int a20, int a21, int a22) { return a0; }\n' > "$out/seven.c"
-if "$cc" -c "$out/seven.c" -o "$out/seven.o" 2>"$out/s1.err"; then fail "compile: a 23-parameter function must be rejected"
-else grep -q "seven.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: .*seven.c: outside the slice (1 reason above)" "$out/s1.err" \
-  && [ ! -e "$out/seven.o" ] && pass "compile: compileUnit's rejection (bounds.params) is reported, no object" \
-  || fail "compile: bounds1 rejection: $(head -3 "$out/s1.err")"; fi
-"$cc" --emit-c-unit="$out/seven.c" -o "$out/seven.s" 2>"$out/s1.err" && fail "--emit-c-unit: a 23-parameter function must be rejected" \
-  || { grep -q "\[bounds.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
+printf 'int f(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10, int a11, int a12, int a13, int a14, int a15, int a16, int a17, int a18, int a19, int a20, int a21, int a22) { return a0; }\n' > "$out/many23.c"
+if "$cc" -c "$out/many23.c" -o "$out/many23.o" 2>"$out/s1.err"; then fail "compile: a 23-parameter function must be rejected"
+else grep -q "many23.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: .*many23.c: outside the slice (1 reason above)" "$out/s1.err" \
+  && [ ! -e "$out/many23.o" ] && pass "compile: compileUnit's rejection (bounds.params) is reported, no object" \
+  || fail "compile: bounds.params rejection: $(head -3 "$out/s1.err")"; fi
+rm -f "$out/many23.s"
+"$cc" --emit-c-unit="$out/many23.c" -o "$out/many23.s" 2>"$out/s1.err" && fail "--emit-c-unit: a 23-parameter function must be rejected" \
+  || { grep -q "\[bounds.params\]" "$out/s1.err" && [ ! -e "$out/many23.s" ] && pass "--emit-c-unit: compileUnit's rejection is reported, no assembly" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
 "$cc" --emit-c-unit="$s1/reject/float.c" -o "$out/float.s" 2>"$out/s1.err" && fail "--emit-c-unit: float.c must be rejected" \
   || { grep -q "\[slice.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
 # Issue #110: -S writes the text the driver's emission returns (`emitText`),

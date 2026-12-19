@@ -6,7 +6,8 @@
    Bounds.maxParams, at most 22). Stack parameters of every integer width
    and of pointer type, signed and unsigned, read at their own width;
    calls of the unit's own functions (static and external), and calls in
-   from gcc-compiled code (accept-env/stack-params.c). Prints with
+   from gcc-compiled code (accept-env/stack-params.c), up to the 22nd
+   parameter. Prints with
    putchar. */
 int putchar(int c);
 long env_drive(long seed);
@@ -30,13 +31,14 @@ static int seven(int a, int b, int c, int d, int e, int f, int g) {
   return g - b + c - d + e - f;
 }
 
-/* 22 parameters, the most a call passes. */
-static unsigned long many22(unsigned long a0, unsigned long a1, unsigned long a2, unsigned long a3,
-                            unsigned long a4, unsigned long a5, unsigned long a6, unsigned long a7,
-                            unsigned long a8, unsigned long a9, unsigned long a10, unsigned long a11,
-                            unsigned long a12, unsigned long a13, unsigned long a14, unsigned long a15,
-                            unsigned long a16, unsigned long a17, unsigned long a18, unsigned long a19,
-                            unsigned long a20, unsigned long a21) {
+/* 22 parameters, the most a call passes; external, so gcc-compiled code
+   calls it too (accept-env/stack-params.c), reaching its last slot. */
+unsigned long many22(unsigned long a0, unsigned long a1, unsigned long a2, unsigned long a3,
+                     unsigned long a4, unsigned long a5, unsigned long a6, unsigned long a7,
+                     unsigned long a8, unsigned long a9, unsigned long a10, unsigned long a11,
+                     unsigned long a12, unsigned long a13, unsigned long a14, unsigned long a15,
+                     unsigned long a16, unsigned long a17, unsigned long a18, unsigned long a19,
+                     unsigned long a20, unsigned long a21) {
   return a0 ^ (a1 << 1) ^ (a2 << 2) ^ (a3 << 3) ^ (a4 << 4) ^ (a5 << 5) ^ (a6 << 6) ^ (a7 << 7) ^ (a8 << 8) ^
          (a9 << 9) ^ (a10 << 10) ^ (a11 << 11) ^ (a12 << 12) ^ (a13 << 13) ^ (a14 << 14) ^ (a15 << 15) ^
          (a16 << 16) ^ (a17 << 17) ^ (a18 << 18) ^ (a19 << 19) ^ (a20 << 20) ^ (a21 << 21);

@@ -550,9 +550,13 @@ def callArgsOk : Mx.Instr → Bool
   | _ => true
 
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
-(`Proof/Emit/EmitChecks.lean`): every function has at most `maxArgs`
+(`Proof/Emit/EmitChecks.lean`), and emission's acceptance checks:
+every function has at most `maxArgs`
 (22) parameters (six in the argument registers, the rest on the stack, as
-a call passes them; the source's `Bounds`), returns
+a call passes them; the source's `Bounds`; an acceptance check, which
+`Emit.total` discharges, not a premise of the simulation, whose entry
+handles a parameter list of any length; the simulation's count premise
+is the call bound below, `callArgs_of`), returns
 values of its result width and calls only internal functions it defines,
 every directive of the model is placeable (`dirPlaceable`), every call
 passes at most `maxArgs` (22) arguments, none of class SSE and with no
@@ -561,7 +565,8 @@ non-variadic call, `Slice.checkVaArgs` and `Typed.callArity` the variadic ones),
 every direct call of an external function the unit does not define has
 its declaration's widths, or, for a variadic declaration, starts with
 its parameters' widths and has its result's (`callDeclared`), and every entry of
-`u.decls` has at most `maxArgs` parameters (for a compiled unit, `Lower.unit`
+`u.decls` has at most `maxArgs` parameters (an acceptance check, like
+the definitions' count; for a compiled unit, `Lower.unit`
 keeps the declarations the unit uses, and `Bounds.check` bounds each)
 and no
 floating type (emission passes everything in the INTEGER registers and

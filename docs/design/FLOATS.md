@@ -55,7 +55,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | planned (S2b2b): parameters at most 6 INTEGER in registers plus up to 16 on the stack and 8 SSE, counted per bank; a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack, and at most 8 SSE arguments, all in registers, with no SSE argument on the stack. Shipped: a call passes at most 22 arguments, all INTEGER, the seventh on the stack (the outgoing area, since call-stack-args; only a variadic call passes more than its parameters). The intake and emission count 22 parameters in total, the seventh on on the stack (since stack parameters, #755; section 8, until PR S2b2; the linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); incoming INTEGER stack parameters are compiled since #755, and SSE arguments and parameters on the stack are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | planned (S2b2b): parameters at most 6 INTEGER in registers plus up to 16 on the stack and 8 SSE, counted per bank; a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack, and at most 8 SSE arguments, all in registers, with no SSE argument on the stack. Shipped: a call passes at most 22 arguments, all INTEGER, the seventh on the stack (the outgoing area, since call-stack-args; only a variadic call passes more than its parameters). The intake and emission count 22 parameters in total, the seventh on the stack (since stack parameters, #755; section 8, until PR S2b2; the linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); incoming INTEGER stack parameters are compiled since #755, and SSE arguments and parameters on the stack are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -762,10 +762,12 @@ where the classifier does (docs/design/ABI-MATCH.md):
   parameters, all in registers (SSE stack parameters are out of scope),
   and INTEGER parameters as since #755, six in registers and the rest,
   up to 16, on the stack, so that a signature the intake admits today
-  stays admitted (the planned `fitsRegs`, applied to the `Mx` signature
-  with its register classes, bounds only the register parameters of
-  the foreign boundary, whose arity gate stays at six INTEGER until
-  abi-match PR C3). The outgoing-call check
+  stays admitted. This signature predicate (`AbiSig.fitsSig`, planned)
+  is not the foreign boundary's register predicate (`fitsRegs`, applied
+  to the `Mx` signature with its register classes), which bounds only
+  the register parameters of a foreign callee, whose arity gate stays
+  at six INTEGER until abi-match PR C3; a seven-`long` internal
+  signature passes the first and fails the second. The outgoing-call check
   (`callArgsOk`) keeps the stack: at most 6 + 16 INTEGER arguments, the
   ones after the sixth on the stack (`Emit.maxArgs`), and at most 8 SSE
   arguments, all in registers (SSE stack arguments are out of scope).
@@ -776,10 +778,17 @@ where the classifier does (docs/design/ABI-MATCH.md):
   (`Proof/Emit/EmitChecks.lean`) is updated with them: its premises
   become the intake's per-bank predicate for signatures and the call
   bound for calls, instead of `Bounds`'s total count of 22. Two tests pin it: 6 `long`
-  and 8 `double` parameters, called in both directions, and a call out
-  with 22 INTEGER arguments plus a named `double` (23 in all), compiled
-through the intake before its ABI is checked. A mutation that
-  reverts either check to the total count is killed by them.
+  and 8 `double` parameters, called in both directions; an internal
+  (`static`) definition with 22 INTEGER parameters and one `double` (23
+  in all), called from the same unit, which the signature check admits
+  and a total count of 22 refuses (a foreign prototype with 22 INTEGER
+  parameters would be refused by the foreign arity gate either way); and
+  a call out to a foreign variadic prototype that satisfies that gate,
+  with 22 INTEGER arguments plus a `double` (23 in all), which tests the
+  outgoing-call check alone, since the prototype's fixed signature
+  passes a total count too. All are compiled through the intake before
+  their ABI is checked. A mutation that reverts either check to the
+  total count is killed by them.
 
 These are new cases plus one changed parameter type, so the
 statement-deps goldens change. The commit is marked TRUSTED and explains
@@ -1504,9 +1513,13 @@ listed above. Before the pin flips, `Frontend.Bounds` must also count the parame
 register bank. It counts parameters of any type against 22 in a
 definition, a declaration that is used, or a call's type
 (`Bounds.tooMany`, since #755), so seven `double` parameters pass the
-count; the floating signature is refused by the selection's gate
-(`Sigs.refused`) until floats are switched on, and 23 `double`
-parameters, which no bank passes, by the count.
+count, and 23 `double` parameters, which no bank passes, are refused by
+it. A definition with seven `double` parameters that passes the count
+is refused today by the intake's type check (`Slice.checkTy`,
+`slice.type`), which `lower` runs, unless the lowering flag is on; with
+the flag on it lowers, and the floating CFG is refused downstream by the
+pipeline's `checkLinearised` (the selection's `ShapeExtra`, whose
+`FuncExtra` includes `Select.funcFltFree`), which runs after `lower`.
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on
@@ -1822,7 +1835,7 @@ excludes.
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists) |
 | stepping each selected instruction | `Proof/Emit` | `lean-verified-asm`'s `X86Asm/Sse/Step.lean` (R1, settled). When this was written, missing: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
 | f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 result is stored through `movd` (the 32-bit `movOut`, which zero-extends) and a 64-bit GPR store, whatever the scratch register held; tested by the spill emission test (section 12) |
-| intake, interface, boundary and emission share one argument classification (pending: intake and emission count 22 parameters in total since #755, and a call passes up to 22 INTEGER arguments, the seventh on the stack, since call-stack-args; since decision 50's PR C2c the interface and the boundary have none) | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | two checks over that classification (section 8): the per-bank predicate (6 INTEGER in registers plus 16 on the stack, 8 SSE) shared by `Bounds` and emission's `unitChecks` for signatures (planned as `AbiSig.fitsRegs`, which decision 50's PR C2c removed with the target's signatures), and `callArgsOk`'s call bound (6 + 16 INTEGER, 8 SSE in registers) for calls; `Emit.total` re-proved from both premises |
+| intake, interface, boundary and emission share one argument classification (pending: intake and emission count 22 parameters in total since #755, and a call passes up to 22 INTEGER arguments, the seventh on the stack, since call-stack-args; since decision 50's PR C2c the interface and the boundary have none) | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | two checks over that classification (section 8): the per-bank predicate (6 INTEGER in registers plus 16 on the stack, 8 SSE) shared by `Bounds` and emission's `unitChecks` for signatures (planned as `AbiSig.fitsSig`, distinct from the foreign boundary's register predicate `fitsRegs`; when this was written it was planned as the register predicate `AbiSig.fitsRegs`, which decision 50's PR C2c removed with the target's signatures), and `callArgsOk`'s call bound (6 + 16 INTEGER, 8 SSE in registers) for calls; `Emit.total` re-proved from both premises |
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed; gone since decision 50's PR C2c, whose `AbiMatch` uses the classifier itself) | `X86Asm.Call.Properties` |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change only through `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
