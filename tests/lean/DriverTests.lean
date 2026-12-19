@@ -1488,9 +1488,9 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);") (some [(2, 21)])
   run_tac expectEq (boolInitCols "enum { I = 2 };\nint x = (int)(unsigned *)(int *)I;") (some [(2, 25)])
   run_tac expectEq (boolInitCols "int a[2];\nint x = (int)((a - 1) ? (void *)1 : (void *)0);") (some [(2, 16)])
-  run_tac expectEq (boolInitCols "extern int missing;\nint x = 0 && &missing;") (some [(2, 15)])
-  run_tac expectEq (boolInitCols "extern int missing;\nint x = 1 ? 7 : !&missing;") (some [(2, 19)])
-  run_tac expectEq (boolInitCols "extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);") (some [(2, 19)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint x = 0 && &missing;") (some [(2, 15)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint x = 1 ? 7 : !&missing;") (some [(2, 19)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint x = _Generic(&missing, int *: 1, default: 2);") (some [(2, 19)])
   -- The structure in the prototype makes this a scope-hazard unit, so
   -- the strict scan refuses `B` (the typedef scan's depth fix is tested
   -- by the structure and block cases below).
