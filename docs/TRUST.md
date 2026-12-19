@@ -1353,7 +1353,7 @@ assumes of the other code in the process:
   `X64Event.callOut pc d imageTop`, `sp = Abi.outWitness d imageTop`,
   that is `min (rsp + 8 + Open.argWindow) imageTop` at the callee's entry, the
   bound `Open.envBound` gives the environment's unlisted changes while
-  the call is pending; and `top = Abi.inWitness d`, the callee's
+  the call is the innermost pending one; and `top = Abi.inWitness d`, the callee's
   `rsp + 8` at its entry. The closed machine's return from `main`
   (`X64Event.mainExit`) carries no stack pointer, and leaves the witness
   of its `exit` call free. The source does not know the stack: its call
@@ -1365,15 +1365,17 @@ assumes of the other code in the process:
   `EnvSpec.topLevel`) gives it the trace, the history and the response
   with the witnesses erased (`C.Event.erase`, `C.Event.eraseLog`;
   `C.ContractOK`). `CImplementsFrom` quantifies over the entry's
-  witness. `CallEntry` does not carry it, but the invocation's trace
-  that `CallSpec`'s `post`, `ends` and `trap` receive keeps the
-  witnesses of its events. Apart from `Abi.AbiMatch`, no source step or
+  witness. `CallEntry` does not carry it, but its `log` is the raw
+  trace before the entry, with the witnesses of earlier events, and the
+  invocation's trace that `CallSpec`'s `post`, `ends` and `trap` receive
+  keeps the witnesses of its events. Apart from `Abi.AbiMatch`, no source step or
   memory-ownership check reads the witness yet: the environment's area is still the
   fixed `EnvSpec.imageArea`, the footprint still reserves the whole
   stack, and the caller-side premises that a breach is the
   environment's violation (`envBad`, docs/design/CODE-MODELS.md,
   section 10) are #645's PR C. `Event.callInUncovered` carries no
-  witness: it is the environment's violation at once, and no later event
+  witness: a step that admits it ends in `envWrong` (the environment's
+  violation, when its operations are admissible), and no later event
   follows it.
 - **Volatile accesses.** Every instruction of ours that makes data
   accesses is one `.mem xchg accs` event, holding its accesses in order

@@ -8053,7 +8053,7 @@ match no event (a call out with `%al` above 8 matches no `extCall`,
   C17's: a variadic definition is no call target). Every argument list
   fits there, so a machine call in there whose operations are admissible
   (a violation, `Mem.EnvBadOps`, or permitted, `Mem.EnvOps`) is matched
-  by a violation, by `callIn fa [] ops` for one (the matching event is
+  by a violation, by `callIn fa [] ops (Abi.inWitness d)` for one (the matching event is
   not unique there; follow-up #518). One whose operations include a read
   that disagrees with memory before any violation has no matching event:
   such a response is impossible, whatever its arguments, and no violation
@@ -8233,8 +8233,8 @@ missing value of a call, an indeterminate value or a dangling pointer
 environment's function with an enumerated parameter is checked as any
 other (`ExtCallOK`; `take_ext_call_ok`, `take_enum_step`: the call
 `take(get())` for `void take(enum u)` and `enum u get(void)`: the call of
-`get` makes `extCall "get" []`, its return of 7 fills `take`'s operand,
-and the call of `take` makes the event `extCall "take" [.mk 32 7]`;
+`get` makes `extCall "get" [] sp₁`, its return of 7 fills `take`'s operand,
+and the call of `take` makes the event `extCall "take" [.mk 32 7] sp₂`;
 `get_call_step`, `take_get_trace`; the pinned frontend gives `take` the
 call of `get` itself as its argument, of type `enum u`, with no
 conversion between: `SemTestsEnumAbiFrontend.frontend_take_get`).

@@ -1165,7 +1165,11 @@ names another, and that PR may refine, merge or replace them.
   The restriction covers the whole announced range, not only the
   object the announcement names: no `const`- or `volatile`-qualified
   subobject may lie anywhere in it. It is a premise on the concrete
-  caller, in docs/TRUST.md, not a source-level `envBad` case.
+  caller, in docs/TRUST.md, not a source-level `envBad` case. (Superseded
+  by #645's Q2: a breach of a caller-side premise is the environment's
+  violation, `envBad`, including a qualified subobject in the range under
+  C17 6.7.3p6; PR C records how. The rest of this paragraph is the
+  earlier reasoning.)
   `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
   writable block for an `int` and a `volatile int` with the same
   address, size and bytes, so the source events cannot tell them
@@ -1215,7 +1219,7 @@ names another, and that PR may refine, merge or replace them.
   `%rsp`, chosen by the environment. A call out's witness is that
   call's `min (rsp + 8 + Open.argWindow) top`, the end of its argument window
   (since stack arguments, `Open.envBound`: the environment may change
-  the 128 bytes above the return slot, where our suspended frame keeps
+  at most 128 bytes above the return slot, ending before the stack top, where our suspended frame keeps
   only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
   free stack for a callback's return slot still ends at its `rsp + 8`, the end of its return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the

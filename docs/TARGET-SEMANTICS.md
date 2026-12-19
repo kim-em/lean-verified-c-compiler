@@ -971,8 +971,8 @@ one C event (`AbiMatch`):
   §3.5.7, on every call out: decision 50, Q2), the direction flag is
   clear, `rsp + 8` is a multiple of 16, and the layout witness `sp` is
   the end of the call's argument window, `min (rsp + 8 + argWindow) top`
-  (`Abi.outWitness`, the bound `envBound` gives while the call is
-  pending; docs/TRUST.md, *The layout witness*). So `double f(int a, double
+  (`Abi.outWitness`, the bound `envBound` gives while the call is the
+  innermost pending one; docs/TRUST.md, *The layout witness*). So `double f(int a, double
   b, long c)` reads `a` from `%edi`, `b` from `%xmm0` and `c` from
   `%rsi`;
 - `extRet d ops` and `retOut d` are `extRet v ops` and `retOut v mem`

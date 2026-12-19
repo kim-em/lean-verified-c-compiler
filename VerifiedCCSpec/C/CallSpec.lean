@@ -381,8 +381,9 @@ structure KeepsInv (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (stk : List F
 /-- **The units implement `spec` for `sym` in `E`, relative to the
 invariant `Inv`**: every call in to `sym`, whatever its stack top (the
 layout witness `top` of its `callIn`, which no contract sees and the
-`CallEntry` does not carry; the invocation's trace that `post`, `ends`
-and `trap` receive keeps the witnesses of its own events), (`SymAddr`, judged in every
+`CallEntry` does not carry; `CallEntry.log` is the raw trace before the
+entry, with earlier events' witnesses, and the invocation's trace that
+`post`, `ends` and `trap` receive keeps the witnesses of its own events), (`SymAddr`, judged in every
 outcome of the call's operations, as `Step.callIn` judges the target) from a waiting
 configuration whose top frame is no internal one, whose memory is
 well formed (`MInv`), and every memory after

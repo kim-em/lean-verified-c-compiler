@@ -256,7 +256,8 @@ def RetAt : Option AbiVal → MachineData → Prop
 machine data at the callee's entry and `top` the top of the stack: the
 end of the call's argument window, `rsp + 8 + Open.argWindow`, cut at
 the top of the stack, the bound up to which the environment may change
-the stack unlisted while the call is pending (`Open.envBound`). -/
+the stack unlisted while the call is the innermost pending one
+(`Open.envBound`). -/
 def outWitness (d : MachineData) (top : Nat) : Nat := min (d.regs.rsp.toNat + 8 + Open.argWindow) top
 
 /-- **A call in's layout witness** (`C.Event.callIn`), with `d` the

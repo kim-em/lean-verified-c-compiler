@@ -79,13 +79,14 @@ pending call, `retOut`) is that of a `void` function. -/
 inductive Event where
   /-- A unit calls the external function `f`, with the layout witness
   `sp`: the end of the call's argument window, the address up to which
-  the environment may change the stack unlisted while the call is pending
+  the environment may change the stack unlisted while the call is the
+  innermost pending one
   (on x86-64, `rsp + 8 + Open.argWindow` at the call, cut at the top of
   the stack as `Open.envBound` is: `Abi.outWitness`). The source does
   not know it: its call steps admit any `sp` (`CallStep.external`), and
   the ABI relation fixes it to the machine's call out's (`Abi.AbiMatch`).
-  Against the closed machine's `mainExit` (the return from `main`,
-  `CStep.mainRet`), which carries no stack pointer, the relation leaves
+  Against the closed machine's `X64Event.mainExit` (the return from
+  `main`, `Open.CStep.mainRet`), which carries no stack pointer, the relation leaves
   it free. Contracts never see it (`Event.erase`). -/
   | extCall (f : String) (args : List AbiVal) (sp : Nat)
   /-- The pending external call at the head of the waiting stack
