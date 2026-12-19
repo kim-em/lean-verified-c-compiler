@@ -14753,16 +14753,16 @@ refusal.
   43's baseline in the frontend's elaboration, which predates this
   change for values that do not name the object, not in the semantics.
   A structure compound literal followed by a member override of the
-  same subobject is a miscompile to fix, not a divergence from GCC
-  (C17 DR 413; lvcc #829): the frontend elaborates the literal as its
-  braced list (`compoundAsList?`), so the override keeps the literal's
-  other members. With `struct P { long y; int x; }; struct S { int
-  tag; struct P p; };`, `struct S s = {1, .p = (struct P){n, 7}, .p.x =
-  2};` gives `s.p.y == n` here (GCC 11.5 at `-O0`: 0), and `struct S s
-  = {1, .p = (struct P){5, 7}, .p.x = 2};` gives 5 (GCC: 0). Not yet
-  confirmed on main. The intake does not refuse it (the steps do not
-  tell the literal from the list); a value naming `s` that reads nothing
-  (`&s.tag + 1 - &s.tag`) is accepted there too, since
+  same subobject is elaborated differently from the pinned GCC, in a way
+  C17 allows (DR 413; lvcc #829): the frontend elaborates the literal as
+  its braced list (`compoundAsList?`), so the override keeps the
+  literal's other members, where GCC 11.5 at `-O0` zeroes them. With
+  `struct P { int x; int y; }; struct S { int tag; struct P p; };`,
+  `struct S s = {1, .p = (struct P){n, 7}, .p.x = 2};` gives `s.p.y ==
+  7` here and 0 under GCC, with `n` a parameter or a local; lean-cc at
+  lvcc main (36631ba9) gives 7 too. The intake does not refuse it (the
+  steps do not tell the literal from the list); a value naming `s` that
+  reads nothing (`&s.tag + 1 - &s.tag`) is accepted there as well, since
   `Slice.compSelfUseAt?` refuses only values that may read or modify an
   object.
   The pinned frontend also introduces the temporary for a range in a
