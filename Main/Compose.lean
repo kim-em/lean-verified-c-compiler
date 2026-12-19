@@ -97,7 +97,8 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedC
 /-- The units `units` lower to `lcs`, pass the checks after lowering
 (`Typed`, `Scoped`, `Lc.Ok`) and after the middle end (`ShapeExtra`,
 `progExtra`), and emission of the allocated selected outputs of the middle end gives `objs`:
-what `compileUnit` does, pass by pass. -/
+what `compileBare` does (`compileUnit`, the outcome counts dropped), pass
+by pass, with the schedule empty (`middleAt_eq`). -/
 def Pipeline (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : List X64.Obj) : Prop :=
   units.mapM (fun u => lower u.2) = .ok lcs ∧
     (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.prepare (X64.selectFor p.1.1 (middle p.2))) X64.place) = .ok objs ∧

@@ -4,19 +4,28 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Frontend
 import Driver.Flags
+import Driver.Build
+import Driver.CUnit
 import VerifiedCC.Compile.Pipeline
 
 /-!
 # `opt-timer`: the pipeline's stages, timed one by one
 
 docs/design/OPT.md, section 2.3, *Reporting*, and section 5. `lake exe
-opt-timer [-O<level>] [--runs=N] FILE.c` elaborates `FILE.c` as `lean-cc`
-does with no other options (`Driver.frontendSlice`), then runs the
+opt-timer [--runs=N] [OPTION...] FILE.c` takes `lean-cc`'s options
+(`Driver.parse`, as `lean-cc -S OPTION... FILE.c`) and resolves them as
+`lean-cc` does: the host compiler's PIE default when no code-model flag
+is given (`Driver.pieLevelOf`), the frontend's options and predefined
+macros (`Driver.frontendOptions`), the profile, code model, visibility
+default and level of `Codegen`, and the unit's tag (`CUnit.uniqueTag` of
+its canonical path). It elaborates `FILE.c` (`Driver.frontendSliceFull`)
+and runs the
 compiler's pipeline (`Compile.compileWith`) stage by stage, timing each:
 lowering, `checkLowered`, linearisation, SSA construction, each
 middle-end pass of the level's schedule (`Opt.passesAt Opt.schedule`, in
 order, with its outcome counts), `checkLinearised`, selection,
-allocation, destruction, placement and emission. Each run prints one
+allocation, destruction, placement and emission. `--asm=OUT` writes the
+assembly (as `lean-cc -S` writes it, before its unit note). Each run prints one
 JSON line: the level, the stages' times in nanoseconds, the passes'
 counts, and whether the object's assembly is `compileUnit`'s
 (`agrees`), so that the stages timed are the compiler's.
@@ -48,7 +57,7 @@ def stageE {α β : Type} (acc : IO.Ref (Array (String × Nat))) (name : String)
 
 /-- One run on program `p` at options `o`: the stages' times, the
 passes' counts, and whether the assembly is `compileUnit`'s. -/
-def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO String := do
+def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO (String × String) := do
   let acc ← IO.mkRef #[]
   let lc ← stageE acc "lower" lower p
   stageE acc "checkLowered" (checkLowered p) lc
@@ -69,39 +78,45 @@ def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO String := do
   let agrees := match compileUnit o p with
     | .ok obj' => obj'.asm.print == obj.asm.print
     | .error _ => false
-  let stages := (← acc.get).toList.map fun (n, ns) => s!"\{\"stage\":\"{n}\",\"ns\":{ns}}"
+  let stages := (← acc.get).toList.map fun (n, ns) => s!"\{\"stage\":\"{Driver.jsonEscape n}\",\"ns\":{ns}}"
   let cs := counts.toList.map fun (n, c, u, f) =>
-    s!"\{\"pass\":\"{n}\",\"changed\":{c},\"noChange\":{u},\"fallback\":{f}}"
-  return s!"\{\"level\":\"{Driver.optLevelName o.optLevel}\",\"stages\":[{",".intercalate stages}],\"outcomes\":[{",".intercalate cs}],\"agrees\":{agrees}}"
+    s!"\{\"pass\":\"{Driver.jsonEscape n}\",\"changed\":{c},\"noChange\":{u},\"fallback\":{f}}"
+  return (obj.asm.print, s!"\{\"level\":\"{Driver.optLevelName o.optLevel}\",\"stages\":[{",".intercalate stages}],\"outcomes\":[{",".intercalate cs}],\"agrees\":{agrees}}")
 
-def usage : String := "usage: opt-timer [-O<level>] [--runs=N] FILE.c"
+def usage : String := "usage: opt-timer [--runs=N] [--asm=OUT] [lean-cc option...] FILE.c"
 
 def main (args : List String) : IO UInt32 := do
-  let mut lvl : OptLevel := .O0
   let mut runs := 1
-  let mut file : Option String := none
+  let mut rest : Array String := #[]
+  let mut asmOut : Option String := none
   for a in args do
-    if a.startsWith "--runs=" then
+    if a.startsWith "--asm=" then asmOut := some (a.drop "--asm=".length).toString
+    else if a.startsWith "--runs=" then
       match (a.drop "--runs=".length).toString.toNat? with
       | some n => if n > 0 then runs := n else throw (IO.userError usage)
       | none => throw (IO.userError usage)
-    else if a.startsWith "-O" then
-      let n := (a.drop 1).toString
-      match Driver.optLevelOfName? (if n == "O" then "O1" else n) with
-      | some l => lvl := l
-      | none => throw (IO.userError s!"opt-timer: {a}: not a level the driver accepts")
-    else if file.isNone then file := some a
-    else throw (IO.userError usage)
-  let some path := file | throw (IO.userError usage)
-  let fo ← match Driver.frontendOptions {} with
+    else rest := rest.push a
+  let some path := rest.back? | throw (IO.userError usage)
+  if path.startsWith "-" then throw (IO.userError usage)
+  -- `lean-cc -S OPTION... FILE.c`'s options, resolved as `lean-cc` resolves them.
+  let o ← match Driver.parse ("-S" :: rest.toList) with
+    | .ok o => pure o
+    | .error e => throw (IO.userError e)
+  let o ← if o.needsPieLevel then pure { o with hostPieLevel := (← Driver.pieLevelOf o) } else pure o
+  let fo ← match Driver.frontendOptions o with
     | .ok f => pure f
     | .error e => throw (IO.userError e)
-  let p ← match ← Driver.frontendSlice fo path with
-    | .ok p => pure p
+  let ik ← match ← Driver.frontendSliceFull fo path (macroMaps := Driver.macroPrefixMaps o.codegen.prefixMaps) with
+    | .ok ik => pure ik
     | .error e => throw (IO.userError e)
-  let o : Opts := { unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := lvl }
+  let opts : Opts := { unitTag := Driver.CUnit.uniqueTag [] (← Driver.CUnit.canonical path),
+                       profile := { o.codegen.profile with std := o.cProfile.std },
+                       codeModel := Driver.CUnit.codeModelOf o.pieLevel o.picLevel,
+                       hiddenDefault := o.codegen.hidden, optLevel := o.codegen.optLevel }
   for _ in [0:runs] do
-    IO.println (← run o p)
+    let (asm, line) ← run opts ik.unit
+    IO.println line
+    if let some f := asmOut then IO.FS.writeFile f asm
   return 0
 
 end OptTimer

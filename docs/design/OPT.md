@@ -1,8 +1,9 @@
 # Optimisations (milestone 8): the pass framework, the repertoire and the measurements
 
 Status: **design for milestone 8**. PR 1a (the optimisation level,
-section 8) is in Lean, with the measurements of section 7; the rest is
-not yet. It fixes
+section 8) is in Lean, with the measurements of section 7, and so is PR
+1b-i (the pass framework with an empty schedule; section 2.1, *As
+implemented*); the rest is not yet. It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -300,7 +301,7 @@ structure Opt.Pass where
 
 `Opt.Refines` *(PR 1)* is `Sem.Refines` with, under a premise, every
 `SilentBad` escape genuine undefined behaviour of the admitted source
-semantics (`Opt.GenuineBad`) or an environment contract violation. The
+semantics (`GenuineUbAfter`, section 2.1, *As implemented*) or an environment contract violation. The
 premise is that no model-only failure, one the model has where the
 admitted source profile (an accepted edition, with the profile's
 specified extensions) defines the behaviour, is reachable in
@@ -336,18 +337,20 @@ exact forms:
   the function naming it. `Foreign g` is the pairs `(r, call)` and
   `(r, addr)` of symbols `r` that `g` does not define (no function and
   no object definition of that name) with a direct call or a named
-  address in `Refs g`;
+  address in `Refs g`. A witness of the plan (`Opt.Witness`) names the
+  key it witnesses and its site;
 * `noSsa : P.needsSsa = false`: `Cfg.SsaInt` is M2's, and until M2 adds
   it to `Some`, no pass may set `needsSsa`;
-* `correct`, over `Some`, an inductive with `keep` and `apply` for each
-  unit, and `Start`, with the conclusion
+* `correct`, for every link's units `gs` with `Pre` of each, `Start gs m₀`
+  and `Some gs gs'` (an inductive with `keep` and `apply` for each unit),
+  with the conclusion
   `Opt.Refines ModelOnly (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])`.
 
 `Opt.Pre` has `ok`, `nodup` and `prog` (`ProgCommon`: `ProgOk`'s slot
 sizes, calls and returns, per unit); its `slots` field, the slot
 discipline, comes with section 2.2 in PR 1b-ii. `Opt.Start` states its
 facts of the units' headers (`unitHead`: each function's blocks
-dropped), so that every pass's input has them (`Start.of_some`):
+dropped and its entry label set to 0), so that every pass's input has them (`Start.of_some`):
 `sym` (each symbol's block allocated and below `m₀.next`), `noOther`,
 and `funs` (`Bridge.FunKindOK` for every function block).
 
@@ -363,18 +366,23 @@ step into one from a state reachable from `s` is taken from a state `MO`
 marks. `Opt.Refines.refines` gives `Sem.Refines`, `Opt.Refines.refl`
 holds, and `Opt.Refines.trans` composes two links under the premise on
 the last source only. `Opt.run_refines` (and `runOn_refines`, for any
-list of passes meeting the contract) concludes, for units each at its
-own level, `Pre` of every output unit, `Sem.Refines` unconditionally,
+list of passes meeting the contract) takes `Pre` of every input unit and
+`Start` of the input units, and concludes, for units each at its own
+level, `Pre` of every output unit, `Sem.Refines` unconditionally,
 and `Opt.Refines ModelOnly` under `NoModelOnly` of the input. The main
 theorems take neither the premise nor `Opt.Refines`: `Main/Compose.lean`
 consumes `Sem.Refines`. `ModelOnly` (`Proof/Opt/Pass.lean`) marks every
 state for now, so `Opt.Refines ModelOnly` permits no escape through the
 source's undefined behaviour, only through an environment contract
-violation: a pass may not yet remove undefined behaviour. The
-classification of the model's failures against the admitted source
-profile, with the exact transitions it lists (section 3.3), replaces it
-in PR 1b-ii, before the first pass that removes a failure; narrowing it
-only weakens what `correct` must show.
+violation: a pass may not yet justify a target behaviour by the source
+reaching undefined behaviour after a prefix of its trace. (It may still
+drop a source behaviour that ends in undefined behaviour when each
+target behaviour has another permitted source behaviour, as a
+refinement of a nondeterministic source does.) The classification of
+the model's failures against the admitted source profile, with the
+exact transitions it lists (section 3.3), replaces it in PR 1b-ii,
+before the first pass whose proof escapes through a source failure;
+narrowing it only weakens what `correct` must show.
 
 The x86-64 obligation is `Opt.X64Keeps P` over `P.unit`
 (`Proof/Opt/X64.lean`; `P.x64` is section 2.3's, with the first
@@ -392,8 +400,8 @@ is therefore stated for **any** choice of the units to transform
 an activation of an untransformed unit is related to itself, so this is
 no harder than the uniform case. `Opt.run o` runs, in one global order,
 the passes of `o.optLevel` (`[]` at `O0`). A unit at a level that skips a
-pass is one that `Some` leaves as it is. `Opt.run_refines` *(to prove,
-PR 1)* composes the links over the global order by `Opt.Refines.trans`,
+pass is one that `Some` leaves as it is. `Opt.run_refines` *(proved,
+PR 1b-i)* composes the links over the global order by `Opt.Refines.trans`,
 for the units' own levels, and so covers every mixture. A later PR adds
 a pass that keeps the header and startup contracts by adding it to the
 order and to the levels' lists, with no change to `Main/Compose.lean`
@@ -1360,7 +1368,7 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    `docs/SOURCES.md`). No compiler change.
 1. **The framework and constant folding (M1).** `OptLevel` and
    `Opts.optLevel` (VerifiedCCSpec, no statement text), with the driver
-   setting it from `Codegen.optLevel`. `Compile.middle o`, `Opt.Pass`
+   setting it from `Codegen.optLevel`. `Compile.middleAt o`, `Opt.Pass`
    with mixed-level application, `Opt.run` and its composition lemmas,
    `Opt.Refs`, `Opt.Start`, `Opt.TEq`, and the slot discipline with its
    checker and `SlotDisc → FreshAllocs'`. The new link in

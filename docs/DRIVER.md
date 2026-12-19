@@ -1169,7 +1169,10 @@ cycle is an error; a missing file is an ordinary argument).
 `--time-report=FILE` appends per-pass timings (docs/BENCHMARKS.md) and,
 under `outcomes`, each compiled unit's middle-end outcome counts: per pass
 its level ran, the functions it changed, left unchanged and refused
-(docs/design/OPT.md, section 2.3, *Reporting*).
+(docs/design/OPT.md, section 2.3, *Reporting*), with the unit's source
+(`unit`), its tag (`tag`, distinct for two compilations of one source)
+and whether it was recompiled for a checked link's image check
+(`replay`: a recorded source unit or a frozen unit's AST record).
 
 ## Lean's Lake
 

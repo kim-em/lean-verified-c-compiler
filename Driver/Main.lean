@@ -155,9 +155,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
     match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden settings.optLevel p) with
     | .ok (obj, asm) =>
-      -- The middle end's outcome counts, for `--time-report`.
-      ref.modify fun t => { t with outcomes := t.outcomes ++ (obj.passes.map fun c =>
-        (i.path, c.name, c.changed, c.noChange, c.fallback)).toArray }
+      recordOutcomes ref i.path false obj
       -- A hidden library or reserved name is refused (issue #245).
       if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
       let r := (← CUnit.recordOf i.path o settings.optLevel tag asm).encode
@@ -980,6 +978,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               | .error e => die s!"lean-cc: {out}: {e}"
             let some sc := sidecars.find? (·.note == fz)
               | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level): give its AST record with -fvcc-frozen-record="
+            recordOutcomes ref sc.replay.name true sc.ob
             replayed := replayed.push { path := sc.replay.name, prog := sc.replay.unit, obj := sc.ob, record := r,
                                         pie := fz.pie, pic := 0, profile := sc.replay.profile, optLevel := fz.level }
             continue
@@ -995,6 +994,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- definition removed since) would be taken for foreign code.
             unless same do
               die (CUnit.staleMessage out d)
+            recordOutcomes ref d.path true obj
             -- Recompiled under its record's profile and level, as `compileRecorded` does.
             replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie, pic := d.pic,
                                         profile := (CUnit.replayDriverOptions d).cProfile, optLevel := d.level }

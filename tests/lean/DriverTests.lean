@@ -3568,6 +3568,47 @@ theorem timing_appends : True := by
   run_tac do expectEq (← timingAppends) [true, true, true, true, true, true, true]
   trivial
 
+/-- The middle end's outcome counts through the object and the report
+(docs/design/OPT.md, section 2.3, *Reporting*): two compilations of one
+source (distinct tags), with different nonempty counts, a fallback
+among them, one a replay, attached as the pipeline attaches them
+(`Backend.report`, `X64.Obj.withPasses`), recorded as the driver records
+them (`recordOutcomes`) and written by `writeTiming`. Each record
+carries its unit's source, tag and origin, in order. -/
+def timingOutcomes : IO Bool := do
+  let some p := (VerifiedCC.IR.Lc.LowerTests.parse "int f(int x) { return x; }").toOption | return false
+  let comp (tag : String) := VerifiedCC.Compile.compileUnit { unitTag := tag, profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p
+  let (.ok a, .ok b) := (comp "u1", comp "u2") | return false
+  -- Emission's object carries none until the pipeline attaches them.
+  unless a.passes.isEmpty do return false
+  let a := VerifiedCC.Backend.x64.report a [("fold", 1, 2, 0), ("dce", 0, 2, 1)]
+  let b := VerifiedCC.Backend.x64.report b [("fold", 0, 3, 0)]
+  let ref ← IO.mkRef ({} : Timing)
+  recordOutcomes ref "f.c" false a
+  recordOutcomes ref "f.c" true b
+  let d ← scratchDir "outcomes"
+  try
+    writeTiming (d ++ "/t.json") ["x"] (← ref.get)
+    let .ok j := Lean.Json.parse (← IO.FS.readFile (d ++ "/t.json")).trimAscii.toString | return false
+    let .ok os := j.getObjValAs? (List Lean.Json) "outcomes" | return false
+    let row (o : Lean.Json) : Option (String × String × Bool × String × Nat × Nat × Nat) := do
+      let .ok u := o.getObjValAs? String "unit" | none
+      let .ok t := o.getObjValAs? String "tag" | none
+      let .ok r := o.getObjValAs? Bool "replay" | none
+      let .ok n := o.getObjValAs? String "pass" | none
+      let .ok c := o.getObjValAs? Nat "changed" | none
+      let .ok k := o.getObjValAs? Nat "noChange" | none
+      let .ok f := o.getObjValAs? Nat "fallback" | none
+      some (u, t, r, n, c, k, f)
+    return os.map row == [some ("f.c", "u1", false, "fold", 1, 2, 0), some ("f.c", "u1", false, "dce", 0, 2, 1),
+      some ("f.c", "u2", true, "fold", 0, 3, 0)]
+  finally
+    IO.FS.removeDirAll d
+
+theorem timing_outcomes : True := by
+  run_tac do expectEq (← timingOutcomes) true
+  trivial
+
 /-! ## SHA-256 (`Driver.Sha256`, the algorithm of FIPS 180-4): NIST's
 example values and test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
 

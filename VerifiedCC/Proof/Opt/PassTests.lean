@@ -70,6 +70,76 @@ def unit3 : Cfg.Unit :=
 -- The schedule is empty: no counts at any level.
 #guard [OptLevel.O0, .O1, .O2, .O3, .Os, .Og].all fun l => (Opt.run { unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } unit3).2.isEmpty
 
+/-- Moves every function's entry label to 1: a change wherever it is
+not 1 already. -/
+def toOne : Pass where
+  name := "toOne"
+  prep g := { unit := g }
+  run _ f := if h : f.entry = 1 then .noChange else .changed { f with entry := 1 } (fun e => h (by rw [← e]))
+  needsSsa := false
+  levels := [.O1]
+
+/-- Refuses a function whose entry label is 1, and finds nothing to do
+in the others: so its counts tell whether it saw `toOne`'s output. -/
+def seesOne : Pass where
+  name := "seesOne"
+  prep g := { unit := g }
+  run _ f := if f.entry = 1 then .fallback else .noChange
+  needsSsa := false
+  levels := [.O1]
+
+-- No function of `unit3` has entry label 1, so `toOne` changes all three,
+-- and `seesOne`, run after it, sees the changed bodies.
+#guard unit3.funcs.all (·.entry != 1)
+#guard (toOne.apply unit3).2 == ("toOne", 3, 0, 0)
+#guard (seesOne.apply unit3).2 == ("seesOne", 0, 3, 0)
+#guard (runPasses [toOne, seesOne] unit3).2 == [("toOne", 3, 0, 0), ("seesOne", 0, 0, 3)]
+#guard (runPasses [toOne, seesOne] unit3).1.funcs.all (·.entry == 1)
+-- A second `toOne` finds nothing left to change.
+#guard (runPasses [toOne, toOne] unit3).2 == [("toOne", 3, 0, 0), ("toOne", 0, 3, 0)]
+
+/-! ### The references (`Refs`, `Foreign`) -/
+
+instance (g : Cfg.Unit) (r : SymRef) : Decidable (Defines g r) := by unfold Defines; infer_instance
+instance (g : Cfg.Unit) (k : RefKey) : Decidable (Refs g k) := by unfold Refs; infer_instance
+instance (g : Cfg.Unit) (r : SymRef) : Decidable (Foreign g (r, .addr)) := by unfold Foreign; infer_instance
+
+/-- A unit with an external function and object, a static object, a
+local with its address taken, a call, a branch and a returned value. -/
+def unitR : Cfg.Unit :=
+  match VerifiedCC.IR.Lc.LowerTests.parse "int ext(int);\nextern int obj;\nstatic int loc = 3;\nint f(int x) { int a = x; int *p = &a; if (x) { int b = ext(*p); return b + obj; } return loc; }\n" with
+  | .ok p => match lower p with
+    | .ok lc => middle lc
+    | .error _ => { target := "", globals := [], decls := [], funcs := [] }
+  | .error _ => { target := "", globals := [], decls := [], funcs := [] }
+
+def fR : SymRef := { name := "f" }
+
+#guard unitR.funcs.length == 1
+-- The direct call, with its signature.
+#guard decide (Refs unitR (.call (some { name := "ext" }) { params := [.cint], ret := some .cint }))
+#guard !decide (Refs unitR (.call (some { name := "ext" }) { params := [], ret := some .cint }))
+-- The symbols named, the static one with internal linkage.
+#guard decide (Refs unitR (.sym { name := "obj" }))
+#guard (unitR.funcs.flatMap funcRefs).any fun | .sym r => r.name == "loc" | _ => false
+-- Slots, named by their function, in expressions and in `alloc`.
+#guard (unitR.funcs.flatMap funcRefs).any fun | .slot fn _ => fn == fR | _ => false
+#guard (unitR.funcs.flatMap fun f => f.blocks.flatMap fun lb => lb.2.body.flatMap (instRefs f.name)).length > 0
+-- What the unit defines, and so its foreign references.
+#guard decide (Defines unitR fR) && !decide (Defines unitR { name := "ext" }) && !decide (Defines unitR { name := "obj" })
+#guard decide (Foreign unitR ({ name := "obj" }, .addr)) && !decide (Foreign unitR (fR, .addr))
+
+-- Indirect calls, edges and terminators, on instructions built here (the
+-- slice has no function pointers).
+#guard instrRefs fR (.call none (.indirect (.sym { name := "fp" })) { params := [.ptr], ret := none } [⟨.ptr, .slot 3⟩]) ==
+  [.call none { params := [.ptr], ret := none }, .sym { name := "fp" }, .slot fR 3]
+#guard instRefs fR (.alloc [1, 2]) == [.slot fR 1, .slot fR 2] && instRefs fR (.free [2]) == [.slot fR 2]
+#guard termRefs fR (.branch (Expr.const (w := .b32) (s := true) 1) ⟨4, [⟨.ptr, .sym { name := "t" }⟩]⟩ ⟨5, [⟨.ptr, .slot 7⟩]⟩) ==
+  [.sym { name := "t" }, .slot fR 7]
+#guard termRefs fR (.jump ⟨4, [⟨.ptr, .sym { name := "j" }⟩]⟩) == [.sym { name := "j" }]
+#guard termRefs fR (.ret (some ⟨.ptr, .sym { name := "r" }⟩)) == [.sym { name := "r" }]
+#guard termRefs fR (.ret none) == [] && termRefs fR .trap == []
+
 /-- A pass whose every result keeps the input leaves the unit as it is. -/
 theorem unit_of_keeps {P : Pass} (h : ∀ g f, P.func g f = f) (g : Cfg.Unit) : P.unit g = g := by
   have : g.funcs.map (P.func g) = g.funcs := by

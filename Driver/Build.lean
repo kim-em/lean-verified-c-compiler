@@ -49,14 +49,36 @@ def peakRssKb : IO Nat := do
     return 0
   catch _ => return 0
 
+/-- One middle-end pass's outcome counts on one compiled unit: its source
+(`unit`, for display), its tag (`tag`, which tells apart two
+compilations of one source in an invocation), whether it was compiled
+here or recompiled for a checked link's image check (`replay`), the
+pass, and the functions it changed, left unchanged and refused. -/
+structure Outcome where
+  unit : String
+  tag : String
+  replay : Bool
+  pass : String
+  changed : Nat
+  noChange : Nat
+  fallback : Nat
+
 /-- Per-pass timing, recorded from the first milestone (PLAN.md, *Compile time*),
 and the middle end's outcome counts (docs/design/OPT.md, section 2.3,
 *Reporting*): per compiled unit, per pass its level ran, the functions it
 changed, left unchanged and refused (`X64.Obj.passes`). -/
 structure Timing where
   passes : Array (String × Nat) := #[]
-  /-- `(unit, pass, changed, noChange, fallback)`, in compile order. -/
-  outcomes : Array (String × String × Nat × Nat × Nat) := #[]
+  /-- The outcome counts, in compile order. -/
+  outcomes : Array Outcome := #[]
+
+/-- Record a compiled unit's middle-end outcome counts
+(`Backend.X64.Obj.passes`) for `--time-report`, with its source, its tag
+and whether it was recompiled for a checked link (`replay`). -/
+def recordOutcomes (ref : IO.Ref Timing) (unit : String) (replay : Bool) (obj : VerifiedCC.Backend.X64.Obj) : IO Unit :=
+  ref.modify fun t => { t with outcomes := t.outcomes ++ (obj.passes.map fun c =>
+    { unit, tag := obj.tag, replay, pass := c.name, changed := c.changed, noChange := c.noChange,
+      fallback := c.fallback : Outcome }).toArray }
 
 def timed {α : Type} (ref : IO.Ref Timing) (name : String) (act : IO α) : IO α := do
   let t0 ← IO.monoNanosNow
@@ -90,8 +112,8 @@ review). -/
 def writeTiming (file : String) (args : List String) (t : Timing) : IO Unit := do
   let rss ← peakRssKb
   let passes := t.passes.toList.map fun (n, ns) => s!"\{\"pass\":\"{jsonEscape n}\",\"ns\":{ns}}"
-  let outcomes := t.outcomes.toList.map fun (u, n, c, k, f) =>
-    s!"\{\"unit\":\"{jsonEscape u}\",\"pass\":\"{jsonEscape n}\",\"changed\":{c},\"noChange\":{k},\"fallback\":{f}}"
+  let outcomes := t.outcomes.toList.map fun c =>
+    s!"\{\"unit\":\"{jsonEscape c.unit}\",\"tag\":\"{jsonEscape c.tag}\",\"replay\":{c.replay},\"pass\":\"{jsonEscape c.pass}\",\"changed\":{c.changed},\"noChange\":{c.noChange},\"fallback\":{c.fallback}}"
   let argv := ",".intercalate (args.map fun a => s!"\"{jsonEscape a}\"")
   let line := s!"\{\"args\":[{argv}],\"passes\":[{",".intercalate passes}],\"outcomes\":[{",".intercalate outcomes}],\"peak_rss_kb\":{rss}}\n"
   let script := "exec dd bs=\"$1\" count=1 iflag=fullblock status=none >>\"$2\""

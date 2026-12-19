@@ -56,10 +56,14 @@ def Result.counts {f : Cfg.Func} : Result f → Nat × Nat × Nat
   | .fallback => (0, 0, 1)
 
 /-- A designated reference of the witness plan of the kept imports
-(docs/design/OPT.md, section 2.1, *Imports are kept*): the function, the
-block, and the position in its body (the body's length for its
-terminator). -/
+(docs/design/OPT.md, section 2.1, *Imports are kept*): the foreign key it
+witnesses (the symbol, and whether the reference is a direct call or a
+named address), and where: the function, the block, and the position in
+its body (the body's length for its terminator). One site can hold
+references of several keys (`f(&g)`), so a witness names its key. -/
 structure Witness where
+  sym : SymRef
+  call : Bool
   func : SymRef
   label : Label
   index : Nat

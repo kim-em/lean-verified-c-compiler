@@ -17,11 +17,15 @@ Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The pipeline*).
 
 ```
 LeanCFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit ──ssa──▶ Cfg.Unit
-  ──B.select──▶ B.Mach ──B.emit──▶ B.Obj          (B : Backend)
+  ──Opt.run o──▶ Cfg.Unit ──B.select──▶ B.Mach ──B.emit──▶ B.Obj ──B.report──▶ B.Obj   (B : Backend)
 ```
 
 The middle end (`middle`) is linearisation followed by SSA construction
-(docs/design/SSA.md).
+(docs/design/SSA.md); at options `o` it is followed by the passes of
+`o`'s level (`middleAt`, `Opt.run`; docs/design/OPT.md), whose outcome
+counts the object carries (`Backend.report`, `X64.Obj.passes`).
+`compileBare` is `compileUnit` with the counts dropped: emission's
+object, which the composition reads (`compileBare_ok`).
 
 `compileUnit` (the x86-64 instance) is the function both main theorems
 are about. Only `lower` rejects (on the named source predicates).
@@ -138,7 +142,7 @@ def compileBare (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError
 
 /-- **The compiler the main theorems are about**: `compileUnit`, the
 driver's entry point, with the compiler-side fields of its output (the
-frames and the tag) forgotten, so that it is a compiler in the sense of
+frames, the tag and the outcome counts) forgotten, so that it is a compiler in the sense of
 the specification (`Main.Compiler`, `VerifiedCCSpec/Correctness.lean`).
 `scripts/CheckStatementType.lean` checks that the proved theorems are
 about this constant, and that its body is exactly this. -/

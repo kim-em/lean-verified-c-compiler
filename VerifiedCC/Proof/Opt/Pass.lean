@@ -28,8 +28,10 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 * `Start`: the startup memory's facts a pass may use.
 * `ModelOnly`: the failures `Opt.Refines`' escapes may not use
   (`Proof/Opt/Refines.lean`). Until the classification of the model's
-  failures lands (with the first pass that removes one), every failure
-  counts as model-only, so a pass may not remove undefined behaviour.
+  failures lands (PR 1b-ii), every failure counts as model-only, so a
+  pass's proof may not justify a target behaviour by the source reaching
+  undefined behaviour (it may still drop a source behaviour ending in
+  one when the target's behaviours have other permitted witnesses).
 * `Some`: a pass applied to some of the units of a link (mixed levels).
 * `Pass.Correct`: the contract. `schedule_correct`: every pass of the
   schedule meets it. `run_refines`: the schedule, each unit at its own
@@ -74,6 +76,7 @@ inductive RefKey where
   | call (callee : Option SymRef) (sig : Sig)
   | sym (g : SymRef)
   | slot (fn : SymRef) (s : SlotId)
+  deriving DecidableEq, Repr
 
 /-- The references of an expression, its slots named by function `fn`. -/
 def exprRefs (fn : SymRef) : {t : Sty} → Expr t → List RefKey
@@ -144,6 +147,7 @@ named. A link needs each kind (a direct call, a PLT entry). -/
 inductive ForeignKind where
   | call
   | addr
+  deriving DecidableEq, Repr
 
 /-- Unit `g` defines the symbol `r`: a function or an object definition. -/
 def Defines (g : Cfg.Unit) (r : SymRef) : Prop :=
@@ -187,10 +191,11 @@ structure Start (gs : List Cfg.Unit) (m₀ : C.Mem) : Prop where
 
 /-- **The model-only failures**, as the states their failing step is
 taken from: every one, until the classification of the model's
-failures against the admitted source profile lands (with the first pass
-that removes undefined behaviour; docs/design/OPT.md, section 2.1). So
-`Opt.Refines (ModelOnly)` permits no escape through undefined behaviour
-of the source, only through an environment contract violation. -/
+failures against the admitted source profile lands (PR 1b-ii, before the
+first pass whose proof escapes through a source failure;
+docs/design/OPT.md, section 2.1). So `Opt.Refines ModelOnly` permits no
+escape through undefined behaviour of the source, only through an
+environment contract violation. -/
 def ModelOnly (_ : Cfg.State × List C.Event) : Prop := True
 
 /-! ## The contract -/

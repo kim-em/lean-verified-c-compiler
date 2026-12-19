@@ -2824,9 +2824,9 @@ python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p
 # *Reporting*): one entry per pass per compiled unit, at the level the
 # unit ran. The schedule is empty until M1, so every level reports none;
 # each pass's PR adds its counts here.
-for lvl in -O0 -O1 -O2 -Os; do
+for lvl in -O0 -O1 -O2 -O3 -Os -Og; do
   rm -f "$out/time.jsonl"
-  "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null
+  "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
   python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [], o' \
     "$out/time.jsonl" && pass "time report: outcome counts at $lvl (none scheduled)" || fail "time report: outcome counts at $lvl"
 done
@@ -2836,12 +2836,22 @@ rm -f "$out/time.jsonl"
 opt_timer="$root/.lake/build/bin/opt-timer"
 if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
   for lvl in -O0 -O1; do
-    "$opt_timer" $lvl --runs=2 "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err"
+    "$opt_timer" $lvl --runs=2 "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
     python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","regalloc","destruct","place","emit"] for r in rs), rs' \
       "$out/opt-timer.jsonl" "${lvl#-}" && pass "opt-timer $lvl: the compiler's stages, timed" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
   done
+  # It resolves lean-cc's options as lean-cc does (the host's PIE default,
+  # the code-model flags, the unit's tag): its assembly is `lean-cc -S`'s
+  # before the unit note, for a source whose code depends on `__PIE__`.
+  printf '#ifdef __PIE__\nint datum = 2;\n#else\nint datum = 1;\n#endif\nint get(void) { return datum; }\n' > "$out/opt-pie.c"
+  for f in "" -fno-pie -fPIE; do
+    "$opt_timer" -O1 $f --asm="$out/opt-pie-t.s" "$out/opt-pie.c" > /dev/null 2>"$out/opt-timer.err" && \
+      "$cc" -O1 $f -S "$out/opt-pie.c" -o "$out/opt-pie-d.s" && \
+      head -c "$(wc -c < "$out/opt-pie-t.s")" "$out/opt-pie-d.s" | cmp -s - "$out/opt-pie-t.s" && \
+      pass "opt-timer ${f:-(default)}: lean-cc's assembly" || fail "opt-timer ${f:-(default)}: not lean-cc's assembly $(head -c 300 "$out/opt-timer.err")"
+  done
   "$opt_timer" -Ox "$fx/b.c" > /dev/null 2>"$out/opt-timer.err"; r=$?
-  [ $r -eq 1 ] && has "not a level the driver accepts" < "$out/opt-timer.err" && pass "opt-timer refuses an unknown level" || fail "opt-timer: unknown level (exit $r)"
+  [ $r -eq 1 ] && [ -s "$out/opt-timer.err" ] && pass "opt-timer refuses an option lean-cc refuses" || fail "opt-timer: unknown level (exit $r)"
 else
   fail "lake build opt-timer failed: $(tail -3 "$out/opt-timer-build.log")"
 fi
