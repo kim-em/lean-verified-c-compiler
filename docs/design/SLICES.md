@@ -309,8 +309,9 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   `checkAlign`); an automatic object of structure or union type, or an
   array of them, declared with an initialiser is zeroed first
   (`Step.initAgg`, `C.initPre`), so its padding is determinate after
-  the initialiser (a later byte copy from an uninitialised structure can
-  bring `.undef` bytes into it); one without an initialiser is admitted
+  the zeroing (a byte copy from an uninitialised structure, later or
+  from one of the initialiser's own expressions, can bring `.undef`
+  bytes into it, docs/C-SEMANTICS.md `c17-149`); one without an initialiser is admitted
   unless it holds a union by value at any depth or is `register`-like
   (`checkCompInit`; since the aggregates unblocker's PR A,
   docs/C-SEMANTICS.md `c17-13`, `c17-146`, and `c17-147` for the plain

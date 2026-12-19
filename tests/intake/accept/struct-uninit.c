@@ -2,7 +2,8 @@
    without an initialiser, every member read stored first: filled through
    a pointer by another function (a hash context, as WjCryptLib's), by
    member assignments, element by element, a structure declared in a loop
-   body (reached again on each iteration), and a structure holding a
+   body (reached again on each iteration), one whose declaration a goto
+   jumps past (C17 6.8p3), and a structure holding a
    union only through a pointer (original work, Apache-2.0). */
 int putchar(int c);
 
@@ -69,6 +70,16 @@ int main(void) {
     t += (unsigned)(q.c + q.x * q.y);
   }
   hex(t);
+
+  {
+    goto fill;
+    struct pt w;
+  fill:
+    w.c = 'w';
+    w.x = 5;
+    w.y = 6;
+    hex((unsigned)(w.c + w.x + w.y));
+  }
 
   union u v = { 0x11223344u };
   struct ref r;

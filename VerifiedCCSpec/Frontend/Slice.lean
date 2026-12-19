@@ -2954,19 +2954,26 @@ hold indeterminate bytes:
   `register`-like object (`C.regLikeIn`), whose character member read
   loads `.undef` (docs/C-SEMANTICS.md, `c17-146`): such an object is
   refused here;
-* a union's other member decodes its bytes beyond the member stored to
-  `mixed` (6.2.6.1p7 makes them unspecified): an object that holds a
-  union by value, at any depth (`deepAll`), is refused here;
+* a union's other member reads its bytes beyond the member stored as
+  indeterminate (6.2.6.1p7 makes them unspecified): a multi-byte
+  integer or pointer access decodes them to `mixed`, a one-byte `_Bool`
+  one to `undef` (a character one picks, `C.Mem.LoadChar`): an object
+  that holds a union by value, at any depth (`deepAll`), is refused
+  here, and so is one whose layout the table does not give (a missing
+  entry, for which `deepAll` fails too);
 * a plain multi-byte integer read of a member never stored gives
   `mixed`, whose use is undefined where C17 gives an unspecified value:
   docs/C-SEMANTICS.md, `c17-147` (#574), not kept out, for members as for
-  scalars; a pointer member's read gives `mixed` too
+  scalars; an object pointer member's read gives `mixed` too
   (`C.Mem.Decode.ptrIndet`), under the general restriction on using an
   indeterminate value (*Not yet kept out*, *Using an indeterminate
   value*), as for a pointer scalar.
 Member stores write only their member's bytes (`C.Mem.Store`). An object
 initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
-is defined after the initialiser; one initialised by a single expression
+is determinate after that zeroing, until a byte copy into the object
+(`__builtin_memcpy`, also from one of the list's own expressions) brings
+`.undef` bytes from an uninitialised one (docs/C-SEMANTICS.md,
+`c17-149`); one initialised by a single expression
 (`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed, and
 its padding is the expression's value's (`C.PadStore`). -/
 def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List String) (fn : String)
@@ -2975,7 +2982,7 @@ def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List Strin
   | some c => if inits.contains v.name then ok else
       if !deepAll cs (fun d => !d.isUnion) c then
         reject "slice.init" v.loc
-          s!"'{v.name}' in '{fn}' is a union, or a structure or array that holds one, without an initialiser; such an object needs an initialiser in this step"
+          s!"'{v.name}' in '{fn}' is a union, or a structure or array that holds one (or whose layout is not known to hold none), without an initialiser; such an object needs an initialiser in this step"
       else if C.regLikeIn fb v then
         reject "slice.init" v.loc
           s!"'{v.name}' in '{fn}' is a structure (or an array of them) without an initialiser whose address the function never takes, that it never assigns to and that has no alignment specifier (C17 6.3.2.1p2: it could have been declared register); such an object needs an initialiser in this step"
