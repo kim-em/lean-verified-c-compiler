@@ -7738,3 +7738,36 @@ intake cases.
 | `nr-asm-accepted` | Frontend/Slice | checkNoreturn: both assembler-name refusals are disabled (another symbol, or a symbol shared with another name) | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
 | `nr-shared-accepted` | Frontend/Slice | checkNoreturn: another C name of a _Noreturn function's symbol (sharedFunctions) is not seen | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
 | `nr-unused-decls` | Frontend/Slice | checkAt: checkNoreturn sees only the unit's definitions | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
+
+## The stack the units' calls hold (#645 PR C2a)
+
+Registered and run once on the PR (all killed by their named test).
+The same PR re-anchored 21 earlier mutations whose hunks quoted
+`E.imageArea` or a rule the breach premises extended (`c-contract-extret`,
+`c-r2-callin-ub-event`, `c-r2-impossible-read`, `c-c4-area-step`,
+`extret-decode-before-ops`, `asm-violation-noblock`, `sg-noreturn-ext-abi`,
+`atom-envviol-nonatomic`, `ea-noreturn-enums`, `c1-envviol-callin-shape`,
+`c1-uncov-badops`, `c1-envviol-extret-conv`, `rf-envplace-ub`,
+`cv-callin-before`, `cv-envviol-shape-before`, `cv-callinvol-before`,
+`cv-callinub-before`, `cs-envplace-fail-drop`, `cs-envplace-outcome-drop`,
+`cs-cimpl-inv-before`, `cs-cimpl-inv-some`); each was run again and is
+killed by its named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-active-callin` | C/Env | ActiveCall.next: a call in pushes no call in progress | C/SemTestsStackOwn `active_out` | not measured |
+| `c-active-extcall` | C/Env | ActiveCall.next: a call out records no witness | C/SemTestsStackOwn `active_out` | not measured |
+| `c-active-extret` | C/Env | ActiveCall.next: a call out's return (`extRet`) keeps its witness | C/SemTestsStackOwn `active_after_ret` | not measured |
+| `c-active-retout` | C/Env | ActiveCall.next: a return out pops no call | C/SemTestsStackOwn `active_returned` | not measured |
+| `c-holds-waiting` | C/Env | ActiveCall.Holds: a waiting call holds its range from its bottom | C/SemTestsStackOwn `area_above` | not measured |
+| `c-holds-running` | C/Env | ActiveCall.Holds: a running call holds nothing | C/SemTestsStackOwn `area_running` | not measured |
+| `c-area-image-only` | C/Env | EnvSpec.area: only the image's area | C/SemTestsStackOwn `area_frames` | not measured |
+| `c-envmeets-dead` | C/Env | Mem.EnvMeets: a dead announcement still meets the range | C/SemTestsStackOwn `callIn_dead_ok` | not measured |
+| `c-envmeets-top` | C/Env | Mem.EnvMeets: the range's end is inclusive | C/SemTestsStackOwn `callIn_above_ok` | not measured |
+| `c-envmeets-lo` | C/Env | Mem.EnvMeets: a buffer ending at the range's low end meets it | C/SemTestsStackOwn `callIn_below_lo_ok` | not measured |
+| `c-envmeets-empty` | C/Env | Mem.EnvMeets: an empty range can be met | C/SemTestsStackOwn `empty_range_ok` | not measured |
+| `c-retbreach-top` | C/Env | RetBreach: the return judges the call's whole range | C/SemTestsStackOwn `ret_breach_above_witness` | not measured |
+| `c-viol-ret-breach` | C/Step | EnvViolation (extRet): a return leaving an announcement below the witness is no violation | C/SemTestsStackOwn `ret_breach_envBad` | not measured |
+| `c-viol-callin-meets` | C/Step | EnvViolation (callIn): a call in meeting a live announcement is no violation | C/SemTestsStackOwnCall `callIn_callable_envWrong` | not measured |
+| `c-envstep-image` | C/Step | Step.envStep: the operations are judged over the image's area only | C/SemTestsStackOwn `alloc_frames_no_step` | not measured |
+| `c-extret-guard` | C/Step | Step.extRet: a return leaving an announcement below the witness still resumes the caller | C/SemTestsStackOwn `ret_leak_only_envWrong` | not measured |

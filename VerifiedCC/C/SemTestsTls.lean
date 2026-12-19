@@ -1408,7 +1408,7 @@ theorem atexit_reads_main_tls :
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
         (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0] 0], rfl⟩)
-        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil)
+        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil (Mem.not_envMeets_zero _ _))
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
       (fun _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
       fun h => absurd (h rfl) regH_not_failed⟩
@@ -2008,16 +2008,16 @@ same unannounced success is an ordinary return (`Step.extRet`): the
 caller resumes with `0`, single-threaded. There the refusal rests on the
 environment's executions being labelled faithfully. -/
 theorem thread_create_unannounced_any (args : List AbiVal) (hist : List Event)
-    (k : Cont) (a : Act) (m : Mem) :
+    (k : Cont) (a : Act) (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LV EnvSpec.any log (.wait [.pending "pthread_create" args hist intTy (.hole []) .discard k a] m)
       (some (.extRet (some (.mk 32 0)) [])) (.expr (.val (.int 0) (Footprint.settleCall [])) .discard k a [] m) :=
-  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here
+  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
 
 /-- **Ending the main thread before the process** (`thrd_exit` from
 `main`, C17 7.26.5.5p5) is a contract violation too: the semantics' main
 thread lives as long as the process. -/
 theorem thread_exit_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) :
-    m.EnvBadOps E.imageArea [.threadExit] ∧ (∀ m', ¬ m.EnvOps E.imageArea [.threadExit] m') ∧
+    m.EnvBadOps (E.area log) [.threadExit] ∧ (∀ m', ¬ m.EnvOps (E.area log) [.threadExit] m') ∧
       Step L E log (.wait stk m) (some (.envStep [.threadExit])) .envWrong :=
   ⟨.threadExit, fun _ h => (by cases h), .envBad (Or.inl .threadExit)⟩
 
@@ -2030,16 +2030,16 @@ theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : LeanCFrontend.Ast
     (ins : List (Option AbiVal)) (hist : List Event) (rs : List AsmRegion) (ds : List (Ptr × QualType))
     (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (outs : List AbiVal) (s' : State)
     (op : EnvOp) (hop : op = .threadStart ∨ op = .threadExit) (houts : ∀ v ∈ outs, v.isUnread = false) :
-    (∀ m', ¬ m.AsmOps E.imageArea (asmMemory info) rs [op] m') ∧
+    (∀ m', ¬ m.AsmOps (E.area log) (asmMemory info) rs [op] m') ∧
       Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmStep [op])) .envWrong ∧
       Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs [op] none)) .envWrong ∧
       (Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmStep [op])) s' →
         s' = .envWrong) := by
-  have hbad : m.AsmBadOps E.imageArea (asmMemory info) rs [op] := by
+  have hbad : m.AsmBadOps (E.area log) (asmMemory info) rs [op] := by
     rcases hop with rfl | rfl
     · exact .threadStart
     · exact .threadExit
-  have hok : ∀ m', ¬ m.AsmOps E.imageArea (asmMemory info) rs [op] m' := by
+  have hok : ∀ m', ¬ m.AsmOps (E.area log) (asmMemory info) rs [op] m' := by
     rcases hop with rfl | rfl <;> intro _ h <;> cases h
   refine ⟨hok, Step.asmBad (Or.inl hbad), Step.asmBad ⟨houts, Or.inl hbad⟩, fun h => ?_⟩
   cases h with
