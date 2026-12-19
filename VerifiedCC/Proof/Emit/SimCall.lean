@@ -688,7 +688,7 @@ theorem pend_match {E : ECtx} (hV : AlValid E) {d : MachineData}
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m)
     (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hlo : E.I.base.stackLo + 8 ≤ a.sp)
     (hhomes : ActHomes E a d.regs.get64 d.dmem) (hrest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl)
-    (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) :
+    (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) (hco : callsOut a.fn = true) :
     Match E (.wait ⟨pushed d RA, T⟩ (.ext (Saved.of (pushed d RA).regs) RA (.at T) :: ctl) h)
       (.wait (.pending a ret is t :: stk) m a.sp a.heap) := by
   have hok := hrest.frameOK
@@ -697,7 +697,7 @@ theorem pend_match {E : ECtx} (hV : AlValid E) {d : MachineData}
   have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
   have hrsp : (Saved.of (pushed d RA).regs).rsp.toNat = a.sp - 8 := pushed_rsp d RA hsp8
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
-  refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp⟩
+  refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) hco ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp⟩
   · exact actHomes_congr (hV.of hok) (fun y hy => pushed_out d RA hsp8 (by omega)) (fun r hr => by
       rw [savedView_of _ r hr, pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr)]) hhomes
   · have := sp_le_ra hok
@@ -923,6 +923,14 @@ theorem findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = none) 
   have := List.find?_eq_none.mp h _ hmem
   simp [heq] at this
 
+/-- A function of the units calls no `f` that `Mx.findDirect` finds no
+definition of under its own name. -/
+theorem findDirect_none_ne {E : ECtx} {a : Mx.Act} (hu : ∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs)
+    {f : SymRef} (h : Mx.findDirect E.P a.unit f = none) : f ≠ a.fn.name := by
+  rintro rfl
+  obtain ⟨un, hu, hf⟩ := hu
+  exact findDef_none h _ _ _ hu hf rfl
+
 /-- **A direct call of an external function no unit defines uses its
 name** (`callLabel`: no alias). -/
 theorem callLabel_foreign {E : ECtx} {u : Nat} {f : SymRef} (h : Mx.findDirect E.P u f = none)
@@ -1010,7 +1018,8 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     (hcont : E.pl.cont a.unit (fidx E a) l k = jc + 1)
     (hcs : CallSite a l k ret is term) (hcall : CallIn E a.unit (.call f args ret))
     (hhp : a.heap = h) (hst : CallState E h a stk ctl m args t.data)
-    (hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) → Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true) :
+    (hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) → Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true)
+    (hco : f.internal = false → Mx.findDirect E.P a.unit f = none → callsOut a.fn = true) :
     Ev E.EM (Open.lts E.I) E.src (Match E) (.run a (.call f args ret :: is) term stk m) 2 (.run t ctl h) := by
   have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callRel (callLabel (E.opts a.unit) (E.fns a.unit) f)))).toBitVec =
       contAddr E a l k := by
@@ -1062,7 +1071,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     · show _ ≤ ((pushed t.data RA).regs.get64 .rsp).toNat; rw [hrsp']; omega
     · show ((pushed t.data RA).regs.get64 .rsp).toNat + 8 ≤ _; rw [hrsp']; omega
     · exact plus_one (L := E.src) (l := some _) (Mx.Step.callExt hint hfd)
-    · exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
+    · exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA (hco hint hfd)
   · -- internal
     refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
       (hw (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩) rfl) (fun h => ECtx.quiet h) ?_
@@ -1198,6 +1207,7 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
       rcases hr' with hr' | rfl
       · exact ⟨argRegs_ne_rsp' hr', fun h' => argRegs_not_allocatable h' hr'⟩
       · exact ⟨by simp, by simp [allocatable]⟩) hi hdf hMA hbody he hl hal) hfit
+    (fun hint hfd => callsOut_call hb hk hint (findDirect_none_ne hbody.2.2.2.frameOK.1 hfd))
   -- the return address
   have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) (.call f args ret)).length =
       (sized (argMoves (fctx E a) args ++ [alZero])).length + 1 := by
@@ -1217,6 +1227,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     (hcont : E.pl.cont a.unit (fidx E a) l k = jc + 1)
     (hcs : CallSite a l k ret is term) (hcall : CallIn E a.unit (.callInd g args ret))
     (hhp : a.heap = h) (hst : CallState E h a stk ctl m args t.data) (hr10 : t.data.regs.get64 .r10 = a.regs g)
+    (hco : callsOut a.fn = true)
     (hsrc : (∃ sym u fn, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = some (u, fn) ∧
         Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true) ∨
       (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none ∧
@@ -1278,7 +1289,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     · show _ ≤ ((pushed t.data RA).regs.get64 .rsp).toNat; rw [hrsp']; omega
     · show ((pushed t.data RA).regs.get64 .rsp).toNat + 8 ≤ _; rw [hrsp']; omega
     · exact plus_one (L := E.src) (l := some _) (Mx.Step.callIndExt hsym hfd hun hdf)
-    · exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
+    · exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA hco
 
 /-- **An indirect call at its body position.** -/
 theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
@@ -1364,7 +1375,7 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
       rcases hr' with hr' | rfl | rfl
       · exact ⟨argRegs_ne_rsp' hr', fun h' => argRegs_not_allocatable h' hr'⟩
       · exact ⟨by simp, by simp [allocatable]⟩
-      · exact ⟨by simp, by simp [allocatable]⟩) hi hdf hMA hbody he hl hal) hr hsrc
+      · exact ⟨by simp, by simp [allocatable]⟩) hi hdf hMA hbody he hl hal) hr (callsOut_callInd hb hk) hsrc
   have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) (.callInd g args ret)).length =
       (sized (argMoves (fctx E a) args ++ (fctx E a).ldV .r10 g ++ [alZero])).length + 1 := by
     rw [hcdef]; simp only [callPre, hcfr, sized_length, List.length_append, List.length_singleton, List.length_cons,

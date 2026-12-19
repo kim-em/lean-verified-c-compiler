@@ -541,7 +541,7 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
   `X64.Step.extRet`). The `%xmm` registers, all caller-saved (psABI
   §3.2.1), and every other register not in `Saved` hold anything. -/
   | extRet {s sv ra dest ctl h ops m' h' d'} :
-      EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →
+      EnvMem I (envBound I (.ext sv ra dest :: ctl)) s.data.dmem h ops m' h' →
       d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } → d'.regs.rsp = sv.rsp + 8 → d'.df = false →
       Step I (.wait s (.ext sv ra dest :: ctl) h) (some (.extRet d' ops))
         (.run ⟨d', Int64.ofBitVec ra⟩ ctl h')
@@ -555,7 +555,7 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
   may call, and its arguments, is the C semantics' (`C.CallInTarget`)
   and `Abi.AbiMatch`'s. -/
   | callIn {s ctl h pc ops m' h' d' ra} : OurCode I pc →
-      EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+      EnvMem I (envBound I ctl) s.data.dmem h ops m' h' →
       (d'.regs.rsp.toNat + 8) % 16 = 0 → I.base.stackLo ≤ d'.regs.rsp.toNat →
       d'.regs.rsp.toNat + 8 ≤ bound I ctl →
       ForeignRet I ra → load64 m' d'.regs.rsp.toNat = some ra →
@@ -570,16 +570,16 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
       Step I (.run s (.env sv ra :: ctl) h) (some (.retOut s.data)) (.wait s ctl h)
   /-- The environment ends the process with `exit(status)`, after its
   memory operations and output. -/
-  | exit {s ctl h st ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+  | exit {s ctl h st ops m' h'} : EnvMem I (envBound I ctl) s.data.dmem h ops m' h' →
       Step I (.wait s ctl h) (some (.exit st ops)) .halted
   /-- The environment ends the process abnormally (`abort`), after its
   memory operations and output. -/
-  | abort {s ctl h ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+  | abort {s ctl h ops m' h'} : EnvMem I (envBound I ctl) s.data.dmem h ops m' h' →
       Step I (.wait s ctl h) (some (.abort ops)) .halted
   /-- During an external call, the environment makes memory operations
   and observable I/O and keeps control: the call stays pending, and the
   memory is as they leave it. -/
-  | envStep {s sv ra dest ctl h ops m' h'} : EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →
+  | envStep {s sv ra dest ctl h ops m' h'} : EnvMem I (envBound I (.ext sv ra dest :: ctl)) s.data.dmem h ops m' h' →
       Step I (.wait s (.ext sv ra dest :: ctl) h) (some (.envStep ops))
         (.wait { s with data := { s.data with dmem := m' } } (.ext sv ra dest :: ctl) h')
   /-- During an external call, the environment computes without

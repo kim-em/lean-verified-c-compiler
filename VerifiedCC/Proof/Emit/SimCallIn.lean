@@ -475,10 +475,11 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have hwf := hWF _ _ _ _ _ _ _ hm
   have hi' := hSh _ _ _ hi hst
   obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
+  have hwin := envBound_window hpend
   subst hsp
   cases hst with
   | @callIn _ _ _ pc _ M' h' _ ra hours henv h16 hlo hbnd hfr hra hdm hdf =>
-  have hmir := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+  have hmir := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hwin.2 hwin.1 hMA henv
   cases hfind : Mx.findByAddr E.P E.FL pc.toBitVec.toNat with
   | none =>
     have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
@@ -578,7 +579,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rcases hR with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
     · show (d'.regs.rsp + 8).toNat = r + 8
       rw [UInt64.toNat_add, hr]; exact Nat.mod_eq_of_lt (by simpa using htop2)
-    · rw [hdm]; exact Pend.congrR hP.valid hN hpend fun y hy => hkeep y hy
+    · rw [hdm]; exact Pend.congrRW hP.valid hN hpend fun y hy hy2 => hkeep y hy hy2
 
 
 end VerifiedCC.Proof.Emit

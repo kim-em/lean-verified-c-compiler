@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under Apache 2.0 license as described in the file LICENSE.
 -/
-import VerifiedCC.Proof.Emit.SimInstr
+import VerifiedCC.Proof.Emit.SimTerm
 
 /-!
 # The outgoing argument area and the environment's argument window
@@ -96,27 +96,42 @@ theorem SaveByte.above_window {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {y : N
   have := L.edgeBase
   omega
 
-/-- **The pending calls read nothing of the argument window**: if the
-innermost pending call is of a function that may call out, the pending
-calls and the frames below them read memory only at `Open.envBound` and
-above. -/
+/-- **The pending calls read nothing of the argument window**: the
+innermost pending call is of a function that may call out
+(`Pend.pending`), so the pending calls and the frames below them read
+memory only at `Open.envBound` and above. -/
 theorem Pend.congr_window {E : ECtx} (hV : AlValid E) {M M' : DataMem} {stk : List Mx.Frame}
     {ctl : List Open.Ctl} (h : Pend E M stk ctl)
-    (hc : ∀ c ret is t stk', stk = .pending c ret is t :: stk' → callsOut c.fn = true)
     (hM : ∀ y, Open.envBound E.I ctl ≤ y → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hh hr =>
-    have hco := outAreaOf_of_callsOut (hc _ _ _ _ _ rfl)
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+    have hco' := outAreaOf_of_callsOut hco
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
     have hle := hok.out_le
     have L := ofFunc_layout c.fn (E.al c.fn)
     have := L.slotEnd; have := L.spillBase; have := L.edgeBase
     rw [envBound_ext] at hM
-    refine .pending hok hcs hra hsp
+    refine .pending hok hcs hra hsp hco
       (actHomes_congr_window hV hok (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
     exact Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr
       (fun y hy => hM y (by have := hy.above_window hok; omega)) (fun _ _ _ => rfl))
+
+/-- A direct call of an external-linkage symbol other than the function
+itself makes the function one that may call out. -/
+theorem callsOut_call {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {g : SymRef} {args : List Mx.Arg}
+    {ret : Option (Bits × Option Mx.VReg)} (hb : f.block l = some b) (hk : b.body[k]? = some (.call g args ret))
+    (hint : g.internal = false) (hne : g ≠ f.name) : callsOut f = true := by
+  unfold callsOut
+  refine List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, ?_⟩⟩
+  simp [hint, hne]
+
+/-- An indirect call makes the function one that may call out. -/
+theorem callsOut_callInd {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {g : Mx.VReg} {args : List Mx.Arg}
+    {ret : Option (Bits × Option Mx.VReg)} (hb : f.block l = some b) (hk : b.body[k]? = some (.callInd g args ret)) :
+    callsOut f = true := by
+  unfold callsOut
+  exact List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, rfl⟩⟩
 
 /-- `WaitAgree` asks nothing of reserved bytes. -/
 theorem WaitAgree.congr_reserved {E : ECtx} {R : Nat → Bool} {sp : Nat} {M M' : DataMem} {m : Mx.FMem}

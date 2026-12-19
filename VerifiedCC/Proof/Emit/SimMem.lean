@@ -193,8 +193,8 @@ theorem Pend.congrR {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : Data
     (h : Pend E M stk ctl) (hM : ∀ y, Mx.stkReserved stk y = true → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hh hr =>
-    refine .pending hok hcs hra hsp
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+    refine .pending hok hcs hra hsp hco
       (actHomes_congrR hV hok (fun y hy => hM y (by simp [Mx.stkReserved, hy])) (fun _ _ => rfl) hh) ?_
     exact Rest.congrR hV hN hr (fun y hy => hM y (by
       simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢

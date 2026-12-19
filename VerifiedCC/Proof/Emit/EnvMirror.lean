@@ -203,19 +203,23 @@ theorem ops_mirror {I : Open.Image} (R W : Nat → Bool) :
     · exact .inl ⟨m₂, .input h1, h2, h3, h4⟩
     · exact .inr (.input hb)
 
-/-- **The unlisted changes**: the target's, mirrored on the source's
-memory outside the reserved bytes `R` (which lie above the free stack and
-in the stack, so the target keeps them). -/
-theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Open.Heap} {sp : Nat}
+/-- **The unlisted changes**: the target's, below `B`, mirrored on the
+source's memory outside the reserved bytes `R` below the free stack's
+end `sp` (`R` lies above the free stack and in the stack; the bytes of
+the stack in `[sp, B)`, the environment's argument window, are reserved,
+so the source keeps them and the relation asks nothing of them). The
+target keeps the reserved bytes at `B` and above. -/
+theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Open.Heap} {sp B : Nat}
     {M M₁ : DataMem} {m : Mx.FMem}
     (hres : ∀ y, R y = true → sp ≤ y ∧ E.I.base.guardLo ≤ y ∧ y < E.I.base.top)
-    (hsc : Open.Scribble E.I h sp M M₁) (hA : WaitAgree E R sp M m) :
+    (hwin : ∀ y, E.I.base.stackLo ≤ y → sp ≤ y → y < B → R y = true) (hB : sp ≤ B)
+    (hsc : Open.Scribble E.I h B M M₁) (hA : WaitAgree E R sp M m) :
     Bridge.Flat.Scribble (E.FL.Private (Mx.symsOf E.P) h) E.FL.stackLo sp m
         (fun x => if R x = true then m x else byte M₁ x) ∧
       (∀ x, R x = false → byte M₁ x = (fun x => if R x = true then m x else byte M₁ x) x) ∧
-      (∀ y, R y = true → byte M₁ y = byte M y) := by
-  have hkeep : ∀ y, R y = true → byte M₁ y = byte M y := by
-    intro y hy
+      (∀ y, R y = true → B ≤ y → byte M₁ y = byte M y) := by
+  have hkeep : ∀ y, R y = true → B ≤ y → byte M₁ y = byte M y := by
+    intro y hy hby
     obtain ⟨h1, h2, h3⟩ := hres y hy
     refine (hsc y).2 (by omega) fun hp => hp.2.2.1 ⟨h2, h3⟩
   refine ⟨fun x => ⟨fun hx => ?_, fun hx hnp => ?_⟩, fun x hx => by simp [hx], hkeep⟩
@@ -225,14 +229,16 @@ theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Op
       · rfl
       · have := (hres x hr).1; omega
     simp only [hR, Bool.false_eq_true, ↓reduceIte]
-    rw [← (hA x hR).1 hx]; exact (hsc x).1 hx
+    rw [← (hA x hR).1 hx]; exact (hsc x).1 ⟨hx.1, by omega⟩
   · by_cases hr : R x = true
     · simp [hr]
     · have hr' : R x = false := by simpa using hr
       simp only [hr', Bool.false_eq_true, ↓reduceIte]
       rw [hEA.stackLo] at hx
       rw [← (hA x hr').2 hx]
-      exact (hsc x).2 hx fun hp => hnp (hEA.priv h x hp)
+      refine (hsc x).2 (fun hxb => ?_) fun hp => hnp (hEA.priv h x hp)
+      have : ¬ (sp ≤ x) := fun hs => by rw [hwin x hxb.1 hs hxb.2] at hr'; cases hr'
+      exact hx ⟨hxb.1, by omega⟩
 
 /-- **The source's environment mirrors the target's** (`EnvMirror`, from
 `EnvAgree`). -/
@@ -240,16 +246,17 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FM
     {h : Open.Heap} {ops : List C.EnvOp} {M' : DataMem} {h' : Open.Heap}
     (hres : ∀ y, Mx.stkReserved stk y = true → sp ≤ y ∧ E.I.base.guardLo ≤ y ∧ y < E.I.base.top)
     (hmap : ∀ y, Mx.stkReserved stk y = true → (m y).isSome)
-    (hMA : WaitAgree E (Mx.stkReserved stk) sp M m) (hEnv : Open.EnvMem E.I sp M h ops M' h') :
+    {B : Nat} (hwin : ∀ y, E.I.base.stackLo ≤ y → sp ≤ y → y < B → Mx.stkReserved stk y = true) (hB : sp ≤ B)
+    (hMA : WaitAgree E (Mx.stkReserved stk) sp M m) (hEnv : Open.EnvMem E.I B M h ops M' h') :
     h' = Bridge.Flat.heapAfter h ops ∧
       ((∃ m', Mx.EnvResp E.P E.FL stk sp m h ops m' ∧
-          (∀ y, Mx.stkReserved stk y = true → byte M' y = byte M y) ∧
+          (∀ y, Mx.stkReserved stk y = true → B ≤ y → byte M' y = byte M y) ∧
           MemAgree E h' (Mx.stkReserved stk) M' m' ∧ (∀ y, Mx.stkReserved stk y = true → (m' y).isSome)) ∨
         Mx.EnvRespBad E.P E.FL stk sp m h ops) := by
   obtain ⟨M₁, M₂, hs1, hops, hs2⟩ := hEnv
   have hh := ops_heap hops
   refine ⟨hh, ?_⟩
-  obtain ⟨hm1, hA1, hk1⟩ := scribble_mirror hEA (Mx.stkReserved stk) hres hs1 hMA
+  obtain ⟨hm1, hA1, hk1⟩ := scribble_mirror hEA (Mx.stkReserved stk) hres hwin hB hs1 hMA
   have hmap1 : ∀ y, Mx.stkReserved stk y = true →
       ((fun x => if Mx.stkReserved stk x = true then m x else byte M₁ x) y).isSome := by
     intro y hy; simp only [hy, ↓reduceIte]; exact hmap y hy
@@ -258,11 +265,11 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FM
     ⟨m₂, ho, hA2, hk2, hmap2⟩ | hb
   · have hmap₁ : StackMapped E m₁ := scribble_stackMapped hEA hm1 hMA.mapped
     have hmap₂ : StackMapped E m₂ := fun x hx1 hx2 => by rw [envOps_isSome ho x]; exact hmap₁ x hx1 hx2
-    obtain ⟨hm3, hA3, hk3⟩ := scribble_mirror hEA (Mx.stkReserved stk) (h := h') hres hs2
+    obtain ⟨hm3, hA3, hk3⟩ := scribble_mirror hEA (Mx.stkReserved stk) (h := h') hres hwin hB hs2
       (MemAgree.wait (E := E) (h := h') ⟨hA2, hmap₂⟩ sp)
     have hresp : Mx.EnvResp E.P E.FL stk sp m h ops _ := ⟨m₁, m₂, hm1, ho, hh ▸ hm3⟩
-    refine .inl ⟨_, hresp, fun y hy => ?_, ⟨hA3, envResp_stackMapped hEA hresp hMA.mapped⟩, fun y hy => ?_⟩
-    · rw [hk3 y hy, hk2 y hy, hk1 y hy]
+    refine .inl ⟨_, hresp, fun y hy hB' => ?_, ⟨hA3, envResp_stackMapped hEA hresp hMA.mapped⟩, fun y hy => ?_⟩
+    · rw [hk3 y hy hB', hk2 y hy, hk1 y hy hB']
     · simp only [hy, ↓reduceIte]; exact hmap2 y hy
   · exact .inr ⟨m₁, hm1, hb⟩
 
