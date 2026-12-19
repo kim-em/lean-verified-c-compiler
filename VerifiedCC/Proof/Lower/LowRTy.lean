@@ -175,8 +175,17 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
     | addrOf _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
     | @assign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs =>
-      simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-      exact valOk_congr ht.2 (valOk_styOf (hT ▸ hs) _)
+      simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+      rcases ht.2 with ht | ha
+      · exact valOk_congr ht.2 (valOk_styOf (hT ▸ hs) _)
+      · obtain ⟨_, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
+        rw [hk, styOf?_comp] at hs; cases hs
+    | assignAgg hk _ _ _ =>
+      simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at ht
+      obtain ⟨_, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
+        obtain ⟨τ, hτ⟩ := scalar_of h.1.1.1
+        rw [slice_comp hk] at hτ; cases hτ)
+      exact valOk_none (slice_comp hty)
     | compound _ _ hs =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       exact valOk_congr ht.1.2 (valOk_styOf (hT ▸ hs) _)
@@ -570,10 +579,24 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
         have hk' := ht.2.trans hk
         exact valOkT_congr ((flt?_slice hk').trans (flt?_slice hk).symm) (hk'.trans hk.symm)
           (valOkT_styOf (hT ▸ hs) _)
-      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
-        obtain ⟨τ, hτ⟩ := scalar_of ht.1.1.1.2
-        have hτ' : Slice.QualType.slice? ty = some τ := ht.2.trans hτ
-        exact ⟨valOk_congr ht.2 (valOk_styOfT (hT ▸ hs) _), fltOk_none (slice_flt? hτ')⟩
+      · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+        rcases ht.2 with ht | ha
+        · obtain ⟨τ, hτ⟩ := scalar_of ht.1.1.1
+          have hτ' : Slice.QualType.slice? ty = some τ := ht.2.trans hτ
+          exact ⟨valOk_congr ht.2 (valOk_styOfT (hT ▸ hs) _), fltOk_none (slice_flt? hτ')⟩
+        · obtain ⟨_, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
+          rw [hk, styOf?_comp] at hs; cases hs
+    | assignAgg hk _ _ _ =>
+      split at ht
+      · simp only [Typed.nodeF, Bool.and_eq_true, Typed.isFlt] at ht
+        obtain ⟨κ, hκ⟩ := Option.isSome_iff_exists.mp ht.1.1.1.2
+        rw [flt?_ty hκ] at hk; cases hk
+      · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at ht
+        obtain ⟨_, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
+          obtain ⟨τ, hτ⟩ := scalar_of h.1.1.1
+          rw [slice_comp hk] at hτ; cases hτ)
+        exact ⟨valOk_none (slice_comp hty), fltOk_none (by
+          obtain ⟨t, q, w⟩ := ty; simp only [QualType.ty] at hty; subst hty; rfl)⟩
     | compound _ _ hs hc _ _ _ =>
       split at ht
       · rename_i hf

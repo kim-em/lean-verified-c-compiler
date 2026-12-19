@@ -228,6 +228,14 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   | assign {fl lv rv ty c l n cl a n₁ t cr v n₂ al} : LowLAt X fl lv n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
       LowRAt X fl rv n₁ cr (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al →
       LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
+  /-- A structure assignment `lv = e` (`e` under its lvalue conversion,
+  `Red.loadAgg`, then `Red.assignAgg`): the two addresses, then the `copy`
+  of the structure's size. No result: `Typed` admits it only where its
+  value is discarded. -/
+  | assignAgg {fl lv e cf fe rty c' l' ty c l n cl a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
+      LowLAt X fl lv n cl a n₁ → LowLAt X fl e n₁ ce b n₂ → C.objSize X.T X.P.composites lv.ty.ty = some sz →
+      LowRAt X fl (.mk (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty c l) n (cl ++ ce ++ [.instr (.copy a b sz)])
+        none n₂
   | compound {fl op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
       LowLAt X fl lv n cl a n₁ → LowRAt X fl rv n₁ cr (some vr) n₂ → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
       styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR k (.int wc sc) →

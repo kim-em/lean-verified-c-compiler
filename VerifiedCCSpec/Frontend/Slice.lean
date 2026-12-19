@@ -129,9 +129,14 @@ docs/design/SLICES.md).
   the byte swap (of its operand's type, `checkBuiltinTy`) and bit-count builtins, `__builtin_unreachable`,
   `__builtin_trap`, and the overflow-checking builtins
   `__builtin_add_overflow`, `__builtin_sub_overflow` and
-  `__builtin_mul_overflow`.
-  Not: an assignment or lvalue conversion of a structure or union (a
-  copy), floating or compound literals, bit-fields, pointer
+  `__builtin_mul_overflow`; and structure assignment `l = r`
+  (`aggAssignShape`), where its value is discarded, of a structure with
+  no padding byte, union, bit-field or volatile part at any depth
+  (`copyOk`), from the lvalue conversion of a designator of the same
+  type.
+  Not: another assignment or lvalue conversion of a structure or union
+  (a copy: a structure's value used, passed, returned or initialising an
+  object), floating or compound literals, bit-fields, pointer
   subtraction (its type is `ptrdiff_t`), a pointer-to-integer conversion
   retained in a static initializer (`checkStaticInit`; the conversions
   between pointers and integers are in since #440 PR 3b, `ptrToIntConv`,
@@ -2871,7 +2876,7 @@ def checkAggAssign (cs : Array Composite) (loc : SrcPos) (l : Expr) : Result :=
   | .composite c =>
     if copyOk cs c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show l.ty}', a structure or union with a padding byte, a union, bit-field, floating, enumerated, volatile or const member, or a flexible array member at some depth, or of more than {maxCopySize} bytes, is outside the slice (only structures whose members cover every byte are assigned)"
+        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as

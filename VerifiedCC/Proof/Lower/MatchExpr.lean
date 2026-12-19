@@ -178,12 +178,13 @@ theorem loadV_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat}
     | flt => cases hc
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
-an operand with no result (a `void` one: `Typed` gives a `void` `?:`
-`void` operands and a `void` comma a `void` right operand) has the
-value `.void`, which is what the lowered `ret none` returns. -/
+an operand with no result has the value `.void` (a `void` one: `Typed`
+gives a `void` `?:` `void` operands and a `void` comma a `void` right
+operand), which is what the lowered `ret none` returns, or a structure's
+bytes (a structure assignment, whose value the slice discards). -/
 def ValR (G : Cfg.Ctx) (ρ : Cfg.Temps) (v : C.Val) : Option AExpr → Prop
   | some r => r.2.eval G ρ = some v ∧ TyOK r.1 v
-  | none => v = .void
+  | none => v = .void ∨ ∃ bs, v = .agg bs
 
 /-- A condition is ready for the lowered `ite`: the integer it branches
 on has the truth value, in the C memory, of the operand's value `v`. -/

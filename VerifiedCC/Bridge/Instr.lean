@@ -429,14 +429,15 @@ theorem copyPiece_spec {R W : Nat → Bool} {d s o k : Nat} {f f₀ : FMem} (hd 
     exact e.symm
   · rw [ite_eq_right hx, ite_eq_right hx]
 
-/-- `q` pieces of `k` bytes of a copy from `s + o` to `d + o` and up, the
-source's range disjoint from the destination's. -/
+/-- `q` pieces of `k` bytes of a copy from `s + o` to `d + o` and up, no
+source byte written before it is read (the source's `i`-th byte is none of
+the destination's bytes before the `i`-th: disjoint ranges, or the same). -/
 theorem copyPieces_spec {R W : Nat → Bool} {d s k : Nat} {f₀ : FMem} : ∀ (q o : Nat) (f : FMem),
     d + o + k * q < 2 ^ 64 → s + o + k * q < 2 ^ 64 →
     (∀ i < k * q, R (s + o + i) = false ∧ R (d + o + i) = false ∧ W (d + o + i) = false ∧
       (f (d + o + i)).isSome) →
     (∀ i < k * q, ∃ w, f (s + o + i) = some w ∧ f₀ (s + o + i) = some w) →
-    (∀ i < k * q, ∀ j < k * q, s + o + i ≠ d + o + j) →
+    (∀ i < k * q, ∀ j < i, s + o + i ≠ d + o + j) →
     ∃ f', Cfg.copyPieces R W (BitVec.ofNat 64 d) (BitVec.ofNat 64 s) k o q f = some f' ∧
       ∀ x, f' x = if d + o ≤ x ∧ x < d + o + k * q then f₀ (s + (x - d)) else f x
   | 0, o, f, _, _, _, _, _ => ⟨f, rfl, fun x => by rw [ite_eq_right (by omega)]⟩
@@ -469,13 +470,13 @@ theorem copyPieces_spec {R W : Nat → Bool} {d s k : Nat} {f₀ : FMem} : ∀ (
         · rw [ite_eq_left h2, ite_eq_left (by omega)]
         · rw [ite_eq_right h2, ite_eq_right (by omega)]
 
-/-- **The flat copy**: `n` bytes from `s` to `d`, the ranges disjoint,
-none reserved, the destination's writable and mapped, the source's
+/-- **The flat copy**: `n` bytes from `s` to `d`, no source byte written
+before it is read (the ranges disjoint, or the same), none reserved, the destination's writable and mapped, the source's
 mapped: the result holds the source's bytes at the destination. -/
 theorem copyBytes_spec {R W : Nat → Bool} {d s n : Nat} {f : FMem} (hd : d + n < 2 ^ 64) (hs : s + n < 2 ^ 64)
     (hok : ∀ i < n, R (s + i) = false ∧ R (d + i) = false ∧ W (d + i) = false ∧ (f (d + i)).isSome ∧
       (f (s + i)).isSome)
-    (hdisj : ∀ i < n, ∀ j < n, s + i ≠ d + j) :
+    (hdisj : ∀ i < n, ∀ j < i, s + i ≠ d + j) :
     ∃ f', Cfg.copyBytes R W (BitVec.ofNat 64 d) (BitVec.ofNat 64 s) n f = some f' ∧
       ∀ x, f' x = if d ≤ x ∧ x < d + n then f (s + (x - d)) else f x := by
   have hn := Nat.div_add_mod n 8
@@ -743,11 +744,12 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     rw [htad] at htad'; cases htad'
     obtain ⟨as', htas', -, -, hbnds⟩ := hI.placed bs blks hbs
     rw [htas] at htas'; cases htas'
-    have hdisj : ∀ i < n, ∀ j < n, as + os + i ≠ ad + od + j := by
+    have hdisj : ∀ i < n, ∀ j < i, as + os + i ≠ ad + od + j := by
       by_cases hbb : bd = bs
       · subst hbb; rw [htad] at htas; cases htas
-        rcases hov with h | h | h
+        rcases hov with h | h | h | h
         · exact absurd rfl h
+        · intro i hi j hj; omega
         · intro i hi j hj; omega
         · intro i hi j hj; omega
       · have := hI.disjoint bd bs blkd blks ad as hbb hbd hbs htad htas

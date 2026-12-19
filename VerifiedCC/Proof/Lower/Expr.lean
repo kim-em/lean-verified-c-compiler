@@ -356,6 +356,63 @@ def ValOk (ty : QualType) (r : Option AExpr) : Prop :=
 theorem valOk_some {ty : QualType} {v : AExpr} (h : ∀ τ, Slice.QualType.slice? ty = some τ → v.1 = sty τ) :
     ValOk ty (some v) := fun τ hτ => ⟨v, rfl, h τ hτ⟩
 
+/-- The lowering of a scalar assignment: the address, the value, the
+store. -/
+theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool} (h : ∀ c, l.ty.ty ≠ .composite c) :
+    rvalueNode X ty (.assign l r) fl = (do
+      let a ← lvalue X l fl
+      let t ← styOf X.T l.ty fl
+      let v ← asTy t (← needVal (← rvalue X r fl))
+      emitI (.store a v (← alignOfQ X.T l.ty))
+      pure (some ⟨t, v⟩)) := by
+  rw [rvalueNode.eq_def]; dsimp only; split
+  · rename_i hc; exact absurd hc (h _)
+  · rfl
+
+/-- The lowering of a structure assignment `l = e` (`e` under its lvalue
+conversion): the two addresses, then the `copy` of the structure's size. -/
+theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe : Bool} {rty : QualType} {c : ValueCat}
+    {lc : LeanCFrontend.SrcPos} {fl : Bool} {k : Nat} (h : l.ty.ty = .composite k) :
+    rvalueNode X ty (.assign l (.mk (.conv .lvalue e cf fe) rty c lc)) fl = (do
+      let a ← lvalue X l fl
+      let b ← lvalue X e fl
+      match C.objSize X.T X.P.composites l.ty.ty with
+      | some n =>
+        emitI (.copy a b n)
+        pure none
+      | none => fail "a structure assignment of unknown size") := by
+  rw [rvalueNode]; split
+  · rfl
+  · rename_i hc; exact absurd h (hc k)
+
+/-- What `Typed` asks of a structure assignment (`Typed.aggAssignOk`). -/
+theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Ast.Expr} {ty : QualType} {fl : Bool}
+    (h : Typed.aggAssignOk Y l r ty fl = true) :
+    ∃ k e cf fe rty c lc, r = .mk (.conv .lvalue e cf fe) rty c lc ∧ l.ty.ty = .composite k ∧ ty.ty = .composite k ∧
+      e.ty.ty = .composite k ∧ rty.ty = .composite k ∧ l.ty.quals.volatile = false ∧
+      e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl = true ∧ Slice.copyOk Y.P.composites k = true := by
+  unfold Typed.aggAssignOk at h
+  split at h
+  · rename_i e cf fe rty c lc
+    split at h
+    · rename_i k hk
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨⟨he, hsh⟩, hok⟩ := h
+      unfold Slice.aggAssignShape at hsh
+      split at hsh
+      · rename_i c₀ c₁ c₂ c₃ h0 h1 h2 h3
+        simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hsh
+        obtain ⟨⟨⟨⟨e1, e2⟩, e3⟩, v1⟩, v2⟩ := hsh
+        rw [hk] at h1; cases h1; subst e1 e2 e3
+        exact ⟨_, e, cf, fe, rty, c, lc, rfl, hk, h0, h2, h3, v1, v2, he, hok⟩
+      · cases hsh
+    · cases h
+  · cases h
+
+/-- The left operand of a structure assignment has no lowered scalar type. -/
+theorem styOf?_comp {T : Target} {k : Nat} {fl : Bool} : styOf? T (.composite k) fl = none := by
+  cases fl <;> rfl
+
 theorem valOk_none {ty : QualType} (h : Slice.QualType.slice? ty = none) : ValOk ty none :=
   fun τ hτ => by rw [h] at hτ; cases hτ
 

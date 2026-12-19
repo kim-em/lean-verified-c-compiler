@@ -387,7 +387,7 @@ theorem nodeF_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l tr
   simp only [Typed.nodeF, Bool.and_eq_true, and_assoc] at h
   obtain ⟨hl, hf, hr, hrl, -⟩ := h
   obtain ⟨k, hk⟩ := isFlt_of hf
-  rw [rvalueNode]
+  rw [rvalueNode_assign fun _ h => by rw [flt?_ty hk] at h; cases h]
   refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfF hc.T hk) fun t ht => ?_
   subst ht
   refine Succ.bindF (ihr hr) ((fltOf_eq hrl).trans hk) fun _ => Succ.bind (succ_asTy rfl) fun _ _ => ?_
@@ -695,7 +695,8 @@ theorem node_ok (hc : Compat X Y) : ∀ (ty : QualType) (n : ExprNode) (fl : Boo
       obtain ⟨rfl, hF⟩ := hF; exact nodeF_cond hc (ihT_of hc (rvalue_ok hc c true)) (ihT_of hc (rvalue_ok hc a true)) (ihT_of hc (rvalue_ok hc b true)) hF
   | _, .comma a b, fl, h => h.elim (fun h => Succ.triv (node_comma (ih_of hc (rvalue_ok hc a fl)) (ih_of hc (rvalue_ok hc b fl)) h)) fun hF => by
       obtain ⟨rfl, hF⟩ := hF; exact nodeF_comma (ihT_of hc (rvalue_ok hc a true)) (ihT_of hc (rvalue_ok hc b true)) hF
-  | _, .assign l r, fl, h => h.elim (fun h => Succ.triv (node_assign hc (lvalue_succ hc l fl) (ih_of hc (rvalue_ok hc r fl)) h)) fun hF => by
+  | _, .assign l r, fl, h => h.elim (fun h => Succ.triv (node_assign hc (lvalue_succ hc l fl) (ih_of hc (rvalue_ok hc r fl))
+      (fun e _ _ _ _ _ _ => lvalue_succ hc e fl) h)) fun hF => by
       obtain ⟨rfl, hF⟩ := hF; exact nodeF_assign hc (lvalue_succ hc l true) (ihT_of hc (rvalue_ok hc r true)) hF
   | _, .compoundAssign _ _ l r _ _ _ _, fl, h => h.elim (fun h => Succ.triv (node_compoundAssign hc (lvalue_succ hc l fl) (ih_of hc (rvalue_ok hc r fl)) h)) fun hF => by
       obtain ⟨rfl, hF⟩ := hF; exact nodeF_compoundAssign hc (lvalue_succ hc l true) (ihT_of hc (rvalue_ok hc r true)) hF

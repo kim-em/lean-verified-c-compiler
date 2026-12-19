@@ -682,9 +682,27 @@ theorem inv_addrOf {e ty c l} (ih : LInvAt X fl e) : RInvAt X fl (.mk (.addrOf e
   obtain ⟨rfl, rfl⟩ := run_pure k₁
   exact ⟨code, hem, .addrOf hl⟩
 
-theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv) : RInvAt X fl (.mk (.assign lv rv) ty c l) := by
+theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv)
+    (ihe : ∀ e cf fe rty c' l', rv = .mk (.conv .lvalue e cf fe) rty c' l' → LInvAt X fl e) :
+    RInvAt X fl (.mk (.assign lv rv) ty c l) := by
   intro s r s' h
-  rw [rvalue, rvalueNode] at h
+  rw [rvalue, rvalueNode.eq_def] at h; dsimp only at h
+  split at h
+  · -- A structure assignment: the two addresses, then the `copy`.
+    rename_i k hk
+    split at h
+    · rename_i e cf fe rty c' l'
+      obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+      obtain ⟨ce, b, s₂, heme, hle, k₂⟩ := bindL (ihe e cf fe rty c' l' rfl) k₁
+      split at k₂
+      · rename_i sz hsz
+        obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
+        obtain ⟨hn₃, ho₃⟩ := run_emitI h₃
+        obtain ⟨rfl, rfl⟩ := run_pure k₃
+        refine ⟨_, (heml.trans heme).trans (Em.push ho₃), ?_⟩
+        rw [hn₃]; exact .assignAgg hk hll hle hsz
+      · exact (run_fail k₂).elim
+    · exact (run_fail h).elim
   obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
   obtain ⟨t, s₂, h₂, k₂⟩ := run_bind k₁
   obtain ⟨ht, rfl⟩ := run_styOf h₂
@@ -979,7 +997,7 @@ theorem inv_call {fn args fty gen ty c l} (ihf : RInvAt X fl fn) (iha : AInvAt X
   cases hd : directOf fn with
   | some f =>
     obtain ⟨ty₁, c₁, l₁, cf, fe, ty₂, c₂, l₂, rfl⟩ := directOf_some hd
-    rw [rvalueNode.eq_41] at h
+    rw [rvalueNode.eq_42] at h
     obtain ⟨rf, s₀, h₀, k₀⟩ := run_bind h
     obtain ⟨ln, hln, rfl, e₀⟩ := run_symRef h₀
     obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
@@ -1009,7 +1027,7 @@ theorem inv_call {fn args fty gen ty c l} (ihf : RInvAt X fl fn) (iha : AInvAt X
       rw [hn₅, hn₄]; exact .callVal hlc hla hsig hret
 
   | none =>
-    rw [rvalueNode.eq_42] at h
+    rw [rvalueNode.eq_43] at h
     · obtain ⟨cc, p, s₀, hemc₀, hlp, k₀⟩ := bindRP ihf h
       obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
       obtain ⟨rfl, e₁⟩ := run_pure h₁
@@ -1230,7 +1248,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .cond cnd a b => inv_cond (rvalue_inv cnd) (rvalue_inv a) (rvalue_inv b)
   | _, _, _, .comma a b => inv_comma (rvalue_inv a) (rvalue_inv b)
   | _, _, _, .addrOf e => inv_addrOf (lvalue_inv e)
-  | _, _, _, .assign lv rv => inv_assign (lvalue_inv lv) (rvalue_inv rv)
+  | _, _, _, .assign lv rv => inv_assign (lvalue_inv lv) (rvalue_inv rv) (fun e _ _ _ _ _ _ => lvalue_inv e)
   | _, _, _, .compoundAssign _ _ lv rv _ _ _ _ => inv_compound (lvalue_inv lv) (rvalue_inv rv)
   | _, _, _, .ptrCompoundAssign lv i _ _ => inv_ptrCompound (lvalue_inv lv) (rvalue_inv i)
   | _, _, _, .incDec _ _ lv _ _ _ => inv_incDec (lvalue_inv lv)

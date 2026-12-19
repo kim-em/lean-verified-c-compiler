@@ -108,6 +108,7 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
   | .comma ha hb => (lowR_jf ha).append (lowR_jf hb)
   | .addrOf h => lowL_jf h
   | .assign hl _ hr _ => ((lowL_jf hl).append (lowR_jf hr)).append (.instr _)
+  | .assignAgg _ hl he _ => ((lowL_jf hl).append (lowL_jf he)).append (.instr _)
   | .compound hl hr _ _ _ _ _ => ((lowL_jf hl).append (lowR_jf hr)).append rfl
   | .ptrCompound hl hr _ hx =>
     ((((lowL_jf hl).append (lowR_jf hr)).append (.instr _)).append (ptrAddR_jf hx)).append (.instr _)
