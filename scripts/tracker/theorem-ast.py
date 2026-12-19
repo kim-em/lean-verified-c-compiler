@@ -307,8 +307,9 @@ def wrapper(text):
     text = skeleton(text)
     text = re.sub(r"^Source: .*$", "Source: SRC", text, count=1, flags=re.M)
     text = re.sub(r"^    lean-cc .*$", "    COMMAND", text, count=1, flags=re.M)
-    text = re.sub(r"^System headers: \d+$", "System headers: N", text, count=1, flags=re.M)
-    return re.sub(r"^    [0-9a-f]{64}  .*\n", "", text, flags=re.M)
+    # The whole header block, whatever its length (none included), as one shape.
+    return re.sub(r"^System headers: \d+\n(?:    [0-9a-f]{64}  .*\n)*\n*", "System headers: N\n\n", text,
+                  count=1, flags=re.M)
 
 
 def command_of(row):

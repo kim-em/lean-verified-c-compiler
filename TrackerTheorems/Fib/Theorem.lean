@@ -17,7 +17,7 @@ definition with none, `funDefIn_main`), or, once `main` has returned,
 end the process with `main`'s value. So every execution from the start
 calls `main` (`main_spec`, which makes the calls of `putchar` for
 `output`, each answered as the contract allows), returns 0 to the
-environment, and ends with `exit 0` (`reach_init`, a derivation of
+environment, and ends with the `.exit 0` response (`reach_init`, a derivation of
 `Run.Reach`), unless the environment breaks its contract, stops while in
 control, or idles in a call of `putchar`; the behaviours are then
 classified by the states the derivation passes (`outcome_of_reach`):
@@ -183,8 +183,8 @@ theorem fnBlock_after {m m₁ : Mem} {cs : List PlaceCon} {ops : List EnvOp} (hm
   exact ⟨blk, (envOps_keep he hr hok.minv).1 b blk hb hw ho, hal, hk⟩
 
 /-- **From a startup memory**, every execution calls `main` in, which
-makes the calls of `putchar` for `output` and returns 0, and the process
-ends with `exit 0` (module documentation), unless the environment stops
+makes the calls of `putchar` for `output` and returns 0, and the trace
+ends with the `.exit 0` response (module documentation), unless the environment stops
 it first as `Outcome` allows: before the call in, at the return (the
 behaviour then ends there, with no `exit`: the end of a modeled
 behaviour, not of the process), in a breach, or idling in a call. -/

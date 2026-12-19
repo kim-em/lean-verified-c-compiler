@@ -69,15 +69,17 @@ in (a function it can call with no arguments, which `Run` does not
 name: that it is `main` is each program's own fact, for fib
 `Fib.callIn_main`), it makes exactly the calls of `putchar`
 for the characters of `out`, in order, each answered as the contract
-allows (`Writes`), `main` returns 0, and the startup ends the process
-with status 0. The environment's operations at the call in and at the
-end, and the snapshot of the return, are any it makes. -/
+allows (`Writes`), `main` returns 0, and the environment responds with
+`.exit 0` (the modeled response carrying `exit`'s argument 0, not a
+promise that the process then ended: `Libc.hostedTop`). The
+environment's operations at the call in and at the end, and the
+snapshot of the return, are any it makes. -/
 def Run (out : String) (tr : List Event) : Prop :=
   ∃ fa ops evs sn ops', Writes out.toList evs ∧
     tr = .callIn fa [] ops :: evs ++ [.retOut (some (.mk 32 0)) sn, .exit 0 ops']
 
-/-- **The run up to `main`'s return**: as `Run`, without the end of the
-process. -/
+/-- **The run up to `main`'s return**: as `Run`, without the `.exit`
+response. -/
 def Returned (out : String) (tr : List Event) : Prop :=
   ∃ fa ops evs sn, Writes out.toList evs ∧ tr = .callIn fa [] ops :: evs ++ [.retOut (some (.mk 32 0)) sn]
 
@@ -86,7 +88,7 @@ def RunPrefix (out : String) (tr : List Event) : Prop := ∃ full, Run out full 
 
 /-- **The outcome of a behaviour of a program meant to write `out`**
 (read with `Behaves`, module documentation):
-* the run, ending with `exit` status 0 (`Beh.term`);
+* the run, ending with the `.exit 0` response (`Beh.term`);
 * the environment stopping while it has control (`Beh.term` at
   `.wait []`): before it calls the program in, or once `main` has
   returned 0;

@@ -5005,6 +5005,11 @@ ok = ok and ta.document_ok(mod) is None and ta.document_ok(other) is not None \
 # document changed is that, a hand-written one quoting its title is not.
 hand = "/-\n# fib: the program (generated; do not edit)\n-/\ndef program := 1\n"
 ok = ok and ta.wrapper(other) == ta.wrapper(mod) and ta.wrapper(hand) != ta.wrapper(mod)
+# ... and one whose header list grew from none, or shrank to none, is too.
+row = {"program": "fib", "namespace": "N", "src": "s.c"}
+none_ = ta.module_text(row, "d", [], "lean-cc x", "0" * 64)
+some_ = ta.module_text(row, "d", [("1" * 64, "/usr/include/a.h"), ("2" * 64, "/usr/include/b.h")], "lean-cc x", "0" * 64)
+ok = ok and ta.wrapper(none_) == ta.wrapper(some_)
 sys.exit(0 if ok else 1)
 PY
 then pass "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"

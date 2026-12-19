@@ -704,7 +704,8 @@ or its correctness theorems import depends on it
   open and of byte or no orientation, as at startup, its buffer is the
   library's own, no foreign code runs inside the library's startup,
   `putchar` or `exit` (a constructor or `atexit` handler, a signal
-  handler, a stream with user callbacks: so `exit`, if it is called, is
+  handler, a stream with user callbacks; the toolchain's ordinary C runtime hooks,
+  such as GCC's `crtbegin.o`, count as the library's: so `exit`, if it is called, is
   called with `main`'s value; whether it then ends the process, or blocks
   in its flush, the theorems do not say), all the state of the library that `putchar`
   touches (the stream's control object, buffer and error indicator) is
@@ -718,7 +719,7 @@ or its correctness theorems import depends on it
   program's whole output (fib's `c_run` and `machine_run`: the run, the
   call in, exactly the calls of `putchar` with the output's characters,
   in order, each returning as its contract allows, then the return of 0
-  and `exit 0`; the environment stopping at the top level; or a breach,
+  and the `.exit 0` response; the environment stopping at the top level; or a breach,
   whose trace ends with the breaching event, or an idle call of
   `putchar`, after a prefix of the run), from which the fact follows
   (`Common.says_of_outcome`, `TrackerTheorems/Says.lean`); the full

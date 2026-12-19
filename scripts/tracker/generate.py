@@ -1143,8 +1143,9 @@ def load_theorems(path=THEOREMS, root=REPO):
     Theorems), the lines read from the Lean files of the checkout at
     `root`, whose commit is `rev` if the file and the table at `path` are
     that commit's, `fact` the C statement's source (statement_body), which
-    the page shows, and `bench` the program's workloads in programs.toml
-    (theorem_of matches a result by them). Each statement's `def NAME` is in
+    the page shows, `bench` the program's workloads in programs.toml and
+    `src` the source its program module records (theorem_of matches a
+    result by both). Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks."""
     try:
@@ -1167,18 +1168,30 @@ def load_theorems(path=THEOREMS, root=REPO):
         stmts = [(n, lo, hi) for n, lo, hi, _ in spans]
         rev = table_rev if table_rev and checkout_rev(root, file, text) == table_rev else None
         bench = programs_bench.get(prog)
+        # The source the program module records (`Source: SHA  PATH`).
+        try:
+            with open(os.path.join(root, ast), encoding="utf-8") as f:
+                srcm = re.search(r"^Source: [0-9a-f]{64}  (\S+)$", f.read(), re.M)
+        except (OSError, UnicodeDecodeError):
+            srcm = None
+        src = srcm.group(1) if srcm else None
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev,
                      "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2]),
-                     "bench": bench}
+                     "bench": bench, "src": src}
     return out
 
 
 def theorem_of(thms, p):
     """The theorem of the result program `p`: its name's row, if `p` was
-    built from that program's workloads (programs.toml's `bench`), not
-    another program given the same name (`collect.py --programs`)."""
+    built from that program's workloads (programs.toml's `bench`) and its
+    one unit is the source the theorem's module records, not another
+    program given the same name (`collect.py --programs`) or a build of
+    another source. The defines are not in the results: the page says the
+    theorem is about the recorded unit (theorem_cell)."""
     t = thms.get(p.get("name"))
-    return t if t is not None and t.get("bench") and p.get("bench") == t["bench"] else None
+    ok = (t is not None and t.get("bench") and p.get("bench") == t["bench"] and t.get("src")
+          and p.get("units") == [t["src"]])
+    return t if ok else None
 
 
 def theorem_cell(t, results, repo, page=False):

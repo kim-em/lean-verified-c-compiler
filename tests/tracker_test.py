@@ -1538,7 +1538,7 @@ try:
                                    file=evil, line=1, col=2, repeats=3),
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
-            dict(name="fib", title="Fib", kind="classic", record="repo", bench=["fib"], units=["a.c"],
+            dict(name="fib", title="Fib", kind="classic", record="repo", bench=["fib"], units=["scripts/tracker/classics/fib.c"],
                  results={"lean-cc": {"-O0": dict(status="ok", compile_seconds=0.2, units={}, run="differs"),
                                       "-O1": dict(status="ok", compile_seconds=0.2, units={}, run="same",
                                                   runtime=dict(median=0.3, samples=[0.3] * 5))},
@@ -2161,10 +2161,12 @@ try:
     check("statement_span: a multiline literal's closing line, at column 0, is the statement's, not the next item",
           sp1_ == (1, 3, 1) and sp2_ == (5, 7, 5)
           and gen.statement_body(lit_src_, sp1_[2], sp1_[1]) == 'def S : Prop :=\n  P r#"a\n"#')
-    check("theorem_of: a result built from the row's workloads has its theorem; another program named alike has none",
-          gen.theorem_of({"fib": dict(bench=["fib"])}, dict(name="fib", bench=["fib"])) is not None
-          and gen.theorem_of({"fib": dict(bench=["fib"])}, dict(name="fib", bench=[])) is None
-          and gen.theorem_of({"fib": dict(bench=["fib"])}, dict(name="hanoi", bench=["fib"])) is None)
+    thf_ = {"fib": dict(bench=["fib"], src="f.c")}
+    check("theorem_of: a result built from the row's workloads and recorded source has its theorem; another program named alike, or another source, has none",
+          gen.theorem_of(thf_, dict(name="fib", bench=["fib"], units=["f.c"])) is not None
+          and gen.theorem_of(thf_, dict(name="fib", bench=[], units=["f.c"])) is None
+          and gen.theorem_of(thf_, dict(name="fib", bench=["fib"], units=["g.c"])) is None
+          and gen.theorem_of(thf_, dict(name="hanoi", bench=["fib"], units=["f.c"])) is None)
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",
           gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))
