@@ -6026,6 +6026,31 @@ sys.exit(0 if ok else 1)
 PY
 then pass "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"
 else fail "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"; fi
+# A classic that is no bench workload is one source of this repository,
+# with nothing else that would change the unit: a row with defines, two
+# sources, another record or a path out of the repository is refused.
+if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
+ta = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(ta)
+base = {"name": "p", "title": "t", "kind": "classic", "record": "repo", "root": "scripts/tracker/classics",
+        "srcs": ["p.c"], "link": True, "run": True}
+def refused(p):
+    try:
+        ta.repo_source("p", p)
+    except ta.InputError:
+        return True
+    return False
+ok = ta.repo_source("p", base) == "scripts/tracker/classics/p.c"
+for bad in ({"defs": ["-DN=1"]}, {"srcs": ["a.c", "b.c"]}, {"record": "zlib"}, {"root": "../x"},
+            {"repo_srcs": ["d.c"]}, {"incs": ["i"]}, {"srcs": ["/abs.c"]}):
+    ok = ok and refused(dict(base, **bad))
+sys.exit(0 if ok else 1)
+PY
+then pass "theorems: a classic of one repository source is its own source; one with defines, units, includes or another root is refused"
+else fail "theorems: a classic of one repository source is its own source; one with defines, units, includes or another root is refused"; fi
 fi # theorems
 
 if area link-image; then
