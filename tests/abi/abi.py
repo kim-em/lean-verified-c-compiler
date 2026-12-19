@@ -414,11 +414,12 @@ def cmd_varargs(a):
     arguments, the seventh on the stack, and vclob (call 12) overwrites
     its stack arguments after reading them; the caller then checks that
     it scribbled their 48 bytes and rereads the values it passed, whose
-    addresses escaped, to another unit, before the call. Calls 9 and 12
-    are direct, so they have no shim or %al check (call 12 has checks 13
+    addresses escaped, to another unit, before the call. Call 16 passes
+    six named parameters, so that every trailing one is on the stack.
+    Calls 9, 12 and 16 are direct, so they have no shim or %al check (call 12 has checks 13
     and 15). Exit 0 if every check passes; 1 if the
     program ran and reported a mismatch (the caller's status names the
-    failing call n: n (1 to 12, 14) a wrong value; for a call through a
+    failing call n: n (1 to 12, 14, 16) a wrong value; for a call through a
     shim (1 to 8, 10, 11 and 14), 100 + n a %al above 8 and 200 + n a
     call that missed its shim or entered the other; 13 a value the caller
     passed to vclob changed; 15 vclob scribbled other than 48 bytes); 2
@@ -462,9 +463,9 @@ def cmd_varargs(a):
         if st == 15:
             print("FAIL varargs: check 15 of caller.c: vclob did not scribble the 48 bytes of its stack arguments")
             return 1
-        if isinstance(st, int) and (1 <= st <= 12 or st == 14):
+        if isinstance(st, int) and (1 <= st <= 12 or st in (14, 16)):
             got = {8: "vput_seen, the void vput's record,", 9: "vmix2's value (a named short)",
-                   12: "vclob's value"}.get(st, "vmix's value")
+                   12: "vclob's value", 16: "vmix6's value (six named parameters)"}.get(st, "vmix's value")
             print(f"FAIL varargs: call {st} of caller.c: {got} differs from its fold")
             return 1
         if isinstance(st, int) and (101 <= st <= 111 and st != 109 or st == 114):

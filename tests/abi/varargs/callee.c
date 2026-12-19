@@ -69,6 +69,22 @@ unsigned long vmix2(short h, const char *kinds, ...) {
   return acc;
 }
 
+/* Six named INTEGER parameters, so that the first va_arg reads the
+   overflow area at once (psABI 3.5.7: gp_offset starts at 48): their
+   fold, then vfold's. */
+unsigned long vmix6(long a, long b, long c, long d, long e, const char *kinds, ...) {
+  va_list ap;
+  va_start(ap, kinds);
+  unsigned long acc = (unsigned long)a;
+  acc = acc * 1000003UL + (unsigned long)b;
+  acc = acc * 1000003UL + (unsigned long)c;
+  acc = acc * 1000003UL + (unsigned long)d;
+  acc = acc * 1000003UL + (unsigned long)e;
+  acc = acc * 1000003UL + vfold(kinds, &ap);
+  va_end(ap);
+  return acc;
+}
+
 /* The addresses of the caller's values passed to vclob, kept so that
    the caller's compiler, which compiles caller.c apart from this file
    (the harness compiles each unit on its own), must take them as
@@ -91,7 +107,7 @@ void vkeep(signed char *sc, long *l, unsigned char *uc, unsigned long *m, short 
 }
 
 /* The number of bytes vclob scribbled over, each counted once it reads
-   back as 0xa5 (the caller checks it: a vclob that scribbled nothing
+   back as the complement of its old value, so changed (the caller checks it: a vclob that scribbled nothing
    would make check 13 vacuous). */
 unsigned vclob_scribbled;
 
@@ -103,8 +119,9 @@ unsigned long vclob(const char *kinds, ...) {
   unsigned long acc = vfold(kinds, &ap);
   unsigned char *hi = ap->overflow_arg_area;
   for (unsigned char *q = lo; q < hi; q++) {
-    *(volatile unsigned char *)q = 0xa5;
-    if (*(volatile unsigned char *)q == 0xa5)
+    unsigned char old = *(volatile unsigned char *)q;
+    *(volatile unsigned char *)q = (unsigned char)~old;
+    if (*(volatile unsigned char *)q == (unsigned char)~old)
       vclob_scribbled++;
   }
   va_end(ap);

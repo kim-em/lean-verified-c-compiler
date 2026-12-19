@@ -1109,10 +1109,10 @@ theorem importCall_wp {E : ECtx} (hX : ExtIntercepted E) {t : MachineState} {ctl
 
 /-- **An import call's lowering**, under its premises (see the
 statement): the call's label
-is `f.name`; under `ExtIntercepted`,
-`I.ext f.name = some sig` (the source call's ABI signature) and
-`Image.addr f.name = some pc`; and the call is one `Open.Step` to `pc`,
-with the return address pushed.
+is `f.name`; under `ExtIntercepted`, `Image.addr f.name = some pc`, an
+address outside our code; and the call is one `Open.Step` to `pc`,
+with the return address pushed. The call out that follows at `pc` is
+`ev_extAt`'s, whose arguments `Abi.AbiMatch` places.
 The step that follows, `Open`'s `extCall`, is `ev_extAt`'s, under its own
 premises. For a checked ELF image that gives the import a PLT symbol,
 that `Image.addr f.name` is its PLT entry is the image model's fact
@@ -1220,13 +1220,6 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
 
 /-! ## Calls at body positions -/
 
-theorem allI_argExt (x : Mx.Arg) (R : Reg64) : AllI (argExt x R) := by
-  obtain ⟨w, sg, v⟩ := x
-  cases w <;> cases sg <;> simp only [argExt] <;> first | exact AllI.nil | exact AllI.one _ | exact allI_zext _ _
-
-theorem allI_argMoves (c : FCtx) (args : List Mx.Arg) : AllI (argMoves c args) :=
-  allI_flatMap fun q _ => AllI.append (allI_ldV _ _ _) (allI_argExt _ _)
-
 theorem zip_snd_sublist {α β : Type _} : ∀ (xs : List α) (ys : List β), ((xs.zip ys).map (·.2)).Sublist ys
   | [], _ => by simp
   | _ :: _, [] => by simp
@@ -1291,9 +1284,6 @@ def stackArgsOf (c : FCtx) (ps : List (Mx.Arg × Nat)) : Code :=
 
 theorem stackArgs_eq (c : FCtx) (args : List Mx.Arg) :
     stackArgs c args = stackArgsOf c ((args.drop Backend.X64.argRegs.length).zipIdx) := rfl
-
-theorem allI_stackArgs (c : FCtx) (args : List Mx.Arg) : AllI (stackArgs c args) :=
-  allI_flatMap fun q _ => AllI.append (AllI.append (allI_ldV _ _ _) (allI_argExt _ _)) (allI_stRsp _ _)
 
 theorem rax_r11_ok : ∀ r ∈ [Reg64.rax, Reg64.r11], r ≠ .rsp ∧ r ∉ allocatable := by
   intro r hr; simp at hr; rcases hr with rfl | rfl <;> exact ⟨by simp, by simp [allocatable]⟩
@@ -1371,7 +1361,8 @@ theorem seq_stackArgsOf {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Ac
           · exact .inl (by omega)
         · exact hslots q hq'
 
-/-- **The stack stores at a body position**: argument `6 + j` in the
+/-- **The stack stores at a body position**: the argument at zero-based
+index `6 + j` in the
 eightbyte at `sp + 8 j`; memory changes only in the outgoing area. -/
 theorem seq_stackArgs_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
     {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl)

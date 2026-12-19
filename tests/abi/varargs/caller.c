@@ -22,19 +22,22 @@
    the other not at all. Call 9, of vmix2, with a named short before
    the format (6.5.2.2p7: converted as if by assignment), checks a narrow
    named argument. Calls 10, 11 and 14 pass 22, 8 and 7 arguments in all
-   through vmix_al, so that the seventh on are on the stack (psABI 3.2.3:
+   through vmix_al, so that the seventh and later are on the stack (psABI 3.2.3:
    eightbytes in order from the lowest address, a narrow one in the low
    bytes of its eightbyte; call 14's one stack argument alone in its
    slot). Call 12, of vclob, passes 12, which the callee folds and then
    overwrites in place (check 15: it scribbled the 48 bytes of its six
    stack arguments); check 13 then rereads the values the caller passed,
-   which must be intact (the area is the callee's, psABI 3.2.3; the
-   caller's own frame is above it). Their addresses escape to vkeep, in
+   which must be intact (the area is the callee's, psABI 3.2.3: it is
+   the bottom of the caller's frame, lean-cc's outgoing area, and the
+   caller's locals, spills, saves and return address are above it). Their addresses escape to vkeep, in
    another unit, before the call, so that the caller's compiler, which
    compiles this unit on its own (as the harness does), reloads them
-   from memory after it. Calls 9 and 12 are direct, through no shim, so
-   only their values are checked. It exits 0 on success, and for the
-   failing call n (1 to 12, and 14): n for a wrong value; for a call
+   from memory after it. Call 16, of vmix6, has six named
+   parameters, so that the callee's first va_arg reads the overflow
+   area. Calls 9, 12 and 16 are direct, through no shim, so
+   they have no shim or %al check (call 12 has checks 13 and 15). It exits 0 on success, and for the
+   failing call n (1 to 12, 14 and 16): n for a wrong value; for a call
    through a shim (1 to 8, 10, 11 and 14), 100 + n for a %al above 8 and
    200 + n for a call that did not enter its own shim exactly once, or
    entered the other one; 13 if a value the caller passed to vclob
@@ -43,6 +46,7 @@ unsigned long vmix_al(const char *kinds, ...);
 void vput_al(const char *kinds, ...);
 unsigned long vmix2(short h, const char *kinds, ...);
 unsigned long vclob(const char *kinds, ...);
+unsigned long vmix6(long a, long b, long c, long d, long e, const char *kinds, ...);
 void vkeep(signed char *sc, long *l, unsigned char *uc, unsigned long *m, short *sh, int *x);
 extern unsigned vclob_scribbled;
 extern unsigned char vmix_al_seen;
@@ -82,6 +86,7 @@ int main(void) {
   char k7[] = "ilimnii";
   char k11[] = "iiiiiilimip";
   char k6[] = "iiiiil";
+  char ilm2[] = "lim";
   unsigned long w = 0;
   char c = 65;
   char c2 = 90;
@@ -176,5 +181,9 @@ int main(void) {
   w = fold(fold(fold(fold(fold(fold(17, 1), 2), 3), 4), 5), ml);
   reset();
   if ((r = check(vmix_al(k6, 1, 2, 3, 4, 5, l), w, mv, pv, &vmix_al_seen, 14))) return r;
+  /* Six named parameters: every trailing argument is on the stack, the
+     first a distinctive long. */
+  w = fold(fold(fold(fold(fold(1, 2), 3), 4), 5), fold(fold(fold(17, ml), 0 - 30000UL), m));
+  if (vmix6(1, 2, 3, 4, 5, ilm2, l, sh, m) != w) return 16;
   return 0;
 }

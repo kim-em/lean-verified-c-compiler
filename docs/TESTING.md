@@ -858,14 +858,17 @@ slot and count) stores the same fold in a global; and call 9, of
 `vmix2`, passes an `int` to a named `short` before the format. Calls 10,
 11 and 14 pass 22, 8 and 7 arguments in all through `vmix_al`, the
 seventh on the stack (narrow ones and pointers among them; call 14's
-one stack argument alone in its slot), and call 12, of `vclob`, passes
+one stack argument alone in its slot); call 16, of `vmix6`, has six
+named parameters, so that the callee's first `va_arg` reads the overflow
+area; and call 12, of `vclob`, passes
 12, which the callee folds and then overwrites in its stack argument
 area (through GCC's `va_list`; check 15: it scribbled their 48 bytes);
 the caller then rereads the values it passed (check 13; their addresses
 escape to `vkeep`, in another unit, before the call, so that the
 caller's compiler, which compiles its unit on its own as the harness
-does, reloads them): the area is the callee's (psABI 3.2.3), and the
-caller's frame is above it. The caller
+does, reloads them): the area is the callee's (psABI 3.2.3): it is the bottom of the
+caller's frame (lean-cc's outgoing area), and the caller's locals,
+spills, saves and return address are above it. The caller
 checks each value (the fold is a polynomial in unsigned arithmetic, so
 a wrong register or wrong bits almost surely change it; a pointer is
 observed by its target, or by whether it is null), and, for each call

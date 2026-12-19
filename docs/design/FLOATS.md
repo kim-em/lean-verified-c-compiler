@@ -55,7 +55,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | planned (S2b2b): parameters at most 6 INTEGER and 8 SSE, counted per bank; a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack, and at most 8 SSE arguments, all in registers, with no SSE argument on the stack. Shipped: a call passes at most 22 arguments, all INTEGER, the seventh on the stack (the outgoing area, since call-stack-args; only a variadic call passes more than its parameters), and the intake and emission still count six parameters in total, section 8, until PR S2b2; the linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); incoming stack parameters, and SSE arguments on the stack, are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | planned (S2b2b): parameters at most 6 INTEGER and 8 SSE, counted per bank; a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack, and at most 8 SSE arguments, all in registers, with no SSE argument on the stack. Shipped: a call passes at most 22 arguments, all INTEGER, the seventh on the stack (the outgoing area, since call-stack-args; only a variadic call passes more than its parameters). The intake and emission still count six parameters in total (section 8, until PR S2b2; the linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); incoming stack parameters, and SSE arguments on the stack, are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -754,10 +754,11 @@ where the classifier does (docs/design/ABI-MATCH.md):
   every defined function and of every declaration (`unitChecks`), and
   the arguments of every call (`callArgsOk`) at six when this was
   written; since call-stack-args a call passes up to 22 INTEGER
-  arguments, six in registers and 16 on the stack (`Emit.maxArgs`), and
-  Left alone, they would make `emit` return an internal error on the
-  planned eight-`double` test. They become two checks over one argument
-  classification. The fixed-signature check (`unitChecks`, on every
+  arguments, six in registers and 16 on the stack (`Emit.maxArgs`).
+  Left alone, the six-parameter signature check (`unitChecks`) would
+  make `emit` return an internal error on the planned eight-`double`
+  test. The intake's gates and emission's become two checks over one
+  argument classification. The fixed-signature check (`unitChecks`, on every
   defined function and declaration) is the per-bank register predicate:
   at most 6 INTEGER and 8 SSE parameters (the same `fitsRegs`, applied
   to the `Mx` signature with its register classes), since incoming
@@ -765,12 +766,16 @@ where the classifier does (docs/design/ABI-MATCH.md):
   (`callArgsOk`) keeps the stack: at most 6 + 16 INTEGER arguments, the
   ones after the sixth on the stack (`Emit.maxArgs`), and at most 8 SSE
   arguments, all in registers (SSE stack arguments are out of scope).
-  `Emit.total`'s proof that the checks pass on every admitted unit
+  The call check is the same predicate at the intake's two call gates,
+  `Slice.checkVaArgs` and `Typed.callArity`, which today count 22
+  arguments in total; both keep their fixed-parameter and trailing-type
+  checks. `Emit.total`'s proof that the checks pass on every admitted unit
   (`Proof/Emit/EmitChecks.lean`) is updated with them: its premises
   become the intake's per-bank predicate for signatures and the call
   bound for calls, instead of `Bounds`'s six. Two tests pin it: 6 `long`
   and 8 `double` parameters, called in both directions, and a call out
-  with 22 INTEGER arguments plus a named `double`. A mutation that
+  with 22 INTEGER arguments plus a named `double` (23 in all), compiled
+through the intake before its ABI is checked. A mutation that
   reverts either check to the total count is killed by them.
 
 These are new cases plus one changed parameter type, so the
@@ -823,7 +828,9 @@ PR C2c removed:
   link text already describes as a number of integer arguments, so
   `Link.lean` and the statement's `ForeignFor.arity` are unchanged), its
   SSE arguments (`sse`) and its result's class (`sseRet`, a result in
-  `%xmm0`). Within the registers, which is all the compiler passes,
+  `%xmm0`). Within the registers, which was all the compiler passed then
+  (since call-stack-args a call also passes up to 16 INTEGER arguments
+  on the stack; the counts describe the fixed parameters),
   SysV gives each argument the next register of its own class, so the
   counts fix the occupied registers of each bank whatever the order of
   the classes (which parameter uses which register is the prototype's);

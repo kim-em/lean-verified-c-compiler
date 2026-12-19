@@ -312,8 +312,8 @@ each extended (`argExt`); the rest are on the stack (`stackArgs`). -/
 def argMoves (c : FCtx) (args : List Mx.Arg) : Code :=
   (args.zip argRegs).flatMap (fun (a, r) => c.ldV r a.reg ++ argExt a r)
 
-/-- The arguments past the sixth on the stack (psABI §3.2.3): argument
-`6 + j` extended (`argExt`) through `rax` into the eightbyte at
+/-- The arguments past the sixth on the stack (psABI §3.2.3): the argument
+at zero-based index `6 + j` extended (`argExt`) through `rax` into the eightbyte at
 `[rsp + 8 j]`, the outgoing argument area (`outArea`: at most 16 of them,
 `Slice.maxCallArgs`, `Emit.callArgsOk`). `rax` holds no virtual register
 (`allocatable`), and `alZero` sets it again before the call. -/

@@ -434,6 +434,12 @@ def vdeclN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl := { declN n with variadic := t
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 23) none]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) none]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 6) none]) spillAll).toOption.isSome
+-- at the new count bound, the SSE guards still refuse: an SSE argument
+-- (the last, on the stack), and an SSE result, used or discarded
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 21 ++ [⟨.b64, true, v 0, true⟩]) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, some (v 0)))]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, none))]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, false, none))]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [] [declN 7]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [] [declN 6]) spillAll).toOption.isSome
 

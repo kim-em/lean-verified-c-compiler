@@ -352,8 +352,9 @@ each direct external-linkage call of a function the unit does not define
 `Emit.callResolved`'s) against its
 declaration's widths (`Emit.callDeclared`), every call's argument count
 against `Emit.maxArgs`, 22, six in registers and sixteen in the outgoing
-stack area (`Emit.callArgsOk`; type agreement is
-`Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
+stack area, and every call's arguments and result against class SSE,
+which emission refuses until floats S2b2b (`Emit.callArgsOk`; type
+agreement is `Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
 is the set of references a unit's blocks make, in instructions and
 terminators (return values, branch conditions, edge arguments): every call, direct or
 indirect, with its ABI signature, each symbol named, and each slot named

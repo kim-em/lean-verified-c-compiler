@@ -179,9 +179,12 @@ holds the return address and the second is empty.
   as it matches `retOut` (below).
 - `callIn`: the environment transfers to any `pc ∈ ourText`, with a return
   address satisfying `ForeignRet`. It is labelled `.callIn pc d' (bound I ctl) ops`.
-  `bound I ctl` is the end of the stack the environment may use: our
-  pending frames, if any, lie above it. The event carries it so that
-  `ArgsInAt` reads a callback's stack arguments only from the free stack.
+  `bound I ctl` is the end of the free stack, where a callback's return
+  slot must lie: our pending frames, if any, lie above it. The event
+  carries it so that `ArgsInAt` reads a callback's stack arguments only
+  from the free stack. The stack memory the environment may change
+  (`EnvMem`) ends higher, at `envBound I ctl`, the end of a pending call
+  out's argument window (section 4).
   Only the guards that depend on the callee's signature go, with the entry
   list (`e ∈ I.entries`, `e.sig.fitsRegs`). The signature-independent
   guards of today's rule stay as they are (`Open.lean`, `Step.callIn`):

@@ -1301,7 +1301,12 @@ names another, and that PR may refine, merge or replace them.
   code neither overwrites a live announcement nor gets stuck on one
   without a guard-page fault. A fixture has a callback's
   host function announce a local buffer and return, after which the
-  resumed export calls deeper over the same addresses. This is
+  resumed export calls deeper over the same addresses. Another has the
+  host function announce bytes of the export's outgoing stack argument
+  (in `[rsp + 8, envBound)` of the pending call out), call back while
+  the announcement is live, and then end it before the return, which is
+  allowed, or leave it live at the return, which is refused: the case
+  only the window's cutoff decides. This is
   the proposed shape of the statement, not settled text: it changes the
   loading premises, and it goes to Kim with the D4 statement text. A
   fixture passes a buffer the caller owns to an export. A reentrant
