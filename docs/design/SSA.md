@@ -2041,12 +2041,11 @@ Each pass enters the pipeline in the PR that proves it, replacing the
 previous behaviour (in milestone 7 there was no option: an option would
 need both branches proved, and the unproved branch would be the one in
 use). Since milestone 8's PR 1a the optimisation level is such an
-option, first for selection's optional rules (`Select.correct_units`
-over each unit's `rulesFor`), and since the pass framework (PR 1b) also
-for the middle end: the level's passes (`Opt.passesAt`) run before
-`checkLinearised`, which checks their output (`middleAt`), and each
-branch of the schedule is proved. `compileWithPasses` also takes any
-pass list, which tests use to supply unchecked passes (a pass adding a
+option, for selection's optional rules (`Select.correct_units` over
+each unit's `rulesFor`), and since PR 1c for the middle end's passes
+too (`Opt.run_refines`, `Opt.middleAt_x64`; docs/design/OPT.md): both
+branches of each are proved. `compileWithPasses` also takes any pass
+list, which tests use to supply unchecked passes (a pass adding a
 reference to slot 999 is refused by `Backend.ready`, `noShape` in
 tests/lean/DriverTests.lean); the general preservation results hold
 only for passes that meet their obligations. The main
