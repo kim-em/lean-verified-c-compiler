@@ -50,7 +50,7 @@ variable (log : List Event)
 def hPtr : AbiVal := .mk 64 4096
 
 /-- `atexit` registered `h` earlier in the execution. -/
-def logReg : List Event := [.extCall "atexit" [hPtr] 0, .extRet (some (.mk 32 0)) []]
+def logReg : List Event := [.extCall "atexit" [hPtr] 0x7f08, .extRet (some (.mk 32 0)) []]
 
 /-- `exit` calls the handlers that `atexit` registered before it
 terminates (C11 7.22.4.4p2): it may terminate at once only if none was

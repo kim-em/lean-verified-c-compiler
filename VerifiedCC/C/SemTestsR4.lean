@@ -144,7 +144,8 @@ theorem ext_def_fixed (h : Nat) (t : FunType) (knr : Bool) :
 calls see it. -/
 theorem ext_call_binds (L : Linked) (E : EnvSpec) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act)
     (stk : List Frame) (m : Mem) (sym : String) (abis : List AbiVal) (stk' : List Frame) (m' : Mem)
-    (h : CallStep L E log e c k a stk m (some (.extCall sym abis 0)) (.wait stk' m')) : ∃ d, m'.extDefs sym = some d := by
+    (sp : Nat) (h : CallStep L E log e c k a stk m (some (.extCall sym abis sp)) (.wait stk' m')) :
+    ∃ d, m'.extDefs sym = some d := by
   cases h with
   | external => exact ⟨_, show (if sym = sym then _ else _) = _ from ite_eq_left rfl⟩
 
@@ -169,7 +170,7 @@ def onceSpec : EnvSpec :=
 second one: undefined behaviour of the units, not a response the
 environment must refuse. -/
 theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event) (s' : State) :
-    ¬ CallStep LO onceSpec [.extCall "f" [] 0] (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
+    ¬ CallStep LO onceSpec [.extCall "f" [] 0x7f08] (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
   | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>

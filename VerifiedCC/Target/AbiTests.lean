@@ -2157,4 +2157,13 @@ theorem lift_write_unmapped : liftAccesses stk (some stk) [wrEnd] = [.write 0x10
   simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, wrEnd, DataAccess.span,
     List.range_succ, byte_stk]
 
+/-- A call out's witness is the bound of the stack bytes the environment
+may change while the call is pending: `Open.envBound` of the control
+stack that `Open.Step.callOut` pushes, for the event's machine data and
+the end of the stack it carries. -/
+theorem outWitness_envBound (I : VerifiedCC.Target.Open.Image) (d : MachineData)
+    (ra : BitVec 64) (dest : VerifiedCC.Target.Open.Dest) (ctl : List VerifiedCC.Target.Open.Ctl) :
+    VerifiedCC.Target.Open.envBound I (.ext (VerifiedCC.Target.X64.Saved.of d.regs) ra dest :: ctl) =
+      outWitness d I.base.top := rfl
+
 end VerifiedCC.Target.AbiTests

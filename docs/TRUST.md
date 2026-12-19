@@ -1251,7 +1251,7 @@ assumes of the other code in the process:
   vector registers used, at most 8 (§3.5.7, on every call out: decision
   50, Q2); the direction flag is clear; `rsp + 8` is a multiple of 16;
   and the layout witness `sp` is the end of the argument window
-  (`Abi.outWitness`, *The layout witness* above).
+  (`Abi.outWitness`; *The layout witness* below).
   A return's result is in the registers the classifier's `retLocOf`
   names (`%rax`, then `%rdx` for an `__int128`, or `%xmm0`), at the
   value's width; the other bits are any value. Every `%xmm` register
@@ -1349,8 +1349,9 @@ assumes of the other code in the process:
   same stack*): `C.Event.extCall f args sp`, with `sp` the end of the
   call's argument window, and `C.Event.callIn fa args ops top`, with
   `top` the call's stack top, the caller's `%rsp` before the call.
-  `Abi.AbiMatch` fixes both to the machine's: `sp = Abi.outWitness d top`,
-  that is `min (rsp + 8 + Open.argWindow) top` at the callee's entry, the
+  `Abi.AbiMatch` fixes both to the machine's. For a call out
+  `X64Event.callOut pc d imageTop`, `sp = Abi.outWitness d imageTop`,
+  that is `min (rsp + 8 + Open.argWindow) imageTop` at the callee's entry, the
   bound `Open.envBound` gives the environment's unlisted changes while
   the call is pending; and `top = Abi.inWitness d`, the callee's
   `rsp + 8` at its entry. The closed machine's return from `main`
@@ -1364,8 +1365,10 @@ assumes of the other code in the process:
   `EnvSpec.topLevel`) gives it the trace, the history and the response
   with the witnesses erased (`C.Event.erase`, `C.Event.eraseLog`;
   `C.ContractOK`). `CImplementsFrom` quantifies over the entry's
-  witness, which `CallSpec`'s clauses do not receive. Nothing in the
-  semantics reads the witness yet: the environment's area is still the
+  witness. `CallEntry` does not carry it, but the invocation's trace
+  that `CallSpec`'s `post`, `ends` and `trap` receive keeps the
+  witnesses of its events. Apart from `Abi.AbiMatch`, no source step or
+  memory-ownership check reads the witness yet: the environment's area is still the
   fixed `EnvSpec.imageArea`, the footprint still reserves the whole
   stack, and the caller-side premises that a breach is the
   environment's violation (`envBad`, docs/design/CODE-MODELS.md,

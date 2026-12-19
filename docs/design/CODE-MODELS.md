@@ -1137,8 +1137,8 @@ names another, and that PR may refine, merge or replace them.
   export. So ownership is per call. The footprint's stack is, for each
   active call into our units, the range from that call's top down to
   its live frames' lowest point: the current stack pointer while it
-  runs, and the call out's witness (`rsp + 8 + Open.argWindow`, below) while it is
-  suspended. Space that a completed internal helper used below that
+  runs, and the call out's witness (`rsp + 8 + Open.argWindow`, cut at
+  the stack's top, below) while it is suspended. Space that a completed internal helper used below that
   point is dead and is not ours. A foreign callee may put a buffer
   there and pass it to a callback. While a nested call runs, the
   outer call's live frames are suspended but stay ours: the environment
@@ -1213,7 +1213,7 @@ names another, and that PR may refine, merge or replace them.
   `Mem.envView`, and a contract may tell two such addresses apart, as
   it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
-  call's `rsp + 8 + Open.argWindow`, the end of its argument window
+  call's `min (rsp + 8 + Open.argWindow) top`, the end of its argument window
   (since stack arguments, `Open.envBound`: the environment may change
   the 128 bytes above the return slot, where our suspended frame keeps
   only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
@@ -1223,7 +1223,7 @@ names another, and that PR may refine, merge or replace them.
   reuse it for a callback's return address, an ordinary call and not
   the tail-jump case. The ownership check, that an announcement lies
   outside the witnessed ranges, reads the witness. The source semantics
-  admits any witness in the stack, and the simulation fixes it to the
+  admits any witness (PR C may confine it to the stack), and the simulation fixes it to the
   machine's, as it fixes other compiler-chosen addresses. Two runs with
   the same trace and witness give the environment the same freedom,
   and the contracts see the same log whatever the witness. The machine
@@ -1247,7 +1247,8 @@ names another, and that PR may refine, merge or replace them.
   `Abi.inWitness`, the callee's `rsp + 8`), the source's steps admit any
   witness, and every rule that consults a contract gives it the erased
   events (`C.Event.erase`, `C.Event.eraseLog`, in `C.ContractOK` and at
-  each `pre`, `allowed` and `trap`). No rule reads the witness yet: the
+  each `pre`, `allowed` and `trap`). Apart from `Abi.AbiMatch`, no
+  source step or memory-ownership check reads the witness yet: the
   environment's area that depends on the state, the footprint, the
   caller-side premises and the simulation over them are PR C.
   The invariant also binds the library's own calls: when a call into

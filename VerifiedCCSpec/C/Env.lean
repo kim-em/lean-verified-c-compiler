@@ -83,8 +83,10 @@ inductive Event where
   (on x86-64, `rsp + 8 + Open.argWindow` at the call, cut at the top of
   the stack as `Open.envBound` is: `Abi.outWitness`). The source does
   not know it: its call steps admit any `sp` (`CallStep.external`), and
-  the ABI relation fixes it to the machine's (`Abi.AbiMatch`). Contracts
-  never see it (`Event.erase`). -/
+  the ABI relation fixes it to the machine's call out's (`Abi.AbiMatch`).
+  Against the closed machine's `mainExit` (the return from `main`,
+  `CStep.mainRet`), which carries no stack pointer, the relation leaves
+  it free. Contracts never see it (`Event.erase`). -/
   | extCall (f : String) (args : List AbiVal) (sp : Nat)
   /-- The pending external call at the head of the waiting stack
   returns, after the environment's operations `ops` (with an `asm` block
@@ -211,7 +213,8 @@ the `AsmContract`'s clauses and `EnvSpec.topLevel`) may depend on it.
 Every rule that consults a contract gives it the erased trace, history
 and response (`ContractOK`), so a contract's answer is the same for two
 witnesses with the same source-visible events. The refinement still
-compares the witness (`Abi.AbiMatch`). -/
+compares the witness against the machine's call outs and calls in
+(`Abi.AbiMatch`; a `mainExit` leaves it free). -/
 @[simp] def Event.erase : Event → Event
   | .extCall f args _ => .extCall f args 0
   | .callIn fa args ops _ => .callIn fa args ops 0
