@@ -526,8 +526,12 @@ program complete on its own (no `rt.c`):
   included, is exactly the checksummed archive's) and refuses otherwise;
   it opens only the directory of the recorded revision, and leaves out
   the record's `exclude:` files (`00001.c`, which has no `.otags` and so
-  no stated licence, and `00141.c`, which reads uninitialised locals and
-  discards the result, so no check can see it). It reads the cases from
+  no stated licence; `00141.c`, which reads uninitialised locals and
+  discards the result, so no check can see it; and `00200.c`, which
+  left-shifts negative signed values, undefined by C17 6.5.7p4, so gcc's
+  output is no oracle (gcc 11's UBSan stops it, so, as it passes the
+  real slice check, where the harness selects gcc's sanitizers, as on
+  the CI image, it would be an `invalid` failure; clang 18's folds the constant shifts and runs it). It reads the cases from
   the cache root it verified (`$BENCH_CACHE`, else `.cache/bench`), and
   refuses if a case without `.otags` is not excluded.
 
@@ -1155,7 +1159,12 @@ the linked-image check. The driver runs it on the build system's link,
 from the unit records of lean-cc's objects (docs/DRIVER.md, *Checking
 separate links*). The harness runs it again from the records alone
 (`lean-cc --check-image=FILE`) and against the sources
-(`--check-image --c-unit`). The projects are linked with
+(`--check-image --c-unit`), each unit at the optimisation level the
+build compiled it at, read from the recorded compiles (with `CFLAGS`
+unset, Autoconf gives a compiler that defines `__GNUC__`, as lean-cc
+does, `-O2`, with `-g` too where the compiler accepts it, which lean-cc
+does not; CMake's and Meson's builds here are at `-O0`). The
+projects are linked with
 `-no-pie -Wl,-z,now -Wl,--emit-relocs`, as the driver links them on a
 host whose gcc does not default to PIE.
 

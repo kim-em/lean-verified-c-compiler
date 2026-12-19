@@ -411,7 +411,7 @@ theorem every_seqList' {l : List St} (h : CodeOk N l) : (seqList l).Every (IOk N
 
 @[simp] theorem iOk_set {t} (x : Temp t) (e : Expr t) : IOk N (.set x e) ↔ SlotsLt N e := by
   simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, and_comm]
-@[simp] theorem iOk_load {t} (x : Temp t) (p : Expr .ptr) (al : Nat) (ch : Bool) : IOk N (.load x p al ch) ↔ SlotsLt N p := by
+@[simp] theorem iOk_load {t} (x : Temp t) (p : Expr .ptr) (al : Nat) (ch : LoadKind) : IOk N (.load x p al ch) ↔ SlotsLt N p := by
   simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, and_comm]
 @[simp] theorem iOk_store {t} (p : Expr .ptr) (v : Expr t) (al : Nat) :
     IOk N (.store p v al) ↔ SlotsLt N p ∧ SlotsLt N v := by

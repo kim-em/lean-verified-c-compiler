@@ -315,7 +315,8 @@ a call, its result temporary, the callee's name and the arguments, not
 the callee's linkage or the signature (the fixtures make no call). -/
 def ppI : Instr → String
   | .set (t := t) x e => s!"t{x.idx}:{tyS t} := {ppE e}"
-  | .load (t := t) x p al ch => s!"t{x.idx}:{tyS t} := load{if ch then " char" else ""} {ppE p} @{al}"
+  | .load (t := t) x p al ch =>
+    s!"t{x.idx}:{tyS t} := load{match ch with | .char => " char" | .fnPtr => " fnptr" | .plain => ""} {ppE p} @{al}"
   | .store (t := t) p v al => s!"store<{tyS t}> {ppE p} {ppE v} @{al}"
   | .init (t := t) p v al => s!"init<{tyS t}> {ppE p} {ppE v} @{al}"
   | .ptrAdd x p k sc wh => s!"t{x.idx}:ptr := ptrAdd {ppE p} {ppE k} *{sc} whole {wh}"

@@ -193,8 +193,7 @@ example {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E :
 /-- A `double` argument is related at `true` only. -/
 example : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) ∧
     ¬ AbiTyRAt false Target.x86_64_linux dblQ.ty (.flt .f64) := by
-  refine ⟨⟨by decide, ?_, by decide⟩, fun h => absurd h.1 (by decide)⟩
-  intro q h; cases h
+  exact ⟨⟨by decide, by decide⟩, fun h => absurd h.1 (by decide)⟩
 
 /-! ### A call's floating argument and result -/
 
@@ -212,11 +211,9 @@ example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v w : C.Val
     (Cfg.ToAbiList m [(.flt .f32, v), (.flt .f64, w)] m' as →
       C.ToAbiList Target.x86_64_linux tb te m [(fltQ.ty, v), (dblQ.ty, w)] m' as) := by
   have hf : AbiTyRAt true Target.x86_64_linux fltQ.ty (.flt .f32) := by
-    refine ⟨by decide, ?_, by decide⟩
-    intro q h; cases h
+    exact ⟨by decide, by decide⟩
   have hd : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) := by
-    refine ⟨by decide, ?_, by decide⟩
-    intro q h; cases h
+    exact ⟨by decide, by decide⟩
   have hab : Pw (AbiTyRAt true Target.x86_64_linux) [fltQ.ty, dblQ.ty] [.flt .f32, .flt .f64] := .cons hf (.cons hd .nil)
   exact ⟨fun h => toAbiList_c (vs := [v, w]) hab h, fun h => toAbiList_lc (vs := [v, w]) hab h⟩
 
@@ -229,7 +226,7 @@ example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.tyCompatIn R E fltQ.ty db
 `true`** (`Common.sigOf?_compatIn`): here `double (double)` with
 itself, across units. -/
 example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.funCompatIn R E dblFn dblFn = true ∧
-    ∀ {s : Sig}, sigOf? Target.x86_64_linux dblFn true = some s → s = ⟨[.flt .f64], some (.flt .f64)⟩ := by
+    ∀ {s : Sig}, sigOf? Target.x86_64_linux dblFn true = some s → s = { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } := by
   have hc : C.funCompatIn R E dblFn dblFn = true := by
     simp [C.funCompatIn, dblFn, dblQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
   exact ⟨hc, fun hs => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs (by decide)⟩
@@ -247,21 +244,20 @@ example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v : C.Val} 
     (C.ToAbiList Target.x86_64_linux tb te m [(dblQ.ty, v)] m' as → Cfg.ToAbiList m [(.flt .f64, v)] m' as) ∧
       (Cfg.ToAbiList m [(.flt .f64, v)] m' as → C.ToAbiList Target.x86_64_linux tb te m [(dblQ.ty, v)] m' as) := by
   have hd : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) := by
-    refine ⟨by decide, ?_, by decide⟩
-    intro q h; cases h
+    exact ⟨by decide, by decide⟩
   have hab : Pw (AbiTyRAt true Target.x86_64_linux) [dblQ.ty] [.flt .f64] := .cons hd .nil
   exact ⟨fun h => toAbiList_c (vs := [v]) hab h, fun h => toAbiList_lc (vs := [v]) hab h⟩
 
 /-- **`double (double)` passes `Typed.funTypeOk` at `true` only**, and
 `sigOf?` lowers it at `true` only, to a binary64 parameter and result. -/
 example : Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = false ∧
-    sigOf? Target.x86_64_linux dblFn true = some ⟨[.flt .f64], some (.flt .f64)⟩ ∧
+    sigOf? Target.x86_64_linux dblFn true = some { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } ∧
     sigOf? Target.x86_64_linux dblFn false = none := by decide
 
 /-- **Its result is related at `true`** (`retTyR_of_sig`): a call's
 `double` result to the signature's binary64. -/
 example : RetTyRAt true Target.x86_64_linux dblFn.ret (some (.flt .f64)) :=
-  retTyR_of_sig (sig := ⟨[.flt .f64], some (.flt .f64)⟩) (by decide) (by decide)
+  retTyR_of_sig (sig := { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] }) (by decide) (by decide)
 
 /-- And not at `false`: `styOf?` has no floating type there. -/
 example : ¬ RetTyRAt false Target.x86_64_linux dblFn.ret (some (.flt .f64)) := by
@@ -287,10 +283,13 @@ the ABI values both sides give it. -/
 def mixC : List (CType × C.Val) := [(.int .int, .int (-7)), (fltQ.ty, .f32 negZero32), (dblQ.ty, .f64 nanPay64)]
 def mixLc : List (Sty × C.Val) := [(.int .b32 true, .int (-7)), (.flt .f32, .f32 negZero32), (.flt .f64, .f64 nanPay64)]
 def mixAbi : List C.AbiVal := [.mk 32 (BitVec.ofInt 32 (-7)), .sse 32 negZero32, .sse 64 nanPay64]
+/-- The ABI types `Lc` reads them at: none is a pointer to a function. -/
+def mixAbiTy : List AbiTy := [⟨.int .b32 true, false⟩, ⟨.flt .f32, false⟩, ⟨.flt .f64, false⟩]
 
-theorem mix_abiTy : Pw (AbiTyRAt true Target.x86_64_linux) (mixC.map (·.1)) (mixLc.map (·.1)) := by
-  refine .cons ⟨by decide, ?_, by decide⟩ (.cons ⟨by decide, ?_, by decide⟩ (.cons ⟨by decide, ?_, by decide⟩ .nil)) <;>
-    intro q h <;> cases h
+theorem mix_abiOfs : abiOfs (mixC.map (·.1)) (mixLc.map (·.1)) = mixAbiTy := rfl
+
+theorem mix_abiTy : Pw (AbiTyRAt true Target.x86_64_linux) (mixC.map (·.1)) (mixLc.map (·.1)) :=
+  .cons ⟨by decide, by decide⟩ (.cons ⟨by decide, by decide⟩ (.cons ⟨by decide, by decide⟩ .nil))
 
 /-- **A mixed `int`, binary32 `-0.0`, binary64 NaN argument list** becomes
 the same ordered ABI list in C and in the target at `true`, the floating
@@ -336,7 +335,7 @@ example {ps : List Program} [Profiles ps] {tb : Array Composite} {te : Array Enu
     C.ToAbiRet (srcL ps) tb te m fltQ.ty (.f32 negZero32) m (some (.sse 32 negZero32)) ∧
       Cfg.ToAbiRet m (some (.flt .f32)) (.f32 negZero32) m (some (.sse 32 negZero32)) := by
   have hc : C.ToAbiRet (srcL ps) tb te m fltQ.ty (.f32 negZero32) m (some (.sse 32 negZero32)) := .val (.f32 rfl)
-  exact ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, fun q h => (by cases h), by decide⟩) hc⟩
+  exact ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, by decide⟩) hc⟩
 
 /-- **The ABI encoding of a `float` function's missing result** (the
 `.void` its closing brace returns, a result the caller must not use,
@@ -351,7 +350,7 @@ example {ps : List Program} [Profiles ps] {tb : Array Composite} {te : Array Enu
       ¬ C.ToAbiRet (srcL ps) tb te m fltQ.ty .void m (some (.mk 32 a)) := by
   have hc : C.ToAbiRet (srcL ps) tb te m fltQ.ty .void m (some (.sse 32 a)) :=
     .missingFlt (k := .float) (f := .f32) rfl
-  refine ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, fun q h => (by cases h), by decide⟩) hc,
+  refine ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, by decide⟩) hc,
     fun h => ?_, fun h => ?_⟩
   · cases h with
     | val h => cases h
@@ -366,9 +365,9 @@ and resumes the caller with its bits in the call's destination temporary
 example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {args : List C.AbiVal} {ev : C.Event}
     {x : ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m m₁ : C.Mem} {ops} (b : BitVec 32)
     (hops : m.EnvOps E.imageArea ops m₁) :
-    Lc.Step us E log (.wait (.pending f args [ev] (some (.flt .f32)) (some x) k a :: stk) m)
+    Lc.Step us E log (.wait (.pending f args [ev] (some ⟨.flt .f32, false⟩) (some x) k a :: stk) m)
         (some (.extRet (some (.sse 32 b)) ops)) (.stmt .skip k { a with temps := a.temps.set x (.f32 b) } stk m₁) ∧
-      Lc.RetShape (.pending f args [ev] (some (.flt .f32)) (some x) k a :: stk) (some (.sse 32 b)) :=
+      Lc.RetShape (.pending f args [ev] (some ⟨.flt .f32, false⟩) (some x) k a :: stk) (some (.sse 32 b)) :=
   ⟨.extRet hops (.val .f32), by simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape]⟩
 
 /-- **An INTEGER response of the same width to a pending `float` call**
@@ -377,13 +376,13 @@ is neither an environment violation nor any step; an SSE response with
 bad operations (`EnvBadOps`) is a violation (`Lc.Step.envBad`). -/
 example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {args : List C.AbiVal} {ev : C.Event}
     {dst : Option ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m : C.Mem} {ops} (b : BitVec 32) :
-    ¬ Lc.RetShape (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) (some (.mk 32 b)) ∧
-      ¬ Lc.EnvViolation us E log (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) m (.extRet (some (.mk 32 b)) ops) ∧
-      (∀ s', ¬ Lc.Step us E log (.wait (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) m)
+    ¬ Lc.RetShape (.pending f args [ev] (some ⟨.flt .f32, false⟩) dst k a :: stk) (some (.mk 32 b)) ∧
+      ¬ Lc.EnvViolation us E log (.pending f args [ev] (some ⟨.flt .f32, false⟩) dst k a :: stk) m (.extRet (some (.mk 32 b)) ops) ∧
+      (∀ s', ¬ Lc.Step us E log (.wait (.pending f args [ev] (some ⟨.flt .f32, false⟩) dst k a :: stk) m)
         (some (.extRet (some (.mk 32 b)) ops)) s') ∧
-      (m.EnvBadOps E.imageArea ops → Lc.Step us E log (.wait (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) m)
+      (m.EnvBadOps E.imageArea ops → Lc.Step us E log (.wait (.pending f args [ev] (some ⟨.flt .f32, false⟩) dst k a :: stk) m)
         (some (.extRet (some (.sse 32 b)) ops)) .envWrong) := by
-  have hno : ¬ Lc.RetShape (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) (some (.mk 32 b)) := by
+  have hno : ¬ Lc.RetShape (.pending f args [ev] (some ⟨.flt .f32, false⟩) dst k a :: stk) (some (.mk 32 b)) := by
     simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape]
   refine ⟨hno, fun h => hno h.1, fun s' h => ?_, fun hbad => .envBad ⟨by simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf,
     C.AbiVal.shape], .inl hbad⟩⟩
@@ -401,12 +400,12 @@ transition-level shape rule of a call in (`CallInShape` in
 example {m : C.Mem} {tb : Array Composite} {te : Array EnumInfo} :
     Cfg.ArgsFit (mixLc.map (·.1)) mixAbi ∧
       ¬ Cfg.ArgsFit (mixLc.map (·.1)) [.mk 32 (BitVec.ofInt 32 (-7)), .mk 32 negZero32, .sse 64 nanPay64] ∧
-      Cfg.OfAbiList m (mixLc.map (·.1)) mixAbi m (mixLc.map (·.2)) ∧
+      Cfg.OfAbiList m mixAbiTy mixAbi m (mixLc.map (·.2)) ∧
       C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) ∧
-      (∀ {m' vs}, Cfg.OfAbiList m (mixLc.map (·.1)) mixAbi m' vs → m' = m ∧ vs = mixLc.map (·.2)) := by
+      (∀ {m' vs}, Cfg.OfAbiList m mixAbiTy mixAbi m' vs → m' = m ∧ vs = mixLc.map (·.2)) := by
   have hc : C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) :=
     .cons (.int (n := 4) (by decide) (by decide) (by decide)) (.cons (.f32 rfl) (.cons (.f64 rfl) .nil))
-  refine ⟨by decide, by decide, ofAbiListAt_c mix_abiTy hc, hc, fun {m' vs} h => ?_⟩
+  refine ⟨by decide, by decide, mix_abiOfs ▸ ofAbiListAt_c mix_abiTy hc, hc, fun {m' vs} h => ?_⟩
   rcases h with _ | ⟨h1, h⟩; rcases h with _ | ⟨h2, h⟩; rcases h with _ | ⟨h3, h⟩; cases h
   cases h1; cases h2; cases h3
   exact ⟨rfl, by decide⟩
@@ -416,16 +415,16 @@ example {m : C.Mem} {tb : Array Composite} {te : Array EnumInfo} :
 arguments (`Lc.Step.callIn`), and the new pending frame's history ends
 with that `callIn` event (`recordEv`). -/
 example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {args : List C.AbiVal} {ev : C.Event}
-    {rt : Option Sty} {dst : Option ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m m₁ m₃ : C.Mem}
+    {rt : Option AbiTy} {dst : Option ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m m₁ m₃ : C.Mem}
     {fa u : Nat} {fn : Lc.Func} {ops} {σ' bs}
     (ht : Lc.CallInTarget us m₁ fa u fn) (hops : m.EnvOps E.imageArea ops m₁)
-    (hp : fn.params.map (·.2) = mixLc.map (·.1))
+    (hp : fn.abiParams = mixAbiTy)
     (hb : BindParams fn.slots (fun _ => none) m₁ fn.params (mixLc.map (·.2)) σ' m₃ bs) :
     Lc.Step us E log (.wait (.pending f args [ev] rt dst k a :: stk) m) (some (.callIn fa mixAbi ops))
       (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' }
         (.pending f args [ev, .callIn fa mixAbi ops] rt dst k a :: stk) m₃) := by
-  have hl : Cfg.OfAbiList m₁ (fn.params.map (·.2)) mixAbi m₁ (mixLc.map (·.2)) := by
-    rw [hp]
+  have hl : Cfg.OfAbiList m₁ fn.abiParams mixAbi m₁ (mixLc.map (·.2)) := by
+    rw [hp, ← mix_abiOfs]
     exact ofAbiListAt_c (tb := #[]) (te := #[]) mix_abiTy
       (.cons (.int (n := 4) (by decide) (by decide) (by decide)) (.cons (.f32 rfl) (.cons (.f64 rfl) .nil)))
   exact .callIn trivial ht hops hl hb
@@ -444,8 +443,8 @@ place of the prototyped `float` parameter they are not compatible
 (6.7.6.3p15). -/
 example {R : Nat → Nat → Bool} {E : C.EnumCmp} :
     C.funCompatIn R E mixFn mixFnC = true ∧
-      sigOf? Target.x86_64_linux mixFn true = some ⟨[.flt .f32, .int .b32 true, .flt .f64], some (.flt .f64)⟩ ∧
-      sigOf? Target.x86_64_linux mixFnC true = some ⟨[.flt .f32, .int .b32 true, .flt .f64], some (.flt .f64)⟩ ∧
+      sigOf? Target.x86_64_linux mixFn true = some { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } ∧
+      sigOf? Target.x86_64_linux mixFnC true = some { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } ∧
       (∀ {s s' : Sig}, sigOf? Target.x86_64_linux mixFn true = some s → sigOf? Target.x86_64_linux mixFnC true = some s' →
         s = s') ∧
       C.funCompatIn R E mixFn (.mk dblQ [dblQ, .mk (.int .int) {} none, dblQ] false true) = false := by
@@ -466,7 +465,7 @@ example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CTyp
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := "h", internal := false } →
       ∃ x ∈ L.funDecls ⟨none, "h"⟩, x.2.type.prototyped = true ∧ sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧
         d.variadic = x.2.type.variadic) :
-    Lc.ExtSigOK decls "h" ⟨[.flt .f32, .int .b32 true, .flt .f64], some (.flt .f64)⟩ :=
+    Lc.ExtSigOK decls "h" { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } :=
   Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h rfl (args := #[]) (by decide) decls hd
 
 end VerifiedCC.Proof.Lower.StmtAtTests
