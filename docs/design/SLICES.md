@@ -751,10 +751,12 @@ the frontend checks first (`int *f(long *p) { return p; }`
 violates C17 6.8.6.4p3 and 6.5.16.1p1 and is refused
 there; the cast `int *f(long *p) { return (int *)p; }` is admitted, and
 so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
-  `(int *)v` and `(unsigned char *)&x` are in. A conversion from a
-  pointer other than `void *` to a pointer to an integer or pointer
-  type of a stricter alignment (`(int *)cp` for a `char *cp`, `(long
-  *)ip`) is in since #755 PR 2 (#221's round 17 refused it,
+  `(int *)v` and `(unsigned char *)&x` are in. A conversion between
+  two pointer types of the slice whose source pointee is not `void` and
+  whose destination pointee is an integer or pointer type of a larger
+  `Ty.size` (`(int *)cp` for a `char *cp`, `(long *)ip`, and `(int *)`
+  of a `struct S { long x; } *`, a structure source counting 1) is in
+  since #755 PR 2 (#221's round 17 refused it by that size comparison,
   `Slice.checkBackCast`; a structure or union destination is
   `Slice.checkCompCast`'s, below): `Conv.ptrToPtr` checks the
   destination's alignment in every placement the memory permits, so a

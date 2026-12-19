@@ -483,6 +483,12 @@ theorem direct_narrow_unrevealed_ub (m' : Mem) (v : Val) :
   | fltToFlt _ hsrc => cases hsrc
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
+/-- The other half of the mixed case: a placement at 8, aligned for
+`int`, is permitted too, so the loss is of an execution C17 defines
+(6.3.2.3p7), not of a value misaligned in every placement. -/
+theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧ 8 % 4 = 0 :=
+  ⟨placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]), rfl⟩
+
 /-! ### Falling off the end of a non-`void` function -/
 
 /-- `int f(void) { }` called as `f();` (C11 6.9.1p12): reaching the `}`

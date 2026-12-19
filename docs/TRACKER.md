@@ -715,8 +715,8 @@ an enumerated type`) counts under each of their unblockers: a rule marked
 program's only blocker. These rules (field `type`) read only the types
 the intake's messages quote (`slice.type`, `slice.conv`, `slice.expr`,
 `slice.init`: "has type 'T'", "from 'T' to 'U'"), not the names or pragma
-text they also quote. A refusal that names its own cause (an alignment, a
-size, provenance, a volatile string destination; field `alone`) counts
+text they also quote. A refusal that names its own cause (an alignment,
+provenance, a volatile string destination; field `alone`) counts
 under its first match only. `long double _Complex` is
 `unsupported` alone, like `long double`; `complex` is `float _Complex`
 and `double _Complex`.
