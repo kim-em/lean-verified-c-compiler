@@ -29,6 +29,9 @@ from the layout (`FlatLayout.WF.globalAlign`) and the link's
 `StartMemPiece`.
 -/
 
+-- The chain is generic in the schedule: no proof here may unfold it.
+attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
+
 namespace VerifiedCC.Main.StartBuild
 
 variable {prof : VerifiedCC.Target.Link.Profile}
@@ -543,7 +546,7 @@ theorem stAlign_lit {S : Linked} {b : Nat} {x : Nat × StringData} (h : S.syms[b
 
 /-- The startup memory, every block unshared. -/
 noncomputable def preMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
-  { blocks := blockAt S FL f₀ false, next := S.statics.length, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := blockAt S FL f₀ false, next := S.statics.length, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 open Classical in
 /-- **The startup memory**: one block per static object (a symbol or a
@@ -551,7 +554,7 @@ string literal), shared (and revealed at its address in the layout) if
 the environment can reach it. -/
 noncomputable def startMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
   { blocks := fun b => blockAt S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) b,
-    next := S.statics.length, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := S.statics.length, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem similar_pre (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) :
     Similar (preMem S FL f₀) (startMem S FL f₀) := by
@@ -596,7 +599,7 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
   have hsz : ∀ {sh s}, (blockFor S FL f₀ sh s).size = symSize S s := blockFor_size _ _ _
   have hal : ∀ {sh s}, (blockFor S FL f₀ sh s).align = symAlign S s := blockFor_align _ _ _
   refine ⟨⟨by simp [startMem, Linked.statics_length], rfl, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_, fun _ _ => rfl, fun _ _ => rfl,
+    ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ?_, fun _ _ => rfl, fun _ _ => rfl,
     fun _ _ hb => by
       rcases blockAt_cases (startMem_blocks hb) with ⟨_, -, -, rfl⟩ | ⟨_, -, -, -, rfl⟩
       · exact blockFor_regLike
@@ -804,9 +807,9 @@ theorem startMemPiece_of
   have hWF := layout_wf hp hb hbs hl hld
     (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  have hLF : LinkFacts (srcOf .x86_64_linux units) (lcs.map middle) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) := {
+  have hLF : LinkFacts (srcOf .x86_64_linux units) (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) := {
     statics := by
-      rw [Compile.syms_middle, Compile.Linearise.syms_linearise, Proof.Lower.lower_syms (T := Target.x86_64_linux) hlw]; rfl
+      rw [syms_middles, Compile.syms_middle, Compile.Linearise.syms_linearise, Proof.Lower.lower_syms (T := Target.x86_64_linux) hlw]; rfl
     size b s hs := by
       cases hsb : (srcOf .x86_64_linux units).syms[b]? with
       | some s' =>
@@ -898,8 +901,8 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
 unit's object is aligned by the layout (`FlatLayout.WF.globalAlign`) to
 its lowered global's alignment, its definition's; an environment's
 object is aligned to its declarations' (`declsFit_env`). -/
-theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : List Lc.Unit} (hl : ps.mapM lower = .ok lcs)
-    {FL : Bridge.FlatLayout} (hFL : FL.WF (lcs.map middle))
+theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : List Lc.Unit} {os : List Opts} (hl : ps.mapM lower = .ok lcs)
+    {FL : Bridge.FlatLayout} (hFL : FL.WF (middles os lcs))
     (henv : ∀ s ∈ (srcL ps).syms, (srcL ps).objDefs s = [] → ∀ d ∈ (srcL ps).objDecls s, ∀ a,
       FL.symAddr s = some a → a % d.2.align = 0) :
     ∀ s ∈ (srcL ps).syms, ∀ blk, C.InitBlock (srcL ps) s blk → ∀ a, FL.symAddr s = some a → a % blk.align = 0 := by
@@ -915,7 +918,7 @@ theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : L
     obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg (kept_of_def hst)
     obtain ⟨hname, -, hya, -⟩ := global_ok hgy
     rw [← hya]
-    exact (hFL.globalAlign _ (middle U) y (gs_get hU) hy a (by rw [hname, cfg_symOfRef_refOf]; exact ha)).2
+    exact (hFL.globalAlign _ _ y (gs_get hU) ((middleAt_globals _ U).symm ▸ hy) a (by rw [hname, cfg_symOfRef_refOf]; exact ha)).2
   | objEnv hmem hdefs _ _ hal _ _ _ _ =>
     rw [hal]; exact henv s hs hdefs _ hmem a ha
 
@@ -924,7 +927,7 @@ blocks' facts, and the layout's well-formedness. -/
 theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases foreign envRet L st s₀}
     (hP : StartPremises prof units lcs objs bases foreign envRet L st s₀) :
     (units.map (·.2)).mapM lower = .ok lcs ∧ BlockFacts (srcOf .x86_64_linux units) ∧
-      (X64.Emit.layout L objs st).WF (lcs.map middle) := by
+      (X64.Emit.layout L objs st).WF (middles (units.map (·.1)) lcs) := by
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
   have hB : BlockFacts (srcOf .x86_64_linux units) := blockFacts_of hwf
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
@@ -963,7 +966,7 @@ theorem startAlign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Progra
     rw [stAlign_lit hsb hx]
     obtain ⟨P, hP, hd⟩ := Proof.Lower.strs_mem (List.mem_of_getElem? hx)
     obtain ⟨U, hU, -, hy⟩ := lit_global hl hP hd
-    exact (hWF.globalAlign _ (middle U) _ (gs_get hU) hy a ha).2
+    exact (hWF.globalAlign _ _ (Lower.strGlobal Target.x86_64_linux x.2) (gs_get hU) ((middleAt_globals _ U).symm ▸ hy) a ha).2
 
 /-- **`hmapped`**: under the premises, an object of the environment is
 mapped in the loaded memory (`declsFit_env`, `Link.InitMem.mapped`). -/

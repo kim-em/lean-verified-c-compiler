@@ -112,7 +112,7 @@ open VerifiedCC.Target.X64 (Operation.regWrites AvxOperation.regWrites RegOrMem.
 
 macro "q_ok" : tactic => `(tactic| simp [QuietD, Instr.regWrites, Operation.regWrites,
   AvxOperation.regWrites, RegOrMem.regDst, Reg.reg64, i64, movReg, movImm, r64, r32, rw, atReg, atRegIdx,
-  leaLabel, relTo, alZero, isse, toX, ofX])
+  leaLabel, relTo, alZero, isse, toX, ofX, fromX, srcMove])
 
 section builders
 
@@ -224,14 +224,27 @@ def SavesOk (c : FCtx) : Prop := ∀ p ∈ c.fr.saves, p.1 ≠ .rsp
 theorem argRegs_ne {r : Reg64} (h : r ∈ argRegs) : r ≠ .rsp := by
   simp [argRegs] at h; rcases h with h | h | h | h | h | h <;> subst h <;> decide
 
-theorem prologue_probed {c : FCtx} (hc : HomesOk c) (ps : List (Bits × Mx.VReg)) :
-    StackProbed (prologue c ps) := by
+/-- A stack parameter's move writes no `%rsp`: `rcx`, `rax` and a home. -/
+theorem stackParamMove_q {c : FCtx} (hc : HomesOk c) (w : Bits) (v : Mx.VReg) (n : Nat) :
+    QCode (stackParamMove c w v n) := by
+  unfold stackParamMove
+  refine QCode_append.mpr ⟨QCode_append.mpr ⟨leaRsp_q (by decide) _, ?_⟩, stV_q hc _ _⟩
+  cases w <;> simp only [loadAt, QCode_cons, QCode_nil, and_true] <;> q_ok
+
+/-- A register parameter's move writes no `%rsp`: `rax` and a home. -/
+theorem paramMove_q {c : FCtx} (hc : HomesOk c) (q : (Bits × Mx.VReg) × ArgSrc) : QCode (paramMove c q) := by
+  unfold paramMove
+  refine QCode_cons.mpr ⟨?_, QCode_append.mpr ⟨zext_q _ (by decide), stV_q hc _ _⟩⟩
+  cases q.2 with
+  | gpr r => exact movReg_q (by decide) _
+  | xmm r => q_ok
+
+theorem prologue_probed {c : FCtx} (hc : HomesOk c) (ps : List (Bits × Mx.VReg)) (fl : List Bool) :
+    StackProbed (prologue c ps fl) := by
   unfold prologue
-  refine stackProbed_append (stackProbed_append (grow_probed _) (QCode.stackProbed
-    (QCode_flatMap fun _ _ => stRsp_q _ _))) (QCode.stackProbed (QCode_flatMap fun x hx => ?_))
-  have hr := argRegs_ne (List.of_mem_zip hx).2
-  simp only [QCode_cons, QCode_append]
-  exact ⟨⟨movReg_q (by decide) _, zext_q _ (by decide)⟩, stV_q hc _ _⟩
+  exact stackProbed_append (stackProbed_append (stackProbed_append (grow_probed _) (QCode.stackProbed
+    (QCode_flatMap fun _ _ => stRsp_q _ _))) (QCode.stackProbed (QCode_flatMap fun _ _ => paramMove_q hc _)))
+    (QCode.stackProbed (QCode_flatMap fun _ _ => stackParamMove_q hc _ _ _))
 
 theorem ret_safe : RspSafe (.regular .W64 .W64 .ret false) := trivial
 
@@ -255,11 +268,18 @@ theorem stackArgs_q {c : FCtx} (args : List Mx.Arg) : QCode (stackArgs c args) :
   QCode_flatMap fun _ _ => QCode_append.mpr ⟨QCode_append.mpr ⟨ldV_q (by decide) _, argExt_q _ (by decide)⟩,
     stRsp_q _ _⟩
 
-theorem callRet_q {c : FCtx} (hc : HomesOk c) (r : Option (Bits × Mx.VReg)) : QCode (callRet c r) := by
+theorem callRet_q {c : FCtx} (hc : HomesOk c) (fl : Bool) (r : Option (Bits × Mx.VReg)) :
+    QCode (callRet c fl r) := by
   unfold callRet
   split
-  · exact QCode_append.mpr ⟨zext_q _ (by decide), stV_q hc _ _⟩
+  · refine QCode_append.mpr ⟨QCode_append.mpr ⟨?_, zext_q _ (by decide)⟩, stV_q hc _ _⟩
+    split
+    · simp only [QCode_cons, QCode_nil, and_true]; q_ok
+    · exact QCode_nil
   · exact QCode_nil
+
+theorem sseMoves_q {c : FCtx} (args : List Mx.Arg) : QCode (sseMoves c args) :=
+  QCode_flatMap fun _ _ => QCode_append.mpr ⟨ldV_q (by decide) _, by simp only [QCode_cons, QCode_nil, and_true]; q_ok⟩
 
 theorem callRel_safe (t : ConstExpr) : RspSafe (.regular .W64 .W64 (.call (.rel t) false) false) := trivial
 
@@ -267,20 +287,26 @@ theorem callReg_safe (r : Reg .W64) : RspSafe (.regular .W64 .W64 (.call (.reg r
 
 theorem alZero_q : QuietD alZero := by q_ok
 
+theorem alSet_q (n : Nat) : QuietD (alSet n) := by
+  unfold alSet; split
+  · exact alZero_q
+  · exact movImm_q (by decide) _
+
 theorem callIndSeq_probed {c : FCtx} (hc : HomesOk c) (f : Mx.VReg) (args : List Mx.Arg)
-    (r : Option (Bits × Mx.VReg)) : StackProbed (callIndSeq c f args r) := by
+    (r : Option (Bits × Bool × Option Mx.VReg)) : StackProbed (callIndSeq c f args r) := by
   unfold callIndSeq
-  refine stackProbed_append (stackProbed_append (QCode.stackProbed ?_) ?_) (callRet_q hc r).stackProbed
-  · exact QCode_append.mpr ⟨QCode_append.mpr ⟨stackArgs_q _, argMoves_q _⟩, ldV_q (by decide) _⟩
-  · exact (QCode_cons.mpr ⟨alZero_q, QCode_nil⟩).stackProbed |> fun h =>
-      stackProbed_append (a := [alZero]) h (stackProbed_cons_safe (callReg_safe _) stackProbed_nil)
+  refine stackProbed_append (stackProbed_append (QCode.stackProbed ?_) ?_) (callRet_q hc _ _).stackProbed
+  · exact QCode_append.mpr ⟨QCode_append.mpr ⟨QCode_append.mpr ⟨stackArgs_q _, argMoves_q _⟩,
+      ldV_q (by decide) _⟩, sseMoves_q _⟩
+  · exact stackProbed_append (a := [alSet _]) (QCode_cons.mpr ⟨alSet_q _, QCode_nil⟩).stackProbed
+      (stackProbed_cons_safe (callReg_safe _) stackProbed_nil)
 
 theorem callSeq_probed {c : FCtx} (hc : HomesOk c) (l : String) (args : List Mx.Arg)
-    (r : Option (Bits × Mx.VReg)) : StackProbed (callSeq c l args r) := by
+    (r : Option (Bits × Bool × Option Mx.VReg)) : StackProbed (callSeq c l args r) := by
   unfold callSeq
-  refine stackProbed_append (stackProbed_append (QCode.stackProbed ?_) ?_) (callRet_q hc r).stackProbed
-  · exact QCode_append.mpr ⟨stackArgs_q _, argMoves_q _⟩
-  · exact stackProbed_append (a := [alZero]) (QCode_cons.mpr ⟨alZero_q, QCode_nil⟩).stackProbed
+  refine stackProbed_append (stackProbed_append (QCode.stackProbed ?_) ?_) (callRet_q hc _ _).stackProbed
+  · exact QCode_append.mpr ⟨QCode_append.mpr ⟨stackArgs_q _, argMoves_q _⟩, sseMoves_q _⟩
+  · exact stackProbed_append (a := [alSet _]) (QCode_cons.mpr ⟨alSet_q _, QCode_nil⟩).stackProbed
       (stackProbed_cons_safe (callRel_safe _) stackProbed_nil)
 
 
@@ -390,7 +416,10 @@ theorem term_probed {c : SCtx} (hc : HomesOk c.toFCtx) (hs : SavesOk c.toFCtx) (
     refine ⟨stackProbed_append ?_ (epilogue_probed hs), stackProbed_nil⟩
     cases v
     · exact stackProbed_nil
-    · exact (ldV_q (c := c.toFCtx) (by decide) _).stackProbed
+    · refine (QCode_append.mpr ⟨ldV_q (c := c.toFCtx) (A := .rax) (by decide) _, ?_⟩).stackProbed
+      split
+      · simp only [QCode_cons, QCode_nil, and_true]; q_ok
+      · exact QCode_nil
   | trap => exact ⟨QCode.stackProbed (by simp only [SCtx.term]; decide), stackProbed_nil⟩
   | br w cc a b tt ff =>
     refine ⟨QCode.stackProbed ?_, QCode.stackProbed ?_⟩
@@ -433,7 +462,7 @@ theorem emitFunc_probed (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) 
   have hb := blocksOf_probed hc hs 0 f.blocks
   rw [emitFunc_eq_text]
   refine stackProbed_append (stackProbed_append (stackProbed_append (stackProbed_append
-    (stackProbed_append ?_ (prologue_probed hc _)) (jumpTo_q _).stackProbed) hb.1) hb.2)
+    (stackProbed_append ?_ (prologue_probed hc _ _)) (jumpTo_q _).stackProbed) hb.1) hb.2)
     (QCode.stackProbed (QCode_cons.mpr ⟨trivial, QCode_nil⟩))
   unfold entryLabels aliasCode
   split <;> exact QCode.stackProbed (by simp [QuietD])

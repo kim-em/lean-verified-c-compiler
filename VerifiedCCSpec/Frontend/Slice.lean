@@ -477,9 +477,10 @@ def intToIntConv (src dst : QualType) : Bool :=
 
 /-- The type check of a conversion between two pointer types of the
 slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
-cast (`pointerToPointer`; `checkBackCast` refuses some of them, a
-stricter alignment and structure or union destinations outside its
-recognised forms, and `checkCondArms` some accesses through them):
+cast (`pointerToPointer`; `checkBackCast` refuses some of them,
+structure or union destinations outside its recognised forms,
+`checkCompCast` a structure or union of a stricter alignment, and
+`checkCondArms` some accesses through them):
 between `void *` and a pointer to an object type of the slice, either
 way, and between two pointers to object types of the slice. Its value is
 the operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
@@ -1312,21 +1313,24 @@ classifies by syntax as a possible representation access (`C.ptrCast`):
 a spurious unsequenced conflict. The list is conservative, refusing
 defined forms too; subobject provenance (ledger decision 52) widens it.
 
-Also (#221, Codex round 17; decision 72): a conversion from a pointer
-to an object type other than `void` to a pointer to an integer or
-pointer type of a stricter alignment (`Ty.size`, which is the alignment
-of a scalar of the slice; a structure or union, or `void`, counts as 1,
-so a structure or union destination is never stricter, and a structure
-or union source ties with any one-byte destination: `(char *)sp` and
-`(_Bool *)sp` are in) is refused. `C.Conv.ptrToPtr` checks the
-destination's alignment at the value, which the intake cannot show, so
-the check refuses whatever the value: for a pointer to `T` aligned for
-`T`, whose round trip through `unsigned char *` C17 6.3.2.3p7 defines, a
-conservative refusal (issue #361); for one not aligned for `T` (from a
-foreign caller) the conversion back is undefined in C17 (6.3.2.3p7) as
-in the model (docs/C-SEMANTICS.md, `c17-4`, *Known imprecisions*). A
-conversion from `void *` checks no alignment (`fromVoidPtr`; more
-defined than C17 for a misaligned value, `c17-4`). -/
+A conversion between two pointer types of the slice whose source pointee
+is not `void` and whose destination pointee is an integer or pointer type
+of a larger `Ty.size` (`(unsigned *)b` for an `unsigned char *b`; a
+structure or union source counted 1, so `(int *)` of a `struct S { long
+x; } *` too) is not refused here (since #755 PR 2; #221's round 17
+refused it by that size comparison): `C.Conv.ptrToPtr` checks the
+destination's alignment in every placement the memory permits
+(`Mem.Aligned`). A value aligned in all of them converts and one
+misaligned in all of them is undefined, as in C17 (6.3.2.3p7). A value
+that some permitted placement misaligns has no step, though C17 defines
+the conversion in the placements that align it (an unrevealed `unsigned
+char buf[8]`, recorded alignment 1, and `(int *)buf`): less defined than
+C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue #433), a class the
+intake already admitted through a checked conversion from a source of
+equal alignment (`int *p = v; (unsigned *)p`, `v` such a buffer's `void
+*`). Through `void *` alone (`(int *)(void *)buf`, unchecked,
+`fromVoidPtr`) the loss comes only at a later operation that needs the
+destination's alignment, such as an `int` load. -/
 def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
   match k, dst.ty with
   | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
@@ -1334,14 +1338,6 @@ def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Re
       reject "slice.conv" loc
         s!"a conversion to '{QualType.show dst}' of a pointer that is neither of that type nor a pointer read from an object or returned by a call (an address, pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
     else ok
-  | .pointerToPointer, _ =>
-    match QualType.slice? e.ty, QualType.slice? dst with
-    | some (.ptr t), some (.ptr d) =>
-      if t != .void && t.size < d.size then
-        reject "slice.conv" loc
-          s!"a conversion from '{QualType.show e.ty}' to '{QualType.show dst}', from a pointer other than 'void *', to a pointee the intake's size check takes as larger, is outside the slice (see Slice.checkBackCast; convert through 'void *')"
-      else ok
-    | _, _ => ok
   | _, _ => ok
 
 mutual
@@ -1535,30 +1531,57 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
 
-/-- The most arguments a call passes: six in the integer argument
-registers and up to sixteen more on the stack, in the caller's 128-byte
-outgoing argument area (psABI §3.2.3; `Open.argWindow`, `Frame.outArea`).
-Only a call of a variadic function, which can pass more than its type's
-parameters (or only them, C17 6.5.2.2p7), passes more than six: it is
-bounded by this here (`checkVaArgs`, `Typed.callArity`), as a total
-count, though with the floats flag a floating fixed parameter would go
-in a vector register. `Bounds` bounds the parameters of the unit's
-definitions, of the declarations it uses and of its calls' function
-types by six (`Bounds.maxParams`). -/
+/-- The most INTEGER-class arguments a call passes: six in the integer
+argument registers and up to sixteen more on the stack, in the caller's
+128-byte outgoing argument area (psABI §3.2.3; `Open.argWindow`,
+`Frame.outArea`). A call of a variadic function, which can pass more
+than its type's parameters (or only them, C17 6.5.2.2p7), is bounded by
+this here (`checkVaArgs`, `Typed.callArity`). Arguments are counted per
+register class (`intCount`, `sseCount`): a floating one (with the floats
+flag) goes in a vector register, at most `maxSseArgs` of them. `Bounds`
+bounds the parameters of the unit's definitions, of the declarations it
+uses and of its calls' function types by the same counts
+(`Bounds.maxParams`, `maxSseArgs`), so a fixed-arity call passes at most
+these many too. -/
 def maxCallArgs : Nat := 22
+
+/-- The most SSE-class (`float`, `double`) arguments a call passes, or
+parameters a function has: eight, all in `%xmm0`-`%xmm7` (psABI
+§3.2.3); none goes on the stack, which the slice does not compile. -/
+def maxSseArgs : Nat := 8
+
+/-- A parameter or argument type of class SSE (psABI §3.2.3): `float`
+or `double` (`QualType.flt?`); every other type of the slice is of
+class INTEGER. -/
+def sseTy (q : QualType) : Bool := (QualType.flt? q).isSome
+
+/-- The number of types of `ts` counted against the INTEGER limit: those
+not of class SSE (`sseTy`). Every such type the slice admits is of class
+INTEGER; a type outside the slice (a `_Complex` one, say, which the ABI
+may pass in SSE registers) is counted here too, and has its own type
+refusal, so the class the count diagnostics name holds of every
+argument and parameter that passes the intake. -/
+def intCount (ts : List QualType) : Nat := (ts.filter (!sseTy ·)).length
+
+/-- The number of types of class SSE in `ts` (`sseTy`). -/
+def sseCount (ts : List QualType) : Nat := (ts.filter sseTy).length
 
 /-- The trailing arguments of a call through a variadic function type
 `fty` (those past its named parameters, `Slice.callType`): each has a
 scalar type of the slice after the default argument promotions (C17
-6.5.2.2p7), not a floating type, whatever `floats` says (`%al` stays
-zero before a call, `Frame.alZero`), and not a structure or union
-(`C.VarAggs`); and the call passes at most `maxCallArgs` arguments in
-all. -/
+6.5.2.2p7), not a floating type, whatever `floats` says, and not a
+structure or union (`C.VarAggs`); and the call passes, at the types of
+`callType`, at most `maxCallArgs` arguments of class INTEGER and
+`maxSseArgs` of class SSE (its named floating ones, with the floats
+flag). -/
 def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
   if fty.variadic then
-    (if args.size ≤ maxCallArgs then ok else
+    (if intCount (callType fty args).params ≤ maxCallArgs then ok else
       reject "slice.call" loc
-        s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}") ++
+        s!"a call of the variadic function '{name}' passes {intCount (callType fty args).params} arguments of class INTEGER; the slice passes at most {maxCallArgs}") ++
+    (if sseCount (callType fty args).params ≤ maxSseArgs then ok else
+      reject "slice.call" loc
+        s!"a call of the variadic function '{name}' passes {sseCount (callType fty args).params} arguments of class SSE; the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
       (fun acc a => acc ++ checkTy loc s!"a variadic argument of '{name}'" a.ty) ok
   else ok
@@ -2858,7 +2881,7 @@ or to an array of them, from a pointer to an object type other than
 `void` whose alignment as `srcAlign` estimates it is less than the
 structure's or union's (its table entry; an incomplete entry contributes
 1, the natural alignment of `C.ptrAlign`, whose maximum with a kept
-`Quals.align` is the semantics' alone) is refused (decision 72, as `checkBackCast` does for the scalars). The
+`Quals.align` is the semantics' alone) is refused (decision 72; until #755 PR 2 `checkBackCast` also refused pointers to integer or pointer types by a `Ty.size` comparison, a structure or union source counting 1). The
 check compares pointee type alignments only (the destination's
 `compAlign`, the source's `srcAlign`): it cannot show the value aligned
 for the stricter type, and `C.Conv.ptrToPtr` judges the value's

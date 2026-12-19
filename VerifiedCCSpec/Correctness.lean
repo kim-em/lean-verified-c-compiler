@@ -53,8 +53,9 @@ this file.
 Units `units` (each with its options, among them the unit tag) compile
 (`compile`); their objects, placed at `bases`, link with the foreign
 components `foreign` (GCC output, the C library, the startup files) into
-`L` (`Link.link`, which checks symbol resolution and the unit tags'
-distinctness, `duplicateLabel`); the source units link (`C.Linked.WF`);
+`L` (`Link.link`, which checks symbol resolution and that the labels
+surviving resolution are distinct, `duplicateLabel`: it sees only labels,
+not unit tags); the source units link (`C.Linked.WF`);
 and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
 the boundary's addresses and a guard of at least a page, and every object
 our units declare and the foreign components define at least as large as
@@ -222,7 +223,8 @@ before the foreign components `foreign`, into `L`, a link of profile
 executable (`Link.link`; a shared object's link ignores it; the open
 semantics does not use it). The compiler is a parameter so that its body is not
 part of what the statements depend on (docs/design/HYGIENE.md): the
-statements hold of whatever it computes. -/
+statements hold of whatever it computes. The proved instances of the
+statements (`Main`) are for `Compile.compileObj`. -/
 def LinkedFrom (compile : Compiler) (units : List (Opts × Ast.Program))
     (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (prof : Link.Profile := .exe) : Prop :=
@@ -247,8 +249,8 @@ def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
 (`C.Linked.statics`): its name for a symbol of external linkage,
 `Open.localLabel` of its unit's tag for a symbol of internal linkage or
 an anonymous object of the unit, a string literal (the labels emission
-gives the symbols, as `ifaceOf`'s entries, and is to give the literals,
-whose emission is later work). -/
+gives the symbols, as `ifaceOf`'s entries, and the literals: a literal's
+symbol `.str.N` gives the label `tag..str.N`, #695). -/
 def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :=
   match s.unit with
   | none => some s.name
@@ -307,13 +309,16 @@ def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : L
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
 (`pins`, for the blocks whose labels have addresses in the link): the
-memory of the statements' initial states (`ImageStart`). For the
+memory of the statements' defined initial states (`ImageStart`'s
+`.wait [] (pin T units L m)`; where `C.StartupOK` fails, the initial
+state is `.wrong` instead). For the
 compiler `Compile.compileObj` at `Target.x86_64_linux`, under the
 statements' premises (`LinkedFrom`, `C.Linked.WF`, `Open.LinkLoaded`)
 and for a startup memory `m` with `C.InitMem` and `ImageMem`, it has a
-consistent placement (`C.Mem.Consistent`): `Main.pin_consistent`, and
-`Main.imageStart_consistent` for `ImageStart`'s initial states (issue
-#733). -/
+consistent placement (`C.Mem.Consistent`): `Main.pin_consistent`. For
+`ImageStart`'s initial states, `Main.imageStart_consistent` gives, under
+the same premises, either branch: `.wrong`, or `.wait [] m'` with a
+consistent placement of `m'` (issue #733). -/
 def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
   { m with constraints := pins T units L ++ m.constraints }
 
@@ -547,12 +552,12 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
   writable : ∀ (j : Nat) (c : Link.Component), foreign[j]? = some c → ∀ p ∈ c.pieces,
     ∀ l ∈ (Link.erase foreign j p c).labels, l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss
 
-/-- **Theorem 1 (totality), its statement.** For a unit tag the asm
-library accepts (`Opts.TagOk`), every unit that satisfies the
+/-- **Theorem 1 (totality), its statement.** Under options satisfying
+`Opts.TagOk`, every unit that satisfies the
 totality premises `Accepted` compiles to the asm library's checked
 program (`X64.Object`, whose `checked` field is the checker's acceptance);
-and units that satisfy them, with distinct tags the asm library accepts,
-that link as C units (`C.Linked.WF`), compile to objects that link
+and units that satisfy them, each under options satisfying
+`Opts.TagOk` and the tags distinct, that link as C units (`C.Linked.WF`), compile to objects that link
 (`Link.link`) with any foreign components fit for them (`ForeignFor`:
 among others, defining the symbols the units refer to and do not
 define, `foreignSyms`), at any placement apart from them (`Placed`),
@@ -587,15 +592,19 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
 that passes the intake check (`Intake`: the first slice, `Typed` and
 `Scoped`) and the first slice's implementation limits, `Bounds` (at
-most six parameters per function type; objects and initialisers below
+most 22 parameters per defined function, used declaration and called
+function type; objects and initialisers below
 `2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol, other than a string
 literal's `.str.N` an initialiser takes the address of, an ASCII
-identifier, not reserved, C17 7.1.3, or a block-scope static object's
+identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
+`__vcc_` (`Names.nameOk`; other identifiers C17 7.1.3 reserves are
+accepted), or a block-scope static object's
 `name.N` (`Names.blockStatic`: `name` taken by `Names.nameOk`, not `str`);
-distinct symbols), compiles, for every unit tag
-the asm library accepts, to the asm library's checked program; and the
-objects of such units, with distinct tags, that link as C units, link
-with any foreign components fit for them (`TotalStatement`). -/
+distinct symbols), compiles, under options satisfying `Opts.TagOk`, to
+the asm library's checked program; and the objects of such units, each
+under options satisfying `Opts.TagOk` and the tags distinct, that link
+as C units, link with any foreign components fit for them
+(`TotalStatement`). -/
 def TotalIntakeStatement (compile : Compiler) : Prop :=
   TotalStatement compile (fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
 
@@ -605,8 +614,9 @@ that satisfies the pinned frontend's `WellTyped` judgement for x86-64
 Linux (`LeanCFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
 the named source predicates, the first slice (`Slice.InSlice`), its
 implementation limits (`Bounds`) and its names (`Names`), compiles,
-for every unit tag the asm library accepts, to the asm library's
-checked program, and the objects of such linked units link
+under options satisfying `Opts.TagOk`, to the asm library's checked
+program, and the objects of such linked units, each under options
+satisfying `Opts.TagOk` and the tags distinct, link
 (`TotalStatement`). Proved as `Main.compile_total_wt`: it follows from
 `TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
 (`Proof.WellTyped.typed_of`, `Proof.WellTyped.scoped_of_wt`),

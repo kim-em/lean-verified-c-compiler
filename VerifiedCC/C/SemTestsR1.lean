@@ -457,6 +457,42 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
   | fltToFlt _ hsrc => cases hsrc
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
+/-- `unsigned char buf[8]; (int *)buf`, the direct spelling the intake
+admits since #755 PR 2 (C-SEMANTICS `c17-129`): `buf`'s block has
+recorded alignment 1 and no revealed address, so a permitted placement
+puts it at an odd address, and the conversion has no step, where C17
+defines it in the placements that align `buf` (6.3.2.3p7). -/
+def charArrObj : Mem := mem1 (blk0 8 1 (.object true) .unit none false)
+
+def ucharQT : QualType := .mk (.int .uchar) {} none
+
+theorem direct_narrow_unrevealed_ub (m' : Mem) (v : Val) :
+    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer intTy) (.ptr (.blk 0 0)) m' v := by
+  intro h
+  cases h with
+  | fltToWide hk => rcases hk with h | h <;> cases h
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by decide)
+    have := hal (fun _ => 9) (placement_one _ 9 (by decide) (by decide) (by decide) (by simp [blk0]))
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
+    exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- The other half of the mixed case: a placement at 8, aligned for
+`int`, is permitted too, so the loss is of an execution C17 defines
+(6.3.2.3p7), not of a value misaligned in every placement. -/
+theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧
+    Mem.locOf (fun _ => 8) (charArrObj.norm (.blk 0 0)) % ptrAlign T P intTy = 0 := by
+  refine ⟨placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]), ?_⟩
+  simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse,
+    Option.getD]
+  decide
+
 /-! ### Falling off the end of a non-`void` function -/
 
 /-- `int f(void) { }` called as `f();` (C11 6.9.1p12): reaching the `}`
@@ -476,7 +512,7 @@ theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
 def dangMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 4 4 (.object true) .unit none false with alive := false, died := some 1 }
       else if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 3, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy false
 
@@ -566,7 +602,7 @@ theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) 
 /-- Returning 0 from `main` is the call `exit(0)` (C11 5.1.2.2.3): the
 environment then has control during `exit`, so `atexit` handlers can
 run and call back, and the process has not terminated yet. -/
-theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std (Event.eraseLog log) [Mem.empty.argView (.int 0)] Mem.empty.sharedView)
+theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std (Event.eraseLog (Mem.empty.histView log)) [Mem.empty.argView (.int 0)] Mem.empty.sharedView)
     (sp : Nat) :
     CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] sp))
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] sp])) ∧
@@ -635,7 +671,7 @@ theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off 
 /-- The function `add` of unit 1, as block 2. -/
 def addFn : Block := blk0 1 1 (.function (some 1) "add") .unit none false
 
-def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mC_small : Small mC := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -720,7 +756,7 @@ def mE : Mem :=
       | 1 => some bm
       | 2 => some bx
       | _ => none,
-    next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mE_cases (b : BlockId) (blk : Block) (h : mE.blocks b = some blk) :
     (b = 0 ∧ blk = bp) ∨ (b = 1 ∧ blk = bm) ∨ (b = 2 ∧ blk = bx) := by
@@ -744,7 +780,7 @@ theorem env_static_startup : InitMem LE mE := by
   have hd : LE.objDecls ⟨none, "p"⟩ = [(0, gEP)] := rfl
   have hst : LE.strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
     ⟨plE, ?_, ?_, by simp [mE]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mE]; intro hb; repeat' split at hb

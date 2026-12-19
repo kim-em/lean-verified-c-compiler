@@ -314,10 +314,9 @@ else fail "fault wrapper without a fault: $(grep -E '^FAIL' "$d.log" | head -2)"
 for m in sub-as-add xor-as-or sar-as-shr lt-as-le stack-arg-shift clobber-rbx misalign-stack; do
   d="$out/fault-$m"
   # The generator's +manyargs programs pass stack arguments to fixed-arity
-  # functions of more than six parameters, outside the slice (Bounds), so
-  # the slice check (which would call them out of slice) is off for this
-  # fault.
-  extra=""; [ "$m" = stack-arg-shift ] && extra="--features +manyargs --slice off"
+  # functions of more than six parameters (in the slice since stack
+  # parameters, #755).
+  extra=""; [ "$m" = stack-arg-shift ] && extra="--features +manyargs"
   dt run --seeds "$SEEDS" --cc "$fcc --fault=$m" --out "$d" $san $extra > "$d.log" 2>&1; rc=$?
   if [ "$rc" -eq 1 ] && summary "$d" "d['disagreements'] >= 1"; then
     pass "fault $m detected ($(field "$d" 'd["disagreements"]') of $nseeds seeds disagree)"

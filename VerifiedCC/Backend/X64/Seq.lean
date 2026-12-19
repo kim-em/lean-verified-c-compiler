@@ -169,6 +169,9 @@ structure SCtx extends FCtx where
   fns : List SymRef
   /-- The parameters of each block. -/
   params : IR.Label → List Mx.VReg
+  /-- The function's result class (`Mx.Func.rflt`; `true`: SSE, returned
+  in `%xmm0`). -/
+  rflt : Bool
 
 def kcond : Mx.Cond → CondCode
   | .e => .z | .ne => .nz | .l => .l | .le => .le | .g => .g | .ge => .ge
@@ -197,14 +200,6 @@ def SCtx.addr (c : SCtx) (a : Mx.Addr) : Code :=
   (if a.disp = 0 then []
    else if fits32 a.disp then [i64 (.lea (r64 .rcx) (atReg .rcx a.disp))]
    else ldImm .rdx (BitVec.ofInt 64 a.disp) ++ [i64 (.add (.reg (r64 .rcx)) (.reg (r64 .rdx)))])
-
-/-- `R :=` the `w`-bit value at `[rcx]`, zero-extended. -/
-def loadAt (w : Bits) (R : Reg64) : Code :=
-  match w with
-  | .b8 => [i64 (w := .W32) (.movzx (w' := .W8) (.reg (r32 R)) (.mem (atReg .rcx 0)))]
-  | .b16 => [i64 (w := .W32) (.movzx (w' := .W16) (.reg (r32 R)) (.mem (atReg .rcx 0)))]
-  | .b32 => [i64 (w := .W32) (.mov (.reg (r32 R)) (.mem (atReg .rcx 0)))]
-  | .b64 => [i64 (w := .W64) (.mov (.reg (r64 R)) (.mem (atReg .rcx 0)))]
 
 /-- `R :=` the operand, read at width `w` (a memory operand loads `w`
 bits, zero-extended; a register or immediate gives all 64 bits). Uses
@@ -297,13 +292,12 @@ result moves back by `movd`, which zero-extends a binary32 result, or
 `movq` (or is converted into a general register by `cvtts*2si`); a
 comparison's result comes from the flags, and `fneg` and a same-format
 `fcvt` use general registers only.
-`%xmm13`-`%xmm15` are the only vector registers emission writes, and
-none is live after its instruction's sequence; every SSE instruction has
-register operands only, so no SSE memory operand, and no alignment,
-arises. -/
-
-/-- An SSE instruction, at 64-bit address size. -/
-def isse (op : AvxOperation .W128) : Directive := .instr (.avx .W64 .W128 op)
+`%xmm13`-`%xmm15` are the only vector registers these sequences write,
+and none is live after its instruction's sequence; the others emission
+writes are the ABI's, `%xmm0`-`%xmm7`, just before a `call` (`sseMoves`)
+and `%xmm0` just before an epilogue (`SCtx.term`'s `ret`). Every SSE
+instruction has register operands only, so no SSE memory operand, and no
+alignment, arises. `isse` and `toX` are in `Frame.lean`. -/
 
 /-- The SSE scratch registers. -/
 def x13 : AvxReg .W128 := .xmm .mm13
@@ -314,9 +308,6 @@ def x15 : AvxReg .W128 := .xmm .mm15
 def fbits : C.FFmt → Bits
   | .f32 => .b32
   | .f64 => .b64
-
-/-- `x :=` all 64 bits of `R` (`movq`). -/
-def toX (x : AvxReg .W128) (R : Reg64) : Directive := isse (.movIn .W64 x (.reg (r64 R)))
 
 /-- `R :=` the low lane of `x` in format `f`, zero-extended (`movd`, `movq`). -/
 def ofX (f : C.FFmt) (R : Reg64) (x : AvxReg .W128) : Directive :=
@@ -467,8 +458,8 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .setcc w cc d a b =>
       c.ldOp w .rcx b ++ c.ldV .rax a ++ cmpCore w ++
       [i64 (w := .W8) (.setcc (kcond cc) (.reg (rw .W8 .rax)))] ++ zext .b8 .rax ++ c.stV d .rax
-  | .call f args ret => callSeq c.toFCtx (callLabel c.o c.fns f) args (Mx.Instr.retReg ret)
-  | .callInd f args ret => callIndSeq c.toFCtx f args (Mx.Instr.retReg ret)
+  | .call f args ret => callSeq c.toFCtx (callLabel c.o c.fns f) args ret
+  | .callInd f args ret => callIndSeq c.toFCtx f args ret
   | .fbin f op d a b => c.ldV .rcx b ++ c.ldV .rax a ++ fbinCore f op ++ c.stV d .rax
   | .fneg f d a => c.ldV .rax a ++ fnegCore f ++ c.stV d .rax
   | .fcvt f f' d a => c.ldV .rax a ++ fcvtCore f f' ++ c.stV d .rax
@@ -510,7 +501,7 @@ def SCtx.term (c : SCtx) (n : Nat) : Mx.Term → Code × Code
         [i64 (w := .W64) (.cmovcc (kcond (negCond cc)) (r64 .r11) (.reg (r64 .r10))),
          i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)],
        tr t n ++ tr f (n + 1))
-  | .ret v => ((match v with | some (_, v) => c.ldV .rax v | none => []) ++ epilogue c.toFCtx, [])
+  | .ret v => (retLd c.toFCtx c.rflt v ++ epilogue c.toFCtx, [])
   | .trap => ([i64 (w := .W64) .ud2], [])
 
 end VerifiedCC.Backend.X64

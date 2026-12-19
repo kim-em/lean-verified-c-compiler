@@ -113,13 +113,31 @@ theorem Spans.append : ∀ {pc : Int64} {a b : List (Kraken.Sized Directive)},
 /-- `d` has the registers of `s` except possibly `rs`. -/
 def RegsKeep (s d : MachineData) (rs : List Reg64) : Prop := ∀ r, r ∉ rs → d.regs.get64 r = s.regs.get64 r
 
+/-- The low 64 bits of vector register `r` (`%xmm`r's, where an SSE
+argument or result of up to 64 bits lies). -/
+def xlo (d : MachineData) (r : RegMm) : BitVec 64 := (d.zmms.get512 r).setWidth 64
+
+/-- `d` has the SSE argument registers of `s` (all of `%zmm0`-`%zmm7`,
+whose low 128 bits are `%xmm0`-`%xmm7`, `xmmRegs`). -/
+def ZKeep (s d : MachineData) : Prop := ∀ r ∈ xmmRegs, d.zmms.get512 r = s.zmms.get512 r
+
+theorem ZKeep.refl (s : MachineData) : ZKeep s s := fun _ _ => rfl
+
+theorem ZKeep.trans {s d e : MachineData} (h₁ : ZKeep s d) (h₂ : ZKeep d e) : ZKeep s e :=
+  fun r hr => (h₂ r hr).trans (h₁ r hr)
+
+/-- A state with `s`'s vector registers keeps them. -/
+theorem ZKeep.of_eq {s d : MachineData} (h : d.zmms = s.zmms) : ZKeep s d := fun r _ => by rw [h]
+
 /-- The effect of a sequence that computes in registers: memory and the
-direction flag unchanged, registers outside `rs` unchanged (flags and the
-vector registers arbitrary). -/
+direction flag unchanged, registers outside `rs` unchanged, and the SSE
+argument registers too (`ZKeep`; the flags and the other vector
+registers arbitrary: the floating cores use `%xmm13`-`%xmm15`). -/
 structure RegEffect (s d : MachineData) (rs : List Reg64) : Prop where
   regs : RegsKeep s d rs
   dmem : d.dmem = s.dmem
   df : d.df = s.df
+  zmms : ZKeep s d
 
 theorem RegsKeep.refl (s : MachineData) (rs : List Reg64) : RegsKeep s s rs := fun _ _ => rfl
 

@@ -2486,7 +2486,7 @@ arguments, and the same result class (for a variadic prototype,
 arguments are the ABI relation's, `AbiMatch`). `--foreign=get:1` against the
 units' `int get(void);` is refused, and so is `--foreign=get:0` against
 the contract `protoOf` gives `double get(void);` (`get:0:sse`; the
-intake refuses such a unit until PR S2b2): the contract describes another calling convention
+shipped intake refuses such a unit until floats S3 switches floats on): the contract describes another calling convention
 than the one the units' calls follow. PR C3 (docs/design/ABI-MATCH.md,
 section 10) removes the link model's arity gates (`LinkError.arity`,
 `noArity`), not this check. -/

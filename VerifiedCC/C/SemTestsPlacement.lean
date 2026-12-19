@@ -45,7 +45,7 @@ def ublk (size align : Nat) : Block :=
     born := 0, died := none, volatile := [] }
 
 def memOf (bs : List Block) : Mem :=
-  { blocks := fun b => bs[b]?, next := bs.length, clock := 1, vaSlots := fun _ _ => none,
+  { blocks := fun b => bs[b]?, next := bs.length, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false }
 
 /-! #### Two holes: a reveal cannot take the hole another block needs -/

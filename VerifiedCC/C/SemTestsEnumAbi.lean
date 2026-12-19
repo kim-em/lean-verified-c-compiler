@@ -342,7 +342,7 @@ value would be 8 bits wide. -/
 theorem retOut_enum_step (E : EnvSpec) {k : Cont} {m m₃ : Mem} {sn : Snapshot}
     (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) (hsn : m₃.SnapOK sn) :
     Step L2e E log (.ret (.int 7) k act1 [] m) (some (.retOut (some (.mk 32 7)) sn))
-        (.wait (recordEv [] (.retOut (some (.mk 32 7)) sn)) m₃) ∧
+        (.wait (recordEv [] (.retOut (some (.mk 32 7)) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) ∧
       ToAbi L2e.target (L2e.comps 0) (L2e.enums 0) m (.enum 0) (.int 7) m (.mk 8 7) :=
   ⟨.retOut (fun _ _ _ _ _ h => by cases h) (.val (.enum rfl rfl (.int (n := 4) rfl))) hcl hsn,
     .enum rfl rfl (.int (n := 1) rfl)⟩
@@ -359,7 +359,7 @@ where entry 1 is missing). -/
 theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ : Mem} {sn : Snapshot}
     (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) (hsn : m₃.SnapOK sn) :
     Step L2e E log (.ret (.int 7) k act1s [] m) (some (.retOut (some (.mk 32 7)) sn))
-        (.wait (recordEv [] (.retOut (some (.mk 32 7)) sn)) m₃) ∧
+        (.wait (recordEv [] (.retOut (some (.mk 32 7)) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) ∧
       (L2e.enums 0)[1]? = none ∧ ¬ Step L2e E log (.ret (.int 7) k act1s [] m) none .wrong := by
   have hr : ToAbiRet L2e (L2e.comps act1s.unit) (L2e.enums act1s.unit) m act1s.fn.type.ret.ty (.int 7) m
       (some (.mk 32 7)) := .val (.enum rfl rfl (.int (n := 4) rfl))
@@ -382,7 +382,7 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] h t knr)
     (hr : noAbiTy L2e.target fty.ret.ty = false)
-    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog log) [m₂.argView (.int 7)] m₂.sharedView) (hcl : m.ExposeClosure [.int 7] m₂) :
+    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog (m₂.histView log)) [m₂.argView (.int 7)] m₂.sharedView) (hcl : m.ExposeClosure [.int 7] m₂) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
       (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre
@@ -505,10 +505,10 @@ theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : M
     (hops : m.EnvOps E.imageArea ops m₁)
     (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L2e m' f 1 cbDecl cbBody)
     (huniq : ∀ m', CallInMem E.imageArea m ops m' →
-      ∀ u d body, CallInTarget L2e m' f u d body → u = 1 ∧ body = cbBody) (args : List AbiVal) (top : Nat) :
+      ∀ u d body, CallInTarget L2e m' f u d body → u = 1 ∧ body = cbBody) (args : List AbiVal) (lo top : Nat) :
     EnvViolation L2e E log stk m (.callInUncovered f ops) ∧
-      ¬ EnvViolation L2e E log stk m (.callIn f args ops top) ∧
-      ∀ s, ¬ Step L2e E log (.wait stk m) (some (.callIn f args ops top)) s := by
+      ¬ EnvViolation L2e E log stk m (.callIn f args ops lo top) ∧
+      ∀ s, ¬ Step L2e E log (.wait stk m) (some (.callIn f args ops lo top)) s := by
   have hnc : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L2e m' f u d body →
       DefCovered L2e.target (L2e.comps u) (L2e.enums u) d.type body = false := by
     intro m' hm' u d body h
@@ -519,7 +519,7 @@ theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : M
     rintro m' hm' (hn | ⟨u, d, body, h, hc, -⟩)
     · exact hn ⟨_, _, _, ht m' hm'⟩
     · rw [hnc m' hm' u d body h] at hc; cases hc
-  have hnv : ¬ EnvViolation L2e E log stk m (.callIn f args ops top) := by
+  have hnv : ¬ EnvViolation L2e E log stk m (.callIn f args ops lo top) := by
     rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
     · exact hns m (.inl rfl) h
     · exact hns m' (.inr h') h
@@ -1018,9 +1018,9 @@ theorem unpassable_args (m : Mem) (q : Ptr) (hq : ¬ m.LivePtr (m.norm q)) :
 no step to undefined behaviour: the definition is not covered
 (`DefCovered`, which `Step.callInUB` needs), so it is outside the domain,
 and its call in is `callInUncovered`. -/
-theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops top}
+theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops lo top}
     (hv : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body → EnumParams body) :
-    ¬ Step L E log (.wait stk m) (some (.callIn f args ops top)) .wrong := by
+    ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   intro h
   have key : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by

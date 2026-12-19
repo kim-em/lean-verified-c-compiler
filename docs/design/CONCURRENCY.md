@@ -1005,7 +1005,7 @@ environment, during the call, start a new thread whose first action, for a compi
   fresh: the environment chooses it, as it chooses addresses, and it
   appears in the trace;
 - on the new thread, the environment then calls in at the start
-  routine's address. This is the existing `Event.callIn fa args ops top`,
+  routine's address. This is the existing `Event.callIn fa args ops lo top`,
   now tagged with thread `t`. `CallInTarget` is unchanged: the start
   routine is a function whose address has escaped (it was passed to
   `thrd_create`, or handed to a foreign component). **Every callback is invoked through its API's
@@ -1924,7 +1924,7 @@ thread is started". So:
   into or just past a thread-local object that no unit declares (a function returning
   `&x` or `&x + 1` for its own `_Thread_local int x`, or either as an integer that the unit, or a contract on its behalf, converts back and uses, `docs/TRUST.md`) is outside the model, the
   environment's (`envBad`), an environment restriction (`errno` excepted,
-  by `tlsShare`) (a foreign `.tdata` initialiser's pointer to or just past a foreign private object is instead integer bytes with no provenance at startup and at each `spawn` (the bytes of the relocated in-memory template), as a foreign data pointer's are; a later load rebuilds them from the candidate blocks live and exposed then (`Mem.IntToPtr`), which need not include the original object, and an execution in which a unit uses one where its provenance is needed (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it), is outside the theorem by `docs/TRUST.md`'s premise, 6.2). So intake refuses a reference to any pinned-libc function whose result points into libc's own TLS, `__errno_location` excepted: the `<ctype.h>` macros' table accessors `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc` (an `isdigit(c)` macro expansion), `__h_errno_location`, `__res_state` (the `_res` macro) and `inet_ntoa`, and, whatever the arguments, `dlinfo` and `dl_iterate_phdr`, which can hand out such a pointer through an output or callback argument (`RTLD_DI_TLS_DATA`, `dlpi_tls_data`); the function forms (`(isdigit)(c)`) stay admitted where the call resolves, after preprocessing and elaboration, to the external libc function, their table access the library's (the checked unit never enables the header's extern inlines, `docs/DRIVER.md`; one that did, `(tolower)(c)` with `__USE_EXTERN_INLINES`, would reference the accessor and be refused). Intake also refuses a reference to any pinned-libc function whose result can point into storage the pinned glibc frees when the calling thread ends: `strerror`, `strerror_l`, `strsignal` and `dlerror` (a foreign component that hands a unit a pointer to one, or into its thread-owned result, is `envBad`, `docs/TRUST.md`): for an unknown error number, a real-time or unknown signal number or a formatted `dlerror` message the pinned glibc returns such a buffer (POSIX.1-2017 allows this for all four; C17 7.24.6.2p4 does not for `strerror`), so a use after a join would be `wrong`. The block is created with the bytes the slot holds at
+  by `tlsShare`) (a foreign `.tdata` initialiser's pointer to or just past a foreign private object is instead integer bytes with no provenance at startup and at each `spawn` (the bytes of the relocated in-memory template), as a foreign data pointer's are; a later load rebuilds them from the candidate blocks live and exposed then (`Mem.IntToPtr`), which need not include the original object, and an execution in which a unit's use of one has another outcome than C17 gives the original pointer (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it, or, once the block it normalises to has died, an equality or null test, a truth test, a conversion to an integer or passing or returning it; docs/C-SEMANTICS.md, `c17-154`), is outside the C17 guarantee by `docs/TRUST.md`'s premise, 6.2). So intake refuses a reference to any pinned-libc function whose result points into libc's own TLS, `__errno_location` excepted: the `<ctype.h>` macros' table accessors `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc` (an `isdigit(c)` macro expansion), `__h_errno_location`, `__res_state` (the `_res` macro) and `inet_ntoa`, and, whatever the arguments, `dlinfo` and `dl_iterate_phdr`, which can hand out such a pointer through an output or callback argument (`RTLD_DI_TLS_DATA`, `dlpi_tls_data`); the function forms (`(isdigit)(c)`) stay admitted where the call resolves, after preprocessing and elaboration, to the external libc function, their table access the library's (the checked unit never enables the header's extern inlines, `docs/DRIVER.md`; one that did, `(tolower)(c)` with `__USE_EXTERN_INLINES`, would reference the accessor and be refused). Intake also refuses a reference to any pinned-libc function whose result can point into storage the pinned glibc frees when the calling thread ends: `strerror`, `strerror_l`, `strsignal` and `dlerror` (a foreign component that hands a unit a pointer to one, or into its thread-owned result, is `envBad`, `docs/TRUST.md`): for an unknown error number, a real-time or unknown signal number or a formatted `dlerror` message the pinned glibc returns such a buffer (POSIX.1-2017 allows this for all four; C17 7.24.6.2p4 does not for `strerror`), so a use after a join would be `wrong`. The block is created with the bytes the slot holds at
   that point as the acting thread sees them, its own still-buffered
   writes included (sharing needs no drain), so a value the library wrote
   there before (an `ERANGE` from an earlier `strtol`) is what the
@@ -3545,8 +3545,8 @@ and after a failing relaxed one it races (5.1.2.4p11, p35).
 during the call (the arguments, the thread's own state and the
 bookkeeping); a contract that depends on the contents of shared memory
 reads them by a modelled access (an `EnvOp` read, race-checked and
-ordered like any other), since `Mem.envView` holds each location's
-modification-order tip, which a peer on TSO may not yet see
+ordered like any other), since the shared view it is given
+(`Mem.sharedView`) projects the current backing bytes of the shared objects wherever they have an integer value (`intByte`), which is not what a peer on TSO may read (its store buffers can hold other values)
 (5.1.2.4p23, p31; 7.1.4p5). The concurrent theorems enforce this by a
 hypothesis on the environment, `PreLocal`, beside `LibatomicOK`: each
 `Contract.pre` gives the same answer on two memories that differ only
@@ -3554,11 +3554,28 @@ in state another thread can change (the bytes of locations it can
 access, and the liveness and bookkeeping of blocks it can free or
 allocate). `AsmContract.pre` needs no such premise: no thread but the
 `asm` frame's own is live during the frame's lifetime (1.4, N7). The three Part B statements
-bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` sees
-`Mem.envView`, which already erases `extDefs` so that a contract cannot
-tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
-environment*). PR C3 erases `journal` in `envView` too, with the lemma
-`env_view_ignores_journal`. Otherwise a contract could distinguish two
+bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` and
+`Contract.allowed` see memory as the shared view (`Mem.sharedView`;
+`pre` takes the arguments as `Mem.argView` presents them, `allowed` the
+pending call's ABI arguments and the response event), which has no block identifiers, `extDefs`, `next`,
+`clock` or placement constraints (`docs/C-SEMANTICS.md`, *The shared
+view*). It does show some bookkeeping: the variadic records of shared
+areas (`SharedView.vaSlot`, the promoted type and unit of a slot, and
+`SharedView.vaLive`), so two memories with the same bytes can differ
+there, and a locality proof must account for those records. It must
+also hold the raw argument values fixed and compute each memory's
+`ArgView` separately (`Mem.argView`): a peer that ends an argument's
+allocation changes its projection (`PtrView.blocks`) without changing
+the argument, and a peer's revealing or sharing changes projections
+through unchanged bytes (a shared byte holding a fragment of a pointer
+to an unrevealed static gets a `SharedView.byte` value once a peer
+converts that static's address to an integer, 6.3.2.3p6), as does a
+peer's commitment of a pointer ambiguity (an unresolved pointer
+argument with two candidates projects to one block once a peer's use
+commits the choice, `Mem.norm` reading `ambChoice` and `ambRep`).
+`AsmContract.pre` sees `Mem.envView`, which erases only `extDefs`.
+PR C3 keeps `journal` out of both, with lemmas that each ignores it
+(`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two
 byte-identical memories by a silent load. The alternative is to change `Step`'s signature to return the
 accesses, which would touch every rule. Decision D6. The journal is a
 change to a shared definition (`Mem`), so it has its own small PR, C3,
@@ -3918,7 +3935,7 @@ Steps:
   memory it is given is `mem` overlaid with `t`'s buffer, newest entry
   winning: a load sees the thread's own buffered writes (forwarding).
   The step runs through the existing lifting's interpreter
-  (`Target/X64/Lift.lean`: `Out`, permissions checked, faults kept
+  (`Target/Lift.lean`: `Out`, permissions checked, faults kept
   apart from unsupported instructions, all choices quantified). It
   collects the write spans from the `require_write_access` hooks that
   Kraken's `MachineData.store` issues, in order, and reads the written
@@ -4289,7 +4306,8 @@ every data access goes through `MachineData.load`/`store`, which issue
 touching `dmem`; the `lock` flag is on `Instr.regular`; `xchg` and
 `mfence` are separate operations. So **the model is defined in this
 repository, over the unchanged fork** (D5):
-`VerifiedCCSpec/Target/X64/Tso.lean`, beside `Lift.lean` and `Open.lean`,
+`VerifiedCCSpec/Target/X64/Tso.lean`, beside `Open.lean`, over the
+target-neutral lifting `VerifiedCCSpec/Target/Lift.lean`,
 documented in `docs/TARGET-SEMANTICS.md`. This fits `lean-verified-asm`'s
 PLAN ("a concurrency model such as x86-TSO is out of scope" there), and
 PLAN.md's "built on the Kraken fork" is reworded to "built on the Kraken
@@ -4299,7 +4317,7 @@ The model's correctness rests on a **footprint theorem** about Kraken's
 step, **as the lifting interprets it**. The raw `Effects` tree does not
 preserve the mapping (`nonmem_load` and `nonmem_store` take a
 replacement `DataMem`); the lifting's `Out` interpreter
-(`Target/X64/Lift.lean`) ends those branches in a fault, so the theorem
+(`Target/Lift.lean`) ends those branches in a fault, so the theorem
 is stated over the `Out` outcomes, successful and failing, with
 `nonmem_*` terminal; the conclusions about final memory are for the
 successful ones; a failing one caused by a memory access identifies its
@@ -4433,8 +4451,8 @@ initial bytes on the target, in place of `ImageMem`'s
 `Open.addrNat` placement, which `Tso.MainTls` checks (6.2.4p4; a foreign
 thread-local's initial pointer to or just past a foreign private object is an
 integer of no provenance, as `ImageStart` makes a foreign data pointer,
-here and at every `spawn`, and an execution in which a unit uses one where its
-provenance is needed (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it) is outside the theorem, a premise of `docs/TRUST.md`), **the checked TLS template's
+here and at every `spawn`, and an execution in which a unit's use of one has another outcome
+than C17 gives the original pointer (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it, or, once the block it normalises to has died, an equality or null test; docs/C-SEMANTICS.md, `c17-154`) is outside the C17 guarantee by a premise of `docs/TRUST.md`; the refinement and no-stuck statements keep their meaning for the source model there, in which such a use is `wrong` or has another result, and the safe corollary still asks the source to be safe), **the checked TLS template's
 symbol-to-offset map** (`L.tlsTemplate`, kept in the state for every
 later `spawn`, 2.3), no histories (every location starts with its
 implicit initial entry, 3.2), empty race records and channels, and the
@@ -4763,7 +4781,13 @@ machines bind a child's TLS objects to one link-specific layout, and
 to PR C6, among them one that checks a foreign thread-local pointer's
 exact relocated address at a nonzero PIE bias, derived independently
 of the template under test, on both machines, at startup and in a
-child spawned after the parent overwrote its own instance.
+child spawned after the parent overwrote its own instance, and the
+regressions `docs/TRUST.md`'s premise on a foreign thread-local's
+initial pointer to or just past a foreign private object lists, among
+them, at startup and at a `spawn`, one that saves the pointer while an
+exposed neighbour that begins at its address lives and tests the saved
+copy against null after the neighbour has died
+(docs/C-SEMANTICS.md, `c17-154`).
 
 `E` is the thread-aware environment specification of 2.5. The
 sequential statements' `C.EnvSpec` lifts to it (`C.EnvSpec.toConc`,
