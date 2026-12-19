@@ -1776,7 +1776,7 @@ declaration is reached, so a loop body entered again (`while`, `do`,
 members than the initialised one take unspecified values (6.2.6.1p6,
 p7), not indeterminate ones, and zero is the value chosen, so a read of
 another member of an initialised union (`union u v = { .c = 1 }; v.i`)
-is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x`. <a id="c17-11"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. On main, that covers a first entry only. A backward `goto` within the block that reaches the declaration again does not end the object's lifetime (6.2.4p6), so C17 reads the previous value there (`struct S s = { again ? s.x + 1 : 41 };` reads 41 and stores 42), where the prefill would read 0 and store 1: a mismatch on defined input, not a refinement. The same holds for a first run after a jump past the declaration and a store into the object (`goto set; init: ; struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto init;` returns 42 in C17, 6.8p3, and 0 here). *Less defined than C17 (6.2.4p6, 6.8p3): kept out by* `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c). The PR 3 prefill change of docs/design/C17-PROFILE.md removes it, keeping determinate bytes on re-entry; it still zeroes bytes C17 leaves indeterminate there (6.2.4p6, 6.7.9p10), which this entry then also covers. <a id="c17-12"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost). An automatic object
+is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x` (the intake refuses a value that may read a subobject no earlier step stored, `Slice.selfReadAt?`, since a character one whose address is taken reads an unspecified value in C17, *Known imprecisions*). <a id="c17-11"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. On main, that covers a first entry only. A backward `goto` within the block that reaches the declaration again does not end the object's lifetime (6.2.4p6), so C17 reads the previous value there (`struct S s = { again ? s.x + 1 : 41 };` reads 41 and stores 42), where the prefill would read 0 and store 1: a mismatch on defined input, not a refinement. The same holds for a first run after a jump past the declaration and a store into the object (`goto set; init: ; struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto init;` returns 42 in C17, 6.8p3, and 0 here). *Less defined than C17 (6.2.4p6, 6.8p3): kept out by* `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c). The PR 3 prefill change of docs/design/C17-PROFILE.md removes it, keeping determinate bytes on re-entry; it still zeroes bytes C17 leaves indeterminate there (6.2.4p6, 6.7.9p10), which this entry then also covers. <a id="c17-12"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost). An automatic object
 of structure or union type (or an array of them) without an initialiser
 is outside the intake (`Slice.checkCompInit`). In the semantics,
 reaching its declaration runs the frontend's initialisation with no
@@ -5251,8 +5251,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   `lit_range_once`). A range of more than one element whose value reads
   an object (`[0 ... 1] = i`, since lean-c-frontend's decision 56) or
   has side effects the frontend holds in a `__range.N` temporary, and
-  such a literal has no start step (`Red.litStart` and
-  `Red.litStartAgg` require `¬ RangeTemp`; below). Two expressions written separately differ in their
+  such a literal, when a store that survives the overrides assigns the
+  temporary, has no start step (`Red.litStart` and `Red.litStartAgg`
+  require `¬ RangeTemp`, which looks at the surviving steps; below). Two expressions written separately differ in their
   source positions (`Expr.loc`: its byte offset in the preprocessed
   text tells apart two expansions of one macro), so only a range's
   stores share a value. The shared expression is compared as a term
@@ -11836,6 +11837,7 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Structures and unions (a non-character read, a `_Bool` one included, of padding or of a union's other-member bytes; a character read picks, outside a `register`-like object, `c17-146`) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
+| Known imprecisions (a value that may read a subobject of the object it initialises before any step stores it, which the zero prefill gives 0) | 6.7.9p23, 6.2.6.1p5, 6.3.2.1p2 | `slice.init-order` (`Slice.selfReadAt?`; tests/lean/IntakeTests.lean, the self-read guards) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
@@ -13911,7 +13913,21 @@ refusal.
   (an unspecified value, the array not being `register`-like), or `&s.x +
   32` before a `first()` that ends the execution (undefined): the
   semantics keeps only list order, the more defined side
-  ([c17-39](#c17-39)). <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318). The order is the frontend's steps', which is initialiser-list order
+  ([c17-39](#c17-39)). A value that may read a subobject of the object
+  no earlier step stored is another matter: the semantics fills the
+  object with zeros before its first step (`Step.initAgg`,
+  [c17-11](#c17-11)), so in `struct S { unsigned char a, b; } s = {1, 1 /
+  *(&s.b)};` the read of `s.b` gives 0 and the division is undefined in
+  every order, where C17 gives `s.b` an indeterminate value before its
+  initialisation, an unspecified one here (6.2.6.1p3-p5; 6.3.2.1p2 does
+  not apply, `&s.b` takes the address), which may be 1. *Less defined
+  than C17 (6.7.9p23, 6.2.6.1p5, 6.3.2.1p2): kept out by*
+  `slice.init-order` (`Slice.selfReadAt?`: a value naming the object
+  must read only subobjects earlier steps stored, by a constant path, or
+  write by one, and may not pass its address on; a value that reads
+  nothing, an address computation, is accepted, and a whole-object store,
+  which has no prefill, is not checked; tests/lean/IntakeTests.lean, the
+  self-read guards). <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318). The order is the frontend's steps', which is initialiser-list order
   (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
   each explicit step at its initialiser's place in the flattened list
   (an explicit `{}`, GNU and C23, and a string included), the elements
@@ -14291,25 +14307,39 @@ refusal.
   compiled unit are the same program.
 * **GNU range designators** (`[lo ... hi] = x`). Since lean-c-frontend's
   decision 56 (lean-c-frontend#318), a range of more than one element
-  whose value reads an object or has side effects is held in a
-  `__range.N` temporary: the range's first store assigns it and the
-  later ones read it, so the value is evaluated once, as GCC does. The
-  intake refuses such a declaration (`slice.range`, `Slice.checkLocal`
-  for the temporary, and `Slice.checkReplicated` for its reads when two
-  of the range's stores survive the overrides; tests/intake/reject/range.c,
-  range-read.c, range-read-member.c, range-seed.c). Any other range is
-  a store per element, each with the same value expression, which reads
-  no object and has no side effect, so every evaluation gives the same
-  value; a compound literal evaluates it once and holds it for each
-  element (`Red.litHold`). For a direct AST client that replicates a
-  value that reads an object in a declared object's stores (as the
-  frontend did before decision 56), the stores each evaluate it again,
-  in step order: a sibling store laid out between two of them (`struct P
-  a[2] = {[0 ... 1].x = i, [0].y = ++i};`, `a[0].y` between `a[0].x` and
-  `a[1].x`) is evaluated between the two reads, a result GCC's single
-  evaluation excludes, which can lead to undefined behaviour the program
-  does not have under GCC (`1 / (a[0].x == a[1].x)`). The intake
-  refuses that too (`slice.range`, `Slice.checkReplicated`): two stores
+  whose value reads an object or has side effects is held in
+  temporaries, one `__range.N` for each such scalar value of the range
+  (a braced range value `{n, m}` gets two): the range's first store of
+  each assigns it and the later ones read it, so the value is evaluated
+  at most once (not at all when overrides drop every store of the
+  range), as GCC does. The intake refuses such a declaration
+  (`slice.range`, `Slice.checkLocal` for each temporary, and
+  `Slice.checkReplicated` for their reads, once per initialiser, when
+  two of the range's stores survive the overrides;
+  tests/intake/reject/range.c, range-read.c, range-read-member.c,
+  range-seed.c). The pinned frontend mis-elaborates a range nested in a
+  range whose inner value is held in a temporary (`struct R r[2] = {[0
+  ... 1] = {.v = {[0 ... 1] = n}}};` reads a `__range.0` it does not
+  declare): the driver reports the frontend's well-typedness failure
+  before the slice check, and `Slice.check` alone gives `slice.range`.
+  Any other range is a store per element, each with the same value
+  expression, which reads no object and has no side effect; the intake
+  accepts the replicated stores only when every evaluation gives the
+  same value, which also excludes an integer-to-pointer conversion
+  (`[0 ... 1] = (int *)16`, refused by `Slice.checkReplicated`: each
+  evaluation takes the provenance exposed when it runs, 6.3.2.3p5) and
+  a floating value other than a constant (`Slice.Expr.floatValued`: each
+  evaluation of `0.0 / 0.0` may give its own NaN); a compound literal
+  evaluates it once and holds it for each element (`Red.litHold`). For a
+  direct AST client that replicates a value that reads an object in a
+  declared object's stores (as the frontend did before decision 56), the
+  stores each evaluate it again, in step order: with the steps `store
+  [0].x i`, `store [0].y ++i`, `store [1].x i` of `struct P a[2] = {[0
+  ... 1].x = i, [0].y = ++i};` (layout order) the increment comes between
+  the two reads, a result GCC's single evaluation excludes, which can
+  lead to undefined behaviour the program does not have under GCC (`1 /
+  (a[0].x == a[1].x)`). The intake refuses that too (`slice.range`,
+  `Slice.checkReplicated`): two stores
   of one initialiser whose values have the same byte offset in the
   preprocessed text (distinct expressions differ in it even where
   `#line` repeats a file, line and column, and two positions the
@@ -14317,7 +14347,8 @@ refusal.
   refused unless the value is built so that it can read no object and
   have no side effect (`Slice.Expr.readsNothing`: constants, addresses,
   the byte swap and bit counts, and operators over them; a syntactic
-  check, so `0 && i` is refused too). *Less defined than GNU C (C17
+  check, so `0 && i` is refused too) and is no floating value other
+  than a constant. *Less defined than GNU C (C17
   6.7.9p23 makes the initializer expressions' evaluations
   indeterminately sequenced, and 6.7.9p19 orders the initialisation in
   list order; the evaluate-once rule of `[lo ... hi]` is GNU's range

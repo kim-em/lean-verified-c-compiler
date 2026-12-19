@@ -780,7 +780,9 @@ layout order with one in any retained value, and an integer-to-pointer one with
 another retained value that may read an object or have a side effect, `checkInitOrder`, and a replicated GNU range value
 with one, `checkReplicated`, are refused; a static object's initializer
 is checked as its values, `checkStaticInit`). When it returns true, the
-value is fixed for the whole initialiser. -/
+value does not depend on when in the initialiser it is evaluated (a
+floating operation may still choose another NaN at each evaluation,
+`Expr.floatValued`). -/
 def Expr.readsNothing : Expr → Bool
   | .mk node _ _ _ => ExprNode.readsNothing node
 
@@ -1606,7 +1608,9 @@ a replicated value only when its evaluations cannot differ: when it
 reads no object and has no side effect (`Expr.readsNothing`, which also
 excludes a conversion between a pointer and an integer, since #440 PR
 3b: each evaluation of `(int *)((unsigned long)a + sizeof a)` may give
-its own provenance). -/
+its own provenance, so `[0 ... 1] = (int *)16` is refused too), and is
+not a floating value other than a constant (`Expr.floatValued`: each
+evaluation of `0.0 / 0.0` may give its own NaN). -/
 
 
 /-- A value of an initialiser that reads nothing (`Expr.readsNothing`).
@@ -1616,13 +1620,24 @@ no value is hoisted into a temporary before the object's stores), so the
 value is the one written. -/
 def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v
 
+/-- A value of a real or complex floating type other than a constant.
+Its evaluations may differ even when it reads nothing: an operation with
+a NaN result may give any NaN (`SemTestsFloat.zero_div_zero`), so the two
+stores of a replicated `[0 ... 1] = 0.0 / 0.0` may get different bits
+where one evaluation would give both the same. -/
+def Expr.floatValued : Expr → Bool
+  | .mk (.floatConst _) _ _ _ | .mk (.complexConst ..) _ _ _ => false
+  | .mk _ (.mk (.float _) _ _) _ _ | .mk _ (.mk (.complex _) _ _) _ _ => true
+  | _ => false
+
 /-- The first of two adjacent positions with the same offset. -/
 def adjacentOffset? : List SrcPos → Option SrcPos
   | a :: b :: rest => if a.offset == b.offset then some a else adjacentOffset? (b :: rest)
   | _ => none
 
 /-- The position of a value stored by two steps of one initialiser, when
-it reads an object or has a side effect (`Expr.initPure`): a GNU range
+it reads an object or has a side effect (`Expr.initPure`), or is a
+floating value other than a constant (`Expr.floatValued`): a GNU range
 designator's value, replicated without a temporary. A replicated value is
 the same expression at the same position (the frontend's elaboration of a
 range). Two values are taken to be one when their positions have the same
@@ -1638,7 +1653,7 @@ temporary (once per initialiser, however many ranges): telling a temporary from 
 that equal ones are adjacent. -/
 def replicatedAt? (steps : List InitStep) : Option SrcPos :=
   let ps := steps.filterMap fun
-    | .store _ v => if Expr.initPure v then none else some v.loc
+    | .store _ v => if Expr.initPure v && !Expr.floatValued v then none else some v.loc
     | _ => none
   adjacentOffset? (ps.mergeSort fun a b => decide (a.offset ≤ b.offset))
 
@@ -1804,6 +1819,67 @@ def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
   | some v => if vs.any (fun w => !Expr.initPure w && w.loc.offset != v.loc.offset) then some v.loc else none
   | none => none
 
+/-- The subobject of the local `x` that `e` designates by a constant
+path (`x`, a member of one, or an element at a literal index of an array
+one, `a[k]`), as an initialisation step's path. -/
+def Expr.selfPath? (x : String) : Expr → Option (List SubobjectStep)
+  | .mk (.var (.local y)) _ _ _ => if y == x then some [] else none
+  | .mk (.member e c i) _ _ _ => (Expr.selfPath? x e).map (· ++ [.member c i])
+  | .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay e _ _) _ _ _) (.mk (.intConst k) _ _ _) _ false) _ _ _) true) _ _ _ =>
+    if 0 ≤ k then (Expr.selfPath? x e).map (· ++ [.element k.toNat]) else none
+  | _ => none
+
+/-- Every use of the local `x` in `e` is a read of a subobject in
+`stored` by a constant path (`Expr.selfPath?`) or a write to one of its
+subobjects by a constant path, combined by conversions other than an
+lvalue one, arithmetic, comparisons, `!`, `&&`, `||`, `?:` and the comma
+operator; other uses (an address, a call, an increment) are not. A
+compound literal or statement expression, which the slice refuses
+(`slice.expr`), is not looked into. -/
+def Expr.selfUsesStored (x : String) (stored : List (List SubobjectStep)) : Expr → Bool
+  | e@(.mk n _ _ _) => !Expr.namesLocal x e || match n with
+    | .conv .lvalue a _ _ => match Expr.selfPath? x a with
+      | some p => stored.contains p
+      | none => false
+    | .conv _ a _ _ | .unary _ _ a | .logNot a => Expr.selfUsesStored x stored a
+    | .arith _ _ a b _ | .cmp _ _ a b _ | .logAnd a b | .logOr a b | .comma a b =>
+      Expr.selfUsesStored x stored a && Expr.selfUsesStored x stored b
+    | .cond c a b =>
+      Expr.selfUsesStored x stored c && Expr.selfUsesStored x stored a && Expr.selfUsesStored x stored b
+    | .assign l r => (!Expr.namesLocal x l || (Expr.selfPath? x l).isSome) && Expr.selfUsesStored x stored r
+    -- Counted as naming every object by `Expr.namesLocal`, and refused
+    -- anyway (`slice.expr`).
+    | .compoundLit .. | .stmtExpr .. => true
+    | _ => false
+
+/-- The position of a value of `x`'s initialiser that may read a
+subobject of `x` that no earlier store wrote. The semantics fills an
+automatic aggregate with zeros before its first step (`Step.initAgg`,
+docs/C-SEMANTICS.md `c17-11`), and the lowering does too, so such a read
+sees 0 where C17 gives the subobject an indeterminate value before its
+initialisation: in `struct S { unsigned char a, b; } s = {1, 1 / *(&s.b)};`
+the divisor is always 0 in the semantics, though C17 also allows the
+unspecified value 1 (6.2.6.1p3-p5, 6.3.2.1p2: `&s.b` takes the
+address), a defined execution, in whatever order the values are
+evaluated. A value that reads nothing (`Expr.initPure`: an address
+computation, `&s.x + 32`) reads no subobject; any other value naming
+`x` must use it only by reads of subobjects earlier steps stored, by a
+constant path, and writes (`Expr.selfUsesStored`): `int a[2] = {1, a[0]};`
+reads the `a[0]` the first step stored, and `{(a[1] = 9, 1), 2}` only
+writes. A value that passes `x`'s address on (`{1, f(&s.b)}`) or reads it
+otherwise is refused, conservatively, also for an array of scalars, which
+gets no prefill (`Step.initS`): the read sees an indeterminate value
+there, whose rules (`c17-147`) the intake does not rely on. A
+whole-object store (`C.wholeInit`: a scalar's initialiser, or one
+structure value) is not checked: `Step.initS` takes it without a
+prefill, so `int x = again ? x + 1 : 41;` reads the object as it is. -/
+def selfReadAt? (x : String) : List (List SubobjectStep) → List InitStep → Option SrcPos
+  | _, [] => none
+  | stored, .store path v :: rest =>
+    if Expr.initPure v || Expr.selfUsesStored x stored v then selfReadAt? x (path.toList :: stored) rest
+    else some v.loc
+  | stored, _ :: rest => selfReadAt? x stored rest
+
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
 (lean-c-frontend#166, since lean-c-frontend 63fa194), which the semantics
@@ -1847,7 +1923,7 @@ conservatively: the pinned frontend's place for those (right after the
 explicit step before them in layout, or first when none is, as for
 `a[0]` in `{[1] = a[0]}`) gives GCC's result in both, but the
 intake does not rely on it. An out-of-order list whose values read
-nothing is accepted: its values are fixed for the whole initialiser; so is
+nothing is accepted: its values do not depend on the order; so is
 `int a[4] = {f()};`, whose zero steps no value can reach. A value at a
 position the frontend made up (offset 0) after a source one is refused
 too, as a precaution. Admitting more means the semantics adopting GCC's
@@ -1857,6 +1933,10 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   match intToPtrSiblingAt? steps.toList with
   | some pos => reject "slice.init-order" pos
       "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and the semantics takes list order"
+  | none =>
+  match (if C.wholeInit steps then none else selfReadAt? x [] steps.toList) with
+  | some pos => reject "slice.init-order" pos
+      "an initialiser may read a subobject of the object it initialises that no earlier initialiser stored: the semantics fills the object with zeros first, where C17 gives that subobject an indeterminate value"
   | none =>
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
