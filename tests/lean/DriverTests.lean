@@ -1463,6 +1463,10 @@ theorem bool_init_idents : True := by
   -- declared with `typeof`, is refused.
   run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nint x = (B)(a - 1);") (some [(3, 10)])
   run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = (C)(a - 1);") (some [(4, 10)])
+  -- Nested inside an ordinary integer initialiser too (C17 6.5.6p8: the
+  -- folded `a + 100` is undefined).
+  run_tac expectEq (boolInitCols "int a[2];\nint x = 1 + (_Bool)(a + 100);") (some [(2, 14)])
+  run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);") (some [(4, 14)])
   run_tac expectEq (boolInitCols "typedef int T;\nint a[2];\nint f(void) { typedef _Bool T; static int x = (T)(a - 1); return x; }") (some [(3, 48)])
   run_tac expectEq (boolInitCols "typedef __typeof__(1) I;\nint x = (I)1;") (some [(2, 10)])
   -- A `_Bool` object's initialiser still allows no identifier.
