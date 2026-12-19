@@ -406,7 +406,9 @@ Requirements:
   level, may depend on the bytes of shared memory when control passes to
   it, not only on the trace: `strlen`'s result, or a reference-count
   decrement that frees at zero. Unshared memory stays invisible to
-  contracts, so the compiler keeps its freedom over it.
+  contracts, so the compiler keeps its freedom over it, as far as the
+  shared bytes do not depend on it (a fragment of a revealed pointer to
+  unshared storage, *Memory-aware contracts* in milestone 14).
   The goal is one contract format shared with the frontend
   interpreter's libc model; unifying the two is follow-up work (a
   cross-repository proposal, `docs/C-SEMANTICS.md`). Milestone 14
@@ -1562,7 +1564,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer trusts the resolved helpers to perform exactly the stores the model has, whichever trace option it takes, and either excludes such compiler-introduced helper calls from the trace it exports or restricts the trace guarantees it exports.
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
-      onto the live shared blocks. The slice is split by owner: #237
+      onto the live shared blocks with revealed addresses (the view is
+      keyed by address, so a shared block with no address, which an
+      arbitrary `MInv` entry memory can hold, has no entry; #239's
+      migration of `CallEntry` and `CallSpec` uses the same domain). The slice is split by owner: #237
       gives `Contract.pre`, `Contract.allowed` and `EnvSpec.topLevel` the
       shared view, with the arguments' presentation, through C, `Lc` and
       `Cfg`; #699 holds what #237 defers (the second view below,
@@ -1574,7 +1579,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       source block identifiers, so it is invariant under renaming
       blocks: a contract cannot tell whether an earlier private
       allocation was removed, which keeps the compiler's freedom to
-      remove allocations. Pointer arguments (`List Val`) also carry block
+      remove allocations, provided the removal preserves the projection
+      itself, definedness and byte values included (a shared byte holding
+      one fragment of a revealed pointer to a live private object has a
+      concrete value, `intByte`, that becomes masked if the pointee is
+      erased; C17 6.2.6.1p4, 6.5p7 let a character copy put it there). Pointer arguments (`List Val`) also carry block
       identifiers, as do pointer fragments in the bytes of a by-value
       `struct` or `union` argument (`Val.agg`), so they are normalised
       the same way, fragments included, after the argument's padding
@@ -1844,7 +1853,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       concrete foreign provenance of the caller's pointer (C17 6.5.6p8,
       6.5.9p6) stays a caller obligation wherever an exported guarantee
       needs it. The view includes
-      every live shared block: objects shared at startup (an exported
+      every live shared block with a revealed address: objects shared at startup (an exported
       `int ready = 1`, `ExportReach`), unit storage shared by an earlier
       return, and announced foreign blocks. Foreign storage the model
       does not otherwise have is visible only once announced. Today a
@@ -2604,16 +2613,21 @@ frontend, report it to `lean-c-frontend` as an issue.
         rejects bound units with a block for which `asmMemory` holds
         (the only kind `asmRespOK` lets call back,
         `docs/design/IMAGE-CHECK.md`, section 4);
-      - intake and verified lowering of tagged scalar pointer–integer
-        conversions (`lean_box`, `lean_unbox`, `lean_is_scalar` in
-        `lean.h`; even a minimal EmitC module initialiser calls
-        `lean_box(0)`, and `Slice.checkConv` rejects both directions),
-        for the small emitted-C fixture and the milestone 12 bootstrap,
-        and of `LEAN_SCALAR_PTR_LITERAL` payload words in static
-        constructor objects (arbitrary scalar bytes in pointer slots,
-        untagged ones included, as in `Driver.ToolArgs.cppTable`'s
-        `LEAN_SCALAR_PTR_LITERAL(2, 1, 1, 0, 0, 0, 0, 0)`, which
-        `Slice.checkStaticInit` refuses today) for the bootstrap;
+      - tagged scalar pointer–integer conversions (`lean_box`,
+        `lean_unbox`, `lean_is_scalar` in `lean.h`; even a minimal EmitC
+        module initialiser calls `lean_box(0)`): their intake and
+        lowering landed in #671 (`Slice.checkConv`, both directions, and
+        `Slice.checkStaticInit` for integer-to-pointer casts in static
+        initialisers, `tests/intake/accept/ptr-int.c`), so what remains is
+        the unmodified-header tagged-scalar fixture, for the small
+        emitted-C fixture and the milestone 12 bootstrap; a generated
+        static constructor object with `LEAN_SCALAR_PTR_LITERAL` payload
+        words (`Driver.ToolArgs.cppTable`'s
+        `LEAN_SCALAR_PTR_LITERAL(2, 1, 1, 0, 0, 0, 0, 0)`) still meets
+        `Slice.checkGlobal`'s flexible-array initialiser guard (its
+        elements fill `lean_ctor_object.m_objs`), the static
+        flexible-array prerequisite below, and stays a regression case
+        for the payload bytes;
       - declarations without a prototype in the intake, with foreign
         signatures from this milestone's runtime entry prototype table
         (*Lean's emitted C*), static flexible-array initialisers, and
