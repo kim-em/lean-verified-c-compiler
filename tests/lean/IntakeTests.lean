@@ -1405,6 +1405,63 @@ theorem names_ident_accepted : namesOf (unit #[fnSym "_f9", fnSym "g__vcc"]) = [
 #guard (elab? "int _GLOBAL_OFFSET_TABLE_(void) { return 0; }").map namesOf == some ["names.symbol"]
 #guard (elab? "int g; int f(void) { return g; }").map namesOf == some []
 
+-- A block-scope static object (`Names.blockStatic`): no linkage, a
+-- definition, one block-scope `static` declaration, its symbol its
+-- identifier, `.` and a decimal number, its identifier not `str`. Its
+-- symbol is taken, as an object and as an address in an initialiser.
+private def blockDecl (scope : DeclScope := .block) (storage : DeclStorage := .static) : DeclLoc :=
+  { loc := at_ "t.c", scope, status := .definition, storage }
+private def bstat (name sym : String) (linkage : Linkage := .none) (status : DefStatus := .definition)
+    (decls : Array DeclLoc := #[blockDecl]) : GlobalVar :=
+  let g := mkGlob sym intQ status (some { typed := .zero, flat := #[.zeros 4] })
+  { g with name := name, linkage := linkage, declLocs := decls }
+private def addrOf (sym : String) : GlobalVar :=
+  let g := mkGlob "p.9" intQ .definition (some { typed := .zero, flat := #[.addr sym 0] })
+  { g with name := "p", linkage := Linkage.none, declLocs := #[blockDecl] }
+theorem names_block_static_accepted :
+    [namesOf (unitG #[bstat "x" "x.0"] #[]), namesOf (unitG #[bstat "next" "next.123"] #[]),
+      namesOf (unitG #[bstat "x" "x.0", addrOf "x.0"] #[]), namesOf (unitG #[bstat "str0" "str0.0"] #[]),
+      namesOf (unitG #[bstat "st" "st.1"] #[]), namesOf (unitG #[bstat "x" "x.00"] #[])] =
+      List.replicate 6 [] := by
+  decide +kernel
+theorem names_block_static_rejected :
+    [namesOf (unitG #[bstat "str" "str.0"] #[]),
+      namesOf (unitG #[bstat "x" "y.0"] #[]),
+      namesOf (unitG #[bstat "x" "x."] #[]),
+      namesOf (unitG #[bstat "x" "x.0a"] #[]),
+      namesOf (unitG #[bstat "x" "x.0.1"] #[]),
+      namesOf (unitG #[bstat ".L" ".L.0"] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .internal] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .external] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .none .tentative] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .none .definition #[]] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl .file]] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl .block .none]] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl, blockDecl]] #[]),
+      namesOf (unitG #[bstat "_GLOBAL_OFFSET_TABLE_" "_GLOBAL_OFFSET_TABLE_.0"] #[]),
+      namesOf (unitG #[bstat "__vcc_x" "__vcc_x.0"] #[]),
+      namesOf (unitG #[bstat "x" "x.s0"] #[]),
+      namesOf (unitG #[bstat "x" "x-0"] #[])] =
+      List.replicate 17 ["names.symbol"] := by
+  decide +kernel
+-- The address of a dotted name that is no block-scope static's is
+-- refused; a static's symbol on two entities (two objects, or an object
+-- and a function) is refused as not distinct.
+theorem names_block_static_addr_rejected :
+    (namesOf (unitG #[addrOf "x.0"] #[]), namesOf (unitG #[bstat "x" "x.0", bstat "x" "x.0"] #[]),
+      namesOf (unitG #[bstat "x" "x.0"] #[fnSym "x.0"])) =
+      (["names.symbol"], ["names.distinct"], ["names.distinct"]) := by
+  decide +kernel
+#guard (elab? "int f(void) { static int n = 1; return n++; }").map namesOf == some []
+#guard (elab? "int f(void) { static int a; static int *p = &a; return *p; } int g(void) { static int a; return a; }").map namesOf == some []
+#guard (elab? "int f(void) { static int str; return str; }").map namesOf == some ["names.symbol"]
+#guard (elab? "static int str; int f(void) { return str; }").map namesOf == some []
+#guard (elab? "int f(void) { static int next = 1; return next; } int g(void) { static int next = 2; return next; }").map
+  (fun p => p.globals.toList.map (·.symbol)) == some ["next.0", "next.1"]
+#guard (elab? "int g __asm__(\"x.0\"); int f(void) { return g; }").map namesOf == some ["names.symbol"]
+#guard (elab? "static int g __asm__(\"x.0\"); int f(void) { return g; }").map namesOf == some ["names.symbol"]
+#guard (elab? "int *p = (int[]){1, 2}; int f(void) { return p[1]; }").map namesOf == some ["names.symbol", "names.symbol"]
+
 -- Objects of 2 ^ 62 bytes or more, by type or by initialiser.
 theorem bounds_size_rejected : boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62))] #[]) = ["bounds.size"] := by
   decide +kernel

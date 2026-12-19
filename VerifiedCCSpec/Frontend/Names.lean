@@ -9,9 +9,9 @@ import VerifiedCCSpec.C.Program
 # `Names`: the first slice's symbol names
 
 The symbol names the assembler and the link model take (docs/TRUST.md,
-*Implementation limits*). Every symbol of the unit is an ASCII C
-identifier that is not reserved, and the unit's global symbols are
-distinct:
+*Totality's domain*). Every symbol of the unit is an ASCII C identifier
+that is not reserved, or a block-scope static object's `name.N`
+(`blockStatic`), and the unit's global symbols are distinct:
 
 * **identifiers.** Every symbol the unit defines or uses (an object it
   defines, or declares and uses; a function it defines, or declares and
@@ -22,7 +22,14 @@ distinct:
   restricts only those labels and identifiers outside the basic character
   set (universal character names): it excludes the assembler's local
   labels (`.L…`), section names (`.text`, …), quoted names, and the `.`
-  of the compiler's unit-qualified labels (`tag.name`, LINKING.md);
+  of the compiler's unit-qualified labels (`tag.name`, LINKING.md). The
+  one exception is a **block-scope static object** (C17 6.2.4p3, no
+  linkage, 6.2.2p6), which the frontend lifts to a global named
+  `name.N`, its C identifier, `.` and a decimal number unique in the
+  unit (`blockStatic`): its label is `tag.name.N`, apart from every other
+  label (`docs/TRUST.md`, *Totality's domain*). Its identifier is not
+  `str`, whose label `tag.str.N`, of a unit whose tag ends in `.`, would
+  be a string literal's (`tag..str.N`) of the unit whose tag lacks it;
 * **not reserved.** No such symbol is `_GLOBAL_OFFSET_TABLE_` (the
   assembler's name of the GOT) or starts with `__vcc_` (the compiler's
   own labels). Both are identifiers C17 7.1.3 reserves: they begin with
@@ -72,6 +79,39 @@ def reservedPrefix : String := "__vcc_"
 def nameOk (s : String) : Bool :=
   isIdent s && !reservedNames.contains s && !s.startsWith reservedPrefix
 
+/-- Whether `sym` is `name`, `.` and a nonempty decimal number. -/
+def numbered (name sym : String) : Bool :=
+  let n := name.toList
+  let s := sym.toList
+  s.take n.length == n &&
+    match s.drop n.length with
+    | '.' :: ds => !ds.isEmpty && ds.all Char.isDigit
+    | _ => false
+
+/-- The identifier no block-scope static may have: its label would be a
+string literal's in a unit whose tag is one `.` shorter. -/
+def literalBase : String := "str"
+
+/-- A **block-scope static object** as the frontend lifts it: no linkage,
+a definition, one declaration, at block scope with `static`; its symbol is its C
+identifier (a symbol name of the slice, not `str`), `.` and a decimal
+number. -/
+def blockStatic (g : GlobalVar) : Bool :=
+  g.linkage == .none && g.status == .definition &&
+    (match g.declLocs.toList with
+     | [d] => d.scope == .block && d.storage == .static
+     | _ => false) &&
+    nameOk g.name && g.name != literalBase && numbered g.name g.symbol
+
+/-- The symbols of the unit's block-scope static objects. -/
+def staticSyms (p : Program) : List String :=
+  (p.globals.toList.filter blockStatic).map (·.symbol)
+
+/-- A symbol `Names` takes: a symbol name of the slice, or a block-scope
+static object's. -/
+def symOk (p : Program) (s : String) : Bool :=
+  nameOk s || (staticSyms p).contains s
+
 /-- The objects the unit defines, or declares and uses (`Lower.unit`'s). -/
 def keptGlobals (p : Program) : List GlobalVar :=
   p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol
@@ -99,12 +139,12 @@ def names (p : Program) : List (String × SrcPos) :=
 def allSyms (p : Program) : List String :=
   p.globals.toList.map (·.symbol) ++ p.functions.toList.map (·.symbol)
 
-/-- Every symbol name that breaks `Names`, and a rejection if two of the
-unit's objects and functions share a symbol. -/
+/-- Every symbol name that breaks `Names` (`symOk`), and a rejection if two
+of the unit's objects and functions share a symbol. -/
 def check (p : Program) : Array Rejection :=
-  ((names p).filter (fun x => !nameOk x.1)).toArray.map (fun (s, loc) =>
+  ((names p).filter (fun x => !symOk p x.1)).toArray.map (fun (s, loc) =>
     { id := "names.symbol", loc := some loc,
-      message := s!"the symbol '{s}' is not an identifier the slice takes (ASCII letters, digits and '_', not starting with a digit; not '_GLOBAL_OFFSET_TABLE_' or '__vcc_…', reserved, C17 7.1.3)" }) ++
+      message := s!"the symbol '{s}' is not an identifier the slice takes (ASCII letters, digits and '_', not starting with a digit; not '_GLOBAL_OFFSET_TABLE_' or '__vcc_…', reserved, C17 7.1.3; or a block-scope static's 'name.N', not named 'str')" }) ++
   (if (allSyms p).Nodup then #[] else
     #[{ id := "names.distinct", loc := none,
         message := "two objects or functions of the unit have the same symbol" }])
@@ -114,8 +154,9 @@ end VerifiedCC.Frontend.Names
 namespace VerifiedCC.Frontend
 
 /-- **`Names`**, the first slice's symbol names as a source predicate:
-every symbol of the unit is an ASCII identifier that is not reserved, and
-the unit's objects and functions have distinct symbols. -/
+every symbol of the unit is an ASCII identifier that is not reserved, or
+a block-scope static object's `name.N` (`Names.blockStatic`), and the
+unit's objects and functions have distinct symbols. -/
 def Names (p : LeanCFrontend.Ast.Program) : Prop := (Names.check p).isEmpty = true
 
 instance (p : LeanCFrontend.Ast.Program) : Decidable (Names p) := inferInstanceAs (Decidable (_ = true))

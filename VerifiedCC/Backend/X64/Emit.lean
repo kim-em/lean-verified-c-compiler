@@ -533,16 +533,21 @@ registers and sixteen in the outgoing argument area (`stackArgs`,
 `outArea`). -/
 def maxArgs : Nat := argRegs.length + outArea / 8
 
-/-- A call passes at most `maxArgs` arguments. The check is on the count
-only: a call of one of the unit's own functions passing more arguments
-than it has parameters (at most six) goes wrong in `Mx`
-(`Mx.Step.callBad`), so emission's proof, whose simulation ends at a
-wrong source state, needs nothing of it after the call, though such a call in a function
-with no outgoing area (`Frame.callsOut` is false) would store its stack
-arguments over the frame; a caller of the raw API is to exclude it, as
-lowering does (`Bounds`, `Typed.callArity`). -/
+/-- A call passes at most `maxArgs` arguments, none of them and not its
+result of class SSE (`Mx.Arg.flt`, the result's class: emission passes
+everything in the INTEGER registers and the outgoing stack slots until
+#692's S2b2b passes SSE arguments in `%xmm0`-`%xmm7` and an SSE result
+in `%xmm0`). The count check is on the count only: a call of one of the
+unit's own functions passing more arguments than it has parameters (at
+most six) goes wrong in `Mx` (`Mx.Step.callBad`), so emission's proof,
+whose simulation ends at a wrong source state, needs nothing of it after
+the call, though such a call in a function with no outgoing area
+(`Frame.callsOut` is false) would store its stack arguments over the
+frame; a caller of the raw API is to exclude it, as lowering does
+(`Bounds`, `Typed.callArity`). -/
 def callArgsOk : Mx.Instr → Bool
-  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ maxArgs)
+  | .call _ args ret | .callInd _ args ret =>
+      decide (args.length ≤ maxArgs) && args.all (!·.flt) && ret.all (!·.2.1)
   | _ => true
 
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
@@ -550,7 +555,8 @@ def callArgsOk : Mx.Instr → Bool
 parameters (the argument registers; the source's `Bounds`), returns
 values of its result width and calls only internal functions it defines,
 every directive of the model is placeable (`dirPlaceable`), every call
-passes at most `maxArgs` (22) arguments (`callArgsOk`; `Bounds` bounds every
+passes at most `maxArgs` (22) arguments, none of class SSE and with no
+result of class SSE (`callArgsOk`; `Bounds` bounds every
 non-variadic call, `Slice.checkVaArgs` and `Typed.callArity` the variadic ones),
 every direct call of an external function the unit does not define has
 its declaration's widths, or, for a variadic declaration, starts with
@@ -560,11 +566,9 @@ keeps the declarations the unit uses, and `Bounds.check` bounds each)
 and no
 floating type (emission passes everything in the INTEGER registers and
 the outgoing stack slots, so
-a call of a floating external function would break the ABI; `Mx.Func.Ok`'s
-`sigNoFlt` is the same for a defined function), every
+a call of a floating external function would break the ABI), every
 defined object's alignment is a power of two (`globalAlignOk`), and no defined function has a
-floating type in its signature (as `Mx.Func.Ok`'s `sigNoFlt`, checked
-again here so that `emit` refuses such a unit on its own). Each
+floating type in its signature (for the same reason). Each
 failure is an internal error. `Emit.total` and `Emit.total'` take
 `unitChecks` as a premise; `Main.total_intake` proves it of the
 compiled units (`unitChecks_of_lower`). -/

@@ -49,7 +49,7 @@ def Instr.defs : Instr → List VReg
   | .fsetcc _ _ d _ _ | .ftest _ d _ => [d]
   | .store .. => []
   | .div _ _ q r _ _ => q.toList ++ r.toList
-  | .call _ _ ret | .callInd _ _ ret => (ret.bind (·.2)).toList
+  | .call _ _ ret | .callInd _ _ ret => (ret.bind (·.2.2)).toList
 
 /-- A full-width register copy `d := s`: afterwards `d` and `s` hold the
 same value, so they need not differ (Chaitin's copy rule). -/

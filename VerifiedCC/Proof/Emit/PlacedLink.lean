@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimEnv
 import VerifiedCC.Proof.Emit.DataLink
+import VerifiedCC.Proof.Emit.Total
 
 /-!
 # Where the link puts the emitted code (`placed_ctxOf`)
@@ -1115,6 +1116,21 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   topLe := Nat.le_of_lt hld.link.loaded.top
   sym := sym_of (s₀ := s₀) he hl
   valid u un f hu hf := hal un (List.mem_of_getElem? hu) f hf
+  intSig u un f hu hf := by
+    obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
+    have h := emit_unitChecks heo
+    simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
+    have h' := h.2 f hf
+    refine ⟨?_, ?_⟩
+    · simpa [Mx.Func.pflt] using h'.1
+    · cases hr : f.sig.ret with
+      | none => simp [Mx.Func.rflt, hr]
+      | some t => simpa [Mx.Func.rflt, hr] using h'.2
+  intCalls u un f hu hf lb hlb i hi := by
+    obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
+    have h := emit_unitChecks heo
+    simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
+    exact h.1.1.1.1.2 f hf lb hlb i hi
 
 /-! ## `EnvAgree` -/
 

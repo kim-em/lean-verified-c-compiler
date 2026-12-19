@@ -531,18 +531,14 @@ the target of its simulation).
   show every IR node has a signature in `Sigs.all`, `coverage` that every table
   signature has a baseline rule whose pattern covers it with no side
   condition (`sideFree`: the unconditional fallback), and
-  `fixed_coverage` that every fixed signature has a fixed rule. The
-  refused signatures have no lowering: `refuses_iff` shows a signature
-  is tagged refused exactly when `Sigs.refused` lists it, and the
-  `fltFree_*` lemmas tie that tag to `funcFltFree`, the executable
-  check the pipeline runs before selection (`checkLinearised`, through
-  `ShapeExtra.check` and `FuncExtra.check`; `FuncExtra.fltFree` is its
-  proof field). That check rejects more than the refused signatures:
-  every floating operation (a table signature with a baseline rule,
-  whose floating `Mx` instructions emission takes; S3 of #692 lifts
-  this), and a call returning an integer
-  with a floating parameter, which has a fixed signature, so the
-  refused list does not enumerate every floating rejection.
+  `fixed_coverage` that every fixed signature has a fixed rule. Every
+  signature is lowered (the refused ones are gone since S2b2a of #692).
+  The `fltFree_*` lemmas tie the floating operations' table signatures
+  and the floating types a node records to `funcFltFree`, the
+  executable check the pipeline runs before selection
+  (`checkLinearised`, through `ShapeExtra.check` and
+  `FuncExtra.check`; `FuncExtra.fltFree` is its proof field), which S3
+  of #692 lifts.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
@@ -563,10 +559,15 @@ the target of its simulation).
   section 9), which emission takes (`SCtx.instr`, proved in
   `Proof/Emit/SeqFlt.lean`); a floating constant is the exception, an
   immediate of its bits with no instruction.
-  Calls returning a floating value and floating returns have refused
-  signatures (`Rules.Sigs.refused`), which selection does not lower.
+  Calls and returns at a floating type are fixed signatures: a floating
+  argument or result is recorded as SSE (`Mx.Arg.flt`, the call's
+  result class), and a return's class is the function's result type's.
   The pipeline refuses all of them before selection
-  (`FuncExtra.fltFree`).
+  (`FuncExtra.fltFree`). Until S2b2b of #692, emission refuses them
+  too: a call with a floating argument or result (`callArgsOk`), and a
+  function whose own signature has a floating parameter or result
+  (`unitChecks`' signature check). S2b2b passes floating arguments in
+  `%xmm0`-`%xmm7` and a floating result in `%xmm0`.
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
   holding 64-bit values, the same events and environment rules
@@ -1004,8 +1005,7 @@ first PR and agreed with lane G before its proof starts.
   theorems are stated per back end, and the chain above `Cfg` is shared.
 * **Later language slices.** Floating values (the IR already has
   `Sty.flt`, binary32 and binary64; selection lowers the floating
-  operations and has refused signatures for calls returning a floating
-  value and floating returns, `Rules.Sigs.refused`, and the pipeline's
+  operations, calls and returns, and the pipeline's
   check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
   with the shared classifier, variadic definitions and incoming stack

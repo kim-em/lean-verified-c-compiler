@@ -88,7 +88,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
     | @callExt _ f args ret is _ _ _ h0 h1 =>
       have habi := regs_args hrun
       have := Step.callExt (P := P.map (renU S)) (FL := FL) (O := .below FL) (a := a') (args := args.map (Arg.rename (S a.fn)))
-        (ret := ret.map fun p => (p.1, p.2.map (S a.fn))) (is := is.map (Mx.Instr.rename (S a.fn)))
+        (ret := ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn))) (is := is.map (Mx.Instr.rename (S a.fn)))
         (t := term.rename (S a.fn)) (stk := stk') (m := m) h0 (by rw [findDirect_renU, hrun.same.unit, h1]; rfl)
       rw [habi] at this
       exact ⟨_, this⟩
@@ -112,7 +112,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
       have habi := regs_argsInd hrun
       have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
       have := Step.callIndExt (P := P.map (renU S)) (FL := FL) (O := .below FL) (a := a') (g := S a.fn g)
-        (args := args.map (Arg.rename (S a.fn))) (ret := ret.map fun p => (p.1, p.2.map (S a.fn)))
+        (args := args.map (Arg.rename (S a.fn))) (ret := ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn)))
         (is := is.map (Mx.Instr.rename (S a.fn))) (t := term.rename (S a.fn)) (stk := stk') (m := m)
         (by rw [symAt_renU, hg]; exact h0) (by rw [findDef_renU, h1]; rfl) h2 (by rw [declFits_renU]; exact h3)
       rw [habi] at this
@@ -146,7 +146,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
       | cons hf hstk' =>
         cases hf with
         | internal hs =>
-          rw [← retVal_eq hrun] at h2
+          rw [show a.fn.rflt = a'.fn.rflt by simp [Mx.Func.rflt, hrun.same.sig], ← retVal_eq hrun] at h2
           obtain ⟨ρ', h2'⟩ := resultIn_fwd hs h2
           exact ⟨_, Step.retInt (by rw [hrun.same.sp, hrun.same.base]; exact h1) h2'⟩
     | @retOut _ v _ _ m' sn h0 h1 h2 h3 =>
@@ -155,7 +155,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
         (fun hv => by rw [hrun.same.sig]; exact h1 (by cases v <;> simp_all))
         (by rw [hrun.same.sp, hrun.same.base]; exact h2)
         (by rw [SnapAt, stkReserved_rel hstk, hrun.same.outSP, hrun.same.heap]; exact h3)
-      rw [retVal_eq hrun] at this
+      rw [retVal_eq hrun, show a'.fn.rflt = a.fn.rflt by simp [Mx.Func.rflt, hrun.same.sig]] at this
       exact ⟨_, this⟩
     | retOutMissing h0 h1 h2 h3 =>
       exact ⟨_, Step.retOutMissing ((notInternal_rel hstk).mpr h0) (by rw [hrun.same.sig]; exact h1)

@@ -40,16 +40,16 @@ structure RunRel (a' : Act) (code' : List Mx.Instr) (term' : Mx.Term) (a : Act) 
 
 /-- Suspended activations, after a call instruction whose definitions are
 the result register. -/
-structure SuspRel (a' : Act) (ret' : Option (Bits × Option VReg)) (rest' : List Mx.Instr) (term' : Mx.Term)
-    (a : Act) (ret : Option (Bits × Option VReg)) (rest : List Mx.Instr) (term : Mx.Term) : Prop where
+structure SuspRel (a' : Act) (ret' : Option (Bits × Bool × Option VReg)) (rest' : List Mx.Instr) (term' : Mx.Term)
+    (a : Act) (ret : Option (Bits × Bool × Option VReg)) (rest : List Mx.Instr) (term : Mx.Term) : Prop where
   same : Same a' a
   fn : a'.fn = renF S a.fn
-  eret : ret' = ret.map fun p => (p.1, p.2.map (S a.fn))
+  eret : ret' = ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn))
   ecode : rest' = rest.map (Mx.Instr.rename (S a.fn))
   eterm : term' = term.rename (S a.fn)
   pos : ∃ l b pre i, a.fn.block l = some b ∧ b.body = pre ++ i :: rest ∧ b.term = term ∧
-    i.defs = (ret.bind (·.2)).toList ∧ i.copy = none
-  regs : ∀ v ∈ liveBefore a.fn (liveIn a.fn) rest term, v ∉ (ret.bind (·.2)).toList →
+    i.defs = (ret.bind (·.2.2)).toList ∧ i.copy = none
+  regs : ∀ v ∈ liveBefore a.fn (liveIn a.fn) rest term, v ∉ (ret.bind (·.2.2)).toList →
     a'.regs (S a.fn v) = a.regs v
 
 inductive FrRel : Frame → Frame → Prop
@@ -119,13 +119,14 @@ theorem envRespBad_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
     EnvRespBad (P.map (renU S)) FL (.below FL) stk' = EnvRespBad P FL (.below FL) stk := by
   rw [EnvRespBad_renU]; funext sp m hp ops; unfold EnvRespBad; rw [stkReserved_rel h]; rfl
 
-theorem resultFits_rename (σ : VReg → VReg) (ret : Option (Bits × Option VReg)) (v : Option C.AbiVal) :
-    resultFits (ret.map fun p => (p.1, p.2.map σ)) v = resultFits ret v := by
-  rcases ret with _ | ⟨w, r⟩ <;> rcases v with _ | ⟨n, x⟩ | ⟨_, _⟩ | _ | _ <;> rfl
+theorem resultFits_rename (σ : VReg → VReg) (ret : Option (Bits × Bool × Option VReg)) (v : Option C.AbiVal) :
+    resultFits (ret.map fun p => (p.1, p.2.1, p.2.2.map σ)) v = resultFits ret v := by
+  rcases ret with _ | ⟨w, _ | _, r⟩ <;> rcases v with _ | ⟨n, x⟩ | ⟨_, _⟩ | _ | _ <;> rfl
 
-theorem argsShape_rename (σ : VReg → VReg) (ps : List (Bits × VReg)) (args : List C.AbiVal) :
-    ArgsShape (ps.map fun p => (p.1, σ p.2)) args ↔ ArgsShape ps args := by
-  simp [ArgsShape, Function.comp_def]
+theorem argsShape_rename (σ : VReg → VReg) (ps : List (Bits × VReg)) (fl : List Bool) (args : List C.AbiVal) :
+    ArgsShape (ps.map fun p => (p.1, σ p.2)) fl args ↔ ArgsShape ps fl args := by
+  unfold ArgsShape
+  rw [List.zipWith_map_left]
 
 theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) (sp : Nat) (hp : Bridge.Flat.Heap)
     (ev : C.Event) : EnvWrong (P.map (renU S)) FL (.below FL) stk' m sp hp ev ↔ EnvWrong P FL (.below FL) stk m sp hp ev := by
@@ -155,10 +156,10 @@ theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) 
     | none => simp
     | some p =>
       rcases p with ⟨u, fn⟩
-      have hf : argsFit (renF S fn).params args = argsFit fn.params args := by
-        rw [renF, Func.rename_params, argsFit_rename]
-      have hs : ArgsShape (renF S fn).params args ↔ ArgsShape fn.params args := by
-        rw [renF, Func.rename_params, argsShape_rename]
+      have hf : argsFit (renF S fn).params (renF S fn).pflt args = argsFit fn.params fn.pflt args := by
+        rw [renF, Func.rename_params, argsFit_rename]; rfl
+      have hs : ArgsShape (renF S fn).params (renF S fn).pflt args ↔ ArgsShape fn.params fn.pflt args := by
+        rw [renF, Func.rename_params, argsShape_rename]; rfl
       simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, reduceCtorEq, and_false, exists_false,
         false_or]
       refine and_congr ?_ ?_
@@ -197,17 +198,17 @@ theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) 
 /-! ### Inversions of `rename` -/
 
 theorem Instr.rename_call {σ : VReg → VReg} {i : Mx.Instr} {f : SymRef} {args : List Arg}
-    {ret : Option (Bits × Option VReg)} (h : i.rename σ = .call f args ret) :
+    {ret : Option (Bits × Bool × Option VReg)} (h : i.rename σ = .call f args ret) :
     ∃ args₀ ret₀, i = .call f args₀ ret₀ ∧ args = args₀.map (Arg.rename σ) ∧
-      ret = ret₀.map fun p => (p.1, p.2.map σ) := by
+      ret = ret₀.map fun p => (p.1, p.2.1, p.2.2.map σ) := by
   cases i <;> simp only [Mx.Instr.rename, Mx.Instr.call.injEq, reduceCtorEq] at h
   obtain ⟨rfl, rfl, rfl⟩ := h
   exact ⟨_, _, rfl, rfl, rfl⟩
 
 theorem Instr.rename_callInd {σ : VReg → VReg} {i : Mx.Instr} {g : VReg} {args : List Arg}
-    {ret : Option (Bits × Option VReg)} (h : i.rename σ = .callInd g args ret) :
+    {ret : Option (Bits × Bool × Option VReg)} (h : i.rename σ = .callInd g args ret) :
     ∃ g₀ args₀ ret₀, i = .callInd g₀ args₀ ret₀ ∧ g = σ g₀ ∧ args = args₀.map (Arg.rename σ) ∧
-      ret = ret₀.map fun p => (p.1, p.2.map σ) := by
+      ret = ret₀.map fun p => (p.1, p.2.1, p.2.2.map σ) := by
   cases i <;> simp only [Mx.Instr.rename, Mx.Instr.callInd.injEq, reduceCtorEq] at h
   obtain ⟨rfl, rfl, rfl⟩ := h
   exact ⟨_, _, _, rfl, rfl, rfl, rfl⟩

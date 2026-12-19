@@ -195,7 +195,6 @@ def selExpr (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) : Tile :=
     let (ic, out, k₂) := p.rule.code p.m os .none k₁
     (ih ++ ic.map (·.val), out.toOpnd, k₂)
   | .fixed f => absurd hs (sigOf_expr_ne_fixed e f)
-  | .refused r => absurd hs (sigOf_expr_ne_refused e r)
 termination_by sizeOf e
 decreasing_by
   exact Pick.hole_lt (pick opt e s hs) ‹_› ‹_›
@@ -212,7 +211,6 @@ theorem selExpr_eq (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) {s : TSig}
   rw [selExpr]; split
   · next s' hs' => obtain rfl : s = s' := OpSig.table.inj (hs.symm.trans hs'); rfl
   · next f hs' => exact absurd hs' (sigOf_expr_ne_fixed e f)
-  · next r hs' => exact absurd hs' (sigOf_expr_ne_refused e r)
 
 /-- A temporary's tile is its register, with no code. -/
 theorem selExpr_temp (opt : List Rule) {t : Sty} (x : Temp t) (k : Nat) :
@@ -231,18 +229,12 @@ def tileInstr (opt : List Rule) (i : IR.Instr) (k : Nat) : List Mx.Instr × Nat 
     let c := p.rule.code p.m os (destOf i) k₁
     (ih ++ c.1.map (·.val), c.2.2)
   | .fixed _ => ([], k)
-  | .refused _ => ([], k)
 
 /-- The tile of an instruction from scratch index `k`, and the next free
-index: a call by its fixed rule, any other instruction by its rule. A
-call whose signature returns a floating value is refused: no code. -/
+index: a call by its fixed rule, any other instruction by its rule. -/
 def selInstr (opt : List Rule) : IR.Instr → Nat → List Mx.Instr × Nat
-  | .call dst (.direct f) sig args, k => match sig.ret with
-    | some (.flt _) => ([], k)
-    | r => (fixedFor (.callDirect r)).lower (ET opt) (dst, f, args) k
-  | .call dst (.indirect p) sig args, k => match sig.ret with
-    | some (.flt _) => ([], k)
-    | r => (fixedFor (.callInd r)).lower (ET opt) (dst, p, args) k
+  | .call dst (.direct f) sig args, k => (fixedFor (.callDirect sig.ret)).lower (ET opt) (dst, f, args) k
+  | .call dst (.indirect p) sig args, k => (fixedFor (.callInd sig.ret)).lower (ET opt) (dst, p, args) k
   | i, k => tileInstr opt i k
 
 /-- The tile of a block instruction: slot lifetimes by their fixed rules
@@ -253,13 +245,11 @@ def selInst (opt : List Rule) : Cfg.Inst → Nat → List Mx.Instr × Nat
   | .free ss, k => (fixedFor .free).lower (ET opt) ss k
 
 /-- The code before a terminator, and the terminator, by its fixed rule,
-from scratch index `k`; and the next free index. The return of a
-floating value is refused: a placeholder `trap`. -/
+from scratch index `k`; and the next free index. -/
 def selTermK (opt : List Rule) : Cfg.Term → Nat → (List Mx.Instr × Mx.Term) × Nat
   | .jump e, k => (fixedFor .jump).lower (ET opt) e k
   | .branch (w := w) (s := s) c t f, k => (fixedFor (.branch w s)).lower (ET opt) (c, t, f) k
   | .ret none, k => (fixedFor (.ret none)).lower (ET opt) () k
-  | .ret (some ⟨.flt _, _⟩), k => (([], .trap), k)
   | .ret (some ⟨t, e⟩), k => (fixedFor (.ret (some t))).lower (ET opt) e k
   | .trap, k => (fixedFor .trap).lower (ET opt) () k
 
@@ -277,32 +267,17 @@ def selBody (opt : List Rule) : List Cfg.Inst → Nat → List Mx.Instr × Nat
 /-! ### Equations -/
 
 theorem selInstr_direct (opt : List Rule) (dst : Option ATemp) (f : SymRef) (sig : Sig) (args : List AExpr)
-    (hr : sig.ret.all (!·.isFlt) = true) (k : Nat) :
+    (k : Nat) :
     selInstr opt (.call dst (.direct f) sig args) k =
       ((selArgs (ET opt) args k).1 ++ [.call f (selArgs (ET opt) args k).2.1 (selDst sig.ret dst)],
-        (selArgs (ET opt) args k).2.2) := by
-  rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> first | rfl | cases hr
+        (selArgs (ET opt) args k).2.2) := rfl
 
 theorem selInstr_indirect (opt : List Rule) (dst : Option ATemp) (p : Expr .ptr) (sig : Sig) (args : List AExpr)
-    (hr : sig.ret.all (!·.isFlt) = true) (k : Nat) :
+    (k : Nat) :
     selInstr opt (.call dst (.indirect p) sig args) k =
       ((toReg (ET opt _ p k)).1 ++ (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).1 ++
         [.callInd (toReg (ET opt _ p k)).2.1 (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.1 (selDst sig.ret dst)],
-        (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.2) := by
-  rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> first | rfl | cases hr
-
-/-- A call whose signature returns a floating value is refused: no code. -/
-theorem selInstr_call_flt (opt : List Rule) (dst : Option ATemp) (c : Callee) (sig : Sig) (args : List AExpr)
-    (hr : sig.ret.all (!·.isFlt) = false) (k : Nat) : selInstr opt (.call dst c sig args) k = ([], k) := by
-  rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> cases c <;> first | rfl | cases hr
-
-/-- The return of a floating value is refused: a placeholder `trap`. -/
-theorem selTerm_ret_flt (opt : List Rule) {t : Sty} (e : Expr t) (ht : t.isFlt = true) (k : Nat) :
-    selTerm opt (.ret (some ⟨t, e⟩)) k = ([], .trap) := by
-  rcases t with ⟨w, s⟩ | _ | f
-  · cases ht
-  · cases ht
-  · rfl
+        (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.2) := rfl
 
 theorem selTerm_jump (opt : List Rule) (e : Cfg.Edge) (k : Nat) :
     selTerm opt (.jump e) k = ((selEdge (ET opt) e k).1, .jmp (selEdge (ET opt) e k).2.1) := rfl
@@ -316,13 +291,9 @@ theorem selTerm_branch (opt : List Rule) {w : Bits} {s : Bool} (c : Expr (.int w
 
 theorem selTerm_retNone (opt : List Rule) (k : Nat) : selTerm opt (.ret none) k = ([], .ret none) := rfl
 
-theorem selTerm_ret (opt : List Rule) {t : Sty} (e : Expr t) (ht : t.isFlt = false) (k : Nat) :
+theorem selTerm_ret (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) :
     selTerm opt (.ret (some ⟨t, e⟩)) k =
-      ((toReg (ET opt t e k)).1, .ret (some (Mx.width t, (toReg (ET opt t e k)).2.1))) := by
-  rcases t with ⟨w, s⟩ | _ | f
-  · rfl
-  · rfl
-  · cases ht
+      ((toReg (ET opt t e k)).1, .ret (some (Mx.width t, (toReg (ET opt t e k)).2.1))) := rfl
 
 theorem selTerm_trap (opt : List Rule) (k : Nat) : selTerm opt .trap k = ([], .trap) := rfl
 
@@ -517,9 +488,7 @@ floating operation, and no floating type where the ABI would pass it). `ShapeExt
 pipeline, linearisation gives `Cfg.Ok` (`Linearise.ok`), and the pipeline
 refuses a unit without `ShapeExtra` (`checkLinearised`) before
 selecting. Called directly on a unit without either, `selectWith` may give
-wrong code: a jump to a missing label, or a placeholder for a node of a
-refused signature (`Rules.Sigs.refused`: a call returning a floating
-value, a floating return). -/
+wrong code: a jump to a missing label, for one. -/
 def selectWith (opt : List Rules.Rule) (u : Cfg.Unit) : Mx.Unit :=
   { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map (Select.selFunc opt),
     visAttrs := u.visAttrs }

@@ -342,6 +342,9 @@ theorem argsIn_congr {ρ ρ' : Mx.Regs} :
   | (w, r) :: ps, .mk n x :: vs, hq, ⟨hn, hx, h⟩ =>
     ⟨hn, by rw [hq (w, r) (List.mem_cons_self ..)]; exact hx,
       argsIn_congr ps vs (fun q hq' => hq q (List.mem_cons_of_mem _ hq')) h⟩
+  | (w, r) :: ps, .sse n x :: vs, hq, ⟨hn, hx, h⟩ =>
+    ⟨hn, by rw [hq (w, r) (List.mem_cons_self ..)]; exact hx,
+      argsIn_congr ps vs (fun q hq' => hq q (List.mem_cons_of_mem _ hq')) h⟩
 
 /-- The arguments of the widths of the parameters, in the registers:
 each register's low bits. -/
@@ -361,12 +364,19 @@ theorem argsIn_entry (d : Mx.VReg → BitVec 64) :
     · have hne : p.2 ≠ q := fun h => hn.1 (h ▸ List.mem_map.mpr ⟨p, hp, rfl⟩)
       simp only [entryRegs, if_neg hne]
 
-theorem argsFit_entry : ∀ (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)), ps.length ≤ xs.length →
-    Mx.argsFit ps (entryArgs ps xs) = true
-  | [], xs, _ => by cases xs <;> rfl
-  | _ :: _, [], hl => by simp at hl
-  | (w, q) :: ps, y :: xs, hl => by
-    have := argsFit_entry ps xs (by simp at hl; omega)
+/-- The arguments `entryArgs` fit INTEGER parameters (`fl`, the
+parameters' classes, all `false`). -/
+theorem argsFit_entry : ∀ (ps : List (Bits × Mx.VReg)) (fl : List Bool) (xs : List (BitVec 64)),
+    fl.all (!·) = true → fl.length = ps.length → ps.length ≤ xs.length →
+    Mx.argsFit ps fl (entryArgs ps xs) = true
+  | [], [], xs, _, _, _ => by cases xs <;> rfl
+  | [], _ :: _, _, _, hl1, _ => by simp at hl1
+  | _ :: _, [], _, _, hl1, _ => by simp at hl1
+  | _ :: _, _ :: _, [], _, _, hl => by simp at hl
+  | (w, q) :: ps, b :: fl, y :: xs, hf, hl1, hl => by
+    simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hf
+    obtain ⟨rfl, hf⟩ := hf
+    have := argsFit_entry ps fl xs hf (by simpa using hl1) (by simp at hl; omega)
     simpa [entryArgs, Mx.argsFit] using this
 
 theorem argRegs_get (r : Reg64s) : ∀ (j : Nat) (R : Reg64), Backend.X64.argRegs[j]? = some R →
@@ -432,6 +442,9 @@ structure EntryIface (E : ECtx) : Prop where
   emitter's check, `paramsLe_of`). -/
   params6 : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
     fn.params.length ≤ Backend.X64.argRegs.length
+  /-- A function has a class for each parameter (`Mx.Ok`). -/
+  pfltLen : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
+    fn.pflt.length = fn.params.length
 
 theorem pend_not_internal {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) : ∀ c ret is t stk', stk ≠ .internal c ret is t :: stk' := by
@@ -505,7 +518,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   obtain ⟨u, fn⟩ := p
   obtain ⟨un, hu, hfm, hpcE⟩ := hEI.entry pc u fn hfind
   have hlen' : fn.params.length ≤ (X64.argRegs d'.regs).length := hEI.params6 u un fn hu hfm
-  have hfit := argsFit_entry fn.params _ hlen'
+  have hfit := argsFit_entry fn.params fn.pflt _ (hP.intSig u un fn hu hfm).1 (hEI.pfltLen u un fn hu hfm) hlen'
   have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
       [.callIn pc.toBitVec.toNat (entryArgs fn.params (X64.argRegs d'.regs)) ops] :=
     Abi.EvMatch.one ⟨rfl, rfl, argsInAt_entry fn.params d' _⟩

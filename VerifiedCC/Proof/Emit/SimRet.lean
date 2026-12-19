@@ -164,23 +164,29 @@ def retRegs (ρ : Mx.Regs) (rax : BitVec 64) : Option (Bits × Mx.VReg) → Mx.R
   | some (w, r) => ρ.set r (Val.zext w rax)
   | none => ρ
 
-/-- The result a source return passes, as the code leaves it in `rax`. -/
-theorem resultIn_ret (ρ : Mx.Regs) (aregs : Mx.Regs) (v : Option (Bits × Mx.VReg)) (rax : BitVec 64)
+/-- The caller's result from a given 64-bit value `rax` that holds the
+returned register's bits (`hrax`), for a call result of either class
+`fl`: the lemma does not say where the value comes from. Today's
+INTEGER callers read it from `%rax`; an SSE result would be read from
+`%xmm0`. -/
+theorem resultIn_ret (ρ : Mx.Regs) (aregs : Mx.Regs) (fl : Bool) (v : Option (Bits × Mx.VReg)) (rax : BitVec 64)
     (hrax : ∀ w r, v = some (w, r) → rax = aregs r) :
-    ∀ ret : Option (Bits × Option Mx.VReg), Mx.ResultIn ρ (retRegs ρ rax (Mx.Instr.retReg ret)) ret
-      (v.map fun (w, r) => .mk w.n (Mx.low w (aregs r)))
+    ∀ ret : Option (Bits × Bool × Option Mx.VReg), Mx.ResultIn ρ (retRegs ρ rax (Mx.Instr.retReg ret)) ret
+      (v.map fun (w, r) => Mx.abiOf fl w (Mx.low w (aregs r)))
   | none => rfl
-  | some (_, none) => rfl
-  | some (w, some r) => by
+  | some (_, _, none) => rfl
+  | some (w, fl', some r) => by
     refine ⟨Val.zext w rax, rfl, fun xx hxx => ?_⟩
     cases v with
     | none => cases hxx
     | some p =>
       obtain ⟨w', r'⟩ := p
-      simp only [Option.map_some, Option.some.injEq, C.AbiVal.mk.injEq] at hxx
-      obtain ⟨hn, hx⟩ := hxx
-      have := bits_n_inj hn; subst this
-      rw [low_zext, hrax w' r' rfl]; exact (eq_of_heq hx)
+      cases fl <;> cases fl' <;>
+        simp only [Mx.abiOf, Bool.false_eq_true, ↓reduceIte, Option.map_some, Option.some.injEq,
+          C.AbiVal.mk.injEq, C.AbiVal.sse.injEq, reduceCtorEq] at hxx <;>
+      · obtain ⟨hn, hx⟩ := hxx
+        have := bits_n_inj hn; subst this
+        rw [low_zext, hrax w' r' rfl]; exact (eq_of_heq hx)
 
 /-- The byte map a return leaves: the machine's bytes on the dead frame. -/
 def retMem (a : Mx.Act) (M : DataMem) (m : Mx.FMem) : Mx.FMem := fun x =>
@@ -231,6 +237,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   have hok := hrest.frameOK
   have hin := hok.frameIn
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
+  have hrf : a.fn.rflt = false := (hP.intSig _ _ _ hu hfm).2
   have hf := fidx_at hu hfm
   have henv := hrest.envForeign
   have hbm := block_mem hb
@@ -383,7 +390,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
     refine ⟨.run { c' with regs := retRegs c'.regs (d.regs.get64 .rax) (Mx.Instr.retReg ret), heap := a.heap } is t stk'
       (retMem a s.data.dmem m),
       plus_one (L := E.src) (Mx.Step.retInt (frameMem_retMem fun y h1 h2 => hmap y h1 h2)
-        (resultIn_ret c'.regs a.regs v _ (hrax d hd5) ret)), ?_⟩
+        (resultIn_ret c'.regs a.regs a.fn.rflt v _ (hrax d hd5) ret)), ?_⟩
     refine ⟨hhp, hd2.trans hdf, ?_, l', bb, k' + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
     · rw [hd1]; exact memAgree_retMem hMA hmap
     refine ⟨k', ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
@@ -439,6 +446,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
         obtain ⟨w', r'⟩ := p
         refine ⟨_, plus_one (L := E.src) (l := some _)
           (Mx.Step.retOut hni (fun h => by cases h) (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn), ?_⟩
+        rw [hrf]
         refine AbiClassify.retAt_of_rax (bits_n_abi w') ?_
         show d.regs.rax.toBitVec.toNat % 2 ^ w'.n = (Mx.low w' (a.regs r')).toNat
         rw [show d.regs.rax.toBitVec = d.regs.get64 .rax from rfl, hrax d hd5 w' r' hv]
@@ -450,8 +458,12 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
             (Mx.Step.retOut (v := none) hni (fun _ => hsig) (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn),
             trivial⟩
         | some t0 =>
+          have ht0 : t0.isFlt = false := by simpa [Mx.Func.rflt, hsig] using hrf
+          have hst := Mx.Step.retOutMissing (P := E.P) (FL := E.FL) (y := d.regs.rax.toBitVec.setWidth (Mx.width t0).n) hni hsig
+            (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn
+          simp only [Mx.abiOf, ht0, Bool.false_eq_true, ↓reduceIte] at hst
           refine ⟨some (.mk (Mx.width t0).n (d.regs.rax.toBitVec.setWidth _)), plus_one (L := E.src) (l := some _)
-            (Mx.Step.retOutMissing hni hsig (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn), ?_⟩
+            hst, ?_⟩
           refine AbiClassify.retAt_of_rax (bits_n_abi _) ?_
           simp [BitVec.toNat_setWidth]
     have hwm : Match E (.wait ⟨d, Int64.ofBitVec (ofBytes bs)⟩ ctl' h)

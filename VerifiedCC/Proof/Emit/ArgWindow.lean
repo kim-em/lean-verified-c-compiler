@@ -134,7 +134,7 @@ theorem Pend.congr_window {E : ECtx} (hV : AlValid E) {M M' : DataMem} {stk : Li
 /-- A direct call of an external-linkage symbol other than the function
 itself makes the function one that may call out. -/
 theorem callsOut_call {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {g : SymRef} {args : List Mx.Arg}
-    {ret : Option (Bits × Option Mx.VReg)} (hb : f.block l = some b) (hk : b.body[k]? = some (.call g args ret))
+    {ret : Option (Bits × Bool × Option Mx.VReg)} (hb : f.block l = some b) (hk : b.body[k]? = some (.call g args ret))
     (hint : g.internal = false) (hne : g ≠ f.name) : callsOut f = true := by
   unfold callsOut
   refine List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, ?_⟩⟩
@@ -142,7 +142,7 @@ theorem callsOut_call {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {g :
 
 /-- An indirect call makes the function one that may call out. -/
 theorem callsOut_callInd {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {g : Mx.VReg} {args : List Mx.Arg}
-    {ret : Option (Bits × Option Mx.VReg)} (hb : f.block l = some b) (hk : b.body[k]? = some (.callInd g args ret)) :
+    {ret : Option (Bits × Bool × Option Mx.VReg)} (hb : f.block l = some b) (hk : b.body[k]? = some (.callInd g args ret)) :
     callsOut f = true := by
   unfold callsOut
   exact List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, rfl⟩⟩
@@ -156,7 +156,7 @@ theorem WaitAgree.congr_reserved {E : ECtx} {R : Nat → Bool} {F : Nat → Prop
 relation**: at a pending call out of a function that may call out, the
 window `[sp, sp + Open.argWindow)` is the pending activation's reserved
 bytes (`Mx.stkReserved`), so a change there keeps `WaitAgree`. -/
-theorem stkReserved_window {E : ECtx} {c : Mx.Act} {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr}
+theorem stkReserved_window {E : ECtx} {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr}
     {t : Mx.Term} {stk : List Mx.Frame} (hok : FrameOK E c) (hc : callsOut c.fn = true) {x : Nat}
     (h1 : c.sp ≤ x) (h2 : x < c.sp + Open.argWindow) :
     Mx.stkReserved (.pending c ret is t :: stk) x = true := by

@@ -2286,7 +2286,9 @@ def strOk (p : Program) (i : Nat) (d : StringData) : Bool :=
 /-- The frontend's name of a string literal's object, `.str.N` with `N`
 decimal (`freshName ".str"`). It is no C identifier, and its label in
 the emitted assembly, `tag..str.N`, is no other symbol's: the part after
-its last `.` starts with a digit, as no identifier does. -/
+its last `.` starts with a digit, as no identifier does, and the part
+before it ends in `..str`, as a block-scope static's `tag'.n` does only
+for `n = str`, which `Names.blockStatic` excludes. -/
 def litName (s : String) : Bool :=
   match s.toList with
   | '.' :: 's' :: 't' :: 'r' :: '.' :: ds => !ds.isEmpty && ds.all Char.isDigit

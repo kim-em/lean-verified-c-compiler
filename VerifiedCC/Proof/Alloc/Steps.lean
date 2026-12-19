@@ -29,13 +29,13 @@ theorem regs_term {a' a : Act} {term : Mx.Term} {code' : List Mx.Instr} {term' :
     (hrun : RunRel S a' code' term' a [] term) : ∀ v ∈ term.uses, a'.regs (S a.fn v) = a.regs v :=
   fun v hv => hrun.regs v (mem_liveOut_uses hv)
 
-theorem regs_args {a' a : Act} {f : SymRef} {args : List Arg} {ret : Option (Bits × Option VReg)} {is : List Mx.Instr}
+theorem regs_args {a' a : Act} {f : SymRef} {args : List Arg} {ret : Option (Bits × Bool × Option VReg)} {is : List Mx.Instr}
     {term : Mx.Term} {code' : List Mx.Instr} {term' : Mx.Term}
     (hrun : RunRel S a' code' term' a (.call f args ret :: is) term) :
     abiArgs a'.regs (args.map (Arg.rename (S a.fn))) = abiArgs a.regs args :=
   abiArgs_rename args fun x hx => regs_uses hrun x.reg (List.mem_map_of_mem hx)
 
-theorem regs_argsInd {a' a : Act} {g : VReg} {args : List Arg} {ret : Option (Bits × Option VReg)} {is : List Mx.Instr}
+theorem regs_argsInd {a' a : Act} {g : VReg} {args : List Arg} {ret : Option (Bits × Bool × Option VReg)} {is : List Mx.Instr}
     {term : Mx.Term} {code' : List Mx.Instr} {term' : Mx.Term}
     (hrun : RunRel S a' code' term' a (.callInd g args ret :: is) term) :
     abiArgs a'.regs (args.map (Arg.rename (S a.fn))) = abiArgs a.regs args :=
@@ -43,21 +43,21 @@ theorem regs_argsInd {a' a : Act} {g : VReg} {args : List Arg} {ret : Option (Bi
 
 /-- The suspended caller after a call instruction. -/
 theorem susp_call {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {code' : List Mx.Instr}
-    {term' : Mx.Term} {ret : Option (Bits × Option VReg)} (hrun : RunRel S a' code' term' a (i :: is) term)
-    (hdefs : i.defs = (ret.bind (·.2)).toList) (hcopy : i.copy = none) :
-    SuspRel S a' (ret.map fun p => (p.1, p.2.map (S a.fn))) (is.map (Mx.Instr.rename (S a.fn))) term' a ret is term := by
+    {term' : Mx.Term} {ret : Option (Bits × Bool × Option VReg)} (hrun : RunRel S a' code' term' a (i :: is) term)
+    (hdefs : i.defs = (ret.bind (·.2.2)).toList) (hcopy : i.copy = none) :
+    SuspRel S a' (ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn))) (is.map (Mx.Instr.rename (S a.fn))) term' a ret is term := by
   obtain ⟨l, b, pre, hb, hbody, hterm⟩ := hrun.pos
   exact ⟨hrun.same, hrun.fn, rfl, rfl, hrun.eterm, ⟨l, b, pre, i, hb, hbody, hterm, hdefs, hcopy⟩,
     fun v hv hd => hrun.regs v (mem_liveBefore_after hv (hdefs ▸ hd))⟩
 
 /-- The related states entering a callee. -/
 theorem sr_call {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {code' : List Mx.Instr}
-    {term' : Mx.Term} {ret : Option (Bits × Option VReg)} {stk' stk : List Frame} {m : FMem}
+    {term' : Mx.Term} {ret : Option (Bits × Bool × Option VReg)} {stk' stk : List Frame} {m : FMem}
     (hrun : RunRel S a' code' term' a (i :: is) term) (hstk : StkRel S stk' stk)
-    (hdefs : i.defs = (ret.bind (·.2)).toList) (hcopy : i.copy = none)
+    (hdefs : i.defs = (ret.bind (·.2.2)).toList) (hcopy : i.copy = none)
     {u : Nat} {fn : Func} {fr : Bridge.FrameLayout} {b : Block} (hb : fn.block fn.entry = some b) (ρ' : Regs) :
     SR S (.run (enter u (renF S fn) fr (frameBase a'.sp) 0 ρ' a'.heap) (b.rename (S fn)).body (b.rename (S fn)).term
-        (.internal a' (ret.map fun p => (p.1, p.2.map (S a.fn))) (is.map (Mx.Instr.rename (S a.fn))) term' :: stk') m)
+        (.internal a' (ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn))) (is.map (Mx.Instr.rename (S a.fn))) term' :: stk') m)
       (.run (enter u fn fr (frameBase a.sp) 0 (fun v => ρ' (S fn v)) a.heap) b.body b.term
         (.internal a ret is term :: stk) m) := by
   refine .run ⟨Same.ofFn rfl rfl (by simp [enter, hrun.same.sp]) rfl rfl (by simp [enter, hrun.same.heap]), rfl,
@@ -65,10 +65,10 @@ theorem sr_call {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term
 
 /-- The related states at a call to a function outside the units. -/
 theorem sr_ext {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {code' : List Mx.Instr}
-    {term' : Mx.Term} {ret : Option (Bits × Option VReg)} {stk' stk : List Frame} {m : FMem}
+    {term' : Mx.Term} {ret : Option (Bits × Bool × Option VReg)} {stk' stk : List Frame} {m : FMem}
     (hrun : RunRel S a' code' term' a (i :: is) term) (hstk : StkRel S stk' stk)
-    (hdefs : i.defs = (ret.bind (·.2)).toList) (hcopy : i.copy = none) :
-    SR S (.wait (.pending a' (ret.map fun p => (p.1, p.2.map (S a.fn))) (is.map (Mx.Instr.rename (S a.fn))) term' :: stk')
+    (hdefs : i.defs = (ret.bind (·.2.2)).toList) (hcopy : i.copy = none) :
+    SR S (.wait (.pending a' (ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn))) (is.map (Mx.Instr.rename (S a.fn))) term' :: stk')
         m a'.sp a'.heap) (.wait (.pending a ret is term :: stk) m a.sp a.heap) := by
   rw [hrun.same.sp, hrun.same.heap]
   exact .wait (.cons (.pending (susp_call hrun hdefs hcopy)) hstk)
@@ -76,7 +76,7 @@ theorem sr_ext {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term}
 /-! ### Returns -/
 
 /-- A result written in the renamed caller is one written in the original. -/
-theorem resultIn_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {c' c : Act} {ret' ret : Option (Bits × Option VReg)}
+theorem resultIn_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {c' c : Act} {ret' ret : Option (Bits × Bool × Option VReg)}
     {is' is : List Mx.Instr} {t' t : Mx.Term} (hs : SuspRel S c' ret' is' t' c ret is t) {ρ' : Regs}
     {v : Option C.AbiVal} (h : ResultIn c'.regs ρ' ret' v) :
     ∃ ρ, ResultIn c.regs ρ ret v ∧ ∀ x ∈ liveBefore c.fn (liveIn c.fn) is t, ρ' (S c.fn x) = ρ x := by
@@ -86,10 +86,10 @@ theorem resultIn_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {c' c :
   | none, h =>
     cases h
     exact ⟨c.regs, rfl, fun x hx => hs.regs x hx (by simp)⟩
-  | some (w, none), h =>
+  | some (w, _, none), h =>
     cases h
     exact ⟨c.regs, rfl, fun x hx => hs.regs x hx (by simp)⟩
-  | some (w, some r), h =>
+  | some (w, _, some r), h =>
     obtain ⟨y, rfl, hy⟩ := h
     refine ⟨c.regs.set r y, ⟨y, rfl, hy⟩, fun x hx => ?_⟩
     by_cases hxr : x = r
@@ -101,19 +101,19 @@ theorem resultIn_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {c' c :
       exact hs.regs x hx (by simpa using hxr)
 
 /-- A result written in the original caller can be written in the renamed one. -/
-theorem resultIn_fwd {c' c : Act} {ret' ret : Option (Bits × Option VReg)} {is' is : List Mx.Instr} {t' t : Mx.Term}
+theorem resultIn_fwd {c' c : Act} {ret' ret : Option (Bits × Bool × Option VReg)} {is' is : List Mx.Instr} {t' t : Mx.Term}
     (hs : SuspRel S c' ret' is' t' c ret is t) {ρ : Regs} {v : Option C.AbiVal} (h : ResultIn c.regs ρ ret v) :
     ∃ ρ', ResultIn c'.regs ρ' ret' v := by
   rw [hs.eret]
   match ret, h with
   | none, _ => exact ⟨c'.regs, rfl⟩
-  | some (w, none), _ => exact ⟨c'.regs, rfl⟩
-  | some (w, some r), h =>
+  | some (w, _, none), _ => exact ⟨c'.regs, rfl⟩
+  | some (w, _, some r), h =>
     obtain ⟨y, _, hy⟩ := h
     exact ⟨c'.regs.set (S c.fn r) y, y, rfl, hy⟩
 
 /-- The resumed activations. -/
-theorem runRel_resume {c' c : Act} {ret' ret : Option (Bits × Option VReg)} {is' is : List Mx.Instr} {t' t : Mx.Term}
+theorem runRel_resume {c' c : Act} {ret' ret : Option (Bits × Bool × Option VReg)} {is' is : List Mx.Instr} {t' t : Mx.Term}
     (hs : SuspRel S c' ret' is' t' c ret is t) {ρ' ρ : Regs} (h' h : Bridge.Flat.Heap) (hh : h' = h)
     (hr : ∀ x ∈ liveBefore c.fn (liveIn c.fn) is t, ρ' (S c.fn x) = ρ x) :
     RunRel S { c' with regs := ρ', heap := h' } is' t' { c with regs := ρ, heap := h } is t := by
@@ -123,9 +123,9 @@ theorem runRel_resume {c' c : Act} {ret' ret : Option (Bits × Option VReg)} {is
 
 /-- The value returned by the renamed callee is the original's. -/
 theorem retVal_eq {a' a : Act} {v : Option (Bits × VReg)} {code' : List Mx.Instr} {term' : Mx.Term}
-    (hrun : RunRel S a' code' term' a [] (.ret v)) :
-    ((v.map fun p => (p.1, S a.fn p.2)).map fun (w, r) => C.AbiVal.mk w.n (low w (a'.regs r))) =
-      v.map fun (w, r) => C.AbiVal.mk w.n (low w (a.regs r)) := by
+    (hrun : RunRel S a' code' term' a [] (.ret v)) (fl : Bool) :
+    ((v.map fun p => (p.1, S a.fn p.2)).map fun (w, r) => abiOf fl w (low w (a'.regs r))) =
+      v.map fun (w, r) => abiOf fl w (low w (a.regs r)) := by
   cases v with
   | none => rfl
   | some p =>
