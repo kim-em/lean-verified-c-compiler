@@ -29,6 +29,9 @@ import TrackerTheorems.Logic.Shape
 import TrackerTheorems.Logic.Stack
 import TrackerTheorems.Logic.Statics
 import TrackerTheorems.Logic.Top
+import TrackerTheorems.Top.Outcome
+import TrackerTheorems.Top.Startup
+import TrackerTheorems.Top.Program
 import TrackerTheorems.Fib.Program
 import TrackerTheorems.Fib.Spec
 import TrackerTheorems.Fib.Body

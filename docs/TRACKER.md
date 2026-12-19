@@ -910,10 +910,12 @@ or its correctness theorems import depends on it
   execution reaches a final state through states of an invariant, but for
   the environment's waits), composed one function at a time, with the
   program logic (`VerifiedCCLogic`) and the library's own lemmas
-  (`TrackerTheorems/Logic`); the corollary from it and
+  (`TrackerTheorems/Logic`), the part that does not depend on the program
+  stated once (`TrackerTheorems/Top`: a program supplies its link facts,
+  facts of its startup memory, and `main`'s proof, `Top.Facts`); the corollary from it and
   `Main.compile_safe`, with the image's placement of the startup blocks
   consistent (`Main.pin_consistent`) and the C theorem's start
-  (`reach_init`) taken from a startup memory with the image's placement
+  (`Top.reach_init`) taken from a startup memory with the image's placement
   facts recorded.
 
 `tests/run.sh`'s `theorems` area checks that each program module is the
