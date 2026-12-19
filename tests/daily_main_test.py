@@ -547,6 +547,50 @@ try:
     check("and the next run files the older pending failures first, ahead of new ones",
           rep and rep["filed"] and set(rep["filed"]) <= older and any(k.startswith("tests: fresh") for k in rep["unfiled"]),
           rep and len(rep["unfiled"]))
+
+    # --- scripts/daily-main.sh itself, end to end against a scratch
+    # repository, with stand-ins for lake, systemctl and systemd-run (the
+    # last removes the directory the script was started from, as a version
+    # installed while a run goes on does): the run still reports, from its
+    # own copy of the helper (#675).
+    e2e = os.path.join(work, "e2e")
+    sbin, inst, est = (os.path.join(e2e, d) for d in ("sbin", "bin/v-test", "state"))
+    origin, repo = os.path.join(e2e, "origin.git"), os.path.join(e2e, "repo")
+    for d in (sbin, inst, os.path.join(e2e, "elan/toolchains/o--t---v1"), os.path.join(repo, "tests")):
+        os.makedirs(d)
+    for n, body in (("lake", "exit 0"),
+                    ("systemctl", 'case " $* " in *" show "*) echo inactive ;; esac; exit 0'),
+                    ("systemd-run", 'rm -rf -- "$E2E_INSTALLED"; exit 0')):
+        with open(os.path.join(sbin, n), "w") as f:
+            f.write("#!/bin/sh\n" + body + "\n")
+        os.chmod(os.path.join(sbin, n), 0o755)
+    for n in ("daily-main.sh", "daily_main.py"):
+        shutil.copy(os.path.join(ROOT, "scripts", n), inst)
+    for n, text in (("lean-toolchain", "o/t:v1\n"), ("tests/MANIFEST", "\n"), ("tests/run.sh", "exit 0\n")):
+        with open(os.path.join(repo, n), "w") as f:
+            f.write(text)
+    genv = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+    git = lambda *a: subprocess.run(["git", *a], env=genv, capture_output=True, text=True, timeout=60)
+    git("init", "-q", "-b", "main", repo); git("-C", repo, "add", "-A"); git("-C", repo, "commit", "-q", "-m", "c")
+    git("init", "-q", "--bare", origin); git("-C", repo, "remote", "add", "origin", origin)
+    git("-C", repo, "push", "-q", "origin", "main")
+    denv = dict(genv, PATH=sbin + os.pathsep + os.environ.get("PATH", ""), DAILY_MAIN_REPO=repo,
+                DAILY_MAIN_STATE=est, DAILY_MAIN_BIN=os.path.dirname(inst), VCC_WARM=os.path.join(e2e, "nowarm"),
+                ELAN_HOME=os.path.join(e2e, "elan"), E2E_INSTALLED=inst)
+    for k in ("DAILY_MAIN_LOCKED", "DAILY_MAIN_FROM_MAIN", "DAILY_MAIN_REV", "DAILY_MAIN_PROOF", "DAILY_MAIN_RUNFILE"):
+        denv.pop(k, None)
+    try:
+        r = subprocess.run(["bash", os.path.join(inst, "daily-main.sh"), "--no-issue"], env=denv,
+                           capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        r = subprocess.CompletedProcess([], 124, "", "timed out")
+    runs = sorted(os.listdir(os.path.join(est, "runs"))) if os.path.isdir(os.path.join(est, "runs")) else []
+    rep_ok = len(runs) == 1 and os.path.isfile(os.path.join(est, "runs", runs[0], "report.json"))
+    check("daily-main.sh: a run whose installed directory is removed part way still reports (from its own copy)",
+          not os.path.exists(inst) and rep_ok and r.returncode in (0, 1)
+          and not [d for d in os.listdir(est) if d.startswith(".self.")],
+          (r.returncode, runs, os.path.exists(inst), r.stdout[-1500:] + r.stderr[-1500:]))
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

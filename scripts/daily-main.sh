@@ -30,7 +30,8 @@
 #    the next one first. If the report step itself fails, one issue says so.
 #
 # Run by cron, from the installed copy in $DAILY_MAIN_BIN (outside
-# /var/tmp, whose idle entries are cleaned). When main's version of this
+# /var/tmp, whose idle entries are cleaned); each run works from a copy of
+# its own, so replacing the installed copy does not affect a run going on. When main's version of this
 # script and scripts/daily_main.py differ, it runs them instead, and
 # installs them once they report a run of their own in which the suite
 # got as far as the tests; if they do not (or take over 22 hours), it
@@ -142,6 +143,21 @@ if [ -z "${DAILY_MAIN_LOCKED:-}" ]; then
   fi
   exit "$rc"
 fi
+
+# This run's own copy of this script and its helper, in a fresh directory
+# in the state, used from here on: the directory it was started from may
+# be replaced while it runs (a version installed by hand, or by a run of
+# another state, removes the older ones), and the helper is opened by path
+# at each step that uses it; a report step once found it gone (#675). The
+# copy goes when this exits; copies left by a killed run go at the next
+# one (not a candidate's start: its launcher's copy is in use).
+if [ -z "${DAILY_MAIN_FROM_MAIN:-}" ]; then
+  for d in "$state"/.self.*; do [ ! -e "$d" ] || rm -rf "$d"; done
+fi
+copy=$(mktemp -d "$state/.self.XXXXXX") && cp "$self" "$helper" "$copy/" \
+  || { echo "daily-main: cannot copy $self and $helper into $state" >&2; exit 2; }
+trap 'rm -rf "$copy"' EXIT
+self=$copy/daily-main.sh; helper=$copy/daily_main.py
 
 # err MESSAGE: a setup error, kept in the run's setup.txt as soon as there
 # is a run directory (so that an interrupted run still has it).

@@ -19,6 +19,17 @@
 # Environment: BENCH_CACHE (default: <repo>/.cache/bench)
 #   BENCH_MANIFEST (default: <repo>/tests/MANIFEST; the tests use a small
 #   offline manifest)
+#   GITHUB_TOKEN (optional; the workflows set it): a file pinned at a commit
+#   on raw.githubusercontent.com (https://raw.githubusercontent.com/OWNER/
+#   REPO/SHA/PATH) is then fetched through the GitHub API's contents
+#   endpoint with the token, which is not subject to raw's unauthenticated
+#   rate limit (HTTP 429). The token is passed to curl on its standard
+#   input, never in its arguments, and never printed. The checksum is
+#   verified the same way either way.
+#
+# Downloads are retried with exponential backoff (curl --retry, which
+# retries HTTP 408, 429 and 5xx and timeouts, honouring Retry-After), for
+# up to 15 minutes per file.
 #
 # Every record directory $BENCH_CACHE/<record> must be a real directory,
 # not a symlink (refused); $BENCH_CACHE itself may be a symlink.
@@ -46,7 +57,7 @@ for a in "$@"; do
       --) opts=0; continue ;;
       --verify-only) verify_only=1; continue ;;
       --kind=bench|--kind=tool) need_kind=${a#--kind=}; continue ;;
-      -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
+      -h|--help) sed -n '2,${/^#/!q;p}' "${BASH_SOURCE[0]}"; exit 0 ;;
       -*) echo "fetch.sh: unknown option $a" >&2; exit 2 ;;
     esac
   fi
@@ -70,15 +81,35 @@ check_sha() { # file expected
   [[ "$got" == "$2" ]] || die "checksum mismatch for $1: expected $2, got $got (refusing)"
 }
 
+# gh_api_url URL: for a raw.githubusercontent.com URL pinned at a commit,
+# the same file's GitHub API contents URL (fails for any other URL).
+gh_api_url() {
+  [[ "$1" =~ ^https://raw\.githubusercontent\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/([0-9a-f]{40})/([A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*)$ ]] || return 1
+  safe_rel "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/${BASH_REMATCH[4]}" || return 1
+  printf 'https://api.github.com/repos/%s/%s/contents/%s?ref=%s\n' \
+    "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[3]}"
+}
+
 download() { # url dest-abs expected-sha
   local url=$1 dest=$2 sha=$3
   case "$url" in https://*) ;; *) die "refusing non-https URL $url" ;; esac
   if [[ -f "$dest" ]] && [[ "$(sha_of "$dest")" == "$sha" ]]; then return 0; fi
   ((verify_only)) && die "missing or corrupt in cache (run without --verify-only): $dest"
   local tmp; tmp=$(mktemp -d "$cache/.tmp.XXXXXX")
-  echo "  fetch $url"
-  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$tmp/file" -- "$url" \
-    || { rm -rf -- "$tmp"; die "download failed: $url"; }
+  local -a get=(curl --proto '=https' --tlsv1.2 -fsSL --retry 8 --retry-max-time 900 -o "$tmp/file")
+  local api tok=${GITHUB_TOKEN:-}
+  if [[ -n "$tok" ]] && api=$(gh_api_url "$url"); then
+    # A token that could not be written into curl's config as is: refused
+    # rather than sent mangled or unauthenticated.
+    [[ "$tok" =~ ^[A-Za-z0-9_.-]+$ ]] || { rm -rf -- "$tmp"; die "GITHUB_TOKEN has characters a token does not have"; }
+    echo "  fetch $url (through the GitHub API, authenticated)"
+    printf 'header = "Authorization: Bearer %s"\n' "$tok" \
+      | "${get[@]}" -K - -H 'Accept: application/vnd.github.raw+json' -H 'X-GitHub-Api-Version: 2022-11-28' -- "$api" \
+      || { rm -rf -- "$tmp"; die "download failed: $url (through $api)"; }
+  else
+    echo "  fetch $url"
+    "${get[@]}" -- "$url" || { rm -rf -- "$tmp"; die "download failed: $url"; }
+  fi
   local got; got=$(sha_of "$tmp/file")
   if [[ "$got" != "$sha" ]]; then
     rm -rf -- "$tmp"

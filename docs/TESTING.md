@@ -1084,7 +1084,7 @@ or a failing test's FAIL line, as far as the body holds them, and main's
 revision, unless an open issue of the script's already lists them all.
 Failures it could not file (GitHub down, or more than one issue holds)
 go first in the next run's issue. `scripts/daily_main.py` is that report
-step, and `tests/daily_main_test.py` tests it. The log is
+step, and `tests/daily_main_test.py` tests it (and runs the script once end to end, against a scratch repository). Cron runs the installed copy in `~/.local/share/vcc-daily-main`; each run works from a copy of its own in the state directory, so installing another version while a run goes on cannot take its report step away (#675). The log is
 `/var/tmp/daily-main/cron.log`; each run's check logs (and, once
 reported, its `report.json`) are in `/var/tmp/daily-main/runs/`, the
 newest 30 kept, and any not yet reported kept until it is.
