@@ -109,11 +109,20 @@ sub_harness() {
   passes=$((passes + $(grep -c '^PASS ' "$log")))
   fails=$((fails + $(grep -c '^FAIL ' "$log")))
   n=$(grep -cE '^(PASS|FAIL|SKIP) ' "$log")
-  if [ "$rc" -ne 0 ] && ! grep -q '^FAIL ' "$log"; then fail "$label exited $rc: $(tail -3 "$log")"
+  if [ "$rc" -ne 0 ] && ! grep -q '^FAIL ' "$log"; then fail "$label exited $rc: $(tail -3 "$log" | tr '\n' ' ')"
   elif [ "$n" -lt 1 ]; then fail "$label ran nothing: no PASS, FAIL or SKIP line (exit $rc): $(tail -3 "$log" | tr '\n' ' ')"
   elif [ "$(tail -n 1 "$log")" != "$name: $n results" ]; then
     fail "$label did not finish: its last line is not \"$name: $n results\" ($n result lines): $(tail -3 "$log" | tr '\n' ' ')"
   fi
+}
+# lake_scratch: a new scratch directory for the lake area, as lake_dir,
+# under $TMPDIR (default /var/tmp; #649: a hard kill leaves the tree where
+# the caller's cleanup of its own $TMPDIR reaches it), resolved to an
+# absolute path (a relative TMPDIR would not resolve from the package
+# directory the fixture's commands run in).
+lake_scratch() {
+  local parent
+  parent=$(realpath -e -- "${TMPDIR:-/var/tmp}") && [ -d "$parent" ] && lake_dir=$(mktemp -d "$parent/vcc-lake.XXXXXX") && [ -d "$lake_dir" ]
 }
 # sq WORD: WORD quoted for sh (a path written into a generated script),
 # every byte kept (a trailing newline too).
@@ -3289,31 +3298,33 @@ timed() {
   "$@" 2> "$f.err"; timed_rc=$?
   [ "$timed_rc" -eq 0 ] && report_meets "$f" "$c"
 }
-# timed_control WHAT PYTHON-CONDITION DIAGNOSTIC COMMAND...: COMMAND fails
-# with DIAGNOSTIC (a fixed string) on stderr, after writing a report that
-# meets the condition, and `timed` refuses it.
-timed_control() {
-  local what=$1 c=$2 diag=$3; shift 3
-  if timed "$out/time.jsonl" "$c" "$@"; then fail "time report: a failed command's report passes the check of $what"
+# timed_pair WHAT PYTHON-CONDITION DIAGNOSTIC: the check of WHAT, through
+# `timed`, on the command in tp_good (it must pass) and on its control in
+# tp_bad, a command that fails with DIAGNOSTIC (a fixed string) on stderr
+# after writing a report that meets the condition (`timed` must refuse
+# it). One function for both, so that the normal check cannot drift from
+# the gate its control shows.
+timed_pair() {
+  local what=$1 c=$2 diag=$3
+  timed "$out/time.jsonl" "$c" "${tp_good[@]}" && pass "$what" || fail "$what (exit $timed_rc)"
+  if timed "$out/time.jsonl" "$c" "${tp_bad[@]}"; then fail "time report: a failed command's report passes the check: $what"
   elif [ "$timed_rc" -ne 0 ] && [ "$timed_rc" -ne 125 ] && report_meets "$out/time.jsonl" "$c" && has -F "$diag" < "$out/time.jsonl.err"; then
-    pass "time report: a command that fails (exit $timed_rc, \"$diag\") with a report meeting the check of $what fails that check"
-  else fail "time report: the control for $what did not fail as planned (exit $timed_rc, its report and \"$diag\"), so it shows nothing: $(head -c 300 "$out/time.jsonl.err" 2>/dev/null | tr '\n' ' ')"; fi
+    pass "time report: a command that fails (exit $timed_rc, \"$diag\") with a report meeting the check fails it: $what"
+  else fail "time report: the control did not fail as planned (exit $timed_rc, its report and \"$diag\"), so it shows nothing: $what: $(head -c 300 "$out/time.jsonl.err" 2>/dev/null | tr '\n' ' ')"; fi
 }
 passes_rss='r["passes"] and r["peak_rss_kb"] > 0'
 delegated='(lambda n: "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n))([p["pass"] for p in r["passes"]])'
-timed "$out/time.jsonl" "$passes_rss" "$cc" -S "$fx/b.c" -o "$out/t.s" --time-report="$out/time.jsonl" \
-  && pass "time report is valid JSON with passes and peak memory" || fail "time report (exit $timed_rc)"
-timed "$out/time.jsonl" "$delegated" "$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time.jsonl" \
-  && pass "time report covers delegated stages" || fail "time report: delegated stages (exit $timed_rc)"
 # The controls: an -S whose output's directory is missing (its report has
 # the compile's passes and peak memory), and a link whose image the
 # required check then refuses (`counter` moved by --defsym; its report
 # has every delegated stage, host:link included).
 rm -rf "$out/no-such-dir"
-timed_control "passes and peak memory (an -S that cannot write its output)" "$passes_rss" "$out/no-such-dir/t.s" \
-  "$cc" -S "$fx/b.c" -o "$out/no-such-dir/t.s" --time-report="$out/time.jsonl"
-timed_control "the delegated stages (a link whose image check fails)" "$delegated" "the linked image does not match the compiled program" \
-  "$cc" -fvcc-require-image-check -Wl,--defsym,counter=0 "$fx/a.c" "$fx/b.c" -o "$out/tl-bad" --time-report="$out/time.jsonl"
+tp_good=("$cc" -S "$fx/b.c" -o "$out/t.s" --time-report="$out/time.jsonl")
+tp_bad=("$cc" -S "$fx/b.c" -o "$out/no-such-dir/t.s" --time-report="$out/time.jsonl")
+timed_pair "time report is valid JSON with passes and peak memory" "$passes_rss" "$out/no-such-dir/t.s"
+tp_good=("$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time.jsonl")
+tp_bad=("$cc" -fvcc-require-image-check -Wl,--defsym,counter=0 "$fx/a.c" "$fx/b.c" -o "$out/tl-bad" --time-report="$out/time.jsonl")
+timed_pair "time report covers delegated stages" "$delegated" "the linked image does not match the compiled program"
 
 # --- Driver behaviour.
 "$cc" --version | has "^lean-cc " && pass "driver: --version" || fail "driver: --version"
@@ -5048,7 +5059,7 @@ def sh_bad(line):
             if vt_path(t) or (m and m[1] != "TMPDIR" and vt_path(m[2])):
                 return True
     return False
-TEMP = {"mkdtemp": 2, "mkstemp": 2, "TemporaryDirectory": 2, "NamedTemporaryFile": 6, "SpooledTemporaryFile": 8}
+TEMP = {"mkdtemp": 2, "mkstemp": 2, "TemporaryDirectory": 2, "NamedTemporaryFile": 6, "TemporaryFile": 6, "SpooledTemporaryFile": 7}
 def py_hits(text):
     try:
         tree = ast.parse(text)
@@ -5094,16 +5105,23 @@ mkdir -p "$out/scratch-lint"
 # on the line naming it.
 vt=/var/tmp
 printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\nmktemp -d -p %s; echo done\nmktemp -d -p %s>/dev/null\nf=$(mktemp -d "${VCC_SCRATCH:-%s}/x.XXXXXX")\n' "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.sh"
-printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\ng = tempfile.mkdtemp(dir=b"%s")\nh = tempfile.mkdtemp("", "vcc-", "%s")\n' "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
+printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\ng = tempfile.mkdtemp(dir=b"%s")\nh = tempfile.mkdtemp("", "vcc-", "%s")\ni = tempfile.TemporaryFile(dir="%s")\nj = tempfile.SpooledTemporaryFile(0, "w+b", -1, None, None, None, None, "%s")\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
 printf 'd=$(mktemp -d "${TMPDIR:-%s}/x.XXXXXX")  # falls back to %s\ne=$(mktemp -d %s-cache/x.XXXXXX)\nf=$(mktemp -d); echo "mention %s"\n' "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/good.sh"
 printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "%s")\ne = tempfile.mkdtemp(dir="%s2")\n' "$vt" "$vt" > "$out/scratch-lint/good.py"
 ctl=$(python3 -I -c "$scratch_py" /nonexistent "$out/scratch-lint")
 sl=$out/scratch-lint
-want_ctl="$sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.sh:1 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6"
+want_ctl="$sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.py:8 $sl/bad.py:9 $sl/bad.sh:1 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6"
 found=$(python3 -I -c "$scratch_py" "$out" "$root/tests"); r=$?
 if [ "$r" -eq 0 ] && [ -z "$found" ] && [ "$ctl" = "$want_ctl" ]; then
   pass "scratch: no test script makes scratch directly under /var/tmp in the forms checked (mktemp operands, tempfile's dir); the planted forms are found, the TMPDIR fallback and siblings are not"
 else fail "scratch: made directly under /var/tmp: ${found:-none} (exit $r; the control found: $ctl; want $want_ctl)"; fi
+# The lake area's scratch (lake_scratch) is made under the caller's
+# TMPDIR, given relative, as an absolute path.
+mkdir -p "$out/lake-tmp"
+if ls_dir=$(cd "$out" && TMPDIR=lake-tmp CDPATH=/var && lake_scratch && printf '%s' "$lake_dir") \
+   && [ "${ls_dir%/vcc-lake.*}" = "$(realpath "$out/lake-tmp")" ] && [ -d "$ls_dir" ]; then
+  pass "lake: the scratch directory is made under TMPDIR (relative here, with CDPATH set), as an absolute path"
+else fail "lake: the scratch directory under TMPDIR=lake-tmp: ${ls_dir:-none}"; fi
 
 # --- The sub-harness wrapper (sub_harness) fails a harness that exits 0
 #     without its completion trailer (#649): one that ran nothing, one
@@ -5117,6 +5135,8 @@ sh_case() { # NAME RC WANT LINES...: sub_harness on a log of LINES (none: an emp
   if [ $# -eq 0 ]; then : > "$out/sub-harness/$name.log"; else printf '%s\n' "$@" > "$out/sub-harness/$name.log"; fi
   got=$(passes=0 fails=0; sub_harness "case $name" fake "$out/sub-harness/$name.log" "$rc" > "$out/sub-harness/$name.out"
         echo "$passes $fails $(grep -cE '^(PASS|FAIL|SKIP) fake: ' "$out/sub-harness/$name.out")")
+  # The replay is exactly the log's result lines, in order: no other line of it.
+  [ "$(grep -v '^FAIL case ' "$out/sub-harness/$name.out")" = "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/sub-harness/$name.log")" ] || got="$got (replay differs)"
   if [ "$got" = "$want" ]; then pass "sub_harness: $name: adds $want (passes, failures, replayed lines)"
   else fail "sub_harness: $name: adds $got (passes, failures, replayed lines), not $want"; fi
 }
@@ -5129,6 +5149,20 @@ sh_case "a finished harness" 0 "1 0 2" "PASS fake: a" "# note" "SKIP fake: b" "f
 sh_case "a finished harness of SKIPs only" 0 "0 0 1" "SKIP fake: a" "fake: 1 results"
 sh_case "a failing finished harness" 1 "1 1 2" "PASS fake: a" "FAIL fake: b" "fake: 2 results"
 sh_case "a crash with no FAIL line" 2 "1 1 1" "PASS fake: a" "fake: 1 results"
+# Each of the six sub-harnesses' runs is checked by sub_harness with its
+# trailer name, on the next line, and its log is not read otherwise.
+if python3 -I - "$root/tests/run.sh" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"), "tracker_test.py": ("tracker", "tracker-test.log"),
+        "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
+        "$h/quick.sh": ('"$h"', "$h-quick.log")}
+for prog, (name, log) in want.items():
+    m = re.search(rf'^ *(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
+    assert m and t.count(f'"$out/{log}"') == 2, prog
+PY
+then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest and ABI runs are each checked by it"
+else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 fi # scripts
 
 if area scripts; then
@@ -5757,9 +5791,7 @@ EOF
   lake_link=()
 }
 if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
-# The scratch parent as an absolute path (a relative TMPDIR would not
-# resolve from the package directory the fixture's commands run in).
-elif ! lake_parent=$(realpath -e -- "${TMPDIR:-/var/tmp}") || [ ! -d "$lake_parent" ] || ! lake_dir=$(mktemp -d "$lake_parent/vcc-lake.XXXXXX") || [ ! -d "$lake_dir" ]; then
+elif ! lake_scratch; then
   fail "lake: cannot make a scratch directory under ${TMPDIR:-/var/tmp}"
 else
   # The scratch directory goes however the area ends, a hangup, an

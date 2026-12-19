@@ -528,13 +528,19 @@ else fail "corpus mode: the corpus PASS line on a corpus with a compile-only fil
 # class with failures 0, a count that is not a positive integer, and a
 # summary whose tally is not the log's.
 cp_bad=0
-for edit in "d['counts']['invalid'] = 1; d['corpora']['dir']['in_slice'] += 1" "d['counts']['agree'] = '2'" "d['corpora']['dir']['candidates'] = 5"; do
+# Each edit keeps every other part of the evidence consistent, so that
+# only the one check it targets can refuse it.
+for edit in "del d['counts']['compile-only']; d['counts']['invalid'] = 1" "d['counts']['compile-only'] = True" \
+            "d['counts']['compile-only'] = 1.0" "d['counts']['reference-rejects'] = 0" "d['corpora']['dir']['candidates'] = 5"; do
   rm -rf "$out/cp-bad"; mkdir -p "$out/cp-bad"; cp "$d.log" "$out/cp-bad.log"
   py -c 'import json, sys
 d = json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-bad/summary.json" "$edit"
   case $(results=/dev/null corpus_pass dir "$out/cp-bad") in "FAIL difftest: corpus dir with gcc exited 0 without consistent evidence"*) ;; *) cp_bad=1 ;; esac
 done
-if [ "$cp_bad" = 0 ]; then pass "corpus mode: the corpus PASS line is refused for a failing class, a malformed count and a tally that is not the log's"
+# The corpus success paths print corpus_pass's line, never their own.
+[ "$(grep -cE '^  if dt corpus --(c-testsuite|frontend) --cc gcc --out "\$d" \$SL > "\$d\.log" 2>&1; then corpus_pass (c-testsuite|frontend) "\$d"$' "$here/quick.sh")" = 2 ] \
+  && ! grep -q 'all agree with gcc' "$here/quick.sh" || cp_bad=1
+if [ "$cp_bad" = 0 ]; then pass "corpus mode: the corpus PASS line is refused for a failing class, a non-integer or zero count and a tally that is not the log's; both corpus success paths print it"
 else fail "corpus mode: corpus_pass accepted inconsistent evidence"; fi
 # A string-initialised array in a corpus: the real slice check takes it,
 # the lexical fallback excludes it (corpus mode keeps the base fallback,

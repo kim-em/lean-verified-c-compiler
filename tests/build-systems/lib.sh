@@ -568,7 +568,9 @@ times_mark() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
 # invocation whose report has a host:link pass (a link that failed has
 # none, and is the build's own failure, checked by build_ok); it is of
 # PROG when its effective output (the last -o FILE or -oFILE) has the
-# basename PROG (the toy projects' programs have distinct basenames). A
+# basename PROG (the toy projects' programs have distinct basenames; an
+# -o operand forwarded with -Xlinker or -Wl, which the toy builds never
+# pass, is read as the output too). A
 # line that is not a report line (an object with an `args` list of
 # strings and a `passes` list of objects with a string `pass`) fails.
 link_checked() {

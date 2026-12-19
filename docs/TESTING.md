@@ -601,7 +601,10 @@ reference's program; under `cut` the run of the compiler under test's
 object linked by gcc, and under `cut_delivered` of the program the
 compiler under test linked itself; and, when that step failed, under
 `cut_compile` the compiler under test's compile, under `cut_link` gcc's
-link of its object, and under `cut_deliver` its own link. Each is
+link of its object, and under `cut_deliver` the status of the whole
+invocation of the compiler under test that links the program itself
+(its link and its linked-image check), when it fails or leaves no
+executable. Each is
 present only when the case reached it, so a compile-only file, which is
 not run, has none. A status is the process's exit status, `-N` for its
 death by signal N, `"timeout"`, or `"launch-error"` when it could not be
