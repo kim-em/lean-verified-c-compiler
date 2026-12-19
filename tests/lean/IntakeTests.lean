@@ -186,6 +186,15 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- value).
 #guard ids? "int f(void) { int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
 #guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some []
+-- A variable index may be an unstored element: refused.
+#guard ids? "int f(int i) { int a[2] = {1, a[i]}; return a[1]; }" == some ["slice.init-order"]
+-- An array compound literal of the array's type, which the frontend
+-- elaborates as the braced list (GNU, `compoundAsList?`): accepted as
+-- `{1, a[0]}`, though GCC 11.5 refuses a non-constant array expression
+-- for an automatic array (lvcc #829); a constant one for a block-scope
+-- static array GCC accepts.
+#guard ids? "int f(void) { int a[2] = (int[2]){1, a[0]}; return a[1]; }" == some []
+#guard ids? "int f(void) { static int a[2] = (int[2]){1, 2}; return a[1]; }" == some []
 #guard ids? "int f(void) { int a[2] = {[1] = a[0]}; return a[1]; }" == some ["slice.init-order"]
 /-- Refused: in an array of scalars (`selfReadAt?`), a read of an
 element no earlier step stored (an indeterminate value), a write no store
@@ -211,6 +220,8 @@ theorem self_read_rejected : True := by
       -- returns 9, list order 0; in the first value too.
       "int f(void) { int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
       "int f(void) { int a[12] = {(a[2] = 9, 1), 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
+      -- A constant with a conversion, even one that keeps its value 3.
+      "int f(void) { int a[3] = {1, (a[2] = 9, 2), 3U}; return a[2]; }",
       -- A constant that converts to 0 (`nonzeroStored` takes no conversion).
       "int f(void) { int a[12] = {1, (a[2] = 9, 2), 4294967296LL, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
       -- An address stored, then a read of a stored element.
@@ -244,10 +255,13 @@ theorem self_use_reasons : True := by
       throwError m!"comparison: {repr (msgs "int f(void) { int a[2] = {a != 0, a[0]}; return a[1]; }")}"
     unless has "int f(void) { void *a[2] = {a, a[0]}; return a[1] != 0; }" "while reading nothing" do
       throwError "stored address"
-    unless has "int f(void) { int a[2] = {1, ++a[0]}; return a[1]; }" "increment or compound assignment" do
+    unless has "int f(void) { int a[2] = {1, ++a[0]}; return a[1]; }" "an increment, a compound assignment" do
       throwError "increment"
-    unless has "int f(void) { int a[2] = {1, a[0] += 2}; return a[1]; }" "increment or compound assignment" do
+    unless has "int f(void) { int a[2] = {1, a[0] += 2}; return a[1]; }" "an increment, a compound assignment" do
       throwError "compound assignment"
+    -- A destination computed from the object: another object modified.
+    unless has "int f(void) { int out[2]; int a[2] = {1, (out[a[0]] = 2, 1)}; return a[1] + out[1]; }" "an object it designates through an index or pointer computed from it" do
+      throwError "computed destination"
   trivial
 
 /-- In an array of scalars, a read of a stored subobject, a write to a stored
@@ -257,6 +271,9 @@ theorem self_read_stored_accepted : True := by
   run_tac do
     let r := ["int f(void) { int a[2] = {1, a[0] + 1}; return a[1]; }",
       "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }",
+      -- A write from a later value to an element a later step stores a
+      -- bare nonzero constant into.
+      "int f(void) { int a[3] = {1, (a[2] = 9, 2), 3}; return a[2]; }",
       -- A write after the subobject's store, which GCC makes too (9).
       "int f(void) { int a[12] = {1, (a[0] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
       "int f(void) { int x = x + 1; return x; }"].map ids?

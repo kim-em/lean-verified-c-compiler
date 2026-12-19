@@ -609,7 +609,8 @@ structural comparison of `Ast.Program`).
 * **An initialiser value that names its object and may read or modify
   it** (`slice.init-order`, `Slice.compSelfUseAt?`, `Slice.selfReadAt?`).
   Four separate refusals, each with its own lift:
-  1. *An object with a structure or union in it* (`compSelfUseAt?`): any
+  1. *An initialiser with a member step* (`compSelfUseAt?`: an object
+     with a structure or union in it, initialised member by member): any
      such value is refused, the braced list included (`struct S s = {1,
      (s.a = 9, 2)};`, `{1, s.a ? 2 : 3}`), because the pinned frontend
      elaborates a compound literal of the structure's type as the list it
@@ -620,33 +621,49 @@ structural comparison of `Ast.Program`).
      literal's origin in the steps, and then the rules below for
      structures.
   2. *A read of a subobject no earlier step stored*, in an array of
-     scalars: `{a[1], 1}` and `{1, a[1]}` are refused, and so is passing
-     the object's address on (`{1, f(&a[1])}`); `int a[2] = {1, a[0]};`
-     is accepted. The read is of an indeterminate value (no prefill for
-     an array of scalars, `Step.initS`; a structure would read the
+     scalars: `{a[1], 1}`, `{1, a[1]}` and a variable index (`{1, a[i]}`,
+     which may be `a[1]`) are refused; `int a[2] = {1, a[0]};` is
+     accepted. The read is of an indeterminate value (no prefill for an
+     array of scalars, `Step.initS`; a structure would read the
      prefill's 0, `Step.initAgg`, where C17 has an indeterminate,
      possibly unspecified value). Lifting it needs the intake to rely on
      the indeterminate-value rules (`c17-147`), and for structures a
      prefill that keeps the indeterminate bytes of the subobjects the
-     initialiser stores.
+     initialiser stores. Passing the object's address on (`{1,
+     f(&a[1])}`) is refused too, and needs more than that: the callee may
+     write through the pointer, and `int a[12] = {1, put(&a[2]), 0, ...};`
+     with `put` storing 9 gives 9 under the pinned GCC (which zeroes the
+     array first and makes no store of the 0) and 0 in list order, so its
+     lift needs the escape analysis of refusal 4 and the store agreement
+     of refusal 3 as well.
   3. *A write the pinned GCC may order differently*: a value may write,
      by a simple assignment to a constant path, only elements earlier
-     steps stored or ones a later step stores a nonzero integer constant
-     into (`{1, (a[0] = 9, 2)}` and `{(a[1] = 9, 1), 2}` are accepted),
+     steps stored or ones a later step stores a bare nonzero integer
+     constant into (an `.intConst` with no conversion, so `3U` into an
+     `int` element does not count, though its value is 3) (`{1, (a[0] = 9, 2)}` and `{(a[1] = 9, 1), 2}` are accepted),
      since GCC at `-O0` zeroes a large array first and leaves out its
      explicit stores of 0: `int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0,
      0, 0, 0, 0, 0};` gives `a[2] == 9` there and 0 in list order
      (tests/intake/reject/init-self-write-zero.c; on main refused for
      the write in the second value, accepted in the first). This is a
-     GCC-agreement refusal (decision 43), independent of any prefill:
-     lifting it needs the semantics or the lowering to follow GCC's
-     store generation.
-  4. *Anything naming the object after an address of it is stored or it
-     is written* (`dirty`): a value reads or writes, not both (`{1, (a[0]
-     = 9, a[0])}`), and after a write or a stored address a later value
-     naming the object must read nothing (`{1, (a[0] = 9, 2), a[0]}`,
-     `{1, (a[0] = 9, 2), (a[1] = 5, 3)}`, though list order fixes these
-     values), since the slice tracks neither pointers stored in the
+     GCC-agreement refusal (decision 43), independent of any prefill.
+     C17 fixes the 0 here (6.5.17p2 sequences the write before the
+     value 2, and 6.7.9p19 the initialisation of `a[2]` after `a[1]`'s),
+     so neither the lowering alone (the target would return 9 for a
+     source that returns 0) nor the semantics (it would lose the defined
+     execution, `1 / (a[2] == 0)`) can follow GCC's skipped store:
+     lifting it needs a proof that the skipped store is unobservable in
+     the admitted programs, or a baseline that agrees on the observable
+     case.
+  4. *A value naming the object that may read or modify an object, after
+     a stored value naming it that reads nothing, or after a write*
+     (`dirty`): a value reads or writes, not both (`{1, (a[0] = 9,
+     a[0])}`), and after any stored value naming the object that reads
+     nothing (an address, `{a, a[0]}`, and conservatively a value computed
+     from one, `{a != 0, 1, a[0]}`) or after a write, a later value naming
+     the object must itself read nothing (`{1, (a[0] = 9, 2), a[0]}` and
+     `{1, (a[0] = 9, 2), (a[1] = 5, 3)}` are refused, though list order
+     fixes their values; `{1, (a[0] = 9, 2), a != 0}` is accepted), since the slice tracks neither pointers stored in the
      object nor which bytes a write to a union member leaves unspecified
      (6.2.6.1p7). Lifting it needs that tracking.
   A whole-object store (a scalar's initialiser, `int x = x + 1;`) is not
@@ -655,8 +672,8 @@ structural comparison of `Ast.Program`).
   (`slice.range`, `Slice.checkLocal`, `Slice.checkReplicated`). Since
   lean-c-frontend's decision 56 (lean-c-frontend#318) the frontend holds
   a range's value in a `__range.N` temporary when it reads an object, not
-  only when it has side effects: the range's first store assigns the
-  temporary and its later stores read it, so the value is evaluated
+  only when it has side effects: the first surviving store of each
+  such leaf assigns its temporary and the leaf's later stores read it, so the value is evaluated
   at most once. It does so only for a range of more than one element
   (`[0 ... 0] = n` is one store, accepted), with one temporary for each
   such expression leaf of the range's value (`[0 ... 1] = {n, m}` gets

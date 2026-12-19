@@ -939,6 +939,15 @@ theorem frontend_regLike_erased_asm : True := by
       match got.find? (·.1 == "e") with
       | some (_, r, mk) => unless r && !mk do throwError m!"e: register-like {r}, marked {mk}"
       | none => throwError m!"no local e in {got}"
+    -- The body walk alone, apart from the marks: no operand survives the
+    -- erasure (C17 6.5.3.4p2, 6.5.1.1p3), so no local's address is taken.
+    match parse erasedAsmSrc with
+    | .ok p => match p.functions.toList.find? (·.name == "f") with
+      | some { body := some fb, .. } =>
+        unless (Stmt.addrTaken fb.body).isEmpty do
+          throwError m!"an operand survives: {Stmt.addrTaken fb.body}"
+      | _ => throwError "no function f with a body"
+    | .error ids => throwError m!"rejected: {ids}"
   trivial
 
 end VerifiedCC.C.SemTestsIndet
