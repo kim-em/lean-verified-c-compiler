@@ -23,9 +23,9 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR2 VerifiedCC.C.SemTestsCallSpec
 (`SemTestsCallSpec.h_seven`), through the bridge. -/
 theorem h_seven' : CImplements LH EnvSpec.any hSym (retSpec seven) := by
   refine cImplements_of_exec_ret (n := 4) rfl rfl ⟨h_not_noreturn, _, rfl, rfl⟩ ?_
-  intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ hb
+  intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ _ hb
   cases hb
-  exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, fun _ => rfl⟩)
+  exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, .of_forall fun _ => rfl⟩)
 
 end HSeven
 
@@ -222,11 +222,11 @@ theorem xor_impl_at (f : String) (b : Nat) (us : List Program) (pr : Nat → Ver
     CImplements ⟨Target.x86_64_linux, us, pr⟩ E xSym spec := by
   refine cImplements_of_exec_ret (u := 0) (body := xBodyAt f b) (n := 8) hdefs rfl
     ⟨xor_not_noreturn us pr d hsym hnoret hdecls, .ulong, by simp only [Act.start, hty]; rfl, rfl⟩ ?_
-  intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ hpre hd hb
+  intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ hpre hd hb
   obtain ⟨w, rfl, hE⟩ := xor_body f b us pr E d stk log fa args ops lo top m₁ m₂ vs a' m₃ bs hd hb
   refine hE.mono ?_
   rintro _ ⟨x, k, rfl, hk, hx⟩
-  exact ⟨x, k, rfl, hk, fun _ => by rw [hx]; exact hpost _ w hpre rfl _ _⟩
+  exact ⟨x, k, rfl, hk, .of_forall fun _ => by rw [hx]; exact hpost _ w hpre rfl _ _⟩
 
 /-- **`lffi_xor` implements `xorSpec`**, in any such link (`xor_impl_at`). -/
 theorem xor_spec_at (f : String) (b : Nat) (us : List Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec)
@@ -239,6 +239,149 @@ theorem xor_spec_at (f : String) (b : Nat) (us : List Program) (pr : Nat → Ver
 /-- **`lffi_xor` implements `xorSpec`**, in the hand-built link. -/
 theorem lffi_xor_spec (E : EnvSpec) : CImplements LX E xSym xorSpec :=
   xor_spec_at "lffi.c" 31 [unitX] _ E xF rfl rfl rfl rfl rfl
+
+/-! ### Non-vacuity
+
+A concrete call in at 64, with the argument 0, in a memory holding only
+`lffi_xor`'s function block, meets every premise of `CImplements`, and
+it runs: the call in, the body (`xor_body`), and the return of
+`0 ^^^ xorConst`. So a wrong specification, the identity, is rejected. -/
+
+section NonVacuity
+
+open VerifiedCC.Sem VerifiedCC.C.SemTests VerifiedCC.C.SemTestsCallSpec
+
+/-- The identity, which `lffi_xor` does not implement. -/
+def idSpec : CallSpec where
+  pre _ := True
+  post e r _ _ := ∃ w : BitVec 64, e.args = [.mk 64 w] ∧ r = some (.mk 64 w)
+  ends _ _ := False
+  trap _ _ := False
+
+/-- The memory: `lffi_xor`'s function block, shared, at 64. -/
+abbrev m0 : Mem := fnMem "lffi_xor"
+
+theorem hdef : LX.funDefIn 0 "lffi_xor" = some (xF, xBody) := rfl
+
+theorem symAddr : SymAddr LX EnvSpec.any m0 [] xSym 64 :=
+  fn_symAddr rfl hdef rfl
+
+/-- The decoding of the argument 0. -/
+theorem decode : OfAbiList LX.target (LX.comps 0) (LX.enums 0) m0
+    (xBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 64 0] m0 [.int 0] :=
+  .cons (OfAbi.int (k := .ulong) (n := 8) (v := 0) (by decide) rfl rfl) .nil
+
+theorem decode_unique {m₂ vs} (h : OfAbiList LX.target (LX.comps 0) (LX.enums 0) m0
+    (xBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 64 0] m₂ vs) : m₂ = m0 ∧ vs = [.int 0] := by
+  cases h with
+  | cons h hs =>
+    cases hs
+    generalize hx : AbiVal.mk 64 0 = x at h
+    cases h with
+    | int _ _ hn =>
+      cases hn
+      cases hx
+      exact ⟨rfl, rfl⟩
+
+/-- `x`'s cell (block 1, 8 bytes) can be placed at 128. -/
+theorem consistent :
+    Mem.Consistent (m0.alloc 8 8 [] (.object true)).1 (fun b => if b = 0 then 64 else 128) := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [Mem.alloc, Mem.update, fnMem, mem1]⟩
+  · by_cases h0 : b = 0
+    · subst h0; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [blk0, Block.Fits, Mem.addrBound]
+    · by_cases h1 : b = 1
+      · subst h1; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [Block.Fits, Mem.addrBound]
+      · simp [Mem.alloc, Mem.update, fnMem, mem1, h0, h1] at hb
+  · by_cases h0 : b = 0
+    · subst h0
+      have h1 : b' = 1 := by
+        by_cases h1 : b' = 1
+        · exact h1
+        · simp [Mem.alloc, Mem.update, fnMem, mem1, Ne.symm hne, h1] at hb'
+      subst h1
+      simp [Mem.alloc, Mem.update, fnMem, mem1] at hb hb'; subst hb hb'; simp [blk0]
+    · have h1 : b = 1 := by
+        by_cases h1 : b = 1
+        · exact h1
+        · simp [Mem.alloc, Mem.update, fnMem, mem1, h0, h1] at hb
+      subst h1
+      have h0' : b' = 0 := by
+        by_cases h0' : b' = 0
+        · exact h0'
+        · simp [Mem.alloc, Mem.update, fnMem, mem1, Ne.symm hne, h0'] at hb'
+      subst h0'
+      simp [Mem.alloc, Mem.update, fnMem, mem1] at hb hb'; subst hb hb'; simp [blk0]
+
+/-- The binding of `x` to 0. -/
+theorem bind : ∃ a' m₃ bs, BindParams LX (Act.start 0 xF xBody) m0 xBody.params.toList [.int 0] a' m₃ bs :=
+  ⟨_, _, _, .cons (v := .int 0) rfl rfl ⟨_, consistent⟩
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+
+theorem admits : CallAdmits LX EnvSpec.any m0 64 [.mk 64 0] [] := by
+  intro u d body m₁ m₂ vs ht _ hops ha
+  cases hops
+  obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht
+  obtain ⟨rfl, rfl⟩ := decode_unique ha
+  exact bind
+
+/-- A finite run of an `Exec` proof: every execution reaches `Q`, so one
+does. -/
+theorem exec_star {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {s : State}
+    (h : Exec L E log Q s) : ∃ s', Q s' ∧ Star (openLTS L E) (s, log) [] (s', log) := by
+  induction h with
+  | done hq => exact ⟨_, hq, .refl _⟩
+  | step hp _ _ ih =>
+    obtain ⟨s', hs⟩ := hp
+    obtain ⟨s'', hq, hst⟩ := ih s' hs
+    have h1 : (openLTS L E).step (_, log) none (s', log) := ⟨hs, by simp⟩
+    exact ⟨s'', hq, by simpa using Star.step h1 hst⟩
+
+/-- **The call in at 64 with the argument 0 returns `0 ^^^ xorConst`.** -/
+theorem runs : ∃ sn c, Star (openLTS LX EnvSpec.any) (.wait [] m0, [])
+    [.callIn 64 [.mk 64 0] [] 0 0, .retOut (some (.mk 64 (0 ^^^ xorConst))) sn] c ∧
+      ∃ stk' m', c.1 = .wait stk' m' := by
+  obtain ⟨a', m₃, bs, hb⟩ := bind
+  have h1 : (openLTS LX EnvSpec.any).step (.wait [] m0, []) (some (.callIn 64 [.mk 64 0] [] 0 0))
+      (.stmt xBody.body (.endBlock bs .stop) a' (recordEv [] (.callIn 64 [.mk 64 0] [] 0 0)) m₃,
+        [.callIn 64 [.mk 64 0] [] 0 0]) :=
+    ⟨Step.callIn trivial ⟨0, _, "lffi_xor", rfl, rfl, rfl, rfl, rfl, hdef, rfl⟩ (by decide) .nil decode rfl hb, rfl⟩
+  obtain ⟨w, hw, hE⟩ := xor_body "lffi.c" 31 _ _ EnvSpec.any xF [] [] 64 [.mk 64 0] [] 0 0 m0 m0 [.int 0] a' m₃ bs
+    decode hb
+  simp only [List.cons.injEq, VerifiedCC.C.AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at hw
+  subst hw
+  obtain ⟨s₂, ⟨x, k, rfl, hk, hx⟩, h2⟩ := exec_star hE
+  have hf : RetFacts LX a' 8 := by
+    obtain ⟨hfn, -⟩ := bindParams_act hb
+    unfold RetFacts
+    rw [hfn]
+    exact ⟨xor_not_noreturn _ _ xF rfl rfl rfl, .ulong, rfl, rfl⟩
+  obtain ⟨hw₃, hc₃⟩ := bindParams_freeAll hb (fnMem_minv _) (fnMem_closed _)
+  rw [← hk] at hw₃ hc₃
+  have hs : CallerStack (recordEv [] (.callIn 64 [.mk 64 0] [] 0 0)) := CallIn.callerStack_recordEv (stk := []) trivial _
+  obtain ⟨l, s', h3⟩ := ret_has_step (log := [] ++ [.callIn 64 [.mk 64 0] [] 0 0]) (E := EnvSpec.any) (x := x)
+    hs hf hw₃ hc₃
+  obtain ⟨sn, rfl, -, rfl⟩ := ret_step hs hf hc₃ h3
+  rw [hx] at h3
+  have h3' : (openLTS LX EnvSpec.any).step (.ret (.int x) k a' (recordEv [] (.callIn 64 [.mk 64 0] [] 0 0)) m₃,
+      [] ++ [.callIn 64 [.mk 64 0] [] 0 0]) (some (.retOut (some (.mk 64 (0 ^^^ xorConst))) sn))
+      (_, [.callIn 64 [.mk 64 0] [] 0 0, .retOut (some (.mk 64 (0 ^^^ xorConst))) sn]) := ⟨h3, rfl⟩
+  have hstar := Star.step h1 (Star.trans h2 (Star.single h3'))
+  simp only [Option.toList_some, List.nil_append, List.cons_append] at hstar
+  exact ⟨sn, _, hstar, _, _, rfl⟩
+
+/-- **A wrong specification is rejected**: `lffi_xor` does not implement
+the identity, so `lffi_xor_spec` is not vacuous. -/
+theorem lffi_xor_not_id : ¬ CImplements LX EnvSpec.any xSym idSpec := by
+  intro hI
+  obtain ⟨hT, -⟩ := hI [] m0 [] 64 [.mk 64 0] [] 0 0 trivial (fnMem_minv _)
+    (fun _ h => by cases h; exact fnMem_closed _) symAddr ⟨_, .nil, trivial⟩ trivial admits
+  obtain ⟨sn, c, hst, stk', m', hc⟩ := runs
+  obtain ⟨w, hw, hr⟩ := hT.ret [] _ sn c stk' m' hst rfl hc
+  simp only [List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at hw
+  subst hw
+  simp [xorConst] at hr
+
+end NonVacuity
 
 end Xor
 
