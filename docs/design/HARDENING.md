@@ -6,23 +6,36 @@ pinned companions (`lake-manifest.json`: lean-verified-asm `d905d0e3`,
 Kraken `35c1bf14`, lean-c-frontend `92db4912`). It lists what the
 milestone needs, what already exists, what will be trusted and what
 proved, and a sequence of PRs, each about a day's review or less, with
-their dependencies on other milestones. Open questions for Kim are in
-section 9; until they are ruled, the PRs that depend on them follow the
-recommendation given there.
+their prerequisites.
+
+**Pending rulings.** Section 9 lists open questions. The plan is written
+on the recommended option of each, and every place that depends on one
+says so ("pending Qn"). A PR that does not depend on a pending question
+can proceed. A PR whose guarantee depends on one is not merged, and its
+exit criterion in section 7 is not met, until the question is ruled; if
+the ruling differs from the recommendation, this document is amended
+first.
 
 Inputs: PLAN.md (*Ground rules*, *The compiler*: *Hardening options*,
-*Debug information*, *Reproducibility*; *Driver*; *Testing* items 5 and
-8; *Milestones* 9, 11 and 14; *Definition of done*), STATUS.md,
+*Debug information*, *Reproducibility*; *Driver*; *Testing* items 5, 7
+and 8; *Milestones* 9, 11 and 14; *Definition of done*), STATUS.md,
 `docs/design/COMPILER-ARCH.md`, `docs/design/CODE-MODELS.md`,
 `docs/TRUST.md` (*Call frame information*, *The finite stack*),
-`docs/DRIVER.md` (*The rule*, *Code-generation settings*),
-`docs/C-SEMANTICS.md` (*Object sizes, overflow predicates and the
-checking functions*), issue #247 with its PRs #637 and #657 and the
-follow-up issue #656, and the pinned lean-verified-asm's `PLAN.md` and
-`STATUS.md` (its milestone 11, and `VerifiedAsm.Elf.Dwarf`). Sources:
-the System V psABI, the ELF gABI and the x86 GNU property extension, the
-Intel SDM (CET), the DWARF 5 specification, and GCC's documentation of
-the options. No other compiler, verified compiler or formal C semantics
+`docs/DRIVER.md` (*The rule*, *Code-generation settings*, *C input and
+predefined macros*), `docs/C-SEMANTICS.md` (*Object sizes, overflow
+predicates and the checking functions*), issue #247 with its PRs #637
+and #657 and the follow-up issue #656, and the pinned companions'
+sources, `PLAN.md` and `STATUS.md`.
+
+Sources: the System V psABI and the ELF gABI (already recorded), the
+Intel SDM's CET chapters, the DWARF 5 specification, and, for the
+options and their observed behaviour, GCC 11's manual (*Instrumentation
+Options*, *Debugging Options*, *x86 Options*), GNU ld's options (`-z ibt`,
+`-z shstk`, `-z cet-report`), the x86-64 psABI's GNU property section,
+glibc's *Source Fortification* section, and the Linux kernel's x86
+shadow-stack documentation. Each PR that relies on one of these records
+its edition and sections in `docs/SOURCES.md` (PLAN.md, *Adding
+sources*). No other compiler, verified compiler or formal C semantics
 was consulted.
 
 ## 1. What milestone 11 has to deliver
@@ -38,14 +51,15 @@ reproducibility"):
 | `-fstack-clash-protection` | the probes provably never skip the guard page the stack premise assumes; ends the dated exception (decision 62:b) |
 | `-fcf-protection` | the CET targets and the ELF GNU property bits match the selected IBT or shadow-stack mode (a property note alone does not enforce CET) |
 | `-D_FORTIFY_SOURCE` | through the object-size builtins (milestone 4's builtins slice) |
-| `-g` line information | line tables; shared with milestone 14, which takes "the part of that work that `-g` needs, line tables" (PLAN.md, milestone 14, *unwind information*) |
+| `-g` line information | line tables; PLAN.md gives them to milestone 14 ("this milestone takes the part of that work that `-g` needs, line tables") |
 | DWARF variable locations | location lists for parameters and locals, checked by a proved validator against the simulation relation; it covers DWARF expressions, pieces, PC ranges and inline scopes; only the subset the validator covers is claimed |
 | Reproducibility | byte-identical output for identical inputs (same target, toolchain, sysroot, headers, date and time policy, paths and linker options); `-ffile-prefix-map` and `-fdebug-prefix-map` |
 | Testing item 5 | `gdb bt` and `backtrace()` under `-g`; variable values at observation points equal to `-O0`'s; availability tracked as a coverage goal |
 | Testing item 8 | SQLite built twice, in different directories and on different hosts, with debug information, `__FILE__`, date and time macros and archives, outputs compared |
 
-The Driver section also lists "the hardening options above" among the
-flags `lean-cc` must support, and `-g` with `-O0`…`-O2`.
+PLAN.md's Driver section also lists "the hardening options above" among
+the flags `lean-cc` must support, and `-g` with `-O0`…`-O2`. Testing
+item 7 (zero validator rejections) applies to the location validator.
 
 ## 2. What already exists
 
@@ -59,419 +73,551 @@ by them; `Emit.total` proves the directives well nested (`CfiOk`,
 `cfiNested`). The rows themselves are unverified metadata outside the
 theorem (decision 63:a; docs/TRUST.md, *Call frame information*),
 checked by the `unwind` area of `tests/run.sh` against gcc's backtrace.
-#656 lists the open P3s: each function emitted twice, native stack
-proportional to the frame in `withEpilogues`/`growCfi`, asynchronous rows
-not observed, saved-register recovery without an end-to-end oracle, no
-theorem tying `cfiFits` to `funcItems`, and the stale-object message.
-CFI is the model for how this milestone treats other metadata: trusted
-only in that the model passes over it, tested otherwise.
+#656 lists the open P3s and pre-existing findings (among them: `emitUnit`
+builds each function's code for its model and `funcItems` builds it
+again for the text items; native stack proportional to the frame in
+`withEpilogues`/`growCfi`; asynchronous rows not observed; no end-to-end
+oracle for saved-register recovery; the stale-object message after a
+compiler upgrade). CFI is the model for how this milestone treats other
+metadata: trusted only in that the model passes over it, tested
+otherwise.
 
 **Stack probes.** Every compiled prologue grows its frame in steps of at
-most `guardSize` (4096 bytes), each `sub rsp, k` followed by the probe
-`cmp byte [rsp], 0` (`Backend/X64/Frame.lean`, `grow`, `growStep`; the
-CFI variant `growCfi` in `Emit.lean`). `grow_fault`
-(`Proof/Emit/SimCallIn.lean`) proves that a frame that does not fit
-faults in the guard by a stack access, so exhaustion stays a witnessed
-fault. The only other writes of `%rsp` in emitted code are the
-epilogue's `add rsp` (`shrink`, `shrinkCfi`), `call` and `ret`. There is
-no dynamic stack allocation yet: VLAs and `alloca` are milestone 9 and
-the intake refuses them. The driver accepts `-fstack-clash-protection`
-under the dated exception (decision 62:b) and records it in
-`Codegen.stackClashProtection`, which nothing reads.
+most `guardSize` (4096 bytes), each `sub rsp, k` immediately followed by
+the probe `cmp byte [rsp], 0` (`Backend/X64/Frame.lean`, `grow`,
+`growStep`; the CFI form `growCfi` in `Emit.lean` puts a
+`.cfi_def_cfa_offset`, which the model passes over, between them). The
+only other writes of `%rsp` in emitted code are the epilogue's
+`add rsp, k` with `0 < k ≤ 2 ^ 30` (`shrink`, `shrinkCfi`), `call` and
+`ret`. `grow_fault` (`Proof/Emit/SimCallIn.lean`) proves that, on an
+entry to a compiled prologue that is placed and runnable, with the
+memory in the modelled shape, `%rsp` inside the modelled stack and the
+guard unmapped and at least 4096 bytes wide, a frame that does not fit
+faults in the guard by a stack access (docs/TRUST.md, *The finite
+stack*). There is no dynamic stack allocation yet: VLAs and `alloca` are
+milestone 9, and the intake refuses them. The driver accepts
+`-fstack-clash-protection` under the dated exception (decision 62:b) and
+records it in `Codegen.stackClashProtection`, which nothing reads.
+
+**Branches.** Every jump between blocks is register-indirect:
+`jumpTo l` is `lea r11, [rip + l]; jmp r11`, and a conditional
+terminator loads both targets with `lea`, selects one with `cmov` and
+jumps through `r11` (`Seq.lean`, `jumpTo`, `SCtx.term`); edges with
+arguments go through trampolines. Even `int f(void) { return 0; }` jumps
+from its prologue to its entry block this way. (Direct `jcc` and
+`jmp rel` are refused by the object model, `layoutBranch`, since the
+assembler chooses their size.) Calls are direct (`call rel`) or, for
+calls through function pointers, `call r10`. This shape matters for CET
+and for the companion's hardening checkers (below).
 
 **What the driver refuses today** (docs/DRIVER.md, *The rule*):
 `-fstack-protector*`, `-fcf-protection` (other than `=none`) and
 `-mshstk`, as "arrives in a later milestone"; `-g` at every level above
 0, as a setting the verified backend does not honour
-(`Build.verifiedUnhonoured`); `-ffile-prefix-map=` and
-`-fmacro-prefix-map=` with C input (issue #19: the frontend's
-preprocessor does not apply them to `__FILE__`). It accepts
-`-fno-stack-protector`, `-fcf-protection=none` and
-`-fdebug-prefix-map=` (no debug paths are emitted, so it maps nothing).
+(`Build.verifiedUnhonoured`); and, when the driver compiles or checks C
+(`-fsyntax-only`, `-c`, `-S`, linking), `-ffile-prefix-map=` and
+`-fmacro-prefix-map=` (issue #19: the frontend's preprocessor does not
+apply them), which `-E`, `-M` and `-MM` keep through the host
+preprocessor. It accepts `-fno-stack-protector`, `-fcf-protection=none`
+and `-fdebug-prefix-map=`, none of which changes anything today (no
+protection is ever on, and no debug paths are emitted).
 
-**What the objects carry.** A lean-cc object has `.text`, `.data`,
-`.bss`, `.note.GNU-stack`, the unit note `.note.vcc.unit`, an
-`.eh_frame`, and a `.note.gnu.property` that `as` writes itself with
-only the "x86 ISA used" and "x86 feature used" properties: no
-`GNU_PROPERTY_X86_FEATURE_1_AND`, so no IBT or SHSTK bit. Since the
-linker ANDs that property over its inputs, a link with a lean-cc object
-never marks the image CET-enabled, whatever the other objects say. The
-host gcc on the build machines (GCC 11.5, Red Hat build) defaults to
-`-fcf-protection=full`; lean-cc's predefined macros are the frontend's,
-not the host gcc's, so `__CET__` is not defined for lean-cc's units.
-The linked-image check already accepts read-only notes
-(`.note.gnu.property`, docs/design/LINKING.md) and `endbr64`-prefixed
-PLT entries (`-z ibtplt`, `Elf.lean`).
+**Predefined macros.** C input is preprocessed by the frontend with its
+own predefined macros (docs/DRIVER.md, *C input and predefined
+macros*): `__OPTIMIZE__` is not defined at any `-O` level and
+`__NO_INLINE__` is, and the frontend advertises GNU C 4.2.1. So glibc's
+`<features.h>` turns `_FORTIFY_SOURCE` off for every unit lean-cc
+compiles, and no `__CET__` or `__SHSTK__` is defined.
 
-**Kraken** decodes and executes `endbr64` (as a no-operation;
-`Target/X64/Machine.lean` lists it among the instructions with no
-memory access) and models `%fs` and `%gs` bases (`fsBase`, `gsBase` in
-the machine state, segment-override addressing). It has no model of
-CET enforcement (no IBT tracker, no shadow stack).
+**What the objects carry.** A lean-cc object has the sections its unit
+needs among `.text`, `.rodata`, `.data` and `.bss`, the unit note
+`.note.vcc.unit`, `.note.GNU-stack`, an `.eh_frame` when some function
+gets CFI, and a `.note.gnu.property` that `as` adds itself, with only
+the "x86 ISA used" and "x86 feature used" properties: no
+`GNU_PROPERTY_X86_FEATURE_1_AND`, so no IBT or SHSTK bit. Under the
+linker's ordinary merge rule (the output has a `FEATURE_1_AND` bit only
+when every input has it) a link with a lean-cc object is not marked for
+IBT or SHSTK; `ld -z ibt` or `-z shstk` set the bit in the output
+whatever the inputs say. The host gcc on the build machines (GCC 11.5,
+Red Hat build) does not enable CET by default (no `__CET__`, no
+`endbr64` in an ordinary function); `-fcf-protection=full` does. The
+linked-image check accepts read-only notes as foreign loader metadata
+without reading their bits (`Target/Elf.lean`), and `endbr64`-prefixed
+PLT entries (`-z ibtplt`).
+
+**Kraken** executes `endbr64` as a no-operation and models the `%fs`
+and `%gs` bases (`fsBase`, `gsBase`, segment-override addressing). It
+has no model of CET enforcement (no IBT tracker, no shadow stack).
 
 **lean-verified-asm (pinned `d905d0e3`), its milestone 11** (its
 STATUS.md, *Milestone 11: dynamic stack, CET and the stack protector*):
-- the dynamic area `Frame.dynAlloc` (every page probed;
-  `dynAllocProg_spec` proved), `Frame.alloca`, `Frame.mark`/`release`;
-- the stack protector: a canary slot above every slot and below the
-  saves, the store from `%fs:0x28`, the check before every `ret`, the
-  `__stack_chk_fail` path; proved: `canaryStore_spec`,
+- the dynamic area: `Frame.dynAlloc` probes every page;
+  `dynAllocProg_spec` proves the probe loop for a reservation that fits
+  its contract (a size that would wrap takes a `ud2` path the contract
+  excludes rather than proves); `Frame.alloca`, `Frame.mark`/`release`;
+- the stack protector building blocks: a canary slot above every slot
+  and below the saves, the store from `%fs:0x28`, the check, the
+  `__stack_chk_fail` path; proved `canaryStore_spec`,
   `canaryCheck_contract`, and `function_correct_dyn_sp` for a protected
-  dynamic frame. The static-frame composition is deferred;
-- CET: `endbr64` at function entry (`FnOptions.endbr`), the landing-pad
-  check under `Target.cet` (`Program.checkLandingPads`), the shadow-stack
-  checker `Hardening.shstkIssues`, and the property note with IBT, and
-  SHSTK exactly when every function passes; under
-  `Target.stackProtector` the checker requires the canary check before
-  every `ret` (`Hardening.protectorIssues`). **The hardening checkers
-  have no correctness theorems** (tested only);
-- `.file`/`.loc` items, the `.debug_line` writer (DWARF 3) and a single
-  compilation unit with no variables (`VerifiedAsm.Elf.Dwarf`). There is
-  no `DW_TAG_variable`, no type information and no location list.
+  dynamic frame (the static-frame composition is deferred);
+- the checkers: under `Target.cet`, the landing-pad check (every
+  address-taken code label, found also through `lea`, must start with
+  `endbr64`) and the property note, which declares IBT, and SHSTK as
+  well exactly when the shadow-stack checker passes, with no SHSTK-only
+  mode; the shadow-stack checker `Hardening.shstkIssues`, which turns
+  SHSTK off for every register-indirect jump and for indirect calls other
+  than its recognised forms; under `Target.stackProtector`, a check that
+  every `ret` of the whole program is preceded by the canary check in the
+  epilogue shape it recognises (`Hardening.protectorIssues`). **The
+  checkers have no correctness theorems** (tested only);
+- `.loc` items (with numbered files in the `Program.files` table, not
+  items), and its own `.debug_line` writer (DWARF 3) with a single
+  assembler-language compilation unit and no child DIEs
+  (`VerifiedAsm.Elf.Dwarf`), used by its direct object output. The
+  compiler's normal path prints assembly for the host `as`, which writes
+  the debug sections itself.
 
-The compiler does not use the asm library's frames: its frames and calls
-are its own (`Backend/X64/Frame.lean`, "lane E's own, until the asm
-library's"), so the library's frame theorems do not apply to its code
-directly. What the compiler can use as is: the checker's `Target.cet`
-and `Target.stackProtector` checks, the property note in the printer, the
-`.loc` items and the line writer, and, for milestone 9's VLAs, the
-dynamic-area blocks.
+The compiler does not use the companion's frames: its frames and calls
+are its own (`Backend/X64/Frame.lean`), so the companion's frame
+theorems do not apply to its code. With today's branch shape, its
+landing-pad check needs `endbr64` at every block label and trampoline
+that a `lea` names, its shadow-stack checker never grants SHSTK, and its
+protector check refuses the backend's epilogue (callee-saved registers
+reloaded by `mov` before the `add rsp`) and any unit that mixes
+protected and unprotected functions.
 
 **Object sizes and the checking functions.** docs/C-SEMANTICS.md gives
 `__builtin_object_size` and `__builtin_dynamic_object_size` their rules
-(`Red.objectSize`, builtins2) and the checking functions their contract
-shape (`Contract.chk`). The intake still refuses the builtin nodes
-(`slice.builtin`), so no compiled program reaches them; a call of a
-checking function such as `__printf_chk` is an ordinary external call.
+(`Red.objectSize`, builtins2): for modes 0 and 1 the result is always
+the unknown-size answer `(size_t) -1`. The checking functions have their
+contract shape (`Contract.chk`). The intake refuses the builtin nodes
+(`slice.builtin`); a call of a checking function such as `__printf_chk`
+is an ordinary external call.
 
-**Reproducibility.** Compiling one unit twice in one directory gives
-byte-identical objects (checked by hand on main at `33330ef68`). The same
-unit compiled in two directories does not: its unit note
-(`.note.vcc.unit`) records the source's path, its canonical path and the
-directory, which the checked link's replay reads (docs/DRIVER.md,
-*Paths in executables*: "Rewriting them in the published executable
-after the check is a follow-up"). No test checks reproducibility yet.
+**Reproducibility.** `tests/run.sh` (area `driver`) compiles one
+absolute source to assembly from two working directories and compares
+the bytes. Nothing compares objects, archives or checked executables,
+and nothing compiles under the translation-time macros. The unit tag,
+which is part of the emitted labels and section anchors, is the stem
+and a hash of the source's canonical path (`CUnit.tagOf`), so one source
+copied to two directories compiles to different assembly; the unit note
+also records the source's path, canonical path and working directory and
+the `-I` and `-include` operands (`UnitRecord`), which the checked link's
+replay reads. `SOURCE_DATE_EPOCH` is read by the frontend's
+preprocessor and by the replay (docs/DRIVER.md, the stale-record entry).
 
 ## 3. Trusted and proved, per item
 
-The rule throughout: a guarantee that PLAN.md says is *provable* is a
-theorem about the compiled code, stated over trusted definitions that
-are as small as possible and listed in docs/TRUST.md; metadata that no
-execution rule reads (unwind tables, line tables) stays outside the
-theorem, as CFI does (decision 63:a), trusted only in that the object
-model passes over it, and tested.
+The rule throughout: a guarantee PLAN.md calls *provable* is a theorem
+about the compiled code, stated over trusted definitions kept as small
+as possible and listed in docs/TRUST.md; metadata no execution rule reads
+(unwind and line tables) stays outside the theorem, as CFI does (decision
+63:a), trusted only in that the object model passes over it, and tested.
+A PR is TRUSTED when it changes a trusted document or a definition one
+of them describes (PLAN.md, *Changes that wait for the human*), wherever
+the definition lives: `VerifiedCCSpec` (including `Compile.Opts` in
+`Compile/Error.lean` and the premises of the statements, such as
+`Open.LinkLoaded`), docs/TRUST.md, docs/TARGET-SEMANTICS.md,
+docs/C-SEMANTICS.md, and the parts of the driver docs/TRUST.md describes
+(the linked-image check and its replay).
 
-- **Stack clash.** Trusted: a predicate on a function's emitted
-  directives, `StackProbed`, saying that every instruction that writes
-  `%rsp` is one of: a `sub rsp, k` with `k ≤ guardSize` immediately
-  followed by an access at `[rsp]`; an `add rsp`; `call`; `ret`; and
-  that no other instruction writes `%rsp`. With the stack premise (the
-  guard at least `guardSize` wide, unmapped, below the stack: `hguard`,
-  `GuardBig`), a function that is `StackProbed` never moves `%rsp` more
-  than `guardSize` below an address it has already accessed, so it cannot
-  step over the guard. Proved: every function `emit` produces is
-  `StackProbed` (`emit_stackProbed`), and, already, `grow_fault`.
-- **Stack protector.** Trusted: the environment's canary word (a hosted
-  link's thread control block, at `%fs:0x28`, readable, and unchanged by
-  the environment across every boundary event, including calls out);
-  the meaning of a call of `__stack_chk_fail` (section 9, Q1); the
-  driver's selection of protected functions is not trusted (protecting
-  more functions than GCC is always allowed). Proved: the emission
-  relation extended so that the canary slot holds the canary word in
-  every related state; from it, the check falls through on every covered
-  execution (no spurious failure), as part of `Emit.correct` and so of
-  the main theorems; and `Emit.total` under `Target.stackProtector` (the
-  asm checker's shape check passes on our protected code). That a failed
-  check occurs only after a UB prefix is then a consequence of
-  `Beh.Improves`, which allows a behaviour the source lacks only after
-  the source's UB (section 9, Q2 on "stack-overwriting").
-- **CET.** Trusted: two small structural predicates over an object,
-  `IbtOk` (every address our code or data takes of a code label, and every
-  entry of a function with external linkage or whose address is taken,
-  starts with `endbr64`; our code makes no indirect `jmp`) and
-  `ShstkOk` (each function's `ret` executes with `%rsp` at the slot its
-  entry's return address is in, which no instruction of ours writes, and
-  our code makes no other transfer that a shadow stack would check), and
-  the rule that the object's `GNU_PROPERTY_X86_FEATURE_1_AND` bits are
-  set exactly as the mode asks and the predicates hold. Proved: every
-  object `emit` produces under the mode satisfies the predicates
-  (`emit_ibtOk`, `emit_shstkOk`), and the main theorems are unchanged
-  (`endbr64` is a no-operation in Kraken). Not claimed: that the
-  processor enforces anything; enforcement needs every object of the link
-  to carry the bit, the kernel and the C library to turn it on, and (for
-  IBT) a processor that has it. A model of enforcement (an IBT tracker
-  and a shadow stack in the target semantics) is section 9, Q4.
-- **`_FORTIFY_SOURCE`.** Nothing new is trusted here: the builtins'
-  rules and the checking functions' contracts are milestone 4's
-  (builtins slice). This milestone adds the end-to-end tests and the
-  driver's handling of the macro levels.
-- **Line tables.** Trusted: the object model passes over `.file` and
-  `.loc` items, as it does over CFI (`itemsModel`; a TRUSTED change of
-  the size of #637). The line rows are unverified metadata.
-- **Variable locations.** Trusted: the meaning of the DWARF subset
-  claimed (an interpreter of the location expressions the validator
-  accepts, over a machine state: registers, frame-base-relative memory,
-  pieces, PC ranges) and what "the variable's value" is at a related
-  source state (a C object's value for an object that is a block; the
-  value of the variable's temporary for one that is not). Proved: the
-  validator's soundness, that every entry it accepts describes, at every
-  machine state in its PC range related to a source state, a location
-  holding the variable's value under the simulation relation. Locations
-  the validator refuses are dropped (the variable is reported optimised
-  out there), never emitted unchecked.
-- **Reproducibility.** Nothing trusted; tests only. The prefix maps
-  change what the unit note records, which the replay reads, so the
-  replay's handling of mapped paths is in the checked-link proofs' scope
-  only as far as the replay already is (it is in the driver, outside the
-  theorems).
+- **Stack clash** (pending Q7). Two layers:
+  - *A sufficient syntactic criterion, untrusted:* `StackProbed`, over a
+    code section's directives: every instruction that may write `%rsp`
+    is `sub rsp, k` with `0 ≤ k ≤ guardMin` immediately followed by an
+    instruction that accesses `[rsp]` and writes no `%rsp`, or
+    `add rsp, k` with `k ≥ 0`, or `call` or `ret`. Proved: every code
+    section `emit` produces is `StackProbed`.
+  - *The guarantee, trusted:* a statement over the target semantics,
+    `StackFrontier`: for every step that the machine takes at an
+    instruction of our code from a state whose `%rsp` is at least
+    `stackLo`, either the new `%rsp` is at least `stackLo`, or it is in the
+    guard (`[guardLo, stackLo)`) and the next instruction, also ours,
+    accesses `[rsp]` (and so faults there, by `Image.perms`). So compiled
+    code never moves `%rsp` from the stack to below the guard. Proved:
+    `StackProbed` code satisfies `StackFrontier` (with a proof that the
+    register classifier `StackProbed` uses agrees with Kraken's
+    semantics), hence so does all emitted code. It says nothing about
+    ordinary accesses to memory below the guard that do not move `%rsp`,
+    which are defined C accesses of other objects.
+- **Stack protector** (pending Q1, Q2, Q5). Trusted: a mode-conditioned
+  premise of the loaded image and the environment: in a protected link,
+  `%fs` holds a base whose 8 bytes at `+0x28` are mapped, readable,
+  outside every region the simulation relates, and unchanged, with the
+  base itself, by every environment step (calls out, callbacks and
+  returns included); unprotected links keep their premises unchanged.
+  Also trusted: the meaning of reaching the failure call (Q1), and the
+  synthesized external `__stack_chk_fail` in the link model (a
+  definition, arity and contract for a name the source unit need not
+  declare). Proved: the emission relation keeps "the canary slot holds
+  the canary word" in every related state, so the check falls through on
+  every covered execution (no spurious failure; part of `Emit.correct`
+  and so of the main theorems); and a failure-edge theorem, stated with
+  the environment's contract hypotheses, that the target reaches the
+  failure call only in an execution whose source counterpart reaches UB
+  (or an environment contract violation) after the matching prefix.
+  `Beh.Improves` alone does not give this (it also admits an unmatched
+  target behaviour after `envBad`, and does not identify which check
+  failed), so the theorem is about the specific failure edge. That the
+  UB is a *stack-overwriting* one is Q2.
+- **CET** (pending Q4, Q10). Trusted: `IbtOk`, over an object: every
+  address our code can branch to indirectly, namely every function entry
+  of external linkage or whose address is taken, every block label and
+  trampoline a `lea` names for a `jmp r11`, and every label our data
+  takes, starts with `endbr64`; `ShstkOk`: each function's `ret`
+  executes with `%rsp` at the slot its entry's return address is in,
+  which no instruction of ours writes, and our code makes no other
+  transfer a shadow stack checks; and the rule that the object's
+  serialized `GNU_PROPERTY_X86_FEATURE_1_AND` bits are exactly the mode's
+  and are set only when the predicates hold. The bits are checked on the
+  assembled object, not only on the program (the driver reads the
+  object's note back), so a printer that writes other bits is caught.
+  Proved: every object `emit` produces under the mode satisfies the
+  predicates, and the main theorems are unchanged (`endbr64` is a
+  no-operation in Kraken). For callbacks, the obligation on a foreign
+  target (that it starts with `endbr64`) is the foreign code's, stated as
+  such. Not claimed: that anything is enforced at run time, which needs
+  every object of the link marked (or `ld -z ibt`/`-z shstk`), the kernel
+  and the C library to turn the feature on, and a processor that has it.
+- **`_FORTIFY_SOURCE`** (pending Q8, Q9). Today's `Red.objectSize`
+  answers "unknown" for modes 0 and 1, so no size check could fire. A
+  known-size rule is a TRUSTED change of the C semantics (F0). Activation
+  (`__OPTIMIZE__`, Q9) changes which header code is selected, so it is a
+  documented driver setting replayed with the unit. Where glibc's checks
+  abort a program C17 defines (`snprintf(buf, 8, "")` with a four-byte
+  `buf` is defined, C17 7.21.6.5p2, but `__snprintf_chk` with the known
+  size aborts), the admitted case is less defined than C17, which needs
+  its own row in docs/C-SEMANTICS.md and a tracked issue (decision 72).
+- **Line tables.** Trusted: the object model passes over `.loc` items, as
+  it does over CFI (`itemsModel`; the file table `Program.files` is a
+  field of the program, not an item, and is not in the model). The line
+  rows are unverified metadata.
+- **Variable locations** (pending Q11). Trusted: the meaning of the DWARF
+  subset claimed, an interpreter over a machine state of the location
+  forms the validator accepts: a register (`DW_OP_reg*`), an
+  `%rsp`-relative slot (`DW_OP_breg7`) and `DW_OP_piece` composites over
+  PC ranges; and what a variable holds at a related source state.
+  `DW_OP_call_frame_cfa` and `DW_OP_fbreg` through a CFA are excluded,
+  since they read the unverified CFI rows. Proved: the validator's
+  soundness, at every PC an accepted entry advertises: ranges are cut to
+  the observation points where the simulation relation relates the
+  machine state to a source state, so no PC inside a multi-instruction
+  sequence is claimed. Emitted bytes are bound to the validated entries
+  by a read-back check of the assembled object's DWARF.
+- **Reproducibility.** Tests, plus the replay's handling of mapped paths
+  (R2), which changes the inputs the driver's replay reconstructs for the
+  linked-image check, a part of the driver docs/TRUST.md describes: R2 is
+  TRUSTED in that sense.
 
 ## 4. Dependencies on other work
 
 | Dependency | Needed by | State |
 |---|---|---|
-| milestone 9, VLAs and `alloca` | the stack-clash guarantee for dynamic allocations (S2) and the protector for functions with them | semantics in progress; the compiler slice not started |
-| milestone 4, the builtins slice (object sizes through the intake) | `_FORTIFY_SOURCE` (F1) | semantics merged (builtins2); intake refuses `slice.builtin`; unowned |
-| lean-c-frontend: `__fortify_function` wrappers of glibc's headers (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`) through the intake | F1 | to be measured in F1 |
-| fn-ptr F3a/F3b (#752 and its successor) | IBT's address-taken functions (C1) beyond external entries; C1 itself does not wait | in review |
-| milestone 14, line tables (no issue yet) | D1; PLAN.md gives line tables to milestone 14 and variable locations to this milestone | not started |
-| milestone 8, optimisation passes and inlining | D2e (locations under optimisation, inline scopes) | in progress |
-| lean-verified-asm: emitting `.debug_info`, `.debug_abbrev` and `.debug_loclists` with variables, or raw non-allocated sections with relocations against code labels | D2d | not requested yet (section 8) |
-| lean-c-frontend: `-fmacro-prefix-map=` applied to `__FILE__` and `__FILE_NAME__`, and `SOURCE_DATE_EPOCH` for `__DATE__`/`__TIME__` | R3 | not requested yet (section 8; issue #19 here) |
-| milestone 12, SQLite through `lean-cc` | R4 (Testing item 8) | not started |
+| milestone 9, VLAs and `alloca` | S2 (dynamic allocations probed, with their exhaustion proof); P3's selection for functions whose only arrays are dynamic | semantics in progress; compiler slice not started |
+| milestone 4, the builtins slice (object sizes through the intake) | F1 | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
+| glibc's fortify wrappers (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, some using `__builtin_va_arg_pack`) through the intake and lowering | F2 | the frontend elaborates them; the C semantics and the intake limit them |
+| milestone 14's line-table deliverable (no issue yet) | D1b, and everything in D2 that needs a line or a compilation unit | not started |
+| milestone 8, optimisation passes and inlining | D2g, D2h | in progress |
+| lean-verified-asm: CET modes chosen independently (IBT only, SHSTK only, both), and SHSTK and protector acceptance of the backend's branch and epilogue shapes (section 8) | C2; P2b only if it uses the companion's protector check (it does not, below) | not requested |
+| lean-verified-asm: debug-section emission (section 8) | D2e | not requested |
+| lean-c-frontend: `-fmacro-prefix-map=` applied to `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__` and `__builtin_FILE()`; statement positions for statements without an expression | R3; D1b's coverage of such statements | not requested |
+| fn-ptr F3a/F3b (#752 and its successor) | C1's address-taken functions; C2's indirect-call coverage | in review |
+| milestone 12, SQLite through `lean-cc` | R4 | not started |
 
 ## 5. The PRs
 
-Each is about a day's review or less. **TRUSTED** marks a PR that
-changes `VerifiedCCSpec`, docs/TRUST.md, docs/TARGET-SEMANTICS.md or
-docs/C-SEMANTICS.md (title prefix TRUSTED, label `needs-human-review`
-where the trusted-base rule asks for it). None changes
-`VerifiedCCSpec/Correctness.lean`'s statement text.
+Each is about a day's review or less. **TRUSTED** marks a PR under the
+rule of section 3 (title prefix TRUSTED, label `needs-human-review` where
+the trusted-base rule asks for it). None changes the text of
+`VerifiedCCSpec/Correctness.lean`. Tests that a mutant must be killed by
+are named declarations in test modules (not bare `#guard`s), so the
+mutation harness can credit them.
 
 ### S: stack-clash protection
 
-- **S1. TRUSTED: the stack-clash guarantee for compiled frames; the dated
-  exception ends.** No dependency.
-  - `VerifiedCCSpec/Target/X64/StackClash.lean`: `StackProbed` over a
-    function's directives (section 3), with `guardSize` the stack
-    premise's.
-  - `VerifiedCC/Proof/Emit/StackClash.lean`: `emit_stackProbed`, every
-    function of every object `emit` produces (CFI items included) is
-    `StackProbed`; from `grow`, `growStep`, `growCfi`, `shrink`,
-    `shrinkCfi` and the instruction sequences, none of which writes
-    `%rsp` otherwise.
-  - Tests: `#guard`s that `StackProbed` refuses a `sub rsp, 4097`, a
-    `sub rsp, 4096` without its probe, and a `mov rsp, …`; mutants on
-    each clause.
-  - docs/TRUST.md (*The finite stack*) and docs/DRIVER.md: the
-    exception's text becomes the guarantee; `Codegen.stackClashProtection`
-    stays recorded, the code the same with and without the flag (every
-    frame is probed). PLAN.md's dated note ends with it: that note is
-    Kim's (decision 45), so the PR asks the coordinator to have it
-    removed, and changes nothing in PLAN.md itself.
-- **S2. Dynamic allocations probed.** Part of milestone 9's VLA and
-  `alloca` slice, not this milestone's: its allocation sequence probes
-  every page (as the asm library's `Frame.dynAlloc`), and
-  `StackProbed` gains that sequence's form (TRUSTED, small). Recorded here
-  so that milestone 9's plan carries it.
+- **S1a. The criterion and its proof for emitted code.** No dependency;
+  not TRUSTED. `StackProbed` (section 3) and its register classifier
+  (every constructor of Kraken's `Operation` and `AvxOperation` listed),
+  in `VerifiedCC`; `emit_stackProbed`: every code section of every
+  object `emit` produces, under any assignment whose registers are the
+  allocatable ones (as `place`'s are), is `StackProbed`; then the same
+  for `compileObj`. Tests: named negative cases (a `sub rsp, 4097`, a
+  step without its probe, a negative `add rsp`, a `mov rsp, …`, a `pop`)
+  and emitted-code cases with a full-size step, with and without CFI.
+- **S1b. TRUSTED: the guarantee; the dated exception ends.** Needs S1a.
+  `StackFrontier` (section 3) in `VerifiedCCSpec`, with its statement
+  about the compiler; the classifier's agreement with Kraken's semantics
+  (an instruction whose classifier omits `%rsp` leaves it unchanged; the
+  `sub`, `add`, `call` and `ret` forms move it as stated); the proof for
+  `compileObj`. docs/TRUST.md (*The finite stack*) and docs/DRIVER.md:
+  the exception's text becomes the guarantee, with its domain (the static
+  frames of today's slice). The PLAN.md note is Kim's: the coordinator
+  removes it through a PLAN PR when S1b merges. The flag stays recorded
+  and changes no code (every frame is probed).
+- **S2. Dynamic allocations.** Part of milestone 9's VLA and `alloca`
+  slice: its allocation sequence probes every page, `StackProbed` gains
+  that form, and the slice proves the dynamic outcome itself (size and
+  alignment arithmetic, exact-page boundaries, an allocation that does
+  not fit reaching the witnessed guard fault, and restoration on the
+  scope exits it supports), which the companion's fitting-reservation
+  theorem does not give. Until S2, the guarantee's domain is static
+  frames.
 
 ### P: the stack protector
 
-- **P1. TRUSTED: the canary word and the failure call in the target
-  semantics.** No dependency.
-  - The loaded-image premise for a hosted link: `%fs` holds the thread
-    control block's base, and the 8 bytes at `fsBase + 0x28` are mapped,
-    readable, outside every region the simulation relates, and unchanged
-    by the environment's steps (docs/TRUST.md, a new premise reported to
-    the coordinator with its text).
-  - `__stack_chk_fail`: an external function whose call is the stated
-    trap (section 9, Q1; the recommendation is the existing `abort`
-    event, through an environment contract, so no new event).
-  - A freestanding link (`-nostdlib`, the driver's own startup) sets up
-    no thread control block, so the driver refuses a protected unit in
-    one (section 9, Q5).
-  - Tests: target-semantics `#guard`s for a `%fs`-relative load, mutants
-    on the premise.
-- **P2a. The canary slot in the frame layout.** No dependency. The frame
-  of a protected function gets an 8-byte slot directly below the return
-  address, above every slot (`[B - 16, B - 8)`), so that a write past
-  the end of any slot reaches the canary before the return address. An
-  unprotected function's frame is byte-identical to today's. Proofs:
-  the frame lemmas (`frameOf`, offsets, alignment) and
-  `Assignment.Valid` re-proved over the new layout; the slot is
-  emission's own reserved bytes in the flat layout. Not yet stored or
-  checked.
-- **P2b. The canary store and check, and their simulation.** Needs P1
-  and P2a. The prologue copies `%fs:0x28` into the slot (through a
-  caller-saved scratch register, cleared afterwards); every epilogue
-  compares the slot with `%fs:0x28` before its restores and `ret`, and
-  jumps on mismatch to a per-function failure block that calls
-  `__stack_chk_fail` (through the PLT, or the GOT where the code model
-  asks). Proofs: `Emit.correct`'s relation carries "the canary slot
-  holds the canary word"; the store establishes it, no instruction of
-  ours writes the slot, calls out preserve it (P1's premise), and the
-  check falls through; `Emit.total` under `Target.stackProtector`.
-- **P3. The driver and the tests.** Needs P2b.
-  - `-fstack-protector-strong` protects every function with a slot (an
-    address-taken local or an array), a superset of GCC's `-strong` set;
-    `-fstack-protector-all` protects every function;
-    `-fstack-protector` protects the `-strong` set (section 9, Q3);
-    `-fstack-protector-explicit` stays refused; `-fno-stack-protector`
-    as today. The setting goes into `Codegen`, `Compile.Opts` and the
-    unit record (replay compiles with it).
-  - The image check accepts the `%fs`-relative reads and the
-    `__stack_chk_fail` import.
-  - A `hardening` area in `tests/run.sh`: protected and unprotected
-    assembly differ exactly by the canary code; a program whose array
-    write overruns (UB) is stopped with glibc's "stack smashing
-    detected" and the abort status, as gcc's is; a corpus run with the
-    protector on gives gcc's output; the separate-link replay with mixed
-    settings.
+The backend checks its own protected code by proof, not with the
+companion's `Target.stackProtector` check, which refuses its epilogues
+and mixed units (section 2).
+
+- **P1. TRUSTED: the canary premise and the failure call.** No dependency
+  (pending Q1, Q5). The mode-conditioned premise of section 3 in
+  `Open.LinkLoaded`'s family, the synthesized `__stack_chk_fail` (its
+  definition in the image, its arity and contract, the boundary of the
+  call, and what is refused when it is supplied by something other than
+  the supported C library), and the freestanding refusal (Q5). Exact
+  text to the coordinator. Named tests and mutants on each clause.
+- **P2a. The canary slot.** No dependency. A protected function's frame
+  gets an 8-byte slot directly below the return address, at
+  `[B - 16, B - 8)`, above every slot. The layout property stated is
+  exactly that: the slot lies between every slot and the return address
+  in address order, so a write that proceeds upward from inside a slot
+  past its end reaches the canary before the return address; nothing
+  else is claimed (an out-of-bounds write may skip it, C17 6.5.6p8). An
+  unprotected function's frame is byte-identical to today's. The frame
+  lemmas and `Assignment.Valid` re-proved; the slot is emission's own
+  reserved bytes.
+- **P2b. The store, the check and their simulation.** Needs P1 and P2a.
+  The prologue copies `%fs:0x28` into the slot through a scratch register;
+  every epilogue compares the slot with `%fs:0x28` before its restores,
+  addressing the slot by the same large-offset forms as the other frame
+  accesses (no signed-32-bit assumption), and takes the failure edge in
+  the backend's own branch form (`lea`, `cmov`, `jmp r11`), so no
+  branch distance matters; the failure block calls `__stack_chk_fail`.
+  Proofs: `Emit.correct` with the slot invariant; `Emit.total`; the
+  failure-edge theorem (section 3).
+- **P3. TRUSTED: the driver setting and the tests.** Needs P2b. The
+  protection mode in `Codegen` and in `Compile.Opts` (a trusted
+  structure), the unit record and replay. `-fstack-protector-strong`
+  protects every function with an array or an address-taken object
+  (after milestone 9 also `alloca` and VLAs), a superset of GCC's
+  `-strong`; `-fstack-protector-all` protects every function;
+  `-fstack-protector` protects the `-strong` set (pending Q3);
+  `-fstack-protector-explicit` stays refused; `-fno-stack-protector`
+  turns protection off, the last of these options winning, which today's
+  driver does not do. Tests: the structural differences (the slot, the
+  store, the checks, the failure block and its import, the frame size and
+  CFI) for each mode; a same-unit mix of protected and unprotected
+  functions; separate links with mixed records; a controlled fixture in
+  which a gcc-compiled callee overwrites the caller's canary slot through
+  a pointer the caller passes, so the failure edge is known to be taken,
+  stopped with glibc's message and abort status; a corpus with protection
+  on giving the same output as without.
 
 ### C: control-flow protection
 
-- **C1. TRUSTED: IBT.** No dependency (C1 covers entries; the fn-ptr
-  slice's address-taken static functions get the same entry when F3
-  lands, or C1 covers them if F3 is already merged).
-  - `IbtOk` (section 3) in `VerifiedCCSpec/Target/X64/Cet.lean`;
-    `emit_ibtOk`.
-  - Emission: `endbr64` at every function entry under the mode
-    (every function, so that no address-taken function is missed; the
-    cost is 4 bytes each); the asm checker run with `Target.cet`, so its
-    landing-pad check must pass (`Emit.total`'s premise); the printer
-    writes the property note with IBT.
-  - Proofs of `Emit.correct` over the extra instruction (a no-operation
-    step).
-  - Driver: `-fcf-protection=branch` accepted; recorded and replayed.
-  - Tests: `readelf -n` shows IBT on our objects; a link of only
-    IBT-marked objects (ours and gcc's built with `-fcf-protection=branch`)
-    has IBT in the image's note, and `ld -z cet-report=warning` names no
-    object of ours as lacking it; a
-    mutant without one entry's `endbr64` is refused by the checker and
-    by `IbtOk`'s `#guard`.
-- **C2. TRUSTED: shadow-stack compatibility.** Needs C1.
-  - `ShstkOk` and `emit_shstkOk`; the asm library's SHSTK checker must
-    accept our code under the mode, or the bit is not set and the driver
-    refuses the request (never a silent drop).
-  - Driver: `-fcf-protection=return` and `=full` (and `-fcf-protection`
-    alone, which is `full`), `-mshstk` (it enables the shadow-stack
-    builtins, which the frontend does not have: accepted only when it
-    changes no code, otherwise refused).
-  - Tests: the note's bits for each mode; where the build host's kernel
-    and glibc can run a program with the user shadow stack on
-    (`GLIBC_TUNABLES=glibc.cpu.x86_shstk=on`, kernel 6.6 or later, a
-    processor with CET-SS), a program built only of SHSTK-marked objects
-    runs with it on; otherwise the test says it was skipped and why.
+- **C1. TRUSTED: IBT.** No dependency (pending Q4, Q10).
+  - `IbtOk` (section 3) and `emit_ibtOk`. On the recommended Q10 option,
+    emission puts `endbr64` at every function entry and at every block
+    label and trampoline a `lea` names (every block label, since every
+    jump between blocks is indirect), and runs the companion's checker
+    with `Target.cet`, whose landing-pad check must pass (`Emit.total`).
+    Address-taken static functions are covered by the entry rule
+    whatever F3's state.
+  - The property note: `IBT` only; the driver reads the assembled
+    object's note back and refuses the object if its bits are not the
+    mode's (the companion's printer adds SHSTK whenever its shadow-stack
+    checker passes, which today's branch shape never allows; with that
+    shape changed, C1 needs C2's companion change first).
+  - `Emit.correct` over the extra no-operation instructions.
+  - Driver: `-fcf-protection=branch` accepted, `-fcf-protection=none`
+    turning it off, the last winning; `__CET__` predefined as GCC does
+    (bit 0 for branch); recorded and replayed.
+  - Tests: the note of our objects for `branch` and `none`; the IBT bit
+    of a link whose every input is IBT-marked (inputs inspected, gcc's
+    built with `-fcf-protection=branch`), with an unmarked control that
+    removes it; `ld -z cet-report=warning` reporting no missing IBT for our
+    objects (IBT warnings told from SHSTK ones); a source fixture that
+    reads `__CET__`; a mutant without one block label's `endbr64` refused
+    by the checker and by `IbtOk`'s named test.
+- **C2. TRUSTED: shadow-stack compatibility.** Needs C1 and the
+  companion's CET-mode and SHSTK changes (section 8), or a branch shape
+  its checker accepts. `ShstkOk` and `emit_shstkOk`; the note's SHSTK bit
+  for `return` and `full`; `-fcf-protection=return`, `=full` and bare
+  `-fcf-protection` (`full`) accepted, with `__CET__` bit 1. `-mshstk`
+  stays refused: GCC defines `__SHSTK__` under it, and the frontend has
+  neither the macro nor the shadow-stack builtins. Tests: the exact bits
+  for every mode; indirect calls (with F3); where the host's kernel,
+  glibc and processor allow user shadow stacks, a program built only of
+  SHSTK-marked objects run with them requested, checking that the
+  thread's status (`ARCH_SHSTK_STATUS`) shows the feature on, and
+  reporting a host that cannot as skipped, with the reason.
 
 ### F: `_FORTIFY_SOURCE`
 
-- **F1. `_FORTIFY_SOURCE` end to end.** Needs milestone 4's builtins
-  slice (the object-size builtins through the intake) and the frontend's
-  handling of glibc's fortify wrappers. The driver does nothing special
-  with the macro, which glibc's headers read (with `__OPTIMIZE__`; levels
-  1, 2 and 3, the last using `__builtin_dynamic_object_size`); this PR
-  adds a `fortify` part of the `hardening` area: a corpus at each level,
-  compared with gcc's output on runs without overflow, and overflowing
-  runs (UB) stopped with glibc's "buffer overflow detected". If the
-  measurement shows a frontend gap, the PR files it there and ships the
-  levels that work.
+- **F0. TRUSTED: object sizes that are known.** No dependency (pending
+  Q8). A rule for `__builtin_object_size` and
+  `__builtin_dynamic_object_size` that gives the known size where the
+  object is known, in each of the four modes, with the unknown answers
+  kept where it is not; tests at the boundary sizes (one less, equal, one
+  more).
+- **F1. Object sizes through the intake.** Needs F0 and milestone 4's
+  builtins slice (which may be this PR, if it still has no owner):
+  lowering and proofs for the builtin nodes.
+- **F2. The fortify wrappers.** Needs F1. Calls of glibc's
+  `__fortify_function` wrappers: the `gnu_inline` and `always_inline`
+  forms in the caller's context, and a fallback for the wrappers built on
+  `__builtin_va_arg_pack` (the call of the unchecked function, or a
+  refusal of the unit, documented).
+- **F3. TRUSTED: activation and the end-to-end tests.** Needs F2
+  (pending Q9). The policy that makes glibc see an optimisation level
+  (`__OPTIMIZE__`), recorded and replayed; level 3 only once the
+  frontend advertises a GCC version glibc's level-3 gate accepts, else
+  documented as giving level 2. The decision-72 rows for the defined
+  cases glibc's checks abort. Tests: the effective level asserted before
+  the corpus runs; each level against gcc built with the same level
+  (and a GCC 12 or later oracle for level 3 where available); defined
+  cases at the size boundaries, zero lengths, `snprintf(NULL, 0, …)`
+  (C17 7.21.6.5p2), and a controlled overflow stopped with glibc's
+  message. Partial delivery (a level or a wrapper that falls back) is
+  allowed only as listed in section 7.
 
 ### D: debug information
 
-- **D1a. TRUSTED: the object model passes over `.file` and `.loc`.** No
-  dependency. As #637 did for CFI: `itemsModel` skips the items, which
-  move no offset; tests and mutants as #637's.
-- **D1b. Line tables.** Needs D1a. This is the line-table work PLAN.md
-  gives to milestone 14; it is listed here because the rest of this
-  section needs it, and whichever milestone starts it first owns it.
-  Source positions are carried from the AST (`Expr.loc`, and the
-  statements' positions, mapped to file and line through the
-  preprocessed text's line markers) through `Lc`, `Cfg` and `Mx` as
-  annotations no semantics reads, and emitted as `.loc` before each
-  instruction sequence; `.file` entries from the line markers, with
-  `-fdebug-prefix-map=` applied. The driver accepts `-g`, `-g1`…`-g3`,
-  `-ggdb`, `-gdwarf-N` (the asm writer's DWARF 3 line table; `-gdwarf-4`
-  and `-gdwarf-5` ask for a version the writer does not emit, so they are
-  refused until it does). Tests: `gdb` sets a breakpoint by line and
-  `bt` names file and line through compiled frames, with and without
-  `-O`; the `unwind` area with `-g`; the Meson default-build test
-  requires its `-g` build to succeed (PLAN.md, milestone 14).
-- **D2a. TRUSTED: the meaning of a variable location.** Needs D1b (the
-  compilation unit and subprograms the entries hang off). A small DWARF
-  subset with an interpreter over the machine state: `DW_OP_reg*`,
-  `DW_OP_breg7` (an `%rsp`-relative slot) and `DW_OP_call_frame_cfa`
-  offsets, `DW_OP_piece` composites, and PC ranges; and what a variable
-  holds at a related source state. Exact text to the coordinator.
-- **D2b. Variable identity through the passes.** A debug map from each
-  source variable (parameter or local) to its `Lc` slot or temporary,
-  carried by `linearise`, SSA renaming, selection and the allocator to an
-  `Assignment` location, with no effect on any semantics.
-- **D2c. The validator and its soundness proof, at `-O0`.** Needs D2a and
-  D2b. For each variable and PC range the validator checks the location
-  against the relations of the passes (`Lower.Rel`, `Linearise.Rel`,
-  SSA's renaming certificate, the bridge's layout, `Emit`'s relation);
-  `validate_sound` is proved; refused entries are dropped.
-- **D2d. Emitting the entries.** Needs D2c and the asm library's support
-  for the debug sections (section 8). `DW_TAG_subprogram`,
-  `DW_TAG_formal_parameter`, `DW_TAG_variable`, the base and pointer
-  types the slice has, and `.debug_loclists`. Tests: at observation
-  points (calls, volatile accesses, marked statements) `gdb` prints each
-  available variable with its `-O0` value (Testing item 5).
-- **D2e. Locations under optimisation, and inline scopes.** Needs
-  milestone 8's passes (each pass carries the debug map or drops entries)
-  and its inliner (`DW_TAG_inlined_subroutine`). Testing item 5's
-  availability goal is reported per corpus program; "everything
-  optimised out" fails it. This PR may split per pass.
+- **D1a. TRUSTED: the object model passes over `.loc`.** No dependency.
+  As #637 did for CFI: `itemsModel` skips `.loc` items, which move no
+  offset; named tests that the model, the offsets and the placement are
+  the same with and without them, and that a `Program.files` table
+  changes neither; mutants as #637's.
+- **D1b. Line tables (milestone 14's deliverable).** Needs D1a. PLAN.md
+  gives line tables to milestone 14; this PR implements that deliverable
+  on milestone 14's behalf and is gated by its exit criterion (the Meson
+  `-g` build), and the work below depends on it. Positions: each
+  expression's presumed file and line (`SrcPos`) carried through `Lc`,
+  `Cfg` and `Mx` as annotations no semantics reads; statements without
+  an expression (a bare `return`, `break`, `goto`) get the position of
+  the nearest enclosing one until the frontend supplies statement
+  positions. Rows: one `.loc` before the first instruction of each
+  sequence that has one, coalesced, never left pending after a sequence
+  that emits nothing; a line or file name the checker refuses (C17
+  6.10.4p3 allows lines it does not) is omitted, never a refusal of the
+  program. The file table from the presumed names, with
+  `-fdebug-prefix-map=` applied. The driver accepts `-g`, `-g1`, `-g2`,
+  `-ggdb`, `-gdwarf` and the `-gdwarf-N` versions the host `as` writes on
+  the printed path (determined and documented in this PR, each output
+  checked with `readelf`), and refuses `-g3` (GCC's macro information,
+  not emitted). Tests: `gdb` sets a breakpoint by line and `bt` names
+  file and line through compiled frames, with and without `-O`; a
+  `backtrace()` fixture through compiled frames; the `unwind` area with
+  `-g`. CI installs `gdb` for these.
+- **D2a. TRUSTED: the meaning of a variable location.** No dependency
+  (pending Q11). The interpreter of section 3 and what a variable holds
+  at a related source state. Exact text to the coordinator.
+- **D2b. Variable identity through the passes.** No dependency. A debug
+  map from each source variable instance (declaration, scope, and the
+  instance a block's re-entry creates, C17 6.2.4p6–7; shadowing kept
+  apart), with its width and representation, to its `Lc` slot or
+  temporary, carried by `linearise`, SSA renaming, selection and the
+  allocator to `Assignment` locations, with per-point availability; no
+  effect on any semantics. Uninitialised values are unavailable.
+- **D2c. The validator.** Needs D2a and D2b. Checks each proposed entry
+  at the observation points of its range against the passes' relations.
+- **D2d. Its soundness proof, at `-O0`.** Needs D2c. `validate_sound`.
+- **D2e. Emission and read-back.** Needs D2d, D1b and the companion's
+  debug sections (section 8). The C compilation unit, subprogram, scope,
+  parameter, variable and base-type DIEs, the location lists, and a
+  read-back check that the assembled object's entries (types, scopes,
+  expressions, piece sizes, half-open ranges) are the validated ones.
+- **D2f. The observation-point oracle.** Needs D2e. Fixtures with defined,
+  stable values (none whose value depends on unspecified evaluation
+  order, C17 6.5p3) and explicit expected values at each observation
+  point at `-O0` (calls, volatile accesses, marked statements), checked
+  through `gdb`; the same fixtures at the optimisation levels.
+- **D2g. Locations under optimisation.** Needs D2f and milestone 8's
+  passes: each pass carries the debug map or drops entries; one PR per
+  pass if needed.
+- **D2h. Inline scopes.** Needs D2g and milestone 8's inliner.
 
 ### R: reproducibility
 
 - **R1. Reproducibility tests.** No dependency. A `repro` area in
-  `tests/run.sh`: the same inputs compiled twice, also in parallel, give
-  byte-identical assembly, objects, unit records, archives and checked
-  executables; the same in two directories with every path relative
-  and the same canonical paths through a bind mount or a symbolic link
-  where the host allows it, else documented as not run; and, as an
-  expected difference until R2, the two-directory case with absolute
-  paths, which shows exactly the unit note's paths differing. Docs: a
-  *Reproducibility* section in docs/DRIVER.md saying what is identical
-  and what is not.
-- **R2. Prefix maps and the unit note.** Needs R1 and a ruling (section
-  9, Q6). With `-fdebug-prefix-map=` (and `-ffile-prefix-map=`'s debug
-  part) the note records the mapped paths, and the checked link's replay
-  finds the sources through the same maps given at link time; the
-  published executable's notes carry only mapped paths.
-- **R3. `-ffile-prefix-map=` and `-fmacro-prefix-map=` for C input, and
-  `SOURCE_DATE_EPOCH`.** Needs the frontend's support (section 8; closes
-  the open part of issue #19).
+  `tests/run.sh`: the same inputs compiled twice, and in parallel, give
+  byte-identical assembly, objects, unit records, archives (`ar` in
+  deterministic mode) and checked executables; working-directory
+  independence for one absolute source; under a fixed
+  `SOURCE_DATE_EPOCH`, a unit that expands `__DATE__` and `__TIME__`,
+  through compile, checked link and `--check-image`. Expected differences
+  until R2, recorded as such: a source copied to two roots (different
+  tag, so different labels, and different note paths), and relative
+  source arguments from two working directories (the note records the
+  directory).
+- **R2. TRUSTED: stable unit identity and mapped paths.** Needs R1
+  (pending Q6). Under a prefix map, the unit's tag comes from its
+  logical (mapped) path, every path-bearing field of the record (source,
+  canonical path, directory, `-I` and `-include` operands, include-path
+  environment) is serialized under one stated policy, and the
+  assembler's compilation directory is controlled; the replay resolves
+  the record's inputs through an unambiguous per-unit resolver (not by
+  inverting the maps, which is ambiguous when two roots map to one);
+  the presumed names a program observes keep GCC's rules. Covered by
+  checked links and `--check-image` from both roots.
+- **R3. `-ffile-prefix-map=` and `-fmacro-prefix-map=` for C input.**
+  Needs the frontend (section 8) and R2: the maps applied to every path
+  macro the frontend expands (`__FILE__`, `__FILE_NAME__`,
+  `__BASE_FILE__`, `__builtin_FILE()`), in compile and in replay, or the
+  cases it does not cover kept refused with a stated boundary.
 - **R4. Testing item 8.** Needs milestone 12's SQLite build, D1b, R2 and
-  R3: SQLite built twice, in two directories and on two hosts, with `-g`,
-  `__FILE__`, date and time macros under a fixed `SOURCE_DATE_EPOCH`, and
-  archives (`ar` in deterministic mode), compared byte for byte.
+  R3: SQLite built in two directories in one job and on two separate
+  hosts (separate CI runs with the toolchain and inputs pinned, the
+  artifacts compared), with `-g`, the prefix maps, a fixed
+  `SOURCE_DATE_EPOCH` and archives, including an artifact that expands
+  `__FILE__`, `__DATE__` and `__TIME__`.
 
-### Order
+### Prerequisites
 
-```
-S1   P1  P2a  C1  D1a  R1        (no dependency; S1 first: it ends a dated exception)
-     └─P2b─P3  └─C2    └─D1b─D2a─D2b─D2c─D2d─D2e (milestone 8)
-                                   R1─R2─R3 (frontend)─R4 (milestone 12)
-F1 (milestone 4's builtins slice)     S2 (milestone 9's VLA slice)
-```
+| PR | Needs |
+|---|---|
+| S1a, P1, P2a, C1, F0, D1a, D2a, D2b, R1 | nothing |
+| S1b | S1a |
+| S2 | milestone 9's VLA slice, S1b |
+| P2b | P1, P2a |
+| P3 | P2b |
+| C2 | C1, the companion's CET-mode and SHSTK changes |
+| F1 | F0, milestone 4's builtins slice |
+| F2 | F1 |
+| F3 | F2 |
+| D1b | D1a |
+| D2c | D2a, D2b |
+| D2d | D2c |
+| D2e | D2d, D1b, the companion's debug sections |
+| D2f | D2e |
+| D2g | D2f, milestone 8's passes |
+| D2h | D2g, milestone 8's inliner |
+| R2 | R1 |
+| R3 | R2, the frontend's macro maps |
+| R4 | milestone 12, D1b, R2, R3 |
 
-S1, P1, P2a, C1, D1a and R1 can run in parallel. The first PR is S1.
+S1a is the first PR (no dependency, and it leads to the end of a dated
+exception).
 
 ## 6. Driver changes, in one place
 
-| Flag | Until | Then |
+| Flag | Today | Then |
 |---|---|---|
-| `-fstack-clash-protection` | accepted, dated exception | S1: accepted, guarantee |
+| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b: accepted, the guarantee; still no code change |
 | `-fstack-protector`, `-strong`, `-all` | refused | P3 |
+| `-fno-stack-protector` | accepted, changes nothing | P3: turns protection off, last wins |
 | `-fstack-protector-explicit` | refused | refused (no `stack_protect` attribute in the frontend) |
 | `-fcf-protection=branch` | refused | C1 |
-| `-fcf-protection`, `=full`, `=return`, `-mshstk` | refused | C2 |
-| `-fcf-protection=check` | refused | refused (a linker-side check mode with no code-generation meaning here) |
-| `-g`, `-g1`…`-g3`, `-ggdb`, `-gdwarf` | refused | D1b |
-| `-gdwarf-4`, `-gdwarf-5` | refused | when the asm writer emits that version |
-| `-ffile-prefix-map=`, `-fmacro-prefix-map=` (C input) | refused | R3 |
-| `-D_FORTIFY_SOURCE=N` | a macro; the fortified headers' builtins are refused at intake | F1 |
+| `-fcf-protection`, `=full`, `=return` | refused | C2 |
+| `-fcf-protection=none` | accepted, changes nothing | C1: turns IBT off, last wins; C2: also SHSTK |
+| `-fcf-protection=check` | refused | refused (GCC's link-time consistency check under LTO, which has no meaning here) |
+| `-mshstk` | refused | refused (`__SHSTK__` and the builtins are not supported) |
+| `-g`, `-g1`, `-g2`, `-ggdb`, `-gdwarf` | refused | D1b |
+| `-gdwarf-N` | refused | D1b: the versions the host `as` writes on the printed path |
+| `-g3` | refused | refused (no macro information) |
+| `-fdebug-prefix-map=` | accepted, maps nothing | D1b: maps the line tables' file names; R2: also the unit record's paths |
+| `-ffile-prefix-map=`, `-fmacro-prefix-map=` | refused when compiling or checking C; kept for `-E`, `-M`, `-MM` | R3 |
+| `-D_FORTIFY_SOURCE=N` | a macro; glibc's gate stays off (no `__OPTIMIZE__`); forced on, the object-size nodes are refused at intake | F3 |
 
 Every acceptance comes with the setting carried out, recorded in the
 unit record and honoured by replay, and the refusal table in
@@ -479,78 +625,124 @@ docs/DRIVER.md updated in the same PR.
 
 ## 7. Exit criteria
 
-- The four hardening options accepted with their guarantees (S1, P3, C2,
-  F1), each guarantee's theorem or checked predicate named in
-  docs/TRUST.md, and no dated exception left.
-- `-g` accepted at every level the driver lists, with line tables, and
-  variable locations for the validator's subset at `-O0` and at the
-  optimisation levels milestone 8 has delivered (D2e).
-- Testing item 5: `gdb bt` and `backtrace()` under `-g`; the observation
-  point check with zero wrong values across the corpus; availability
-  reported.
-- Testing item 8 (R4) passes; the `repro` area passes in CI.
+Each is a pass condition on the stated domain; the milestone does not
+close while one fails or while a ruling it depends on is pending:
+
+- **Stack clash:** S1b merged, the dated exception gone; if milestone 9
+  admits dynamic allocations before the milestone closes, S2 too.
+- **Stack protector:** P3 merged, with the no-spurious-failure theorem
+  and the failure-edge theorem; the "stack-overwriting" part as ruled in
+  Q2.
+- **CET:** C1 and C2 merged, every mode's bits checked on the assembled
+  objects.
+- **`_FORTIFY_SOURCE`:** F3 merged, levels 1 and 2 effective (asserted)
+  with every wrapper of the corpus working, level 3 effective or ruled
+  otherwise; any fallback listed in docs/DRIVER.md with an issue.
+- **Debug information:** D1b (with milestone 14's `-g` exit), D2f, and
+  D2g for the optimisation levels milestone 8 has delivered; Testing
+  item 5 with zero wrong values, a per-corpus availability target
+  (pending Q11) that "everything optimised out" fails, and zero validator
+  rejections (Testing item 7): the location generator proposes only
+  entries the validator accepts, and an unavailable variable is one the
+  generator gives no entry.
+- **Reproducibility:** R1 to R4 merged, the `repro` area passing in CI.
 - The mutants of every new trusted definition killed by named tests.
 
 ## 8. Cross-repository requests (not filed)
 
-To be filed by the coordinator when the PR that needs them starts, not
-before:
+PLAN.md requires producer changes first and a separate repin. The
+coordinator files each when the PR that needs it starts:
 
-- **lean-verified-asm:** emission of `.debug_info`/`.debug_abbrev` with
-  subprograms, variables and base types, and of `.debug_loclists`
-  (DWARF 5) or `.debug_loc` (DWARF 4), from items the printer and the
-  object writer both handle, with relocations against code labels; or,
-  as a minimum, a raw non-allocated section with label-relative
-  relocations. Needed by D2d. A DWARF 4 or 5 line table would let D1b
-  accept `-gdwarf-4`/`-gdwarf-5`.
-- **lean-c-frontend:** apply `-fmacro-prefix-map=` to `__FILE__` and
-  `__FILE_NAME__` (and `#line` names, by GCC's rules), and read
-  `SOURCE_DATE_EPOCH` for `__DATE__` and `__TIME__`. Needed by R3.
+- **lean-verified-asm, CET:** the property note's IBT and SHSTK bits
+  chosen independently by the target (IBT only, SHSTK only, both), and
+  SHSTK acceptance of an intra-function `lea` of a local label followed
+  by `jmp` through that register (the backend's block branch), and of
+  `call` through a register; or, if the compiler changes its branch shape
+  instead, nothing. Needed by C2.
+- **lean-verified-asm, debug sections:** emission, on the printed path
+  and the direct object path alike, of `.debug_info` and
+  `.debug_abbrev` with a C compilation unit, subprograms, lexical scopes,
+  parameters, variables and base types, of DWARF 5 `.debug_loclists`
+  and `.debug_str_offsets`/`.debug_addr` as needed, with the
+  section-offset relocations between them (to `.debug_abbrev`,
+  `.debug_line`, `.debug_str` and the location lists) and code-label
+  relocations. Needed by D2e.
+- **lean-c-frontend:** `-fmacro-prefix-map=` (and `-ffile-prefix-map=`'s
+  macro part) applied to `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`,
+  `__builtin_FILE()` and `#line` names by GCC's rules; and statement
+  positions for statements without an expression. Needed by R3 and D1b.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)
 
-- **Q1 (Kim): what a failed canary check is.** (a) A call of
-  `__stack_chk_fail` is the existing `abort` event, through an
-  environment contract that says glibc's `__stack_chk_fail` behaves as
-  `abort` (it writes a message to standard error and aborts); no new
-  event. (b) A new terminal target behaviour, "stack-protector trap",
-  in docs/TARGET-SEMANTICS.md. (c) No call: the failure block executes
-  `ud2`, a fault (GCC-incompatible message). Recommendation: (a), which
-  keeps the event type and matches what a user sees.
+- **Q1 (Kim): what reaching the failure call is.** (a) An external call of
+  `__stack_chk_fail`, whose contract says the environment ends the process
+  as `abort` does, after writing its message, which the existing `abort`
+  event records; the contract assumes the supported C library and no
+  `SIGABRT` handler that returns control to compiled code (C17 7.22.4.1p2
+  allows a handler), stated as an environment assumption. (b) A new
+  terminal target behaviour in docs/TARGET-SEMANTICS.md. (c) No call: the
+  failure block executes `ud2`, which the target semantics already gives
+  `Beh.trap` (GCC-incompatible: no message). Recommendation: (a), which
+  matches what a user sees and keeps the event type.
 - **Q2 (Kim): "only after a stack-overwriting UB prefix".** What the
-  proof gives is "only after a UB prefix" (from `Beh.Improves`).
-  Proving that the UB is a write outside an object into the frame would
-  need a classification of UB that the semantics does not have.
-  (a) State "only after a UB prefix" and document the informal
-  reading; (b) add a UB classification so that the stronger claim is a
-  theorem. Recommendation: (a).
-- **Q3: plain `-fstack-protector`.** (a) Protect the `-strong` set (a
-  superset of GCC's, which protects only functions with character arrays
-  of at least 8 bytes or `alloca`); (b) implement GCC's selection; (c)
-  refuse. Recommendation: (a).
-- **Q4 (Kim): the level of the CET guarantee.** (a) Structural
-  predicates (`IbtOk`, `ShstkOk`) proved of every emitted object, with
-  no model of enforcement; (b) also an IBT tracker and a shadow stack
-  in the target semantics, with a theorem that covered executions of
-  our code never raise a control-protection fault. Recommendation: (a)
-  for this milestone; (b) as a later, separate PR if wanted.
-- **Q5: the protector in a freestanding link.** (a) Refuse (the
-  driver's startup sets no `%fs`, so the canary read would fault);
-  (b) have the driver's startup set up a minimal thread control block
-  with a random canary. Recommendation: (a).
-- **Q6 (Kim): paths in the unit note.** (a) The note records mapped
-  paths, and the checked link must be given the same maps (a link
-  without them fails as stale, with a message naming the maps); (b) the
-  note keeps real paths, and the driver rewrites them in the published
-  executable after the check (objects stay directory-dependent);
-  (c) both: mapped paths in objects, real paths only in a side file next
-  to the object. Recommendation: (a), which makes objects reproducible
-  across directories, as PLAN.md's reproducibility item asks, while the
-  replay still finds its inputs.
-- **Q7: the form of the stack-clash guarantee.** (a) The syntactic
-  `StackProbed`, proved of every emitted function, with `grow_fault`'s
-  runtime statement; (b) a semantic statement over every machine run
-  (no access below the guard's bottom while `%rsp` is above it).
-  Recommendation: (a): it is what a reviewer can check against GCC's
-  documented guarantee, and (b) follows from it with the stack premise,
-  so it can be added later without changing the trusted predicate.
+  failure-edge theorem gives is: if the target takes the failure edge,
+  the source execution with the matching prefix reaches UB or an
+  environment contract violation. Proving that the UB is a write outside
+  an object into the frame needs a classification of UB the semantics
+  does not have, and a link from the particular failure edge to that
+  class. (a) State the theorem as above and document the informal
+  reading "stack-overwriting"; (b) add a UB classification and prove the
+  stronger statement. Recommendation: (a).
+- **Q3: plain `-fstack-protector`.** (a) Protect the `-strong` set, a
+  superset of GCC's (which, at its default `ssp-buffer-size` of 8,
+  protects functions with character arrays of at least 8 bytes or
+  `alloca`, counting only stack allocations); (b) implement GCC's
+  selection; (c) refuse. Recommendation: (a).
+- **Q4 (Kim): the level of the CET guarantee.** (a) The structural
+  predicates (`IbtOk`, `ShstkOk`) proved of every emitted object, the
+  object's bits checked against them, the foreign targets of callbacks
+  stated as the foreign code's obligation, and no model of enforcement;
+  (b) also an IBT tracker and a shadow stack in the target semantics,
+  with a theorem that covered executions of our code never raise a
+  control-protection fault. Recommendation: (a) for this milestone.
+- **Q5: the protector in a freestanding link.** (a) Refuse (the driver's
+  startup sets no `%fs`, so the canary read would fault); (b) have the
+  startup set up a minimal thread control block with a canary.
+  Recommendation: (a).
+- **Q6 (Kim): unit identity and paths under prefix maps.** (a) Under a
+  map, the tag and every recorded path are logical (mapped), and the
+  replay finds the inputs through a per-unit resolver recorded beside
+  the object outside the published image (a side file, or a driver
+  option naming the physical root for each logical one), refusing when
+  it is ambiguous; (b) record real paths and rewrite them in the
+  published executable after the check (objects stay root-dependent);
+  (c) keep refusing the maps for C. Recommendation: (a), the only one
+  that makes objects identical across roots, as PLAN.md's
+  reproducibility item asks.
+- **Q7: when the stack-clash exception ends.** (a) With S1b's semantic
+  statement (`StackFrontier`); (b) with S1a's syntactic criterion alone.
+  Recommendation: (a): the criterion is not itself the guarantee, and
+  the classifier it relies on is checked against Kraken only in S1b.
+- **Q8 (Kim): known object sizes.** (a) A trusted rule giving the known
+  size where the object is known (F0), which changes the results of
+  admitted programs from "unknown" to GCC's where GCC folds; (b) keep
+  "unknown" everywhere, so `_FORTIFY_SOURCE` compiles but checks
+  nothing, documented. Recommendation: (a), since PLAN.md names fortify
+  as working "through the object-size builtins".
+- **Q9 (Kim): `__OPTIMIZE__`.** glibc enables fortification only under
+  `__OPTIMIZE__`, which the frontend does not define. (a) Define it at
+  `-O1` and above, as GCC does, for every unit, recorded and replayed,
+  accepting that headers then select their optimised inline paths;
+  (b) define it only when `_FORTIFY_SOURCE` is given; (c) leave fortify
+  off. Recommendation: (a), checked against the corpus first.
+- **Q10: IBT and the indirect block branches.** (a) `endbr64` at every
+  block label and trampoline (4 bytes each; what the companion's checker
+  already accepts); (b) `notrack jmp` for the block branches, exempt from
+  tracking only when the process enables `notrack`; (c) direct branches,
+  which needs the object model to accept layout-dependent branch sizes.
+  Recommendation: (a).
+- **Q11 (Kim): the claimed DWARF subset and the availability target.**
+  (a) Registers, `%rsp`-relative slots and pieces, at observation points
+  only, with no CFA-relative forms, and an availability target per corpus
+  program set when D2f has measured `-O0`; (b) also CFA-relative forms,
+  which would need the CFI rows verified first. Recommendation: (a).
