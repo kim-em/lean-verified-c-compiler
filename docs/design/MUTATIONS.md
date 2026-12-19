@@ -7478,6 +7478,7 @@ each killed by the named test.
 | `open-exit-returns` | Target/X64/Open | CStep.step: a call of exit may return | Target/OpenTests `exit_never_returns` | not measured |
 | `open-ext-defined` | Target/X64/Open | extNamesOf: a function another unit defines is foreign | Target/OpenTests `iface_two_units` | not measured |
 | `extof-unused` | Target/X64/Open | extNamesOf: an unused declaration is a foreign function of the interface | Target/OpenTests `iface_two_units` | not measured |
+| `open-envbound-top` | Target/X64/Open | envBound: a pending call's argument window is not cut at the top of the stack | Target/OpenTests `envBound_le_top` | not measured |
 | `open-envstep-any` | Target/X64/Open | Step.envStep: the environment makes operations and keeps control also with no external call pending | Target/OpenTests `envStep_needs_pending` | not measured |
 | `open-envstep-pops` | Target/X64/Open | Step.envStep: the environment's operations end the pending call | Target/OpenTests `envStep_stays_pending` | not measured |
 | `open-callin-addr` | Target/X64/Open | Step.callIn: the event carries address 0, not the address of our code called | Target/OpenTests `callIn_ours` | not measured |
@@ -7486,7 +7487,7 @@ each killed by the named test.
 | `decls-extern` | Target/X64/Open | declsFit: a used foreign function may lie in foreign data | Target/OpenTests `decls_extern_not_text` | not measured |
 | `decls-ext` | Target/X64/Open | declsFit: only the externals, not the interface's foreign functions, must lie in foreign code | Target/OpenTests `decls_ext_not_text` | not measured |
 | `ifaceof-objaligns` | Target/X64/Open | Open.ifaceOf: no incomplete declaration's alignment is listed (objAligns := []) | Target/OpenTests `iface_incomplete_align` | not measured |
-| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (exit processing may change 8 bytes of the caller's stack) | Target/OpenTests `exit_bound` | not measured |
+| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (the free stack, where a call in's return slot may lie, grows by 8 bytes into the caller's stack, and the writable upper endpoint of the free stack and argument window, `envBound`, advances by up to 8 bytes) | Target/OpenTests `exit_bound` | not measured |
 | `r6-extcall-no-slot` | Target/X64/Open | Open.Step.callOut: 8 bytes more than the return slot are required above rsp (rsp + 16 ≤ top), so a valid call out with rsp = top - 8, its slot mapped, is refused | Compile/OpenLoadedTests `tc_call_out` | not measured |
 | `r7-cc-iface-ext` | Target/X64/Open | Open.ifaceOf: the units' interface lists no foreign function | Target/OpenTests `iface_two_units` | not measured |
 | `m4-trap-open-step` | Target/X64/Open | Open.Step.trap: the invalid-opcode exception is the permitted fault | Target/OpenTests `ud2_traps` | not measured |
@@ -7505,8 +7506,8 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `va-call-bound` | Frontend/Slice | checkVaArgs: a variadic call may pass seven arguments | tests/lean/IntakeTests `variadic_call_checked` | not measured |
+| `va-call-bound` | Frontend/Slice | checkVaArgs: a variadic call may pass 23 arguments | tests/lean/IntakeTests `variadic_call_checked` | not measured |
 | `va-call-trailing` | Frontend/Slice | checkVaArgs: the trailing arguments' types are not checked | tests/lean/IntakeTests `variadic_call_checked` | not measured |
 | `va-def-accepted` | Frontend/Slice | checkFunction: a variadic definition is not refused as one | tests/lean/IntakeTests `variadic_definition_refused` | not measured |
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
-| `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass seven arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
+| `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass 23 arguments | IR/Lc/LowerTests `typed_callArity` | not measured |

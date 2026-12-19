@@ -461,7 +461,6 @@ root = "scripts/tracker/classics"
 srcs = ["times.c"]
 link = true
 run = true
-witness = "varargs-calls"
 
 [[program]]
 name = "fizzbuzz"

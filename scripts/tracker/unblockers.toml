@@ -98,15 +98,6 @@ prs = []
 issues = [361]
 
 [[unblocker]]
-id = "varargs-calls"
-title = "Calls of variadic functions passing more than six arguments (printf and friends, stack arguments)"
-order = 13
-plan = "milestones"
-milestone = "4 (varargs)"
-prs = []
-issues = []
-
-[[unblocker]]
 id = "floats"
 title = "Floating types (float, double) through the compiler"
 order = 14
@@ -266,7 +257,7 @@ note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.
 
 [[unblocker]]
 id = "bounds"
-title = "Size, alignment and parameter bounds of the intake"
+title = "Size, alignment, parameter and argument-count bounds of the intake"
 order = 31
 plan = "the-compiler"
 milestone = ""
@@ -509,9 +500,12 @@ code = "slice.function"
 match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
 
+# A call of a variadic function passing more than 22 arguments
+# (Slice.maxCallArgs): an implementation limit of the intake, as the
+# parameter bounds are.
 [[rule]]
 code = "slice.call"
-unblocker = "varargs-calls"
+unblocker = "bounds"
 
 [[rule]]
 code = "slice.function"
