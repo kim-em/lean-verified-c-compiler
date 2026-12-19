@@ -330,18 +330,23 @@ compile_level() {
   CL_LEVEL=$seen
 }
 
-# as_text: standard input as valid UTF-8, each byte that is not shown as
-# \xNN, so that a FAIL line stays text for tests/run.sh's grep (which
-# drops a line it takes for binary) and a name keeps its identity.
-as_text() { python3 -I -c 'import sys; sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "backslashreplace"))'; }
+# as_text: standard input as ASCII, whatever the locale: each byte that
+# is not part of valid UTF-8 shown as \xNN, and each character of valid
+# UTF-8 past ASCII as \uNNNN (or \UNNNNNNNN), so that a FAIL line is text
+# for tests/run.sh's grep in any locale (which drops a line it takes for
+# binary, or for invalid in its locale's encoding) and a name keeps its
+# identity. A backslash already in the input is left as it is.
+as_text() { python3 -I -c 'import sys
+t = sys.stdin.buffer.read().decode("utf-8", "backslashreplace")
+sys.stdout.buffer.write("".join(c if c < "\x80" else "\\u%04x" % ord(c) if c <= "\uffff" else "\\U%08x" % ord(c) for c in t).encode("ascii"))'; }
 
 # log_reasons LOG [DROP] [SHOWN]: a failed step's log for its FAIL line:
 # every non-empty line, in order, joined by " | ", but those matching the
-# extended regular expression DROP; past 1400 bytes (not characters) it
-# is cut at a whole UTF-8 character, and says so and where the whole log
-# is (SHOWN, the log's name for a reader, default LOG). A byte that is
-# not UTF-8 is shown as \xNN before any line is read (as_text), so that
-# grep reads every line as text and the line stays text. No
+# extended regular expression DROP; past 1400 bytes it is cut, never
+# inside one of as_text's escapes, and says so and where the whole log
+# is (SHOWN, the log's name for a reader, default LOG). The log is made
+# ASCII before any line is read (as_text), so that grep reads every line
+# as text in any locale and the line stays text. No
 # line is chosen or dropped by guessing what it means, so no reason is
 # lost or moved to another. A log that is missing, not a regular file or
 # cannot be read says so.
@@ -352,7 +357,7 @@ log_reasons() {
   fi
   t=$(printf '%s\n' "$c" | as_text | grep -avE "$drop" | grep -av '^[[:space:]]*$' | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
   if [ "$(printf '%s' "$t" | wc -c)" -gt 1400 ]; then
-    t="$(printf '%s' "$t" | head -c 1400 | iconv -f UTF-8 -t UTF-8 -c) ... (cut; the whole log: $shown)"
+    t="$(printf '%s' "$t" | head -c 1400 | sed -E 's/\\(x[0-9a-f]?|u[0-9a-f]{0,3}|U[0-9a-f]{0,7})?$//') ... (cut; the whole log: $shown)"
   fi
   printf '%s\n' "${t:-the log $shown has no line to report}"
 }

@@ -410,9 +410,19 @@ g=$(printf 'FAIL x case caf\351.c\n' | as_text); [ "$g" = 'FAIL x case caf\xe9.c
 g=$(log_reasons "$D/l1400.log"); [ "$g" = "$x" ] && ok "log_reasons: a log of exactly 1400 bytes is not cut" || bad "log_reasons: 1400: ${#g} bytes"
 g=$(log_reasons "$D/l1401.log" '' shown.log); [ "$g" = "$x ... (cut; the whole log: shown.log)" ] \
   && ok "log_reasons: a longer one is cut at 1400, and says so and where the whole log is" || bad "log_reasons: 1401: ${g: -60}"
-printf '%s\n' "${x:0:1399}éx" > "$D/utf.log"
-g=$(log_reasons "$D/utf.log" '' shown.log); [ "$g" = "${x:0:1399} ... (cut; the whole log: shown.log)" ] \
-  && ok "log_reasons: the cut does not split a UTF-8 character" || bad "log_reasons: utf8: ${g: -60}"
+printf '%s\n' "${x:0:1397}éx" > "$D/utf.log"
+g=$(log_reasons "$D/utf.log" '' shown.log); [ "$g" = "${x:0:1397} ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: the cut does not split an escape" || bad "log_reasons: escape: ${g: -60}"
+printf '%s\n' "${x:0:1394}éx" > "$D/utf2.log"
+g=$(log_reasons "$D/utf2.log" '' shown.log); [ "$g" = "${x:0:1394}\\u00e9 ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: an escape that fits is kept whole at the cut" || bad "log_reasons: escape kept: ${g: -60}"
+for loc in C en_US.iso88591 ja_JP.eucjp; do
+  g=$(printf 'FAIL x café € \360\237\230\200 caf\351\n' | LC_ALL=$loc as_text)
+  [ "$g" = 'FAIL x caf\u00e9 \u20ac \U0001f600 caf\xe9' ] && [ -z "$(printf '%s' "$g" | LC_ALL=C tr -d '\000-\177')" ] \
+    && ok "as_text: under LC_ALL=$loc, UTF-8 and other bytes become ASCII, each shown" || bad "as_text: $loc: $(one "$g")"
+done
+g=$(printf 'reason caf\303\251\n' > "$D/u8.log"; LC_ALL=C log_reasons "$D/u8.log")
+[ "$g" = 'reason caf\u00e9' ] && ok "log_reasons: a UTF-8 character is shown, in any locale" || bad "log_reasons: u8: $(one "$g")"
 : > "$D/empty.log"; g=$(log_reasons "$D/empty.log"); [ "$g" = "the log $D/empty.log has no line to report" ] \
   && ok "log_reasons: an empty log says so" || bad "log_reasons: empty: $(one "$g")"
 g=$(log_reasons "$D/c.log" '.'); [ "$g" = "the log $D/c.log has no line to report" ] \
