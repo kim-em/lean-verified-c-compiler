@@ -38,11 +38,11 @@ tests/driver/frozen-kernel.sh checks the fixture against, so that a
 change to any of them is a change to this module too. -/
 def fixtureDigests : List (String × String) :=
   [("m.json", "397056fd3de6366af985da8feeec637612fec09378efd1c549b521e07c099c3d"),
-   ("m.records/k.c.json", "e4c2c1fe151e10aa72c3f1a6b3e591331cb0fae5af54a4633037d81022589ac6"),
+   ("m.records/k.c.json", "f0f64a6699440e90c540e51337aab51c4db504f3ea2932629a7f1516d1afed0e"),
    ("src/k.c", "64ccf70cea4de32e304448ab0f4977c3dac83ba7e6d0eca07ef8b43c6e7fb195"),
    ("src/local.h", "c7800e319d923b4e6e9bc1f1233990d4f8b548b377e7ca6dbe05847c328aeae4"),
    ("sys/inner.h", "690193d4025ed353e8629f0a345be92633c7757904009b2e96cf1907b25bdb67"),
-   ("sys/sh.h", "b66305d72b88972aa46dc13c15fddaa12628bbc04ec8452b54d420942a8da15b")]
+   ("sys/sh.h", "4bae561dc30c887319b275cf8202305a26bc92a5d9195ff6bdc5c40281ab4ace")]
 
 /-- The unit, frozen. -/
 def k : Embed.Included := include_c "k.c" using "frozen-kernel/m.json"
@@ -56,7 +56,18 @@ def manifest : Pinned.Manifest :=
     dialect := { std := .c17, gnu := false },
     source := "src" }
 
+-- The manifest value is a valid manifest (`Manifest.validate`, which the
+-- driver's parse runs: a frontend root that is not a system root, which
+-- the digest alone would not tell, is refused) whose digest the record
+-- names.
+#guard match manifest.validate with | .ok _ => true | .error _ => false
 #guard manifest.digest == k.record.manifest
+-- The control: the frontend root as a user root keeps the digest but
+-- fails validation.
+#guard
+  let bad : Pinned.Manifest := { manifest with roots := manifest.roots.map fun r =>
+    if r.name == "frontend" then { r with system := false } else r }
+  bad.digest == k.record.manifest && (match bad.validate with | .ok _ => false | .error _ => true)
 
 -- The classification, by the kernel: `inner.h`, found beside the system
 -- header `sh.h`, is system through the fixed point.
@@ -75,7 +86,7 @@ example : SystemFiles.isSystem manifest k.record "sys/inner.h" = true := by deci
 
 -- The intake itself (`Slice.intake`: the pruning and the slice's
 -- rejections), by the kernel. The system headers' unused helpers (`spare`,
--- `inner_spare`) are pruned. The user header's unused ones (`local_spare`,
+-- `spare_ld`, `inner_spare`) are pruned. The user header's unused ones (`local_spare`,
 -- and `local_ld`, a `long double` function outside the slice) are kept, so
 -- an intake that pruned every unused internal definition would fail here.
 -- `local_ld` gives the slice's rejections.
@@ -85,10 +96,21 @@ theorem kernel_intake_pruned :
 theorem kernel_intake_rejections :
     (SystemFiles.intake manifest k.record k.elaborated.program).2.map (·.id) =
       #["slice.type", "slice.expr", "slice.abi"] := by decide +kernel
--- The control: the frozen program has all seven.
+-- The control: the frozen program has all eight.
 example : k.elaborated.program.functions.map (·.name) =
-    #["inner_spare", "spare", "used", "local", "local_spare", "local_ld", "f"] := by
+    #["inner_spare", "spare", "spare_ld", "used", "local", "local_spare", "local_ld", "f"] := by
   decide +kernel
+-- The slice's check runs on the pruned unit, not on the frozen program.
+-- The unpruned program has the same three rejections from the system
+-- header's unused `spare_ld` too. The intake's rejections are all the user
+-- header's, so an intake that checked the frozen program would fail here.
+example : (VerifiedCC.Frontend.Slice.check k.elaborated.program).map (fun r => (r.id, r.loc.map (·.file))) =
+    #[("slice.type", some "sys/sh.h"), ("slice.expr", some "sys/sh.h"), ("slice.abi", some "sys/sh.h"),
+      ("slice.type", some "src/local.h"), ("slice.expr", some "src/local.h"),
+      ("slice.abi", some "src/local.h")] := by decide +kernel
+theorem kernel_intake_checks_pruned :
+    (SystemFiles.intake manifest k.record k.elaborated.program).2.map (fun r => r.loc.map (·.file)) =
+      #[some "src/local.h", some "src/local.h", some "src/local.h"] := by decide +kernel
 
 /-- Whether the definition `n`'s value uses a constant of `WellFounded`
 (`WellFounded.fix`, `WellFounded.Nat.fix`), itself or through its own

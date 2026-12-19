@@ -14,9 +14,9 @@ first-observation precedence (`first_identity_counts`,
 ports of FrozenTests' second-veto and user-propagation cases, are
 supplementary kernel regression checks that no registered mutation
 names. The others are the named tests of the mutations of `SystemFiles`.
-All are reduced by the kernel (`decide +kernel`): the named
-tests of the mutations of `SystemFiles` (docs/design/MUTATIONS.md, *The
-classification of a frozen unit's files*). This module imports no
+The mutations are listed in docs/design/MUTATIONS.md, *The
+classification of a frozen unit's files*. All are reduced by the kernel
+(`decide +kernel`). This module imports no
 command-defining module, as the mutation check requires of a named
 test's; tests/lean/FrozenKernelTests.lean reduces the same definitions
 on an `include_c` literal. -/

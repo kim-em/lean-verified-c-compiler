@@ -316,10 +316,14 @@ Two things rely on it. A consumer can state a property of a frozen
 unit's intake (lean-ffi-proofs' `LeanCImplements`). And the driver's
 frozen path runs this definition as it is (`Driver.FrozenIntake.pruned`),
 so the two prune by the same files, given the same manifest, record and
-AST. The driver accepts only a manifest whose digest is the one the
-record names (`Frozen.compile`). A consumer pairs them the same way, as
-tests/lean/FrozenKernelTests.lean does (`manifest.digest ==
-k.record.manifest`). A frozen unit's AST record stores
+AST. The driver accepts only a valid manifest, parsed with
+`Manifest.parse`, which runs `Manifest.validate`, whose digest is the one
+the record names (`Frozen.compile`). A consumer pairs them the same way:
+it parses the manifest, or validates a value it constructs, and then
+checks the digest, as tests/lean/FrozenKernelTests.lean does. The digest
+alone does not suffice. The canonical encoding omits the frontend root's
+`system` flag, so a constructed manifest with a user frontend root has
+the right digest but classifies the frontend's headers as user. A frozen unit's AST record stores
 the manifest and the pinned record (`intakeInputs.kind` is
 `pinned-record`), not the list, and its replay computes the
 classification again. `FrozenIntake.systemFiles` is only the sorted view

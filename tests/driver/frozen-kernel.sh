@@ -36,17 +36,17 @@ listed_ok=no
 if python3 -I -X utf8 - "$mod" > "$out/listed.txt" <<'PY'
 import re, sys
 src = open(sys.argv[1], encoding="utf-8").read()
-m = re.search(r"def fixtureDigests : List \(String × String\) :=\s*\[(.*?)\]\s*\n", src, re.S)
-if not m:
-    sys.exit("no fixtureDigests list")
-body = m.group(1)
-entry = re.compile(r'\(\s*"([^"\\]*)"\s*,\s*"([^"\\]*)"\s*\)')
-pairs = [(e.group(1), e.group(2)) for e in entry.finditer(body)]
-rest = entry.sub("", body)
-if rest.replace(",", "").strip():
-    sys.exit("fixtureDigests has an entry that is not a pair of strings: " + rest.strip()[:80])
-if not pairs:
-    sys.exit("fixtureDigests is empty")
+# The declaration starts a line, so a copy in a comment or docstring
+# indented or after other text is not taken, and there must be exactly one.
+ms = re.findall(r"^def fixtureDigests : List \(String × String\) :=\s*\[(.*?)\]\s*\n", src, re.S | re.M)
+if len(ms) != 1:
+    sys.exit("expected exactly one fixtureDigests declaration, found %d" % len(ms))
+body = ms[0]
+e = r'\(\s*"([^"\\]*)"\s*,\s*"([^"\\]*)"\s*\)'
+# The list is entries separated by single commas, and nothing else.
+if not re.fullmatch(r"\s*" + e + r"(\s*,\s*" + e + r")*\s*", body):
+    sys.exit("fixtureDigests is not a comma-separated list of pairs of strings")
+pairs = re.findall(e, body)
 for p, h in pairs:
     parts = p.split("/")
     if not p or p.startswith("/") or any(c in ("", ".", "..") for c in parts):
@@ -93,23 +93,25 @@ else
   fail "frozen-kernel: the fixture cannot be inventoried ($(head -2 "$out/inventory.err" | tr '\n' ' '))"
 fi
 
-# The expected record is the elaboration's now.
-if "$fx" "$dir/m.json" k.c "$out/k" > "$out/fixture.log" 2>&1 && cmp -s "$out/k.record.json" "$dir/m.records/k.c.json"; then
-  pass "frozen-kernel: the expected record is a new elaboration's"
-else
-  fail "frozen-kernel: the expected record is not a new elaboration's ($(tail -2 "$out/fixture.log" | tr '\n' ' '))"
-fi
-
-# The controls, on copies of the fixture, run only once the fixture is
+# The controls, on copies of the fixture, also run only once the fixture is
 # inventoried: its tree then holds directories and regular files only, so
 # a copy shares nothing with it. Each copy is inventoried before it is
 # changed. A header changed by a byte no longer matches the list (cmp's
 # status 1, a difference, not 2, a failed comparison), and an added
 # symbolic link is refused by name.
 if [ "$inventoried" != yes ]; then
-  fail "frozen-kernel: controls not run: the fixture is not inventoried"
+  fail "frozen-kernel: the elaboration and the controls are not run: the fixture is not inventoried"
   echo "frozen-kernel: $passes passed, $fails failed"; exit 1
 fi
+
+# The expected record is the elaboration's now (run only once the fixture
+# is inventoried, so that no file of it is a FIFO or a link).
+if "$fx" "$dir/m.json" k.c "$out/k" > "$out/fixture.log" 2>&1 && cmp -s "$out/k.record.json" "$dir/m.records/k.c.json"; then
+  pass "frozen-kernel: the expected record is a new elaboration's"
+else
+  fail "frozen-kernel: the expected record is not a new elaboration's ($(tail -2 "$out/fixture.log" | tr '\n' ' '))"
+fi
+
 control=no
 if cp -R "$dir" "$out/changed" && inventory "$out/changed" "$out/changed0.txt" 2>> "$out/inventory.err" \
    && cmp -s "$out/changed0.txt" "$out/actual.txt" && printf ' ' >> "$out/changed/sys/inner.h" \

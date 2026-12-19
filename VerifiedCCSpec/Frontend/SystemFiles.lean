@@ -61,7 +61,8 @@ of the manifest and the record alone, so it replays exactly
 * the roles are the lookup roles: a user-root header that
   `#pragma GCC system_header` makes a system header, and the files it
   includes beside itself, stay user (their definitions kept); and,
-  conversely, a GNU linemarker without the flag `3` in a system header,
+  conversely, a GNU linemarker that names a file, without the flag `3`,
+  in a system header,
   which makes the pinned preprocessor treat it as user code until
   another directive changes the status,
   leaves its lookup role, and so the roles of the files it then includes
@@ -87,7 +88,8 @@ of the manifest and the record alone, so it replays exactly
   `__has_include("../sys/h.h")` say, is left out of the included paths,
   though the record shows it and its identity), and no file with the primary file's
   identity is, nor, when the record lacks the identity of either, one
-  with its bytes (the record keeps their digests). A file these
+  with its bytes: both files' first read digests are present and equal
+  (a missing digest vetoes nothing). A file these
   rules make user is no includer's system evidence: the fixed point is
   recomputed with it user until no rule removes another.
 
@@ -255,8 +257,10 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : List String :=
   -- the spellings left. A canonical identity is system
   -- only if every included lookup path of it is, and it is not the primary file's: its
   -- identity, or, when the record lacks either file's identity, its bytes
-  -- (two files with known, distinct identities and equal bytes are
-  -- distinct files, and the header's is system). A vetoed path is removed from `allowed` and
+  -- (both first read digests present and equal). Known, distinct
+  -- identities disable only the byte fallback: two such files with equal
+  -- bytes are distinct, and the header's stays system unless another
+  -- veto removes it. A vetoed path is removed from `allowed` and
   -- the fixed point recomputed, so that a file it alone made system (a
   -- quoted child) is not left system; each pass removes a path or stops.
   -- The state is the allowed paths with their system files
