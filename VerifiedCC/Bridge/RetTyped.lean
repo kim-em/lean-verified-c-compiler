@@ -121,6 +121,10 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
     obtain ⟨hb, hf, hbl, hc⟩ := h
     exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, hbl, hc⟩
   | opUB => trivial
+  | vol _ _ =>
+    obtain ⟨hb, hf, hbl, hc⟩ := h
+    exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, hbl, hc⟩
+  | volUB => trivial
   | call hc =>
     obtain ⟨hb, hf, hbl, hch⟩ := h
     have hct := hb _ List.mem_cons_self

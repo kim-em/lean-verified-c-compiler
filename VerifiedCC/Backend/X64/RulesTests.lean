@@ -144,6 +144,8 @@ def instrSigs (i : IR.Instr) : List OpSig :=
     | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprSigs p ++ exprSigs q
     | .call _ (.direct _) _ args => argsSigs args
     | .call _ (.indirect p) _ args => exprSigs p ++ argsSigs args
+    | .vload _ p _ _ => exprSigs p
+    | .vstore p v _ => exprSigs p ++ exprSigs v
 
 theorem fltFree_expr {t : Sty} (e : Expr t) : exprFltFree e = (exprSigs e).all (·.fltFree) := by
   induction e <;> simp_all [exprSigs, exprFltFree, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append]

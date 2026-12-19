@@ -351,6 +351,31 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
       Option.some.injEq, Prod.mk.injEq] at h
     grind
 
+/-- A flat volatile access keeps every mapped byte mapped. -/
+theorem StackMapped.vinstr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f' : FMem} {i : Instr}
+    {ev : Event} {temps : FTemps} (hm : StackMapped FL f) (h : a.vinstr FL R W f i = some (ev, temps, f')) :
+    StackMapped FL f' := by
+  intro x h1 h2
+  have hx := hm x h1 h2
+  cases i
+  case vstore =>
+    simp only [FAct.vinstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, f₁, hst, -, -, rfl⟩ := h
+    unfold storeBytes at hst
+    split at hst
+    · cases hst
+    · exact writeBytes_isSome hst hx
+  all_goals
+    simp only [FAct.vinstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
+    try grind
+
+/-- `FAct.instr` makes no volatile access. -/
+theorem FAct.instr_isVol {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f : FMem} {i : Instr}
+    {r : FTemps × FMem} (h : a.instr FL R W f i = some r) : isVol i = false := by
+  cases i <;> simp_all [FAct.instr, isVol]
+
 end VerifiedCC.Bridge
 
 namespace VerifiedCC.Bridge

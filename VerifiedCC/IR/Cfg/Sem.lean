@@ -222,14 +222,23 @@ structure Ctx where
 
 /-- The instruction rules shared with `Lc` (lane A): the value of a pure
 expression (`none`: undefined, for example signed overflow), and the
-steps of an instruction other than a call (none: undefined). -/
+steps of an instruction other than a call or a volatile access (none:
+undefined), and the steps of a volatile access (`isVol`), each with its
+event (none: undefined). -/
 structure InstrSem where
   eval : Ctx → Temps → {t : Sty} → Expr t → Option Val
   exec : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
+  vexec : Ctx → Temps → Mem → Instr → Event → Temps → Mem → Prop
 
 /-- Calls are this semantics' own (they suspend the activation). -/
 def isCall : Instr → Bool
   | .call .. => true
+  | _ => false
+
+/-- Volatile accesses have rules of their own (`InstrSem.vexec`): each
+step makes an event. -/
+def isVol : Instr → Bool
+  | .vload .. | .vstore .. => true
   | _ => false
 
 /-- Evaluate a list of expressions. -/
@@ -490,7 +499,13 @@ inductive Step : State → Option Event → State → Prop
       Step (.run (.op i :: body) term a stk m) none (.run body term { a with temps := ρ' } stk m')
   /-- An instruction with no step is undefined (the rules give a step to
   every defined case). -/
-  | opUB {i body term a stk m} : isCall i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
+  | opUB {i body term a stk m} : isCall i = false → isVol i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
+      Step (.run (.op i :: body) term a stk m) none .wrong
+  /-- A volatile access, by the shared rules, with its event. -/
+  | vol {i body term a stk m ev ρ' m'} : isVol i = true → R.vexec (a.ctx gs) a.temps m i ev ρ' m' →
+      Step (.run (.op i :: body) term a stk m) (some ev) (.run body term { a with temps := ρ' } stk m')
+  /-- A volatile access with no step is undefined. -/
+  | volUB {i body term a stk m} : isVol i = true → (¬ ∃ ev ρ' m', R.vexec (a.ctx gs) a.temps m i ev ρ' m') →
       Step (.run (.op i :: body) term a stk m) none .wrong
   | call {dst f sig args body term a stk m l s} : CallStep R gs log a dst f sig args body term stk m l s →
       Step (.run (.op (.call dst f sig args) :: body) term a stk m) l s

@@ -371,6 +371,26 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   | @Instr.fconv f f' x p => do
       let v ← a.eval FL p
       pure (a.temps.set x (fconvBits f f' v), m)
+  | .vload .. | .vstore .. => none
+
+/-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
+`W` a store may not write: its event, the new temporaries and memory, or
+`none` if it is undefined. The access is `load`'s or `store`'s; the
+event has the accessed address and the bits read or written, at the
+type's width (as `Cfg.VolAbi` gives them on the block side: a pointer's
+are its address). -/
+def FAct.vinstr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : Instr → Option (C.Event × FTemps × FMem)
+  | @Instr.vload t x p _ _ => do
+      let addr ← a.eval FL p
+      let bs ← loadBytes R m addr.toNat (t.width / 8)
+      let v : BitVec t.width := ofBytes t.width bs
+      pure (.vol false addr.toNat (.mk t.width v), a.temps.set x v, m)
+  | @Instr.vstore t p v _ => do
+      let addr ← a.eval FL p
+      let x ← a.eval FL v
+      let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
+      pure (.vol true addr.toNat (.mk t.width x), a.temps, m')
+  | _ => none
 
 /-! ### States and steps -/
 
@@ -501,8 +521,16 @@ inductive FStep : FState → Option C.Event → FState → Prop
   /-- An undefined instruction (an undefined integer operation, an access
   to reserved or unmapped bytes, a store to a byte not known to be
   writable, `writableB`). -/
-  | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) →
+  | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) → isVol i = false →
       a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) m i = none →
+      FStep (.run a (.op i :: body) term stk m) none .wrong
+  /-- A volatile access (`FAct.vinstr`), with its event. -/
+  | vol {a i body term stk m ev temps m'} : isVol i = true →
+      a.vinstr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) m i = some (ev, temps, m') →
+      FStep (.run a (.op i :: body) term stk m) (some ev) (.run { a with temps } body term stk m')
+  /-- An undefined volatile access (as `instrWrong`). -/
+  | volWrong {a i body term stk m} : isVol i = true →
+      a.vinstr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) m i = none →
       FStep (.run a (.op i :: body) term stk m) none .wrong
   | call {a dst f sig args body term stk m l s} : FCallStep gs FL a dst f sig args body term stk m l s →
       FStep (.run a (.op (.call dst f sig args) :: body) term stk m) l s

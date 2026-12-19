@@ -888,6 +888,23 @@ theorem store_sound (t : Sty) : RuleSound (.store t .addr .expr) none (storeCode
     exact ⟨ρ, he, trivial⟩
   · cases hm
 
+/-- A volatile access's rule (volatile part (c)): its flat step is not
+`Cfg.FAct.instr`'s (`Cfg.FAct.vinstr`), so `InstrSound` asks nothing of
+it. Selection's premise (`Proof.Select.instExtra`) refuses a volatile
+access until its tile makes the event (docs/TARGET-SEMANTICS.md,
+*Volatile accesses*). -/
+theorem vload_sound (t : Sty) : RuleSound (.vload t .addr) none (loadCode t) := by
+  refine ⟨exprSound_of_instr rfl _ _, ?_⟩
+  intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
+  cases i <;> simp only [Pat.matchI, reduceCtorEq] at hm
+  simp [Cfg.FAct.instr] at hi
+
+theorem vstore_sound (t : Sty) : RuleSound (.vstore t .addr .expr) none (storeCode t) := by
+  refine ⟨exprSound_of_instr rfl _ _, ?_⟩
+  intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
+  cases i <;> simp only [Pat.matchI, reduceCtorEq] at hm
+  simp [Cfg.FAct.instr] at hi
+
 theorem init_sound (t : Sty) : RuleSound (.init t .addr .expr) none (storeCode t) := by
   refine ⟨exprSound_of_instr rfl _ _, ?_⟩
   intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi

@@ -359,14 +359,14 @@ theorem store_retaddr_wrong : Star (flatLTS [unit1] FL1)
     (.run gAct [.op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1 none),
       .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]] (.ret none) [] m1) [] .wrong := by
   refine Star.silent (.instr rfl) ?_
-  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
+  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
 
 /-- A load from an unmapped address is undefined. -/
 theorem load_unmapped_wrong : Star (flatLTS [unit1] FL1)
     (.run gAct [.op (.ptrAdd ⟨1⟩ .null (.const 0x100) 1 none), .op (.load (ti 2) (.temp ⟨1⟩) 4 .plain)] (.ret none) [] m1)
     [] .wrong := by
   refine Star.silent (.instr rfl) ?_
-  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
+  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
 
 /-- A call in with the stack pointer 16 bytes above the stack's bottom
 cannot hold `f`'s 32-byte frame: the probe faults. -/
@@ -539,7 +539,7 @@ its bytes are mapped. -/
 theorem store_readonly_wrong : Star (flatLTS [unit2] FL2)
     (.run gAct [.op (.store (Expr.sym ⟨"k", false⟩) (Expr.const (w := .b32) (s := true) 1) 4)] (.ret none) [] m3)
     [] .wrong :=
-  Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
+  Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
 
 /-- The environment writing `k` breaks its contract. -/
 theorem env_write_readonly_bad :
@@ -603,12 +603,37 @@ theorem store_heap_ok :
 mapped foreign bytes, nor a symbol of the units an allocation of the
 environment covers. -/
 theorem store_padding_wrong : (flatLTS [unitW] FLW).step (stW 0x9004 []) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
 theorem store_foreign_wrong : (flatLTS [unitW] FLW).step (stW 0x8000 []) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
 theorem store_heap_over_rodata_wrong :
     (flatLTS [unitW] FLW).step (stW 0x9000 [(0x9000, 0x9010)]) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
+
+/-! ### Volatile accesses (volatile part (c), `FAct.vinstr`) -/
+
+def vstoreIt : Inst := .op (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 7) 1)
+def vloadIt : Inst := .op (.vload (t := .int .b8 false) ⟨2⟩ (Expr.temp ⟨1⟩) 1 .plain)
+
+def vstW (i : Inst) (x : BitVec 64) : FState := .run (wAct x []) [i] (.ret none) [] m3
+
+/-- A volatile store is `store`'s, with an event of its address and the
+bits written; a volatile load is `load`'s, with an event of its address
+and the bits read (`m3` holds 0 there). -/
+theorem vstore_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9013) (some (.vol true 0x9013 (.mk 8 7))) s :=
+  ⟨_, .vol rfl rfl⟩
+theorem vload_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadIt 0x9013) (some (.vol false 0x9013 (.mk 8 0))) s :=
+  ⟨_, .vol rfl rfl⟩
+
+/-- Where `store` and `load` are undefined, so are they: a volatile store
+to the read-only `k`, a volatile load of unmapped bytes; neither is
+`instr`'s (`FAct.instr` has none). -/
+theorem vstore_readonly_wrong : (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9000) none .wrong :=
+  .volWrong rfl rfl
+theorem vload_unmapped_wrong : (flatLTS [unitW] FLW).step (vstW vloadIt 0x100) none .wrong :=
+  .volWrong rfl rfl
+theorem vstore_not_instr : (wAct 0x9013 []).instr FLW (fun _ => false) (fun _ => false) m3
+    (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 7) 1) = none := rfl
 
 /-- Pointer subtraction `p - q` with `p` at `0x100` and `q` null, in
 elements of 4 bytes, is `0x40`: the distance from `q` to `p` (C11

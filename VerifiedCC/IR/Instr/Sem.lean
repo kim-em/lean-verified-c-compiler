@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.IR.Instr
 import VerifiedCC.IR.Instr.LoadV
 import VerifiedCC.IR.Expr.Sem
+import VerifiedCC.IR.Expr.Flat
 
 /-!
 # The instruction rules over block memory
@@ -28,6 +29,8 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 | `intToPtr` | `Conv.intToPtr` |
 | `ptrTruth` | `C.truth` (`Red.logNot`, `Step.iteV`) |
 | `copy` | `Mem.Resolve`, `Mem.ZeroArg`, `Mem.ZeroDst`, `Mem.ZeroPick`, `Mem.getBytes`, `Mem.setBytes` (`Red.memcpy`, `Red.memcpyZero`) |
+| `vload` | `load`'s read, then `Mem.Reveal` and `VolVal` (`VolStep.load`, `VolAbi`), with an event |
+| `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
 
 An instruction other than a call with no step is undefined behaviour
 (the languages' `instrUB` rules), as a redex of the C semantics with no
@@ -189,13 +192,67 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   | fconv {f f' : FFmt} {x : Temp (.flt f')} {a : Expr (.flt f)} {m v r} :
       a.eval X ρ = some v → FltConv f f' v r → InstrStep X ρ (.fconv x a) m (ρ.set ⟨_, x⟩ r) m
 
+/-- A value of IR type `t` that `C.VolAbi` gives an event value: an
+integer, a floating value of the type's format, a pointer to a live
+object (or with no provenance). -/
+def VolDef (m : Mem) : Sty → Val → Prop
+  | .int _ _, .int _ => True
+  | .ptr, .ptr p => m.LivePtr (m.norm p)
+  | .flt .f32, .f32 _ => True
+  | .flt .f64, .f64 _ => True
+  | _, _ => False
+
+/-- The value of a volatile event (milestone 4, volatile part (c)): the
+bits of value `v` of IR type `t` as `C.VolAbi` gives them (an integer's
+bit pattern at the type's width, a floating value's, a pointer's
+address, revealed but not exposed, `Mem.RevealPtr`), or, for a value
+that `C.VolAbi` gives none (`VolDef`: an indeterminate value, a pointer
+to a dead object), any bits. The source's access is then undefined
+(`C.Step.volUB`), so the lowering's simulation asks nothing of them; the
+flat machine's bits are among them whatever the value. -/
+inductive VolVal (m : Mem) : (t : Sty) → Val → Mem → BitVec t.width → Prop
+  | int {w s n} : VolVal m (.int w s) (.int n) m (BitVec.ofInt w.n n)
+  | ptr {p m' a} : m.LivePtr (m.norm p) → m.RevealPtr (m.norm p) m' → m'.ptrAddr (m.norm p) = some a →
+      VolVal m .ptr (.ptr p) m' (BitVec.ofNat 64 a)
+  | f32 {b} : VolVal m (.flt .f32) (.f32 b) m b
+  | f64 {b} : VolVal m (.flt .f64) (.f64 b) m b
+  | indet {t v x} : ¬ VolDef m t v → VolVal m t v m x
+
+/-- One step of a volatile access (milestone 4, volatile part (c);
+docs/C-SEMANTICS.md, *Volatile accesses*), in context `X`, with
+temporaries `ρ` and memory `m`: its event, and the temporaries and the
+memory after it. Each is a rule of `C.VolStep`, applied to the values of
+the operands: the access of `load` or `store`, then the block's address
+revealed (`Mem.Reveal`: it is in the trace, but the block is not
+exposed), and the value read or written as the event's (`VolVal`). The
+event's address is the accessed byte's. -/
+inductive VolInstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Event → Cfg.Temps → Mem → Prop
+  /-- `x := *p` through a volatile lvalue (C17 5.1.2.3p6; `VolStep.load`). -/
+  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m₁ v base m₂ m₃ bits} : p.eval X ρ = some (.ptr q) →
+      LoadAt ch m (Cfg.chunkOf t) al q b off m₁ v → m₁.Reveal b m₂ base → VolVal m₂ t v m₃ bits →
+      VolInstrStep X ρ (.vload x p al ch) m (.vol false (base + off) (.mk t.width bits)) (ρ.set ⟨_, x⟩ v) m₃
+  /-- `*p := v` through a volatile lvalue (C17 6.5.16.1p2; `VolStep.store`). -/
+  | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m₁ base m₂ m₃ bits} : p.eval X ρ = some (.ptr q) →
+      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m₁ → m₁.Reveal b m₂ base → VolVal m₂ t v m₃ bits →
+      VolInstrStep X ρ (.vstore p e al) m (.vol true (base + off) (.mk t.width bits)) ρ m₃
+
+theorem VolInstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps}
+    {m' : Mem} (h : VolInstrStep X ρ i m ev ρ' m') : Cfg.isVol i = true := by
+  cases h <;> rfl
+
+theorem InstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : InstrStep X ρ i m ρ' m') : Cfg.isVol i = false := by
+  cases h <;> rfl
+
 /-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
-`Expr.eval`, every instruction other than a call by `InstrStep`.
-`Cfg.lts` is `Cfg.ltsWith instrSem`; `Lc`'s semantics uses the same
-evaluation and steps. -/
+`Expr.eval`, every instruction other than a call or a volatile access by
+`InstrStep`, and volatile accesses by `VolInstrStep`. `Cfg.lts` is
+`Cfg.ltsWith instrSem`; `Lc`'s semantics uses the same evaluation and
+steps. -/
 def instrSem : Cfg.InstrSem where
   eval X ρ _ e := e.eval X ρ
   exec X ρ m i ρ' m' := InstrStep X ρ i m ρ' m'
+  vexec X ρ m i ev ρ' m' := VolInstrStep X ρ i m ev ρ' m'
 
 /-! ### Shared parts of calls -/
 

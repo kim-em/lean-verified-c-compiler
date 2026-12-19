@@ -61,7 +61,7 @@ def ev (c : Ctx) (ρ : Temps) : {t : Sty} → Expr t → Option Val
 inductive ex : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
   | set {c ρ m t} {x : Temp t} {e : Expr t} {v} : ev c ρ e = some v → ex c ρ m (.set x e) (ρ.set ⟨t, x⟩ v) m
 
-def R : InstrSem := ⟨ev, ex⟩
+def R : InstrSem := ⟨ev, ex, fun _ _ _ _ _ _ _ => False⟩
 
 def x0 : Temp .cint := ⟨0⟩
 def x1 : Temp .cint := ⟨1⟩

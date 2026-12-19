@@ -342,9 +342,15 @@ inductive Step : State → Option Event → State → Prop
   /-- An instruction other than a call (`IR.InstrStep`). -/
   | instr {i k a stk m ρ' m'} : InstrStep (a.ctx us) a.temps i m ρ' m' →
       Step (.stmt (.instr i) k a stk m) none (.stmt .skip k { a with temps := ρ' } stk m')
-  /-- An instruction other than a call with no step is undefined (see
-  each `InstrStep` rule). -/
-  | instrUB {i k a stk m} : Cfg.isCall i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
+  /-- An instruction other than a call or a volatile access with no step
+  is undefined (see each `InstrStep` rule). -/
+  | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
+      Step (.stmt (.instr i) k a stk m) none .wrong
+  /-- A volatile access (`IR.VolInstrStep`), with its event. -/
+  | vol {i k a stk m ev ρ' m'} : VolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
+      Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } stk m')
+  /-- A volatile access with no step is undefined (`C.Step.volUB`). -/
+  | volUB {i k a stk m} : Cfg.isVol i = true → (¬ ∃ ev ρ' m', VolInstrStep (a.ctx us) a.temps i m ev ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
   | call {i k a stk m l s} : CallStep us log a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
   /-- A call that cannot be made is undefined (`C.Step.callUB`): the

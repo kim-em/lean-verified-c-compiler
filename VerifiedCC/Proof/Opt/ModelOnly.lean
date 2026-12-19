@@ -234,6 +234,8 @@ def instrOps : Instr → List AExpr
   | .call _ (.indirect p) _ args => ⟨_, p⟩ :: args
   | .farith _ _ a b => [⟨_, a⟩, ⟨_, b⟩]
   | .fconv _ a => [⟨_, a⟩]
+  | .vload _ p _ _ => [⟨_, p⟩]
+  | .vstore p v _ => [⟨_, p⟩, ⟨_, v⟩]
 
 /-- **The genuine failures** (module docstring): a running state with a
 genuine failure (`ExprUB`), in the activation's context, in some operand
@@ -276,6 +278,16 @@ theorem instrStep_none {X : Ctx} {ρ : Temps} {i : Instr} {m ρ' m'}
     | (subst he; simp_all)
     | (rcases he with rfl | rfl <;> simp_all)
 
+theorem volInstrStep_none {X : Ctx} {ρ : Temps} {i : Instr} {m ev ρ' m'}
+    (h : ∃ e ∈ instrOps i, ExprUB X ρ e.2) : ¬ VolInstrStep X ρ i m ev ρ' m' := by
+  obtain ⟨e, he, hu⟩ := h
+  have hn := hu.eval_none
+  intro hs
+  cases hs <;> simp only [instrOps, List.mem_cons, List.not_mem_nil, or_false] at he <;>
+    first
+    | (subst he; simp_all)
+    | (rcases he with rfl | rfl <;> simp_all)
+
 theorem retVal_genuine {gs : List Cfg.Unit} {r : Option AExpr} {a : Act} {stk : List Frame} {m : C.Mem}
     (hg : Genuine gs (.run [] (.ret r) a stk m)) : retVal instrSem gs a r = none := by
   cases r with
@@ -293,6 +305,8 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   cases hs with
   | op _ hx => exact absurd hx (instrStep_none hg)
   | opUB => trivial
+  | vol _ hx => exact absurd hx (volInstrStep_none hg)
+  | volUB => trivial
   | call hc =>
     exfalso
     rename_i dst f sig args _ _ a _ _

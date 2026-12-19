@@ -203,7 +203,7 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     refine ⟨e₂, ?_, hA⟩
     simp only [FAct.instr, ev d (fun u hu => by simp [instrUses, hu]), ev s (fun u hu => by simp [instrUses, hu]),
       hv, hw, Option.bind_eq_bind, Option.bind_some, hm]; rfl
-  | call => simp [FAct.instr] at h
+  | call | vload | vstore => simp [FAct.instr] at h
   | farith x op p q =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
@@ -218,6 +218,32 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     refine ⟨_, ?_, hA.set_self x _⟩
     simp only [FAct.instr, ev p (fun u hu => by simpa [instrUses] using hu), hv,
       Option.bind_eq_bind, Option.bind_some]; rfl
+
+/-- A volatile access sees only the temporaries it uses (as `instr_live`). -/
+theorem vinstr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S fa.temps e₂) {i : IR.Instr}
+    (hS : ∀ v ∈ instrUses i, v ∈ S) {R W : Nat → Bool} {m m' : FMem} {ev : C.Event} {temps : FTemps}
+    (h : fa.vinstr FL R W m i = some (ev, temps, m')) :
+    ∃ temps', ({ fa with temps := e₂ } : FAct).vinstr FL R W m i = some (ev, temps', m') ∧
+      LAgree ((instrDef i).toList ++ S) temps temps' := by
+  have ev' : ∀ {t : Sty} (e : Expr t), (∀ v ∈ exprVars e, v ∈ instrUses i) →
+      ({ fa with temps := e₂ } : FAct).eval FL e = fa.eval FL e :=
+    fun e he => eval_live hA fun v hv => hS v (he v hv)
+  cases i with
+  | vload x p al =>
+    simp only [FAct.vinstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, bs, hb, rfl, rfl, rfl⟩ := h
+    refine ⟨_, ?_, hA.set_self x _⟩
+    simp only [FAct.vinstr, ev' p (fun u hu => by simpa [instrUses] using hu), hv,
+      Option.bind_eq_bind, Option.bind_some, hb]; rfl
+  | vstore p e al =>
+    simp only [FAct.vinstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, xv, hx, m₁, hm, rfl, rfl, rfl⟩ := h
+    refine ⟨e₂, ?_, hA⟩
+    simp only [FAct.vinstr, ev' p (fun u hu => by simp [instrUses, hu]), ev' e (fun u hu => by simp [instrUses, hu]),
+      hv, hx, Option.bind_eq_bind, Option.bind_some, hm]; rfl
+  | _ => simp [FAct.vinstr] at h
 
 /-- `setAll` of the same values onto temporaries that agree on `S`: they
 agree on `S` and the parameters. -/
@@ -588,17 +614,37 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
       obtain ⟨t, rfl, hAg⟩ := hA
       obtain ⟨temps', hi', hA'⟩ := instr_live hAg (fun v hv => uses_liveAt (i := .op _) hv) hi
       refine ⟨_, .instr ((runReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
-  | @instrWrong a i body term stk m hc hn =>
+  | @instrWrong a i body term stk m hc hv hn =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
-      refine ⟨_, .instrWrong hc ?_, .wrong⟩
+      refine ⟨_, .instrWrong hc hv ?_, .wrong⟩
       rw [runReserved_eq hk]
       cases h' : ({ a with temps := t } : FAct).instr FL (Cfg.runReserved a stk)
           (fun x => !Cfg.writableB gs FL a.heap x) m i with
       | none => rfl
       | some p =>
         obtain ⟨_, hb, -⟩ := instr_live (fa := { a with temps := t }) (e₂ := a.temps) hAg.symm
+          (fun v hv => uses_liveAt (i := .op _) hv) h'
+        exact absurd (hn ▸ hb) (by simp)
+  | @vol a i body term stk m ev temps m' hv hi =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      obtain ⟨temps', hi', hA'⟩ := vinstr_live hAg (fun v hv => uses_liveAt (i := .op _) hv) hi
+      refine ⟨_, .vol hv ((runReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
+  | @volWrong a i body term stk m hv hn =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      refine ⟨_, .volWrong hv ?_, .wrong⟩
+      rw [runReserved_eq hk]
+      cases h' : ({ a with temps := t } : FAct).vinstr FL (Cfg.runReserved a stk)
+          (fun x => !Cfg.writableB gs FL a.heap x) m i with
+      | none => rfl
+      | some p =>
+        obtain ⟨_, _, _⟩ := p
+        obtain ⟨_, hb, -⟩ := vinstr_live (fa := { a with temps := t }) (e₂ := a.temps) hAg.symm
           (fun v hv => uses_liveAt (i := .op _) hv) h'
         exact absurd (hn ▸ hb) (by simp)
   | call hc =>
