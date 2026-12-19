@@ -9633,6 +9633,20 @@ units' `static int s` are two blocks (`resolve_static_distinct`). Block
 literals' blocks follow (*String literals*): each unit's literals are its
 own objects, which linking concatenates and never merges.
 
+**Names sharing a symbol and `__builtin_constant_p` (temporary
+refusal).** Until lean-c-frontend#382 is fixed, the driver refuses a unit in which `__asm__` labels give one
+symbol several C names (`Program.sharedGlobals` or
+`Program.sharedFunctions` non-empty, system headers' declarations
+included) and whose preprocessed tokens include `__builtin_constant_p`
+(`driver.asm-shared-fold`, `Driver/Frontend.lean`, PR #887). The pinned
+frontend folds `__builtin_constant_p` of an expression comparing two
+such names' addresses to 1, discarding its nonconstant operands, where
+GCC gives 0 (lean-c-frontend#382), and the fold drops the references
+that `slice.asm-shared` refuses. Its other folds of such a comparison
+are unequal, GCC 14's value (`tests/intake/driver-accept`), or are
+refused (`_Static_assert`, `__builtin_choose_expr`, case labels, array
+sizes, enumerators). TODO: lifted with the pin of the frontend's fix.
+
 **Names sharing a symbol (design note).** Since lean-c-frontend 521a0a90
 (decision 39e, kim-em/lean-c-frontend#153) a reference to a file-scope
 object or function is `VarRef.global symbol name`: `symbol` is the

@@ -3959,6 +3959,26 @@ for f in "$root"/tests/intake/driver-reject/*.c; do
     pass "intake: the driver refuses $n ($id)"
   else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
 done
+# Every file in driver-accept/ compiles and its program exits with the
+# status its `expect-exit:` line names: GCC 14's, where the host's gcc
+# (11) refuses the program, so the value is written down rather than
+# compared. Units that have several C names of one symbol and do not use
+# __builtin_constant_p are outside the driver's guard for
+# lean-c-frontend#382 (driver.asm-shared-fold), as is glibc's <signal.h>
+# under -std=c17, whose redirections give a symbol two C names.
+for f in "$root"/tests/intake/driver-accept/*.c; do
+  n=${f#"$root"/tests/}; want=$(sed -n 's/.*expect-exit: \([0-9]*\).*/\1/p' "$f")
+  [ -n "$want" ] || { fail "intake: $n has no expect-exit: line"; continue; }
+  if "$cc" "$f" -o "$out/da" 2>"$out/da.err"; then
+    "$out/da"; st=$?
+    if [ "$st" = "$want" ]; then pass "intake: $n compiles and exits $want"
+    else fail "intake: $n exits $st, expected $want"; fi
+  else fail "intake: $n: $(head -3 "$out/da.err")"; fi
+done
+printf '#include <signal.h>\nint main(void) { return 0; }\n' > "$out/sig.c"
+if "$cc" -std=c17 -fsyntax-only "$out/sig.c" 2>"$out/sig.err"; then
+  pass "intake: <signal.h> under -std=c17 is outside the driver's guard for lean-c-frontend#382"
+else fail "intake: <signal.h> under -std=c17: $(head -3 "$out/sig.err")"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
 # (GlobalVar.labelOwner) and for the items of its flattened initialiser

@@ -544,6 +544,20 @@ above; lifting the position restrictions also needs the frontend to
 agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
+**Temporarily refused: `__builtin_constant_p` with several C names of one
+symbol.** Until lean-c-frontend#382 is fixed, the driver refuses a unit in which `__asm__` labels give one
+symbol several C names (`Program.sharedGlobals` or
+`Program.sharedFunctions` non-empty, system headers' declarations
+included) and whose preprocessed tokens include `__builtin_constant_p`
+(`driver.asm-shared-fold`, `Driver/Frontend.lean`, PR #887). The pinned
+frontend folds `__builtin_constant_p` of an expression comparing two
+such names' addresses to 1, discarding its nonconstant operands, where
+GCC gives 0 (lean-c-frontend#382), and the fold drops the references
+that `slice.asm-shared` refuses. Its other folds of such a comparison
+are unequal, GCC 14's value (`tests/intake/driver-accept`), or are
+refused (`_Static_assert`, `__builtin_choose_expr`, case labels, array
+sizes, enumerators). TODO: lifted with the pin of the frontend's fix.
+
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry

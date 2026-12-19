@@ -1082,12 +1082,18 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- addresses to 1, discarding its nonconstant operands, where GCC gives 0
   -- (lean-c-frontend#382, #887 review round 3). The folding drops the
   -- references, so the slice's `slice.asm-shared` never sees them. Until
-  -- the frontend's fix, every unit with such names is refused, its unused
-  -- system-header declarations included: a temporary guard for #382,
-  -- broader than the defect, lifted with its pin. (Folding the comparison
-  -- itself to unequal in a static initialiser is GCC 14's behaviour.)
-  if let some n := (p.sharedGlobals.toList.map (·.name) ++ p.sharedFunctions.toList.map (·.name)).head? then
-    return .error (subsetRefusal .asmSharedFold path s!"a unit in which __asm__ labels give one symbol several C names ('{n}' is one) is " ": the pinned frontend folds __builtin_constant_p of a comparison of two such names' addresses to 1 where GCC gives 0 (lean-c-frontend#382); this temporary guard, broader than the defect, is lifted with the frontend's fix")
+  -- the frontend's fix, a unit with such names (system headers' included:
+  -- glibc's `<signal.h>` has one in the ISO dialects) and a
+  -- `__builtin_constant_p` token anywhere in the preprocessed unit is
+  -- refused: a temporary guard for #382, broader than the defect, lifted
+  -- with its pin. (Folding the comparison itself to unequal, in a static
+  -- initialiser say, is GCC 14's behaviour.)
+  let constantP := (Syntax.lex fo'.dialect (displayName path) (text?.getD "")).1.any fun t =>
+    match t.kind with
+    | .ident "__builtin_constant_p" => true
+    | _ => false
+  if let some n := if constantP then (p.sharedGlobals.toList.map (·.name) ++ p.sharedFunctions.toList.map (·.name)).head? else none then
+    return .error (subsetRefusal .asmSharedFold path s!"a unit that uses __builtin_constant_p and in which __asm__ labels give one symbol several C names ('{n}' is one) is " ": the pinned frontend folds __builtin_constant_p of a comparison of two such names' addresses to 1 where GCC gives 0 (lean-c-frontend#382); this temporary guard, broader than the defect, is lifted with the frontend's fix")
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.
