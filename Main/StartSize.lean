@@ -60,7 +60,7 @@ theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f = true) 
   · have hv := Proof.Lower.void_of_isVoidTy hr
     rw [hv]; rfl
 
-theorem syms_eq (hl : ps.mapM lower = .ok lcs) : IR.Cfg.syms (lcs.map middle) = (srcL ps).syms :=
+theorem syms_eq (hl : ps.mapM lower = .ok lcs) : IR.Cfg.syms (lcs.map middle) = (srcL ps).statics :=
   (syms_middle lcs).trans ((Linearise.syms_linearise lcs).trans (Proof.Lower.lower_syms hl))
 
 theorem gs_get {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : (lcs.map middle)[u]? = some (middle U) := by
@@ -78,6 +78,27 @@ theorem global_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program}
   rw [hn] at hsz; cases hsz
   have := Bridge.global_mem_symsOf (gs := lcs.map middle) (gs_get hU) (y := y) hy
   rwa [hname, cfg_symOfRef_refOf] at this
+
+omit [Profiles ps] in
+/-- A literal's global (`Lower.strGlobal`) is one of its unit's lowering. -/
+theorem lit_global (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
+    {d : StringData} (hd : d ∈ P.strings.toList) :
+    ∃ U, lcs[u]? = some U ∧ lower P = .ok U ∧ Lower.strGlobal Target.x86_64_linux d ∈ U.globals := by
+  obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
+  obtain ⟨gs, -, hgs⟩ := Proof.Iface.unit_globals (lower_ok hlow).2.2
+  exact ⟨U, hU, hlow, by rw [hgs]; exact List.mem_append_right _ (List.mem_map.2 ⟨d, hd, rfl⟩)⟩
+
+omit [Profiles ps] in
+/-- A string literal of the linked units is a lowered global of its
+symbol, of its code units' size. -/
+theorem lit_symsOf (hl : ps.mapM lower = .ok lcs) {L : C.Linked} (hu : L.units = ps) {x : Nat × StringData}
+    (hx : x ∈ L.strs) :
+    ((⟨some x.1, x.2.symbol⟩ : C.Sym), x.2.units.size * C.unitSize Target.x86_64_linux x.2.elem) ∈
+      Bridge.symsOf (lcs.map middle) := by
+  obtain ⟨P, hP, hd⟩ := Proof.Lower.strs_mem hx
+  rw [hu] at hP
+  obtain ⟨U, hU, -, hy⟩ := lit_global hl hP hd
+  exact Bridge.global_mem_symsOf (gs := lcs.map middle) (gs_get hU) hy
 
 omit [Profiles ps] in
 /-- A defined function of a unit is a lowered function of its symbol. -/
@@ -107,7 +128,7 @@ theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
     exact this
   obtain ⟨sig, hsig⟩ := Option.isSome_iff_exists.1 (sigOf?_of_sliceSig hft)
-  have hd : ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl) ∈ U.decls := by
+  have hd : ({ name := refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl) ∈ U.decls := by
     rw [unit_decls hunit, List.mem_filterMap]
     exact ⟨f, hf, by simp [hb, List.contains_iff_mem.1 hu, hsig]⟩
   unfold Bridge.symsOf

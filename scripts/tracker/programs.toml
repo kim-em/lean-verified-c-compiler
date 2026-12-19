@@ -427,6 +427,16 @@ root = "scripts/tracker/classics"
 srcs = ["collatz.c"]
 link = true
 run = true
+
+[[program]]
+name = "times"
+title = "The times table, a row per printf call (nine arguments)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["times.c"]
+link = true
+run = true
 witness = "varargs-calls"
 
 [[program]]
@@ -512,7 +522,6 @@ root = "scripts/tracker/classics"
 srcs = ["arena.c"]
 link = true
 run = true
-witness = "void-ptr"
 
 [[program]]
 name = "bytes"
@@ -688,6 +697,17 @@ root = "scripts/tracker/classics"
 srcs = ["ptrdiff.c"]
 link = true
 run = true
+
+[[program]]
+name = "revcast"
+title = "Reversing words (redundant pointer casts)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["revcast.c"]
+link = true
+run = true
+witness = "void-ptr"
 
 [[program]]
 name = "rgb"

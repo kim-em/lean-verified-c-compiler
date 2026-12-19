@@ -22,8 +22,12 @@ or fails on (`CompileError.internal`, proved unreachable or owed,
 docs/COMPLETENESS.md) gets a diagnostic (`errorMessage`) and a non-zero
 exit, never a crash.
 
-The same path serves `lean-cc --emit-c-unit=FILE.c [-o OUT.s]` (a C file
-compiled on its own, `compileC`) and `--check-image --c-unit=FILE.c`.
+The same path serves `lean-cc --emit-c-unit=FILE.c [CODE-MODEL] [-O<level>] [-o OUT.s]`
+(a C file compiled on its own, `compileC`) and `--check-image=IMAGE [-O<level>]
+--c-unit=FILE.c`, each at its optimisation level (`Opts.optLevel`);
+`CODE-MODEL` is one or more of `CheckImage.pieArgs`, the eight code-model
+flags `-fpie`, `-fPIE`, `-fpic`, `-fPIC`, `-fno-pie`, `-fno-PIE`,
+`-fno-pic` and `-fno-PIC`, the last of them winning (docs/DRIVER.md).
 -/
 
 namespace Driver.CUnit
@@ -82,12 +86,13 @@ def codeModelOf (pie pic : Nat) : VerifiedAsm.CodeModel :=
 
 /-- Compile an elaborated unit with tag `tag`, under the profile `prof`,
 the code model `cm` (the driver's `codeModelOf` of the compile's
-levels), and hidden visibility for the external definitions without a
+levels), hidden visibility for the external definitions without a
 `visibility` attribute when `hidden` (`-fvisibility=hidden`,
-`Compile.Opts.hiddenDefault`), or the diagnostic. -/
+`Compile.Opts.hiddenDefault`), and the optimisation level `lvl`
+(`Codegen.optLevel`), or the diagnostic. -/
 def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (p : LeanCFrontend.Ast.Program) : Except String Backend.X64.Obj :=
-  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden } p with
+    (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) : Except String Backend.X64.Obj :=
+  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
 
@@ -99,12 +104,12 @@ the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
 theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (p : LeanCFrontend.Ast.Program) :
-    compileProgram path tag prof cm hidden p =
+    (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) :
+    compileProgram path tag prof cm hidden lvl p =
       Except.mapError (errorMessage path)
-        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden } p) := by
+        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p) := by
   unfold compileProgram
-  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden } p <;> rfl
+  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p <;> rfl
 
 /-- **The text the driver assembles** for a unit (before its unit record,
 `UnitRecord.noteAsm`), with the object it is printed from: the asm
@@ -114,14 +119,14 @@ object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
 def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (p : LeanCFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
-  (compileProgram path tag prof cm hidden p).map fun o => (o, o.asm.print)
+    (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
+  (compileProgram path tag prof cm hidden lvl p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
 theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (p : LeanCFrontend.Ast.Program) :
-    emitText path tag prof cm hidden p =
-      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof cm hidden p) :=
+    (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) :
+    emitText path tag prof cm hidden lvl p =
+      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof cm hidden lvl p) :=
   rfl
 
 /-- **A hidden library or reserved name in a compiled unit** (issue #245,
@@ -168,8 +173,9 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- profile from the dialect alone. The unit it reconstructs still
   -- depends on the preprocessing flags (`-D`, `-U`, `-I`, ...) and the
   -- PIE and PIC levels (`pieMacros`), which it must be given as at the compile.
+  -- The optimisation level is the one given (`o.codegen.optLevel`).
   | .ok p => return ((compileProgram path (uniqueTag used (← canonical path)) o.cProfile
-      (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p).bind (checkHiddenLibrary path)).map (p, ·)
+      (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind (checkHiddenLibrary path)).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`frontendOptions`,
@@ -178,7 +184,9 @@ success, the object and its assembly text as `emitText` returns it,
 which the driver emits before the unit record's note (issue #110);
 otherwise why it cannot be. It is the text to which `-S` and `-c`
 append the note, before `-S` writes it and `-c` assembles it, for a compile of the one
-unit with the options `o`, and the unit's own tag, not one `uniqueTag`
+unit with the options `o` (under the code model of its PIE and PIC
+levels, `o.pieLevel` and `o.picLevel`, and at its optimisation level,
+`o.codegen.optLevel`), and the unit's own tag, not one `uniqueTag`
 gives a repeated input (Codex round 9 on PR #206), for the same
 elaborated program: each command elaborates the file afresh, so a unit
 whose text depends on the translation (`__TIME__`, C17 6.10.8.1p1) can
@@ -191,7 +199,7 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
   | .error e => return .error e
   | .ok p =>
     let tag := uniqueTag [] (← canonical path)
-    return (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p).bind
+    return (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind
       fun (ob, t) => (checkHiddenLibrary path ob).map (·, t)
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
@@ -228,14 +236,19 @@ options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
 frontend options are those `frontendOptions` reads (`-std=`, `-w`, the
 preprocessor arguments, and the PIE and PIC levels, `Options.pieLevel`
 and `Options.picLevel`, as the flags and the host's default resolved
-them; #187's first review). The working directory is recorded only when
+them; #187's first review). The
+record also keeps the backend's optimisation level, `level`, which the
+frontend does not read (its optimisation macros are the same at every
+level): the level the unit was compiled at, which the caller passes
+(`compileToAsm` its `settings.optLevel`), not read from
+`o.codegen.optLevel`. The working directory is recorded only when
 a path the compile reads against it is relative: the source's, one of
 the options' (`relativeIn`), or a directory of an include-path variable
 (`includePathVars`, `relativeSearchPath`; PR 61's second review),
 whose values the record keeps for the replay (PR 61's third review);
 otherwise it is `/`, so that the output does not depend on the
 directory it is compiled in. -/
-def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Record := do
+def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""
   let cIncludePath := (← IO.getEnv "C_INCLUDE_PATH").getD ""
   let envRelative := relativeSearchPath cpath || relativeSearchPath cIncludePath
@@ -244,7 +257,7 @@ def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Re
   pure { path, canonical := ← canonical path, cwd, tag,
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
          noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, pic := o.picLevel, hidden := o.codegen.hidden,
-         cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         level, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
 /-- Write `bytes` to the file `path` (created, or truncated), flushed
 before it returns, so that a write the file system refuses only at the
@@ -506,8 +519,10 @@ def replayGetEnv (getEnv : String → IO (Option String)) (v : String) : IO (Opt
 with its frontend options, as spelled, by a preprocessor running in its
 working directory (`withReplayCpp`), and compiled with its recorded tag
 (not a fresh `uniqueTag`: the anchors in the image carry that one) and
-the code model of its recorded PIE and PIC levels (`codeModelOf`) and
-its recorded visibility (`-fvisibility=hidden`, `hiddenDefault`). The
+the code model of its recorded PIE and PIC levels (`codeModelOf`), its
+recorded visibility (`-fvisibility=hidden`, `hiddenDefault`), and at its
+recorded optimisation level (`r.level`; docs/design/OPT.md, *Separate
+links replay the level*). The
 elaborated source, the compiled unit, and whether its printed assembly
 has the recorded hash. When the regenerated assembly's hash and the
 recorded one differ (a source, header or option changed since the
@@ -520,8 +535,8 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
     | .error e => return .error e
     | .ok p =>
-      -- The profile of its dialect (as `compileCSrc`).
-      return (compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden p).map fun ob =>
+      -- The profile of its dialect (as `compileCSrc`), at its level.
+      return (compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden r.level p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The refusal of the image `out` for the recorded unit `d` whose
@@ -541,7 +556,7 @@ def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.O
 /-- The prototypes of the foreign functions the C units `srcs` call
 (`ImageCheck.protosOf`), for the arity check (`ImageCheck.arityProblems`).
 C3: kept until PR C3 removes the arity-dependent checks. -/
-def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List (String × Nat) :=
+def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List Target.ImageCheck.ForeignFn :=
   Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
 
 /-- The interface of the C units `srcs` (path, resolved as by `canonical`,
@@ -569,13 +584,17 @@ nothing (PR 61's second review). -/
 def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
   us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)
 
-/-- The foreign functions the units `ps` call, with their contracts'
-arities: the prototyped, non-variadic declarations of external functions
-no unit defines and some unit uses (`ImageCheck.protosOf`), each with its
-number of parameters (INTEGER-class arguments, pointers included: the
-compiler refuses the others). C3: kept until PR C3 removes the arity-dependent checks. -/
+/-- The foreign functions the units `ps` call, with their contracts: the
+prototyped declarations of external functions no unit defines and some
+unit uses (`ImageCheck.protosOf`), each with its prototype's contract
+(`ImageCheck.protoOf`: its numbers of INTEGER-class parameters, pointers
+included, and of SSE-class ones, `float` and `double`, and its result's
+class; of a variadic one, its fixed parameters' (those the prototype specifies)). The compiler refuses
+floating signatures until PR S2b2 (#692), so for the units the driver
+compiles today every contract derived here is INTEGER-only (an AST given
+directly may give others). C3: kept until PR C3 removes the
+arity-dependent checks. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
-  ((Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, k) =>
-    ({ name := n, arity := k } : Target.ImageCheck.ForeignFn)).eraseDups
+  (Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).eraseDups
 
 end Driver.CUnit

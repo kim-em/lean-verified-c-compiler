@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Profile
+import VerifiedCCSpec.Compile.Error
 
 /-!
 # The catalogue of code-generation, warning and machine flags
@@ -41,8 +42,11 @@ message:
   `-funsigned-char`, `-fcommon`, …);
 * it changes the ABI or the target (`-m32`, `-march=haswell`,
   `-fshort-enums`, `-mno-red-zone`, …);
-* it asks for a guarantee that a later milestone provides (`-shared`:
-  milestone 6's checked `-shared` link, PIC PR 6b; the hardening options: milestone
+* it asks the linker for what the driver does itself (the linker's
+  spellings of `-shared`: the driver's checked `-shared` links shared
+  objects);
+* it asks for a guarantee that a later milestone provides (the
+  hardening options: milestone
   11, except `-fstack-clash-protection`, accepted before then under the
   dated exception of decision 62:b; `-ftls-model=`: milestone 9);
 * it asks for instrumentation the compiler does not provide
@@ -55,10 +59,19 @@ message:
 
 namespace Driver
 
-/-- `-O` levels. `-O` is `-O1`. `-O0` means no optional optimisations. -/
-inductive OptLevel where
-  | O0 | O1 | O2 | O3 | Os | Og
-  deriving Repr, BEq, Inhabited
+/- `-O` levels. `-O` is `-O1`. `-O0` means no optional optimisations.
+The compiler's own type (`Compile.OptLevel`), which the driver passes to
+the compiler unchanged (`Compile.Opts.optLevel`). -/
+export VerifiedCC.Compile (OptLevel)
+
+/-- A level's spelling, without the dash (`O0`, `O1`, …): as the unit
+record and the AST record store it. -/
+def optLevelName : OptLevel → String
+  | .O0 => "O0" | .O1 => "O1" | .O2 => "O2" | .O3 => "O3" | .Os => "Os" | .Og => "Og"
+
+/-- The level spelled `s` (`optLevelName`), if it is one. -/
+def optLevelOfName? (s : String) : Option OptLevel :=
+  ([.O0, .O1, .O2, .O3, .Os, .Og] : List OptLevel).find? (optLevelName · == s)
 
 /-- `-fvisibility=`. -/
 inductive Visibility where
@@ -175,9 +188,9 @@ def whySemantics : String := "it changes the meaning of programs (PLAN.md: flags
 def whyFloat : String := "it changes floating-point semantics (results, exceptions or errno), which follow Annex F with the default MXCSR"
 def whyAbi : String := "it changes the ABI or the representation of types (the target is the System V x86-64 psABI)"
 def whyTarget : String := "lean-cc targets baseline x86-64 (SSE2), LP64, System V (docs/PROFILE.md, CPU features); further CPU features need an explicit option that does not exist yet"
-def whyPic : String := "lean-cc's own shared-library link waits for milestone 6's checked -shared link, PIC PR 6b (after PIC PRs 4b and 5; PIC PR 4a's --check-image already checks a shared object linked elsewhere; docs/design/CODE-MODELS.md section 10); -fpic and -fPIC objects for executables are accepted"
+def whyPic : String := "a shared object is linked by the driver's -shared (milestone 6, PIC PR 6b: the driver adds its own linker flags and checks the library; docs/design/CODE-MODELS.md section 10), not by a linker word that the driver would not see"
 def whyStaticPie : String := "lean-cc does not link static PIEs: a hosted one relocates itself before main (the C library's startup), which nothing models, and no milestone plans them (docs/design/CODE-MODELS.md section 6)"
-def whySymbolic : String := "symbolic binding (-symbolic) is not modelled: -symbolic is the SVR4 driver spelling, which GCC turns into a linker option only on some targets (on GNU/Linux it adds none), and checked local binding for libraries is a separate policy, milestone 6's planned GNU ld -Bsymbolic-functions link (docs/design/CODE-MODELS.md section 10, PR 6b)"
+def whySymbolic : String := "symbolic binding (-symbolic) is not modelled: -symbolic is the SVR4 driver spelling, which GCC turns into a linker option only on some targets (on GNU/Linux it adds none), and checked local binding for libraries is a separate policy, the driver's -shared, which links with GNU ld's -Bsymbolic-functions (docs/design/CODE-MODELS.md section 10, PR 6b)"
 def whyHardening : String := "the hardening options arrive in milestone 11, each with its stated guarantee; accepting one now would silently drop the protection"
 def whyInstrument : String := "instrumentation (sanitizers, profiling, coverage) is not provided by this compiler"
 def whyTls : String := "TLS arrives in milestone 9"

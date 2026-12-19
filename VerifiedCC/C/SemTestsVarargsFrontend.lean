@@ -147,6 +147,35 @@ theorem frontend_va_promotions : True := by
         (.float .double, true)])
   trivial
 
+/-- **A call of a variadic function is in the slice, typed at its call
+type** (issue #687): for `int v(short, ...)` called with an `int` named argument and trailing `short`, `char` and `_Bool` ones
+(`v(n, s, c, b)`), the frontend converts the named argument to `short`
+(6.5.2.2p7, as if by assignment) and promotes the trailing ones to
+`int` (each argument's own type checked); `Slice.callType` is then
+`short, int, int, int`, not variadic, and the intake accepts the unit. -/
+theorem frontend_va_call_type : True := by
+  run_tac do
+    let src := "int v(short, ...); int g(void) { int n = 1; short s = 1; char c = 2; _Bool b = 1; return v(n, s, c, b); }"
+    match parse src with
+    | .error ids => throwError m!"rejected by the frontend: {ids}"
+    | .ok p =>
+      let ss ← match stmtsOf p "g" with | .ok ss => pure ss | .error e => throwError e
+      let call? : Stmt → Option (List CType × Bool × List (CType × Bool)) := fun
+        | .ret (some (.mk (.call _ args fty _) _ _ _)) =>
+          let ct := VerifiedCC.Frontend.Slice.callType fty args
+          some (ct.params.map (·.ty), ct.variadic, args.toList.map fun a =>
+            (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ => true | _ => false))
+        | _ => none
+      match ss.findSome? call? with
+      | none => throwError "no call"
+      | some r =>
+        unless r == ([.int .short, .int .int, .int .int, .int .int], false,
+            [(.int .short, false), (.int .int, true), (.int .int, true), (.int .int, true)]) do
+          throwError m!"got {repr r}"
+      let ids := (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)
+      unless ids.isEmpty do throwError m!"intake ids {ids}"
+  trivial
+
 /-- **`va_start` outside a variadic function is rejected**: the
 frontend's choice, since C11 makes it undefined (7.16.1.4p4: no
 rightmost parameter before a `, ...`), not a constraint violation. -/
@@ -158,7 +187,7 @@ theorem frontend_va_start_nonvariadic : True := by
   trivial
 
 /-- **The compiler's intake refuses variadic definitions** (the semantics
-comes first; `Slice.checkFunType`): a definition with no call, so that
+comes first; `Slice.checkFunction`): a definition with no call, so that
 the refusal is the definition's. -/
 theorem intake_refuses_variadic : True := by
   run_tac do

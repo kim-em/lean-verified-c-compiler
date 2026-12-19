@@ -148,6 +148,30 @@ theorem node_convPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e fl)
   · exact valOk_ptr hty _
   · exact valOk_voidPtr hty _
 
+theorem node_convPtrInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {e} (ih : IH X Y e fl)
+    (h : Typed.node' Y ty (.conv .pointerToInt e cf fe) fl = true) :
+    Succ (rvalueNode X ty (.conv .pointerToInt e cf fe) fl) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
+  obtain ⟨he, hp, hint, -⟩ := h
+  obtain ⟨τ, hτ⟩ := ptr_of hp
+  obtain ⟨k, hk⟩ := slice_intTy hint
+  rw [rvalueNode]
+  refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => ?_
+  refine Succ.bind (succ_styOf' hc.T hk) fun t ht => ?_
+  subst ht
+  cases k <;> exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ =>
+    Succ.pure (valOk_sty hk _)
+
+theorem node_convIntPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e fl)
+    (h : Typed.node' Y ty (.conv .intToPointer e cf fe) fl = true) :
+    Succ (rvalueNode X ty (.conv .intToPointer e cf fe) fl) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
+  obtain ⟨he, hint, hty⟩ := h
+  obtain ⟨k, hk⟩ := intTy_of hint
+  rw [rvalueNode]
+  refine Succ.bindVal (ih he) hk fun v hv => Succ.bind (succ_asInt' (hv ▸ isIntSty_sty k)) fun _ _ => ?_
+  exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_ptr hty _)
+
 theorem node_convInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e fl) (hk : Typed.intConv k = true)
     (h : Typed.node' Y ty (.conv k e cf fe) fl = true) : Succ (rvalueNode X ty (.conv k e cf fe) fl) (ValOk ty) := by
   have key : Typed.expr Y e fl = true ∧ ((Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true) ∨
@@ -656,6 +680,12 @@ theorem lvalue_var_global (hc : Compat X Y) {g t c l} (h : Typed.lvalue Y (.mk (
   simp only [Typed.lvalue] at h
   rw [lvalue, lvalueNode]
   exact Succ.bind (succ_symRef hc h) fun _ _ => Succ.pure trivial
+
+theorem lvalue_str (hc : Compat X Y) {s t c l} (h : Typed.lvalue Y (.mk (.stringLit s) t c l) fl = true) :
+    Succ (lvalue X (.mk (.stringLit s) t c l) fl) (fun _ => True) := by
+  simp only [Typed.lvalue] at h
+  rw [lvalue, lvalueNode, hc.P, if_pos h]
+  exact Succ.pure trivial
 
 theorem lvalue_deref {sb : Bool} {e t c l} (ih : IH X Y e fl) (h : Typed.lvalue Y (.mk (.deref e sb) t c l) fl = true) :
     Succ (lvalue X (.mk (.deref e sb) t c l) fl) (fun _ => True) := by

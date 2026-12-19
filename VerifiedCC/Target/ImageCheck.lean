@@ -38,8 +38,10 @@ units and the declared foreign components:
    reader keeps, `Elf.File.rawSymbols`) as its definitions (symbols the linker defines
    past the end of a section, such as `_end`, label no byte and are left
    out) and, for the foreign functions
-   the declarations name (`ForeignFn`: the name and the number of integer
-   arguments, from the function's contract), their arities. The
+   the declarations name (`ForeignFn`: the name and the function's
+   contract: its fixed parameters' (those the prototype specifies) numbers of INTEGER and SSE arguments,
+   all of them for a non-variadic prototype, and its result's class),
+   their arities (the INTEGER count). The
    environment's return label (`envRet`) is a symbol of the image in
    foreign code;
 4. the components are linked by the model's linker (`Link.link`, which
@@ -97,7 +99,14 @@ A weak definition of ours that loses to a weak foreign one is refused
 separate-compilation statement links our units first.
 
 A declared foreign function must be a function the image defines outside
-our pieces (`foreignMissing`).
+our pieces (`foreignMissing`). With the prototypes the caller supplies
+(`checkFile`'s `protos`, `protosOf` of the C units; whether or not it
+also supplies their interface, and none by default), a declared
+contract with a prototype of its name agrees with it (`arityProblems`):
+the compiled units carry no prototypes, so without `protos` nothing is
+compared. A contract has at most eight SSE arguments (`sseProblems`,
+reported once the model is built; the INTEGER bound, six, is the link
+model's, `LinkError.arity`, reported while building it).
 
 `checkFile_nil`: a file passing the check parses, its image is `R`, `L`
 is exactly `model`'s result (the link of our units as `place` puts them
@@ -148,12 +157,41 @@ structure CompiledUnit where
   `visProblems` compares them with the image). -/
   hidden : List Label := []
 
-/-- A declared foreign function: its name and its number of integer
-arguments (its contract). -/
+/-- A declared foreign function: its name and its calling convention
+(its contract): its numbers of INTEGER-class arguments (`arity`, the
+link model's arity, `Link.SymDef.arity`) and of SSE-class arguments
+(`sse`, `float` and `double`), and whether its result is in `%xmm0`
+(`sseRet`, a `float` or `double` result) rather than `%rax` (an INTEGER
+one) or none (`void`). Under the System V ABI arguments within the
+registers take the next register of their own class (psABI §3.2.3), so
+the counts fix the occupied registers of each bank whatever the order of
+the classes; which parameter position uses which register, and the
+widths, are the prototype's and the ABI relation's (`Abi.AbiMatch`). For
+a variadic function the counts are its fixed parameters' (those the
+prototype specifies), so they account for the fixed arguments' registers
+only: a call's whole layout, its trailing arguments' registers included,
+is the ABI relation's. The link model's arity gates on the INTEGER count
+(`LinkError.arity`, `noArity`) go in PR C3; the prototype comparison
+(`arityProblems`, SSE count and result class included) is a check of
+this file's, which C3 does not remove by itself. -/
 structure ForeignFn where
   name : Label
   arity : Nat
+  sse : Nat := 0
+  sseRet : Bool := false
   deriving DecidableEq, Repr
+
+/-- A contract as `--foreign` spells it, without the name: `N` (INTEGER
+arguments, an INTEGER or `void` result), `N+M` with `M` SSE arguments,
+and `:sse` after either for a result in `%xmm0`. -/
+def ForeignFn.sig (d : ForeignFn) : String :=
+  s!"{d.arity}{if d.sse = 0 then "" else s!"+{d.sse}"}{if d.sseRet then ":sse" else ""}"
+
+/-- The most SSE-class arguments a contract may have: `%xmm0`-`%xmm7`
+(psABI §3.2.3; a further one would go on the stack, which the compiler
+does not pass). The INTEGER bound, six, is the link model's
+(`LinkError.arity`). -/
+def maxSse : Nat := 8
 
 /-- Why a linked file fails the check. -/
 inductive Problem where
@@ -215,8 +253,10 @@ inductive Problem where
   and the separate-compilation statement links our units first, where
   ours would win. -/
   | weakTie (name : Label)
-  /-- A foreign function is declared with two different arities. -/
-  | foreignConflict (name : Label)
+  /-- A foreign function is declared with two different contracts
+  (`ForeignFn`: in an argument count or in the result's class), the
+  first two of which are `a` and `b`. -/
+  | foreignConflict (name : Label) (a b : ForeignFn)
   /-- An exported function's address is not one the model can fetch an
   instruction at (`X64.Fetch`). -/
   | notFetchable (name : Label)
@@ -354,9 +394,13 @@ inductive Problem where
   the loader maps nothing there); `foreign` says whose, `hi` is its end. -/
   | pieceAtZero (foreign : Bool) (hi : Nat)
   /-- A foreign function our units call is declared (`ForeignFn`, its
-  contract) with `declared` integer arguments, but the units' prototype
-  (`protosOf`, compared by `arityProblems`) has `proto`. -/
-  | arity (name : Label) (declared proto : Nat)
+  contract) as `declared`, but the units' prototype (`protosOf`,
+  compared by `arityProblems`) gives `proto`: another number of INTEGER
+  or SSE arguments, or another result class. -/
+  | arity (name : Label) (declared proto : ForeignFn)
+  /-- A foreign function is declared (`ForeignFn`, its contract) with `n`
+  SSE-class arguments, more than `%xmm0`-`%xmm7` hold (`maxSse`). -/
+  | sseArity (name : Label) (n : Nat)
   /-- The dynamic loader writes the field `[lo, hi)` of a dynamic
   relocation, which meets our pieces (lane D: our bytes would not be the
   file's once loaded). -/
@@ -447,7 +491,7 @@ instance : ToString Problem where
       s!"our code branches to {", ".intercalate ns} (at {Elf.hex a}, reaching {(d.map Elf.hex).getD "no address"}), " ++
         "which is neither a declared foreign function's address nor the start of an instruction of ours"
     | .weakTie n => s!"our weak definition of {n} lost to a weak foreign one: the winner depends on the link order (our units must come first)"
-    | .foreignConflict n => s!"foreign function {n} is declared with different arities"
+    | .foreignConflict n a b => s!"foreign function {n} is declared with conflicting contracts {n}:{a.sig} and {n}:{b.sig} (--foreign)"
     | .notFetchable n => s!"exported function {n}: no instruction of ours to fetch at its address"
     | .foreignMissing n => s!"declared foreign function {n} is not a function defined outside our units"
     | .boundary n w => s!"declared foreign function {n}: {w}"
@@ -504,7 +548,9 @@ instance : ToString Problem where
       s!"a {if f then "foreign" else "compiled"} piece of the program starts at address 0 (ending at {Elf.hex hi}): " ++
         "the loader maps nothing there"
     | .arity n d p =>
-      s!"foreign function {n} is declared with {d} arguments (--foreign), but our units' prototype has {p}"
+      s!"foreign function {n} is declared as {n}:{d.sig} (--foreign), but our units' prototype gives {n}:{p.sig}"
+    | .sseArity n k =>
+      s!"foreign function {n} is declared with {k} SSE arguments (--foreign), more than the {maxSse} registers %xmm0-%xmm7"
 
 /-- The label that places a piece: its first directive, a label of size 0. -/
 def UnitPiece.anchor? (p : UnitPiece) : Option Label :=
@@ -777,10 +823,13 @@ theorem foreignPiecesFast_eq : foreignPiecesFast = foreignPieces := by
   funext R ours labels
   simp only [foreignPiecesFast, foreignPieces, sortByFast_eq]
 
-/-- The foreign functions declared with two different arities. -/
+/-- The foreign functions declared with two different contracts
+(arities, SSE counts or result classes). -/
 def foreignConflicts (foreign : List ForeignFn) : List Problem :=
-  (foreign.filter fun g => foreign.any fun g' => g'.name == g.name && g'.arity != g.arity).map (·.name)
-    |>.eraseDups.map .foreignConflict
+  ((foreign.filter fun g => foreign.any fun g' => g'.name == g.name && g' != g).map (·.name)).eraseDups.filterMap
+    fun n => match (foreign.filter (·.name == n)).eraseDups with
+      | a :: b :: _ => some (.foreignConflict n a b)
+      | _ => none
 
 /-- The direct branch targets of an instruction: the labels of a `jcc` or
 `jrcxz`, and those of a `call`'s or `jmp`'s `.rel` operand. -/
@@ -2386,40 +2435,79 @@ theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start :
   simp only [imageProblemsFast, imageProblems, boundaryProblems, exportProblems, dynamicProblems, labelMap_get,
     callTargetProblemsFast_eq]
 
-/-- The foreign functions linked C units declare with a prototype and
-not variadic, with external linkage, no unit defining them and some unit
-using them (as `Open.extNamesOf`), with their numbers of parameters: the
-prototypes `arityProblems` compares the contracts with. C3: kept until
-PR C3 removes the arity-dependent checks. -/
-def protosOf (S : C.Linked) : List (Label × Nat) :=
+/-- Is a parameter or result of type `t` one of the slice's SSE-class
+types on the target `T`: a `float` or `double` (an atomic one as its
+non-atomic type), a floating type with an ABI format (`C.abiFmt`;
+`long double` has none, whatever its layout: its transfer is outside
+the slice). Every other type the compiler passes is INTEGER. Types
+outside the slice's scalar signatures (`long double`, aggregates) are
+not classified correctly here: the intake refuses them. -/
+def sseTy (T : LeanCFrontend.Target) (t : LeanCFrontend.Ast.CType) : Bool :=
+  match t.nonAtomic with
+  | .float k => (C.abiFmt T k).isSome
+  | _ => false
+
+/-- The contract of a prototype `ft` on the target `T` (`ForeignFn`,
+named `g`): its INTEGER and SSE parameters, counted by `sseTy`, and its
+result's class. It assumes the slice's signatures: adjusted parameters
+of the single-eightbyte types the intake admits (integer types,
+pointers, `float`, `double`; not `long double`, whose argument the
+default target passes in memory and whose result in `%st(0)`), and a
+result of those types or `void`. -/
+def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunType) : ForeignFn :=
+  { name := g, arity := (ft.params.filter fun q => !sseTy T q.ty).length,
+    sse := (ft.params.filter fun q => sseTy T q.ty).length, sseRet := sseTy T ft.ret.ty }
+
+/-- The foreign functions linked C units declare with a prototype, with
+external linkage, no unit defining them and some unit using them (as
+`Open.extNamesOf`), with their prototypes' contracts (`protoOf`; of a
+variadic one, `printf`, its fixed parameters' (those the prototype specifies): a call passes them and
+its trailing arguments, `Slice.callType`; the open semantics' event is
+the machine state at the call, which `Abi.AbiMatch` relates to the
+source event's argument list, so this contract gives the named
+parameters' counts, a lower bound of a call's, and leaves the call's
+whole list and its upper bound to the call path): the prototypes `arityProblems` compares the contracts with.
+C3: kept until PR C3 removes the arity-dependent checks. -/
+def protosOf (S : C.Linked) : List ForeignFn :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && !f.type.variadic && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
-      some (f.symbol, f.type.params.length)
+      some (protoOf S.target f.symbol f.type)
     else none
 
-/-- **The declared arities agree with the units' prototypes** (PR 21's
+/-- **The declared contracts agree with the units' prototypes** (PR 21's
 third review): every foreign function of the units' prototypes (`protos`,
-`protosOf`, by label with its number of parameters) that is declared
-(`ForeignFn`, the arity of its contract, which the link model's externals
-carry) is declared with as many arguments as the prototype has.
-`--foreign=get:1` against the units' `int get(void);` is refused: the
-contract describes another calling convention than the one the units'
-calls follow. C3: kept until PR C3 removes the arity-dependent checks. -/
-def arityProblems (protos : List (Label × Nat)) (foreign : List ForeignFn) : List Problem :=
-  protos.flatMap fun (g, n) => (foreign.filter (·.name == g)).filterMap fun d =>
-    if d.arity = n then none else some (.arity g d.arity n)
+`protosOf`, each with its prototype's contract) that is declared
+(`ForeignFn`, its contract, whose arity the link model's externals
+carry) is declared with the prototype's contract: as many INTEGER and SSE
+arguments, and the same result class (for a variadic prototype,
+`printf`, its fixed parameters' contract, metadata only: a call's actual
+arguments are the ABI relation's, `AbiMatch`). `--foreign=get:1` against the
+units' `int get(void);` is refused, and so is `--foreign=get:0` against
+the contract `protoOf` gives `double get(void);` (`get:0:sse`; the
+intake refuses such a unit until PR S2b2): the contract describes another calling convention
+than the one the units' calls follow. C3: kept until PR C3 removes the
+arity-dependent checks. -/
+def arityProblems (protos foreign : List ForeignFn) : List Problem :=
+  protos.flatMap fun p => (foreign.filter (·.name == p.name)).filterMap fun d =>
+    if d = p then none else some (.arity p.name d p)
 
-theorem arityProblems_nil {protos : List (Label × Nat)} {foreign : List ForeignFn}
+theorem arityProblems_nil {protos foreign : List ForeignFn}
     (h : arityProblems protos foreign = []) :
-    ∀ g n, (g, n) ∈ protos → ∀ d ∈ foreign, d.name = g → d.arity = n := by
-  intro g n hg d hd hn
+    ∀ p ∈ protos, ∀ d ∈ foreign, d.name = p.name → d = p := by
+  intro p hp d hd hn
   unfold arityProblems at h
   rw [List.flatMap_eq_nil_iff] at h
-  have h1 := h _ hg
+  have h1 := h _ hp
   rw [List.filterMap_eq_nil_iff] at h1
   have h2 := h1 d (List.mem_filter.2 ⟨hd, by simp [hn]⟩)
   split at h2 <;> simp_all
+
+/-- The declared foreign functions with more SSE-class arguments than
+`%xmm0`-`%xmm7` hold (`maxSse`): the SSE bank's bound, beside the link
+model's INTEGER bound (`LinkError.arity`). -/
+def sseProblems (foreign : List ForeignFn) : List Problem :=
+  (foreign.filter fun d => maxSse < d.sse).map fun d => .sseArity d.name d.sse
 
 /-- `Open.declsFit` with the labels' addresses `addr` (`Open.addrNat L`,
 or a one-pass map of them, `labelMap`): the same conjuncts, in the same
@@ -2750,7 +2838,7 @@ equal to `LinkCheck.check`, `relocProblems`, `readBackProblems`, `model`
 and `imageProblems`, in whose terms `checkFile_nil` states what a passing
 check establishes. -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List (Label × Nat) := []) :
+    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List ForeignFn := []) :
     List Problem :=
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => [.elf e]
@@ -2760,7 +2848,7 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
     | .ok (ps, L) =>
       let m := labelMap L
       ps ++ (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
-        imageProblemsFast m f R L start ++ arityProblems protos foreign ++
+        imageProblemsFast m f R L start ++ arityProblems protos foreign ++ sseProblems foreign ++
         (match iface with | some F => ifaceProblems L F (addrOfMap m) | none => []) ++
         pieProblemsFast m f L units iface ++ sharedExportProblems (m[·]?) f L units
 
@@ -3026,7 +3114,7 @@ at the startup symbol. A shared object's exports pass
 `L.wfErrors = []` is the `wf` part of `Link.LinkLoaded`. -/
 theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    {protos : List (Label × Nat)} (h : checkFile b listing units foreign envRet start iface protos = []) :
+    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :
     ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (ours ++ [fc]) envRet = .ok L) ∧
@@ -3045,7 +3133,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (f.isShared = false → ∀ l, start = some l →
         ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry) ∧
       (∀ p ∈ L.pieces, 0 < p.base) ∧
-      (∀ g n, (g, n) ∈ protos → ∀ d ∈ foreign, d.name = g → d.arity = n) ∧
+      (∀ p ∈ protos, ∀ d ∈ foreign, d.name = p.name → d = p) ∧
       (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true) ∧
       sharedExportProblems L.addr f L units = [] := by
   unfold checkFile at h
@@ -3062,7 +3150,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       | ok r =>
         obtain ⟨ps, L⟩ := r
         simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-        obtain ⟨⟨⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, har⟩, hif⟩, hpie⟩, hsh⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, har⟩, -⟩, hif⟩, hpie⟩, hsh⟩ := h
         try rw [checkFast_eq] at hc
         try rw [relocProblemsFast_eq] at hrel
         try rw [readBackProblemsFast_eq] at hrb

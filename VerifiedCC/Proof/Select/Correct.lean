@@ -8,17 +8,29 @@ import VerifiedCC.Proof.Select.Terms
 # `Select.correct`
 
 The backward simulation `Select.bsim` of `Cfg.flatLTS gs FL` by
-`Mx.lts (gs.map (selectWith opt)) FL`, with relation `Select.RS` (`Select.R`
+`Mx.lts (selUnits O gs) FL` (unit `u` selected with its own optional
+rules `O u`), with relation `Select.RS` (`Select.R`
 to a flat state that agrees with the flat semantics' own state on every
 activation's live temporaries, `SEq`, so registers of dead temporaries
 need not be zeroed at the entry), and the theorem
 
-`Select.correct : Refines (Mx.lts (gs.map (selectWith opt)) FL) (Mx.init FL f₀)
+`Select.correct_units : Refines (Mx.lts (selUnits O gs) FL) (Mx.init FL f₀)
   (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`
 
 for units that pass `Cfg.check` and `ShapeExtra.check`, a well-formed
 layout, and an initial memory that maps the stack (`Bridge.InitRel`'s
-`stackMapped` gives it).
+`stackMapped` gives it). `correct_pairs` states it for units each paired
+with its own optional rules (as milestone 8 compiles units of one link at
+different optimisation levels); `correct_with` for one list for every
+unit, and `correct` for `Rules.opt`.
+
+The simulation is per activation: an activation's relation (`ARel`,
+`Bnd`, a suspended frame's `FrRel`) names a rule list `opt` that
+witnesses its function's selection (the function is `selFunc opt` of the
+flat one; for a function the optional rules do not change, either list
+is a witness, so `opt` need not be the unit's assigned list). A new call
+or call in enters the callee selected with its unit's rules, `O u`, and
+a return resumes the caller under its own saved witness.
 
 * At a tile boundary, the next flat item's `ItemOK` (`itemOK`): the
   instruction lemmas of `Proof/Select/Sim.lean`, the calls of
@@ -41,13 +53,13 @@ open VerifiedCC.Bridge.Flat (frameBase FrameMem EnvMem EnvOps EnvBadOps heapAfte
 
 section
 
-variable {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout}
+variable {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {opt : List Rules.Rule} {FL : FlatLayout}
 
 /-- Every boundary has its `ItemOK`. -/
 theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {k : Nat} {a : Act} {code : List Mx.Instr}
     {term : Mx.Term} {stk : List Mx.Frame} {m : FMem} {fa : Cfg.FAct} {fterm : Cfg.Term} {fstk : List Cfg.FFrame} :
     ∀ {body : List Cfg.Inst}, Bnd gs opt FL k a code term stk m fa body fterm fstk →
-      ItemOK gs opt FL k a code term stk m fa body fterm fstk
+      ItemOK gs O opt FL k a code term stk m fa body fterm fstk
   | [], hB => by
     cases fterm with
     | jump e => exact item_jump hgs hB
@@ -67,11 +79,11 @@ theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     {term : Mx.Term} {stk : List Mx.Frame} {m : FMem} {fa : Cfg.FAct} {body : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {done rest : List Mx.Instr} {ρ : Regs} {m' : FMem}
     (hB : Bnd gs opt FL k a code term stk m fa body fterm fstk) (hcode : code = done ++ rest)
-    (hpre : done <+: stut opt k body fterm) (hex : execs (gs.map (selectWith opt)) FL (rsv a stk) a m done = .ok (ρ, m')) :
+    (hpre : done <+: stut opt k body fterm) (hex : execs (selUnits O gs) FL (rsv a stk) a m done = .ok (ρ, m')) :
     SilentBad (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) ∨
-      ((∃ l t', Step (gs.map (selectWith opt)) FL (.run { a with regs := ρ } rest term stk m') l t') ∧
-        ∀ l t', Step (gs.map (selectWith opt)) FL (.run { a with regs := ρ } rest term stk m') l t' →
-          ∃ i' s', RS gs opt FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∨
+      ((∃ l t', Step (selUnits O gs) FL (.run { a with regs := ρ } rest term stk m') l t') ∧
+        ∀ l t', Step (selUnits O gs) FL (.run { a with regs := ρ } rest term stk m') l t' →
+          ∃ i' s', RS gs O FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∨
             (Star (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∧ i' < rest.length))) := by
   rcases itemOK hgs hwf hB with hbad | ⟨ρs, ms, C, hc, hes, hprog, hmatch⟩
   · exact .inl hbad
@@ -97,14 +109,14 @@ theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
 /-- The steps of `Mx` in the selected entry block. -/
 theorem entry_cases {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Frame} {m : FMem} {ρ' : Regs} {m' : FMem}
     {fa : Cfg.FAct} {blk : Cfg.Block} {fstk : List Cfg.FFrame}
-    (hex : execs (gs.map (selectWith opt)) FL (rsv a stk) a m rest = .ok (ρ', m')) (hfn : a.fn = selFunc opt fa.fn)
+    (hex : execs (selUnits O gs) FL (rsv a stk) a m rest = .ok (ρ', m')) (hfn : a.fn = selFunc opt fa.fn)
     (hblk : fa.fn.block fa.fn.entry = some blk) (hpar : blk.params = [])
     (hsb : (selFunc opt fa.fn).block fa.fn.entry = some (selBlock opt blk k).1)
     (hB : Bnd gs opt FL k { a with regs := ρ' } (selBlock opt blk k).1.body (selBlock opt blk k).1.term stk m' fa blk.body
       blk.term fstk) :
-    (∃ l t', Step (gs.map (selectWith opt)) FL (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t') ∧
-      ∀ l t', Step (gs.map (selectWith opt)) FL (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t' →
-        ∃ i' s', RS gs opt FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∨
+    (∃ l t', Step (selUnits O gs) FL (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t') ∧
+      ∀ l t', Step (selUnits O gs) FL (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t' →
+        ∃ i' s', RS gs O FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∨
           (Star (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∧
             i' < rest.length + 1 + (selBlock opt blk k).1.body.length)) := by
   cases rest with
@@ -131,22 +143,22 @@ theorem width_n (t : Sty) : (width t).n = t.width := by
   | flt f => cases f <;> rfl
   | _ => rfl
 
-theorem resp_widen {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (hs : StkRel gs opt FL stk fstk) {sp : Nat}
-    {m m' : FMem} {h : Flat.Heap} {ops : List C.EnvOp} (hr : Mx.EnvResp (gs.map (selectWith opt)) FL stk sp m h ops m') :
+theorem resp_widen {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (hs : StkRel gs FL stk fstk) {sp : Nat}
+    {m m' : FMem} {h : Flat.Heap} {ops : List C.EnvOp} (hr : Mx.EnvResp (selUnits O gs) FL stk sp m h ops m') :
     Cfg.EnvResp gs FL fstk sp m h ops m' ∨ Cfg.EnvRespBad gs FL fstk sp m h ops := by
   obtain ⟨m₁, m₂, h1, hops, h2⟩ := hr
-  rw [hs.reserved, readOnly_select] at hops
-  rw [symsOf_select] at h1 h2
+  rw [hs.reserved, readOnly_selUnits] at hops
+  rw [symsOf_selUnits] at h1 h2
   rcases envOps_widen hops with h | h
   · exact .inl ⟨m₁, m₂, h1, h, h2⟩
   · exact .inr ⟨m₁, h1, h⟩
 
-theorem respBad_widen {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (hs : StkRel gs opt FL stk fstk) {sp : Nat}
-    {m : FMem} {h : Flat.Heap} {ops : List C.EnvOp} (hr : Mx.EnvRespBad (gs.map (selectWith opt)) FL stk sp m h ops) :
+theorem respBad_widen {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (hs : StkRel gs FL stk fstk) {sp : Nat}
+    {m : FMem} {h : Flat.Heap} {ops : List C.EnvOp} (hr : Mx.EnvRespBad (selUnits O gs) FL stk sp m h ops) :
     Cfg.EnvRespBad gs FL fstk sp m h ops := by
   obtain ⟨m₁, h1, hops⟩ := hr
-  rw [hs.reserved, readOnly_select] at hops
-  rw [symsOf_select] at h1
+  rw [hs.reserved, readOnly_selUnits] at hops
+  rw [symsOf_selUnits] at h1
   exact ⟨m₁, h1, envBadOps_widen hops⟩
 
 /-- The environment's scribbles keep the stack mapped: below `sp` they
@@ -159,7 +171,7 @@ theorem Mapped.scribble {syms : List (C.Sym × Nat)} {h : Flat.Heap} {sp : Nat} 
   · rw [(hs x).2 hx (fun hp => hp.2.1 ⟨by omega, h2⟩)]; exact hm x h1 h2
 
 theorem resp_mapped {stk : List Mx.Frame} {sp : Nat} {m m' : FMem} {h : Flat.Heap} {ops : List C.EnvOp}
-    (hm : Mapped FL m) (hr : Mx.EnvResp (gs.map (selectWith opt)) FL stk sp m h ops m') : Mapped FL m' := by
+    (hm : Mapped FL m) (hr : Mx.EnvResp (selUnits O gs) FL stk sp m h ops m') : Mapped FL m' := by
   obtain ⟨m₁, m₂, h1, hops, h2⟩ := hr
   exact ((hm.scribble h1).dom (envOps_dom hops)).scribble h2
 
@@ -216,9 +228,9 @@ theorem ofAbiRet_of_fits {fret : Option Sty} {dst : Option ATemp} {v : Option C.
       | _ => simp [selDst, resultFits] at h
 
 theorem findByAddr_sel {f : Nat} {u : Nat} {fn' : Mx.Func}
-    (h : Mx.findByAddr (gs.map (selectWith opt)) FL f = some (u, fn')) :
-    ∃ fn, Cfg.findByAddr gs FL f = some (u, fn) ∧ fn' = selFunc opt fn := by
-  rw [findByAddr_select, Option.map_eq_some_iff] at h
+    (h : Mx.findByAddr (selUnits O gs) FL f = some (u, fn')) :
+    ∃ fn, Cfg.findByAddr gs FL f = some (u, fn) ∧ fn' = selFunc (O u) fn := by
+  rw [findByAddr_selUnits, Option.map_eq_some_iff] at h
   obtain ⟨⟨u', fn⟩, h1, h2⟩ := h
   simp only [Prod.mk.injEq] at h2
   obtain ⟨rfl, rfl⟩ := h2
@@ -231,20 +243,20 @@ theorem envTop_le (stk : List Mx.Frame) (sp : Nat) : Mx.envTop stk sp ≤ sp := 
 
 /-- The steps of `Mx` at a wait state. -/
 theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {stk : List Mx.Frame}
-    {fstk : List Cfg.FFrame} {m : FMem} {sp : Nat} {h : Flat.Heap} (hs : StkRel gs opt FL stk fstk) (hi : StkInv FL stk)
+    {fstk : List Cfg.FFrame} {m : FMem} {sp : Nat} {h : Flat.Heap} (hs : StkRel gs FL stk fstk) (hi : StkInv FL stk)
     (hn : Cfg.NotInternal fstk) (hnest : Nested (Mx.envTop stk sp) stk) (htop : sp ≤ FL.top) (hmap : Mapped FL m)
-    {l : Option C.Event} {t' : Mx.State} (hst : Step (gs.map (selectWith opt)) FL (.wait stk m sp h) l t') :
-    ∃ i' s', RS gs opt FL i' t' s' ∧ Plus (Cfg.flatLTS gs FL) (.wait fstk m sp h) l.toList s' := by
+    {l : Option C.Event} {t' : Mx.State} (hst : Step (selUnits O gs) FL (.wait stk m sp h) l t') :
+    ∃ i' s', RS gs O FL i' t' s' ∧ Plus (Cfg.flatLTS gs FL) (.wait fstk m sp h) l.toList s' := by
   cases hst with
   | @extRet a ret is t stk' m' sp' h v ops m'' ρ hfits hresp hρ =>
     cases hs with
     | cons hfr hrest hout =>
       cases hfr with
-      | @pending kk _ fa dst fret f rest fterm hA hbody hdst hdf hnf =>
+      | @pending optp kk _ fa dst fret f rest fterm hA hbody hdst hdf hnf =>
         obtain ⟨res, hres⟩ := ofAbiRet_of_fits hnf hfits
         rcases resp_widen (.cons (.pending hA hbody hdst hdf hnf) hrest hout) hresp with hr | hr
         · obtain ⟨temps, hset, hreg⟩ := ext_set (env := fa.temps) (ρ0 := a.regs) (S := funcTemps fa.fn) hdst hdf hres
-          refine ⟨_, _, R.rs <| R.bnd (k := kk) (a := { a with regs := ρ, heap := heapAfter h ops }) ?_,
+          refine ⟨_, _, R.rs <| R.bnd (opt := optp) (k := kk) (a := { a with regs := ρ, heap := heapAfter h ops }) ?_,
             Plus.single' (l := some _) (Cfg.FStep.extRet hr hres hset)⟩
           exact { code := rfl, term := rfl, act := hA.updateH (hreg ρ hρ hA.on.regs) rfl, body := hbody,
                   srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := resp_mapped hmap hresp }
@@ -261,7 +273,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
     rcases resp_widen hs hresp with hr | hr
     · have htop' : sp' ≤ FL.top := Nat.le_trans hsp.2.2 (Nat.le_trans (envTop_le _ _) htop)
-      have hainv : ActInv FL (enter u (selFunc opt fn) fr sp' sp ρ (heapAfter h ops)) stk :=
+      have hainv : ActInv FL (enter u (selFunc (O u) fn) fr sp' sp ρ (heapAfter h ops)) stk :=
         ⟨hnest.mono hsp.2.2, fun _ => ⟨hnest, htop⟩⟩
       obtain ⟨m₂, blk, hbp, hblk', hR⟩ := entry_R (csp := sp) hgs hwf (findByAddr_mem hfind') hfr hlo htop' hs hi
         hainv (resp_mapped hmap hresp) htypes hin (fun _ => rfl) rfl
@@ -320,14 +332,14 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     | .callIn f args ops, ⟨hsh, hw⟩ =>
       refine ⟨hn, ?_, ?_⟩
       · rcases hsh with hnone | ⟨u, fn', hfd, hfit⟩
-        · rw [findByAddr_select, Option.map_eq_none_iff] at hnone
+        · rw [findByAddr_selUnits, Option.map_eq_none_iff] at hnone
           exact .inl hnone
         · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
           rw [selFunc_params] at hfit
           exact .inr ⟨u, fn, hfd', argsFit_of_argsShape (fn_facts hgs (findByAddr_mem hfd')).2.params_fltFree hfit⟩
       rcases hw with hbad | ⟨m', hr, hnone⟩ | ⟨u, fn', m', hfd, hr, hfit⟩
       · exact .inl (respBad_widen hs hbad)
-      · rw [findByAddr_select, Option.map_eq_none_iff] at hnone
+      · rw [findByAddr_selUnits, Option.map_eq_none_iff] at hnone
         rcases resp_widen hs hr with hr' | hr'
         · exact .inr (.inl ⟨m', hr', hnone⟩)
         · exact .inl hr'
@@ -362,9 +374,9 @@ theorem sim_lift {s₀ s : Cfg.FState} (hE : SEq s₀ s) {P : Cfg.FState → Pro
     exact .inr ⟨u, hu, hP hEu hp⟩
 
 theorem step_lift {s₀ s : Cfg.FState} (hE : SEq s₀ s) {t' : Mx.State} {l : Option C.Event} {i : Nat}
-    (h : SilentBad (Cfg.flatLTS gs FL) s₀ ∨ ∃ i' s', RS gs opt FL i' t' s' ∧
+    (h : SilentBad (Cfg.flatLTS gs FL) s₀ ∨ ∃ i' s', RS gs O FL i' t' s' ∧
       (Plus (Cfg.flatLTS gs FL) s₀ l.toList s' ∨ (Star (Cfg.flatLTS gs FL) s₀ l.toList s' ∧ i' < i))) :
-    SilentBad (Cfg.flatLTS gs FL) s ∨ ∃ i' s', RS gs opt FL i' t' s' ∧
+    SilentBad (Cfg.flatLTS gs FL) s ∨ ∃ i' s', RS gs O FL i' t' s' ∧
       (Plus (Cfg.flatLTS gs FL) s l.toList s' ∨ (Star (Cfg.flatLTS gs FL) s l.toList s' ∧ i' < i)) := by
   rcases h with h | ⟨i', s', ⟨s'', hE', hR⟩, hp | ⟨hs, hlt⟩⟩
   · exact .inl (silentBad_sim hE h)
@@ -389,14 +401,14 @@ theorem silentBad_of {s : Cfg.FState} (h : s = .wrong ∨ s = .envWrong) : Silen
   · exact ⟨_, .refl _, .inl trivial⟩
   · exact ⟨_, .refl _, .inr trivial⟩
 
-theorem StkRel.nil_iff {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (h : StkRel gs opt FL stk fstk) (hs : stk = []) :
+theorem StkRel.nil_iff {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (h : StkRel gs FL stk fstk) (hs : stk = []) :
     fstk = [] := by
   subst hs; cases h; rfl
 
 /-- The backward simulation of selection. -/
 def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
-    BSim (Mx.lts (gs.map (selectWith opt)) FL) (Cfg.flatLTS gs FL) where
-  R := RS gs opt FL
+    BSim (Mx.lts (selUnits O gs) FL) (Cfg.flatLTS gs FL) where
+  R := RS gs O FL
   final := by
     rintro i t s ⟨s₀, hE, hR⟩ hf
     refine sim_lift hE (fun h => h.final) ?_
@@ -474,6 +486,61 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
 
 end
 
+/-- **Instruction selection is correct, each unit with its own optional
+rules**: for units that pass `Cfg.check` and `ShapeExtra.check`, a
+well-formed layout, and an initial memory that maps the stack
+(`Bridge.InitRel`'s `stackMapped`), the list obtained by selecting each
+unit `u` with optional rules `O u` refines the flat `Cfg` semantics. -/
+theorem correct_units (O : Nat → List Rules.Rule) {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem}
+    (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
+    (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
+    Refines (Mx.lts (selUnits O gs) FL) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) :=
+  (bsim (O := O) hgs hwf).refines (i := 0)
+    (R.wait .nil trivial (fun _ _ _ _ _ h => by cases h) trivial (Nat.le_refl _) hmap rfl).rs
+
+/-- Selecting each unit of `ps` with its own optional rules is `selUnits`
+with the rules looked up by unit index. -/
+theorem map_pairs_eq_selUnits (ps : List (List Rules.Rule × Cfg.Unit)) :
+    ps.map (fun p => selectWith p.1 p.2) = selUnits (fun u => (ps[u]?.map (·.1)).getD []) (ps.map (·.2)) := by
+  apply List.ext_getElem
+  · simp [selUnits]
+  · intro n h₁ h₂
+    simp [selUnits, List.getElem?_eq_getElem (List.length_map _ ▸ h₁ : n < ps.length)]
+
+/-- **Instruction selection is correct, each unit with its own optional
+rules** (milestone 8: units of one link compiled at different
+optimisation levels): each unit of `ps` is selected with the rules it is
+paired with. Each rule carries its own proofs (`Rules.Rule`), so there is
+no hypothesis on the rules. -/
+theorem correct_pairs (ps : List (List Rules.Rule × Cfg.Unit)) {FL : FlatLayout} {f₀ : FMem}
+    (hgs : ∀ p ∈ ps, Cfg.Ok p.2 ∧ ShapeExtra p.2)
+    (hwf : FL.WF (ps.map (·.2))) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
+    Refines (Mx.lts (ps.map fun p => selectWith p.1 p.2) FL) (Mx.init FL f₀)
+      (Cfg.flatLTS (ps.map (·.2)) FL) (Cfg.flatInit FL f₀) := by
+  rw [map_pairs_eq_selUnits]
+  refine correct_units _ ?_ hwf hmap
+  intro g hg
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hg
+  exact hgs p hp
+
+/-- **Instruction selection is correct as the pipeline runs it**: each
+unit of `ps` selected by `selectFor` of the options it is paired with
+(`rulesFor`: no optional rules at `-O0`, `Rules.opt` otherwise). -/
+theorem correct_per (ps : List (Compile.Opts × Cfg.Unit)) {FL : FlatLayout} {f₀ : FMem}
+    (hgs : ∀ p ∈ ps, Cfg.Ok p.2 ∧ ShapeExtra p.2)
+    (hwf : FL.WF (ps.map (·.2))) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
+    Refines (Mx.lts (ps.map fun p => selectFor p.1 p.2) FL) (Mx.init FL f₀)
+      (Cfg.flatLTS (ps.map (·.2)) FL) (Cfg.flatInit FL f₀) := by
+  have e₁ : (ps.map fun p => (rulesFor p.1, p.2)).map (·.2) = ps.map (·.2) := by
+    simp [List.map_map, Function.comp_def]
+  have e₂ : (ps.map fun p => (rulesFor p.1, p.2)).map (fun p => selectWith p.1 p.2) =
+      ps.map fun p => selectFor p.1 p.2 := by
+    simp [List.map_map, Function.comp_def, selectFor]
+  have h := correct_pairs (ps.map fun p => (rulesFor p.1, p.2)) (FL := FL) (f₀ := f₀)
+    (fun q hq => by obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hq; exact hgs p hp) (e₁ ▸ hwf) hmap
+  rw [e₁, e₂] at h
+  exact h
+
 /-- **Instruction selection is correct, for any optional rules**: for
 units that pass `Cfg.check` and `ShapeExtra.check`, a well-formed layout,
 and an initial memory that maps the stack (`Bridge.InitRel`'s
@@ -494,12 +561,15 @@ it (`ftoi_sound`). -/
 theorem correct_with (opt : List Rules.Rule) {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem}
     (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
-    Refines (Mx.lts (gs.map (selectWith opt)) FL) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) :=
-  (bsim (opt := opt) hgs hwf).refines (i := 0)
-    (R.wait .nil trivial (fun _ _ _ _ _ h => by cases h) trivial (Nat.le_refl _) hmap rfl).rs
+    Refines (Mx.lts (gs.map (selectWith opt)) FL) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) := by
+  rw [← selUnits_const]
+  exact correct_units (fun _ => opt) hgs hwf hmap
 
 /-- **Instruction selection is correct**: `correct_with` for the
-selector the compiler runs, with the optional rules `Rules.opt`. -/
+selector with the optional rules `Rules.opt` (`select`), which the
+compiler runs on a unit at every level but `-O0` (`selectFor`); the
+compiler's own chain uses `correct_units`, each unit with its own
+level's rules. -/
 theorem correct {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem} (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) :=

@@ -62,13 +62,13 @@
 
 [[unblocker]]
 id = "strings"
-title = "String literals as expressions (char *p = \"hi\", f(\"hi\"))"
+title = "String literals' addresses in static initialisers (static const char *w[] = {\"hi\"})"
 order = 15
 plan = "milestones"
 milestone = "4 (language slices)"
 prs = []
 issues = []
-note = "after ledger decision 49 (statics in the image memory); #226 leaves these refused"
+note = "literals as expressions in function bodies are in the slice (the string-literal expressions PR); a literal's address in a static initialiser is refused, names.symbol, until the compiler emits its relocation"
 
 [[unblocker]]
 id = "void-ptr"
@@ -90,7 +90,7 @@ issues = [361]
 
 [[unblocker]]
 id = "varargs-calls"
-title = "Calls of variadic functions (printf and friends)"
+title = "Calls of variadic functions passing more than six arguments (printf and friends, stack arguments)"
 order = 13
 plan = "milestones"
 milestone = "4 (varargs)"
@@ -496,12 +496,24 @@ also = true
 
 [[rule]]
 code = "slice.function"
-match = "\\bis variadic\\b"
+match = "\\bhas a variadic definition\\b"
+unblocker = "varargs-defs"
+
+[[rule]]
+code = "slice.call"
 unblocker = "varargs-calls"
 
 [[rule]]
 code = "slice.function"
 unblocker = "functions"
+
+# Today a literal's object is refused only when a declaration has its
+# name as an assembler name (`__asm__(".str.0")`), a naming clash; an
+# old record's slice.string (the literal refused outright) is strings.
+[[rule]]
+code = "slice.string"
+match = "^a string literal object clashes with a name"
+unblocker = "names"
 
 [[rule]]
 code = "slice.string"

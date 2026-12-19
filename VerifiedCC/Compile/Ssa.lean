@@ -540,7 +540,7 @@ def middle (lc : IR.Lc.Unit) : IR.Cfg.Unit := ssa (linearise lc)
 
 theorem middle_eq (lc : IR.Lc.Unit) :
     middle lc =
-      ({ target := lc.target, syms := lc.syms, globals := lc.globals, decls := lc.decls, funcs := lc.funcs.map middleFunc,
+      ({ target := lc.target, syms := lc.syms, strs := lc.strs, globals := lc.globals, decls := lc.decls, funcs := lc.funcs.map middleFunc,
           visAttrs := lc.visAttrs } :
         IR.Cfg.Unit) := by
   simp [middle, ssa, linearise, middleFunc, List.map_map, Function.comp_def]

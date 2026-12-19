@@ -730,7 +730,7 @@ them allocated. -/
 def mxUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := []
-  decls := [{ name := { name := "ext" }, sig := { params := [.cint], ret := some .cint } }]
+  decls := [{ name := { name := "ext" }, sig := { params := [.cint], ret := some .cint }, variadic := false }]
   funcs := [swapper, indy, brArgs, ldIdx]
 
 /-! ## The corpus -/
@@ -758,12 +758,16 @@ tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
 loaded by `load` (tests/regalloc-corpus.sh passes the
 driver's own preprocessing and intake, `Driver.frontendSlice`), is
 lowered and put through the middle end, whose output must pass
-`Cfg.Ssa.check` (SSA form, docs/design/SSA.md section 2), selected and
-allocated; the allocated unit must pass
+`Cfg.Ssa.check` (SSA form, docs/design/SSA.md section 2), selected (with
+`-O1`'s options, as every nonzero level, and with `-O0`'s, each also
+emitting with them) and allocated; at both levels the
+allocated unit must pass
 `Mx.Unit.check`, and so must the allocated, destructed one (`prepare`,
-which `compileUnit` emits), which must emit; no function may use more
-registers than before, and the allocator must save some. Returns the sources checked
-and each function's counts (`FuncCounts`).
+which `compileUnit` emits), which must emit, and no function may use more
+registers than before. With `saves`, the allocator must save some
+registers over the recorded `-O1` counts (the aggregate is not checked
+at `-O0`). Returns the sources checked
+and each function's counts (`FuncCounts`, of the `-O1` selection).
 Run by tests/regalloc-corpus.sh, not by the build (it reads the
 fixtures, which the build does not track, and runs the preprocessor). -/
 def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.Program))
@@ -786,32 +790,55 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
           let g := Compile.middle lc
           -- The middle end's output is in SSA form (SSA.md section 2).
           unless IR.Cfg.Ssa.checkUnit g do throw (IO.userError s!"{f.path}: the middle end's unit fails Ssa.check")
-          let m := select g
-          let m' := Regalloc.unit m
-          unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
-          -- What `compileUnit` emits: the allocated unit, destructed
-          -- (`prepare m`, by `prepare_eq`, without allocating again).
-          let m'' := Destruct.unit m'
-          unless m''.check do throw (IO.userError s!"{f.path}: the destructed unit fails Mx.Unit.check")
-          unless (emit { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m'' place).isOk do
-            throw (IO.userError s!"{f.path}: the allocated, destructed unit does not emit")
-          for (fn, fn') in m.funcs.zip m'.funcs do
-            let n := regCount fn
-            let n' := regCount fn'
-            if n' > n then throw (IO.userError s!"{f.path}: {fn.name.name} uses {n'} registers, {n} before")
-            let k := spillCount fn (spillAll fn)
-            let k' := spillCount fn' (spillAll fn')
-            -- Colours are dense from 0, so they are the allocated frame's slots.
-            unless k' == n' do
-              throw (IO.userError s!"{f.path}: {fn.name.name} has {n'} colours in {k'} slots")
-            unless n ≤ k do
-              throw (IO.userError s!"{f.path}: {fn.name.name} has {n} registers in {k} slots")
-            before := before + n
-            after := after + n'
-            counts := counts ++ [{ file := f.path.toString, name := fn.name.name, maxId := k, distinct := n, colours := n' }]
+          -- Both selectors the levels use, each with the options
+          -- `compileUnit` passes at that level, to selection and to
+          -- emission alike: `-O1`'s (`selectFor` at `.O1`, with
+          -- `Rules.opt`, as every nonzero level), whose counts are
+          -- recorded, and the default `-O0`'s (no optional rule), checked
+          -- alike but not counted. Both levels are given explicitly (the
+          -- default is checked in `Compile/CodeModelTests.lean`).
+          let o0 : Compile.Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := .O0 }
+          for (o, opt) in [({ o0 with optLevel := .O1 }, true), (o0, false)] do
+            let m := selectFor o g
+            let lvl := if opt then "-O1" else "-O0"
+            let m' := Regalloc.unit m
+            unless m'.check do throw (IO.userError s!"{f.path} ({lvl}): the allocated unit fails Mx.Unit.check")
+            -- What `compileUnit` emits at that level: the allocated unit,
+            -- destructed (`prepare m`, by `prepare_eq`, without allocating
+            -- again).
+            let m'' := Destruct.unit m'
+            unless m''.check do throw (IO.userError s!"{f.path} ({lvl}): the destructed unit fails Mx.Unit.check")
+            unless (emit o m'' place).isOk do
+              throw (IO.userError s!"{f.path} ({lvl}): the allocated, destructed unit does not emit")
+            -- No function is lost, reordered or given another linkage by
+            -- selection, allocation or destruction (the checks below `zip`
+            -- the units' functions; a `SymRef` is the name and its
+            -- linkage, C17 6.2.2p2-3).
+            let names : List SymRef := g.funcs.map (·.name)
+            unless m.funcs.map (·.name) == names && m'.funcs.map (·.name) == names
+                && m''.funcs.map (·.name) == names do
+              throw (IO.userError s!"{f.path} ({lvl}): the selected, allocated or destructed unit has other functions (names or linkage) than the middle end's {names.map (·.name)}")
+            for (fn, fn') in m.funcs.zip m'.funcs do
+              let n := regCount fn
+              let n' := regCount fn'
+              if n' > n then throw (IO.userError s!"{f.path} ({lvl}): {fn.name.name} uses {n'} registers, {n} before")
+              let k := spillCount fn (spillAll fn)
+              let k' := spillCount fn' (spillAll fn')
+              -- Colours are dense from 0, so they are the allocated frame's slots.
+              unless k' == n' do
+                throw (IO.userError s!"{f.path} ({lvl}): {fn.name.name} has {n'} colours in {k'} slots")
+              unless n ≤ k do
+                throw (IO.userError s!"{f.path} ({lvl}): {fn.name.name} has {n} registers in {k} slots")
+              if opt then
+                before := before + n
+                after := after + n'
+                counts := counts ++ [{ file := f.path.toString, name := fn.name.name, maxId := k, distinct := n, colours := n' }]
           checked := checked ++ [f.path.toString]
   unless !saves || after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
   return (checked, counts)
+
+/-- The options the corpus fixtures compile with (the default level, `-O0`). -/
+def allocOpts : Compile.Opts := { unitTag := "ra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 /-- A source compiled by `Compile.compileUnit`, the compiler the main
 theorems are about (which runs the allocator between selection and
@@ -819,7 +846,7 @@ emission), as assembly: tests/regalloc-corpus.sh assembles it, links it
 with a C driver and compares the run with the host compiler's build of
 the same program. -/
 def allocAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
-  match Compile.compileUnit { unitTag := "ra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p with
+  match Compile.compileUnit allocOpts p with
   | .error e => throw s!"compileUnit rejects the program: {reprStr e}"
   | .ok o => return o.asm.print
 
@@ -863,7 +890,8 @@ fixture keeps a register live across its two calls, so the run tests
 that the allocation preserves it. -/
 def allocUseAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
-  let m0 := select (Compile.middle lc)
+  -- At the options `allocAsm` compiles with (selection with that level's rules).
+  let m0 := selectFor allocOpts (Compile.middle lc)
   let m := prepare m0
   -- Checked on the unit that is emitted below, not on a second allocation.
   let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
@@ -873,7 +901,7 @@ def allocUseAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
   unless regCount f < regCount f0 do
     throw s!"use: the allocation reuses no register ({regCount f0} before, {regCount f} after)"
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { unitTag := "ra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m place with
+  match emit allocOpts m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o =>
     -- The production path compiles to the same assembly.
@@ -907,7 +935,7 @@ def frameTables (src : String) : Except String
   let o : Compile.Opts := { unitTag := "fs", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
-  let m := select (Compile.middle lc)
+  let m := selectFor o (Compile.middle lc)
   let r ← (emit o (prepare m) place).mapError reprStr
   let b ← (emit o m spillAll).mapError reprStr
   return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)

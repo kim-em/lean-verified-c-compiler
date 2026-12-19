@@ -184,12 +184,6 @@ inductive Instr where
   | callInd (f : VReg) (args : List Arg) (ret : Option (Bits × Option VReg))
   deriving DecidableEq, Repr
 
-/-- A floating instruction (`fbin` … `ftest`): emission has no sequence
-for one yet, and refuses a unit that has one (`Emit.unitChecks`). -/
-def Instr.isFlt : Instr → Bool
-  | .fbin .. | .fneg .. | .fcvt .. | .itof .. | .ftoi .. | .fsetcc .. | .ftest .. => true
-  | _ => false
-
 /-- The register a call's result goes to, with its width, if it is used. -/
 def Instr.retReg (ret : Option (Bits × Option VReg)) : Option (Bits × VReg) :=
   ret.bind fun p => p.2.map fun r => (p.1, r)
