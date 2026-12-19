@@ -66,8 +66,8 @@ matches the image (`C.InitMem`, `ImageMem`) has a placement consistent
 with `pin .x86_64_linux units L m`, the memory of `ImageStart`'s
 defined initial states (those with `C.StartupOK`): each block at its
 label's address in the link. This holds for the revealed blocks and for
-the unrevealed ones alike (the internal statics and functions that the
-environment cannot reach).
+the unrevealed ones alike (the internal statics, functions and string
+literals that the environment cannot reach).
 
 The lemma is stated for `compileObj` and not for an arbitrary
 `Compiler`, for two reasons:
@@ -107,22 +107,30 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
     intro P hP'
     obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hP'
     exact hp.2.2.2.1 x hx
-  -- A revealed address is the layout's: every startup symbol has a
-  -- layout address, which is its label's address in the link.
-  have hrev : ∀ b s blk a, (srcOf .x86_64_linux units).syms[b]? = some s → m.blocks b = some blk →
+  -- A revealed address is the layout's: every startup block's symbol (a
+  -- symbol or a string literal, `C.Linked.statics`) has a layout address,
+  -- which is its label's address in the link.
+  have hrev : ∀ b s blk a, (srcOf .x86_64_linux units).statics[b]? = some s → m.blocks b = some blk →
       blk.addr = some a → (X64.Emit.layout L objs st).symAddr s = some a := by
     intro b s blk a hbs' hblk ha
-    obtain ⟨blk', hblk', hib, -⟩ := hm.blocks b s hbs'
-    rw [hblk] at hblk'; cases hblk'
-    have hs : s ∈ (srcOf .x86_64_linux units).syms := List.mem_of_getElem? hbs'
-    have hmem : s ∈ IR.Cfg.syms (lcs.map middle) := by rw [syms_eq hlw]; exact hs
-    obtain ⟨a', ha'⟩ := Option.isSome_iff_exists.1 (hWF.symAddr s blk.size (startSize_of hlw hwf s hs blk hib) hmem)
+    have hmem : s ∈ IR.Cfg.syms (lcs.map middle) := by rw [syms_eq hlw]; exact List.mem_of_getElem? hbs'
+    obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ Bridge.symsOf (lcs.map middle) := by
+      cases hsy : (srcOf .x86_64_linux units).syms[b]? with
+      | some s' =>
+        rw [Proof.Lower.statics_getElem?_syms hsy] at hbs'; cases hbs'
+        obtain ⟨blk', -, hib, -⟩ := hm.blocks b s hsy
+        exact ⟨_, startSize_of hlw hwf s (List.mem_of_getElem? hsy) blk' hib⟩
+      | none =>
+        rw [Proof.Lower.statics_lit hsy] at hbs'
+        obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hbs'
+        exact ⟨_, lit_symsOf hlw rfl (List.mem_of_getElem? hx)⟩
+    obtain ⟨a', ha'⟩ := Option.isSome_iff_exists.1 (hWF.symAddr s n hn hmem)
     obtain ⟨l', hl', hla'⟩ := symAddr_label hp ha'
-    obtain ⟨l, hl0, hla⟩ := hi.2.1 b s blk a (by rw [statics_eq hp]; exact hbs') hblk ha
+    obtain ⟨l, hl0, hla⟩ := hi.2.1 b s blk a hbs' hblk ha
     rw [hl0] at hl'; cases hl'
     rw [hla] at hla'; cases hla'
     exact ha'
-  have hnext : m.next = (srcOf .x86_64_linux units).syms.length := by rw [hi.1, statics_eq hp]
+  have hnext : m.next = (srcOf .x86_64_linux units).statics.length := hi.1
   have hsm := startMem_of hlw hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev
   exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm)⟩
 
