@@ -902,7 +902,9 @@ The trusted guarantee is in `AccsMatch`:
   `ImageStart`'s memory carries the pins (`Main.pin`). The set of
   volatile objects is the one `volRangesOf` already takes from the
   source and the link, and the guarantee for an unshared static volatile
-  object is per object (before #29 it was per address, a TRUST.md Known
+  object is per object, over its range (for an object of no C size, the
+  symbol's extent, `volsFit`, which need not be the size of the block
+  `C.InitBlock.objEnv` gives it; before #29 it was per address, a TRUST.md Known
   restriction from PR C2c on); the slice refuses `volatile`, so no
   compiled unit has one.
 

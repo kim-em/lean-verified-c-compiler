@@ -327,10 +327,12 @@ closed semantics, each list of host arguments, wherever `Choice.top`
 has an initial state (`openInitA`, `closedInitA` with `ArgsMem`), σ has
 one for the same link, `LinkEnv` and arguments. The first startup choice
 that reads σ is the inline resolution (PR 4), then `C.StartsAt` and the
-startup placement (section 6), then the startup pins (#29, done by
-ledger decision 49:d: `ImageStart`'s `Main.pin` adds them on top of an
-`InitMem` startup memory, which asks none, and σ consumes them at the
-placement point). `CLive` is the closed semantics' step check: wherever `Choice.top` has
+startup placement (section 6). On the image-specific start, the startup
+pins (#29, done by ledger decision 49:d: `ImageStart`'s `Main.pin` adds
+them on top of an `InitMem` startup memory, which asks none) are added
+before that placement point, which must honour them, and before
+`C.StartupOK` is judged; the ordinary start (`openInitA`, `closedInitA`)
+has no pins. `CLive` is the closed semantics' step check: wherever `Choice.top` has
 a `CStep` other than an idle or violation step from a state reachable
 under σ by `CStep`, boot included, σ has one.
 

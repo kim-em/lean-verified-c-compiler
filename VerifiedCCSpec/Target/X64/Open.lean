@@ -180,8 +180,9 @@ structure Iface where
   only these declarations declare (none gives it a size, so `objs` does
   not list it), `declsFit` checks only the address's alignment, (d), and
   `objsFit` nothing: its block's size is the environment's choice, not
-  tied to the symbol's extent, unless it has a volatile part
-  (`volsFit`). -/
+  tied to the symbol's extent (for one with a volatile part, `volsFit`
+  checks the symbol's extent, which `volRangesOf` takes as its volatile
+  range, but not the block's size). -/
   objAligns : List (Label × Nat × Nat)
   /-- The globals whose type has a volatile part (`C.hasVolatile`) that
   our units define, or declare and use, by label (`volsOf`; it does not

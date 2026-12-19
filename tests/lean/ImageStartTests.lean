@@ -256,13 +256,14 @@ theorem pins_AB : (Main.pins .x86_64_linux unitsAB abL).map (fun c => (c.p, c.q,
     [(.blk 0 0, .addr 0x405000, true), (.blk 1 0, .addr 0x405004, true), (.blk 2 0, .addr 0x401000, true)] := by
   decide +kernel
 
-/-- Two unrevealed `int` blocks, `a`'s and `b`'s. `mAB` has these two
-only, no block for `main`: it is a placement fixture, not a startup
-memory. -/
+/-- An unrevealed `int` block, the one `mAB` gives `a` and `b`. -/
 def blkI : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
     born := 0, died := none, volatile := [] }
 
+/-- Two unrevealed `int` blocks, `a`'s and `b`'s (both `blkI`). `mAB`
+has these two only, no block for `main`: it is a placement fixture, not
+a startup memory. -/
 def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Without the image's placement, `b` may be right after `a` or apart. -/

@@ -3555,13 +3555,17 @@ access, and the liveness and bookkeeping of blocks it can free or
 allocate). `AsmContract.pre` needs no such premise: no thread but the
 `asm` frame's own is live during the frame's lifetime (1.4, N7). The three Part B statements
 bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` and
-`Contract.allowed` see the shared view (`Mem.sharedView`, with the
-arguments as `Mem.argView` presents them), which has no block
-identifiers, `extDefs` or other bookkeeping, so that a contract cannot
-tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
-shared view*); `AsmContract.pre` sees `Mem.envView`, which erases
-`extDefs`. PR C3 keeps `journal` out of both, with lemmas that each
-ignores it (`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two
+`Contract.allowed` see memory as the shared view (`Mem.sharedView`;
+`pre` takes the arguments as `Mem.argView` presents them, `allowed` the
+call's ABI values), which has no block identifiers, `extDefs`, `next`,
+`clock` or placement constraints (`docs/C-SEMANTICS.md`, *The shared
+view*). It does show some bookkeeping: the variadic records of shared
+areas (`SharedView.vaSlot`, the promoted type and unit of a slot, and
+`SharedView.vaLive`), so two memories with the same bytes can differ
+there, and a locality proof must account for those records.
+`AsmContract.pre` sees `Mem.envView`, which erases only `extDefs`.
+PR C3 keeps `journal` out of both, with lemmas that each ignores it
+(`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two
 byte-identical memories by a silent load. The alternative is to change `Step`'s signature to return the
 accesses, which would touch every rule. Decision D6. The journal is a
 change to a shared definition (`Mem`), so it has its own small PR, C3,

@@ -1622,7 +1622,8 @@ What does differ is the repeated evaluation itself: a range's store can
 change what its next evaluation reads. In
 `int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `int *p =
 &z` and `seed(q)` setting `p = q` and `*q = 1`
-(tests/intake/reject/range-seed.c), the store of `a[1]` changes what the
+(the program of tests/intake/reject/range-seed.c, which the slice
+refuses; no semantic test evaluates it), the store of `a[1]` changes what the
 second evaluation of `*p + 1` reads, so `a[2]` is 3, where one evaluation
 gives 2 (`seed` first, GCC 11.5's order) or 1, in either order C17
 6.7.9p23 allows. C17 itself gives no order for the extension's two

@@ -1361,7 +1361,11 @@ assumes of the other code in the process:
   static object whose label the link places, revealed or not, to that
   address (`Main.pin`, `Main.pins`), so the source cannot place an
   unshared `static volatile` object at another such object's linked
-  address, and a target accessing the wrong object does not match.
+  address, and a target accessing the wrong object does not match. For an object of no C size (an array of unknown length that no
+  declaration completes) the range is its symbol's extent
+  (`volRangesOf`, `volsFit`), which need not be its block's size (the
+  environment's choice, `C.InitBlock.objEnv`), so the per-object
+  guarantee covers the bytes of that range only.
   (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
   guarantee for an unshared static volatile object was per address, not
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
@@ -1386,9 +1390,12 @@ assumes of the other code in the process:
   such a global (one with a symbol that no unit declares) hands out a
   pointer without that object's provenance in the source (it takes
   provenance only from the blocks live and exposed at the return,
-  `C.OfAbi.ptr`, and the object has none), and the guarantee ends after
-  that return (PR 21's seventh review; docs/C-SEMANTICS.md,
-  *Restrictions*, 8 (d); declaring it in a unit avoids this). Every other change is
+  `C.OfAbi.ptr`, and the object has none), and the guarantee ends at the
+  first use that needs that provenance (a dereference, say; a test
+  against null stays defined), or at the return itself where the
+  function's contract requires the announcement (`envBad`) (PR 21's
+  seventh review; docs/C-SEMANTICS.md, *Restrictions*, 8 (d); declaring
+  and using it in a unit avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
@@ -1450,8 +1457,9 @@ assumes of the other code in the process:
   a[];` with no complete declaration, in `F.objAligns` alone) is checked
   only for an address that is a multiple of its declarations' alignment
   (`declsFit` (d)), so its block's size (`C.InitBlock.objEnv`) is not
-  tied to the symbol's extent unless it has a volatile part (`volsFit`,
-  below); every
+  tied to the symbol's extent (for one with a volatile part, `volsFit`,
+  below, checks the symbol's extent, which is then its volatile range,
+  not the block's size); every
   declared foreign function (`F.extNames`) and every external has an
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`
@@ -1534,11 +1542,14 @@ assumes of the other code in the process:
   provenance only from the blocks live and exposed at the load
   (`C.Mem.Decode.ptrInts`); the foreign private storage it points to
   has no block, so a dereference of it in our units is undefined in the
-  source and the guarantee ends there (docs/C-SEMANTICS.md,
-  *Restrictions*, 7). A foreign startup pointer into a foreign object a
-  unit declares is not excluded: that object's block is live and
-  exposed from startup, so the load recovers it (a foreign `int a[2] =
-  {0, 7}; int *p = a + 1;`, both declared in a unit, gives `*p == 7`).
+  source and the guarantee ends there, at the first use that needs its
+  provenance (docs/C-SEMANTICS.md, *Restrictions*, 7). A foreign startup
+  pointer into a foreign object a unit declares and uses is not
+  excluded: that object is a linked symbol (`C.Linked.syms` keeps a
+  declaration that some unit uses, `C.usedSyms`) whose block is live
+  and exposed from startup, so the load recovers it (a foreign `int
+  a[2] = {0, 7}; int *p = a + 1;`, both declared and used in a unit,
+  gives `*p == 7`).
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
@@ -1551,7 +1562,9 @@ assumes of the other code in the process:
   of its bytes), and its contract should require it; otherwise the
   pointer takes provenance only from the blocks live and exposed when it
   is received (`C.OfAbi.ptr`), none of which is the unannounced object,
-  and the guarantee ends after that return.
+  and the guarantee ends at the first use that needs the object's
+  provenance (or at the return, `envBad`, where the contract requires
+  the announcement).
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment

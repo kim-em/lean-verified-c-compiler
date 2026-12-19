@@ -1387,9 +1387,13 @@ enable its optimisation (section 7).
   (M8's former items). An `asm` block's precondition sees the whole
   block table (`AsmContract.pre` takes `Mem.envView`), and an external
   contract each shared block's extent and bytes (`Mem.sharedView`,
-  `ShBlock`), so these change what a precondition can observe. They need a pass below
-  the bridge, or a C-semantics change to what contracts may see, which
-  would be a trusted change and is not proposed.
+  `ShBlock`), so these can change what a precondition observes: a pass
+  above the bridge would have to keep those observations (and the
+  placement-dependent outcomes and snapshots) wherever they apply, a
+  slot that is shared or a function with an `asm` block. The work is
+  deferred; a pass below the bridge avoids the obligation, and a
+  C-semantics change to what contracts may see would be a trusted
+  change and is not proposed.
 * Profile-guided decisions: there is no profiling run in the build.
 * Optimisations needing whole-program knowledge across translation units
   (link-time optimisation). Compilation is per unit and refinement is of

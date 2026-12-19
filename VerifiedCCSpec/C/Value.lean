@@ -1099,8 +1099,9 @@ conversion: the environment passes addresses, and only exposed objects
 are found (`Mem.IntToPtr`); a pointer to a function type designates the
 function exposed at that address, or, with none there, is that address
 with empty provenance, the null pointer among them (`Mem.IntToFunPtr`),
-so a function pointer passed to the environment and given back is the
-same pointer.
+so a pointer to a function passed to the environment and given back
+designates that function again, while it is the function exposed at
+that address.
 A bit-field width type (`IntKind.bits`) is no parameter or result type,
 so none is read from the ABI. A `float` or `double` is read from an SSE
 value of its width, any bit pattern, unchanged, a signalling NaN
