@@ -6035,8 +6035,13 @@ discarded (`Slice.checkExpr`, `Slice.isAggAssign`), of the shape
 entry, neither volatile; `Slice.checkNode`), of a structure
 `Slice.copyOk` admits (`compOk`, no padding byte, union, bit-field or
 volatile part at any depth, `copyTyOk`, and 1 to `maxCopySize` bytes;
-`Slice.checkAggAssign`, from `compNode`), and `Typed.node'` types it
-(`Typed.aggAssignOk`). Each mutant was run once (`scripts/mutation_check.py
+`Slice.checkAggAssign`, from `compNode`), in its place: the whole full
+expression, a comma operand or a cast to `void` there, with operands
+that have no side effect (`Slice.checkAggPlaced`, from `d72Full`, added
+after Codex round 1), and `Typed.node'` types it (`Typed.aggAssignOk`).
+`copyTyOk` admits only integer, pointer, nonempty array and such
+structure members (no floating, enumerated, atomic or complex one) and
+checks a structure's size against `maxCopySize` before its bytes. Each mutant was run once (`scripts/mutation_check.py
 -j 4`, without the artifact cache). Not mutated: `copyOk`'s `0 < n`
 (an empty structure is outside `compOk`) and `copyTyOk`'s
 `layoutSize`-is-some conjunct (every type the other conjuncts admit has
@@ -6065,7 +6070,15 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-copy-other` | Frontend/Slice | copyTyOk: any other type (floating; no fuel left) copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-fuel` | Frontend/Slice | copyOk: fuel 1 | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-compok` | Frontend/Slice | copyOk: `compOk` not asked (a packed structure copied) | tests/lean/StructsTests `agg_assign_source` | not measured |
-| `agg-b-copy-max` | Frontend/Slice | copyOk: no bound of `maxCopySize` | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-zero-len` | Frontend/Slice | copyTyOk: an array of no element copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-size-inner` | Frontend/Slice | copyTyOk: no size bound before the bytes | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-place-hooked` | Frontend/Slice | d72Full: `checkAggPlaced` not called | tests/lean/StructsTests `agg_assign_placed` | not measured |
+| `agg-b-place-nested` | Frontend/Slice | aggPlaced: a structure assignment inside a larger expression in place | tests/lean/StructsTests `agg_assign_placed` | not measured |
+| `agg-b-place-scalar` | Frontend/Slice | aggPlaced: one inside a scalar assignment in place | tests/lean/StructsTests `agg_assign_placed` | not measured |
+| `agg-b-place-operands` | Frontend/Slice | aggPlaced: operands with side effects | tests/lean/StructsTests `agg_assign_placed` | not measured |
+| `agg-b-noeffect-volatile` | Frontend/Slice | noEffect: a volatile read has none | tests/lean/StructsTests `agg_assign_placed` | not measured |
+| `agg-b-noeffect-other` | Frontend/Slice | noEffect: no node has one | tests/lean/StructsTests `agg_assign_placed` | not measured |
+| `agg-b-copy-max` | Frontend/Slice | copyOk and copyTyOk: no bound of `maxCopySize` (either alone refuses; `agg-b-copy-size-inner` drops the inner one alone) | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-check-assign` | Frontend/Slice | checkAggAssign: every structure assigned | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-comp-hooked` | Frontend/Slice | compNode: `checkAggAssign` not called | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-typed-node` | Frontend/Typed | node': `aggAssignOk` dropped | tests/lean/StructsTests `agg_assign_source` | not measured |

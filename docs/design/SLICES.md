@@ -381,8 +381,9 @@ head, a designator with code of its own (`OwnL`, `ownL_step`).
 
 Still rejected, with fixtures in `tests/intake/reject`: assignment and
 lvalue conversion of a whole structure or union (`struct-assign.c`,
-`struct-copyinit.c`; Step 2 below admits a structure assignment since
-the aggregates unblocker's PR B), structure parameters and results
+`struct-copyinit.c`; Step 2 below admits a structure assignment, with
+the lvalue conversion of its right operand, since the aggregates
+unblocker's PR B), structure parameters and results
 (`struct-param.c`, `struct-return.c`), bit-field accesses
 (`bitfield.c`), flexible array members (`flexarray.c`), packed
 structures (`packed.c`), alignments above 16 (`struct-align.c`),
@@ -407,13 +408,19 @@ assignment (`tests/intake/accept/struct-assign.c`): `x = y` where both
 operands are lvalues of one structure type, `y` under its lvalue
 conversion (`Slice.aggAssignShape`), and the value is discarded (an
 expression statement, a `for` loop's third clause, the left operand of
-a comma, or under a cast to `void`), of a structure the slice copies
-(`Slice.copyOk`, `checkAggAssign`; `Typed.aggAssignOk`): of the slice
-(`compOk`), of 1 to 4096 bytes (`maxCopySize`), and with no padding
-byte, union, bit-field, `volatile` member or flexible array member at
-any depth (`copyTyOk`, whose recursion through the composite table is
-bounded by its size plus one, the depth a well-formed table nests to;
-a table that nests deeper is refused). Neither operand is `volatile`.
+a comma, or under a cast to `void`), in its place (the whole full
+expression, an operand of a comma there, or under a cast to `void`
+there, with operands that have no side effect: `Slice.checkAggPlaced`,
+so that no access is unsequenced with its whole store or read), of a
+structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
+`Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
+(`maxCopySize`), with no padding byte, and whose members at any depth
+are only of integer, pointer, array (of a nonzero length) or such
+structure types, none a bit-field or `volatile` (so no union, floating,
+enumerated, atomic or complex member, and no flexible array member;
+`copyTyOk`, whose recursion through the composite table is bounded by
+its size plus one, the depth a well-formed table nests to; a table that
+nests deeper is refused). Neither operand is `volatile`.
 The lowering takes both addresses and emits the IR's `copy` of the
 structure's size (`Lower.rvalueNode`), the instruction
 `__builtin_memcpy` uses, which now also runs on an exact overlap (`x =
@@ -425,11 +432,17 @@ Each refusal (`tests/intake/reject/struct-assign.c`,
 
 * a structure with a padding byte (6.2.6.1p6 lets the store change it,
   `PadStore`; the copy would have to choose), a union (6.2.6.1p7), a
-  bit-field member, a `volatile` member or operand (the copy would
-  access volatile objects, events), a flexible array member, or more
+  bit-field member, a floating, enumerated, atomic or complex member, a
+  `volatile` member or operand (the copy would access volatile objects,
+  events), a flexible array member or an array of no element, or more
   than 4096 bytes (`slice.type`);
 * a used value (`(x = y).a`, `slice.expr`; `x = y = z`, whose right
-  operand is no lvalue, `slice.type`);
+  operand is no lvalue, `slice.type`, and whose inner assignment is out
+  of place, `slice.expr`);
+* an assignment out of place or with an operand that has a side effect
+  (`(x = y, 0) + x.a`, `i = (x = y, 1)`, `a[g()] = a[0]`, `*p = a[(*q =
+  1) - 1]`: `slice.expr`, `Slice.checkAggPlaced`; docs/C-SEMANTICS.md,
+  *The decision-72 refusals*);
 * a right operand that is not an lvalue: a comma or conditional of
   structure type, or a call's result (`slice.type`), a compound literal
   (`slice.expr`); and initialisation from a structure value

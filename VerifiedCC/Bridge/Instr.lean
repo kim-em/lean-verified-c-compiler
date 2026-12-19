@@ -430,8 +430,10 @@ theorem copyPiece_spec {R W : Nat → Bool} {d s o k : Nat} {f f₀ : FMem} (hd 
   · rw [ite_eq_right hx, ite_eq_right hx]
 
 /-- `q` pieces of `k` bytes of a copy from `s + o` to `d + o` and up, no
-source byte written before it is read (the source's `i`-th byte is none of
-the destination's bytes before the `i`-th: disjoint ranges, or the same). -/
+source byte written before it is read: the source's `i`-th byte is none
+of the destination's bytes before the `i`-th, which disjoint ranges and
+identical ones satisfy (as does a source above an overlapping
+destination). -/
 theorem copyPieces_spec {R W : Nat → Bool} {d s k : Nat} {f₀ : FMem} : ∀ (q o : Nat) (f : FMem),
     d + o + k * q < 2 ^ 64 → s + o + k * q < 2 ^ 64 →
     (∀ i < k * q, R (s + o + i) = false ∧ R (d + o + i) = false ∧ W (d + o + i) = false ∧
@@ -471,7 +473,8 @@ theorem copyPieces_spec {R W : Nat → Bool} {d s k : Nat} {f₀ : FMem} : ∀ (
         · rw [ite_eq_right h2, ite_eq_right (by omega)]
 
 /-- **The flat copy**: `n` bytes from `s` to `d`, no source byte written
-before it is read (the ranges disjoint, or the same), none reserved, the destination's writable and mapped, the source's
+before it is read (the source's `i`-th byte none of the destination's
+before the `i`-th: disjoint ranges or the same satisfy it), none reserved, the destination's writable and mapped, the source's
 mapped: the result holds the source's bytes at the destination. -/
 theorem copyBytes_spec {R W : Nat → Bool} {d s n : Nat} {f : FMem} (hd : d + n < 2 ^ 64) (hs : s + n < 2 ^ 64)
     (hok : ∀ i < n, R (s + i) = false ∧ R (d + i) = false ∧ W (d + i) = false ∧ (f (d + i)).isSome ∧

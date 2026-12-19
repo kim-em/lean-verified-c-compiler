@@ -1,6 +1,7 @@
 /* In the slice "structures and unions": structure assignment, where its
    value is discarded (an expression statement, a for loop's third clause,
-   the left operand of a comma, a cast to void), of structures of no
+   the left operand of a comma, a cast to void, all at the full
+   expression's root, its operands without side effects), of structures of no
    padding byte whose members are integers, pointers, arrays and such
    structures: between globals, locals, members, array elements and
    objects through pointers, a structure assigned to itself, and the swaps

@@ -581,7 +581,7 @@ theorem copyOk_size {cs : Array Composite} {c : Nat} (h : Slice.copyOk cs c = tr
     ∃ n, C.compSize cs c = some n ∧ 0 < n ∧ n ≤ Slice.maxCopySize := by
   unfold Slice.copyOk at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨-, h⟩ := h
+  obtain ⟨⟨-, h⟩, -⟩ := h
   split at h
   · rename_i n hn; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; exact ⟨n, hn, h⟩
   · cases h

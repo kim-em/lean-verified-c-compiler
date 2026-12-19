@@ -10,7 +10,9 @@ import VerifiedCCSpec.Frontend.Typed
 The structures the slice assigns (`Slice.copyOk`, the aggregates
 unblocker's PR B) are those whose value a byte copy stores: a type of
 `Slice.copyTyOk` has no padding byte (`copyTyOk_noPad`), so storing a
-value of it keeps every byte (`padStore_iff`); its layout is known
+value of it keeps every byte (`padStore_iff`), which lets the proof take
+`Red.assignAgg`'s `PadStore` relation for byte equality (the C rules
+themselves admit a padded structure); its layout is known
 (`copyTyOk_laidOut`); and, not volatile itself, it has no volatile part
 (`copyTyOk_noVol`). `copyOk_facts` collects what `Red.loadAgg` and
 `Red.assignAgg` ask of the structure, and `aggAssignOk_spec` what `Typed`
@@ -34,7 +36,7 @@ theorem copyTyOk_comp {cs : Array Composite} {fuel : Nat} {c : Nat}
   · rename_i d hd
     simp only [Bool.and_eq_true, Bool.not_eq_true', Array.all_eq_true', List.all_eq_true, Array.any_eq_true',
       List.mem_range, Option.isNone_iff_eq_none, decide_eq_true_eq] at h
-    obtain ⟨⟨⟨⟨hu, hc⟩, hf⟩, hm⟩, hcov⟩ := h
+    obtain ⟨⟨⟨⟨⟨hu, hc⟩, hf⟩, -⟩, hm⟩, hcov⟩ := h
     refine ⟨d, hd, hu, hc, hf, fun mb hmb => ?_, fun o ho => ?_⟩
     · obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hm mb hmb
       exact ⟨h1, h2, h3, h4⟩
@@ -53,7 +55,7 @@ theorem copyTyOk_arr {cs : Array Composite} {fuel : Nat} {t : CType} {q : Quals}
   | fixed k =>
     unfold Slice.copyTyOk at h
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
-    exact ⟨k, rfl, h.1, h.2⟩
+    exact ⟨k, rfl, h.1.2, h.2⟩
   | _ => simp [Slice.copyTyOk] at h
 
 /-- **No padding**: an object of a type of `copyTyOk` has no padding byte. -/
@@ -152,8 +154,10 @@ theorem padStore_iff {T : Target} {cs : Array Composite} {t : CType} {bs bs' : L
       fun hpad => absurd hpad (hp i)⟩⟩
 
 /-- **What `Red.loadAgg` and `Red.assignAgg` ask of a structure the slice
-assigns**, not volatile: its size and alignment, its layout, no padding
-byte and no volatile part. -/
+assigns**, not volatile: its size and alignment, its layout and no
+volatile part; and what the byte-copy proof asks besides, no padding
+byte (the C rules step on a padded structure too, `PadStore` letting a
+padding byte change, but the copy's bytes are then not the store's). -/
 theorem copyOk_facts {cs : Array Composite} {c : Nat} {q : QualType} (h : Slice.copyOk cs c = true)
     (hq : q.ty = .composite c) (hv : q.quals.volatile = false) :
     ∃ n al, objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n ∧ n ≤ Slice.maxCopySize ∧
@@ -161,7 +165,7 @@ theorem copyOk_facts {cs : Array Composite} {c : Nat} {q : QualType} (h : Slice.
       (∀ o, ¬ PadAt Target.x86_64_linux cs q.ty o) ∧ ¬ VolIn cs q := by
   unfold Slice.copyOk at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨-, ht⟩, hs⟩ := h
+  obtain ⟨⟨-, hs⟩, ht⟩ := h
   split at hs
   · rename_i n hn
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hs

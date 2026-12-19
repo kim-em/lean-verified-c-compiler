@@ -268,8 +268,9 @@ this implementation, not of C:
   `WellTyped` does not state it, so it is a named restriction rather than
   a typing fact (PR 21's fourth review).
 
-TODO (later slices): copies, arguments and results of structures and
-unions, bit-field accesses (the semantics has them, *Bit-fields*, but
+TODO (later slices): copies (but the structure assignment of the
+aggregates unblocker's PR B, *Structures and unions*), arguments and
+results of structures and unions, bit-field accesses (the semantics has them, *Bit-fields*, but
 for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
 point*; the intake refuses it), variadic definitions in the intake (the
@@ -2062,12 +2063,17 @@ System V rules determine from the members).
 assignment, copy and initialisation of a whole structure or union from
 another (`x = y`, `struct s l = g;`), but for the structure assignment
 the aggregates unblocker's PR B admits (`Slice.checkAggAssign`,
-`Slice.copyOk`, `Typed.aggAssignOk`): `x = y` with both operands lvalues
-of one structure type, its value unused (an expression statement, a
-`for` step, a left operand of a comma, or under a cast to `void`), of a
-structure of 1 to 4096 bytes with no padding byte, no union, bit-field,
-`volatile` member or flexible array member at any depth, neither
-operand `volatile`; the compiler copies its bytes (`Instr.copy`, which
+`Slice.copyOk`, `Slice.checkAggPlaced`, `Typed.aggAssignOk`): `x = y`
+with both operands lvalues of one structure type, neither `volatile`,
+its value unused (an expression statement, a `for` step, a left operand
+of a comma, or under a cast to `void`) and in its place (the whole full
+expression, an operand of a comma there, or under a cast to `void`
+there, its operands with no side effect: `Slice.aggPlaced`), of a
+structure of the slice (`Slice.compOk`) of 1 to 4096 bytes with no
+padding byte whose members, at any depth, are only of integer, pointer,
+array (of a nonzero length) or such structure types, none a bit-field or
+`volatile` (so no union, floating, enumerated, atomic or complex member,
+and no flexible array member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
 the overlap rule's exact overlap, `x = x`, also runs, 6.5.16.1p3).
 Structure and union arguments and
 results (the semantics has them, *Structures and unions as values*; the
@@ -2497,7 +2503,7 @@ destination's padding through a character type is defined. Indeterminate member 
   of its storage range (`aggBits` makes the read meet `u.a`), not which
   declared subobjects it contains. A character read of the same byte
   through `unsigned char *` does not conflict with `u.a` (*Character
-  accesses to a bit-field's bytes*). *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice's only whole access to a structure or union is a structure assignment whose value is unused (since the aggregates unblocker's PR B), of a structure with no bit-field or union at any depth (`Slice.copyOk`), and it has no other lvalue conversion, argument or result of one, and bit-fields (`slice.expr`, tests/intake/reject/bitfield.c).
+  accesses to a bit-field's bytes*). *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c) and `slice.expr` (`Slice.checkAggPlaced`, `agg_assign_placed`): the slice's only whole access to a structure or union is a structure assignment whose value is unused (since the aggregates unblocker's PR B), of a structure with no bit-field or union at any depth (`Slice.copyOk`), and it has no other lvalue conversion, argument or result of one; that assignment is the whole of its full expression, a comma operand there or under a cast to `void` there, with operands that have no side effect, so no access, through a pointer to another member of an enclosing union included, is unsequenced with its whole store or read; and bit-fields (`slice.expr`, tests/intake/reject/bitfield.c).
 * An array member of a value that is no lvalue (`f().a`, 6.2.4p8: an
   object with temporary lifetime) has no rule: outside the domain.
 * The boundary events carry structure and union values as their bytes
@@ -2763,7 +2769,7 @@ above every byte offset, `bfTouchBase`; bit `n` of the object is at
   unions*). So, a model limitation, is `f(u.s, u.a = 1)` with `struct {
   unsigned char c; } s` a member of the union, as a whole access to a
   structure overlapping an ordinary member is (*Known imprecisions*: a
-  whole access to an aggregate member of a union). *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c) and `slice.union-unseq`: the slice's only whole access to a structure or union is a structure assignment whose value is unused (since the aggregates unblocker's PR B; it has no other lvalue conversion, argument or result of one), and an access to another member of the union unsequenced with that assignment's store can only be a side effect in one of its operands, which `slice.union-unseq` refuses with the store through a union member (`g.s = arr[(g.a = 1, 0)]`).
+  whole access to an aggregate member of a union). *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c) and `slice.union-unseq`: the slice's only whole access to a structure or union is a structure assignment whose value is unused (since the aggregates unblocker's PR B; it has no other lvalue conversion, argument or result of one), and it is refused unless it is the whole of its full expression, a comma operand there or under a cast to `void` there, with operands that have no side effect (`slice.expr`, `Slice.checkAggPlaced`, `agg_assign_placed`), so no access to the union's other members, by name or through a pointer, is unsequenced with its store or its whole read (`(g.s = src, 0) + g.a`, `g.s = arr[(g.a = 1, 0)]` and `*p = arr[(*q = 1) - 1]` are refused).
 
 It is related to nothing else:
 * another bit-field of a structure, even in the same byte or memory
@@ -12453,7 +12459,9 @@ a sentence of the form "*Less defined than C17 (clause): kept out by*
 the refusal (its test)", "*blocking*" a named refusal PR or semantic
 fix (its admitted spellings stay admitted until it lands), or "*not yet kept out*" (with another baseline
 where the entry names one; *Conventions*). Most are kept out by refusals the slice already
-had (no whole structure or union accesses, no type-changing access
+had (no whole structure or union accesses but the structure
+assignment of the aggregates unblocker's PR B, in its place,
+`Slice.checkAggPlaced`; no type-changing access
 inline through a pointer conversion, `slice.pun`, no
 attributes, inline-only definitions, `asm`, atomics, ...). These
 refusals were added for most of the rest (`Slice.checkD72`, a pass of its own
@@ -12499,6 +12507,21 @@ over-approximation, and refuses more than the programs it is for:
   object whose address the function never takes (*Known imprecisions*,
   *Callee-like builtins and deferred read-modify-write stores*). Test:
   tests/intake/reject/builtin-rmw.c.
+* `[slice.expr]` (`Slice.checkAggPlaced`, since the aggregates
+  unblocker's PR B): a structure assignment other than the whole of its
+  full expression, an operand of a comma there or under a cast to
+  `void` there, or with an operand that has a side effect (a store, a
+  call, a builtin or a `volatile` read). Its whole store and read cover
+  every byte of the structure, which the semantics finds in conflict
+  with an unsequenced access to any of them, also through a pointer to
+  another member of an enclosing union (6.2.5p20) and also when a call's
+  body orders the two (6.5.2.2p10), and `Slice.mayMeet` does not relate
+  a whole access of a local structure to its members: `(x = y, set()) +
+  (flag && x.m)` and `*p = arr[(*q = 1) - 1]` (`p` and `q` to two
+  members of one union) are defined in C17. In its place, its operands
+  are value computations sequenced before its store (6.5.16p3), and a
+  comma sequences it with its other operand (6.5.17p2). Test:
+  tests/lean/StructsTests.lean `agg_assign_placed`.
 * `[slice.call-order]`: a full expression with a call or a builtin, and
   a write other than at its root with another access unsequenced with it
   that may be to the same object. A call's body is indeterminately
