@@ -46,7 +46,7 @@ import tomlsubset  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-SCHEMA = "lvcc-tracker-results/2"
+SCHEMA = "lvcc-tracker-results/3"
 LEVELS = ["-O0", "-O1", "-O2", "-O3", "-Os"]
 DIAG_LEVEL = "-O1"
 TIMEOUT = 900
@@ -816,6 +816,8 @@ class Program:
     def __init__(self, spec, br, cache):
         self.name = spec["name"]
         self.spec = spec
+        self.cache = cache
+        self.gendir = None
         if "bench" in spec:
             ws = {w["name"]: w for w in br.WORKLOADS}
             builds = {br.build_id(ws[b]) for b in spec["bench"]}
@@ -834,7 +836,7 @@ class Program:
             self.args = list(spec.get("args", []))
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
             self.unset_env = list(spec.get("unset_env", []))
-            self.gen, self.gen_srcs = [], []
+            self.gen, self.gen_srcs, self.gen_inputs = [], [], []
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(os.path.join(cache, self.record), self.record), (REPO, "")])
         else:
@@ -874,6 +876,22 @@ class Program:
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(root, self.record), (REPO, "")])
+            # The files the generation step reads (relative to root),
+            # linked on the program page.
+            self.gen_inputs = [os.path.join(root, s) for s in spec.get("gen_inputs", [])]
+        # What is measured (docs/TRACKER.md, What the runtimes measure): the
+        # repository's files a run reads or a driver embeds as data
+        # (`inputs`), and, for a row run through a driver of ours
+        # (repo_srcs), what that driver calls and how many times.
+        self.inputs = list(spec.get("inputs", []))
+        self.driver_calls = spec.get("driver_calls")
+        # The generation step's inputs in this repository (lean-toolchain,
+        # tests/MANIFEST), linked beside its record inputs.
+        self.gen_repo_inputs = list(spec.get("gen_repo_inputs", []))
+        if self.run and spec.get("repo_srcs") and not (isinstance(self.driver_calls, str)
+                                                         and self.driver_calls.strip()):
+            raise SystemExit(f"collect: {self.name}: a row run through a driver (repo_srcs) needs driver_calls, "
+                             "a nonblank string")
 
     def generate(self, tmp, gcc):
         """Run the program's generation step, if it has one (`gen`: a
@@ -888,6 +906,7 @@ class Program:
             return None
         gendir = os.path.join(tmp, self.name + "-generated")
         os.makedirs(gendir)
+        self.gendir = gendir
         env = dict(os.environ, CC=gcc)
         # Without job control (an inherited SHELLOPTS of `monitor`): Bash
         # would put each job in a process group of its own, out of the
@@ -949,6 +968,87 @@ class Program:
             self.libs += largs
         self.roots.insert(0, (gendir, "generated"))
         return None
+
+    def source(self, path):
+        """PATH as the program page links it: {"repo": P} for this
+        repository's file P, {"record": R, "path": P} for P under the
+        cache directory of the tests/MANIFEST record R, {"generated": P}
+        for what the generation step wrote, else {"other": basename}."""
+        p = os.path.normpath(path)
+        # The innermost of the cache and the repository first (the
+        # default cache is inside the repository; another may contain it).
+        outer = sorted(((self.cache, "record"), (REPO, "repo")), key=lambda x: -len(os.path.normpath(x[0] or "")))
+        for base, kind in [(self.gendir, "generated")] + outer:
+            base = base and os.path.normpath(base)
+            if base and (p == base or p.startswith(base + os.sep)):
+                rel = os.path.relpath(p, base)
+                rel = "" if rel == "." else rel
+                if kind != "record":
+                    return {kind: rel}
+                rec, _, sub = rel.partition(os.sep)
+                return dict(record=rec, path=sub)
+        return dict(other=os.path.basename(p))
+
+    def describe(self):
+        """The build and run as published (results.json `build`), with no
+        host path: files as source() gives them, every other argument
+        as given but for an absolute path operand (redact_arg).
+        libs are the link arguments as given, the generation step's
+        link-args included (a toolchain path by its base name)."""
+        changed = []
+
+        def pub(a):
+            p = pub1(a)
+            if p != a:
+                changed.append(p)
+            return p
+
+        def pub1(a):
+            # An absolute path operand (the archive a generation step's
+            # link-args names, or a host path given in the row) is shown as
+            # display_path shows it, so no host path is published; every
+            # other argument as given (redact_arg, not strip_paths, which
+            # would take `https://h/a` for a path).
+            # Only an operand that is a host path (its first component a
+            # directory of this host, /home or /var) is redacted: a slash in
+            # literal text (`-DN=(100 /20)`, `101 / 20`) is left as it is.
+            j = re.match(JOINED_PATH_OPTION + "(?=/)", a)
+            m = re.search(r"(?:^|(?<=[= ,]))/", a)
+            i = j.end() if j else m.start() if m else None
+            def hosted(p):
+                # Its first nonempty component (`//var/x` is /var/x) a
+                # directory of this host.
+                top = next((c for c in p.split("/") if c), "")
+                return top not in ("", ".", "..") and os.path.isdir("/" + top)
+
+            def short(p):
+                # display_path, with a system path it keeps whole (a
+                # toolchain file, /usr/include/...) by its base name.
+                d = display_path(p, self.roots)
+                return os.path.basename(d) if d.startswith("/") else d
+            if i is not None and hosted(a[i:]):
+                a = a[:i] + short(a[i:])
+            # A quoted one (-DDATA="/home/x/data") too, quotes kept, by the
+            # same rule (`-DAPI="/v1/items"` is kept).
+            return re.sub(r"(?<=[= ,])([\"'])(/[^\"']*)\1",
+                          lambda t: t.group(1) + (short(t.group(2)) if hosted(t.group(2)) else t.group(2)) + t.group(1),
+                          a)
+        def repo(path):
+            return self.source(os.path.join(REPO, path))
+        return dict(sources=[dict(self.source(s), unit=display_path(s, self.roots)) for s in self.srcs],
+                    incs=[self.source(i) for i in self.incs], defs=[pub(d) for d in self.defs],
+                    flags_str=self.flags_str, libs=[pub(x) for x in self.libs],
+                    gen=[repo(self.gen[0])] + [pub(x) for x in self.gen[1:]] if self.gen else [],
+                    gen_root=self.source(self.root) if self.gen else None,
+                    gen_inputs=[self.source(s) for s in self.gen_inputs]
+                    + [repo(x) for x in self.gen_repo_inputs],
+                    link=self.link, run=self.run, args=[pub(x) for x in self.args],
+                    stdin=self.source(self.stdin) if self.stdin else None, unset_env=list(self.unset_env),
+                    inputs=[repo(x) for x in self.inputs], driver_calls=self.driver_calls,
+                    driver=[repo(x) for x in self.spec.get("repo_srcs", [])] if self.driver_calls else [],
+                    # The published arguments a host path was shortened in
+                    # (so not runnable as shown).
+                    redacted=changed)
 
     def compile_cmd(self, cc, level, src, obj, cc_flags=()):
         cmd = [cc, *cc_flags, level, STD] + ["-I" + i for i in self.incs] + self.defs
@@ -1069,6 +1169,96 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
     return res, exe, diags, other
 
 
+def changed_paths(paths):
+    """This checkout's paths under PATHS (repository-relative) that differ
+    from HEAD: modified, staged, untracked or ignored (git status), or None
+    if git cannot say."""
+    r = subprocess.run(["git", "-C", REPO, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                        "--ignored=matching", "--"] + [":(literal)" + p for p in paths], capture_output=True)
+    if r.returncode != 0:
+        return None
+    out, items = [], r.stdout.decode("utf-8", "replace").split("\0")
+    i = 0
+    while i < len(items):
+        e = items[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        out.append(e[3:].rstrip("/"))
+        if e[0] in "RC" or e[1] in "RC":  # a rename's or copy's source follows
+            out.append(items[i].rstrip("/"))
+            i += 1
+    return sorted(set(out))
+
+
+def clean_at(commit, paths):
+    """The PATHS (repository-relative files or directories) that this
+    checkout has as they are at COMMIT, which must still be its HEAD: each
+    is in COMMIT, and git status shows nothing under it (modified, staged,
+    untracked or ignored). Only these are linked at the revision
+    (results.json `verified`, and each row's build `verified`); none if
+    git cannot say."""
+    paths = sorted({p for p in paths if isinstance(p, str) and p and "\n" not in p})
+    if not commit or not paths:
+        return set()
+    head = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
+    changed = changed_paths(paths)
+    if head.returncode != 0 or head.stdout.strip() != commit or changed is None:
+        return set()
+    r = subprocess.run(["git", "-C", REPO, "cat-file", "--batch-check"], capture_output=True, text=True,
+                       input="".join(f"{commit}:{p}\n" for p in paths))
+    lines = r.stdout.splitlines()
+    if r.returncode != 0 or len(lines) != len(paths):
+        return set()
+    return {p for p, line in zip(paths, lines)
+            if len(line.split()) == 3 and line.split()[1] in ("blob", "tree")
+            and not any(m == p or m.startswith(p + "/") for m in changed)}
+
+
+def repo_paths(x):
+    """Every repository path ({"repo": P}) in the build description X."""
+    if isinstance(x, dict):
+        return ([x["repo"]] if isinstance(x.get("repo"), str) else []) + [p for v in x.values() for p in repo_paths(v)]
+    if isinstance(x, list):
+        return [p for v in x for p in repo_paths(v)]
+    return []
+
+
+def input_fingerprints(br):
+    """bench/run.py's input fingerprints (the manifest's sha256 and each
+    REPO_INPUTS file's), with None for a file that cannot be read: a
+    missing benchmark input does not stop a collection of other rows."""
+    def fp(path):
+        try:
+            return br.sha256_file(path)
+        except OSError:
+            return None
+    return dict(manifest_sha256=fp(br.manifest_path()),
+                repo={p: fp(os.path.join(REPO, p)) for p in br.REPO_INPUTS})
+
+
+def method_paths(br, programs_file):
+    """The repository files and directories the pages link for every row:
+    the collector, its configuration, the protocol's runner, document,
+    expected values and workload inputs, and the index's directories."""
+    out = ["scripts/tracker/collect.py", "bench/run.py", "docs/BENCHMARKS.md", "bench/expected.tsv",
+           "bench/embench", "bench/lua", "scripts/tracker/classics"] + list(br.REPO_INPUTS)
+    out += [programs_file] if programs_file else []
+    for w in br.WORKLOADS + [br.target_mode(w) for w in br.WORKLOADS]:
+        out += [rel for root, rel in list(w.get("srcs", [])) + list(w.get("incs", [])) if root == "repo"]
+        out += [x[1] for x in w.get("args", []) if not isinstance(x, str) and x[0] == "repo"]
+    return out
+
+
+def workload_table(br):
+    """bench/run.py's WORKLOADS as JSON: each workload's smoke-mode and
+    target-mode build and run, with their build ids and recorded args."""
+    def recipe(w):
+        keep = ("srcs", "incs", "defs", "libs", "flags_str", "args", "reference", "validate")
+        return dict({k: w[k] for k in keep if k in w}, build_id=br.build_id(w), recorded_args=br.recorded_args(w))
+    return {w["name"]: dict(smoke=recipe(w), target=recipe(br.target_mode(w))) for w in br.WORKLOADS}
+
+
 def run_verdict(ref, got):
     """How the run GOT ((status, stdout)) compares with gcc's REF (None if
     gcc's run did not complete): a timeout is never agreement."""
@@ -1160,6 +1350,27 @@ def _collect(argv):
                     help="testing only: do not run bench/fetch.sh --verify-only")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    if a.run_reps < 0:
+        ap.error("--run-reps must be 0 or more")
+    # The configuration and the protocol's runner, checked before they are
+    # read (clean_at); a path that fails here is not linked even if it is
+    # clean by the end. An empty BENCH_MANIFEST is the default, as
+    # bench/fetch.sh takes it. Any other is resolved once (symlinks before
+    # "..", as the filesystem does), so the manifest that is parsed and
+    # hashed is the one bench/fetch.sh verifies against.
+    if os.environ.get("BENCH_MANIFEST") == "":
+        del os.environ["BENCH_MANIFEST"]
+    elif os.path.exists(os.environ.get("BENCH_MANIFEST", "")):  # (a path the kernel refuses stays refused)
+        os.environ["BENCH_MANIFEST"] = os.path.realpath(os.environ["BENCH_MANIFEST"])
+    git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
+    commit = git.stdout.strip() if git.returncode == 0 else None
+    # The configuration's path in this repository, or None (a --programs
+    # file elsewhere, which the pages cannot link).
+    pf = os.path.realpath(a.programs)
+    programs_file = (os.path.relpath(pf, os.path.realpath(REPO))
+                     if pf.startswith(os.path.realpath(REPO) + os.sep) else None)
+    config = {"scripts/tracker/collect.py", "bench/run.py"} | ({programs_file} if programs_file else set())
+    unchecked = config - clean_at(commit, config)
     levels = [x for x in a.levels.split(",") if x]
     for lv in levels:
         if lv not in LEVELS:
@@ -1175,7 +1386,8 @@ def _collect(argv):
     # compilers, so each level is the level its results are shown under.
     for v in br.UNSET_ENV:
         os.environ.pop(v, None)
-    specs = tomlsubset.load(a.programs)["program"]
+    # The file checked and published (its real path), not a symlink to it.
+    specs = tomlsubset.load(pf)["program"]
     # A row's name names its build directories and its page (p/NAME.html):
     # lower-case letters, digits and dashes, one row each.
     seen = set()
@@ -1193,9 +1405,18 @@ def _collect(argv):
             ap.error(f"unknown programs: {', '.join(sorted(unknown))}")
         specs = [s for s in specs if s["name"] in names]
     progs = [Program(s, br, cache) for s in specs]
-    manifest = parse_manifest(os.path.join(REPO, "tests", "MANIFEST"))
+    # The manifest the inputs are verified against and fingerprinted (its
+    # fingerprint now, before it is read, checked again after the checks).
+    manifest_sha = input_fingerprints(br)["manifest_sha256"]
+    try:
+        manifest = parse_manifest(br.manifest_path())
+    except (OSError, UnicodeDecodeError):
+        # A repository-only collection does not need it; one with cached
+        # inputs fails their verification instead.
+        manifest = {}
     records = sorted({p.record for p in progs if p.record != "repo"})
-    if records and not a.no_verify:
+    verifying = bool(records) and not a.no_verify
+    if verifying:
         v = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records)
         if v.returncode != 0:
             print("collect: the cached inputs do not verify; run bench/fetch.sh " + " ".join(records),
@@ -1237,11 +1458,32 @@ def _collect(argv):
         else:
             compilers["clang"]["flags"] = flags
 
-    git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
+    methods = method_paths(br, programs_file)
+    verified = clean_at(commit, methods) - unchecked
+    fingerprints = input_fingerprints(br)
+    if verifying and fingerprints["manifest_sha256"] != manifest_sha:
+        print("collect: the manifest changed while the cached inputs were verified against it", file=sys.stderr)
+        return 1
     out = dict(schema=SCHEMA,
                date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-               commit=git.stdout.strip() if git.returncode == 0 else None,
-               levels=levels, diag_level=DIAG_LEVEL, reps=a.reps,
+               commit=commit,
+               levels=levels, diag_level=DIAG_LEVEL, reps=a.reps, run_reps=a.run_reps,
+               programs_file=programs_file,
+               # Whether bench/fetch.sh checked the rows' cached inputs
+               # against the manifest's checksums before the builds (false
+               # with --no-verify, or with no record row to check).
+               inputs_checked=verifying,
+               # The benchmark protocol's input fingerprints at this
+               # revision: a results file with the same ones measured the
+               # files this revision has (generate.py links them).
+               inputs=fingerprints,
+               # Of the paths the pages link for every row, those the
+               # checkout had as at `commit` at the start and the end of
+               # the collection (clean_at); each row's build has its own.
+               verified=[],
+               # bench/run.py's workload table at this revision, which
+               # the program pages describe the protocol runs by.
+               workloads=workload_table(br), repo_inputs=list(br.REPO_INPUTS),
                compilers={k: {kk: vv for kk, vv in v.items() if kk != "path"} for k, v in compilers.items()},
                host=dict(machine=platform.machine(), kernel=platform.release(),
                          os=os_name(), cpu_model=cpu_model()),
@@ -1265,6 +1507,11 @@ def _collect(argv):
                 out["programs"].append(entry)
                 print(f"  missing inputs; run bench/fetch.sh {prog.record}", flush=True)
                 continue
+            # The row's repository files, as at the revision before its
+            # generation step and builds and still after them (clean_at).
+            row_paths = repo_paths(prog.describe()) + ["scripts/tracker/collect.py"] \
+                + ([programs_file] if programs_file else []) + (["bench/run.py"] if prog.spec.get("bench") else [])
+            before = clean_at(commit, row_paths) - unchecked
             why = prog.generate(tmp, gcc)
             if why:
                 entry["missing"] = [f"generated inputs ({why})"]
@@ -1274,6 +1521,7 @@ def _collect(argv):
                 print(f"  generation failed: {why}", flush=True)
                 continue
             entry["units"] = [display_path(s, prog.roots) for s in prog.srcs]
+            entry["build"] = prog.describe()
             ref_out = None
             order = ["gcc", "clang", "lean-cc"]
             for cname in order:
@@ -1319,9 +1567,21 @@ def _collect(argv):
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
+            entry["build"]["verified"] = sorted(before & clean_at(commit, repo_paths(entry["build"]) + row_paths))
             out["programs"].append(entry)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    out["verified"] = sorted(verified & clean_at(commit, methods))
+    # The cached inputs again, after the builds (a shared cache can be
+    # refreshed by another checkout meanwhile): checked only if they still
+    # verify against the same manifest.
+    if verifying:
+        again = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records,
+                               stdout=subprocess.DEVNULL)
+        if again.returncode != 0 or input_fingerprints(br)["manifest_sha256"] != manifest_sha:
+            print("collect: the cached inputs no longer verify after the builds; published as not checked",
+                  file=sys.stderr)
+            out["inputs_checked"] = False
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1)

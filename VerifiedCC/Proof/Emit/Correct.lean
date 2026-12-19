@@ -445,11 +445,14 @@ inductive Rest (E : ECtx) (M : DataMem) :
       Open.ForeignRet E.I ra → a.base ≤ a.outSP →
       Pend E M stk ctl →
       Rest E M a ρc stk (.env sv ra :: ctl)
-/-- The pending external calls and what lies below them. -/
+/-- The pending external calls and what lies below them. A pending call's
+function may call out (`callsOut`), so its frame's bottom is the outgoing
+argument area, the environment's argument window (`Open.envBound`). -/
 inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Prop
   | nil : Pend E M [] []
   | pending {c ret is t stk ctl l k sv ra dest} :
       FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
+      callsOut c.fn = true →
       ActHomes E c (savedView sv) M → Rest E M c (callerView E c (savedView sv) M) stk ctl →
       Pend E M (.pending c ret is t :: stk) (.ext sv ra dest :: ctl)
 end

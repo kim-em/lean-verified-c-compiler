@@ -356,9 +356,9 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
     (hw : C.MInv m) (hpos : ObjPos m)
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (.bool, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
-    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp (.int .b8 false)) pa al (charRead L.target e.ty)) m ρ' m') :
+    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp (.int .b8 false)) pa al (readKind L.target e.ty)) m ρ' m') :
     CUm L a G ρ' (.op (.conv .lvalue e cf fe) ty [k]) m m' (some ⟨.int .b8 false, .temp ⟨n₁⟩⟩) := by
-  have hf : charRead L.target e.ty = false := by unfold charRead; rw [hacc]
+  have hf : readKind L.target e.ty = .plain := by unfold readKind; rw [hacc]
   rw [hf] at h
   cases h with
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
@@ -408,7 +408,7 @@ theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e t
     (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe) ty [k]))
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (charRead X.T e.ty))) []
+    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MLAt.bounds hl

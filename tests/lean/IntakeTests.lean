@@ -9,6 +9,7 @@ import LeanCFrontend.Check.Checker
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Bounds
+import VerifiedCCSpec.Frontend.Typed
 import Lean.Elab.Tactic
 
 /-! Unit tests for the first-slice intake (`VerifiedCC.Frontend.Slice`),
@@ -662,8 +663,9 @@ literal's; by `Slice.litOk`, named `.str.N` with `N` decimal, fewer than
 `2 ^ 32` code units). `prune` still
 removes the literals no kept definition designates (the literal of
 `sizeof "abc"`, an object of the elaborated unit, `Program.strings`). A
-literal whose address a static initialiser takes is refused by
-`Names.check`: its relocation names `.str.N`, no identifier. -/
+literal whose address a static initialiser takes is in the slice too:
+its relocation names `.str.N`, which `Names.check` leaves to
+`Slice.stringsOk` (`Names.isLit`). -/
 
 theorem string_unit_checked :
     (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }),
@@ -705,9 +707,26 @@ theorem string_unit_decl :
 
 #guard ids? "int f(void) { return sizeof \"abc\"; }" == some []
 #guard ids? "int f(void) { const char *p = \"hi\"; return p[0]; }" == some []
-#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some false
-#guard (elab? "const char *s = \"hi\";").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) ==
-  some ["names.symbol"]
+-- A literal's address in a static initialiser is in the slice: `Names`
+-- leaves the unit's literals' symbols (`.str.N`) to `Slice.stringsOk`.
+#guard ids? "const char *s = \"hi\";" == some []
+#guard ids? "static const char *w[] = {\"a\", \"bc\", 0}; const char *t = \"xyz\" + 1;" == some []
+#guard (elab? "const char *s = \"hi\";").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some []
+#guard (elab? "static const char *w[] = {\"a\", \"bc\", 0}; const char *t = \"xyz\" + 1;").map
+  (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some []
+-- Only the exact symbols of the unit's literals: in a unit with a
+-- literal, an object named `.str.9` is still refused, with its reference.
+#guard (elab? "int y __asm__(\".str.9\"); int *p = &y; const char *s = \"hi\";").map
+  (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some ["names.symbol", "names.symbol"]
+-- Only the unit's literals are left out: an object named `.str.0` is
+-- still refused, as a definition and as an initialiser's name.
+#guard (elab? "int y __asm__(\".str.0\"); int *p = &y;").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) ==
+  some ["names.symbol", "names.symbol"]
+-- A literal the frontend renames past such a name (`.str.0.1`) is
+-- refused by the strings slice (`Slice.litName`), not admitted.
+#guard ids? "int y(void) __asm__(\".str.0\"); const char *s = \"hi\";" == some ["slice.string"]
+#guard (elab? "int y(void) __asm__(\".str.0\"); const char *s = \"hi\";").map
+  (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some []
 #guard (intake? "int f(void) { return sizeof \"abc\"; }").map (·.1) == some []
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
   "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
@@ -1399,6 +1418,15 @@ theorem names_init_rejected :
     namesOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "__vcc_x" 0] })]
       #[]) = ["names.symbol"] := by
   decide +kernel
+-- A string literal's address in a static initialiser: the unit's
+-- literal's symbol (`.str.0`) is left to `Slice.stringsOk`
+-- (`Names.isLit`); the same name with no such literal is checked.
+theorem names_init_lit :
+    namesOf { unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr ".str.0" 0] })] #[] with
+      strings := #[{ symbol := ".str.0", elem := .char, units := #[104, 0] }] } = [] ∧
+    namesOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr ".str.0" 0] })]
+      #[]) = ["names.symbol"] := by
+  decide +kernel
 -- An unused declaration is no symbol of the unit: its name is not checked.
 theorem names_unused_decl_accepted :
     namesOf (unit #[{ fnSym ".Lx" with body := none, definition := .none }, fnSym "f"]) = [] := by
@@ -1521,7 +1549,8 @@ theorem nolink_defined_accepted :
 
 Each new node, statement and flag of the frontend's AST is rejected with
 a named reason, except `sizeof` and `_Alignof` of a type, which the
-frontend folds to a constant (`C.Red.sizeofType`, `C.Red.alignofType`). -/
+frontend folds to a constant (`C.Red.sizeofType`, `C.Red.alignofType`),
+and pointer subtraction, in the slice since #706 (`ptr_diff_intake`). -/
 
 /-- The `slice.type` messages of `check`, or `none` if elaboration failed. -/
 private def sig? (src : String) : Option (List String) :=
@@ -2048,8 +2077,8 @@ theorem vla_ret_stmt_expr_rejected :
 /-- `p - q` for `Row **p, **q` (`typedef int Row[n]`; the stride is a
 pointer's, so the frontend gives the ordinary `ptrDiff`): refused for
 itself (`vmPtrDiffFixed`), as the semantics does not compare the rows'
-lengths (C17 6.5.6p3, 6.7.6.2p6); `p - q` for `int **` is the
-ordinary refusal of pointer subtraction. -/
+lengths (C17 6.5.6p3, 6.7.6.2p6); `p - q` for `int **` is an
+ordinary pointer subtraction, in the slice. -/
 def rowQ : QualType := .mk (.array intQ (.variable "n.0")) {} none
 def rowPPQ : QualType := .mk (.pointer (.mk (.pointer rowQ) {} none)) {} none
 def ppQ : QualType := .mk (.pointer ipQ) {} none
@@ -2059,7 +2088,36 @@ theorem vm_ptr_diff_fixed_rejected :
         (.mk (.int .long) {} none))])),
       idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) ppQ) (ex (.intConst 0) ppQ) 8)
         (.mk (.int .long) {} none))]))) =
-      (["slice.vla"], ["slice.expr"]) := by
+      (["slice.vla"], []) := by
+  decide +kernel
+
+/-- `Slice.check` of pointer subtraction (C17 6.5.6p9, `C.Red.ptrDiff`):
+`p - p` for `int *p`, of type `ptrdiff_t` (`long`), is in the slice. Not
+of `void *` operands (6.5.6p3; GNU's element size 1), refused at each
+operand; nor with an element size of `2 ^ 63` or more
+(`Slice.ptrDiffScaleOk`), the largest size below it being admitted.
+`Typed`'s own checks are `ptr_diff_typed`. -/
+theorem ptr_diff_intake :
+    (idsOf (check (withP #[.expr (ex (.ptrDiff pV pV 4) longQ)])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) vpQ) (ex (.intConst 0) vpQ) 1) longQ)])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63)) longQ)])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63 - 1)) longQ)]))) =
+      ([], ["slice.expr", "slice.expr"], ["slice.expr"], []) := by
+  decide +kernel
+
+/-- `Typed` takes the admitted subtraction, and only at `ptrdiff_t`
+(`long`), with a positive element size below `2 ^ 63` (`2 ^ 63 - 1`
+taken), and only of two pointer operands (an `int` on either side
+refused). -/
+theorem ptr_diff_typed :
+    (VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 4) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 4) intQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 0) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63)) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63 - 1)) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) intQ) pV 4) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV (ex (.intConst 0) intQ) 4) longQ)])) =
+      (true, false, false, false, true, false, false) := by
   decide +kernel
 
 /-- An lvalue whose value is discarded without its lvalue conversion (an
@@ -2464,27 +2522,40 @@ private def vaFn : Expr :=
 private def lQ : QualType := .mk (.int .long) {} none
 private def l0 : Expr := .mk (.intConst 0) lQ .rvalue (at_ "t.c")
 
-/-- Six arguments in all are accepted, seven are `slice.call`; a
+/-- Nine arguments in all (three on the stack) are accepted, and 22 (six
+in registers, sixteen on the stack); 23 are `slice.call`
+(`Slice.maxCallArgs`). -/
+theorem variadic_stack_args :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0, i0, l0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0)).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0)).rejections) =
+    ([], [], ["slice.call"]) := by
+  decide +kernel
+
+/-- Six arguments in all are accepted, 23 are `slice.call`
+(`variadic_stack_args`); a
 trailing `double` is `slice.type`, with floats on too, and so is a
-trailing structure (its type only is read); the same seven
+trailing structure (its type only is read); 23
 through a non-variadic type are not `checkVaArgs`' to refuse. -/
 theorem variadic_call_checked :
     (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0]).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0)).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0]).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0] true).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")]).rejections,
-      idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) #[i0, i0, i0, i0, i0, i0, i0]).rejections) =
+      idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) (Array.replicate 23 i0)).rejections) =
     ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
   decide +kernel
 
-/-- Six fixed parameters and six arguments (none trailing) are accepted;
-a seventh, trailing, is `slice.call`. -/
+/-- Six fixed parameters and six arguments (none trailing) are accepted,
+and with sixteen more, trailing; a 23rd is `slice.call`. -/
 theorem variadic_six_fixed :
     (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
         #[i0, i0, i0, i0, i0, i0]).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
-        #[i0, i0, i0, i0, i0, i0, i0]).rejections) = ([], ["slice.call"]) := by
+        (Array.replicate 22 i0)).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
   decide +kernel
 
 /-- With floats on, a floating *named* argument of a variadic call is not
@@ -2496,10 +2567,10 @@ theorem variadic_named_double :
     ([], ["slice.type"]) := by
   decide +kernel
 
-/-- Seven arguments with a trailing `double` (floats on) get both
+/-- 23 arguments with a trailing `double` (floats on) get both
 refusals, the count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :
-    idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, d0] true).rejections =
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push d0) true).rejections =
       ["slice.call", "slice.type"] := by
   decide +kernel
 

@@ -414,27 +414,42 @@ theorem global_align_cases :
       unitChecks { alignUnit with globals := [{ name := { name := "x" }, size := 12, align := 12, readOnly := false, init := some #[] }] } [] = false := by
   decide +kernel
 
-/-! Every call passes at most six arguments and every declaration has at
-most six parameters (`callArgsOk`, lane E6): seven are refused, directly
-or indirectly, although the asm library's checker accepts the program. -/
+/-! Every call passes at most 22 arguments (`callArgsOk`, `maxArgs`: six
+in registers, sixteen on the stack) and every declaration has at most
+six parameters (`unitChecks`'s declaration check; lane E6): 23
+arguments, or a declaration of seven parameters, are refused, directly
+or indirectly, although the asm library's checker accepts the
+program. -/
 def argsN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b32, true, v 0, false⟩
 def declN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
   { name := { name := "ext7" }, sig := { params := List.replicate n .cint, ret := none }, variadic := false }
+def vdeclN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl := { declN n with variadic := true }
 
 #guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) spillAll).toOption.isSome
-#guard (emitUnit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 7]) spillAll).asm.check.isEmpty
+#guard (emitUnit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 23) none] [vdeclN 1]) spillAll).asm.check.isEmpty
 #guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 6]) spillAll).toOption.isNone
-#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 7) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 9) none] [vdeclN 1]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 22) none] [vdeclN 1]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 23) none] [vdeclN 1]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 23) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) none]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 6) none]) spillAll).toOption.isSome
+-- at the new count bound, the SSE guards still refuse: an SSE argument
+-- (the last, on the stack), and an SSE result, used or discarded
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 21 ++ [⟨.b64, true, v 0, true⟩]) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, some (v 0)))]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, none))]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, false, none))]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [] [declN 7]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [] [declN 6]) spillAll).toOption.isSome
 
-/-- Seven arguments to a call, direct or indirect, or a declaration of
-seven parameters fail emission's checks; six pass (named, for the
-mutation check). -/
+/-- 23 arguments to a call, direct or indirect, or a declaration of
+seven parameters fail emission's checks; 22 pass, as do six. -/
 theorem seven_args_unchecked :
-    unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 6]) [] = false ∧
-      unitChecks (badUnit .b32 [.callInd (v 0) (argsN 7) none]) [] = false ∧
+    unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 23) none] [vdeclN 1]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 22) none] [vdeclN 1]) [] = true ∧
+      unitChecks (badUnit .b32 [.callInd (v 0) (argsN 23) none]) [] = false ∧
+      unitChecks (badUnit .b32 [.callInd (v 0) (argsN 22) none]) [] = true ∧
       unitChecks (badUnit .b32 [.callInd (v 0) (argsN 6) none]) [] = true ∧
       unitChecks (badUnit .b32 [] [declN 7]) [] = false ∧
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) [] = true := by
@@ -485,6 +500,41 @@ theorem variadic_declSigOK :
       ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint, .cint], ret := some .cint } ∧
       VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint], ret := some .cint } := by
   unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
+
+/-- `Lc.DeclSigOK` compares a variadic declaration's marks of pointers to
+functions too (`Sig.fnParams`, `Sig.fnRet`): `FP pick(FP, ...)` agrees
+with a call that has its marks and trailing arguments, not with one of
+`int *pick(int *, ...)` (C17 6.7.6.3p15), at either the result or the
+named parameter. Only the named parameters' marks are compared, so a
+call that omits a trailing argument's (unmarked) agrees too, and so does
+one passing a pointer to a function through `...` (C17 6.5.2.2p7). -/
+theorem variadic_declSigOK_marks :
+    let d : VerifiedCC.IR.Lc.FuncDecl :=
+      { name := { name := "pick" }, variadic := true,
+        sig := { params := [.ptr], ret := some .ptr, fnParams := [true], fnRet := true } }
+    VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true, false], fnRet := true } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true, false], fnRet := false } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [false, false], fnRet := true } ∧
+      VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true], fnRet := true } ∧
+      VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, true], fnRet := true } := by
+  intro d; unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
+
+/-- The marks compare literally at the declaration's parameters: a
+declaration that omits them (`fnParams := []`, every parameter unmarked)
+agrees with a call that omits them, and with no call that marks its
+named parameter, nor with one that writes its `false` out. -/
+theorem variadic_declSigOK_omitted :
+    let d : VerifiedCC.IR.Lc.FuncDecl :=
+      { name := { name := "pick" }, variadic := true, sig := { params := [.ptr], ret := some .ptr } }
+    VerifiedCC.IR.Lc.DeclSigOK d { params := [.ptr, .cint], ret := some .ptr } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d { params := [.ptr], ret := some .ptr, fnParams := [true] } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d { params := [.ptr], ret := some .ptr, fnParams := [false] } := by
+  intro d; unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
 
 /-! `Emit.symName` (5fc22a0): a symbol of internal linkage has a name only
 if its unit defines the label `tag.name`; an internal object the unit

@@ -47,12 +47,27 @@ namespace VerifiedCC.IR
 
 open VerifiedCC.C
 
-/-- The read of a `load` (`Instr.load`): a character read
-(`Mem.LoadV`, which may pick an indeterminate (currently `.undef`) byte, `Mem.LoadChar`) when
-flagged, `Mem.Load` otherwise. -/
-def LoadAt : Bool → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
-  | true => Mem.LoadV
-  | false => Mem.Load
+/-- The chunk of a read of a pointer to a function at chunk `c`
+(`LoadAt`): `Chunk.fnPtr` for the pointer chunk, `c` otherwise. -/
+def fnChunk : Chunk → Chunk
+  | .ptr => .fnPtr
+  | c => c
+
+/-- The read of a `load` (`Instr.load`) at chunk `c`, the chunk of its IR
+type: a character read (`Mem.LoadV`, which may pick an indeterminate
+(currently `.undef`) byte, `Mem.LoadChar`) for `char`, `Mem.Load` for
+`plain`, and for `fnPtr` a `Mem.Load` at `fnChunk c`: at the IR type
+`ptr` (`Chunk.ptr`) that is C's chunk of a pointer to a function type
+(`Chunk.fnPtr`, as `C.chunkOf` gives it), so its bytes are read as C
+reads them: a whole pointer's bytes as that pointer
+(`Mem.Decode.fnWhole`); other bytes that spell an integer once their
+fragments are revealed as the function exposed at that address if there
+is one, else the bare address (`Mem.Decode.fnInts`); and bytes that
+still spell none as `.mixed` (`Mem.Decode.fnIndet`). -/
+def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
+  | .char => Mem.LoadV
+  | .plain => Mem.Load
+  | .fnPtr => fun m c => Mem.Load m (fnChunk c)
 
 /-- One step of an instruction other than a call, in context `X`, with
 temporaries `ρ` and memory `m`: the temporaries and the memory after

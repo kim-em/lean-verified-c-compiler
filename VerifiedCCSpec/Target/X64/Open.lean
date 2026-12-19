@@ -103,7 +103,11 @@ touch no memory: they put what the process observably does into the
 trace. Besides its listed operations, while it has control the
 environment may (`Scribble`):
 
-* change any byte of the free stack below the bound (as in `X64.EnvMem`);
+* change any byte of the free stack below the bound (as in `X64.EnvMem`)
+  and, while a call out is pending, of the stack bytes above its return
+  slot up to `envBound`, its argument window: at most `argWindow` (128)
+  bytes, fewer when the stack's top is nearer (the callee owns its stack
+  arguments, psABI §3.2.3);
 * change, map or unmap any byte that is *private* to it (`Private`): below
   `2 ^ 47` (the canonical lower half, `X64.Canonical`, which is also the
   bound of the C semantics' placements, `C.Mem.addrBound`), outside the code, the guard and the stack, outside the bytes
@@ -348,7 +352,9 @@ def Private (I : Image) (heap : Heap) (a : Nat) : Prop :=
     ¬ InRanges I.visible a ∧ ¬ InRanges heap a
 
 /-- What the environment may do to memory unlisted while it has control:
-bytes of the free stack `[stackLo, bound)` may hold anything (staying
+bytes of the stack below `bound` (`[stackLo, bound)`: the steps pass
+`envBound`, the free stack and a pending call out's argument window) may
+hold anything (staying
 mapped or unmapped as they were); private bytes may hold anything, and be
 mapped or unmapped; every other byte is unchanged. -/
 def Scribble (I : Image) (heap : Heap) (bound : Nat) (m m' : DataMem) : Prop :=
@@ -387,8 +393,9 @@ inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap
   | output {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.output fd v :: ops) m' h'
   | input {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.input fd v :: ops) m' h'
 
-/-- Memory after the environment had control, with free stack below
-`bound`: its unlisted changes (`Scribble`), its listed operations in order
+/-- Memory after the environment had control, changing the stack below
+`bound` (the steps pass `envBound`: the free stack and a pending call
+out's argument window): its unlisted changes (`Scribble`), its listed operations in order
 (`Ops`), and its unlisted changes again, private to it as the operations
 left its allocations. -/
 def EnvMem (I : Image) (bound : Nat) (m : DataMem) (h : Heap) (ops : List EnvOp) (m' : DataMem) (h' : Heap) :
@@ -401,6 +408,32 @@ end of the pending call's return slot, or the top of the stack (as
 `X64.bound`). -/
 def bound (I : Image) : List Ctl → Nat
   | .ext sv _ _ :: _ => sv.rsp.toNat + 8
+  | _ => I.base.top
+
+/-- The capacity of the argument window, the bytes above a call out's
+return slot that the environment may change, unlisted, while the call
+is pending (up to `envBound`, which also stops at the top of the stack): the callee owns its stack
+arguments (psABI §3.2.3: a conforming callee may overwrite its
+stack-argument area `[rsp + 8, rsp + 8 + stackSize)`), and the target,
+which has no signatures, does not know `stackSize`. So it lets the
+environment change a fixed window of 128 bytes above the slot, at least
+the area of every call the compiler makes (at most 16 stack arguments,
+`Slice.maxCallArgs`), and the compiled code keeps nothing there across a
+call out (docs/design/ABI-MATCH.md §4). -/
+def argWindow : Nat := 128
+
+/-- The end of the stack bytes the environment may change, unlisted,
+while it has control (`Scribble`'s stack interval; private bytes are
+apart): the pending call out's return slot and its
+argument window (`argWindow`), but never beyond the top of the stack (a
+call whose return slot ends near the top, such as the exit processing
+after `main` returns, `exitCtl`, has a shorter window: the bytes at and
+above the top are not the stack's, and may be objects the units see); or
+the top of the stack. `bound`, the end of the free stack where the
+environment may place a call in's return slot, stays at the return
+slot's end. -/
+def envBound (I : Image) : List Ctl → Nat
+  | .ext sv _ _ :: _ => min (sv.rsp.toNat + 8 + argWindow) I.base.top
   | _ => I.base.top
 
 /-- The address `a` is the environment's code outside the image
@@ -519,9 +552,11 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
   at the call, with the callee-saved registers preserved, `rsp` just
   above the return slot and the direction flag clear (as
   `X64.Step.extRet`). The `%xmm` registers, all caller-saved (psABI
-  §3.2.1), and every other register not in `Saved` hold anything. -/
+  §3.2.1), and every other register not in `Saved` hold anything. The
+  environment may have changed the free stack and the call's argument
+  window (`envBound`). -/
   | extRet {s sv ra dest ctl h ops m' h' d'} :
-      EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →
+      EnvMem I (envBound I (.ext sv ra dest :: ctl)) s.data.dmem h ops m' h' →
       d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } → d'.regs.rsp = sv.rsp + 8 → d'.df = false →
       Step I (.wait s (.ext sv ra dest :: ctl) h) (some (.extRet d' ops))
         (.run ⟨d', Int64.ofBitVec ra⟩ ctl h')
@@ -535,7 +570,7 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
   may call, and its arguments, is the C semantics' (`C.CallInTarget`)
   and `Abi.AbiMatch`'s. -/
   | callIn {s ctl h pc ops m' h' d' ra} : OurCode I pc →
-      EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+      EnvMem I (envBound I ctl) s.data.dmem h ops m' h' →
       (d'.regs.rsp.toNat + 8) % 16 = 0 → I.base.stackLo ≤ d'.regs.rsp.toNat →
       d'.regs.rsp.toNat + 8 ≤ bound I ctl →
       ForeignRet I ra → load64 m' d'.regs.rsp.toNat = some ra →
@@ -550,16 +585,17 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
       Step I (.run s (.env sv ra :: ctl) h) (some (.retOut s.data)) (.wait s ctl h)
   /-- The environment ends the process with `exit(status)`, after its
   memory operations and output. -/
-  | exit {s ctl h st ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+  | exit {s ctl h st ops m' h'} : EnvMem I (envBound I ctl) s.data.dmem h ops m' h' →
       Step I (.wait s ctl h) (some (.exit st ops)) .halted
   /-- The environment ends the process abnormally (`abort`), after its
   memory operations and output. -/
-  | abort {s ctl h ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+  | abort {s ctl h ops m' h'} : EnvMem I (envBound I ctl) s.data.dmem h ops m' h' →
       Step I (.wait s ctl h) (some (.abort ops)) .halted
   /-- During an external call, the environment makes memory operations
   and observable I/O and keeps control: the call stays pending, and the
-  memory is as they leave it. -/
-  | envStep {s sv ra dest ctl h ops m' h'} : EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →
+  memory is as they leave it (with the free stack and the call's argument
+  window changed as `envBound` allows). -/
+  | envStep {s sv ra dest ctl h ops m' h'} : EnvMem I (envBound I (.ext sv ra dest :: ctl)) s.data.dmem h ops m' h' →
       Step I (.wait s (.ext sv ra dest :: ctl) h) (some (.envStep ops))
         (.wait { s with data := { s.data with dmem := m' } } (.ext sv ra dest :: ctl) h')
   /-- During an external call, the environment computes without
@@ -899,8 +935,12 @@ the call never returns (`Dest.noReturn`). `sv` is as at the return of
 synthetic call, `rsp - 8` (where a `call exit` would have pushed its
 return address), as the pending frame of every call out records it
 (`Step.callOut`), so the free stack during `exit` (`bound`: `sv.rsp + 8`)
-ends at the startup code's `rsp`, and exit processing cannot change the
-startup code's live stack at and above it (PR 21's sixth review). The
+ends at the startup code's `rsp`, and exit processing can change the
+startup code's stack at and above it only in the argument window, up to
+`envBound`: `min (rsp + argWindow) top`, empty when that `rsp` is the
+top, as during every call out (PR 21's sixth review; the startup code's
+own stack, which holds nothing of our units once `main` has returned).
+The
 startup code's `rsp` is at least `stackLo + 8` (`Step.callIn`), so
 `rsp - 8` does not wrap. -/
 def exitCtl (s : MachineState) : Ctl := .ext { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 .noReturn

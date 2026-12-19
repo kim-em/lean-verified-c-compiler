@@ -50,8 +50,6 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
   obtain ⟨b, hb, h⟩ := bind_ok h
   cases h
   have hsig' := liftOpt_ok hsig
-  split at hsig'
-  · cases hsig'
   refine ⟨rfl, hsig', hs, hp, ?_⟩
   unfold run at hb
   cases hr : (stmt (funcCtx T P body) body.body fl).run {} with
@@ -60,17 +58,5 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
     have hr' := hr
     rw [funcCtx] at hr; simp only [funcVars] at hr; rw [hr] at hb; cases hb
     exact ⟨_, lowS_setPaths _ (stmt_inv _ _ _ _ _ hr').1⟩
-
-/-- A function `func` lowers returns no pointer to a function. -/
-theorem func_retFnPtr {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P f body fl = .ok fn) : retFnPtr f.type.ret = false := by
-  unfold func at h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨_, hsig, -⟩ := bind_ok h
-  have hsig' := liftOpt_ok hsig
-  cases hr : retFnPtr f.type.ret
-  · rfl
-  · rw [hr] at hsig'; cases hsig'
 
 end VerifiedCC.Proof.Lower

@@ -115,7 +115,8 @@ docs/design/SLICES.md).
   type, signed or unsigned, of 32 or 64 bits (all arithmetic,
   bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
   comparison, pointer plus or minus an integer (scaled by the element
-  size), `&&`, `||`, `?:`, the
+  size), pointer subtraction (C17 6.5.6p9, of type `ptrdiff_t`),
+  `&&`, `||`, `?:`, the
   comma operator (its left operand an rvalue, as an expression statement
   and a `for` loop's third clause are: `checkDiscarded`), `*` and `&`, simple and compound
   assignment (converting as C17 6.5.16.2p3 does, `compoundConvOk`), `++` and
@@ -131,12 +132,15 @@ docs/design/SLICES.md).
   `__builtin_add_overflow`, `__builtin_sub_overflow` and
   `__builtin_mul_overflow`.
   Not: an assignment or lvalue conversion of a structure or union (a
-  copy), floating or compound literals, bit-fields, pointer
-  subtraction (its type is `ptrdiff_t`), a pointer-to-integer conversion
-  retained in a static initializer (`checkStaticInit`; the conversions
-  between pointers and integers are in since #440 PR 3b, `ptrToIntConv`,
-  `intToPtrConv`),
-  arithmetic on `void *` (`checkNoVoidArith`, a GNU extension),
+  copy), floating or compound literals, bit-fields, a pointer-to-integer
+  conversion retained in a static initializer (`checkStaticInit`; the
+  conversions between pointers and integers are in since #440 PR 3b,
+  `ptrToIntConv`, `intToPtrConv`),
+  arithmetic on `void *` and subtraction of `void *` operands
+  (`checkNoVoidArith`, a GNU extension), pointer subtraction of an
+  element size of `2 ^ 63` or more (`ptrDiffScaleOk`), pointer
+  arithmetic or subtraction on a pointer whose immediate pointee is a
+  structure or union outside the slice's layouts (`checkPtrComp`),
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), the other
   builtins, `va_arg`, statement expressions, complex constants,
@@ -790,8 +794,8 @@ def ExprNode.readsNothing : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType .. => true
   | .conv k e _ _ => k != .lvalue && k != .pointerToInt && k != .intToPointer && Expr.readsNothing e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
-  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
-    Expr.readsNothing a && Expr.readsNothing b
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b => Expr.readsNothing a && Expr.readsNothing b
   | .cond c a b => Expr.readsNothing c && Expr.readsNothing a && Expr.readsNothing b
   -- The byte swap and the bit counts compute on their operand alone.
   | .builtin (.bswap _) args _ _ | .builtin (.clz _) args _ _ | .builtin (.ctz _) args _ _
@@ -928,7 +932,7 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin .complex .. => some ("slice.complex", "__builtin_complex is outside the slice")
   | n@(.ptrDiff _ _ _) => if ExprNode.vmPtrDiffFixed n then
       some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
-    else some ("slice.expr", "pointer subtraction (of type ptrdiff_t) is outside the slice")
+    else none
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
   | .builtin .vaStart .. | .builtin .vaEnd .. | .builtin .vaCopy .. =>
     some ("slice.expr", "the varargs builtins are outside the slice")
@@ -996,8 +1000,18 @@ def checkDiscarded (e : Expr) : Result :=
   | _ => reject "slice.discarded-lvalue" e.loc
       "an lvalue whose value is discarded, without its lvalue conversion, is outside the slice"
 
+/-- The element size of a pointer subtraction is below `2 ^ 63`: the
+condition selection's correctness asks of every `ptrDiff` instruction
+(`Select.scaleOkB`, a scale that is positive and below `2 ^ 63`). The frontend's `WellTyped` gives only a positive size, and
+`Bounds` bounds objects, not pointee types. No object of a larger
+element type fits in the x86-64 Linux address space, and the frontend's
+declarators already refuse such types (C17 6.5.6p9 itself bounds only
+the result, not the element size).
+The bound is a stated intake fact all the same (`Typed.node'`). -/
+def ptrDiffScaleOk (sz : Nat) : Bool := decide (sz < 2 ^ 63)
+
 /-- The pointer operand of pointer arithmetic (`p + i`, `p - i`, `p += i`,
-`++p`) does not have type `void *`: C17 6.5.6p2 (`p + i`), p3 (`p - i`),
+`++p`), and each operand of a pointer subtraction (`p - q`), does not have type `void *`: C17 6.5.6p2 (`p + i`), p3 (`p - i`, `p - q`),
 6.5.16.2p1 (`p += i`) and 6.5.3.1p2 (`++p`, as `p += 1`) ask a pointer to
 a complete object type, and GCC's arithmetic on `void *` (as on `char *`, GCC's
 manual, *Pointer Arith*) is an extension the slice refuses. -/
@@ -1435,6 +1449,15 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
       reject "slice.expr" loc "a comparison outside integer, floating and pointer comparison") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
   | .ptrAdd p i _ _, fl => checkNoVoidArith loc p ++ checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
+  -- Pointer subtraction (`C.Red.ptrDiff`, C17 6.5.6p9). Not of `void *`
+  -- operands: a constraint violation (6.5.6p3 asks pointers to complete
+  -- object types), which GNU C defines with an element size of 1. Not
+  -- with an element size of `2 ^ 63` or more (`ptrDiffScaleOk`).
+  | .ptrDiff a b sz, fl =>
+    checkNoVoidArith loc a ++ checkNoVoidArith loc b ++
+      (if ptrDiffScaleOk sz then ok else
+        reject "slice.expr" loc "a pointer subtraction whose element size is 2^63 bytes or more is outside the slice") ++
+      checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   | .comma a b, fl =>
     checkDiscarded a ++ checkExpr a (discarded := true) (floats := fl) ++ checkExpr b (floats := fl)
   | .logAnd a b, fl | .logOr a b, fl | .assign a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
@@ -1498,7 +1521,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .builtin b args _ _, fl => checkBuiltinTy loc b args ty ++ checkArgs args fl
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`; a floating constant
   -- with `floats` is checked there).
-  | .floatConst _, _ | .complexConst .., _ | .vlaSizeof .., _ | .ptrDiff _ _ _, _
+  | .floatConst _, _ | .complexConst .., _ | .vlaSizeof .., _
   | .vmPtrAdd .., _ | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _ | .atomicStore .., _
   | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _ | .atomicFence _, _
@@ -1513,16 +1536,17 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
 
-/-- The most arguments a call passes: all of them in the six integer
-argument registers (psABI §3.2.3; the emitter has no stack arguments
-yet). `Bounds` bounds by it the parameters of the unit's definitions,
-of the declarations it uses and of its calls' function types
-(`Bounds.maxParams`); a call of a variadic function, which
-can pass more than its type's parameters (or only them, C17 6.5.2.2p7),
-is bounded by it here (`checkVaArgs`, `Typed.callArity`), as a total
+/-- The most arguments a call passes: six in the integer argument
+registers and up to sixteen more on the stack, in the caller's 128-byte
+outgoing argument area (psABI §3.2.3; `Open.argWindow`, `Frame.outArea`).
+Only a call of a variadic function, which can pass more than its type's
+parameters (or only them, C17 6.5.2.2p7), passes more than six: it is
+bounded by this here (`checkVaArgs`, `Typed.callArity`), as a total
 count, though with the floats flag a floating fixed parameter would go
-in a vector register. -/
-def maxCallArgs : Nat := 6
+in a vector register. `Bounds` bounds the parameters of the unit's
+definitions, of the declarations it uses and of its calls' function
+types by six (`Bounds.maxParams`). -/
+def maxCallArgs : Nat := 22
 
 /-- The trailing arguments of a call through a variadic function type
 `fty` (those past its named parameters, `Slice.callType`): each has a
@@ -1535,7 +1559,7 @@ def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Exp
   if fty.variadic then
     (if args.size ≤ maxCallArgs then ok else
       reject "slice.call" loc
-        s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}, all in registers") ++
+        s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}") ++
     (args.toList.drop fty.params.length).foldl
       (fun acc a => acc ++ checkTy loc s!"a variadic argument of '{name}'" a.ty) ok
   else ok
@@ -3832,8 +3856,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- definitions designate, so it removes those the frontend recorded
   -- unreferenced, of a folded `sizeof "abc"` or of brace elision. For a
   -- literal as an expression see `checkExpr` and `InSlice.strings`; one
-  -- whose address a static initialiser takes is refused by
-  -- `Names.check` (`names.symbol`). An array
+  -- whose address a static initialiser takes is checked here too, its
+  -- symbol left out of `Names.check` (`Names.isLit`). An array
   -- initialised from one references no literal object (`prune` removes
   -- any entry left unreferenced): automatic, it is a
   -- string step (`InitStep.string`); static, a `StaticInit.string` with

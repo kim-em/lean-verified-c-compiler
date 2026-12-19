@@ -129,25 +129,6 @@ theorem void_of_isVoidTy {r : QualType} (h : Slice.isVoidTy r = true) : r.ty = .
 theorem slice_ne_void {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) : q.ty ≠ .void := by
   intro hv; rw [slice_none_of_void hv] at h; cases h
 
-/-- Two function types with the same lowered parameters and result types
-of the same lowered type (or both `void`) have the same signature. -/
-theorem sigOf?_congr {T : Target} {f g : FunType}
-    (hp : f.params.mapM (fun q => styOf? T q.ty) = g.params.mapM (fun q => styOf? T q.ty))
-    (hr : (f.ret.ty = .void ∧ g.ret.ty = .void) ∨
-      (f.ret.ty ≠ .void ∧ g.ret.ty ≠ .void ∧ styOf? T f.ret.ty = styOf? T g.ret.ty)) :
-    sigOf? T f = sigOf? T g := by
-  unfold sigOf?
-  rw [hp]
-  cases g.params.mapM (fun q => styOf? T q.ty) with
-  | none => rfl
-  | some ps =>
-    simp only [Option.bind_eq_bind, Option.bind_some]
-    rcases hr with ⟨h₁, h₂⟩ | ⟨h₁, h₂, h₃⟩
-    · rw [h₁, h₂]
-    · split
-      · rename_i h; exact absurd h h₁
-      · rw [h₃]
-
 theorem funCompat_ret {f g : FunType} (h : C.funCompat f g = true) : C.qtCompat f.ret g.ret = true := by
   cases f; cases g; simp only [C.funCompat, Bool.and_eq_true] at h; exact h.1
 

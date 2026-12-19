@@ -179,6 +179,9 @@ structure Layout (f : Mx.Func) (a : Assignment) : Prop where
   edgeBase : (Frame.ofFunc f a).edgeBase = (Frame.ofFunc f a).spillBase + 8 * (Frame.ofFunc f a).spills
   spills : (Frame.ofFunc f a).spills = spillCount f a
   edgeEnd : (Frame.ofFunc f a).edgeBase + 8 * edgeCount f ≤ (Frame.ofFunc f a).size
+  /-- The outgoing argument area lies below the edge buffer, at the
+  frame's bottom. -/
+  outEnd : (Frame.ofFunc f a).edgeBase + 8 * edgeCount f + outAreaOf f ≤ (Frame.ofFunc f a).size
   size16 : (Frame.ofFunc f a).size % 16 = 0
   size8 : 8 ≤ (Frame.ofFunc f a).size
   saves : ∀ r o, (r, o) ∈ (Frame.ofFunc f a).saves →
@@ -187,12 +190,14 @@ structure Layout (f : Mx.Func) (a : Assignment) : Prop where
 theorem ofFunc_layout (f : Mx.Func) (a : Assignment) : Layout f a := by
   obtain ⟨Z, -, -, h3, -, -⟩ := layoutSlots_spec 8 f.slots
   have hsb := roundUp_ge (layoutSlots 8 f.slots).2 8 (by decide)
-  have hsz := roundUp_ge ((Frame.ofFunc f a).edgeBase + 8 * edgeCount f) 16 (by decide)
-  refine ⟨by unfold Frame.saveBase; omega, roundUp_mod _ _, rfl, rfl, rfl, hsz, roundUp_mod _ _, ?_, ?_⟩
+  have hsz : (Frame.ofFunc f a).edgeBase + 8 * edgeCount f + outAreaOf f ≤ (Frame.ofFunc f a).size :=
+    roundUp_ge ((Frame.ofFunc f a).edgeBase + 8 * edgeCount f + outAreaOf f) 16 (by decide)
+  refine ⟨by unfold Frame.saveBase; omega, roundUp_mod _ _, rfl, rfl, rfl, by omega, hsz, roundUp_mod _ _,
+    ?_, ?_⟩
   · have : 8 ≤ (Frame.ofFunc f a).edgeBase := by
       show 8 ≤ roundUp (layoutSlots 8 f.slots).2 8 + 8 * (usedSaved f a).length + 8 * spillCount f a
       omega
-    exact Nat.le_trans this (Nat.le_trans (Nat.le_add_right _ _) hsz)
+    omega
   · intro r o h
     simp only [Frame.ofFunc, List.mem_map] at h
     obtain ⟨⟨r', i⟩, hm, he⟩ := h

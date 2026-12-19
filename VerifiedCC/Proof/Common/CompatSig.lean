@@ -54,6 +54,26 @@ theorem mapM_styOf?_compat (T : Target) :
   | [], _ :: _, h => by simp [C.paramsCompat] at h
   | _ :: _, [], h => by cases ‹QualType› <;> simp [C.paramsCompat] at h
 
+/-- Compatible types are pointers to functions alike (`isFnPtr`). -/
+theorem isFnPtr_compat {t t' : CType} (h : C.tyCompat t t' = true) : isFnPtr t = isFnPtr t' := by
+  cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;> try rfl
+  rename_i a b
+  obtain ⟨ta, qa, wa⟩ := a
+  obtain ⟨tb, qb, wb⟩ := b
+  simp only [C.qtCompat, Bool.and_eq_true] at h
+  cases ta <;> cases tb <;> simp_all [isFnPtr, C.tyCompat]
+
+theorem map_isFnPtr_compat :
+    ∀ {ps ps' : List QualType}, C.paramsCompat ps ps' = true → fnMarks ps = fnMarks ps'
+  | [], [], _ => rfl
+  | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
+    simp only [C.paramsCompat, Bool.and_eq_true] at h
+    have := map_isFnPtr_compat h.2
+    simp only [fnMarks, List.map_cons] at this ⊢
+    exact (congrArg (· :: _) (isFnPtr_compat h.1 : isFnPtr _ = _)).trans (congrArg _ this)
+  | [], _ :: _, h => by simp [C.paramsCompat] at h
+  | _ :: _, [], h => by cases ‹QualType› <;> simp [C.paramsCompat] at h
+
 /-- **Compatible prototyped function types have the same signature.** -/
 theorem sigOf?_compat (T : Target) {f g : FunType} (h : C.funCompat f g = true) (hf : f.prototyped = true)
     (hg : g.prototyped = true) : sigOf? T f = sigOf? T g := by
@@ -65,11 +85,12 @@ theorem sigOf?_compat (T : Target) {f g : FunType} (h : C.funCompat f g = true) 
   obtain ⟨⟨-, hr⟩, -, hps⟩ := h
   have hm := mapM_styOf?_compat T hps
   simp only [sigOf?, FunType.params, FunType.ret, QualType.ty] at hm ⊢
-  rw [hm]
+  rw [hm, map_isFnPtr_compat hps]
   by_cases hv : r = .void
   · subst hv; rw [tyCompat_void_left hr]
   · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompat_void_right hr)
     have hs := styOf?_compat T hr
+    have hfr := isFnPtr_compat hr
     cases r <;> cases r' <;> simp_all [C.tyCompat]
 
 /-! ### Across units, through a relation of composite entries (`C.tyCompatIn`)
@@ -128,9 +149,33 @@ theorem styOfK?_compatIn_left {fl : Bool} (T : Target) {R : Nat → Nat → Bool
 integer types `K` of its unit's enumerated types (`styOfK?`). -/
 def sigOfK? (T : Target) (K : Nat → Option IntKind) (f : FunType) (fl : Bool := false) : Option Sig := do
   let ps ← f.params.mapM fun q => styOfK? T K q.ty fl
+  let fns := fnMarks f.params
   match f.ret.ty with
-  | .void => pure ⟨ps, none⟩
-  | t => pure ⟨ps, some (← styOfK? T K t fl)⟩
+  | .void => pure { params := ps, ret := none, fnParams := fns }
+  | t => pure { params := ps, ret := some (← styOfK? T K t fl), fnParams := fns, fnRet := isFnPtr t }
+
+/-- Compatible types are pointers to functions alike (`isFnPtr`): a
+function type is compatible only with a function type. -/
+theorem isFnPtr_compatIn {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}
+    (h : C.tyCompatIn R E t t' = true) : isFnPtr t = isFnPtr t' := by
+  cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;> try rfl
+  rename_i a b
+  obtain ⟨ta, qa, wa⟩ := a
+  obtain ⟨tb, qb, wb⟩ := b
+  simp only [C.qtCompatIn, Bool.and_eq_true] at h
+  cases ta <;> cases tb <;> simp_all [isFnPtr, C.tyCompatIn]
+
+theorem map_isFnPtr_compatIn {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+    ∀ {ps ps' : List QualType}, C.paramsCompatIn R E ps ps' = true →
+      fnMarks ps = fnMarks ps'
+  | [], [], _ => rfl
+  | .mk t _ _ :: qs, .mk t' _ _ :: qs', hc => by
+    simp only [C.paramsCompatIn, Bool.and_eq_true] at hc
+    have := map_isFnPtr_compatIn hc.2
+    simp only [fnMarks, List.map_cons] at this ⊢
+    exact (congrArg (· :: _) (isFnPtr_compatIn hc.1 : isFnPtr _ = _)).trans (congrArg _ this)
+  | [], _ :: _, hc => by simp [C.paramsCompatIn] at hc
+  | _ :: _, [], hc => by cases ‹QualType› <;> simp [C.paramsCompatIn] at hc
 
 theorem mapM_styOfK?_of_styOf? {fl : Bool} (T : Target) (K : Nat → Option IntKind) :
     ∀ {ps : List QualType} {ss : List Sty}, ps.mapM (fun q => styOf? T q.ty fl) = some ss →
@@ -192,14 +237,19 @@ theorem sigOfK?_compatIn_right {fl : Bool} (T : Target) {R : Nat → Nat → Boo
     Option.bind_eq_some_iff] at hs ⊢
   obtain ⟨ss, hss, hs⟩ := hs
   refine ⟨ss, mapM_styOfK?_compatIn_right T hps hss, ?_⟩
+  rw [← map_isFnPtr_compatIn hps]
+  generalize fnMarks ps = fns at hs ⊢
   by_cases hv : r = .void
   · subst hv; rw [tyCompatIn_void_left hr]; exact hs
   · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompatIn_void_right hr)
-    have e1 : ∀ x, (match r with | .void => (pure ⟨ss, none⟩ : Option Sig) | t => do pure ⟨ss, some (← styOf? T t fl)⟩) = some x →
-        ∃ y, styOf? T r fl = some y ∧ x = ⟨ss, some y⟩ := by
+    have e1 : ∀ x, (match r with
+        | .void => (pure { params := ss, ret := none, fnParams := fns } : Option Sig)
+        | t => do pure { params := ss, ret := some (← styOf? T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
+        ∃ y, styOf? T r fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r } := by
       intro x hx; cases r <;> first | exact absurd rfl hv | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx; obtain ⟨y, hy, rfl⟩ := hx; exact ⟨y, hy, rfl⟩)
     obtain ⟨y, hy, rfl⟩ := e1 s hs
     have hy' := styOfK?_compatIn_right T hr hy
+    have hfr := isFnPtr_compatIn hr
     cases r' <;> first | exact absurd rfl hv' | simp_all
 
 theorem sigOfK?_compatIn_left {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {f g : FunType}
@@ -215,14 +265,19 @@ theorem sigOfK?_compatIn_left {fl : Bool} (T : Target) {R : Nat → Nat → Bool
     Option.bind_eq_some_iff] at hs ⊢
   obtain ⟨ss, hss, hs⟩ := hs
   refine ⟨ss, mapM_styOfK?_compatIn_left T hps hss, ?_⟩
+  rw [← (map_isFnPtr_compatIn hps).symm]
+  generalize fnMarks ps = fns at hs ⊢
   by_cases hv : r = .void
   · subst hv; rw [tyCompatIn_void_right hr]; exact hs
   · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompatIn_void_left hr)
-    have e1 : ∀ x, (match r with | .void => (pure ⟨ss, none⟩ : Option Sig) | t => do pure ⟨ss, some (← styOf? T t fl)⟩) = some x →
-        ∃ y, styOf? T r fl = some y ∧ x = ⟨ss, some y⟩ := by
+    have e1 : ∀ x, (match r with
+        | .void => (pure { params := ss, ret := none, fnParams := fns } : Option Sig)
+        | t => do pure { params := ss, ret := some (← styOf? T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
+        ∃ y, styOf? T r fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r } := by
       intro x hx; cases r <;> first | exact absurd rfl hv | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx; obtain ⟨y, hy, rfl⟩ := hx; exact ⟨y, hy, rfl⟩)
     obtain ⟨y, hy, rfl⟩ := e1 s hs
     have hy' := styOfK?_compatIn_left T hr hy
+    have hfr := (isFnPtr_compatIn hr).symm
     cases r' <;> first | exact absurd rfl hv' | simp_all
 
 /-- Two compatible prototyped function types of the slice have the same
@@ -268,15 +323,44 @@ theorem compatTy_fun_not_variadic {L : C.Linked} {u₁ u₂ : Nat} {f g : FunTyp
   subst hf hg
   cases p <;> simp_all [C.funCompatIn]
 
+private theorem mapM_length {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ys.length = xs.length
+  | [], ys, h => by simp at h; subst h; rfl
+  | x :: xs, ys, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨_, -, zs, hzs, rfl⟩ := h
+    simp [mapM_length hzs]
+
+/-- A lowered signature has a mark for every parameter (`Sig.fnParams`). -/
+theorem sigOf?_marks_length {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
+    s.fnParams.length = s.params.length := by
+  unfold sigOf? at h
+  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  | none => rw [hm] at h; cases h
+  | some ps =>
+    rw [hm] at h
+    simp only [Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · cases h; simp [fnMarks, mapM_length hm]
+    · simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+      obtain ⟨_, -, rfl⟩ := h; simp [fnMarks, mapM_length hm]
+
 /-- **The signature of a call starts with its type's** (`Slice.callType`):
 the call's signature has the parameters of `sigOf? T fty` first (for a
-variadic `fty`, the trailing arguments after them), and its result. -/
+variadic `fty`, the trailing arguments after them), and its result,
+with their marks of pointers to functions. -/
 theorem sigOf?_callType {fl : Bool} {T : Target} {fty : FunType} {args : Array Expr} {sig : Sig}
     (h : sigOf? T (Frontend.Slice.callType fty args) fl = some sig) :
-    ∃ s, sigOf? T fty fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret := by
+    ∃ s, sigOf? T fty fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
+      s.fnParams = sig.fnParams.take s.params.length ∧ s.fnRet = sig.fnRet := by
+  suffices h' : ∃ s, sigOf? T fty fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
+      s.fnParams <+: sig.fnParams ∧ s.fnRet = sig.fnRet by
+    obtain ⟨s, hs, hp, hr, hf, hfr⟩ := h'
+    exact ⟨s, hs, hp, hr, by rw [← sigOf?_marks_length hs]; exact List.prefix_iff_eq_take.1 hf, hfr⟩
   cases hv : fty.variadic
   · rw [Frontend.Slice.callType_of_not_variadic hv] at h
-    exact ⟨sig, h, List.prefix_refl _, rfl⟩
+    exact ⟨sig, h, List.prefix_refl _, rfl, List.prefix_refl _, rfl⟩
   · obtain ⟨r, ps, v, p⟩ := fty
     simp only [FunType.variadic] at hv
     subst hv
@@ -293,20 +377,21 @@ theorem sigOf?_callType {fl : Bool} {T : Target} {fty : FunType} {args : Array E
         split at h
         · simp only [Option.some.injEq] at h
           subst h
-          exact ⟨_, rfl, List.prefix_append _ _, rfl⟩
+          exact ⟨_, rfl, List.prefix_append _ _, rfl, by simp [fnMarks], rfl⟩
         · cases h3 : styOf? T r.ty fl with
           | none => simp [h3] at h
           | some y =>
             simp only [h3, Option.bind_some, Option.some.injEq] at h ⊢
             subst h
-            exact ⟨_, rfl, List.prefix_append _ _, rfl⟩
+            exact ⟨_, rfl, List.prefix_append _ _, rfl, by simp [fnMarks], rfl⟩
 
 /-- **C's check of an external call gives `Lc`'s** (`Lc.ExtSigOK`): if the
 C call of the environment's function `sym` through the prototyped type
 `fty` is checked against the definition type `t` (`C.ExtCallOK`), then
 its signature `sig` (`sigOf? T (callType fty args)`) agrees with every
 `Lc` declaration (`Lc.DeclSigOK`: equal, or, for a variadic one, its
-result and its parameters as a prefix) of `sym` lowered from a prototyped C declaration of `sym` (the lowering's
+result and result mark, its parameters as a prefix and its marks the
+call's at those parameters) of `sym` lowered from a prototyped C declaration of `sym` (the lowering's
 fact `hd`). The declaration is compatible with `t` (`ExtDefOK`, C17
 6.2.7p2), and `t` with `fty` (`ExtTypeOK`, 6.5.2.2p9); all three are
 prototyped (`t` by `ExtDefOK`). `t` itself need not lower (`sigOf?`):
@@ -330,7 +415,7 @@ theorem extSigOK_of_extCallOK {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.
   obtain ⟨R₁, -, -, h1⟩ := hdecl x hx
   obtain ⟨R₂, -, -, h2⟩ := hcall
   simp only [C.tyCompatIn] at h1 h2
-  obtain ⟨s, hs, hpre, hret⟩ := sigOf?_callType hsig
+  obtain ⟨s, hs, hpre, hret, hfpre, hfret⟩ := sigOf?_callType hsig
   have e1 := sigOfK?_compatIn_right T h1 hxp htp hxs
   have e2 := sigOfK?_compatIn_left T h2 hp htp hs
   have hds : d.sig = s := Option.some.inj (e1.symm.trans e2)
@@ -342,6 +427,6 @@ theorem extSigOK_of_extCallOK {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.
     rw [Frontend.Slice.callType_of_not_variadic hfv, hs] at hsig
     simpa using hds.trans (Option.some.inj hsig)
   · rw [hvar, hfv]
-    exact ⟨hds ▸ hpre, hds ▸ hret⟩
+    exact ⟨hds ▸ hpre, hds ▸ hret, hds ▸ hfpre, hds ▸ hfret⟩
 
 end VerifiedCC.Proof.Common
