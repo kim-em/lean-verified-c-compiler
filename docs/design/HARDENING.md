@@ -826,7 +826,8 @@ design note before its first PR*.
   (every frame is probed).
 - **S2a. Dynamic allocations, the code.** Part of milestone 9's VLA and
   `alloca` compiler slice (its allocation sequence), after their C
-  semantics, IR and lowering; not TRUSTED. Its allocation sequence probes every page,
+  semantics, the IR, VLA lowering and the backend's allocation forms
+  (not the source `alloca` lowering of 7c-2); not TRUSTED. Its allocation sequence probes every page,
   and the slice proves the dynamic outcome itself (size and alignment
   arithmetic, exact-page boundaries, an allocation that does not fit
   reaching the witnessed guard fault, and restoration on the scope exits
@@ -853,8 +854,12 @@ design note before its first PR*.
   sequences behind an entry point `emit` does not call: S1a's landed
   `emit_stackProbed` quantifies over every successful `emit` on an
   `Mx.Unit` under an assignment satisfying `RegsOk`, below the C intake, so a dynamic restore reachable from
-  `emit` would falsify it (and S1b2's `compileObj_stackFrontier`, built from `compileObj_stackProbed`) before any C
-  source is admitted. Milestone 9's TRUSTED VLA admission PR (7b,
+  `emit` would falsify it on hand-built `Mx` before any C source is
+  admitted. S1b2's `compileObj_stackFrontier` (built from
+  `compileObj_stackProbed`) becomes false only when the intake admits a
+  dynamic form, since until then no compiled output has one. The two
+  premises thus become necessary at different points, and 7b adds both
+  together. Milestone 9's TRUSTED VLA admission PR (7b,
   docs/design/VLA.md sections 7 and 10), after S2a and S1b2, is the one
   that makes them reachable from `emit`, for every dynamic `Mx` form,
   the `alloca` ones included (`emit` takes any `Mx.Unit`), and it adds
@@ -899,7 +904,7 @@ design note before its first PR*.
   the dynamic frame's anchor, `push %rbp` (an implicit store at the new
   `%rsp`, which must be probed like any other step) and `pop %rbp`
   (an upward move), both outside today's `RspSafe`, with `pop %rsp`
-  staying outside the accepted shape; the shape tests cover both, a
+  staying outside the accepted shape; the shape tests cover both,
   the push's implicit store being the access classified. A legal
   entry's push cannot reach the guard (`B` is 16-byte aligned, the
   return word at `B - 8` is in the stack and `stackLo` is 16-byte
