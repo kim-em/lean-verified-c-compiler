@@ -12248,8 +12248,8 @@ justified*):
    read-only byte (`Open.Ops.alloc`, `alloc_not_readOnly`), and the
    source's allocation is always writable (`.object true`). Storage the
    program must not modify need not be read-only data: `strerror`'s
-   string (C17 7.24.6.2p4: the program shall not modify it, and a later
-   call can overwrite it) can be writable memory of the C library's,
+   string (C17 7.24.6.2p4: the program shall not modify it, and a
+   subsequent call to `strerror` may overwrite it) can be writable memory of the C library's,
    which an allocation can announce where the allocation's guards allow
    (`Mem.EnvOps.alloc`, `Open.Ops.alloc`); the announced block is then
    writable in the source, where C17 forbids the program to modify it; (b) foreign data inside the
@@ -12279,9 +12279,10 @@ justified*):
    from an ambiguity (`Mem.SameObj`) (a unit's declaration and use of the object,
    `extern int count;`, or of another name for it, gives it a block from
    startup, `Open.Iface.objs`, `C.InitBlock.objEnv`; a declaration alone,
-   with no use in any unit, gives none, `C.usedSyms`, and the
-   declarations must fit the symbol's extent and alignment,
-   `LinkLoaded.objsFit` and `LinkLoaded.declsFit`) (PR 21's seventh
+   with no use in any unit, gives none, `C.usedSyms`; a declaration
+   with a size must fit the symbol's extent, `LinkLoaded.objsFit`, and
+   the symbol's address must meet every declaration's alignment,
+   `LinkLoaded.declsFit`) (PR 21's seventh
    review; for `&count` the checked image runs normally, and the source
    is undefined at a dereference that no candidate supports). Where the
    contract requires the announcement, a return without it can be a

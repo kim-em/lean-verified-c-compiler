@@ -1247,13 +1247,14 @@ foreign function with one. Rejecting an image that fails it is sound,
 since the theorems assume it, but it can refuse a defined program:
 an image failing it need not show incompatible declarations (C17
 6.2.7p2, 6.7.5p7). The section rules, an object in a foreign piece
-that is not `.text` and a function outside a foreign `.text` piece,
-are the model's restriction: C17 prescribes no ELF section, so a correctly
+that is not `.text` (clause (a)) and a function's label in a foreign
+`.text` piece (clause (c)), are the model's restriction: C17 prescribes no ELF section, so a correctly
 declared and aligned foreign `const int` of `F.objs` that a custom linker script
 places in readable `.text` is refused although the program is defined
 (as docs/TRUST.md says of the loader premise). The section rule for an
 object is clause (a)'s, so it covers the objects of `F.objs`; one only
-in `F.objAligns` has its alignment checked, clause (d), not its piece.
+in `F.objAligns` has its alignment checked, clause (d), not its piece
+(OpenTests `decls_incomplete_in_text`).
 `declsFit` is decidable too. OpenTests `decls_fit`,
 `decls_misaligned`, `decls_too_large`, `decls_in_text`,
 `decls_func_symbol`, `decls_overlap`, `decls_extern_not_text`,
