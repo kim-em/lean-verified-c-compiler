@@ -121,10 +121,12 @@ directive (`.cfi_startproc`, `.cfi_def_cfa_offset`, ...) puts no bytes in
 its section: the assembler writes the call frame information it describes
 into `.eh_frame`, which the model does not describe. So it has no model
 directive and moves no offset. Nor does a `.loc` line entry
-(`.loc file line column`): the assembler writes the line row it states
-into `.debug_line`, which the model does not describe either, and the
-file table it numbers into (`Program.files`) is a field of the program,
-not an item. -/
+(`.loc file line column`): it sets the source position of the
+instructions that follow, and any line row the assembler writes for it
+goes into `.debug_line` (one with no instruction after it in its section
+gives none), which the model does not describe either; the file table
+it numbers into (`Program.files`) is a field of the program, not an
+item. -/
 def itemsModel : Nat → List (Item X86Asm.x86_64) → Option (List Link.SDir)
   | _, [] => some []
   | pos, .cfi _ :: its => itemsModel pos its

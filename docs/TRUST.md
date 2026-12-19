@@ -348,7 +348,9 @@ is gone: *Totality's link conjunct*, below):
     unwind rows, though `Object.checked` still asks that the asm
     library's checker accept them). Likewise a `.loc` line entry
     (`.loc file line column`) has no model directive and moves no offset:
-    GNU `as` writes the line row it states into `.debug_line`, which the
+    it sets the source position of the instructions that follow, and any
+    line row GNU `as` writes for it goes into `.debug_line` (a `.loc`
+    with no instruction after it in its section gives none), which the
     model does not describe, and the file table it numbers into
     (`Program.files`, the `.file` entries) is a field of the program,
     not an item, so not in the model either. The line rows themselves

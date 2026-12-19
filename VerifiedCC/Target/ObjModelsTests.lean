@@ -402,4 +402,31 @@ theorem loc_erased_object_models :
   noCommon := by simp [asmLoc, symF, Symbol.isCommon]
   anchors := by simp [asmLoc, symF, objLoc]
 
+/-! ## Placement -/
+
+/-- The addresses of a component's directives, piece by piece. -/
+def addrs (c : Link.Component) : List (List Nat) := c.pieces.map fun p => p.withAddrs.map (·.1)
+
+/-- Any object whose program is one section `sec` with the items of
+`locItems` or without its `.loc` entries, and with any file table, is
+placed the same way: at `0x1000`, `f`, `g` and `ret` at `0x1000` and the
+end label at `0x1001`, the `.loc` entries taking no address. -/
+theorem loc_placed (o : Object) (sec : Section X86Asm.x86_64)
+    (hs : sec.items = locItems ∨ sec.items = eraseLoc locItems) (ha : o.asm.sections = [sec]) :
+    addrs (o.component [0x1000]) = [[0x1000, 0x1000, 0x1000, 0x1001]] := by
+  have hl := o.models.length
+  rw [ha] at hl
+  obtain ⟨s, hos⟩ : ∃ s, o.sections = [s] := by
+    match h : o.sections, hl with
+    | [s], _ => exact ⟨s, rfl⟩
+  have hm := o.models.secs (s, sec) (by rw [hos, ha]; simp)
+  have hd : s.dirs = locDirs := by
+    have := hm.dirs
+    rcases hs with h | h <;> rw [h] at this
+    · rw [loc_shared_offset] at this; exact (Option.some.inj this).symm
+    · rw [← itemsModel_eraseLoc, loc_shared_offset] at this; exact (Option.some.inj this).symm
+  simp only [addrs, Object.component, hos, List.zip_cons_cons, List.zip_nil_right, List.map_cons,
+    List.map_nil, hd]
+  rfl
+
 end VerifiedCC.Target.ObjModelsTests
