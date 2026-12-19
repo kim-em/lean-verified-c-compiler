@@ -133,8 +133,9 @@ docs/design/SLICES.md).
   `__builtin_mul_overflow`; and structure assignment `l = r`
   (`aggAssignShape`), where its value is discarded, in its place (the
   whole full expression, or on a path from its root through successive
-  comma operands and casts to `void`, a comma's right operand's value
-  being the comma's and so no structure assignment's, with operands of
+  comma operands and casts to `void`, a comma whose right operand is a
+  structure assignment having the structure's type and so being refused
+  by its type, `(0, x = y)` and `(void)(0, x = y)`, with operands of
   the elaborated node forms `ExprNode.noEffect` allows: no store, call
   (whatever its body does), builtin (even a pure one) or `volatile` read,
   `__builtin_expect` and `__builtin_constant_p` being elaborated away
@@ -2878,8 +2879,10 @@ members for each byte. `fuel` bounds the depth of structures within
 structures: a structure met with no fuel left is refused (`false`), so
 running out narrows the slice and admits nothing. `copyOk` gives it
 `cs.size + 1`, the number of entries of the table plus one: a
-well-formed table (acyclic, as every table the frontend builds is: a
-structure cannot hold itself) nests structures at most `cs.size` deep,
+well-formed table (acyclic in by-value containment, the only edges
+`copyTyOk` follows, as every table the frontend builds is: a structure
+cannot hold itself, though it may hold a pointer to itself, C17
+6.7.2.1p3) nests structures at most `cs.size` deep,
 so no such table exhausts it. Floating, enumerated, complex and atomic
 members, and nested unions, are refused. -/
 def copyTyOk (cs : Array Composite) : Nat → CType → Bool
@@ -2917,7 +2920,7 @@ def checkAggAssign (cs : Array Composite) (loc : SrcPos) (l : Expr) : Result :=
   | .composite c =>
     if copyOk cs c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as
@@ -3895,9 +3898,10 @@ access to a named automatic object whose address the function never
 takes to that object's members). The slice admits a structure assignment
 only where no access is unsequenced with its store and no write with its
 read: as the whole of its full expression, or on a path from its root
-through successive comma operands (the right one only where `checkExpr`
-admits its value, which for a structure assignment it does not unless a
-cast to `void` intervenes) and operands of casts to `void`
+through successive comma operands (the right one only under a cast to
+`void`: a comma whose right operand is a structure assignment has the
+structure's type, which `checkExpr` refuses, `slice.type`) and operands
+of casts to `void`
 (`aggPlaced`; `(0, (void)(x = y))` is admitted), its own operands of
 the node forms `ExprNode.noEffect` allows (no store, call (whatever its
 body does), builtin (even a pure one) or `volatile` read, a syntactic

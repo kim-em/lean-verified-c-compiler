@@ -6055,8 +6055,10 @@ entry, neither volatile; `Slice.checkNode`), of a structure
 volatile part at any depth, `copyTyOk`, and 1 to `maxCopySize` bytes;
 `Slice.checkAggAssign`, from `compNode`), in its place: the whole full
 expression or on a path from its root through successive comma operands
-and casts to `void` (the value-discard check refusing a comma's right
-operand), with operands holding no store, call (whatever its body does),
+and casts to `void` (a comma with a structure assignment as its right
+operand has the structure's type and is refused by `checkExpr`'s type
+check, `slice.type`, independently of the placement and value-use checks; `agg-b-value-used`
+exercises the value-use guard on `(x = y).a`), with operands holding no store, call (whatever its body does),
 builtin (even a pure one) or `volatile` read, as elaborated AST nodes
 (`__builtin_expect` and `__builtin_constant_p` are elaborated away
 before the check, #358) (`Slice.checkAggPlaced`, from `d72Full`, added

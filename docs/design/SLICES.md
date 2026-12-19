@@ -292,7 +292,10 @@ as `while`'s was.
 
 The slice is done in three steps, each fully checked: layout and member
 access; copies and initialisers of whole structures; passing and
-returning by value under the ABI. The first step is in.
+returning by value under the ABI. The first step is in; of the second,
+structure assignment of structures with no padding byte is in (the
+aggregates unblocker's PR B, below), and initialisation from a
+structure value is not yet.
 
 **Step 1: layout and member access.** The layout is the frontend's
 composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
@@ -410,8 +413,8 @@ conversion (`Slice.aggAssignShape`), and the value is discarded (an
 expression statement, a `for` loop's third clause, the left operand of
 a comma, or under a cast to `void`), in its place (the whole full
 expression, or on a path from its root through successive comma
-operands and casts to `void`, as in `(0, (void)(x = y));`, the
-value-discard check separately refusing a comma's right operand; with
+operands and casts to `void`, as in `(0, (void)(x = y));`, where
+a comma whose right operand is a structure assignment has the structure's type (6.5.17p2) and is refused by its type, `slice.type`, so `(0, x = y);` and `(void)(0, x = y);` are refused; with
 operands holding no store, call (whatever its body does), builtin (even
 a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.checkAggPlaced`,
 so that no access is unsequenced with its whole store and no write with
@@ -439,7 +442,8 @@ still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
 * a structure with a padding byte (6.2.6.1p6 lets the store change it,
   `PadStore`, which stores a `.undef` padding byte as a concrete one, so
   the byte copy, keeping the marker, would not be a store the semantics
-  has), a union (6.2.6.1p7), a
+  has), a union (a slice restriction: whole-union assignment is
+  defined, 6.5.16.1p2), a
   bit-field member, a floating, enumerated, atomic or complex member, a
   `volatile` member or operand (the copy would access volatile objects,
   events), a flexible array member or an array of no element, or more
@@ -460,7 +464,9 @@ still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
 * a right operand that is not an lvalue: a comma or conditional of
   structure type, or a call's result (`slice.type`);
 * a compound literal (an lvalue, 6.5.2.5p4), `x = (struct s){1}`, which
-  the slice refuses wherever it appears (`slice.expr`); and
+  the slice refuses wherever its node reaches the slice's checks
+  (`slice.expr`; `sizeof((struct s){1})`, unevaluated, 6.5.3.4p2, is
+  elaborated to a `sizeofType` node and admitted); and
   initialisation from a structure value
   (`struct-copyinit.c`, `slice.init` and `slice.type`).
 

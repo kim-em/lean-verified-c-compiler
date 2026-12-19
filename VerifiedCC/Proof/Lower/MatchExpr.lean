@@ -402,8 +402,10 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MLAt fl kl n cl a n₁ → LowLAt X fl e n₁ ce b n₂ → AggCopy X k sz →
       MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')])
         n (cl ++ ce ++ [.instr (.copy a b sz)]) none n₂
-  /-- A structure assignment whose left designator is evaluated and whose
-  right operand's lvalue conversion is unfolded (`Red.unfold`). -/
+  /-- A structure assignment whose left designator's lowered code is
+  exhausted (its C expression may still be unevaluated, as a named
+  global's `.src x`, which C catches up on) and whose right operand's
+  lvalue conversion is unfolded (`Red.unfold`). -/
   | assignAggOp {fl lv e cf fe rty c' l' ty kl ke n a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt fl kl n [] a n₁ → MLAt fl ke n₁ ce b n₂ → AggCopy X k sz →
       MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [ke]])

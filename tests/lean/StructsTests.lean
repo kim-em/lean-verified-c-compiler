@@ -1230,10 +1230,23 @@ theorem agg_assign_placed : True := by
   run_tac expectEq (ids? "struct s { int a; } a[2]; static int zero(void) { return 0; } void f(void) { a[zero()] = a[0]; }") (some ["slice.expr"])
   -- a path of comma operands and casts to void from the root
   run_tac expectEq (accepted "struct s { int a; } x, y; void f(void) { (0, (void)(x = y)); }") true
+  -- a comma whose right operand is a structure assignment has the structure's type
+  run_tac expectEq (ids? "struct s { int a; } x, y; void f(void) { (void)(0, x = y); }") (some ["slice.type"])
+  run_tac expectEq (ids? "struct s { int a; } x, y; void f(void) { (0, x = y); }") (some ["slice.type"])
   -- the operand check is on elaborated nodes, which `__builtin_expect` is gone from (#358)
   run_tac expectEq (accepted "struct s { int a; } a[2]; int i; void f(void) { a[__builtin_expect(i, 0)] = a[0]; }") true
   -- the slice's other refusals still apply
   run_tac expectEq (ids? "struct S { int x; }; union U { struct S s; int a; } g; struct S src; void f(void) { (g.s = src, g.a = 2); }") (some ["slice.union-unseq"])
+  trivial
+
+/-- The structure-assignment spellings of `c17-143` and `c17-144`
+(docs/C-SEMANTICS.md; `VerifiedCC/C/SemTestsLostFragAgg.lean` pins their
+semantics): a copy out of a union's structure member over a pointer
+member, made before and after the pointee's lifetime ends, is admitted
+until #267's C2 lands. -/
+theorem agg_frag_intake : True := by
+  run_tac expectEq (accepted "struct B { unsigned char c; }; union U { int *p; struct B b; } u; struct B out; int main(void) { unsigned char before; { int local = 0; u.p = &local; before = u.b.c; out = u.b; } return out.c == before; }") true
+  run_tac expectEq (accepted "struct D { unsigned n; }; union U { int *p; struct D d; } u; struct D out; int main(void) { { int local = 0; u.p = &local; } out = u.d; return out.n + 1u == 0u; }") true
   trivial
 
 /-- A structure of entry `c`, as a local designator `x`, optionally volatile. -/

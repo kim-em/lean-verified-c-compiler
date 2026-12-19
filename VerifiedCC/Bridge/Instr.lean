@@ -385,9 +385,11 @@ theorem Cfg.ptrCmpB_rel {a o₁ o₂ : Nat} (h₁ : a + o₁ < 2 ^ 64) (h₂ : a
 
 /-! ### Copies
 
-The flat copy (`Cfg.copyPieces`) runs piece by piece; the source's
-ranges are disjoint, so each piece reads the original bytes, and the
-result is the original bytes of the source at the destination. -/
+The flat copy (`Cfg.copyPieces`) runs piece by piece; no source byte is
+written before it is read (`copyPieces_spec`'s condition, which disjoint
+ranges and identical ones, `s = s`, both satisfy), so each piece reads
+the original bytes, and the result is the original bytes of the source
+at the destination. -/
 
 theorem add_ofNat_toNat {x o : Nat} (h : x + o < 2 ^ 64) :
     (BitVec.ofNat 64 x + BitVec.ofNat 64 o).toNat = x + o := by
