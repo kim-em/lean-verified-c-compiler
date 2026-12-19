@@ -9,7 +9,7 @@ model-only classification, section 2.1; `Opt.BSim` and `Opt.MxBSim`,
 sections 2.1 and 2.5; `Opt.TEq`, section 2.3; the witness plan, section
 2.1; and the compile-time cap calculator, `scripts/compile_caps.py`,
 section 5), PR 1b-ii-c (totality over any schedule, section 2.4) and
-PR 1c (constant folding, M1, the first pass of the schedule; section
+PR 1c (#863: constant folding, M1, the first pass of the schedule; section
 3.3, *M1*); the rest has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -1752,7 +1752,7 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    witness plan and the cap calculator; 1b-ii-c (issue #770) totality
    for any schedule (section 2.4). 1b-ii-b and 1b-ii-c land, in either
    order, before 1c. Status (2026-12-20): 1a (#424), 1b-i (#713),
-   1b-ii-a (#793), 1b-ii-b (#802), 1b-ii-c (#858, issue #770) and 1c
+   1b-ii-a (#793), 1b-ii-b (#802), 1b-ii-c (#858, issue #770) and 1c (#863,
    (constant folding, section 3.3, *M1*) have landed. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
