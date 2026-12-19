@@ -25,9 +25,14 @@ out="$root/tests/out/abi-quick"
 rm -rf "$out"; mkdir -p "$out"
 export TMPDIR=${TMPDIR:-/tmp}
 fails=0
-pass() { echo "PASS abi: $1"; }
-fail() { fails=$((fails+1)); echo "FAIL abi: $1"; }
-skip() { echo "SKIP abi: $1"; }
+# The completion trailer tests/run.sh checks (#649): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "abi: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+results="$out/results.count"; : > "$results"
+pass() { printf . >> "$results"; printf 'PASS abi: %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL abi: %s\n' "${1//$'\n'/ }"; }
+skip() { printf . >> "$results"; printf 'SKIP abi: %s\n' "${1//$'\n'/ }"; }
 py() { python3 -I "$@"; }
 abi() { py "$here/abi.py" "$@"; }
 SEEDS=${ABI_QUICK_SEEDS:-0:100}
@@ -325,4 +330,5 @@ else
   if [ "$rc" -eq 0 ]; then pass "varargs calls: lean-cc's checked link of its caller with the GCC callee's objects"
   else fail "varargs calls: lean-cc's checked link (exit $rc): $(head -3 "$vo/checked.out")"; fi
 fi
+echo "abi: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]
