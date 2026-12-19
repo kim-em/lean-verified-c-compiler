@@ -1783,36 +1783,39 @@ assumes of the other code in the process:
   outside it, as are its pieces), and it models `.rodata` as the byte
   hull of its pieces rather than as the pages the loader maps.
 - **The environment announces no qualified object** (#645 PR C2; ruling
-  R3(a)): while an announcement (`EnvOp.alloc`) is live, no byte of it
-  is, at any point in that time, a byte of an object whose declared
-  type, or (allocated storage) whose effective type however established
-  (C17 6.5p6: by a store through an lvalue of that type, or by a copy
-  with `memcpy` or `memmove` or as an array of character type,
-  including one made before the announcement), is `const`- or
-  `volatile`-qualified, or a byte of a subobject so qualified (a member
-  of an unqualified structure declared `volatile int v;`, say),
-  wherever the object lies: a caller's automatic object on the stack,
-  which a shared object's caller may pass to an export, or a static one.
+  R3(a)): while an announcement (`EnvOp.alloc`) is live, no byte in its
+  range has a qualified effective type, however that type is
+  established (declaration, store, copy, an access through an lvalue
+  that gives the type for that access, or any other route in C17
+  6.5p6). A byte has a qualified effective type when an object or
+  subobject it belongs to has a `const`- or `volatile`-qualified
+  effective type (for an object with a declared type, the declared
+  type). For example, all of the following are excluded: a `const int x`
+  or `volatile int x` defined in a caller (an automatic object on the
+  stack, which a shared object's caller may pass to an export, or a
+  static one); allocated storage into which `memcpy` copied a
+  `const int`; the member `v` of an unqualified
+  `struct S { volatile int v; }`, which is a `volatile int`
+  (6.5.2.3p4); allocated storage given such a structure's effective
+  type by a store through a `struct S *`; and allocated storage into
+  which `memcpy` copied a `struct S { const int v; }`, before or during
+  the announcement. The routes are examples, not the definition: the
+  rule is the effective type, at any point while the announcement is
+  live.
   This is a premise on the concrete environment, not a source-level
   `envBad` case. `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc`
   makes the same writable, unqualified block for `int x`, `const int x`
   and `volatile int x` at the same address, so no event tells them
-  apart. Were an object defined with such a type announced, an export
+  apart. Were an object defined with a qualified type announced, an export
   that stores through a pointer with the `const` cast away, or reads a
   `volatile` object through a non-volatile lvalue, would perform an
   access that C17 6.7.3p6 leaves undefined, and the model would admit
   it. For allocated storage, which has no declared type, 6.7.3p6 does
   not speak; R3 excludes those cases as well (an access to an object of
   a qualified effective type through an lvalue of another type is
-  governed by 6.5p6-7 instead). The premise
-  covers allocated storage wherever a qualified object lies in it: a
-  `struct S { volatile int v; }` stored through a `struct S *` into
-  `malloc`ed storage gives that storage the structure's effective type
-  (C17 6.5p6), and its member `v` is a `volatile int` (6.5.2.3p4), so an
-  announcement meeting any byte of `v` is excluded, as is one over
-  storage into which `memcpy` copied a `struct S { const int v; }`; allocated storage that
-  holds no qualified object (no declared type, and no effective type
-  with a qualified member) is not. Carrying the qualifiers in the announcement is the later
+  governed by 6.5p6-7 instead). Allocated storage none of whose bytes
+  has a qualified effective type while the announcement is live is not
+  excluded. Carrying the qualifiers in the announcement is the later
   alternative (docs/design/CODE-MODELS.md, section 10, which records
   this ruling as superseding the `envBad` reading of #645's Q2 for
   qualifiers). How it was checked of a concrete environment: the gcc

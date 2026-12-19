@@ -1163,11 +1163,13 @@ names another, and that PR may refine, merge or replace them.
   volatile object through a non-volatile lvalue) would pass unseen,
   defeating the qualifier checks that docs/design/C17-PROFILE.md plans.
   The restriction covers the whole announced range, not only the
-  object the announcement names: it may not overlap any byte of a
-  `const`- or `volatile`-qualified object or subobject, for as long as
-  the announcement is live (allocated storage whose effective type,
-  however established, a store or a `memcpy` copy among them, has such
-  a member included). It is a premise on the concrete
+  object the announcement names: while the announcement is live, no
+  byte in its range has a qualified effective type, however that type
+  is established (declaration, store, copy, or any other route in C17
+  6.5p6; these are examples, not the definition), counting a byte of a
+  qualified scalar (a `const int` copied into allocated storage, say) as
+  much as one of a qualified subobject; docs/TRUST.md states it the
+  same way. It is a premise on the concrete
   caller, in docs/TRUST.md, not a source-level `envBad` case. (#645's Q2
   made a breach of a caller-side premise the environment's violation,
   `envBad`; for qualified objects ruling R3(a) keeps the premise instead,
@@ -1204,13 +1206,14 @@ names another, and that PR may refine, merge or replace them.
   
   This is not a change to the loading premise alone. One stack address
   can be a library frame's on one call and a caller-owned buffer's on a
-  later one. `C.EnvSpec.imageArea` is a fixed address predicate (since
-  PR C2a the source's area, `C.EnvSpec.area log`, adds the stack the
-  calls in progress hold, while the linked theorem still asks the
-  image's area to cover the whole stack),
-  which `Mem.EnvOps.alloc` tests on every transition: reserving the
+  later one. Before PR C2a, `Mem.EnvOps.alloc` tested the fixed address
+  predicate `C.EnvSpec.imageArea` on every transition: reserving the
   address refuses the later buffer, and leaving it unreserved does not
-  protect the earlier frame. So the draft makes the environment's area
+  protect the earlier frame. Since PR C2a the step rules pass the
+  source's `C.EnvSpec.area log` to the operation rules instead: the
+  image's area together with the stack the calls in progress hold. The
+  linked theorem still asks the `imageArea` component to cover the whole
+  stack. So the draft makes the environment's area
   depend on the state. The open LTS tracks the active calls (each
   one's top and lowest frame) and the live announcements, and `alloc`
   and `Scribble` test that state, not a fixed set. This is a trace

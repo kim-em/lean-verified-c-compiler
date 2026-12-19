@@ -8105,8 +8105,9 @@ permitted (`Mem.ValidAddr`), so it is a contract violation
 (`env_alloc_over_unit_bad`); see also `EnvBadOps.allocBad` (issue #309).
 Neither is an allocation that meets the
 environment's area (`EnvSpec.area log`, since #645's PR C2a the image's
-area and the stack the calls in progress hold, `activeCalls`;
-`env_alloc_area_violation`). The image's area (`EnvSpec.imageArea`) holds the
+area and the stack the calls in progress hold, `activeCalls`: the
+image's part in `env_alloc_area_violation`, the held stack's in
+`SemTestsStackOwn.alloc_frames_envBad` and `alloc_frames_no_step`). The image's area (`EnvSpec.imageArea`) holds the
 addresses the program occupies once linked and loaded, its stack and the
 static storage and code of the image (the units' objects and functions,
 and those of the environment they declare), fixed at link time and given

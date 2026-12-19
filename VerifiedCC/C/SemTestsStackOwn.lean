@@ -219,6 +219,13 @@ theorem ret_breach_below : RetBreach outLog (bufMem 0x7b00) := by
   show (bufMem 0x7b00).EnvMeets 0x7000 0x7c00
   exact ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
 
+/-- A turn of the environment's between the call out and the return
+keeps the witness, and the breach with it. -/
+theorem ret_breach_after_turn :
+    activeCalls (outLog ++ [.envStep [.output 1 65]]) = [⟨0x7000, 0x8000, some 0x7c00⟩] ∧
+      RetBreach (outLog ++ [.envStep [.output 1 65]]) (bufMem 0x7b00) :=
+  ⟨rfl, ret_breach_below⟩
+
 /-- One at `0x7c00`, in the window's end and above, does not. -/
 theorem ret_breach_above_witness : ¬ RetBreach outLog (bufMem 0x7c00) := by
   show ¬ (bufMem 0x7c00).EnvMeets 0x7000 0x7c00

@@ -2432,8 +2432,9 @@ inductive Step : State → Option Event → State → Prop
   function the environment defines, 6.2.2p2) shall not return either: a
   return that `extRet` would take (its contract allows it, its
   operations are valid on memory and its result is an ABI value of the
-  result type, and it leaves no announcement in the call out's range,
-  `RetBreach`; `extRet` also applies) is undefined after its event.
+  result type, and after its operations no live announcement meets
+  `[lo, sp)` when the innermost call `activeCalls` records waits on
+  that call out, `RetBreach`; `extRet` also applies) is undefined after its event.
   Which bad responses are the environment's violation (`envBad`), not
   the program's undefined behaviour, is `EnvViolation`'s to say: a
   return of the wrong shape (`RetShape`) is impossible, and neither. -/
