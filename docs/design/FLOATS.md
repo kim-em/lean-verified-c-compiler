@@ -1619,7 +1619,11 @@ only. Where they differ from the table of section 5, the sequences are:
 - `Mx.ftoi` to any integer type but `uint64` is the 64-bit
   `cvtts{s,d}2si`, whose low bits are the result wherever the conversion
   is defined (the defined range lies within `int64`); to `uint64` it is
-  `Builtin.floatToU64` with `cmov` (`fltToU64Core`). A conversion to
+  a port of `Builtin.floatToU64`, keeping its `cmovnc` (`fltToU64Core`:
+  the constant built in a general register and an XMM-to-XMM `movq` in
+  place of `movaps`). Both candidates are converted, and the discarded
+  one may raise the masked invalid flag, which the MXCSR contract allows
+  (docs/TRUST.md). A conversion to
   `_Bool` is not `ftoi` but the truth test (`ftest`, C17 6.3.1.2p1);
 - `-x` flips the sign bit with a general-register `xor`, and a
   same-format conversion is the identity on the bits (a 32-bit `mov`

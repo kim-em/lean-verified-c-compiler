@@ -133,9 +133,35 @@ def emittedDirs (u : Mx.Unit) : List Directive :=
   (emitUnit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).sections.flatMap
     fun s => s.dirs.map (·.directive)
 
+/-- A legacy SSE instruction of the floating cores (F15). -/
 def isSseDir : Directive → Bool
+  | .instr (.avx .W64 .W128 op) =>
+    match op with
+    | .movIn .. | .movOut .. | .movq .. | .addss .. | .subss .. | .mulss .. | .divss .. | .addsd .. | .subsd ..
+    | .mulsd .. | .divsd .. | .ucomiss .. | .ucomisd .. | .cvtss2sd .. | .cvtsd2ss .. | .cvtsi2ss ..
+    | .cvtsi2sd .. | .cvttss2si .. | .cvttsd2si .. => true
+    | _ => false
+  | _ => false
+
+/-- Any vector instruction. -/
+def isAvxDir : Directive → Bool
   | .instr (.avx ..) => true
   | _ => false
+
+/-- `emit` accepts the unit (`spillAll`). -/
+def emitOk (u : Mx.Unit) : Bool :=
+  (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).toOption.isSome
+
+theorem mx_flt_instr_accepted :
+    unitChecks (instrUnit (.mov .b64 ⟨0⟩ (.reg ⟨0⟩))) [] = true ∧
+      fltInstrs.all (fun i => unitChecks (instrUnit i) []) = true := by decide
+
+#guard emitOk (instrUnit (.mov .b64 ⟨0⟩ (.reg ⟨0⟩)))
+#guard fltInstrs.all fun i => emitOk (instrUnit i)
+-- Every vector instruction emitted is one of the legacy SSE forms above.
+#guard fltInstrs.all fun i => (emittedDirs (instrUnit i)).all fun d => !isAvxDir d || isSseDir d
+-- The binary64 identity conversion emits exactly a 64-bit copy, as `mov`.
+#guard emittedDirs (instrUnit (.fcvt .f64 .f64 ⟨0⟩ ⟨0⟩)) == emittedDirs (instrUnit (.mov .b64 ⟨0⟩ (.reg ⟨0⟩)))
 
 /-- The core of a floating instruction's sequence (`SCtx.instr`). -/
 def coreOf : Mx.Instr → Code
