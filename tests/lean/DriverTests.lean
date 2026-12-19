@@ -1427,7 +1427,8 @@ GNU `__typeof__`) converts to `_Bool` with no `_Bool` keyword, and the
 frontend folded `(typeof(true))((int *)0 + 1)` to 1, losing the undefined
 null-pointer arithmetic (since lean-c-frontend#357 it refuses that
 arithmetic itself, `init.not-constant`, where the object is no `_Bool`);
-`bool` is the `_Bool` keyword. All are refused outside `sizeof`. -/
+`bool` is the `_Bool` keyword. All are refused outside the operand of
+`sizeof` or an alignment query (`alignof`, GNU `__alignof__`). -/
 theorem bool_init_typeof : True := by
   -- The frontend refuses the null-pointer arithmetic itself where the
   -- object is no `_Bool` (lean-c-frontend#357, `init.not-constant`); the

@@ -5333,8 +5333,12 @@ first) only where GCC compiles it as the builtin: in the GNU dialects,
 of an `alloca` with external linkage declared `void *()` or with a
 pointer result and one integer parameter of `size_t`'s width (not
 `_Bool`), as `void *alloca(size_t)` (the frontend's `allocaFunction?`;
-other external types are its `unsupported.builtin`). Any other `alloca`,
-such as a `static void *alloca(int)` the unit defines, or any in the ISO
+a use of such an `alloca` it cannot give the builtin's meaning, such as
+its address or a call of `void *alloca()` with a `double`, is its
+`unsupported.builtin`). Any other `alloca`, such as an
+`int alloca(int)` with external linkage (GCC compiles a call of it as an
+ordinary call, warning of the conflict with the builtin), a
+`static void *alloca(int)` the unit defines, or any in the ISO
 dialects, is an ordinary function. The builtin forms are refused, as
 above.
 `IsAlloca` checks the declaration the frontend used, the first of the
@@ -13405,10 +13409,13 @@ that is no remainder node of an elaborated function body
 `ConstEval.foldIntArith`, then a repin, lifts the folded case); a static
 initialiser of an integer object outside an allowlist of tokens
 (`Driver/BoolInit.lean`, PR #53): the frontend folds a pointer's
-conversion to `_Bool` there without checking its arithmetic (6.5.6p8) or
-its index's overflow and keeps only the 0 or 1 (since lean-c-frontend#357
-it checks the arithmetic where the object is no `_Bool`: `int x =
-(_Bool)(a + 100);` is its `init.not-constant`), so `int a[2]; _Bool f =
+conversion to `_Bool` there without checking its arithmetic's bounds
+(6.5.6p8) and keeps only the 0 or 1 (an overflow of its index is the
+frontend's `const.overflow`, which the driver refuses first,
+`driver.overflow`; since lean-c-frontend#357 the frontend checks the
+bounds where the conversion is not the `_Bool` object's own: `int x =
+(_Bool)(a + 100);` is its `init.not-constant`, as is the converted arm of
+a conditional, `_Bool f = 0 ? 1 : (_Bool)(a + 100);`), so `int a[2]; _Bool f =
 a + 100;` would hide undefined
 behaviour (the elaborated program has the folded value, not the 6.5.6p8
 violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
