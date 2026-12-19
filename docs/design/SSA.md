@@ -1787,7 +1787,7 @@ settled details:
   boundary (`twoF`), through an indirect call and a jump (`callJumpF`),
   past a value return (`retF`), through both edges of a branch
   (`branchF`), into and past a copy's chunks (`copyF`), and restarted
-  for each function of a unit (`select allU`). A test also checks,
+  for each function of a unit (`selectWith [] allU` and `select allU`). A test also checks,
   on the compiled code, that `selBlock` calls the accumulator version
   of `selBody` and `selFunc` that of `selBlocks` (a `@[csimp]` lemma
   applies only to code compiled after it).

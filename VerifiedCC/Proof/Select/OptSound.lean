@@ -248,16 +248,21 @@ theorem cmpSwapCode_ssa (w : Bits) (s : Bool) (op : Cmp) (cc : Mx.Cond) :
 
 /-! ### 32-bit values set by a 64-bit copy -/
 
-/-- An expression whose tile gives a register, never an immediate: not a
-constant, nor a narrowing or same-width conversion of one (`convCode`
-passes its operand through). Only what `set64`'s code costs depends on
-it, never its soundness. -/
+/-- A prediction, for `set64`'s 32-bit integer operand, that its tile
+gives a register rather than an immediate: it is not a constant, nor a
+narrowing or same-width conversion of one (`convCode` passes its
+operand through). Not exact over every type (`.null`, a pointer, tiles
+to `.imm 0`). The `?r` hole is what puts the operand in a register in
+every case; this only decides when that costs no extra instruction, and
+soundness never depends on it. -/
 def regTiled : {t : Sty} → Expr t → Bool
   | _, .const _ => false
   | _, .conv (w := w) (w' := w') a => if w'.n ≤ w.n then regTiled a else true
   | _, _ => true
 
-/-- The side condition of `set64`: the value's tile gives a register. -/
+/-- The side condition of `set64`: `regTiled` of the matched value (the
+one hole `set64`'s matcher gives; any other match shape is accepted,
+and cannot arise). -/
 def setRegSide (m : Match) : Bool :=
   match m.holes with
   | [.expr _ e _] => regTiled e

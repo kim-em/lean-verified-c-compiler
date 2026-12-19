@@ -42,11 +42,11 @@ instructions.
   which destruction drops. Its side condition (`setRegSide`) leaves to
   the baseline an `e` whose tile is an immediate (`regTiled`), which
   the baseline moves in one instruction. Proved at 32 bits: the upper
-  half is the source register's, and no reader of `x`'s register takes
-  more than its low 32 bits (`Select.RegsOn`). `char` and `short` are
-  left to the baseline: callers extend narrow arguments by a de-facto
-  convention outside the trusted ABI, which a 64-bit copy would not
-  keep for a same-width change of signedness.
+  half is the source register's, and `x`'s value depends only on its
+  register's low 32 bits (`Select.RegsOn`), though the machine may move
+  all 64. `char` and `short` are left to the baseline (the scope of
+  OPT.md's B1); emission extends 8- and 16-bit call arguments by their
+  type at the call (`Frame.argExt`) in either case.
 
 Their proofs are in `Proof/Select/OptSound.lean`; `Select.correct_with`
 covers any list of rules, so `select` (`selectWith opt`), the pipeline's

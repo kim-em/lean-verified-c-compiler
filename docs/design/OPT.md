@@ -1430,23 +1430,34 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   `Proof/Select/OptSound.lean`) is at 32 bits: the copy leaves the
   source's upper half in `x`'s register, and the selection relation
   (`Select.RegsOn`) ties a temporary to its register's low bits only,
-  so every proved reader takes those; the audit of the consumers found
-  none that reads a 32-bit register as zero-extended (widening is
-  `movx` from the low bits, a `ptrAdd` index is 64-bit by type, and the
-  trusted ABI reads the low bytes of each argument and result
-  register, `Abi.piecesBytes`). `char` and `short` are left to the
-  baseline, by the coordinator's narrowing (2026-12-20): callers extend
-  narrow arguments to 32 bits by a de-facto convention that is outside
-  the trusted ABI, and a 64-bit copy would not keep it for a same-width
-  change of signedness; `SelectTests.set64_narrow_types_baseline` pins
-  their baseline code at `-O1`. What remains of the pattern is
-  emission's: the zero-extension after a 32-bit load from memory and
-  after a 32-bit parameter or call result, outside selection (#894). Tests:
+  so a 32-bit value, and what the ABI makes of it, depends on those
+  bits alone (the machine may still move all 64, as a 64-bit load of a
+  home or an argument move does). The audit of the consumers found none
+  that reads a 32-bit register as zero-extended: widening is `movx`
+  from the low bits, a `ptrAdd` index is 64-bit by type, the trusted ABI
+  reads the low bytes of each argument and result register
+  (`Abi.piecesBytes`), and emission's result convention (`Seq.lean`) is
+  at each instruction's width, which a 64-bit `mov` keeping all 64 bits
+  meets. `char` and `short` are left to the baseline, by the
+  coordinator's narrowing (2026-12-20), to the measured 32-bit pattern.
+  The de-facto convention that callers extend 8- and 16-bit arguments
+  to 32 bits (outside the trusted ABI) would not have needed it: emission
+  extends each such argument at the call by its type (`Frame.argExt`),
+  whatever its register's upper bits. `SelectTests.set64_narrow_types_baseline`
+  pins their baseline code at `-O1`. The same-register `movl %eax, %eax`
+  left at `-O1` is of two kinds. Some are real conversions: a widening
+  of a 32-bit value to 64 bits (`movx .zero .b32`, as in `return
+  (unsigned)a` from a function returning `unsigned long`), which C17
+  6.3.1.3 requires. The rest are emission's redundant zero-extensions
+  after a 32-bit load from memory and of a 32-bit parameter or call
+  result, outside selection (#894). Tests:
   `Backend/X64/Mx/SelectTests.lean` (`set64_copy`, `set64_conv`,
   `set64_computed`, `set64_narrow`, `set64_widen`, `set64_const`,
   `set64_copy_baseline`, and the `optU` and `incU` fixtures at `-O0`
   and `-O1`) and tests/run.sh's `32-bit copies` fixture (the
-  pattern at `-O0`, none at every other level, the same result).
+  pattern at `-O0`; at every other level none, and no kept 64-bit
+  self-copy; the same results, upper bits carried through a narrowing
+  included).
 * **B2**: the coordinated migration lands independently; the first pin
   containing the asm library's forced-near form (the migration's, or a
   later pin PR) follows the form's upstream availability and records

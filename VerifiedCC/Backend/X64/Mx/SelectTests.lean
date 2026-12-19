@@ -558,9 +558,9 @@ theorem set64_const :
     (selInstr Rules.opt (.set x32 (.conv (.const (5 : BitVec 64) : Expr (.int .b64 true)))) 0).1 =
       [.mov .b32 (tempReg x32) (.imm 5)] := by decide +kernel
 
-/-- `char` and `short` keep the baseline (a copy and a same-width change
-of signedness both: callers extend narrow arguments by a convention
-outside the trusted ABI, which a 64-bit copy would not keep). -/
+/-- `char` and `short` keep the baseline at `-O1`, at both destination
+signednesses, for a copy and for a same-width change of signedness (the
+scope of OPT.md's B1, 32-bit types only). -/
 theorem set64_narrow_types_baseline :
     (selInstr Rules.opt (.set (⟨26⟩ : Temp (.int .b8 true)) (.conv (.temp (⟨27⟩ : Temp (.int .b8 false))))) 0).1 =
       [.mov .b8 (tempReg (⟨26⟩ : Temp (.int .b8 true))) (.reg (tempReg (⟨27⟩ : Temp (.int .b8 false))))] ∧
@@ -569,20 +569,32 @@ theorem set64_narrow_types_baseline :
     (selInstr Rules.opt (.set (⟨26⟩ : Temp (.int .b8 true)) (.temp (⟨30⟩ : Temp (.int .b8 true)))) 0).1 =
       [.mov .b8 (tempReg (⟨26⟩ : Temp (.int .b8 true))) (.reg (tempReg (⟨30⟩ : Temp (.int .b8 true))))] ∧
     (selInstr Rules.opt (.set (⟨28⟩ : Temp (.int .b16 false)) (.temp (⟨31⟩ : Temp (.int .b16 false)))) 0).1 =
-      [.mov .b16 (tempReg (⟨28⟩ : Temp (.int .b16 false))) (.reg (tempReg (⟨31⟩ : Temp (.int .b16 false))))] := by
+      [.mov .b16 (tempReg (⟨28⟩ : Temp (.int .b16 false))) (.reg (tempReg (⟨31⟩ : Temp (.int .b16 false))))] ∧
+    (selInstr Rules.opt (.set (⟨32⟩ : Temp (.int .b8 false)) (.conv (.temp (⟨33⟩ : Temp (.int .b8 true))))) 0).1 =
+      [.mov .b8 (tempReg (⟨32⟩ : Temp (.int .b8 false))) (.reg (tempReg (⟨33⟩ : Temp (.int .b8 true))))] ∧
+    (selInstr Rules.opt (.set (⟨32⟩ : Temp (.int .b8 false)) (.temp (⟨34⟩ : Temp (.int .b8 false)))) 0).1 =
+      [.mov .b8 (tempReg (⟨32⟩ : Temp (.int .b8 false))) (.reg (tempReg (⟨34⟩ : Temp (.int .b8 false))))] ∧
+    (selInstr Rules.opt (.set (⟨35⟩ : Temp (.int .b16 true)) (.conv (.temp (⟨36⟩ : Temp (.int .b16 false))))) 0).1 =
+      [.mov .b16 (tempReg (⟨35⟩ : Temp (.int .b16 true))) (.reg (tempReg (⟨36⟩ : Temp (.int .b16 false))))] ∧
+    (selInstr Rules.opt (.set (⟨35⟩ : Temp (.int .b16 true)) (.temp (⟨37⟩ : Temp (.int .b16 true)))) 0).1 =
+      [.mov .b16 (tempReg (⟨35⟩ : Temp (.int .b16 true))) (.reg (tempReg (⟨37⟩ : Temp (.int .b16 true))))] := by
   decide +kernel
 
 -- Through the pipeline (`optU` at `-O1`): `5 + a`'s value is set by the
--- 64-bit copy of its scratch register; at `-O0`, by the 32-bit `mov`.
-#guard optCode.any fun
-  | .mov .b64 d (.reg _) => d == tempReg (ti 1)
-  | _ => false
+-- 64-bit copy of the scratch register the add wrote, the next
+-- instruction; at `-O0`, by the 32-bit `mov` of the baseline add's.
+/-- Some add of `ti 0` and 5 at 32 bits is followed at once by a `mov` of
+width `w` from its destination into `ti 1`. -/
+def addThenCopy (w : Bits) : List Mx.Instr → Bool
+  | .alu .add .b32 s _ _ :: .mov w' d (.reg r) :: rest =>
+      (w' == w && d == tempReg (ti 1) && r == s) || addThenCopy w (.mov w' d (.reg r) :: rest)
+  | _ :: rest => addThenCopy w rest
+  | [] => false
+#guard addThenCopy .b64 optCode
 #guard !optCode.any fun
   | .mov .b32 d (.reg _) => d == tempReg (ti 1)
   | _ => false
-#guard optCode0.any fun
-  | .mov .b32 d (.reg _) => d == tempReg (ti 1)
-  | _ => false
+#guard addThenCopy .b32 optCode0
 
 /-- A full-width left constant: the swapped 64-bit `setcc` with the
 mirrored condition, the constant as the immediate. -/
@@ -664,6 +676,9 @@ blocks. (Numbered per tile, `tmpReg 0` would be written by most of
 -- The index restarts for each function: `allU`'s second function, after
 -- `allF`, is selected as `incMx`, with `tmpReg 0`.
 #guard (selectWith [] allU).funcs.getLast? = some incMx
+-- With the optional rules too: `allU`'s second function is selected as
+-- `incU` is, from `tmpReg 0`.
+#guard (select allU).funcs.getLast? = (select incU).funcs.head?
 -- `allF`'s tiles use several scratch registers between them.
 #guard (scratchDefs (selFunc [] allF)).length ≥ 2
 

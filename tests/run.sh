@@ -3610,29 +3610,48 @@ for lvl in -O1 -O2 -O3 -Os -Og; do
 done
 [ $fok = 1 ] && pass "constant folding: 6 * 7 is an imul at -O0 and the constant 42 at -O1, -O2, -O3, -Os and -Og" \
   || fail "constant folding: 6 * 7 not folded as expected"
-#   A 32-bit value set by a 64-bit copy (OPT.md B1, `Rules.set64`):
+#   A 32-bit value set by a 64-bit copy (OPT.md B1, `Rules.set64Rule`):
 #   at -O0 a 32-bit copy whose source and destination share a register
 #   is emitted as `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX`; at
-#   every other level the copy is 64-bit and destruction drops it, so the
-#   pattern is gone. The program's result is the same at every level.
+#   every other level the copy is 64-bit and destruction drops it, so
+#   neither that pattern nor a kept 64-bit self-copy (`movq %rX, %rax;
+#   movq %rax, %rX`) is left. b1.c's f converts a computed 32-bit value;
+#   b1w.c narrows an unsigned long with nonzero upper bits, so the
+#   64-bit copy carries them in the 32-bit temporary's register, and
+#   stores, compares, returns and widens the result. Each program's
+#   result is the same at every level.
 printf 'unsigned f(int a, int b) { unsigned u = (unsigned)(a - b); return u + 1u; }\nint main(void) { return f(5, 3) == 3u && f(0, 1) == 0u ? 0 : 1; }\n' > "$out/b1.c"
+printf 'unsigned long g(unsigned long a) { return (unsigned)a; }\nunsigned h(unsigned long a) { unsigned u = (unsigned)a; return u; }\nint main(void) {\n  unsigned long a = 0x1234567800000001UL;\n  unsigned long w = h(a);\n  return g(a) == 1 && w == 1 && h(a) == 1u ? 0 : 1;\n}\n' > "$out/b1w.c"
+#   b1_count FILE.s KIND: the number of same-register copies through rax,
+#   with the zero-extension between (KIND movl) or without (KIND movq).
 b1_count='import re, sys
 L = [l.strip() for l in open(sys.argv[1])]
 n = 0
-for i in range(1, len(L) - 1):
-    a = re.fullmatch(r"movq %(r\w+), %rax", L[i - 1])
-    c = re.fullmatch(r"movq %rax, %(r\w+)", L[i + 1])
-    n += bool(a and c and L[i] == "movl %eax, %eax" and a.group(1) == c.group(1))
+if sys.argv[2] == "movl":
+    for i in range(1, len(L) - 1):
+        a = re.fullmatch(r"movq %(r\w+), %rax", L[i - 1])
+        c = re.fullmatch(r"movq %rax, %(r\w+)", L[i + 1])
+        n += bool(a and c and L[i] == "movl %eax, %eax" and a.group(1) == c.group(1))
+else:
+    for i in range(len(L) - 1):
+        a = re.fullmatch(r"movq %(r\w+), %rax", L[i])
+        c = re.fullmatch(r"movq %rax, %(r\w+)", L[i + 1])
+        n += bool(a and c and a.group(1) == c.group(1))
 print(n)'
 bok=1
-"$cc" -O0 -S "$out/b1.c" -o "$out/b1-O0.s" && [ "$(python3 -I -c "$b1_count" "$out/b1-O0.s")" -gt 0 ] || bok=0
-"$cc" -O0 "$out/b1.c" -o "$out/b1-O0" && timeout --kill-after=10 60 "$out/b1-O0" || bok=0
-for lvl in -O1 -O2 -O3 -Os -Og; do
-  "$cc" $lvl -S "$out/b1.c" -o "$out/b1$lvl.s" && [ "$(python3 -I -c "$b1_count" "$out/b1$lvl.s")" = 0 ] || bok=0
-  "$cc" $lvl "$out/b1.c" -o "$out/b1$lvl" && timeout --kill-after=10 60 "$out/b1$lvl" || bok=0
+for p in b1 b1w; do
+  "$cc" -O0 "$out/$p.c" -o "$out/$p-O0" && timeout --kill-after=10 60 "$out/$p-O0" || bok=0
+  for lvl in -O1 -O2 -O3 -Os -Og; do
+    "$cc" $lvl -S "$out/$p.c" -o "$out/$p$lvl.s" && [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movq)" = 0 ] || bok=0
+    #   g's widening of its 32-bit result is a real zero-extension
+    #   (`movx`), so only b1.c has no movl pattern left.
+    [ $p = b1w ] || [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movl)" = 0 ] || bok=0
+    "$cc" $lvl "$out/$p.c" -o "$out/$p$lvl" && timeout --kill-after=10 60 "$out/$p$lvl" || bok=0
+  done
 done
-[ $bok = 1 ] && pass "32-bit copies: the same-register movl %eax, %eax copy is emitted at -O0 and gone at -O1, -O2, -O3, -Os and -Og, with the same result" \
-  || fail "32-bit copies: the -O0 copy pattern, its absence at the other levels, or a result differs"
+"$cc" -O0 -S "$out/b1.c" -o "$out/b1-O0.s" && [ "$(python3 -I -c "$b1_count" "$out/b1-O0.s" movl)" -gt 0 ] || bok=0
+[ $bok = 1 ] && pass "32-bit copies: the same-register movl %eax, %eax copy is emitted at -O0 and gone, with no 64-bit self-copy left, at -O1, -O2, -O3, -Os and -Og, with the same results (upper bits carried through a narrowing included)" \
+  || fail "32-bit copies: the -O0 copy pattern, its absence (or a kept self-copy) at the other levels, or a result differs"
 # A checked separate link of two objects recompiles both for the image
 # check: each replay is recorded too, with its unit's own counts. Both
 # units are compiled at -O1, and each has code that depends on the level
