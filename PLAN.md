@@ -403,8 +403,11 @@ Requirements:
   - non-return (`exit`, `abort`, `longjmp`-free divergence).
 
   The environment's permitted responses, during a call and at the top
-  level, may depend on the bytes of shared memory when control passes to
-  it, not only on the trace: `strlen`'s result, or a reference-count
+  level, may depend on the bytes of shared memory at the sampling points
+  #237 fixes (*Memory-aware contracts* in milestone 14: memory after
+  exposure for `pre`, immediately before a response for its check,
+  after a `callIn`'s operations for that check; the view at the last
+  handoff to the environment is #699's), not only on the trace: `strlen`'s result, or a reference-count
   decrement that frees at zero. Unshared memory stays invisible to the
   memory arguments of external-call and top-level contracts (exceptions:
   past return snapshots until #699, and `AsmContract.pre`, which still
