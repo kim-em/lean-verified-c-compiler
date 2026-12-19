@@ -140,8 +140,9 @@ after the last return) has those operations in no trace, and the
 statements say nothing about them (docs/C-SEMANTICS.md, *Restrictions*,
 10). Nor do they cover all of a foreign function handing out the
 address of a foreign global that no unit declares and uses: the global
-has no block in the source, and it is in the footprint, so announcing it
-is a bad operation (`envBad`); unannounced, the pointer is rebuilt from
+has no block in the source, and where its modelled extent is nonempty
+it is in the footprint, so an announcement that meets it is a bad
+operation (`envBad`); unannounced, the pointer is rebuilt from
 the candidate blocks at the return, which need not include the
 original, so a use that needs the original's provenance (a dereference,
 say) can fail where C17 defines it, while a test against null continues

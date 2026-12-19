@@ -830,11 +830,9 @@ premises (`ForeignFor`: what each check of `Link.link` asks of foreign
 code; `Placed`: the layout).
 
 The artifact is `Obj`, which carries `obj.asm.check.isEmpty = true`: the
-asm library's checker accepts it. That is not GNU `as` accepting it: a
-same-section displacement the checker passes can overflow its 32-bit
-field once `as` resolves it (docs/TRUST.md, *Known weakness of the statements*), and the
-driver then fails with no object. The toolchain failures are at their
-own boundaries (PLAN.md): assembler rejection, driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
+asm library's checker accepts it, so the assembler does not reject it.
+The other toolchain failures are at their own boundaries (PLAN.md):
+driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
 which the second conjunct excludes under `ForeignFor.defines`),
 final placement (relocation ranges, checked by `LinkCheck`), host
 limits.
