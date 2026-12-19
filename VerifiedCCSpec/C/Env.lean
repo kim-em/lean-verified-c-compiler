@@ -259,8 +259,9 @@ def Event.eraseLog (log : List Event) : List Event := log.map Event.erase
 
 namespace Mem
 
-/-- The environment's permitted operations, for the image's area `A`
-(`EnvSpec.imageArea`): see the constructors. An
+/-- The environment's permitted operations, for an area `A` it may not
+allocate in (in the step rules, `EnvSpec.area log`: the image's fixed
+area and the stack the calls in progress hold): see the constructors. An
 allocated object is not volatile: allocated storage has no declared
 type, so it is no object defined with a volatile type (C17 6.7.3p7,
 6.5p6). -/

@@ -8104,7 +8104,9 @@ there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
 (`env_alloc_over_unit_bad`); see also `EnvBadOps.allocBad` (issue #309).
 Neither is an allocation that meets the
-image's area (`EnvSpec.imageArea`, `env_alloc_area_violation`): the
+environment's area (`EnvSpec.area log`, since #645's PR C2a the image's
+area and the stack the calls in progress hold, `activeCalls`;
+`env_alloc_area_violation`). The image's area (`EnvSpec.imageArea`) holds the
 addresses the program occupies once linked and loaded, its stack and the
 static storage and code of the image (the units' objects and functions,
 and those of the environment they declare), fixed at link time and given
@@ -12180,7 +12182,8 @@ justified*):
    variadic arguments, *Variadic functions*.)
 6. **An object of the environment on the stack** (restricting the
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
-   the image's area is a contract violation, and the bridge
+   the environment's area (the image's, and since #645's PR C2a the
+   stack the calls in progress hold) is a contract violation, and the bridge
    (`Bridge.Correct`, `ImageAreaOK`) asks the area to cover the whole
    stack, so a foreign function's automatic object that it shares with
    the units (passing its address to a callback) ends the guarantee at

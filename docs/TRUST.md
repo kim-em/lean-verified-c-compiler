@@ -1422,7 +1422,10 @@ assumes of the other code in the process:
   `C.EnvSpec.area`), and a call in after whose operations a live
   announcement meets its `[lo, top)` (`C.Mem.EnvMeets`), or a call out's
   return after whose operations one meets `[lo, sp)`, from the
-  innermost call's `lo` to the call out's witness `sp` (`C.RetBreach`),
+  innermost call's `lo` to the call out's witness `sp`, when the
+  innermost call `C.activeCalls` records (one entered by a call in, not
+  the closed startup call of `main`) waits on that call out
+  (`C.RetBreach`),
   is the environment's violation (`envBad`, `C.EnvViolation`: for a
   response of an admissible shape, `C.CallInShape` and `C.RetShape`,
   whose operations have an outcome; docs/design/CODE-MODELS.md,
@@ -1781,25 +1784,33 @@ assumes of the other code in the process:
   hull of its pieces rather than as the pages the loader maps.
 - **The environment announces no qualified object** (#645 PR C2; ruling
   R3(a)): while an announcement (`EnvOp.alloc`) is live, no byte of it
-  is a byte of an object defined with, or (allocated storage) given by a
-  later store the effective type of, a `const`- or `volatile`-qualified
-  type, or of a subobject so qualified (a member of an unqualified
-  structure declared `volatile int v;`, say),
+  is, at any point in that time, a byte of an object whose declared
+  type, or (allocated storage) whose effective type however established
+  (C17 6.5p6: by a store through an lvalue of that type, or by a copy
+  with `memcpy` or `memmove` or as an array of character type,
+  including one made before the announcement), is `const`- or
+  `volatile`-qualified, or a byte of a subobject so qualified (a member
+  of an unqualified structure declared `volatile int v;`, say),
   wherever the object lies: a caller's automatic object on the stack,
   which a shared object's caller may pass to an export, or a static one.
   This is a premise on the concrete environment, not a source-level
   `envBad` case. `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc`
   makes the same writable, unqualified block for `int x`, `const int x`
   and `volatile int x` at the same address, so no event tells them
-  apart. Were such an object announced, an export that stores through a
-  pointer with the `const` cast away, or reads a `volatile` object
-  through a non-volatile lvalue, would perform an access that C17
-  6.7.3p6 leaves undefined, and the model would admit it. The premise
-  covers allocated storage too wherever a qualified object lies in it: a
+  apart. Were an object defined with such a type announced, an export
+  that stores through a pointer with the `const` cast away, or reads a
+  `volatile` object through a non-volatile lvalue, would perform an
+  access that C17 6.7.3p6 leaves undefined, and the model would admit
+  it. For allocated storage, which has no declared type, 6.7.3p6 does
+  not speak; R3 excludes those cases as well (an access to an object of
+  a qualified effective type through an lvalue of another type is
+  governed by 6.5p6-7 instead). The premise
+  covers allocated storage wherever a qualified object lies in it: a
   `struct S { volatile int v; }` stored through a `struct S *` into
   `malloc`ed storage gives that storage the structure's effective type
   (C17 6.5p6), and its member `v` is a `volatile int` (6.5.2.3p4), so an
-  announcement covering `v`'s bytes is excluded; allocated storage that
+  announcement meeting any byte of `v` is excluded, as is one over
+  storage into which `memcpy` copied a `struct S { const int v; }`; allocated storage that
   holds no qualified object (no declared type, and no effective type
   with a qualified member) is not. Carrying the qualifiers in the announcement is the later
   alternative (docs/design/CODE-MODELS.md, section 10, which records

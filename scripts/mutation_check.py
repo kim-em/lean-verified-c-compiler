@@ -21246,7 +21246,7 @@ MUTATIONS += [
          what="EnvViolation (callIn): a call in with a live announcement in its range is no violation",
          file=C_STEP,
          hunks=[("          m₁.EnvMeets lo top)\n", "          False)\n")],
-         test=(C_TESTS_STACKOWN, "callIn_meets_envBad")),
+         test=(C_TESTS_STACKOWN, "callIn_callable_envWrong")),
 ]
 
 MUTATIONS += [

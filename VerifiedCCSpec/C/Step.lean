@@ -2432,9 +2432,11 @@ inductive Step : State → Option Event → State → Prop
   function the environment defines, 6.2.2p2) shall not return either: a
   return that `extRet` would take (its contract allows it, its
   operations are valid on memory and its result is an ABI value of the
-  result type; `extRet` also applies) is undefined after its event. A
-  return that is none of these is the environment's violation
-  (`envBad`), not the program's undefined behaviour. -/
+  result type, and it leaves no announcement in the call out's range,
+  `RetBreach`; `extRet` also applies) is undefined after its event.
+  Which bad responses are the environment's violation (`envBad`), not
+  the program's undefined behaviour, is `EnvViolation`'s to say: a
+  return of the wrong shape (`RetShape`) is impossible, and neither. -/
   | extRetNoreturnUB {f args hist rt e c k a stk m r ops m₁ m₂ v} :
       (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet r ops) → m.EnvOps (E.area log) ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →
       (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) → ¬ RetBreach log m₁ →

@@ -123,6 +123,35 @@ theorem k_entry_unsafe : ¬ CallInTotal LK EnvSpec.any anySpec [] kMem [] 64 [.m
     hT.safe [] _ _ _ (.refl _) k_entry_step ⟨[], rfl, by simp [InCall, invDepth]⟩ trivial
   cases hl; cases ho; cases hf
 
+/-- `kMem` with a live announced buffer at `0x7f00` (block 2), inside
+the call's stack `[0x7000, 0x8000)`: #645 PR C2a. -/
+def kBuf : Block :=
+  { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
+    born := 0, died := none, shared := true, owner := .envHeap, volatile := [] }
+
+def kBufMem : Mem :=
+  { kMem with blocks := fun b => if b = 2 then some kBuf else kMem.blocks b, next := 3 }
+
+theorem kBufMem_meets : kBufMem.EnvMeets 0x7000 0x8000 :=
+  ⟨2, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
+
+/-- **With the buffer in its stack, the same well-shaped call of `k`,
+whose parameter has no binding, is only the environment's violation**:
+the overlap is judged before the entry's undefined behaviour
+(`Step.callInUB` takes the overlap's negation). -/
+theorem k_overlap_only_envWrong :
+    Step LK EnvSpec.any [] (.wait [] kBufMem) (some (.callIn 64 [.mk 32 7] [] 0x7000 0x8000)) .envWrong ∧
+      ∀ s, Step LK EnvSpec.any [] (.wait [] kBufMem) (some (.callIn 64 [.mk 32 7] [] 0x7000 0x8000)) s →
+        s = .envWrong := by
+  refine ⟨.envBad (.inr ⟨_, .nil, .inr ⟨0, kF, kBody, ⟨0, _, "k", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      by decide +kernel, rfl⟩, .inr (.inr (.inr kBufMem_meets))⟩), fun s h => ?_⟩
+  cases h
+  all_goals try rfl
+  case envPlaceUB => rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he; cases hf
+  case callIn => rename_i hops hbr _; cases hops; exact absurd kBufMem_meets hbr
+  case callInVol => rename_i hops hbr _; cases hops; exact absurd kBufMem_meets hbr
+  case callInUB => rename_i hops hbr _; cases hops; exact absurd kBufMem_meets hbr
+
 /-! ### Generic step lemmas
 
 The steps of `return n;` for an `int` constant `n`, in any link,

@@ -2421,6 +2421,29 @@ theorem callInVol_atomic_param (log : List Event) :
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩
 
+/-- `mGs` with a live announced buffer at `0x7f00` (block 4). -/
+def gsBuf : Block :=
+  { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
+    born := 0, died := none, shared := true, owner := .envHeap, volatile := [] }
+
+def mGsBuf : Mem := { mGs with blocks := fun b => if b = 4 then some gsBuf else mGs.blocks b }
+
+theorem mGsBuf_meets : mGsBuf.EnvMeets 0x7000 0x8000 :=
+  ⟨4, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
+
+/-- **The same callback, its stack `[0x7000, 0x8000)` meeting the
+buffer, does not reach the volatile parameter's entry write** (#645 PR
+C2a: `Step.callInVol` takes the overlap's negation). -/
+theorem callInVol_overlap_no_entry (log : List Event) (k : Cont) (a' : Act) (stk : List Frame) (m' : Mem) :
+    ¬ Step LGv {} log (.wait [] mGsBuf) (some (.callIn 64 [.mk 32 1] [] 0x7000 0x8000))
+      (.stmt (volEntry gvBody) k a' stk m') := by
+  intro h
+  generalize hs : State.stmt (volEntry gvBody) k a' stk m' = s at h
+  cases h
+  all_goals first
+    | (cases hs; done)
+    | (rename_i hops hbr _; cases hops; exact hbr mGsBuf_meets)
+
 /-- A function without a prototype is compatible with one whose
 parameter types are unchanged by the default argument promotions
 (6.7.6.3p15). An atomic parameter promotes as its base does, as GCC has
