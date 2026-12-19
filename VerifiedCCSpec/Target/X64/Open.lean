@@ -109,8 +109,9 @@ environment may (`Scribble`):
   bytes, fewer when the stack's top is nearer (the callee owns its stack
   arguments, psABI §3.2.3);
 * change, map or unmap any byte that is *private* to it (`Private`): below
-  `2 ^ 47` (the canonical lower half, `X64.Canonical`, which is also the
-  bound of the C semantics' placements, `C.Mem.addrBound`), outside the code, the guard and the stack, outside the bytes
+  `2 ^ 47` (the target's canonical lower half, `X64.Canonical`, which is
+  also the bound that `C.Mem.Bounded` puts on a placement,
+  `C.Mem.addrBound`; not every C placement is bounded), outside the code, the guard and the stack, outside the bytes
   the units' objects may occupy (`Image.visible`: our units' pieces, and
   the extent of every object symbol the units declare), and outside every
   live recorded allocation. This is the C library's own state (its static
@@ -164,7 +165,9 @@ structure Iface where
   /-- The objects our units declare, no unit defines and some unit uses
   (the environment's objects, `C.InitBlock.objEnv`), by label, with the size
   and the alignment their declarations give them (`LinkLoaded.objsFit`,
-  `LinkLoaded.declsFit`). -/
+  `LinkLoaded.declsFit`). An object declared only without a size
+  (`extern int a[];` and no complete declaration) is not here: it is in
+  `objAligns` alone, whose extent neither check establishes. -/
   objs : List (Label × Nat × Nat)
   /-- The declarations of those objects that have no size (an array of
   unknown length, C17 6.7.6.2p4), by label, with their alignment and
@@ -173,7 +176,12 @@ structure Iface where
   included (`LinkLoaded.declsFit`), and is a positive whole number of
   elements of each (`objEnv`, for an element of scalar size; `1`
   otherwise, as `volsOf` reads it), which `LinkLoaded.volsFit` asks of
-  the symbol's size before using it as the extent. -/
+  the symbol's size before using it as the extent. For an object that
+  only these declarations declare (none gives it a size, so `objs` does
+  not list it), `declsFit` checks only the address's alignment, (d), and
+  `objsFit` nothing: its block's size is the environment's choice, not
+  tied to the symbol's extent, unless it has a volatile part
+  (`volsFit`). -/
   objAligns : List (Label × Nat × Nat)
   /-- The globals whose type has a volatile part (`C.hasVolatile`) that
   our units define, or declare and use, by label (`volsOf`; it does not

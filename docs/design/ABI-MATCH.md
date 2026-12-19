@@ -892,24 +892,25 @@ The trusted guarantee is in `AccsMatch`:
   `AccsMatch.skip` already allows.
 
 - **Objects, not just addresses** (Codex's twenty-eighth review of PR
-  #230). A `vol` event names an address. Today's `ImageMem` fixes the
-  addresses of revealed blocks only, so the source can reveal one
+  #230). A `vol` event names an address. `ImageMem` fixed the
+  addresses of revealed blocks only, so the source could reveal one
   unshared `static volatile int` at another's linked address, and a
-  target reading the wrong object still matches. *Ruled during PR C2's
-  planning (option a): the remedy is #29's*, which pins every symbol's
-  block, revealed or not, to its link address with recorded placement
-  facts (`Main.pins`), once the chain lemmas take a memory with such
-  facts. The set of volatile objects is the one `volRangesOf` already
-  takes from the source and the link. Until #29 the guarantee for an
-  unshared static volatile object is per address, not per object, a
-  TRUST.md Known restriction from PR C2c on; the slice refuses
-  `volatile`, so no compiled unit has one.
+  target reading the wrong object still matched. *Ruled during PR C2's
+  planning (option a): the remedy is #29's*, which pins every static
+  object's block, revealed or not, to its link address with recorded
+  placement facts (`Main.pins`). #29 is done (ledger decision 49:d):
+  `ImageStart`'s memory carries the pins (`Main.pin`). The set of
+  volatile objects is the one `volRangesOf` already takes from the
+  source and the link, and the guarantee for an unshared static volatile
+  object is per object (before #29 it was per address, a TRUST.md Known
+  restriction from PR C2c on); the slice refuses `volatile`, so no
+  compiled unit has one.
 
 So the guarantee is exact for the static volatile objects
 `Open.volRangesOf` selects (those our units define, or declare and use;
 a foreign unit's own `static volatile int`, which no compiled unit
 declares, gets no range, so extra accesses to it are not excluded), per
-address until #29 (above), with the `xchg` rule:
+object since #29 (above), with the `xchg` rule:
 no extra, missing or reordered accesses, *on the part of the trace that is
 matched*. Two exceptions from §5 apply as they do to every event. A target
 that faults, as permitted, makes none of the source's later accesses. If
@@ -926,8 +927,8 @@ covers, against extra accesses, exactly the static ranges `volRangesOf`
 selects. Its limits are those of that selection: an automatic volatile
 object, a volatile access to an object not defined volatile
 (`*(volatile int *)&x`), a foreign unit's own static volatile object no
-unit declares, and, until #29, an unshared static volatile object as an
-object rather than an address (above). This is the P3 audit's "(a)
+unit declares (before #29, also an unshared static volatile object as
+an object rather than an address, above). This is the P3 audit's "(a)
 without a table". It compares
 target accesses only with the static ranges, never with source-volatile
 addresses tracked along the trace, which is the cost 50:b wanted to avoid.

@@ -327,8 +327,10 @@ closed semantics, each list of host arguments, wherever `Choice.top`
 has an initial state (`openInitA`, `closedInitA` with `ArgsMem`), σ has
 one for the same link, `LinkEnv` and arguments. The first startup choice
 that reads σ is the inline resolution (PR 4), then `C.StartsAt` and the
-startup placement (section 6), then the startup pins (#29, which
-`InitMem` takes as constraints and σ consumes at the placement point). `CLive` is the closed semantics' step check: wherever `Choice.top` has
+startup placement (section 6), then the startup pins (#29, done by
+ledger decision 49:d: `ImageStart`'s `Main.pin` adds them on top of an
+`InitMem` startup memory, which asks none, and σ consumes them at the
+placement point). `CLive` is the closed semantics' step check: wherever `Choice.top` has
 a `CStep` other than an idle or violation step from a state reachable
 under σ by `CStep`, boot included, σ has one.
 
@@ -618,7 +620,8 @@ instances lose nothing for the links it produces.
   Its legality for a run (consistency with that execution's block sizes
   and lifetimes, so `char a[n]` with `n == 1` and with `n == 2` differ) is
   checked by each guard against its witness memory.
-  Its point is the link (with, after #29, the startup pins, section 9),
+  Its point is the link (with the startup pins #29 added, `Main.pins`,
+  section 9),
   not the set of blocks present, and its outcome places every block
   origin the link can allocate (the static object or literal a block
   holds, or the allocation's site, activation path and occurrence
@@ -853,9 +856,9 @@ PR, before or alongside the milestone. Each is a place where the
 semantics has more undefined behaviour or more outcomes than the bound
 it should meet:
 
-* internal statics not pinned (#29, above): more placements than the
-  loaded image has, not more than C17 allows (6.2.4p2), so #29 removes no
-  C17 outcome from S_std;
+* internal statics not pinned (#29, above; done by ledger decision
+  49:d): they had more placements than the loaded image has, not more
+  than C17 allows (6.2.4p2), so #29 removed no C17 outcome from S_std;
 * `rmw_builtin_outcomes`, which exceeds the GNU builtin's callee-like
   contract (it adopts C17's RMW sequencing, 6.5.2.4p2, 6.5.16.2p3; ISO
   C17 does not specify the builtin), and the spurious distinct-member
@@ -1026,7 +1029,7 @@ and each PR chooses its fixtures, reviewed there.
    oracle with no startup and an oracle that is sound field by field but
    not live for whole steps.
 5. **The over-approximation fixes** (section 9), one PR each, except
-   #29, which is item 6; the
+   #29, which was item 6 (done); the
    indeterminate-read fix comes before PR 3.
 
    > Note (2026-12-18, the split of the indeterminate-read fix, #267):
@@ -1049,7 +1052,8 @@ and each PR chooses its fixtures, reviewed there.
    > `indet.charRead` and padding fields are laid out so that C3's picks
    > extend them without a change of format.
 6. **The planned milestone** (section 9): placement pinning (#29, a
-   statement change), then the widening.
+   statement change, done by ledger decision 49:d: `ImageStart`'s
+   `Main.pins`), then the widening.
 
 ## 11. Open for implementing PRs
 
