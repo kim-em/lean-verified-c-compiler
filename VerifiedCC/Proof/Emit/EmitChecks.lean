@@ -122,7 +122,8 @@ theorem callIndArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
   obtain ⟨un, fn, l, b, k, hu, hf, hb, hk⟩ := hc
   have hu' : ms[u]? = some un := hu
   have h := unitChecks_callArgs (unitChecks_of he hl hu') fn hf (l, b) (block_mem hb) _ (List.mem_of_getElem? hk)
-  simpa [callArgsOk] using h
+  simp only [callArgsOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1
 
 /-- **A direct call passes at most six arguments** (`callArgsOk`). -/
 theorem callArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
@@ -134,7 +135,8 @@ theorem callArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : 
   obtain ⟨un, fn, l, b, k, hu, hf, hb, hk⟩ := hc
   have hu' : ms[u]? = some un := hu
   have h := unitChecks_callArgs (unitChecks_of he hl hu') fn hf (l, b) (block_mem hb) _ (List.mem_of_getElem? hk)
-  simpa [callArgsOk] using h
+  simp only [callArgsOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1
 
 /-! ## The linked program's directives -/
 

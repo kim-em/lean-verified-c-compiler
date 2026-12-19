@@ -20,12 +20,14 @@ floating part:
   floating operation nested inside an integer one;
 * `flt_load_store_accepted`: a `double` copied by a load and a store,
   which select at its width, as an integer of that width, passes;
-* `mx_flt_sig_refused`: at the `Mx` boundary, `Mx.Func.check` refuses a
-  function with a `double` parameter, a `double` result, or both, whose arguments and result emission would
-  pass in the INTEGER registers, and accepts `long(long)`; and emission's
-  `unitChecks` refuses such a declaration (`mx_flt_decl_refused`), and
-  `emit` itself refuses a unit defining such a function and accepts one
-  defining `long f(long)`;
+* `mx_flt_sig_accepted`: at the `Mx` boundary, `Mx.Func.check` accepts a
+  function with a `double` parameter, a `double` result, or both (`Mx`
+  records their class, `Mx.Func.pflt` and `Mx.Func.rflt`); emission,
+  which passes everything in the INTEGER registers until #692's S2b2b,
+  refuses them: `unitChecks` refuses such a declaration
+  (`mx_flt_decl_refused`) and a call with a floating argument or result
+  (`mx_flt_call_refused`, `callArgsOk`), and `emit` itself refuses a unit
+  defining such a function and accepts one defining `long f(long)`;
 * `mx_flt_instr_accepted`: `long f(long)` with an integer `mov` in a
   second block passes `unitChecks` and `emit`, and so does every form of
   every floating instruction there instead (each format, operator,
@@ -81,10 +83,10 @@ def mxId (p r : Sty) : Mx.Func :=
     entry := 0, blocks := [(0, { params := [], body := [], term := .ret (some (.b64, ⟨0⟩)) })] }
 
 /-- A floating parameter alone, a floating result alone, or both, is
-refused. -/
-theorem mx_flt_sig_refused :
-    (mxId L L).check = true ∧ (mxId D L).check = false ∧ (mxId L D).check = false ∧
-      (mxId D D).check = false := by decide
+accepted by `Mx`. -/
+theorem mx_flt_sig_accepted :
+    (mxId L L).check = true ∧ (mxId D L).check = true ∧ (mxId L D).check = true ∧
+      (mxId D D).check = true := by decide
 
 /-- A unit declaring `r g(p)`, defining nothing. -/
 def declUnit (p r : Sty) : Mx.Unit :=
@@ -94,6 +96,63 @@ def declUnit (p r : Sty) : Mx.Unit :=
 theorem mx_flt_decl_refused :
     unitChecks (declUnit L L) [] = true ∧ unitChecks (declUnit D L) [] = false ∧
       unitChecks (declUnit L D) [] = false ∧ unitChecks (declUnit D D) [] = false := by decide
+
+/-- A unit defining `mxId L L`, whose body calls `g` with arguments
+`args` and result `ret`, declaring `long g(long)` (emission's check of
+the declaration's widths passes for each call below). -/
+def callUnit (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx.VReg)) : Mx.Unit :=
+  { target := "x86_64-linux", globals := [],
+    decls := [{ name := ⟨"g", false⟩, sig := { params := [L], ret := some L }, variadic := false }],
+    funcs := [{ mxId L L with
+      blocks := [(0, { params := [], body := [.call ⟨"g", false⟩ args ret], term := .ret (some (.b64, ⟨0⟩)) })] }] }
+
+/-- A call passing an SSE argument, or with an SSE result, is refused;
+the same call of INTEGER class passes. -/
+theorem mx_flt_call_refused :
+    unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
+      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) [] = false ∧
+      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false ∧
+      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false := by decide
+
+/-- `mxId L L` with an indirect call through register 0, in a second
+block reached from the entry block. -/
+def callIndUnit (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx.VReg)) : Mx.Unit :=
+  { target := "x86_64-linux", globals := [], decls := [],
+    funcs := [{ mxId L L with
+      blocks := [(0, { params := [], body := [], term := .jmp ⟨1, []⟩ }),
+        (1, { params := [], body := [.callInd ⟨0⟩ args ret], term := .ret (some (.b64, ⟨0⟩)) })] }] }
+
+/-- An indirect call in a later block is refused for an SSE argument, an
+SSE result taken, or an SSE result discarded, each alone; the INTEGER
+call passes. -/
+theorem mx_flt_callInd_refused :
+    unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) [] = true ∧
+      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) [] = false ∧
+      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
+      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false ∧
+      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false := by decide
+
+-- `emit` itself refuses them: an INTEGER-only unit whose call alone has an
+-- SSE argument or a discarded SSE result.
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isNone
+
+/-- A function's classes are its signature's, in order (`double h(float,
+int)` gives `[true, false]` and an SSE result). -/
+theorem mx_flt_classes :
+    ({ mxId L L with sig := { params := [.flt .f32, .cint], ret := some (.flt .f64) } } : Mx.Func).pflt = [true, false] ∧
+      ({ mxId L L with sig := { params := [.flt .f32, .cint], ret := some (.flt .f64) } } : Mx.Func).rflt = true ∧
+      (mxId L L).pflt = [false] ∧ (mxId L L).rflt = false := by decide
 
 /-- A unit defining `mxId p r`. -/
 def defUnit (p r : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [mxId p r] }

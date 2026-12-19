@@ -106,7 +106,7 @@ theorem callDeclared_rename (m : Mx.Unit) (σ : VReg → VReg) (i : Mx.Instr) :
   simp [List.map_map, Function.comp_def, Arg.rename]
 
 theorem callArgsOk_rename (σ : VReg → VReg) (i : Mx.Instr) : callArgsOk (i.rename σ) = callArgsOk i := by
-  cases i <;> simp [Instr.rename, callArgsOk]
+  cases i <;> simp [Instr.rename, callArgsOk, Arg.rename, Function.comp_def] <;> rename_i ret <;> cases ret <;> rfl
 
 theorem retWidthOk_rename (f : Func) (σ : VReg → VReg) (t : Mx.Term) :
     retWidthOk (Regalloc.func f) (t.rename σ) = retWidthOk f t := by
