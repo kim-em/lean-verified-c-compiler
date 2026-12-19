@@ -5333,6 +5333,14 @@ else:
                 lrc_ = gen.main(["--results", lout_, "--out", os.path.join(ldir_, "site"), "--check-witnesses"])
             check(f"demos through lean-cc: generate.py --check-witnesses exits 0 (got {lrc_})"
                   + ("" if lrc_ == 0 else f": {lerr_.getvalue()[-300:]!r}"), lrc_ == 0)
+        # The bounds demo's one refusal is the conversion records.c is for
+        # (Slice.checkCompCast), not just some reason of the bounds category.
+        rr_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "scripts", "tracker", "classics", "records.c")],
+                             capture_output=True, timeout=120)
+        rd_ = [l_ for l_ in rr_.stderr.decode(errors="replace").splitlines() if ": error: " in l_]
+        check("demos through lean-cc: records.c's only diagnostic is Slice.checkCompCast's [slice.conv]"
+              + ("" if len(rd_) == 1 else f": {rd_[:3]}"),
+              rr_.returncode != 0 and len(rd_) == 1 and "Slice.checkCompCast" in rd_[0] and rd_[0].endswith("[slice.conv]"))
     finally:
         shutil.rmtree(ldir_, ignore_errors=True)
 

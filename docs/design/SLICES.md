@@ -755,10 +755,13 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   two pointer types of the slice whose source pointee is not `void` and
   whose destination pointee is an integer or pointer type of a larger
   `Ty.size` (`(int *)cp` for a `char *cp`, `(long *)ip`, and `(int *)`
-  of a `struct S { long x; } *`, a structure source counting 1) is in
-  since #755 PR 2 (#221's round 17 refused it by that size comparison,
-  `Slice.checkBackCast`; a structure or union destination is
-  `Slice.checkCompCast`'s, below): `Conv.ptrToPtr` checks the
+  of a `struct S { long x; } *`, a structure source counting 1) is no
+  longer refused by `Slice.checkBackCast` since #755 PR 2 (#221's round
+  17 refused it by that size comparison); the other intake checks still
+  apply (`(int *)g.bytes` of a union's byte array member stays
+  `slice.union-addr`), and a structure or union destination is judged by
+  both `Slice.checkBackCast`'s recognised forms and `Slice.checkCompCast`
+  (below): `Conv.ptrToPtr` checks the
   destination's alignment in every placement the memory permits, so a
   value aligned in all of them converts and one misaligned in all of
   them is undefined, as in C17 (6.3.2.3p7); a value that some permitted

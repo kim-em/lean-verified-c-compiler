@@ -486,8 +486,12 @@ theorem direct_narrow_unrevealed_ub (m' : Mem) (v : Val) :
 /-- The other half of the mixed case: a placement at 8, aligned for
 `int`, is permitted too, so the loss is of an execution C17 defines
 (6.3.2.3p7), not of a value misaligned in every placement. -/
-theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧ 8 % 4 = 0 :=
-  ⟨placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]), rfl⟩
+theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧
+    Mem.locOf (fun _ => 8) (charArrObj.norm (.blk 0 0)) % ptrAlign T P intTy = 0 := by
+  refine ⟨placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]), ?_⟩
+  simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse,
+    Option.getD]
+  decide
 
 /-! ### Falling off the end of a non-`void` function -/
 

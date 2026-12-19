@@ -2854,7 +2854,7 @@ or to an array of them, from a pointer to an object type other than
 `void` whose alignment as `srcAlign` estimates it is less than the
 structure's or union's (its table entry; an incomplete entry contributes
 1, the natural alignment of `C.ptrAlign`, whose maximum with a kept
-`Quals.align` is the semantics' alone) is refused (decision 72; until #755 PR 2 `checkBackCast` also refused integer and pointer destinations by a `Ty.size` comparison, a structure or union source counting 1). The
+`Quals.align` is the semantics' alone) is refused (decision 72; until #755 PR 2 `checkBackCast` also refused pointers to integer or pointer types by a `Ty.size` comparison, a structure or union source counting 1). The
 check compares pointee type alignments only (the destination's
 `compAlign`, the source's `srcAlign`): it cannot show the value aligned
 for the stricter type, and `C.Conv.ptrToPtr` judges the value's

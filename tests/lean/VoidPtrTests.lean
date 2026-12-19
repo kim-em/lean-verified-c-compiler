@@ -421,12 +421,15 @@ theorem voidptr_outside : True := by
   -- A function pointee has no object alignment: no alignment refusal (the
   -- conversion stays refused: `slice.type`, and a `slice.conv` of another check).
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.type", "slice.conv", "slice.type"]
-  -- The conversions `Slice.checkBackCast`'s removed size check refused are
-  -- in (since #755 PR 2): between pointer types of the slice, the source's
-  -- pointee not `void`, the destination's an integer or pointer type of a
-  -- larger `Ty.size`, a structure source counting 1 (so `(int *)p` of a
-  -- `struct s { int a; } *p`, of equal alignment, was refused too); a
-  -- structure or union destination is `checkCompCast`'s, above. The semantics checks
+  -- `Slice.checkBackCast` no longer refuses the conversions its removed
+  -- size check refused (since #755 PR 2): between pointer types of the
+  -- slice, the source's pointee not `void`, the destination's an integer
+  -- or pointer type of a larger `Ty.size`, a structure source counting 1
+  -- (so `(int *)p` of a `struct s { int a; } *p`, of equal alignment, was
+  -- refused too); the examples below pass the rest of the intake too,
+  -- which still applies (`slice.union-addr`, `slice.pun`); a structure or
+  -- union destination is judged by `checkBackCast`'s recognised forms and
+  -- by `checkCompCast`, above. The semantics checks
   -- the destination's alignment in every permitted placement, as C17
   -- 6.3.2.3p7 does at the value; a value some permitted placement
   -- misaligns has no step, less defined than C17 where another aligns it

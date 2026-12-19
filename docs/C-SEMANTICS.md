@@ -959,9 +959,11 @@ Correctness.lean changes await ledger item 82) gives the mechanism, a
 placement record that keeps the aligned executions, and
 [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433)
 tracks the compiler's instance (`σ_gcc` permits every placement, so it
-still loses them until its placements are pinned). Since #755 PR 2 the
-intake also admits the direct spelling (`unsigned char buf[8]; (int
-*)buf`), the conversions `Slice.checkBackCast`'s scalar size check refused:
+still loses them until its placements are pinned). Since #755 PR 2
+`Slice.checkBackCast` no longer refuses the direct spelling (`unsigned
+char buf[8]; (int *)buf`), the conversions its scalar size check refused,
+the other intake checks still applying (`(int *)g.bytes` of a `union U {
+int i; unsigned char bytes[4]; } g` stays `slice.union-addr`):
 between two pointer types of the slice (both `QualType.slice?`), the
 source's pointee not `void`, the destination's an integer or pointer
 type of a larger `Ty.size` (a structure or union source counting as 1,
@@ -972,8 +974,10 @@ entry's case: a value that some placement the memory permits misaligns
 `(int *)buf`) has no step at the conversion itself (SemTestsR1
 `direct_narrow_unrevealed_ub`), where C17 defines the placements that
 align it; a value aligned in every permitted placement converts (a
-lower recorded alignment does not decide it: `Main.pin` or a comparison
-can force the alignment, `SemTestsPlacement.forced_aligned`), and one
+lower recorded alignment does not decide it: `Main.pin` or the memory's
+layout can force the alignment, `SemTestsPlacement.forced_aligned`, as
+can a pointer comparison, which records the equality it observed,
+`Mem.PtrEq` and `Mem.observe`), and one
 misaligned in every placement is undefined, as in C17. The class was
 already admitted through a checked conversion from a source of equal
 alignment (`int *p = v; (unsigned *)p`, `v` the buffer's `void *`).
@@ -14435,15 +14439,19 @@ refusal.
   A pointer to `T` not aligned for `T` (an implementation-defined
   integer conversion, bytes, the environment or an unchecked conversion
   from `void *` make one) converted to a pointer to another non-`void`
-  type and back is undefined at the conversion back, as in C17: the
-  result is not correctly aligned for `T` (6.3.2.3p7), however aligned
-  the intermediate pointer; through `void *` the model gives the equal
-  pointer and is more defined (`c17-4`). A suitably aligned pointer's
-  round trip is defined in both (in the model when each checked leg is
-  aligned in every placement the memory permits, as `int x; (int
+  type and back is undefined at the conversion back if it is reached, as
+  in C17: the result is not correctly aligned for `T` (6.3.2.3p7),
+  however aligned the intermediate pointer (either checked leg can fail
+  first: for `long *p = (long *)1`, `(long *)(int *)p` fails at the
+  conversion to `int *`); through `void *` the model gives the equal
+  pointer and is more defined (`c17-4`). A round trip is defined in C17
+  when each checked leg's result is aligned for its destination (for
+  `int x; char *p = (char *)&x + 1;`, `(char *)(int *)p` is already
+  undefined at the first leg), and in the model when each checked leg is
+  so aligned in every placement the memory permits, as `int x; (int
   *)(unsigned char *)&x` is at an unrevealed address, `x`'s block being
   aligned for `int`; a leg some permitted placement misaligns is
-  `c17-129`'s case). Since #755 PR 2 the intake admits the conversions `Slice.checkBackCast`'s scalar size check refused:
+  `c17-129`'s case. Since #755 PR 2 `Slice.checkBackCast` no longer refuses the conversions its scalar size check refused, the other intake checks still applying:
   between two pointer types of the slice (both `QualType.slice?`), the
   source's pointee not `void`, the destination's an integer or pointer
   type of a larger `Ty.size` (a structure or union source counting as 1,
@@ -14455,8 +14463,8 @@ refusal.
   placement the memory permits converts, one misaligned in every
   placement is undefined, as in C17, and one that some permitted
   placement misaligns and another aligns has no step (`c17-129`, less
-  defined; a placement can fix the alignment without revealing the
-  address, `SemTestsPlacement.forced_aligned`; SemTestsR1
+  defined; the memory's layout can fix the alignment without revealing
+  the address, `SemTestsPlacement.forced_aligned`; SemTestsR1
   `direct_narrow_unrevealed_ub`; the accepted forms are
   tests/lean/VoidPtrTests `voidptr_outside`'s). A structure or union
   destination is judged by `Slice.checkCompCast`, which compares only the pointee types'
