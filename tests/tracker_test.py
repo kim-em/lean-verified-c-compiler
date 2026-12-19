@@ -77,8 +77,12 @@ LEAN_OK = ["times", "ptrdiff"]
 NOT_STRICT = {"kadane", "hooks", "barrier", "threaded", "fact128", "defaults", "wrap", "packet"}
 
 
+nresults = 0  # the results printed, for the completion trailer tests/run.sh checks (#649)
+
+
 def check(name, ok):
-    global fails
+    global fails, nresults
+    nresults += 1
     print(("PASS " if ok else "FAIL ") + "tracker: " + name)
     if not ok:
         fails += 1
@@ -785,7 +789,9 @@ try:
                                   capture_output=True).returncode == 0
         def runs(src, d):
             """The standard output of SRC built by gcc with D, or None."""
-            bd = tempfile.mkdtemp(prefix="vcc-tracker-classic-", dir="/var/tmp")
+            # Under $TMPDIR when it is set, so that a caller's cleanup of
+            # it reaches a tree a hard kill leaves (#649); else /var/tmp.
+            bd = tempfile.mkdtemp(prefix="vcc-tracker-classic-", dir=os.environ.get("TMPDIR") or "/var/tmp")
             try:
                 exe = os.path.join(bd, "a.out")
                 if subprocess.run(["gcc", "-std=gnu17", "-O1", d, os.path.join(ROOT, src), "-o", exe],
@@ -6150,4 +6156,5 @@ check("tracker.yml: only the generated site and results.json are published (no p
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
       and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))
 
+print(f"tracker: {nresults} results")
 sys.exit(1 if fails else 0)

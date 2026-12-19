@@ -137,7 +137,7 @@ setup() {
   cp -L "$here/common/"*.c "$here/common/"*.h "$out/$1/src/" && cp -RL "$here/$1/." "$out/$1/src/" && no_links "$1: the sources" "$out/$1/src"
 }
 
-# image_checks NAME BUILD-DIR SRC-DIR DEMO TEST TIMES INV-DIR: both programs pass the
+# image_checks NAME BUILD-DIR SRC-DIR DEMO TEST TIMES MARK INV-DIR: both programs pass the
 # linked-image check, from their unit records (each unit replayed with its
 # own recorded options and code model) and with explicit --c-unit
 # sources, all given one set of frontend options: an agreement check for
@@ -153,15 +153,17 @@ setup() {
 # copies the workspace's logs into OUTDIR/logs.* and removes it).
 published() { printf '%s under the published logs (OUTDIR/logs.*)' "${1#"$WORK"/}"; }
 image_checks() {
-  local name=$1 b=$2 s=$3 times=$6 inv=$7
+  local name=$1 b=$2 s=$3 times=$6 mark=$7 inv=$8
   local p u lv_arith lv_seq lv_demo lv_test_mini
   for p in "$4" "$5"; do
     # The build system's own link of the program ran the check: its time
     # report (--time-report in LDFLAGS) has a check-image pass on the line
-    # of the invocation that linked it (PR 61's first review).
-    if grep -E "\"-o\",\"([^\"]*/)?$(basename "$p")\"" "$times" 2>/dev/null | has '"pass":"check-image"'; then
+    # of the invocation that linked it (PR 61's first review), among the
+    # lines the build checked here appended, after line MARK (times_mark;
+    # an earlier build's link in the same report does not count, #748).
+    if link_checked "$times" "$mark" "$(basename "$p")"; then
       pass "$name: the build's own link of $(basename "$p") ran the linked-image check"
-    else fail "$name: the build's own link of $(basename "$p") ran no linked-image check (no check-image pass in $times)"; fi
+    else fail "$name: the build's own link of $(basename "$p") ran no linked-image check (a link of it with no check-image pass, or none, in $times after line $mark)"; fi
     if ctl "$cc" --check-image="$p" > "$b/check-records-$(basename "$p").log" 2>&1; then
       pass "$name: $(basename "$p") passes the linked-image check from its unit records"
     else rc=$?; fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(log_reasons "$b/check-records-$(basename "$p").log" '' "$(published "$b/check-records-$(basename "$p").log")") (the step's exit status $rc)"; fi
@@ -304,7 +306,7 @@ else
     [ "$ok" -eq 1 ] && pass "autoconf: the dependency files (.deps/*.Po) are gcc's, without its implicit <stdc-predef.h>" || fail "autoconf: the dependency files differ from gcc's"
     grep -q "mini.h" "$ldir/.deps/arith.Po" || fail "autoconf: .deps/arith.Po does not list mini.h"
     sleep 1; touch "$d/src/mini.h" "$d/stamp"
-    new_invocations "$d" inv-rebuild
+    new_invocations "$d" inv-rebuild; tmark=$(times_mark "$d/lean-link-times.jsonl")
     # make check, so that the check program (check_PROGRAMS) is rebuilt
     # too, before its image is checked (PR 50's third review).
     (cd "$ldir" && timeout 1800 make check > rebuild.log 2>&1) || fail "autoconf: make check after mini.h changed: $(tail -3 "$ldir/rebuild.log")"
@@ -312,7 +314,7 @@ else
     build_ok "autoconf: the rebuild" "$LEANCC_INVOCATIONS"
     objects_by_lean "autoconf: the rebuild" "$ldir" 4 "$inv_native" "$inv_cfg" "$LEANCC_INVOCATIONS"
     tool_logs_ok autoconf "$d/native" "$d/lean"
-    image_checks autoconf "$ldir" "$d/src" "$ldir/demo" "$ldir/test-mini" "$d/lean-link-times.jsonl" "$LEANCC_INVOCATIONS"
+    image_checks autoconf "$ldir" "$d/src" "$ldir/demo" "$ldir/test-mini" "$d/lean-link-times.jsonl" "$tmark" "$LEANCC_INVOCATIONS"
   fi
 fi
 
@@ -338,7 +340,7 @@ else
   probe_reached_linker "cmake: configure" "$LEANCC_INVOCATIONS" mini_no_such_function
   grep -q "^CMAKE_C_COMPILER:[A-Z]*=$lcc$" "$d/lean/CMakeCache.txt" && pass "cmake: CMAKE_C_COMPILER is lean-cc (through the recording wrapper)" || fail "cmake: CMAKE_C_COMPILER is not lean-cc"
   same_header cmake "$d/lean/config.h" "$d/gcc/config.h"
-  new_invocations "$d" inv-build; inv_build=$LEANCC_INVOCATIONS
+  new_invocations "$d" inv-build; inv_build=$LEANCC_INVOCATIONS; tmark=$(times_mark "$d/lean-link-times.jsonl")
   if (cd "$d" && timeout 1800 cmake --build lean -j $jobs > lean-build.log 2>&1); then
     crc=0; (cd "$d/lean" && timeout 600 ctest > ctest.log 2>&1) || crc=$?
     if [ "$crc" -eq 0 ] && grep -qE "100% tests passed(, 0 tests failed)? out of 1$" "$d/lean/ctest.log"; then
@@ -350,7 +352,7 @@ else
   objects_by_lean cmake "$d/lean" 4 "$inv_cfg" "$inv_build"
   tool_logs_ok cmake "$d/lean" "$d/lean-configure.log" "$d/lean-build.log"
   demo_output cmake "$d/lean/demo" "$d/demo.out"
-  image_checks cmake "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini" "$d/lean-link-times.jsonl" "$inv_build"
+  image_checks cmake "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini" "$d/lean-link-times.jsonl" "$tmark" "$inv_build"
 fi
 
 # ------------------------------------------------------------------- Meson
@@ -430,13 +432,13 @@ PY
     pass "meson: Ninja's dependency log is gcc's, without its implicit <stdc-predef.h>"
   else fail "meson: Ninja's dependency log differs from gcc's: $(diff "$d/lean-deps.txt" "$d/gcc-deps.txt" | head -3 | tr '\n' ' ')"; fi
   sleep 1; touch "$d/src/mini.h" "$d/stamp"
-  new_invocations "$d" inv-rebuild
+  new_invocations "$d" inv-rebuild; tmark=$(times_mark "$d/lean-link-times.jsonl")
   (cd "$d/lean" && timeout 1800 ninja > rebuild.log 2>&1) || fail "meson: ninja after mini.h changed: $(tail -3 "$d/lean/rebuild.log")"
   rebuilt_after meson "$d/lean" "$d/stamp" 4
   build_ok "meson: the rebuild" "$LEANCC_INVOCATIONS"
   objects_by_lean "meson: the rebuild" "$d/lean" 4 "$inv_cfg" "$LEANCC_INVOCATIONS"
   tool_logs_ok meson "$d/default" "$d/lean" "$d/default-setup.log" "$d/default-build.log" "$d/lean-setup.log" "$d/lean-build.log" "$d/lean-test.log"
-  image_checks meson "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini" "$d/lean-link-times.jsonl" "$LEANCC_INVOCATIONS"
+  image_checks meson "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini" "$d/lean-link-times.jsonl" "$tmark" "$LEANCC_INVOCATIONS"
 fi
 
 # --------------------------------------------------- Pinned real projects

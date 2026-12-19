@@ -29,8 +29,12 @@ import mutation_check as mc  # noqa: E402
 fails = 0
 
 
+nresults = 0  # the results printed, for the completion trailer tests/run.sh checks (#649)
+
+
 def check(name, ok):
-    global fails
+    global fails, nresults
+    nresults += 1
     print(("PASS " if ok else "FAIL ") + "mutation-check: " + name)
     if not ok:
         fails += 1
@@ -2544,4 +2548,5 @@ try:
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
+print(f"mutation-check: {nresults} results")
 sys.exit(1 if fails else 0)

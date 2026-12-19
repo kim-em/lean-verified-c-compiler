@@ -32,7 +32,11 @@ out="$root/tests/out/difftest-quick"
 rm -rf "$out"; mkdir -p "$out"
 export TMPDIR=${TMPDIR:-/tmp}
 fails=0
-pass() { echo "PASS difftest: $1"; }
+# The completion trailer tests/run.sh checks (#649): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "difftest: N results", N the number of result lines.
+results="$out/results.count"; : > "$results"
+pass() { printf . >> "$results"; echo "PASS difftest: $1"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted log would be lost.
 # as_text: standard input as ASCII, whatever the locale: each byte that
@@ -45,7 +49,7 @@ pass() { echo "PASS difftest: $1"; }
 as_text() { python3 -I -c 'import sys
 t = sys.stdin.buffer.read().decode("utf-8", "backslashreplace")
 sys.stdout.buffer.write("".join("\\x%02x" % ord(c) if (c < " " and c not in "\n\t") or c == "\x7f" else c if c < "\x80" else "\\u%04x" % ord(c) if c <= "\uffff" else "\\U%08x" % ord(c) for c in t).encode("ascii"))'; }
-fail() { fails=$((fails+1)); printf 'FAIL difftest: %s\n' "${1//$'\n'/ }" | as_text; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL difftest: %s\n' "${1//$'\n'/ }" | as_text; }
 # cut_text N: standard input (as_text's ASCII) cut to its first N bytes,
 # but never inside one of as_text's escapes: an escape that the cut would
 # split is left out whole. Only an escape that straddles the cut is left
@@ -84,7 +88,7 @@ log_reasons() {
 # The informational line every corpus run prints for each exclusion of
 # tests/MANIFEST, which used to fill the FAIL line, is the one dropped.
 corpus_drop='^difftest: corpus: excluded by tests/MANIFEST: '
-skip() { echo "SKIP difftest: $1"; }
+skip() { printf . >> "$results"; echo "SKIP difftest: $1"; }
 py() { python3 -I "$@"; }
 # The self-tests assume a two-way comparison (or bring their own stand-in
 # interpreter), so a configured $INTERP_UNDER_TEST is kept out of them; it
@@ -97,6 +101,15 @@ d = json.load(open(sys.argv[1] + "/summary.json"))
 sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2"
 }
 field() { py -c 'import json,sys; print(eval(sys.argv[2], {"d": json.load(open(sys.argv[1] + "/summary.json"))}))' "$1" "$2"; }
+# corpus_pass NAME DIR: the PASS line of a corpus run of gcc that exited
+# 0 (its summary in DIR, its log DIR.log, NAME the corpus's name in the
+# log): the slice counts and the class counts of the summary. Exit 0
+# means no failing case, not that every case ran against the reference:
+# a compile-only or reference-rejects case exits 0 too (#748), so the
+# line counts each class rather than claiming agreement.
+corpus_pass() {
+  pass "corpus $(grep -o "$1: [0-9]* of [0-9]* in the slice" "$2.log") ($(field "$2" 'd["slice_check"]') check), zero failing cases: $(field "$2" '", ".join(f"{v} {k}" for k, v in sorted(d["counts"].items())) or "none tested"')"
+}
 SEEDS=${DIFFTEST_QUICK_SEEDS:-0:60}
 nseeds=$(( ${SEEDS#*:} - ${SEEDS%:*} ))
 fcc="python3 -I $here/fault_cc.py"
@@ -105,6 +118,7 @@ icc="python3 -I $here/fake_interp.py"
 # --- Unit tests.
 py "$here/harness_test.py" > "$out/unit.log" 2>&1; urc=$?
 grep -E '^(PASS|FAIL) ' "$out/unit.log" | sed 's/^\(PASS\|FAIL\) difftest unit: /\1 difftest: unit: /'
+head -c "$(grep -cE '^(PASS|FAIL) ' "$out/unit.log")" /dev/zero | tr '\0' . >> "$results"
 fails=$((fails + $(grep -c '^FAIL ' "$out/unit.log")))
 [ "$urc" -ne 0 ] && ! grep -q '^FAIL ' "$out/unit.log" && fail "unit tests exited $urc: $(tail -3 "$out/unit.log")"
 
@@ -473,6 +487,18 @@ if dt corpus --dir "$lc/ok" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
    && grep -q 'dir: 3 of 4 in the slice (1 excluded by the .* slice check)' "$d.log"; then
   pass "corpus mode: 3 of 4 local files in the slice, the 1 excluded reported, 2 run and agree, 1 compile-only"
 else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
+# The summary records each selected file's exit statuses (tests/MANIFEST,
+# docs/TESTING.md): the runs of the reference and of the compiler under
+# test, for the cases that ran; none for the compile-only file (#748).
+if summary "$d" "sorted((s['class'], s['statuses']) for s in d['selected'], key=str) == sorted([('agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0})] * 2 + [('compile-only', {})], key=str)"
+then pass "corpus mode: the summary records each selected file's exit statuses"
+else fail "corpus mode: the summary's statuses: $(field "$d" '[(s["class"], s.get("statuses")) for s in d["selected"]]')"; fi
+# A corpus run's PASS line counts the classes: with a compile-only file it
+# says so, never that every case agreed with gcc (#748).
+cp_line=$(corpus_pass dir "$d")
+if [[ $cp_line == *"zero failing cases: 2 agree, 1 compile-only" ]] && [[ $cp_line != *"all agree"* ]] && [[ $cp_line == *"dir: 3 of 4 in the slice"* ]]
+then pass "corpus mode: the corpus PASS line reports the class counts, not agreement (a compile-only file is counted as one)"
+else fail "corpus mode: the corpus PASS line on a corpus with a compile-only file: $cp_line"; fi
 # A string-initialised array in a corpus: the real slice check takes it,
 # the lexical fallback excludes it (corpus mode keeps the base fallback,
 # never `strinit`), and the exclusion is counted and printed.
@@ -495,6 +521,14 @@ d="$out/corpus-fault"
 dt corpus --dir "$lc/ok" --cc "$fcc --fault=sub-as-add" --out "$d" $san $SL > "$d.log" 2>&1; rc=$?
 if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('disagree') == 1"; then pass "corpus mode detects a fault (sub-as-add)"
 else fail "corpus mode misses a fault (exit $rc)"; fi
+# The failing file's statuses are in its summary entry, as in its case.
+if py -c 'import glob, json, sys
+d = json.load(open(sys.argv[1] + "/summary.json"))
+[s] = [s for s in d["selected"] if s["class"] == "disagree"]
+[m] = [json.load(open(f))["result"] for f in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
+sys.exit(0 if s["statuses"] and s["statuses"] == m["statuses"] and s["path"] == m["path"] else 1)' "$d" 2>/dev/null
+then pass "corpus mode: a failing file's summary entry has the exit statuses its case records"
+else fail "corpus mode: a failing file's summary entry lacks its case's statuses: $(field "$d" '[s for s in d["selected"] if s["class"] == "disagree"]')"; fi
 d="$out/corpus-expected"
 dt corpus --dir "$lc/bad" --cc gcc --out "$d" $san $SL > "$d.log" 2>&1; rc=$?
 if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('invalid') == 1"; then pass "corpus mode checks the suite's expected output"
@@ -588,7 +622,7 @@ elif [ "$cts" = ok ]; then
   rm -rf "$alt"
   corpora+=(--c-testsuite)
   d="$out/c-testsuite-gcc"
-  if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'c-testsuite: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
+  if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then corpus_pass c-testsuite "$d"
   else rc=$?; fail "c-testsuite with gcc: $(log_reasons "$d.log" "$corpus_drop") (the step's exit status $rc)"; fi
 else skip "c-testsuite corpus not fetched (bench/fetch.sh c-testsuite)"; fi
 if [ -d "$root/.lake/packages/LeanCFrontend/tests" ]; then
@@ -599,7 +633,7 @@ if [ -d "$root/.lake/packages/LeanCFrontend/tests" ]; then
   elif grep -q "tests/MANIFEST records" "$out/fe-bad.log"; then pass "corpus --frontend verifies the pin and the recorded checksums"
   else fail "corpus --frontend with a wrong checksum: $(tail -1 "$out/fe-bad.log")"; fi
   d="$out/frontend-gcc"
-  if dt corpus --frontend --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'frontend: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
+  if dt corpus --frontend --cc gcc --out "$d" $SL > "$d.log" 2>&1; then corpus_pass frontend "$d"
   else rc=$?; fail "frontend corpus with gcc: $(log_reasons "$d.log" "$corpus_drop") (the step's exit status $rc)"; fi
 else skip "frontend corpus (lean-c-frontend is not a dependency of this checkout)"; fi
 
@@ -660,4 +694,5 @@ sys.exit(0 if a > 0 else 1)' "$d/summary.json")
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
   else rc=$?; fail "$cut on the corpora: $(log_reasons "$d.log" "$corpus_drop") (the step's exit status $rc)"; fi
 fi
+echo "difftest: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

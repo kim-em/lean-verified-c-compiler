@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
@@ -96,6 +96,24 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
+# sub_harness LABEL NAME LOG RC: the results of a sub-harness that wrote
+# LOG and exited RC: its PASS, FAIL and SKIP lines printed, its PASS and
+# FAIL lines counted; a failure for a non-zero exit with no FAIL line; and
+# a failure unless LOG's last line is the harness's completion trailer,
+# "NAME: N results", N >= 1 the number of its result lines (SKIPs
+# included): a harness that stopped early, or returned 0 having run
+# nothing, did not finish (#649). LABEL names it in the failures.
+sub_harness() {
+  local label=$1 name=$2 log=$3 rc=$4 n
+  grep -E '^(PASS|FAIL|SKIP) ' "$log"
+  passes=$((passes + $(grep -c '^PASS ' "$log")))
+  fails=$((fails + $(grep -c '^FAIL ' "$log")))
+  n=$(grep -cE '^(PASS|FAIL|SKIP) ' "$log")
+  if [ "$rc" -ne 0 ] && ! grep -q '^FAIL ' "$log"; then fail "$label exited $rc: $(tail -3 "$log")"
+  elif [ "$n" -lt 1 ] || [ "$(tail -n 1 "$log")" != "$name: $n results" ]; then
+    fail "$label did not finish: its last line is not \"$name: $n results\" ($n result lines): $(tail -3 "$log" | tr '\n' ' ')"
+  fi
+}
 # sq WORD: WORD quoted for sh (a path written into a generated script),
 # every byte kept (a trailing newline too).
 sq() { local q; q=$(printf '%sx' "$1" | sed "s/'/'\\\\''/g"); printf "'%s'" "${q%x}"; }
@@ -3254,14 +3272,44 @@ done
 cmp -s "$out/r1.s" "$out/r2.s" && pass "reproducible assembly output" || fail "reproducible assembly output"
 
 # --- Per-pass compile-time report.
-rm -f "$out/time.jsonl"
-"$cc" -S "$fx/b.c" -o "$out/t.s" --time-report="$out/time.jsonl"
-python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["passes"] and r["peak_rss_kb"]>0' \
-  "$out/time.jsonl" && pass "time report is valid JSON with passes and peak memory" || fail "time report"
-rm -f "$out/time.jsonl"
-"$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time.jsonl" 2>/dev/null
-python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n), n' \
-  "$out/time.jsonl" && pass "time report covers delegated stages" || fail "time report: delegated stages"
+# report_meets REPORT PYTHON-CONDITION: the first line of the time report
+# REPORT, as r, meets the condition.
+report_meets() { python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
+# timed REPORT PYTHON-CONDITION COMMAND...: COMMAND (its exit status in
+# timed_rc) exits 0 and the time report it wrote, REPORT (removed first),
+# meets the condition. The driver writes the report whatever the outcome
+# (in `finally`), so a failed link's report can name host:link too: the
+# command's exit status is checked first (#717).
+timed() {
+  local f=$1 c=$2; shift 2
+  rm -f "$f"
+  "$@" 2>/dev/null; timed_rc=$?
+  [ "$timed_rc" -eq 0 ] && report_meets "$f" "$c"
+}
+# timed_control WHAT PYTHON-CONDITION COMMAND...: COMMAND fails after
+# writing a report that meets the condition, and `timed` refuses it.
+timed_control() {
+  local what=$1 c=$2; shift 2
+  if timed "$out/time.jsonl" "$c" "$@"; then fail "time report: a failed command's report passes the check of $what"
+  elif [ "$timed_rc" -ne 0 ] && report_meets "$out/time.jsonl" "$c"; then
+    pass "time report: a command that fails (exit $timed_rc) with a report meeting the check of $what fails that check"
+  else fail "time report: the control for $what did not fail with a report meeting its check (exit $timed_rc), so it shows nothing"; fi
+}
+passes_rss='r["passes"] and r["peak_rss_kb"] > 0'
+delegated='(lambda n: "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n))([p["pass"] for p in r["passes"]])'
+timed "$out/time.jsonl" "$passes_rss" "$cc" -S "$fx/b.c" -o "$out/t.s" --time-report="$out/time.jsonl" \
+  && pass "time report is valid JSON with passes and peak memory" || fail "time report (exit $timed_rc)"
+timed "$out/time.jsonl" "$delegated" "$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time.jsonl" \
+  && pass "time report covers delegated stages" || fail "time report: delegated stages (exit $timed_rc)"
+# The controls: an -S whose output's directory is missing (its report has
+# the compile's passes and peak memory), and a link whose image the
+# required check then refuses (`counter` moved by --defsym; its report
+# has every delegated stage, host:link included).
+rm -rf "$out/no-such-dir"
+timed_control "passes and peak memory (an -S that cannot write its output)" "$passes_rss" \
+  "$cc" -S "$fx/b.c" -o "$out/no-such-dir/t.s" --time-report="$out/time.jsonl"
+timed_control "the delegated stages (a link whose image check fails)" "$delegated" \
+  "$cc" -fvcc-require-image-check -Wl,--defsym,counter=0 "$fx/a.c" "$fx/b.c" -o "$out/tl-bad" --time-report="$out/time.jsonl"
 
 # --- Driver behaviour.
 "$cc" --version | has "^lean-cc " && pass "driver: --version" || fail "driver: --version"
@@ -4822,6 +4870,96 @@ want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | pas
 if [ "$blocks" = "$want_blocks" ]; then
   pass "run.sh: every area block is a listed area, closed by its own fi, and every listed area has one (difftest and abi: their loop)"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
+
+# --- The completeness census (docs/COMPLETENESS.md) of emission's error
+#     branches: one row per `.error` branch of `X64.emit`, and every name a
+#     row cites is a declaration (#717: row 5 named a check emit no longer
+#     made and a theorem that does not exist, and the duplicate-definition
+#     branch had no row). The control: the census without row 5a fails.
+IFS= read -r -d '' census_py <<'PY' || true
+import os, re, sys
+root, doc = sys.argv[1], open(sys.argv[2]).read()
+src = open(os.path.join(root, "VerifiedCC/Backend/X64/Emit.lean")).read()
+body = re.search(r"^def emit \(.*?(?=^\S)", src, re.M | re.S)
+branches = len(re.findall(r'\.error \(\.internal "emit"', body.group(0))) if body else 0
+rows = [l for l in doc.splitlines() if re.match(r"\| \w+ \| `Backend/X64/Emit\.lean`, `emit` \|", l)]
+bad = [] if branches >= 1 and len(rows) == branches else [f"{len(rows)} census rows for emit, {branches} error branches"]
+decls = ""
+for d in ("VerifiedCC", "VerifiedCCLogic", "VerifiedCCSpec", "Main", ".lake/packages/lean-verified-asm/VerifiedAsm"):
+    for dp, _, fs in os.walk(os.path.join(root, d)):
+        decls += "".join(open(os.path.join(dp, f), encoding="utf-8", errors="replace").read() for f in fs if f.endswith(".lean"))
+for r in rows:
+    for name in re.findall(r"`([A-Za-z_][\w.']*)`", r):
+        last = re.escape(name.split(".")[-1])
+        if not re.search(rf"^\s*(?:@\[[^\]]*\]\s*)?(?:private |protected |noncomputable )*(?:def|theorem|abbrev|structure|inductive|class)\s+(?:[\w.']*\.)?{last}(?![\w'])"
+                         rf"|^\s+{last}\s*:", decls, re.M):
+            bad.append(f"`{name}` names no declaration")
+print("; ".join(bad) if bad else f"{len(rows)} rows for {branches} branches")
+sys.exit(1 if bad else 0)
+PY
+mkdir -p "$out/census"; grep -v '^| 5a | `Backend/X64/Emit\.lean`, `emit` |' "$root/docs/COMPLETENESS.md" > "$out/census/no-5a.md"
+if census=$(python3 -I -c "$census_py" "$root" "$root/docs/COMPLETENESS.md") \
+   && ! python3 -I -c "$census_py" "$root" "$out/census/no-5a.md" > "$out/census/no-5a.out" 2>&1 && has 'census rows for emit' < "$out/census/no-5a.out"; then
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing declarations; without row 5a it fails"
+else fail "completeness: emission's census rows: ${census:-} / the control without row 5a: $(head -c 300 "$out/census/no-5a.out")"; fi
+
+# --- The test scripts make their scratch under $TMPDIR when it is set
+#     (default /var/tmp), never directly under /var/tmp, where a caller's
+#     cleanup of its own $TMPDIR misses a tree a hard kill leaves (#649).
+#     The control: planted scripts with each hard-coded form are found, and
+#     the forms that honour $TMPDIR are not.
+IFS= read -r -d '' scratch_py <<'PY' || true
+import os, re, sys
+# argv: a directory to leave out (tests/out), then the trees to read.
+sh = re.compile(r"\bmktemp\b.*(?<!:-)/var/tmp\b")
+py = re.compile(r"\b(?:mkdtemp|mkstemp|TemporaryDirectory|NamedTemporaryFile)\([^)]*\bdir\s*=\s*['\"]/var/tmp")
+skip, bad = os.path.realpath(sys.argv[1]), []
+for top in sys.argv[2:]:
+    for dp, dns, fs in os.walk(top):
+        dns[:] = [d for d in dns if os.path.realpath(os.path.join(dp, d)) != skip]
+        for f in fs:
+            if f.endswith((".sh", ".py")):
+                path = os.path.join(dp, f)
+                for n, l in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
+                    if not l.lstrip().startswith("#") and (sh if f.endswith(".sh") else py).search(l):
+                        bad.append(f"{path}:{n}")
+print(" ".join(sorted(bad)))
+PY
+mkdir -p "$out/scratch-lint"
+# (The planted lines are made from vt, so that this file has none.)
+vt=/var/tmp
+printf 'd=$(mktemp -d %s/x.XXXXXX)\n' "$vt" > "$out/scratch-lint/bad.sh"
+printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\n' "$vt" > "$out/scratch-lint/bad.py"
+printf 'd=$(mktemp -d "${TMPDIR:-/var/tmp}/x.XXXXXX")\n' > "$out/scratch-lint/good.sh"
+printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "/var/tmp")\n' > "$out/scratch-lint/good.py"
+ctl=$(python3 -I -c "$scratch_py" /nonexistent "$out/scratch-lint")
+found=$(python3 -I -c "$scratch_py" "$out" "$root/tests"); r=$?
+if [ "$r" -eq 0 ] && [ -z "$found" ] && [ "$ctl" = "$out/scratch-lint/bad.py:2 $out/scratch-lint/bad.sh:1" ]; then
+  pass "scratch: the test scripts make their scratch under \$TMPDIR (default /var/tmp); the planted hard-coded forms are found"
+else fail "scratch: made directly under /var/tmp: ${found:-none} (exit $r; the control found: $ctl)"; fi
+
+# --- The sub-harness wrapper (sub_harness) fails a harness that exits 0
+#     without its completion trailer (#649): one that ran nothing, one
+#     that stopped early, one whose trailer miscounts; and passes a
+#     finished one, SKIPs only included. Each case runs in a subshell
+#     with its own counts.
+mkdir -p "$out/sub-harness"
+sh_case() { # NAME RC WANT-FAILS LINES...: sub_harness on a log of LINES, exit RC, adds WANT-FAILS failures
+  local name=$1 rc=$2 want=$3 got; shift 3
+  printf '%s\n' "$@" > "$out/sub-harness/$name.log"
+  got=$(passes=0 fails=0; sub_harness "case $name" fake "$out/sub-harness/$name.log" "$rc" > /dev/null; echo "$fails")
+  if [ "$got" = "$want" ]; then pass "sub_harness: $name: $want failures"
+  else fail "sub_harness: $name: $got failures, not $want"; fi
+}
+sh_case "an empty exit 0" 0 1
+sh_case "an exit 0 with results but no trailer (stopped early)" 0 1 "PASS fake: a" "PASS fake: b"
+sh_case "a trailer that miscounts" 0 1 "PASS fake: a" "PASS fake: b" "fake: 3 results"
+sh_case "a trailer of 0 results" 0 1 "fake: 0 results"
+sh_case "a trailer that is not the last line" 0 1 "PASS fake: a" "fake: 1 results" "more"
+sh_case "a finished harness" 0 0 "PASS fake: a" "# note" "SKIP fake: b" "fake: 2 results"
+sh_case "a finished harness of SKIPs only" 0 0 "SKIP fake: a" "fake: 1 results"
+sh_case "a failing finished harness" 1 1 "PASS fake: a" "FAIL fake: b" "fake: 2 results"
+sh_case "a crash with no FAIL line" 2 1 "PASS fake: a" "fake: 1 results"
 fi # scripts
 
 if area scripts; then
@@ -4845,11 +4983,7 @@ printf 'M.A a.one\n' > "$out/mt/scripts/main-proved.txt"
 
 # --- The mutation harness's helpers (test spans, private scratch copies).
 python3 -I "$root/tests/mutation_check_test.py" > "$out/mutation-check-test.log" 2>&1; mrc=$?
-grep -E '^(PASS|FAIL) ' "$out/mutation-check-test.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/mutation-check-test.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/mutation-check-test.log")))
-if [ "$mrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/mutation-check-test.log"; then
-  fail "mutation-check unit tests exited $mrc: $(tail -3 "$out/mutation-check-test.log")"; fi
+sub_harness "mutation-check unit tests" mutation-check "$out/mutation-check-test.log" "$mrc"
 # The report step of scripts/daily-main.sh, the daily full run of main.
 python3 -I "$root/tests/daily_main_test.py" > "$out/daily-main-test.log" 2>&1; drc=$?
 grep -E '^(PASS|FAIL) ' "$out/daily-main-test.log"
@@ -4867,21 +5001,13 @@ fi # scripts
 if area tracker; then
 # --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
 VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
-grep -E '^(PASS|FAIL) ' "$out/tracker-test.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/tracker-test.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/tracker-test.log")))
-if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/tracker-test.log"; then
-  fail "tracker unit tests exited $trc: $(tail -3 "$out/tracker-test.log")"; fi
+sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
 fi # tracker
 
 if area link-image; then
 # --- The linked-image check end to end (tests/link-image.sh).
 "$root/tests/link-image.sh" > "$out/link-image.log" 2>&1; lrc=$?
-grep -E '^(PASS|FAIL) ' "$out/link-image.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/link-image.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/link-image.log")))
-if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/link-image.log"; then
-  fail "link-image tests exited $lrc: $(tail -3 "$out/link-image.log")"; fi
+sub_harness "link-image tests" link-image "$out/link-image.log" "$lrc"
 fi # link-image
 
 if area unwind; then
@@ -5023,11 +5149,7 @@ fi # regalloc
 if area bench; then
 # --- The benchmark scripts (offline; tests/bench-smoke.sh).
 "$root/tests/bench-smoke.sh" > "$out/bench-smoke.log" 2>&1; brc=$?
-grep -E '^(PASS|FAIL|SKIP) ' "$out/bench-smoke.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/bench-smoke.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/bench-smoke.log")))
-if [ "$brc" -ne 0 ] && ! grep -q '^FAIL ' "$out/bench-smoke.log"; then
-  fail "bench smoke tests exited $brc: $(tail -3 "$out/bench-smoke.log")"; fi
+sub_harness "bench smoke tests" bench "$out/bench-smoke.log" "$brc"
 fi # bench
 
 if area workflows; then
@@ -5138,7 +5260,9 @@ if area lake; then
 #     under an unmodified Lake; Lake links it (its bundled clang with lld)
 #     into a lean_exe, which runs and checks the results; --check-image
 #     refuses its lazy link and passes its -z now link (#244). The package's
-#     Lean files are written here, under /var/tmp, from the heredocs below:
+#     Lean files are written here, under $TMPDIR (default /var/tmp; #649:
+#     a hard kill leaves the tree where the caller's cleanup of its own
+#     $TMPDIR reaches it), from the heredocs below:
 #     the repository tracks no Lean file with the FFI attribute
 #     (scripts/audit_source.py). The C file is scalar-only: it includes no
 #     lean.h, which lean-cc refuses today (docs/DRIVER.md).
@@ -5464,8 +5588,8 @@ EOF
   lake_link=()
 }
 if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
-elif ! lake_dir=$(mktemp -d /var/tmp/vcc-lake.XXXXXX) || [ ! -d "$lake_dir" ]; then
-  fail "lake: cannot make a scratch directory under /var/tmp"
+elif ! lake_dir=$(mktemp -d "${TMPDIR:-/var/tmp}/vcc-lake.XXXXXX") || [ ! -d "$lake_dir" ]; then
+  fail "lake: cannot make a scratch directory under ${TMPDIR:-/var/tmp}"
 else
   # The scratch directory goes however the area ends, a hangup, an
   # interrupt or a termination included, unless VCC_KEEP_LAKE asks to keep
@@ -5501,11 +5625,7 @@ fi # lake
 for h in difftest abi; do
   area "$h" || continue
   "$root/tests/$h/quick.sh" > "$out/$h-quick.log" 2>&1; hrc=$?
-  grep -E '^(PASS|FAIL|SKIP) ' "$out/$h-quick.log"
-  passes=$((passes + $(grep -c '^PASS ' "$out/$h-quick.log")))
-  fails=$((fails + $(grep -c '^FAIL ' "$out/$h-quick.log")))
-  if [ "$hrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$h-quick.log"; then
-    fail "$h quick mode exited $hrc: $(tail -3 "$out/$h-quick.log")"; fi
+  sub_harness "$h quick mode" "$h" "$out/$h-quick.log" "$hrc"
 done
 
 echo "---"; echo "$passes passed, $fails failed${only:+ (areas: $only)}"

@@ -15,7 +15,9 @@
 # refusal, a negative probe that never reached the linker, a changed
 # pinned file, a demo that hangs, a cache verified against an overriding
 # manifest, a unit optimisation level that is not recorded or not one,
-# a failed step's log not reported whole and in order,
+# a failed step's log not reported whole and in order, a rebuild's
+# unchecked link hidden by the initial build's checked one in a shared
+# time report,
 # and required parts that do not run. Fast: no build tool runs.
 #
 # OUTDIR must not exist or be an empty real directory (as run.sh's); it
@@ -346,6 +348,28 @@ objects_by_lean "empty" "$D" 1 "$L"; expect fail "objects_by_lean: no objects wh
 newdir rebuilt; touch "$D/a.o"; sleep 1; touch "$D/stamp"; sleep 1; mkdir "$D/sub"; touch "$D/sub/b.o"
 rebuilt_after "stale" "$D" "$D/stamp" 2; expect fail "rebuilt_after: an object older than the header change fails"
 touch "$D/a.o"; rebuilt_after "fresh" "$D" "$D/stamp" 2; expect pass "rebuilt_after: every object rebuilt passes"
+
+# --- A build's own links ran the linked-image check: read from the lines
+#     that build appended to the time report (times_mark, link_checked),
+#     since Autoconf's and Meson's initial builds and rebuilds append to
+#     one report (#748).
+newdir times; T="$D/lean-link-times.jsonl"
+tl_line() { # PROG CHECKED: a time-report line of a link of PROG, with a check-image pass or not
+  printf '{"args":["a.o","-o","%s","--time-report=x"],"passes":[{"pass":"host:link","ns":1}%s],"peak_rss_kb":1}\n' \
+    "$1" "$([ "$2" = 1 ] && printf ',{"pass":"check-image","ns":1}')"
+}
+[ "$(times_mark "$T")" = 0 ] && ok "times_mark: a report not yet written marks 0 lines" || bad "times_mark: a missing report: $(times_mark "$T")"
+{ tl_line ./demo 1; tl_line test-mini 1; } > "$T"; m=$(times_mark "$T")
+{ tl_line ./demo 0; tl_line "$D/test-mini" 1; } >> "$T"
+[ "$m" = 2 ] && ok "times_mark: the lines written so far (2)" || bad "times_mark: $m lines, not 2"
+link_checked "$T" "$m" demo && bad "link_checked: a rebuild's unchecked link of demo passes on the initial build's checked one" \
+  || ok "link_checked: a rebuild's link with no check-image pass fails, whatever the initial build's link ran"
+link_checked "$T" "$m" test-mini && ok "link_checked: a rebuild's checked link passes" || bad "link_checked: the rebuild's checked link of test-mini fails"
+link_checked "$T" 0 demo && bad "link_checked: one unchecked link of demo among checked ones passes" \
+  || ok "link_checked: every link of the program in the build's lines must have the check-image pass"
+link_checked "$T" 4 demo && bad "link_checked: a build that appended no link of demo passes" || ok "link_checked: no link of the program after the mark fails"
+tl_line notdemo 1 >> "$T"
+link_checked "$T" 4 demo && bad "link_checked: a link of notdemo counts as one of demo" || ok "link_checked: another program whose name ends in the name is not a link of it"
 
 # --- The negative probe reached the linker.
 inv probe-link; fake_rec "$I" 1 "/usr/bin/ld: conftest.o: in function \`main':\nconftest.c:(.text+0x5): undefined reference to \`mini_no_such_function'\ncollect2: error: ld returned 1 exit status\n"

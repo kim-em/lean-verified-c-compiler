@@ -554,6 +554,23 @@ verify_record() {
   BENCH_CACHE="$2" BENCH_MANIFEST="$root/tests/MANIFEST" "$root/bench/fetch.sh" --verify-only --kind=tool "$1"
 }
 
+# times_mark FILE: the number of lines of the time report FILE (lean-cc's
+# --time-report appends one JSON object per invocation, on one line), 0
+# when it does not exist yet: a mark taken before a build, so that
+# link_checked reads only the lines that build appended. Autoconf's and
+# Meson's initial builds and their rebuilds append to one report (#748).
+times_mark() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
+
+# link_checked TIMES MARK PROG: a line of the time report TIMES after its
+# first MARK lines is a link of PROG (an -o argument naming it), and every
+# such line has a check-image pass: that build's own links of PROG all ran
+# the linked-image check, whatever an earlier build's did.
+link_checked() {
+  local links
+  links=$(tail -n +"$(( $2 + 1 ))" -- "$1" 2>/dev/null | grep -E "\"-o\",\"([^\"]*/)?$3\"")
+  [ -n "$links" ] && ! printf '%s\n' "$links" | has -v '"pass":"check-image"'
+}
+
 # rebuilt_after NAME TREE STAMP MIN: every object under TREE is newer
 # than STAMP (each includes the touched header), at least MIN of them.
 rebuilt_after() {
