@@ -656,6 +656,11 @@ theorem invView_pqLog (ms : List (Nat → Prop)) (t : List Event) :
     invView ms pqLog (.callIn 64 [] pqOps 0) t = Event.eraseLog (histViewOf ms.tail t) := by
   cases ms <;> simp [invView, pqLog, histViewOf, cEv]
 
+/-- **A specification sees the invocation's trace erased** (`invView`,
+#789): a callback's call in with the stack top 9 is seen with 0. -/
+theorem invView_erased : invView [] [] (.callIn 64 [] [] 5) [.callIn 80 [] [] 9] = [.callIn 80 [] [] 0] := by
+  simp [invView, histViewOf, Event.eraseLog]
+
 /-- The projection keeps the events of `p`'s run, each return's
 snapshot restricted (or dropped, `histViewOf`). -/
 theorem ret_view (ms : List (Nat → Prop)) (w : Nat) (sn sn' : Snapshot) :

@@ -21296,7 +21296,7 @@ MUTATIONS += [
          file=C_CALLSPEC,
          hunks=[("  Event.eraseLog ((histViewOf ms (log ++ ev :: t)).drop (log.length + 1))",
                  "  (histViewOf ms (log ++ ev :: t)).drop (log.length + 1)")],
-         test=(C_TESTS_CB, "pq_nested")),
+         test=(C_TESTS_CB, "invView_erased")),
 ]
 
 if __name__ == "__main__":
