@@ -462,13 +462,7 @@ milestone 12 itself (section 5.3, D3), not an intake slice.
 ### 3.7 CPython
 
 Three gates. First, `configure` with `CC=lean-cc` fails (section 4.3).
-Third, behind the atomics: `Python/pystate.c` defines `_Py_tss_tstate`,
-`_Py_tss_gilstate` and `_Py_tss_interp` with `_Py_thread_local`, GNU
-`__thread` once the driver defines `__STDC_NO_THREADS__` (CPython
-defines `WITH_THREAD` unconditionally), and the sequential intake
-refuses thread-local objects (C17 6.2.4p4), so CPython also needs
-milestone 9's TLS lowering, milestone 10's concurrent admission, and
-the checked TLS link the bootstrap needs (3.8). Second, with gcc's
+Second, with gcc's
 configuration, 336 of 398 units stop before the
 intake
 at `#error "no available pyatomic implementation for this
@@ -489,7 +483,13 @@ unsupported attributes). Its build also passes `-fno-strict-overflow`
 and `-fno-omit-frame-pointer` (refused until the backend has them), and
 a few units ask for `-msse3`, `-msse4.1`, `-msse4.2` or `-mavx2`
 (beyond the baseline target); a `lean-cc` configure would have to drop
-or not select each.
+or not select each. Third, behind the atomics: `Python/pystate.c` defines `_Py_tss_tstate`,
+`_Py_tss_gilstate` and `_Py_tss_interp` with `_Py_thread_local`, GNU
+`__thread` once the driver defines `__STDC_NO_THREADS__` (CPython
+defines `WITH_THREAD` unconditionally), and the sequential intake
+refuses thread-local objects (C17 6.2.4p4), so CPython also needs
+milestone 9's TLS lowering, milestone 10's concurrent admission, and
+the checked TLS link the bootstrap needs (3.8).
 
 ### 3.8 The generated-C bootstrap
 
