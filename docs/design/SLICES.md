@@ -1303,12 +1303,16 @@ the link's entries, `funDecls`, so a flag held only on another C name of
 a symbol, in `sharedFunctions`, is not seen; the intake refuses that
 case, below). `Step.extRetNoreturnUB` is for one the environment
 defines: it applies to a return that `Step.extRet` would take, one that
-its contract allows, whose operations succeed on memory (`EnvOps`) and
-whose result decodes as an ABI value of the result type (`OfAbiRet`).
-A return outside it is the environment's violation (`envBad`,
-`EnvViolation`) when it has the shape of a return for the pending call
-(`RetShape`) and either its operations are bad (`EnvBadOps`) or they
-succeed and the contract refuses it or its result does not decode. An
+its contract allows, whose operations succeed on memory (`EnvOps`),
+whose result decodes as an ABI value of the result type (`OfAbiRet`),
+and which leaves no live announcement in the stack below the pending
+call out (`¬ RetBreach`, #645). A return outside it is the
+environment's violation (`envBad`, `EnvViolation`) when it has the shape
+`RetShape` asks (that of the pending call's result, or, with no pending
+external call at the head of the stack, any shape but `unread`) and
+either its operations are bad (`EnvBadOps`) or they succeed and there is
+no pending external call to return from, the contract refuses it, its
+result does not decode, or it leaves such an announcement (`RetBreach`). An
 allowed, well-shaped return whose result decodes in the memory before
 its operations, and whose operations fail only at placement with no
 successful outcome, is `Step.envPlaceUB` (`EnvRespOK`). A return of the
@@ -1333,8 +1337,11 @@ Refused (`Slice.checkNoreturn`), for every function of the unit given
 to `Slice.check` (the driver checks the unit after pruning: it drops an
 unused internal definition of a system header, with the declarations
 merged into its entry and its shared names, `Slice.prune`, so those are
-not seen; a declaration without a body is never pruned, so a standalone
-`_Noreturn int main(void);` is checked even if nothing uses it), its
+not seen; an entry without a body is never pruned, so a standalone
+`_Noreturn int main(void);` is checked even if nothing uses it, though a
+bodyless other C name of a pruned definition's symbol, `static void
+g(void) __asm__("f");` beside an unused `static void f(void) {}` in a
+system header, is pruned with it), its
 entries and the other C names of their symbols (`sharedFunctions`), used
 or not:
 
@@ -1430,8 +1437,8 @@ examples (the promise on the assembler-named `r`, and a mark only on a
 object's definition has no C name and is not checked.
 
 An alias is not a second C name: resolution redirects an alias's
-declarations to its target (`Linked.resolveFun`): every declaration of
-the identifier of an alias definition of the symbol
+declarations to its target (`Linked.resolveFun`): every entry
+(`functions`) of the identifier of an alias definition of the symbol
 (`Linked.aliasCName`), in any unit and under any assembler name
 (`void stop_alias(void);` in another unit, C17 6.2.2p2), takes the C
 name of the target's definition (`Linked.defCName`, which is not its
@@ -1443,14 +1450,21 @@ __attribute__((alias("stop")));` and another unit's `void a(void)
 __asm__("b");` (`SemTestsLinkAttrs.noreturn_alias_resolved`,
 `noreturn_alias_decls_resolved`, `noreturn_alias_identifier`; mutations
 `la-alias-name`, `la-alias-decls`, `la-alias-identifier`,
-`la-alias-defname`). Any other identifier declared with the alias's
-symbol keeps its own C name, and is a second one: one with it as its
-assembler name (`void r(void) __asm__("stop_alias");`, or `void
-b(void) __asm__("b");` beside the alias `a` above), the C name of a
-second alias definition of the symbol (a weak one another overrides,
-`noreturn_alias_overridden`), and one of the unit's other C names of the
-symbol, which resolution redirects too (`Linked.resolveShared`,
-`noreturn_alias_shared`, `la-alias-shared`).
+`la-alias-defname`). Any other declaration with the alias's symbol keeps
+its own C name, which is a second C name of the target's symbol: one
+with it as its assembler name (`void r(void) __asm__("stop_alias");`,
+or `void b(void) __asm__("b");` beside the alias `a` above), the C name
+of a second alias definition of the symbol (a weak one another
+overrides, `noreturn_alias_overridden`), and the unit's other C names of
+the symbol (`sharedFunctions`, the alias's identifier among them), whose
+symbols resolution redirects too (`Linked.resolveShared`,
+`noreturn_alias_shared`, `la-alias-shared`). An identifier spelled as
+the target's own (`void stop(void) __asm__("b");` beside the alias `a`)
+is no second C name: it is the target's identifier, the same function
+by 6.2.2p2, whose promise is its own. In the other order of the units,
+`aliasCName` can pick such a declaration if it is itself an alias
+definition, and then the link is refused, conservatively
+(`noreturn_alias_target_spelling`).
 Unchanged, at the link: a `_Noreturn` alias of a target its own unit does
 not declare `_Noreturn` (`ResolveOK.aliasNoreturn`; the intake refuses
 the alias attribute itself, `tests/intake/reject/noreturn-alias.c`), and
@@ -1460,9 +1474,13 @@ The intake refuses an inline-only entry of the unit (`checkFunction`) and
 calls through another name of a shared symbol (`checkCallee`,
 `slice.asm-shared`). An inline-only body in `sharedFunctions` that no
 call reaches (`int g(void) __asm__("f"); int g(void) { return 2; }
-inline int f(void) { return 1; }`) is checked by neither: no link rule
-reads it (`inlineNoreturn` and `Linked.WF.noInlineOnly` read only the
-entries), and no execution reaches it.
+inline int f(void) { return 1; }`) is checked by neither: no
+inline-specific link rule reads it (`inlineNoreturn` and
+`Linked.WF.noInlineOnly` read only the entries), and no execution
+reaches it. The `_Noreturn` rules still read it: marked (`inline
+_Noreturn int f(void)`), it is refused by the intake (`checkNoreturn`,
+its symbol having another C name) and by the link
+(`Linked.WF.noreturnNames`), whether a call reaches it or not.
 
 Tests: `tests/intake/accept-libc/noreturn.c` (replacing the rejection
 fixture `noreturn.c`: `exit` and `abort` called, a `_Noreturn`

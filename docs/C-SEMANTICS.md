@@ -10821,7 +10821,8 @@ functions are not checked.
 A kept function alias that some unit declares `_Noreturn` must have a
 target that its unit declares `_Noreturn` too (`ResolveOK.aliasNoreturn`,
 `alias_noreturn_refused`). Resolution renames the alias's declarations
-(every declaration of its identifier) to the target, so their `_Noreturn` would reach every call of the target
+(every entry of its identifier, and every other C name of a unit with
+its symbol, `sharedFunctions`, whose own C name stays) to the target, so their `_Noreturn` would reach every call of the target
 (`Linked.NoreturnFn`), a direct one too. GCC keeps the promise only on
 calls through the alias, so a returning direct call of the target would
 be spuriously undefined (**model restriction**). Not less defined: with `ResolveOK.aliasNoreturn` such a program is unlinkable, not undefined (`alias_noreturn_refused`), outside decision 72 as the inline-foreign case is; the intake refuses it too, by `slice.attribute` (tests/intake/reject/noreturn-alias.c; attribute.c, the generic gate). A `_Noreturn` target
@@ -12009,8 +12010,10 @@ symbol). A `_Noreturn` prototype in one unit, used or not, makes a
 return from the function another unit defines undefined
 (`Linked.NoreturnFn`, `frontend_noreturn_cross_unit`). The compiler's
 theorems still apply to such a program: totality covers its compilation
-under its premises, and refinement constrains the observable behaviour
-up to the return, which is undefined, as C allows. Model choices are
+under its premises, and refinement treats the return as a possible point
+of undefined behaviour (C17 4p2, 6.7.4p8), with the theorem's usual
+conditions on trace prefixes: an earlier undefined behaviour, or an
+earlier violation of the environment's contracts, is its own such point. Model choices are
 marked *(choice)*.
 
 * **Enumerated types across units** (C11 6.2.7p1): compared by their tags
@@ -12229,15 +12232,18 @@ marked *(choice)*.
   declaration of `f` with a definition of `f` in another unit
   (`noreturn_names_admitted`). A foreign definition of the symbol has no
   C name, and is not checked. An alias is not a second C name:
-  resolution gives every declaration of the identifier of an alias
-  definition of the symbol, in any unit and under any assembler name, the C
-  name of the target's definition (`Linked.resolveFun`,
+  resolution gives every entry of the identifier of an alias definition
+  of the symbol (`functions`; one in `sharedFunctions` keeps its C name,
+  its symbol redirected), in any unit and under any assembler name, the
+  C name of the target's definition (`Linked.resolveFun`,
   `Linked.aliasCName`, `Linked.defCName`, `noreturn_alias_resolved`,
   `noreturn_alias_decls_resolved`, `noreturn_alias_identifier`); any
   other identifier with the alias's symbol (an assembler name, a second
   alias definition, a weak one overridden, another C name of the symbol in a unit, which
   resolution redirects too) keeps its own (`noreturn_alias_overridden`,
-  `noreturn_alias_shared`). A
+  `noreturn_alias_shared`), which is a second C name of the target's
+  symbol unless it is spelled as the target's own identifier (then
+  the same function by 6.2.2p2, whose own promise applies). A
   `noreturn` that GCC can ignore (with a possibly conflicting attribute,
   `pure`, `const`, `returns_twice`, `malloc`, `warn_unused_result`,
   `alloc_size` or `alloc_align`, in the same declaration or one naming

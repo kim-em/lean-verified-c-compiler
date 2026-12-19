@@ -540,7 +540,8 @@ def Linked.defCName (L : Linked) (s : String) : String :=
 symbol `s` in the units, if any. When the units have two with different
 C names (a weak one that a later definition overrides, say), both are
 redirected to the target, and whichever this picks, the other is a
-second C name of the target's symbol (`Linked.noreturnNamesOK`). -/
+second C name of the target's symbol (`Linked.noreturnNamesOK`), unless
+it is spelled as the target's own identifier. -/
 def Linked.aliasCName (L : Linked) (s : String) : Option String :=
   L.units.findSome? fun P => (P.functions.toList.find? fun f =>
     f.linkage == .external && f.symbol == s && f.attrs.aliasOf.isSome).map (·.name)
@@ -553,7 +554,9 @@ which resolution redirects to the target, takes the C name of the
 target's definition (`defCName`; the name `Linked.noreturnNamesOK`
 compares: an alias is not a second C name of its target's symbol,
 `ResolveOK.aliasNoreturn` checks its promise). Any other identifier
-declared with the alias's symbol keeps its own C name, a second one. -/
+declared with the alias's symbol keeps its own C name: a second one,
+unless it is spelled as the target's own identifier, which is the same
+function (C17 6.2.2p2). -/
 def Linked.resolvedName (L : Linked) (r : RefMap) (f : FunctionDecl) : String :=
   if r.ren f.symbol != f.symbol && L.aliasCName f.symbol == some f.name then L.defCName (r.ren f.symbol)
   else f.name

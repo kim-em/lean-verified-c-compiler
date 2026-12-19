@@ -2436,22 +2436,52 @@ theorem noreturn_alias_identifier :
       noInl).noreturnNamesOK = false := by
   decide
 
+/-- `int other(void) { return 1; }`. -/
+def otherDef : FunctionDecl := { gFun with name := "other", symbol := "other" }
+
 /-- A unit's `int r(void) __asm__("a") __attribute__((weak,
-alias("stop")));`, which a later unit's strong
+alias("other")));` beside `other`, which a later unit's strong
 `int a(void) __attribute__((alias("stop")));`, beside `stop`, overrides. -/
 def LWeakAliasR : Linked :=
-  LOf [unitOf #[] #[{ stopAlias with name := "r", symbol := "a", attrs := { aliasOf := some "stop", weak := true } }],
+  LOf [unitOf #[] #[otherDef, { stopAlias with name := "r", symbol := "a", attrs := { aliasOf := some "other", weak := true } }],
     unitOf #[] #[stopDef, { stopAlias with name := "a", symbol := "a" }]]
 
 /-- **Two alias definitions of one symbol under different C names give
 it two**: the overridden weak alias `r` and the strong `a` are both
 redirected to `stop`, and one of them stays a second C name of it, so the
-resolved link fails the name guard; with `r` alone, it passes. -/
+resolved link fails the name guard, in both orders; a weak alias `r` of
+`stop` alone passes it. -/
 theorem noreturn_alias_overridden :
     (LWeakAliasR.resolveWith LinkEnv.plain noInl).noreturnNamesOK = false ∧
-    ((LOf [unitOf #[] #[stopDef],
-      unitOf #[] #[{ stopAlias with name := "r", symbol := "a", attrs := { aliasOf := some "stop", weak := true } }]]).resolveWith
+    ((LOf LWeakAliasR.units.reverse).resolveWith LinkEnv.plain noInl).noreturnNamesOK = false ∧
+    ((LOf [unitOf #[] #[stopDef,
+      { stopAlias with name := "r", symbol := "a", attrs := { aliasOf := some "stop", weak := true } }]]).resolveWith
       LinkEnv.plain noInl).noreturnNamesOK = true := by
+  decide
+
+/-- `int stop(void) __asm__("b");`, a declaration of the target's
+identifier with the alias `a`'s symbol. -/
+def stopAsB : FunctionDecl := { stopAliasDecl with name := "stop", symbol := "b" }
+
+/-- **An identifier spelled as the target's is the target's** (C17
+6.2.2p2), whatever its assembler name: beside the asm-named alias `a` of
+`stop`, another unit's `int stop(void) __asm__("b");`, in either order,
+or in `sharedFunctions`, is no second C name. A weak alias spelled so,
+`int stop(void) __asm__("b") __attribute__((weak, alias("other")));`,
+which `a` overrides, passes after `a`'s unit, and is refused,
+conservatively, before it (`Linked.aliasCName` picks the first alias
+definition). -/
+theorem noreturn_alias_target_spelling :
+    ((LOf [UAsmAlias, unitOf #[] #[stopAsB]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK = true ∧
+    ((LOf [unitOf #[] #[stopAsB], UAsmAlias]).resolveWith LinkEnv.plain noInl).noreturnNamesOK = true ∧
+    ((LOf [{ UAsmAlias with sharedFunctions := #[stopAsB] }]).resolveWith LinkEnv.plain noInl).noreturnNamesOK
+      = true ∧
+    ((LOf [UAsmAlias, unitOf #[] #[otherDef,
+      { stopAsB with attrs := { aliasOf := some "other", weak := true }, definition := .external }]]).resolveWith
+      LinkEnv.plain noInl).noreturnNamesOK = true ∧
+    ((LOf [unitOf #[] #[otherDef,
+      { stopAsB with attrs := { aliasOf := some "other", weak := true }, definition := .external }], UAsmAlias]).resolveWith
+      LinkEnv.plain noInl).noreturnNamesOK = false := by
   decide
 
 /-- **The other C names of a symbol are resolved too**

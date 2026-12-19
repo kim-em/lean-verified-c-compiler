@@ -1708,8 +1708,8 @@ if ! { "$cc" -c "$out/stage/nra.c" -o "$out/stage/nra.o" && "$cc" -c "$out/stage
   fail "--check-image noreturn two names: the image's setup failed: $(head -3 "$out/stage.err")"
 elif "$cc" --check-image="$out/stage/nrab-ld" --c-unit="$out/stage/nra.c" --c-unit="$out/stage/nrb.c" 2>"$out/stage.err"; then
   fail "--check-image: a noreturn symbol with two C names across units must be refused"
-else head -1 "$out/stage.err" | grep -qF -- "the linked image does not match the model" \
-  && sed -n 2p "$out/stage.err" | grep -qF -- "$nr_msg" && pass "--check-image: a noreturn symbol with two C names across units is refused, for that reason first" \
+else head -1 "$out/stage.err" | has -F -- "the linked image does not match the model" \
+  && sed -n 2p "$out/stage.err" | has -F -- "$nr_msg" && pass "--check-image: a noreturn symbol with two C names across units is refused, for that reason first" \
   || fail "--check-image noreturn two names: $(head -3 "$out/stage.err")"; fi
 "$cc" -fvcc-require-image-check "$out/stage/nrc.c" "$out/stage/nrb.c" -o "$out/stage/nrcb" 2>"$out/stage.err" \
   && [ ! -s "$out/stage.err" ] && "$out/stage/nrcb" \
@@ -1718,7 +1718,7 @@ else head -1 "$out/stage.err" | grep -qF -- "the linked image does not match the
 #     One C name across units (6.2.2p2, 6.7.4p8): a noreturn prototype of
 #     stop in one unit, an unmarked definition of stop that does not
 #     return in the other, links, checked, and runs.
-printf '__attribute__((noreturn)) void stop(int);\nint main(void) { stop(3); }\n' > "$out/stage/nrd.c"
+printf '__attribute__((noreturn)) void stop(int);\nint main(void) { stop(3); return 1; }\n' > "$out/stage/nrd.c"
 printf '#include <stdlib.h>\nvoid stop(int c) { exit(c - 3); }\n' > "$out/stage/nre.c"
 "$cc" -fvcc-require-image-check "$out/stage/nrd.c" "$out/stage/nre.c" -o "$out/stage/nrde" 2>"$out/stage.err" \
   && [ ! -s "$out/stage.err" ] && "$out/stage/nrde" \
@@ -4251,15 +4251,15 @@ else fail "intake: noreturn-main-gnu.c: $(head -3 "$out/s1.err")"; fi
 # position, a structure body inside the declaration, and a name GCC's
 # built-in declaration makes const. Controls: plain GNU noreturn,
 # _Noreturn, noreturn with cold, and exit (a built-in that is noreturn).
-nr_refused() {  # NAME SOURCE
-  printf "$2" > "$out/nr-attr.c"
+nr_refused() {  # NAME SOURCE (with backslash escapes, printf %b)
+  printf '%b' "$2" > "$out/nr-attr.c"
   if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then
     fail "intake: $1 must be refused (slice.noreturn-attribute)"
   elif has -F -- "[slice.noreturn-attribute]" < "$out/s1.err"; then pass "intake: $1 is refused (slice.noreturn-attribute)"
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
-nr_admitted() {  # NAME SOURCE
-  printf "$2" > "$out/nr-attr.c"
+nr_admitted() {  # NAME SOURCE (with backslash escapes, printf %b)
+  printf '%b' "$2" > "$out/nr-attr.c"
   if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then pass "intake: $1 is admitted"
   else fail "intake: $1 must be admitted: $(head -3 "$out/s1.err")"; fi
 }
