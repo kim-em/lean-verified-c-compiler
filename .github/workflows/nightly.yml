@@ -403,10 +403,12 @@ jobs:
           persist-credentials: false
       - name: Benchmark inputs
         run: BENCH_CACHE="$HOME/bench-cache" bench/fetch.sh
+      # The baseline GCC is GCC 14, gcc14-gcc (protocol 5); the machine's
+      # plain gcc is its system GCC 11.5, which is not a baseline.
       - name: gcc -O1 baseline (target mode, pinned CPU)
-        run: BENCH_CACHE="$HOME/bench-cache" bench/run.sh --cc gcc -O1 --out "$RUNNER_TEMP/bench-gcc-O1.json"
+        run: BENCH_CACHE="$HOME/bench-cache" bench/run.sh --cc gcc14-gcc -O1 --out "$RUNNER_TEMP/bench-gcc-O1.json"
       - name: gcc -Os sizes
-        run: BENCH_CACHE="$HOME/bench-cache" bench/run.sh --cc gcc -Os --size-only --out "$RUNNER_TEMP/bench-gcc-Os-size.json"
+        run: BENCH_CACHE="$HOME/bench-cache" bench/run.sh --cc gcc14-gcc -Os --size-only --out "$RUNNER_TEMP/bench-gcc-Os-size.json"
       - uses: actions/upload-artifact@v4
         with:
           name: bench-pinned-${{ github.run_id }}

@@ -18,6 +18,8 @@ which `Open.ForeignRet` excludes as a return address (`extTarget_of`).
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64 VerifiedCC.Compile
 
 variable {al : Mx.Func → Assignment}
@@ -25,7 +27,7 @@ variable {al : Mx.Func → Assignment}
 /-- **A declared foreign function at an address is a call out's target**:
 outside our code, and no return address of the environment's. -/
 theorem extTarget_of {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
-    (hld : Open.LinkLoaded L st F s₀) {g : _root_.Label} (hg : g ∈ F.extNames) {pc : Int64}
+    (hld : Open.LinkLoaded L st F s₀ prof) {g : _root_.Label} (hg : g ∈ F.extNames) {pc : Int64}
     (hpc : L.addr g = some pc) :
     ¬ Open.OurCode (Open.image L st F) pc ∧ ∀ ra, Open.ForeignRet (Open.image L st F) ra → pc.toBitVec ≠ ra := by
   have ha : Open.addrNat L g = some pc.toBitVec.toNat := by simp [Open.addrNat, hpc]
@@ -55,7 +57,7 @@ theorem extTarget_of {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface}
 /-- A declared foreign function's label has an address (`declsFit` (c)),
 at which it is a call out's target (`extTarget_of`). -/
 theorem extAt_of {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
-    (hld : Open.LinkLoaded L st F s₀) {g : _root_.Label} (hg : g ∈ F.extNames) :
+    (hld : Open.LinkLoaded L st F s₀ prof) {g : _root_.Label} (hg : g ∈ F.extNames) :
     ∃ pc, (L.toImage st).addr g = some pc ∧ ¬ Open.OurCode (Open.image L st F) pc ∧
       ∀ ra, Open.ForeignRet (Open.image L st F) ra → pc.toBitVec ≠ ra := by
   obtain ⟨a, ha⟩ := declFun_addr hld.declsFit hg
@@ -70,7 +72,7 @@ variable {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked
 /-- **`EmitGaps.extDirect`** of a link's context: a direct call of an
 external function no unit defines has a declaration (`callDecl`), which
 the interface lists (`extDecl`). -/
-theorem extDirect_of (hld : Open.LinkLoaded L st F s₀) (hI : IfaceMx os ms F) :
+theorem extDirect_of (hld : Open.LinkLoaded L st F s₀ prof) (hI : IfaceMx os ms F) :
     let E := ctxOf os ms al objs L st F pl
     ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
       ∃ pc, E.I.base.addr f.name = some pc ∧ ¬ Open.OurCode E.I pc ∧ ∀ ra, Open.ForeignRet E.I ra → pc.toBitVec ≠ ra := by
@@ -83,7 +85,7 @@ theorem extDirect_of (hld : Open.LinkLoaded L st F s₀) (hI : IfaceMx os ms F) 
 at an address, which no unit defines, is a declaration of a unit
 (`decl_of_symAt`), which the interface lists (`extDecl`), at its label's
 address (`symAddr_ext`). -/
-theorem extIndirect_of (hld : Open.LinkLoaded L st F s₀) (hI : IfaceMx os ms F) :
+theorem extIndirect_of (hld : Open.LinkLoaded L st F s₀ prof) (hI : IfaceMx os ms F) :
     let E := ctxOf os ms al objs L st F pl
     ∀ (x : BitVec 64) sym, Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none →
       sym.unit = none → ¬ Open.OurCode E.I (Int64.ofBitVec x) ∧ ∀ ra, Open.ForeignRet E.I ra → x ≠ ra := by

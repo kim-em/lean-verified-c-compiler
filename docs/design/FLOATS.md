@@ -1107,9 +1107,9 @@ that each lower can define the same external symbol), with its
 `false` (`DefsOKAt` itself is at either flag, and
 `SInvAtTests.dblUnit_defsOKAt` proves a concrete `true` instance),
 `Lower.correct` and the lowering's totality (`Lower.total`), all then
-at `false` or open. Part C has since put all but `Lower.total` at the
-flag (`objPos_init`, `rel_progress`, `settingAt`, `correctAt`, below);
-`Lower.total` at the flag is part D.
+at `false` or open. Parts C and D have since put them all at the
+flag (`objPos_init`, `rel_progress`, `settingAt`, `correctAt` in part
+C, `Lower.total` in part D, below).
 
 **Status (floats PR 3b-2g, the heads at the flag).** Every head's own
 steps hold at either flag (`HeadOKAt`): the integer heads of
@@ -1182,8 +1182,8 @@ type is its lowered type (`sigOf?_ret_of`). The names without `At` are
 the `false` instances, so the statement simulation is unchanged.
 
 The stages of floats PR 3b-2 after 3b-2g, and where each assumption is
-discharged. 3b-2h1 to 3b-2h4 and the assembly's parts A, B and C have
-landed; the assembly's part D and the pin flip are open:
+discharged. 3b-2h1 to 3b-2h4 and the assembly's parts A to D have
+landed; the pin flip is open:
 - floats PR 3b-2h1: the relations at the flag, above;
 - floats PR 3b-2h2: the relations and statements of the step at the
   flag. These are the overall relation's parts (`StRAt`, `MSAt`,
@@ -1357,10 +1357,11 @@ landed; the assembly's part D and the pin flip are open:
   `callIn` step's history, and a
   mixed cross-unit signature with the external declaration check
   (`extSigOK_of_extCallOK`, instantiated). `ClosedAtTests` also takes
-  the signature of the call of `g` from `f`'s lowered body and checks the
-  closed unit's lowered declarations of `g` against it, and
+  the callee and the signature of the call in `f`'s lowered body, checks
+  that the callee is the external `g`, and checks the closed unit's
+  lowered declarations of `g` against the signature, and
   a unit defining a `double` object at startup (`objPos_init`). Still
-  open (part D or later): a concrete matched state with
+  open (later than part D): a concrete matched state with
   `InvAt true` on which the expression step runs (`exprMatch_step_all`,
   and through it `done_cond`, `done_init`, whose handoff (`HandoffAt`,
   C's `Step.initV` done, the match `StRAt.zero` with a `ZeroRun`) leaves
@@ -1383,12 +1384,27 @@ landed; the assembly's part D and the pin flip are open:
   further fixtures (a `float` condition from source, a `for` with a
   first clause and a floating test and step, a floating selector with
   no match and no `default`);
-- the assembly, part D (open): `Lower.total` at the flag: under the
-  intake's premises at the flag, the lowering succeeds with a
-  well-formed `Lc` unit (`∃ q, lowerAt true p = .ok q ∧ Lc.Ok q`, the
-  form composition consumes), from its success on every floating
-  construct of the slice (`stmt_succ`, the `rvalue` cases of
-  `Proof/Lower/Rvalue.lean`, `func_ok`, `unit_ok`);
+- the assembly, part D: `Lower.total` at the flag (`total`,
+  `Proof/Lower/Total.lean`): under the intake's premises at the flag
+  (`InSliceAt fl`, `Bounds`, `Names`, `TypedAt fl`, `Scoped`), the
+  lowering succeeds with a well-formed `Lc` unit
+  (`∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q`, the form composition
+  consumes). Its parts are at either flag: the expressions'
+  (`Proof/Lower/RvalueAt.lean`: a lemma per form of `Typed.nodeF`, at
+  `true`, which the induction uses once the flag is `true`; the calls
+  with floating arguments and results; and the mutual induction
+  `rvalue_ok`, `node_ok`, `lvalue_succ`, `args_succ` and `list_succ`,
+  with the result's type added by `rvalue_succ` and, for a floating
+  value, `rvalue_succT`; the
+  forms of `Typed.node'` but the call stay in `Proof/Lower/Rvalue.lean`), the
+  statements' (`stmt_succ`: a floating test, `CondOk`; an initialiser's
+  floating store, `succ_initStoreT`; a floating result, `RetOk`), and
+  the functions' and the unit's (`func_ok`, `unit_ok`, with floating
+  parameters and results). `ClosedAtTests` proves the premises at `true`
+  for the closed unit (and that the slice at `false` refuses it) and
+  instantiates `total` there, giving the unit of the closed setting with
+  its `Lc.Ok`. The step-by-step run listed open above is still open;
+  it does not block selection;
 - **the pin flip** (after floats PR 3b-2 and selection), which makes
   `Typed.check` `Typed.checkAt true` (and `Slice.check` `checkAt true`).
   It is the PR that supplies `∀ P ∈ L.units, TypedAt true P`, from the
@@ -1402,24 +1418,41 @@ an activation `ActRAt fl` in the function's context, and a `StartAt fl`
 start), floating constants and calls included. Nor do the redex steps
 (`red_TR`, `RStepA.tr`, `TInvAt.rstep`).
 
-Not yet: the lowering's totality with the flag on (`Lower.total`, part
-D, the rest of floats PR 3b-2), which holds at `floats = false` only.
-`Lower.correct`'s conclusion holds at either flag (`correctAt`, part C),
-as do the expression step (`exprMatch_step_all`), the calls
-(`exprMatch_call`, `call_reach`), the returns and the environment
-(`ret_step`, `wait_step`), the target's progress (`rel_progress`), the
-statement simulation (`stmtAt_reach`) and the steps of every matched
-state (`msAt_reach`). Each takes the setting at the flag for the global
-facts, no separate hypothesis such as `ExprCodeOKH`, and its own local
-premises: the step theorems (`stmtAt_reach`, `msAt_reach`,
-`exprMatch_step_all`, the latter with a `NotCall` statement) a match,
-its invariant and the target's step; `call_reach` also a ready call
-(`CallReadyAt`); `exprMatch_call`, which gives that readiness or a
-handoff, a match and its invariant, with no target step; and
+With part D, floats PR 3b-2 is complete. The lowering's totality holds
+at either flag (`total`, part D). Its premises are the five source
+predicates at the flag (`InSliceAt fl`, `Bounds`, `Names`, `TypedAt fl`,
+`Scoped`), and it gives the successful lowering. `Lower.correct`'s
+conclusion holds at either flag (`correctAt`, part C), from the
+successful lowerings, the linked source's `WF` and a startup memory
+(`InitMem`). It builds the setting at the flag (`settingAt`) and the
+startup memory's `ObjPos` (`objPos_init`) and applies `refinesAt`, which
+takes the setting, `InitMem` and `ObjPos`. `refinesAt` uses `bsimAt`,
+which takes the setting and an environment and obtains the facts of the
+expression match (`exprFactsAt fl`) itself. The parts it
+assembles hold at either flag too: the expression step
+(`exprMatch_step_all`), the calls (`exprMatch_call`, `call_reach`), the
+returns and the environment (`ret_step`, `wait_step`), the target's
+progress (`rel_progress`), the statement simulation (`stmtAt_reach`) and
+the steps of every matched state (`msAt_reach`). None takes a separate
+hypothesis such as `ExprCodeOKH`. For the global facts, `stmtAt_reach`,
+`msAt_reach`, `exprMatch_step_all`, `exprMatch_call`, `call_reach` and
+`rel_progress` take the setting at the flag (`SettingAt`; `rel_progress` also the facts `ExprFactsAt fl`).
+`ret_step` takes the units' facts (`UnitsAt fl`), the return facts
+(`RetsOKAt fl`) and the
+resumption of internal calls (`ResumesInt`). `wait_step` takes the
+units' facts, the lowering, `DefsOKAt fl` and the resumption of external calls
+(`ResumesExt`). Each also has its own local premises: the step theorems
+(`stmtAt_reach`, `msAt_reach`, `exprMatch_step_all`, the latter with a
+`NotCall` statement, `ret_step`, `wait_step`) take a match, its
+invariant and the target's step; `call_reach` also `CallReadyAt` (a
+ready call, or C's silent failure before it); `exprMatch_call`, which
+gives `CallReadyAt` or a handoff, a match and its invariant, with no
+target step; and
 `rel_progress` a related pair whose target is not final (3b-2h4 and the
-assembly's parts A, B and C). Before
-the pin flips, `Frontend.Bounds` must also count the parameters per
+assembly's parts A, B and C). Still open: the step-by-step run
+listed above. Before the pin flips, `Frontend.Bounds` must also count the parameters per
 register bank. It still refuses more than six parameters of any type
+in a definition, a declaration that is used, or a call's type
 (`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE
 registers would pass, are refused.
 
@@ -1527,7 +1560,8 @@ a comparison the negation rule of section 4 applies: eliminating that
 - new instructions: `fbin f op dst a b`, `fsqrt f dst a`, `cvtff`,
   `cvtif (w ∈ {32, 64})`, `cvtfi (w ∈ {32, 64})`, `u64tof`, `ftou64`,
   and `fsetcc f c dst a b` with `c ∈ {oeq, une, ogt, oge}`. There is
-  also `Term.fbr`, keeping flags fused (D4);
+  also `Term.fbr`, keeping flags fused (D4), a later optional rule (see
+  "As built" below);
 - `<` and `<=` are `ogt`/`oge` with the operands swapped;
 - `fneg` and `fabs` are integer operations on the bits (`xor` or `btc`,
   `and` or `btr`, with the sign mask), so no `%xmm`, constant pool or
@@ -1539,6 +1573,43 @@ a comparison the negation rule of section 4 applies: eliminating that
   Binary32 patterns are zero-extended imm32 stores to the low half with
   the high half zeroed, or the same GPR path. There is no `.rodata`
   pool, so the fragments stay label-closed.
+
+**As built: selection (#692, S1).** `Mx` has `fbin`, `fneg`, `fcvt`,
+`itof`, `ftoi`, `fsetcc` and `ftest` on 64-bit virtual registers
+(`Mx.lean`). Their semantics (`Mx/Sem.lean`) are the IR's flat bit
+functions, so the C view's: `farithBits`, `fconvBits`, `C.fltNeg`,
+`C.fltCmp`, `C.fltTruth`, `intToFltS` and `fltToIntS`. `fsetcc` takes
+the IR's `Cmp` directly; reducing it to `oeq`/`une`/`ogt`/`oge` with
+swapped operands is emission's (S2). A floating constant is an
+immediate of its bits (`fconstCode`), and `fneg` is its own instruction
+until emission lowers it to the sign-bit operation above. A conversion
+to `_Bool` is the truth value (`ftruth`, C17 6.3.1.2p1), not `ftoi`. `ftoi` whose
+value truncated toward zero is out of the integer type's range, or of a
+NaN or an infinity, is undefined in `Mx` (`.wrong`) exactly where it is
+in C (C17 6.3.1.4p1, and 4p2 for the non-finite values) and the flat
+semantics has no value, so the tile's soundness never needs it to run
+(`ftoi_sound`). The rules are proved at the tile level (`RuleSound`,
+through `exprTile` and `selInstr_flat`); `Select.correct` still takes
+`ShapeExtra`, whose `funcFltFree` rules out every function with a
+floating operation, and lifting it (S3) has to carry the rules through
+that simulation. Each floating operation's table signature has a baseline
+rule (`Rules/Baseline.lean`). `Sigs.refused` keeps only a call's
+floating result and a floating return, which go to S2 with the rest of
+the ABI. `Term.fbr` is a later optional rule: `Cfg` has no floating
+branch (a branch tests an integer value, which a floating comparison or
+truth test, possibly negated or otherwise combined, produces), so the
+baseline needs none.
+
+There is one register bank. A floating vreg is an ordinary 64-bit vreg,
+binary32 zero-extended, so register allocation and the frame are
+unchanged: floating values spill to the same 8-byte slots, which need no
+16-byte alignment (S2 checks this against the emitted sequences).
+`%xmm13`–`%xmm15` are emission scratch, live only within one
+instruction's sequence, never across instructions or calls. Emission
+refuses the floating instructions (`Emit.unitChecks`) until S2, and the
+pipeline's `funcFltFree` keeps them out of the selected code
+(`selectWith_noFlt`, which discharges that one conjunct of
+`unitChecks`). S3 drops `funcFltFree`.
 
 **Instruction-selection subset (F15).** Only these, all baseline SSE2
 with legacy encodings, all modelled by Kraken at `00992c82d`, and all
@@ -2316,8 +2387,13 @@ it to be closed.
    change.
 4. IR types, `Expr`, `Instr`, `lower` and its proof.
 5. The bridge's chunk cases.
-6. `Mx`, `select` and `emit`, with the sequences, the stepping lemmas
-   (R1, or local ones) and `classify_scalar_agrees`.
+6. `Mx`, `select` and `emit`, with the sequences and the stepping lemmas
+   (R1, or local ones). `classify_scalar_agrees`, which this step used
+   to name, is gone since decision 50's PR C2c: `AbiMatch` uses the
+   classifier itself (section 11). The split is #692's: S1 is `Mx` and
+   selection of the floating operations (section 9, "As built"); S2 is
+   emission, the floating ABI at calls, returns and parameters, and the
+   unsigned 64-bit sequences; S3 drops `funcFltFree`.
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).

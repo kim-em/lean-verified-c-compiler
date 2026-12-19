@@ -6,8 +6,9 @@
 #
 # [[unblocker]]: a category of refusals, named for the piece of work that
 # removes them. The categories cover lean-cc's coded diagnostics, the
+# driver's own coded refusals (driver.overflow and the like), the
 # synthesized driver.option refusal of an unsupported option and
-# driver.refusal for the driver's own uncoded rejections (collect.py), and
+# driver.refusal (collect.py's fallback for an uncoded rejection), and
 # "unclassified" for a refusal no rule matches or one without a code.
 #   id         unique key, referenced by the rules below
 #   title      what the work is
@@ -26,9 +27,11 @@
 #
 # [[rule]]: maps a diagnostic to an unblocker. A diagnostic is lean-cc's
 # error line "... [CODE]" (CODE is slice.*, bounds.*, names.* from this
-# repository's intake, or profile.* and the like from lean-c-frontend), or
-# one the collector synthesizes for an uncoded line: driver.option (the
-# driver's refusal of an option) or driver.refusal (its other rejections).
+# repository's intake, or profile.* and the like from lean-c-frontend);
+# one of the driver's own refusals, "lean-cc: ... [driver.CODE]"; or one
+# the collector synthesizes for an uncoded line: driver.option (the
+# driver's refusal of an option), or driver.refusal (driver_refusal's
+# fallback for a rejection line without a code, which none reaches).
 #   code       the diagnostic code, exactly; or "PREFIX.*" for every code
 #              with that prefix; or "*" for any code; or a list of these
 #              (an `also` rule lists its codes exactly)
@@ -110,7 +113,7 @@ order = 14
 plan = "milestones"
 milestone = "4 (floats)"
 prs = [216]
-issues = []
+issues = [692]
 
 # --- The rest of milestone 4 ------------------------------------------------
 
@@ -241,16 +244,6 @@ prs = []
 issues = [54]
 
 [[unblocker]]
-id = "d72-ptr-bytes"
-title = "Decision-72 refusals: pointer bytes (slice.ptr-bytes)"
-order = 33
-plan = "the-source-semantics"
-milestone = ""
-prs = []
-issues = [440]
-note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 PR 2 (#494) defines the relational comparisons of separately decoded ambiguous pointers that were the gap behind it, and #440 PR 3 lifts the guard. #457 supplied the earlier pointer-byte tests and docs"
-
-[[unblocker]]
 id = "d72-unions"
 title = "Decision-72 refusals: union members (slice.union-addr, slice.union-unseq)"
 order = 34
@@ -288,7 +281,7 @@ order = 40
 plan = "milestones"
 milestone = "6 (code models)"
 prs = [169, 187]
-issues = []
+issues = [245]
 
 [[unblocker]]
 id = "codegen-settings"
@@ -398,7 +391,7 @@ milestone = ""
 prs = []
 issues = [537]
 frontend_issues = [214]
-note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 a nonempty form in a system header outside an __extension__ declaration is refused by the driver's overflow pass instead (driver.refusal under driver, quoting init.flexible-member when that is the second pass's first new error and it finds no overflow); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a file-scope compound literal (init.flexible-nonstatic, also for a compound literal in a function, and init.flexible-member go to frontend)"
+note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 a nonempty form in a system header outside an __extension__ declaration is refused by the driver's overflow pass instead (driver.overflow-check under driver, quoting init.flexible-member when that is the second pass's first new error and it finds no overflow); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a file-scope compound literal (init.flexible-nonstatic, also for a compound literal in a function, and init.flexible-member go to frontend)"
 
 [[unblocker]]
 id = "math-builtins"
@@ -582,10 +575,6 @@ unblocker = "enums-abi"
 [[rule]]
 code = "slice.type"
 unblocker = "aggregates"
-
-[[rule]]
-code = "slice.ptr-bytes"
-unblocker = "d72-ptr-bytes"
 
 [[rule]]
 code = "slice.union-addr"
@@ -995,6 +984,37 @@ unblocker = "unsupported"
 [[rule]]
 code = "driver.refusal"
 unblocker = "driver"
+
+# The driver's coded refusals (Driver/Refusal.lean): a constant
+# expression the frontend folded that overflows (driver.overflow); the
+# whole unit's overflow check that could not be completed, because the
+# unit elaborated without the leniency the frontend gives system headers
+# is rejected (driver.overflow-check, with no overflowing expression
+# needed: sizeof (void) in a system header under -std=c17); a '%' or
+# '%=' the program does not evaluate (folded, or in a discarded operand
+# of sizeof); a static initialiser that could convert a pointer to _Bool: the
+# driver's own checks, issue #54.
+[[rule]]
+code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init"]
+unblocker = "driver"
+
+# A visibility the driver refuses (#245): driver.visibility for what
+# Driver/VisAttr.lean does not admit (a value other than default or
+# hidden, Lua's LUAI_FUNC visibility("internal"), an attribute it cannot
+# place as GCC does, or a unit-wide mix such as two explicit
+# visibilities); a hidden name the C library or the toolchain may define
+# (ImageCheck.libraryName: C17 7.1.3p1's reserved names, the C library's,
+# GCC's builtin targets such as puts_unlocked, startup and linker
+# symbols); and an unused
+# system-header definition Slice.prune leaves out: one that refers to a
+# name this unit declares hidden and does not define, or, where GCC at
+# -O0 may emit it, one with assembly or one that refers to a name with
+# external linkage. driver.hidden-library and driver.hidden-sysdef have no
+# unblocker of their own; pic is the nearest. Like -fvisibility=protected
+# (below), they matter for shared objects.
+[[rule]]
+code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
+unblocker = "pic"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).
 [[rule]]

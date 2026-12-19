@@ -246,9 +246,12 @@ the target of its simulation).
   (`WellTyped.scoped_of_typed`), and both from
   `WellTyped Target.x86_64_linux p` and `InSlice p`
   (`WellTyped.typed_of`, `WellTyped.scoped_of_wt`, `Proof/WellTyped/`).
-* **Totality.** `Lower.total` *(proved, `Proof/Lower/Total.lean`)*:
-  `Slice.InSlice p → Frontend.Bounds p → Frontend.Names p →
-  Frontend.Typed p → Progress.Scoped p → ∃ q, lower p = .ok q ∧ Lc.Ok q`.
+* **Totality.** `Lower.total` *(proved, `Proof/Lower/Total.lean`)*, at
+  either value of the lowering's flag `fl`:
+  `Slice.InSliceAt fl p → Frontend.Bounds p → Frontend.Names p →
+  Frontend.TypedAt fl p → Progress.Scoped p → ∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q`.
+  At `false` these are `Slice.InSlice`, `Frontend.Typed` and `lower`
+  (definitionally); `true` is the floats slice's (docs/design/FLOATS.md).
   `Frontend.Typed` is a decidable predicate on the AST (see its
   definition), and `WellTyped Target.x86_64_linux p → Slice.InSlice p →
   Frontend.Typed p` is `WellTyped.typed_of`; `Typed` is about the AST,
@@ -529,10 +532,13 @@ the target of its simulation).
   `fltFree_*` lemmas tie that tag to `funcFltFree`, the executable
   check the pipeline runs before selection (`checkLinearised`, through
   `ShapeExtra.check` and `FuncExtra.check`; `FuncExtra.fltFree` is its
-  proof field). That check rejects more than the refused signatures: a
-  call returning an integer with a floating parameter has a fixed
-  signature and is still refused, so the refused list does not
-  enumerate every floating rejection.
+  proof field). That check rejects more than the refused signatures:
+  every floating operation (a table signature with a baseline rule;
+  emission refuses the floating `Mx` instructions those rules produce,
+  though a floating constant alone selects to an immediate, which it
+  takes), and a call returning an integer
+  with a floating parameter, which has a fixed signature, so the
+  refused list does not enumerate every floating rejection.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
@@ -547,10 +553,16 @@ the target of its simulation).
   `Select.correct_with` proves selection correct for any list of
   optional rules, with no premise on the list (the rules carry their
   proofs; the units' premises are `Select.correct`'s, below); `Backend/X64/RulesTests.lean`
-  checks signature completeness and coverage. The floating operations,
-  calls returning a floating value and floating returns have refused
-  signatures (`Rules.Sigs.refused`), which selection does not lower and
-  the pipeline refuses before selection (`FuncExtra.fltFree`).
+  checks signature completeness and coverage. The floating operations
+  have baseline rules over `Mx`'s floating instructions (`fbin`,
+  `fneg`, `fcvt`, `itof`, `ftoi`, `fsetcc`, `ftest`; docs/design/FLOATS.md
+  section 9), which emission does not take yet (`Emit.unitChecks`); a
+  floating constant is the exception, an immediate of its bits with no
+  instruction.
+  Calls returning a floating value and floating returns have refused
+  signatures (`Rules.Sigs.refused`), which selection does not lower.
+  The pipeline refuses all of them before selection
+  (`FuncExtra.fltFree`).
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
   holding 64-bit values, the same events and environment rules
@@ -968,10 +980,10 @@ first PR and agreed with lane G before its proof starts.
   language, selection and emission, and its own target semantics; the
   theorems are stated per back end, and the chain above `Cfg` is shared.
 * **Later language slices.** Floating values (the IR already has
-  `Sty.flt`, binary32 and binary64; selection has refused signatures for
-  the floating operations, calls returning a floating value and
-  floating returns, `Rules.Sigs.refused`, and the pipeline's check
-  before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
+  `Sty.flt`, binary32 and binary64; selection lowers the floating
+  operations and has refused signatures for calls returning a floating
+  value and floating returns, `Rules.Sigs.refused`, and the pipeline's
+  check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
   with the shared classifier, varargs and stack arguments (planned to
   remove `Bounds`'s six-parameter limits, see `Bounds.check`; its other

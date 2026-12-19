@@ -48,6 +48,13 @@ def Instr.rename : Instr → Instr
   | .div s w q r a b => .div s w (q.map σ) (r.map σ) (σ a) (σ b)
   | .shift op w d a n => .shift op w (σ d) (σ a) (n.rename σ)
   | .setcc w c d a b => .setcc w c (σ d) (σ a) (b.rename σ)
+  | .fbin f op d a b => .fbin f op (σ d) (σ a) (σ b)
+  | .fneg f d a => .fneg f (σ d) (σ a)
+  | .fcvt f f' d a => .fcvt f f' (σ d) (σ a)
+  | .itof w s f d a => .itof w s f (σ d) (σ a)
+  | .ftoi f w s d a => .ftoi f w s (σ d) (σ a)
+  | .fsetcc f op d a b => .fsetcc f op (σ d) (σ a) (σ b)
+  | .ftest f d a => .ftest f (σ d) (σ a)
   | .call f args ret => .call f (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.map σ))
   | .callInd f args ret => .callInd (σ f) (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.map σ))
 

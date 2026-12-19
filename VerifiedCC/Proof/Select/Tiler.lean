@@ -153,8 +153,7 @@ theorem selExpr_shape (opt : List Rule) : ∀ (n : Nat) {t : Sty} (e : Expr t), 
     TileShape (selExpr opt e k) k
   | 0, _, _, h, _ => absurd h (Nat.not_lt_zero _)
   | n + 1, t, e, hn, k => by
-    rcases sigOf_expr_cases e with ⟨s, hsig⟩ | ⟨r, hsig⟩
-    case inr => rw [selExpr_refused opt e k hsig]; exact ⟨trivial, Nat.le_refl _⟩
+    obtain ⟨s, hsig⟩ := sigOf_expr_table e
     rw [selExpr_eq (hs := hsig)]
     let p := pick opt e s hsig
     have hholes := tileHoles_shape (ET opt) p.m.holes (fun b hb t' e' k' he' =>
@@ -191,6 +190,18 @@ theorem exec_frame {a : Act} {m : FMem} {i : Mx.Instr} {ρ : Regs} {m' : FMem}
     simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨v, -, rfl, -⟩ := h
     exact Regs.set_other _ _ (by simpa [Instr.defs] using hr)
+  | fbin _ _ d _ _ | fcvt _ _ d _ =>
+    simp only [exec, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact Regs.set_other _ _ (by simpa [Instr.defs] using hr)
+  | fneg _ d _ | itof _ _ _ d _ =>
+    simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, -, rfl, -⟩ := h
+    exact Regs.set_other _ _ (by simpa [Instr.defs] using hr)
+  | ftoi _ _ _ d _ | fsetcc _ _ d _ _ | ftest _ d _ =>
+    simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, -, rfl, -⟩ := h
+    exact Regs.setW_other _ _ _ (by simpa [Instr.defs] using hr)
   | lea d x =>
     simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨v, -, rfl, -⟩ := h
@@ -263,7 +274,7 @@ theorem writesOK_dest {k k' : Nat} {d : Dest} {a : Act} {m : FMem} {is : List Mx
 /-- A tiler correct for the expressions no larger than `n`. -/
 def TilerOK (P : List Mx.Unit) (FL : FlatLayout) (R : Nat → Bool) (T : ETiler) (n : Nat) : Prop :=
   ∀ t (e : Expr t), sizeOf e ≤ n → ∀ (fa : Cfg.FAct) (a : Act) (m : FMem) (v : BitVec t.width) k,
-    ActRel fa a → exprFltFree e = true → fa.eval FL e = some v → TileOK P FL R a m (T t e k) k (width t) (toW v)
+    ActRel fa a → fa.eval FL e = some v → TileOK P FL R a m (T t e k) k (width t) (toW v)
 
 /-- A hole's tile runs, and its operand holds the hole's flat value in
 every later register file that keeps the tile's registers. -/
@@ -274,8 +285,8 @@ theorem tileHole_ok (T : ETiler) (b : Bound) (hT : TilerOK P FL R T b.size) {fa 
         HoleHolds FL fa { a with regs := ρ'' } b (tileHole T b k).2.1 := by
   cases b with
   | expr t e r =>
-    obtain ⟨hff, v, hv⟩ := hd
-    have hT' := hT t e (Nat.le_refl _) fa a m v k h hff hv
+    obtain ⟨v, hv⟩ := hd
+    have hT' := hT t e (Nat.le_refl _) fa a m v k h hv
     cases r
     · obtain ⟨ρ', he, hval, hf, hr, hk⟩ := hT'
       refine ⟨ρ', he, hf, hk, fun k'' ρ'' _ hf' => ?_⟩
@@ -290,24 +301,24 @@ theorem tileHole_ok (T : ETiler) (b : Bound) (hT : TilerOK P FL R T b.size) {fa 
       show low (width t) (opVal ρ'' (toRegT (T t e k)).2.1) = toW v
       rw [hr.stable hf']; exact hval
   | addr p =>
-    obtain ⟨hff, v, hv⟩ := hd
-    have hreg : ∀ (q : Expr .ptr), sizeOf q ≤ (Bound.addr p).size → exprFltFree q = true → fa.eval FL q = some v →
+    obtain ⟨v, hv⟩ := hd
+    have hreg : ∀ (q : Expr .ptr), sizeOf q ≤ (Bound.addr p).size → fa.eval FL q = some v →
         tileHole T (.addr q) k = ((toReg (T .ptr q k)).1, .addr { base := .reg (toReg (T .ptr q k)).2.1 },
           (toReg (T .ptr q k)).2.2) →
         ∃ ρ', execs P FL R a m (tileHole T (.addr q) k).1 = .ok (ρ', m) ∧
           Frame k (tileHole T (.addr q) k).2.2 a.regs ρ' ∧ k ≤ (tileHole T (.addr q) k).2.2 ∧
           ∀ k'' ρ'', (tileHole T (.addr q) k).2.2 ≤ k'' → Frame (tileHole T (.addr q) k).2.2 k'' ρ' ρ'' →
             HoleHolds FL fa { a with regs := ρ'' } (.addr q) (tileHole T (.addr q) k).2.1 := by
-      intro q hsz hqf hq hs
-      obtain ⟨ρ', he, hval, hf, hr, hk⟩ := toReg_ok (hT _ q hsz fa a m v k h hqf hq)
+      intro q hsz hq hs
+      obtain ⟨ρ', he, hval, hf, hr, hk⟩ := toReg_ok (hT _ q hsz fa a m v k h hq)
       rw [hs]
       refine ⟨ρ', he, hf, hk, fun k'' ρ'' _ hf' v' hv' => addrOf_plain _ _ _ ?_⟩
       rw [hq] at hv'; cases hv'
       have : ρ'' (toReg (T _ q k)).2.1 = v := (hr.stable hf').trans ((low_b64 _).symm.trans hval)
       simp [baseVal, this]
     cases p with
-    | temp x => exact hreg _ (Nat.le_refl _) hff hv rfl
-    | null => exact hreg _ (Nat.le_refl _) hff hv rfl
+    | temp x => exact hreg _ (Nat.le_refl _) hv rfl
+    | null => exact hreg _ (Nat.le_refl _) hv rfl
     | sym g =>
       refine ⟨a.regs, rfl, .refl _ _ _, Nat.le_refl _, fun _ _ _ _ v' hv' => addrOf_plain _ _ _ ?_⟩
       rw [hv] at hv'; cases hv'
@@ -353,18 +364,17 @@ theorem tileHoles_ok (T : ETiler) {fa : Cfg.FAct} :
 registers holding the value (`TileOK`), for any optional rules. -/
 theorem exprTile_lt (opt : List Rule) : ∀ (n : Nat) {t : Sty} (e : Expr t), sizeOf e < n →
     ∀ (fa : Cfg.FAct) (a : Act) (m : FMem) (v : BitVec t.width) k,
-    ActRel fa a → exprFltFree e = true → fa.eval FL e = some v → TileOK P FL R a m (selExpr opt e k) k (width t) (toW v)
-  | 0, _, _, h, _, _, _, _, _, _, _, _ => absurd h (Nat.not_lt_zero _)
-  | n + 1, t, e, hn, fa, a, m, v, k, h, hff, hv => by
-    rcases sigOf_expr_cases e with ⟨s, hsig⟩ | ⟨r, hsig⟩
-    case inr => rw [sigOf_refused_fltFree hsig] at hff; cases hff
+    ActRel fa a → fa.eval FL e = some v → TileOK P FL R a m (selExpr opt e k) k (width t) (toW v)
+  | 0, _, _, h, _, _, _, _, _, _, _ => absurd h (Nat.not_lt_zero _)
+  | n + 1, t, e, hn, fa, a, m, v, k, h, hv => by
+    obtain ⟨s, hsig⟩ := sigOf_expr_table e
     rw [selExpr_eq (hs := hsig)]
     let p := pick opt e s hsig
-    have hT : ∀ b ∈ p.m.holes, TilerOK P FL R (ET opt) b.size := fun b hb t' e' he' fa' a' m' v' k' h' hf' hv' =>
-      exprTile_lt opt n e' (by have := Pick.hole_lt p hb he'; omega) fa' a' m' v' k' h' hf' hv'
+    have hT : ∀ b ∈ p.m.holes, TilerOK P FL R (ET opt) b.size := fun b hb t' e' he' fa' a' m' v' k' h' hv' =>
+      exprTile_lt opt n e' (by have := Pick.hole_lt p hb he'; omega) fa' a' m' v' k' h' hv'
     have hshape := tileHoles_shape (ET opt) p.m.holes (fun b hb t' e' k' he' =>
       selExpr_shape opt (n + 1) e' (by have := Pick.hole_lt p hb he'; omega) k') k
-    have hrun := tileHoles_ok (ET opt) p.m.holes hT (matchE_defined (matchTop_matchE p.hmatch) hff hv) (m := m) h k
+    have hrun := tileHoles_ok (ET opt) p.m.holes hT (matchE_defined (matchTop_matchE p.hmatch) hv) (m := m) h k
     obtain ⟨⟨ih, os, k₁⟩, hx⟩ : ∃ x, tileHoles (ET opt) p.m.holes k = x := ⟨_, rfl⟩
     rw [hx] at hshape hrun
     obtain ⟨hs, -⟩ := hshape
@@ -373,7 +383,7 @@ theorem exprTile_lt (opt : List Rule) : ∀ (n : Nat) {t : Sty} (e : Expr t), si
     have h₁ : ActRel fa { a with regs := ρ₁ } := h.withRegs (hf₁.regsHold h.regs)
     have hss := p.rule.scratch_ssa p.m (matchE_binds (matchTop_matchE p.hmatch)) k₁ os hs .none
       (destFor_expr (matchTop_matchE p.hmatch))
-    obtain ⟨ρ, o, he, ho, hval⟩ := p.rule.sound.1 t e p.m (matchTop_matchE p.hmatch) p.acc hff k₁ os hs P FL R fa
+    obtain ⟨ρ, o, he, ho, hval⟩ := p.rule.sound.1 t e p.m (matchTop_matchE p.hmatch) p.acc k₁ os hs P FL R fa
       { a with regs := ρ₁ } m h₁ (hh₁ k₁ ρ₁ (Nat.le_refl _) (.refl _ _ _)) v hv
     have hf₂ : Frame k₁ (p.rule.code p.m os .none k₁).2.2 ρ₁ ρ := execs_frame_scratch he hss.writes
     show TileOK P FL R a m (let (ih, os, k₁) := tileHoles (ET opt) (pick opt e s hsig).m.holes k
@@ -389,21 +399,21 @@ theorem exprTile_lt (opt : List Rule) : ∀ (n : Nat) {t : Sty} (e : Expr t), si
       rw [ho]; exact hres
 
 theorem exprTile (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty} {e : Expr t}
-    {v : BitVec t.width} (hff : exprFltFree e = true) (he : fa.eval FL e = some v) (k : Nat) :
+    {v : BitVec t.width} (he : fa.eval FL e = some v) (k : Nat) :
     TileOK P FL R a m (selExpr opt e k) k (width t) (toW v) :=
-  exprTile_lt opt _ e (Nat.lt_succ_self _) fa a m v k h hff he
+  exprTile_lt opt _ e (Nat.lt_succ_self _) fa a m v k h he
 
 theorem tilerOK (opt : List Rule) (n : Nat) : TilerOK P FL R (ET opt) n :=
-  fun _ _ _ _ _ _ _ _ h hff he => exprTile opt h hff he _
+  fun _ _ _ _ _ _ _ _ h he => exprTile opt h he _
 
 /-- A pointer expression's tile leaves its value in a register, or an
 immediate operand. -/
 theorem ptrTile (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {e : Expr .ptr} {v : BitVec 64}
-    (hff : exprFltFree e = true) (he : fa.eval FL e = some v) (k : Nat) :
+    (he : fa.eval FL e = some v) (k : Nat) :
     ∃ ρ', execs P FL R a m (selExpr opt e k).1 = .ok (ρ', m) ∧ opVal ρ' (selExpr opt e k).2.1 = v ∧
       Frame k (selExpr opt e k).2.2 a.regs ρ' ∧ ResOK (selExpr opt e k).2.2 (selExpr opt e k).2.1 ∧
       k ≤ (selExpr opt e k).2.2 := by
-  obtain ⟨ρ', h1, h2, h3, h4, h5⟩ := exprTile (P := P) (R := R) (m := m) opt h hff he k
+  obtain ⟨ρ', h1, h2, h3, h4, h5⟩ := exprTile (P := P) (R := R) (m := m) opt h he k
   exact ⟨ρ', h1, (low_b64 _).symm.trans h2, h3, h4, h5⟩
 
 /-! ### Instructions -/
@@ -481,7 +491,7 @@ theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h
     dsimp only
     generalize ipick opt i s hsig = p
     have hrun := tileHoles_ok (P := P) (R := R) (ET opt) p.m.holes (fun _ _ => tilerOK opt _)
-      (matchI_defined p.hmatch hs.1 hi) (m := m) h k
+      (matchI_defined p.hmatch hi) (m := m) h k
     have hshape := tileHoles_shape (ET opt) p.m.holes (fun _ _ _ e k _ =>
       selExpr_shape opt _ e (Nat.lt_succ_self _) k) k
     obtain ⟨⟨ih, os, k₁⟩, hx⟩ : ∃ x, tileHoles (ET opt) p.m.holes k = x := ⟨_, rfl⟩
@@ -499,8 +509,8 @@ theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
     all_goals simp [Cfg.FAct.instr] at hi
   · rename_i r hsig
-    have := sigOf_refused_instrFltFree hsig
-    rw [hs.1] at this; cases this
+    obtain ⟨_, _, _, _, rfl⟩ := sigOf_refused_call hsig
+    simp [Cfg.FAct.instr] at hi
 
 /-- Every instruction other than a call: the flat result is the tile's. -/
 theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
@@ -513,7 +523,7 @@ theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h 
 
 /-- A straight-line instruction's tile is never empty. -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
-    (hff : instrFltFree i = true) (k : Nat) : (tileInstr opt i k).1 ≠ [] := by
+    (k : Nat) : (tileInstr opt i k).1 ≠ [] := by
   unfold tileInstr
   split
   · rename_i s hsig
@@ -526,8 +536,8 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
     all_goals exact absurd rfl (hi _ _ _ _)
   · rename_i r hsig
-    have := sigOf_refused_instrFltFree hsig
-    rw [hff] at this; cases this
+    obtain ⟨_, _, _, _, rfl⟩ := sigOf_refused_call hsig
+    exact absurd rfl (hi _ _ _ _)
 
 /-- The code of an instruction with no floating operation is never
 empty (a refused one has none). -/
@@ -541,6 +551,6 @@ theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hff : instrFltFree i =
     · rw [selInstr_direct _ _ _ _ _ hr]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
     · rw [selInstr_indirect _ _ _ _ _ hr]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | _ => rw [selInstr_tile opt (fun _ _ _ _ h => by cases h)]
-         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) hff k
+         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) k
 
 end VerifiedCC.Backend.X64.Select

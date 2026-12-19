@@ -520,13 +520,13 @@ assert d["runtime_geomean"] is None and d["size"], d["runtime_geomean"]' "$t/cmp
 # and variants that each break one requirement.
 py -c 'import json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
-import run
+import run, compare
 d = json.load(open(os.path.join(sys.argv[1], "bench/results/gcc-O1.json")))
 d["protocol"].update(version=run.PROTOCOL_VERSION, mode="target", reps=5, warmup=1, size_only=False,
                      workloads="all", compile_reps=3, compile_input=None, manifest="tests/MANIFEST",
                      inputs=run.input_fingerprints(os.path.join(sys.argv[1], "tests/MANIFEST")))
-d["cc_version"] = "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"
-d["cc"], d["cc_argv"] = "gcc", ["gcc"]
+d["cc_version"] = compare.PINNED_GCC
+d["cc"], d["cc_argv"] = "gcc14-gcc", ["gcc14-gcc"]
 d["host"].update(cpu_model="AMD EPYC 9R14", pinned_cpu=8, online_cpus=192,
                  machine_id="cca2b18fb3d40396b88369eb59722628",
                  os="Amazon Linux 2023.12.20261211", libc_release="glibc-2.34-231.amzn2023.0.8.x86_64",
@@ -542,7 +542,8 @@ def write(name, f):
     json.dump(e, open(os.path.join(out, f"proto-{name}.json"), "w"))
 write("O1", lambda e: None)
 write("O0", lambda e: e.update(cflags=["-O0"]))
-write("ccargs", lambda e: e.update(cc="gcc -fno-inline", cc_argv=["gcc", "-fno-inline"]))
+write("ccargs", lambda e: e.update(cc="gcc14-gcc -fno-inline", cc_argv=["gcc14-gcc", "-fno-inline"]))
+write("gcc11", lambda e: e.update(cc="gcc", cc_argv=["gcc"], cc_version="gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"))
 write("cpu9", lambda e: e["host"].update(pinned_cpu=9))
 write("othermachine", lambda e: e["host"].update(machine_id="m2"))
 write("dropped", lambda e: e["workloads"].pop("bg-fasta"))
@@ -602,6 +603,7 @@ py bench/compare.py "$t/proto-O1.json" "$t/proto-targetfail.json" --targets --js
   && pass "compare.py --targets: a failed workload of the targets' suite still fails the targets" \
   || fail "compare.py --targets with a failed target workload (rc=$rc)"
 no_verdict ccargs base "is not a single program" "extra arguments in the --cc command"
+no_verdict gcc11 base "BASE: compiler .*not the pinned 'gcc14-gcc (GCC) 14" "a base built by the machine's GCC 11.5, not the pinned GCC 14 (protocol 5)"
 no_verdict cpu9 new "pinned to CPU 9, not 8" "a different pinned CPU"
 no_verdict othermachine new "different hosts (machine_id" "a different machine"
 no_verdict dropped both "workloads missing: bg-fasta" "a workload missing from both files"
@@ -633,6 +635,63 @@ py bench/compare.py "$res/gcc-O0.json" "$res/gcc-O0.json" --targets > "$t/c00.tx
   || fail "compare.py --targets: checked-in -O0 (rc=$rc)"
 py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O0.json" > /dev/null \
   && pass "compare.py: informal ratios without --targets" || fail "compare.py informal"
+# The committed results are one matched set (docs/BENCHMARKS.md, *Sample
+# results*): exactly the documented files, every one at this protocol
+# version, all with the same input fingerprints (each other's, not this
+# checkout's: a later tests/MANIFEST edit leaves the set matched; compare.py
+# --targets reports stale fingerprints) and the pinned machine's identity,
+# each gcc file built by the pinned GCC 14 and each clang file by the
+# pinned Clang 20 with --no-default-config, and every workload measured
+# (none recorded as failed) in every gcc and clang file.
+py -c 'import glob, json, os, re, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
+import compare, run
+fps = None
+canon = [w["name"] for w in run.WORKLOADS]
+g1host = json.load(open(os.path.join(sys.argv[1], "bench/results/gcc-O1.json")))["host"]
+bad, names = [], set()
+for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
+    n = os.path.basename(p)[:-5]
+    names.add(n)
+    d = json.load(open(p))
+    h, pr = d["host"], d["protocol"]
+    sha = lambda x: re.fullmatch(r"[0-9a-f]{64}", str(x)) is not None
+    ok_fp = isinstance(pr.get("inputs"), dict) and isinstance(pr["inputs"].get("repo"), dict) \
+        and sha(pr["inputs"].get("manifest_sha256")) \
+        and sorted(pr["inputs"]["repo"]) == sorted(run.REPO_INPUTS) and all(map(sha, pr["inputs"]["repo"].values()))
+    if h.get("online_cpus") != compare.PINNED_ONLINE_CPUS or run.idle_problem(h):
+        bad.append(n + ": not the pinned CPU count, or not idle")
+    if not ok_fp:
+        bad.append(n + ": no input fingerprints")
+    fps = pr["inputs"] if fps is None and ok_fp else fps
+    # The configuration the file name says: compiler level, mode, sizes only or timed.
+    lvl = "-" + n.split("-")[-2 if n.endswith("-size") else -1]
+    want_cflags = (["--no-default-config"] if n.startswith("clang-") else []) + [lvl]
+    if (d["cflags"], d["ldflags"], pr["mode"], pr["size_only"], h["pinned_cpu"], h["cpu_model"]) != \
+            (want_cflags, [], "target", n.endswith("-size"), compare.PINNED_CPU_NUMBER, g1host["cpu_model"]):
+        bad.append(n + ": not the configuration its name says, or another CPU")
+    meas = [k for k, w in d["workloads"].items() if "size" not in w or (not n.endswith("-size") and "runtime" not in w)]
+    if meas:
+        bad.append(n + ": workloads without their measurements: " + ", ".join(meas))
+    if n.startswith("lean-cc-") and (d["cc_argv"] != ["lean-cc"] or sorted(d["workloads"]) != ["fib", "hanoi"]
+                                     or sorted(d.get("failures") or {}) != sorted([c for c in canon if c not in ("fib", "hanoi")] + ["compile-time"])):
+        bad.append(n + ": lean-cc does not measure exactly the classics, the rest recorded as failed")
+    if pr["version"] != compare.PROTOCOL_VERSION or pr["inputs"] != fps:
+        bad.append(n + ": protocol version or inputs")
+    if not n.startswith("lean-cc-") and (d.get("failures") or sorted(d["workloads"]) != sorted(canon)):
+        bad.append(n + ": a workload failed or is missing")
+    if (h["machine_id"], h["os"], h["libc_release"], h["kernel"]) != (compare.PINNED_MACHINE_ID, compare.PINNED_OS,
+                                                                       compare.PINNED_LIBC_RELEASE, compare.PINNED_KERNEL):
+        bad.append(n + ": host")
+    if n.startswith("gcc-") and (d["cc_version"] != compare.PINNED_GCC or d["cc_argv"] != ["gcc14-gcc"]):
+        bad.append(n + ": not the pinned GCC")
+    if n.startswith("clang-") and (d["cc_version"] != compare.PINNED_CLANG or d["cc_argv"] != ["clang-20"]
+                                   or "--no-default-config" not in d["cflags"]):
+        bad.append(n + ": not the pinned Clang")
+want = {f"{c}-O{l}" for c in ("gcc", "clang") for l in "0123"} | {"gcc-Os-size", "lean-cc-O1"}
+assert not bad and want == names, (bad, sorted(want ^ names))' "$root" \
+  && pass "bench/results: one matched set (protocol, inputs, host; gcc files the pinned GCC 14, clang files the pinned Clang 20)" \
+  || fail "bench/results: the committed results are not one matched set"
 
 # --- scripts/codegen-baseline.sh, with stub compilers (no lean-cc needed).
 cb="$t/codegen"; mkdir -p "$cb"
@@ -669,8 +728,13 @@ stub reject 'echo "x.c:1:1: error: something [slice.x]" >&2; echo "lean-cc: x.c:
 stub crash 'echo "PANIC at VerifiedCC.Backend.X64.emit" >&2; exit 134'
 stub other 'echo "lean-cc: as: cannot write the object" >&2; exit 1'
 stub noinclude 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
-stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded" >&2; exit 1'
-stub overflow 'echo "lean-cc: x.c: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset" >&2; exit 1'
+stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded [driver.folded-rem]" >&2; exit 1'
+stub overflow 'echo "lean-cc: x.c: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset [driver.overflow]" >&2; exit 1'
+stub ovfcheck 'echo "lean-cc: x.c: the check for overflowing constant expressions (C11 6.6p4) could not be completed: elaborated without it, it is rejected (x.h:3:4: error: bad [sema.x]); outside the verified subset [driver.overflow-check]" >&2; exit 1'
+stub boolinit 'echo "lean-cc: x.c:1:16: this token of the initialiser is outside the verified subset (no typedef name of _Bool) [driver.bool-init]" >&2; exit 1'
+stub vis 'echo "lean-cc: x.c:1:16: this visibility attribute is outside the verified subset: lean-cc admits, in one unit, one explicit visibility, default or hidden [driver.visibility]" >&2; exit 1'
+stub hidlib 'echo "lean-cc: x.c: the visibility(\"hidden\") of memcpy is outside the verified subset [driver.hidden-library]" >&2; exit 1'
+stub hidsys 'echo "lean-cc: x.c: an unused definition of a system header refers to h, which is outside the verified subset, conservatively [driver.hidden-sysdef]" >&2; exit 1'
 stub forcon 'echo "x.c:2:8: error: a declaration in a for clause declares a function [constraint.for-decl]" >&2; echo "lean-cc: x.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" >&2; exit 1'
 stub warnincl 'echo "x.c:1:9: warning: [cpp.include-not-found] [cpp.pragma-warning]" >&2; echo "x.c:2:1: error: the type double is outside the slice [slice.type]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub icelc 'echo "lean-cc: x.c: internal compiler error in lower: oops (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)" >&2; exit 1'
@@ -1036,7 +1100,7 @@ else
   fstubs=
   echo "SKIP bench: codegen-baseline accepting stubs (no assembler)"
 fi
-for k in reject refusal overflow forcon warnincl; do
+for k in reject refusal overflow ovfcheck boolinit vis hidlib hidsys forcon warnincl; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/rej-$k.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && tail -n 1 "$cb/rej-$k.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej-$k.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
