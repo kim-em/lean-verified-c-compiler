@@ -21166,6 +21166,7 @@ C_TESTS_CB = "VerifiedCC/C/SemTestsCallSpecCb.lean"
 C_TESTS_OBS = "VerifiedCC/C/SemTestsCallSpecObs.lean"
 # --- #645 PR C2a: the stack the units' calls hold ---
 C_TESTS_STACKOWN = "VerifiedCC/C/SemTestsStackOwn.lean"
+C_TESTS_STACKOWN_CALL = "VerifiedCC/C/SemTestsStackOwnCall.lean"
 MUTATIONS += [
     dict(id="c-active-callin",
          what="ActiveCall.next: a call in pushes no call in progress, so the trace's calls are forgotten",
@@ -21249,7 +21250,7 @@ MUTATIONS += [
          what="EnvViolation (callIn): a call in with a live announcement in its range is no violation",
          file=C_STEP,
          hunks=[("          m₁.EnvMeets lo top)\n", "          False)\n")],
-         test=(C_TESTS_STACKOWN, "callIn_callable_envWrong")),
+         test=(C_TESTS_STACKOWN_CALL, "callIn_callable_envWrong")),
 ]
 
 MUTATIONS += [
