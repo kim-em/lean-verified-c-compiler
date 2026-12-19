@@ -498,11 +498,13 @@ the hardware premise makes unobservable (the sticky status flags,
 compiled to foreign code, whoever raised them: a foreign test whose
 flag reading depends on the flags at such a transfer (it raises a flag,
 calls compiled code, a callback, and tests the flag after it returns)
-is outside the premise too. A foreign flag test whose readings depend
-on no such transfer (it clears and raises the tested flags in foreign
-code after the callback returns, or calls no compiled code) is outside
-`lean-cc`'s theorems altogether, and C17's `FENV_ACCESS` rule (7.6.1p2)
-applies to that foreign code as to any. A test that sets another rounding
+is outside the premise too. A foreign flag observation that depends on
+no such transfer (it clears and raises the tested flags in foreign code
+after the callback returns) does not violate the premise, so the run
+can still be one the theorems cover (the callback and the foreign
+call's return in its trace), provided the foreign code itself meets
+C17's `FENV_ACCESS` rule (7.6.1p2); only a test that runs no compiled
+unit is outside `lean-cc`'s theorems altogether. A test that sets another rounding
 mode and then calls compiled code runs outside the theorems' premise
 that compiled code is entered with the default control bits
 (`docs/PROFILE.md`, *Floating point*). A test whose own code needs
@@ -700,23 +702,23 @@ the table's last two rows are the option-only lanes (`-g`,
 | enums-abi | 4 | semantics merged (#205, #219, #220) | curl (139 units), Redis, zlib, CoreMark | RC-11 |
 | abi-domain | 4 | the ABI relation's C side merged (decision 50, #284) | curl (63), musl (273), Redis (22), CPython (8), zlib (2), SQLite (11 diagnostics) | its cases fall to other PRs: enumerated parameters to RC-11's second part, `va_list` parameters to RC-13's, aggregate parameters and results to decision 50's ABI PRs, musl's `long double` to its PLAN.md exclusion (Redis's `llroundl` is pending, 4.4) |
 | bounds | — | issue #361 | SQLite (definitions with 7 to 11 parameters; conversions to a stricter-aligned structure pointer), zlib, curl, Redis, musl | RC-8 for the parameter counts; the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
-| varargs-defs | 4 (varargs) | none | SQLite, zlib, curl, Redis, Lua, musl | RC-13 |
+| varargs-defs | 4 (varargs) | source semantics merged (#161: variadic definitions, `va_start`, `va_arg`, `va_copy`) | SQLite, zlib, curl, Redis, Lua, musl | RC-13 |
 | volatile | 4 (volatile) | semantics merged (#162; `docs/C-SEMANTICS.md`, *Volatile accesses*) | SQLite, musl | RC-14 |
 | void-ptr | 4 | none open (`void *` and #440's conversions merged) | SQLite (57 identity casts, 32 other conversions), zlib, Redis, musl, CPython | no PR here: the identity cast is small and unowned (section 6, *After these*) |
 | jumps | 4 (`goto`) | issue #72 | SQLite, Redis, curl, musl | |
 | provenance | — | issue #361 | Redis (63), musl, CPython, SQLite, Expat | |
 | d72-unions | — | issues #435 (member addresses), #455 (member-aware access tracking) | SQLite (159 `slice.union-addr`, 11 `slice.union-unseq`), Redis, curl, musl, Lua | D4 |
 | d72-sequencing | — | issue #319 (`slice.builtin-rmw`), issue #786 (`slice.call-order`) | Lua, Redis, SQLite (13, all `slice.call-order`), zlib, curl, musl | the survey met `slice.call-order` (#786, C17 6.5.2.2p10), which #319 does not cover |
-| functions | 4 | none | Autoconf (4.3), Redis (44 units), musl, CPython, Lua (the `__noreturn__` `_longjmp`, 3.3) | RC-7 for unprototyped calls; the declaration-only admission of `_Noreturn` (C17 6.7.4p8) has no PR here, and is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
-| gnu-ext | 4 | none | SQLite's shell (104 diagnostics), Redis (9), curl (2) | no PR here yet |
-| attributes | 4 | none | musl (166: `weak`, `alias`), Redis (1) | D3 for musl |
-| pragma | 4 | none | Redis (7: `#pragma` in a function body; 7: floating operations under `FENV_ACCESS ON`), musl | `FENV_ACCESS` is not implemented: those refusals stay (4.1) |
+| functions | 4 | semantics of the call without a prototype checked against the definition, and of a `_Noreturn` function's return (#176), merged; the intake work remains | Autoconf (4.3), Redis (44 units), musl, CPython, Lua (the `__noreturn__` `_longjmp`, 3.3) | RC-7 for unprototyped calls; the declaration-only admission of `_Noreturn` (C17 6.7.4p8) has no PR here, and is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
+| gnu-ext | 4 | statement-expression semantics merged (#174; the survey does not say what share of the 104 that construct is) | SQLite's shell (104 diagnostics), Redis (9), curl (2) | no PR here yet |
+| attributes | 4 | linkage-attribute semantics merged (#171); intake and checked linking remain | musl (166: `weak`, `alias`), Redis (1) | D3 for musl |
+| pragma | 4 | the no-op step of a retained function-body pragma merged (#176, `Step.pragmaS`); no `FENV_ACCESS` semantics | Redis (7: `#pragma` in a function body; 7: floating operations under `FENV_ACCESS ON`), musl | `FENV_ACCESS` is not implemented: those refusals stay (4.1) |
 | pic (visibility) | 6 | issue #245 (parts a and b merged) | Lua (`internal`), Redis's bundled Lua (15, 4.1, #787), musl (`hidden` library names) | RC-12, D3 |
 | driver | — | issue #54 | `driver.bool-init` in 8 projects, `driver.folded-rem` in Redis and musl, `driver.overflow-check` in CPython (4.2) | RC-1, RC-2 |
 | atomics | 9; 10 | semantics merged (#165), concurrency design merged (#149) | SQLite (relaxed load and store), Redis, CPython, the bootstrap | RC-15 is the first, sequential subset |
 | asm | 9 | issue #23 | musl (system calls) | |
 | tls, vla, complex | 9 (TLS: 9 for lowering, 10 for admission) | complex semantics merged (#167); vla issue #26 | musl (complex 46, vla 10), Redis (vla 4), CPython, Expat's configure (4.3) | |
-| unsupported | — (the tracker's category: `long double`, `__int128`, `_BitInt`, other targets) | none | musl (270, `long double`), SQLite (13, `__int128`), Redis (5, `long double`) | PLAN.md excludes musl's `long double` code only; SQLite's `__int128` is a current intake restriction, avoided by building with `-DSQLITE_DISABLE_INTRINSIC` (recorded as the configuration); Redis's `llroundl` needs a PLAN.md exclusion or a patch (4.4) |
+| unsupported | — (the tracker's category: `long double`, `__int128`, `_BitInt`, other targets) | the source model's wide-integer conversions, `unsigned __int128` to `double` among them (#176), merged; the intake refuses the types | musl (270, `long double`), SQLite (13, `__int128`), Redis (5, `long double`) | PLAN.md excludes musl's `long double` code only; SQLite's `__int128` is a current intake restriction, avoided by building with `-DSQLITE_DISABLE_INTRINSIC` (recorded as the configuration); Redis's `llroundl` needs a PLAN.md exclusion or a patch (4.4) |
 | frontend | — | lean-c-frontend | CPython (351: 336 the pyatomic `#error`, 15 others, 3.7), musl (11: x87 asm constraints, an incomplete tentative definition) | the pyatomic units go with atomics; the 15 others and musl's 11 need routing (`conv.incompatible-pointer` is a constraint violation, refusing it is allowed) |
 | hardening-debug | 11 | none | `-g` (4.1) | |
 | codegen-settings | — | none | CPython (`-fno-omit-frame-pointer`) | |
