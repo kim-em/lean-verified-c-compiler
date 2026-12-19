@@ -71,7 +71,7 @@ inductive Access where
 inductive X64Event where
   | callOut (pc : Nat) (a : ArgState) (top : Nat)  -- our code reaches pc outside our .text; top: the stack's end
   | extRet  (r : RetState) (ops : List EnvOp)      -- the environment returns
-  | callIn  (pc : Nat) (a : ArgState) (top : Nat) (ops : List EnvOp)  -- top: the free stack's end
+  | callIn  (pc : Nat) (a : ArgState) (lo top : Nat) (ops : List EnvOp)  -- lo: the stack's bottom; top: the free stack's end
   | retOut  (r : RetState)                         -- control reaches the innermost call in's ra
   | mem     (xchg : Bool) (accs : List Access)     -- the data accesses of one instruction of ours, in order;
                                                    -- xchg: the instruction is an xchg with a memory operand (§7)
@@ -178,7 +178,7 @@ holds the return address and the second is empty.
   which `AbiMatch` matches to `C.Event.extRet v ops` with `RetAt v d'`,
   as it matches `retOut` (below).
 - `callIn`: the environment transfers to any `pc ∈ ourText`, with a return
-  address satisfying `ForeignRet`. It is labelled `.callIn pc d' (bound I ctl) ops`.
+  address satisfying `ForeignRet`. It is labelled `.callIn pc d' I.base.stackLo (bound I ctl) ops`.
   `bound I ctl` is the end of the free stack, where a callback's return
   slot must lie: our pending frames, if any, lie above it. The event
   carries it so that `ArgsInAt` reads a callback's stack arguments only
@@ -209,17 +209,17 @@ holds the return address and the second is empty.
   arguments it carries (a read that disagrees with memory before any
   violation makes it impossible instead: §4, *Open for PR C*, *Call-ins
   at non-exported entries*), and the emission proof
-  uses the canonical `callIn fa [] ops` (`ArgsInAt []` holds of every
+  uses the canonical `callIn fa [] ops lo top` (`ArgsInAt []` holds of every
   machine call). The match is then not unique: another argument list
   whose layout the machine data satisfies matches too. Narrowing it to
   the canonical payload is follow-up #518. The three cases are disjoint:
-  - `¬ CallInTarget`: `callIn fa vs ops`, with any `vs`, canonically
+  - `¬ CallInTarget`: `callIn fa vs ops lo top`, with any `vs`, canonically
     `[]`;
   - `CallInTarget` but not `DefCovered` (its result and variadicity from
     its type, its parameters from its body, with or without a prototype;
     Codex's seventh, ninth and tenth reviews of PR #260):
     `callInUncovered fa ops`;
-  - otherwise, `callIn fa vs ops` with the callee's shapes.
+  - otherwise, `callIn fa vs ops lo top` with the callee's shapes.
 - `retOut`: labelled `.retOut s.data`, the machine data, the data
   memory included, which `AbiMatch` matches to `C.Event.retOut v mem`
   with `RetAt v` and `mem = X64.byte d.dmem` (the snapshot, #36;
@@ -698,7 +698,7 @@ Notes:
   entry (the middle of a function), or at a static function's entry
   that the environment has not obtained when the call's eligibility is
   checked (its block unshared in that memory), is the environment's
-  violation, matched by the canonical `callIn fa [] ops` (`CallInTarget`
+  violation, matched by the canonical `callIn fa [] ops lo top` (`CallInTarget`
   fails). `AbiMatch` compares the address and the ordered operation
   lists of the canonical event; eligibility, and whether the
   source has the event, are `C.EnvViolation`'s, which checks the
@@ -1098,7 +1098,7 @@ This section's items are filed as #489, a decision-72 constraint on PR F.
 - **Restriction: inbound `va_list`s (Q4 a).** A call in to a callable
   definition (`CallInTarget` holds) with a `va_list` parameter is
   `callInUncovered`. If `CallInTarget` fails, it is §3's canonical
-  `callIn fa [] ops` instead, so the three cases stay disjoint (Codex's
+  `callIn fa [] ops lo top` instead, so the three cases stay disjoint (Codex's
   twentieth review of PR #230). The restriction also covers *indirect*
   handoffs, which no signature reveals. The environment can pass `&ap` as
   a `void *` to a covered callback that casts it back. So `va_arg`,

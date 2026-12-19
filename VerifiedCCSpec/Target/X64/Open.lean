@@ -49,7 +49,9 @@ the volatile accesses (`Abi.AccsMatch`).
 * **Calls in** (`callIn`), *by address*: the environment transfers to any
   address of our code, after its operations, pushing a return address
   `ra` of its choice that `ForeignRet` admits, with the stack pointer
-  aligned within the free stack and the direction flag clear. The event
+  aligned within the stack below the free stack's end (`[stackLo,
+  bound)`, the geometric interval; it is not checked against
+  `FreeStack`) and the direction flag clear. The event
   carries the address, the machine data, the bottom of the stack
   (`stackLo`, which `Abi.AbiMatch` gives the C event's layout witness)
   and the end of the free stack (`bound`). Which addresses are functions the environment may call, and
@@ -575,7 +577,8 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
         (.run ⟨d', Int64.ofBitVec ra⟩ ctl h')
   /-- **A call in**: the environment transfers to the address `pc` of our
   code, after its memory operations, with a stack pointer of its choice
-  whose return slot lies in the free stack below `bound I ctl`, with
+  whose return slot lies in `[stackLo, bound I ctl)` (the geometric
+  interval, not `FreeStack`), with
   `rsp + 8` a multiple of 16, and holds a return address `ra` that
   `ForeignRet` admits, the direction flag clear and any values in the
   other registers, the `%xmm` ones included. These are the environment's

@@ -1107,7 +1107,7 @@ theorems compare the traces (`Sem.RefinesBy`).
   the code range, the guard, the stack and the units' objects, where
   the shared libraries are; lane D); the direction flag clear; every
   other register any value. These are the environment's contract on how
-  it calls us. Emit `callIn pc data' (bound ctl) ops`, run from `pc`,
+  it calls us. Emit `callIn pc data' stackLo (bound ctl) ops`, run from `pc`,
   and record `env sv ra`. Which addresses are functions the environment
   may call, and with which arguments, is the C semantics'
   (`C.CallInTarget`, `C.CallInShape`): a call in where no function may
@@ -1166,13 +1166,14 @@ listed operations in order, then unlisted changes again:
   of the source occupies.
 - *listed* (`Ops`, the C semantics' `EnvOp`s): `read a v` sees the mapped
   byte `v` at `a`; `write a v` hits a mapped byte; `alloc a n` names `n`
-  mapped bytes at `a` (the environment mapped them, while they were
-  private), none of them the image's read-only data (lane E6: what the C
+  mapped bytes at `a`, none of them the image's read-only data (lane E6: what the C
   library allocates is storage the program may write, C17 7.22.3p1, so
   `malloc` never returns `.rodata`; test `OpenTests.alloc_not_readOnly`),
   and records `[a, a + n)`; `free a` ends the first recorded
-  allocation at `a`, whose bytes become private again (so a later
-  unlisted change may unmap them); `output fd v` and `input fd v` (the
+  allocation at `a`, removing its record, so that its bytes have the
+  permissions of a byte outside every live allocation (`Private`, which
+  a later unlisted change may unmap, or `FreeStack`, which it may change
+  but leaves mapped); `output fd v` and `input fd v` (the
   observable I/O, C11 5.1.2.3p6) touch no memory: they put the bytes the
   process writes and reads into the trace, where the source's contracts
   constrain them. Writes to read-only data are not
