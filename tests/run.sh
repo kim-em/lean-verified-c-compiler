@@ -3979,6 +3979,12 @@ printf '#include <signal.h>\nint main(void) { return 0; }\n' > "$out/sig.c"
 if "$cc" -std=c17 -fsyntax-only "$out/sig.c" 2>"$out/sig.err"; then
   pass "intake: <signal.h> under -std=c17 is outside the driver's guard for lean-c-frontend#382"
 else fail "intake: <signal.h> under -std=c17: $(head -3 "$out/sig.err")"; fi
+printf '#include <signal.h>\nint main(void) { return __builtin_constant_p(1); }\n' > "$out/sigcp.c"
+if "$cc" -std=c17 -fsyntax-only "$out/sigcp.c" 2>"$out/sig.err"; then
+  fail "intake: <signal.h> under -std=c17 with __builtin_constant_p must be refused (driver.asm-shared-fold)"
+elif grep -F -- "[driver.asm-shared-fold]" "$out/sig.err" | has -F -- "$out/sigcp.c"; then
+  pass "intake: <signal.h> under -std=c17 with __builtin_constant_p is refused (driver.asm-shared-fold)"
+else fail "intake: <signal.h> under -std=c17 with __builtin_constant_p: $(head -3 "$out/sig.err")"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
 # (GlobalVar.labelOwner) and for the items of its flattened initialiser
@@ -4565,7 +4571,7 @@ timeout 20 "$cc" -fsyntax-only "$out/sizeofs.c" 2>"$out/s1.err" \
   && pass "intake: a static initialiser with 40 sizeof terms checked in 20 s" || fail "intake: sizeofs.c (exit $?): $(head -3 "$out/s1.err")"
 # PR #53, review 1: a pointer converted to a static _Bool is folded by
 # the frontend without checking its arithmetic (Driver/BoolInit.lean).
-printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { return flag; }\n' > "$out/boolinit.c"
+printf 'int a[2];\n_Bool flag = a + 1;\nint main(void) { return flag; }\n' > "$out/boolinit.c"
 if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "intake: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
 else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer in a static _Bool initialiser refused" || fail "intake: boolinit.c: $(head -3 "$out/s1.err")"; fi
@@ -4573,8 +4579,12 @@ else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser 
 # keyword (C23's typeof(true), GNU17's __typeof__ of a _Bool object);
 # the fold would hide the null-pointer arithmetic. C23 is refused with C
 # input, so the regression is GNU17's (the C23 spellings are checked at
-# the helper level, DriverTests' bool_init_typeof).
-printf '_Bool b;\nint x = (__typeof__(b))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
+# the helper level, DriverTests' bool_init_typeof). Since
+# lean-c-frontend#357 the frontend refuses out-of-bounds and null
+# arithmetic itself where the conversion is not the _Bool object's own,
+# and an overflowing index is its const.overflow, so these use in-bounds
+# addresses (DriverTests' bool_init_* keep the frontend's refusals).
+printf 'int a[2]; _Bool b;\nint x = (__typeof__(b))(a + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser (booltypeof.c, -std=gnu17) must be refused"
 else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser refused (-std=gnu17)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
@@ -4856,7 +4866,7 @@ if [ -n "$thr_hdr" ]; then
 fi
 # The same through a static structure's member (its initialiser is folded
 # member by member, Driver/BoolInit.lean, compInitBad).
-printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 100) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"
+printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 1) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"
 if "$cc" -fsyntax-only "$out/boolinit-s.c" 2>"$out/s1.err"; then fail "intake: a cast to _Bool in a static structure's initialiser (boolinit-s.c) must be refused"
 else grep -q "^lean-cc: $out/boolinit-s.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object" "$out/s1.err" \
   && pass "intake: a cast to _Bool in a static structure's initialiser refused" || fail "intake: boolinit-s.c: $(head -3 "$out/s1.err")"; fi

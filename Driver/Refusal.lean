@@ -40,7 +40,8 @@ inductive RefusalCode where
   /-- A unit that has a `__builtin_constant_p` token and in which `__asm__`
   labels give one symbol several C names (`Program.sharedGlobals`,
   `Program.sharedFunctions`): the pinned frontend
-  folds `__builtin_constant_p` of a comparison of their addresses to 1
+  can fold `__builtin_constant_p` of an expression comparing their
+  addresses to 1
   (lean-c-frontend#382). A temporary guard, broader than the defect, until
   the frontend fix lands. -/
   | asmSharedFold

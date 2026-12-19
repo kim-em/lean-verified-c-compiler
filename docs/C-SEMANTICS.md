@@ -1876,7 +1876,13 @@ pinned frontend in `SemTestsBuiltins2.lean`, `frontend_*`):
   side effect is not evaluated. GCC may answer 1 for more operands after
   optimisation. 0 is the answer its manual permits whenever it cannot
   show that the operand is constant, so the frontend's answer is a
-  correct one.
+  correct one. The answer may also be 1 where GCC 14 gives 0: for an
+  expression whose value an address comparison of distinct objects
+  decides (`int a, b, x;` and `(&a == &b) ? (double)x : 1.0`, which is
+  the constant 1.0, as clang answers; GCC's answer depends on its
+  version and the expression's shape). A comparison of two C names of
+  one symbol is the exception, lean-c-frontend#382, refused for now
+  (*Names sharing a symbol and `__builtin_constant_p`*).
 - `__builtin_assume_aligned` and `__builtin_prefetch` are rejected by the
   frontend (`unsupported.builtin`), so they have no node and no rule
   here. When the frontend adds them, the intended meanings are as
@@ -9639,13 +9645,20 @@ symbol several C names (`Program.sharedGlobals` or
 `Program.sharedFunctions` non-empty, system headers' declarations
 included) and whose preprocessed tokens include `__builtin_constant_p`
 (`driver.asm-shared-fold`, `Driver/Frontend.lean`, PR #887). The pinned
-frontend folds `__builtin_constant_p` of an expression comparing two
-such names' addresses to 1, discarding its nonconstant operands, where
-GCC gives 0 (lean-c-frontend#382), and the fold drops the references
-that `slice.asm-shared` refuses. Its other folds of such a comparison
-are unequal, GCC 14's value (`tests/intake/driver-accept`), or are
-refused (`_Static_assert`, `__builtin_choose_expr`, case labels, array
-sizes, enumerators). TODO: lifted with the pin of the frontend's fix.
+frontend takes such names for different objects, and can fold
+`__builtin_constant_p` of an expression comparing their addresses to 1,
+discarding its nonconstant operands (`(&a == &b) ? (double)x : 1.0`; the
+bare `__builtin_constant_p(&a == &b)` is 0), where GCC gives 0
+(lean-c-frontend#382), and the fold drops the references that
+`slice.asm-shared` refuses. In the static initialisers of
+`tests/intake/driver-accept` it folds the comparison itself to unequal,
+GCC 14's value; `_Static_assert`, `__builtin_choose_expr`, case labels,
+array sizes, enumerators and bit-field widths refuse it. A static
+initialiser that applies a GNU bit or overflow builtin to such a
+comparison (`__builtin_bswap16((&a == &b) ? 256 : 1)`, `__builtin_ctz`,
+`__builtin_add_overflow_p`) is accepted, where GCC 14 refuses it as not
+constant: a difference of acceptance, not of value. TODO: lifted with
+the pin of the frontend's fix.
 
 **Names sharing a symbol (design note).** Since lean-c-frontend 521a0a90
 (decision 39e, kim-em/lean-c-frontend#153) a reference to a file-scope
@@ -13428,8 +13441,9 @@ conversion to `_Bool` there without checking its arithmetic's bounds
 frontend's `const.overflow`, which the driver refuses first,
 `driver.overflow`; since lean-c-frontend#357 the frontend checks the
 bounds where the conversion is not the `_Bool` object's own: `int x =
-(_Bool)(a + 100);` is its `init.not-constant`, as is the converted arm of
-a conditional, `_Bool f = 0 ? 1 : (_Bool)(a + 100);`), so `int a[2]; _Bool f =
+(_Bool)(a + 100);` is its `init.not-constant`, as is the selected arm of
+a conditional, `_Bool f = 0 ? 1 : (_Bool)(a + 100);`; an unselected arm
+is not checked there, and is the driver's token scan's), so `int a[2]; _Bool f =
 a + 100;` would hide undefined
 behaviour (the elaborated program has the folded value, not the 6.5.6p8
 violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
