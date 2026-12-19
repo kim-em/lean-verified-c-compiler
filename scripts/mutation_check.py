@@ -915,6 +915,28 @@ MUTATIONS += [
          hunks=[("pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels",
                  "pieces.any fun p => p.kind == .text && envRet ∈ p.labels")],
          test=(LINKTESTS, "env_not_foreign")),
+    dict(id="link-env-ret-lib",
+         what="link: a shared object's link (Profile.lib) asks for the environment's return label "
+              "too, so a library with none is refused",
+         file=LINK,
+         hunks=[("if prof == .lib || pieces.any", "if pieces.any")],
+         test=(LINKTESTS, "lib_env_not_checked")),
+    dict(id="link-env-ret-any",
+         what="link: no profile asks for the environment's return label, an executable's included",
+         file=LINK,
+         hunks=[("if prof == .lib || pieces.any", "if true || pieces.any")],
+         test=(LINKTESTS, "env_not_foreign")),
+    dict(id="link-lib-exports",
+         what="toImageAs: a shared object's image exports the link's functions, so the "
+              "legacy return-address obligation (Boundary.envAddr) is imposed on a library with exports",
+         file=LINK,
+         hunks=[("exported := fun f => prof = .exe ∧ f ∈ L.exported", "exported := fun f => f ∈ L.exported")],
+         test=(LINKTESTS, "lib_exports_none")),
+    dict(id="link-exe-exports",
+         what="toImageAs: an executable's image exports nothing",
+         file=LINK,
+         hunks=[("exported := fun f => prof = .exe ∧ f ∈ L.exported", "exported := fun _ => False")],
+         test=(LINKTESTS, "exe_exports")),
     dict(id="link-no-gap",
          what="layoutFrom: the gap between two pieces is dropped, so every later piece is laid "
               "out lower than its base",
@@ -6958,7 +6980,7 @@ def env_recheck(scratch, m, reps):
 # syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
-    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 642, "#eval show CoreM _root_.Unit from do"):
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 673, "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 62, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
@@ -17703,8 +17725,8 @@ MUTATIONS += [
     dict(id="d5-relro-none",
          what="Link.link: no RELRO range is kept",
          file=LINK,
-         hunks=[("  if errs.isEmpty then .ok { L with relro := Linked.relroKept cs L } else .error errs\n",
-                 "  if errs.isEmpty then .ok { L with relro := [] } else .error errs\n")],
+         hunks=[("    .ok { L with relro := Linked.relroKept cs L, envRet :=",
+                 "    .ok { L with relro := [], envRet :=")],
          test=(LINKTESTS, "relro_kept")),
     dict(id="d5-relro-pieces",
          what="relroCandidates: a range may meet another component's piece",

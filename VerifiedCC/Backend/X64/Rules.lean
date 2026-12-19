@@ -201,6 +201,19 @@ def toW : {t : Sty} → BitVec t.width → BitVec (Mx.width t).n
   | .flt .f32, v => v
   | .flt .f64, v => v
 
+/-- `Mx`'s width of `t` as the flat value's: the inverse of `toW`. -/
+def ofW : {t : Sty} → BitVec (Mx.width t).n → BitVec t.width
+  | .int _ _, v => v
+  | .ptr, v => v
+  | .flt .f32, v => v
+  | .flt .f64, v => v
+
+@[simp] theorem ofW_toW : {t : Sty} → (v : BitVec t.width) → ofW (toW v) = v
+  | .int _ _, _ | .ptr, _ | .flt .f32, _ | .flt .f64, _ => rfl
+
+@[simp] theorem toW_ofW : {t : Sty} → (v : BitVec (Mx.width t).n) → toW (ofW v) = v
+  | .int _ _, _ | .ptr, _ | .flt .f32, _ | .flt .f64, _ => rfl
+
 /-- Lane C's temporaries as `flatVal`'s. -/
 def ofFTemps (env : FTemps) : TempVals := fun _ x => toW (env.get x)
 
@@ -215,13 +228,16 @@ structure ActRel (fa : Cfg.FAct) (a : Mx.Act) : Prop where
 
 /-! ### No floating point (the floats slice)
 
-Selection does not take floating point yet (docs/design/FLOATS.md,
-section 16, step 6): a function it selects has no floating type in its
-signature, parameters, block parameters, call signatures, edge arguments
-or returned values, and no floating operation in its code. (A temporary of
-a floating type that only moves between memory and temporaries would
-select correctly at its width; the types that cross a call or a return
-are the ones the ABI passes in other registers.) -/
+Selection lowers the floating operations (the table's floating rules,
+`Rules/Baseline.lean`), correctly; emission does not take their `Mx`
+instructions yet, nor the ABI of floating values at calls and returns
+(docs/design/FLOATS.md, section 16, step 6). Until it does, the pipeline
+keeps floating point out of the functions it selects (`funcFltFree`): no
+floating type in their signatures, parameters, block parameters, call
+signatures, edge arguments or returned values, and no floating operation
+in their code. (A temporary of a floating type that only moves between
+memory and temporaries selects at its width; the types that cross a call
+or a return are the ones the ABI passes in other registers.) -/
 
 /-- No floating operation. -/
 def exprFltFree : {t : Sty} → Expr t → Bool
@@ -264,7 +280,9 @@ def termFltFree : Cfg.Term → Bool
   | .ret v => v.all aexprFltFree
   | .trap => true
 
-/-- A function with no floating type or operation. -/
+/-- A function with no floating operation, and no floating type in its
+signature, parameters, block parameters, call signatures, edge arguments
+or returned values (a floating load or store is allowed). -/
 def funcFltFree (f : Cfg.Func) : Bool :=
   sigFltFree f.sig && f.params.all (!·.2.isFlt) &&
     f.blocks.all fun lb => lb.2.params.all (!·.1.isFlt) && lb.2.body.all instFltFree && termFltFree lb.2.term
@@ -305,6 +323,13 @@ inductive Pat where
   /-- `.slot s`, binding the slot. -/
   | slot
   | null
+  /-- A floating constant, binding its bits (as a number). -/
+  | fconst (f : C.FFmt)
+  | fneg (f : C.FFmt) (a : Pat)
+  | fcmp (f : C.FFmt) (op : Cmp) (a b : Pat)
+  | ftruth (f : C.FFmt) (a : Pat)
+  | itof (w : Bits) (s : Bool) (f : C.FFmt) (a : Pat)
+  | ftoi (f : C.FFmt) (w : Bits) (s : Bool) (a : Pat)
   | set (t : Sty) (e : Pat)
   /-- A load of type `t`, binding its alignment. -/
   | load (t : Sty) (p : Pat)
@@ -320,12 +345,14 @@ inductive Pat where
   | ptrTruth (p : Pat)
   /-- Binding the length. -/
   | copy (d s : Pat)
+  | farith (f : C.FFmt) (op : FBin) (a b : Pat)
+  | fconv (f f' : C.FFmt) (a : Pat)
   deriving DecidableEq, Repr
 
 /-- An instruction pattern. -/
 def Pat.isInstr : Pat → Bool
   | .set .. | .load .. | .store .. | .init .. | .ptrAdd .. | .ptrCmp .. | .ptrDiff .. | .ptrToInt ..
-  | .intToPtr .. | .ptrTruth .. | .copy .. => true
+  | .intToPtr .. | .ptrTruth .. | .copy .. | .farith .. | .fconv .. => true
   | _ => false
 
 /-- A hole that matches any expression of type `t` (`?a` only a pointer). -/
@@ -337,8 +364,9 @@ def Pat.anyAt : Pat → Sty → Bool
 /-- The number of constructors (holes count one): optional rules are
 tried largest first. -/
 def Pat.size : Pat → Nat
-  | .bin _ _ _ a b | .shift _ _ _ _ _ a b | .cmp _ _ _ a b => a.size + b.size + 1
-  | .un _ _ _ a | .lnot _ _ a | .conv _ _ _ _ a => a.size + 1
+  | .bin _ _ _ a b | .shift _ _ _ _ _ a b | .cmp _ _ _ a b | .fcmp _ _ a b | .farith _ _ a b => a.size + b.size + 1
+  | .un _ _ _ a | .lnot _ _ a | .conv _ _ _ _ a | .fneg _ a | .ftruth _ a | .itof _ _ _ a | .ftoi _ _ _ a
+  | .fconv _ _ a => a.size + 1
   | .set _ a | .load _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.size + 1
   | .store _ a b | .init _ a b | .ptrAdd a b | .ptrCmp _ a b | .ptrDiff a b | .copy a b => a.size + b.size + 1
   | _ => 1
@@ -454,6 +482,13 @@ def Pat.matchAt : Pat → (t : Sty) → Expr t → Option Match
   | .sym, _, .sym g => some ⟨[], [.sym g]⟩
   | .slot, _, .slot s => some ⟨[], [.slot s]⟩
   | .null, _, .null => some ⟨[], []⟩
+  | .fconst f', _, @Expr.fconst f b => if f = f' then some ⟨[], [.nat b.toNat]⟩ else none
+  | .fneg f' pa, _, @Expr.fneg f a => if f = f' then pa.matchAt _ a else none
+  | .fcmp f' op' pa pb, _, @Expr.fcmp f op a b =>
+      if f = f' ∧ op = op' then both (pa.matchAt _ a) (pb.matchAt _ b) else none
+  | .ftruth f' pa, _, @Expr.ftruth f a => if f = f' then pa.matchAt _ a else none
+  | .itof w' s' f' pa, _, @Expr.itof w s f a => if w = w' ∧ s = s' ∧ f = f' then pa.matchAt _ a else none
+  | .ftoi f' w' s' pa, _, @Expr.ftoi f w s a => if f = f' ∧ w = w' ∧ s = s' then pa.matchAt _ a else none
   | _, _, _ => none
 
 /-- Match a pattern against an expression. -/
@@ -474,6 +509,9 @@ def Pat.matchI : Pat → IR.Instr → Option Match
   | .intToPtr w' s' pe, @IR.Instr.intToPtr w s _ e => if w = w' ∧ s = s' then pe.matchE e else none
   | .ptrTruth pp, .ptrTruth _ p => pp.matchE p
   | .copy pd ps, .copy d s n => withMeta [.nat n] (both (pd.matchE d) (ps.matchE s))
+  | .farith f' op' pa pb, @IR.Instr.farith f _ op a b =>
+      if f = f' ∧ op = op' then both (pa.matchE a) (pb.matchE b) else none
+  | .fconv f₁ f₂ pa, @IR.Instr.fconv f f' _ a => if f = f₁ ∧ f' = f₂ then pa.matchE a else none
   | _, _ => none
 
 /-- A top-level match: a pattern that is itself an `?e`, `?r` or `?a` hole
@@ -583,7 +621,8 @@ def destOf (i : IR.Instr) : Dest :=
 
 /-- A pattern of an instruction that defines a temporary. -/
 def Pat.defines : Pat → Bool
-  | .set .. | .load .. | .ptrAdd .. | .ptrCmp .. | .ptrDiff .. | .ptrToInt .. | .intToPtr .. | .ptrTruth .. => true
+  | .set .. | .load .. | .ptrAdd .. | .ptrCmp .. | .ptrDiff .. | .ptrToInt .. | .intToPtr .. | .ptrTruth ..
+  | .farith .. | .fconv .. => true
   | _ => false
 
 /-- The destinations the tiler gives a rule of pattern `p`: a temporary's
@@ -666,17 +705,21 @@ def Pat.holeKinds : Pat → List Pat
   | .addr => [.addr]
   | .temp t => [.temp t]
   | .const w s => [.const w s]
-  | .bin _ _ _ a b | .shift _ _ _ _ _ a b | .cmp _ _ _ a b => a.holeKinds ++ b.holeKinds
-  | .un _ _ _ a | .lnot _ _ a | .conv _ _ _ _ a => a.holeKinds
+  | .bin _ _ _ a b | .shift _ _ _ _ _ a b | .cmp _ _ _ a b | .fcmp _ _ a b | .farith _ _ a b =>
+      a.holeKinds ++ b.holeKinds
+  | .un _ _ _ a | .lnot _ _ a | .conv _ _ _ _ a | .fneg _ a | .ftruth _ a | .itof _ _ _ a | .ftoi _ _ _ a
+  | .fconv _ _ a => a.holeKinds
   | .set _ a | .load _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.holeKinds
   | .store _ a b | .init _ a b | .ptrAdd a b | .ptrCmp _ a b | .ptrDiff a b | .copy a b =>
       a.holeKinds ++ b.holeKinds
-  | .sym | .slot | .null => []
+  | .sym | .slot | .null | .fconst _ => []
 
 /-- The kinds of metadata a pattern binds, outermost first. -/
 def Pat.metaKinds : Pat → List MetaK
-  | .bin _ _ _ a b | .shift _ _ _ _ _ a b | .cmp _ _ _ a b => a.metaKinds ++ b.metaKinds
-  | .un _ _ _ a | .lnot _ _ a | .conv _ _ _ _ a => a.metaKinds
+  | .bin _ _ _ a b | .shift _ _ _ _ _ a b | .cmp _ _ _ a b | .fcmp _ _ a b | .farith _ _ a b =>
+      a.metaKinds ++ b.metaKinds
+  | .un _ _ _ a | .lnot _ _ a | .conv _ _ _ _ a | .fneg _ a | .ftruth _ a | .itof _ _ _ a | .ftoi _ _ _ a
+  | .fconv _ _ a => a.metaKinds
   | .set _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.metaKinds
   | .load _ a => .nat :: a.metaKinds
   | .store _ a b | .init _ a b => .nat :: (a.metaKinds ++ b.metaKinds)
@@ -685,6 +728,7 @@ def Pat.metaKinds : Pat → List MetaK
   | .ptrCmp _ a b => a.metaKinds ++ b.metaKinds
   | .sym => [.sym]
   | .slot => [.slot]
+  | .fconst _ => [.nat]
   | _ => []
 
 /-- A match has the holes and metadata of the pattern, in order (every
@@ -712,6 +756,32 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
   ∀ m, pat.Binds m → ∀ k os, Shaped m k os → ∀ d,
     (∀ s ∈ slotsOf (code m os d k).1, s ∈ m.slots) ∧ (∀ g ∈ symsOf (code m os d k).1, g ∈ m.syms)
 
+/-- A pattern with no floating constructor. -/
+def Pat.fltFree : Pat → Bool
+  | .fconst _ | .fneg .. | .fcmp .. | .ftruth .. | .itof .. | .ftoi .. | .farith .. | .fconv .. => false
+  | .bin _ _ _ a b | .shift _ _ _ _ _ a b | .cmp _ _ _ a b => a.fltFree && b.fltFree
+  | .un _ _ _ a | .lnot _ _ a | .conv _ _ _ _ a => a.fltFree
+  | .set _ a | .load _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.fltFree
+  | .store _ a b | .init _ a b | .ptrAdd a b | .ptrCmp _ a b | .ptrDiff a b | .copy a b => a.fltFree && b.fltFree
+  | .expr | .reg | .addr | .temp _ | .const .. | .sym | .slot | .null => true
+
+/-- The code of a rule whose pattern has no floating constructor has no
+floating instruction (`Mx.Instr.isFlt`), on every path. Emission has no
+sequence for one yet and refuses a unit that has one (`Emit.unitChecks`);
+a unit with no floating operation (`funcFltFree`) selects to one with
+none (`Proof/Select/FltCode.lean`). -/
+def FltOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat) : Prop :=
+  pat.fltFree = true → ∀ m os d k, ∀ c ∈ (code m os d k).1, c.val.isFlt = false
+
+theorem fltOk_of_all {pat : Pat} {code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat}
+    (h : ∀ m os d k, ((code m os d k).1.all fun c => !c.val.isFlt) = true) : FltOk pat code :=
+  fun _ m os d k c hc => by simpa using List.all_eq_true.1 (h m os d k) c hc
+
+/-- A floating rule's `FltOk`: its pattern has a floating constructor. -/
+theorem fltOk_of_flt {pat : Pat} {code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat}
+    (h : pat.fltFree = false) : FltOk pat code :=
+  fun h' => by rw [h] at h'; cases h'
+
 /-! ### Soundness -/
 
 /-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by. -/
@@ -720,9 +790,9 @@ def ScaleLegal : IR.Instr → Prop
   | _ => True
 
 /-- The IR facts selection's proof assumes of an instruction
-(`ShapeExtra`, checked by `checkLinearised`): no floating operation, and
-a `ptrDiff`'s scale in range. -/
-def Legal (i : IR.Instr) : Prop := instrFltFree i = true ∧ ScaleLegal i
+(`ShapeExtra`, checked by `checkLinearised`): a `ptrDiff`'s scale in
+range. -/
+def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an
 address hole's: the pointer's address), wherever that value is defined.
@@ -748,8 +818,7 @@ def accepts (side : Option (Match → Bool)) (m : Match) : Bool :=
   | some f => f m
 
 /-- An expression rule refines the matched expression: in an `Mx`
-activation related to the flat one (`ActRel`), for an expression with no
-floating operation (`exprFltFree`), with each hole's operand
+activation related to the flat one (`ActRel`), with each hole's operand
 holding its flat value, if the flat evaluation (`Expr.feval`, through
 `Cfg.FAct.eval`) is defined, the code runs without touching memory and
 its result operand holds the value. Where the evaluation is undefined
@@ -758,7 +827,7 @@ target behaviour (the backward simulation's discipline); what the code
 may write is `ScratchSsa`'s, on every path. -/
 def ExprSound (pat : Pat) (side : Option (Match → Bool))
     (code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat) : Prop :=
-  ∀ (t : Sty) (e : Expr t) (m : Match), pat.matchE e = some m → accepts side m = true → exprFltFree e = true →
+  ∀ (t : Sty) (e : Expr t) (m : Match), pat.matchE e = some m → accepts side m = true →
     ∀ (k : Nat) (os : Operands), Shaped m k os →
     ∀ (P : List Mx.Unit) (FL : FlatLayout) (R : Nat → Bool) (fa : Cfg.FAct) (a : Mx.Act) (mem : Mx.FMem),
       ActRel fa a → HolesHold FL fa a m os → ∀ v, fa.eval FL e = some v →
@@ -806,6 +875,9 @@ structure Rule where
   code_ne_nil : pat.isInstr = true → ∀ m o d k, (code m o d k).1 ≠ []
   refs_ok : RefsOk pat code
   scratch_ssa : ScratchSsa pat code
+  /-- A pattern with no floating constructor has code with no floating
+  instruction (what emission takes). -/
+  flt_ok : FltOk pat code
 
 /-- The rule has no side condition. -/
 def Rule.sideFree (r : Rule) : Bool := r.side.isNone
@@ -840,6 +912,14 @@ inductive TSig where
   | intToPtr (w : Bits) (s : Bool)
   | ptrTruth
   | copy
+  | fconst (f : C.FFmt)
+  | fneg (f : C.FFmt)
+  | fcmp (f : C.FFmt) (op : Cmp)
+  | ftruth (f : C.FFmt)
+  | itof (w : Bits) (s : Bool) (f : C.FFmt)
+  | ftoi (f : C.FFmt) (w : Bits) (s : Bool)
+  | farith (f : C.FFmt) (op : FBin)
+  | fconv (f f' : C.FFmt)
   deriving DecidableEq, Repr
 
 /-- The signatures of the fixed rules: calls by callee kind and the result
@@ -857,27 +937,18 @@ inductive FSig where
   | trap
   deriving DecidableEq, Repr
 
-/-- The signatures selection refuses: the floating operations at their
-types, a call whose signature returns a floating value, and the return
-of a floating value (selection does not take floating point yet,
-docs/design/FLOATS.md, section 16, step 6). The selector lowers no node
-of these signatures: an expression's tile is a placeholder that computes
-nothing, an instruction's or a terminator's has no code (`Select.selExpr`,
-`Select.selInstr`, `Select.selTerm`). They are exactly the nodes the
-pipeline's `funcFltFree` (part of `ShapeExtra`) refuses by their own
-constructor and recorded types (`refuses_iff` in
-`Backend/X64/RulesTests.lean`); `funcFltFree` refuses besides a floating
+/-- The signatures selection refuses: a call whose signature returns a
+floating value, and the return of a floating value (their ABI, the
+`%xmm0` result, is not selected yet: docs/design/FLOATS.md, section 16,
+step 6). The selector lowers no node of these signatures: a call's tile
+has no code, a return's is a placeholder `trap` (`Select.selInstr`,
+`Select.selTerm`). They are exactly the nodes the pipeline's
+`funcFltFree` (part of `ShapeExtra`) refuses by their recorded types
+(`refuses_iff` in `Backend/X64/RulesTests.lean`); `funcFltFree` refuses
+besides every floating operation, which the table lowers, and a floating
 type where no signature records one (a call's parameter types, an edge's
 arguments, a block's or the function's parameters). -/
 inductive RSig where
-  | fconst (f : C.FFmt)
-  | fneg (f : C.FFmt)
-  | fcmp (f : C.FFmt) (op : Cmp)
-  | ftruth (f : C.FFmt)
-  | itof (w : Bits) (s : Bool) (f : C.FFmt)
-  | ftoi (f : C.FFmt) (w : Bits) (s : Bool)
-  | farith (f : C.FFmt) (op : FBin)
-  | fconv (f f' : C.FFmt)
   | callDirect (f : C.FFmt)
   | callInd (f : C.FFmt)
   | ret (f : C.FFmt)
@@ -914,6 +985,14 @@ def Pat.covers : Pat → TSig → Bool
   | .intToPtr w s e, .intToPtr w' s' => w == w' && s == s' && e.anyAt (.int w s)
   | .ptrTruth p, .ptrTruth => p.anyAt .ptr
   | .copy d s, .copy => d.anyAt .ptr && s.anyAt .ptr
+  | .fconst f, .fconst f' => f == f'
+  | .fneg f a, .fneg f' => f == f' && a.anyAt (.flt f)
+  | .fcmp f op a b, .fcmp f' op' => f == f' && op == op' && a.anyAt (.flt f) && b.anyAt (.flt f)
+  | .ftruth f a, .ftruth f' => f == f' && a.anyAt (.flt f)
+  | .itof w s f a, .itof w' s' f' => w == w' && s == s' && f == f' && a.anyAt (.int w s)
+  | .ftoi f w s a, .ftoi f' w' s' => f == f' && w == w' && s == s' && a.anyAt (.flt f)
+  | .farith f op a b, .farith f' op' => f == f' && op == op' && a.anyAt (.flt f) && b.anyAt (.flt f)
+  | .fconv f f₁ a, .fconv f' f₁' => f == f' && f₁ == f₁' && a.anyAt (.flt f)
   | _, _ => false
 
 /-- The signature of an IR node. -/
@@ -935,12 +1014,12 @@ instance {t : Sty} : HasSig (Expr t) where
     | .sym _ => .table .sym
     | .slot _ => .table .slot
     | .null => .table .null
-    | .fconst (f := f) _ => .refused (.fconst f)
-    | .fneg (f := f) _ => .refused (.fneg f)
-    | .fcmp (f := f) op _ _ => .refused (.fcmp f op)
-    | .ftruth (f := f) _ => .refused (.ftruth f)
-    | .itof (w := w) (s := s) (f := f) _ => .refused (.itof w s f)
-    | .ftoi (f := f) (w := w) (s := s) _ => .refused (.ftoi f w s)
+    | .fconst (f := f) _ => .table (.fconst f)
+    | .fneg (f := f) _ => .table (.fneg f)
+    | .fcmp (f := f) op _ _ => .table (.fcmp f op)
+    | .ftruth (f := f) _ => .table (.ftruth f)
+    | .itof (w := w) (s := s) (f := f) _ => .table (.itof w s f)
+    | .ftoi (f := f) (w := w) (s := s) _ => .table (.ftoi f w s)
 
 instance : HasSig IR.Instr where
   sigOf
@@ -961,8 +1040,8 @@ instance : HasSig IR.Instr where
     | .call _ (.indirect _) sig _ => match sig.ret with
       | some (.flt f) => .refused (.callInd f)
       | r => .fixed (.callInd r)
-    | .farith (f := f) _ op _ _ => .refused (.farith f op)
-    | .fconv (f := f) (f' := f') _ _ => .refused (.fconv f f')
+    | .farith (f := f) _ op _ _ => .table (.farith f op)
+    | .fconv (f := f) (f' := f') _ _ => .table (.fconv f f')
 
 instance : HasSig Cfg.Inst where
   sigOf
@@ -1015,7 +1094,12 @@ def Sigs.table : List TSig :=
     [.sym, .slot, .null] ++
     Sty.all.map .set ++ Sty.all.map .load ++ Sty.all.map .store ++ Sty.all.map .init ++
     [.ptrAdd] ++ Cmp.all.map .ptrCmp ++ [.ptrDiff] ++ ints.map (fun p => .ptrToInt p.1 p.2) ++
-    ints.map (fun p => .intToPtr p.1 p.2) ++ [.ptrTruth, .copy]
+    ints.map (fun p => .intToPtr p.1 p.2) ++ [.ptrTruth, .copy] ++
+    FFmt.all.map .fconst ++ FFmt.all.map .fneg ++ FFmt.all.flatMap (fun f => Cmp.all.map (.fcmp f)) ++
+    FFmt.all.map .ftruth ++ ints.flatMap (fun p => FFmt.all.map (.itof p.1 p.2)) ++
+    FFmt.all.flatMap (fun f => ints.map fun p => .ftoi f p.1 p.2) ++
+    FFmt.all.flatMap (fun f => FBin.all.map (.farith f)) ++
+    FFmt.all.flatMap (fun f => FFmt.all.map (.fconv f))
 
 /-- The fixed rules' signatures (no floating result or returned value). -/
 def Sigs.fixed : List FSig :=
@@ -1024,12 +1108,7 @@ def Sigs.fixed : List FSig :=
 
 /-- The signatures selection refuses. -/
 def Sigs.refused : List RSig :=
-  FFmt.all.map .fconst ++ FFmt.all.map .fneg ++ FFmt.all.flatMap (fun f => Cmp.all.map (.fcmp f)) ++
-    FFmt.all.map .ftruth ++ ints.flatMap (fun p => FFmt.all.map (.itof p.1 p.2)) ++
-    FFmt.all.flatMap (fun f => ints.map fun p => .ftoi f p.1 p.2) ++
-    FFmt.all.flatMap (fun f => FBin.all.map (.farith f)) ++
-    FFmt.all.flatMap (fun f => FFmt.all.map (.fconv f)) ++
-    FFmt.all.map .callDirect ++ FFmt.all.map .callInd ++ FFmt.all.map .ret
+  FFmt.all.map .callDirect ++ FFmt.all.map .callInd ++ FFmt.all.map .ret
 
 /-- Every signature of the IR. -/
 def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed ++ Sigs.refused.map .refused

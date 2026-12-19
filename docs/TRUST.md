@@ -68,17 +68,20 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof cm hidden p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden } p)`:
-  the profile, the code model and the effective visibility it is given
-  (`hidden`: `-fvisibility=hidden`, #245) reach the `Opts` of the
-  statements; that the driver gives the profile its flags, its `-std=`
-  or a record select (`Codegen.profile`, `Options.withStd`, a record's
-  dialect), the code model of the PIE and PIC levels they select
-  (`CUnit.codeModelOf` of `Options.pieLevel` and `Options.picLevel`, or
-  of a record's levels, a mapping `tests/lean/DriverTests.lean`
-  checks), and the visibility its flags or a record select
-  (`Codegen.hidden`, a record's visibility), is outside this check), with the standard axioms only,
+  (`compileProgram path tag prof cm hidden lvl p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p)`:
+  the profile, the code model, the effective visibility (`hidden`:
+  `-fvisibility=hidden`, #245) and the optimisation level it is given
+  reach the `Opts` of the statements; that the driver gives the profile
+  its flags, its `-std=` or a record select (`Codegen.profile`,
+  `Options.withStd`, a record's dialect), the code model of the PIE and
+  PIC levels they select (`CUnit.codeModelOf` of `Options.pieLevel` and
+  `Options.picLevel`, or of a record's levels, a mapping
+  `tests/lean/DriverTests.lean` checks), the visibility its flags or a
+  record select (`Codegen.hidden`, a record's visibility), and the
+  optimisation level its flags or a record select (`Codegen.optLevel`, a
+  record's level), is trusted driver behaviour outside this check, *The
+  optimisation level* below), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:
@@ -199,6 +202,45 @@ to the image check with each unit's source. That an object's tag is
 the `unitTag` it was compiled with is proved (`Proof.Emit.emit_tag`,
 used by `Main/Start.lean`), so the driver's tag and the label prefix of
 the object it links agree.
+
+**The optimisation level.** The statements quantify over the `Opts` of
+each unit, its optimisation level (`Opts.optLevel`) included, so they
+hold for units compiled at any level and for links of units compiled
+at different levels. What the driver is trusted for, and not proved, is
+which level reaches `compileProgram`:
+- that `compileToAsm` passes the level the command line selects
+  (`Codegen.optLevel`), and likewise a frozen compile (`frozenArgs`,
+  `Frozen.compile`, which passes `Settings.optLevel` to `CUnit.emitText`
+  and writes it into the frozen note); the equations of `main-compiler.txt` cover
+  compiler calls after the level is chosen, as with the tag;
+- the unit records' level: that the record writer (`CUnit.recordOf`)
+  stores the level the unit was compiled at, that the replay reader
+  (`UnitRecord.decode`, `CUnit.compileRecorded`) recompiles at the level
+  it reads, and that the explicit-source image check (`--check-image
+  … -O<level> --c-unit=FILE.c`) associates each source with the level
+  given before it. The audit equations do not cover the level a record
+  writer stores;
+- the AST record (`Driver/AstRecord.lean`, docs/LVCC-COMPILE.md): that
+  its proof identity's level is the one passed to `Compile.Opts`, that
+  its checker recompiles at the identity's level and checks that level
+  against the object's unit note (a source unit's or a frozen one's) (a consumer's premise names the
+  identity's `Compile.Opts`). It keeps the asm library's printer and
+  host-assembler assumptions, and the record writer's association of
+  the unit note with the assembler's output, for the object's bytes.
+The linked-image check (section 4) compares the checked units' linked
+code and data with their verified compilation: for a unit compiled in
+the same invocation (`lean-cc -O1 main.c -o app`), the in-memory
+compilation itself, at the level the command line chose, with nothing
+recompiled, so that check says nothing about the level the unit's note
+records for a later replay (the record writer's obligation above); for
+a replayed unit, its recompilation at the level the record names; for
+an explicit source (`--c-unit`), its compilation at the level given
+before it. Each establishes agreement with that compilation, not that the level is the one the command line chose
+(a unit whose code is the same at two levels passes at either, and a
+driver that chooses and records the same unintended level passes its
+own check); those remain the obligations above. It covers the checked
+units' linked code and data, not the C library's, and record contents
+stay untrusted.
 
 **The external dependencies of the statements.** The statements, and
 the definitions they depend on (`tests/statement-deps/`), use these
@@ -435,9 +477,10 @@ second conjunct says that units each satisfying `Accepted`, with unit
 tags the asm library accepts (`Opts.TagOk`) and distinct from each
 other, that link as C units (`C.Linked.WF`), compile together
 (`units.mapM compile = .ok objs`) to objects that the model's linker
-links (`Link.link (placedComps objs bases ++ foreign) envRet = .ok L`)
-with any foreign components fit for them (`ForeignFor units foreign
-envRet`), at any placement apart from them (`Placed objs bases
+links, for either link profile `prof` (`Link.Profile`, an executable or
+a shared object: `Link.link (placedComps objs bases ++ foreign) envRet
+prof = .ok L`), with any foreign components fit for them (`ForeignFor
+units foreign envRet prof`), at any placement apart from them (`Placed objs bases
 foreign`), and that the link exports exactly the functions of external
 linkage the units define (`∀ n, n ∈ L.exported ↔ n ∈ definedFuns
 units`; PR #234's fourth review, the coordinator's ruling (B)): a
@@ -501,9 +544,9 @@ alignment specifiers across units). The premises:
   name the units define), none in the compiler's namespace
   (`Reserved`), and a foreign label that is a name the units define
   only as the label of a (weak) definition, which the units' definitions
-  preempt (`duplicateLabel`); the environment's return label, no name
-  the units define, a surviving label of a foreign `.text` piece
-  (`envRet`); opaque pieces of labels and `Link.blank` bytes only
+  preempt (`duplicateLabel`); for an executable, the environment's
+  return label, no name the units define, a surviving label of a
+  foreign `.text` piece (`envRet`); opaque pieces of labels and `Link.blank` bytes only
   (`notOpaque`, and so `content` and `modifier`); surviving labels of
   objects the units may modify (`writableNames`) in `.data` or `.bss`
   (`readOnlyObject`); and two of the link model's own checks, `arity` (a
@@ -2343,7 +2386,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-4`) and the AST record carry the visibility, and the
+  (`vcc-unit-5`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
@@ -2708,17 +2751,20 @@ at its link addresses, together with the reader's PIE rules
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
 
-### Shared objects (milestone 6, PIC PRs 4a and 4b)
+### Shared objects (milestone 6, PIC PRs 4a, 4b and 5)
 
 The reader and the check of a shared object (`gcc -shared
 -Wl,-z,now`; docs/design/CODE-MODELS.md, section 10): a file of which
 `Elf.File.isShared` holds (`ET_DYN` without `PT_INTERP`, a syntactic
 test) and which the reader then accepts, with its dynamic linking
 information and without `DF_1_PIE` (with `DF_1_PIE` it is a static PIE,
-refused). No correctness statement covers a shared object yet: the
-library statement is PR 5's (D4), and the driver does not link one with
-`-shared` before PR 6. What the check establishes of one, and the
-facts it trusts, are recorded here for that statement.
+refused). The statements cover a shared object as the profile `lib`
+(`Link.Profile`, PIC PR 5, D4; `VerifiedCCSpec/Correctness.lean`,
+*Executables and shared objects*), for the start only: the caller-owned
+stack buffers that change the transitions after the start are #645's.
+The driver does not link one with `-shared` before PR 6. What the check
+establishes of one, and the facts the statement trusts, are recorded
+here.
 
 - **What is read.** The file is read as a PIE is, at bias 0, with the
   PIE's bias relocations but for an `R_X86_64_64` naming the file's own
@@ -2796,7 +2842,8 @@ facts it trusts, are recorded here for that statement.
     not, docs/COMPLETENESS.md). What the slot holds when protection
     starts is the loader's binding only if nothing wrote it after the
     loader filled it and before protection. Two conditions of
-    docs/design/CODE-MODELS.md, section 10 (both PR 5's to state) cover
+    docs/design/CODE-MODELS.md, section 10 (premises of the library
+    statement, *Premises of the library statement* below) cover
     that: no call into our units before relocation ends and the
     `PT_GNU_RELRO` range is protected (`_dl_protect_relro` runs after
     the last relocation write), and the checked
@@ -2896,15 +2943,38 @@ facts it trusts, are recorded here for that statement.
     guarantee: the check uses it as it does an executable's (`Link.link`
     places it, `BoundaryAddrs.extRet` checks it, so a label at a declared
     foreign function's address fails), but no guarantee about a shared
-    object will read it, since each call in has its own return
-    address.
-- **Premises, not yet stated; PR 5's D4 statement takes them**
-  (docs/design/CODE-MODELS.md, section 10):
-  - the library profile's return label: each call in returns to its own
-    return address, in the environment's code outside the image or in
-    the authenticated CRT code inside it, in place of Theorem 1's
-    `ForeignFor.envRetLabel` (`VerifiedCCSpec/Correctness.lean`) and
-    `Link.link`'s return label;
+    object reads it: a `lib` link asks for no return label (`Link.link`,
+    `ForeignFor.envRetLabel`) and takes a fresh one that resolves
+    nowhere in place of the one it is given (`Link.freshLabel`,
+    `Link.link_lib_envRet`), so the load's boundary asks nothing of it,
+    and a `lib` image has no exported function, so the milestone-2
+    call-in protocol does not apply (`Link.Linked.toImageAs`).
+- **Premises of the library statement** (PR 5; docs/design/CODE-MODELS.md,
+  section 10), trusted facts about the real load and its environment,
+  not hypotheses of the theorems:
+  - the return addresses: each call in returns to its own return
+    address, in the environment's code outside the image or in the
+    authenticated CRT code inside it (`Open.ForeignRet`), in place of an
+    executable's return label; the environment enters our units only by
+    such a call, never by a tail jump that keeps a return address of
+    ours (docs/design/CODE-MODELS.md, *Callbacks by tail jump*);
+  - the start: the statement's initial state is the library's after
+    `ld.so` has relocated it and applied its `PT_GNU_RELRO` protection,
+    before `ld.so` dispatches any initialiser of this load (a newly
+    loaded dependency's included; a constructor already running, one
+    that called `dlopen`, is the environment's), and no call into our
+    units happens before then (an IFUNC resolver run during relocation,
+    say). Our pieces then hold the checked view at the load's bias, not
+    the file's bytes: instructions `Elf.codeByteAt`, data `Elf.dataByteAt`
+    of the bias relocations (a relocated pointer word holds the bias plus
+    its addend; `PieTransfer.AtBias.init`). Foreign ranges are not in that
+    equality: the filled import slots hold the loader's bindings and the
+    loader metadata its own contents, under the binding and preservation
+    premises of *Relocations, protection and initialisers* and below;
+  - one loaded instance, from that start until a `dlclose` unloads it
+    (a later load is a fresh start), and one caller stack: every call
+    into our units, those from initialisers and finalisers included,
+    runs on the stack `st` the statement fixes (`Open.Step.callIn`);
   - the loader environment: `LD_PROFILE` unset, and no active auditing
     however the auditor was loaded (`LD_AUDIT`, the host's `DT_AUDIT`, a
     `DT_DEPAUDIT`);
