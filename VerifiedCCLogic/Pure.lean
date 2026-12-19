@@ -19,10 +19,13 @@ by.
   integer types other than `_Bool` (`intConvKind`, `intTy`) of such, whose operands have integer
   types; `none` if `e` is of no such form or an operation
   in it is undefined (`intArith`).
-* `PE X m e r`: the runtime expression `r` is `e` partly evaluated, in
-  some order: each subexpression not yet started (`.src`), evaluated
-  (`.val` of its value, with a footprint of reads only), a variable
-  designated (`.loc` of its cell), or a node with its operands so.
+* `PE X m e r`: an invariant of the runtime expressions `r` that the
+  evaluation of `e` reaches, in any order: each subexpression not yet
+  started (`.src`), evaluated (`.val` of its value, with some footprint
+  of reads only; `PE` keeps only that property of the footprint, not
+  which reads it has), a variable designated (`.loc` of its cell), or a
+  node with its operands so. It may also hold of trees no evaluation
+  reaches.
 * `W r`: the work left, which every step decreases.
 -/
 
@@ -188,7 +191,9 @@ end
 def Reads (fp : Footprint) : Prop := ∀ t ∈ fp, t.write = false
 
 /-- A subexpression the evaluation reaches is well defined: an rvalue
-with a value, or a variable designator with a value to read. -/
+with a value, or a variable designator that resolves to a block (whose
+cell need not hold a value: the left operand of an assignment is not
+read; a read is `readVal`/`cellVal`). -/
 def Good (X : Ctx) (m : Mem) (e : Ast.Expr) : Prop :=
   (pureVal X m e).isSome ∨ ∃ r t l, e = .mk (.var r) t .lvalue l ∧ (refBlock X r).isSome
 

@@ -58,8 +58,11 @@ def bindingsOf (L : Linked) (u : Nat) (xs : List String) : Bindings :=
 
 /-- **A specification of a function body**: its body, the global names
 whose bindings it fixes, those bindings, a precondition on the link, the
-activation and the memory at entry, and a postcondition on the final
-state, given the activation, memory and frame stack at entry. -/
+activation and the memory at entry, and a postcondition, given the
+activation, memory and frame stack at entry, on the state every
+execution reaches (`Exec`), which may be the entry state itself: the
+function returns only if `post` says that state is a return, as
+`twiceSpec`'s does. -/
 structure FunSpec where
   body : FunctionBody
   names : List String

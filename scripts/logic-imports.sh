@@ -88,9 +88,16 @@ use_check() { run_probe scripts/LogicImports.lean "$@"; }
 selftest() { # description, expected (accept|reject), reason (regex, for a refusal), command...
   local d=$1 want=$2 pat=$3 r out why=; shift 3
   if out=$("$@" 2>&1); then r=accept
-  elif [ $? = 1 ]; then r=reject; why=$(grep -m1 'FAIL' <<<"$out" | sed "s|$scratch|SCRATCH|g")
-  else r=error; why=$(tail -1 <<<"$out"); fi
-  if [ $r = "$want" ] && { [ $r = accept ] || grep -qE -- "$pat" <<<"$why"; }; then
+  elif [ $? = 1 ]; then r=reject
+  else r=error; fi
+  # The reason is looked for in every failure line (their order follows
+  # the import graph); one line is shown.
+  local fails; fails=$(grep 'FAIL' <<<"$out" | sed "s|$scratch|SCRATCH|g")
+  case $r in
+    reject) why=$(grep -m1 -E -- "${pat:-FAIL}" <<<"$fails" || head -1 <<<"$fails") ;;
+    error) why=$(tail -1 <<<"$out") ;;
+  esac
+  if [ $r = "$want" ] && { [ $r = accept ] || grep -qE -- "$pat" <<<"$fails"; }; then
     echo "PASS logic-imports selftest: $d${why:+ [$why]}"
   else echo "FAIL logic-imports selftest: $d (got $r, want $want${pat:+ for '$pat'})${why:+ [$why]}"; status=1; fi
 }

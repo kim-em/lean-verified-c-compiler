@@ -190,8 +190,9 @@ def storeMem (m : Mem) (b : BlockId) (n : Nat) (v : Int) : Mem :=
 theorem encode_int (n : Nat) (s : Bool) (v : Int) :
     Mem.encode (.int n s) (.int v) = some ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int) := rfl
 
-/-- **A store into a cell** makes the cell hold `v`, as the chunk reads
-it back. -/
+/-- **A store into a cell** of `v`, in the bytes `bytesOfInt n v`: the
+cell then reads back `wrapInt s n v` (`cellVal_storeMem'`), which is `v`
+only when `v` is representable in it. -/
 theorem store_cell {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat}
     (h : CellAt m b n al) (v : Int) : m.Store (.int n s) al (.blk b 0) (.int v) b 0 (storeMem m b n v) := by
   obtain ⟨blk, hb, hok⟩ := h

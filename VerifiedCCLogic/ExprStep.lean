@@ -9,8 +9,9 @@ import VerifiedCCLogic.Exec
 # Steps of a pure expression
 
 A state `.expr r c k a stk m` whose expression `r` is a pure integer
-expression partly evaluated (`PE`) and not yet a value, under a
-continuation that is not an inline assembly operand's, has exactly one
+expression partly evaluated (`PE`) and not yet done (`r.done = none`:
+neither a value nor a location), under a continuation that is not an
+inline assembly operand's (`NotAsm c`), has exactly one
 kind of step: a silent `Step.exprStep` that leaves the memory as it is,
 to another partly evaluated tree of smaller work (`step_PE`), and it has
 one (`step_PE_exists`). So it evaluates silently to its value
@@ -214,10 +215,14 @@ theorem exec_pure {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {
 
 /-! ### Redexes with only ordinary steps -/
 
-/-- A redex at which no rule but `Step.exprStep` applies in memory `m`:
-no builtin, call, volatile access, atomic, structure value or
-statement expression, not undefined, and with a step if it is of the
-slice. -/
+/-- A redex with only ordinary steps in memory `m`: no builtin, call,
+volatile access, atomic, structure value or statement expression, not
+undefined, and with a step if it is of the slice. `Inert` is a property
+of the redex alone: a state's steps are only `Step.exprStep` when, as
+well, its expression is not done (a done one takes the continuation's
+rule, `Step.discardV` say), every redex position of it is `Inert`, it
+has no unsequenced conflict and its continuation is not an assembly
+operand's (`step_inert`). -/
 structure Inert (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop where
   notBuiltin : r.isBuiltin = false
   notCall : ∀ fn args fty gen ty kids, r ≠ .op (.call fn args fty gen) ty kids
