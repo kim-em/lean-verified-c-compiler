@@ -1028,11 +1028,14 @@ are written to be read.
   - the specification sees memory as `Mem.envView`: the whole source
     memory but the definitions external calls bound (`extDefs`),
     private blocks included. The external contracts have a separate,
-    narrower interface: `Contract.pre` and `Contract.allowed` see only
-    the shared view (`Mem.sharedView`, the live shared blocks by
-    address, #237, #703), `pre` with the arguments as `Mem.argView`
-    presents them, after the call has shared what they reach, and
-    `allowed` with the ABI values of the events;
+    narrower interface: `Contract.pre` and `Contract.allowed` see
+    current memory only as the shared view (`Mem.sharedView`, the live
+    shared blocks by address, #237, #703), `pre` with the arguments as
+    `Mem.argView` presents them, after the call has shared what they
+    reach, and `allowed` with the pending call's ABI arguments and the
+    response event (a past `retOut` snapshot in the trace can still
+    show bytes outside live shared objects, which `Mem.SnapOK` does not
+    tie to source memory, an exception PLAN.md records until #699);
   - the configurations are any waiting ones whose top frame is no
     internal one (`CallerStack`), whose memory is well formed (`MInv`:
     blocks below `next`, live blocks not dead, a consistent placement;
@@ -1386,8 +1389,9 @@ assumes of the other code in the process:
   foreign object no unit declares (a GCC unit's own `count`, which its
   `next()` increments) is private, so the environment changes it
   unlisted (PR 21's sixth review); it stays in the loaded image's
-  footprint (`Open.footprint`, every object symbol's extent), which the
-  environment never allocates over, so the environment cannot announce
+  footprint (`Open.footprint`, every object symbol's extent, as far as
+  that recorded extent goes: a symbol of size 0 reserves no byte), which
+  the environment never allocates over, so the environment cannot announce
   it to the units either: a foreign function returning the address of
   such a global (one with a symbol that no unit declares) hands out a
   pointer without that object's provenance in the source (it takes
@@ -1396,7 +1400,10 @@ assumes of the other code in the process:
   that provenance can fail, undefined in the source, where the
   guarantee ends (a dereference, say; a test against null stays
   defined), and where the contract requires the announcement,
-  a return that is otherwise a possible response (a result of the call's ABI shape, `C.RetShape`, and operations whose reads agree with memory, `C.EnvViolation`) is itself a violation (`envBad`) (PR 21's
+  a return without it is a violation (`envBad`) when it has the call's ABI shape (`C.RetShape`)
+  and its operations have an outcome (`C.Mem.EnvOps`); bad operations (`C.Mem.EnvBadOps`) make a
+  return of that shape a violation anyway, and operations with neither outcome (a read that
+  disagrees with memory, say) make it impossible, no violation (`C.EnvViolation`) (PR 21's
   seventh review; docs/C-SEMANTICS.md, *Restrictions*, 8 (d); declaring
   and using it in a unit avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
@@ -1466,7 +1473,7 @@ assumes of the other code in the process:
   volatile ranges are selected, `volsFit`, below, also checks such a
   symbol's extent (nonzero, a multiple of its element's size where the
   element is a scalar, else of 1, and apart
-  from the selected volatile ranges, whether or not the object is
+  from the selected volatile ranges of other labels, whether or not the object is
   volatile; for one with a volatile part that extent is its volatile
   range), still not the block's size; every
   declared foreign function (`F.extNames`) and every external has an
@@ -1549,8 +1556,9 @@ assumes of the other code in the process:
   (a relocated `int *p = &x;` of a foreign `static int x`) is an
   integer there, which a unit's load converts to a pointer with
   provenance only from the blocks live and exposed at the load
-  (`C.Mem.Decode.ptrInts`); the foreign private storage it points to
-  has no block, so a dereference of it in our units is undefined in the
+  (`C.Mem.Decode.ptrInts`); where the foreign private storage it
+  points to has no block at the load (no announcement before it has
+  given one), a dereference of it in our units is undefined in the
   source and the guarantee ends there; in general a later use that
   needs the original provenance can fail, where the guarantee ends
   (docs/C-SEMANTICS.md, *Restrictions*, 7). A foreign startup pointer
@@ -1575,8 +1583,9 @@ assumes of the other code in the process:
   pointers in foreign data whose provenance that load cannot recover are
   not covered at their uses that need it. A foreign function that
   hands out a pointer to its own storage that has no block (storage
-  that no linked unit declares and uses; a declared and used object
-  has its block from startup, and an allocation over it is forbidden,
+  that no linked unit declares and uses and that no earlier
+  announcement gave a block still live; a declared and used object has
+  its block from startup, and an allocation over it is forbidden,
   `EnvSpec.imageArea`) must have announced the object (`EnvOp.alloc`
   and `EnvOp.write` of its bytes, in that response or an earlier one),
   and its contract should require that: the returned pointer takes
@@ -1584,15 +1593,20 @@ assumes of the other code in the process:
   decodes, after the response's operations (`C.Step.extRet`,
   `C.OfAbi.ptr`), so it recovers an announced object whose block is
   still live and covers the address then (one ended by `EnvOp.free`,
-  in this response or an earlier one, is no candidate), and otherwise
+  in this response or an earlier one, is no candidate) where it is the
+  only candidate there (at an address where another live, exposed
+  object ends, restriction 3's ambiguity, `C.Mem.IntToPtr.two`, which
+  a precondition asking for exactly one block can reject), and otherwise
   has none of the object's provenance, and a later use that needs it
   can fail, where the guarantee ends. Whether a return without the announcement is
   allowed is the contract's own requirement, separate from this
   decoding (`second_get_unannounced` in
   VerifiedCC/Target/ForeignStaticTests.lean: a contract that allows
   the first `get` only with its announcement and a later one without);
-  where the contract requires it, a return that is otherwise a possible response (a result of the call's ABI shape, `C.RetShape`, and operations whose reads agree with memory, `C.EnvViolation`) is itself a violation
-  (`envBad`).
+  where the contract requires it, a return without it is a violation (`envBad`) when it has the call's ABI shape (`C.RetShape`)
+  and its operations have an outcome (`C.Mem.EnvOps`); bad operations (`C.Mem.EnvBadOps`) make a
+  return of that shape a violation anyway, and operations with neither outcome (a read that
+  disagrees with memory, say) make it impossible, no violation (`C.EnvViolation`).
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment

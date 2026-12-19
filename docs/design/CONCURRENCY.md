@@ -3546,7 +3546,7 @@ during the call (the arguments, the thread's own state and the
 bookkeeping); a contract that depends on the contents of shared memory
 reads them by a modelled access (an `EnvOp` read, race-checked and
 ordered like any other), since the shared view it is given
-(`Mem.sharedView`) projects each shared byte's current modification-order tip wherever it has an integer value (`intByte`), and a peer on TSO may not yet see that tip
+(`Mem.sharedView`) projects the current backing bytes of the shared objects wherever they have an integer value (`intByte`), which is not what a peer on TSO may read (its store buffers can hold other values)
 (5.1.2.4p23, p31; 7.1.4p5). The concurrent theorems enforce this by a
 hypothesis on the environment, `PreLocal`, beside `LibatomicOK`: each
 `Contract.pre` gives the same answer on two memories that differ only
@@ -3557,12 +3557,16 @@ allocate). `AsmContract.pre` needs no such premise: no thread but the
 bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` and
 `Contract.allowed` see memory as the shared view (`Mem.sharedView`;
 `pre` takes the arguments as `Mem.argView` presents them, `allowed` the
-call's ABI values), which has no block identifiers, `extDefs`, `next`,
+pending call's ABI arguments and the response event), which has no block identifiers, `extDefs`, `next`,
 `clock` or placement constraints (`docs/C-SEMANTICS.md`, *The shared
 view*). It does show some bookkeeping: the variadic records of shared
 areas (`SharedView.vaSlot`, the promoted type and unit of a slot, and
 `SharedView.vaLive`), so two memories with the same bytes can differ
-there, and a locality proof must account for those records.
+there, and a locality proof must account for those records. It must
+also hold the raw argument values fixed and compute each memory's
+`ArgView` separately (`Mem.argView`): a peer that ends an argument's
+allocation changes its projection (`PtrView.blocks`) without changing
+the argument.
 `AsmContract.pre` sees `Mem.envView`, which erases only `extDefs`.
 PR C3 keeps `journal` out of both, with lemmas that each ignores it
 (`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two

@@ -19,7 +19,9 @@ DIR/docs and at the top of DIR (DIR defaults to .), this reports:
    Markdown is not checked; nor is a scheme-relative one (`//host/...`).
    A link that resolves outside DIR is reported. The link's target is
    percent-decoded (`Pointer%20Notes.md`), and the link may wrap across
-   lines.
+   lines. Only the untitled inline form `](target)` is recognised (not
+   `](target "title")` or a reference-style link), and it is recognised
+   anywhere, examples in code spans included.
 
 Threat model: accidental collisions and typos only. Anchors are taken
 from the literal text `id="..."` (a nonempty value; an empty one is not
@@ -158,7 +160,7 @@ def selftest():
         return 2
     try:
         return selftest_cases(repo, tmp)
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         print(f"doc_anchors: --selftest cannot set up or run a case: {e}", file=sys.stderr)
         return 2
     finally:
@@ -173,8 +175,12 @@ def selftest_cases(repo, tmp):
         os.makedirs(os.path.join(d, "docs", "design"))
         for relp, body in (extra or {}).items():
             os.makedirs(os.path.dirname(os.path.join(d, relp)), exist_ok=True)
-            with open(os.path.join(d, relp), "w", encoding="utf-8") as f:
-                f.write(body)
+            if isinstance(body, bytes):
+                with open(os.path.join(d, relp), "wb") as f:
+                    f.write(body)
+            else:
+                with open(os.path.join(d, relp), "w", encoding="utf-8") as f:
+                    f.write(body)
         if sem is not None:
             with open(os.path.join(d, "docs", "C-SEMANTICS.md"), "w", encoding="utf-8") as f:
                 f.write(sem)
@@ -217,6 +223,11 @@ def selftest_cases(repo, tmp):
         ("a scheme-relative link is not checked", tree("schemerel", good + "[x](//example.org/a.md#c17-9)\n"), 0, ""),
         ("a link resolving outside the tree fails", tree("escape", good + "[x](../../../elsewhere.md#c17-1)\n"), 1, "outside the tree"),
         ("a link wrapped across lines is checked", tree("wrapped", good + "[see](\n#c17-99)\n"), 1, ':3: link to #c17-99'),
+        ("a percent-escaped target with a missing anchor fails",
+         tree("pctdangle", good, "[a](Pointer%20Notes.md#c17-8)\n", None, None, {"docs/design/Pointer Notes.md": '<a id="c17-5"></a>\n'}),
+         1, 'Pointer Notes.md has no anchor id="c17-8"'),
+        ("a document that is not UTF-8 cannot be checked",
+         tree("enc", good, None, None, None, {"docs/latin.md": b"caf\xe9\n"}), 2, ""),
         ("a percent-escaped target is decoded",
          tree("pct", good, "[a](Pointer%20Notes.md#c17-5)\n", None, None, {"docs/design/Pointer Notes.md": '<a id="c17-5"></a>\n'}), 0, ""),
         ("a target outside docs/ and the top level is checked",
@@ -254,6 +265,8 @@ def selftest_cases(repo, tmp):
         r = run(d)
         if want_rc == 0:
             ok = r.returncode == 0 and r.stdout == ""
+        elif want_rc == 2:
+            ok = r.returncode == 2 and "cannot read" in r.stderr
         else:
             ok = r.returncode == want_rc and want_out in r.stdout
         if desc.startswith("a copy of the documents"):
