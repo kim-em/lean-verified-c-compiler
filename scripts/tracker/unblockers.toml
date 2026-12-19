@@ -473,7 +473,7 @@ also = true
 # an admitted fixed-length row type in a diagnostic refused for another
 # cause (`(int (*)[3])fp` from a `float *`) is credited here too: a
 # conservative extra blocker, until the diagnostics name the refused
-# operand. (A one-dimensional array's
+# operand (#814). (A one-dimensional array's
 # printed type names no length, so a zero-length or incomplete array of a
 # restricted element is credited to that element alone: #666.)
 [[rule]]
