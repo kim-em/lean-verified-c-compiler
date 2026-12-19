@@ -1274,7 +1274,7 @@ to the address of `exit` when our units call `exit`, `"exit" ∈
 extNames`, so that by `Open.Boundary.extInj` no other function our units
 call is at that address; or the exit processing after `main`). The
 return of `main` is the machine event `mainExit s`, `s` the low 32 bits
-of `%rax`, which `AbiMatch` matches to `extCall "exit" [s]` (as in
+of `%rax`, which `AbiMatch` matches to `extCall "exit" [s] sp`, at any witness `sp` (as in
 `C.closedLTS`, where the C runtime passes `main`'s result to `exit`),
 leaving an `exit` frame (`exitCtl`, whose destination is `.noReturn`)
 pending; the environment then ends the process (`exit`/`abort`, to

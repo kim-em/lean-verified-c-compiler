@@ -7905,7 +7905,8 @@ have no step is `EnvViolation`'s and `AsmViolation`'s.
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
 environment's state across calls and blocks, which the rules give the
-contracts (`Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
+contracts with the layout witnesses erased (`Event.eraseLog`;
+`Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
 and `trap`, `EnvSpec.topLevel`; the `diverge` clauses also take it, as
 obligations no rule checks), so a completed call (an
 `atexit` registration) constrains later ones (the `exit` that runs the

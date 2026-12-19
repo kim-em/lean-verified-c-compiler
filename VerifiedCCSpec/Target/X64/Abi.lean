@@ -15,7 +15,7 @@ machine event (`X64Event`) to a block of C events, and the theorems
 compare the open target semantics' traces with the C semantics' through
 it (`Sem.RefinesBy`, `Sem/Match.lean`):
 
-* a call out of our code is the C event `extCall f vs` when it reaches
+* a call out of our code is the C event `extCall f vs sp` when it reaches
   the address the link gives `f`, the arguments `vs` are where the System
   V psABI (§3.2.3) puts them, as the shared classifier
   (`X86Asm.Call.classify`, lean-verified-asm) places them, in the argument
@@ -23,11 +23,12 @@ it (`Sem.RefinesBy`, `Sem/Match.lean`):
   vector registers used (§3.5.7; every call out, as for a call that may reach
   a variadic function: decision 50, Q2), the stack is aligned
   (`rsp + 8` a multiple of 16 at the callee's entry) and the direction
-  flag is clear (§3.2.1, §3.2.2);
-* a call into our code is `callIn fa vs ops` at the address `fa`, with
+  flag is clear (§3.2.1, §3.2.2), with the layout witness `sp` the end
+  of the argument window (`outWitness`);
+* a call into our code is `callIn fa vs ops top` at the address `fa`, with
   the arguments where the psABI puts them (an argument in a stack slot
-  the environment could not pass is `AbiVal.unread`) and the same
-  operations, or, for a definition the C semantics may call in to
+  the environment could not pass is `AbiVal.unread`), the same
+  operations and the stack top `top` the caller's `%rsp` (`inWitness`), or, for a definition the C semantics may call in to
   (`C.CallInTarget`) that the domain does not cover,
   `callInUncovered fa ops`;
 * a return is `extRet v ops` or `retOut v mem` with the result in the
@@ -107,7 +108,7 @@ covered definition the C semantics may call in to (`C.CallInTarget`,
 `C.DefCovered`), `C.CallInShape` makes the shapes its parameters'
 incoming ones (`Param.incoming`: a K&R `float` parameter receives a
 `double`); a call in to no target admits any shape, and is matched by
-the canonical `callIn fa [] ops`. -/
+the canonical `callIn fa [] ops (inWitness d)`. -/
 def abiTy : AbiVal → Option VerifiedAsm.Call.CType
   | .mk w _ | .unread false w =>
     if w = 8 then some (.scalar (.int .b1 false)) else if w = 16 then some (.scalar (.int .b2 false))

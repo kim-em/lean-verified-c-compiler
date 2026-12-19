@@ -1300,7 +1300,7 @@ assumes of the other code in the process:
   `CallInShape` admits any argument list there (its first disjunct), the
   machine's call in at such an address, with admissible operations, is
   matched by a violation; the
-  emission proof uses the canonical `callIn fa [] ops`, which matches
+  emission proof uses the canonical `callIn fa [] ops (Abi.inWitness d)`, which matches
   every machine call in there. The matching C event is not unique at
   such an address: another argument list whose layout the machine data
   satisfies matches too. Narrowing it to the canonical payload is

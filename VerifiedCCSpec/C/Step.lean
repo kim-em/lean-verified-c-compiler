@@ -1207,7 +1207,7 @@ ruling on decision 50's PR C2, docs/design/ABI-MATCH.md, *Open for PR
 C*). Since every argument shape fits there (`CallInShape`), every such
 call in whose operations are admissible (`Mem.EnvBadOps` or
 `Mem.EnvOps`) is the violation; a machine call there is matched by
-`callIn fa [] ops`, for one (issue #518). A read that disagrees with
+`callIn fa [] ops top`, for one (issue #518). A read that disagrees with
 memory before any violation makes it impossible instead, as below. A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) that
 `CallInTarget` accepts has its own event, `callInUncovered`, which is a
@@ -2454,7 +2454,8 @@ end Semantics
 
 /-- The open semantics of linked units `L` in an environment specified
 by `E`. Its states are a `State` and the trace so far (the environment's
-state, which its contracts see: `Contract.allowed`, `AsmContract.allowed`
+state, which its contracts see with the layout witnesses erased,
+`Event.eraseLog`: `Contract.allowed`, `AsmContract.allowed`
 and `EnvSpec.topLevel`), each step extending
 the trace with its event. The units are quiescent, and may stop, when the
 environment has control and nothing is pending (`.wait []`: no external

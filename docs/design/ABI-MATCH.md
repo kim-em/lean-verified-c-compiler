@@ -380,11 +380,13 @@ still enters exit processing (Codex's tenth review of PR #230). An
 explicit call to `exit` has `dest = .at pc` with `pc = L.addr "exit"`
 (and `exit` among the interface's names, since a unit calls it), from
 which `CStep` refuses a return as now. On return from `main` (C17 5.1.2.2.3p1), the C
-side makes the event `extCall "exit" [status]`, without executing a call.
-`CStep.mainRet` emits the dedicated machine label
+side makes the event `extCall "exit" [status] sp` (`C.CStep.mainRet`,
+at any layout witness `sp`), without executing a call. The closed
+target's return from `main` (`Open.CStep.mainRet`) emits the dedicated machine label
 `X64Event.mainExit (status : BitVec 32)`, the status from `%eax`,
 and `AbiMatch` has the one case
-`.extCall "exit" [.mk 32 s], .mainExit s' => s = s'`. It is not a
+`.extCall f vs _, .mainExit s => f = "exit" ∧ vs = [.mk 32 s]`, which
+leaves the witness free. It is not a
 `callOut`, which would read the status from `%rdi` and check the call
 entry's state (Codex's seventh review of PR #230).
 
