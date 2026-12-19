@@ -17,7 +17,6 @@
 _Noreturn void finish(int code);
 
 static __attribute__((noreturn)) void fail(void) {
-  puts("failed");
   abort();
 }
 

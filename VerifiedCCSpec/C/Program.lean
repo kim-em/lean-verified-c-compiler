@@ -430,6 +430,22 @@ def Linked.unitUses (L : Linked) (u : Nat) (n : String) : Bool :=
   | some P => (usedSyms P).contains n
   | none => false
 
+/-- The C names (`FunctionDecl.name`) of an external symbol are one when
+any declaration of it is `_Noreturn` (or has GNU's `noreturn`
+attribute): over every unit's functions, its entries and the other C
+names of their symbols (`sharedFunctions`), with external linkage.
+`Linked.NoreturnFn` finds the promise by symbol, while GCC keeps it on
+the declarations of the identifier, and C17 6.2.2p2 makes one function
+only of the declarations of one identifier: with `int f(int)` declared
+`noreturn` in one unit and `int r(int) __asm__("f")` defined in another,
+a return of `r` called as `r` is defined in GNU C, and would be
+undefined in the model (`Step.retNoreturnUB`). Such a link is refused
+(`Linked.WF.noreturnNames`; **model restriction**, issue #875). -/
+def Linked.noreturnNamesOK (L : Linked) : Bool :=
+  let ext := L.units.flatMap fun P =>
+    (P.functions.toList ++ P.sharedFunctions.toList).filter (·.linkage == .external)
+  ext.all fun f => !f.noreturn || ext.all fun g => g.symbol != f.symbol || g.name == f.name
+
 /-- What linking requires of the units (and the slice's restrictions on
 declarations, docs/C-SEMANTICS.md, *Linking* and *Restrictions*). -/
 structure Linked.WF (L : Linked) : Prop where
@@ -579,6 +595,9 @@ structure Linked.WF (L : Linked) : Prop where
   /-- Every defined object's initialiser is in the slice, and covers it. -/
   initOK : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
     ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n
+  /-- An external symbol that a unit declares `_Noreturn` has one C name
+  in the units (`Linked.noreturnNamesOK`). -/
+  noreturnNames : L.noreturnNamesOK = true
 
 /-! ### The startup state -/
 

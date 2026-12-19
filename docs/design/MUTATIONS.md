@@ -3506,8 +3506,8 @@ not look at other declarations).
 | `la-open-carry` | C/LinkAttrs | openLTSA: a step may change the resolution | C/SemTestsLinkAttrs `mix_resolution_kept` | not measured |
 | `la-closed-step` | C/LinkAttrs | closedLTSA: no step | C/SemTestsLinkAttrs `mix_closed_steps` | not measured |
 | `la-inline-noreturn-any` | C/LinkAttrs | ResolveOK.inlineNoreturn: another unit may declare the inline-only function _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_other_refused` | not measured |
-| `la-noreturn-names-any` | C/LinkAttrs | Linked.noreturnNamesOK: a _Noreturn symbol may have two C names in the link | C/SemTestsLinkAttrs `noreturn_two_names_refused` | not measured |
-| `la-noreturn-names-shared` | C/LinkAttrs | Linked.noreturnNamesOK: the other C names of a symbol (sharedFunctions) are not seen | C/SemTestsLinkAttrs `noreturn_two_names_shared_refused` | not measured |
+| `la-noreturn-names-any` | C/Program | Linked.noreturnNamesOK: a _Noreturn symbol may have two C names in the link | C/SemTestsLinkAttrs `noreturn_two_names_refused` | not measured |
+| `la-noreturn-names-shared` | C/Program | Linked.noreturnNamesOK: the other C names of a symbol (sharedFunctions) are not seen | C/SemTestsLinkAttrs `noreturn_two_names_shared_refused` | not measured |
 | `la-weak-inline` | C/LinkAttrs | ResolveOK.weakInline: an inline definition may be weak | C/SemTestsLinkAttrs `weak_inline_refused` | not measured |
 | `la-bound-ext` | C/LinkAttrs | Linked.boundRef: a static spelled like a section bound is the bound | C/SemTestsLinkAttrs `bound_static_not_ref` | not measured |
 | `la-ro-nested` | C/LinkAttrs | roObj: const only one array level down counts | C/SemTestsLinkAttrs `section_2d_const_refused` | not measured |
@@ -7698,6 +7698,6 @@ shared with another C name (`Slice.checkNoreturn`).
 | `nr-main-accepted` | Frontend/Slice | checkNoreturn: main may be _Noreturn | tests/lean/IntakeTests `noreturn_checked` | not measured |
 | `nr-main-symbol` | Frontend/Slice | checkNoreturn: a _Noreturn entry named main by its assembler name only loses its main diagnosis | tests/lean/IntakeTests `noreturn_checked` | not measured |
 | `nr-main-name` | Frontend/Slice | checkNoreturn: a _Noreturn main with another assembler name loses its main diagnosis | tests/lean/IntakeTests `noreturn_checked` | not measured |
-| `nr-asm-accepted` | Frontend/Slice | checkNoreturn: a _Noreturn function may share its symbol with another name | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
+| `nr-asm-accepted` | Frontend/Slice | checkNoreturn: both assembler-name refusals are disabled (another symbol, or a symbol shared with another name) | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
 | `nr-shared-accepted` | Frontend/Slice | checkNoreturn: another C name of a _Noreturn function's symbol (sharedFunctions) is not seen | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
 | `nr-unused-decls` | Frontend/Slice | checkAt: checkNoreturn sees only the unit's definitions | tests/lean/IntakeTests `noreturn_checked_names` | not measured |

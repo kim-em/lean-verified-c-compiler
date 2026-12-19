@@ -2628,9 +2628,12 @@ theorem variadic_callType :
       callType (.mk intQ [intQ] false true) #[i0, l0] == .mk intQ [intQ] false true) = (true, true) := by
   decide +kernel
 
-/-- `g`, the `_Noreturn` callee of `noreturn_checked`. -/
+/-- `g`, the `_Noreturn` callee of `noreturn_checked`: a function designator of type `int (void)`, decayed to a pointer
+to it (C17 6.3.2.1p4). -/
 private def nrFn : Expr :=
-  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
+  let fq : QualType := .mk (.function (.mk intQ [] false true)) {} none
+  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) fq .lvalue (at_ "t.c")) false false) (.mk (.pointer fq) {} none)
+    .rvalue (at_ "t.c")
 
 /-- `_Noreturn` functions (C17 6.7.4p8): a `_Noreturn` definition `f`,
 and a used `_Noreturn` declaration `g` that `f` calls, are not refused.
@@ -2672,6 +2675,18 @@ theorem noreturn_checked_names :
       ["the function 'h' is _Noreturn and its symbol 'h2' is not its C name or is shared with another C name (__asm__), outside the slice"],
       ["slice.asm-shared"],
       ["the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"]) := by
+  decide +kernel
+
+/-- `noreturn_checked_names`, continued: a static `_Noreturn` helper with
+another symbol (`static _Noreturn void h(void) __asm__("h2")`), and a
+marked non-`main` declaration kept in `sharedFunctions` beside an
+unmarked entry of its symbol, are `slice.asm-shared`. -/
+theorem noreturn_checked_names_static_shared :
+    (idsOf (check (unit #[{ mkFn "h" "t.c" .internal [] #[] ret0 with noreturn := true, symbol := "h2" }])),
+      idsOf (check { unit #[mkFn "foo" "t.c" .external [] #[] ret0] with
+        sharedFunctions := #[{ mkFn "k" "t.c" .external [] #[] ret0 with
+          symbol := "foo", noreturn := true, body := none, definition := .none }] })) =
+    (["slice.asm-shared"], ["slice.asm-shared"]) := by
   decide +kernel
 
 /-- `int f(int n, ...) { return 0; }` is refused as a variadic

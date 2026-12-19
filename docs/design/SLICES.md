@@ -1268,7 +1268,11 @@ and aggregate trailing arguments, and variadic definitions
 
 The intake accepts functions declared `_Noreturn` (C17 6.7.4p8) or with
 GNU's `noreturn` attribute, which the frontend merges into
-`FunctionDecl.noreturn` over a unit's declarations: declarations without
+`FunctionDecl.noreturn` over a unit's declarations (the attribute in the
+declaration specifiers or after the declarator, `int f(void)
+__attribute__((noreturn))`; the pinned frontend drops one after a `*`,
+`int *__attribute__((noreturn)) f(void);`, which GCC honours, so that
+function is only more defined here): declarations without
 a body (the C library's `exit` and `abort`, which glibc declares
 `__attribute__((__noreturn__))`; C17 7.22.4.4p1 and 7.22.4.1p1 make them
 `_Noreturn`) and definitions in the units alike. `Slice.checkFunction`
@@ -1283,20 +1287,26 @@ the link's entries, `funDecls`, so a flag held only on another C name of
 a symbol, in `sharedFunctions`, is not seen; the intake refuses that
 case, below). `Step.extRetNoreturnUB` is for one the environment
 defines: it applies to a return that `Step.extRet` would take, one that
-its contract allows, with valid operations on memory and an ABI value of
-the result type. A return outside it is the environment's violation
-(`envBad`, `EnvViolation`) when it has the shape of a return for the
-pending call (`RetShape`) and fails one of those conditions. A
-well-shaped, allowed return whose operations fail only at placement is
-`Step.envPlaceUB` (`EnvRespOK`). A return of the wrong shape has no step.
+its contract allows, whose operations succeed on memory (`EnvOps`) and
+whose result decodes as an ABI value of the result type (`OfAbiRet`).
+A return outside it is the environment's violation (`envBad`,
+`EnvViolation`) when it has the shape of a return for the pending call
+(`RetShape`) and either its operations are bad (`EnvBadOps`) or they
+succeed and the contract refuses it or its result does not decode. An
+allowed, well-shaped return whose result decodes in the memory before
+its operations, and whose operations fail only at placement with no
+successful outcome, is `Step.envPlaceUB` (`EnvRespOK`). A return of the
+wrong shape, or one whose operations read a byte other than memory's
+(neither `EnvOps` nor `EnvBadOps`), has no step.
 See docs/C-SEMANTICS.md, *Returning from a `_Noreturn` function*. The
 proofs already cover those steps (`Proof/Lower/Progress.lean`, and the
 preservation proofs), and the lowering compiles the calls and returns of
 a `_Noreturn` function as any function's: it does not use the promise.
 
-Refused (`Slice.checkNoreturn`), for every function of the unit, its
-entries and the other C names of their symbols (`sharedFunctions`), used
-or not:
+Refused (`Slice.checkNoreturn`), for every function of the unit given
+to `Slice.check` (the driver checks the unit after pruning unused
+declarations, so an unused one it drops is not seen), its entries and
+the other C names of their symbols (`sharedFunctions`), used or not:
 
 * `main` declared `_Noreturn` (or with GNU's attribute), by its C name
   (`slice.function`, "is _Noreturn; C17 6.7.4p4 forbids a function
@@ -1305,7 +1315,8 @@ or not:
   (`Linked.noInlineMain`) when the marked `main` is an entry of its unit;
   `noInlineMain` does not read `sharedFunctions`, where the frontend
   keeps a marked `main` whose symbol another name also has
-  (`int main(void) __asm__("foo"); _Noreturn int main(void);`), and the
+  (`int main(void) __asm__("foo"); _Noreturn int main(void); int
+  foo(void) { return 0; }`), and the
   intake refuses that one too. The intake also refuses a `_Noreturn`
   function whose symbol is `main` under another C name
   (`int entry(void) __asm__("main")`, "is _Noreturn and has the symbol
@@ -1316,19 +1327,23 @@ or not:
   another C name of the unit shares (`__asm__` labels;
   `slice.asm-shared`), whatever its linkage: a static one is refused too.
   The semantics finds the promise by symbol (`Linked.NoreturnFn`), while
-  GCC keeps it on the declarations of the name, so a call through another
-  name of the symbol would be undefined in the model and not in GNU C.
+  GCC keeps it on the declarations of the name, so a return from a call
+  through another name of the symbol would be undefined in the model and
+  not in GNU C.
 
 Refused at the link, which no unit's intake can see: a symbol that any
 declaration in the units declares `_Noreturn` with more than one C name
 there, over the entries and `sharedFunctions` of every unit
-(`Linked.noreturnNamesOK`, a field of `ResolveOK`, so such a link has
-no semantics and the theorems say nothing of it; **model restriction**,
-issue #875 would admit it by matching the promise by identifier). An
+(`Linked.noreturnNamesOK`, the field `Linked.WF.noreturnNames`: the
+refinement theorem's premise `(srcOf T units).WF` and the source
+semantics' start, `openInit`, exclude such a link, and the driver's link
+check, `CLinkCheck.wfCore`, refuses it, when linking and when replaying an
+image, `tests/run.sh`; **model restriction**, issue #875 would admit it
+by matching the promise by identifier). An
 example is `__attribute__((noreturn)) int f(int);` in one unit and
 `int r(int) __asm__("f"); int r(int n) { ... }` in another, in either
-order and with the attribute on either name
-(`SemTestsLinkAttrs.noreturn_two_names_refused`,
+order and with the attribute on either name, and with the mark only on a
+`sharedFunctions` entry (`SemTestsLinkAttrs.noreturn_two_names_refused`,
 `noreturn_two_names_shared_refused`; mutations
 `la-noreturn-names-any`, `la-noreturn-names-shared`). The same pair
 without the attribute, and a `_Noreturn` `f` with another unit's

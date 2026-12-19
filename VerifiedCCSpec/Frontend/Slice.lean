@@ -69,7 +69,8 @@ docs/design/SLICES.md).
   in them (docs/C-SEMANTICS.md, *Structures and unions*). A 16-byte
   integer flattens to two 8-byte items; it is rejected by its type.
 * **Functions.** Declared or defined with a slice function type, without
-  symbol attributes; `_Noreturn` (or GNU `noreturn`) only on a function
+  symbol attributes other than a visibility alone (`checkAttrs`);
+  `_Noreturn` (or GNU `noreturn`) only on a function
   whose C name is its symbol, neither being `main`, and whose symbol no
   other C name of the unit shares (`checkNoreturn`). A definition is external or
   internal (not an inline definition only, which emits no symbol), not in
@@ -3896,10 +3897,12 @@ def checkCovered (p : Program) (f : FunctionDecl) : Result :=
           s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice")
   | none => ok
 
-/-- Every reason the translation unit is outside the slice, in the
-order of the unit's globals and functions. Definitions are checked whole;
-a declaration only when the unit refers to it (but `checkNoreturn` sees
-every function, used or not), and a function with
+/-- Every reason the translation unit is outside the slice: those of
+the unit's globals and functions in their order, after those of its
+file-scope `asm` statements and its `_Noreturn` functions
+(`checkNoreturn`, which sees every function of the unit given, its
+entries and `sharedFunctions`, used or not). Definitions are checked
+whole; a declaration only when the unit refers to it, and a function with
 internal linkage that the unit uses must be defined (`checkStaticDecl`).
 With `floats`, the floats slice (`float` and `double` and their
 operations, *The floats slice behind its flag*), which is not yet the

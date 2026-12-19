@@ -223,6 +223,7 @@ theorem linked_wf : (linked o).WF where
       subst hd <;> decide
   alignDef := by intro s hs d hd; rw [objDefs_nil o hs] at hd; cases hd
   initOK := by intro s hs d hd; rw [objDefs_nil o hs] at hd; cases hd
+  noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
 
 end
 

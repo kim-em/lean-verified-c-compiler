@@ -1687,6 +1687,31 @@ if "$cc" --check-image="$out/stage/wab-ld" --c-unit="$out/stage/wa.c" --c-unit="
   fail "--check-image: units that do not link as C must be refused"
 else grep -q "the C units do not link" "$out/stage.err" && pass "--check-image: units that do not link as C are refused" \
   || fail "--check-image int a[4]/int a[1]: $(head -3 "$out/stage.err")"; fi
+#     A noreturn symbol with two C names across the units
+#     (C.Linked.WF.noreturnNames): f declared noreturn in one unit, r
+#     defined with the assembler name f in the other. GCC compiles r's
+#     return, which the model would make undefined, so the link is
+#     refused, by the driver's link check and by the image replay; the
+#     pair without the attribute links.
+printf '__attribute__((noreturn)) int f(void);\nvoid use_f(int b) { if (b) f(); }\n' > "$out/stage/nra.c"
+printf 'int r(void) __asm__("f");\nint r(void) { return 4; }\nint main(void) { return r() != 4; }\n' > "$out/stage/nrb.c"
+sed 's/__attribute__((noreturn)) //' "$out/stage/nra.c" > "$out/stage/nrc.c"
+nr_msg="has another C name for its symbol in another unit"
+if "$cc" -fvcc-require-image-check "$out/stage/nra.c" "$out/stage/nrb.c" -o "$out/stage/nrab" 2>"$out/stage.err"; then
+  fail "delivery: a noreturn symbol with two C names across units must not pass the check"
+elif grep -q "$nr_msg" "$out/stage.err" && [ ! -e "$out/stage/nrab" ]; then
+  pass "delivery: a noreturn symbol with two C names across units is refused (C.Linked.WF.noreturnNames)"
+else fail "delivery: noreturn two names: $(head -3 "$out/stage.err")"; fi
+"$cc" -c "$out/stage/nra.c" -o "$out/stage/nra.o" && "$cc" -c "$out/stage/nrb.c" -o "$out/stage/nrb.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/stage/nra.o" "$out/stage/nrb.o" -o "$out/stage/nrab-ld" 2>/dev/null
+if "$cc" --check-image="$out/stage/nrab-ld" --c-unit="$out/stage/nra.c" --c-unit="$out/stage/nrb.c" 2>"$out/stage.err"; then
+  fail "--check-image: a noreturn symbol with two C names across units must be refused"
+else grep -q "$nr_msg" "$out/stage.err" && pass "--check-image: a noreturn symbol with two C names across units is refused" \
+  || fail "--check-image noreturn two names: $(head -3 "$out/stage.err")"; fi
+"$cc" -fvcc-require-image-check "$out/stage/nrc.c" "$out/stage/nrb.c" -o "$out/stage/nrcb" 2>"$out/stage.err" \
+  && [ ! -s "$out/stage.err" ] && "$out/stage/nrcb" \
+  && pass "delivery: the same two-name pair without noreturn links, checked, and runs" \
+  || fail "delivery: two names without noreturn: $(head -3 "$out/stage.err")"
 #     Opposing link flags: the last wins, so these links are checked.
 #     The ELF type is the last code-model flag's.
 for flags in "-pie -no-pie:EXEC" "-no-pie -pie:DYN" "-Wl,-z,lazy,-z,now:$host_kind"; do

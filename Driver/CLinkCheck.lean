@@ -848,7 +848,7 @@ what the semantics alone admits. -/
 def wfCoreWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Bool :=
   let KC := keyCache L
   L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L) &&
-    L.units.all noTlsRef && L.syms.all (visDefB L U)
+    L.units.all noTlsRef && L.syms.all (visDefB L U) && L.noreturnNamesOK
 
 /-- `wfCoreWith` with the units' reference sets (`useSets`); `problem`
 shares them with its diagnosis (`coreProblemWith`). -/
@@ -905,7 +905,7 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
   simp only [wfCore, wfCoreWith, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨ht, hs⟩, hn⟩, hv⟩ := h
+  obtain ⟨⟨⟨⟨ht, hs⟩, hn⟩, hv⟩, hnr⟩ := h
   have k := fun s m => symOK_sound (hs s m)
   exact ⟨ht, fun s m => (k s m).1, fun s m => (k s m).2.1, fun s m => (k s m).2.2.1,
     fun s m => (k s m).2.2.2.1, fun s m => (k s m).2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.1,
@@ -920,7 +920,7 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => visDefB_sound (hv s m),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2, hnr⟩
 
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an
@@ -1082,7 +1082,10 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
     | none =>
       match L.syms.find? (!visDefB L U ·) with
       | some s => some s!"'{s.name}' is declared with hidden visibility and referred to, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, and a checked C unit must supply it, as the C semantics does not distinguish which object or library an external definition from the environment comes from (C.Linked.WF.visDef)"
-      | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
+      | none =>
+        if !L.noreturnNamesOK then
+          some "a function declared _Noreturn (or noreturn) has another C name for its symbol in another unit (__asm__), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
+        else some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
 /-- `coreProblemWith` with fresh reference sets. -/
 def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
@@ -1112,7 +1115,7 @@ theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Li
   · simp
   · intro h
     simp only at h
-    split at h <;> (try split at h) <;> simp at h
+    split at h <;> (try split at h) <;> (try split at h) <;> simp at h
 
 theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none :=
   coreProblemWith_ne_none _ L

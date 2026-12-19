@@ -12147,8 +12147,10 @@ marked *(choice)*.
   not its C name or is shared with another name of its unit
   (`Slice.checkNoreturn`). Across units the intake cannot see it, so the
   link is refused: a symbol that any declaration in the units declares
-  `_Noreturn` has one C name there (`Linked.noreturnNamesOK`,
-  `ResolveOK.noreturnNames`, `noreturn_two_names_refused`; **model
+  `_Noreturn` has one C name there (`Linked.noreturnNamesOK`, the field
+  `Linked.WF.noreturnNames`, so the source semantics' start, `openInit`,
+  and the refinement theorem's premise exclude the link, and the
+  driver's link check refuses it; `noreturn_two_names_refused`; **model
   restriction**, issue #875). With `__attribute__((noreturn)) int f(int);`
   in one unit and `int r(int) __asm__("f"); int r(int n) { ... return 7; }`
   in another, 6.2.2p2 makes one function only of the declarations of the
