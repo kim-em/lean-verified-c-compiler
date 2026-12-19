@@ -218,7 +218,10 @@ violation, holds when no model-only failure is reachable.
   internal-error result, with a row in `docs/COMPLETENESS.md` and a proof
   that it is unreachable, as PLAN.md asks, and that pass's PR adds the
   result to this contract.
-* **F7. Passes keep the units' headers, with one named exception.** The
+* **F7. Passes keep the units' headers, with one named exception.** (The
+  headers carry the facts stated of them: names, symbols, sizes, the
+  startup blocks' C side. The interface, layout and data image are of the
+  post-pass bodies as emitted and loaded, section 2.1, *As implemented*.) The
   headers are the target, the ordered symbol list, the string records
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
   declarations, and for each function its name, signature, slots and
@@ -423,9 +426,14 @@ bridge and SSA construction, and no proof of it reads the schedule. The
 headers the passes keep (F7) carry the rest: `middleAt o lc` is
 `middle lc` with each function replaced by `postFunc o lc f` of the same
 name, signature, slots and parameters (`middleAt_unit`,
-`postFunc_name`, …; `heads_middles`), so `FuncSymsUnique`, the symbols,
-the startup memory's pieces, the data image and the interface hold of
-the units after the passes. `Pre` of each pass input is `pre_middle`
+`postFunc_name`, …; `heads_middles`). From the headers alone follow
+`FuncSymsUnique`, the symbols and their sizes, and the C side of the
+startup memory's blocks. The rest is read from the units after the
+passes as compiled: the interface (`ifaceMx`: its call-declaration
+check, for one, is of the post-pass bodies, from their successful
+emission), the layout and the data image (from the emitted, placed and
+loaded objects of the post-pass units, whose frames and placement a body
+edit can change). Header equality does not transport those. `Pre` of each pass input is `pre_middle`
 (from `Lc.Ok`, with positive slot sizes read from `progExtra` after the
 passes through the headers), `Opt.Start` is `Main.start_of_initRel`
 (from the bridge's `InitRel` and `C.InitMem.noOther`), and the bridge's
@@ -575,7 +583,7 @@ The bridge's premises on `gs₁` come from the contract:
 | `InitRel`, `ImageAreaOK`, the layout's well-formedness | derived, as today, for the objects actually emitted at each unit's level (their frames, placement and footprint); the headers carry the `Cfg` facts these derivations use |
 | `FreshAllocs' gs₁ E m₀` | `Pre.slots` of every unit of the link (section 2.2) |
 
-Selection's premises, `Cfg.Ok` and `ShapeExtra`, are `Pre.ok` and, in
+Selection's per-unit premises, `Cfg.Ok` and `ShapeExtra`, are `Pre.ok` and, in
 the refinement chain, the pipeline's `ShapeExtra` check of the output
 (`Main.shapeExtra_of_pipeline`); totality needs `Opt.X64Keeps` for it
 (section 2.4). **Selection per unit.** `Select.correct_with` selected
@@ -678,8 +686,8 @@ semantic documentation next to its `Opts.profile` reference
 ### 2.2 `FreshAllocs'` from a slot discipline
 
 `Bridge.FreshAllocs'` says that in every state the linked program can
-reach, an `alloc` names distinct slots and finds no live instance of
-them. SSA construction
+reach, an `alloc` names distinct slots and finds the current binding of
+none of them live (in the activation's live list). SSA construction
 proves it by `Proof.Ssa.reach`: every reachable output state is related
 to a reachable input state, because each output step either matches an input step or stutters
 (a synthetic entry jump), so a related reachable input state is kept. That argument fails for any pass that
@@ -693,7 +701,7 @@ reachable input state to inherit freshness from.
 So the framework replaces the reachability route by a static one, proved
 once *(proved, PR 1b-ii-a)*. A **slot discipline** for a function is an
 annotation of each label with a set of slot identifiers that includes
-every slot with a live instance there (an over-approximation). The
+every slot whose current binding is live there (an over-approximation). The
 identifiers need not be declared slots: `Cfg.Ok` checks that the
 parameter slots and the operands of `alloc` and `free` are declared, and
 neither it nor the discipline checks a slot an expression names
@@ -736,9 +744,9 @@ by the inclusions above: the entry's set includes every parameter slot, and the 
 included in each successor's set (unreachable predecessors too). An
 `alloc ss` names `ss` without duplicates, none in the set at that point,
 and adds them; `free ss` removes `ss` from the set, with no requirement
-that they are in it (a `free` of a slot with no live instance only
+that they are in it (a `free` of a slot whose current binding is not live only
 shrinks the over-approximation). The checked annotation
-over-approximates the slots with a live instance, so inclusion suffices
+over-approximates the slots whose current binding is live, so inclusion suffices
 for freshness. `FuncDisc f` is the existence of such an annotation and
 `SlotDisc g` (`Opt.SlotDisc`) that every function of `g` has one.
 `SlotDisc.check` validates, with `funcOk`, the annotation `infer`

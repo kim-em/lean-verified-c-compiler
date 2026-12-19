@@ -11,8 +11,11 @@ import VerifiedCC.Proof.Linearise.SV
 docs/design/OPT.md, section 2.2. `freshAllocs_of_slotDisc`: if every unit
 of a link has a slot discipline (`Opt.SlotDisc`), then in every state the
 linked program reaches, from any startup memory and in any environment,
-an `alloc` names distinct slots none of which has a live instance
-(`Bridge.FreshAllocs'`). The proof is an invariant of the linked
+an `alloc` names distinct slots none of whose current binding is in the
+activation's live list (`Bridge.FreshAllocs'`: `a.instances ss = []`).
+An older instance of a slot rebound by a second parameter of the same
+slot could stay live; `Cfg.Ok.paramsNodup` excludes that case from
+`Pre`, and the theorem does not need it. The proof is an invariant of the linked
 program's own executions (`Disc`), with no reference to a source
 program, so it holds of the output of a pass that removes undefined
 behaviour (whose later states may have no reachable source state to
@@ -21,7 +24,8 @@ inherit freshness from).
 The invariant (`ActDisc`), for each activation, running or suspended,
 whose block continues with `body` and `term`: for some annotation `A`
 checked of its function, and some set `D` from which the rest of the
-block respects `A`, every slot outside `D` has no live instance; the
+block respects `A`, every slot outside `D` has its current binding
+absent from the live list; the
 live list has no duplicates, and its instances and the slots' current
 instances are below the memory's next block identifier, which
 allocation takes. So `alloc ss` with `ss` outside `D` finds none of

@@ -468,10 +468,13 @@ the target of its simulation).
   block semantics (`Step.envIdle`, unconditional since PR 21's second
   review; the call in at an address,
   `CallInTarget`, which the layout gives one function, `findByAddr`).
-  `FreshAllocs'` holds of linearised units
-  (`Linearise.freshAllocs`) and is kept by SSA (`Ssa.freshAllocs`, see
-  its premises), so it is discharged at composition for the post-SSA
-  units. Its
+  `FreshAllocs'` held of linearised units
+  (`Linearise.freshAllocs`) and was kept by SSA (`Ssa.freshAllocs`, see
+  its premises), so it was discharged at composition for the post-SSA
+  units (the route before milestone 8's PR 1b-ii-a; it is now discharged
+  for the units after the passes, `middles`, by
+  `Proof.Opt.freshAllocs_of_slotDisc` from `Opt.Pre.slots`,
+  docs/design/OPT.md, section 2.2). Its
   invariant records the environment's live allocations in the flat
   heap, outside every symbol's extent, and keeps every other live object
   in the stack or a symbol's extent, every writable one writable in the
@@ -940,8 +943,9 @@ Mx.lts as FL                    ⊑  Mx.lts ms FL             Destruct.correct, 
 Mx.lts ms FL                    ⊑  Cfg.flatLTS gs₁ FL       Select.correct_units (D)
 Cfg.flatLTS gs₁ FL              ⊑  Cfg.lts gs₁ E            Bridge.correct   (C), FL.WF from Main.layout_wf
                                                             (Proof.Emit.layout_wf_of_gaps),
-                                                            m₀ from piece 1 (StartMemPiece), InitRel from
-                                                            Bridge.init (Main.bridgeInit_of_pieces)
+                                                            m₀ = pin … m, m from piece 1 (StartMemPiece);
+                                                            InitRel of m₀ from Bridge.init
+                                                            (Main.bridgeInit_of_pieces)
 Cfg.lts gs₁ E                   ⊑  Cfg.lts gs E             Opt.run_refines  (milestone 8)
 Cfg.lts gs E                    ⊑  Cfg.lts ls E             Ssa.correct      (milestone 7)
 Cfg.lts ls E                    ⊑  Lc.lts lcs E             Linearise.correct (B)
@@ -1258,7 +1262,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `Cfg.flatLTS`, `Mx.lts`, each from `(.wait [] m₀, [])` or `Mx.init`),
   and `Chain.refines` uses the lanes' theorems: `Proof.Lower.correct`,
   `Linearise.correct`, `Linearise.ok`, `Bridge.correct`,
-  `Linearise.freshAllocs`, `Bridge.InitRel.stackMapped`,
+  `Proof.Opt.freshAllocs_of_slotDisc` (since milestone 8's PR 1b-ii-a;
+  `Linearise.freshAllocs` before), `Opt.run_refines`, `Bridge.InitRel.stackMapped`,
   `Select.correct_units` (each unit with its own options' rules; before
   milestone 8's PR 1a, `Select.correct`), `Select.ok_of_cfgOk`, `Proof.Emit.emitCorrect` and
   `Proof.Iface.ifaceMx`. The one field of `Chain` left is `bridge_init`

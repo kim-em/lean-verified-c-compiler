@@ -48,8 +48,9 @@ Mx.lts as FL             ⊑  Mx.lts ms FL         Destruct.prepare_correct
                                                  (Destruct.correct, then Alloc.correct)
 Mx.lts ms FL             ⊑  Cfg.flatLTS gs₁ FL   Select.correct_units (lane D)
 Cfg.flatLTS gs₁ FL       ⊑  Cfg.lts gs₁ E        Bridge.correct    (lane C), FL.WF from layout_wf,
-                                                 m₀ from piece 1 (StartMemPiece), InitRel from
-                                                 Bridge.init (bridgeInit_of_pieces)
+                                                 m₀ = pin .x86_64_linux units L m, m from piece 1
+                                                 (StartMemPiece); InitRel of m₀ from Bridge.init
+                                                 (bridgeInit_of_pieces)
 Cfg.lts gs₁ E            ⊑  Cfg.lts gs E         Opt.run_refines   (its Sem.Refines conjunct)
 Cfg.lts gs E             ⊑  Cfg.lts ls E         Ssa.correct
 Cfg.lts ls E             ⊑  Lc.lts lcs E         Linearise.correct (lane B)
@@ -62,11 +63,15 @@ makes of their output (`ShapeExtra`, `progExtra`), through `Opt.run_refines`,
 `Opt.pre_middleAt` and the headers the passes keep (`middleAt_unit`,
 `postFunc_name`, `heads_middles`, `Proof/Opt/Post.lean`).
 
-The source's initial state is `C.openInit`'s: `(.wait [] m₀, [])` (the
-empty trace) for the startup memory `m₀` of piece 1 (`StartMemPiece`,
-pinned and related by `Bridge.init` in `bridgeInit_of_pieces`) if its static
-initialisers are defined (`C.StartupOK`), and undefined behaviour from
-startup otherwise, which permits every behaviour (`refinesBy_of_ub`).
+The source's initial states are `ImageStart`'s
+(`VerifiedCCSpec/Correctness.lean`): `(.wait [] m₀, [])` (the empty
+trace) for `m₀ = pin .x86_64_linux units L m`, a startup memory `m` of
+the source (`C.InitMem`; piece 1, `StartMemPiece`, gives one) with the
+image's placement of its blocks recorded (`pin`), if `m₀`'s static
+initialisers are defined (`C.StartupOK` of `m₀`), and undefined behaviour
+from startup otherwise, which permits every behaviour
+(`refinesBy_of_ub`). `Bridge.init` relates `m₀` to the loaded image
+(`bridgeInit_of_pieces`).
 
 The compiler's checks between passes (`Compile.checkLowered`,
 `Compile.checkLinearised`) give the premises the lanes' lemmas take:
