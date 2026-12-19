@@ -6,7 +6,7 @@
    tags and offsetof members (outside a sizeof or alignof operand, which it skips,
    but for a unit with a scope hazard, BoolInit.scopeHazard, where it
    admits none; a _Generic controlling expression is scanned) as identifiers in the
-   static initialiser of an integer object, so a builtin there is refused
+   static initialiser of an integer object, so a byte-swap or bit-count call there is refused
    before the slice check.) */
 enum { M = __builtin_bswap32(1u) };
 int f(unsigned x) { switch (x) { case __builtin_popcount(3u): return 1; } return 0; }
