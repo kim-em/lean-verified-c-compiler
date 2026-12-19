@@ -995,7 +995,15 @@ class Program:
         as given but for an absolute path operand (redact_arg).
         libs are the link arguments as given, the generation step's
         link-args included (a toolchain path by its base name)."""
+        changed = []
+
         def pub(a):
+            p = pub1(a)
+            if p != a:
+                changed.append(p)
+            return p
+
+        def pub1(a):
             # An absolute path operand (the archive a generation step's
             # link-args names, or a host path given in the row) is shown as
             # display_path shows it, so no host path is published; every
@@ -1027,7 +1035,10 @@ class Program:
                     link=self.link, run=self.run, args=[pub(x) for x in self.args],
                     stdin=self.source(self.stdin) if self.stdin else None, unset_env=list(self.unset_env),
                     inputs=[repo(x) for x in self.inputs], driver_calls=self.driver_calls,
-                    driver=[repo(x) for x in self.spec.get("repo_srcs", [])] if self.driver_calls else [])
+                    driver=[repo(x) for x in self.spec.get("repo_srcs", [])] if self.driver_calls else [],
+                    # The published arguments a host path was shortened in
+                    # (so not runnable as shown).
+                    redacted=changed)
 
     def compile_cmd(self, cc, level, src, obj, cc_flags=()):
         cmd = [cc, *cc_flags, level, STD] + ["-I" + i for i in self.incs] + self.defs
@@ -1383,7 +1394,7 @@ def _collect(argv):
     # The manifest the inputs are verified against and fingerprinted (its
     # fingerprint now, before it is read, checked again after the checks).
     manifest_sha = input_fingerprints(br)["manifest_sha256"]
-    manifest = parse_manifest(br.manifest_path())
+    manifest = parse_manifest(br.manifest_path()) if os.path.isfile(br.manifest_path()) else {}
     records = sorted({p.record for p in progs if p.record != "repo"})
     verifying = bool(records) and not a.no_verify
     if verifying:

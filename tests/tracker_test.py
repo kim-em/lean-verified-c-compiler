@@ -2628,6 +2628,8 @@ try:
           and "Run (smoke mode)" in rt_nomsec_ and "Run (target mode)" in rt_nomsec_
           and "LUA_INIT_5_4" in rt_section_(rt_pages_["lua"], "bench-measured-lua-tables")
           and "LUA_INIT_5_4" not in rt_nomsec_
+          and "<code>REPO/</code><a href=" in rt_section_(rt_pages_["lua"], "bench-measured-lua-tables")
+          and "./PROGRAM</code> <code>REPO/</code>" in rt_section_(rt_pages_["lua"], "bench-measured-lua-tables")
           and "its CPU pinning not recorded" in rt_nomsec_ and "not pinned to a CPU" not in rt_nomsec_
           and "are the ones measured" not in rt_nomsec_)
     # The untimed runs: a recorded reference file other than the recipe's
@@ -2752,6 +2754,9 @@ try:
           and "None" not in rt_miss_ and "differs from" not in rt_miss_
           and "the recorded median of 4 timed runs (by its recorded samples; it records reps 5" in rt_samp_
           and "it records no reps" in rt_edit_fib_(lambda d_: d_["protocol"].pop("reps"))
+          and "wall-clock seconds (its protocol records the metric user+system CPU seconds" in rt_edit_fib_(
+              lambda d_: d_["protocol"].update(metric="user+system CPU seconds"))
+          and not raises(lambda: rt_edit_fib_(lambda d_: d_["protocol"].update(inputs="unknown")), Exception)
           and "the statistic mean; the value shown is its recorded median" in rt_edit_fib_(
               lambda d_: d_["protocol"].update(statistic="mean"))
           and "mode candidate (not one bench/run.py has)" in rt_edit_fib_(lambda d_: d_["protocol"].update(mode="candidate"))
@@ -2788,6 +2793,11 @@ try:
           "display path; a generation step's ROOT is recorded",
           rt_lit_["args"] == ["https://example.org/a", "-DX=tmp", "101 / 20", "101 /20"] and rt_lit_["defs"] == ['-DURL="http://h/p"', '-DDATA="data"', "-DCOUNT=(100 /20)"]
           and rt_lit_["libs"][-1] == "libgcc.a"
+          and sorted(rt_lit_["redacted"]) == sorted(["-DX=tmp", '-DDATA="data"', "libgcc.a"])
+          and "shown shortened (so not runnable as shown): <code>generated/libgx.a</code>" in
+          rt_section_(gen.program_html(dict(rt_res_["programs"][0], build=dict(rt_res_["programs"][0]["build"],
+                                                                                redacted=["generated/libgx.a"])),
+                                       rt_res_, {}, ubs, {}, gen.REPO_URL), "host-measured")
           and rt_lnx_.get("gen_root") == {"record": "linux-lib", "path": ""}
           and "(ROOT: " in lnx_sec_)
     rt_sp_ = dict(rt_lnx_, gen=[{"repo": "scripts/tracker/packages/linux/my gen.sh"}] + rt_lnx_["gen"][1:])

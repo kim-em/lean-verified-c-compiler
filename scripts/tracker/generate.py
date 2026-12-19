@@ -1084,7 +1084,8 @@ def host_measured_html(p, results, ctx):
     out = [f'<h3 id="{HOST_ID}">What the host runtimes measure</h3>',
            f'<p>The runs above, as <code>collect.py</code> made them at revision {rev_html} '
            f'(see <a href="../index.html#{RUNTIMES_ID}">what the runtimes measure</a>). A repository file is '
-           "linked at that revision only where the collection checked that its checkout had it as there, "
+           "linked at that revision only where the collection checked that its checkout had it as there (as "
+           "git status compares them), "
            "before this row's builds and after them.</p><ul>"]
     srcs = b.get("sources", [])
     out.append("<li>Sources, each compiled separately: " + sources_html(srcs, ctx)
@@ -1120,6 +1121,9 @@ def host_measured_html(p, results, ctx):
                + ", then linked as " + cmd_html([Ph("CC"), Ph("LEVEL"), "-std=gnu17", Ph("OBJECTS"), "-o", Ph("PROGRAM")]
                                                  + list(b.get("libs", [])))
                + " (a toolchain file by its base name).</li>")
+    if b.get("redacted"):
+        out.append("<li>A host path in these arguments is shown shortened (so not runnable as shown): "
+                   + ", ".join(f"<code>{esc(x)}</code>" for x in b["redacted"]) + ".</li>")
     run = [Ph("./PROGRAM")] + list(b.get("args", []))
     stdin = (" with standard input " + source_html(b["stdin"], ctx)) if b.get("stdin") else \
         " with standard input empty (/dev/null)"
@@ -1140,7 +1144,8 @@ def host_measured_html(p, results, ctx):
                    "which must exit 0, is the reference; every other build's first run must match its standard "
                    "output and exit status. Each first run is the warm-up, then "
                    + (f"{esc(n)} timed runs" if isinstance(n, int) else "the timed runs")
-                   + f" follow, each matching the first again; the time shown is their median, on {where}.</li>")
+                   + f" follow if that run passed, each matching the first again; the time shown is their median, "
+                   f"on {where}.</li>")
     out.append("<li>Defined by the row <code>" + esc(p["name"]) + "</code> of " + programs_file_html(ctx)
                + (" and the workload table of " + source_html({"repo": "bench/run.py"}, ctx) if p.get("bench") else "")
                + "; collected and timed by " + source_html({"repo": "scripts/tracker/collect.py"}, ctx) + ".</li>")
@@ -1151,14 +1156,21 @@ def host_measured_html(p, results, ctx):
 def args_html(args, ctx):
     """A recorded bench/run.py argument list: strings quoted as a shell
     needs them, files ((root, rel)) as their links."""
-    return " ".join(esc(shlex.quote(x)) if isinstance(x, str) else source_html(bench_source(x), ctx) for x in args)
+    def operand(x):
+        # bench/run.py passes a file as its absolute path: the repository's
+        # (REPO) or the cache's (CACHE), the run being in its build directory.
+        root = "REPO" if x[0] == "repo" else "CACHE"
+        return (f"<code>{root}/</code>" + source_html(bench_source(x), ctx, quote=True))
+    return " ".join(esc(shlex.quote(x)) if isinstance(x, str) else operand(x) for x in args)
 
 
 def bench_run_html(recipe, ctx, label):
     """One recorded run recipe (a workload_table mode) as a list item."""
     ref, val = recipe.get("reference"), recipe.get("validate")
-    return ("<li>Run (" + esc(label) + "): <code>./PROGRAM</code> " + (args_html(recipe.get("args", []), ctx)
-                                                                       or "with no arguments")
+    files = any(not isinstance(x, str) for x in recipe.get("args", []))
+    return ("<li>Run (" + esc(label) + "), from its build directory: <code>./PROGRAM</code> "
+            + (args_html(recipe.get("args", []), ctx) or "with no arguments")
+            + (" (REPO: the repository's top directory; CACHE: the benchmark cache)" if files else "")
             + (", after an untimed run at " + cmd_html(ref["args"]) + " whose output must equal "
                "the upstream reference " + source_html(bench_source(("cache", ref["file"])), ctx) if ref else "")
             + (", and an untimed validation run at " + cmd_html(val["args"]) + " of a validation build, whose "
@@ -1289,7 +1301,7 @@ def bench_measured_html(p, bench, results, ctx):
             ul.append(f"<li>{c}</li>")
         if any(s.get("record") == "lua" for s in rec_srcs):
             ul.append("<li>The Lua interpreter also runs, inside each timed process, any startup code that "
-                      "<code>LUA_INIT_5_4</code> or <code>LUA_INIT</code> names in bench/run.py's environment (it "
+                      "<code>LUA_INIT_5_4</code> (or, if that is unset, <code>LUA_INIT</code>) names in bench/run.py's environment (it "
                       "does not pass <code>-E</code>); the results files do not record the environment, so this is "
                       "not checked.</li>")
         # What the results files recorded against the collection's
@@ -1335,7 +1347,8 @@ def bench_measured_html(p, bench, results, ctx):
             if inc:
                 probs.append(f"{who}: its CFLAGS ({' '.join(inc)}) add include directories or headers, which "
                              "the fingerprints do not cover")
-            fin = f.get("protocol", {}).get("inputs") or {}
+            fin = (f.get("protocol") or {}).get("inputs")
+            fin = fin if isinstance(fin, dict) else {}
             for path in sorted(set(used_by[mode] if mode else repo_used)):
                 got = (fin.get("repo") or {}).get(path) if isinstance(fin.get("repo"), dict) else None
                 if not is_digest(have.get(path)):
@@ -1382,6 +1395,10 @@ def bench_measured_html(p, bench, results, ctx):
                     + ("; it records no reps" if reps is None else
                        f"; it records reps {esc(reps)}, which does not agree with them" if n != reps else "") + ")"
                     if n is not None else f"timed runs (no samples recorded; reps {esc(pr.get('reps'))})")
+            metric = pr.get("metric")
+            metric_note = ("" if metric is None or "wall" in str(metric) else
+                           f" (its protocol records the metric {esc(metric)}; the value shown is its recorded "
+                           "wall-clock median, runtime.median)")
             stat = pr.get("statistic")
             stat_note = ("" if stat in (None, "median") else
                          f" (its protocol records the statistic {esc(stat)}; the value shown is its recorded median)")
@@ -1396,7 +1413,7 @@ def bench_measured_html(p, bench, results, ctx):
             mode_label = (MODE_LABEL[file_mode(f)] if file_mode(f) or pr.get("mode") is None
                           else f"mode {pr.get('mode')} (not one bench/run.py has)")
             ul.append(f"<li>{esc(k[0])} {esc(k[1])}: {esc(f.get('cc_version'))}, CFLAGS <code>{esc(flags)}</code>, "
-                      f"LDFLAGS <code>{esc(ld)}</code>; {esc(pr.get('metric') or 'wall-clock seconds')}, the "
+                      f"LDFLAGS <code>{esc(ld)}</code>; wall-clock seconds{metric_note}, the "
                       f"recorded median{stat_note} of {runs} after "
                       f"{warm}{chk}, {esc(mode_label)}, "
                       f"protocol {esc(pr.get('version'))}, {pin} "
