@@ -477,7 +477,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
     cases h
     all_goals first | (refine .inr (.inr (.inl ?_)); simp [EndOK]; done) | skip
     case callIn =>
-      obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _›
+      obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _ _›
       · cases h2; cases ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨h, -⟩ | ⟨-, rfl, rfl, rfl⟩
         · cases h
@@ -486,7 +486,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
       · cases h1
       · cases h2
     case callInUB =>
-      obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _›
+      obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _ _›
       · cases h2; cases ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨h, -⟩ | ⟨-, rfl, rfl, rfl⟩
         · cases h
@@ -495,12 +495,12 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
       · cases h1
       · cases h2
     case exit =>
-      obtain ⟨⟨-, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _›
+      obtain ⟨⟨-, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _ _›
       · cases h2
       · cases h1
       · cases h2; exact .inr (.inr (.inl rfl))
     case callInVol =>
-      obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _›
+      obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _ _›
       · cases h2; cases ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, -, rfl, rfl⟩ | ⟨-, -, rfl, rfl⟩
         all_goals exact absurd ‹hasVolParam _ = true› (by decide)

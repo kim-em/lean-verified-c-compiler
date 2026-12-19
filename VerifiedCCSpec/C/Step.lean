@@ -395,11 +395,18 @@ def envRespOps : Event → Option (List EnvOp)
 of the innermost pending external call, at the edition of the unit that
 made the call (`Profile.std`), or `asm` block (`EnvSpec.asm`;
 for a block, also by its permissions, `asmRespOK`), or, when nothing is
-pending, by the top-level caller's contract (`EnvSpec.topLevel`). -/
-def ContractOK (L : Linked) (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
-  | .pending f args hist _ _ _ _ a :: _, ev => (E.contract f).allowed (L.profile a.unit).std log args hist ev
+pending, by the top-level caller's contract (`EnvSpec.topLevel`). The
+external call's and the top-level caller's contracts see the shared view
+`V` (`Mem.sharedView`), which each rule takes of the memory just before
+the response (the waiting state's), except for a `callIn`, whose check
+sees the memory after the event's operations, where its arguments are
+decoded (`Step.callIn`, `EnvViolation`; for `Step.envPlaceUB`, whose
+operations have no result, the memory before them). An `asm` block's
+contract sees no memory (`AsmContract.allowed`). -/
+def ContractOK (L : Linked) (E : EnvSpec) (log : List Event) (V : SharedView) : List Frame → Event → Prop
+  | .pending f args hist _ _ _ _ a :: _, ev => (E.contract f).allowed (L.profile a.unit).std log args hist V ev
   | .asm info ins hist _ _ _ _ :: _, ev => (E.asm info).allowed log ins hist ev ∧ asmRespOK (asmMemory info) ev
-  | [], ev => E.topLevel log ev
+  | [], ev => E.topLevel log V ev
   | _, _ => True
 
 /-- The type `void`. -/
@@ -805,6 +812,27 @@ def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty
     (vs : List Val) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
   ExtDefOK L E sym h t knr ∧ ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr
 
+/-- The bytes of the structure and union arguments among `vs`, whose
+pointer fragments a call exposes when it converts them (`ToAbi.agg`,
+`Mem.ExposeFrags`). -/
+def argFrags : List Val → List AByte
+  | [] => []
+  | .agg bs :: vs => bs ++ argFrags vs
+  | _ :: vs => argFrags vs
+
+/-- The precondition of the contract of the environment's function
+`sym` holds for a call from unit `u₀` with arguments `vs` in `m`, as the
+calls that `CallStep.external` cannot make judge it (`FltCallOut`,
+`CallReady`): after the pointer fragments in the arguments' bytes are
+exposed (`argFrags`, as `ToAbi.agg` exposes them; here also those in
+padding) and the arguments' blocks are shared, at every outcome that
+exposure and sharing may choose (`ExposeFrags`, `ExposeClosure`), as
+`Step.callPreUB` makes the call undefined at each placement at which it
+fails. -/
+def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (vs : List Val) : Prop :=
+  ∀ m₁ m₂, m.ExposeFrags (argFrags vs) m₁ → m₁.ExposeClosure vs m₂ →
+    (E.contract sym).pre (L.profile u₀).std log (vs.map m₂.argView) m₂.sharedView
+
 /-- The calls outside the domain because they pass a floating value
 where no rule can, so they have no undefined behaviour rule
 (`Step.callUB`): the callee is a function of the environment and an
@@ -826,7 +854,7 @@ def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (ft
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧
     ∃ sym h t knr, blk.kind = .function none sym ∧
-      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile u₀).std log vs m.envView ∧
+      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ ExtPreOK L E log u₀ sym m vs ∧
       ((∃ x ∈ args.toList, noAbiTy L.target x.ty.ty = true) ∨ noAbiTy L.target fty.ret.ty = true)
 
 -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
@@ -897,7 +925,7 @@ def CallReady (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, v ≠ .void ∧ Passable m v) ∧
     ((∃ sym h t knr, blk.kind = .function none sym ∧
-        ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile u₀).std log vs m.envView) ∨
+        ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ ExtPreOK L E log u₀ sym m vs) ∨
       ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
         L.CompatTy u u₀ (.function d.type) (.function fty) ∧
         ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
@@ -1079,11 +1107,12 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;
   `ExtCallOK`: the type its contract gives, if any, and the one an
   earlier call found, which this call records); the
-  precondition of its contract, given the trace so far and the memory
-  as the environment sees it (`Mem.envView`, without that record), must hold
-  (otherwise undefined); the
   arguments become ABI values (exposing the blocks of pointers),
-  everything reachable from them is shared (`ExposeClosure`), and the
+  everything reachable from them is shared (`ExposeClosure`, from `m₁`
+  to `m₂`); the precondition of its contract, given the trace so far,
+  the arguments and the shared view of `m₂`, the memory after that
+  sharing (`Mem.argView`, `Mem.sharedView`, without that record), holds
+  (where it fails, the call is undefined, `Step.callPreUB`); and the
   environment has control. The result must not be a `long double`: it
   would have no ABI value to return (`FltCallOut`). -/
   | external {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} :
@@ -1092,7 +1121,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
-      (E.contract sym).pre (L.profile a.unit).std log vs m.envView →
+      (E.contract sym).pre (L.profile a.unit).std log (vs.map m₂.argView) m₂.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log e c k a stk m (some (.extCall sym abis))
@@ -1192,12 +1221,12 @@ to a call, classified as above. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
-        ¬ ContractOK L E log stk (.extRet r ops) ∨
+        ¬ ContractOK L E log m.sharedView stk (.extRet r ops) ∨
         ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk' ∧
           ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v))
   | .callIn f args ops => (CallInShape L m f args ∧ m.EnvBadOps E.imageArea ops) ∨
       ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m₁ f args ∧
-        (¬ ContractOK L E log stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨
+        (¬ ContractOK L E log m₁.sharedView stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨
           ∃ u d body, CallInTarget L m₁ f u d body ∧
             ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁
               (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
@@ -1206,10 +1235,10 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
       m.EnvBadOps E.imageArea ops) ∨
     ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ∃ u d body, CallInTarget L m₁ f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false
-  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK L E log stk ev
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK L E log m.sharedView stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
-        ¬ ContractOK L E log stk (.envStep ops))
+        ¬ ContractOK L E log m.sharedView stk (.envStep ops))
   | _ => False
 
 /-- **A premise of `Step.envPlaceUB`** (issue #309). A call in's target
@@ -1812,6 +1841,28 @@ inductive Step : State → Option Event → State → Prop
       CallUBGuard L E log a.unit m args fty kids →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
+  /-- A call to the environment's function whose contract's precondition
+  fails (C11 4p2: the library clause that makes it undefined is the
+  contract's) at the placement that sharing the arguments chose: undefined
+  at that placement, whether or not another placement would satisfy it
+  (the precondition sees the memory after the arguments are shared,
+  `CallStep.external`, and a placement is not chosen to avoid undefined
+  behaviour: docs/C-SEMANTICS.md, *Placements are not angelic*). Otherwise as
+  `CallStep.external`, every argument having an ABI value too (the calls
+  with a `long double` argument or result are `FltCallOut`'s, for which
+  `ExtPreOK` judges the precondition), and, as for `Step.call`, no
+  read-modify-write open (`RExpr.rmwOpen`). -/
+  | callPreUB {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
+      (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) →
+      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
+      ¬ (E.contract sym).pre (L.profile a.unit).std log (vs.map m₂.argView) m₂.sharedView →
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ → e.rmwOpen = false →
+      Step (.expr e c k a stk m) none .wrong
   -- Full expressions.
   | discardV {v fp k a stk m} : Step (.expr (.val v fp) .discard k a stk m) none (.stmt .null k a stk m)
   | discardL {p fp k a stk m} : Step (.expr (.loc p fp) .discard k a stk m) none (.stmt .null k a stk m)
@@ -1978,7 +2029,7 @@ inductive Step : State → Option Event → State → Prop
   by the call, with the first operands of the sequenced operators it is
   evaluated after (`PlugRet`), as for `retInternal`. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
-      (E.contract f).allowed (L.profile a.unit).std log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
+      (E.contract f).allowed (L.profile a.unit).std log args hist m.sharedView (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
       OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
   /-- The environment calls a function shared with it, at the top level
@@ -1986,7 +2037,7 @@ inductive Step : State → Option Event → State → Prop
   `asmMemory`, `asmRespOK`), as `ContractOK` allows. The definition is in the ABI
   relation's domain (`DefCovered`): a call in to one that is not is the
   environment's violation (`EnvViolation`, `Event.callInUncovered`). -/
-  | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log stk (.callIn f args ops) →
+  | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
@@ -1995,7 +2046,7 @@ inductive Step : State → Option Event → State → Prop
         (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃)
   /-- A callback into a function with volatile parameters, which first
   writes them (`volEntry`, as `CallStep.internalVol`). -/
-  | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log stk (.callIn f args ops) →
+  | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
@@ -2010,7 +2061,7 @@ inductive Step : State → Option Event → State → Prop
   before it, is in the trace before the undefined behaviour (PLAN.md,
   *The correctness theorems*: the target may deviate only after a trace
   prefix that a source execution reaching undefined behaviour has). -/
-  | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK L E log stk (.callIn f args ops) →
+  | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
@@ -2020,9 +2071,9 @@ inductive Step : State → Option Event → State → Prop
   operations, as the contract of the innermost pending external call or
   `asm` block (for a block, also its permissions, `asmRespOK`) or, with
   nothing pending, the top-level caller's allows (`ContractOK`). -/
-  | exit {stk m s ops m₁} : ContractOK L E log stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
+  | exit {stk m s ops m₁} : ContractOK L E log m.sharedView stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted
-  | abort {stk m ops m₁} : ContractOK L E log stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
+  | abort {stk m ops m₁} : ContractOK L E log m.sharedView stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
   /-- During an external call at the head of the waiting stack (for an
   `asm` block, `asmIdle`), the environment may compute without
@@ -2045,7 +2096,7 @@ inductive Step : State → Option Event → State → Prop
   call allows: the call stays pending, so a function that writes a byte
   and then computes for ever has the byte in its trace before it
   diverges (`envIdle`). -/
-  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed (L.profile a.unit).std log args hist (.envStep ops) →
+  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed (L.profile a.unit).std log args hist m.sharedView (.envStep ops) →
       m.EnvOps E.imageArea ops m₁ →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.envStep ops))
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
@@ -2054,7 +2105,7 @@ inductive Step : State → Option Event → State → Prop
   /-- The resource fallback of an environment response (explicit
   restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
   see the premises and `envRespOps`. -/
-  | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK L E log stk ev → EnvRespOK L stk m ev →
+  | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK L E log m.sharedView stk ev → EnvRespOK L stk m ev →
       m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →
       Step (.wait stk m) (some ev) .wrong
   -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
@@ -2353,7 +2404,7 @@ inductive Step : State → Option Event → State → Prop
   return that is none of these is the environment's violation
   (`envBad`), not the program's undefined behaviour. -/
   | extRetNoreturnUB {f args hist rt e c k a stk m r ops m₁ m₂ v} :
-      (E.contract f).allowed (L.profile a.unit).std log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →
+      (E.contract f).allowed (L.profile a.unit).std log args hist m.sharedView (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →
       (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) .wrong
   -- Milestone 4, volatile.
