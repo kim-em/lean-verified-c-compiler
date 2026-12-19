@@ -1001,7 +1001,12 @@ class Program:
             # display_path shows it, so no host path is published; every
             # other argument as given (redact_arg, not strip_paths, which
             # would take `https://h/a` for a path).
-            return redact_arg(a, self.roots)
+            a = redact_arg(a, self.roots)
+            # A quoted one (-DDATA="/home/x/data") too, quotes kept; and a
+            # system path left whole (a toolchain archive) by its base name.
+            a = re.sub(r"(?<=[= ,])([\"'])(/[^\"']*)\1",
+                       lambda t: t.group(1) + display_path(t.group(2), self.roots) + t.group(1), a)
+            return os.path.basename(a) if a.startswith("/") else a
         def repo(path):
             return self.source(os.path.join(REPO, path))
         return dict(sources=[dict(self.source(s), unit=display_path(s, self.roots)) for s in self.srcs],
@@ -1151,7 +1156,7 @@ def changed_paths(paths):
         if len(e) < 4:
             continue
         out.append(e[3:].rstrip("/"))
-        if e[0] in "RC":  # a rename's or copy's source follows
+        if e[0] in "RC" or e[1] in "RC":  # a rename's or copy's source follows
             out.append(items[i].rstrip("/"))
             i += 1
     return sorted(set(out))
@@ -1348,7 +1353,8 @@ def _collect(argv):
     # compilers, so each level is the level its results are shown under.
     for v in br.UNSET_ENV:
         os.environ.pop(v, None)
-    specs = tomlsubset.load(a.programs)["program"]
+    # The file checked and published (its real path), not a symlink to it.
+    specs = tomlsubset.load(pf)["program"]
     # A row's name names its build directories and its page (p/NAME.html):
     # lower-case letters, digits and dashes, one row each.
     seen = set()
@@ -1366,12 +1372,12 @@ def _collect(argv):
             ap.error(f"unknown programs: {', '.join(sorted(unknown))}")
         specs = [s for s in specs if s["name"] in names]
     progs = [Program(s, br, cache) for s in specs]
-    manifest = parse_manifest(os.path.join(REPO, "tests", "MANIFEST"))
+    # The manifest the inputs are verified against and fingerprinted (its
+    # fingerprint now, before it is read, checked again after the checks).
+    manifest_sha = input_fingerprints(br)["manifest_sha256"]
+    manifest = parse_manifest(br.manifest_path())
     records = sorted({p.record for p in progs if p.record != "repo"})
     verifying = bool(records) and not a.no_verify
-    # The manifest's bytes as verified: the fingerprint published must be
-    # theirs (checked against input_fingerprints below).
-    manifest_sha = input_fingerprints(br)["manifest_sha256"]
     if verifying:
         v = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records)
         if v.returncode != 0:
@@ -1528,6 +1534,16 @@ def _collect(argv):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     out["verified"] = sorted(verified & clean_at(commit, methods))
+    # The cached inputs again, after the builds (a shared cache can be
+    # refreshed by another checkout meanwhile): checked only if they still
+    # verify against the same manifest.
+    if verifying:
+        again = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records,
+                               stdout=subprocess.DEVNULL)
+        if again.returncode != 0 or input_fingerprints(br)["manifest_sha256"] != manifest_sha:
+            print("collect: the cached inputs no longer verify after the builds; published as not checked",
+                  file=sys.stderr)
+            out["inputs_checked"] = False
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1)

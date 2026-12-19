@@ -351,7 +351,7 @@ and the like); the compile and link commands and each compiler's version;
 the run's arguments, standard input file, other data files (`inputs`) and
 the variables it unsets; and what is timed: the whole process, from its
 launch to its exit (wall clock around Python's `subprocess.run`, its
-standard output read through a pipe), as one checked run (the warm-up), then `run_reps`
+standard output and error read through pipes), as one checked run (the warm-up), then `run_reps`
 timed runs, each checked again, and their median (with `--run-reps 0`,
 that nothing was timed). Commands are shown as a shell would need them:
 each real argument quoted where it has to be, placeholders (`CC`,
@@ -368,8 +368,9 @@ option's are, a toolchain file by its base name), the timed runs per row
 (`run_reps`), the programs file's path in the repository
 (`programs_file`; null for a `--programs` file elsewhere, which is not
 linked), whether `bench/fetch.sh` checked the rows' cached inputs
-(`inputs_checked`: false with `--no-verify` or when no row has a record's
-files), `bench/run.py`'s input fingerprints (null for a file that could
+(`inputs_checked`: false with `--no-verify`, when no row has a record's
+files, or when they no longer verify against the same manifest after the
+builds), `bench/run.py`'s input fingerprints (null for a file that could
 not be read; the collection stops if the manifest changed while the
 cache was checked against it), workload table and
 repository inputs at the revision (`inputs`, `workloads`, `repo_inputs`),
@@ -379,8 +380,9 @@ nothing under it (modified, staged, untracked or ignored), with `HEAD`
 still the commit. A row's own paths (its build's `verified`: its files,
 `collect.py`, the programs file, and `bench/run.py` for a workload's
 build) are checked before its generation step and builds and again after
-them, and the programs file, `collect.py` and `bench/run.py` also before
-they are read; the paths every page links (`collect.py`, the programs file,
+them, and the programs file (by its real path, the one read) and
+`bench/run.py` also before they are read (and `collect.py` at its
+start); the paths every page links (`collect.py`, the programs file,
 `bench/run.py`, `docs/BENCHMARKS.md`, `bench/expected.tsv`, the workload
 table's repository files and directories) at the start and the end of the
 collection. Arguments, defines and link arguments are published as
@@ -420,7 +422,14 @@ so, and that those fingerprinted repository files (named; none for a
 workload with only third-party sources) are the ones measured, and
 otherwise names each discrepancy, with what the file recorded (a file
 of unrecorded mode is checked against no recipe). The protocol times
-from a run's launch to its `wait4`, its standard output going to a file. `bench/expected.tsv`, which the runs' outputs are checked
+from a run's launch to its `wait4`, its standard output and error going
+to files. Evidence a results file does not record (a build id,
+arguments, a fingerprint, the manifest's) is said to be missing, not
+taken for a difference; the median is of the file's recorded samples
+(their number given, and any disagreement with its recorded `reps` and
+`warmup`); a run whose expected value it recorded (`check: recorded`) is
+said not to have been checked; and include directories or headers its
+CFLAGS add are named, as the fingerprints do not cover them. `bench/expected.tsv`, which the runs' outputs are checked
 against, is not fingerprinted, so the page links the collection
 revision's and says so. The third-party files are pinned by
 `tests/MANIFEST`, which the results files fingerprint whole: the page

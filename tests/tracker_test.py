@@ -2452,7 +2452,7 @@ try:
           and all(f"(<code>bench/lua/{w_}.lua</code>) are" in rt_section_(rt_pages_["lua"], f"bench-measured-lua-{w_}")
                   for w_ in ("tables", "objects"))
           # Embench's harness: what it calls.
-          and "<code>warm_caches(1)</code>" in rt_bsec_["embench-md5sum"]
+          and "<code>warm_caches(WARMUP_HEAT)</code>" in rt_bsec_["embench-md5sum"]
           and "<code>verify_benchmark</code>" in rt_bsec_["embench-md5sum"]
           and rt_blob_("bench/lua/tables.lua") in rt_bsec_["lua"] and rt_blob_("bench/lua/objects.lua") in rt_bsec_["lua"]
           and rt_blob_("bench/embench/harness.c") in rt_bsec_["embench-md5sum"]
@@ -2460,7 +2460,7 @@ try:
           and f"https://github.com/embench/embench-iot/blob/{rt_rev_['embench-iot']}/src/md5sum/md5.c"
           in rt_bsec_["embench-md5sum"]
           and "-DGLOBAL_SCALE_FACTOR=3000" in rt_bsec_["embench-md5sum"]
-          and "the median of 5 timed runs after 1 warm-up" in rt_bsec_["fib"])
+          and "the median of 5 timed runs (its recorded samples) after 1 warm-up" in rt_bsec_["fib"])
     # The fingerprint check can fail: a revision whose fib.c is not the one
     # measured says so instead.
     rt_res2_ = dict(rt_res_, inputs=dict(rt_res_["inputs"], repo=dict(rt_res_["inputs"]["repo"],
@@ -2487,7 +2487,7 @@ try:
                          rt_bench_with_manifest_("1" * 64))
     check("generate: protocol sources whose fingerprints differ from the measured ones are not claimed as measured, "
           "nor third-party files under another manifest, nor linked without the collection's manifest",
-          "not claimed as what they measured" in rt_fib2_ and "scripts/tracker/classics/fib.c is not this revision" in rt_fib2_
+          "not claimed as what they measured" in rt_fib2_ and "its scripts/tracker/classics/fib.c differs from the collection checkout" in rt_fib2_
           and "are the ones measured" not in rt_fib2_
           and "the manifest the results were measured with" in rt_same_ and "another tests/MANIFEST" not in rt_same_
           and "the manifest the results were measured with" not in rt_diff_
@@ -2689,14 +2689,68 @@ try:
     rt_gpage_ = open(os.path.join(work, "site-rt-gonly", "p", "bcon-sha256.html"), encoding="utf-8").read()
     check("generate: the index has the section a program page links to, with no lean-cc host median",
           '../index.html#runtimes' in rt_gpage_ and '<h2 id="runtimes">' in rt_gidx_)
+    # A benchmark row alone, without protocol files: the section it links
+    # to is on the index too.
+    rt_cmonly_ = os.path.join(work, "rt-cmonly.json")
+    with open(rt_cmonly_, "w") as f:
+        json.dump(dict(rt_res_, programs=[dict(rt_row_("lua", "benchmark", timed_=False))]), f)
+    gen.main(["--results", rt_cmonly_, "--out", os.path.join(work, "site-rt-cmonly")])
+    check("generate: a benchmark row's page links to the index's section, which is there without protocol files",
+          '../index.html#runtimes' in open(os.path.join(work, "site-rt-cmonly", "p", "lua.html"), encoding="utf-8").read()
+          and '<h2 id="runtimes">' in open(os.path.join(work, "site-rt-cmonly", "index.html"), encoding="utf-8").read())
+    # Missing evidence is said to be missing, not a difference; the median
+    # is of the recorded samples; a recorded expected value is not a check;
+    # include paths added by CFLAGS are named.
+    def rt_edit_fib_(edit_file_):
+        with open(rt_g1f_) as g_:
+            d_ = json.load(g_)
+        edit_file_(d_)
+        q_ = os.path.join(work, "rt-fibedit.json")
+        with open(q_, "w") as g_:
+            json.dump(d_, g_)
+        return rt_section_(gen.program_html(rt_res_["programs"][0], rt_res_, gen.load_bench([q_]), ubs, {}, gen.REPO_URL),
+                           "bench-measured")
+    rt_miss_ = rt_edit_fib_(lambda d_: (d_["workloads"]["fib"].pop("build_id"), d_["workloads"]["fib"].pop("args"),
+                                        d_["protocol"]["inputs"]["repo"].pop("scripts/tracker/classics/fib.c")))
+    rt_samp_ = rt_edit_fib_(lambda d_: (d_["workloads"]["fib"]["runtime"].update(samples=[0.4] * 4),
+                                        d_["workloads"]["fib"].update(check="recorded"),
+                                        d_.update(cflags=d_["cflags"] + ["-I/x/compat"])))
+    check("generate: missing evidence is named as missing; the median's run count is the recorded samples'; a "
+          "recorded expected value is not called checked; CFLAGS include paths are named",
+          "gcc -O1: it records no build id" in rt_miss_ and "gcc -O1: it records no arguments" in rt_miss_
+          and "gcc -O1: it records no fingerprint of scripts/tracker/classics/fib.c" in rt_miss_
+          and "None" not in rt_miss_ and "differs from" not in rt_miss_
+          and "the median of 4 timed runs (its recorded samples; it records reps 5" in rt_samp_
+          and "recorded into bench/expected.tsv from this run, not checked against it" in rt_samp_
+          and "-I/x/compat) add include directories" in rt_samp_ and "are the ones measured" not in rt_samp_
+          and "the median of 5 timed runs (its recorded samples)" in rt_bsec_["fib"])
+    # A fingerprint that differs from an unchecked checkout's is not said
+    # to differ from the revision's.
+    rt_fibd_ = rt_section_(gen.program_html(rt_fibu_, dict(rt_res2_, verified=rt_unv_(rt_res_["verified"])),
+                                            gen.load_bench(benchfiles + leanfiles), ubs, {}, gen.REPO_URL), "bench-measured")
+    check("generate: a fingerprint that differs from an unchecked checkout's is not said to be the revision's",
+          "differs from the collection checkout" in rt_fibd_ and "(the revision" not in rt_fibd_
+          and "(the revision" in rt_fib2_)
+    # Every declared generation input is in the build: Linux's three and the
+    # Lean rows' source and repository inputs.
+    rt_gi_ = {n_: [x_.get("path") or x_.get("repo") for x_ in collect.Program(toml_rows_[n_], br, rt_cache_).describe()["gen_inputs"]]
+              for n_ in toml_rows_ if toml_rows_[n_].get("gen_inputs") or toml_rows_[n_].get("gen_repo_inputs")}
+    check("collect: every declared generation input is in the published build",
+          all(len(rt_gi_[n_]) == len(toml_rows_[n_].get("gen_inputs", [])) + len(toml_rows_[n_].get("gen_repo_inputs", []))
+                  for n_ in rt_gi_)
+          and rt_gi_["linux-lib"] == ["lib/gen_crc32table.c", "lib/crc32defs.h", "include/linux/crc32poly.h"]
+          and all(rt_gi_[n_][-2:] == ["lean-toolchain", "tests/MANIFEST"] for n_ in ("lean-binarytrees", "lean-deriv", "lean-rbmap")))
     # A row's literal arguments are published as given; only a host path
     # the collection made is redacted; a generation step's ROOT is its row's.
-    rt_lit_ = collect.Program(dict(toml_rows_["wc"], args=["https://example.org/a", "-DX=/opt/y"],
-                                   defs=["-DURL=\"http://h/p\""]), br, rt_cache_).describe()
+    rt_litp_ = collect.Program(dict(toml_rows_["wc"], args=["https://example.org/a", "-DX=/opt/y"],
+                                    defs=["-DURL=\"http://h/p\"", '-DDATA="/home/alice/data"']), br, rt_cache_)
+    rt_litp_.libs += ["/usr/lib/gcc/x86_64-linux/11/libgcc.a"]
+    rt_lit_ = rt_litp_.describe()
     rt_lnx_ = rt_res_["programs"][3]["build"]
     check("collect: literal arguments and defines are published as given, an absolute path operand by its "
           "display path; a generation step's ROOT is recorded",
-          rt_lit_["args"] == ["https://example.org/a", "-DX=y"] and rt_lit_["defs"] == ['-DURL="http://h/p"']
+          rt_lit_["args"] == ["https://example.org/a", "-DX=y"] and rt_lit_["defs"] == ['-DURL="http://h/p"', '-DDATA="data"']
+          and rt_lit_["libs"][-1] == "libgcc.a"
           and rt_lnx_.get("gen_root") == {"record": "linux-lib", "path": ""}
           and "(ROOT: " in lnx_sec_)
     check("collect: a negative --run-reps is refused",
