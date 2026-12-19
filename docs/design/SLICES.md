@@ -540,7 +540,9 @@ expression is required: in an enumeration constant
 integer object it is refused by lean-cc's token scan of the initialiser
 (which admits there as identifiers only enumeration constants,
 typedef names of integer types other than `_Bool` or an enumerated
-type, tags and `offsetof` members), before the intake. An operand that is not
+type, tags and `offsetof` members, outside the operand of `sizeof` or an
+alignof, which it skips; a `_Generic` controlling expression is not
+skipped), before the intake. An operand that is not
 evaluated (of `sizeof`, or a `_Generic` controlling expression) is
 accepted (`sizeof(__builtin_clz(0))`, tests/intake/accept/builtins.c),
 unless it contains a `%`: the driver refuses a `%` or `%=` whose node

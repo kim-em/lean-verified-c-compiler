@@ -4365,14 +4365,14 @@ for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
          'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);|3:16' \
          'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };|3:26' \
          'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }|2:70' \
+         'ri-pragma|enum { I = 5 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
          'ri-agg-null|struct { int x; } s = { (int)((char *)0 + 5) };|1:38' \
          'ri-agg-and|extern int missing;\nstruct { int x; } s[2] = { [1] = { .x = 0 && &missing } };|2:47' \
          'ri-agg-obj|int x;\nstruct S { unsigned long n; } s = { (unsigned long)&x };|2:53'; do
   n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
   printf "$body\\nint main(void) { return 0; }\\n" > "$out/$n.c"
   if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.bool-init)"
-  else grep -q "^lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer" "$out/s1.err" \
-    && grep -qF "[driver.bool-init]" "$out/s1.err" \
+  else grep -q "^lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer.* \\[driver\\.bool-init\\]$" "$out/s1.err" \
     && pass "intake: $n.c refused at $at (driver.bool-init)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
 done
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by

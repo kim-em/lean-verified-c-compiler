@@ -1325,7 +1325,7 @@ such as an enumeration constant or a case label. lean-c-frontend folds
 them the same way, and the intake sees only the folded constant
 (`tests/intake/accept/builtin-const.c`). In the static initialiser of an
 integer object one is still refused, before the intake, by lean-cc's scan
-of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool` or an enumerated type, tags and `offsetof` members (milestone 12's RC-1). Operands that are
+of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool` or an enumerated type, tags and `offsetof` members (milestone 12's RC-1), outside a `sizeof` or alignof operand, which it skips (a `_Generic` controlling expression is scanned). Operands that are
 not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 `sizeof(int)`, since `sizeof` does not evaluate its operand (C17
 6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
@@ -13274,17 +13274,26 @@ converts to `_Bool`: issue #62), no typedef name declared with one,
 directly or through such a name (`BoolInit.boolTypedefs`), no
 identifier but an enumeration constant, a file-scope typedef name of an
 integer type other than `_Bool` or an enumerated type (the unit
-declaring neither name as an object, function, parameter, automatic
-object or file-scope typedef name of another type, and naming it in no
-`typedef` declaration at block scope or that may name `_Bool`, members
-and parameters included: `BoolInit.intNames`), a tag or a member
-designator of `__builtin_offsetof` (with no index: the frontend does
-not check an index against its bound), and nothing that forms a pointer
-(a pointer declarator, a `*` followed by `)`, `*`, `[`, `,`, a
-qualifier or an attribute; a string literal but as a whole element; a
-compound literal or a brace after `(`; `nullptr`; `->`), outside the operand of
+declaring neither name as an object, function, parameter or automatic
+object of a function definition or file-scope typedef name of another
+type, naming it in no `typedef` declaration at block scope or that may
+name `_Bool`, from the `typedef` keyword on, members and parameters
+included, and in no `_Generic(...)` or `__builtin_constant_p(...)`,
+whose rolled-back and reordered declarations the pinned frontend can
+bind a later use to wrongly, issue #837; and no constant of an
+enumeration whose constants have the enumerated type: `BoolInit.intNames`),
+a tag or a member designator of `__builtin_offsetof` (with no index:
+the frontend does not check an index against its bound; and no
+`sizeof`, alignof, `_Generic` or nested `__builtin_offsetof` in its type
+name, where the operand exception below does not apply), and nothing
+that forms a pointer (a pointer declarator, a `*` followed by `)`, `*`,
+`[`, `,`, a qualifier or an attribute; a string literal but as a whole
+element or as an operand of a comma operator; a compound literal or a
+brace after `(`; `nullptr`; `->`; unary `&&`, a label's address; the
+pragmas the parser lifts out taken out first), outside the operand of
 `sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
-evaluated (a conservative token scan: a parenthesised operand, or a
+evaluated (C17 6.5.3.4p2, a variable length array's `sizeof` aside,
+which the frontend's profile refuses first; a conservative token scan: a parenthesised operand, or a
 unary one of primary expressions and postfix operators, is skipped, and
 anything else, such as `__alignof__ __extension__ g`, is scanned) (also `sizeof _Generic(...)`; so `unsigned long n =
 alignof(typeof(true));` passes in C23, issue #54); the identifier and
@@ -13295,7 +13304,7 @@ undefined name in `0 && &missing` (6.9p5; milestone 12's RC-1, Codex
 round 1 on PR #795, issue #807). These refuse defined initialisers too:
 `_Bool f = a;`, `_Bool b = (_Bool)1;`, `_Bool c = E;` with an
 enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
-*)0` and `(unsigned char)(void *)256`;
+*)0` and `(unsigned char)(void *)1`;
 and a structure or union's none of these `_Bool` and `typeof`
 keywords (any spelling above) and no typedef name declared with one,
 and each of its members of integer type, the element of the
