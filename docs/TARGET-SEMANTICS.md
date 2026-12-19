@@ -987,8 +987,9 @@ one C event (`AbiMatch`):
   `rsp + 8` (`Abi.inWitness`), and the arguments where
   the psABI puts them, as for `callOut`: in the INTEGER and SSE argument
   registers, and an argument that does not fit in its class's registers
-  in a stack slot above the return address, which must lie in the free
-  stack below `top` (`ArgsInAt`; an argument in a stack slot the
+  in a stack slot above the return address, which must lie in the
+  geometric stack window below `top` (`ArgsInAt`, which does not consult
+  the live recorded allocations; an argument in a stack slot the
   environment could not pass is `AbiVal.unread`; registers are always
   readable), or `callInUncovered pc ops`;
 - `envStep`, `exit` and `abort` carry the same operations and status;
@@ -1170,10 +1171,11 @@ listed operations in order, then unlisted changes again:
   library allocates is storage the program may write, C17 7.22.3p1, so
   `malloc` never returns `.rodata`; test `OpenTests.alloc_not_readOnly`),
   and records `[a, a + n)`; `free a` ends the first recorded
-  allocation at `a`, removing its record, so that its bytes have the
-  permissions of a byte outside every live allocation (`Private`, which
-  a later unlisted change may unmap, or `FreeStack`, which it may change
-  but leaves mapped); `output fd v` and `input fd v` (the
+  allocation at `a`, removing that record; the later unlisted changes
+  classify each of its bytes by the resulting heap, the image and the
+  current bound: `Private` (which may change and be unmapped),
+  `FreeStack` (which may change but stays mapped or unmapped as it was),
+  or neither and so kept (a stack byte above the bound, for one); `output fd v` and `input fd v` (the
   observable I/O, C11 5.1.2.3p6) touch no memory: they put the bytes the
   process writes and reads into the trace, where the source's contracts
   constrain them. Writes to read-only data are not

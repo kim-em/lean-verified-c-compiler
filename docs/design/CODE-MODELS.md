@@ -1223,7 +1223,7 @@ names another, and that PR may refine, merge or replace them.
   (since stack arguments, `Open.envBound`: the environment may change
   at most 128 bytes above the return slot, ending before the stack top, where our suspended frame keeps
   only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
-  free stack for a callback's return slot still ends at its `rsp + 8`, the end of its return slot, as `Open.bound` takes it
+  free stack for a callback's return slot still ends at the pending call out's saved `rsp + 8`, the end of that call's return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the
   outgoing return slot stays free stack: the host callee may pop it and
   reuse it for a callback's return address, an ordinary call and not
@@ -1264,7 +1264,9 @@ names another, and that PR may refine, merge or replace them.
   outside the live recorded allocations (`Open.FreeStack`), so an
   announced stack buffer keeps its bytes but for listed writes, as the
   draft above asks. The footprint still reserves the whole stack, so no
-  announcement can meet it yet; PR C2 makes it the environment's.
+  announcement can meet it yet; PR C2 permits announcements in the
+  caller-owned ranges, under the state-dependent check (a suspended
+  frame of ours stays the units' and cannot be announced).
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from

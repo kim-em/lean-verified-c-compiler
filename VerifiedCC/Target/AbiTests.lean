@@ -644,6 +644,13 @@ theorem not_abiMatch_callIn_lo :
       (.callIn 0x2000 (md 5 0 0 0x1000) 0 0x1008 []) := by
   rintro ⟨-, -, -, h, -⟩; cases h
 
+/-- ... nor with the two low ends the other way round: the source's
+below the machine's. -/
+theorem not_abiMatch_callIn_lo_below :
+    ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] [] 0 (inWitness (md 5 0 0 0x1000)))
+      (.callIn 0x2000 (md 5 0 0 0x1000) 0x100 0x1008 []) := by
+  rintro ⟨-, -, -, h, -⟩; cases h
+
 /-- ... and with the machine's bottom it matches. -/
 theorem abiMatch_callIn_lo :
     AbiMatch X (.callIn 0x2000 [.mk 64 5] [] 0x100 (inWitness (md 5 0 0 0x1000)))

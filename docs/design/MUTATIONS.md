@@ -1362,7 +1362,7 @@ hunks of `open-exit-toplevel` and `open-boot-name` follow the new text). The spa
 | `open-scribble-none` | Target/X64/Open | Scribble: private bytes may not change unlisted | OpenTests `scribble_changes_private` |
 | `open-exit-toplevel` | Target/X64/Open | Step.exit: only with nothing pending | OpenTests `exit_pending` |
 | `open-idle-any` | Target/X64/Open | Step.envIdle: also with nothing pending | OpenTests `idle_needs_pending` |
-| `open-boot-name` | Target/X64/Open | CStep.boot: the startup call's event is at address 0, not `main`'s | OpenTests `boot_calls_main` |
+| `open-boot-name` | Target/X64/Open | CStep.boot: the startup call's event is at address 0, not `main`'s | OpenTests `boot_of_open` (#645 PR C1; was `boot_calls_main`) |
 | `open-mainret` | Target/X64/Open | CStep.mainRet: the return of `main` is not a call of `exit` | OpenTests `mainRet_exits` |
 | `open-exit-returns` | Target/X64/Open | CStep.step: a call of `exit` may return | OpenTests `exit_never_returns` |
 | `open-foreign-code` | Target/X64/Open | image: every text piece is foreign code | OpenTests `fixture_open_image` |
@@ -7544,3 +7544,18 @@ hosted runner, never on the merge path). `names1-init`'s hunk follows
 |---|---|---|---|---|
 | `names-lit-any` | Frontend/Names | isLit: every initialiser symbol is taken as a literal's, so none is checked | tests/lean/IntakeTests `names_init_lit` | the `#guard` on `int y __asm__(".str.0"); int *p = &y;`; not measured |
 | `names-lit-none` | Frontend/Names | names: the unit's literals' symbols in initialisers are checked, so `.str.N` is refused | tests/lean/IntakeTests `names_init_lit` | the `#guard`s calling `Names.check` on `const char *s = "hi";` and on a table and an offset, tests/intake/accept/string-static-init.c; not measured |
+
+## The call in's stack bottom and the heap-aware free stack (#645 PR C1)
+
+Registered and run once on the PR (all killed by their named test).
+`open-scribble-none` keeps the `¬ FreeStack` antecedent, and
+`open-boot-name` moved to `boot_of_open`, a positive lifting of an open
+startup step at `main`'s address.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `open-callin-lo` | Target/X64/Open | Step.callIn: the event's stack bottom is 0, not `I.base.stackLo` | Target/OpenTests `callIn_lo` | not measured |
+| `open-freestack-heap` | Target/X64/Open | FreeStack: a live allocation in the stack is free stack | Target/OpenTests `scribble_keeps_heap` | Target/OpenTests `scribble_changes_free_stack`; not measured |
+| `open-envmem-heap-before` | Target/X64/Open | EnvMem: the first Scribble sees the heap after the operations | Target/OpenTests `envMem_read_before_free` | not measured |
+| `open-envmem-heap-after` | Target/X64/Open | EnvMem: the final Scribble sees the heap before the operations | Target/OpenTests `envMem_alloc_write_keeps` | Target/OpenTests `envMem_free_then_change`; not measured |
+| `m50-callin-lo` | Target/X64/Abi | AbiMatch: a call in's stack bottom need not be the machine's | Target/AbiTests `not_abiMatch_callIn_lo` | Target/AbiTests `not_abiMatch_callIn_lo_below`; not measured |

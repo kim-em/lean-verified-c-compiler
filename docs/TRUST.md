@@ -1468,10 +1468,11 @@ assumes of the other code in the process:
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
-  bytes; freeing one removes its record, and its bytes then have the
-  permissions of a byte outside every live allocation: private
-  (`Open.Private`) or free stack (`Open.FreeStack`), as their address
-  places them. Its observable I/O
+  bytes; freeing one removes the first record at its address, and the
+  later unlisted changes classify each of its bytes by the resulting heap,
+  the image and the current bound: private (`Open.Private`), free stack
+  (`Open.FreeStack`), or neither and so kept (a stack byte above the
+  bound, for one). Its observable I/O
   (`EnvOp.output`, `EnvOp.input`) is listed too, and touches no memory:
   the bytes the process writes to and reads from files are in the trace,
   where the source's contracts constrain them. The target does not check

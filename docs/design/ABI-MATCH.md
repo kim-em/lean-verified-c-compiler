@@ -71,7 +71,7 @@ inductive Access where
 inductive X64Event where
   | callOut (pc : Nat) (a : ArgState) (top : Nat)  -- our code reaches pc outside our .text; top: the stack's end
   | extRet  (r : RetState) (ops : List EnvOp)      -- the environment returns
-  | callIn  (pc : Nat) (a : ArgState) (lo top : Nat) (ops : List EnvOp)  -- lo: the stack's bottom; top: the free stack's end
+  | callIn  (pc : Nat) (a : ArgState) (lo top : Nat) (ops : List EnvOp)  -- lo: the stack's bottom; top: Open.bound (the return slot's limit; unlisted changes use Open.envBound)
   | retOut  (r : RetState)                         -- control reaches the innermost call in's ra
   | mem     (xchg : Bool) (accs : List Access)     -- the data accesses of one instruction of ours, in order;
                                                    -- xchg: the instruction is an xchg with a memory operand (§7)
@@ -179,7 +179,8 @@ holds the return address and the second is empty.
   as it matches `retOut` (below).
 - `callIn`: the environment transfers to any `pc ∈ ourText`, with a return
   address satisfying `ForeignRet`. It is labelled `.callIn pc d' I.base.stackLo (bound I ctl) ops`.
-  `bound I ctl` is the end of the free stack, where a callback's return
+  `bound I ctl` is the end of the geometric stack window (not checked
+  against the live recorded allocations), where a callback's return
   slot must lie: our pending frames, if any, lie above it. The event
   carries it so that `ArgsInAt` reads a callback's stack arguments only
   from the free stack. The stack memory the environment may change

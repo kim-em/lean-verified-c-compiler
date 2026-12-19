@@ -206,8 +206,9 @@ def ArgsAt (vs : List AbiVal) (d : MachineData) (top : Nat) : Prop :=
 
 /-- A stack argument the environment may pass, at a call in: its value
 bytes, the type's size from the slot's start (not the slot's padding to
-eight bytes), lie in the free stack, ending at or below `top` (the end
-of the free stack: the end of the pending call's return slot, past
+eight bytes), lie in the geometric stack window, ending at or below
+`top` (not checked against the live recorded allocations; `top` is
+`Open.bound`: the end of the pending call's return slot, past
 which is our suspended caller's frame, or the top of the stack when no
 call is pending, `Open.bound`), and are mapped. A register argument is
 always readable. -/

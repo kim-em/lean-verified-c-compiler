@@ -109,9 +109,10 @@ inductive Event where
   the call is in progress the environment may announce nothing in the
   part of it the call holds (`activeCalls`, `EnvSpec.area`). The linked
   environment's `EnvSpec.imageArea` still covers the whole modelled
-  stack (`Open.footprint`), so a caller may announce no stack byte yet,
-  and these rules refuse nothing more for an execution the ABI relation
-  matches. Contracts never see the witness (`Event.erase`). -/
+  stack (`Open.footprint`), so a caller may announce no stack byte yet
+  (an `EnvOp.alloc` there is refused, `EnvOps.alloc`), and these rules
+  refuse nothing more for an execution the ABI relation matches.
+  Contracts never see the witness (`Event.erase`). -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
   /-- A function the environment called returns, with the memory `mem`
   at the return (`Mem.SnapOK`: every byte of a live object shared with
