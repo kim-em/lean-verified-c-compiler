@@ -1459,12 +1459,18 @@ exception or keeps the old interception rule alive.
   Those builds use no `-Bsymbolic-functions`, and taking `&f` of an
   external function there (a callback, `qsort`'s comparison) stays
   accepted. A test checks that a default-PIE compile of `&f` is
-  accepted (the coordinator, on round 9). That test needs function
-  pointers in the intake, which today refuses a function-pointer type
-  whatever the code model (#187 changed only the code-model selection).
-  It lands with that intake change. It passes a real callback, `&f` to
-  an `int apply(int (*g)(int), int x)` of the same program, on the
-  host's PIE-default path. Not `qsort`, whose `void *` and `const void
+  accepted (the coordinator, on round 9). The refusal and its tests
+  landed with function pointers in the intake (fn-ptr F3a;
+  `Driver.FnAddr`, `[driver.fn-addr-pic]`; tests/run.sh, *shared*): `=
+  f` in an initialiser, an assignment, a static initialiser naming `f`
+  and a function only declared in the unit are each refused under
+  `-fPIC -c`, and under `-fpic -shared`, while a direct call and a
+  `static` function's address are accepted, and a default-PIE build of
+  `int (*f)(int) = inc;` is linked and run. `&f` and `return f;` the
+  slice refuses whatever the code model until fn-ptr F3b, which adds
+  function-pointer parameters and results; the default-PIE test then
+  also passes a real callback, `&f` to an `int apply(int (*g)(int), int
+  x)` of the same program. Not `qsort`, whose `void *` and `const void
   *` parameters the slice refuses (`Slice.checkFunType`) independently
   of function pointers. The `-shared` link also
   requires every included recorded unit to be a PIC one, by its record's
@@ -1671,8 +1677,10 @@ exception or keeps the old interception rule alive.
   address, so it does not recover our `f` from that pointer. Calling it
   enters the PLT stub, environment code, which jumps to `f` keeping our
   return address: the tail-jump case, outside the guarantee by its
-  premise. The first slice has no function-pointer parameters, so the
-  case does not arise. The slice that admits them, or the GOT slice,
+  premise. The slice has no function-pointer parameters until fn-ptr F3b, so
+  the case does not arise through one (through a function pointer the
+  consumer stores in an object the library shares, it can: that call has
+  no block and is `c17-151` in docs/C-SEMANTICS.md, not yet kept out). The slice that admits them, or the GOT slice,
   must account for incoming canonical addresses, not only addresses
   formed in the library.
 

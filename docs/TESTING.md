@@ -171,7 +171,8 @@ return type), one-dimensional `int` arrays (global and local, with
 initialisers), functions (up to eight parameters), `if`/`else`, `while`,
 `return`, globals (`static` and external, initialised or not, and global
 pointers initialised with addresses), and direct calls of named
-functions, including external ones. There is no function pointer, no
+functions, including external ones. There is no function pointer (the
+`+fnptr` feature below adds them), no
 other type, no
 cast, no pointer subtraction, no string, character or floating literal,
 and no varargs (the program defines no variadic function and calls
@@ -198,8 +199,8 @@ with up to eight arguments, some on the stack, which are outside the first
 slice's parameter bound (`Bounds`, `[bounds.params]`): it was on by
 default until generator version 3, when lean-cc began compiling C. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
-`dt_apply`), which are outside the slice; it is kept for later
-slices, and both slice checks reject its output (the lexical fallback
+`dt_apply`), whose function-pointer parameters are outside the slice
+until fn-ptr F3b; it is kept for that slice, and both slice checks reject its output (the lexical fallback
 checks the first slice whatever features were generated). The opt-in
 feature `+loops` adds `do`-`while` and `for` loops (with and without a
 step, and `for (;;)` left by `break`) and guarded `break` and `continue`
@@ -724,9 +725,9 @@ only if it was derived from a third-party program.
   - writes through its value pointers;
   - calls back into the other unit: it calls each of its callbacks,
     named functions `cb_K_I` with up to 9 `int` parameters defined in
-    `caller.c`, with known arguments, and checks the result. The first
-    slice has no function pointers, so these are direct calls of
-    external functions, across the two units.
+    `caller.c`, with known arguments, and checks the result. The
+    slice has no function-pointer parameters until fn-ptr F3b, so these
+    are direct calls of external functions, across the two units.
 
   `callee_0` always has stack arguments, a value pointer on the stack,
   and a callback that itself takes stack arguments.

@@ -266,6 +266,21 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
 
+**Refused: the address of a function with external linkage in a PIC
+compile** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-pic]`;
+docs/design/CODE-MODELS.md §10). Under `-fpic` or `-fPIC` (and so in a
+`-shared` link of C sources), a unit that forms the address of a
+function with external linkage, defined in it or only declared, is
+refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
+{inc};`. A `-shared` library binds its references to its exports
+locally (`-Bsymbolic-functions`), so a non-PIE consumer's canonical PLT
+address of the same function could compare unequal to it (C17 6.5.9p6).
+A direct call `inc(0)` and a `static` function's address are accepted,
+and so is every PIE (the default) or non-PIC compile. It is a driver
+refusal, not one of the compiler Theorem 1 covers, which accepts the
+unit under every code model. The fix is the GOT slice (`pic`), which
+reaches exports through the GOT.
+
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
 `__attribute__((visibility(...)))` or C23 `[[gnu::visibility(...)]]`)
