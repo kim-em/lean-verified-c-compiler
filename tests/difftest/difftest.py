@@ -183,38 +183,67 @@ def defines_main(obj):
     return any(ln.split()[:1] == ["main"] for ln in out.decode(errors="replace").splitlines()), None
 
 
+SECTION_ROW = re.compile(r"^\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+[0-9a-f]+\s+[0-9a-f]+\s+([0-9a-f]+)\s+([0-9a-f]+)\s")
+
+
 def global_defs(obj):
     """(defs, None), defs the external symbols an object defines: name ->
-    (kind, binding, size), from readelf's symbol table. kind is FUNC,
-    OBJECT, ... ; the size is kept for data objects only (a function's
-    byte size, and any symbol's section, are the compiler's choice). Or
-    (None, why) if readelf fails, why with its status and diagnostic: a
-    nonzero status, an error it reports while still exiting 0 (GNU
-    readelf does, for a symbol table that extends past the end of the
-    file), read in the C locale, or a symbol whose name it could not read
-    (`<corrupt>`, which it prints silently, for a name past the string
-    table), or no .symtab symbol table, or one with no entries (not even
-    the null entry every one has)."""
-    st, out, err = harness.run(["readelf", "-s", "-W", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
-    if st != 0 or re.search(rb"(?m)^readelf: Error: ", err):
-        return None, f"readelf failed (status {st}): " + harness.decode(err, 600)
-    # (A relocatable object gcc or an assembler writes has a .symtab, which
-    # always has its reserved null entry: none listed, or one listed with
-    # no entries, is a damaged table (its type or size overwritten, say),
-    # which readelf passes over silently, never an object defining nothing.)
-    tab = re.search(r"(?m)^Symbol table '\.symtab' contains (\d+) entr(?:y|ies)", out.decode(errors="replace"))
+    (kind, binding, size), from readelf's section headers and symbol
+    table, read in the C locale. kind is FUNC, OBJECT, ... ; the size is
+    kept for data objects only (a function's byte size, and any symbol's
+    section, are the compiler's choice). An object with no symbol table
+    and no section named .symtab has no symbols at all (as GNU as writes
+    a unit that only declares, say): it defines nothing. Or (None, why),
+    why with readelf's status and diagnostic, if readelf fails: a nonzero
+    status, or an error or a warning it reports while still exiting 0
+    (GNU readelf does, for a symbol table that extends past the end of
+    the file, or a local symbol past the table's sh_info); or if the
+    table is damaged in a way readelf passes over silently: a section
+    named .symtab that is not a symbol table, a table whose size is not a
+    whole number of 24-byte entries, or one with no entries (not even the
+    null entry every one has); a symbol whose name readelf could not read
+    (`<corrupt>`, for a name past the string table), a defined external
+    symbol with no name, or one in a section readelf calls a bad index.
+    (The reference's object, the pinned gcc's, is trusted not to be
+    damaged on purpose; these checks are for the compiler under test's.)"""
+    st, out, err = harness.run(["readelf", "-S", "-s", "-W", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
+    bad = re.search(rb"(?m)^readelf: (Error|Warning): .*", err)
+    if st != 0 or bad:
+        # (The error itself first: other lines before it may fill the excerpt.)
+        return None, f"readelf failed (status {st}): " + (harness.decode(bad.group(0), 300) + "; " if bad else "") \
+            + harness.decode(err, 600)
+    text = out.decode(errors="replace")
+    secs = [m.groups() for m in map(SECTION_ROW.match, text.splitlines()) if m]
+    tabs = [x for x in secs if x[1] == "SYMTAB"]
+    named = [x for x in secs if x[0] == ".symtab"]
+    if not tabs:
+        if named:
+            return None, f"readelf found no .symtab symbol table (a .symtab section of type {named[0][1]})"
+        return {}, None
+    if len(tabs) != 1 or tabs[0][0] != ".symtab":
+        return None, "readelf found other symbol tables than one .symtab: " + ", ".join(x[0] for x in tabs)
+    size, es = int(tabs[0][2], 16), int(tabs[0][3], 16)
+    if es != 24 or size % es:
+        return None, f"the .symtab's size ({size} bytes) is not a whole number of {es}-byte entries"
+    tab = re.search(r"(?m)^Symbol table '\.symtab' contains (\d+) entr(?:y|ies)", text)
     if not tab:
         return None, "readelf found no .symtab symbol table"
     if tab.group(1) == "0":
         return None, f"readelf found an empty symbol table, which has no null entry: {tab.group(0)}"
     defs = {}
-    for ln in out.decode(errors="replace").splitlines():
+    for ln in text.splitlines():
         f = ln.split()
-        if len(f) >= 8 and f[0].endswith(":") and f[7] == "<corrupt>":
+        if not (len(f) >= 7 and f[0].endswith(":") and f[0][:-1].isdigit()):
+            continue
+        if "bad section index" in ln:
+            return None, f"readelf found a symbol in a bad section: {ln.strip()}"
+        if len(f) >= 8 and f[7] == "<corrupt>":
             return None, f"readelf could not read a symbol's name: {ln.strip()}"
         # Num: Value Size Type Bind Vis Ndx Name
-        if len(f) < 8 or not f[0].endswith(":") or f[4] not in ("GLOBAL", "WEAK") or f[6] == "UND":
+        if f[4] not in ("GLOBAL", "WEAK") or f[6] == "UND":
             continue
+        if len(f) < 8:
+            return None, f"readelf found a defined external symbol with no name: {ln.strip()}"
         kind = f[3]
         size = int(f[2], 0) if kind == "OBJECT" else None
         defs[f[7]] = (kind, f[4], size)
@@ -234,13 +263,15 @@ def global_defs(obj):
 # process killed by a signal (bash's padded job report, or the signal's
 # name alone on its line); lean-cc's report of a failed host tool; and
 # the preprocessor failures' codes, ending a diagnostic, located or the
-# frontend's unlocated one (`lean-cfront: error: `). A driver's name has
-# no colon, and a location's file name holds no ": ", so that the text
-# of a located diagnostic (an #error's, say) is never taken for a
-# location or a driver's. (Matched by crash_in, on the text without its
-# terminal styling and its source excerpts.)
+# frontend's unlocated one (`lean-cfront: error: `), never an #error's or
+# #warning's text. A driver's name has no colon, and a location's file
+# name holds no ": ", so that the text of a located diagnostic is never
+# taken for a location or a driver's. (Matched by crash_line, line by
+# line, on the text without its terminal styling and its source
+# excerpts, and never on a located source diagnostic, SOURCE_DIAG, unless
+# it ends in one of the frontend's failure codes.)
 SIGNAL_NAMES = (r"(Segmentation fault|Bus error|Killed|Aborted|Illegal instruction|Terminated"
-                r"|Floating point exception|Trace/breakpoint trap)")
+                r"|Floating point exception|Trace/breakpoint trap|Hangup|Alarm clock|User defined signal [12])")
 LOC = r"(?:[^:\n]|:(?! ))*?:\d+(?::\d+)?: "
 CRASH_LINE = re.compile(
     r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: |INTERNAL PANIC: |PANIC: "
@@ -254,14 +285,21 @@ CRASH_LINE = re.compile(
     r"|^(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?[ \t]*$"
     r"|^lean-cc: '[^']+' failed with exit status \d+$"
     r"|^lean-cc: (\S.*?: )?(the frontend's preprocessor probe failed: |the host gcc failed to answer )"
-    r"|^(" + LOC + r"|lean-cfront: )(error|fatal error): .*\[(cpp\.(failed|probe|target|compiler|dialect"
-    r"|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]$",
+    r"|^(" + LOC + r"|lean-cfront: )(error|fatal error): (?!#error |#warning ).*\[(cpp\.(failed|probe|target"
+    r"|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]$",
     re.M)
+# The first location of a line (a file name, whatever it holds, then
+# `:LINE: ` or `:LINE:COL: `, the first such on the line), and a located
+# source diagnostic: its severity right after it.
+FIRST_LOC = r"(?:(?!:\d+(?::\d+)?: ).)*?:\d+(?::\d+)?: "
+SOURCE_DIAG = re.compile(r"^" + FIRST_LOC + r"(error|fatal error|warning|note): ")
 # Terminal styling (SGR and erase-line sequences, as gcc's and clang's
-# -fdiagnostics-color print them), and a source excerpt's lines (gcc's
-# `  12 | text` and `     |   ^~~`), which quote the source, not a tool.
+# -fdiagnostics-color print them), and a source excerpt's lines, which
+# quote the source, not a tool: gcc's (`  12 | text`, `     |   ^~~`) and
+# clang's (the line as it is, then a caret line).
 STYLING = re.compile(r"\x1b\[[0-9;]*[mK]")
-EXCERPT = re.compile(r"(?m)^ *\d* *\|.*$")
+EXCERPT = re.compile(r"^ *\d* *\|")
+CARET = re.compile(r"^[ \t~]*\^[~^ \t]*$")
 
 
 def plain(text):
@@ -269,16 +307,46 @@ def plain(text):
     return STYLING.sub("", text)
 
 
+def tool_lines(text):
+    """TEXT's lines without its styling and its source excerpts."""
+    lines, out, i = plain(text).split("\n"), [], 0
+    while i < len(lines):
+        if i + 1 < len(lines) and CARET.match(lines[i + 1]) and not EXCERPT.match(lines[i]):
+            i += 2  # clang's excerpt and its caret line
+        elif EXCERPT.match(lines[i]) or CARET.match(lines[i]):
+            i += 1
+        else:
+            out.append(lines[i])
+            i += 1
+    return out
+
+
+FRONTEND_CODE = re.compile(r": (error|fatal error): (?!#error |#warning ).*\[(cpp\.[a-z.-]+|internal\.[a-z0-9.-]+)\]$")
+
+
+def crash_line(text):
+    """The first line of TEXT (a tool's standard error) that is a
+    CRASH_LINE, or None: its styling and source excerpts set aside, and a
+    located source diagnostic (SOURCE_DIAG, whatever its file name holds:
+    `#line 1 "PANIC: x.c"` may name one so) taken for one unless it ends
+    in one of the frontend's failure codes."""
+    for l in tool_lines(text):
+        if SOURCE_DIAG.match(l) and not FRONTEND_CODE.search(l):
+            continue
+        if CRASH_LINE.match(l):
+            return l[:600]
+    return None
+
+
 def crash_in(text):
-    """Does TEXT (a tool's standard error) hold a CRASH_LINE, its styling
-    and source excerpts set aside?"""
-    return bool(CRASH_LINE.search(EXCERPT.sub("", plain(text))))
+    return crash_line(text) is not None
 
 
-# A compiler's rejection of a source file: `file:line:col: error: ` or
-# `fatal error: ` (a missing header, say), or the same without the
-# column (gcc's with -fno-show-column, which --cc may pass).
-CUT_DIAG = re.compile(r"^.+?:\d+(:\d+)?: (fatal )?error: ", re.M)
+# A compiler's rejection of a source file: at the line's first location,
+# `error: ` or `fatal error: ` (a missing header, say), with or without
+# the column (gcc's -fno-show-column, which --cc may pass); never a
+# warning's text, nor a source excerpt (tool_lines).
+CUT_DIAG = re.compile(r"^" + FIRST_LOC + r"(fatal )?error: ")
 # lean-cc's refusal, as `-c` only prints it, of a hidden library name
 # (Driver/CUnit.lean's hiddenLibraryRefusal, for the input PATH and the
 # name N): `lean-cc: PATH: N` HIDDEN_LIB_BEFORE `outside the verified
@@ -327,7 +395,7 @@ def cut_refused(st, err, src):
     # -fdiagnostics-color=always.)
     text = plain(err.decode(errors="replace") if isinstance(err, bytes) else err)
     return (st == harness.REFUSAL_EXIT and not harness.driver_failed(text, src) and not crash_in(text)
-            and (bool(CUT_DIAG.search(text)) or compile_refusal(st, text, src)))
+            and (any(CUT_DIAG.match(l) for l in tool_lines(text)) or compile_refusal(st, text, src)))
 
 
 def object_problem(obj, want):
@@ -455,7 +523,9 @@ def classify(src, cfg, work, want=None, oracle=None):
     # The compiler under test first: when reducing a disagreement, most
     # candidates either break it or compile, and these steps are cheap.
     cut_o = os.path.join(work, "cut.o")
-    st, _, err = harness.run(cfg.cut + harness.CODE_MODEL_CC + ["-c", src, "-o", cut_o], timeout=max(120, cfg.timeout))
+    # (In the C locale, as nm and readelf: its diagnostics are parsed.)
+    st, _, err = harness.run(cfg.cut + harness.CODE_MODEL_CC + ["-c", src, "-o", cut_o], timeout=max(120, cfg.timeout),
+                             env=dict(os.environ, LC_ALL="C"))
     # (Whole, for cut_refused: the record keeps it truncated.)
     cut_st, cut_err = st, err
     cut_compiled = st == 0 and os.path.exists(cut_o)
@@ -508,13 +578,17 @@ def classify(src, cfg, work, want=None, oracle=None):
         crashed = (cc and not cut_refused(cut_st, cut_err, src)) or (
             not cc and crash_in(harness.decode(cut_err, 10 ** 9)))
         if crashed:
+            # (The line that shows the crash, if one does, kept apart from
+            # the record's truncated stderr: it may come after the cut.)
+            line = crash_line(harness.decode(cut_err, 10 ** 9))
+            seen = {"cut_crash": line} if line else {}
             if not cc:
                 # (Its output kept too, so that --raw-out shows the crash.)
                 return {"class": "cut-compile-fail", "why": f"compiler under test: status {cut_st}, and its "
-                        "output reports a crash", "ref_symbols": why,
+                        "output reports a crash", "ref_symbols": why, **seen,
                         "cut_compile": {"status": cut_st, "stderr": harness.decode(cut_err)}, **res}
             return {"class": "cut-compile-fail", "why": f"compiler under test: status {cc['status']}",
-                    "ref_symbols": why, **res}
+                    "ref_symbols": why, **seen, **res}
         return {"class": "invalid", "why": "cannot read the reference's object's symbols, so the external "
                 "definitions cannot be compared: " + why, "ref_symbols": why, **res}
     has_main = None

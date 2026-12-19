@@ -311,17 +311,20 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
         *) rm -rf -- "$tmp"; die "$name: don't know how to unpack $f" ;;
       esac
     done
-    if [[ -d "$dir/unpacked" ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1; then
+    # (unpacked's type as seen once, before the comparison: an unlocked
+    # --verify-only may see a writer replace the tree meanwhile.)
+    local ut=missing
+    if [[ -d "$dir/unpacked" ]]; then ut=dir; elif [[ -e "$dir/unpacked" || -L "$dir/unpacked" ]]; then ut=other; fi
+    if [[ "$ut" == dir ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1; then
       rm -rf -- "$tmp"
     elif ((verify_only)); then
-      if [[ -f "$tmp/diff" ]]; then
+      if [[ "$ut" == dir ]]; then
         head -n 5 "$tmp/diff" >&2
         rm -rf -- "$tmp"
         die "$name: unpacked tree differs from its verified archives (run without --verify-only to re-extract)"
       fi
       rm -rf -- "$tmp"
-      [[ -e "$dir/unpacked" || -L "$dir/unpacked" ]] \
-        && die "$name: $dir/unpacked is not a directory (run without --verify-only to extract the tree)"
+      [[ "$ut" == other ]] && die "$name: $dir/unpacked is not a directory (run without --verify-only to extract the tree)"
       die "$name: unpacked tree missing (run without --verify-only to extract it)"
     else
       # (Under the record's lock, below: no other fetch replaces it

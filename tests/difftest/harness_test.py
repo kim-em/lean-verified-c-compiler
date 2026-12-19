@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import sys
 import tempfile
@@ -425,7 +426,10 @@ def run(d):
         "bare-ice": "internal compiler error: Segmentation fault",
         "confused": "x.c:3:1: confused by earlier errors, bailing out",
         "cfront-unlocated": "lean-cfront: error: the preprocessor's output exceeds its limit [cpp.output-limit]",
-        "bash-space": "compiler wrapper.sh: line 1:  1234 Segmentation fault      (core dumped) cc1 x.c"}
+        "bash-space": "compiler wrapper.sh: line 1:  1234 Segmentation fault      (core dumped) cc1 x.c",
+        "bash-hup": "bash: line 1: 1503907 Hangup                  sh -c 'kill -HUP $$'",
+        "bash-alrm": "bash: line 1: 1503945 Alarm clock             sh -c 'kill -ALRM $$'",
+        "bash-usr1": "bash: line 1: 1503978 User defined signal 1   sh -c 'kill -USR1 $$'"}
     real_crash_cuts = {n: script(d, "cut-" + n, err1 + "printf '%s\\n' " + shlex.quote(l) + " >&2; exit 1\n")
                        for n, l in real_crashes.items()}
     # Refusals, not crashes: lean-cc's subset refusal as `-c` prints it
@@ -442,21 +446,47 @@ def run(d):
     bad_c = os.path.join(d, "nocol-bad.c")
     with open(bad_c, "w") as f:
         f.write("int f(void) { return 1 }\n")
-    nocol = script(d, "cut-gcc-nocol", "exec gcc -fno-show-column -c " + shlex.quote(bad_c) + " -o /dev/null\n")
+    # (gcc's fixtures run in the C locale, with gcc's default palette, so
+    # that their own output is as the checks below read it.)
+    gcc_env = "exec env LC_ALL=C GCC_COLORS='error=01;31:warning=01;35:note=01;36:caret=01;32:locus=01:quote=01' "
+    nocol = script(d, "cut-gcc-nocol", gcc_env + "gcc -fno-show-column -c " + shlex.quote(bad_c) + " -o /dev/null\n")
     # More of gcc's own rejections, real: a missing header (a located
     # fatal error), a colored diagnostic (-fdiagnostics-color=always), an
-    # #error whose text quotes an internal compiler error, and a syntax
-    # error whose source excerpt quotes one.
+    # #error whose text quotes an internal compiler error, a syntax error
+    # whose source excerpt quotes one, an #error quoting a frontend
+    # failure code, and diagnostics whose presumed file names (#line)
+    # start like a Lean panic and a shell's report.
     src_of = {"missing-header": '#include "no-such-header-766.h"\nint f(void) { return 1; }\n',
               "ice-in-error": "#error known diagnostic sample.c:12: internal compiler error: example\n",
-              "ice-in-excerpt": 'const char *s = "a.c:3: internal compiler error: x" x;\n'}
+              "ice-in-excerpt": 'const char *s = "a.c:3: internal compiler error: x" x;\n',
+              "error-code": "#error recovered [cpp.failed]\n",
+              "panic-name": '#line 1 "PANIC: syntax.c"\nint x = ;\n',
+              "shell-name": '#line 1 "script: line 4: Killed helpers.c"\nint x = ;\n'}
     gcc_rej = {}
     for n, text in src_of.items():
         with open(os.path.join(d, n + ".c"), "w") as f:
             f.write(text)
-        gcc_rej[n] = script(d, "cut-gcc-" + n, "exec gcc -c " + shlex.quote(os.path.join(d, n + ".c")) + " -o /dev/null\n")
-    gcc_rej["color"] = script(d, "cut-gcc-color", "exec gcc -fdiagnostics-color=always -c " + shlex.quote(bad_c)
+        gcc_rej[n] = script(d, "cut-gcc-" + n, gcc_env + "gcc -c " + shlex.quote(os.path.join(d, n + ".c"))
+                            + " -o /dev/null\n")
+    gcc_rej["color"] = script(d, "cut-gcc-color", gcc_env + "gcc -fdiagnostics-color=always -c " + shlex.quote(bad_c)
                               + " -o /dev/null\n")
+    # clang's excerpt, which quotes the line as it is: a label named PANIC
+    # at the start of a line (unused, an error under -Werror).
+    clang_c = os.path.join(d, "clang-label.c")
+    with open(clang_c, "w") as f:
+        f.write("int f(void) {\nPANIC: return 1;\n}\n")
+    if shutil.which("clang"):
+        gcc_rej["clang-excerpt"] = script(d, "cut-clang-excerpt", "exec env LC_ALL=C clang -Werror=unused-label -c "
+                                          + shlex.quote(clang_c) + " -o /dev/null\n")
+    # A warning's text, or an excerpt, that quotes a located error, then a
+    # failure with no located error of its own: a failure, not a refusal.
+    quoted1 = script(d, "cut-quoted-error", "echo 'x.c:1:2: warning: expected format worker.c:1: error: example' >&2; "
+                     "echo '    1 | worker.c:1: error: example' >&2; echo 'as: error: cannot write the object' >&2; "
+                     "exit 1\n")
+    # gcc in the caller's locale (French, where installed): the compile
+    # whose diagnostics are parsed runs in the C locale.
+    fr_cut = script(d, "cut-gcc-locale", "exec gcc -c " + shlex.quote(bad_c) + " -o /dev/null\n")
+    fr_ok = b"erreur" in harness.run([fr_cut], timeout=120, env=dict(os.environ, LC_ALL="fr_FR.utf8"))[2]
     gcc_rej_out = {n: harness.run([x], timeout=120) for n, x in gcc_rej.items()}
     # lean-cc's hidden-library refusal, which only -c prints, of the input.
     hidden1 = script(d, "cut-hidden-lib", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; prev=$a; done; '
@@ -481,11 +511,22 @@ def run(d):
                    for n, x in (("as", as1), ("uncaught", unc1), ("late", late1), ("signal", sig1),
                                 ("folded-rem", fold1), ("panic-path", panicpath), ("panic-exit0", panic0),
                                 ("aborted-path", abortpath), ("gcc-nocol", nocol), ("hidden-lib", hidden1),
+                                ("quoted-error", quoted1),
                                 *(("gcc-" + n, x) for n, x in gcc_rej.items()), *real_crash_cuts.items())}
         c_panic0 = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0"))
         c_panic0_want = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0-want"),
                                           want="cut-compile-fail")
         nocol_st, _, nocol_err = harness.run([nocol], timeout=120)
+        c_late = difftest.classify(p, cfg_of(late1), os.path.join(d, "w-lib-noref-late-raw"))
+        fr_env = os.environ.get("LC_ALL")
+        os.environ["LC_ALL"] = "fr_FR.utf8"
+        try:
+            c_fr = difftest.classify(p, cfg_of(fr_cut), os.path.join(d, "w-lib-noref-fr"))["class"]
+        finally:
+            if fr_env is None:
+                del os.environ["LC_ALL"]
+            else:
+                os.environ["LC_ALL"] = fr_env
         c_nolaunch = difftest.classify(p, cfg_of(os.path.join(d, "no-such-cc")), os.path.join(d, "w-lib-noref-nl"))
         difftest.global_defs = flaky
         c_once = difftest.classify(p, cfgc, os.path.join(d, "w-lib-once"))
@@ -611,10 +652,55 @@ def run(d):
         harness.REFERENCE = real_ref
     t("global_defs: an object whose symbol table readelf does not list is a failure; with it as the reference, "
       "an object defining nothing is invalid, not compile-only",
-      notab_defs is None and "no .symtab" in notab_why
+      notab_defs is None and notab_why
       and harness.run(["readelf", "-s", "-W", notab_o], timeout=60)[0] == 0
-      and r_notab["class"] == "invalid" and "no .symtab" in r_notab.get("ref_symbols", "")
+      and r_notab["class"] == "invalid" and r_notab.get("ref_symbols") == notab_why
       and difftest.global_defs(empty_o) == ({}, None))
+    # An object with no symbols at all, as lean-cc writes for a unit that
+    # only declares (`typedef int T;`: no .symtab, GNU as writes none): it
+    # defines nothing, which is no failure (skipped without a built lean-cc).
+    lcc = os.path.join(HERE, "..", "..", ".lake", "build", "bin", "lean-cc")
+    if os.access(lcc, os.X_OK):
+        decl_c, decl_o = os.path.join(d, "decl-only.c"), os.path.join(d, "decl-only.o")
+        with open(decl_c, "w") as f:
+            f.write("typedef int T;\n")
+        decl_st = harness.run([lcc, "-c", decl_c, "-o", decl_o], timeout=300)[0]
+        t("object_problem: lean-cc's object for a unit that only declares (no symbol table) defines nothing",
+          decl_st == 0 and difftest.global_defs(decl_o) == ({}, None) and difftest.object_problem(decl_o, {}) is None
+          and b"SYMTAB" not in harness.run(["readelf", "-S", "-W", decl_o], timeout=60)[1])
+    else:
+        t("object_problem: lean-cc's object for a unit that only declares (skipped: no built lean-cc)", True)
+    # A damaged table in an output (good_o, which defines f and g, its last
+    # entry damaged): a partial last entry, a nameless global, a global
+    # turned local past sh_info, and a bad section index. readelf exits 0
+    # for each; each is a failure, never an object defining f alone.
+    with open(good_o, "rb") as f:
+        good_elf = bytes(f.read())
+
+    def damaged(how):
+        elf = bytearray(good_elf)
+        for i in range(shnum):
+            o = shoff + i * shentsize
+            if int.from_bytes(elf[o + 4:o + 8], "little") == 2:
+                off_, size_ = int.from_bytes(elf[o + 0x18:o + 0x20], "little"), int.from_bytes(elf[o + 0x20:o + 0x28], "little")
+                last = off_ + size_ - 24
+                if how == "partial":
+                    elf[o + 0x20:o + 0x28] = (size_ - 1).to_bytes(8, "little")
+                elif how == "nameless":
+                    elf[last:last + 4] = bytes(4)
+                elif how == "local":
+                    elf[last + 4] = elf[last + 4] & 0xf
+                elif how == "badndx":
+                    elf[last + 6:last + 8] = (1024).to_bytes(2, "little")
+        path = os.path.join(d, f"damaged-{how}.o")
+        with open(path, "wb") as f:
+            f.write(elf)
+        return path
+    dmg = {how: difftest.global_defs(damaged(how)) for how in ("partial", "nameless", "local", "badndx")}
+    t("global_defs: a partial last entry, a nameless global, a local past sh_info and a bad section index are "
+      "failures, not a table defining fewer symbols",
+      all(defs_ is None and why_ for defs_, why_ in dmg.values())
+      and all(difftest.object_problem(damaged(how), {"f": good_defs["f"]}) is not None for how in dmg))
     # The whole probe sequence on a real unreadable reference object: a
     # stand-in reference compiler writes an ELF header and nothing more.
     # nm cannot read it; the file is invalid, the reference's failure,
@@ -645,17 +731,29 @@ def run(d):
                       "signal": "cut-compile-fail", "panic-exit0": "cut-compile-fail",
                       "folded-rem": "invalid", "panic-path": "invalid", "aborted-path": "invalid",
                       "gcc-nocol": "invalid", "hidden-lib": "invalid", **{"gcc-" + n: "invalid" for n in gcc_rej},
+                      "quoted-error": "cut-compile-fail",
                       **{n: "cut-compile-fail" for n in real_crashes}}
       and c_crash.get("ref_symbols") == "readelf failed (status 1): STAND-IN"
       and c_nolaunch["class"] == "cut-compile-fail")
     t("corpus: gcc's real rejections the fixtures stand on: exit 1, a located fatal error for the missing header, "
       "styling for the colored one, and the internal-compiler-error text in the #error and the excerpt",
       all(st_ == 1 for st_, _, _ in gcc_rej_out.values())
-      and re.search(rb"(?m)^\S*missing-header\.c:1:\d+: fatal error: ", gcc_rej_out["missing-header"][2]) is not None
+      and re.search(rb"(?m)^" + re.escape(os.path.join(d, "missing-header.c").encode()) + rb":1:\d+: fatal error: ",
+                    gcc_rej_out["missing-header"][2]) is not None
       and b"\x1b[" in gcc_rej_out["color"][2]
-      and re.search(rb"(?m)^\S*ice-in-error\.c:1:\d+: error: #error .*internal compiler error",
+      and re.search(rb"(?m)^" + re.escape(os.path.join(d, "ice-in-error.c").encode())
+                    + rb":1:\d+: error: #error .*internal compiler error",
                     gcc_rej_out["ice-in-error"][2]) is not None
-      and re.search(rb"(?m)^ *1 \| .*internal compiler error", gcc_rej_out["ice-in-excerpt"][2]) is not None)
+      and re.search(rb"(?m)^ *1 \| .*internal compiler error", gcc_rej_out["ice-in-excerpt"][2]) is not None
+      and re.search(rb"(?m)^PANIC: syntax\.c:1:\d+: error: ", gcc_rej_out["panic-name"][2]) is not None
+      and re.search(rb"(?m)^script: line 4: Killed helpers\.c:1:\d+: error: ", gcc_rej_out["shell-name"][2]) is not None
+      and b"error: #error recovered [cpp.failed]" in gcc_rej_out["error-code"][2]
+      and (not shutil.which("clang") or re.search(rb"(?m)^PANIC: return 1;$", gcc_rej_out["clang-excerpt"][2]) is not None))
+    t("corpus: the decisive crash line is kept in the result, though it comes after the record's cut",
+      c_late["class"] == "cut-compile-fail" and "internal compiler error" in c_late.get("cut_crash", "")
+      and "internal compiler error" not in c_late["cut_compile"]["stderr"])
+    t("corpus: the compile of the compiler under test is parsed in the C locale" + ("" if fr_ok else
+      " (skipped: gcc gives no French diagnostics here)"), c_fr == "invalid" if fr_ok else True)
     cunit_src = open(os.path.join(drv, "CUnit.lean")).read()
 
     def lean_esc(x):
@@ -665,7 +763,7 @@ def run(d):
       + lean_esc(difftest.HIDDEN_LIB_AFTER) + '"\n' in cunit_src
       and '  | .hiddenLibrary => "hidden-library"' in refusal_src)
     t("corpus: gcc's rejection without a column (-fno-show-column) is a located rejection, exit 1",
-      nocol_st == 1 and re.search(rb"(?m)^\S*nocol-bad\.c:1: error: ", nocol_err) is not None)
+      nocol_st == 1 and re.search(rb"(?m)^" + re.escape(bad_c.encode()) + rb":1: error: ", nocol_err) is not None)
     t("corpus: a compile that exits 0 with a panic keeps its output in the result, and a reduction for "
       "cut-compile-fail keeps it",
       c_panic0["class"] == "cut-compile-fail" and "PANIC at" in c_panic0.get("cut_compile", {}).get("stderr", "")

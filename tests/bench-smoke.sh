@@ -168,9 +168,10 @@ export BENCH_MANIFEST="$t/MANIFEST" BENCH_CACHE="$rel/cache"
 
 # A stand-in curl for the tests that must not download: it logs each call
 # to $NONET_LOG and fails (as for a host it cannot resolve), unless
-# NONET_SERVE names a file, which it writes to its -o file.
+# NONET_SERVE names a file, which it writes to its -o file; with
+# NONET_WAIT, it first waits for that file to exist.
 mkdir -p "$t/nonet"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$NONET_LOG"\n[ -n "${NONET_SERVE:-}" ] || exit 6\nprev=; for a in "$@"; do [ "$prev" = -o ] && cp -- "$NONET_SERVE" "$a"; prev=$a; done; exit 0\n' > "$t/nonet/curl"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$NONET_LOG"\nif [ -n "${NONET_WAIT:-}" ]; then while [ ! -e "$NONET_WAIT" ]; do sleep 0.05; done; fi\n[ -n "${NONET_SERVE:-}" ] || exit 6\nprev=; for a in "$@"; do [ "$prev" = -o ] && cp -- "$NONET_SERVE" "$a"; prev=$a; done; exit 0\n' > "$t/nonet/curl"
 chmod +x "$t/nonet/curl"
 bench/fetch.sh --help | has "verify-only" && pass "fetch.sh --help" || fail "fetch.sh --help"
 bench/fetch.sh > "$t/fetch.log" 2>&1 && pass "fetch.sh unpacks a cached record offline" \
@@ -329,21 +330,24 @@ awk -v pad="$(printf '%070000d' 0)" '
 rm -rf "$t/vtmp-long"; mkdir "$t/vtmp-long"
 if [ "$(grep -c '^fetch: .*0000000000$\|^select: .*          $' "$t/MANIFEST-long")" -lt 2 ]; then fail "the long-field manifest was not made"
 elif ! made=$(BENCH_MANIFEST="$t/MANIFEST-long" TMPDIR="$t/vtmp-long" python3 -I "$t/watch-create.py" "$t/vtmp-long" \
-                "$t/v.log" bench/fetch.sh --verify-only demo) || printf '%s\n' "$made" | grep -v '^vcc-fetch\.' | grep . > /dev/null; then
-  fail "fetch.sh --verify-only demo with long fields: made [${made//$'\n'/ }]: $(tail -1 "$t/v.log")"
+                "$t/v.log" bench/fetch.sh --verify-only demo) || printf '%s\n' "$made" | grep -v '^vcc-fetch\.' | grep . > /dev/null \
+     || ! printf '%s\n' "$made" | grep '^vcc-fetch\.' > /dev/null || [ -n "$(ls -A "$t/vtmp-long")" ]; then
+  fail "fetch.sh --verify-only demo with long fields (its scratch made in TMPDIR, then removed): made [${made//$'\n'/ }]: $(tail -1 "$t/v.log")"
 else pass "fetch.sh --verify-only reads fields longer than a pipe's buffer without making a file in TMPDIR"; fi
 rm -rf "$t/vtmp-long"
 # The cache bind-mounted at another path, in a user and mount namespace
 # of this test's own (skipped where one cannot be made): a TMPDIR inside
 # that path is inside the cache.
 mkdir -p "$t/bindcache"
-if ! unshare -rm true 2> /dev/null; then pass "fetch.sh --verify-only, a bind-mounted cache (skipped: no user namespace)"
+mkdir -p "$t/bindprobe"
+if ! unshare -rm sh -c 'mount --bind "$1" "$2"' _ "$t/bindprobe" "$t/bindcache" 2> /dev/null; then
+  pass "fetch.sh --verify-only, a bind-mounted cache (skipped: no user namespace, or no bind mount in it)"
 elif unshare -rm bash -c 'mount --bind "$1" "$2" && mkdir -p "$2/scratch" && TMPDIR="$2/scratch" bench/fetch.sh --verify-only demo' \
        _ "$t/cache" "$t/bindcache" > "$t/v.log" 2>&1; then
   fail "fetch.sh --verify-only must refuse a TMPDIR inside the cache seen through a bind mount"
 elif grep -q "is inside the cache" "$t/v.log"; then pass "fetch.sh --verify-only refuses a TMPDIR inside a bind mount of the cache"
 else fail "fetch.sh --verify-only, a bind-mounted cache: $(tail -1 "$t/v.log")"; fi
-rm -rf "$t/cache/scratch"; rmdir "$t/bindcache"
+rm -rf "$t/cache/scratch"; rmdir "$t/bindcache" "$t/bindprobe"
 # A relative TMPDIR whose name starts with a dash is a path, not an option.
 mkdir -p "$t/-vtmp"
 (cd "$t" && BENCH_CACHE="$t/cache" TMPDIR=-vtmp "$root/bench/fetch.sh" --verify-only demo) > "$t/v.log" 2>&1 \
@@ -383,6 +387,20 @@ else
     && pass "fetch.sh makes a record's lock file readable to all, under a default ACL naming a user" \
     || fail "fetch.sh's lock file under a default ACL: exit $acl_rc, mode $(stat -c %a "$t/cache/.lock.demo" 2>&1), ACL ${acl//$'\n'/ }"
 fi
+# Two first fetches meeting at an absent lock: another one makes it
+# between this one's check and its publication (a stand-in chmod, run on
+# the scratch file just before, makes it). The other's lock stays, the
+# same inode, and this fetch takes it, leaving no scratch.
+rm -f "$t/cache/.lock.demo" "$t/race.ino"; mkdir -p "$t/racechmod"
+printf '#!/usr/bin/env bash\nif [ ! -e "$RACE_LOCK" ]; then : > "$RACE_LOCK"; stat -c %%i -- "$RACE_LOCK" > "$RACE_INO"; fi\nexec %s "$@"\n' \
+  "$(command -v chmod)" > "$t/racechmod/chmod"
+chmod +x "$t/racechmod/chmod"
+PATH="$t/racechmod:$PATH" RACE_LOCK="$t/cache/.lock.demo" RACE_INO="$t/race.ino" bench/fetch.sh demo > "$t/v.log" 2>&1 \
+  && [ -s "$t/race.ino" ] && [ "$(stat -c %i "$t/cache/.lock.demo")" = "$(cat "$t/race.ino")" ] \
+  && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
+  && pass "fetch.sh keeps a lock another fetch made first, and takes it" \
+  || fail "fetch.sh and a lock another fetch made first: $(tail -1 "$t/v.log"); inode $(stat -c %i "$t/cache/.lock.demo" 2>&1) vs $(cat "$t/race.ino" 2>&1)"
+rm -rf "$t/racechmod"
 if BENCH_CACHE="$t/nocache" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/nocache" ]; then
   fail "fetch.sh --verify-only must refuse a missing cache without making it"
 elif grep -q "no cache at" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing cache, and does not make it"
@@ -405,9 +423,10 @@ mv "$t/demo.away" "$t/cache/demo"
 # being reaped until then, so that the group's id cannot be reused.)
 cp "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz"
 rm -f "$t/nonet.log"
-PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" NONET_SERVE="$t/good.tar.gz" python3 -I -c '
+rm -f "$t/curl-go"
+PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" NONET_SERVE="$t/good.tar.gz" NONET_WAIT="$t/curl-go" python3 -I -c '
 import fcntl, os, signal, subprocess, sys, time
-lock, a_c, log, curl_log, arch, good = sys.argv[1:7]
+lock, a_c, log, curl_log, arch, good, curl_go = sys.argv[1:8]
 fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
 st = os.fstat(fd)
@@ -462,8 +481,26 @@ try:
     if os.path.exists(curl_log):
         sys.exit("the fetch downloaded while the lock was held")
     os.close(fd)
+    # The fetch then holds the lock through its download (the stand-in
+    # curl waits for curl_go): a second fetch of the record waits for it.
+    deadline = time.monotonic() + 60
+    while not os.path.exists(curl_log):
+        if (rc := ended(p)) is not None or time.monotonic() > deadline:
+            sys.exit(f"the fetch did not start its download after the lock was released (exit {rc})")
+        time.sleep(0.05)
+    p2 = start(["bench/fetch.sh", "demo"], stdout=open(log + ".2", "w"), stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + 60
+    while not waiting():
+        if (rc := ended(p2)) is not None:
+            sys.exit(f"a second fetch ended (exit {rc}) while the first was downloading under the lock")
+        if time.monotonic() > deadline:
+            sys.exit("a second fetch was not seen waiting for the first one'"'"'s lock within 60 s")
+        time.sleep(0.05)
+    open(curl_go, "w").close()
     if (rc := wait_unreaped(p, 120)) != 0:
         sys.exit(f"the fetch failed (exit {rc}) after the lock was released")
+    if (rc := wait_unreaped(p2, 120)) != 0:
+        sys.exit(f"the second fetch failed (exit {rc}) after the first one")
     with open(a_c) as f:
         if f.read().splitlines()[-1:] == ["x"]:
             sys.exit("the fetch did not repair the tree after the lock was released")
@@ -479,8 +516,8 @@ finally:
         except ProcessLookupError:
             pass
         q.wait()
-' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" "$t/nonet.log" "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz" 2> "$t/lock.err" \
-  && pass "fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record; --verify-only takes no lock" \
+' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" "$t/nonet.log" "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz" "$t/curl-go" 2> "$t/lock.err" \
+  && pass "fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record, holding the lock throughout; --verify-only takes no lock" \
   || fail "fetch.sh and the record's lock: $(tail -1 "$t/lock.err")"
 cp "$t/good.tar.gz" "$t/cache/demo/demo.tar.gz"; bench/fetch.sh demo > /dev/null 2>&1
 # nightly caches the cache's entries, all but build, results, .tmp.* and
@@ -1547,6 +1584,16 @@ sys.exit(0 if all(int(tot[i]) == sum(int(r[i]) for r in ok) > 0 for i in (2, 3, 
     = "$(printf 'TOTAL(2 ok)\tO1\t18014398509481986\t18014398509481990\t18014398509481994')" ] \
     && pass "codegen-baseline's total.py sums every column exactly above 2^53" \
     || fail "codegen-baseline's total.py above 2^53: $(python3 -I "$cb/total.py" "$cb/total.rows" O1 2>&1)"
+  # Two different readings above 2^53, 2^53 + 1 and 2^53 + 2 (each file
+  # gets one of each, by a count per file): their exact median, 2^53 + 1
+  # (floored), which a double makes 2^53 or 2^53 + 2.
+  stub bigtwo "k=\$(printf '%s' \"\$src\" | cksum | cut -d' ' -f1); n=\$(cat '$cb'/big2-\$k 2> /dev/null || echo 0)
+echo \$((n + 1)) > '$cb'/big2-\$k
+cp '$cb/tiny.o' \"\$o\"; echo \"{\\\"passes\\\": [{\\\"pass\\\": \\\"compileUnit:select\\\", \\\"ns\\\": \$((9007199254740993 + n % 2))}]}\" > \"\$r\""
+  rc=0; cbrun bigtwo --seeds 1 --reps 2 --out "$cb/big2.tsv" 2> "$cb/big2.err" || rc=$?
+  [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/big2.tsv" | cut -f4 | sort -u)" = 9007199254740993 ] \
+    && pass "codegen-baseline: the median of two different readings above 2^53 is exact" \
+    || fail "codegen-baseline with two different readings above 2^53 (rc=$rc): $(cut -f1,2,4 "$cb/big2.tsv" 2>&1 | tr '\n' ' ')"
   printf 'previous line\n' > "$cb/append.tsv"
   rc=0; cbrun ok --seeds 0 --reps 1 >> "$cb/append.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \

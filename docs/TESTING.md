@@ -600,10 +600,13 @@ through the same steps as a generated program, with these differences:
   (function, data object, ...) and bindings, and the same sizes for data
   objects (from `readelf -s`; section placement and function sizes may
   differ), else `cut-compile-fail`. If nm or readelf cannot read the
-  reference's object (a nonzero status, an error readelf reports while
-  exiting 0, a symbol name it prints as `<corrupt>`, or no `.symtab`
-  symbol table or one with no entries, which readelf passes over
-  silently), the file is
+  reference's object (a nonzero status, an error or a warning readelf
+  reports while exiting 0, a section named `.symtab` that is not a
+  symbol table, a table that is not a whole number of entries or has
+  none, or a symbol it prints as `<corrupt>`, without a name or in a bad
+  section, which readelf passes over silently; an object with no symbol
+  table at all, as GNU as writes for a unit that only declares, defines
+  nothing), the file is
   `invalid`, the reference's failure and never a pass, unless the
   compiler under test failed rather than refused the file (a crash, one
   reported with exit 1 among them, a failed host tool, a Lean panic even
@@ -611,7 +614,11 @@ through the same steps as a generated program, with these differences:
   `cut-compile-fail` regardless. The log and the failing case's
   `meta.json` give the reason redacted, up to its first `: `, and
   `summary.json` the class; the reference tool's diagnostic, in either
-  case, is in the raw result (`--raw-out`, its `ref_symbols`).
+  case, is in the raw result (`--raw-out`, its `ref_symbols`), with the line that shows the compiler under test's crash, if one does (`cut_crash`: it may come after the record's excerpt of the compiler's output, which is read whole, in the C locale).
+  The same checks apply to the compiler under test's object. The
+  reference's object comes from the pinned host gcc and binutils, so a
+  reference object damaged on purpose is outside the harness's threat
+  model; the compiler under test's objects are not trusted so.
   A file that defines `main` but does not link is `invalid`;
 - with an interpreter connected, an inconclusive verdict leaves the
   permitted observations unknown, so a compiled program that runs
@@ -730,11 +737,15 @@ slice. Under the lexical fallback (no real checker in the run), it can:
 the intake's bounds, so a candidate with more parameters than
 `Bounds.check` allows (`[bounds.params]`) passes it, and its
 `cut-compile-fail` may be that rightful refusal. A case keeps the check
-its run had (`reduce` does not take `--slice`): to reduce under the real
-check, rerun the subcommand that found it (`run` with its seeds, or
-`corpus` with its `--dir`, `--frontend` or `--c-testsuite` and options)
-with `--slice on`, and reduce the case that gives; otherwise check the
-reduced file with `lean-cc -fsyntax-only` before taking it as a defect. The other checks, where they run, are
+its run had (`reduce` does not take `--slice`): to reduce a generated
+case under the real check, rerun `run` with its seeds and `--slice on`,
+and reduce the case that gives. A corpus case's directory has no
+`prog.c` (corpus files are not copied, *Corpora*), so `reduce` cannot
+start from it as written: rerun `corpus` with its `--dir`, `--frontend`
+or `--c-testsuite` and options and `--slice on`, then copy the file its
+`meta.json` names to `CASE/prog.c` locally and reduce that. Otherwise
+check the reduced file with `lean-cc -fsyntax-only` before taking it as
+a defect. The other checks, where they run, are
 evidence against undefined behaviour, not a proof of its absence: a
 candidate can still have UB that neither the `-Werror` set nor the
 sanitizers catch, two unsequenced modifications of one scalar for
