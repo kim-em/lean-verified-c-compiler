@@ -24,8 +24,9 @@ argument registers and the homes the assignment gives, which are the
 callee-saved `allocatable` registers when the assignment is `place`'s.
 The theorems for `emitFunc` (`emitFunc_probed`) and `emit`
 (`emit_stackProbed`) therefore assume an assignment whose registers are
-never `%rsp` (`RegsOk`): `emit` with a value homed in `%rsp` succeeds and
-emits a `mov rsp, …`. `compileObj` uses `place`, which satisfies it, so
+never `%rsp` (`RegsOk`), for every function, not only those of the unit:
+`emit` with a used value homed in `%rsp` can succeed and emit a
+`mov rsp, …`. `compileObj` uses `place`, which satisfies it, so
 every code section of every object `compileObj` produces is
 `StackProbed` (`compileObj_stackProbed`), with no premise.
 -/
@@ -439,8 +440,9 @@ theorem emitFunc_probed (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) 
 
 /-! ## Units -/
 
-/-- The code section of `emitUnit` is `StackProbed` when every
-assignment keeps its values out of `%rsp`. -/
+/-- The code section of `emitUnit` is `StackProbed` when the allocator's
+assignment of every `Mx.Func` (not only those of `u`) keeps its values
+out of `%rsp`. -/
 theorem emitUnit_stackProbed (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     (ha : ∀ f, RegsOk (alloc f)) :
     ∀ s ∈ (emitUnit o u alloc).sections, s.kind = .text → StackProbed (s.dirs.map (·.directive)) := by
@@ -465,8 +467,9 @@ theorem emitUnit_stackProbed (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assig
       exact emitFunc_probed o _ fi f (ha f)
   all_goals cases hk
 
-/-- **S1a**: every code section of every unit `emit` produces from a
-placement that keeps values out of `%rsp` is `StackProbed`. -/
+/-- **S1a**: every code section of every unit `emit` produces from an
+allocator whose assignment of every `Mx.Func` (not only those of `u`)
+keeps values out of `%rsp` is `StackProbed`. -/
 theorem emit_stackProbed {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (ha : ∀ f, RegsOk (alloc f)) (h : emit o u alloc = .ok obj) :
     ∀ s ∈ obj.sections, s.kind = .text → StackProbed (s.dirs.map (·.directive)) := by

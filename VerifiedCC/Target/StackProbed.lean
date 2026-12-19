@@ -22,10 +22,12 @@ instructions in it that may write `%rsp` are
 * a **probed step**: `sub rsp, k` (64-bit operation and address sizes, an
   immediate `k` with `0 ≤ k ≤ guardMin`), immediately followed, as the
   next directive (so with no label or other directive between), by the
-  probe `cmp [rsp], imm`, whose only access is a read at `%rsp`;
-* `add rsp, k` with an immediate `k ≥ 0`, which only releases stack
-  while `%rsp + k` stays below the loaded stack's top (`≤ 2^47`), so
-  does not wrap;
+  probe `cmp [rsp], imm`, whose only data-memory access is a read at
+  `%rsp`;
+* `add rsp, k` with an immediate `k ≥ 0`, which only raises `%rsp`: from
+  an incoming `%rsp ≤ top ≤ 2^47` (the loaded stack's top), a
+  nonnegative `Int64` immediate cannot wrap, though the result may
+  exceed `top`;
 * a direct `call` or a `call` through a register, and `ret`, at the
   64-bit sizes.
 
@@ -148,11 +150,11 @@ def Probe : Instr → Prop
 
 /-- An instruction that writes `%rsp` without growing the stack past an
 access: `add rsp, k` with an immediate `k ≥ 0` at the 64-bit sizes (which
-releases stack while `%rsp + k` stays below the loaded stack's top, so
-does not wrap), and
+only raises `%rsp`: from an incoming `%rsp ≤ top ≤ 2^47` it cannot wrap,
+though the result may exceed `top`), and
 a direct `call` or a `call` through a register, and `ret`, at the 64-bit
 sizes, none with a `lock` or `notrack` prefix. Such a `call` makes no
-memory access before it pushes its return address at `%rsp - 8`, so that
+data-memory access before it pushes its return address at `%rsp - 8`, so that
 push is the access that faults on the guard if it reaches it (S1b2); a
 `call` through memory could fault on its operand first and is excluded. -/
 def RspSafe : Instr → Prop
