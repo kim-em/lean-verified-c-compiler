@@ -368,7 +368,8 @@ floating type, a later step. -/
 
 /-- The floating type of the floats slice that `q` is: unqualified `float`
 or `double`. Not `long double` (PLAN.md, *Not supported*), whose values
-the frontend refuses. -/
+this intake refuses (it has no slice type), though the pinned frontend
+elaborates them. -/
 def QualType.flt? : QualType → Option FloatKind
   | .mk (.float .float) q _ => if plainQuals q then some .float else none
   | .mk (.float .double) q _ => if plainQuals q then some .double else none
@@ -1635,13 +1636,14 @@ position, so `x` is evaluated once per element. GCC's documentation
 promises only that its side effects happen once; GCC can recompute a
 side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
 `[0 ... 2] = &x`), or compute it once (`[0 ... 2] = i + 1`). The semantics
-performs an initialiser's steps in the frontend's order (`Step.initStore`:
-the first pending step), each value evaluated at its store, so
-`{[0 ... 1] = i, [2] = ++i}` is treated as the expanded list `{i, i,
-++i}`, whose three values C17 6.7.9p23 leaves indeterminately sequenced:
-an order it permits for that list puts the increment between the two
-reads of `i`, giving the elements values the one evaluation of the
-written `i` cannot give them (found while writing PR #174). C17 itself
+makes an initialiser's writes in the frontend's order (`Step.initStore`:
+the first pending step) and evaluates its values in any order
+(`Step.initEarly`: C17 6.7.9p23 leaves them indeterminately sequenced;
+a value with the implicit conversion as if by assignment, `convAtWrite`, only as the head step),
+so `int a[3] = {[0 ... 1] = i, [2] = ++i}` with `int i` is treated as the expanded list `{i, i,
+++i}`: an execution evaluates the increment between the two reads of
+`i`, giving the elements values the one evaluation of the written `i`
+cannot give them (found while writing PR #174). C17 itself
 gives no order for the extension's two evaluations of one written value. The slice
 accepts a replicated value only when its evaluations cannot differ: when
 it reads no object and has no side effect (`Expr.readsNothing`, which
@@ -1838,16 +1840,18 @@ refuses those, and two values a position made up by the frontend, offset
 0, shares are refused there too). An
 integer-to-pointer conversion takes the provenance of what is exposed
 when it is evaluated (`C.Mem.IntToPtr`), and C17 6.7.9p23 leaves the
-evaluations of the values indeterminately sequenced, while the semantics
-evaluates them in list order (`Step.initStore`). In
+evaluations of the values indeterminately sequenced. In
 `int *v[2] = {(int *)((unsigned long)a + 3 * sizeof(int)), (int *)(unsigned long)b};`,
 with private `static int a[2], b[2];` and `b` placed just after `a`, the
 first value is the integer of `&b[1]`: list order gives `v[0]` no
 provenance (`b` is not yet exposed), so a later `*v[0]` is undefined,
 and evaluating the second value first gives it `b`'s, so `*v[0]` reads
-`b[1]`: the semantics would lose a defined execution. Refused,
-conservatively (a read or a call counts as possibly exposing), in layout
-order too; a value an override drops is not retained, so it does not count. -/
+`b[1]`. The refusal dates from when the semantics took only list order,
+which lost that defined execution; the semantics now has both
+(`Step.initEarly`, issue #688), and the refusal stays, conservatively,
+until it is lifted (#768). A read or a call counts as
+possibly exposing, in layout order too; a value an override drops is not
+retained, so it does not count. -/
 def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
   let vs := steps.filterMap fun | .store _ v => some v | _ => none
   match vs.find? (Expr.anyNode fun | .conv .intToPointer .. => true | _ => false) with
@@ -1857,7 +1861,9 @@ def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
 (lean-c-frontend#166, since lean-c-frontend 63fa194), which the semantics
-follows (`Step.initStore`: the first pending step). GCC 11 (`-O0`)
+follows for the writes (`Step.initStore`: the first pending step; the
+values' evaluations are in any order, `Step.initEarly`, a converted
+value only as the head step's). GCC 11 (`-O0`)
 can use another order: in `int a[2] = {[1] = (a[0] = 9, 2), [0] =
 1};` list order gives `a[0] == 1` and GCC 9, and in `struct P p = {.y =
 g(), .x = h()};` GCC calls `h` first. C17 6.7.9p19 fixes the order of
@@ -1897,7 +1903,7 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   if steps.toList.all (fun | .store _ v => Expr.initPure v | _ => true) then ok else
   match intToPtrSiblingAt? steps.toList with
   | some pos => reject "slice.init-order" pos
-      "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and the semantics takes list order"
+      "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and such an initialiser is refused, conservatively"
   | none =>
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
