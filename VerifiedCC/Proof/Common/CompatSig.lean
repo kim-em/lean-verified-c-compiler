@@ -358,13 +358,9 @@ theorem sigOf?_callType {fl : Bool} {T : Target} {fty : FunType} {args : Array E
       s.fnParams <+: sig.fnParams ∧ s.fnRet = sig.fnRet by
     obtain ⟨s, hs, hp, hr, hf, hfr⟩ := h'
     exact ⟨s, hs, hp, hr, by rw [← sigOf?_marks_length hs]; exact List.prefix_iff_eq_take.1 hf, hfr⟩
-  cases hv : fty.variadic
-  · rw [Frontend.Slice.callType_of_not_variadic hv] at h
-    exact ⟨sig, h, List.prefix_refl _, rfl, List.prefix_refl _, rfl⟩
+  by_cases hc : (fty.variadic || !fty.prototyped) = true
   · obtain ⟨r, ps, v, p⟩ := fty
-    simp only [FunType.variadic] at hv
-    subst hv
-    simp only [Frontend.Slice.callType, FunType.variadic, ite_true, FunType.params, FunType.ret] at h
+    simp only [Frontend.Slice.callType, hc, ite_true, FunType.params, FunType.ret] at h
     simp only [sigOf?, FunType.params, FunType.ret, List.mapM_append] at h ⊢
     generalize ((args.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? T q.ty fl) = e at h
     cases h1 : ps.mapM (fun q => styOf? T q.ty fl) with
@@ -384,6 +380,10 @@ theorem sigOf?_callType {fl : Bool} {T : Target} {fty : FunType} {args : Array E
             simp only [h3, Option.bind_some, Option.some.injEq] at h ⊢
             subst h
             exact ⟨_, rfl, List.prefix_append _ _, rfl, by simp [fnMarks], rfl⟩
+  · have e : Frontend.Slice.callType fty args = fty := by
+      simp only [Frontend.Slice.callType]; rw [if_neg hc]
+    rw [e] at h
+    exact ⟨sig, h, List.prefix_refl _, rfl, List.prefix_refl _, rfl⟩
 
 /-- **C's check of an external call gives `Lc`'s** (`Lc.ExtSigOK`): if the
 C call of the environment's function `sym` through the prototyped type
@@ -424,7 +424,7 @@ theorem extSigOK_of_extCallOK {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.
   unfold Lc.DeclSigOK
   cases hfv : fty.variadic
   · rw [hvar, hfv]
-    rw [Frontend.Slice.callType_of_not_variadic hfv, hs] at hsig
+    rw [Frontend.Slice.callType_of_not_variadic hfv hp, hs] at hsig
     simpa using hds.trans (Option.some.inj hsig)
   · rw [hvar, hfv]
     exact ⟨hds ▸ hpre, hds ▸ hret, hds ▸ hfpre, hds ▸ hfret⟩

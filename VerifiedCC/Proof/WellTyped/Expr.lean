@@ -38,7 +38,7 @@ Owner: lane T (totality).
 namespace VerifiedCC.Proof.WellTyped
 
 open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
-open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compExpr compNode)
+open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compExpr compNode fs)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 
 variable {Γ : Env} {X : Typed.Ctx}
@@ -1236,8 +1236,8 @@ theorem checkExprList_mem : ∀ {es : List Expr}, (Slice.checkExprList es).rejec
     · exact h.1
     · exact checkExprList_mem h.2 e he
 
-theorem compExprList_mem {cs : Array Composite} : ∀ {es : List Expr},
-    (Slice.compExprList cs es).rejections.isEmpty = true → ∀ e ∈ es, (compExpr cs e).rejections.isEmpty = true
+theorem compExprList_mem {cs : Array Composite} {fs : Array FunctionDecl} : ∀ {es : List Expr},
+    (Slice.compExprList cs fs es).rejections.isEmpty = true → ∀ e ∈ es, (compExpr cs fs e).rejections.isEmpty = true
   | [], _, _, h => by cases h
   | a :: as, h, e, he => by
     simp only [Slice.compExprList, rej_append, isEmpty_append] at h
@@ -1343,7 +1343,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
   obtain ⟨hpro, hsig⟩ := funType_parts hft
   have hargs' : ∀ a ∈ args.toList, (checkExpr a).rejections.isEmpty = true := by
     obtain ⟨es⟩ := args; exact checkExprList_mem hargs
-  have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites a).rejections.isEmpty = true := by
+  have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites X.P.functions a).rejections.isEmpty = true := by
     obtain ⟨es⟩ := args; exact compExprList_mem hc.2
   have hfu : f ∈ C.usedSyms X.P := hs.refs f (by simp [C.exprRefs, C.nodeRefs])
   have hpass : Expr.passedArgs args = args := passedArgs_eq fun a h => (arg_plain (hargs' a h)).1
@@ -1517,7 +1517,7 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
   obtain ⟨hbt, hargs⟩ := hn
   have hargs' : ∀ a ∈ args.toList, (checkExpr a).rejections.isEmpty = true := by
     obtain ⟨es⟩ := args; exact checkExprList_mem hargs
-  have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites a).rejections.isEmpty = true := by
+  have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites X.P.functions a).rejections.isEmpty = true := by
     obtain ⟨es⟩ := args; exact compExprList_mem hc
   have hsa : ∀ a ∈ args.toList, SOk X a := fun a h =>
     hs.child (hargs' a h) (hcargs a h) (fun s hs' => by
@@ -1600,7 +1600,7 @@ theorem qIsVoidPtr_of_plain {q : QualType} (h : Slice.isPlainVoidPtrTy q = true)
 /-- A pointer operand of `__builtin_memcpy` (`Slice.checkMemcpyPtr`): a
 pointer of the slice converted to `void *` or `const void *`. -/
 theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a).rejections.isEmpty = true)
-    (hw : ExprWT Γ a) (hm : (compExpr X.P.composites a).rejections.isEmpty = true)
+    (hw : ExprWT Γ a) (hm : (compExpr X.P.composites X.P.functions a).rejections.isEmpty = true)
     (hrefs : ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P)
     (ih : ∀ k p f g, a.node = .conv k p f g → ExprWT Γ p → SOk X p → Res X p) :
     Typed.expr X a = true ∧ Typed.memcpyPtrOk a = true := by
@@ -1675,7 +1675,7 @@ theorem res_memcpy (hS : Setting Γ X) {args : Array Expr} {nm : String} {fe : B
   cases hw with
   | builtin hC hok hwa =>
     obtain ⟨es⟩ := args
-    have hcargs : ∀ a ∈ es, (compExpr X.P.composites a).rejections.isEmpty = true := compExprList_mem hc
+    have hcargs : ∀ a ∈ es, (compExpr X.P.composites X.P.functions a).rejections.isEmpty = true := compExprList_mem hc
     have hrefs : ∀ a ∈ es, ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P := fun a h s hs' =>
       hs.refs s (by simp only [C.exprRefs, C.nodeRefs]; exact exprListRefs_mem h s hs')
     rcases es with _ | ⟨d, _ | ⟨s, _ | ⟨n, _ | ⟨w, rest⟩⟩⟩⟩

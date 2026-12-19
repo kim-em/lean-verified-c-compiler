@@ -429,13 +429,14 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
     | false => reject "slice.type" loc
       s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types and to structures and unions, structures and unions, and one-dimensional arrays of them, const or not, not volatile)"
 
-/-- Check a function type: prototyped, slice parameters and a slice or
-`void` result. It may be variadic (`...`): a variadic function may be
-declared and called (the varargs calls slice, docs/design/SLICES.md), but
-not defined (`checkFunction`). -/
+/-- Check a function type: slice parameters and a slice or `void` result.
+It may be variadic (`...`): a variadic function may be declared and
+called (the varargs calls slice, docs/design/SLICES.md), but not defined
+(`checkFunction`). It need not be prototyped: a function without a
+prototype is kept to a static definition of the unit (`checkFunction`),
+and a call through such a type to the definition's parameters
+(`checkUnprotoCall`). -/
 def checkFunType (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) : Result :=
-  (if f.prototyped then ok else
-    reject "slice.function" loc s!"function '{name}' has no prototype; the slice needs prototypes") ++
   (if isVoidTy f.ret then ok else checkTy loc s!"the result of '{name}'" f.ret floats) ++
   f.params.foldl (fun acc q => acc ++ checkTy loc s!"a parameter of '{name}'" q floats) ok
 
@@ -443,8 +444,10 @@ def checkFunType (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := 
 slice): for a variadic function type `fty`, the prototype extended by the
 types of the trailing arguments `args` (past the named parameters; they
 have had the default argument promotions, C17 6.5.2.2p7, which the
-frontend applies as `defaultArgPromotion`), and not variadic; for any
-other type, `fty` itself. A call is typed at it (`Typed.funTypeOk`, `Typed.argList`), its
+frontend applies as `defaultArgPromotion`), and not variadic; for a type
+without a prototype, which has no parameters, the same: the arguments'
+types (promoted, 6.5.2.2p6), which `checkUnprotoCall` asks to be the
+definition's parameters' (`defType`); for any other type, `fty` itself. A call is typed at it (`Typed.funTypeOk`, `Typed.argList`), its
 argument count bounded at it (`checkVaArgs`, `Typed.callArity`; `Bounds`
 bounds only the declared parameters), and lowered to its signature (`Lower.sigOf?`), each argument at its own
 type; the call's own type `fty` is what is checked for compatibility
@@ -452,8 +455,19 @@ type; the call's own type `fty` is what is checked for compatibility
 (`Typed.calleeCompat`), and, by C, against the definition the call
 reaches (`C.ExtCallOK`, `C.ExtTypeOK`, for a foreign one). -/
 def callType (fty : FunType) (args : Array Expr) : FunType :=
-  if fty.variadic then .mk fty.ret (fty.params ++ (args.toList.drop fty.params.length).map (·.ty)) false fty.prototyped
+  if fty.variadic || !fty.prototyped then
+    .mk fty.ret (fty.params ++ (args.toList.drop fty.params.length).map (·.ty)) false true
   else fty
+
+/-- **The type a definition is entered at**: its function type, or, for
+a definition without a prototype (a K&R definition, or `T f() { ... }`,
+C17 6.9.1p7: neither gives one), its result and the types its
+parameters are declared with, as a prototype. A call reaches it through
+`callType`, at the arguments' types, which `checkUnprotoCall` asks to be
+these. The lowering gives the definition its signature
+(`Lower.func`). -/
+def defType (f : FunctionDecl) (b : FunctionBody) : FunType :=
+  if f.type.prototyped then f.type else .mk f.type.ret (b.params.toList.map (·.var.type)) f.type.variadic true
 
 /-! ## Expressions and statements -/
 
@@ -2517,6 +2531,14 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
 def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
   checkFunType f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
+  -- A function without a prototype (C17 6.7.6.3p14, 6.9.1p7): only a
+  -- static one the unit defines, which only the unit's own calls reach,
+  -- each checked against the definition (`checkUnprotoCall`). One the
+  -- environment or another unit may call, or defines, needs the
+  -- prototype the slice lowers its calls by.
+  (if f.type.prototyped || f.linkage == .internal && f.body.isSome then ok else
+    reject "slice.function" f.loc
+      s!"function '{f.name}' has no prototype; the slice needs prototypes, except for static functions the unit defines") ++
   -- A variadic definition (its own message, so that the software
   -- tracker tells it from a call, #335): defining variadic functions,
   -- `va_start` and `va_arg`, is a later slice; calling them is in.
@@ -2537,14 +2559,23 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   match f.body with
   | none => ok
   | some b =>
-    (if b.knr then reject "slice.function" f.loc s!"{what} has a K&R definition, outside the slice"
+    -- A K&R definition is in the slice without a prototype (above); with
+    -- one (`int f(int); int f(x) int x; { ... }`), it is not.
+    (if b.knr && f.type.prototyped then
+      reject "slice.function" f.loc s!"{what} has a K&R definition and a prototype, outside the slice"
      else ok) ++
+    -- Without a prototype, the parameters' declared types are the type
+    -- the definition is entered at (`defType`), which `checkFunType` did
+    -- not see.
+    (if f.type.prototyped then ok else
+      b.params.foldl (fun acc p => acc ++ checkTy p.var.loc s!"a parameter of '{f.name}'" p.var.type floats) ok) ++
     b.params.foldl (fun acc p => acc ++ checkLocal f.name p.var floats ++
       -- C converts an argument to a `_Bool` parameter at entry (`C.entryVal`),
       -- which the proof does not yet follow (`Typed.func`).
       (if notBoolTy p.var.type then ok else
         reject "slice.type" p.var.loc s!"a _Bool parameter of {what} is outside the slice") ++
-      -- They differ only in a K&R definition, rejected above.
+      -- They differ only in a K&R definition, for a parameter the default
+      -- argument promotions change (`char`, `short`, `float`).
       (match floats with
         | false => if QualType.slice? p.incoming == QualType.slice? p.var.type then ok else
           reject "slice.function" p.var.loc s!"a parameter of {what} is passed with another type"
@@ -2845,6 +2876,47 @@ def checkCompObj (cs : Array Composite) (loc : SrcPos) (what : String) (q : Qual
       s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
+/-- **A call without a prototype** (C17 6.5.2.2p6): through a function
+type that is not prototyped, of a function the unit defines (`fs`, its
+functions; the slice keeps an unprototyped function to a static
+definition of the unit, `checkFunction`). The arguments, which the
+frontend has given the default argument promotions, must be as many as
+the parameters of the definition's own identifier list (its body's
+`params`, not the type of any earlier `T f()` declaration, which has
+none), each of the slice type its parameter is declared with (which the
+promotions leave unchanged: `checkFunction` refuses a parameter passed
+with another type). So the call is lowered at the definition's signature
+(`callType`, `defType`). A call C17 makes undefined (another number of
+arguments, or a promoted type incompatible with its parameter's) or
+defines by an exception of 6.5.2.2p6 (a signed argument for the
+corresponding unsigned parameter, or the reverse, its value
+representable in both; a pointer to a character type for a pointer to
+`void`, or the reverse) is refused, and so is a call without a prototype
+that is not direct (`Typed.calleeCompat` asks every call of the slice to
+be). A call through a prototype is not checked here. -/
+def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : Array Expr) : Bool :=
+  fty.prototyped ||
+  match fn with
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+    match fs.toList.find? (·.symbol == f) with
+    | some d =>
+      match d.body with
+      | some b =>
+        b.params.size == args.size &&
+          (b.params.toList.zip args.toList).all (fun (p, a) =>
+            (QualType.slice? p.var.type).isSome && QualType.slice? p.var.type == QualType.slice? a.ty)
+      | none => false
+    | none => false
+  | _ => false
+
+/-- The refusal of a call without a prototype that `unprotoCallOk`
+does not take. -/
+def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) :
+    Result :=
+  if unprotoCallOk fs fn fty args then ok else
+    reject "slice.call" loc
+      "a call without a prototype whose arguments are not, in number and type, the parameters of a definition of the unit is outside the slice"
+
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
 `p += i`): if it points to a structure or union, the structure or union
 is of the slice (`compOk`), whose size the arithmetic uses. A pointer
@@ -2876,36 +2948,36 @@ mutual
 /-- The composite-layout checks of an expression: its member accesses
 (`checkMember`) and its pointer arithmetic on structures and unions
 (`checkPtrComp`). -/
-def compExpr (cs : Array Composite) : Expr → Result
-  | .mk node _ _ loc => compNode cs loc node
+def compExpr (cs : Array Composite) (fs : Array FunctionDecl) : Expr → Result
+  | .mk node _ _ loc => compNode cs fs loc node
 
-def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
-  | .member e c i => checkMember cs loc c i ++ compExpr cs e
+def compNode (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) : ExprNode → Result
+  | .member e c i => checkMember cs loc c i ++ compExpr cs fs e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. => ok
   | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .bitField e _ _
-  | .incDec _ _ e _ _ _ | .vaArg e => compExpr cs e
-  | .ptrIncDec _ _ e _ => checkPtrComp cs loc e ++ compExpr cs e
+  | .incDec _ _ e _ _ _ | .vaArg e => compExpr cs fs e
+  | .ptrIncDec _ _ e _ => checkPtrComp cs loc e ++ compExpr cs fs e
   | .ptrAdd a b _ _ | .ptrDiff a b _ | .ptrCompoundAssign a b _ _ =>
-      checkPtrComp cs loc a ++ checkPtrComp cs loc b ++ compExpr cs a ++ compExpr cs b
+      checkPtrComp cs loc a ++ checkPtrComp cs loc b ++ compExpr cs fs a ++ compExpr cs fs b
   | .arith _ _ a b _ | .cmp _ _ a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ =>
-      compExpr cs a ++ compExpr cs b
-  | .cond c a b => compExpr cs c ++ compExpr cs a ++ compExpr cs b
-  | .call fn args _ _ => compExpr cs fn ++ compArgs cs args
-  | .builtin _ args _ _ => compArgs cs args
+      compExpr cs fs a ++ compExpr cs fs b
+  | .cond c a b => compExpr cs fs c ++ compExpr cs fs a ++ compExpr cs fs b
+  | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++ compExpr cs fs fn ++ compArgs cs fs args
+  | .builtin _ args _ _ => compArgs cs fs args
   -- Rejected by `checkExpr`.
   | .compoundLit _ _ | .stmtExpr _ _ _ | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff .. | .complexPart ..
   | .vlaBoundExpr .. | .vmPtrCompoundAssign .. | .vmPtrIncDec ..
   | .intPtrAddAssign .. | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW ..
   | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => ok
 
-def compArgs (cs : Array Composite) : Array Expr → Result
-  | ⟨es⟩ => compExprList cs es
+def compArgs (cs : Array Composite) (fs : Array FunctionDecl) : Array Expr → Result
+  | ⟨es⟩ => compExprList cs fs es
 
-def compExprList (cs : Array Composite) : List Expr → Result
+def compExprList (cs : Array Composite) (fs : Array FunctionDecl) : List Expr → Result
   | [] => ok
-  | e :: es => compExpr cs e ++ compExprList cs es
+  | e :: es => compExpr cs fs e ++ compExprList cs fs es
 end
 
 /-- The subobject at offset `off` of type `sty` lies within the object
@@ -2973,7 +3045,7 @@ asks see its branch below (`C.subobject`, `initFits`, `rowsOnPath`,
 branch, `checkObjTy` and `checkCompObj`). `rowsOnPath` is a restriction of the intake that
 `Typed.initStep` does not ask. For typing see `Typed.initStep` (for the
 zero case's volatility check, with `C.hasVolatile`). -/
-def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
+def compInitStep (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   | .store path v, fl =>
     (if rowsOnPath cs ty path.toList then
       reject "slice.init" v.loc "an initialiser of an array of arrays is outside the slice" else
@@ -2983,7 +3055,7 @@ def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitSte
          (QualType.object? ty).isNone && (QualType.compObject? ty).isNone then ok else
          reject "slice.init" v.loc s!"an initialiser of a subobject of type '{QualType.show sty}' is outside the slice"
      | none => reject "slice.init" v.loc "an initialiser of this subobject (a bit-field, say) is outside the slice") ++
-    compExpr cs v
+    compExpr cs fs v
   | .zero path, _ =>
     if rowsOnPath cs ty path.toList then
       reject "slice.init" loc "an initialiser of an array of arrays is outside the slice" else
@@ -3003,47 +3075,47 @@ def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitSte
 mutual
 /-- The member accesses and initialisations of a statement of a function
 whose objects are `vars`. -/
-def compStmt (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
-  | .expr e, _ => compExpr cs e
+def compStmt (cs : Array Composite) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
+  | .expr e, _ => compExpr cs fs e
   | .init x steps, fl =>
     match vars.find? (·.name == x) with
     -- The declaration's own position (`v.loc`): a zero or string step
     -- has none, and `loc` is only the position available, of an earlier
     -- statement, of this one's first store, or of the enclosing one.
-    | some v => steps.foldl (fun acc st => acc ++ compInitStep cs v.loc v.type st fl) ok
+    | some v => steps.foldl (fun acc st => acc ++ compInitStep cs fs v.loc v.type st fl) ok
     | none => ok
-  | .block _ body, fl => compStmts cs vars loc body fl
-  | .ite c t e, fl => compExpr cs c ++ compStmt cs vars c.loc t fl ++ compStmt cs vars c.loc e fl
-  | .while c b, fl => compExpr cs c ++ compStmt cs vars c.loc b fl
-  | .doWhile b c, fl => compStmt cs vars loc b fl ++ compExpr cs c
+  | .block _ body, fl => compStmts cs fs vars loc body fl
+  | .ite c t e, fl => compExpr cs fs c ++ compStmt cs fs vars c.loc t fl ++ compStmt cs fs vars c.loc e fl
+  | .while c b, fl => compExpr cs fs c ++ compStmt cs fs vars c.loc b fl
+  | .doWhile b c, fl => compStmt cs fs vars loc b fl ++ compExpr cs fs c
   | .for c st b _, fl =>
     (match c with
-      | some c => compExpr cs c
+      | some c => compExpr cs fs c
       | none => ok) ++
     (match st with
-      | some e => compExpr cs e
-      | none => ok) ++ compStmt cs vars loc b fl
-  | .switch e b, fl => compExpr cs e ++ compStmt cs vars e.loc b fl
-  | .case _ _ b, fl | .default b, fl | .label _ b, fl => compStmt cs vars loc b fl
-  | .ret (some e), _ => compExpr cs e
+      | some e => compExpr cs fs e
+      | none => ok) ++ compStmt cs fs vars loc b fl
+  | .switch e b, fl => compExpr cs fs e ++ compStmt cs fs vars e.loc b fl
+  | .case _ _ b, fl | .default b, fl | .label _ b, fl => compStmt cs fs vars loc b fl
+  | .ret (some e), _ => compExpr cs fs e
   | _, _ => ok
 
-def compStmts (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
-  | ⟨ss⟩, fl => compStmtList cs vars loc ss fl
+def compStmts (cs : Array Composite) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
+  | ⟨ss⟩, fl => compStmtList cs fs vars loc ss fl
 
-def compStmtList (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : List Stmt → (floats : Bool := false) → Result
+def compStmtList (cs : Array Composite) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : List Stmt → (floats : Bool := false) → Result
   | [], _ => ok
   | st :: ss, fl =>
     let loc' := (Stmt.loc? st).getD loc
-    compStmt cs vars loc' st fl ++ compStmtList cs vars loc' ss fl
+    compStmt cs fs vars loc' st fl ++ compStmtList cs fs vars loc' ss fl
 end
 
 /-- The structures and unions of a global object: its type
 (`checkCompObj`), and the member accesses of its typed initialiser. -/
-def compGlobal (cs : Array Composite) (g : GlobalVar) : Result :=
+def compGlobal (cs : Array Composite) (fs : Array FunctionDecl) (g : GlobalVar) : Result :=
   checkCompObj cs g.loc s!"the global '{g.name}'" g.type g.align ++
   match g.init with
-  | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ compExpr cs e) ok
+  | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ compExpr cs fs e) ok
   | none => ok
 
 mutual
@@ -3135,7 +3207,7 @@ def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List Strin
 /-- The structures and unions of a function definition: its objects'
 types, its structures and unions' initialisers (`checkCompInit`), and its body's
 member accesses and initialisations. -/
-def compFunction (cs : Array Composite) (f : FunctionDecl) (floats : Bool := false) : Result :=
+def compFunction (cs : Array Composite) (fs : Array FunctionDecl) (f : FunctionDecl) (floats : Bool := false) : Result :=
   match f.body with
   | none => ok
   | some b =>
@@ -3143,7 +3215,7 @@ def compFunction (cs : Array Composite) (f : FunctionDecl) (floats : Bool := fal
     let inits := stmtInits b.body
     vars.foldl (fun acc v => acc ++ checkCompObj cs v.loc s!"'{v.name}' in '{f.name}'" v.type v.align) ok ++
     b.locals.foldl (fun acc v => acc ++ checkCompInit cs b inits f.name v) ok ++
-    compStmt cs vars f.loc b.body floats
+    compStmt cs fs vars f.loc b.body floats
 
 /-- The structures and unions the type of a global or function names
 (`QualType.comps`). -/
@@ -3787,8 +3859,8 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
 `check` checks them), and its function definitions. -/
 def checkComps (p : Program) (used : String → Bool) (floats : Bool := false) : Result :=
   p.globals.foldl (fun acc g =>
-    if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites g else acc) ok ++
-  p.functions.foldl (fun acc f => acc ++ compFunction p.composites f floats) ok ++
+    if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites p.functions g else acc) ok ++
+  p.functions.foldl (fun acc f => acc ++ compFunction p.composites p.functions f floats) ok ++
   checkLinkReach p used
 
 /-! ## Programs -/

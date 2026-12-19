@@ -475,10 +475,12 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
       (QualType.slice? ty == tyOf l && !qIsBool l.ty)
   | .ptrIncDec _ _ l _, fl => lvalue X l fl && isPtr l && QualType.slice? ty == tyOf l
   -- A call through a variadic type is typed at the type it passes its
-  -- arguments as (`callType`: the trailing ones at their own types).
+  -- arguments as (`callType`: the trailing ones at their own types); so is
+  -- a call without a prototype (all of them), whose callee's definition
+  -- takes those types (`Slice.unprotoCallOk`).
   | .call fn args fty _, fl => callee X fn && funTypeOk (callType fty args) fl && retMatches fty ty fl &&
       callArity fty args && argList X args.toList (callType fty args).params fl &&
-      calleeCompat X fty fn
+      (calleeCompat X fty fn && Slice.unprotoCallOk X.P.functions fn fty args)
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ _ _, fl => expr X e fl && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
@@ -813,8 +815,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : (flo
     vars.all (fun v => (C.objSize T P.composites v.type.ty).isSome && 0 < v.align &&
       (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
     b.params.toList.all (fun p => (QualType.slice? p.var.type).isSome) &&
-    b.params.toList.map (fun p => QualType.slice? p.var.type) == f.type.params.map QualType.slice? &&
-    funTypeOk f.type &&
+    b.params.toList.map (fun p => QualType.slice? p.var.type) == (Slice.defType f b).params.map QualType.slice? &&
+    funTypeOk (Slice.defType f b) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
@@ -829,9 +831,9 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : (flo
     vars.all (fun v => (C.objSize T P.composites v.type.ty).isSome && 0 < v.align &&
       (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
     b.params.toList.all (fun p => (QualType.slice? p.var.type).isSome || (QualType.flt? p.var.type).isSome) &&
-    b.params.toList.map (fun p => QualType.slice? p.var.type) == f.type.params.map QualType.slice? &&
-    b.params.toList.map (fun p => QualType.flt? p.var.type) == f.type.params.map QualType.flt? &&
-    funTypeOk f.type true &&
+    b.params.toList.map (fun p => QualType.slice? p.var.type) == (Slice.defType f b).params.map QualType.slice? &&
+    b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
+    funTypeOk (Slice.defType f b) true &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body true &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&

@@ -80,7 +80,7 @@ theorem func_paramTy {T : Target} {p : Program} {d : FunctionDecl} {b : Function
 /-- The function type of a function `Typed.func` accepts passes
 `funTypeOk` at the same flag. -/
 theorem func_funType {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
-    (h : Typed.func T p d b fl = true) : Typed.funTypeOk d.type fl = true := by
+    (h : Typed.func T p d b fl = true) : Typed.funTypeOk (Slice.defType d b) fl = true := by
   cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.1.1.2
 
 theorem param_notComp {q : QualType}
@@ -121,14 +121,16 @@ theorem def_retNoAbi (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionD
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   rw [hU.target]
-  exact (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)).1
+  have h := (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)).1
+  rwa [Frontend.Slice.defType_ret] at h
 
 theorem def_retNotComp (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) : ∀ c, d.type.ret.ty ≠ .composite c := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  exact (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)).2
+  have h := (funType_noAbiAt (func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func)).2
+  rwa [Frontend.Slice.defType_ret] at h
 
 /-- No function of the units has a parameter of structure or union type. -/
 theorem units_paramsNotComp (hU : UnitsAt fl L) : ParamsNotComp L := by

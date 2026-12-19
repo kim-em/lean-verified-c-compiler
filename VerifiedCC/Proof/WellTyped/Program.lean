@@ -72,7 +72,7 @@ declarations' part, which the definitions' references reach,
 `used_refs`) and `compGlobal`. -/
 theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
-    (checkGlobal g).rejections.isEmpty = true ∧ (compGlobal p.composites g).rejections.isEmpty = true := by
+    (checkGlobal g).rejections.isEmpty = true ∧ (compGlobal p.composites p.functions g).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts h
   have hused : (g.status == .declaration) = true → (defsOf p).refs.contains g.symbol = true := by
     intro hdecl
@@ -106,7 +106,7 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
     have hgs := hcc.1.1
     rw [← Array.foldl_toList] at hgs
     have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf p).refs.contains g.symbol
-      then (compGlobal p.composites g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+      then (compGlobal p.composites p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
     have hc' : (g.status != .declaration || (defsOf p).refs.contains g.symbol) = true := by
       by_cases hdecl : (g.status == .declaration) = true
       · have hm : g.symbol ∈ (defsOf p).refs := by simpa using hused hdecl
@@ -164,8 +164,8 @@ theorem compObject_pos {cs : Array Composite} {q : QualType} {c n sz : Nat}
   · cases hco
 
 /-- **An object the slice checks has a type of positive size.** -/
-theorem global_pos {cs : Array Composite} {g : GlobalVar} (h1 : (checkGlobal g).rejections.isEmpty = true)
-    (h2 : (compGlobal cs g).rejections.isEmpty = true) :
+theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal g).rejections.isEmpty = true)
+    (h2 : (compGlobal cs fs g).rejections.isEmpty = true) :
     (C.objSize Target.x86_64_linux cs g.type.ty).any (0 < ·) = true := by
   unfold checkGlobal at h1
   simp only [rej_append, isEmpty_append] at h1

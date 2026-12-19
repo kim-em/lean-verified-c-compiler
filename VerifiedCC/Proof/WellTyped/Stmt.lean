@@ -89,7 +89,7 @@ mutual
 /-- **`Typed.stmt` of a well-typed statement of the slice.** -/
 theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X → Γ.ret = ret →
     StmtWT Γ s → (Slice.checkStmt loc s).rejections.isEmpty = true →
-    (Slice.compStmt X.P.composites X.vars loc' s).rejections.isEmpty = true →
+    (Slice.compStmt X.P.composites X.P.functions X.vars loc' s).rejections.isEmpty = true →
     (∀ x ∈ C.stmtRefs s, x ∈ C.usedSyms X.P) → Typed.stmt X ret s = true
   | .expr e, _, _, _, hS, _, hw, hc, hm, hr => by
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
@@ -106,8 +106,8 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
       replace hc := hc.1.1
       rw [← Array.foldl_toList] at hm hc
-      have hms := (foldl_empty (fun acc st => acc ++ Slice.compInitStep X.P.composites v.loc v.type st)
-        (fun st => (Slice.compInitStep X.P.composites v.loc v.type st).rejections)
+      have hms := (foldl_empty (fun acc st => acc ++ Slice.compInitStep X.P.composites X.P.functions v.loc v.type st)
+        (fun st => (Slice.compInitStep X.P.composites X.P.functions v.loc v.type st).rejections)
         (fun _ _ => rej_append _ _) _ _ hm).2
       have hcs := (foldl_empty (fun acc st => acc ++ Slice.checkInitStep loc st)
         (fun st => (Slice.checkInitStep loc st).rejections)
@@ -268,7 +268,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
 
 theorem stmtList_of (hO : Objs X ret) : ∀ (ss : List Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X →
     Γ.ret = ret → StmtsWT Γ ss → (Slice.checkStmtList loc ss).rejections.isEmpty = true →
-    (Slice.compStmtList X.P.composites X.vars loc' ss).rejections.isEmpty = true →
+    (Slice.compStmtList X.P.composites X.P.functions X.vars loc' ss).rejections.isEmpty = true →
     (∀ x ∈ C.stmtListRefs ss, x ∈ C.usedSyms X.P) → Typed.stmtList X ret ss = true
   | [], _, _, _, _, _, _, _, _, _ => rfl
   | s :: ss, Γ, _, _, hS, hR, hw, hc, hm, hr => by
