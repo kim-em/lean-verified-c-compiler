@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The proof tools `VerifiedCCLogic` (#241) are not trusted: they import
 # only the specification (and the declared dependencies), and nothing
-# trusted imports them (docs/TRUST.md). Two checks, on the elaborated
-# environment:
+# trusted imports them (docs/TRUST.md). Two checks, on the compiled
+# modules' import closures:
 #  1. ownership (scripts/SpecImports.lean, as scripts/spec-imports.sh
 #     uses it): every module of the import closure of the library's
 #     modules is the library's or the specification's (roots
@@ -12,14 +12,16 @@
 #  2. (scripts/LogicImports.lean) the import closure of every module of
 #     the libraries VerifiedCCSpec, VerifiedCC, Main and Driver (the
 #     executable lean-cc's root among them) contains no module of root
-#     VerifiedCCLogic.
+#     VerifiedCCLogic, read from the .olean headers, so that roots whose
+#     declarations clash (two executables' `main`) are checked together.
 # Then self-test, in a private scratch directory (nothing is written to
 # the checkout), that check 1 refuses an import of a compiler module and
 # check 2 an import of the library, direct or transitive, and that both
-# accept a clean closure.
+# accept a clean closure (check 2 also two roots defining `main`).
 # Run by scripts/audit.sh and tests/run.sh.
 set -uo pipefail
-root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd) || { echo "logic-imports: cannot find the checkout" >&2; exit 2; }
+cd "$root" || { echo "logic-imports: cannot enter $root" >&2; exit 2; }
 
 # The module of every .lean file under the directory $1 (tracked or not,
 # so a new file is checked before it is added), and its root module.
@@ -73,9 +75,13 @@ printf 'import VerifiedCCSpec.C.Mem\n' > "$scratch/src/LogicProbe/Ok.lean"
 printf 'import VerifiedCCLogic.Exec\n' > "$scratch/src/LogicProbe/Direct.lean"
 printf 'import LogicProbe.Direct\n' > "$scratch/src/LogicProbe/Trans.lean"
 printf 'import VerifiedCC.IR.Types\n' > "$scratch/src/LogicProbe/Compiler.lean"
+# Two roots each defining `main` (executables): clean, though their
+# declarations cannot be in one environment.
+printf 'def main : IO Unit := pure ()\n' > "$scratch/src/LogicProbe/Main1.lean"
+printf 'def main : IO Unit := pure ()\n' > "$scratch/src/LogicProbe/Main2.lean"
 LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCCSpec.C.Mem VerifiedCCLogic.Exec VerifiedCC.IR.Types >/dev/null 2>&1 \
   || { echo "FAIL logic-imports selftest: the probes' imports do not build"; exit 1; }
-for m in Ok Direct Trans Compiler; do
+for m in Ok Direct Trans Compiler Main1 Main2; do
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" exec lean --root="$4" -o "$2.olean" -i "$2.ilean" "$3"' sh \
     "$scratch/lib" "$scratch/lib/LogicProbe/$m" "$scratch/src/LogicProbe/$m.lean" "$scratch/src" >/dev/null 2>&1 \
     || { echo "FAIL logic-imports selftest: the probe LogicProbe.$m did not build"; exit 1; }
@@ -106,6 +112,8 @@ selftest "the ownership check accepts an import of the library" accept '' own_ch
 selftest "the ownership check refuses an import of a compiler module" reject \
   'contains VerifiedCC.IR.Types, which is not the proof tools' own_check LogicProbe.Compiler
 selftest "the use check accepts a closure without the library" accept '' use_check LogicProbe.Ok LogicProbe.Compiler
+selftest "the use check accepts two executables' roots, each defining main" accept '' \
+  use_check LogicProbe.Main1 LogicProbe.Main2
 selftest "the use check refuses a direct import of the library" reject 'contains VerifiedCCLogic.Exec' use_check LogicProbe.Direct
 selftest "the use check refuses a transitive import of the library" reject 'contains VerifiedCCLogic.Exec' use_check LogicProbe.Trans
 [ $status -eq 0 ] && echo "logic-imports: clean"
