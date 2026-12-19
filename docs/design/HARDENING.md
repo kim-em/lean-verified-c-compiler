@@ -1704,7 +1704,10 @@ scheduled; the repin is that PR's predecessor (section 5,
 - **lean-c-frontend, `__builtin_alloca`:** the builtin's registration
   (glibc's `alloca` macro expands to it, and the pinned frontend
   refuses it in elaboration, section 2), and its repin. Milestone 9's
-  request (lean-c-frontend#365); a predecessor of its `alloca`
+  request (lean-c-frontend#365), landed in the frontend as 0a61b58d
+  (PR #377: `Builtin.alloca (align max)`, and a `--reject=alloca`
+  profile class that the driver passes from the repin until 7c); the
+  repin is queued behind #749's pin bump. A predecessor of its `alloca`
   admission PR (7c in docs/design/VLA.md), not of its VLA admission
   (7b), S2b or P4.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
