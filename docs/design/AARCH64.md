@@ -324,7 +324,9 @@ construct must be refused on AArch64:
   model has no reduction for it, because AArch64 GCC
   contracts parts of the division algorithm (docs/C-SEMANTICS.md). So
   `double x; double _Complex z; x / z` is guarded, while `z / d` (a real
-  right operand) and a `float _Complex` quotient `z / w` are not. F2
+  right operand) and a `float _Complex` quotient `u / w` (with
+  `float _Complex u, w`; `z / w` would still be double complex, C17
+  6.3.1.8p1) are not. F2
   decides whether it gives the guarded quotient an AArch64 rule with
   its refinement, or keeps refusing it. Its tests use runtime operands
   for all three cases, since constant folding removes the guarded
@@ -366,10 +368,14 @@ construct must be refused on AArch64:
 - **The linker-script rules** (`C/LinkAttrs.lean`: `ldAssigned`,
   `ldProvided`, `sectionOK`) encode the x86-64 GNU linker's default
   script. The pinned AArch64 default script also assigns `__bss_end__`
-  unconditionally, so an attributed unit naming it through a GNU asm
-  label would collide unseen under the x86-64 list. The intake's
-  refusals keep this out of phase B; if S4 admits attributed units, the
-  rules become per target, with that case.
+  unconditionally, so a unit naming it through a GNU asm label would
+  collide unseen under the x86-64 list. That is inside phase B's
+  domain: `int g __asm__("__bss_end__") = 7;` needs no attribute, and
+  `Slice.checkAttrs` and `Names.nameOk` accept it. So S4 gives phase B
+  a rule for AArch64's linker-defined names, with a plain asm-label
+  definition of an unreserved name as the control; the attributed-unit
+  rules (`sectionOK` and the rest) become per target when S4 admits
+  attributed units.
 
 ### 2.2 The compiler (`VerifiedCC`)
 
@@ -424,9 +430,10 @@ construct must be refused on AArch64:
   natively. The areas with architecture-specific fixtures are
   `fixtures`, `separate-link`, `intake`, `driver`, `build-systems`,
   `link-image`, `unwind`, `visibility`, `emit`, `regalloc`, `bench`,
-  `lake`, `difftest`, `abi` and `theorems` (#714: its proof checks run
-  on the host, but `theorem-ast.py --check` regenerates the tracker
-  sample's AST record through `lean-cc -c`, the x86-64 driver, so on an
+  `lake`, `difftest`, `abi` and `theorems` (#714, #769: its proof checks run
+  on the host, but `theorem-ast.py --check` regenerates each configured
+  tracker sample's AST record (`scripts/tracker/theorems.toml`: fib and
+  hanoi today) through `lean-cc -c`, the x86-64 driver, so on an
   AArch64 host it needs the x86-64 compiler or an AArch64 sample) (the
   names `tests/run.sh --list`
   prints). `tracker` is target-dependent too: its final integration
@@ -480,7 +487,7 @@ The source-profile row has a source-level neighbour instead.
 |---|---|---|
 | `-fPIE`/`-pie`, `-fPIC`/`-shared` | X | the compiler-side code models, the image reader and the checked link profile; the GOT relocation kinds already exist upstream |
 | atomic builtins and `_Atomic` type spellings in the source, under the driver's frontend profile (a direct call to an `__atomic_*` name included; a call through another identifier declared with `__asm__("__atomic_load_8")` passes it) | as on x86-64 | the same refusal, during elaboration before folding (section 1). Its positive neighbour is the same source without the atomic spelling; a separate Lean-level control elaborates the builtin under a permissive profile and checks that the folded AST passes the intake |
-| `-z lazy`, static glibc | not in milestone 13 | on x86-64 these hosted executable links are delivered unchecked, with a note on standard error, and refused under `-fvcc-require-image-check` (LINKING.md); a freestanding link (`-nostdlib -Wl,-z,lazy -fvcc-require-image-check`) takes the checked freestanding path instead, since `Driver.Main` applies `uncheckedReason` to hosted links only. S4 decides the AArch64 verdict. For the hosted compiled-program lane the plan's assumption is that both are refused, since that lane's links are checked |
+| `-z lazy`, static glibc | not in milestone 13 | on x86-64 these hosted executable links are delivered unchecked, with a note on standard error, and refused under `-fvcc-require-image-check` (LINKING.md); a freestanding link with C input or replayed records (`-nostdlib -Wl,-z,lazy -fvcc-require-image-check main.c`) takes the checked freestanding path instead, since `Driver.Main` applies `uncheckedReason` to hosted links only, while a foreign-only one (`start.s` with its own `_start`, no unit record) links unchecked, or is refused by `linkRefusal` under the require flag. The binding-option control uses a checked C `main`; the foreign-only case is separate. S4 decides the AArch64 verdict. For the hosted compiled-program lane the plan's assumption is that both are refused, since that lane's links are checked |
 
 ## 3. Target semantics: what is needed and where it comes from
 
@@ -575,7 +582,10 @@ gets it wrong, not because the plan prescribes an answer.
   - ELF `p_align`, which is validated separately from congruence
     modulo `P`: `p_align = 2P` with `p_vaddr − p_offset = P` (congruent
     modulo `P`, not modulo `p_align`) against an otherwise identical
-    segment whose difference is `2P`.
+    segment whose difference is `2P`; and the ELF gABI's own rule, with
+    loader-page congruence valid in each: a non-power-of-two
+    `p_align = 3` with `p_vaddr − p_offset = 3P` (negative), and
+    `p_align = 0` and `1` (controls).
 - **The stack and its guard.** `sp` alignment: Kraken's `unaligned_sp`
   effect is a fault. The exhaustion premise must be stated for a fixed
   guard, as x86-64's is (docs/TRUST.md). Cases:
@@ -668,7 +678,9 @@ gets it wrong, not because the plan prescribes an answer.
   what the driver does for the others. Cases:
   - a fully static glibc link, with `IRELATIVE`;
   - `-z lazy`, by its effective setting, in the hosted lane (a
-    freestanding link takes the checked freestanding path on x86-64):
+    freestanding link with C input or replayed records takes the
+    checked freestanding path on x86-64, and a foreign-only one is the
+    delivery-scope case below), with a checked C `main`:
     `-Wl,-z,lazy,-z,now` and the reverse order, which the driver
     already resolves to opposite settings.
 - **Delivery scope.** Which outputs the checked-delivery guarantee
@@ -850,8 +862,11 @@ F2's and F3's as the intake admits more. The cases below come from
 AAPCS64's parameter-passing stages and from the reviews of this plan.
 
 **S5b: integer scalars** (the phase-B domain: integer and pointer
-arguments and results, outgoing calls with stack arguments, and calls of
-foreign variadic functions). It needs the shared AArch64 classifier
+arguments and results, outgoing calls with stack arguments, compiled
+definitions with up to 22 fixed parameters (`Bounds.maxParams = 22`
+since #776, so incoming stack parameters), and calls of foreign variadic
+functions; a foreign callee's fixed parameters stay at most 6 at the
+link boundary, the arity gate, a separate restriction). It needs the shared AArch64 classifier
 (section 3.1, asm milestone 17). PLAN.md allows only two stand-ins for
 another repository's deliverable, so S5b waits for it rather than
 defining a local one. Its cases:
@@ -864,7 +879,11 @@ defining a local one. Its cases:
   beyond a narrow argument or result unspecified. For an argument the
   caller poisons them and the callee must ignore them; for a result the
   callee poisons them and the caller must ignore them. The tests cover
-  both, as the asm library's do. `_Bool` keeps its canonical low byte.
+  both, as the asm library's do. `_Bool` keeps its canonical low byte
+  (C17 6.3.1.2p1); `Slice.checkFunction` refuses a compiled definition
+  with a `_Bool` parameter, so the incoming `_Bool` argument case is a
+  model or assembly fixture while that refusal applies, and the
+  C-level controls cover the admitted arguments and results.
 - **Bank exhaustion.** After eight integer arguments the rest go on the
   stack, from the entry `sp`. No return address is on the stack.
 - **The stack window.** Two obligations, tested separately. At a call
@@ -880,9 +899,14 @@ defining a local one. Its cases:
     adjacent canary that no pointer is passed to, protected; and a
     control where the callee writes through a passed `&x` for a local
     `int x`, which the caller reads after the return;
-  - call in: a phase-B callback has at most six fixed parameters, so no
-    incoming stack argument; a model-level fixture decodes one slot
-    ending at the bound (readable) and one extending past it (refused);
+  - call in: a compiled definition may take up to 22 fixed parameters,
+    the ninth and later from the entry `sp`; a model-level fixture
+    decodes one slot ending at the bound (readable) and one extending
+    past it (refused), and the compiled call-in is ported from x86-64's
+    (`tests/intake/accept-env/stack-params.c`): GCC calls compiled
+    definitions with nine and with 22 parameters, the ninth and the
+    twenty-second values each independently observable in the result,
+    and a 23-parameter source is refused;
   - malformed incoming arguments, which keep x86-64's `unread`/`envBad`
     path, with a pair of fixtures: an environment response with an
     unreadable argument (`envBad`) and one with a read that disagrees
@@ -890,10 +914,12 @@ defining a local one. Its cases:
     `envBad` (ABI-MATCH.md).
 
 **F1: scalar FP.** Floating arguments in `v0`–`v7` (then on the
-stack; the six-parameter cap and F3's gate on unnamed floating
-arguments keep a ninth `double` out of F1's sources, so a classifier
-fixture checks eight FP registers, then the first stack slot, with a
-following integer argument still in the general bank), and a scalar result in the matching view of `v0` (`s0` for a
+stack: a classifier fixture checks eight FP registers, then the first
+stack slot, with a following integer argument still in the general
+bank, and since `Bounds.maxParams` is 22, an F1 execution test has GCC
+call a compiled definition with nine named `double` parameters and a
+following `int`, the ninth `double` on the stack and the `int` in
+`x0`, with no variadic call involved), and a scalar result in the matching view of `v0` (`s0` for a
 `float`, `d0` for a `double`), whatever register the value came from;
 multi-register results are F2's. `d8`–`d15` preserved. The tests check the low 64 bits of `v8`–`v15`
 independently of the upper halves, across foreign calls and callbacks:
@@ -932,10 +958,11 @@ integer function.
   and the case is repeated with the naturally 16-aligned HFA
   `struct { _Alignas(16) double a; double b; }`, which goes in FP/SIMD
   registers when two are free and entirely on the stack after seven
-  `double`s. These need nine fixed parameters, beyond the intake's
-  `Bounds.maxParams = 6`, as does the seven-`long` case: they are
-  classifier fixtures until the cap grows, and their end-to-end
-  versions wait for it. The overaligned HFA also waits for the intake
+  `double`s. These need nine fixed parameters, within the intake's
+  `Bounds.maxParams = 22`, as does the seven-`long` case: they are
+  classifier fixtures, and their execution tests (compiled definitions
+  called by GCC) come with F2's admission of composites at the
+  boundary. The overaligned HFA also waits for the intake
   to admit a member alignment above its type's (`memberOk` requires
   them equal today). A classifier case spills one GP argument, then an
   aligned HFA, then another GP argument, and checks their offsets from
@@ -1055,7 +1082,11 @@ integer function.
   `unsigned int` `INT_MAX` read as `int` the positive, so a rule that
   checks only the supplied type is caught),
   character pointers and `void *`). The machine payload has no C type
-  tag, so the steps are: access and validate the list record; identify
+  tag, so the steps are: access and validate the list record (for a
+  helper's `va_arg(*p, int)` with `p == 0`, the address verdict of C17
+  6.5.3.2p4 comes before the argument-type rules, with a live-list
+  neighbour, so an implementation that looks up cursor metadata before
+  validating the record address is caught); identify
   the next argument from the record's current offsets (which a callee
   given `&ap`, or a callback, may have moved) and a witness of the
   original argument order for a tracked list; check its promoted type
@@ -1176,7 +1207,12 @@ integer function.
   guarantee; if AArch64 admits that flag, B4 adds its own criterion
   over AArch64 frames. The obligations:
   - the frame record (`x29`, `x30`) is saved and `x29` set, with an
-    encoding the asm library's encoder accepts for every frame size;
+    encoding the asm library's encoder accepts for every frame size,
+    and a control independent of CFI (an emitter could swap the saved
+    words and describe them correctly in CFI): at an observation point
+    where the frame is established, the two words through `x29` are the
+    caller's `x29` and the return address, or the chain is walked
+    without CFI;
   - `sp` is 16-byte aligned at every instruction that accesses memory
     through it (the architecture's SP alignment check), and, separately,
     at every public interface, including each call to a foreign
@@ -1185,11 +1221,15 @@ integer function.
     before a foreign call, with the verdict asserted at the foreign
     entry;
   - AAPCS64's universal stack constraints: the extent
-    `T.limit ≤ T.SP ≤ T.base` at every instruction, so a body that
-    raises `sp` above `T.base` with no memory access and restores it
-    before the next public call is caught, and the fixed-guard
-    exhaustion path classified (a final decrement that leaves the
-    usable stack, followed by the probe's fault); no access to the inactive
+    `T.limit ≤ T.SP ≤ T.base`, so a body that raises `sp` above
+    `T.base` with no memory access and restores it before the next
+    public call takes the violation path. The exhaustion witness is
+    not intercepted by it: entering with `sp = T.limit` and a nonempty
+    frame, the decrement takes `sp` below `T.limit` and the next
+    instruction's probe faults on the guard, so the extent rule
+    states this terminal probe transition and its precedence (the
+    guard fault after the call-in event is the positive case, and an
+    unrelated out-of-extent adjustment the violation); no access to the inactive
     stack interval `[T.limit, T.SP)` through any base register (an
     address in `x9` in that interval is mapped and escapes the SP
     alignment check, but is on the inactive stack). The positive
@@ -1390,8 +1430,11 @@ integer function.
   and `-std=gnu17`. Since the driver supports C99 and replay restores
   the recorded dialect, phase B also has a compile-and-replay control
   at `-std=gnu99` that checks `__STDC_VERSION__ == 199901L` (C17
-  6.10.8.1p1 gives the C17 value) and an AArch64 target fact, then
-  replays without the original `-std`. The non-PIE tests pin `-fno-pie -no-pie` (the cross
+  6.10.8.1p1 gives the C17 value) and an AArch64 target fact, whose
+  source fails preprocessing if either macro is wrong, then replays
+  without the original `-std` under checked delivery, asserting that
+  the unit was replayed (so an omitted replay and a replay at the
+  default dialect are told apart). The non-PIE tests pin `-fno-pie -no-pie` (the cross
   GCC and Ubuntu's native GCC differ in their PIE default) and assert
   that each linked output is `ET_EXEC`; phase X's PIE and shared-object
   tests assert `ET_DYN` and the applicable profile check instead,
@@ -1409,15 +1452,18 @@ integer function.
   hard-codes ELF machine 62, so it becomes target-indexed, with an
   AArch64 compile-only positive and a wrong-machine negative.
   - The generated ABI tests (`tests/abi/gen_abi.py`, `tests/abi/abi.py`)
-    generate some signatures within the fixed-parameter cap, but each
-    pair also forces an over-cap `callee_0` and an over-cap callback,
-    so every pair that involves the compiler fails as a whole, and a
-    run could pass on expected refusals and GCC/GCC runs alone. The
+    give every pair stack arguments (at most 14 fixed parameters),
+    which the slice passes since #776 (`Bounds.maxParams = 22`), and a
+    compiler that refuses a pair fails the harness (the
+    `bounds.params` exemption is gone; docs/TESTING.md). The port keeps
+    that fail-on-refusal behaviour and the stack-argument coverage: on
+    AArch64 the designated stack cases have at least nine arguments,
+    since eight integer arguments fit in registers (the forced ranges
+    can select eight for `callee_0` and seven for its callback). The
     area ports `abi.py`'s assembly probe (`abi_asm.S`, x86-64 source
     the AArch64 assembler rejects) to a target-selected one, with a
     control that makes its callee-save check fail, and adds a phase
-    profile that constrains both callee and callback
-    arities, the forced cases included, and asserts nonzero executed
+    profile for the types each phase admits, and asserts nonzero executed
     cases and check sites in every required pairing.
   - The area sets up its own `PATH`. The x86-64 prelude (assembling
     `start.s` and the like), which today runs before any area guard,
@@ -1479,11 +1525,15 @@ integer function.
     its width, which AAPCS64 leaves unspecified (the supplying side
     poisons them and the receiving side must ignore them: the caller
     for an argument, the callee for a result), with signatures the intake of the phase admits:
-    - in phase B, a function of six integer and pointer parameters (the
-      intake's `Bounds.maxParams`) with mixed widths and signedness, and
-      outgoing calls to foreign variadic functions with 8 and 9 integer
-      arguments (the ninth on the stack) and with 22, since an ordinary
-      call is limited to six;
+    - in phase B, functions of integer and pointer parameters with
+      mixed widths and signedness, up to the intake's `Bounds.maxParams`
+      (22); outgoing calls to foreign variadic functions with 8 and 9
+      integer arguments (the ninth on the stack) and with 22; and the
+      corresponding fixed-arity compiled-to-compiled calls with 8, 9
+      and 22 arguments, including a recursive one with stack arguments
+      (as x86-64's `tests/intake/accept/stack-params.c`). A foreign
+      callee's fixed parameters stay at most 6, a restriction of the
+      link boundary (the arity gate);
     - outgoing calls to a foreign variadic function;
     - in phase F, the asm library's acceptance signature (an HFA, a
       composite over 16 bytes passed by reference, an even-register-pair
@@ -1507,8 +1557,10 @@ integer function.
     interval and its verdict), and a
     23-argument call is refused while the cap applies.
 
-    Fixed incoming stack arguments wait for the intake's
-    `Bounds.maxParams` to grow, as on x86-64.
+    Fixed incoming stack arguments are in phase B (section 4's S5b):
+    the GCC-to-compiled call-in at nine and 22 parameters, with the
+    ninth and twenty-second values independently observable, and the
+    23-parameter source refusal.
   - **The linked-image check** on every linked AArch64 output in S4's
     delivery scope (the others get S4's verdict, each with a test), with
     negative tests:
@@ -1777,6 +1829,9 @@ larger domain.
   section 2.1, an unordered-comparison control (runtime quiet NaNs in
   each operand position for every relational and equality operator,
   `<`, `<=`, `>`, `>=`, `==` and `!=`, with ordered neighbours, and
+  the separate truth conversion (`IR.Expr.ftruth`: a runtime `if (x)`
+  and `_Bool` conversion for `-0.0`, false, and a quiet NaN, true, with
+  a nonzero finite neighbour; C17 6.3.1.2p1), and
   runtime `+0.0` against `-0.0`, for which `==`, `<=` and `>=` give 1
   and `!=`, `<` and `>` give 0, so a comparison of bit patterns is
   caught; C17 6.5.8p6, 6.5.9p3),
@@ -1853,6 +1908,11 @@ larger domain.
   declaration today, so that gate is tied to the selected TLS profile
   and both controls pass through checked delivery and separate-link
   replay, keeping the declaration-consistency negative (C17 6.7.1p3).
+  That negative must reach the C link checker, since GNU `ld` can
+  reject a TLS/non-TLS mismatch first when both declarations produce
+  relocations: the inconsistent declaration sits in a retained unit
+  that never references the symbol, the matching definition and a use
+  in the other, and the C link diagnostic is asserted after replay.
 - BTI/PAC and the stack protector (asm 21).
 - Dynamic stack (asm 21), once its prerequisites land, if the x86-64
   intake admits VLAs or `alloca` and B has not taken them (whenever
