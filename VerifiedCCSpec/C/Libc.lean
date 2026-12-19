@@ -104,8 +104,11 @@ Likewise all the state of the library that
 `putchar` reads or writes is its own, outside the memory the operations
 model: the stream's control object (glibc's `_IO_2_1_stdout_`, which a
 unit could declare and read), its buffer and its error indicator (C17
-7.21.1p2, 7.21.7.3p3); a unit that names that state makes it modeled
-memory, and is outside the contract.
+7.21.1p2, 7.21.7.3p3); a unit that defines or uses that state (references a
+declaration of it, so that it is one of the unit's symbols, `C.unitSyms`)
+makes it modeled memory, and is outside the contract. An unused
+declaration does not (C17 6.9p5): fib's unit declares glibc's `stdout`,
+through `<stdio.h>`, and never refers to it.
 
 *Type.* The contract gives `putchar`'s type (`putcharTy`), so a call is
 checked against it (`ExtDefOK`): a unit that declares `putchar` with
