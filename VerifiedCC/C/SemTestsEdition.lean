@@ -134,8 +134,8 @@ theorem main_return_c99_ub :
     (by simp [editionSpec, Lmix, actA, Act.start, Profile.ofStd])
 
 /-- Nor does it call `exit`: the C99 clause forbids the call. -/
-theorem main_return_c99_no_exit (s' : CState) :
-    ¬ CStep Lmix editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0)) s' := by
+theorem main_return_c99_no_exit (sp : Nat) (s' : CState) :
+    ¬ CStep Lmix editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] sp)) s' := by
   intro h
   cases h with
   | step hs => cases hs
@@ -211,8 +211,8 @@ theorem main_return_unit1_c99_ub :
       (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     (by simp [editionSpec, Lrev, actMain1, Act.start, Profile.ofStd])
 
-theorem main_return_unit1_c99_no_exit (s' : CState) :
-    ¬ CStep Lrev editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0)) s' := by
+theorem main_return_unit1_c99_no_exit (sp : Nat) (s' : CState) :
+    ¬ CStep Lrev editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] sp)) s' := by
   intro h
   cases h with
   | step hs => cases hs

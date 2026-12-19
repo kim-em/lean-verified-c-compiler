@@ -215,8 +215,8 @@ theorem main_ret_pre_ub :
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb) (by simp [noZeroExit, Mem.argView])
 
 /-- ... and it does not terminate normally through that `exit`. -/
-theorem main_ret_pre_checked (s' : CState) :
-    ¬ CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0)) s' := by
+theorem main_ret_pre_checked (sp : Nat) (s' : CState) :
+    ¬ CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] sp)) s' := by
   intro h
   cases h with
   | step hs => cases hs
