@@ -232,7 +232,9 @@ compares the witness against the machine's call outs and calls in
   | .callInUncovered fa ops => .callInUncovered fa ops
   | .forbidden => .forbidden
 
-/-- A trace as the contracts see it (`Event.erase`). -/
+/-- A trace with its layout witnesses erased (`Event.erase`). The
+contracts receive the history erased and projected (`Mem.histView`):
+`Event.eraseLog (m.histView log)`, `ContractOK`. -/
 def Event.eraseLog (log : List Event) : List Event := log.map Event.erase
 
 @[simp] theorem Event.erase_erase (ev : Event) : ev.erase.erase = ev.erase := by
@@ -597,9 +599,10 @@ noncomputable def histViewOf : List (Nat → Prop) → List Event → List Event
   | [], .retOut v _ :: t => .retOut v (fun _ => none) :: histViewOf [] t
   | ms, e :: t => e :: histViewOf ms t
 
-/-- **The history as the contracts and specifications see it**: the
-trace `log` with each `retOut`'s snapshot restricted to the mask `m`
-recorded at that return (`Mem.retMasks`). -/
+/-- **The projected history**: the trace `log` with each `retOut`'s
+snapshot restricted to the mask `m` recorded at that return
+(`Mem.retMasks`). The contracts and specifications receive it with the
+layout witnesses erased as well, `Event.eraseLog (m.histView log)`. -/
 noncomputable def Mem.histView (m : Mem) (log : List Event) : List Event := histViewOf m.retMasks log
 
 /-- The projected history does not depend on `extDefs`. -/

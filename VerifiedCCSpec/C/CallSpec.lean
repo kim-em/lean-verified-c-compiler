@@ -79,12 +79,13 @@ descriptor and none of its bytes), but they and the trace can still
 carry facts about private storage, which a specification may use: a
 shared byte that is a fragment of a pointer to a private object with a
 revealed address has a value, one byte of the pointer's numeric
-representation (`Mem.intByte`); each `retOut`'s snapshot, the matching
-return's included, is in the trace, and while the source constrains it
-only at the bytes of live shared objects (`Mem.SnapOK`: at a private
-address a source return admits any byte or none), the boundary relation
-equates it with the target's whole data memory (#699); and an access to
-a private `volatile` object is an event with its value. Facts that need
+representation (`Mem.intByte`); and an access to a private `volatile`
+object is an event with its value. The trace's `retOut` snapshots carry
+no such fact: the boundary relation equates each with the target's whole
+data memory, but a specification sees the history projected
+(`Mem.histView`, #699), each snapshot restricted to the addresses its
+return shared, with the layout witnesses erased (`Event.eraseLog`,
+#789; `CallEntry.log`, `invView`). Facts that need
 the raw memory (the contents of an unobserved private `static` the
 function reads or keeps, one that no view, snapshot or event shows) are
 `CImplementsFrom`'s invariant `Inv`, over the raw memory.
@@ -429,9 +430,10 @@ structure KeepsInv (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (stk : List F
 /-- **The units implement `spec` for `sym` in `E`, relative to the
 invariant `Inv`**: every call in to `sym`, whatever its stack top (the
 layout witness `top` of its `callIn`, which no contract sees and the
-`CallEntry` does not carry; `CallEntry.log` is the raw trace before the
-entry, with earlier events' witnesses, and the invocation's trace that
-`post`, `ends` and `trap` receive keeps the witnesses of its own events), (`SymAddr`, judged in every
+`CallEntry` does not carry; `CallEntry.log` is the trace before the
+entry projected, `Mem.histView`, with its witnesses erased,
+`Event.eraseLog`, and so is the invocation's trace that `post`, `ends`
+and `trap` receive, `invView`), (`SymAddr`, judged in every
 outcome of the call's operations, as `Step.callIn` judges the target) from a waiting
 configuration whose top frame is no internal one, whose memory is
 well formed (`MInv`), and every memory after

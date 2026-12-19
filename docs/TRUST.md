@@ -1059,12 +1059,12 @@ are written to be read.
     descriptor or byte, but they and the trace can still carry facts
     about private storage, which a specification may use: a shared
     pointer fragment to a private pointee with a revealed address has a
-    value, one byte of the pointer's numeric representation; each
-    `retOut`'s snapshot (the matching return's included) is in the
-    trace, constrained by the source only at the bytes of live shared
-    objects (`Mem.SnapOK`) and equated by the boundary relation with the
-    target's whole data memory (#699); and an access to a private
-    `volatile` object is an event with its value. Facts that need the
+    value, one byte of the pointer's numeric representation; and an
+    access to a private `volatile` object is an event with its value.
+    The `retOut` snapshots in the trace carry no such fact: the
+    specification sees the history projected (`Mem.histView`, *The
+    projected history* below), each snapshot restricted to the
+    addresses its return shared. Facts that need the
     raw memory (an unobserved private `static`'s contents) are the
     invariant `Inv`'s. A specification is a
     predicate over the source projection: carrying it to an image needs
@@ -1405,10 +1405,9 @@ assumes of the other code in the process:
   `EnvSpec.topLevel`) gives it the trace, the history and the response
   with the witnesses erased (`C.Event.erase`, `C.Event.eraseLog`;
   `C.ContractOK`). `CImplementsFrom` quantifies over the entry's
-  witness. `CallEntry` does not carry it, but its `log` is the raw
-  trace before the entry, with the witnesses of earlier events, and the
+  witness. Nor does a function specification: `CallEntry.log` and the
   invocation's trace that `CallSpec`'s `post`, `ends` and `trap` receive
-  keeps the witnesses of its events. Apart from `Abi.AbiMatch`, no source step or
+  (`C.invView`) are erased too (#789). Apart from `Abi.AbiMatch`, no source step or
   memory-ownership check reads the witness yet: the environment's area is still the
   fixed `EnvSpec.imageArea`, the footprint still reserves the whole
   stack, and the caller-side premises that a breach is the
@@ -1417,6 +1416,50 @@ assumes of the other code in the process:
   witness: a step that admits it ends in `envWrong` (the environment's
   violation, when its operations are admissible), and no later event
   follows it.
+- **The projected history (#699, per-return snapshot masks).** A
+  `retOut`'s snapshot is constrained by the source only at the bytes of
+  live shared objects (`Mem.SnapOK`), and the boundary relation equates
+  it with the target's whole data memory, so the trace holds, at
+  private addresses, bytes the source leaves open. No contract or
+  specification sees them. `C.Step.retOut` records the addresses its
+  return shares (`Mem.sharedMask`, appended to the ghost field
+  `Mem.retMasks` by `Mem.recordRet`) and restricts the event's snapshot
+  to them, and every rule that gives a check the history gives it
+  `Event.eraseLog (m.histView log)`: each past snapshot restricted to
+  its own return's mask (`Mem.histView`, `histViewOf`). The checks are
+  `Contract.pre`, `allowed` and `trap`, the `asm` contracts' `pre`,
+  `allowed` and `trap` (`C.ContractOK`, the precondition sites of
+  `C.Step`), `EnvSpec.topLevel`, `C.CStep.mainRet` and `mainRetUB`, and
+  the function specifications (`CallEntry.log`, `C.invView`). `Lc` and
+  `Cfg` record and project the same way; the backend has no masks.
+  What a reader must check:
+  - **The premise `C.InitMem.retMasks`** (`VerifiedCCSpec/C/Program.lean`):
+    `m.retMasks = []`, no return yet, so no mask. It holds of every
+    startup memory the driver builds, and it is what makes the masks
+    line up with the trace's returns from the start.
+  - **`C.CStep.mainRet` and `mainRetUB`** (`VerifiedCCSpec/C/Closed.lean`)
+    replace `main`'s final `retOut` with a call of `exit`. Their premise
+    is the `retOut` step to `.wait [] m.recordRet`, and they continue
+    from `m`, the memory before the mask is recorded: the mask is dropped
+    with the event, so the closed trace keeps one mask per `retOut`.
+  - **One mask per `retOut`** (`RetAligned`,
+    `VerifiedCC/Proof/CStep/RetAligned.lean`): in every state reachable
+    from startup, a state's `retMasks` has one entry per `retOut` of the
+    trace, in order. `C.CallInTotal` and `C.CImplementsFrom` quantify
+    over arbitrary waiting configurations, so they include ones whose
+    masks and log disagree (a log with a `retOut` and no mask, where
+    that snapshot is seen as `none` everywhere, or a spare mask). Those
+    configurations are unreachable, and a specification proved for
+    them is about states no run has.
+  - **What is no longer observable.** A contract or specification can no
+    longer read the private bytes of a past return's snapshot, which the
+    source left arbitrary: an environment never sees private memory, so
+    no real contract relies on them. In exchange, every past snapshot it
+    sees is exactly the shared memory of that return, so two runs that
+    agree on what was shared present the same history.
+  - **`AsmContract.pre`** now receives the projected history as its
+    `allowed` and `trap` do; with the raw log, a block's precondition
+    could read past private bytes its own `allowed` cannot.
 - **Volatile accesses.** Every instruction of ours that makes data
   accesses is one `.mem xchg accs` event, holding its accesses in order
   with their addresses, widths and, when determined, bytes

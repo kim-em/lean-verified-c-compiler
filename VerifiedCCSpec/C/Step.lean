@@ -1385,7 +1385,8 @@ def ExprCont.asmConflict : ExprCont → Footprint → Prop
   | _, _ => False
 
 /-- The step relation, after the trace `log` of the execution so far
-(which the contracts see, with its layout witnesses erased,
+(which the contracts see projected, each past snapshot restricted to
+its return's mask, `Mem.histView`, and with its layout witnesses erased,
 `Event.eraseLog`: `Contract.pre` and `allowed`, the `asm` contracts'
 `AsmContract.pre`, `allowed` and `trap`, and `EnvSpec.topLevel`;
 `openLTS` keeps it). -/
@@ -2457,8 +2458,8 @@ end Semantics
 
 /-- The open semantics of linked units `L` in an environment specified
 by `E`. Its states are a `State` and the trace so far (the environment's
-state, which its contracts see with the layout witnesses erased,
-`Event.eraseLog`: `Contract.allowed`, `AsmContract.allowed`
+state, which its contracts see projected, `Mem.histView`, and with
+the layout witnesses erased, `Event.eraseLog`: `Contract.allowed`, `AsmContract.allowed`
 and `EnvSpec.topLevel`), each step extending
 the trace with its event. The units are quiescent, and may stop, when the
 environment has control and nothing is pending (`.wait []`: no external

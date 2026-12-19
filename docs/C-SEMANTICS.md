@@ -8736,6 +8736,40 @@ slot records; and AbiMatch's proof that it preserves the view at the
 target. Function specifications (`CallSpec`, `CallEntry`) see the view
 too (#239, *Function specifications*).
 
+**The projected history** (#699, per-return snapshot masks). Each
+return to the environment (`Event.retOut`) carries a snapshot of memory,
+which the source constrains only at the bytes of live shared objects
+(`Mem.SnapOK`: at a private address a source return admits any byte or
+none) and the boundary relation equates with the target's whole data
+memory. So the trace itself holds, at private addresses, bytes that the
+source leaves open. No check sees them. At each return, `Step.retOut`
+records the addresses it shares (`Mem.sharedMask`, appended to
+`Mem.retMasks` by `Mem.recordRet`; the event's snapshot is restricted
+to that mask, `Snapshot.restrict`), and every check that receives the
+history receives it projected (`Mem.histView`: each past `retOut`'s
+snapshot restricted to its own return's mask, a masked address reading
+as `none`), with its layout witnesses erased (`Event.eraseLog`):
+`Contract.pre`, `allowed` and `trap`, the `asm` contracts' `pre`,
+`allowed` and `trap`, `EnvSpec.topLevel` (`ContractOK`, `Step`'s
+precondition sites, `CStep.mainRet` and `CStep.mainRetUB`), and the
+function specifications (`CallEntry.log`, and the invocation's trace
+that `post`, `ends` and `trap` receive, `invView`; #789). A contract or
+specification therefore cannot depend on a past private byte. It loses
+nothing a real one relies on: an environment never sees private memory,
+and the source fixed no such byte. What it gains is that every past
+snapshot it sees is exactly the shared memory of that return, so two
+runs that agree on what was shared present the same history. The masks
+are source-only bookkeeping: no operation of the units or of the
+environment reads `retMasks`, `Lc` and `Cfg` record them as C does, and
+the backend has none. The startup memory has none (`InitMem.retMasks`),
+and the masks stay one per `retOut` of the trace: `CStep.mainRet` and
+`CStep.mainRetUB`, which make `main`'s final `retOut` a call of `exit`,
+take the memory before that return's mask is recorded, so the mask is
+dropped with the event. Tests: `SemTestsSnap` (`histView_restricts`,
+`private_past_byte_unseen`, `shared_past_byte_seen`,
+`histView_no_mask`, `initMem_no_mask`), and `SemTestsCallSpecCb`'s
+`pqSpec`, which states the callback's call in with the witness erased.
+
 **Foreign static storage exposed through a call** (PR 21's third
 review). A foreign function that hands the units the address of storage
 of its own that the units do not declare (GCC's `int *get(void) {
@@ -11263,13 +11297,11 @@ are about the open semantics `openLTS` in an environment `E`.
   (its descriptor or its bytes), but the views and the trace can still
   carry facts about private storage, which a specification may use: a
   shared pointer fragment to a private pointee with a revealed address
-  has a value, one byte of the pointer's numeric representation; each
-  `retOut`'s snapshot, the matching return's included, is in the trace,
-  constrained by the source only at the bytes of live shared objects
-  (`Mem.SnapOK`: at a private address a source return admits any byte
-  or none) and equated by the boundary relation with the target's whole
-  data memory (until #699); and an access to a private `volatile`
-  object is an event with its value. Facts that need the raw memory (an
+  has a value, one byte of the pointer's numeric representation; and an
+  access to a private `volatile` object is an event with its value. The
+  `retOut` snapshots in the trace carry no such fact: a specification
+  sees each one projected (`Mem.histView`, *The projected history*),
+  restricted to the addresses its return shared. Facts that need the raw memory (an
   unobserved private `static`'s contents) are
   `CImplementsFrom`'s invariant, over the raw memory. The
   specification's predicates are over the source projection: carrying
