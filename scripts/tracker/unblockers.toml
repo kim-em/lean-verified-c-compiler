@@ -1138,8 +1138,10 @@ unblocker = "asm"
 code = "profile.annex-f"
 unblocker = "floats"
 
-# The stopgap of lean-c-frontend#347 (#361): a tag body the frontend still
-# declares out of source order. The frontend's fix removes it.
+# The stopgap of lean-c-frontend#347 (#361): a tag body in an atomic
+# builtin's operands, or a tag body or named tag reference in
+# __builtin_va_start's later operands, which the frontend still declares
+# out of source order. The frontend's fix removes it.
 [[rule]]
 code = "profile.nested-tag-body"
 unblocker = "frontend"

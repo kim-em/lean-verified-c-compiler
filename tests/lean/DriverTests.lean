@@ -1414,16 +1414,26 @@ def boolInitColsIn (d : LeanCFrontend.Dialect) (src : String) : Option (List (Na
   if ds.any (·.severity == .error) then none else
   some ((BoolInit.boolInitPtrsIn d "test.c" src p).map fun q => (q.line, q.col))
 
+/-- The identifiers of the frontend's error diagnostics on `src` in the
+dialect `d` (empty if it elaborates). -/
+def frontendErrors (d : LeanCFrontend.Dialect) (src : String) : List String :=
+  let opts : LeanCFrontend.Options := { dialect := d }
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "test.c" src
+  let errs (ds : Array LeanCFrontend.Diagnostic) := ((ds.filter (·.severity == .error)).map (·.id)).toList
+  if ds.any (·.severity == .error) then errs ds else errs (LeanCFrontend.Elab.elaborate opts sys tu).2
+
 /-- Issue #62: in C23 a cast to `typeof(true)` (and `typeof_unqual`, and
 GNU `__typeof__`) converts to `_Bool` with no `_Bool` keyword, and the
-frontend folds `(typeof(true))((int *)0 + 1)` to 1, losing the undefined
-null-pointer arithmetic; `bool` is the `_Bool` keyword. All are refused
-outside `sizeof`. -/
+frontend folded `(typeof(true))((int *)0 + 1)` to 1, losing the undefined
+null-pointer arithmetic (since lean-c-frontend#357 it refuses that
+arithmetic itself, `init.not-constant`, where the object is no `_Bool`);
+`bool` is the `_Bool` keyword. All are refused outside `sizeof`. -/
 theorem bool_init_typeof : True := by
   -- The frontend refuses the null-pointer arithmetic itself where the
   -- object is no `_Bool` (lean-c-frontend#357, `init.not-constant`); the
   -- cast is still refused on an address it accepts.
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") none
+  run_tac expectEq (frontendErrors { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") ["init.not-constant"]
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\nint x = (typeof(true))(a + 1);") (some [(2, 10)])
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int y = (typeof_unqual(true))1;\nint z = (bool)2;\nunsigned long n = sizeof (typeof(true));") (some [(1, 10), (2, 10)])
   -- The operand of C23 `alignof` is not evaluated either (#54).
@@ -1446,6 +1456,7 @@ theorem bool_init_ptrs : True := by
   -- An address outside `a` in a conditional's arm is the frontend's
   -- refusal since lean-c-frontend#357; one inside it is still this check's.
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);") none
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);") ["init.not-constant"]
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 1);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
   run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 1);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18), (5, 9)])
   run_tac expectEq (boolInitCols "int g[4];\nunsigned long n = sizeof(g) / sizeof (g[0]) + (unsigned char)300;\nint m = sizeof g + sizeof g[1] * sizeof *g;\nint q = sizeof g[0] + (_Bool)g;") (some [(4, 24)])
@@ -1469,6 +1480,7 @@ theorem bool_init_comp : True := by
   -- An address outside `a` in a member is the frontend's refusal since
   -- lean-c-frontend#357.
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") none
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") ["init.not-constant"]
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 1), a };") (some [(2, 36)])
   run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nstruct s { int x; } g[2] = { { 1 }, { (B)(a + 1) } };") (some [(3, 40)])
   run_tac expectEq (boolInitCols "int a[2];\n_Bool b;\nunion u { int x; } g = { (__typeof__(b))(a + 1) };") (some [(3, 27)])

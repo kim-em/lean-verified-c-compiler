@@ -223,12 +223,15 @@ preprocessing pass predefines the same (`profileCppArgs`).
 Also refused by the profile, for now:
 * `alloca` (lean-c-frontend#365): `__builtin_alloca`, its variants and
   GCC's `alloca` spelling of it, which the semantics has no rule for
-  until milestone 9 (the frontend then makes `__has_builtin` 0 for them;
-  the slice refuses the node too, `slice.builtin`);
+  until milestone 9. With the class selected, the frontend's preprocessor
+  gives `__has_builtin` 0 for the three builtins, so a program's
+  `#if __has_builtin(__builtin_alloca)` fallback is taken; the slice
+  refuses the node too (`slice.builtin`);
 * `nestedTagBody` (lean-c-frontend#361, a stopgap of its #347): a tag
-  body the frontend still declares out of source order (in the operands
-  of the atomic builtins, and of `__builtin_va_start` after the first),
-  so that its scope is not misread (#844);
+  body in the operands of the atomic builtins, and a tag body or a named
+  tag reference in `__builtin_va_start`'s operands after the first, which
+  the frontend still declares out of source order, so that their scope
+  is not misread (#844);
 * `arraySelfInit`, the stopgap's other class, which since
   lean-c-frontend#371 refuses nothing; kept so that it refuses again if
   the frontend ever gives it cases. -/

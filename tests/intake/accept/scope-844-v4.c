@@ -1,6 +1,7 @@
 /* In the slice (original work, Apache-2.0); issue #844, v4. The operand
-   of a parenthesised `__builtin_constant_p` declares `struct S` at
-   function scope in source order (lean-c-frontend#344), so the inner
+   of a parenthesised `__builtin_constant_p` declares `struct S` in the
+   scope of the function body's outer block, in source order
+   (lean-c-frontend#344), so the inner
    block's `struct S { int m; }` declares a new type: `P` points to the
    outer one, the types are not compatible, and `x` is 1, as GCC gives.
    The frontend before #344 gave 2. */
