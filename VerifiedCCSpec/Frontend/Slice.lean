@@ -1688,10 +1688,14 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
     reject "slice.asm-shared" loc s!"a call through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   -- A call through a pointer to a function (fn-ptr F3a, C17 6.5.2.2p1):
   -- `fp(x)`, `ops[i](a, b)`, `(*fp)(x)`. Its type is the pointee's, which
-  -- is prototyped and not variadic (`Ty.fn`).
+  -- is prototyped and not variadic (`Ty.fn`), with at most `maxCallArgs`
+  -- parameters (as `Bounds` bounds every call's).
   | _ =>
     match QualType.slice? fn.ty with
-    | some (.ptr (.fn _ _)) => checkFunType loc "the called function" fty floats
+    | some (.ptr (.fn _ _)) => checkFunType loc "the called function" fty floats ++
+      (if fty.params.length ≤ maxCallArgs then ok else
+        reject "slice.call" loc
+          s!"a call through a pointer to a function with {fty.params.length} parameters; the slice passes at most {maxCallArgs}, all in registers")
     | _ => reject "slice.expr" loc "only calls of a named function or through a pointer to a function of the slice are in the slice"
 
 /-- A function designator as a decay's operand (C17 6.3.2.1p4): a named

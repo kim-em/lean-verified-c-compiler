@@ -271,8 +271,10 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
     | some d => C.funCompat d.type fty
     | none => false
   -- A call through a pointer to a function (fn-ptr F3a): the call's type
-  -- is the pointee's (`fnPtrTo`), which the frontend calls through.
-  | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty
+  -- is the pointee's (`fnPtrTo`), which the frontend calls through, with
+  -- at most `Slice.maxCallArgs` parameters (all in registers).
+  | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty &&
+      decide (fty.params.length ≤ Slice.maxCallArgs)
 
 /-- The member `i` of the structure or union `c` of the unit exists, at
 an offset below `2 ^ 62` (the lowering adds it to the address of the
