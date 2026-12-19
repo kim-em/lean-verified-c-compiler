@@ -533,6 +533,30 @@ theorem lit_ne_of_nameOk {P : Ast.Program} {U : Lc.Unit} (hPU : lower P = .ok U)
   rw [e] at hcs
   exact hn.2.2.2.2 (by rw [hcs]; exact List.mem_cons_self)
 
+/-- A block-scope static's name (`StaticName`, `name.N`) is no string
+literal's symbol (`.str.N`): it starts with a character other than
+`.`, or, with an empty `name`, continues with a digit, not `s`. -/
+theorem lit_ne_of_staticName {P : Ast.Program} {U : Lc.Unit} (hPU : lower P = .ok U) {sym : String}
+    (hn : Proof.Emit.StaticName sym) : ∀ d ∈ P.strings.toList, d.symbol ≠ sym := by
+  intro d hd e
+  obtain ⟨c, cs, hcs, -⟩ := Proof.Emit.litName_spec (Proof.Emit.litName_of_stringsOk
+    (Proof.Lower.lower_strings hPU) hd)
+  rw [e] at hcs
+  obtain ⟨n, ds, hs, hdot, -, -, hne, hdig⟩ := hn
+  rw [hs] at hcs
+  cases n with
+  | cons x xs =>
+    simp only [List.cons_append, List.cons.injEq] at hcs
+    exact hdot (hcs.1 ▸ List.mem_cons_self)
+  | nil =>
+    cases ds with
+    | nil => exact hne rfl
+    | cons y ys =>
+      simp only [List.nil_append, List.cons.injEq] at hcs
+      have := hdig y List.mem_cons_self
+      rw [hcs.2.1] at this
+      revert this; decide
+
 /-- A name an initialiser of a lowered unit takes the address of is no
 string literal's symbol. -/
 theorem lit_ne_of_addr {P : Ast.Program} {U : Lc.Unit} (hPU : lower P = .ok U) {y : Lc.Global}
@@ -540,7 +564,9 @@ theorem lit_ne_of_addr {P : Ast.Program} {U : Lc.Unit} (hPU : lower P = .ok U) {
     (hm : DataItem.addr sym off ∈ items.toList) : ∀ d ∈ P.strings.toList, d.symbol ≠ sym := by
   obtain ⟨-, -, hn, -, hu'⟩ := Proof.Emit.src_of_lower hPU
   have hy' : y ∈ (selectWith Rules.opt (middle U)).globals := by rw [(select_linearise U).1]; exact hy
-  exact lit_ne_of_nameOk hPU (Proof.Emit.dataNames_of hn hu' y hy' _ hyi sym off hm)
+  rcases Proof.Emit.dataNames_of hn (Proof.Lower.lower_strings hPU) hu' y hy' _ hyi sym off hm with h | ⟨-, h⟩
+  · exact lit_ne_of_nameOk hPU h
+  · exact lit_ne_of_staticName hPU h
 
 /-- **The address an initialiser's name resolves to**: the block the C
 semantics resolves `sym` to in unit `u` is at the address of the label

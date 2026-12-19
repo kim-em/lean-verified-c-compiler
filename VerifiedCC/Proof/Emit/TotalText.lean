@@ -986,15 +986,29 @@ theorem digit_not_start {c : Char} {cs : List Char} (h : c.isDigit = true) :
   have hd := ne '.' (by decide)
   simp [isAsciiAlpha, ha, hA, hu, hd]
 
+/-- The characters of a block-scope static's name (`StaticName`) are
+plain. -/
+theorem staticName_chars {s : String} (h : StaticName s) : ∀ x ∈ s.toList, PlainTail x := by
+  obtain ⟨n, ds, hs, -, -, hn, -, hd⟩ := h
+  rw [hs]
+  intro x hx
+  simp only [List.mem_append, List.mem_cons] at hx
+  rcases hx with hx | rfl | hx
+  · exact plainTail_of (hn x hx)
+  · exact plainTail_of (by decide)
+  · exact plainTail_digit (hd x hx)
+
 /-- What `NamesOk.plain` asks of a symbol: a plain name, or an internal
-literal's (`LitName`). -/
-def RefOk (g : SymRef) : Prop := NameOk g.name ∨ (g.internal = true ∧ LitName g.name)
+literal's (`LitName`) or block-scope static's (`StaticName`). -/
+def RefOk (g : SymRef) : Prop :=
+  NameOk g.name ∨ (g.internal = true ∧ LitName g.name) ∨ (g.internal = true ∧ StaticName g.name)
 
 theorem symLabel_facts'' {o : Opts} (ht : TagOk o.unitTag) {g : SymRef} (hg : RefOk g) :
     SymFacts (symLabel o g) := by
-  rcases hg with hg | ⟨hi, hl⟩
+  rcases hg with hg | ⟨hi, hl⟩ | ⟨hi, hl⟩
   · exact symLabel_facts' ht hg
   · exact symLabel_facts_int ht hi (litName_chars hl)
+  · exact symLabel_facts_int ht hi (staticName_chars hl)
 
 theorem symLabel_facts {o : Opts} {m : Mx.Unit} (hn : NamesOk o m) {g : SymRef} (hg : g ∈ unitRefs o m) :
     SymFacts (symLabel o g) :=
@@ -1842,13 +1856,15 @@ variable {o : Opts} {m : Mx.Unit} {a : Mx.Func → Assignment}
 
 /-- **The names clause `NamesOk` lacks**: every name a defined object's
 initialiser refers to is as `NamesOk.plain` asks of the unit's own symbol
-names. Such a name that is not one of the unit's symbols becomes an
-undefined symbol of the emitted program, so it must be a valid, non-local
-name that is not a section's; `NamesOk.dataRefs` only excludes the
-reserved name. -/
+names, with the linkage it resolves to (`refInternal`): a plain name, or
+an internal block-scope static's (`StaticName`). Such a name that is not
+one of the unit's symbols becomes an undefined symbol of the emitted
+program, so it must be a valid, non-local name that is not a section's;
+`NamesOk.dataRefs` only excludes the reserved name. -/
 structure NamesOk' (o : Opts) (m : Mx.Unit) : Prop extends NamesOk o m where
   dataNames : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
-    LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → NameOk s
+    LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList →
+      NameOk s ∨ (refInternal m s = true ∧ StaticName s)
 
 theorem mem_labelsOf_of {p : Program x86_64} {s : Section x86_64} (hs : s ∈ p.sections) {l : String}
     (hi : (.kraken (.label l) : Item x86_64) ∈ s.items) : (l, s.name) ∈ labelsOf p := by
@@ -1885,7 +1901,9 @@ theorem refName_facts (hn : NamesOk' o m) {n : String} (h : n ∈ uRefNames o m)
     | addr s off =>
       simp only [Option.some.injEq] at he
       subst he
-      exact symLabel_facts' hn.tag (hn.dataNames _ hg _ hi s off hd)
+      rcases hn.dataNames _ hg _ hi s off hd with h | ⟨h1, h2⟩
+      · exact symLabel_facts' hn.tag h
+      · exact symLabel_facts_int hn.tag h1 (staticName_chars h2)
     | _ => cases he
 
 theorem emitUnit_symbolsNodup (hn : NamesOk o m) : ((emitUnit o m a).asm.symbols.map (·.name)).Nodup := by
