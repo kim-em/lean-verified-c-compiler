@@ -1192,15 +1192,19 @@ variadic call is lowered as an ordinary call at its own signature,
 trailing arguments' types (the frontend has already promoted them,
 `defaultArgPromotion`, C17 6.5.2.2p7), marked non-variadic. The C
 semantics' `CallStep.external` emits the call's event at those types,
-which AbiMatch's `callOut` relates to the argument registers; the
-emitted code sets `%al` to 0 before every call (no vector registers,
-psABI 3.5.7).
+which AbiMatch's `callOut` relates to the argument registers and, from
+the seventh argument on, to the stack (psABI 3.2.3: the emitted code
+stores them at the bottom of its frame, the outgoing argument area,
+before the call); the emitted code sets `%al` to 0 before every call
+(no vector registers, psABI 3.5.7).
 
-* `Slice.checkVaArgs` refuses a variadic call passing more than six
+* `Slice.checkVaArgs` refuses a variadic call passing more than 22
   arguments in all (`slice.call`: with integer and pointer arguments
-  only, a seventh would go on the stack, which the slice does not pass;
-  the count is a total, also with the internal floats flag, under which
-  a floating fixed parameter would take a vector register instead), and a trailing argument whose type is not
+  only, six go in registers and the rest on the stack, in the 128-byte
+  outgoing argument area, which is the target's argument window,
+  ABI-MATCH.md 4, so at most 16 there; the count is a total, also with
+  the internal floats flag, under which a floating fixed parameter would
+  take a vector register instead), and a trailing argument whose type is not
   an integer or pointer type of the slice (`slice.type`; a `double`
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
@@ -1219,15 +1223,16 @@ psABI 3.5.7).
   `CUnit.foreignOf`).
 
 Tests: `tests/intake/accept-libc/printf.c` (`printf`, `fprintf` and
-`snprintf` with the integer types and pointers, up to six arguments,
+`snprintf` with the integer types and pointers, up to 22 arguments,
 its output and its library calls compared with gcc's), the Lean tests
 `variadic_call_checked`, `variadic_callType` and
 `variadic_definition_refused` (tests/lean/IntakeTests.lean) and
 `typed_callArity` (IR/Lc/LowerTests), with their mutations, `tests/intake/reject/variadic.c` (a
-definition), `variadic-seven.c`, `variadic-double.c` and
+definition), `variadic-many.c` (23 arguments), `variadic-double.c` and
 `variadic-struct.c`, and the ABI test's varargs calls
-(`tests/abi/varargs/`, TESTING.md). Missing: calls passing more than
-six arguments (stack arguments; the tracker's `varargs-calls`), floating
+(`tests/abi/varargs/`, TESTING.md, with stack arguments and a callee
+that overwrites them). Missing: calls passing more than 22 arguments
+(the tracker's `bounds`), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
 
