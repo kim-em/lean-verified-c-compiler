@@ -69,7 +69,9 @@ docs/design/SLICES.md).
   in them (docs/C-SEMANTICS.md, *Structures and unions*). A 16-byte
   integer flattens to two 8-byte items; it is rejected by its type.
 * **Functions.** Declared or defined with a slice function type, without
-  symbol attributes and not `_Noreturn`. A definition is external or
+  symbol attributes; `_Noreturn` (or GNU `noreturn`) only on a function
+  whose C name is its symbol and not `main`, and whose symbol no other C
+  name shares (`checkNoreturn`). A definition is external or
   internal (not an inline definition only, which emits no symbol), not in
   the K&R style, without GNU `aligned(N)` on any of its declarations (the
   slice does not place code at a requested alignment), and its parameters
@@ -2514,6 +2516,37 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
     | none => ok) ++
   checkObjTy v.loc what v.type floats ++ checkAlign v.loc what v.type v.align floats
 
+/-- **`_Noreturn` functions** (C17 6.7.4p8; GNU's `noreturn` attribute,
+which the frontend merges into `FunctionDecl.noreturn` over a unit's
+declarations, as it would C23's `[[noreturn]]`): in the slice, since the
+semantics makes a return from such a function undefined
+(`Step.retNoreturnUB`, `Step.extRetNoreturnUB`) and the lowering compiles
+its calls and returns as any function's. This checks every function of
+the unit, its entries (`functions`) and the other C names of their
+symbols (`sharedFunctions`), whether the unit uses it or not, and refuses
+a `noreturn` one that:
+
+* is `main` by its C name (C17 6.7.4p4, a constraint: no function
+  specifier in a declaration of `main` in a hosted environment; the
+  closed semantics gives such a program no start, `Linked.noInlineMain`),
+  or by its symbol (`int entry(void) __asm__("main")`, also refused by the
+  closed semantics, `main_asm_refused`; the intake refuses an internal
+  helper so named too);
+* has a symbol other than its C name, or one that another C name of the
+  unit shares (`__asm__` labels): the semantics finds the promise by
+  symbol (`Linked.NoreturnFn`), where GCC keeps it on the declarations of
+  the name, so another name of the symbol would share it. -/
+def checkNoreturn (p : Program) (f : FunctionDecl) : Result :=
+  let what := s!"the function '{f.name}'"
+  if !f.noreturn then ok
+  else if f.name == "main" || f.symbol == "main" then
+    reject "slice.function" f.loc
+      s!"{what} is _Noreturn{if f.name == "main" then "" else " and has the symbol 'main'"}; C17 6.7.4p4 forbids a function specifier on main"
+  else if f.name != f.symbol || p.sharedFunctions.any (·.symbol == f.symbol) then
+    reject "slice.function" f.loc
+      s!"{what} is _Noreturn and its symbol '{f.symbol}' has another name (__asm__), outside the slice"
+  else ok
+
 def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
   checkFunType f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
@@ -2522,18 +2555,6 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   -- `va_start` and `va_arg`, is a later slice; calling them is in.
   (if f.type.variadic && (f.body.isSome || f.definition != .none) then
     reject "slice.function" f.loc s!"{what} has a variadic definition; variadic definitions are a later slice"
-   else ok) ++
-  -- `_Noreturn` (and GNU's `noreturn` attribute and C23's `[[noreturn]]`,
-  -- which the frontend merges into `noreturn`) is in the slice: a return
-  -- from such a function is undefined in the semantics (C17 6.7.4p8,
-  -- `Step.retNoreturnUB`, `Step.extRetNoreturnUB`), and the lowering
-  -- compiles its returns as any function's. Not on `main`, whatever its
-  -- linkage: C17 6.7.4p4 forbids a function specifier in a declaration of
-  -- `main` (a constraint, which the intake diagnoses by refusing; the
-  -- closed semantics gives such a program no start, `Linked.noInlineMain`).
-  (if f.noreturn && (f.name == "main" || f.symbol == "main") then
-    reject "slice.function" f.loc
-      s!"{what} is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"
    else ok) ++
   -- `aligned(N)` on any declaration of the function (the frontend keeps the
   -- largest): the slice does not place code at a requested alignment.
@@ -3882,7 +3903,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
     p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
     p.functions.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++
-    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
+    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok ++
+    (p.functions ++ p.sharedFunctions).foldl (fun acc f => acc ++ checkNoreturn p f) ok
   let used (s : String) : Bool := defs.refs.contains s
   let decls : Result :=
     p.globals.foldl (fun acc g =>

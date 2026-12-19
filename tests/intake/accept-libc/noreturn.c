@@ -6,8 +6,11 @@
    _Noreturn and then defined without the specifier (the frontend merges
    the declarations' noreturn), ending the program by exit (status 0,
    which flushes stdout, 7.22.4.4p4); and a static helper with GNU's
-   noreturn attribute, which calls abort on a path not taken.
-   calls (one name per call site): puts puts puts exit abort */
+   noreturn attribute, which calls abort on a path not taken. The calls
+   line names the calls the program makes (the harness also counts them
+   in its run, and wraps neither exit nor abort); a run that went past
+   finish would exit with status 1, not 0.
+   calls (one name per call site): puts puts */
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -34,4 +37,5 @@ int main(void) {
   if (s != 10) fail();
   puts("before finish");
   finish(s - 10);
+  return 1;
 }

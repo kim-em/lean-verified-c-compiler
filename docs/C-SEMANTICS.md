@@ -11892,11 +11892,11 @@ numbers here are C17's (unchanged from C11).
 Constructs with small rules of their own. The intake refuses each of them
 (`Slice`: `slice.type`, `slice.expr`, `slice.pragma`, `slice.function`,
 `slice.range`, `slice.goto-back`), so they are for the semantics, not
-yet for the compiler, with one exception: the intake checks only the
-declarations a unit uses (`Slice.check`), so an unused `_Noreturn`
-prototype in one unit passes it, and makes a return from the function
-another unit defines undefined (`Linked.NoreturnFn`,
-`frontend_noreturn_cross_unit`), which the
+yet for the compiler, with one exception: the intake admits
+`_Noreturn` functions (`Slice.checkNoreturn` keeps out only `main` and
+names sharing a symbol), and a `_Noreturn` prototype in one unit, used
+or not, makes a return from the function another unit defines undefined
+(`Linked.NoreturnFn`, `frontend_noreturn_cross_unit`), which the
 compiler's theorems then do not cover (as C allows: the return is
 undefined). Model choices are marked *(choice)*.
 
@@ -12090,12 +12090,20 @@ undefined). Model choices are marked *(choice)*.
   are the dialect's spellings of `_Noreturn`, and GCC documents a return
   from a `noreturn` function as one it need not consider (GCC manual,
   *Common Function Attributes*, `noreturn`), so a return is not defined
-  in the dialect either. A declaration in another unit is enough: by
-  6.2.2p2 the declarations with external linkage in the units of the
-  link name one function, and 6.7.4p8 constrains "a function declared
-  with a `_Noreturn` function specifier", which that function is. The
-  intake admits all of these, except on `main` (6.7.4p4;
-  docs/design/SLICES.md, *`_Noreturn` functions*). The
+  in the dialect either. A declaration of the same identifier in another
+  unit is enough: by 6.2.2p2 the declarations of an identifier with
+  external linkage in the units of the link name one function, and
+  6.7.4p8 constrains "a function declared with a `_Noreturn` function
+  specifier", which that function is. `Linked.NoreturnFn` finds the
+  declarations by symbol, not by identifier, so under GNU `__asm__`
+  labels a promise made under one C name would reach calls through
+  another name of the symbol, where GCC keeps it on the name's own
+  declarations; the intake refuses a `_Noreturn` function whose symbol is
+  not its C name or is shared with another name of its unit
+  (`Slice.checkNoreturn`). The intake admits the rest, except on `main`
+  (6.7.4p4; docs/design/SLICES.md, *`_Noreturn` functions*). The driver
+  does not accept `[[noreturn]]` (it refuses `-std=c23` and the attribute
+  syntax in GNU17); the AST's flag covers it for other inputs. The
   return is undefined even though the semantics could continue: C
   permits this execution any behaviour, which is preferred to running
   on.
