@@ -3556,6 +3556,9 @@ allocate). `AsmContract.pre` needs no such premise: no thread but the
 `asm` frame's own is live during the frame's lifetime (1.4, N7). The three Part B statements
 bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` and
 `Contract.allowed` see memory as the shared view (`Mem.sharedView`;
+`allowed` also sees the shared view captured at the last handoff,
+`Mem.lastView`, #699, so an erasure argument must cover that view
+from its capture to its use;
 `pre` takes the arguments as `Mem.argView` presents them, `allowed` the
 pending call's ABI arguments and the response event), which has no block identifiers, `extDefs`, `next`,
 `clock` or placement constraints (`docs/C-SEMANTICS.md`, *The shared

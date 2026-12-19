@@ -1030,7 +1030,7 @@ operations are permitted (`Mem.EnvOps`) and its result converts in the
 resulting memory (`OfAbiRet`), so a relation that lets memory differ
 must match both. In `Cfg` a contract sees memory only as the
 top-level caller's, on an empty stack, at two shared views, the one at
-the units' last return (`Mem.lastView`) and the current one, with the
+the units' last return, or at startup before the first (`Mem.lastView`), and the current one, with the
 history projected by its masks (`Cfg.ContractOK`, `Mem.sharedView`,
 `Mem.histView`); the current view is of the memory after the event's
 operations for a call in (`.callIn`, on its step and on its violation),
@@ -1041,7 +1041,8 @@ no library contract. The library's clauses (`C.ExtPreOK`,
 (`Mem.envView`) is the C semantics' alone, since a unit with assembly is
 refused at intake (`slice.asm`), and no link covers it until an intake
 extension does. A relation that lets unshared memory differ must
-keep the top-level contract's shared view equal and, separately, match
+keep both of the top-level contract's shared views equal (the one at
+the last handoff and the current one) and, separately, match
 the callees' and the environment's steps on the differing memories.
 
 **SSA facts.** Passes that rely on single definitions and dominance use
@@ -1789,8 +1790,8 @@ enable its optimisation (section 7).
   (M8's former items). Removing or splitting a slot changes the block
   table, so a pass above the bridge would have to keep what the `Cfg`
   semantics observes (section 2.3, *The relations*): the top-level
-  caller's contract on the shared views, at the last return and now
-  (`Cfg.ContractOK`, with each shared block's extent and bytes,
+  caller's contract on the shared views, at the last return (or at startup
+  before the first) and now (`Cfg.ContractOK`, with each shared block's extent and bytes,
   `Mem.sharedView`, `ShBlock`, `Mem.lastView`), the
   environment's operations and the returns' snapshots, and the
   observable outcomes that depend on placement, private objects'

@@ -1468,8 +1468,8 @@ assumes of the other code in the process:
   - **The premise `C.InitMem.retMasks`** (`VerifiedCCSpec/C/Program.lean`):
     `m.retMasks = []`, no return yet, so no mask. The loaded-image
     path's startup witness (`Main.startMem`) has none, and
-    `startMem_spec` proves the premise of it; it it is what makes the masks
-    line up with the trace's returns from the start.
+    `startMem_spec` proves the premise of it. The premise is what makes
+    the masks line up with the trace's returns from the start.
   - **`C.CStep.mainRet` and `mainRetUB`** (`VerifiedCCSpec/C/Closed.lean`)
     consult the `retOut` step of `main`'s final return, to
     `.wait [] m.recordRet`, and judge the `exit` precondition at `m`.
@@ -1517,8 +1517,11 @@ assumes of the other code in the process:
   `asm` precondition sees past returns only through the projected
   history); `C.Step.extRet` and `C.Step.asmRet` pop it
   (`Mem.popView`); `C.Step.retOut` replaces the innermost one with the
-  memory's (`Mem.recordRet`). `Contract.pre` and the `asm` contracts are
-  unchanged. `C.CallEntry` gains the field `last`, the entry memory's
+  memory's (`Mem.recordRet`). `Contract.pre` is unchanged. The `asm` contracts keep their
+  signatures, but the memory `AsmContract.pre` receives now has the
+  views and the masks erased, so a precondition that read them (say
+  `m.retMasks ≠ []` after a return) no longer holds and the block takes
+  `asmUB` or `asmS0UB`. `C.CallEntry` gains the field `last`, the entry memory's
   `lastView`, which `C.CallInTotal` and the other specification
   judgments fill. `Lc` and `Cfg` push and pop as C does (their
   `ContractOK` checks only `topLevel`); the backend has none. What a
@@ -1527,8 +1530,8 @@ assumes of the other code in the process:
     (`VerifiedCCSpec/C/Program.lean`): `m.handoffViews = [m.sharedView]`,
     the one top-level context, whose last handoff is the start. The
     loaded-image path's startup witness (`Main.startMem`) sets the field
-    from its own view, and `startMem_spec` proves the premise of it; it it is what lines the views up with the waiting
-    contexts from the start.
+    from its own view, and `startMem_spec` proves the premise of it. The premise is what
+    lines the views up with the waiting contexts from the start.
   - **`C.CStep.mainRet`** (`VerifiedCCSpec/C/Closed.lean`) continues from
     `{ m with handoffViews := m.sharedView :: m.sharedView ::
     m.handoffViews.tail }`: the views as after `main`'s return
