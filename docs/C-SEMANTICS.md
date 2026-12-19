@@ -2818,9 +2818,11 @@ for other members, which gives none for a bit-field) evaluates its
 initialiser for the field (`Step.initStoreBF`, then `Step.initBFV`
 stores it as `Mem.BFWrite` does, `bf_init_store`), or zeroes it
 (`Step.initZeroBF`, `bf_init_zero`), the other steps kept for later
-(`bf_init_store`), the first pending step only, as `Step.initStore`
-takes them (in the frontend's order, initialiser-list order; *Known
-imprecisions*); the frontend gives no step for an unnamed bit-field
+(`bf_init_store`), the first pending step's write only, as
+`Step.initStore` makes them (in the frontend's order, initialiser-list
+order), a later value possibly evaluated and held first
+(`Step.initEarly`, `Step.initSlotsHeldBF`; *The order of an
+initialiser's writes*); the frontend gives no step for an unnamed bit-field
 (6.7.9p9; `frontend_init_steps`). An initialiser of indeterminate
 value is copied (`Step.initBFIndet`, `bf_init_indet`: the field takes an
 arbitrary value of its width, the model choice above); the missing value
@@ -4545,11 +4547,12 @@ object.
   all bytes zero, which is arithmetic zero and, on this target, the null
   pointer). The evaluations of an initialiser list are indeterminately
   sequenced (6.7.9p23), and the initialisation occurs in list order
-  (p19): the steps are taken in the frontend's order, the first first,
-  each initialiser evaluated just before its value is stored into its
-  own subobject (`Step.initStore`, `Step.initZero`, `init_list_order`,
-  `init_first_runs`). Evaluating in list order is one of the orders p23
-  allows (*Known imprecisions*). An initialiser overridden by a later
+  (p19): the writes are made in the frontend's order, the first first
+  (`Step.initStore`, `Step.initZero`, `init_list_order`,
+  `init_first_runs`), and each initialiser is evaluated just before its
+  store or earlier, its value held until its store's turn
+  (`Step.initEarly`; *The order of an initialiser's writes*, *Known
+  imprecisions*). An initialiser overridden by a later
   designator for the same subobject is dropped by the pinned frontend
   (lean-c-frontend's `docs/AST.md`, `init.override`), so `Step.initStore`
   never sees `f()` in `int a[1] = { [0] = f(), [0] = 0 };`; C17 permits
@@ -6394,8 +6397,10 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   `vol_zero_all_split`), each then its own volatile write
   (`vol_zero_all_events`). The initialisation occurs in initialiser list
   order (6.7.9p19), and the writes of volatile subobjects are
-  observable, so they are made in that order: every initialisation rule
-  (`initStore`, `initZeroVol`, ...) takes only the first pending step
+  observable, so they are made in that order: every initialisation
+  rule's write (`initStore`, `initZeroVol`, ...) is the first pending
+  step's, though a later value may be evaluated and held first
+  (`Step.initEarly`)
   (a structure store with a volatile part has no rule itself, so the
   steps after it wait, `init_vol_inner_waits`;
   `volatile int a[2] = {1, 2};` writes `a[0]`, then `a[1]`,
@@ -6432,10 +6437,10 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   initialiser (a source-level check, which `--compile-frozen` does not run; *Restrictions of the supported domain*,
   `Driver/VolInit.lean`, issues #79 and #123), and the refusal stays
   needed (`slice.volatile-designator`, tests/intake/reject/volatile-designator.c, `vol_designators`).
-  The semantics evaluates each initialiser just before its store, so
-  this also evaluates the initialisers in list order: a refinement of
-  6.7.9p23, which leaves the order of the evaluations unspecified (list
-  order is one of the orders it allows; *Known imprecisions*). <a id="c17-58"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`), for volatile and other objects alike (with each initialiser in place, `int a[2] = {1, a[0]};` reads `a[0]` after its store; the frontend evaluates that value, which names the object, before every store, `hoistSelfReads`, so it reads `a[0]` indeterminate, and the intake refuses it, `Slice.checkHoisted`). A zero step over
+  The semantics evaluates the initialisers in any order, each just
+  before its store or earlier, held for it (`Step.initEarly`, issue
+  #688), as 6.7.9p23 leaves the order of the evaluations unspecified;
+  the writes stay in list order. <a id="c17-58"></a>*No longer more defined than C17 (6.7.9p23):* since #688 the evaluations are in any order, for volatile and other objects alike ([c17-39](#c17-39)); the frontend's hoisting of a value that names the object (`int a[2] = {1, a[0]};` reads `a[0]` before every store, `hoistSelfReads`, so indeterminate) is less defined, and the intake refuses it (`Slice.checkHoisted`). A zero step over
   a structure or union with volatile parts has no rule (the slice has no
   volatile member), and the zeroing of a whole structure or union by
   `Step.initAgg` makes no event: the events of a volatile structure or
@@ -11709,12 +11714,13 @@ undefined). Model choices are marked *(choice)*.
   later ones read (lean-c-frontend `docs/AST.md`, *Initialisers*). The
   evaluations of an initialiser's expressions are indeterminately
   sequenced (6.7.9p23), and the initialisation occurs in list order
-  (p19). The semantics takes the frontend's steps in their order, each
-  an evaluation and its store, the first first (`Step.initStore` and the
-  other `Step.init*` rules take only the first pending step), so the
-  store of a range temporary comes before the stores that read it, as
-  GCC evaluates `x` once before the range's stores (`range_temp_first`,
-  `range_temp_order`, `range_temps_in_order`), and in `int a[2] =
+  (p19). The semantics makes the frontend's writes in their order, the
+  first first, and evaluates a value early only while no store that
+  assigns a range temporary is still to be evaluated (`RangeTemp`,
+  `Step.initEarly`), so the assignment of a range temporary comes before
+  the stores that read it, as GCC evaluates `x` once before the range's
+  stores (`range_temp_first`, `range_temp_order`, `range_temp_no_early`,
+  `range_temps_in_order`), and in `int a[2] =
   {(a[1] = 9, 1), 2};` the store of 2 into `a[1]` follows the comma's
   write of 9, so `a[1]` ends as 2, as 6.7.9p19 requires. The frontend's
   order is the list's since lean-c-frontend 63fa194 (*Known
@@ -11918,7 +11924,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variadic functions](#c17-55) | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
 | [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit step that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[2] = { (a[1] = 9, 1) };` the zero of `a[1]` comes after the store of `a[0]`, whose value writes 9 to `a[1]`, so `a[1]` ends as 0, and moved first it would end as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
-| [Volatile accesses](#c17-58) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`), for volatile and other objects alike (with each initialiser in place, `int a[2] = {1, a[0]};` reads `a[0]` after its store; the frontend evaluates that value, which names the object, before every store, `hoistSelfReads`, so it reads `a[0]` indeterminate, and the intake refuses it, `Slice.checkHoisted`) |
+| [Volatile accesses](#c17-58) | 6.7.9p23 | (withdrawn: since #688 the values are evaluated in any order, `Step.initEarly`) |
 | [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
 | [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object in storage the semantics records no range for (a foreign unit's private static reached through a pointer, a block announced by `EnvOp.alloc`) as unreachable |
 | [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object |
@@ -13836,31 +13842,51 @@ refusal.
   declaration's initialisation steps (`Step.initStore`, `initZero`,
   `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) first
   pending step first: the writes in the frontend's order, which is
-  initialiser-list order since lean-c-frontend 63fa194 (the entry on
-  initialiser evaluation order above), as 6.7.9p19 asks. The values'
-  evaluations, which 6.7.9p23 leaves indeterminately sequenced, are made
-  in any order (issue #688): a value is evaluated just before its store
-  (`Step.initStore`, list order), or before the steps ahead of it, any of
-  them (`Step.initEarly`, `Step.initSlotsEarly`; each value is a full
+  initialiser-list order since lean-c-frontend 63fa194 (*Statements*,
+  [c17-39](#c17-39), and the frontend's `initSteps`), as 6.7.9p19 asks.
+  The values' evaluations, which 6.7.9p23 leaves indeterminately
+  sequenced, are made in any order (issue #688): a value is evaluated
+  just before its store (`Step.initStore`, list order), or before the
+  steps ahead of it, the first remaining store's value included
+  (`Step.initEarly`, `Step.initSlotsEarly`; each value is a full
   expression, 6.8p4, so two evaluations do not interleave), and is then
   held (`Cont.initSlots`, `InitSlot.held`, `Step.initHoldV`) until its
-  store's turn (`Step.initSlotsHeld`, `Step.initSlotsHeldBF`). The
-  writes stay in list order, volatile ones included, and a write is made
-  only after every earlier step's; a value may be evaluated before an
-  earlier subobject is initialised, as the footnote to 6.7.9p23 allows
-  ("the evaluation order need not be the same as the order of subobject
-  initialization"). So `{ (free(p), 0), *p }` and `{ x / y, spin() }`
-  (`spin` never returning, 6.8.5p6) have the executions that evaluate the
-  second value first, and so do the provenance witnesses of PR #671's
-  reviews (`{ from_bits(n), ((void)(unsigned long)b, b) }` and the
-  rest). The compiler evaluates in list order, one of these executions
-  (`SemTestsR1.init_list_order`, `init_second_first`,
-  `init_held_waits`). Three cases keep a fixed order:
+  store's turn (`Step.initSlotsHeld`, `Step.initSlotsHeldBF`), so that
+  any number of values may be evaluated before any write. A zero step
+  over an array with volatile parts splits in its place among the slots
+  (`Step.initSlotsSplit`), so a value may also be evaluated between the
+  elements' writes. The writes stay in list order, volatile ones
+  included, and a write is made only after every earlier step's; a value
+  may be evaluated before an earlier subobject is initialised, as the
+  footnote to 6.7.9p23 allows ("the evaluation order need not be the
+  same as the order of subobject initialization"). So `{ (free(p), 0),
+  *p }` and `{ x / y, spin() }` (`spin` never returning, 6.8.5p6) have
+  the executions that evaluate the second value first, and `{seed(a),
+  probe()}` the one that evaluates both before either write. Of the
+  provenance witnesses of PR #671's reviews, those among retained
+  values gain the defined order (`{ from_bits(n), ((void)(unsigned
+  long)b, b) }`, the pointer loaded from `n`'s copied bytes, the foreign
+  `from_bits`, `read_bits` and `echo` cases, `{ (unsigned char)p,
+  spin() }`, `{ (free(p), 0UL), (unsigned long)p }`); the one whose
+  exposing value is overridden does not, since that value is dropped
+  ([c17-38](#c17-38), below). The semantics' list-order executions
+  include the compiler's: lowering keeps the frontend's step order, each
+  value just before its store (`Proof.Lower.initStore_init`), and
+  `SemTestsR1.init_list_order`, `init_second_first`, `init_first_held`
+  and `init_held_waits` show the source side. A value whose store has no
+  rule (`InitStoreOK`) is not evaluated early; it is undefined or
+  outside the domain at its turn either way. A value is held whatever it
+  is, the missing value of a call (6.9.1p12) or a floating value for a
+  bit-field included: its use, and the conversion to the field's width,
+  are its initialisation (6.7.9p11, p19), checked at the write, which an
+  execution that ends earlier never makes. Three cases keep a fixed
+  order:
   - a value that names the object in a store after the first elaborated
     step: the frontend hoists it (`hoistSelfReads`), so it is evaluated
-    at its temporary's initialisation, before every other value and
-    every store of the object (in `int a[2] = {1, a[0]};`, `a[0]` is read
-    before the store of 1). *Less defined than C17 (6.7.9p23)*: an order
+    at its temporary's initialisation, before the retained values and
+    every store of the object, the hoisted values in the order
+    `hoistSelfReads` emits them (in `int a[2] = {1, a[0]};`, `a[0]` is
+    read before the store of 1). *Less defined than C17 (6.7.9p23)*: an order
     that evaluates such a value later is lost. Kept out by
     `slice.init-order`: the intake refuses a hoisted value unless it is
     an address that cannot be undefined and reads nothing
@@ -13868,9 +13894,12 @@ refusal.
     gives the same result in every order;
   - a GNU range designator's temporary (`[0 ... 1] = ++i`, an extension
     outside C17): while the store that assigns it is still to be
-    evaluated, no value is evaluated early (`RangeTemp`), since the
-    range's later stores read the temporary; the intake refuses the
-    temporary (`slice.range`);
+    evaluated, no value of the list is evaluated early (`RangeTemp`),
+    since the range's later stores read the temporary: in `int a[3] =
+    {[0] = i, [1 ... 2] = ++i};`, `++i` is not evaluated before `i`, so
+    `a[0]` is the old `i`, where evaluating the range's value first, as
+    6.7.9p23 would allow for its one evaluation, gives the new one; the
+    intake refuses the temporary (`slice.range`);
   - an overridden value, which the frontend drops ([c17-38](#c17-38)).
   The intake's other initialiser-order checks stay: it refuses,
   conservatively, a list with a value that may read or modify an object,
@@ -14052,11 +14081,9 @@ refusal.
   zero-step rule: the fix is for a zero step to write each scalar it
   covers as one access of that scalar. A complex subobject's zero
   step already does this (`zeroWrites`).
-* A declared object's initialisers are evaluated in list order only
-  (`Step.initStore` and the other `Step.init*` rules take only the first
-  pending step, each initialiser evaluated just before its store), one
-  of the orders 6.7.9p23 allows, so this is more defined than C17 where
-  another order would expose undefined behaviour. A value in a store
+* A declared object's initialisers are evaluated in any order, each
+  just before its store or earlier, held for it (`Step.initEarly`; *The
+  order of an initialiser's writes*), as 6.7.9p23 allows. A value in a store
   after the first elaborated step that names the object is the exception
   (the first step may be an implicit zero, so `int a[2] = { [1] = a[0]
   };` hoists its only explicit initialiser, and a GNU range's one written

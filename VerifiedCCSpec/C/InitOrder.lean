@@ -41,8 +41,10 @@ def InitSlot.pendingSteps : List InitSlot → List InitStep
 for an initialiser's value: `Step.initStore`'s (an object of a
 non-composite type, or a structure or union not inside a volatile object)
 or `Step.initStoreBF`'s (a bit-field). Only such a store's value is
-evaluated out of list order (`Step.initEarly`), so that its held value
-always has its store (`Step.initSlotsHeld`, `Step.initSlotsHeldBF`). -/
+evaluated early (`Step.initEarly`), so that its held value always
+reaches the write context of its store (`Step.initSlotsHeld`,
+`Step.initSlotsHeldBF`), whose own checks still apply there (`initUB`,
+`initAggV`'s `VolIn`, `initBFUB`). -/
 def InitStoreOK (T : Target) (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) : Prop :=
   (∃ off sty, subobject T cs ty path.toList = some (off, sty) ∧
     ∀ c, sty.ty = .composite c → volAbove cs ty path.toList = false) ∨

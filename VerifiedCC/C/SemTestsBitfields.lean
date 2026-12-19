@@ -1280,14 +1280,16 @@ theorem bf_held_store (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) (fp 
 
 /-- **Bit-field steps are taken first pending step first** (6.7.9p19):
 with the store of `b` pending before the zero step of `a`, the store's
-initialiser is the only step; with them the other way round, the zero
+initialiser is the only evaluation, for its write or held for it; with them the other way round, the zero
 step is the only write (`Step.initZeroBF`), and the store's initialiser
 may be evaluated before it (6.7.9p23, `Step.initEarly`), its write to
 wait. -/
 theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Option Event) (s : State) :
     (Step X.L E log (.stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB, .zero #[.member 0 0]] k) actS []
         (memB [7])) l s →
-      s = .expr (.src eB) (.initBF 0 0 bfB false) (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) ∧
+      s = .expr (.src eB) (.initBF 0 0 bfB false) (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7]) ∨
+        s = .expr (.src eB) (.initHold 0 s1Ty [] #[.member 0 1] eB [.step (.zero #[.member 0 0])]) k actS []
+          (memB [7])) ∧
     (Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0], .store #[.member 0 1] eB] k) actS []
         (memB [7])) l s →
       (∃ m', s = .stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB] k) actS [] m') ∨
@@ -1297,18 +1299,22 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
   constructor
   · intro h
     cases h with
-    | initStoreBF hbf => cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = _); rfl
+    | initStoreBF hbf =>
+      cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = _)
+      exact .inl rfl
     | initStore hsub => rw [hb] at hsub; cases hsub
     | initEarly heq =>
-      obtain ⟨-, h, -⟩ := InitOrderFacts.split_one heq
-      cases h
+      rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨-, h, -⟩
+      · cases h; exact .inr rfl
+      · cases h
   · intro h
     cases h with
     | initZeroBF => exact .inl ⟨_, rfl⟩
     | initEarly heq =>
-      obtain ⟨rfl, h, rfl⟩ := InitOrderFacts.split_one heq
-      cases h
-      exact .inr rfl
+      rcases InitOrderFacts.split_two heq with ⟨-, h, -⟩ | ⟨rfl, h, rfl⟩
+      · cases h
+      · cases h
+        exact .inr rfl
     | initZeroBFUB hbf _ _ hn =>
       cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
       exact (hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩).elim

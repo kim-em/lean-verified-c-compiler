@@ -529,12 +529,15 @@ def st1 : InitStep := .store #[.element 1] e1
 
 /-- The initialisation occurs in initialiser list order (C11 6.7.9p19),
 and 6.7.9p23 leaves the evaluations of the values indeterminately
-sequenced: from the two steps, either the first initialiser is evaluated,
-just before its store (`Step.initStore`), or the second one is, before
-the first, its store to wait (`Step.initEarly`). No other step is taken. -/
+sequenced: from the two steps, the first initialiser is evaluated just
+before its store (`Step.initStore`), or either one is evaluated and held,
+its store to wait for its turn (`Step.initEarly`). No other step is
+taken. -/
 theorem init_list_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (l : Option Event) (s : State) (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) l s) :
     s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st1] k) a stk m ∨
+      s = .expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0)) [.step st1])
+        k a stk m ∨
       s = .expr (.src e1) (.initHold b tableTy [.step st0] #[.element 1] e1 []) k a stk m := by
   unfold st0 at h
   cases h with
@@ -543,32 +546,73 @@ theorem init_list_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
     cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
     exact .inl rfl
   | initEarly heq =>
-    obtain ⟨rfl, h, rfl⟩ := InitOrderFacts.split_one heq
-    unfold st1 at h
-    cases h
-    exact .inr rfl
+    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
+    · cases h; exact .inr (.inl rfl)
+    · unfold st1 at h; cases h; exact .inr (.inr rfl)
 
 /-- The second initialiser is evaluated first: an execution C17 6.7.9p23
 allows (`int a[2] = { f(), g() }` may call `g` first). -/
 theorem init_second_first (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
       (.expr (.src e1) (.initHold b tableTy [.step st0] #[.element 1] e1 []) k a stk m) :=
-  .initEarly (pre := []) (post := []) rfl (.inl ⟨4, intTy, rfl, fun _ h => nomatch h⟩)
+  .initEarly (pre := [st0]) (post := []) rfl (.inl ⟨4, intTy, rfl, fun _ h => nomatch h⟩)
     (by rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩; rcases i with _ | _ | i <;> simp [st0, st1, e1, ex] at hi)
 
-/-- Its value is then held, and the first store still comes first: the
-only step from the held state takes the first step (`Step.initSlotsStep`),
-whose initialiser is then evaluated and stored before the held value's
-store (`Step.initSlotsHeld`). -/
+/-- **The first value may be held too** (issue #688), so that a later
+value can still be evaluated before the first write: in `int a[2] =
+{seed(a), probe()}`, C17 allows `seed`, `probe`, then the two writes. -/
+theorem init_first_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
+      (.expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0)) [.step st1])
+        k a stk m) :=
+  .initEarly (pre := []) (post := [st1]) rfl (.inl ⟨0, intTy, rfl, fun _ h => nomatch h⟩)
+    (by rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩; rcases i with _ | _ | i <;> simp [st0, st1, e1, ex] at hi)
+
+/-- **Then the second value, before the first write**: with the first
+value held, the second is evaluated (`Step.initSlotsEarly`), and both
+writes follow in list order (`Step.initSlotsHeld`). -/
+theorem init_second_after_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (v : Val) (fp : Footprint) :
+    Step L2 E log (.stmt .null (.initSlots b tableTy [.held #[.element 0] (ex (.intConst 0)) v fp, .step st1] k)
+        a stk m) none
+      (.expr (.src e1) (.initHold b tableTy [.held #[.element 0] (ex (.intConst 0)) v fp] #[.element 1] e1 [])
+        k a stk m) :=
+  .initSlotsEarly (pre := [.held #[.element 0] (ex (.intConst 0)) v fp]) (post := []) rfl
+    (.inl ⟨4, intTy, rfl, fun _ h => nomatch h⟩)
+    (by
+      rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+      rcases i with _ | i <;> simp [InitSlot.pendingSteps, st1, e1, ex] at hi)
+
+/-- Its value is then held, and the first store still comes first: from
+the held state the first step is taken (`Step.initSlotsStep`), its
+initialiser then evaluated and stored before the held value's store
+(`Step.initSlotsHeld`), or the first value is evaluated and held too
+(`Step.initSlotsEarly`). The held value is not written first. -/
 theorem init_held_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (v : Val) (fp : Footprint) (l : Option Event) (s : State)
     (h : Step L2 E log (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp] k) a stk m) l s) :
-    s = .stmt .null (.initRest b tableTy [st0] (.initSlots b tableTy [.held #[.element 1] e1 v fp] k)) a stk m := by
+    s = .stmt .null (.initRest b tableTy [st0] (.initSlots b tableTy [.held #[.element 1] e1 v fp] k)) a stk m ∨
+      s = .expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0))
+        [.held #[.element 1] e1 v fp]) k a stk m := by
   cases h with
-  | initSlotsStep => rfl
+  | initSlotsStep => exact .inl rfl
   | initSlotsEarly heq =>
-    obtain ⟨-, h, -⟩ := InitOrderFacts.split_one heq
-    cases h
+    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨-, h, -⟩
+    · unfold st0 at h; cases h; exact .inr rfl
+    · cases h
+
+/-- **The first slot's value may be held too** (`Step.initSlotsEarly`),
+so that another value may follow before its write. -/
+theorem init_slots_head_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (v : Val) (fp : Footprint) :
+    Step L2 E log (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp] k) a stk m) none
+      (.expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0))
+        [.held #[.element 1] e1 v fp]) k a stk m) :=
+  .initSlotsEarly (pre := []) (post := [.held #[.element 1] e1 v fp]) rfl
+    (.inl ⟨0, intTy, rfl, fun _ h => nomatch h⟩)
+    (by
+      rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+      rcases i with _ | i <;> simp [InitSlot.pendingSteps, st0, ex] at hi)
 
 /-- And it is taken. -/
 theorem init_first_runs (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
@@ -577,25 +621,28 @@ theorem init_first_runs (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
   .initStore rfl (fun _ h => nomatch h)
 
 /-- A store before a zero step (`int t[2] = {0}`'s shape): the zero
-step does not overtake it (6.7.9p19); the store's initialiser is the
-only step. -/
+step does not overtake it (6.7.9p19); the store's initialiser is
+evaluated, just before its store or held for it. -/
 theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (l : Option Event) (s : State)
     (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, .zero #[.element 1]] k) a stk m) l s) :
-    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [.zero #[.element 1]] k) a stk m := by
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [.zero #[.element 1]] k) a stk m ∨
+      s = .expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0))
+        [.step (.zero #[.element 1])]) k a stk m := by
   unfold st0 at h
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
     cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
-    rfl
+    exact .inl rfl
   | initEarly heq =>
-    obtain ⟨-, h, -⟩ := InitOrderFacts.split_one heq
-    cases h
+    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨-, h, -⟩
+    · cases h; exact .inr rfl
+    · cases h
 
 /-! The order of the values' evaluations (C17 6.7.9p23, issue #688):
-any later store's value may be evaluated before the steps ahead of it,
-and is then held until its store's turn. -/
+any store's value may be evaluated before the steps ahead of it, and is
+then held until its store's turn. -/
 
 def e2 : Ast.Expr := ex (.intConst 2)
 
@@ -606,7 +653,7 @@ evaluated first, `a[0]`'s and `a[1]`'s steps still ahead. -/
 theorem init_third_first (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1, st2] k) a stk m) none
       (.expr (.src e2) (.initHold b tableTy [.step st0, .step st1] #[.element 2] e2 []) k a stk m) :=
-  .initEarly (pre := [st1]) (post := []) rfl (.inl ⟨8, intTy, rfl, fun _ h => nomatch h⟩)
+  .initEarly (pre := [st0, st1]) (post := []) rfl (.inl ⟨8, intTy, rfl, fun _ h => nomatch h⟩)
     (by rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
         rcases i with _ | _ | _ | i <;> simp [st0, st1, st2, e1, e2, ex] at hi)
 
@@ -623,7 +670,8 @@ theorem init_slots_early (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk :
     (v : Val) (fp : Footprint) :
     Step L2 E log (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp, .step st2] k) a stk m) none
       (.expr (.src e2) (.initHold b tableTy [.step st0, .held #[.element 1] e1 v fp] #[.element 2] e2 []) k a stk m) :=
-  .initSlotsEarly (pre := [.held #[.element 1] e1 v fp]) (post := []) rfl (.inl ⟨8, intTy, rfl, fun _ h => nomatch h⟩)
+  .initSlotsEarly (pre := [.step st0, .held #[.element 1] e1 v fp]) (post := []) rfl
+    (.inl ⟨8, intTy, rfl, fun _ h => nomatch h⟩)
     (by
       rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
       rcases i with _ | _ | i <;> simp [InitSlot.pendingSteps, st0, st2, e2, ex] at hi)
@@ -645,18 +693,21 @@ def st9 : InitStep := .store #[.element 9] e1
 
 /-- **Only a value whose store has a rule is evaluated early**
 (`InitStoreOK`): `a[9]` of `int a[4]` names no subobject, so from
-`{0, [9] = 1}`'s steps the only step is the first store's. -/
+`{0, [9] = 1}`'s steps only the first store's value is evaluated. -/
 theorem init_early_needs_rule (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (l : Option Event) (s : State) (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, st9] k) a stk m) l s) :
-    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st9] k) a stk m := by
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st9] k) a stk m ∨
+      s = .expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0)) [.step st9])
+        k a stk m := by
   unfold st0 at h
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
     cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
-    rfl
+    exact .inl rfl
   | initEarly heq hok =>
-    obtain ⟨rfl, h, rfl⟩ := InitOrderFacts.split_one heq
+    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
+    · cases h; exact .inr rfl
     unfold st9 at h
     cases h
     have h9 : subobject L2.target (L2.comps a.unit) tableTy [.element 9] = none := rfl

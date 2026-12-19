@@ -2087,8 +2087,9 @@ theorem call_va_named_agg_out :
 /-- `struct o2 { volatile int x; struct vs inner; } y = { .x = 1, .inner =
 make() };`: the stores are taken in order (`Step.initStore` takes only
 the first step, C11 6.7.9p19), so the store of `inner`, a structure with
-a volatile member, is not taken before the volatile store of `x`:
-`make()` is not evaluated first. -/
+a volatile member, is not taken before the volatile store of `x`: no
+step evaluates `make()` for a write of `inner` first (it may be evaluated
+and held, `Step.initEarly`, its write still after `x`'s). -/
 def o2Comp : Composite :=
   { tag := some "o2", isUnion := false,
     members := #[{ name := some "x", type := vintTy, offset := 0, align := 4 },

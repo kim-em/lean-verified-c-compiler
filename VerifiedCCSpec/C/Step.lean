@@ -131,13 +131,14 @@ inductive Cont where
   `ExprCont.forCond`). -/
   | loopFor (cond step : Option Ast.Expr) (body : Stmt) (init : ForInit) (k : Cont)
   /-- The remaining initialisation steps of the automatic object `b` of
-  type `ty` (the frontend's `InitStep`s, of disjoint subobjects, taken in
-  any order). -/
+  type `ty` (the frontend's `InitStep`s, of disjoint subobjects): their
+  writes are made in list order, the first first, and a store's value
+  may be evaluated before the steps ahead of it (`Step.initEarly`). -/
   | initRest (b : BlockId) (ty : QualType) (steps : List InitStep) (k : Cont)
   -- The order of an initialiser list's values (docs/C-SEMANTICS.md, *The
   -- order of an initialiser's writes*; issue #688).
   /-- The remaining steps of the initialisation of the automatic object `b`
-  of type `ty`, once a value has been evaluated out of list order
+  of type `ty`, once a value has been evaluated before its store's turn
   (`Step.initHoldV`): the steps not yet taken and the stores whose values
   are held (`InitSlot`), in list order. -/
   | initSlots (b : BlockId) (ty : QualType) (slots : List InitSlot) (k : Cont)
@@ -1611,29 +1612,33 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr (.val v fp) (.initBF b off bf fl) k a stk m) none .wrong
   -- The order of an initialiser list's values (docs/C-SEMANTICS.md, *The
   -- order of an initialiser's writes*; issue #688).
-  /-- The value of a store after the first remaining step, any of them,
-  is evaluated before the steps ahead of it (C17 6.7.9p23: the
-  evaluations of the initialiser list's values are indeterminately
-  sequenced with respect to one another; each is a full expression,
-  6.8p4, so they do not interleave). Its store waits for its turn
-  (`initHold`, `initHoldV`): the initialisation still occurs in list
-  order (p19). Taking the first remaining step instead (`initStore`) is
-  list order, one of the orders p23 allows. Only a store with a store
-  rule is evaluated early (`InitStoreOK`), and none while a store that
-  assigns a GNU range designator's temporary is still to be evaluated
-  (`RangeTemp`: the later stores of the range read the temporary, so
-  they come after it, as for a compound literal, `Red.litStart`). -/
-  | initEarly {b ty s₀ s₁ rest pre path e post k a stk m} : s₁ :: rest = pre ++ .store path e :: post →
+  /-- The value of any remaining store, the first included, is evaluated
+  before the steps ahead of it and held (C17 6.7.9p23: the evaluations
+  of the initialiser list's values are indeterminately sequenced with
+  respect to one another, and need not follow the order of the
+  initialisations, its footnote; each is a full expression, 6.8p4, so
+  they do not interleave). Its store waits for its turn (`initHold`,
+  `initHoldV`, `initSlotsHeld`): the initialisation still occurs in list
+  order (p19). Holding the first store's value lets later values be
+  evaluated before its write. Taking the first remaining step instead
+  (`initStore`) is list order, one of the orders p23 allows; a single
+  remaining step has nothing to be reordered with and only that. Only a
+  store with a store rule is evaluated early (`InitStoreOK`), and none
+  while a store that assigns a GNU range designator's temporary is still
+  to be evaluated (`RangeTemp`: the later stores of the range read the
+  temporary, so they come after it, as for a compound literal,
+  `Red.litStart`). -/
+  | initEarly {b ty s₀ s₁ rest pre path e post k a stk m} : s₀ :: s₁ :: rest = pre ++ .store path e :: post →
       InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →
       Step (.stmt .null (.initRest b ty (s₀ :: s₁ :: rest) k) a stk m) none
-        (.expr (.src e) (.initHold b ty (.step s₀ :: pre.map .step) path e (post.map .step)) k a stk m)
-  /-- `initEarly` once a value is held: the value of a store not yet
-  evaluated, after the first remaining slot, is evaluated. -/
+        (.expr (.src e) (.initHold b ty (pre.map .step) path e (post.map .step)) k a stk m)
+  /-- `initEarly` once a value is held: the value of any store not yet
+  evaluated, the first remaining slot's included, is evaluated. -/
   | initSlotsEarly {b ty sl₀ sl₁ rest pre path e post k a stk m} :
-      sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK L.target (L.comps a.unit) ty path →
+      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK L.target (L.comps a.unit) ty path →
       ¬ RangeTemp (InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) →
       Step (.stmt .null (.initSlots b ty (sl₀ :: sl₁ :: rest) k) a stk m) none
-        (.expr (.src e) (.initHold b ty (sl₀ :: pre) path e post) k a stk m)
+        (.expr (.src e) (.initHold b ty pre path e post) k a stk m)
   /-- The value evaluated early is held in its slot, with its full
   expression's footprint. -/
   | initHoldV {v fp b ty pre path e post k a stk m} :
@@ -1658,6 +1663,16 @@ inductive Step : State → Option Event → State → Prop
       bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) →
       Step (.stmt .null (.initSlots b ty (.held path e v fp :: rest) k) a stk m) none
         (.expr (.val v fp) (.initBF b off bf (bfFromFloat e)) (.initSlots b ty rest k) a stk m)
+  /-- `initZeroSplit` for the first remaining slot: the zero steps of the
+  elements take its place among the slots, so that a value may still be
+  evaluated between their writes (6.7.9p23). -/
+  | initSlotsSplit {b ty path rest k a stk m off sty q n} :
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
+      hasVolatile sty = true →
+      Step (.stmt .null (.initSlots b ty (.step (.zero path) :: rest) k) a stk m) none
+        (.stmt .null (.initSlots b ty
+          ((List.range n).map (fun j => .step (.zero (path.push (.element j)))) ++ rest) k) a stk m)
+  /-- No slot remains: the initialisation is done. -/
   | initSlotsNil {b ty k a stk m} : Step (.stmt .null (.initSlots b ty [] k) a stk m) none (.stmt .null k a stk m)
   | iteS {c t e k a stk m} : Step (.stmt (.ite c t e) k a stk m) none (.expr (.src c) (.ite t e) k a stk m)
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none

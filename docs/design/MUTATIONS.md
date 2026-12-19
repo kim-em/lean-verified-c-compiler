@@ -5570,9 +5570,9 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 
 ### Initialiser store order (C17 6.7.9p19, p23)
 
-Every `Step.init*` rule of a declared object now takes the first
-pending step only, so the order mutations make a rule take the last
-step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
+Every `Step.init*` rule of a declared object makes the first pending
+step's write only (a later value may be evaluated first, below), so the
+order mutations make a rule take the last step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
 `m4v-zero-split`,
 `str-init-drop-siblings` and `bf-init-store` got new hunks. A compound
 literal's evaluations are split from its writes: its value is evaluated
@@ -5601,21 +5601,27 @@ read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
 `bf-init-zero` (whose rules changed, their hunks not): all killed in
 their named tests.
 
-A declared object's values are evaluated in any order (issue #688): a
-later store's value may be evaluated before the steps ahead of it
-(`Step.initEarly`, `Step.initSlotsEarly`), held (`Step.initHoldV`) and
-written in its turn (`Step.initSlotsStep`, `Step.initSlotsHeld`,
-`Step.initSlotsHeldBF`, `Step.initSlotsNil`). The `io-early-*`,
+A declared object's values are evaluated in any order (issue #688): any
+store's value, the first's included, may be evaluated before the steps
+ahead of it (`Step.initEarly`, `Step.initSlotsEarly`) and held
+(`Step.initHoldV`); the slots are then taken in list order, a pending
+step as `initRest`'s first (`Step.initSlotsStep`), a held value written
+(`Step.initSlotsHeld`, `Step.initSlotsHeldBF`), a zero step over an array
+with volatile parts split in place (`Step.initSlotsSplit`); with no slot
+left the initialisation is done (`Step.initSlotsNil`). The `io-early-*`,
 `io-slots-*`, `io-hold-drop`, `io-held-void` and `io-heldbf-float`
 mutations were added, one or more per rule.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `io-string-order` | C/Step | Step.initString: the last pending step is taken, not the first (#175) | C/SemTestsStrings `init_string_before_store` | |
-| `io-early-next` | C/Step | Step.initEarly: only the next store's value may be evaluated early, not any later one's (6.7.9p23, #688) | C/SemTestsR1 `init_third_first` | |
+| `io-early-next` | C/Step | Step.initEarly: only the first two stores' values may be evaluated early, not any later one's (6.7.9p23, #688) | C/SemTestsR1 `init_third_first` | |
 | `io-early-rule` | C/Step | Step.initEarly: a value whose store has no rule is evaluated early | C/SemTestsR1 `init_early_needs_rule` | |
-| `io-early-range` | C/Step | Step.initEarly: a value is evaluated early while the next step, which assigns a range temporary, is pending | C/SemTestsSmallGaps `range_temps_in_order` | |
-| `io-slots-early-next` | C/Step | Step.initSlotsEarly: once a value is held, only the next slot's value may be evaluated early | C/SemTestsR1 `init_slots_early` | |
+| `io-early-range` | C/Step | Step.initEarly: a value is evaluated early while the first step, which assigns a range temporary, is pending | C/SemTestsSmallGaps `range_temp_no_early` | |
+| `io-early-head` | C/Step | Step.initEarly: the first store's value is not held, so no value is evaluated before its write | C/SemTestsR1 `init_first_held` | |
+| `io-slots-early-next` | C/Step | Step.initSlotsEarly: once a value is held, only the first two slots' values may be evaluated early | C/SemTestsR1 `init_slots_early` | |
+| `io-slots-early-head` | C/Step | Step.initSlotsEarly: the first slot's value is not held, so no value is evaluated before its write | C/SemTestsR1 `init_slots_head_held` | |
+| `io-slots-split-drop` | C/Step | Step.initSlotsSplit: the slots after the split zero step are dropped | C/SemTestsMultidim `init_slots_split` | |
 | `io-hold-drop` | C/Step | Step.initHoldV: the value evaluated early is dropped, not held in its slot | C/SemTestsR1 `init_hold_keeps` | |
 | `io-slots-step-drop` | C/Step | Step.initSlotsStep: the slots after the first are dropped | C/SemTestsR1 `init_held_waits` | |
 | `io-held-void` | C/Step | Step.initSlotsHeld: the held value is not the one stored | C/SemTestsR1 `init_held_store` | |

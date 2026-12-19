@@ -321,6 +321,7 @@ theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Opt
   | initZeroBF => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   -- The order of an initialiser list's values (issue #688).
   | initEarly | initSlotsEarly => exact ⟨trivial, hj.2.1, hj.2.2⟩
+  | initSlotsSplit => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initHoldV | initSlotsStep | initSlotsNil => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initSlotsHeld | initSlotsHeldBF => exact ⟨trivial, hj.2.1, hj.2.2⟩
   | iteS => exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩

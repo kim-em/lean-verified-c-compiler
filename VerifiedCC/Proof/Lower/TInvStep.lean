@@ -432,27 +432,23 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | @initEarly b ty s₀ s₁ rest pre path e post k a stk m heq hok _ =>
     obtain ⟨⟨P, hP, -, h⟩, hf⟩ := hs
     have hrest : ∀ st ∈ pre ++ .store path e :: post, Typed.initStep (actY P a) ty st fl = true := fun st hst =>
-      h.1 st (List.mem_cons_of_mem _ (heq ▸ hst))
+      h.1 st (heq ▸ hst)
     have hst := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
     refine ⟨⟨P, hP, .src (.inl (typed_storeOK hP hst hok)), ⟨fun sl hsl => ?_, hst⟩, h.2⟩, hf⟩
     rcases List.mem_append.1 hsl with hsl | hsl
-    · rcases List.mem_cons.1 hsl with rfl | hsl
-      · exact h.1 s₀ (List.mem_cons_self ..)
-      · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
-        exact hrest st (List.mem_append_left _ hst')
+    · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
+      exact hrest st (List.mem_append_left _ hst')
     · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
       exact hrest st (List.mem_append_right _ (List.mem_cons_of_mem _ hst'))
   | @initSlotsEarly b ty sl₀ sl₁ rest pre path e post k a stk m heq hok _ =>
     obtain ⟨⟨P, hP, -, h⟩, hf⟩ := hs
     have hrest : ∀ sl ∈ pre ++ .step (.store path e) :: post, Typed.initStep (actY P a) ty (slotStep sl) fl = true :=
-      fun sl hsl => h.1 sl (List.mem_cons_of_mem _ (heq ▸ hsl))
+      fun sl hsl => h.1 sl (heq ▸ hsl)
     have hst : Typed.initStep (actY P a) ty (.store path e) fl = true :=
       hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
     refine ⟨⟨P, hP, .src (.inl (typed_storeOK hP hst hok)), ⟨fun sl hsl => ?_, hst⟩, h.2⟩, hf⟩
     rcases List.mem_append.1 hsl with hsl | hsl
-    · rcases List.mem_cons.1 hsl with rfl | hsl
-      · exact h.1 _ (List.mem_cons_self ..)
-      · exact hrest sl (List.mem_append_left _ hsl)
+    · exact hrest sl (List.mem_append_left _ hsl)
     · exact hrest sl (List.mem_append_right _ (List.mem_cons_of_mem _ hsl))
   | initHoldV =>
     obtain ⟨⟨P, hP, -, ⟨hsl, hst⟩, hk⟩, hf⟩ := hs
@@ -474,6 +470,19 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | initSlotsHeldBF =>
     obtain ⟨⟨P, hP, -, h⟩, hf⟩ := hs
     exact ⟨⟨P, hP, .val, trivial, fun sl hsl => h.1 sl (List.mem_cons_of_mem _ hsl), h.2⟩, hf⟩
+  | @initSlotsSplit b ty path rest k a stk m off sty q n hsub _ hv =>
+    obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
+    have := h.1 _ (List.mem_cons_self ..)
+    simp only [slotStep] at this
+    cases fl <;> simp only [Typed.initStep] at this
+    all_goals
+      have hT' : (actY P a).T = Target.x86_64_linux := rfl
+      have hP' : (actY P a).P = P := rfl
+      rw [hT', hP'] at this
+      rw [comps_of_unit hP] at hsub
+      simp only [srcL] at hsub
+      rw [hsub] at this; simp only [hv] at this
+      simp at this
   | initSlotsNil => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h.2⟩, hs.2⟩
   | iteS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩

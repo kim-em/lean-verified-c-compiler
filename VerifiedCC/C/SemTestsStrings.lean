@@ -778,24 +778,30 @@ theorem init_string_keeps_siblings (E : EnvSpec) (log : List Event) (k : Cont) (
 /-- **A string step is written before a later store** (C17 6.7.9p19,
 #175): with the string step of `s` first and a store of `a` after it, as
 for `{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }`, every step from that
-state is the string step's, or the evaluation of the store's value before
-it (6.7.9p23 and its footnote: the evaluation order need not be that of
-the initialisation; `Step.initEarly`), whose store then waits for the
-string step (`Step.initSlotsStep`). (The frontend evaluates such a value,
-which names the object, into a temporary before every store,
-`hoistSelfReads`.) -/
-theorem init_string_before_store (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (e : Ast.Expr)
-    (l : Option Event) (s : State)
-    (h : Step LC E log
-      (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .store #[.member 0 0] e] k) a [] mC) l s) :
+state is the string step's, which exists, or the evaluation of the
+store's value before it (6.7.9p23 and its footnote: the evaluation order
+need not be that of the initialisation; `Step.initEarly`), whose store
+then waits for the string step (`Step.initSlotsStep`). (The frontend
+evaluates such a value, which names the object, into a temporary before
+every store, `hoistSelfReads`.) -/
+theorem init_string_before_store (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0)
+    (e : Ast.Expr) :
+    (∃ m', Step LC E log
+      (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .store #[.member 0 0] e] k) a [] mC) none
+      (.stmt .null (.initRest 0 sTy [.store #[.member 0 0] e] k) a [] m')) ∧
+    ∀ l s, Step LC E log
+      (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .store #[.member 0 0] e] k) a [] mC) l s →
     (∃ m', s = .stmt .null (.initRest 0 sTy [.store #[.member 0 0] e] k) a [] m') ∨
       s = .expr (.src e) (.initHold 0 sTy [.step (.string #[.member 0 1] #[97, 98, 0] 3)] #[.member 0 0] e []) k a [] mC := by
+  refine ⟨⟨_, .initString (by rw [ha]; rfl) rfl rfl rfl (by rw [ha]; decide) rfl (by decide) rfl rfl
+    (by decide)⟩, fun l s h => ?_⟩
   cases h with
   | initString => exact .inl ⟨_, rfl⟩
   | initEarly heq =>
-    obtain ⟨rfl, h, rfl⟩ := InitOrderFacts.split_one heq
-    cases h
-    exact .inr rfl
+    rcases InitOrderFacts.split_two heq with ⟨-, h, -⟩ | ⟨rfl, h, rfl⟩
+    · cases h
+    · cases h
+      exact .inr rfl
 
 /-- `volatile struct S x = { 1, "ab" };`: the member `s` has volatile type
 (C11 6.5.2.3p3) though its declared type has no qualifier, so the
@@ -835,9 +841,10 @@ theorem vol_string_step_pending (E : EnvSpec) (log : List Event) (k : Cont) (a :
   cases h with
   | initString hsub _ _ hv => rw [hs] at hsub; cases hsub; exact absurd hv (by decide)
   | initEarly heq =>
-    obtain ⟨rfl, h, rfl⟩ := InitOrderFacts.split_one heq
-    cases h
-    rfl
+    rcases InitOrderFacts.split_two heq with ⟨-, h, -⟩ | ⟨rfl, h, rfl⟩
+    · cases h
+    · cases h
+      rfl
 
 /-- Once `n`'s value is held, the first slot, the string step, is taken
 as the only step of `initRest` (`Step.initSlotsStep`), which has none. -/

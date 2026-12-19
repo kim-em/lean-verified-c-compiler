@@ -448,29 +448,25 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
     have hrest : ∀ st ∈ pre ++ .store path e :: post, GoodStepAt fl P a B ty st := fun st h =>
-      hsteps st (List.mem_cons_of_mem _ (heq ▸ h))
+      hsteps st (heq ▸ h)
     have hst := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hst.storeOK hU hP hok)
     refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ⟨fun sl hsl => ?_, hst, hb⟩, hk⟩
     rcases List.mem_append.1 hsl with hsl | hsl
-    · rcases List.mem_cons.1 hsl with rfl | hsl
-      · exact hsteps s₀ (List.mem_cons_self ..)
-      · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
-        exact hrest st (List.mem_append_left _ hst')
+    · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
+      exact hrest st (List.mem_append_left _ hst')
     · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
       exact hrest st (List.mem_append_right _ (List.mem_cons_of_mem _ hst'))
   | @initSlotsEarly b ty sl₀ sl₁ rest pre path e post k a stk m heq hok _ =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsl, hb, hk⟩ := goodK_of hk (by nostop)
     have hrest : ∀ sl ∈ pre ++ .step (.store path e) :: post, GoodSlotAt fl P a B ty sl := fun sl h =>
-      hsl sl (List.mem_cons_of_mem _ (heq ▸ h))
+      hsl sl (heq ▸ h)
     have hst : GoodStepAt fl P a B ty (.store path e) := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hst.storeOK hU hP hok)
     refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ⟨fun sl h => ?_, hst, hb⟩, hk⟩
     rcases List.mem_append.1 h with h | h
-    · rcases List.mem_cons.1 h with rfl | h
-      · exact hsl _ (List.mem_cons_self ..)
-      · exact hrest sl (List.mem_append_left _ h)
+    · exact hrest sl (List.mem_append_left _ h)
     · exact hrest sl (List.mem_append_right _ (List.mem_cons_of_mem _ h))
   | initHoldV =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, ⟨hsl, hst, hb⟩, hk⟩ := hs
@@ -501,6 +497,12 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
     have hPc : (ctxOf P a).P = P := rfl
     cases fl <;> simp only [Typed.initStep] at h₁ <;> rw [hT, hPc, bfSubobject_subobject hbf] at h₁ <;> cases h₁
+  | @initSlotsSplit b ty path rest k a stk m off sty q n hsub _ hv =>
+    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
+    obtain ⟨hsl, _, _⟩ := goodK_of hk (by nostop)
+    rw [hU.target, comps_of_unit hP] at hsub
+    have := (show GoodStepAt fl P a B ty (.zero path) from hsl _ (List.mem_cons_self ..)).zero hsub
+    rw [hv] at this; cases this
   | initSlotsNil =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)

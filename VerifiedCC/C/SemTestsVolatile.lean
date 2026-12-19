@@ -863,9 +863,8 @@ theorem vol_zero_all_in_order (E : EnvSpec) (log : List Event) (a : Act) (k : Co
   unfold z0 at h
   cases h with
   | initEarly heq =>
-    obtain ⟨-, h, -⟩ := InitOrderFacts.split_one heq
-    unfold z1 at h
-    cases h
+    unfold z1 at heq
+    rcases InitOrderFacts.split_two heq with ⟨-, h, -⟩ | ⟨-, h, -⟩ <;> cases h
   | initZeroBF hsub => simp [bfSubobject, arrTy] at hsub
   | initZeroBFUB hsub => simp [bfSubobject, arrTy] at hsub
   | initZero hsub hv =>
@@ -889,11 +888,12 @@ def two : Ast.Expr := .mk (.intConst 2) intTy .rvalue default
 def s0 : InitStep := .store #[.element 0] one
 def s1 : InitStep := .store #[.element 1] two
 
-/-- **`a[0]`'s initialiser is evaluated for its write, or `a[1]`'s is
-evaluated first**, its write to wait: no other step. -/
+/-- **`a[0]`'s initialiser is evaluated for its write, or either one is
+evaluated and held**, its write to wait: no other step. -/
 theorem vol_init_list_order (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act) (k : Cont) (m : Mem)
     (l : Option Event) (s : State) (h : Step L E log (.stmt .null (.initRest b arrTy [s0, s1] k) a [] m) l s) :
     s = .expr (.src one) (.init b 0 vintTy) (.initRest b arrTy [s1] k) a [] m ∨
+      s = .expr (.src one) (.initHold b arrTy [] #[.element 0] one [.step s1]) k a [] m ∨
       s = .expr (.src two) (.initHold b arrTy [.step s0] #[.element 1] two []) k a [] m := by
   unfold s0 at h
   cases h with
@@ -902,10 +902,9 @@ theorem vol_init_list_order (E : EnvSpec) (log : List Event) (b : BlockId) (a : 
     cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 0] = some (0, vintTy))
     exact .inl rfl
   | initEarly heq =>
-    obtain ⟨rfl, h, rfl⟩ := InitOrderFacts.split_one heq
-    unfold s1 at h
-    cases h
-    exact .inr rfl
+    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
+    · cases h; exact .inr (.inl rfl)
+    · unfold s1 at h; cases h; exact .inr (.inr rfl)
 
 /-! `volatile int a[3] = { [0] = 1, [2] = 2 };` (issue #123): explicit and
 implicit volatile writes mixed. The frontend's steps store `a[0]`, zero
@@ -920,10 +919,12 @@ def arr3Ty : QualType := .mk (.array vintTy (.fixed 3)) {} none
 def t2 : InitStep := .store #[.element 2] two
 
 /-- **`a[0]` is stored first**: no other step is taken from the three,
-but the evaluation of `a[2]`'s initialiser (6.7.9p23), its write to wait. -/
+but the evaluation of `a[0]`'s or `a[2]`'s initialiser (6.7.9p23), its
+write to wait. -/
 theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act) (k : Cont) (m : Mem)
     (l : Option Event) (s : State) (h : Step L E log (.stmt .null (.initRest b arr3Ty [s0, z1, t2] k) a [] m) l s) :
     s = .expr (.src one) (.init b 0 vintTy) (.initRest b arr3Ty [z1, t2] k) a [] m ∨
+      s = .expr (.src one) (.initHold b arr3Ty [] #[.element 0] one [.step z1, .step t2]) k a [] m ∨
       s = .expr (.src two) (.initHold b arr3Ty [.step s0, .step z1] #[.element 2] two []) k a [] m := by
   unfold s0 at h
   cases h with
@@ -932,11 +933,12 @@ theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act)
     cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 0] = some (0, vintTy))
     exact .inl rfl
   | initEarly heq =>
-    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
+    rcases InitOrderFacts.split_three heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
+    · cases h; exact .inr (.inl rfl)
     · unfold z1 at h; cases h
     · unfold t2 at h
       cases h
-      exact .inr rfl
+      exact .inr (.inr rfl)
 
 /-- **Then `a[1]` is zeroed, a volatile write with its event at 20,** and
 that is the only write: `a[2]`'s store waits for it, though its value may
@@ -963,10 +965,11 @@ theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a :
     cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 1] = some (4, vintTy))
     cases ht
   | initEarly heq =>
-    obtain ⟨rfl, h, rfl⟩ := InitOrderFacts.split_one heq
-    unfold t2 at h
-    cases h
-    exact .inr (.inr rfl)
+    rcases InitOrderFacts.split_two heq with ⟨-, h, -⟩ | ⟨rfl, h, rfl⟩
+    · cases h
+    · unfold t2 at h
+      cases h
+      exact .inr (.inr rfl)
 
 /-! ### Volatile parameters -/
 
