@@ -385,7 +385,7 @@ construct must be refused on AArch64:
   - its option tables are those of x86-64 `as` and `ld`
     (`Driver/ToolArgs.lean`).
 - **Freestanding startup.** The driver generates a startup object for a
-  `-nostdlib` link that contains C compiled in the invocation or
+  final `-nostdlib` link (not a partial `-r` link) that contains C compiled in the invocation or
   discovered unit records (`startupAsm` in `Driver/Build.lean`; an
   assembly-only link with its own `_start` gets none), in x86-64
   assembly (`call main` and the x86-64 exit sequence). If S4 admits the
@@ -453,10 +453,12 @@ floating row); the `CplxOpOk` cases are F2's tests.
 
 Driver and link options are a separate matrix. Each option row has a
 same-source neighbour: the same unit built with the accepted options.
-Compile and link options are also crossed: `-fno-pie -pie` gives a
-supported non-PIC unit with a PIE link request, and the phase-B
-fixtures assert the link-profile verdict separately from the unit's
-compile verdict.
+Compile and link options are also crossed in both directions:
+`-fno-pie -pie` gives a supported non-PIC unit with a PIE link request,
+and the phase-B fixtures assert the link-profile verdict separately
+from the unit's compile verdict; `-fPIE -no-pie` gives a `.pie` unit
+with a non-PIE link, and the fixture asserts the compile-option
+refusal before any linked image is delivered.
 The source-profile row has a source-level neighbour instead.
 
 | Option | First AArch64 phase | Reason |
@@ -863,6 +865,13 @@ control; the same holds when a foreign FP caller calls a phase-B
 integer function.
 
 **F2: aggregates, HFAs, indirect results and complex values.** Cases:
+- **A storage-only `long double` member at the boundary.** `struct S {
+  long double x; }` can be passed or returned without evaluating `x`
+  (C17 6.5.2.2p4). AAPCS64 classifies it as an HFA of one binary128
+  member, so a generic 16-byte composite path through `x0`/`x1` is
+  wrong. Section 2.4's storage and layout control stays, and a
+  separate F2 fixture asserts the HFA passing or, under Q5(a), a named
+  boundary refusal.
 - **HFA classification after layout.** A homogeneous aggregate is
   decided on the laid-out type. `struct __attribute__((aligned(16))) {
   float a, b; }` is 16 bytes with padding, so it is not an HFA, while its
@@ -966,8 +975,11 @@ integer function.
   source call-in transition and a boundary representation of the
   unnamed arguments.
 - **The C checks.** These are `va_start`'s restrictions on its last
-  named parameter (7.16.1.4p4: a `short tag` against the `int`
-  neighbour, and a `register int tag` and a parameter declared with
+  named parameter (7.16.1.4p4: the operand must be the rightmost
+  parameter's identifier, so `void f(int first, int last, ...)` with
+  `va_start(ap, first)` against `va_start(ap, last)`, a verdict at the
+  source boundary, since the pin only warns `expr.va-start-last`; a
+  `short tag` against the `int` neighbour, and a `register int tag` and a parameter declared with
   array or function type; the pinned frontend drops `va_start`'s second
   operand, records no `register` storage class in `LocalVar`, and has
   no `Param.outerBound` for `int tag[]`, so F3 adds a source-level
@@ -1071,12 +1083,16 @@ integer function.
   across a branch that may leave the unit. Scratch registers for
   sequences come from `x9`–`x15`.
 - **Frames and stack probes** are B4's obligations, met with the asm
-  library's AAPCS64 frame (`FrameDesc`, asm milestone 17). x86-64's
-  stack-clash criterion (`VerifiedCC/Target/StackProbed.lean`,
-  milestone 11, #792) is a syntactic rule over x86-64 directives
-  (`sub rsp, k` followed by `cmp [rsp], imm`), so the AArch64
-  counterpart, if `-fstack-clash-protection` is admitted there, is
-  B4's own criterion over AArch64 frames:
+  library's AAPCS64 frame (`FrameDesc`, asm milestone 17). The
+  obligations below hold for every invocation, whatever the hardening
+  flags: an ordinary multi-step frame can exhaust the stack too, and
+  the refinement and no-stuck statements need its guard fault
+  witnessed, with a no-flag exhaustion control. x86-64's stack-clash
+  criterion (`VerifiedCC/Target/StackProbed.lean`, milestone 11, #792)
+  is a syntactic rule over x86-64 directives (`sub rsp, k` followed by
+  `cmp [rsp], imm`) for `-fstack-clash-protection`'s additional checked
+  guarantee; if AArch64 admits that flag, B4 adds its own criterion
+  over AArch64 frames. The obligations:
   - the frame record (`x29`, `x30`) is saved and `x29` set, with an
     encoding the asm library's encoder accepts for every frame size;
   - `sp` is 16-byte aligned at every instruction that accesses memory
@@ -1172,10 +1188,17 @@ integer function.
   - The target-sensitive flags and queries: `classifyM`
     (`Driver/Flags.lean`) accepts x86-64 `-m` switches such as `-msse2`
     and refuses `-march=armv8-a`; `hostQueryArgs` adds `-m64` to
-    forwarded queries such as `-print-file-name=crt1.o`, which the
-    AArch64 GCC refuses; the CRT lookup has a second `-m64`. Each
-    becomes target-aware, with tests of a matching architecture flag,
-    a mismatched one and a forwarded query. The plain-`char` switches
+    forwarded queries such as `-print-file-name=crt1.o`; the CRT lookup
+    has a second `-m64`. The pinned AArch64 GCC 15.2.1 does not fail on
+    it: `-m64 -print-file-name=crt1.o` prints an unrecognised-option
+    error on standard error, the right absolute path on standard output,
+    and exits 0, so `hostOutput` returns the path and forwards the
+    error, and the CRT lookup, which reads standard error only on a
+    nonzero exit, accepts the path silently. Each becomes target-aware,
+    with tests of a matching architecture flag, a mismatched one and a
+    forwarded query, where the query control asserts a clean standard
+    error or captures the forwarded arguments, and the CRT lookup is
+    covered when its profile is enabled. The plain-`char` switches
     too: `classifyF` accepts `-fsigned-char` as a no-op and refuses
     `-funsigned-char`, which is x86-64's verdict; on AArch64 both
     spellings and their negations get the target's verdict, tested with
@@ -1289,11 +1312,14 @@ integer function.
   check (`difftest.py`'s `object_problem`, for a file with no `main`)
   hard-codes ELF machine 62, so it becomes target-indexed, with an
   AArch64 compile-only positive and a wrong-machine negative.
-  - The generated ABI tests (`tests/abi/abi.py`) put every signature
-    above the fixed-parameter cap today, so they could pass on expected
-    refusals and GCC/GCC runs alone. The area adds a signature profile
-    within each phase's intake and asserts nonzero executed cases and
-    check sites in every required pairing.
+  - The generated ABI tests (`tests/abi/gen_abi.py`, `tests/abi/abi.py`)
+    generate some signatures within the fixed-parameter cap, but each
+    pair also forces an over-cap `callee_0` and an over-cap callback,
+    so every pair that involves the compiler fails as a whole, and a
+    run could pass on expected refusals and GCC/GCC runs alone. The
+    area adds a phase profile that constrains both callee and callback
+    arities, the forced cases included, and asserts nonzero executed
+    cases and check sites in every required pairing.
   - The area sets up its own `PATH`. The x86-64 prelude (assembling
     `start.s` and the like), which today runs before any area guard,
     runs only for the x86-64 areas (section 2.3's control).
@@ -1458,7 +1484,8 @@ goldens stay unchanged, apart from moved modules.
   `X64Keeps` (B6). `compileWithPasses` and `Backend.report` take the
   back end as they are. Byte identity cannot show that the check reads
   `B.ready`, since `x64.ready` is `ShapeExtra.check`, so R1's tests
-  (`Compile/PipelineTests.lean`) take each accepted source AST through
+  (`Compile/PipelineTests.lean`) take each `tests/intake/accept/*.c`
+  fixture without an `#include` (`checkPipeline` skips those) through
   two test back ends whose `ready` disagree on its lowered unit
   (`refuseAll`, `onlyFor`), and assert the verdicts of both
   `checkLinearised` and the compiler entry point `compileWith`. Untrusted, small (PR #760, merged).
@@ -1609,7 +1636,11 @@ reviewed differences.
   intake and well-typed variants and for every unit of the link
   component, with the link premises separate and restricted to phase
   B's link profiles), and the `aarch64` test area *(pending
-  Q3)* with section 6's tests. This is **exit B**: integer programs end
+  Q3)* with section 6's tests, and the `docs/COMPLETENESS.md` update
+  that accounts for every new error branch (PLAN.md), so that, for
+  example, an accepted phase-B source compiled with `-fPIE`, refused at
+  the option boundary outside totality, is told apart from intake,
+  link-profile, placement and internal errors. This is **exit B**: integer programs end
   to end, with every PLAN.md *Testing* item of section 1 that the
   domain reaches.
 
@@ -1661,7 +1692,10 @@ larger domain.
   incorrect one. The driver defines `__STDC_NO_COMPLEX__` independently
   of the frontend's profile (`Driver/Frontend.lean`), so F2 records its
   C17 6.10.8.3 policy, and a source fixture shows the complex path
-  executes, not an integer fallback under the macro. The section 6 verdict follows the rule F2 selects, justified by C17 5.2.4.2.2p6, 6.5p8,
+  executes, not an integer fallback under the macro, both in a normal
+  compile (internal preprocessing, `frontendMacros`) and in the `.i`
+  that `-E` and `-save-temps` emit (host preprocessing,
+  `profileCppArgs`). The section 6 verdict follows the rule F2 selects, justified by C17 5.2.4.2.2p6, 6.5p8,
   6.5.5 and the floating-point profile.
 - **F3. AAPCS64 varargs**: section 2.1's rules, a variadic definition
   called in both directions, and the `va_list` case of `AbiMatch`.
@@ -1690,7 +1724,8 @@ larger domain.
   source-level alignment case. The driver's frontend profile excludes
   `.vla` today (`frontendProfile`), so admission also updates the
   profile and its `__STDC_NO_VLA__` policy, tested with ordinary
-  source. `__builtin_alloca`'s storage survives an inner block's exit
+  source through both preprocessing paths (the internal one and the
+  host one behind `-E`, `profileCppArgs`; C17 6.10.8.3). `__builtin_alloca`'s storage survives an inner block's exit
   until the function returns (docs/C-SEMANTICS.md), so restoring the
   stack at that block's exit would let a later allocation overwrite it.
   The mixed case of docs/PROFILE.md's lifetime rule carries over: an
@@ -1844,7 +1879,10 @@ other than the recommended one.
   - their events and `AbiMatch` cases (the `libatomic` helper ABI);
   - lowering and selection of the atomic operations;
   - the target- and phase-specific updates to the driver's frontend
-    profile (`.atomics`) and the AST intake that admit them;
+    profile (`.atomics`) and the AST intake that admit them, with a
+    fixture that checks the selected `__STDC_NO_ATOMICS__` policy (C17
+    6.10.8.3) through both preprocessing paths, and reaches the atomic
+    operation when the policy advertises it;
   - tests, including a source-to-execution test (C17 7.17.7.2); a
     16-byte atomic load is tested on a read-only mapping with a
     writable neighbour, since writable memory cannot tell a load from
