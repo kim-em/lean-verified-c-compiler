@@ -44,6 +44,16 @@ static long sum_rows(const unsigned int (*r)[3], int n) {
 
 static int trace(int m[][2]) { return m[0][0] + m[1][1]; }
 
+/* A row pointer's stride is a row's size, 12 bytes for int (*)[3]:
+   p + 1, q - p, sizeof *p and p[1][0]. */
+static int m3[3][3] = { { 0, 1, 2 }, { 3, 4, 5 }, { 6, 7, 8 } };
+static void strides(int (*p)[3], int (*q)[3]) {
+  line((long)((char *)(p + 1) - (char *)p));
+  line(q - p);
+  line((long)sizeof *p);
+  line(p[1][0]);
+}
+
 int main(void) {
   int i, j;
   unsigned char buf[16];
@@ -89,6 +99,8 @@ int main(void) {
   line(trace(cube[1]));
 
   line(*ptrs[0][1] + *ptrs[1][1]);
+
+  strides(m3, m3 + 2);
 
   for (i = 0; i < 3; i++)
     for (j = 0; j < 4; j++) grid[i][j] = i * j;

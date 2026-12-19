@@ -284,7 +284,14 @@ inductive Ty where
 `Target.x86_64_linux.intLayout`, never recomputed). A structure or union
 is never a scalar of the slice (`comp` is only a pointer's target), so
 its entry here is a placeholder, and so are `void`'s and an array's
-(`arr`, also only a pointer's target; `Ty.align` gives its alignment). -/
+(`arr`, also only a pointer's target; `Ty.align` gives its alignment).
+An `arr`'s value is never read: the readers of `Ty.size` are
+`checkAlign` (of `QualType.object?`'s element, a slice type),
+`accessSize` (of `QualType.slice?`) and `Ty.align`'s fallback (not its
+`arr` case), and `QualType.slice?` is never an `arr`
+(`VerifiedCC.Proof.Lower.slice_ne_arr`, which the proofs use). Strides
+and `sizeof` are the frontend's, in its nodes (`ptrAdd`, `ptrDiff`,
+`sizeofType`). -/
 def Ty.size : Ty → Nat
   | .int k => (Target.x86_64_linux.intLayout k).size
   | .ptr _ => 8

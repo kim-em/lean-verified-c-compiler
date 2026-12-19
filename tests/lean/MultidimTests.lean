@@ -131,7 +131,9 @@ theorem backcast_array_align : True := by
 /-- **Arrays of arrays and pointers to arrays in programs**: static
 arrays of arrays with initialisers, automatic ones without, indexing,
 row decays, row pointers as parameters, results and locals, their
-arithmetic, difference and comparisons, `&a`, and conversions to and
+arithmetic, difference and comparisons, `sizeof *p` and `p[1][0]` (the
+strides are the frontend's: VerifiedCC/C/SemTestsMultidim
+`frontend_row_stride`), `&a`, and conversions to and
 from `void *`. -/
 theorem multidim_programs : True := by
   run_tac expectEq (rejections "static const unsigned int t[2][3] = {{1, 2, 3}, {4, 5, 6}};
@@ -142,6 +144,7 @@ theorem multidim_programs : True := by
   run_tac expectEq (rejections "int g(int m[][2]) { return m[1][1]; } int a[2][2]; int f(void) { return g(a) + g(a + 1); }") []
   run_tac expectEq (rejections "long d(int (*p)[3], int (*q)[3]) { return (q - p) + (p < q) + (p == q); }
     int (*next(int (*p)[3]))[3] { return p + 1; }") []
+  run_tac expectEq (rejections "long s(int (*p)[3]) { return sizeof *p + p[1][0]; }") []
   run_tac expectEq (rejections "int a[2][3]; void *f(void) { int (*p)[2][3] = &a; return p; }") []
   run_tac expectEq (rejections "int a[2][3]; int f(void *v) { int (*p)[3] = v; ++p; p += 0; p--; return (*p)[2]; }") []
   trivial

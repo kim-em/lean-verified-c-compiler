@@ -607,6 +607,27 @@ theorem frontend_index : True := by
     | .error e => throwError m!"{e}"
   trivial
 
+/-- `p + 1`, `q - p`, `sizeof *p` and `p[1][0]` for `int (*p)[3]`
+parameters (aggregates PR C, where `int (*)[3]` became a slice type). -/
+def src5 : String :=
+  "int f(int (*p)[3], int (*q)[3]) { int (*r)[3] = p + 1; long d = q - p; long s = sizeof *p; " ++
+  "int x = p[1][0]; return 0; }"
+
+/-- **A row pointer's stride is the frontend's, a row's 12 bytes**: `p +
+1` and `p[1]` add 12, `q - p` divides by 12 (6.5.6p8, p9), and `sizeof
+*p` is 12, folded (6.5.3.4p2). The intake's `Slice.Ty.size` of the
+pointee (`Ty.arr`, a placeholder 1) is no input to these nodes, nor to
+the lowering, which takes the scale from the node (`Lower`'s `ptrAdd` and
+`ptrDiff` cases), so it cannot stand in for 12. -/
+theorem frontend_row_stride : True := by
+  run_tac do
+    let want := ["add12(lv(p), 1)", "diff12(lv(q), lv(p))", "assign(sizeof=12):long",
+      "lv(*(add4(decay(*(add12(lv(p), 1)):[3]int):ptr(int), 0)):int)", "0"]
+    match fBody src5 with
+    | .ok b => expectEq ((exprs b.body).map shape) want
+    | .error e => throwError m!"{e}"
+  trivial
+
 /-- Nested initialisers with designators (C11 6.7.9p17–p20, p6): `[1][2]`
 and `[0]` with a brace list of a row, `{{{1}}}` and `[1][1]` with a brace
 list in `int [2][2][2]`, `[1][0].x` and `[0][1]` in `struct S [2][2]`. -/
