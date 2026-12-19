@@ -387,8 +387,10 @@ start); the paths every page links (`collect.py`, the programs file,
 `bench/run.py`, `docs/BENCHMARKS.md`, `bench/expected.tsv`, the workload
 table's repository files and directories) at the start and the end of the
 collection. Arguments, defines and link arguments are published as
-given, except an absolute path operand (a generated archive in a
-generation step's link arguments, or a host path given in a row), shown
+given, except an absolute path operand whose first component is a
+directory of the host (a generated archive in a generation step's link
+arguments, or a host path given in a row; a slash in literal text such as
+`-DN=(100 /20)` is kept), shown
 as its `generated/`, record or repository path, or its base name. Only a checked path is linked at the revision; any other
 repository path is named, with why it is not linked. Third-party files
 are linked by the manifest instead (below). A row with host
@@ -427,10 +429,15 @@ from a run's launch to its `wait4`, its standard output and error going
 to files. Evidence a results file does not record (a build id,
 arguments, a fingerprint, the manifest's) is said to be missing, not
 taken for a difference; the median is of the file's recorded samples
-(their number given, and any disagreement with its recorded `reps`; a
+(the value shown is the recorded median, whatever `statistic` says; the
+number of runs given by the samples, and any disagreement with, or
+absence of, its recorded `reps`; a
 missing or negative `warmup` is said to be so); for a workload whose
 expected value it recorded (`check: recorded`), that the value was taken
-from its first run and the later runs checked against it; a fingerprint
+from its first successful run, which passed the other output checks, and
+the later runs had to match it; for the Lua workloads, that startup code
+named by `LUA_INIT_5_4` or `LUA_INIT` would run in each timed process and
+is not checked; a fingerprint
 that is not a SHA-256 counts as missing; and include directories or headers its
 CFLAGS add are named, as the fingerprints do not cover them. `bench/expected.tsv`, which the runs' outputs are checked
 against, is not fingerprinted, so the page links the collection

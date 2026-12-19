@@ -2460,7 +2460,7 @@ try:
           and f"https://github.com/embench/embench-iot/blob/{rt_rev_['embench-iot']}/src/md5sum/md5.c"
           in rt_bsec_["embench-md5sum"]
           and "-DGLOBAL_SCALE_FACTOR=3000" in rt_bsec_["embench-md5sum"]
-          and "the median of 5 timed runs (its recorded samples) after 1 warm-up" in rt_bsec_["fib"])
+          and "the recorded median of 5 timed runs (by its recorded samples) after 1 warm-up" in rt_bsec_["fib"])
     # The fingerprint check can fail: a revision whose fib.c is not the one
     # measured says so instead.
     rt_res2_ = dict(rt_res_, inputs=dict(rt_res_["inputs"], repo=dict(rt_res_["inputs"]["repo"],
@@ -2626,6 +2626,8 @@ try:
           "mode not recorded" in rt_nomsec_ and "gcc -O1: its mode is not recorded" in rt_nomsec_
           and " ".join(cmt_["target"]["recorded_args"]) in rt_nomsec_.split("gcc -O1: its mode is not recorded")[1]
           and "Run (smoke mode)" in rt_nomsec_ and "Run (target mode)" in rt_nomsec_
+          and "LUA_INIT_5_4" in rt_section_(rt_pages_["lua"], "bench-measured-lua-tables")
+          and "LUA_INIT_5_4" not in rt_nomsec_
           and "its CPU pinning not recorded" in rt_nomsec_ and "not pinned to a CPU" not in rt_nomsec_
           and "are the ones measured" not in rt_nomsec_)
     # The untimed runs: a recorded reference file other than the recipe's
@@ -2748,13 +2750,17 @@ try:
           "gcc -O1: it records no build id" in rt_miss_ and "gcc -O1: it records no arguments" in rt_miss_
           and "gcc -O1: it records no fingerprint of scripts/tracker/classics/fib.c" in rt_miss_
           and "None" not in rt_miss_ and "differs from" not in rt_miss_
-          and "the median of 4 timed runs (its recorded samples; it records reps 5" in rt_samp_
+          and "the recorded median of 4 timed runs (by its recorded samples; it records reps 5" in rt_samp_
+          and "it records no reps" in rt_edit_fib_(lambda d_: d_["protocol"].pop("reps"))
+          and "the statistic mean; the value shown is its recorded median" in rt_edit_fib_(
+              lambda d_: d_["protocol"].update(statistic="mean"))
+          and "mode candidate (not one bench/run.py has)" in rt_edit_fib_(lambda d_: d_["protocol"].update(mode="candidate"))
           and "warm-up count not recorded" in rt_edit_fib_(lambda d_: d_["protocol"].pop("warmup"))
           and "an invalid warm-up count (-1)" in rt_edit_fib_(lambda d_: d_["protocol"].update(warmup=-1))
-          and "was taken from its first run" in rt_samp_ and "every later run was checked against that value" in rt_samp_
+          and "supplied it (bench/run.py --update-expected)" in rt_samp_ and "every later run had to match it" in rt_samp_
           and "it records reps 5, which does not agree" in rt_samp_ and "after 1 warm-up" in rt_samp_
           and "-I/x/compat) add include directories" in rt_samp_ and "are the ones measured" not in rt_samp_
-          and "the median of 5 timed runs (its recorded samples)" in rt_bsec_["fib"])
+          and "the recorded median of 5 timed runs (by its recorded samples)" in rt_bsec_["fib"])
     # A fingerprint that differs from an unchecked checkout's is not said
     # to differ from the revision's.
     rt_fibd_ = rt_section_(gen.program_html(rt_fibu_, dict(rt_res2_, verified=rt_unv_(rt_res_["verified"])),
@@ -2773,14 +2779,14 @@ try:
           and all(rt_gi_[n_][-2:] == ["lean-toolchain", "tests/MANIFEST"] for n_ in ("lean-binarytrees", "lean-deriv", "lean-rbmap")))
     # A row's literal arguments are published as given; only a host path
     # the collection made is redacted; a generation step's ROOT is its row's.
-    rt_litp_ = collect.Program(dict(toml_rows_["wc"], args=["https://example.org/a", "-DX=/opt/y", "101 / 20"],
-                                    defs=["-DURL=\"http://h/p\"", '-DDATA="/home/alice/data"']), br, rt_cache_)
+    rt_litp_ = collect.Program(dict(toml_rows_["wc"], args=["https://example.org/a", "-DX=/var/tmp", "101 / 20", "101 /20"],
+                                    defs=["-DURL=\"http://h/p\"", '-DDATA="/var/tmp/data"', "-DCOUNT=(100 /20)"]), br, rt_cache_)
     rt_litp_.libs += ["/usr/lib/gcc/x86_64-linux/11/libgcc.a"]
     rt_lit_ = rt_litp_.describe()
     rt_lnx_ = rt_res_["programs"][3]["build"]
     check("collect: literal arguments and defines are published as given, an absolute path operand by its "
           "display path; a generation step's ROOT is recorded",
-          rt_lit_["args"] == ["https://example.org/a", "-DX=y", "101 / 20"] and rt_lit_["defs"] == ['-DURL="http://h/p"', '-DDATA="data"']
+          rt_lit_["args"] == ["https://example.org/a", "-DX=tmp", "101 / 20", "101 /20"] and rt_lit_["defs"] == ['-DURL="http://h/p"', '-DDATA="data"', "-DCOUNT=(100 /20)"]
           and rt_lit_["libs"][-1] == "libgcc.a"
           and rt_lnx_.get("gen_root") == {"record": "linux-lib", "path": ""}
           and "(ROOT: " in lnx_sec_)
@@ -2814,6 +2820,8 @@ try:
     check("collect: a row run through a driver without driver_calls is a configuration error",
           all(raises(lambda v_=v_: collect.Program(dict(toml_rows_["bcon-sha256"], driver_calls=v_), br, rt_cache_),
                      SystemExit) for v_ in ("", " ", True))
+          and raises(lambda: collect.Program({k_: v_ for k_, v_ in toml_rows_["bcon-sha256"].items() if k_ != "driver_calls"},
+                                             br, rt_cache_), SystemExit)
           and not raises(lambda: collect.Program(toml_rows_["bcon-sha256"], br, rt_cache_), SystemExit))
     with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
         tracker_doc_ = f.read()

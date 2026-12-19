@@ -1287,6 +1287,11 @@ def bench_measured_html(p, bench, results, ctx):
         calls = sorted({HARNESS_CALLS[s["repo"]] for s in rec_srcs if s.get("repo") in HARNESS_CALLS})
         for c in calls:
             ul.append(f"<li>{c}</li>")
+        if any(s.get("record") == "lua" for s in rec_srcs):
+            ul.append("<li>The Lua interpreter also runs, inside each timed process, any startup code that "
+                      "<code>LUA_INIT_5_4</code> or <code>LUA_INIT</code> names in bench/run.py's environment (it "
+                      "does not pass <code>-E</code>); the results files do not record the environment, so this is "
+                      "not checked.</li>")
         # What the results files recorded against the collection's
         # revision: a build, arguments, untimed runs or repository input
         # that differs is named; the third-party files are pinned by
@@ -1298,7 +1303,7 @@ def bench_measured_html(p, bench, results, ctx):
             who = f"{k[0]} {k[1]}"
             mode = file_mode(f)
             if mode is None:
-                probs.append(f"{who}: its mode is not recorded, so it is not checked against a recipe "
+                probs.append(f"{who}: its mode is not recorded or not one bench/run.py has, so it is not checked against a recipe "
                              f"(it ran {args_text(rec.get('args'))})")
             else:
                 want = modes[mode]
@@ -1372,22 +1377,28 @@ def bench_measured_html(p, bench, results, ctx):
             wrec = f["workloads"][wl]
             samples = (wrec.get("runtime") or {}).get("samples") if isinstance(wrec.get("runtime"), dict) else None
             n = len(samples) if isinstance(samples, list) else None
-            runs = (f"{esc(n)} timed runs (its recorded samples"
-                    + (f"; it records reps {esc(pr.get('reps'))}, which does not agree with them"
-                       if n != pr.get("reps") else "") + ")"
+            reps = pr.get("reps") if isinstance(pr.get("reps"), int) and not isinstance(pr.get("reps"), bool) else None
+            runs = (f"{esc(n)} timed runs (by its recorded samples"
+                    + ("; it records no reps" if reps is None else
+                       f"; it records reps {esc(reps)}, which does not agree with them" if n != reps else "") + ")"
                     if n is not None else f"timed runs (no samples recorded; reps {esc(pr.get('reps'))})")
+            stat = pr.get("statistic")
+            stat_note = ("" if stat in (None, "median") else
+                         f" (its protocol records the statistic {esc(stat)}; the value shown is its recorded median)")
             wu = pr.get("warmup")
             warm = (f"{esc(wu)} warm-up" if isinstance(wu, int) and not isinstance(wu, bool) and wu >= 0
                     else "a warm-up count not recorded" if wu is None else f"an invalid warm-up count ({esc(wu)})")
             chk = ("" if wrec.get("check") == "ok" else
-                   "; its expected value was missing from bench/expected.tsv and was taken from its first run "
-                   "(bench/run.py --update-expected), which was checked only by the workload's required and "
-                   "forbidden patterns; every later run was checked against that value"
+                   "; its expected value was missing from bench/expected.tsv, so its first successful run, which "
+                   "passed the workload's other output checks, supplied it (bench/run.py --update-expected), and "
+                   "every later run had to match it"
                    if wrec.get("check") == "recorded" else f"; its output check: {esc(wrec.get('check'))}")
+            mode_label = (MODE_LABEL[file_mode(f)] if file_mode(f) or pr.get("mode") is None
+                          else f"mode {pr.get('mode')} (not one bench/run.py has)")
             ul.append(f"<li>{esc(k[0])} {esc(k[1])}: {esc(f.get('cc_version'))}, CFLAGS <code>{esc(flags)}</code>, "
                       f"LDFLAGS <code>{esc(ld)}</code>; {esc(pr.get('metric') or 'wall-clock seconds')}, the "
-                      f"{esc(pr.get('statistic') or 'median')} of {runs} after "
-                      f"{warm}{chk}, {esc(MODE_LABEL[file_mode(f)])}, "
+                      f"recorded median{stat_note} of {runs} after "
+                      f"{warm}{chk}, {esc(mode_label)}, "
                       f"protocol {esc(pr.get('version'))}, {pin} "
                       f"{esc(h.get('cpu_model'))} (<code>{esc(f.get('_file'))}</code>).</li>")
         ul.append("</ul>")

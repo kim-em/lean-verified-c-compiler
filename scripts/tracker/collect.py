@@ -1001,11 +1001,14 @@ class Program:
             # display_path shows it, so no host path is published; every
             # other argument as given (redact_arg, not strip_paths, which
             # would take `https://h/a` for a path).
-            # A slash not starting a path (`101 / 20`) is left as it is.
+            # Only an operand that is a host path (its first component a
+            # directory of this host, /home or /var) is redacted: a slash in
+            # literal text (`-DN=(100 /20)`, `101 / 20`) is left as it is.
             j = re.match(JOINED_PATH_OPTION + "(?=/)", a)
             m = re.search(r"(?:^|(?<=[= ,]))/", a)
             i = j.end() if j else m.start() if m else None
-            if i is not None and re.match(r"/[^\s/]", a[i:]):
+            top = a[i:].split("/")[1] if i is not None else ""
+            if top and top not in (".", "..") and os.path.isdir("/" + top):
                 a = redact_arg(a, self.roots)
             # A quoted one (-DDATA="/home/x/data") too, quotes kept; and a
             # system path left whole (a toolchain archive) by its base name.
