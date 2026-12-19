@@ -36,6 +36,8 @@ def sty : Ty → Sty
   | .ptr _ => .ptr
   | .comp _ => .ptr
   | .void => .ptr
+  -- Only a pointer's target, never a value's type (`Slice.Ty.arr`).
+  | .arr _ _ => .ptr
 
 theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     ∃ t qs w, q = .mk t qs w ∧ qs.volatile = false ∧ Slice.CType.slice? t = some τ := by
@@ -62,8 +64,8 @@ theorem ctype_slice {t : CType} {τ : Ty} (h : Slice.CType.slice? t = some τ) :
     · cases h; exact .inr ⟨_, _, rfl, rfl⟩
     · cases h
   · rename_i q _ _
-    cases h' : Slice.QualType.slice? q <;> simp [h'] at h
-    exact .inr ⟨q, _, rfl, h.symm⟩
+    obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨q, σ, rfl, h.symm⟩
   · cases h
 
 /-- A slice type is no structure or union (those are only pointees). -/
@@ -76,12 +78,17 @@ theorem slice_ne_voidTy {q : QualType} (h : Slice.QualType.slice? q = some .void
   obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
 
+/-- A slice type is not an array (which is only a pointee). -/
+theorem slice_ne_arr {q : QualType} {t : Ty} {n : Nat} (h : Slice.QualType.slice? q = some (.arr t n)) : False := by
+  obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+
 /-- A pointer of the slice: to a structure or union, to `void`, or to a
 slice type. -/
 theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) = some τ) :
     (∃ c qs w, q = .mk (.composite c) qs w ∧ τ = .ptr (.comp c)) ∨
       (∃ qs w, q = .mk .void qs w ∧ τ = .ptr .void) ∨
-      ∃ τ', Slice.QualType.slice? q = some τ' ∧ τ = .ptr τ' := by
+      ∃ τ', Slice.QualType.elem? q = some τ' ∧ τ = .ptr τ' := by
   obtain ⟨t, qs, w⟩ := q
   cases t
   case composite c =>
@@ -248,6 +255,7 @@ theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed.arithOk k (some �
   | ptr _ => simp [Typed.arithOk] at hk
   | comp _ => simp [Typed.arithOk] at hk
   | void => simp [Typed.arithOk] at hk
+  | arr _ _ => simp [Typed.arithOk] at hk
 
 /-- An operation is never performed in `_Bool` (`Typed.arithOk`). -/
 theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed.arithOk k (some (.int ik)) = true) :
@@ -366,6 +374,7 @@ theorem valOk_get {ty : QualType} {τ : Ty} {r : Option AExpr} (h : ValOk ty r)
 theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
   cases τ
   · exact .inl ⟨_, _, rfl⟩
+  · exact .inr rfl
   · exact .inr rfl
   · exact .inr rfl
   · exact .inr rfl

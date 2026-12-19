@@ -122,7 +122,9 @@ prologue's extensions) were already width-general.
   kinds above, `const` or not but not `volatile` (`Slice.sliceQuals`),
   `_Bool` included (`Slice.intKindOk`: not `__int128` or
   `unsigned __int128`), or such a pointer to a slice type, a structure
-  or union, or `void` (since *`void *`*, below; `const void *` too); so
+  or union, or `void` (since *`void *`*, below; `const void *` too), or
+  an array of slice types (since *Arrays of arrays and pointers to
+  arrays*, below: `int (*)[3]`); so
   not from an enumerated type, which C17 counts among the integer types
   but the slice does not take, a floating type, a structure, or a
   `volatile void *`; issues #54, #62)
@@ -1241,3 +1243,60 @@ that overwrites them). Missing: calls passing more than 22 arguments
 (the tracker's `bounds`), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
+
+## Arrays of arrays and pointers to arrays (aggregates PR C, #709)
+
+The intake accepts objects whose type is an array of arrays of an
+integer or pointer type of the slice, to any depth (`int m[2][3]`,
+`unsigned char s[4][4]`, `int *t[2][2]`), and pointers to such arrays
+(`int (*p)[3]`, `state_t *` for tiny-AES-c's `typedef uint8_t
+state_t[4][4]`), with what C17 does with them: the decay of an array of
+arrays to a pointer to its first row (6.3.2.1p3), `p[i][j]`, `(*p)[j]`,
+row-pointer arithmetic, differences and comparisons (6.5.6, 6.5.8,
+6.5.9), `&m`, `sizeof`, and conversions between such pointers and
+`void *` or other object pointers. The semantics is unchanged: it had
+arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
+
+* `Slice.Ty.arr t n`, an array of `n` elements of `t`, is a pointer's
+  target only, never a value's type. `Slice.QualType.elem?` gives it: a
+  slice type, or an array, with the slice's qualifiers, of a positive,
+  fixed number of such elements; `CType.slice?` of a pointer is the
+  pointer to `elem?` of its target (beside structures, unions and
+  `void`, as before). Not an array of structures or unions, of unknown
+  or variable length, or of length 0.
+* `Slice.QualType.object?` flattens an array of arrays to its scalar
+  element and the number of scalar elements in all dimensions (`int
+  [2][3]` is `(int, 6)`), the layout of `int [6]` (6.2.5p20), so the
+  object checks that read it (`checkAlign`) treat it as the one-dimensional array of the same
+  bytes.
+* The decay (`Slice.checkConv`, `.arrayDecay`) asks the destination's
+  target to be `elem?` of the array's element: `int [2][3]` decays to
+  `int (*)[3]` only.
+* `Slice.checkBackCast` compares alignments (`Slice.Ty.align`): an
+  array's is its element's (System V AMD64 ABI 3.1.2), so `(state_t
+  *)buf` from an `unsigned char *` is in and `(int (*)[3])cp` from a
+  `char *` is not (convert through `void *`).
+* The lowering is unchanged: it was type-generic. The frontend's
+  `ptrAdd` and `ptrDiff` scales are a row's size, a decay is the row's
+  address, and an object's slot or block is `C.objSize` bytes. The
+  proofs follow (`SliceCheck.object_size`, now through any depth;
+  `sty` of `arr` is a pointer, never reached as a value).
+* Automatic initialisers of an array of arrays stay refused, of the
+  object itself (`int a[2][3] = {{1}};`) or through a structure member
+  (`Slice.rowsOnPath`, `slice.init`); a static one is the frontend's
+  flattened data, as before. Arrays of arrays of structures or unions,
+  and pointers to arrays of them, stay outside (`slice.type`).
+
+Decision 72: nothing admitted here is less defined than C17. Row bounds
+are the whole object's (c17-17, c17-104), and the decay of `*p` through
+an ambiguous pointer commits nothing (c17-108), both more defined; a
+`register` array of arrays and an `int a[static 2][3]` parameter reach
+the compiler as their one-dimensional forms did (c17-19, c17-20).
+
+Tests: tests/lean/MultidimTests.lean (`object_multidim`,
+`ptr_to_array_types`, `decay_row`, `backcast_array_align`,
+`multidim_programs`, `multidim_outside`, with their mutations) and
+`tests/intake/accept/arrays2d.c` (its output compared with gcc's). Two
+reject tests, `ptr-to-array.c` and `matrix.c`, are accepted now and
+removed. Missing: automatic initialisers of arrays of arrays, arrays of
+arrays of structures and unions.

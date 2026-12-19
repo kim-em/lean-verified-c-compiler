@@ -466,8 +466,10 @@ type = "\\ba function type\\b"
 unblocker = "fn-ptr"
 also = true
 
-# An array of arrays or a pointer to an array, whatever its element: the
-# intake takes only one-dimensional arrays. (A one-dimensional array's
+# An array of arrays or a pointer to an array that the intake refuses
+# (since aggregates PR C it takes those of integer and pointer elements,
+# of fixed positive lengths, not those of structures or of unknown
+# length), whatever its element. (A one-dimensional array's
 # printed type names no length, so a zero-length or incomplete array of a
 # restricted element is credited to that element alone: #666.)
 [[rule]]
@@ -622,8 +624,7 @@ type = "enumerated type"
 unblocker = "enums-abi"
 
 # A conversion from or to an array of arrays or a pointer to an array
-# (passing a row of a two-dimensional array to memcpy): the intake takes
-# only one-dimensional arrays, before the pointer rule below, which the
+# that the intake refuses (as above), before the pointer rule below, which the
 # same conversion to 'void *' would otherwise match.
 [[rule]]
 code = "slice.conv"
