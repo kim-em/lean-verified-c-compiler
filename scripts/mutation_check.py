@@ -21180,7 +21180,7 @@ MUTATIONS += [
          hunks=[("  | .retOut _ _ => cs.tail\n", "  | .retOut _ _ => cs\n")],
          test=(C_TESTS_STACKOWN, "active_returned")),
     dict(id="c-active-extret",
-         what="ActiveCall.next: a call out's response keeps its witness, so the resumed call holds only the stack above it",
+         what="ActiveCall.next: a call out's return (extRet) keeps its witness, so the resumed call holds only the stack above it",
          file=C_ENV,
          hunks=[("    | c :: cs => { c with out := none } :: cs\n", "    | c :: cs => c :: cs\n")],
          test=(C_TESTS_STACKOWN, "active_after_ret")),

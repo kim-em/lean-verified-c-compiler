@@ -1166,7 +1166,8 @@ names another, and that PR may refine, merge or replace them.
   object the announcement names: while the announcement is live, no
   byte in its range has a `const`- or `volatile`-qualified effective
   type (not `restrict` or `_Atomic`), a byte holding any bit of a
-  bit-field belonging to it, however that type is established (declaration, store, copy, or any other route in C17
+  named bit-field belonging to it (an unnamed one is padding, counted
+  only through the enclosing object's qualification), however that type is established (declaration, store, copy, or any other route in C17
   6.5p6; these are examples, not the definition), counting a byte of a
   qualified scalar (a `const int` copied into allocated storage, say) as
   much as one of a qualified subobject; docs/TRUST.md states it the

@@ -12185,8 +12185,9 @@ justified*):
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
    the environment's area (the image's, and since #645's PR C2a the
    stack the calls in progress hold) is a contract violation, and the bridge
-   (`Bridge.Correct`, `ImageAreaOK`) asks the area to cover the whole
-   stack, so a foreign function's automatic object that it shares with
+   (`Bridge.Correct`, `ImageAreaOK`) asks the image's fixed area,
+   `E.imageArea`, to cover the whole stack (the trace's held ranges do
+   not count toward it), so a foreign function's automatic object that it shares with
    the units (passing its address to a callback) ends the guarantee at
    that allocation, although System V lets the environment use the
    stack below the stack pointer. TODO: an area that follows the stack

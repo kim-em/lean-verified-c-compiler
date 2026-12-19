@@ -261,10 +261,11 @@ namespace Mem
 
 /-- The environment's permitted operations, for an area `A` it may not
 allocate in (in the step rules, `EnvSpec.area log`: the image's fixed
-area and the stack the calls in progress hold): see the constructors. An
-allocated object is not volatile: allocated storage has no declared
-type, so it is no object defined with a volatile type (C17 6.7.3p7,
-6.5p6). -/
+area and the stack the calls in progress hold): see the constructors.
+The block `EnvOps.alloc` creates has no volatile ranges: allocated
+storage has no declared type, so it is no object defined with a
+volatile type (C17 6.7.3p7), whatever effective type an access may give
+it (6.5p6). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
@@ -814,9 +815,10 @@ structure ActiveCall where
   deriving DecidableEq, Repr
 
 /-- The calls in progress after one more event, innermost first: a call
-in starts one, a call out of the innermost makes it wait, the response
-to that call out ends the wait, and a return out ends the innermost.
-Every other event leaves them. -/
+in starts one, a call out of the innermost makes it wait, the return
+from that call out (`.extRet`) ends the wait, and a return out ends the
+innermost. Every other event leaves them, an `.envStep` turn during the
+wait included. -/
 def ActiveCall.next (cs : List ActiveCall) : Event → List ActiveCall
   | .callIn _ _ _ lo top => ⟨lo, top, none⟩ :: cs
   | .extCall _ _ sp => match cs with

@@ -286,7 +286,7 @@ theorem ret_wrong_width_no_violation :
 /-- After the call returns, nothing is in progress: no return can break. -/
 theorem active_returned : activeCalls (outLog ++ [.extRet none [], .retOut none fun _ => none]) = [] := rfl
 
-/-- The callback's response ends its wait and keeps the outer call's. -/
+/-- The callback's return (`.extRet`) ends its wait and keeps the outer call's. -/
 theorem active_after_ret :
     activeCalls (nestLog ++ [.extRet none []]) = [⟨0x7000, 0x7a00, none⟩, ⟨0x7000, 0x8000, some 0x7c00⟩] := rfl
 
@@ -360,7 +360,8 @@ theorem area_frames_nested : EnvSpec.any.area nestLog 0x7d00 ∧ EnvSpec.any.are
     by decide, by decide⟩⟩
 
 /-- A running call holds its stack from its low end: `0x7100` is held
-before the call out, free during it, and held again after its response. -/
+before the call out, free during it, and held again after its return
+(`.extRet`). -/
 theorem area_running :
     EnvSpec.any.area inLog 0x7100 ∧ ¬ EnvSpec.any.area outLog 0x7100 ∧
       EnvSpec.any.area (outLog ++ [.extRet none []]) 0x7100 := by

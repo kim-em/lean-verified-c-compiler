@@ -1792,9 +1792,14 @@ assumes of the other code in the process:
   6.5p6). A byte has a qualified effective type when an object or
   subobject it belongs to has a `const`- or `volatile`-qualified
   effective type (for an object with a declared type, the declared
-  type); a byte holding any bit of a bit-field belongs to it, as for
-  volatile accesses (docs/C-SEMANTICS.md, *Volatile accesses*,
-  `volRanges_bitfield`). For example, all of the following are excluded: a `const int x`
+  type); a byte holding any bit of a named bit-field belongs to it,
+  while an unnamed bit-field is padding, whose bits count only through
+  the qualification of the enclosing object, as for volatile accesses (docs/C-SEMANTICS.md, *Volatile accesses*,
+  `volRanges_bitfield`). For example, each of the following is
+  excluded whenever the qualified effective type it gives is present at
+  some point while the announcement is live (a later store that
+  replaces it before the announcement, `*(int *)p = 8` after copying a
+  `const int` into `p`, say, leaves nothing to exclude): a `const int x`
   or `volatile int x` defined in a caller (an automatic object on the
   stack, which a shared object's caller may pass to an export, or a
   static one); allocated storage into which `memcpy` copied a
@@ -1802,8 +1807,7 @@ assumes of the other code in the process:
   `struct S { volatile int v; }`, which is a `volatile int`
   (6.5.2.3p4); allocated storage given such a structure's effective
   type by a store through a `struct S *`; and allocated storage into
-  which `memcpy` copied a `struct S { const int v; }`, before or during
-  the announcement. The routes are examples, not the definition: the
+  which `memcpy` copied a `struct S { const int v; }`. The routes are examples, not the definition: the
   rule is the effective type, at any point while the announcement is
   live.
   This is a premise on the concrete environment, not a source-level
