@@ -131,6 +131,7 @@ import VerifiedCC.Compile.OpenLoadedTests
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Proof.Emit.Tests
+import VerifiedCC.Proof.Emit.CallInTests
 import VerifiedCC.Proof.Emit.Instr
 import VerifiedCC.Proof.Emit.Total
 import VerifiedCC.Proof.Emit.Data
@@ -452,6 +453,7 @@ import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
+import VerifiedCC.C.SemTestsRebuiltNull
 import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
 -- Linkage attributes and inline-only definitions (semantics first).
