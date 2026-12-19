@@ -317,6 +317,22 @@ elif made=$(BENCH_MANIFEST="$t/MANIFEST-big" TMPDIR="$t/cache/scratch" python3 -
   fail "fetch.sh --verify-only demo, a large manifest and TMPDIR in the cache: made [${made//$'\n'/ }]: $(tail -1 "$t/v.log")"
 else pass "fetch.sh --verify-only reads a large manifest without making a file in TMPDIR"; fi
 rm -rf "$t/cache/scratch"
+# Fields longer than a pipe's buffer, each read on its own: a fetch's URL
+# and a select line's trailing blanks (which the read drops), in a record
+# that verifies, extraction and all, with TMPDIR outside the cache: no
+# here-string file is made (only the extraction's scratch directory).
+awk -v pad="$(printf '%070000d' 0)" '
+  /^\[/ { demo = ($0 == "[demo]") }
+  demo && /^fetch: .* plain\.txt / { $0 = $0 pad }
+  demo && /^select: / { $0 = $0 sprintf("%70000s", "") }
+  { print }' "$t/MANIFEST" > "$t/MANIFEST-long"
+rm -rf "$t/vtmp-long"; mkdir "$t/vtmp-long"
+if [ "$(grep -c '^fetch: .*0000000000$\|^select: .*          $' "$t/MANIFEST-long")" -lt 2 ]; then fail "the long-field manifest was not made"
+elif ! made=$(BENCH_MANIFEST="$t/MANIFEST-long" TMPDIR="$t/vtmp-long" python3 -I "$t/watch-create.py" "$t/vtmp-long" \
+                "$t/v.log" bench/fetch.sh --verify-only demo) || printf '%s\n' "$made" | grep -v '^vcc-fetch\.' | grep . > /dev/null; then
+  fail "fetch.sh --verify-only demo with long fields: made [${made//$'\n'/ }]: $(tail -1 "$t/v.log")"
+else pass "fetch.sh --verify-only reads fields longer than a pipe's buffer without making a file in TMPDIR"; fi
+rm -rf "$t/vtmp-long"
 # The cache bind-mounted at another path, in a user and mount namespace
 # of this test's own (skipped where one cannot be made): a TMPDIR inside
 # that path is inside the cache.
@@ -353,15 +369,19 @@ rm -f "$t/cache/.lock.demo"
   && pass "fetch.sh makes a record's lock file readable to all, under umask 077" \
   || fail "fetch.sh's lock file under umask 077: mode $(stat -c %a "$t/cache/.lock.demo" 2>&1)"
 # ... and whatever the cache's default ACL, which a new file inherits in
-# place of the umask (skipped where ACLs cannot be set). No scratch is left.
+# place of the umask, with its entries for named users (here, nobody
+# denied everything): the lock has no extended ACL entry left (skipped
+# where ACLs cannot be set or read). No scratch is left.
 rm -f "$t/cache/.lock.demo"
-if ! setfacl -d -m u::rwx,g::---,o::--- "$t/cache" 2> /dev/null; then
+if ! command -v getfacl > /dev/null || ! setfacl -d -m u::rwx,u:nobody:---,g::---,o::--- "$t/cache" 2> /dev/null; then
   pass "fetch.sh's lock file under a default ACL (skipped: cannot set one)"
 else
   bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?; setfacl -k "$t/cache"
+  acl=$(getfacl -c -- "$t/cache/.lock.demo" 2> /dev/null | grep -v '^$')
   [ "$acl_rc" = 0 ] && [ "$(stat -c %a "$t/cache/.lock.demo")" = 644 ] && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
-    && pass "fetch.sh makes a record's lock file readable to all, under an owner-only default ACL" \
-    || fail "fetch.sh's lock file under a default ACL: exit $acl_rc, mode $(stat -c %a "$t/cache/.lock.demo" 2>&1)"
+    && [ "$acl" = "$(printf 'user::rw-\ngroup::r--\nother::r--')" ] \
+    && pass "fetch.sh makes a record's lock file readable to all, under a default ACL naming a user" \
+    || fail "fetch.sh's lock file under a default ACL: exit $acl_rc, mode $(stat -c %a "$t/cache/.lock.demo" 2>&1), ACL ${acl//$'\n'/ }"
 fi
 if BENCH_CACHE="$t/nocache" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/nocache" ]; then
   fail "fetch.sh --verify-only must refuse a missing cache without making it"
@@ -1519,6 +1539,14 @@ sys.exit(0 if all(int(tot[i]) == sum(int(r[i]) for r in ok) > 0 for i in (2, 3, 
       pass "codegen-baseline: the median of $reps reading(s) and the totals are exact above 2^53"
     else fail "codegen-baseline with readings above 2^53, $reps repetition(s) (rc=$rc): $(cut -f1,2,4 "$cb/big.tsv" | tr '\n' ' ')"; fi
   done
+  # total.py itself, on rows each of whose columns is above 2^53: every
+  # column of the total is exact.
+  sed -n "/^cat > \"\$work\/total.py\" <<'PY'\$/,/^PY\$/p" scripts/codegen-baseline.sh | sed '1d;$d' > "$cb/total.py"
+  printf 'a.c\tok\t9007199254740993\t9007199254740995\t9007199254740997\nb.c\tfail\t1\t1\t1\nc.c\tok\t9007199254740993\t9007199254740995\t9007199254740997\n' > "$cb/total.rows"
+  [ -s "$cb/total.py" ] && [ "$(python3 -I "$cb/total.py" "$cb/total.rows" O1)" \
+    = "$(printf 'TOTAL(2 ok)\tO1\t18014398509481986\t18014398509481990\t18014398509481994')" ] \
+    && pass "codegen-baseline's total.py sums every column exactly above 2^53" \
+    || fail "codegen-baseline's total.py above 2^53: $(python3 -I "$cb/total.py" "$cb/total.rows" O1 2>&1)"
   printf 'previous line\n' > "$cb/append.tsv"
   rc=0; cbrun ok --seeds 0 --reps 1 >> "$cb/append.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \

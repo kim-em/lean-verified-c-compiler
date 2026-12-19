@@ -601,7 +601,9 @@ through the same steps as a generated program, with these differences:
   objects (from `readelf -s`; section placement and function sizes may
   differ), else `cut-compile-fail`. If nm or readelf cannot read the
   reference's object (a nonzero status, an error readelf reports while
-  exiting 0, or a symbol name it prints as `<corrupt>`), the file is
+  exiting 0, a symbol name it prints as `<corrupt>`, or no `.symtab`
+  symbol table or one with no entries, which readelf passes over
+  silently), the file is
   `invalid`, the reference's failure and never a pass, unless the
   compiler under test failed rather than refused the file (a crash, one
   reported with exit 1 among them, a failed host tool, a Lean panic even
@@ -717,6 +719,11 @@ hold:
 - every sanitizer build runs without a report and with a permitted
   observation.
 
+(The last two hold only of files that are run: a `compile-only` file,
+and a crash of the compiler under test found while the reference's
+symbols cannot be read, are decided before the reference runs or a
+sanitizer build is made, so their reductions have no run-time evidence.)
+
 So a reduction under the real slice check cannot drift out of the
 slice. Under the lexical fallback (no real checker in the run), it can:
 `check_slice.py` approximates the slice by its tokens, and does not know
@@ -727,7 +734,7 @@ its run had (`reduce` does not take `--slice`): to reduce under the real
 check, rerun the subcommand that found it (`run` with its seeds, or
 `corpus` with its `--dir`, `--frontend` or `--c-testsuite` and options)
 with `--slice on`, and reduce the case that gives; otherwise check the
-reduced file with `lean-cc -fsyntax-only` before taking it as a defect. The other checks are
+reduced file with `lean-cc -fsyntax-only` before taking it as a defect. The other checks, where they run, are
 evidence against undefined behaviour, not a proof of its absence: a
 candidate can still have UB that neither the `-Werror` set nor the
 sanitizers catch, two unsequenced modifications of one scalar for
@@ -1252,9 +1259,9 @@ compiled once with `lean-cc -c`, zlib's with the flags of the tracker's
 
 | Project | Where lean-cc stops | Waiting for |
 |---|---|---|
-| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, the same test program has other blockers, among them (not a complete list): automatic `va_list` objects (on x86-64 an array of a structure, here uninitialised, as the intake reports it) with `va_copy` and `va_arg` (of a `double` too), variadic definitions, function-pointer parameters and an indirect call, `float` and `double` operations and initialisers, `_Bool` compound assignments and a flexible `double` array member |
-| zlib | standalone compile probes (each library source compiled once, not the CMake build): 3 of the 15 compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | among others (not a complete list): structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions with eight parameters and calls with eight arguments, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition; and, in single files, multidimensional arrays and a type-punned access (`crc32.c`, `[slice.pun]`), backward `goto`s (`inffast.c`, `[slice.goto-back]`), a call in an expression whose other accesses the call's body could order (`inflate.c`, `[slice.call-order]`, decision 72): a conservative guard, which fires here on `strm->adler = state->check = adler32(0L, Z_NULL, 0)`, defined in C17 (`adler32` touches neither target); the cases the semantics defines less than C17 does are docs/C-SEMANTICS.md's `pick` and `peek` examples (C17 6.5p2, 6.5.2.2p10) and unsequenced union accesses (`trees.c`, `[slice.union-unseq]`) |
-| inih | a standalone compile probe (`ini.c` compiled once with `lean-cc -c`, not the Meson build): `ini.c` outside the slice, with 24 diagnostics: function-pointer parameters, indirect calls and casts (23) and an uninitialised automatic structure (1) (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | function pointers (fn-ptr F3a and F3b), the identity cast of a function pointer to its own type (`(ini_reader)ini_reader_string`, `ini.c:302`; #808, which F3b leaves refused) and aggregates PR A. Separately, `ini_parse_file` calls `fgets` through `(ini_reader)fgets`, a type that is not `fgets`'s, which C17 leaves undefined (6.5.2.2p9): passing inih's file-based tests does not establish defined behaviour there (PLAN.md, milestone 14) |
+| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, the same test program has other blockers, among them (not a complete list): automatic `va_list` objects (on x86-64 an array of a structure, here declared without an initialiser, which the intake refuses, though `va_start` and `va_copy` then initialise them) with `va_copy` and `va_arg` (of a `double` too), variadic definitions, function-pointer parameters and an indirect call, `float` and `double` operations and initialisers, `_Bool` compound assignments and a flexible `double` array member |
+| zlib | standalone compile probes (each library source compiled once, not the CMake build): 3 of the 15 compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | among others (not a complete list): structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions with eight parameters and calls with eight arguments, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition; and, in single files, multidimensional arrays and a type-punned access (`crc32.c`, `[slice.pun]`), backward `goto`s (`inffast.c`, `[slice.goto-back]`), a call in an expression whose other accesses the call's body could order (`inflate.c`, `[slice.call-order]`, decision 72): a conservative guard, which fires here on `strm->adler = state->check = adler32(0L, Z_NULL, 0)`, defined in C17 (`adler32` touches neither target); docs/C-SEMANTICS.md's `pick` and `peek` are examples of the cases the semantics defines less than C17 does (C17 6.5p2, 6.5.2.2p10); and an unsequenced union access (`trees.c`, `[slice.union-unseq]`), also a guard hit: that guard refuses both cases C17 already leaves undefined (`u.i++ + u.i`, 6.5p2) and defined ones on separate members |
+| inih | a standalone compile probe (`ini.c` compiled once with `lean-cc -c`, not the Meson build): `ini.c` outside the slice, with 24 diagnostics: function-pointer parameters, indirect calls and casts (23) and an uninitialised automatic structure (1) (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | function pointers (fn-ptr F3a and F3b), the identity cast of a function pointer to its own type (`(ini_reader)ini_reader_string`, `ini.c:302`; #808, which F3b leaves refused) and aggregates PR A. Separately, `ini_parse_file` calls `fgets` through `(ini_reader)fgets`, a type incompatible with `fgets`'s (its third parameter is `void *`, where `fgets` takes `FILE *`; C17 6.7.6.3p15, 7.21.7.2p1): the cast is allowed (6.3.2.3p8), but the call through it is undefined (6.5.2.2p9): passing inih's file-based tests does not establish defined behaviour there (PLAN.md, milestone 14) |
 
 The lean-cc builds run with a `PATH` whose first directory holds only
 copies of `tests/build-systems/lean-cc-wrap.sh`, as `cc`, `gcc`, `c99` and

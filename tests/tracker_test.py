@@ -6405,7 +6405,9 @@ check("tracker.yml: the stale-prs job runs the check with the workflow's token, 
       and sp_res_ == {"0": (0, ""), "1": (0, "::warning::scripts/tracker/stale_prs.py exited 1"),
                       "2": (0, "::warning::scripts/tracker/stale_prs.py exited 2")})
 check("tracker.yml: no job needs stale-prs, which cannot fail the run",
-      not re.search(r"(?m)^    needs:.*stale-prs", wf) and "    continue-on-error: true\n" in sp_job_
+      # (needs: as a flow value or as a block list.)
+      not re.search(r"(?m)^    needs:(.*stale-prs|[ \t]*\n(      - .*\n)*      - [\"']?stale-prs)", wf)
+      and "    continue-on-error: true\n" in sp_job_
       and "    needs: current\n    if: needs.current.outputs.publish == 'true'\n" in sp_job_)
 
 shutil.rmtree(sp_fix_dir_, ignore_errors=True)

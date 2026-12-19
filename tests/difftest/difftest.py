@@ -193,16 +193,20 @@ def global_defs(obj):
     readelf does, for a symbol table that extends past the end of the
     file), read in the C locale, or a symbol whose name it could not read
     (`<corrupt>`, which it prints silently, for a name past the string
-    table), or a symbol table it reports with no entries (not even the
-    null entry every one has)."""
+    table), or no .symtab symbol table, or one with no entries (not even
+    the null entry every one has)."""
     st, out, err = harness.run(["readelf", "-s", "-W", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
     if st != 0 or re.search(rb"(?m)^readelf: Error: ", err):
         return None, f"readelf failed (status {st}): " + harness.decode(err, 600)
-    # (A symbol table always has its reserved null entry: one that reports
-    # none is damaged, its size zeroed say, which readelf prints silently.)
-    zero = re.search(r"(?m)^Symbol table '[^\n]*' contains 0 entries", out.decode(errors="replace"))
-    if zero:
-        return None, f"readelf found an empty symbol table, which has no null entry: {zero.group(0)}"
+    # (A relocatable object gcc or an assembler writes has a .symtab, which
+    # always has its reserved null entry: none listed, or one listed with
+    # no entries, is a damaged table (its type or size overwritten, say),
+    # which readelf passes over silently, never an object defining nothing.)
+    tab = re.search(r"(?m)^Symbol table '\.symtab' contains (\d+) entr(?:y|ies)", out.decode(errors="replace"))
+    if not tab:
+        return None, "readelf found no .symtab symbol table"
+    if tab.group(1) == "0":
+        return None, f"readelf found an empty symbol table, which has no null entry: {tab.group(0)}"
     defs = {}
     for ln in out.decode(errors="replace").splitlines():
         f = ln.split()
@@ -231,26 +235,72 @@ def global_defs(obj):
 # name alone on its line); lean-cc's report of a failed host tool; and
 # the preprocessor failures' codes, ending a diagnostic, located or the
 # frontend's unlocated one (`lean-cfront: error: `). A driver's name has
-# no colon, so that a located diagnostic is never taken for a driver's.
+# no colon, and a location's file name holds no ": ", so that the text
+# of a located diagnostic (an #error's, say) is never taken for a
+# location or a driver's. (Matched by crash_in, on the text without its
+# terminal styling and its source excerpts.)
 SIGNAL_NAMES = (r"(Segmentation fault|Bus error|Killed|Aborted|Illegal instruction|Terminated"
                 r"|Floating point exception|Trace/breakpoint trap)")
+LOC = r"(?:[^:\n]|:(?! ))*?:\d+(?::\d+)?: "
 CRASH_LINE = re.compile(
     r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: |INTERNAL PANIC: |PANIC: "
     r"|Error: index out of bounds$|Error: invalid `String\.Pos` at `String\.get!`$)"
-    r"|^([^\s:]+: |.*?:\d+(:\d+)?: )?(internal compiler error(: |$)|confused by earlier errors, bailing out$)"
-    r"|^[^\s:]+: (?!.*?:\d+(:\d+)?: )(fatal error: |error: )?.*\b(signal terminated program \S+$|got fatal signal|frontend command failed)"
+    r"|^([^\s:]+: |" + LOC + r")?(internal compiler error(: |$)|confused by earlier errors, bailing out$)"
+    r"|^[^\s:]+: (?!" + LOC + r")(fatal error: |error: )?.*\b(signal terminated program \S+$|got fatal signal"
+    r"|frontend command failed)"
     r"|^[^\s:]+: fatal error: ld terminated with signal \d+"
     r"|^PLEASE submit a bug report"
-    r"|^[^\s:]+: line \d+:[ \t]+(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?([ \t].*)?$"
+    r"|^[^:\n]+: line \d+:[ \t]+(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?([ \t].*)?$"
     r"|^(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?[ \t]*$"
     r"|^lean-cc: '[^']+' failed with exit status \d+$"
     r"|^lean-cc: (\S.*?: )?(the frontend's preprocessor probe failed: |the host gcc failed to answer )"
-    r"|^(.*?:\d+(:\d+)?|lean-cfront): (error|fatal error): .*\[(cpp\.(failed|probe|target|compiler|dialect"
+    r"|^(" + LOC + r"|lean-cfront: )(error|fatal error): .*\[(cpp\.(failed|probe|target|compiler|dialect"
     r"|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]$",
     re.M)
-# A compiler's rejection of a source file: `file:line:col: error: `, or
-# `file:line: error: ` (gcc's with -fno-show-column, which --cc may pass).
-CUT_DIAG = re.compile(r"^.+?:\d+(:\d+)?: error: ", re.M)
+# Terminal styling (SGR and erase-line sequences, as gcc's and clang's
+# -fdiagnostics-color print them), and a source excerpt's lines (gcc's
+# `  12 | text` and `     |   ^~~`), which quote the source, not a tool.
+STYLING = re.compile(r"\x1b\[[0-9;]*[mK]")
+EXCERPT = re.compile(r"(?m)^ *\d* *\|.*$")
+
+
+def plain(text):
+    """TEXT without its terminal styling."""
+    return STYLING.sub("", text)
+
+
+def crash_in(text):
+    """Does TEXT (a tool's standard error) hold a CRASH_LINE, its styling
+    and source excerpts set aside?"""
+    return bool(CRASH_LINE.search(EXCERPT.sub("", plain(text))))
+
+
+# A compiler's rejection of a source file: `file:line:col: error: ` or
+# `fatal error: ` (a missing header, say), or the same without the
+# column (gcc's with -fno-show-column, which --cc may pass).
+CUT_DIAG = re.compile(r"^.+?:\d+(:\d+)?: (fatal )?error: ", re.M)
+# lean-cc's refusal, as `-c` only prints it, of a hidden library name
+# (Driver/CUnit.lean's hiddenLibraryRefusal, for the input PATH and the
+# name N): `lean-cc: PATH: N` HIDDEN_LIB_BEFORE `outside the verified
+# subset` HIDDEN_LIB_AFTER ` [driver.hidden-library]` (harness_test.py
+# checks the texts against the driver's).
+HIDDEN_LIB_BEFORE = " would be hidden (by -fvisibility=hidden or a visibility attribute), which is "
+HIDDEN_LIB_AFTER = (
+    ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins "
+    "call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set "
+    "that contains the names GCC may emit calls of on its own (memset, say), whose undefined symbol GCC 11 makes "
+    "default, so the linked visibility would depend on GCC's code (issue #245, docs/COMPLETENESS.md); rename it, "
+    "or make its effective visibility default: replace an explicit visibility(\"hidden\") with "
+    "visibility(\"default\"), and under -fvisibility=hidden give a definition without an attribute "
+    "visibility(\"default\")")
+
+
+def hidden_lib_refusal(line, src):
+    """Is LINE, in full, lean-cc's hidden-library refusal of SRC?"""
+    head = f"lean-cc: {src}: "
+    tail = HIDDEN_LIB_BEFORE + "outside the verified subset" + HIDDEN_LIB_AFTER + " [driver.hidden-library]"
+    return (bool(src) and line.startswith(head) and line.endswith(tail)
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", line[len(head):-len(tail)]) is not None)
 
 
 def compile_refusal(st, text, src):
@@ -262,18 +312,21 @@ def compile_refusal(st, text, src):
     if lines and harness.DRIVER_REFUSED.match(lines[-1]):
         lines = lines[:-1]
     return (st == 1 and bool(lines) and all(harness.NONFATAL.match(l) for l in lines[:-1])
-            and bool(harness.subset_reason(lines[-1], src)))
+            and (bool(harness.subset_reason(lines[-1], src)) or hidden_lib_refusal(lines[-1], src)))
 
 
 def cut_refused(st, err, src):
     """Did the compiler under test refuse SRC on purpose (status ST and
-    its whole standard error ERR: exit 1 with a `file:line:col: error:`
-    (or `file:line: error:`, CUT_DIAG) rejection or one of lean-cc's subset refusals, and no driver failure
+    its whole standard error ERR: exit 1 with a located `error:` or
+    `fatal error:` rejection (CUT_DIAG) or one of lean-cc's subset refusals
+    (compile_refusal), and no driver failure
     or crash or tool failure line, CRASH_LINE), rather than fail? Anything
     else (a crash, a timeout, a launch failure, a crash reported with exit
     1) is a failure."""
-    text = err.decode(errors="replace") if isinstance(err, bytes) else err
-    return (st == harness.REFUSAL_EXIT and not harness.driver_failed(text, src) and not CRASH_LINE.search(text)
+    # (Read without its terminal styling: --cc may pass
+    # -fdiagnostics-color=always.)
+    text = plain(err.decode(errors="replace") if isinstance(err, bytes) else err)
+    return (st == harness.REFUSAL_EXIT and not harness.driver_failed(text, src) and not crash_in(text)
             and (bool(CUT_DIAG.search(text)) or compile_refusal(st, text, src)))
 
 
@@ -410,7 +463,7 @@ def classify(src, cfg, work, want=None, oracle=None):
         res["cut_compile"] = {"status": st, "stderr": harness.decode(err)}
         if want not in (None, "cut-compile-fail"):
             return {"class": "uninteresting"}
-    elif want == "cut-compile-fail" and not CRASH_LINE.search(harness.decode(err, 10 ** 9)):
+    elif want == "cut-compile-fail" and not crash_in(harness.decode(err, 10 ** 9)):
         # (A compile that left an object but reported a crash may still
         # be one: ref_unreadable, below.)
         return {"class": "uninteresting"}
@@ -453,7 +506,7 @@ def classify(src, cfg, work, want=None, oracle=None):
         # panic that let it exit 0 say, failed too. The reference tool's
         # diagnostic is kept either way, in `ref_symbols`, for --raw-out.)
         crashed = (cc and not cut_refused(cut_st, cut_err, src)) or (
-            not cc and CRASH_LINE.search(harness.decode(cut_err, 10 ** 9)))
+            not cc and crash_in(harness.decode(cut_err, 10 ** 9)))
         if crashed:
             if not cc:
                 # (Its output kept too, so that --raw-out shows the crash.)
@@ -471,12 +524,15 @@ def classify(src, cfg, work, want=None, oracle=None):
             return ref_unreadable(main_why)
     if cfg.runtime == "none" and not has_main:
         # A corpus file that is not a whole program: only compiled. A file
-        # with a run oracle (.expected) must be a whole program.
-        if oracle:
-            return {"class": "invalid", "why": "the file has an expected run output but defines no main", **res}
+        # with a run oracle (.expected) must be a whole program. (Its
+        # definitions are read first: nm finds no main in an object whose
+        # symbol table it cannot read either, which is the reference's
+        # failure, or the crash of the compiler under test.)
         want_defs, ref_why = global_defs(ref_o)
         if want_defs is None:
             return ref_unreadable(ref_why)
+        if oracle:
+            return {"class": "invalid", "why": "the file has an expected run output but defines no main", **res}
         if cc:
             return {"class": "cut-compile-fail", **res}
         bad = object_problem(cut_o, want_defs)

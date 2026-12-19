@@ -372,13 +372,18 @@ fi
 
 # make_lock LOCK: the lock file made if absent, readable to all (whatever
 # this user's umask or the cache's default ACL), so that another user who
-# may write the record can take its lock: its mode is set on a scratch
-# file, which is then linked to LOCK. ln, unlike a rename, never replaces
+# may write the record can take its lock: the ACL entries the scratch
+# file inherits are removed (where setfacl is installed: with no setfacl
+# and a default ACL naming users, the lock may stay unreadable to them)
+# and its mode set, and then it is linked to LOCK. ln, unlike a rename, never replaces
 # a lock another fetch made meanwhile, which stays the lock.
 make_lock() {
   local t ok=0
   [[ -e "$1" ]] && return 0
   t=$(mktemp -- "$cache/.tmp.XXXXXX") || die "cannot make the lock file $1"
+  # (Where the file system has no ACLs, setfacl fails, and there is none
+  # to remove.)
+  if command -v setfacl > /dev/null; then setfacl -b -- "$t" 2> /dev/null || true; fi
   if chmod 644 -- "$t" && { ln -T -- "$t" "$1" 2> /dev/null || [[ -e "$1" ]]; }; then ok=1; fi
   rm -f -- "$t"
   ((ok)) || die "cannot make the lock file $1"

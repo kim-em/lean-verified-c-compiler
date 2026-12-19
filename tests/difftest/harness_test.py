@@ -424,7 +424,8 @@ def run(d):
         "clang-signal": "clang: error: clang frontend command failed due to signal (use -v to see invocation)",
         "bare-ice": "internal compiler error: Segmentation fault",
         "confused": "x.c:3:1: confused by earlier errors, bailing out",
-        "cfront-unlocated": "lean-cfront: error: the preprocessor's output exceeds its limit [cpp.output-limit]"}
+        "cfront-unlocated": "lean-cfront: error: the preprocessor's output exceeds its limit [cpp.output-limit]",
+        "bash-space": "compiler wrapper.sh: line 1:  1234 Segmentation fault      (core dumped) cc1 x.c"}
     real_crash_cuts = {n: script(d, "cut-" + n, err1 + "printf '%s\\n' " + shlex.quote(l) + " >&2; exit 1\n")
                        for n, l in real_crashes.items()}
     # Refusals, not crashes: lean-cc's subset refusal as `-c` prints it
@@ -442,6 +443,26 @@ def run(d):
     with open(bad_c, "w") as f:
         f.write("int f(void) { return 1 }\n")
     nocol = script(d, "cut-gcc-nocol", "exec gcc -fno-show-column -c " + shlex.quote(bad_c) + " -o /dev/null\n")
+    # More of gcc's own rejections, real: a missing header (a located
+    # fatal error), a colored diagnostic (-fdiagnostics-color=always), an
+    # #error whose text quotes an internal compiler error, and a syntax
+    # error whose source excerpt quotes one.
+    src_of = {"missing-header": '#include "no-such-header-766.h"\nint f(void) { return 1; }\n',
+              "ice-in-error": "#error known diagnostic sample.c:12: internal compiler error: example\n",
+              "ice-in-excerpt": 'const char *s = "a.c:3: internal compiler error: x" x;\n'}
+    gcc_rej = {}
+    for n, text in src_of.items():
+        with open(os.path.join(d, n + ".c"), "w") as f:
+            f.write(text)
+        gcc_rej[n] = script(d, "cut-gcc-" + n, "exec gcc -c " + shlex.quote(os.path.join(d, n + ".c")) + " -o /dev/null\n")
+    gcc_rej["color"] = script(d, "cut-gcc-color", "exec gcc -fdiagnostics-color=always -c " + shlex.quote(bad_c)
+                              + " -o /dev/null\n")
+    gcc_rej_out = {n: harness.run([x], timeout=120) for n, x in gcc_rej.items()}
+    # lean-cc's hidden-library refusal, which only -c prints, of the input.
+    hidden1 = script(d, "cut-hidden-lib", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; prev=$a; done; '
+                     "printf 'lean-cc: %s: memset%soutside the verified subset%s [driver.hidden-library]\\n' "
+                     '"$src" ' + shlex.quote(difftest.HIDDEN_LIB_BEFORE) + " "
+                     + shlex.quote(difftest.HIDDEN_LIB_AFTER.replace("%", "%%")) + " >&2; exit 1\n")
     # A compile that writes its object and exits 0, but reports a Lean
     # panic (which can return a default value and let lean-cc go on).
     panic0 = script(d, "cut-panic-exit0", 'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done; '
@@ -459,7 +480,8 @@ def run(d):
         c_exit1 = {n: difftest.classify(p, cfg_of(x), os.path.join(d, "w-lib-noref-" + n))["class"]
                    for n, x in (("as", as1), ("uncaught", unc1), ("late", late1), ("signal", sig1),
                                 ("folded-rem", fold1), ("panic-path", panicpath), ("panic-exit0", panic0),
-                                ("aborted-path", abortpath), ("gcc-nocol", nocol), *real_crash_cuts.items())}
+                                ("aborted-path", abortpath), ("gcc-nocol", nocol), ("hidden-lib", hidden1),
+                                *(("gcc-" + n, x) for n, x in gcc_rej.items()), *real_crash_cuts.items())}
         c_panic0 = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0"))
         c_panic0_want = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0-want"),
                                           want="cut-compile-fail")
@@ -550,6 +572,49 @@ def run(d):
       zero_defs is None and "contains 0 entries" in zero_why
       and (difftest.object_problem(zero_o, {}) or "").startswith("cannot read the output's symbols: ")
       and r_zero["class"] == "invalid" and "contains 0 entries" in r_zero.get("ref_symbols", ""))
+    # The same reference with a run oracle: nm finds no main in it, which
+    # is no evidence of a file that is not a whole program: its symbols
+    # are unreadable (invalid), or the compiler under test's crash fails.
+    ora = {"expected": b"", "merge": False, "exit0": True}
+    harness.REFERENCE = [zero_ref]
+    try:
+        r_zero_ora = difftest.classify(good_c, cfgc, os.path.join(d, "w-zero-symtab-ora"), oracle=ora)
+        r_zero_ora_crash = difftest.classify(good_c, cfg_crash, os.path.join(d, "w-zero-symtab-ora-crash"), oracle=ora)
+    finally:
+        harness.REFERENCE = real_ref
+    t("corpus: with a run oracle, an unreadable reference symbol table is invalid, or a crash of the compiler under "
+      "test, not a file that defines no main",
+      r_zero_ora["class"] == "invalid" and "contains 0 entries" in r_zero_ora.get("ref_symbols", "")
+      and r_zero_ora_crash["class"] == "cut-compile-fail" and "status 134" in r_zero_ora_crash.get("why", ""))
+    # A symbol table whose type is overwritten (SHT_PROGBITS), in an
+    # object defining no external symbol: nm says "no symbols" and readelf
+    # lists no table, both exiting 0; the reference's failure, never an
+    # object that defines nothing (empty.o, intact, is the control).
+    with open(empty_o, "rb") as f:
+        elf = bytearray(f.read())
+    e_shoff = int.from_bytes(elf[0x28:0x30], "little")
+    e_shentsize, e_shnum = int.from_bytes(elf[0x3a:0x3c], "little"), int.from_bytes(elf[0x3c:0x3e], "little")
+    for i in range(e_shnum):
+        o = e_shoff + i * e_shentsize
+        if int.from_bytes(elf[o + 4:o + 8], "little") == 2:
+            elf[o + 4:o + 8] = (1).to_bytes(4, "little")  # SHT_PROGBITS
+    notab_o = os.path.join(d, "no-symtab.o")
+    with open(notab_o, "wb") as f:
+        f.write(elf)
+    notab_defs, notab_why = difftest.global_defs(notab_o)
+    notab_ref = script(d, "ref-no-symtab", "o=; while [ $# -gt 0 ]; do [ \"$1\" = -o ] && o=$2; shift; done; "
+                       "cp " + shlex.quote(notab_o) + " \"$o\"\n")
+    harness.REFERENCE = [notab_ref]
+    try:
+        r_notab = difftest.classify(os.path.join(d, "empty.c"), cfgc, os.path.join(d, "w-no-symtab"))
+    finally:
+        harness.REFERENCE = real_ref
+    t("global_defs: an object whose symbol table readelf does not list is a failure; with it as the reference, "
+      "an object defining nothing is invalid, not compile-only",
+      notab_defs is None and "no .symtab" in notab_why
+      and harness.run(["readelf", "-s", "-W", notab_o], timeout=60)[0] == 0
+      and r_notab["class"] == "invalid" and "no .symtab" in r_notab.get("ref_symbols", "")
+      and difftest.global_defs(empty_o) == ({}, None))
     # The whole probe sequence on a real unreadable reference object: a
     # stand-in reference compiler writes an ELF header and nothing more.
     # nm cannot read it; the file is invalid, the reference's failure,
@@ -579,15 +644,42 @@ def run(d):
       and c_exit1 == {"as": "cut-compile-fail", "uncaught": "cut-compile-fail", "late": "cut-compile-fail",
                       "signal": "cut-compile-fail", "panic-exit0": "cut-compile-fail",
                       "folded-rem": "invalid", "panic-path": "invalid", "aborted-path": "invalid",
-                      "gcc-nocol": "invalid", **{n: "cut-compile-fail" for n in real_crashes}}
+                      "gcc-nocol": "invalid", "hidden-lib": "invalid", **{"gcc-" + n: "invalid" for n in gcc_rej},
+                      **{n: "cut-compile-fail" for n in real_crashes}}
       and c_crash.get("ref_symbols") == "readelf failed (status 1): STAND-IN"
       and c_nolaunch["class"] == "cut-compile-fail")
+    t("corpus: gcc's real rejections the fixtures stand on: exit 1, a located fatal error for the missing header, "
+      "styling for the colored one, and the internal-compiler-error text in the #error and the excerpt",
+      all(st_ == 1 for st_, _, _ in gcc_rej_out.values())
+      and re.search(rb"(?m)^\S*missing-header\.c:1:\d+: fatal error: ", gcc_rej_out["missing-header"][2]) is not None
+      and b"\x1b[" in gcc_rej_out["color"][2]
+      and re.search(rb"(?m)^\S*ice-in-error\.c:1:\d+: error: #error .*internal compiler error",
+                    gcc_rej_out["ice-in-error"][2]) is not None
+      and re.search(rb"(?m)^ *1 \| .*internal compiler error", gcc_rej_out["ice-in-excerpt"][2]) is not None)
+    cunit_src = open(os.path.join(drv, "CUnit.lean")).read()
+
+    def lean_esc(x):
+        return x.replace("\\", "\\\\").replace('"', '\\"')
+    t("corpus: the hidden-library refusal's texts are Driver/CUnit.lean's",
+      'subsetRefusal .hiddenLibrary path s!"{n}' + lean_esc(difftest.HIDDEN_LIB_BEFORE) + '" "'
+      + lean_esc(difftest.HIDDEN_LIB_AFTER) + '"\n' in cunit_src
+      and '  | .hiddenLibrary => "hidden-library"' in refusal_src)
     t("corpus: gcc's rejection without a column (-fno-show-column) is a located rejection, exit 1",
       nocol_st == 1 and re.search(rb"(?m)^\S*nocol-bad\.c:1: error: ", nocol_err) is not None)
     t("corpus: a compile that exits 0 with a panic keeps its output in the result, and a reduction for "
       "cut-compile-fail keeps it",
       c_panic0["class"] == "cut-compile-fail" and "PANIC at" in c_panic0.get("cut_compile", {}).get("stderr", "")
       and c_panic0_want["class"] == "cut-compile-fail")
+    # The reference tool's diagnostic (its STAND-IN marker) is exported to
+    # the raw result only: not to the case's meta.json, nor to the record
+    # the log and summary are made from.
+    fin_raw, fin_out = os.path.join(d, "fin-raw"), os.path.join(d, "fin-out")
+    _, fin_rec, fin_case = difftest.finish_corpus_file(p, "dir", {"corpus": "dir", "path": p, **c}, cfgc, fin_out, fin_raw)
+    fin_raw_text = "".join(open(os.path.join(fin_raw, n_)).read() for n_ in os.listdir(fin_raw))
+    t("corpus: the reference's unreadable-symbols diagnostic is in --raw-out's result, not in meta.json or the log",
+      '"ref_symbols": "readelf failed (status 1): STAND-IN"' in fin_raw_text
+      and "STAND-IN" not in open(os.path.join(fin_case, "meta.json")).read()
+      and "STAND-IN" not in json.dumps(fin_rec) and fin_rec["class"] == "invalid")
     t("corpus: the reference object's symbols are read once",
       c_once["class"] == "compile-only" and len(ref_reads) == 1)
 
