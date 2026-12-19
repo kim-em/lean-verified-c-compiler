@@ -149,6 +149,9 @@ setup() {
 # linked), since the units' code depends on it (Autoconf's default CFLAGS
 # has -O2 for lean-cc; CMake's and Meson's builds here are at -O0).
 # lean-cc runs directly, so with the original PATH (its host gcc).
+# published LOG: LOG's name for a reader of the published logs (finish_run
+# copies the workspace's logs into OUTDIR/logs.* and removes it).
+published() { printf '%s under the published logs (OUTDIR/logs.*)' "${1#"$WORK"/}"; }
 image_checks() {
   local name=$1 b=$2 s=$3 times=$6 inv=$7
   local p u lv_arith lv_seq lv_demo lv_test_mini
@@ -161,7 +164,7 @@ image_checks() {
     else fail "$name: the build's own link of $(basename "$p") ran no linked-image check (no check-image pass in $times)"; fi
     if ctl "$cc" --check-image="$p" > "$b/check-records-$(basename "$p").log" 2>&1; then
       pass "$name: $(basename "$p") passes the linked-image check from its unit records"
-    else rc=$?; fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(log_reasons "$b/check-records-$(basename "$p").log") (the step's exit status $rc)"; fi
+    else rc=$?; fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(log_reasons "$b/check-records-$(basename "$p").log" '' "$(published "$b/check-records-$(basename "$p").log")") (the step's exit status $rc)"; fi
   done
   # Each source as --c-unit, after the level the build compiled it at
   # (lv_UNIT, empty when it is unknown: the programs that link the unit
@@ -175,13 +178,13 @@ image_checks() {
     if ctl "$cc" --check-image="$4" -I"$b" -I"$s" "$lv_arith" --c-unit="$s/arith.c" "$lv_seq" --c-unit="$s/seq.c" \
          "$lv_demo" --c-unit="$s/demo.c" --foreign=putchar:1 > "$b/check-demo.log" 2>&1; then
       pass "$name: demo passes the linked-image check"
-    else rc=$?; fail "$name: demo fails the linked-image check: $(log_reasons "$b/check-demo.log") (the step's exit status $rc)"; fi
+    else rc=$?; fail "$name: demo fails the linked-image check: $(log_reasons "$b/check-demo.log" '' "$(published "$b/check-demo.log")") (the step's exit status $rc)"; fi
   fi
   if [ -n "$lv_arith" ] && [ -n "$lv_seq" ] && [ -n "$lv_test_mini" ]; then
     if ctl "$cc" --check-image="$5" -I"$b" -I"$s" "$lv_arith" --c-unit="$s/arith.c" "$lv_seq" --c-unit="$s/seq.c" \
          "$lv_test_mini" --c-unit="$s/test-mini.c" > "$b/check-test.log" 2>&1; then
       pass "$name: test-mini passes the linked-image check"
-    else rc=$?; fail "$name: test-mini fails the linked-image check: $(log_reasons "$b/check-test.log") (the step's exit status $rc)"; fi
+    else rc=$?; fail "$name: test-mini fails the linked-image check: $(log_reasons "$b/check-test.log" '' "$(published "$b/check-test.log")") (the step's exit status $rc)"; fi
   fi
 }
 

@@ -36,8 +36,8 @@ pass() { echo "PASS difftest: $1"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted log would be lost.
 # as_text: standard input as ASCII, whatever the locale: each byte that
-# is not part of valid UTF-8, and each control character but newline and
-# tab (NUL, a carriage return), shown as \xNN, and each character of valid
+# is not part of valid UTF-8, and each ASCII control character but newline
+# and tab (NUL, a carriage return, DEL), shown as \xNN, and each character of valid
 # UTF-8 past ASCII as \uNNNN (or \UNNNNNNNN), so that a FAIL line is text
 # for tests/run.sh's grep in any locale (which drops a line it takes for
 # binary, or for invalid in its locale's encoding) and a name keeps its
@@ -46,6 +46,17 @@ as_text() { python3 -I -c 'import sys
 t = sys.stdin.buffer.read().decode("utf-8", "backslashreplace")
 sys.stdout.buffer.write("".join("\\x%02x" % ord(c) if (c < " " and c not in "\n\t") or c == "\x7f" else c if c < "\x80" else "\\u%04x" % ord(c) if c <= "\uffff" else "\\U%08x" % ord(c) for c in t).encode("ascii"))'; }
 fail() { fails=$((fails+1)); printf 'FAIL difftest: %s\n' "${1//$'\n'/ }" | as_text; }
+# cut_text N: standard input (as_text's ASCII) cut to its first N bytes,
+# but never inside one of as_text's escapes: an escape that the cut would
+# split is left out whole. Only an escape that straddles the cut is left
+# out (the input after the cut decides), so a literal backslash or "\u"
+# before the cut is kept.
+cut_text() { python3 -I -c 'import re, sys
+t, n = sys.stdin.read(), int(sys.argv[1])
+k = t.rfind("\\", max(0, n - 9), n)
+m = re.match(r"\\(x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})", t[k:]) if k >= 0 else None
+sys.stdout.write(t[:k] if m and k + m.end() > n else t[:n])' "$1"; }
+
 # log_reasons LOG [DROP] [SHOWN]: a failed step's log for its FAIL line:
 # every non-empty line, in order, joined by " | ", but those matching the
 # extended regular expression DROP; past 1400 bytes it is cut, never
@@ -60,12 +71,13 @@ fail() { fails=$((fails+1)); printf 'FAIL difftest: %s\n' "${1//$'\n'/ }" | as_t
 # cannot be read says so.
 log_reasons() {
   local f=$1 drop=${2:-'^$'} shown=${3:-$1} c t
+  declare +x c t # not exported, even if the caller's c or t is
   if [ ! -f "$f" ] || [ ! -r "$f" ] || ! c=$(as_text 2>/dev/null < "$f"); then
-    echo "the log $shown is missing or cannot be read"; return
+    printf 'the log %s is missing or cannot be read\n' "$shown"; return
   fi
   t=$(printf '%s\n' "$c" | grep -avE -e "$drop" | grep -av '^$' | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
   if [ "$(printf '%s' "$t" | wc -c)" -gt 1400 ]; then
-    t="$(printf '%s' "$t" | head -c 1400 | sed -E 's/\\(x[0-9a-f]?|u[0-9a-f]{0,3}|U[0-9a-f]{0,7})?$//') ... (cut; the whole log: $shown)"
+    t="$(printf '%s' "$t" | cut_text 1400) ... (cut; the whole log: $shown)"
   fi
   printf '%s\n' "${t:-the log $shown has no line to report}"
 }

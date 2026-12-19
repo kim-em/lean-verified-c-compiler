@@ -419,8 +419,18 @@ g=$(log_reasons "$D/utf.log" '' shown.log); [ "$g" = "${x:0:1397} ... (cut; the 
 printf '%s\n' "${x:0:1394}éx" > "$D/utf2.log"
 g=$(log_reasons "$D/utf2.log" '' shown.log); [ "$g" = "${x:0:1394}\\u00e9 ... (cut; the whole log: shown.log)" ] \
   && ok "log_reasons: an escape that fits is kept whole at the cut" || bad "log_reasons: escape kept: ${g: -60}"
+printf '%s\n' "${x:0:1398}\\utils.c changed" > "$D/lit.log"
+g=$(log_reasons "$D/lit.log" '' shown.log); [ "$g" = "${x:0:1398}\\u ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: a literal backslash before the cut is kept" || bad "log_reasons: literal: ${g: -60}"
+printf '%s\n' "${x:0:1396}$(printf '\360\237\230\200')x" > "$D/big-u.log"
+g=$(log_reasons "$D/big-u.log" '' shown.log); [ "$g" = "${x:0:1396} ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: a \\U escape the cut would split is left out whole" || bad "log_reasons: U: ${g: -60}"
+{ echo "case 7 exit 1"; head -c 140000 /dev/zero | tr '\0' 'y'; echo; } > "$D/huge.log"
+g=$(export c=1 t=1; log_reasons "$D/huge.log" '' shown.log)
+[ "${g:0:16}" = "case 7 exit 1 | " ] && [ "${g: -36}" = " ... (cut; the whole log: shown.log)" ] && [ "${#g}" -le 1436 ] \
+  && ok "log_reasons: a long log is cut and keeps its reason when the caller exports c and t" || bad "log_reasons: exported: ${#g} bytes, ${g:0:40}"
 for loc in C en_US.iso88591 ja_JP.eucjp; do
-  if [ "$loc" != C ] && ! locale -a 2>/dev/null | grep -qxF "$loc"; then
+  if [ "$loc" != C ] && ! locale -a 2>/dev/null | has -xF "$loc"; then
     echo "# as_text: the locale $loc is not installed here, so as_text is not run under it"; continue; fi
   g=$(printf 'FAIL x café € \360\237\230\200 caf\351\n' | LC_ALL=$loc as_text)
   [ "$g" = 'FAIL x caf\u00e9 \u20ac \U0001f600 caf\xe9' ] && [ -z "$(printf '%s' "$g" | LC_ALL=C tr -d '\000-\177')" ] \
