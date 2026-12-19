@@ -1718,7 +1718,7 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int x; union U { unsigned long n; } u = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "static int x; static struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "int x; int a[3] = { [1] = 4, [0] = 3, [2] = 1 }; int f(void) { int b[3] = { [1] = 4, [0] = 3, [2] = ((long)&x != 0) }; return b[0]; }" == some ["slice.init-order"]
-#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.type"]
+#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.expr", "slice.type"]
 #guard ids? "unsigned char n = (unsigned char)(void *)256;" == some []
 -- Where a conversion between a pointer and an integer is evaluated
 -- matters (exposure), so it is not pure (`Expr.readsNothing`): in the
@@ -1771,11 +1771,12 @@ private def withGen : ExprNode → Bool → ExprNode
 -- stays `checkBackCast`'s refusal (`directBase` is not widened).
 #guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some ["slice.conv"]
 -- A conversion to `_Bool` stays `toBool`'s, and function pointers stay
--- out, both ways.
+-- out, both ways (`slice.conv`, fn-ptr F5; the parameter and the result
+-- are fn-ptr F3b's, `slice.type`).
 #guard ids? "_Bool f(int *p) { return (_Bool)p; }" == some []
-#guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv", "slice.type"]
-#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.type", "slice.conv", "slice.type"]
-#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.type"]
+#guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv"]
+#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.conv"]
+#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.conv"]
 -- A member access through an inline integer-to-pointer conversion is
 -- refused (`slice.pun`, `Slice.tcIn`), as one through a type-changing
 -- pointer conversion is: the semantics classifies it as a possible
