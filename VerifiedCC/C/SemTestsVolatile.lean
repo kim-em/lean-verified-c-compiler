@@ -1224,7 +1224,7 @@ environment's violation**: the shape rule reads `g`'s parameter with the
 type it receives, the promoted `double` (C17 6.5.2.2p6), so the SSE64
 argument has the right shape and the forbidding contract decides. -/
 theorem knr_float_callIn_forbidden (E : EnvSpec) (log : List Event)
-    (hc : ¬ E.topLevel log (.callIn 64 [.sse 64 d2p24p1] [])) :
+    (hc : ¬ E.topLevel log mK.sharedView (.callIn 64 [.sse 64 d2p24p1] [])) :
     EnvViolation LK E log [] mK (.callIn 64 [.sse 64 d2p24p1] []) :=
   .inr ⟨mK, .nil, .inr ⟨0, knrDecl, knrBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide +kernel, rfl⟩,
     .inl hc⟩

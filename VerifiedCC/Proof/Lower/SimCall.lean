@@ -25,16 +25,18 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   (`bindParams_c`); an external call has the same ABI values
   (`toAbiList_c`) and sharing. `Lc` checks no precondition of a library
   clause, which C checks at the calling unit's edition (the contracts
-  see `Mem.envView`, without the `extDefs` only C's memory records). So
+  see `Mem.sharedView`, without the `extDefs` only C's memory records). So
   `Lc`'s undefined call is C's (`C.Step.callUB`);
 * `call_reach`, the `call` of `StmtFacts`: an
   internal call of `Lc` is C's, into the definition whose lowering it
   runs; the activations, the callee's body and the suspended caller match
   (`actR_entry`, `FrameRAt.internal`). An external call of `Lc` is C's,
-  with the same event, when C's precondition holds; the pending call is
-  related (`FrameRAt.pending`, `retTyR_of_sig`). When it fails, C has
-  no call step and goes silently `wrong` (`C.Step.callUB`), the bad
-  prefix that every continuation of `Lc` refines. An undefined call of
+  with the same event, when C's precondition holds on the memory after
+  the sharing this call chose; the pending call is related
+  (`FrameRAt.pending`, `retTyR_of_sig`). When it fails there, C goes
+  silently `wrong` at that placement (`C.Step.callPreUB`; with no call
+  step at all, `C.Step.callUB`), the bad prefix that every continuation
+  of `Lc` refines. An undefined call of
   `Lc` is C's (`lc_of_c`).
 
 Each holds at the flag `fl` of the lowering (`SettingAt fl`, `MSAt`,
@@ -74,7 +76,7 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
     (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
   ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
-    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile a.unit).std log vs m.envView ∧
+    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile a.unit).std log (vs.map m₂.argView) m₂.sharedView ∧
     C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
@@ -268,17 +270,28 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
-  | external hcv' hev' hcb _ hta hlen hx =>
+  | @external _ _ _ _ _ _ _ symL _ _ m₂L hcv' hev' hcb _ hta hlen hx =>
     rw [hcv] at hcv'; cases hcv'
     rw [hev] at hev'; cases hev'
     rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, -, hn, hbk, -, hk, -⟩ |
-      ⟨p, b, blk, sym, hu, t, knr, -, -, -, rfl, hncf, hn, hbk, hal', hk, hext, hpre, -, -, -⟩
+      ⟨p, b, blk, sym, hu, t, knr, -, -, -, rfl, hncf, hn, hbk, hal', hk, hext, -, -, -, -⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
       have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) (te := (srcL ps).enums a.unit) habi hta).ext m₁.extDefs
       rw [← hm₁.eq_withExt] at hta'
+      -- The precondition sees the memory after sharing, at the placement this
+      -- call chose: where it fails there, C's call is undefined (`callPreUB`).
+      by_cases hpre : (E.contract symL).pre ((srcL ps).profile a.unit).std log
+          (vs.map (m₂L.withExt m₁.extDefs).argView) (m₂L.withExt m₁.extDefs).sharedView
+      case neg =>
+        exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callPreUB (L := srcL ps) (E := E) (log := log)
+          (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
+          (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
+          (fun x hx => by rw [hS.units.target]; exact (Progress.argList_noAbiAt hal x hx).1)
+          (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
+          hlen (hx.ext m₁.extDefs) hrmw, by simp⟩), .inl trivial⟩
       have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
         (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
         (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
