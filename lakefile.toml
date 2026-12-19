@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests", "TrackerTheorems"]
 
 [[require]]
 name = "Kraken"
@@ -50,6 +50,14 @@ name = "VerifiedCC"
 # "The correctness theorems").
 [[lean_lib]]
 name = "Main"
+
+# Sample theorems about the tracker's programs (docs/TRACKER.md,
+# *Theorems*; issue #698): for each, a theorem about its behaviour under
+# the C semantics and its machine-code corollary from `Main.compile_safe`.
+# Proofs, not trusted; nothing in the compiler, the driver, `Main` or the
+# specification imports them (`scripts/spec-imports.sh`).
+[[lean_lib]]
+name = "TrackerTheorems"
 
 [[lean_exe]]
 name = "lean-cc"
