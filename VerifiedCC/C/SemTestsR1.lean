@@ -566,7 +566,7 @@ theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) 
 /-- Returning 0 from `main` is the call `exit(0)` (C11 5.1.2.2.3): the
 environment then has control during `exit`, so `atexit` handlers can
 run and call back, and the process has not terminated yet. -/
-theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std log [Mem.empty.argView (.int 0)] Mem.empty.sharedView) :
+theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std (Mem.empty.histView log) [Mem.empty.argView (.int 0)] Mem.empty.sharedView) :
     CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) ∧
     ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) log) :=
@@ -743,7 +743,7 @@ theorem env_static_startup : InitMem LE mE := by
   have hd : LE.objDecls ⟨none, "p"⟩ = [(0, gEP)] := rfl
   have hst : LE.strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
     ⟨plE, ?_, ?_, by simp [mE]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mE]; intro hb; repeat' split at hb

@@ -404,7 +404,7 @@ snapshot `snapP` of `x`'s bytes, and leaves `x` shared. -/
 theorem return_addr_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) {q : LeanCFrontend.Ast.QualType}
     (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) :
     Step L E log (.ret (.ptr (.blk 0 0)) .stop a [] mP) (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (16 + 0)))) snapP))
-      (.wait [] mP2) := by
+      (.wait [] mP2.recordRet) := by
   have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mP a.fn.type.ret.ty.nonAtomic (.ptr (.blk 0 0)) mP1
       (some (.mk 64 (BitVec.ofNat 64 (16 + 0)))) := by
     rw [ha]
@@ -482,7 +482,7 @@ agree with the old address in the dangling fragment, while it holds
 theorem return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
     (ha : a.fn.type.ret.ty.nonAtomic = .void) :
     Step L E log (.ret .void (.endBlock [1] .stop) a [] mL) (some (.retOut none snapL))
-      (.wait [] (mL.free 1 xLBlk)) := by
+      (.wait [] (mL.free 1 xLBlk).recordRet) := by
   have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic .void mL none := by
     rw [ha]; exact .void
   have hfree : mL.freeAll (Cont.endBlock [1] .stop).scopes = mL.free 1 xLBlk := rfl
@@ -511,7 +511,7 @@ pointer's value is then indeterminate). -/
 theorem return_local_addr (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) {q : LeanCFrontend.Ast.QualType}
     (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) :
     Step L E log (.ret (.ptr (.blk 1 0)) (.endBlock [1] .stop) a [] mL)
-      (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) snapL)) (.wait [] (mL.free 1 xLBlk)) ∧
+      (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) snapL)) (.wait [] (mL.free 1 xLBlk).recordRet) ∧
       (mL.free 1 xLBlk).blocks 1 = some { xLBlk with alive := false, died := some mL.clock } := by
   refine ⟨?_, by simp [Mem.free, Mem.update]⟩
   have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic (.ptr (.blk 1 0)) mL
@@ -547,7 +547,7 @@ theorem callback_return_after_free (L : Linked) (E : EnvSpec) (log : List Event)
     (rt : LeanCFrontend.Ast.QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) :
     Step L E log (.ret .void (.endBlock [1] .stop) a (.pending g args hist rt e c k' a' :: stk) mL)
       (some (.retOut none snapL))
-      (.wait (.pending g args (hist ++ [.retOut none snapL]) rt e c k' a' :: stk) (mL.free 1 xLBlk)) := by
+      (.wait (.pending g args (hist ++ [.retOut none (Snapshot.restrict snapL (mL.free 1 xLBlk).sharedMask)]) rt e c k' a' :: stk) (mL.free 1 xLBlk).recordRet) := by
   have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic .void mL none := by
     rw [ha]; exact .void
   have hfree : mL.freeAll (Cont.endBlock [1] .stop).scopes = mL.free 1 xLBlk := rfl
@@ -606,7 +606,7 @@ the snapshot (the fragment's byte is any byte, `snapOK_undef_any`; four
 bytes are no whole pointer, so nothing is reachable through them). -/
 theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (z : Int)
     (r : Option AbiVal) (sn : Snapshot) (s' : State)
-    (h : Step L E log (.ret (.int z) .stop a [] mS) (some (.retOut r sn)) s') : s' = .wait [] mS := by
+    (h : Step L E log (.ret (.int z) .stop a [] mS) (some (.retOut r sn)) s') : s' = .wait [] mS.recordRet := by
   cases h with
   | retOut _ hr hc _ =>
     have hm₁ : ∀ cs es t m₁ r', ToAbiRet L cs es mS t (.int z) m₁ r' → m₁ = mS := by
@@ -626,12 +626,14 @@ theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event)
 /-- **A callback's return is recorded, with its snapshot, in the history
 of the nearest pending frame**, here an external call's, which the
 call's contract reads (`hist`), and the snapshot is of the memory the
-environment then has (for an `asm` block's frame, see
+environment then has; the history holds it restricted to the addresses
+then shared (`Mem.sharedMask`), and the return's mask is recorded in the
+memory (`Mem.recordRet`) (for an `asm` block's frame, see
 `SemTestsAsm.asm_callback_return`). -/
 theorem callback_snapshot_in_hist (L : Linked) (E : EnvSpec) (log : List Event) {v k a f args hist rt e c k' a'
     stk m r sn s'}
     (h : Step L E log (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) (some (.retOut r sn)) s') :
-    ∃ m', s' = .wait (.pending f args (hist ++ [.retOut r sn]) rt e c k' a' :: stk) m' ∧ m'.SnapOK sn := by
+    ∃ m' : Mem, s' = .wait (.pending f args (hist ++ [.retOut r (Snapshot.restrict sn m'.sharedMask)]) rt e c k' a' :: stk) m'.recordRet ∧ m'.SnapOK sn := by
   cases h with
   | retOut _ _ _ hsn => exact ⟨_, rfl, hsn⟩
 

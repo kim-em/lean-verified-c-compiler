@@ -654,7 +654,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
     obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
-    exact hm₃.recordEv _
+    exact (hm₃.recordEv _).recordRet
   | retOutUB => trivial
   | retOutShareUB => trivial
   | trap => trivial

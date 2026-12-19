@@ -48,8 +48,8 @@ memory). -/
 theorem cfg_strlen_unchecked :
     (∃ s', Step R [] strlenE log (.wait [cfgStrFrame a 0x1000] memS) (some (.extRet (some (a64 3)) [])) s' ∧
       s' ≠ .envWrong) ∧
-    ¬ C.ContractOK C.SemTests.L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet (some (a64 3)) []) ∧
-    C.ContractOK C.SemTests.L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet (some (a64 2)) []) :=
+    ¬ C.ContractOK C.SemTests.L2 strlenE log memS [strFrame 0x1000] (.extRet (some (a64 3)) []) ∧
+    C.ContractOK C.SemTests.L2 strlenE log memS [strFrame 0x1000] (.extRet (some (a64 2)) []) :=
   ⟨⟨_, .extRet .nil (.val .int), fun h => by cases h⟩, strlen_three_refused log, strlen_allowed log⟩
 
 /-! ### A decrement that frees at zero -/
@@ -65,8 +65,8 @@ theorem cfg_dec_unchecked :
       (.wait [cfgDecFrame a [.envStep [.write 0x3000 0]]] memC₁) ∧
     Step R [] decE log (.wait [cfgDecFrame a [.envStep [.write 0x3000 0]]] memC₁) (some (.extRet none []))
       (.run [] (.ret none) (a.setDst none .void) [] memC₁) ∧
-    ¬ C.ContractOK C.SemTests.L2 decE log memC₁.sharedView [decFrame [.envStep [.write 0x3000 0]]] (.extRet none []) ∧
-    C.ContractOK C.SemTests.L2 decE log memC₁.sharedView [decFrame [.envStep [.write 0x3000 0]]]
+    ¬ C.ContractOK C.SemTests.L2 decE log memC₁ [decFrame [.envStep [.write 0x3000 0]]] (.extRet none []) ∧
+    C.ContractOK C.SemTests.L2 decE log memC₁ [decFrame [.envStep [.write 0x3000 0]]]
       (.extRet none [.free 0x3000]) :=
   ⟨.envStep dec_write_ops, .extRet .nil .void, dec_keep_refused log, dec_free_at_zero log⟩
 
@@ -86,7 +86,7 @@ theorem shape_g {m : C.Mem} (h : m.blocks 0 = some gBlk) (x : Nat) : CallInShape
   .inr ⟨0, fnG, target_g h, rfl⟩
 
 /-- **A call in with a pointer to the object is allowed.** -/
-theorem cfg_toplevel_obj_ok : ContractOK objE log memG.sharedView [] (.callIn 64 [a64 0x3000] []) :=
+theorem cfg_toplevel_obj_ok : ContractOK objE log memG [] (.callIn 64 [a64 0x3000] []) :=
   toplevel_obj_ok log
 
 /-- **A call in with a pointer to nothing is the environment's
@@ -94,7 +94,7 @@ violation**, and nothing else. -/
 theorem cfg_toplevel_dangling_envBad :
     Step R [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [])) .envWrong ∧
       ∀ s', Step R [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [])) s' → s' = .envWrong := by
-  have hc : ¬ ContractOK objE log memG.sharedView [] (.callIn 64 [a64 0x5000] []) := toplevel_dangling_refused log
+  have hc : ¬ ContractOK objE log memG [] (.callIn 64 [a64 0x5000] []) := toplevel_dangling_refused log
   refine ⟨.envBad (.inr ⟨memG, .nil, shape_g rfl _, .inl hc⟩), fun s' h => ?_⟩
   cases h with
   | callIn h _ hops => cases hops; exact absurd h hc

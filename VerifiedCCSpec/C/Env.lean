@@ -488,7 +488,66 @@ def sharedView (m : Mem) : SharedView where
     argView { m with extDefs := d } = argView m := by
   funext v; cases v <;> rfl
 
+/-! ### The projected history (#699)
+
+Each return to the environment (`Event.retOut`) carries a snapshot of
+memory (`Snapshot`), which the boundary relation relates to the target's
+whole data memory, so a byte that is private in the source is in it,
+with the target's value. The source constrains only the bytes of live
+shared objects (`Mem.SnapOK`). A contract or a function specification
+that read a past snapshot whole would therefore see bytes that were
+private at that return. So the semantics records, at each return, the
+addresses it shares (`sharedMask`, in `Mem.retMasks`, `recordRet`), and
+the contracts and specifications receive the history with each
+snapshot restricted to its mask (`histView`): a masked address reads as
+`none`, as an unmapped one. The full snapshot stays in the trace. -/
+
+/-- The addresses inside live objects shared with the environment: the
+bytes a return's snapshot is constrained at (`SnapOK`). -/
+def sharedMask (m : Mem) : Nat → Prop := fun a => ∃ b blk base, m.SharedAt a b blk base
+
+/-- `m` after a return to the environment: its mask recorded
+(`Step.retOut`). -/
+def recordRet (m : Mem) : Mem := { m with retMasks := m.retMasks ++ [m.sharedMask] }
+
+@[simp] theorem recordRet_blocks (m : Mem) : m.recordRet.blocks = m.blocks := rfl
+@[simp] theorem recordRet_next (m : Mem) : m.recordRet.next = m.next := rfl
+@[simp] theorem recordRet_clock (m : Mem) : m.recordRet.clock = m.clock := rfl
+@[simp] theorem recordRet_ambChoice (m : Mem) : m.recordRet.ambChoice = m.ambChoice := rfl
+@[simp] theorem recordRet_ambRep (m : Mem) : m.recordRet.ambRep = m.ambRep := rfl
+@[simp] theorem recordRet_ambNext (m : Mem) : m.recordRet.ambNext = m.ambNext := rfl
+@[simp] theorem recordRet_constraints (m : Mem) : m.recordRet.constraints = m.constraints := rfl
+@[simp] theorem recordRet_extDefs (m : Mem) : m.recordRet.extDefs = m.extDefs := rfl
+@[simp] theorem recordRet_vaSlots (m : Mem) : m.recordRet.vaSlots = m.vaSlots := rfl
+@[simp] theorem recordRet_vaLive (m : Mem) : m.recordRet.vaLive = m.vaLive := rfl
+@[simp] theorem recordRet_retMasks (m : Mem) : m.recordRet.retMasks = m.retMasks ++ [m.sharedMask] := rfl
+/-- Recording a mask does not change the shared view. -/
+@[simp] theorem sharedView_recordRet (m : Mem) : m.recordRet.sharedView = m.sharedView := rfl
+
 end Mem
+
+open Classical in
+/-- A snapshot restricted to the addresses of a mask: `none` elsewhere. -/
+noncomputable def Snapshot.restrict (s : Snapshot) (M : Nat → Prop) : Snapshot :=
+  fun a => if M a then s a else none
+
+/-- A trace with the snapshot of its `k`-th `retOut` restricted to the
+`k`-th mask; a `retOut` with no mask left shows nothing (`none` at every
+address). Every other event is unchanged, and so is the length. -/
+noncomputable def histViewOf : List (Nat → Prop) → List Event → List Event
+  | _, [] => []
+  | M :: ms, .retOut v s :: t => .retOut v (Snapshot.restrict s M) :: histViewOf ms t
+  | [], .retOut v _ :: t => .retOut v (fun _ => none) :: histViewOf [] t
+  | ms, e :: t => e :: histViewOf ms t
+
+/-- **The history as the contracts and specifications see it**: the
+trace `log` with each `retOut`'s snapshot restricted to the mask `m`
+recorded at that return (`Mem.retMasks`). -/
+noncomputable def Mem.histView (m : Mem) (log : List Event) : List Event := histViewOf m.retMasks log
+
+/-- The projected history does not depend on `extDefs`. -/
+@[simp] theorem Mem.histView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
+    Mem.histView { m with extDefs := d } = Mem.histView m := rfl
 
 /-! ### External contracts
 

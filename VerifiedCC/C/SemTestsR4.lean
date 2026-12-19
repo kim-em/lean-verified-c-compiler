@@ -193,7 +193,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
       simp only [fMem, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
       cases hk
-      simp [onceSpec] at hpre
+      simp [onceSpec, Mem.histView, histViewOf] at hpre
     | kid hi hp' =>
       rename_i i _ _
       match i, hi with

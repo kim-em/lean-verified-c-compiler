@@ -730,7 +730,7 @@ theorem asm_contract_exit (log : List Event) (k : Cont) (a : Act) :
     Step L noExitSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.exit 0 [])) .envWrong ∧
     ∀ s', Step L noExitSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.exit 0 [])) s' →
       s' = .envWrong := by
-  have hc : ¬ ContractOK L noExitSpec log mem.sharedView [.asm addInfo [] [] [] [] k a] (.exit 0 []) := fun h => h.1 0 [] rfl
+  have hc : ¬ ContractOK L noExitSpec log mem [.asm addInfo [] [] [] [] k a] (.exit 0 []) := fun h => h.1 0 [] rfl
   refine ⟨.envBad (.inr ⟨mem, .nil, hc⟩), fun s' h => ?_⟩
   cases h with
   | envPlaceUB _ h => exact absurd h hc
@@ -746,7 +746,7 @@ theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (
     Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [])) .envWrong ∧
     ∀ s', Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [])) s' →
       s' = .envWrong := by
-  have hc : ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm addInfo [] [] [] [] k a] (.callIn f [] []) := fun h =>
+  have hc : ¬ ContractOK L EnvSpec.any log mem [.asm addInfo [] [] [] [] k a] (.callIn f [] []) := fun h =>
     absurd h.2.1 (by simp [asmMemory, addInfo, mkInfo])
   refine ⟨.envBad (.inr ⟨mem, .nil, hs, .inl hc⟩), fun s' h => ?_⟩
   cases h with
@@ -763,10 +763,10 @@ and does not start; the block makes the write in an `asmStep` first.
 The shape rule is judged after the write (issue #487). -/
 theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat)
     (hs : ∀ m₁, mem.EnvOps EnvSpec.any.imageArea [.write 48 1] m₁ → CallInShape L m₁ f []) :
-    ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) ∧
+    ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) ∧
     Step L EnvSpec.any log (.wait [.asm addMemInfo [] [] [] [] k a] mem) (some (.callIn f [] [.write 48 1]))
       .envWrong := by
-  have hc : ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) :=
+  have hc : ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) :=
     fun h => absurd (h.2.2 _ (List.mem_singleton_self _)) (by decide)
   exact ⟨hc, .envBad (.inr ⟨_, .write sharedG rfl .nil, hs _ (.write sharedG rfl .nil), .inl hc⟩)⟩
 
@@ -775,10 +775,10 @@ only** (`asmRespOK`): under `EnvSpec.any`, even with `"memory"`, an
 `exit` or `abort` that writes the shared `g` is not allowed, and one
 with only output is. -/
 theorem asm_exit_abort_io_only (log : List Event) (k : Cont) (a : Act) :
-    ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.exit 0 [.write 48 1]) ∧
-    ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.abort [.write 48 1]) ∧
-    ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.exit 0 [.output 1 65]) ∧
-    ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.abort [.output 1 65]) :=
+    ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.exit 0 [.write 48 1]) ∧
+    ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.abort [.write 48 1]) ∧
+    ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.exit 0 [.output 1 65]) ∧
+    ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.abort [.output 1 65]) :=
   ⟨fun h => absurd (h.2 _ (List.mem_singleton_self _)) (by decide),
     fun h => absurd (h.2 _ (List.mem_singleton_self _)) (by decide),
     ⟨trivial, by simp [asmRespOK, EnvOp.isIO]⟩, ⟨trivial, by simp [asmRespOK, EnvOp.isIO]⟩⟩
@@ -786,7 +786,7 @@ theorem asm_exit_abort_io_only (log : List Event) (k : Cont) (a : Act) :
 /-- **With `"memory"`, a callback with input and output only is
 allowed**. -/
 theorem asm_memory_callIn_ok (log : List Event) (k : Cont) (a : Act) (f : Nat) :
-    ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.output 1 65]) :=
+    ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.output 1 65]) :=
   ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], by simp [EnvOp.isIO]⟩
 
 /-- **A basic `asm` may access shared memory** (GCC manual, *Basic Asm*):
@@ -803,7 +803,7 @@ and a callback from it is too. -/
 theorem asm_basic_empty_no_memory (log : List Event) (k : Cont) (a : Act) (f : Nat) :
     Mem.AsmBadOps (fun _ => False) (asmMemory { template := "", basic := true, volatile := true }) [] mem
       [.write 48 1] ∧
-    ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm { template := "", basic := true, volatile := true } [] [] [] [] k a]
+    ¬ ContractOK L EnvSpec.any log mem [.asm { template := "", basic := true, volatile := true } [] [] [] [] k a]
       (.callIn f [] []) :=
   ⟨(show asmMemory { template := "", basic := true, volatile := true } = false by simp [asmMemory]) ▸
       asm_nomem_write_shared_bad,
@@ -1542,10 +1542,12 @@ theorem asm_callback_frames {E : EnvSpec} {log : List Event} {ins rs ds k a stk 
   | asmBad => exact .inr (.inr rfl)
 
 /-- **The callback's return goes back to the block**: the environment has
-control again with the block pending, the return in its history. -/
+control again with the block pending, the return in its history, its
+snapshot restricted to the addresses then shared (`Mem.sharedMask`). -/
 theorem asm_callback_return {E : EnvSpec} {log : List Event} {v k' a' ins hist rs ds k a stk m r sn s'}
     (h : Step L E log (.ret v k' a' (.asm addMemInfo ins hist rs ds k a :: stk) m) (some (.retOut r sn)) s') :
-    ∃ m', s' = .wait (.asm addMemInfo ins (hist ++ [.retOut r sn]) rs ds k a :: stk) m' := by
+    ∃ m' : Mem, s' = .wait (.asm addMemInfo ins (hist ++ [.retOut r (Snapshot.restrict sn m'.sharedMask)]) rs ds k a :: stk)
+      m'.recordRet := by
   cases h with
   | retOut => exact ⟨_, rfl⟩
 

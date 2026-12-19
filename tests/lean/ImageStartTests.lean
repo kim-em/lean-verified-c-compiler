@@ -104,7 +104,7 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
   have hfd : (Main.srcOf .x86_64_linux unitsU).funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
   have hst : (Main.srcOf .x86_64_linux unitsU).strs = [] := rfl
   refine ⟨by rw [syms_U, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
     ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mU]; intro hb; repeat' split at hb
@@ -200,7 +200,7 @@ theorem image_start_witness (s₀ : MachineState) :
     .retV (fun h => by cases h)
   have h5 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] []]
       (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp)
-      (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] mUp) :=
+      (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] mUp.recordRet) :=
     .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
       (.done fun b blk _ hb => by obtain ⟨rfl, rfl⟩ := mU_cases b blk (by simpa [mUp, Main.pin, Cont.scopes, Mem.freeAll] using hb); rfl)
       (fun _ b blk _ ⟨hb, _, hobj, _⟩ => by obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases hobj)
@@ -211,8 +211,8 @@ theorem image_start_witness (s₀ : MachineState) :
   have s2 : S.step (_, [e₁]) none (_, [e₁]) := ⟨h2, rfl⟩
   have s3 : S.step (_, [e₁]) none (_, [e₁]) := ⟨h3, rfl⟩
   have s4 : S.step (_, [e₁]) none (_, [e₁]) := ⟨h4, rfl⟩
-  have s5 : S.step (_, [e₁]) (some e₂) (.wait [] mUp, [e₁, e₂]) := ⟨h5, rfl⟩
-  have hst : Sem.Star S (.wait [] mUp, []) [e₁, e₂] (.wait [] mUp, [e₁, e₂]) :=
+  have s5 : S.step (_, [e₁]) (some e₂) (.wait [] mUp.recordRet, [e₁, e₂]) := ⟨h5, rfl⟩
+  have hst : Sem.Star S (.wait [] mUp, []) [e₁, e₂] (.wait [] mUp.recordRet, [e₁, e₂]) :=
     .step s1 (.step s2 (.step s3 (.step s4 (.step s5 (.refl _)))))
   exact .term hst trivial
 
@@ -497,7 +497,7 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
   have hst : (Main.srcOf .x86_64_linux unitsY).strs = [] := rfl
   refine ⟨by rw [syms_Y, hst]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h,
     fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
     ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mYr]; intro hb; repeat' split at hb

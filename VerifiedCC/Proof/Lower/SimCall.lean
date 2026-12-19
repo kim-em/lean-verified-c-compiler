@@ -76,7 +76,7 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
     (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
   ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
-    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile a.unit).std log (vs.map m₂.argView) m₂.sharedView ∧
+    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile a.unit).std (m₂.histView log) (vs.map m₂.argView) m₂.sharedView ∧
     C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
@@ -283,7 +283,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       rw [← hm₁.eq_withExt] at hta'
       -- The precondition sees the memory after sharing, at the placement this
       -- call chose: where it fails there, C's call is undefined (`callPreUB`).
-      by_cases hpre : (E.contract symL).pre ((srcL ps).profile a.unit).std log
+      by_cases hpre : (E.contract symL).pre ((srcL ps).profile a.unit).std ((m₂L.withExt m₁.extDefs).histView log)
           (vs.map (m₂L.withExt m₁.extDefs).argView) (m₂L.withExt m₁.extDefs).sharedView
       case neg =>
         exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callPreUB (L := srcL ps) (E := E) (log := log)

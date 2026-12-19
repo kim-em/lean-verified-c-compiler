@@ -66,9 +66,9 @@ handler; without it, it may. -/
 theorem exit_sees_atexit (r : AbiVal) (a : Act) (m : Mem) :
     Step L2 atexitSpec [] (.wait [exitFrame r a] m) (some (.exit 0 [])) .halted ∧
       ¬ Step L2 atexitSpec logReg (.wait [exitFrame r a] m) (some (.exit 0 [])) .halted := by
-  refine ⟨.exit ⟨rfl, by simp⟩ .nil, fun h => ?_⟩
+  refine ⟨.exit ⟨rfl, by simp [Mem.histView, histViewOf]⟩ .nil, fun h => ?_⟩
   cases h with
-  | exit hok => exact hok.2 (by simp [logReg]) rfl
+  | exit hok => exact hok.2 (by simp [logReg, Mem.histView, histViewOf]) rfl
 
 /-- Each step of the open semantics extends the trace with its event. -/
 theorem open_step_logs (L : Linked) (E : EnvSpec) (c c' : State × List Event) (ev : Event)

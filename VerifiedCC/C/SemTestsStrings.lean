@@ -284,7 +284,7 @@ theorem str_startup_witness : InitMem LS mS := by
   have hd : LS.objDefs ⟨some 0, "p"⟩ = [(0, gP .internal)] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
     fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl,
-    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun _ => rfl, rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mS]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
@@ -400,7 +400,7 @@ theorem str_exported_witness : InitMem LX mX := by
   have hd : LX.objDefs ⟨none, "p"⟩ = [(0, gP .external)] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
     fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl,
-    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun _ => rfl, rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mX]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩

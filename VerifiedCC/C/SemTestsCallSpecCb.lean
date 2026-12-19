@@ -224,7 +224,8 @@ theorem stepOutN {L E log} {n : Int} {k a stk m l s'} (hs : CallerStack stk) (hT
     (hx : ∃ m₃, (m.freeAll k.scopes).ExposeClosure [.int n] m₃)
     (h : Step L E log (.ret (.int n) k a stk m) l s') :
     ∃ sn, l = some (.retOut (some (.mk 32 (BitVec.ofInt 32 n))) sn) ∧
-      ∃ m₃, s' = .wait (recordEv stk (.retOut (some (.mk 32 (BitVec.ofInt 32 n))) sn)) m₃ ∧
+      ∃ m₃, s' = .wait (recordEv stk (.retOut (some (.mk 32 (BitVec.ofInt 32 n))) (Snapshot.restrict sn m₃.sharedMask)))
+          m₃.recordRet ∧
         (m.freeAll k.scopes).ExposeClosure [.int n] m₃ ∧ m₃.SnapOK sn := by
   have hv : ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic (.int n) m
       (some (.mk 32 (BitVec.ofInt 32 n))) := by
@@ -304,12 +305,15 @@ def qAct : Act := Act.start 0 qF qBody
 /-- A shared, writable byte at 96, holding 0. -/
 def dBlk : Block := blk0 1 1 (.object true) .unit (some 96) true
 
-/-- `p`'s block at 64 and `q`'s at 80, both shared, and `dBlk`. -/
+/-- `p`'s block at 64 and `q`'s at 80, both shared, and `dBlk`; with the
+mask of `pqLog`'s return (`Mem.retMasks`): `dBlk`'s byte, the one shared
+object byte (`pqMem_mask`). -/
 def pqMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 0) "q") .unit (some 80) true)
       else if b = 2 then some dBlk else none,
-    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
+    next := 3, clock := 1, retMasks := [fun a => a = 96], vaSlots := fun _ _ => none, vaLive := fun _ _ => false,
+    ambRep := id }
 
 theorem pqMem_block {b : BlockId} {blk : Block} (h : pqMem.blocks b = some blk) :
     (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "p") .unit (some 64) true) ∨
@@ -340,6 +344,23 @@ theorem snP_ok : pqMem.SnapOK snP := by
     have : a = 96 := by simp [dBlk, blk0] at h2; omega
     subst this
     exact ⟨0, rfl, fun w hw => by cases hw; rfl⟩
+
+/-- `pqMem` shares one object byte, at 96: its return mask. -/
+theorem pqMem_mask : pqMem.sharedMask = fun a => a = 96 := by
+  funext a
+  apply propext
+  constructor
+  · rintro ⟨b, blk, base, hb, -, ho, -, hp, h1, h2⟩
+    rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · cases ho
+    · cases ho
+    · cases hp; simp [dBlk, blk0] at h2; omega
+  · rintro rfl; exact ⟨2, dBlk, 96, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by simp [dBlk, blk0]⟩
+
+/-- `snP` holds only the shared byte, so the mask keeps it. -/
+theorem snP_restrict : Snapshot.restrict snP (fun a => a = 96) = snP := by
+  funext a
+  by_cases h : a = 96 <;> simp [Snapshot.restrict, snP, h]
 
 theorem pq_target {fa u d body} (h : CallInTarget LPQ pqMem fa u d body) :
     (fa = 64 ∧ u = 0 ∧ d = pF ∧ body = pBody) ∨ (fa = 80 ∧ u = 0 ∧ d = qF ∧ body = qBody) := by
@@ -420,12 +441,13 @@ inductive PQ : Nat → State → List Event → Prop
   | q1 : PQ 5 (.expr (.src (ex (.intConst 8))) .ret K0 qAct [pFr [cEv]] pqMem) [aEv, cEv]
   | q2 : PQ 6 (.expr (.val (.int 8) []) .ret K0 qAct [pFr [cEv]] pqMem) [aEv, cEv]
   | q3 : PQ 7 (.ret (.int 8) K0 qAct [pFr [cEv]] pqMem) [aEv, cEv]
-  | w2 {sn} : PQ 8 (.wait [pFr [cEv, .retOut (some eight) sn]] pqMem) [aEv, cEv, .retOut (some eight) sn]
-  | p3 {sn} : PQ 9 (.stmt .null KA pAct [] pqMem) (T4 sn)
-  | p4 {sn} : PQ 10 (.stmt (.ret (some (ex (.intConst 7)))) KR pAct [] pqMem) (T4 sn)
-  | p5 {sn} : PQ 11 (.expr (.src (ex (.intConst 7))) .ret KR pAct [] pqMem) (T4 sn)
-  | p6 {sn} : PQ 12 (.expr (.val (.int 7) []) .ret KR pAct [] pqMem) (T4 sn)
-  | p7 {sn} : PQ 13 (.ret (.int 7) KR pAct [] pqMem) (T4 sn)
+  | w2 {sn} : PQ 8 (.wait [pFr [cEv, .retOut (some eight) (Snapshot.restrict sn pqMem.sharedMask)]] pqMem.recordRet)
+      [aEv, cEv, .retOut (some eight) sn]
+  | p3 {sn} : PQ 9 (.stmt .null KA pAct [] pqMem.recordRet) (T4 sn)
+  | p4 {sn} : PQ 10 (.stmt (.ret (some (ex (.intConst 7)))) KR pAct [] pqMem.recordRet) (T4 sn)
+  | p5 {sn} : PQ 11 (.expr (.src (ex (.intConst 7))) .ret KR pAct [] pqMem.recordRet) (T4 sn)
+  | p6 {sn} : PQ 12 (.expr (.val (.int 7) []) .ret KR pAct [] pqMem.recordRet) (T4 sn)
+  | p7 {sn} : PQ 13 (.ret (.int 7) KR pAct [] pqMem.recordRet) (T4 sn)
 
 abbrev SPQ := openLTS LPQ cbE
 
@@ -448,7 +470,7 @@ the block's idling (`Step.asmIdle`), or ends the execution without
 undefined behaviour (`EndOK`), or is `p`'s own return of 7. -/
 theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
     PQ (r + 1) s' (t ++ l.toList) ∨ (s' = s ∧ l = none ∧ s.IsWait ∧ s.depth = 1) ∨ EndOK s' (t ++ l.toList) ∨
-      (∃ sn sn', t = T4 sn ∧ l = some (.retOut (some seven) sn') ∧ s' = .wait [] pqMem) := by
+      (∃ sn sn', t = T4 sn ∧ l = some (.retOut (some seven) sn') ∧ s' = .wait [] pqMem.recordRet.recordRet) := by
   cases hr
   case p0 =>
     cases h
@@ -549,13 +571,14 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
   case p6 =>
     obtain ⟨rfl, rfl⟩ := stepValN h; exact .inl .p7
   case p7 =>
-    obtain ⟨_, rfl, m₃, rfl, hx, -⟩ := stepOutN (h := h) (by exact trivial) rfl rfl pF_returns (by exact ⟨_, expose_ints_done (by simp) pqMem_closed⟩)
-    obtain rfl := expose_ints (by simp) pqMem_closed hx
+    obtain ⟨_, rfl, m₃, rfl, hx, -⟩ := stepOutN (h := h) (by exact trivial) rfl rfl pF_returns
+      (by exact ⟨_, expose_ints_done (by simp) pqMem_closed.recordRet⟩)
+    obtain rfl := expose_ints (by simp) pqMem_closed.recordRet hx
     exact .inr (.inr (.inr ⟨_, _, rfl, rfl, rfl⟩))
 
 theorem pq_star {c tr c'} (h : Star SPQ c tr c') : ∀ {r t}, PQ r c.1 t →
     (∃ r', PQ r' c'.1 (t ++ tr)) ∨ EndOK c'.1 (t ++ tr) ∨
-      ∃ sn sn' rest c₂, t ++ tr = T4 sn ++ .retOut (some seven) sn' :: rest ∧ c₂.1 = .wait [] pqMem ∧
+      ∃ sn sn' rest c₂, t ++ tr = T4 sn ++ .retOut (some seven) sn' :: rest ∧ c₂.1 = .wait [] pqMem.recordRet.recordRet ∧
         Star SPQ c₂ rest c' := by
   induction h with
   | refl => intro r t hr; exact .inl ⟨r, by simpa using hr⟩
@@ -619,13 +642,36 @@ def pqSpec : CallSpec where
 theorem getLast_concat {α} {t l : List α} {x : α} (h : t ++ [x] = l) : t = l.dropLast ∧ l.getLast? = some x := by
   subst h; simp
 
+/-- `pqLog` as the contracts see it (`Mem.histView`): its return's mask
+keeps `snP`. -/
+theorem pq_histView : pqMem.histView pqLog = pqLog := by
+  simp [Mem.histView, pqMem, pqLog, histViewOf, cEv, snP_restrict]
+
+/-- The invocation's trace as `pqSpec` sees it after `pqLog`
+(`invView`): `pqLog`'s return takes the first mask, the invocation's
+returns the rest. -/
+theorem invView_pqLog (ms : List (Nat → Prop)) (t : List Event) :
+    invView ms pqLog (.callIn 64 [] pqOps) t = histViewOf ms.tail t := by
+  cases ms <;> simp [invView, pqLog, histViewOf, cEv]
+
+/-- The projection keeps the events of `p`'s run, each return's
+snapshot restricted (or dropped, `histViewOf`). -/
+theorem ret_view (ms : List (Nat → Prop)) (sn sn' : Snapshot) :
+    ∃ x y, histViewOf ms (T4 sn ++ [.retOut (some seven) sn']) = T4 x ++ [.retOut (some seven) y] := by
+  rcases ms with _ | ⟨M, _ | ⟨M', ms⟩⟩ <;> simp [histViewOf, T4, aEv, cEv]
+
+theorem trap_view (ms : List (Nat → Prop)) (sn : Snapshot) :
+    ∃ sn', histViewOf ms [aEv, cEv, .retOut (some eight) sn] = [aEv, cEv, .retOut (some eight) sn'] := by
+  rcases ms with _ | ⟨M, ms⟩ <;> simp [histViewOf, aEv, cEv]
+
 /-- A return that closes the invocation (the trace before it at depth
 0, `invDepth 0 t = some 0`) is `p`'s own: the callback's return of 8 is
 inside it, and every later return comes after
 `p`'s, which closes the invocation. -/
 theorem pq_ret : ∀ t r sn c stk' m', Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' →
-      pqSpec.post ⟨pqLog, [], pqOps, pqMem.sharedView⟩ r m'.sharedView (t ++ [.retOut r sn]) := by
+      pqSpec.post ⟨pqMem.histView pqLog, [], pqOps, pqMem.sharedView⟩ r m'.sharedView
+        (invView m'.retMasks pqLog (.callIn 64 [] pqOps) (t ++ [.retOut r sn])) := by
   intro t r sn c stk' m' h hd hc
   obtain ⟨c₁, h1, hp | hdead⟩ := pq_entry h
   · rcases pq_star h1 hp with ⟨r', hq⟩ | hdead | ⟨sn₁, sn₂, rest, -, hrest, -, -⟩
@@ -640,7 +686,10 @@ theorem pq_ret : ∀ t r sn c stk' m', Star SPQ (.wait [] pqMem, pqLog) (.callIn
       rcases List.eq_nil_or_concat rest with rfl | ⟨rest', x, rfl⟩
       · obtain ⟨rfl, h2⟩ := getLast_concat hrest
         simp at h2; obtain ⟨rfl, rfl⟩ := h2
-        exact ⟨rfl, _, _, rfl⟩
+        have ht : (T4 sn₁ ++ [Event.retOut (some seven) sn₂]).dropLast ++ [Event.retOut (some seven) sn₂] =
+            T4 sn₁ ++ [Event.retOut (some seven) sn₂] := by simp [T4]
+        obtain ⟨x, y, hv⟩ := ret_view m'.retMasks.tail sn₁ sn₂
+        exact ⟨rfl, x, y, by rw [ht, invView_pqLog, hv]⟩
       · have hrest' : t ++ [.retOut r sn] = (T4 sn₁ ++ .retOut (some seven) sn₂ :: rest') ++ [x] := by
           simpa using hrest
         obtain ⟨rfl, -⟩ := List.append_inj' hrest' rfl
@@ -706,19 +755,21 @@ theorem pq_to_block {lg} :
     (Star.step (spq_step (h4 _)) (.refl _))))
 
 theorem pq_to_ret :
-    Star SPQ (.wait [] pqMem, pqLog) pqRun (.wait [] pqMem, pqLog ++ pqRun) := by
+    Star SPQ (.wait [] pqMem, pqLog) pqRun (.wait [] pqMem.recordRet.recordRet, pqLog ++ pqRun) := by
   have h5 : ∀ lg, Step LPQ cbE lg (.wait [pFr []] pqMem) (some cEv) (.stmt qBody.body K0 qAct [pFr [cEv]] pqMem) :=
     fun _ => Step.callIn (bs := []) ⟨.inl ⟨rfl, rfl⟩, rfl, by simp⟩ ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       (by decide) .nil .nil rfl .nil
   have h6 : ∀ lg, Step LPQ cbE lg (.ret (.int 8) K0 qAct [pFr [cEv]] pqMem) (some (.retOut (some eight) snP))
-      (.wait [pFr [cEv, .retOut (some eight) snP]] pqMem) :=
+      (.wait [pFr [cEv, .retOut (some eight) (Snapshot.restrict snP pqMem.sharedMask)]] pqMem.recordRet) :=
     fun _ => Step.retOut (by simp [pFr]) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) snP_ok
-  have h7 : ∀ lg, Step LPQ cbE lg (.wait [pFr [cEv, .retOut (some eight) snP]] pqMem) (some (.asmRet [] [] none))
-      (.stmt .null KA pAct [] pqMem) := fun _ => Step.asmRet (.inr (.inl ⟨⟨_, rfl⟩, rfl⟩)) .nil .nil .nil
-  have h8 : ∀ lg, Step LPQ cbE lg (.stmt .null KA pAct [] pqMem) none
-      (.stmt (.ret (some (ex (.intConst 7)))) KR pAct [] pqMem) := fun _ => Step.nullSeq
-  have h9 : ∀ lg, Step LPQ cbE lg (.ret (.int 7) KR pAct [] pqMem) (some (.retOut (some seven) snP)) (.wait [] pqMem) :=
-    fun _ => Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) snP_ok
+  have h7 : ∀ lg, Step LPQ cbE lg (.wait [pFr [cEv, .retOut (some eight) (Snapshot.restrict snP pqMem.sharedMask)]]
+      pqMem.recordRet) (some (.asmRet [] [] none)) (.stmt .null KA pAct [] pqMem.recordRet) :=
+    fun _ => Step.asmRet (.inr (.inl ⟨⟨_, rfl⟩, rfl⟩)) .nil .nil .nil
+  have h8 : ∀ lg, Step LPQ cbE lg (.stmt .null KA pAct [] pqMem.recordRet) none
+      (.stmt (.ret (some (ex (.intConst 7)))) KR pAct [] pqMem.recordRet) := fun _ => Step.nullSeq
+  have h9 : ∀ lg, Step LPQ cbE lg (.ret (.int 7) KR pAct [] pqMem.recordRet) (some (.retOut (some seven) snP))
+      (.wait [] pqMem.recordRet.recordRet) :=
+    fun _ => Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed.recordRet) snP_ok
   have := Star.trans (pq_to_block (lg := pqLog)) (Star.step (spq_step (h5 _)) (Star.trans retN_star
     (Star.step (spq_step (h6 _)) (Star.step (spq_step (h7 _)) (Star.step (spq_step (h8 _)) (Star.trans retN_star
       (Star.step (spq_step (h9 _)) (.refl _))))))))
@@ -728,11 +779,14 @@ theorem pq_to_ret :
 after the invocation of `p` has ended. -/
 theorem pq_runs :
     Star SPQ (.wait [] pqMem, pqLog) (pqRun ++ [cEv, .retOut (some eight) snP])
-      (.wait [] pqMem, pqLog ++ pqRun ++ [cEv, .retOut (some eight) snP]) := by
-  have h1 : ∀ lg, Step LPQ cbE lg (.wait [] pqMem) (some cEv) (.stmt qBody.body K0 qAct [] pqMem) :=
+      (.wait [] pqMem.recordRet.recordRet.recordRet, pqLog ++ pqRun ++ [cEv, .retOut (some eight) snP]) := by
+  have h1 : ∀ lg, Step LPQ cbE lg (.wait [] pqMem.recordRet.recordRet) (some cEv)
+      (.stmt qBody.body K0 qAct [] pqMem.recordRet.recordRet) :=
     fun _ => Step.callIn (bs := []) trivial ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil
-  have h2 : ∀ lg, Step LPQ cbE lg (.ret (.int 8) K0 qAct [] pqMem) (some (.retOut (some eight) snP)) (.wait [] pqMem) :=
-    fun _ => Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) snP_ok
+  have h2 : ∀ lg, Step LPQ cbE lg (.ret (.int 8) K0 qAct [] pqMem.recordRet.recordRet) (some (.retOut (some eight) snP))
+      (.wait [] pqMem.recordRet.recordRet.recordRet) :=
+    fun _ => Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed.recordRet.recordRet)
+      snP_ok
   simpa using Star.trans pq_to_ret (Star.step (spq_step (h1 _)) (Star.trans retN_star (Star.step (spq_step (h2 _)) (.refl _))))
 
 /-- The block's `exit`, which `cbAsm` allows. -/
@@ -845,10 +899,10 @@ theorem pq_no_div : ∀ c₁, Star SPQ (.wait [] pqMem, pqLog) [.callIn 64 [] pq
     exact dead_no_step (ended_dead (endOK_ended he)) this.1
 
 /-- No silent step from the top-level waiting state. -/
-theorem wait0_silent {lg s'} (h : Step LPQ cbE lg (.wait [] pqMem) none s') : False := by
+theorem wait0_silent {lg m s'} (h : Step LPQ cbE lg (.wait [] m) none s') : False := by
   cases h
 
-theorem star_wait0 {c t c'} (h : Star SPQ c t c') : t = [] → c.1 = .wait [] pqMem → c' = c := by
+theorem star_wait0 {c t c' m} (h : Star SPQ c t c') : t = [] → c.1 = .wait [] m → c' = c := by
   induction h with
   | refl => intro _ _; rfl
   | @step c₁ c₂ c₃ l tr hst _ _ =>
@@ -907,19 +961,31 @@ theorem pq_noStuck : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pq
   · obtain ⟨-, rfl⟩ := dead_star h1 (ended_dead (endOK_ended he))
     exact ended_not_stuck (endOK_ended he) hst
 
-theorem pq_halt : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t) c → InCall t → c.1 = .halted →
-    pqSpec.ends ⟨pqLog, [], pqOps, pqMem.sharedView⟩ t := by
-  intro t c h hin hc
-  have := pq_ends h hin (.inl hc)
+theorem pq_halt : ∀ t c₀ l c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t) c₀ → SPQ.step c₀ l c →
+    InCall (t ++ l.toList) → c.1 = .halted →
+    pqSpec.ends ⟨pqMem.histView pqLog, [], pqOps, pqMem.sharedView⟩
+      (invView c₀.1.retMasks pqLog (.callIn 64 [] pqOps) (t ++ l.toList)) := by
+  intro t c₀ l c h hst hin hc
+  have h' : Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: (t ++ l.toList)) c := by
+    simpa using Star.trans h (Star.step hst (.refl _))
+  have := pq_ends h' hin (.inl hc)
   rw [hc] at this
-  exact ⟨rfl, rfl, rfl, this⟩
+  rw [show t ++ l.toList = [aEv, .exit 0 []] from this, invView_pqLog]
+  exact ⟨pq_histView, rfl, rfl, by simp [histViewOf, aEv]⟩
 
-theorem pq_trap : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t) c → InCall t → c.1 = .trapped →
-    pqSpec.trap ⟨pqLog, [], pqOps, pqMem.sharedView⟩ t := by
-  intro t c h hin hc
-  have := pq_ends h hin (.inr hc)
+theorem pq_trap : ∀ t c₀ l c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t) c₀ → SPQ.step c₀ l c →
+    InCall (t ++ l.toList) → c.1 = .trapped →
+    pqSpec.trap ⟨pqMem.histView pqLog, [], pqOps, pqMem.sharedView⟩
+      (invView c₀.1.retMasks pqLog (.callIn 64 [] pqOps) (t ++ l.toList)) := by
+  intro t c₀ l c h hst hin hc
+  have h' : Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: (t ++ l.toList)) c := by
+    simpa using Star.trans h (Star.step hst (.refl _))
+  have := pq_ends h' hin (.inr hc)
   rw [hc] at this
-  exact ⟨rfl, rfl, rfl, this⟩
+  rcases this with h1 | ⟨sn, h1⟩ <;> rw [h1, invView_pqLog]
+  · exact ⟨pq_histView, rfl, rfl, .inl (by simp [histViewOf, aEv])⟩
+  · obtain ⟨sn', h2⟩ := trap_view c₀.1.retMasks.tail sn
+    exact ⟨pq_histView, rfl, rfl, .inr ⟨sn', h2⟩⟩
 
 /-- **`p` is totally correct for `pqSpec`.** Four fields are tested:
 
@@ -954,14 +1020,17 @@ def DZero (m : Mem) : Prop := ∃ blk, m.blocks 2 = some blk ∧ blk.contents 0 
 
 theorem dZero_pqMem : DZero pqMem := ⟨dBlk, rfl, rfl⟩
 
-theorem pq_wait_mem {r stk m t} (h : PQ r (.wait stk m) t) : m = pqMem := by
+theorem pq_wait_mem {r stk m t} (h : PQ r (.wait stk m) t) : m.blocks = pqMem.blocks := by
   cases h <;> rfl
 
+theorem dZero_of_blocks {m : Mem} (h : m.blocks = pqMem.blocks) : DZero m := ⟨dBlk, by rw [h]; rfl, rfl⟩
+
 /-- The waiting states the call reaches inside the invocation, and the
-one at its matching return, have `pqMem`. -/
+one at its matching return, have `pqMem`'s blocks. -/
 theorem pq_wait_cases {t c stk' m'} (h : Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t) c)
     (hc : c.1 = .wait stk' m') :
-    m' = pqMem ∨ ∃ sn sn' rest, t = T4 sn ++ .retOut (some seven) sn' :: rest ∧ (rest = [] → m' = pqMem) := by
+    m'.blocks = pqMem.blocks ∨
+      ∃ sn sn' rest, t = T4 sn ++ .retOut (some seven) sn' :: rest ∧ (rest = [] → m'.blocks = pqMem.blocks) := by
   obtain ⟨c₁, h1, hp | he⟩ := pq_entry h
   · rcases pq_star h1 hp with ⟨r', hq⟩ | he | ⟨sn, sn', rest, c₂, hr, hc₂, h2⟩
     · rw [hc] at hq; exact .inl (pq_wait_mem hq)
@@ -976,8 +1045,8 @@ theorem pq_wait_cases {t c stk' m'} (h : Star SPQ (.wait [] pqMem, pqLog) (.call
 theorem pq_keeps_yield : ∀ t ev c stk' m', Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t ++ [ev]) c →
     InCall t → Yields ev → c.1 = .wait stk' m' → DZero m' := by
   intro t ev c stk' m' h hin hy hc
-  rcases pq_wait_cases (by simpa using h) hc with rfl | ⟨sn₁, sn₂, rest, hr, hn⟩
-  · exact dZero_pqMem
+  rcases pq_wait_cases (by simpa using h) hc with hb | ⟨sn₁, sn₂, rest, hr, hn⟩
+  · exact dZero_of_blocks hb
   · rcases List.eq_nil_or_concat rest with rfl | ⟨rest', x, rfl⟩
     · obtain ⟨-, h2⟩ := getLast_concat hr
       simp at h2; subst h2; exact hy.elim
@@ -989,10 +1058,10 @@ theorem pq_keeps_ret : ∀ t r sn c stk' m',
     Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' → DZero m' := by
   intro t r sn c stk' m' h hd hc
-  rcases pq_wait_cases (by simpa using h) hc with rfl | ⟨sn₁, sn₂, rest, hr, hn⟩
-  · exact dZero_pqMem
+  rcases pq_wait_cases (by simpa using h) hc with hb | ⟨sn₁, sn₂, rest, hr, hn⟩
+  · exact dZero_of_blocks hb
   · rcases List.eq_nil_or_concat rest with rfl | ⟨rest', x, rfl⟩
-    · rw [hn rfl]; exact dZero_pqMem
+    · exact dZero_of_blocks (hn rfl)
     · have hr' : t ++ [.retOut r sn] = (T4 sn₁ ++ .retOut (some seven) sn₂ :: rest') ++ [x] := by simpa using hr
       obtain ⟨rfl, -⟩ := List.append_inj' hr' rfl
       simp [T4, invDepth, aEv, cEv] at hd
@@ -1003,9 +1072,9 @@ is open and its return are asked about, not a later invocation's yield
 theorem pq_keeps : KeepsInv LPQ cbE DZero [] pqMem pqLog 64 [] pqOps := ⟨pq_keeps_yield, pq_keeps_ret⟩
 
 /-- The memory after the environment writes 1 at 96. -/
-def dSet : Mem := pqMem.update 2 (Mem.setBytes dBlk 0 [.int 1])
+def dSet : Mem := pqMem.recordRet.recordRet.update 2 (Mem.setBytes dBlk 0 [.int 1])
 
-theorem d_write : pqMem.EnvOps cbE.imageArea [.write 96 1] dSet :=
+theorem d_write : pqMem.recordRet.recordRet.EnvOps cbE.imageArea [.write 96 1] dSet :=
   .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl .nil
 
 theorem dSet_block {b : BlockId} {blk : Block} (h : dSet.blocks b = some blk) :
@@ -1031,7 +1100,7 @@ theorem pq_later_breaks :
     Star SPQ (.wait [] pqMem, pqLog) (pqRun ++ [.callIn 64 [] [.write 96 1], aEv])
       (.wait [pFr []] dSet, pqLog ++ pqRun ++ [.callIn 64 [] [.write 96 1], aEv]) ∧
       Yields aEv ∧ ¬ DZero dSet := by
-  have h1 : ∀ lg, Step LPQ cbE lg (.wait [] pqMem) (some (.callIn 64 [] [.write 96 1]))
+  have h1 : ∀ lg, Step LPQ cbE lg (.wait [] pqMem.recordRet.recordRet) (some (.callIn 64 [] [.write 96 1]))
       (.stmt pBody.body K0 pAct [] dSet) :=
     fun _ => Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) d_write .nil
       rfl .nil
@@ -1307,8 +1376,8 @@ and a process end's operations to I/O, `envRespOps` covers no `asmRet`
 or `asmStep`, and `EnvRespOK` asks an external call for `extRet` and
 `envStep`), so it would need the callee's own external call. -/
 theorem ep_nested : CallInTotal LPQ EnvSpec.any anySpec [gPend] epMem [] 64 [] epOps :=
-  ⟨ep_safe, ep_noStuck, fun _ _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial,
-    ep_no_div⟩
+  ⟨ep_safe, ep_noStuck, fun _ _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ _ _ _ => trivial,
+    fun _ _ _ _ _ _ _ _ => trivial, ep_no_div⟩
 
 /-! ### Executions with environment turns
 
@@ -1438,18 +1507,41 @@ theorem idle_excused : ¬ pqIdle.Progress (·.1.depth) (·.1.IsWait) := fun hp =
 /-! `p`'s block calling `q` back for ever, each callback returning 8 to
 it: the depth stays 1 (a callback runs on the waiting stack). -/
 
-/-- What has happened during the block after `n` callbacks. -/
-def histN : Nat → List Event
+/-- What has happened during the block after `n` callbacks, each
+return's snapshot restricted to the shared byte (`Mem.sharedMask`). -/
+noncomputable def histN : Nat → List Event
   | 0 => []
-  | n + 1 => histN n ++ [cEv, .retOut (some eight) snP]
+  | n + 1 => histN n ++ [cEv, .retOut (some eight) (Snapshot.restrict snP pqMem.sharedMask)]
+
+/-- The memory after `n` callbacks: `pqMem`, with their returns' masks
+(`Mem.recordRet`). -/
+def pqMemN : Nat → Mem
+  | 0 => pqMem
+  | n + 1 => (pqMemN n).recordRet
+
+theorem pqMemN_blocks : ∀ n, (pqMemN n).blocks = pqMem.blocks
+  | 0 => rfl
+  | n + 1 => pqMemN_blocks n
+
+theorem pqMemN_closed : ∀ n, (pqMemN n).EnvClosed
+  | 0 => pqMem_closed
+  | n + 1 => (pqMemN_closed n).recordRet
+
+theorem pqMemN_snap : ∀ n, (pqMemN n).SnapOK snP
+  | 0 => snP_ok
+  | n + 1 => pqMemN_snap n
+
+theorem pqMemN_mask : ∀ n, (pqMemN n).sharedMask = pqMem.sharedMask
+  | 0 => rfl
+  | n + 1 => pqMemN_mask n
 
 /-- The five states of the `n`th callback. -/
-def cbS : Nat → Nat → State
-  | 0, n => .wait [pFr (histN n)] pqMem
-  | 1, n => .stmt qBody.body K0 qAct [pFr (histN n ++ [cEv])] pqMem
-  | 2, n => .expr (.src (ex (.intConst 8))) .ret K0 qAct [pFr (histN n ++ [cEv])] pqMem
-  | 3, n => .expr (.val (.int 8) []) .ret K0 qAct [pFr (histN n ++ [cEv])] pqMem
-  | _, n => .ret (.int 8) K0 qAct [pFr (histN n ++ [cEv])] pqMem
+noncomputable def cbS : Nat → Nat → State
+  | 0, n => .wait [pFr (histN n)] (pqMemN n)
+  | 1, n => .stmt qBody.body K0 qAct [pFr (histN n ++ [cEv])] (pqMemN n)
+  | 2, n => .expr (.src (ex (.intConst 8))) .ret K0 qAct [pFr (histN n ++ [cEv])] (pqMemN n)
+  | 3, n => .expr (.val (.int 8) []) .ret K0 qAct [pFr (histN n ++ [cEv])] (pqMemN n)
+  | _, n => .ret (.int 8) K0 qAct [pFr (histN n ++ [cEv])] (pqMemN n)
 
 def cbL : Nat → Option Event
   | 0 => some cEv
@@ -1462,7 +1554,7 @@ def cbLog : Nat → List Event
 
 /-- The callbacks, for ever, from `p`'s pending block, in `EnvSpec.any`,
 after a call of `p` with no operations from the empty trace. -/
-def cbLoop : InfExec (openLTS LPQ EnvSpec.any) (cbS 0 0, [.callIn 64 [] [], aEv]) where
+noncomputable def cbLoop : InfExec (openLTS LPQ EnvSpec.any) (cbS 0 0, [.callIn 64 [] [], aEv]) where
   st k := (cbS (k % 5) (k / 5), cbLog k)
   lbl k := cbL (k % 5)
   start := rfl
@@ -1472,8 +1564,8 @@ def cbLoop : InfExec (openLTS LPQ EnvSpec.any) (cbS 0 0, [.callIn 64 [] [], aEv]
     · have h1 : (n + 1) % 5 = 1 := by omega
       have h2 : (n + 1) / 5 = n / 5 := by omega
       simp only [cbS, cbL, h, h1, h2]
-      exact Step.callIn (bs := []) ⟨trivial, asmMemory_nop, by simp⟩ ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-        (by decide) .nil .nil rfl .nil
+      exact Step.callIn (bs := []) ⟨trivial, asmMemory_nop, by simp⟩
+        ⟨1, _, "q", by rw [pqMemN_blocks]; rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil
     · have h1 : (n + 1) % 5 = 2 := by omega
       have h2 : (n + 1) / 5 = n / 5 := by omega
       simp only [cbS, cbL, h, h1, h2]
@@ -1489,10 +1581,12 @@ def cbLoop : InfExec (openLTS LPQ EnvSpec.any) (cbS 0 0, [.callIn 64 [] [], aEv]
     · have h1 : (n + 1) % 5 = 0 := by omega
       have h2 : (n + 1) / 5 = n / 5 + 1 := by omega
       simp only [cbS, cbL, h, h1, h2]
-      have he : recordEv [pFr (histN (n / 5) ++ [cEv])] (.retOut (some eight) snP) = [pFr (histN (n / 5 + 1))] := by
-        simp [recordEv, pFr, histN]
-      rw [← he]
-      exact Step.retOut (by simp [pFr]) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) snP_ok
+      have he : recordEv [pFr (histN (n / 5) ++ [cEv])]
+          (.retOut (some eight) (Snapshot.restrict snP (pqMemN (n / 5)).sharedMask)) = [pFr (histN (n / 5 + 1))] := by
+        simp [recordEv, pFr, histN, pqMemN_mask]
+      rw [← he, show pqMemN (n / 5 + 1) = (pqMemN (n / 5)).recordRet from rfl]
+      exact Step.retOut (by simp [pFr]) (.val (.int rfl)) (expose_ints_done (by simp) (pqMemN_closed _))
+        (pqMemN_snap _)
 
 /-- **One operation calling back for ever is excused**: each callback
 returns to it, so it stays pending, at depth 1, with infinitely many

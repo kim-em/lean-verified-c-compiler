@@ -304,7 +304,7 @@ theorem startup_mem : InitMem (LAV) m₀ := by
     rcases b with _ | b <;> simp [m₀, mainBlk] at hb <;> subst hb <;> simp
   have hst : (LAV).strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
     ⟨_, consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [m₀, mainBlk]; intro hb; repeat' split at hb

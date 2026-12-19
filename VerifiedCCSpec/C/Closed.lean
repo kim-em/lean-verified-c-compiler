@@ -139,16 +139,19 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   contract of `exit` as an explicit call is: the event of that call,
   after which the environment has control during
   `exit` (`exitFrame`). The process terminates when the environment ends
-  it (`Step.exit`), after the exit processing. -/
-  | mainRet {v k a m₀ log r sn m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
-      (E.contract "exit").pre (L.profile a.unit).std log [m.argView v] m.sharedView →
+  it (`Step.exit`), after the exit processing. The memory `m` is the one
+  before the return's mask is recorded (`Mem.recordRet`): the call of
+  `exit` replaces the `retOut` in the trace, so the mask is dropped with
+  it, and the masks stay in step with the trace's returns (`Mem.histView`). -/
+  | mainRet {v k a m₀ log r sn} {m : Mem} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m.recordRet) →
+      (E.contract "exit").pre (L.profile a.unit).std (m.histView log) [m.argView v] m.sharedView →
       CStep L E (.run (.ret v k a [] m₀) log) (some (.extCall "exit" [r]))
         (.run (.wait [exitFrame r a] m) (log ++ [.extCall "exit" [r]]))
   /-- The call of `exit` that returning from `main` is violates the
   precondition of `exit`'s contract: undefined, as the explicit call
   would be (`CallStep.external`, `Step.callUB`). -/
-  | mainRetUB {v k a m₀ log r sn m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
-      ¬ (E.contract "exit").pre (L.profile a.unit).std log [m.argView v] m.sharedView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
+  | mainRetUB {v k a m₀ log r sn} {m : Mem} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m.recordRet) →
+      ¬ (E.contract "exit").pre (L.profile a.unit).std (m.histView log) [m.argView v] m.sharedView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
 
 /-- The whole-program semantics of linked units `L`, closed by the
 library contracts `E`. -/

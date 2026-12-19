@@ -689,7 +689,7 @@ whole pointer `&g`. -/
 theorem LV_initMem : InitMem LV mV := by
   have hstr : LV.strs = [] := by decide
   refine ⟨(by decide), rfl, ?_, (fun i x h => by rw [hstr] at h; cases h), ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
     ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mV]; intro hb; repeat' split at hb
@@ -1210,7 +1210,7 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
       Red ⟨LT, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) m
         (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) m := by
   have hfree : mXL.freeAll [1] = mXL.free 1 locBlk := rfl
-  have hm : m = mXL.free 1 locBlk := by
+  have hm : m = (mXL.free 1 locBlk).recordRet := by
     cases h with
     | retOut _ hr hc _ =>
       have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mXL t (.int 0) m₁ r' → m₁ = mXL := by
@@ -1240,7 +1240,7 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
             subst this; simp [xBlk] at hsh
           · simp [Mem.free, Mem.update, mXL, h0, h1] at hb
   subst hm
-  have h0 : (mXL.free 1 locBlk).blocks 0 = some xBlk := rfl
+  have h0 : (mXL.free 1 locBlk).recordRet.blocks 0 = some xBlk := rfl
   refine ⟨h0, ⟨_, rfl, rfl⟩, ?_⟩
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
     (.other (by simp) (.mk (.blk h0 rfl rfl (by decide) fun pl hc => ?_) h0 ?_)) (by simp [WriteClash])
@@ -1310,7 +1310,7 @@ def snap7 : Snapshot := fun y => if y = 16 then some 7 else if 17 ≤ y ∧ y < 
 /-- **`main` returns to the environment with `x`'s bytes**: the sparse
 `snap7` is the snapshot, `h`'s function block needing no byte. -/
 theorem main_ret_step7 (E : EnvSpec) (log : List Event) :
-    Step LH E log (.ret (.int 0) .stop aMain [] mH7) (some (.retOut (some (.mk 32 0)) snap7)) (.wait [] mH7) := by
+    Step LH E log (.ret (.int 0) .stop aMain [] mH7) (some (.retOut (some (.mk 32 0)) snap7)) (.wait [] mH7.recordRet) := by
   refine .retOut (s := snap7) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl)) (.done fun b blk _ hb' => ?_) ?_
   · simp only [Cont.scopes, Mem.freeAll, mH7, mH3, Mem.update] at hb'
     split at hb'
@@ -1392,9 +1392,9 @@ theorem atexit_reads_main_tls :
             (logH ++ [.extCall "exit" [.mk 32 0]] ++ [.callIn 64 [] []])) ∧
         Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mH7
           (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mH7) ∧
-      ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0]] mH7.sharedView [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) ∧
+      ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0]] mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) ∧
       ¬ ContractOK LH exitE [.extCall "atexit" [.mk 64 64], .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0]]
-        mH7.sharedView [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) := by
+        mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) := by
   have hb : mH7.blocks 0 = some xBlk7 := rfl
   have hh : mH7.blocks 3 = some hBlk := rfl
   have hnc : NoConflict [([] : Footprint), []] := by
@@ -1406,7 +1406,7 @@ theorem atexit_reads_main_tls :
       (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl rfl rfl)
       ?_, .mainRet (main_ret_step7 _ _) trivial,
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
-        (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0]]) mH7.sharedView [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) from
+        (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0]]) mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0]], rfl⟩)
         ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil)
       (by simp) (fun _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
