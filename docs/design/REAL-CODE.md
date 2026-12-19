@@ -178,7 +178,8 @@ function-pointer casts (`(ini_reader)fgets`, and the same-type
 and one uninitialised automatic structure, aggregates PR A (#718). F3b
 keeps the refusal of the identity cast `(ini_reader)ini_reader_string`
 (C17 6.5.4p5 gives it no effect): that is issue #808, which every
-identity pointer cast waits for, so `ini.c` (which compiles
+identity pointer cast the intake sees waits for (one in an unevaluated
+`sizeof` operand is accepted already), so `ini.c` (which compiles
 `ini_parse_string` whatever the tests run) needs #808 too.
 PLAN.md (milestone 5) lists these, and ordinary string-literal intake
 and lowering, which have landed since (`docs/C-SEMANTICS.md`, *String
@@ -216,14 +217,15 @@ need aggregates (the `z_stream` and `gz_state` structures: assignment,
 uninitialised locals, multidimensional arrays: #709's PRs A to C),
 fn-ptr (the `zalloc` and `zfree` members: F3b), void-ptr (identity
 pointer casts, 62), bounds (a definition and calls of eight parameters;
-conversions from `struct internal_state *` to the stricter-aligned
-`struct inflate_state *`), enums-abi (assignments and promotions of
+conversions from `struct internal_state *`, incomplete there, whose
+alignment the intake estimates as 1, to `struct inflate_state *`), enums-abi (assignments and promotions of
 enumerated values), abi-domain (`gzvprintf`'s `va_list` parameter) and
 one variadic definition (`gzprintf`, varargs-defs). The two test
-programs also call `exit`, which `<stdlib.h>` declares `_Noreturn` (C17
-7.22.4.4p1), refused by the intake (`slice.function`) until the
-declaration-only admission of `_Noreturn` (the `functions` row, 5.1)
-lands.
+programs also call `exit`, which C17 makes `_Noreturn` (7.22.4.4p1) and
+glibc's `<stdlib.h>` declares with GNU `__noreturn__`, a declaration the
+frontend records as `noreturn` and the intake refuses (`slice.function`)
+until the declaration-only admission of `noreturn` functions (the
+`functions` row, 5.1) lands.
 
 `make test` is more than those units: it runs `teststatic` and
 `testshared` (the same programs linked against the shared library,
@@ -294,7 +296,8 @@ one unit, and its first stages hide its intake:
    expressions, 556), fn-ptr 2,334 (members, parameters, null function
    pointers, indirect calls), floats 623, bounds 412 (definitions and
    calls of 7 to 11 parameters; structure-pointer conversions to a
-   stricter alignment), volatile 273, d72-unions 170 (159 `slice.union-addr` diagnostics and
+   stricter alignment under the intake's conservative estimate, such as
+   from the incomplete `struct sqlite3_stmt` to `struct Vdbe`), volatile 273, d72-unions 170 (159 `slice.union-addr` diagnostics and
    11 `slice.union-unseq`, two conservative syntactic guards, D4), varargs-defs 164 (SQLite's
    own `printf`), void-ptr 89 (57 identity pointer casts, 32 other
    pointer conversions), jumps 78 (all `slice.goto-back`: a conservative guard that refuses a
@@ -317,9 +320,11 @@ kinds, and both gnu-ext: `shell.c` 104 diagnostics, `speedtest1.c` two
 statement expressions, glibc's expansion of its `assert` calls under
 `-std=gnu17` (C17 7.2.1.1). `speedtest1.c` calls `exit` (from
 `fatal_error`), and the testfixture's units `exit`, `abort` and Tcl's
-`Tcl_ExitThread`, all declared `_Noreturn` (C17 7.22.4.1p1, 7.22.4.4p1,
-6.7.4p8), refused (`slice.function`) until the declaration-only
-admission of `_Noreturn` lands (the `functions` row, 5.1), whether or
+`Tcl_ExitThread`, declared with GNU `__noreturn__` (glibc) and
+`noreturn` (Tcl's `TCL_NORETURN`), which the frontend records as
+`noreturn` (C17 7.22.4.1p1, 7.22.4.4p1 and 6.7.4p8 for the standard
+forms), refused (`slice.function`) until the declaration-only
+admission of `noreturn` functions lands (the `functions` row, 5.1), whether or
 not a run takes those paths. The testfixture is 90 units:
 `sqlite3.c` again and 89 test and extension units (`test1.c`,
 `tclsqlite-ex.c`, `fts5_tcl.c` and so on). Its Makefile builds the
@@ -1016,7 +1021,11 @@ RC-7, which has no id); `AC_CHECK_DECLS` has a staged verdict: until F3a
   the next known stop until each one's own prerequisite lands: curl's
   default threaded configuration stops at `Threaded resolver enabled
   but no thread library found` while both pthread probes (a call
-  through `char pthread_create ();`) fail, until RC-7; CPython's stops
+  through `char pthread_create ();`) fail, until RC-7; CPython's, with
+  IPv6 off (`--disable-ipv6`, recorded: with IPv6 on, as the surveyed
+  gcc build has it, the `getaddrinfo` probe is fatal earlier, on its
+  uninitialised `struct addrinfo` and `getnameinfo`'s seven parameters,
+  aggregates and #776's checked foreign-call ceiling), stops
   at `Unknown float word ordering` (`AX_C_FLOAT_WORDS_BIGENDIAN`, a
   static `double[]` indexed, which floats S3 still excludes) until that
   probe compiles and answers, or a recorded
