@@ -168,7 +168,17 @@ what the first stages show and what is known to be behind them; a
 project with fewer, smaller, already-owned gaps is closer. Each
 project's readiness below lists the prerequisites the survey found; a
 project's full build may meet more, which its own PRs record when they
-reach them. Each row in more detail:
+reach them. The survey predates #776 (merged as 846ab347b): its
+`bounds` counts include `bounds.params` refusals of definitions and
+calls of 7 to 12 parameters, which #776 has cleared between `lean-cc`
+units (zlib's eight-parameter `deflateInit2_`, SQLite's 7 to 11, all
+86 of curl's `bounds` diagnostics, Redis's and CPython's). The
+`bounds` refusals that stay are the alignment conversions (#361),
+musl's volatile globals (`bounds.volatile`, the volatile row) and
+checked calls to foreign definitions of more than six INTEGER
+parameters, which the link model's arity gate refuses until decision
+50's C3, such as the testfixture's call to Tcl's seven-parameter
+`Tcl_GetIndexFromObjStruct`. Each row in more detail:
 
 ### 3.0 inih
 
@@ -216,8 +226,8 @@ programs were added for the survey. They
 need aggregates (the `z_stream` and `gz_state` structures: assignment,
 uninitialised locals, multidimensional arrays: #709's PRs A to C),
 fn-ptr (the `zalloc` and `zfree` members: F3b), void-ptr (identity
-pointer casts, 62), bounds (a definition and calls of eight parameters;
-conversions from `struct internal_state *`, incomplete there, whose
+pointer casts, 62), bounds (a definition and calls of eight parameters,
+cleared by #776; conversions from `struct internal_state *`, incomplete there, whose
 alignment the intake estimates as 1, to `struct inflate_state *`), enums-abi (assignments and promotions of
 enumerated values), abi-domain (`gzvprintf`'s `va_list` parameter) and
 one variadic definition (`gzprintf`, varargs-defs). The two test
@@ -295,7 +305,7 @@ one unit, and its first stages hide its intake:
    array decays, 689; uninitialised structures, 324; bit-field
    expressions, 556), fn-ptr 2,334 (members, parameters, null function
    pointers, indirect calls), floats 623, bounds 412 (definitions and
-   calls of 7 to 11 parameters; structure-pointer conversions to a
+   calls of 7 to 11 parameters, cleared by #776; structure-pointer conversions to a
    stricter alignment under the intake's conservative estimate, such as
    from the incomplete `struct sqlite3_stmt` to `struct Vdbe`), volatile 273, d72-unions 170 (159 `slice.union-addr` diagnostics and
    11 `slice.union-unseq`, two conservative syntactic guards, D4), varargs-defs 164 (SQLite's
@@ -394,7 +404,7 @@ supports. RC-6 checks the header a `lean-cc` configure actually writes
 once it finishes. curl's own code is enum-heavy (`CURLcode`,
 `CURLoption`): enums-abi 139 units and 16,123 diagnostics. Then
 aggregates 136, fn-ptr 104 (callbacks), abi-domain 63 (definitions with
-enumerated or `va_list` parameters, among others), bounds 36,
+enumerated or `va_list` parameters, among others), bounds 36 (all `bounds.params`, cleared by #776),
 varargs-defs 16 (its `printf` family).
 
 Its default threaded resolver calls pthreads directly (13 `pthread_*`
@@ -792,7 +802,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | floats | 4 (floats) | S2b2b is PR #800 (open, now against main), then S3 | SQLite, Lua, Redis, curl, musl, CPython | also gates the `<math.h>` imports |
 | enums-abi | 4 | semantics merged (#205, #219, #220) | curl (139 units), Redis, zlib, CoreMark | RC-11 |
 | abi-domain | 4 | the ABI relation's C side merged (decision 50, #284) | curl (63), musl (273), Redis (22), CPython (8), zlib (2), SQLite (11 diagnostics) | its cases fall to other PRs: enumerated parameters to RC-11's second part, `va_list` parameters to RC-13's, aggregate parameters and results to milestone 4's slice of structures and unions passed under the ABI (PLAN.md), which must widen `AbiMatch`'s domain (`SigCovered` covers scalar parameters and `RetCovered` scalar or `void` results, `VerifiedCCSpec/C/AbiDomain.lean`; decision 50's PRs through C3 leave them outside it), musl's `long double` to its PLAN.md exclusion (Redis's `llroundl` is pending, 4.4) |
-| bounds | — | PR #776 merged (846ab347b: `Bounds.maxParams` 22, the incoming stack loads, an accept fixture in which GCC-compiled code calls definitions of 7 to 22 parameters, and the 23-parameter refusal); the link model's ceiling of six fixed INTEGER parameters on a checked foreign callee stays; issue #361 for the alignment conversions | SQLite (definitions with 7 to 11 parameters; conversions to a stricter-aligned structure pointer), zlib, curl, Redis, musl | RC-8 is #776's remainder: checked calls out to GCC definitions of more than six INTEGER parameters, which need decision 50's C3 and #552; the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
+| bounds | — | PR #776 merged (846ab347b: `Bounds.maxParams` 22, the incoming stack loads, an accept fixture in which GCC-compiled code calls its definitions of 14 and 22 parameters, and the 23-parameter refusal); the link model's arity gate of six fixed INTEGER parameters on a checked foreign callee stays (`LinkError.arity`, decision 50's C3); issue #361 for the alignment conversions | the survey's `bounds.params` refusals (SQLite, zlib, curl, Redis, CPython) are cleared by #776 (3); what stays: SQLite's conversions to a stricter-aligned structure pointer and its testfixture's call to Tcl's seven-parameter `Tcl_GetIndexFromObjStruct`, zlib's conversions, musl's volatile globals | RC-8: checked calls out to GCC definitions of more than six INTEGER parameters, past the arity gate, which needs decision 50's C3 (and #552 for the legacy boundary premise); the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
 | varargs-defs | 4 (varargs) | source semantics merged (#161: variadic definitions, `va_start`, `va_arg`, `va_copy`) | SQLite, zlib, curl, Redis, Lua, musl | RC-13 |
 | volatile | 4 (volatile) | semantics merged (#162; `docs/C-SEMANTICS.md`, *Volatile accesses*) | SQLite, musl | RC-14 |
 | void-ptr | 4 | issue #808 (identity pointer casts); `void *` and #440's conversions merged | inih (its identity cast), SQLite (57 identity casts, 32 other conversions), zlib, Redis, musl, CPython | #808 for the identity casts; no PR here for the rest (section 6, *After these*) |
@@ -821,7 +831,7 @@ the table's last two rows are the option-only lanes (`-g`,
   volatile; the rest of void-ptr; unprototyped calls; `goto`. These are
   most of every project's list.
 * **Milestone 5** (driver for real builds): configuring under
-  `CC=lean-cc` (4.3, RC-6), the pre-pass removals (RC-1, RC-2), and the
+  `CC=lean-cc` (4.3, RC-6), narrowing `BoolInit` (RC-1) and the other two pre-passes (RC-2), and the
   named projects: Expat (Autoconf),
   zlib (CMake) and inih (Meson). Expat's configure needs the VLA slice
   (4.3); curl's and CPython's configure are additional coverage, not the
@@ -833,7 +843,9 @@ the table's last two rows are the option-only lanes (`-g`,
   and `__atomic_store_n`; its testfixture's threadsafe build also a
   fence, 3.2),
   then the rest for Redis, CPython and `lean.h`; inline assembly for
-  musl; TLS, VLAs and complex for musl and CPython, and VLAs for Expat's
+  musl, whose own thread pointer (`__init_tp`, `__get_tp`) is inline
+  assembly, not a `_Thread_local` object; TLS for CPython; VLAs and
+  complex for musl and CPython, and VLAs for Expat's
   configure (whose C99 test also needs varargs definitions with automatic
   `va_list` objects, flexible array members and floating pointers,
   4.3).
@@ -960,7 +972,7 @@ authority.
 | RC-5 | Tracker: musl 1.2.5 and CPython 3.15.3 records and rows | RC-4's pattern | a day |
 | RC-6 | Build systems: the toy Autoconf project gains `AC_C_CONST`, `AC_CHECK_FUNCS` and `AC_CHECK_DECLS`; then curl's and CPython's `configure` under `CC=lean-cc` as nightly checks | none for the toy probes; RC-4's and RC-5's records for the nightly checks; for their finished verdicts, RC-7 (curl's pthread probes) and, for CPython's float word order, support for `AX_C_FLOAT_WORDS_BIGENDIAN`'s indexed static `double[]` (beyond floats S3) or a recorded `ax_cv_c_float_words_bigendian` setting | a day |
 | RC-7 | Intake: calls with no arguments through a declaration without a prototype (`char f (); … f ()`; C17 6.5.2.2p6, 6.7.6.3p14), as Autoconf 2.71 writes them | none | a day; may split |
-| RC-8 | Bounds: what #776 (merged, 846ab347b: `Bounds.maxParams` 22, the incoming stack loads, GCC-compiled code calling definitions of up to 22 parameters, and the 23-parameter refusal) leaves: checked calls out to GCC definitions of 7 to 22 INTEGER-class parameters, which the link model's foreign ceiling of six still refuses (#724), the counterpart of #743's calls out | decision 50's C3 and #552 | a day; may split into intake and ABI |
+| RC-8 | Bounds: what #776 (merged, 846ab347b: `Bounds.maxParams` 22, the incoming stack loads, GCC-compiled code calling definitions of up to 22 parameters, and the 23-parameter refusal) leaves: checked calls out to GCC definitions of 7 to 22 INTEGER-class parameters, which the link model's arity gate (`LinkError.arity`, decision 50's C3) still refuses, the counterpart of #743's calls out | decision 50's C3 and #552 | a day; may split into intake and ABI |
 | RC-9 | Aggregates D: non-volatile bit-field members of the types C17 6.7.2.1p5 requires, and their expressions, through the intake (`BitField.lean` exists) | #709's PR A | a day |
 | RC-10 | Aggregates E: flexible array members (C17 6.7.2.1p18) in one PR; `const` members in another | #709's PR A; for `const`, its semantics (C17 6.7.3p6) | a day each |
 | RC-11 | Enums: objects of enumerated types and their conversions, then their passing (two PRs), with the frontend's recorded compatible type (C17 6.7.2.2p4) | none | a day each |
@@ -1031,7 +1043,7 @@ Required test cases:
   IPv6 off (`--disable-ipv6`, recorded: with IPv6 on, as the surveyed
   gcc build has it, the `getaddrinfo` probe is fatal earlier, on its
   uninitialised `struct addrinfo` and `getnameinfo`'s seven parameters,
-  aggregates and #776's checked foreign-call ceiling), stops
+  aggregates and the link model's arity gate, decision 50's C3), stops
   at `Unknown float word ordering` (`AX_C_FLOAT_WORDS_BIGENDIAN`, a
   static `double[]` indexed, which floats S3 still excludes) until that
   probe compiles and answers, or a recorded
@@ -1051,7 +1063,7 @@ Required test cases:
   INTEGER parameters, callers included (`Bounds.checkNode`); the
   existing seven-INTEGER contract fixture (`tests/link-image.sh`,
   refused with `LinkError.arity`) keeps its inputs and takes the new
-  verdict once C3 and #552 lift the ceiling. #776's calls-in fixture
+  verdict once C3 lifts the arity gate. #776's calls-in fixture
   (`tests/intake/accept-env/stack-params.c`) and its 23-parameter
   refusal are not repeated.
 * **RC-9.** Fixtures that tell `_Bool`, signed and unsigned fields
