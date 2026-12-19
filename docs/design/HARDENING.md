@@ -668,8 +668,8 @@ there), which wait for Kim.
 Tests that a mutant must be killed by are named declarations in test
 modules (not bare `#guard`s), so the mutation harness can credit them.
 
-S, P, C, D1a–D2a and R1 are stated in full. F, D2b1 onwards and R2a
-onwards are **sketches**: each gives its goal, trust status,
+S, P, C1a, C1b, C2a, C2b and D1a–D2a are stated in full. C1c, F, R1,
+D2b1 onwards and R2a onwards are **sketches**: each gives its goal, trust status,
 dependencies and open questions, and the design facts the reviews of
 this plan have found, and is marked *design pending: fixed in its own
 design note before its first PR*.
@@ -912,94 +912,20 @@ and mixed units (section 2).
   rejection of a source the intake admits today is a TRUSTED change of
   the intake with `Main.total_intake` re-established, as for P2b2's
   code-size bound).
-- **C1c. TRUSTED: the note, the driver and the link fixtures.** Needs C1b
-  and the companion's independent CET bits (section 8). The property
-  note has exactly the mode's bits, IBT only under `branch`, for a unit
-  with code and a unit without alike. The driver reads the assembled
-  object's note back and refuses the object if its bits are not those;
-  that establishes the per-unit invariant on the paths where the driver
-  assembles (`-c`, the same-invocation link). An object assembled
-  separately from `-S` output, or merged by a partial link (which can
-  carry the unit records forward while the linker's merge drops a bit),
-  is not covered by that read-back, so the checked link checks the
-  notes itself, over its physical inputs. A physical object does not
-  show its constituents: `ld -r` of a `branch` unit with an unmarked
-  empty relocatable clears IBT (GNU ld 2.41) and leaves only the
-  `branch` unit's record, indistinguishable from a wrongly merged
-  object. So the exact verdict (the input's note equals the merge of
-  its constituents' settings) is given only with constituent evidence,
-  an object lean-cc itself assembled (its read-back) or partially linked
-  with its constituents and its effective force options recorded (GNU
-  ld 2.41's `ld -r -z ibt` and `-z shstk` set the bit even with an
-  unmarked input, so a partial link whose force options are unknown is
-  not given the exact verdict); for any other input the verdict is
-  conservative: an input claiming a bit its recorded units do not all
-  ask for is refused, and a cleared bit is reported ("IBT property bit
-  absent" on that input), never refused and never explained. The exact
-  final-note verdict (the image's note equals the merge of every
-  input, foreign ones included, with the bits that `-z ibt` and
-  `-z shstk`, passed through `-Wl,`, force set regardless of the
-  inputs, the forced bit reported as forced) is given only for a link
-  by GNU ld, whose force options were determined against GNU ld 2.41,
-  in which the driver reads every physical relocatable input's note and
-  whose linker script, if any, does not discard `.note.gnu.property`
-  (a `/DISCARD/` of it removes the note, GNU ld 2.41). Otherwise the
-  verdict is conservative (the final note reported as found; a bit
-  claimed that the read inputs do not all carry refused; no merge
-  claimed): an lld link, where lld 23.1.3 accepts `-z ibt` and
-  `-z ibtplt` with an unknown-option warning and forces IBT only with
-  `-z force-ibt`; a GCC LTO link, whose partition objects GCC deletes
-  before the driver can reread them (docs/DRIVER.md); and a link whose
-  script discards the note. The destination check stays independent of
-  the note. An
-  image without the bit is reported as "IBT property bit absent", a
-  statement about the file; shadow-stack enforcement is a run-time fact
-  (section 3), reported only from an observed SHSTK status (C2b); the
-  kernel has no user IBT status to query, so the IBT result stays about
-  the file and the resolved destinations.
-  Standalone `--check-image=FILE` has only the final file and its
-  surviving unit records (an unmarked foreign relocatable that cleared
-  IBT leaves none), so its verdict is stated in terms of the final
-  note: it reports whether that note carries the bits the recorded
-  units' settings ask for, and claims no input-to-output merge check. Tested on the separately
-  assembled path, on a partial-link merge of mixed units, on a partial
-  link of a `branch` unit with an unmarked foreign object and with an
-  unmarked empty relocatable (both reported, not refused), and on a link
-  with one unmarked input under `-Wl,-z,ibt` (the forced bit expected and
-  reported), and the conservative verdict on an lld link under
-  `-Wl,-z,ibt`, a GCC LTO link and a GNU ld script that discards the
-  note.
-  Driver: `-fcf-protection=branch` accepted, `-fcf-protection=none`
-  turning it off, the last winning; `__CET__` predefined as GCC does
-  (bit 0 for branch); recorded and replayed (section 6). Tests: the note
-  of our objects for `branch` and `none`, for a unit with functions and
-  for a declarations-only and a data-only unit; the IBT bit of a link
-  whose every relocatable input is IBT-marked (inputs inspected, gcc's
-  built with `-fcf-protection=branch`, startup objects included), with an
-  unmarked relocatable control that removes it and an unmarked shared
-  library, tested separately, that does not; `ld -z cet-report=warning`
-  reporting no missing IBT for our objects (IBT warnings told from SHSTK
-  ones), with the unmarked control's missing-IBT warning asserted under
-  the same invocation; a source fixture that reads `__CET__`. The
-  linked obligation on resolved tracked destinations is exercised on
-  its own, apart from the note and the shadow-stack checks: the checked
-  link reads the bytes at each resolved destination of the tracked
-  references covered by an IBT claim (those of every unit whose
-  effective mode has the IBT bit: `branch` units from C1c, and `full`
-  units, bare `-fcf-protection` included, once C2b admits them; a
-  `none` or `return` unit's own indirect prologue-to-block jump is not
-  covered, so a mixed link is checked on its IBT units only) and
-  refuses a link where one does not start with
-  `endbr64`. In C1c, before function pointers are admitted, our tracked
-  references are emission's own (block labels, trampolines, failure
-  blocks), so C1c tests the checker end to end on those and on
-  hand-built object fixtures for foreign destinations (a prevailing
-  weak definition, a canonical PLT entry, and a control in which an
-  IBT-marked foreign object's address-taken function lacks `endbr64`:
-  the note passes, the destination check fails). The end-to-end C
-  fixtures for foreign destinations reached through function pointers
-  land with C2b, after F3a/F3b. Destinations supplied by the
-  environment at run time stay a stated premise (section 3).
+- **C1c. TRUSTED: the note, the driver and the link fixtures.** *Design
+  pending: fixed in its own design note before its first PR.* Needs C1b
+  and the companion's independent CET bits (section 8). Goal: our
+  objects' property note carries exactly the mode's bits (IBT only under
+  `branch`), for units with and without code; `-fcf-protection=branch`
+  accepted, `=none` turning it off, the last winning, `__CET__`
+  predefined as GCC does, recorded and replayed (section 6); the checked
+  link checks the notes of its inputs and of the final image, and the
+  linked obligation of section 3 on resolved tracked destinations (each
+  must start with `endbr64`, for every unit whose effective mode has the
+  IBT bit). Open in the design note: which inputs and linkers get an
+  exact merge verdict and which a conservative one (partial links, force
+  options, lld, LTO partitions, linker scripts), the standalone
+  `--check-image` verdict, and the fixture matrix.
 - **C2a. TRUSTED: `ShstkOk`.** Needs C1c and the companion's SHSTK shapes
   (section 8), which it needs whichever branch shape it uses (with
   direct block branches, register calls still need acceptance).
@@ -1239,49 +1165,17 @@ sketched:
 
 ### R: reproducibility
 
-- **R1. Reproducibility tests.** No dependency. A `repro` area in
-  `tests/run.sh`: the same inputs compiled twice, and in parallel, give
-  byte-identical assembly, objects, unit records, archives (`ar` in
-  deterministic mode) and checked executables; working-directory
-  independence for one absolute source, with `CPATH` and
-  `C_INCLUDE_PATH` cleared or absolute (a relative entry records the
-  directory, section 2). The translation-time macros
-  (C17 6.10.8.1 gives their formats; that `SOURCE_DATE_EPOCH` gives
-  their value, in UTC, is GCC's policy, which the frontend follows): a
-  unit that prints its `__DATE__` and `__TIME__`, compiled under a fixed
-  epoch with a non-UTC time zone set (an epoch whose local date differs
-  from its UTC date, so a local-time conversion fails), whose output is
-  asserted to be that epoch's UTC date and time,
-  through compile, checked link and `--check-image`; and under a second
-  epoch, differing in both date and time of day, which must change both.
-  `__TIMESTAMP__` is the modification time, in local time, of the file
-  that contains its expansion, so the mtimes of the sources and headers
-  that expand it and the time zone, with the zone rules in effect (the
-  `TZ` value and the zone data it reads, through `TZDIR` or the
-  installed database), are inputs (`__TIMESTAMP__` is a GNU extension,
-  not one of C17 6.10.8.1's macros): a test fixes them, the zone given
-  by a POSIX rule string (such as `TZ=XST-5`) that reads no zone data, with
-  an included header that expands the macro, giving the header and the
-  primary source different mtimes and a fixed non-UTC zone, with
-  `SOURCE_DATE_EPOCH` also set, asserting the header's mtime in local
-  time, and compares; stale-record controls hold the object fixed and
-  change the epoch, then independently the expanding header's mtime,
-  by at least a second so that the formatted timestamp changes, with an
-  expansion that reaches the printed assembly, and expect the existing
-  stale-record verdict; the
-  identical-inputs rule in docs/DRIVER.md lists them. Without
-  `SOURCE_DATE_EPOCH`, `__DATE__` and `__TIME__` are the wall clock and
-  no output that uses them is claimed reproducible. Expected differences
-  until R2b, recorded as such: an ordinary source copied to two roots
-  (different tag, so different labels, and different note paths), and
-  relative source arguments from two working directories (the note
-  records the directory). It extends the existing comparisons of
-  section 2; the `driver` area's assembly comparison of one absolute
-  source from two working directories (tests/run.sh:3252, whose
-  discarded compile statuses #766 fixes) is the one R1 overlaps, and R1
-  moves it into `repro` rather than repeating it,
-  its own working-directory checks covering the objects, records,
-  archives and executables and the environment include paths.
+- **R1. Reproducibility tests.** *Design pending: fixed in its own
+  design note before its first PR.* No dependency; not TRUSTED (tests
+  only). Goal: a `repro` area in `tests/run.sh` showing that the same
+  inputs, compiled twice and in parallel, give byte-identical outputs
+  (assembly, objects, unit records, archives, checked executables),
+  with the translation-time inputs (`SOURCE_DATE_EPOCH`, the mtimes of
+  files that expand `__TIMESTAMP__`, the time zone) fixed, and that
+  records the differences expected until R2b. It takes over the
+  `driver` area's two-directory assembly comparison (tests/run.sh:3252,
+  #766) rather than repeating it. Open in the design note: the exact
+  fixtures, the time-input controls and the stale-record controls.
 - **R2a onwards: mapped paths.** *Design pending: fixed in its own
   design note before its first PR.* Goal: PLAN.md's reproducibility
   across roots under prefix maps (Q6), and testing item 8. The PRs, as
