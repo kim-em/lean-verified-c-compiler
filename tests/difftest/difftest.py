@@ -127,9 +127,10 @@ class Config:
         return [o]
 
     def lexical_allow(self):
-        """The lexical fallback checks the first slice, as the real check
-        does: an opt-in future-slice feature (fnptr) is generated but never
-        allowed into it; the integer types (ints), the byte swaps and
+        """The lexical fallback checks the first slice: an opt-in feature
+        (fnptr) is generated but never allowed into it, though the real
+        intake admits local function pointers since fn-ptr F3a (not a
+        function-pointer parameter, which waits for F3b); the integer types (ints), the byte swaps and
         bit counts (bits), __builtin_memcpy (memcpy), the qualifiers
         const and restrict (const), void * (voidptr) and char and
         unsigned char arrays initialised from string literals, with

@@ -1,7 +1,8 @@
 /* Outside the slice until fn-ptr F3b (original work, Apache-2.0): the
    null pointer constant '(void *)0' compared with a function pointer,
    the constant first (C17 6.3.2.3p3, 6.5.9p2). The frontend converts the
-   function pointer to 'void *' (no C17 conversion), not the constant as
+   function pointer to 'void *' (no C17 conversion of a non-null value),
+   not the constant as
    a null pointer constant; F3b takes the frontend's fix.
    expect: slice.conv */
 typedef int (*F)(int);

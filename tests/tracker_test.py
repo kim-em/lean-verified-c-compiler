@@ -589,11 +589,17 @@ check("classify: fn-ptr F3a's refusals (F3b, F5, a second blocker) are fn-ptr",
 check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
-          "between a pointer to a function and a pointer to an object or to void (no C17 conversion, 6.3.2.3p1, "
-          "p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ["gnu-ext"]
-      and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (no C17 "
+          "between a pointer to a function and a pointer to an object or to void (C17 defines it for a null pointer "
+          "alone, 6.3.2.3p4; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, "
+          "J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ["gnu-ext"]
+      and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (C17 "
+              "defines the conversion for a null pointer alone, 6.3.2.3p4; of any other value it is no C17 "
               "conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the "
               "slice; to copy the pointer itself, pass its address ('&fp')") == ["gnu-ext"])
+check("classify: a pointer to a qualified function type is gnu-ext alone",
+      ca_("slice.type", "'p' in 'main' has type 'pointer to const a function type', a pointer to a function type: it "
+          "points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type "
+          "undefined)") == ["gnu-ext"])
 # The messages below are lean-cc's own, captured from small C examples
 # (fn-ptr F3a's sixth review): `(void *)0 == p`; `F a[2][2];` and
 # `F (*pa)[2];`; `int (* volatile p)() = 0;`; a call through `int (*q)()`;
@@ -5261,7 +5267,7 @@ for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
                 uses_[(rel_, u_)] = uses_.get((rel_, u_), 0) + 1
 refusal_src_ = open(os.path.join(ROOT, "Driver", "Refusal.lean"), encoding="utf-8").read()
 code_names_ = dict(re.findall(r'^  \| \.([A-Za-z]+) => "([a-z0-9-]+)"$', refusal_src_, re.M))
-# The 14 refusals: where each code is used, and how often.
+# The 15 refusals: where each code is used, and how often.
 USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "overflowCheck"): 1,
          (os.path.join("Driver", "Frontend.lean"), "foldedRem"): 1,
@@ -5270,7 +5276,7 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "CUnit.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3,
-         (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 1,
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 2,
          (os.path.join("Driver", "FnAddr.lean"), "fnAddrNoPie"): 2}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")

@@ -644,8 +644,10 @@ or `const void *` as an operand (`Slice.checkMemcpyPtr`, `slice.conv`).
 `Typed` refuses both (a call type's parameters are `sigTyOk`; the
 operand's conversion needs an object pointer), so the intake refuses
 them first: the variadic argument with a message naming F3b, the memcpy
-operand with one giving J.5.7's extension and suggesting `&fp`
-(routed to gnu-ext). The variadic argument is lifted
+operand, given implicitly (`__builtin_memcpy(b, fp, 8)`), with one
+giving J.5.7's extension and suggesting `&fp` (routed to gnu-ext); an
+explicit `(void *)fp` operand gets the cast's own J.5.7 message,
+without the suggestion. The variadic argument is lifted
 by fn-ptr F3b, which admits function-pointer parameters (and so the
 argument's type). The memcpy operand stays refused after it: F3b's C17
 conversions are between function pointer types, and C17 converts no

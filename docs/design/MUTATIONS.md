@@ -7562,6 +7562,7 @@ mutations weekly on the hosted runner, never on the merge path).
 | `fnptr-sig-ty` | Frontend/Slice | checkSigTy: a parameter or result holding a function pointer is admitted | tests/lean/IntakeTests `fnptr_sig_refused` | tests/intake/reject/fnptr-param.c; not measured |
 | `fnptr-callee-bound` | Frontend/Slice | checkCallee: a call through a function pointer may have any number of parameters | tests/lean/IntakeTests `fnptr_callee_checked` | not measured |
 | `typed-fnptr-callee` | Frontend/Typed | calleeCompat: a call through a function pointer may be through another function type | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
+| `typed-fnptr-callee-bound` | Frontend/Typed | calleeCompat: a call through a function pointer may have any number of parameters | IR/Lc/LowerTests `typed_fnptr_callee_bound` | not measured |
 | `typed-isptr-fn` | Frontend/Typed | isPtr: a function pointer is an object pointer (arithmetic and relational comparison on it) | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
 ## Parameters and arguments per register class (floats S2b2b, #692, F16)
 

@@ -166,8 +166,8 @@ def unitL : Cfg.Unit :=
 #guard decide (Refs unitL (.sym { name := "t" })) && decide (Defines unitL { name := "t" }) &&
   !decide (Foreign unitL ({ name := "t" }, .addr))
 
--- Indirect calls, edges and terminators, on instructions built here (the
--- slice has no function pointers).
+-- Indirect calls, edges and terminators, on instructions built here (not
+-- from a C unit, though the slice has function pointers since fn-ptr F3a).
 #guard instrRefs fR (.call none (.indirect (.sym { name := "fp" })) { params := [.ptr], ret := none } [⟨.ptr, .slot 3⟩]) ==
   [.call none { params := [.ptr], ret := none }, .sym { name := "fp" }, .slot fR 3]
 #guard instRefs fR (.alloc [1, 2]) == [.slot fR 1, .slot fR 2] && instRefs fR (.free [2]) == [.slot fR 2]

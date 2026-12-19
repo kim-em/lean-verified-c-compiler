@@ -9,7 +9,8 @@
    pointer that designates a function (6.3.2.3p3), two null pointers
    compare equal (6.3.2.3p4), and so do pointers to the same function
    (6.5.9p6). A call through a pointer passes all six register
-   arguments (each distinct, so a lost or swapped one shows), calls a
+   arguments, and one passes nine, three on the stack (#776; each
+   distinct, so a lost or swapped one shows), calls a
    void function, passes and returns an object pointer, and a pointer
    copied whole by __builtin_memcpy calls the same function. */
 int putchar(int c);
@@ -28,6 +29,11 @@ static long six(long a, long b, long c, long d, long e, long f) {
   return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f;
 }
 static long (*sixp)(long, long, long, long, long, long) = six;
+
+static long nine(long a, long b, long c, long d, long e, long f, long g, long h, long i) {
+  return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i - 10 * (g - h) * i;
+}
+static long (*ninep)(long, long, long, long, long, long, long, long, long) = nine;
 
 static int twice(int x) { return 2 * x; }
 static int neg(int x) { return -x; }
@@ -72,6 +78,7 @@ int main(void) {
   long (*local[2])(long, long) = {mul, 0};
   if (local[1] || local[0](6, 7) != 42 || local[0] != ops[2]) return 7;
   if (sixp(1, 2, 3, 4, 5, 6) != 654321) return 8;
+  if (ninep(1, 10, 100, 1000, 10000, 100000, 7, 30, 500) != 774110) return 14;
   putchar('q');
   putchar('\n');
   return 0;

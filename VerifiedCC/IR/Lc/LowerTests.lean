@@ -1440,6 +1440,22 @@ theorem typed_fnptr_callee :
       (true, false, false, false, false, true) := by
   decide +kernel
 
+/-- A function pointer to `int (int, ..., int)` with `n` parameters, as a
+value. -/
+def fnPtrTyN (n : Nat) : LeanCFrontend.Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk intTy (List.replicate n intTy) false true)) {} none)) {} none
+def calleeFpN (n : Nat) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrTyN n) .lvalue pos0) false false) (fnPtrTyN n) .rvalue
+    pos0
+
+/-- `Typed`'s own bound on a call through a function pointer
+(`Slice.maxCallArgs`): 22 parameters pass, 23 do not. -/
+theorem typed_fnptr_callee_bound :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy (List.replicate 22 intTy) false true) (calleeFpN 22),
+      Frontend.Typed.calleeCompat ctxG (.mk intTy (List.replicate 23 intTy) false true) (calleeFpN 23)) =
+      (true, false) := by
+  decide +kernel
+
 /-- The declarations of a unit with every parameter made `int *`. -/
 def ptrParamDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then

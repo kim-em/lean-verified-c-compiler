@@ -1,7 +1,8 @@
 /* Outside the slice until fn-ptr F3b (original work, Apache-2.0): a
-   structure member that is an array of function pointers, reached
-   through a pointer to the structure (the check follows arrays,
-   CType.fnPtrHeld).
+   structure member that is an array of function pointers (the check
+   follows arrays, CType.fnPtrHeld). The expectation is met by the
+   object's own declaration; tests/intake/reject/fnptr-member-access.c
+   checks the access through a pointer alone.
    expect: slice.type */
 typedef int (*F)(int);
 struct S { F handlers[2]; };

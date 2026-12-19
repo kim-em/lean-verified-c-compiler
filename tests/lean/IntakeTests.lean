@@ -2662,8 +2662,8 @@ theorem fnptr_slice_types :
 
 /-- Every pointer conversion from or to a function pointer is refused
 (`ptrToPtrConv`): between two function types, fn-ptr F3b's to lift; and
-with `void *` either way, which F3b keeps refused (no C17 conversion,
-6.3.2.3p1, p8; J.5.7's extension), but for the null pointer constant
+with `void *` either way, which F3b keeps refused (no C17 conversion of
+a non-null value, 6.3.2.3p1, p4, p8; J.5.7's extension), but for the null pointer constant
 `(void *)0`, whose frontend conversion F3b's fix admits. -/
 theorem fnptr_conv_refused :
     ptrToPtrConv (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = false ∧
@@ -2742,6 +2742,13 @@ F3b; only `(void *)0` against a function pointer names F3b. -/
 -- An identity cast of a refused function pointer type keeps its reason.
 #guard (msgs? "typedef int (*V)(int, ...); V p; void g(void) { (void)(V)p; }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
+-- Up to typedef spelling (C17 6.7.8p3), as the frontend classifies it.
+#guard (msgs? "typedef int T; typedef int (*V)(T, ...); typedef int (*W)(int, ...); V p; void g(void) { (void)(W)p; }").map
+  (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
+-- A pointer to a qualified function type says so (C17 6.7.3p9), not
+-- that its function type is the slice's.
+#guard (msgs? "typedef int FT(int); int main(void) { const FT *p = 0; return p != 0; }").map
+  (fun ms => ms.any (holds · "points to a qualified function type") && !ms.any (holds · "is the slice's")) == some true
 #guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(const void *)0; return q != 0; }").map
   (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
 #guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(void *)(int *)0; return q != 0; }").map

@@ -277,8 +277,13 @@ if [ "$real_slice" -eq 1 ]; then
   # outside the slice with no checker error.
   dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; rc=$?
   if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log"
-  then pass "the real slice check rejects the opt-in function pointers"
+  then pass "the real slice check rejects the opt-in function pointers where dt_apply is called (medium seed 3)"
   else fail "the real slice check on function pointers (exit $rc): $(tail -1 "$out/real-slice-fnptr.log")"; fi
+  # ... and admits them as locals alone, dt_apply uncalled (fn-ptr F3a;
+  # medium seed 7, docs/TESTING.md).
+  if dt slice --seeds 7:8 --features +fnptr > "$out/real-slice-fnptr7.log" 2>&1
+  then pass "the real slice check admits the opt-in function pointers as locals, dt_apply uncalled (medium seed 7)"
+  else fail "the real slice check on local function pointers: $(tail -1 "$out/real-slice-fnptr7.log")"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 
 # --- Self-tests against gcc. The first run also validates every program

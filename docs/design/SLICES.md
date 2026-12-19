@@ -1297,8 +1297,11 @@ between function pointer types (`Slice.ptrToPtrConv`), and `&f` (a
 designator decays without it). Refused, and not lifted by F3b
 (`slice.conv`, routed to gnu-ext): a conversion between a function
 pointer and an object pointer or `void *`, other than of `(void *)0`
-below, which C17 does not define (6.3.2.3p1, p8) and J.5.7 lists as a
-common extension, and with it a `__builtin_memcpy` operand converted
+below, as slice policy, whatever the value: C17 defines it for a null
+pointer value alone (6.3.2.3p4, as of `F p = 0; (void *)p`), and of any
+other value it is no C17 conversion (6.3.2.3p1, p8) but a common
+extension J.5.7 lists; an implicit one (`void *v = fp;`) violates
+6.5.16.1p1 besides; and with it a `__builtin_memcpy` operand converted
 from a function pointer (`Slice.checkMemcpyPtr`, whose message suggests
 `&fp`: a copy of a function pointer object's bytes passes its address,
 an object pointer, which F3a admits). Also refused until F3b: the
@@ -1328,14 +1331,24 @@ invalid indirection alone, docs/C-SEMANTICS.md, c17-158;
 `SemTestsFnPtr.null_deref`, `null_deref_decay`).
 Through lean-cc, a PIC compile refuses the address of a function with
 external linkage (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
-docs/COMPLETENESS.md, CODE-MODELS.md §10), and a non-PIE build the
-address of a function no unit defines (`[driver.fn-addr-nopie]`,
-CODE-MODELS.md §2, #859).
+docs/COMPLETENESS.md, CODE-MODELS.md §10; and, in `--check-image` of a
+shared object, whatever the units' code model). A non-PIE build refuses
+a declared function's address (`[driver.fn-addr-nopie]`, CODE-MODELS.md
+§2, #859) in two separate places. A `-fno-pie` compile refuses the
+address of a function with external linkage the unit only declares,
+whether or not another unit defines it (`FnAddr.noPieRefusal`). A
+dynamically linked non-PIE executable's check (the delivery link's and
+`--check-image`'s) refuses, in its kept C units, the address of a
+function no unit of the link defines with external linkage
+(`FnAddr.linkNoPieRefusal`), which catches `-fPIE` units linked
+`-no-pie`.
 
 `Typed`'s `isPtr` and `qIsPtr` are object pointers only; `isFnPtrE` and
 `qIsFnPtr` are the function-pointer predicates. The semantics is
 unchanged: a call through a pointer finds the function's block
-(`CallStep`), and one through a pointer the environment supplies to a
+(`CallStep` needs the pointer's provenance to be that function block's:
+one with empty or object provenance at the function's address goes
+`wrong`, `c17-157`), and one through a pointer the environment supplies to a
 function the units neither refer to nor were given has no block and is
 undefined, `c17-151` in docs/C-SEMANTICS.md (not yet kept out,
 `SemTestsFnPtr.anon_call_wrong`). A function pointer rebuilt from a
