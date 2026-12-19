@@ -1303,6 +1303,12 @@ def _collect(argv):
                     keep = cname == "lean-cc" and lv == DIAG_LEVEL
                     res, exe, diags, other = build(prog, c["path"], lv, bdir, a.reps, keep,
                                                    lean=cname == "lean-cc", cc_flags=c.get("flags", ()))
+                    # Each build is bracketed by its own digests: a source
+                    # that differs after any build from its first digest has
+                    # none recorded (an edit made and reverted inside a
+                    # single compiler run is not seen).
+                    entry["unit_sha256"] = [h if h is not None and file_sha256(s) == h else None
+                                            for s, h in zip(prog.srcs, entry["unit_sha256"])]
                     if keep:
                         entry["diagnostics"] = dedupe(diags)
                         entry["diagnostics_total"] = sum(x["repeats"] for x in entry["diagnostics"])
@@ -1333,10 +1339,6 @@ def _collect(argv):
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
-            # A source that changed while it was built has no one digest: none
-            # is recorded for it (and the page shows no theorem for it).
-            entry["unit_sha256"] = [h if h is not None and file_sha256(s) == h else None
-                                    for s, h in zip(prog.srcs, entry["unit_sha256"])]
             out["programs"].append(entry)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -14,7 +14,7 @@ hosted program's startup (docs/TRACKER.md, *Theorems*). Their theorems
 are stated in the environment `env A` (`putchar`'s contract,
 `Libc.putchar`, and the top-level caller `Libc.hostedTop`; the image
 area `A` is a parameter, which the machine-code corollaries instantiate
-with the loaded image's footprint), and state one fact about what the
+with any area that covers the loaded image's footprint), and state one fact about what the
 program writes: every behaviour `Says P`, for a property `P` of the
 characters the program passes to `putchar`, in order (`text`), such as
 the value of one line (`Piece`). The proofs show more, the full

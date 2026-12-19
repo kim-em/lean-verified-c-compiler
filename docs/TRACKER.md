@@ -651,6 +651,11 @@ nothing. A row's theorem is shown only for a result built from what its
 program module records: the program's workloads, its one source path,
 that source's SHA-256 and the defines (`collect.py` records each
 program's `defs` and `unit_sha256`; a result without them shows none).
+The digest is the source's before the program's first build, and is
+recorded only if the source has it again after each build, so an edit
+between builds drops the theorem; an edit made and reverted within a
+single compiler run is not detected (the digests bound what was on disk
+between runs, not what one compiler read).
 The page does not check the proofs: the `theorems` area of `tests/run.sh` does (below).
 
 *What a theorem is about.* Its subject is the unit recorded in the
