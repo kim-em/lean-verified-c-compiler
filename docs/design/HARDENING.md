@@ -1778,7 +1778,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   or a mandatory document-level capability field (a further optional
   field at format version 1 would not tell a new unmarked document from
   an old one that erased the bound); with its consumer repin, a predecessor of
-  milestone 9's 7b (docs/design/VLA.md section 3.4). Not yet filed.
+  milestone 9's 7b (docs/design/VLA.md section 3.4). Sent to the
+  lean-c-frontend session on 2026-12-20; its frontend PR number is
+  recorded here when assigned.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)

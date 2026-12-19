@@ -516,8 +516,8 @@ the decision-72 table) lists the cases that only `slice.vla` keeps out.
 | a foreign row pointer into an empty flexible member (`int rows[][3]` at the end of an announced block): a foreign function returns its first row's pointer through `void *`, the unit takes it as `int (*p)[n]` with `n = 3` and evaluates `*p != 0`; C17 6.7.2.1p18 allows forming it without accessing an element, while `decayExtent` asks the runtime row's bytes | a new spelling of the flexible-member entry (#783), independent of #433; no syntactic refusal sees the foreign provenance. admitted by 7b (coordinator ruling): the entry's C-SEMANTICS.md reachability text names the VLA route, with a pinning test; the fix issue carries a comment that the fix must cover VLAs and `alloca` too; listed in section 8 for the merge digest. #783's fix (in progress) makes a non-VLA decay ask for no bytes, but VLA decay keeps `vlaExact`, so this route stays less defined after it: #885 (#783's fix) retires `c17-153` and adds `c17-160`, a *more defined* entry for one-past and partial decays of non-runtime types; it does not cover this case (`decayExtent` keeps `vlaExact` for every run-time-length type) and records it only as text: case 6 of *Lifting `slice.vla`*, the flexible-member bullet under *Intake refusals for VLAs*, and an `IntakeTests` guard pinning the diagnostics of `void *row(void); int f(int n) { typedef int Row[n]; Row *p = row(); return *p != 0; }`. So 7b adds its own less-defined row (the next free anchor at the time, `c17-162` or later; 161 is #752's) with an issue, and points case 6 and the bullet at it, or drops them if 7b fixes the decay instead; pinning tests: a foreign result and a callback argument with the enclosing block's provenance | #783 (open) |
 | pointer bytes that outlive a new dynamic object: `unsigned char bytes[8]; int *p = 0; { int a[n]; p = a; __builtin_memcpy(bytes, &p, 8); } return bytes[0] + 1;` (C17 6.2.6.1p4, 7.24.1p3 keep the copied byte; the model can make it undefined once `a` dies), the related read of the pointer object's own representation (`c17-144`, 6.2.4p2, 6.2.6.1p4–p5), and `alloca`'s spelling (the allocating function copies the representation into caller-owned storage and returns) | new spellings of #514's entries; admitted by 7b (coordinator ruling): the entry's C-SEMANTICS.md reachability text names the VLA route (and 7c the `alloca` route), with a pinning test; the fix issue carries a comment that the fix must cover VLAs and `alloca` too; listed in section 8 for the merge digest; pinning tests: the VLA's exit and the allocating function's return, separately | #514 (open) |
 | two copies of one indeterminate byte: `__builtin_memcpy` of one byte of `unsigned char a[n]` (7b) or of an `alloca` block (7c) into two one-byte arrays, then `1u / (left[0] == right[0])`: C17 gives 1 (6.2.6.1p4, p6, 7.24.2.1p2), the model can choose different bytes | the VLA and `alloca` routes of the indeterminate-copy entry (`c17-149`, #719); the plan admits them on the conditions of the four entries above, confirmed by the coordinator; pinning tests: the VLA and the `alloca` route | #719 (open) |
-| an indeterminate pointer passed by value: `int *p = 0; { int a[n]; p = a; } return ignore(p);` with `ignore` discarding its parameter (C17 6.2.4p2, 6.2.6.1p5, 6.5.2.2p4, 6.8.6.4p3), and a pointer to an `alloca` block that survives its allocating function | the VLA (7b) and `alloca` (7c) routes into *Restrictions* 2 (`Passable` rules out the call), a by-value use distinct from #514's representation bytes; the plan admits them on the conditions of the four entries above, confirmed by the coordinator; pinning tests: the VLA and the `alloca` route | 7b's and 7c's text |
-| VLA pointer operations on a foreign startup pointer: a foreign unit defines `static int a[2][2]; int (*row)[2] = a;`, the compiled unit declares `extern int (*row)[2];` and evaluates `((int (*)[n])row + 1) != 0` with `n = 2` (C17 6.5.6p8, 6.7.6.2p6 give the second row); *Restrictions* 7 lets the loaded bytes of `row` reconstruct an aligned address with empty provenance, `a` having no source block, so the cast steps and `Red.vmPtrAdd` has no `Mem.PtrAdd` rule; likewise `vmPtrDiff` on two such pointers and `vmPtrCompoundAssign`, `vmPtrIncDec` after saving the converted pointer | new routes into *Restrictions* 7 and its TRUST boundary, recorded by 7b on the terms of the four-entry ruling (the coordinator to confirm that it extends to them, as it did for *Restrictions* 2); pinning test: the addition case | 7b's text |
+| an indeterminate pointer passed by value: `int *p = 0; { int a[n]; p = a; } return ignore(p);` with `ignore` discarding its parameter (C17 6.2.4p2, 6.2.6.1p5, 6.5.2.2p4, 6.8.6.4p3), and a pointer to an `alloca` block that survives its allocating function | the VLA (7b) and `alloca` (7c) routes into *Restrictions* 2 (`Passable` rules out the call), a by-value use distinct from #514's representation bytes; the plan admits them on the conditions of the four entries above, confirmed by the coordinator; the fix issue (#905) says the fix must cover VLAs and `alloca` too; pinning tests: the VLA and the `alloca` route | #905 (open) |
+| VLA pointer operations on a foreign startup pointer: a foreign unit defines `static int a[2][2]; int (*row)[2] = a;`, the compiled unit declares `extern int (*row)[2];` and evaluates `((int (*)[n])row + 1) != 0` with `n = 2` (C17 6.5.6p8, 6.7.6.2p6 give the second row); *Restrictions* 7 lets the loaded bytes of `row` reconstruct an aligned address with empty provenance, `a` having no source block, so the cast steps and `Red.vmPtrAdd` has no `Mem.PtrAdd` rule; likewise `vmPtrDiff` on two such pointers and `vmPtrCompoundAssign`, `vmPtrIncDec` after saving the converted pointer | new routes into *Restrictions* 7 and its TRUST boundary, admitted by 7b on the terms of the four-entry ruling (coordinator ruling: confirmed, as for *Restrictions* 2): the entry's C-SEMANTICS.md reachability text names the VLA route, with a pinning test (the addition case); listed in section 8 for the merge digest | 7b's text |
 | the `[static n]` parameter's minimum-access contract (`int f(int n, int a[static n])` called with a null `a`: C17 6.7.6.3p7 asks that the argument give access to `n` elements) | the bound itself is kept (`Param.outerBound` records it, `static` included, and evaluates it on entry, with its side effects); only the caller's minimum-access obligation is not enforced: more defined than C17, an existing model choice. 7b records it beside the outer bound's evaluation, and its admission test checks the bound's side effects apart from the contract | 7b's text |
 | a `register` VLA (`register int a[n]; a[0] = 1;`, whose decay C17 6.3.2.1p3 makes undefined; the frontend keeps no `register` mark) | more defined than C17, not less: the decay is defined here. 7b records it in decision 72's form ("*More defined than C17 (6.3.2.1p3): forbids* a pass from treating the `register` spelling alone as making the decay undefined, for example deleting the path of `int f(int n) { register int a[n]; a[0] = 1; return a[0]; }`, which the model returns 1 on"), carried into section 8's list and the section 9 edit, and moves it out of *Excluded, wrong until the frontend is fixed* | 7b's text |
 
@@ -1327,9 +1327,8 @@ after a backward `goto` and a loop exit).
 Nothing this slice admits is less defined than C17, except the new
 routes into existing general entries: four (#574, #433, #783, #514)
 admitted by 7b (7c for `alloca`) by coordinator ruling, and, by the
-same ruling (confirmed), #719 and *Restrictions* 2, with *Restrictions*
-7 pending the coordinator's confirmation (section 11; 7b may not merge
-until it is confirmed or otherwise ruled); each named in its entry's reachability
+same ruling (confirmed), #719, *Restrictions* 2 (#905) and *Restrictions*
+7; each named in its entry's reachability
 text with a pinning test (section 3.4). The lines for the merge digest:
 
 * #574 (`c17-147`, indeterminate values): an indeterminate value in a
@@ -1348,12 +1347,12 @@ text with a pinning test (section 3.4). The lines for the merge digest:
   storage while a VLA (7b) or an `alloca` block (7c) lives, read after
   it dies; `c17-144`, the pointer object's own representation read
   after its pointee, a VLA or an `alloca` block, dies;
-* *Restrictions* 7 (foreign startup pointers, TRUST boundary), to be
-  confirmed by the coordinator (section 11): a VLA pointer addition,
+* *Restrictions* 7 (foreign startup pointers, TRUST boundary), on the
+  same conditions (confirmed by the coordinator): a VLA pointer addition,
   difference, compound assignment or increment on a pointer loaded
   from a foreign unit's startup data;
-* *Restrictions* 2 (an indeterminate pointer passed by value, `Passable`),
-  on the same conditions (confirmed by the coordinator): a pointer to a dead VLA (7b) or to an `alloca` block
+* *Restrictions* 2 (an indeterminate pointer passed by value, `Passable`;
+  fix issue #905), on the same conditions (confirmed by the coordinator): a pointer to a dead VLA (7b) or to an `alloca` block
   of a returned function (7c) passed to a function that ignores it;
 * #719 (`c17-149`, indeterminate copies), a fifth entry, on the same
   three conditions (confirmed by the coordinator): two `__builtin_memcpy` copies of one
@@ -1391,7 +1390,7 @@ The rest:
 * the cases of section 3.4 that are less defined are 7b's
   prerequisites, each fixed or refused before the lift (the bound-order
   and optional-`sizeof`-bound refusals among them), apart from the
-  general entries' routes above (six ruled; *Restrictions* 7 pending); the
+  general entries' routes above (seven ruled); the
   `register` VLA and the `[static n]` contract are more defined, costs
   recorded in 7b;
 * `alloca` is GNU: its baseline is GCC's manual, not C17. The model is
@@ -1528,9 +1527,7 @@ milestone 11 closes.
   read from a VLA element) stays for the coordinator's inventory check
   at 7b; ruling 13 settles their admission conditions, not the
   inventory.
-* ***Restrictions* 7** (section 3.4, foreign startup pointers under VLA
-  pointer operations): open; the plan treats it as *Restrictions* 2,
-  and the coordinator confirms or rules otherwise before 7b.
-* ***Restrictions* 2** and **#719** (section 3.4): settled (coordinator
-  ruling): under the four-entry ruling, on the same terms; 7b and 7c
-  each add a digest entry when they admit them.
+* ***Restrictions* 2** (#905), ***Restrictions* 7** and **#719**
+  (section 3.4): settled (coordinator rulings): under the four-entry
+  ruling, on the same terms; 7b and 7c each add a digest entry when
+  they admit them.
