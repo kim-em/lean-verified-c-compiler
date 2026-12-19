@@ -59,7 +59,7 @@ the cap" where that rounding would print the cap itself.
 Exit status: 0 if every cap holds; 1 if one fails; 3 if none fails and
 one is inconclusive; 2 for a usage or input error (a table that is not
 `codegen-baseline.sh`'s or whose `TOTAL` row is malformed or disagrees
-with its rows, a level that does not match, a level given twice, `--p0`
+with its rows, a `failed` row in a table whose run is given status 0, a level that does not match, a level given twice, `--p0`
 not given exactly once, no `--pr` or no `--base`, `--pr O0`, a `--base`
 level no `--pr` stands for).
 """
@@ -92,9 +92,9 @@ def nat(s, what):
 def read_table(path, level, status):
     """Rows `{file: (status, compileUnit_ns, wall_ns)}` of a table, checked."""
     try:
-        with open(path, encoding="utf-8", newline="") as fh:
+        with open(path, encoding="utf-8", errors="surrogateescape", newline="") as fh:
             text = fh.read()
-    except (OSError, UnicodeDecodeError) as e:
+    except OSError as e:
         raise InputError(f"{path}: cannot be read: {e}")
     lines = text.split("\n")
     if lines and lines[-1] == "":
@@ -131,6 +131,8 @@ def read_table(path, level, status):
             rows[name] = (st, None, None)
         else:
             raise InputError(f"{path}:{n}: unknown status {st!r}")
+    if status == 0 and any(v[0] == "failed" for v in rows.values()):
+        raise InputError(f"{path}: a failed row, but its run is given exit status 0 (codegen-baseline.sh exits 1 then)")
     oks = [v for v in rows.values() if v[0] == "ok"]
     if int(m.group(1)) != len(oks) or sums != [text[0], sum(v[1] for v in oks), sum(v[2] for v in oks)]:
         raise InputError(f"{path}: its TOTAL row does not agree with its rows (a truncated or edited table)")
@@ -220,6 +222,10 @@ def name_of(lvs):
 
 
 def main(argv):
+    # File names are bytes the producer took as they were: report them
+    # with their undecodable bytes escaped.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")
     ap = argparse.ArgumentParser(prog="compile_caps.py", description="The compile-time caps (docs/OPTIMISATIONS.md).")
     ap.add_argument("--p0", nargs=2, metavar=("FILE", "STATUS"), action="append", default=[])
     ap.add_argument("--pr", nargs=3, metavar=("LEVELS", "FILE", "STATUS"), action="append", default=[])

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Refs
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.Proof.Opt.ModelOnly
 import VerifiedCC.IR.Cfg.Lts
@@ -70,77 +71,10 @@ structure Pre (g : Cfg.Unit) : Prop where
   nodup : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup
   prog : ProgCommon g
 
-/-! ## References -/
+/-! ## References
 
-/-- A reference a unit's blocks make: a call, direct (`some f`) or
-indirect (`none`), with its signature; a symbol named; a slot named,
-with the function naming it. -/
-inductive RefKey where
-  | call (callee : Option SymRef) (sig : Sig)
-  | sym (g : SymRef)
-  | slot (fn : SymRef) (s : SlotId)
-  deriving DecidableEq, Repr
-
-/-- The references of an expression, its slots named by function `fn`. -/
-def exprRefs (fn : SymRef) : {t : Sty} → Expr t → List RefKey
-  | _, .temp _ => []
-  | _, .const _ => []
-  | _, .bin _ a b => exprRefs fn a ++ exprRefs fn b
-  | _, .shift _ a n => exprRefs fn a ++ exprRefs fn n
-  | _, .un _ a => exprRefs fn a
-  | _, .cmp _ a b => exprRefs fn a ++ exprRefs fn b
-  | _, .lnot a => exprRefs fn a
-  | _, .conv a => exprRefs fn a
-  | _, .sym g => [.sym g]
-  | _, .slot s => [.slot fn s]
-  | _, .null => []
-  | _, .fconst _ => []
-  | _, .fneg a => exprRefs fn a
-  | _, .fcmp _ a b => exprRefs fn a ++ exprRefs fn b
-  | _, .ftruth a => exprRefs fn a
-  | _, .itof a => exprRefs fn a
-  | _, .ftoi a => exprRefs fn a
-
-/-- The references of an instruction. -/
-def instrRefs (fn : SymRef) : Instr → List RefKey
-  | .set _ e => exprRefs fn e
-  | .load _ p _ _ => exprRefs fn p
-  | .store p v _ => exprRefs fn p ++ exprRefs fn v
-  | .init p v _ => exprRefs fn p ++ exprRefs fn v
-  | .ptrAdd _ p k _ _ => exprRefs fn p ++ exprRefs fn k
-  | .ptrCmp _ _ p q => exprRefs fn p ++ exprRefs fn q
-  | .ptrDiff _ p q _ => exprRefs fn p ++ exprRefs fn q
-  | .ptrToInt _ p => exprRefs fn p
-  | .intToPtr _ e => exprRefs fn e
-  | .ptrTruth _ p => exprRefs fn p
-  | .copy d s _ => exprRefs fn d ++ exprRefs fn s
-  | .call _ (.direct f) sig args => .call (some f) sig :: args.flatMap fun a => exprRefs fn a.2
-  | .call _ (.indirect p) sig args => .call none sig :: exprRefs fn p ++ args.flatMap fun a => exprRefs fn a.2
-  | .farith _ _ a b => exprRefs fn a ++ exprRefs fn b
-  | .fconv _ a => exprRefs fn a
-
-/-- The references of a block instruction: `alloc` and `free` name
-slots. -/
-def instRefs (fn : SymRef) : Inst → List RefKey
-  | .op i => instrRefs fn i
-  | .alloc ss => ss.map (.slot fn)
-  | .free ss => ss.map (.slot fn)
-
-/-- The references of an edge's arguments. -/
-def edgeRefs (fn : SymRef) (e : Edge) : List RefKey := e.args.flatMap fun a => exprRefs fn a.2
-
-/-- The references of a terminator: return values, branch conditions,
-edge arguments. -/
-def termRefs (fn : SymRef) : Term → List RefKey
-  | .jump e => edgeRefs fn e
-  | .branch c t f => exprRefs fn c ++ edgeRefs fn t ++ edgeRefs fn f
-  | .ret (some v) => exprRefs fn v.2
-  | .ret none => []
-  | .trap => []
-
-/-- The references of a function's blocks. -/
-def funcRefs (f : Func) : List RefKey :=
-  f.blocks.flatMap fun lb => lb.2.body.flatMap (instRefs f.name) ++ termRefs f.name lb.2.term
+The references of code (`RefKey`, `exprRefs`, `instRefs`, `termRefs`,
+`funcRefs`) are in `Compile/Opt/Refs.lean`, which the passes' code uses. -/
 
 /-- **The references a unit's blocks make.** -/
 def Refs (g : Cfg.Unit) (k : RefKey) : Prop := ∃ f ∈ g.funcs, k ∈ funcRefs f

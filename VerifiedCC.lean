@@ -99,6 +99,7 @@ import VerifiedCC.IR.Cfg.Ssa
 import VerifiedCC.Compile.Ssa
 import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Compile.Opt.Plan
+import VerifiedCC.Compile.Opt.Refs
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.Proof.Opt.ModelOnly
 import VerifiedCC.Proof.Opt.BSim

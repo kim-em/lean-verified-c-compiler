@@ -87,7 +87,8 @@ shipped before it.
   PR run standing for its level. `LEVELS` is one level or a
   comma-separated list of levels one run stands for: which levels share
   a pipeline is the caller's to say. It checks that each table's `TOTAL`
-  row names one of its levels and agrees with its rows, and exits 0 if
+  row names one of its levels and agrees with its rows, and that no
+table with a `failed` row is given exit status 0, and exits 0 if
   every cap holds, 1 if one fails, 3 if none fails and one is
   inconclusive, and 2 on an input error.
 * **`Mx` passes**: the contract of an `Mx` pass (OPT.md section 2.5,

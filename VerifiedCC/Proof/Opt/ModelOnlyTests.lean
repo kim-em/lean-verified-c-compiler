@@ -10,9 +10,11 @@ import VerifiedCC.Proof.Opt.ModelOnly
 `Proof/Opt/ModelOnly.lean`. Each case of the genuine list is genuine (its
 C17 clause beside it), and the cases it leaves out are not: the same
 operator on an indeterminate or partly indeterminate operand, a signed
-left shift of a negative value by an in-range count, signed
+left shift of a negative value or into the sign bit by an in-range
+count, signed
 `INT_MIN % -1`, and a floating-to-integer conversion of a NaN. On a
-state: an instruction whose operand has a genuine failure is genuine,
+state: each listed reason is genuine through an instruction; an
+instruction whose operand has a genuine failure is genuine,
 has a step into undefined behaviour and steps only there; the same
 instruction on an indeterminate temporary is model-only; a branch is
 genuine through its condition or its taken edge only; and call and jump
@@ -100,6 +102,19 @@ theorem neg_shl_not : ¬ ExprUB X ρ (.shift .shl (i32 (-1)) (i32 1)) := by
   | shiftL ha => cases ha
   | shiftR hb => cases hb
 
+/-- A signed left shift into the sign bit by an in-range count,
+`1 << 31`: undefined in C17 (6.5.7p4), defined by GCC (c17-137), so not
+listed. -/
+theorem shl_31_not : ¬ ExprUB X ρ (.shift .shl (i32 1) (i32 31)) := by
+  intro hu
+  cases hu with
+  | shift ha hb _ _ hn =>
+    simp only [Expr.eval, i32, constVal, Option.some.injEq, C.Val.int.injEq] at hb
+    subst hb
+    revert hn; decide
+  | shiftL ha => cases ha
+  | shiftR hb => cases hb
+
 /-- Signed `INT_MIN % -1`: undefined in C11 and C17, not in C99's words. -/
 theorem rem_overflow_not : ¬ ExprUB X ρ (.bin .rem (i32 (-2147483648)) (i32 (-1))) := by
   intro hu
@@ -111,8 +126,10 @@ theorem rem_overflow_not : ¬ ExprUB X ρ (.bin .rem (i32 (-2147483648)) (i32 (-
   | binL ha => cases ha
   | binR hb => cases hb
 
-/-- A NaN converted to an integer: undefined in the shipped profile
-(6.3.1.4p1), but left out of the list by choice. -/
+/-- A NaN converted to an integer: it has no integral part, so C17
+6.3.1.4p1 gives it no value and it is undefined by omission (clause
+4p2); the shipped profile takes ordinary C, not Annex F
+(docs/PROFILE.md). Left out of the list by choice. -/
 theorem ftoi_nan_not : ¬ ExprUB X ρ (.ftoi (w := .b32) (s := true) (.fconst (f := .f64) 0x7ff8000000000000)) := by
   intro hu
   cases hu with
@@ -136,6 +153,29 @@ example (E : C.EnvSpec) (log : List C.Event) (s' : State × List C.Event) (l : O
 example (E : C.EnvSpec) (log : List C.Event) :
     (Cfg.lts gs E).step (.run [.op (.set tx (.bin .div (i32 1) (i32 0)))] .trap a stk m, log) none (.wrong, log) :=
   ⟨.opUB rfl fun ⟨_, _, h⟩ => instrStep_none ⟨_, List.mem_singleton_self _, div_zero _ _⟩ h, by simp⟩
+
+/-- Each listed reason, through `Genuine` on an instruction: overflow of
+`+` and `*`, `INT_MIN / -1`, `%` by zero, `-INT_MIN`, a count out of
+range. -/
+example : Genuine gs (.run [.op (.set tx (.bin .add (i32 2147483647) (i32 1)))] .trap a stk m) :=
+  ⟨_, List.mem_singleton_self _, .bin rfl rfl (by decide) (by decide) (.add (by decide))⟩
+example : Genuine gs (.run [.op (.set tx (.bin .mul (i32 65536) (i32 65536)))] .trap a stk m) :=
+  ⟨_, List.mem_singleton_self _, .bin rfl rfl (by decide) (by decide) (.mul (by decide))⟩
+example : Genuine gs (.run [.op (.set tx (.bin .div (i32 (-2147483648)) (i32 (-1))))] .trap a stk m) :=
+  ⟨_, List.mem_singleton_self _, .bin rfl rfl (by decide) (by decide) (.divOvf (by decide) (by decide))⟩
+example : Genuine gs (.run [.op (.set tx (.bin .rem (i32 1) (i32 0)))] .trap a stk m) :=
+  ⟨_, List.mem_singleton_self _, .bin rfl rfl (by decide) (by decide) .remZero⟩
+example : Genuine gs (.run [.op (.set tx (.un .neg (i32 (-2147483648))))] .trap a stk m) :=
+  ⟨_, List.mem_singleton_self _, .neg rfl (by decide) (by decide)⟩
+example : Genuine gs (.run [.op (.set tx (.shift .shl (i32 1) (i32 32)))] .trap a stk m) :=
+  ⟨_, List.mem_singleton_self _, .shift rfl rfl (by decide) (by decide) (by decide)⟩
+
+/-- And `x := 1 << 31` is not genuine. -/
+example (log : List C.Event) : ModelOnly gs (.run [.op (.set tx (.shift .shl (i32 1) (i32 31)))] .trap a stk m, log) := by
+  rintro ⟨e, he, hu⟩
+  simp only [instrOps, List.mem_singleton] at he
+  subst he
+  exact shl_31_not _ _ hu
 
 /-- `y := x / 0` with `x` indeterminate is model-only. -/
 theorem indet_div_modelOnly (log : List C.Event) (h : a.temps ⟨_, tx⟩ = .undef) :

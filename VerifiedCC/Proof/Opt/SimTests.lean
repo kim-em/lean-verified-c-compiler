@@ -20,7 +20,10 @@ states whose temporaries differ only outside the correspondence's live
 set, and not two with different memories; a pending external call's
 frames are related and agree on its return's shape. An eventful failing
 step is an escape only unmarked, and an environment violation reached
-by an event matches itself exactly.
+by an event matches itself exactly, and is a genuine escape for a
+target that terminates; a target resource fault needs no source fault;
+and a suspended frame's differing live temporary is related once both
+destinations receive the value.
 -/
 
 namespace VerifiedCC.Proof.Opt.SimTests
@@ -136,6 +139,53 @@ def simEnvId : Opt.MxBSim envL envL where
 
 example : Opt.Refines (fun _ => True) envL false envL false := simEnvId.refines_all (i := 0) rfl _
 
+/-- A target that emits the event and terminates (`tgtV`) against `envL`,
+with every source state marked: the environment violation after the
+event is a genuine escape. -/
+def simEnvEscape : Opt.BSim (fun _ => True) tgtV envL where
+  R _ t s := t = false ∧ s = false
+  final h hf := by obtain ⟨rfl, -⟩ := h; cases hf
+  ub _ h := h.elim
+  envBad h he := by obtain ⟨rfl, -⟩ := h; cases he
+  trap _ h := h.elim
+  progress h _ _ _ := by
+    obtain ⟨rfl, -⟩ := h
+    exact .inr (.inr (.inr (.inr ⟨some (), true, rfl, rfl, rfl⟩)))
+  step h hs := by
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨-, rfl, rfl⟩ := hs
+    exact .inr (.inl (.inr ⟨true, .step (l := some ()) ⟨rfl, rfl, rfl⟩ (.refl true), rfl⟩))
+
+example : Opt.Refines (fun _ => True) tgtV false envL false := simEnvEscape.refines (i := 0) ⟨rfl, rfl⟩
+
+/-! ### A target resource fault
+
+`tgtF` emits the event, then faults (a stack probe's); `srcF` emits it,
+then terminates. The `Opt.MxBSim` takes the fault without a source
+fault, as the refinement permits. -/
+
+def tgtF : LTS Bool _root_.Unit :=
+  { step := fun s l s' => s = false ∧ l = some () ∧ s' = true, final := fun _ => False, ub := fun _ => False,
+    fault := fun s => s = true }
+def srcF : LTS Bool _root_.Unit :=
+  { step := fun s l s' => s = false ∧ l = some () ∧ s' = true, final := fun s => s = true, ub := fun _ => False }
+
+def simFault : Opt.MxBSim tgtF srcF where
+  R _ t s := t = s
+  final _ h := h.elim
+  ub _ h := h.elim
+  envBad _ h := h.elim
+  trap _ h := h.elim
+  progress {_ t _} _ _ _ _ := by
+    cases t with
+    | false => exact .inr (.inr (.inr ⟨some (), true, rfl, rfl, rfl⟩))
+    | true => exact .inr (.inl rfl)
+  step {_ t _ l t'} h hs := by
+    subst h
+    exact ⟨0, t', rfl, .inl (by simpa using Plus.step (L := srcF) hs (.refl t'))⟩
+
+example : Opt.Refines (fun _ => True) tgtF false srcF false := simFault.refines_all (i := 0) rfl _
+
 /-! ## `TEq` -/
 
 open VerifiedCC.IR VerifiedCC.IR.Cfg
@@ -176,6 +226,28 @@ example (dst : ATemp) : Opt.StkRel onlyZero [.internal (some dst) [] .trap (a₁
   subst hx
   simp only [Act.setDst, a₁, Temps.set]
   split <;> simp_all
+
+/-- A suspended call whose live temporary 0 differs before the return:
+both frames install the returned value into temporary 0, so the
+continuations relate. With the output's result going to temporary 1
+instead, the difference survives and the frames are not related. -/
+def a₀ : Act := { a with temps := a.temps.set ⟨.cint, ⟨0⟩⟩ (.int 7) }
+
+def t0 : ATemp := ⟨.cint, ⟨0⟩⟩
+
+example : Opt.StkRel onlyZero [.internal (some t0) [] .trap (a₀ a)] [.internal (some t0) [] .trap a] := by
+  refine .cons (.internal fun v => ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl⟩, fun x hx => ?_⟩) .nil
+  subst hx
+  simp [Act.setDst, Temps.set, t0]
+
+example : ¬ Opt.StkRel onlyZero [.internal (some ⟨.cint, ⟨1⟩⟩) [] .trap (a₀ a)] [.internal (some t0) [] .trap a] := by
+  intro h
+  cases h with
+  | cons hf _ =>
+    cases hf with
+    | internal hs =>
+      have := (hs (.int 8)).temps t0 rfl
+      simp [Act.setDst, Temps.set, a₀, t0] at this
 
 /-- A suspended external call of result type `int`, whose caller has
 temporary 1 changed: related, and its return's shape rule agrees. -/

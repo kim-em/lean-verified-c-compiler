@@ -178,6 +178,28 @@ try:
     rc, out = case(1300, 1300, 1270, 1270, base_status="1")
     check("per pass inconclusive, all passes failing: fails, exit 1", rc == 1
           and "per-pass cap: inconclusive" in out and "all-passes cap: fails" in out, (rc, out))
+    # A file ok in P_0 and absent from the other runs: unpaired.
+    p0 = table("O0", rows(1000, 1000) + [("tests/c.c", 100)])
+    rc, out = run("--p0", p0, "0", "--pr", "O1", table("O1", rows(1100, 1100)), "0",
+                  "--base", "O1", table("O1", rows(1070, 1070)), "0")
+    check("a file absent from some runs: that set inconclusive", rc == 3
+          and "per pass at O1 tests: wall_ns" in out and "ok in one run but not in all (first tests/c.c)" in out, (rc, out))
+    # A net saving: the PR at 900 against a base and P_0 at 1000.
+    rc, out = case(900, 900, 1000, 1000)
+    check("a net saving is negative and holds", rc == 0 and "per pass at O1 tests: wall_ns -10.000 %" in out
+          and "all passes at O1 tests: wall_ns -10.000 %" in out, (rc, out))
+    # A file name that is not UTF-8: read as the producer wrote it, and
+    # reported with its byte escaped.
+    path = os.path.join(work, "latin1.tsv")
+    with open(path, "wb") as fh:
+        fh.write(b"file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\n"
+                 b"gen/x.c\tok\t100\t5\t1000\ntests/b.c\tok\t100\t5\t1000\ntests/caf\xe9.c\tok\t100\t5\t10\n"
+                 b"TOTAL(3 ok)\tO1\t300\t15\t2010\n")
+    p0 = table("O0", [("tests/b.c", 1000), ("gen/x.c", 1000)])
+    base = table("O1", [("tests/b.c", 1000), ("gen/x.c", 1000)])
+    rc, out = run("--p0", p0, "0", "--pr", "O1", path, "0", "--base", "O1", base, "0")
+    check("a file name that is not UTF-8 is read, and reported escaped", rc == 3
+          and "(first tests/caf\\udce9.c)" in out, (rc, out))
     # Input errors.
     good_pr, good_base = table("O1", rows(1100, 1100)), table("O1", rows(1070, 1070))
     rc, out = run("--p0", P0, "0", "--pr", "O1", good_pr, "0", "--base", "Os", good_base, "0")
@@ -219,6 +241,20 @@ try:
     off_total = table("O1", rows(1100, 1100), total="TOTAL(3 ok)\tO1\t300\t1\t1")
     rc, out = run("--p0", P0, "0", "--pr", "O1", off_total, "0", "--base", "O1", good_base, "0")
     check("a TOTAL row that disagrees with the rows: exit 2", rc == 2 and "does not agree" in out, (rc, out))
+    count_off = table("O1", rows(1100, 1100), total=f"TOTAL(3 ok)\tO1\t400\t1100\t2200")
+    rc, out = run("--p0", P0, "0", "--pr", "O1", count_off, "0", "--base", "O1", good_base, "0")
+    check("a TOTAL row with the right sums and a wrong count: exit 2", rc == 2 and "does not agree" in out, (rc, out))
+    sum_off = table("O1", rows(1100, 1100), total=f"TOTAL(4 ok)\tO1\t400\t1100\t2201")
+    rc, out = run("--p0", P0, "0", "--pr", "O1", sum_off, "0", "--base", "O1", good_base, "0")
+    check("a TOTAL row with the right count and a wrong sum: exit 2", rc == 2 and "does not agree" in out, (rc, out))
+    good_tot = table("O1", rows(1100, 1100), total=f"TOTAL(4 ok)\tO1\t400\t1100\t2200")
+    rc, out = run("--p0", P0, "0", "--pr", "O1", good_tot, "0", "--base", "O1", good_base, "0")
+    check("the same TOTAL row with the right figures is accepted", rc == 0, (rc, out))
+    failed = table("O1", rows(1100, 1100) + [("gen/bad.c", "failed")])
+    rc, out = run("--p0", P0, "0", "--pr", "O1", failed, "0", "--base", "O1", good_base, "0")
+    check("a failed row from a run given status 0: exit 2", rc == 2 and "a failed row" in out, (rc, out))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", failed, "1", "--base", "O1", good_base, "0")
+    check("the same table given status 1: inconclusive", rc == 3, (rc, out))
     rc, out = run("--p0", P0, "x", "--pr", "O1", good_pr, "0", "--base", "O1", good_base, "0")
     check("a status that is not a number: exit 2", rc == 2, (rc, out))
     rc, out = run("--p0", P0)

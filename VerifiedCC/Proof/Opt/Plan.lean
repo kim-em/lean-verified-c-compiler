@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Opt.Plan
+import VerifiedCC.Proof.Opt.Pass
 
 /-!
 # The witness plan keeps the imports

@@ -15,7 +15,10 @@ defines. A candidate that replaces the designated call fails the check;
 one that drops only the other call passes it, and so does one that
 keeps the body. Across two functions calling `puts`, the call is
 designated in the first only, and the second's terminator naming its
-address is designated on its own.
+address is designated on its own. An object definition and an
+internal-linkage function of the same spelling as an external reference
+are not foreign. The test pass commits where no designated reference is
+lost and falls back where one would be.
 -/
 
 namespace VerifiedCC.Proof.Opt.PlanTests
@@ -107,6 +110,28 @@ def plan₁ : Std.HashSet Witness := (UnitCtx.ofUnit g₁).plan
 #guard !keepsPlan plan₁ (fnWith "second" [callTo "puts"] retPuts) (fnWith "second" [callTo "puts"] (.ret none))
 #guard !keepsPlan plan₁ (fnWith "first" [callTo "puts"] (.ret none)) (fnWith "first" [nop] (.ret none))
 
+/-! ### Objects and linkage
+
+`g₂` defines the object `data` and declares `ext`, and defines an
+internal-linkage `h`; `main` names both objects' addresses and calls
+the internal `h` and the external `h` of the same spelling. Only `ext`'s
+address and the external `h`'s call are foreign. -/
+
+def obj (name : String) (init : Option (Array LeanCFrontend.Ast.DataItem)) : Lc.Global :=
+  { name := { name }, size := 4, align := 4, readOnly := false, init }
+
+def hInt : SymRef := { name := "h", internal := true }
+
+def mainF₂ : Func :=
+  fnWith "main" [addrOf "data", addrOf "ext", .op (.call none (.direct hInt) sigV []), callTo "h"] (.ret none)
+
+def g₂ : Cfg.Unit :=
+  { target := "x86_64", globals := [obj "data" (some #[.zeros 4]), obj "ext" none], decls := [],
+    funcs := [mainF₂, { fnWith "h" [] (.ret none) with name := hInt }] }
+
+#guard planOf g₂ ==
+    [⟨{ name := "ext" }, false, { name := "main" }, 0, 1⟩, ⟨{ name := "h" }, true, { name := "main" }, 0, 3⟩]
+
 /-! ## A pass that checks its candidates against the plan
 
 `emptying` empties every block's body, and commits that candidate only
@@ -167,5 +192,15 @@ theorem emptying_imports : ∀ g k, Opt.Foreign g k → Opt.Foreign (emptying.un
 
 /- On `g₀` it falls back on `main`, and empties nothing there. -/
 #guard (emptying.func g₀ (mainF body₀)).blocks.map (·.2.body.length) == [4]
+
+/- On a unit whose `main` holds no designated reference beside one that
+does, it commits the first and falls back on the second: one change,
+one fallback (`Pass.apply`'s counts `(changed, noChange, fallback)`). -/
+def g₃ : Cfg.Unit :=
+  { target := "x86_64", globals := [], decls := [],
+    funcs := [fnWith "quiet" [nop] (.ret none), fnWith "loud" [callTo "puts"] (.ret none)] }
+
+#guard (emptying.apply g₃).2 == ("emptying", 1, 0, 1)
+#guard ((emptying.apply g₃).1.funcs.map fun f => f.blocks.map (·.2.body.length)) == [[0], [1]]
 
 end VerifiedCC.Proof.Opt.PlanTests

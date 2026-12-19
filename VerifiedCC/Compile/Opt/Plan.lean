@@ -2,7 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Refs
 
 /-!
 # The witness plan of the kept imports
@@ -28,7 +29,8 @@ sites (`funcWitnesses`), and a witness holds in a function when it is
 one of them (`Witness.holds`). `Cfg.Ok` gives each block its own label,
 so the site is the block's.
 
-**Cost.** Each pass over the unit is linear in its size, up to the
+**Cost.** Each pass over the unit is linear in its size, its loops
+in constant stack (`bodyWitnesses` compiles to `bodyWitnessesTR`), up to the
 hash sets' expected constant time: `planOf` enumerates every function's
 sites once, with the unit's definitions as a set, and keeps the first
 witness of each key with a set of the keys seen; `keepsPlan` enumerates
@@ -54,6 +56,24 @@ def siteWitnesses (fn : SymRef) (l : Label) (i : Nat) (ks : List RefKey) : List 
 def bodyWitnesses (fn : SymRef) (l : Label) : Nat → List Inst → List Witness
   | _, [] => []
   | i, x :: xs => siteWitnesses fn l i (instRefs fn x) ++ bodyWitnesses fn l (i + 1) xs
+
+/-- `bodyWitnesses` by a loop (`bodyWitnesses_eq`, the compiled form):
+the witnesses so far in reverse. -/
+def bodyWitnessesTR.go (fn : SymRef) (l : Label) : Nat → List Inst → List Witness → List Witness
+  | _, [], acc => acc.reverse
+  | i, x :: xs, acc => go fn l (i + 1) xs ((siteWitnesses fn l i (instRefs fn x)).reverse ++ acc)
+
+def bodyWitnessesTR (fn : SymRef) (l : Label) (i : Nat) (xs : List Inst) : List Witness :=
+  bodyWitnessesTR.go fn l i xs []
+
+theorem bodyWitnessesTR.go_eq (fn : SymRef) (l : Label) :
+    ∀ (i : Nat) (xs : List Inst) (acc : List Witness), go fn l i xs acc = acc.reverse ++ bodyWitnesses fn l i xs
+  | _, [], acc => by simp [go, bodyWitnesses]
+  | i, x :: xs, acc => by simp [go, bodyWitnesses, go_eq fn l (i + 1) xs]
+
+@[csimp] theorem bodyWitnesses_eq : @bodyWitnesses = @bodyWitnessesTR := by
+  funext fn l i xs
+  simp [bodyWitnessesTR, bodyWitnessesTR.go_eq]
 
 /-- The witnesses of a block: its body's, then its terminator's at the
 body's length. -/

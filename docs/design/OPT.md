@@ -403,16 +403,21 @@ a running state whose next instruction or terminator evaluates an
 operand (for a branch, its condition and then the taken edge's
 arguments) in one of the listed undefined cases of an integer operator,
 each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
-semantics' operators cannot widen it, on determinate integer operands
-within their types' ranges (the operator's type, which lowering makes
-C's computation type after the promotions): signed
+semantics' operators' undefined cases does not change the reasons (a
+change to operand evaluation or reachability can still change which
+states are genuine, a newly defined inner operand exposing an outer
+listed case, and re-proves as a semantics fix), on determinate integer
+operands within their types' ranges (for operators lowered from C, C's
+computation type after the promotions): signed
 overflow of `+`, `-`, `*`, unary `-` and of `INT_MIN / -1` (C17 6.5p5),
 `/` or `%` by zero (6.5.5p5), and a shift count out of range (6.5.7p3),
 each undefined in C99, C11 and C17 alike, so judged without the
 edition. Every other failure is model-only, deliberately: signed
 `INT_MIN % -1` (no clause in C99's 6.5.5p6), `ftoi` out of range
 (undefined in the shipped profile, docs/PROFILE.md, and left out only as
-a conservative choice of the list), every failure on an indeterminate operand
+a conservative choice of the list), every failure an indeterminate
+operand causes (an independent listed failure beside one, `x + (1 / 0)`,
+stays genuine)
 (`c17-147`, the C99-only `c17-127`, and the lost fragments of `c17-143`,
 `c17-144`, `c17-146`), restriction 2's passing or returning of an
 indeterminate value or a dangling pointer, every memory, pointer and
@@ -421,10 +426,12 @@ call failure for another reason, and placement failures (`allocUB`,
 state every step enters undefined behaviour. The list is the only place
 a pass may assume the absence of undefined behaviour (an escape through
 any other failure of the source is not permitted). A C99 unit reaching
-`c17-127`'s failure reaches a model-only failure, so falsifies the
-premise below until #267's widening defines that transition or an
-exclusion takes those executions out of the covered domain; the
-classification is unchanged either way. Widening the list is a change of that module, each
+`c17-127`'s failure reaches a model-only failure, so falsifies
+`NoModelOnly`, the premise of `Opt.run_refines`' `Opt.Refines` conjunct
+(each pass's `correct` and the schedule's unconditional `Sem.Refines`
+conjunct still hold of it), until #267's widening defines that
+transition or an exclusion takes those executions out of the covered
+domain; the classification is unchanged either way. Widening the list is a change of that module, each
 entry with its C17 (and C99) citation and a test that the case is
 undefined there (`ModelOnlyTests.lean`, which also shows the same
 operators on an indeterminate operand are not genuine); widening it
@@ -850,12 +857,15 @@ relates suspended frames by requiring their activations related again
 for every value installed in the two destinations; its lemmas are the
 agreement of final, failing and trapped states, the stack checks of the
 environment's steps, and reflexivity under the identity correspondence.
-`TEq` keeps memory equal. A relation that lets unshared memory differ
-must keep every observation of it equal: the top-level and C
-external-call contracts' shared view (`Mem.sharedView`, through
-`Cfg.ContractOK`) and inline assembly's precondition's `Mem.envView`,
-and separately it must match the callees' and the environment's steps on
-the differing memories.
+`TEq` keeps memory equal. In `Cfg` a contract sees memory only as the
+top-level caller's, on an empty stack, at the shared view
+(`Cfg.ContractOK`, `Mem.sharedView`); with a call pending `Cfg` checks
+no library contract. The library's clauses (`C.ExtPreOK`,
+`C.ContractOK`, at the shared view) and inline assembly's precondition
+(`Mem.envView`) are C-level observations, related to `Cfg` by the
+chain's other links. A relation that lets unshared memory differ must
+keep the top-level contract's shared view equal and, separately, match
+the callees' and the environment's steps on the differing memories.
 
 **SSA facts.** Passes that rely on single definitions and dominance use
 SSA of the non-floating temporaries (`Cfg.SsaInt`), which M2 proves of
@@ -904,7 +914,9 @@ admissible `FlatLayout` and initial flat memory on both sides, including
 the layout the emission of the actual mixed-level output derives (F4: no `SilentBad`
 escape)
 (below the bridge every failure, including an access to a reserved frame
-byte or undefined behaviour from integer division, is matched, not exploited), and the unit's
+byte or undefined behaviour from integer division, is matched, not exploited,
+a target resource fault aside, which the refinement permits after any
+source trace), and the unit's
 headers kept: the target, the globals with their initialisers (the symbol
 order derives from globals, declarations and functions), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission

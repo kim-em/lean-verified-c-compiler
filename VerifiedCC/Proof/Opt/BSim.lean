@@ -52,14 +52,16 @@ def BadAfter (S : LTS σ ε) (MO : σ → Prop) (s : σ) (tr : List ε) : Prop :
 /-- **A backward simulation with genuine escapes** (`Sem.BSim`'s shape). -/
 structure BSim (MO : σ → Prop) (T : LTS τ ε) (S : LTS σ ε) where
   R : Nat → τ → σ → Prop
-  /-- Target termination is matched by source termination. -/
+  /-- Target termination is matched by source termination, or the source
+  silently fails genuinely. -/
   final : ∀ {i t s}, R i t s → T.final t → BadAfter S MO s [] ∨ ∃ s', Star S s [] s' ∧ S.final s'
   /-- The target reaches undefined behaviour only if the source silently
   does (an exact match), or silently breaks the environment's contract. -/
   ub : ∀ {i t s}, R i t s → T.ub t → SilentBad S s
   /-- A target environment violation needs a genuine source failure. -/
   envBad : ∀ {i t s}, R i t s → T.envBad t → BadAfter S MO s []
-  /-- A target trap is matched by a source trap. -/
+  /-- A target trap is matched by a source trap, or the source silently
+  fails genuinely. -/
   trap : ∀ {i t s}, R i t s → T.trap t → BadAfter S MO s [] ∨ ∃ s', Star S s [] s' ∧ S.trap s'
   /-- The target gets stuck only if the source genuinely fails, or
   silently gets stuck too (asked only where the target is neither final,

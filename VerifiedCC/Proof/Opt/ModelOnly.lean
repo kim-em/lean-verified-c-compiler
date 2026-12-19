@@ -25,8 +25,12 @@ for a branch its condition and then the taken edge's arguments only),
 that is in one of the listed undefined cases of an integer operator
 (`ExprUB`, `BinUB`), on operands that are determinate integers within
 their type's range. Each case is stated by its reason, not as "the
-operator has no result", so a change to the C semantics' operators
-cannot widen it:
+operator has no result", so a change to the C semantics' operators'
+undefined cases does not change the reasons. Which states are genuine
+still follows operand evaluation and reachability: a change that newly
+defines an inner operand (GCC's signed left shift of a negative value,
+say, in `1 / ((-1 << 1) + 2)`) can expose an outer listed case, and is
+re-proved as a semantics fix that changes a listed transition (below):
 
 * signed `+`, `-`, `*` and unary `-` that overflow, and signed `/` of
   the most negative value by -1 (C17 6.5p5);
@@ -41,9 +45,13 @@ one the C semantics' operator refuses (`BinUB.intArith_none`,
 `Expr.eval` applies unchanged. The C clauses are about the operator's
 type after the usual promotions and conversions (6.3.1.1p2, 6.3.1.8p1;
 for a shift, each operand's own promoted type and the left one's width,
-6.5.7p3); a `Cfg` operator's type is that type, since lowering
-(`Compile/Lower.lean`, `arithExpr`) builds each operator at the C
-computation type, its operands converted first. A hand-built `Cfg`
+6.5.7p3); a `Cfg` operator lowered from a C operator has that type,
+since lowering (`Compile/Lower.lean`, `arithExpr`) builds it at the C
+computation type, its operands converted first. Lowering also
+synthesizes signed 64-bit operators of its own (the negated offset of
+`p - i`, the counters of a zero-initialisation); their listed cases
+would need a displacement or count of `2 ^ 63`, beyond every object's
+bound, so no source execution reaches them. A hand-built `Cfg`
 expression at a narrower type (a `.b8` shift of 1 by 8) is genuine by
 this list though no C expression lowers to it: the list classifies
 `Cfg` transitions, and that one is undefined in the IR as written.
@@ -62,19 +70,24 @@ operators.
   float→integer conversion*), and left out only as a conservative
   choice of the list, which no pass needs yet; adding it is a widening
   (below);
-* every failure on an indeterminate operand (`undef`, `mixed`), whatever
-  the operator: `c17-147`, the C99-only `c17-127` and the lost
+* every failure an indeterminate operand (`undef`, `mixed`) causes,
+  whatever the operator (an independent listed failure beside one,
+  `x + (1 / 0)` with `x` indeterminate, stays genuine): `c17-147`, the C99-only `c17-127` and the lost
   fragments of `c17-143`, `c17-144` and `c17-146` (docs/C-SEMANTICS.md)
   are model-only failures of this kind. A C99 unit that reaches
   `c17-127`'s failure (`unsigned char x; return x + 1;`, an unspecified
   value in C99) reaches a model-only failure, so it falsifies
-  `NoModelOnly` and is outside the passes' theorems until the
-  widening defines that transition or excludes those executions from
-  the covered domain; the classification is unchanged either way;
-* passing or returning an indeterminate value or a dangling pointer
-  (`Step.callUB`, `retIndetUB`, `retOutUB`: restriction 2 of
-  docs/C-SEMANTICS.md, *Restrictions of the supported domain*, less
-  defined than C17);
+  `NoModelOnly`, the premise of `Opt.run_refines`' `Opt.Refines`
+  conjunct (each pass's `correct` and the schedule's unconditional
+  `Sem.Refines` conjunct still hold of it), until the widening defines
+  that transition or excludes those executions from the covered domain;
+  the classification is unchanged either way;
+* passing or returning an indeterminate value (`Step.callUB`,
+  `retIndetUB`), and at the ABI boundary a dangling pointer
+  (`retOutUB`, `callUB` through the conversion's `LivePtr`):
+  restriction 2 of docs/C-SEMANTICS.md, *Restrictions of the supported
+  domain*, less defined than C17 (`Cfg`'s internal return checks only
+  that the value is not indeterminate);
 * every memory access, pointer operation and call that fails for a
   reason other than an operand above, and slots or parameters that cannot be placed
   (`allocUB`, `callInUB`; restriction 1).
