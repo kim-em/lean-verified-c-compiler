@@ -57,7 +57,7 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   returned value of the function's result type. Linearisation keeps the instructions and
   returns of an `Lc.Ok` unit, whose `Stmt.check` asks the last two, so
   totality owes `progExtra` from `Lc.Ok` and the lowering's slot sizes
-  and alignments (each local's alignment positive and dividing 16, from
+  and alignments (each parameter's and local's alignment positive and dividing 16, from
   `Typed`: `Proof.Lower.var_facts`, `CStep.localAlign_ok`; a slot of the
   right size with alignment 32 fails, PipelineTests.lean), and
   `ShapeExtra` from the lowering (`Main.total_of_passes`); SSA

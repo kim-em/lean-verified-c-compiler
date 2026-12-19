@@ -1247,11 +1247,14 @@ foreign function with one. Rejecting an image that fails it is sound,
 since the theorems assume it, but it can refuse a defined program:
 an image failing it need not show incompatible declarations (C17
 6.2.7p2, 6.7.5p7). The section rules, an object in a foreign piece
-that is not `.text` and a function in a foreign `.text` piece, are the
-model's restriction: C17 prescribes no ELF section, so a correctly
-declared and aligned foreign `const int` that a custom linker script
+that is not `.text` and a function outside a foreign `.text` piece,
+are the model's restriction: C17 prescribes no ELF section, so a correctly
+declared and aligned foreign `const int` of `F.objs` that a custom linker script
 places in readable `.text` is refused although the program is defined
-(as docs/TRUST.md says of the loader premise). `declsFit` is decidable too. OpenTests `decls_fit`,
+(as docs/TRUST.md says of the loader premise). The section rule for an
+object is clause (a)'s, so it covers the objects of `F.objs`; one only
+in `F.objAligns` has its alignment checked, clause (d), not its piece.
+`declsFit` is decidable too. OpenTests `decls_fit`,
 `decls_misaligned`, `decls_too_large`, `decls_in_text`,
 `decls_func_symbol`, `decls_overlap`, `decls_extern_not_text`,
 `decls_ext_not_text`.
@@ -1270,7 +1273,9 @@ allocations out of our image. Which bytes the environment may change
 without listing the change is a separate rule (`Open.Scribble`): its
 private bytes (`Open.Private`, a predicate of each byte: outside the
 `.text` hull, the guard and the stack, the visible ranges and its live
-allocations), and the free stack and a pending call's argument window.
+allocations, and below `2 ^ 47`), and the free stack and a pending
+call's argument window, whose bytes stay mapped or unmapped as they
+were.
 An undeclared foreign object's byte is private only where that
 predicate holds of it: not inside the `.text` hull (a `.rodata` piece
 the hull covers), nor where a unit's name for the same storage makes it

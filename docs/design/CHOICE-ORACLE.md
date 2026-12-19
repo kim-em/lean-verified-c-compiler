@@ -917,11 +917,12 @@ a defined C99 behaviour.
   docs/C-SEMANTICS.md's `c17-143`, #514, a detached copy's byte lost
   when its pointee dies, and
 `c17-144`, a pointer object's own byte read once its pointee is dead
-and a `__builtin_memcpy` copy of it made then. A pointer loaded from a
-pointer object whose bytes C2 restores is still rebuilt from the
-candidates (`Mem.Decode.ptrInts`), so preserving that loaded pointer's
-value, its provenance included, is a separate completion condition of
-#514. C2 must
+and a `__builtin_memcpy` copy of it made then. A pointer object whose
+bytes are not one pointer's fragments, as `p = a + 1` whose unchanged
+high byte was copied in from a pointer to a now-dead local, is decoded
+from the candidates (`Mem.Decode.ptrInts`, not `Mem.Decode.ptrWhole`),
+so preserving the value of the pointer it still represents, its
+provenance included, is a separate completion condition of #514. C2 must
   give the same byte on the environment-boundary paths as well as the
   character and wider integer loads, with one byte-agreement rule for the normal, the
   violation and the resource-failure paths alike: `Mem.ReadOK`'s

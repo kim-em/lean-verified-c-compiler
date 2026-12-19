@@ -455,9 +455,10 @@ would fit:
   double` global object, or declares and uses one (only its address,
   say, which C17 6.5.3.2 allows), fails the link premise
   (`C.Linked.WF.objTypes` and `defTypes`, which ask it of the linked
-  global objects only), as x86-64 Linux's x87 one does; a `long double`
-  local is outside the compiler's intake instead (`Slice`, which refuses
-  the type). A statement instantiated at
+  global objects only, a block-scope `static` included, which the
+  frontend makes a global), as x86-64 Linux's x87 one does; a `long
+  double` automatic local is outside the compiler's intake instead
+  (`Slice`, which refuses the type). A statement instantiated at
   `Target.aarch64_linux` is not a claim of AArch64 conformance of the
   source semantics;
 - the acceptance predicates: `Slice` (sizes from
@@ -2655,7 +2656,8 @@ executables*) passes the linked-image check when the reader
     rules give that address; PR 21's tenth review), and a `PT_PHDR`
     (from which glibc computes the load bias, 0 for `ET_EXEC`) to be that
     table at that address (PR 21's seventh review);
-  - gives `__dso_handle`, whose symbol records size 0, an extent of 8
+  - (the checker's ELF reader, not glibc's loader, `Elf.File.rawSymbols`)
+    gives `__dso_handle`, whose symbol records size 0, an extent of 8
     where it is a defined global or weak `.symtab` symbol whose 8 bytes
     lie in an allocated section that is not thread-local: see
     `Elf.File.dsoHandleSize` (trusted, as the symbol table's other

@@ -7183,8 +7183,11 @@ outcome, `EnvOps`, nor a violation, `EnvBadOps`) or reaches
 `.envWrong` (`Step.envBad`), which has no further step; it cannot take
 the placement fallback, which asks `ContractOK` itself
 (`Step.envPlaceUB`), and `CImplementsFrom` admits only a call whose
-operations have an outcome the contract permits. So each obligation is
-satisfied or vacuous there and dropping the premise changes no
+operations have an outcome the contract permits (`ContractOK` itself).
+Dropping it also admits a call that the contract permits on the view before its operations,
+whose operations have no outcome, can reach `wrong` by `Step.envPlaceUB`
+(`ep_step`); `CallInTotal.safe` excuses that step and the state has no
+successor. So each obligation is satisfied or vacuous there and dropping the premise changes no
 conclusion.
 Each mutation is killed by a test of
 `VerifiedCC/C/SemTestsCallSpec.lean` (or, for the six `cs-minv-`

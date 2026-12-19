@@ -62,7 +62,7 @@ private def msg (args : List String) : String :=
 -- The floating-point reason names the dialect's profile and does
 -- not claim Annex F conformance (docs/design/FLOATS.md, *Annex F is not
 -- claimed*).
-#guard msg ["-ffast-math", "x.c"] == "lean-cc: '-ffast-math' is not supported: it changes the floating-point profile (docs/design/FLOATS.md: the dialect's IEEE 754 arithmetic with the default MXCSR, and the C library's math_errhandling; Annex F conformance is not claimed)"
+#guard msg ["-ffast-math", "x.c"] == "lean-cc: '-ffast-math' is not supported: it changes the floating-point profile (docs/design/FLOATS.md: the dialect's IEEE 754 arithmetic with the default MXCSR control bits, and the C library's math_errhandling; Annex F conformance is not claimed)"
 #guard rejected ["-fwrapv", "x.c"]
 #guard rejected ["-funsigned-char", "x.c"]
 -- `-fpic`, `-fPIC` and `-shared` are accepted (milestone 6's PIC compile

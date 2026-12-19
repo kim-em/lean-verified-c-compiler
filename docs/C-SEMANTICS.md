@@ -13235,8 +13235,9 @@ profile refusal):
     side);
   - limits of the initial state's representation, with no violating
     event: restriction 7 (a foreign pointer in foreign startup data is
-    integer bytes in `Main.ImageStart`; a unit's load of it rebuilds an
-    address from the candidates, `Mem.IntToPtr`, so a null test of the
+    integer bytes in `Main.ImageStart`; a unit's load of it rebuilds a
+    pointer from the stored address, with its provenance from the
+    candidates, `Mem.IntToPtr`, so a null test of the
     loaded `p` can succeed while a later use that needs the lost
     provenance, as `*p`, is undefined in the source), restriction 8 (storage an
     announcement cannot describe), and restriction 15's pointer to a
