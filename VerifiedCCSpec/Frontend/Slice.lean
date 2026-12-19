@@ -1515,14 +1515,16 @@ from or to a pointer to a function, which has no object alignment
 def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
   match k, dst.ty with
   | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
-    if !CType.isFnPtr e.ty.ty && !directBase e && !nullStart e && startsTC dst e then
+    if CType.isFnPtr e.ty.ty then ok else
+    if !directBase e && !nullStart e && startsTC dst e then
       reject "slice.conv" loc
         s!"a conversion to '{QualType.show dst}' of a pointer that is neither of that type nor a pointer read from an object or returned by a call (an address, pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
     else ok
   | .pointerToPointer, _ =>
     match QualType.slice? e.ty, QualType.slice? dst with
     | some (.ptr t), some (.ptr d) =>
-      if t != .void && !(t matches .fn _ _) && !(d matches .fn _ _) && t.size < d.size then
+      if (t matches .fn _ _) || (d matches .fn _ _) then ok else
+      if t != .void && t.size < d.size then
         reject "slice.conv" loc
           s!"a conversion from '{QualType.show e.ty}' to '{QualType.show dst}', from a pointer other than 'void *', to a pointee the intake's size check takes as larger, is outside the slice (see Slice.checkBackCast; convert through 'void *')"
       else ok
