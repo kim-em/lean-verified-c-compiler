@@ -1053,9 +1053,9 @@ them, at equal offsets; the comparison steps themselves, `<` 0 and `<=`
 1, are VerifiedCC/C/SemTestsPtrBytesRed.lean `boundary_rel` on the
 operand values with empty footprints, and `boundary_rel_reads`, a
 positive witness with one supplied read of `p`'s slot per operand (#440;
-subtraction only in the semantics: the intake refuses the `int *`
-subtraction by `slice.expr`, and one of variably modified pointers by
-`slice.vla`). -/
+subtraction takes the same `Mem.SameObj` rules: the intake admits the
+fixed-stride `int *` subtraction since #706, and refuses one of variably
+modified pointers by `slice.vla`). -/
 theorem boundary_two_loads_ints :
     (qm true 0 pInts).Load .ptr 8 (.blk 1 0) 1 0 (qm true 1 pInts) (.ptr (.amb 2 0 0)) ∧
       (qm true 1 pInts).Load .ptr 8 (.blk 1 0) 1 0 (qm true 2 pInts) (.ptr (.amb 2 0 1)) ∧

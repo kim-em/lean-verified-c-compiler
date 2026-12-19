@@ -80,7 +80,7 @@ int main(void) {
      an implicit zero after it. */
   {
     long r[2] = {[0 ... 1] = &is[3] - is};
-    long o[2] = {[1] = (is + 3) - (is + 1), [0] = (is + 2) - is};
+    long o[2] = {[1] = (is + 3) - (is + 1), [0] = (is + 4) - is};
     long z[2] = {z + 1 - z};
     line(r[0] + r[1]);
     line(o[0] * 10 + o[1]);

@@ -1028,7 +1028,7 @@ modification (`const_local_init_ok`).
   `Select.scaleOkB`; no array
   object of such an element type fits on the target, so the subtraction
   is undefined in C17, and the frontend's declarators refuse such types;
-  `IntakeTests.ptr_diff_intake`), and a variably modified pointee behind
+  `ptr_diff_intake` in tests/lean/IntakeTests.lean), and a variably modified pointee behind
   a pointer (`slice.vla`, *Intake refusals for VLAs*). Against C17
   6.5.6p9, each guard of `Red.ptrDiff` is as defined as C17 or more:
   the one block of `Mem.SameObj` is more defined than one array object
@@ -1039,18 +1039,42 @@ modification (`const_local_init_ok`).
   arrays included, so the divisibility guard holds of every subtraction
   C17 defines; the range guard is C17's; the operands are unsequenced
   (6.5p2), and `NoConflict` makes conflicting accesses in them
-  undefined, as 6.5p2 does. Its less defined cases are two entries of
-  *Not yet kept out* that other operators already reach: a pointer with
-  empty provenance (foreign startup data or foreign storage no
-  announcement describes: restrictions 7 and 8), the *Restrictions on
-  the environment* entry, which pointer arithmetic and relational
-  comparison reach; and unsequenced stores to two members of one union
-  through pointers the environment hands over, which `NoConflict`
-  counts as a conflict where C17 6.5p2 sees two objects, the entry
-  *Pointers the environment hands over*, which every binary operator
-  reaches. No other entry is added.
+  undefined, as 6.5p2 does. This analysis starts from determinate
+  operand values. Its less defined cases are existing entries that
+  other operators already reach:
+  - a pointer with empty provenance (foreign startup data or foreign
+    storage no announcement describes: restrictions 7 and 8), the
+    *Restrictions on the environment* entry of *Not yet kept out*,
+    which pointer arithmetic and relational comparison reach;
+  - unsequenced stores to two coinciding members of one union, which
+    `NoConflict` counts as a conflict (`Touch.Same`) where C17 6.5p2
+    sees two objects (*Union members of the same size at the same
+    offset*), which every binary operator reaches. Through pointers the
+    environment hands over this is the entry *Pointers the environment
+    hands over*. Within the units it is a member reached through a
+    converted pointer, whose member-aware accesses are #455 (Codex
+    round 2 of PR #706: `void *base = &u; int *p = base; unsigned *q =
+    base; ((*p = 1), a + 1) - ((*q = 2U), a)`);
+  - two argument strings of `main` in one host array: `ArgStrs` gives
+    each its own block, so `argv[2] - argv[1]` is undefined where such
+    a host makes it defined (restriction 13, whose guarantee excludes
+    those hosts). So one block is more defined than one array object
+    only for the objects the model itself lays out;
+  - an operand that is an indeterminate pointer value, such as a
+    pointer object whose bytes were partly copied from a valid address
+    by `__builtin_memcpy`: `Decode.ptrIndet` gives `mixed`, which no
+    `Red.ptrDiff` operand matches, where C17 gives an unspecified value
+    for a representation that is not a trap (*Using an indeterminate
+    value*, an operand limitation of every pointer operator).
+
+  No other entry is added. The node's own refusals above sit beside the
+  intake's existing operand, initialiser and full-expression checks
+  (`slice.union-unseq`, `slice.init-order` and the rest), which still
+  apply to its operands.
   Tests: tests/intake/accept/ptrdiff.c (element sizes 1 to 12, signs,
-  one past the end, an array member, a `const` pointee), and
+  one past the end, an array member, a `const` pointee, initialisers),
+  tests/intake/reject/ptrdiff-range-read-{left,right}.c (an operand that
+  reads an object, under a range designator), and
   VerifiedCC/IR/Lc/LowerTests.lean (one `ptrDiff`, scaled).
 * **Truth values** (`truth`): a pointer is true unless null (6.3.2.3p3,
   6.8.4.1p2); a pointer to a dead object has no truth value (6.2.4p2).
@@ -12393,9 +12417,10 @@ the first, from the environment, has no such refusal.
   or of one union, comparing equal; a subtraction of them, under
   6.5.6p3's complete object types and 6.5.6p9's
   same-array requirement, is defined the same way, and since #706 the
-  intake admits it, refusing only `void *` operands, element sizes of
-  `2 ^ 63` or more and variably modified pointees, *Subtraction in the
-  intake*). Ambiguities with no common
+  intake admits it: the node's own checks refuse `void *` operands,
+  element sizes of `2 ^ 63` or more and variably modified pointees, and
+  the intake's operand, initialiser and full-expression checks still
+  apply, *Subtraction in the intake*). Ambiguities with no common
   candidate, `(A, B)` against `(C, D)`, are undefined under every
   disambiguation, and one already resolved to a common candidate is a
   block pointer that the existing rules compare, the condition taken over
