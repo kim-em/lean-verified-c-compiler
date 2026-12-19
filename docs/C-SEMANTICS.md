@@ -12179,10 +12179,48 @@ justified*):
    the static objects' (the symbols' and the string literals',
    `Linked.statics`), and every byte of a foreign object the loaded byte as
    an integer. So with a foreign `static int x = 7; int *p = &x;`, a
-   `*p` in our units is undefined in the source the theorems compare
-   with (the integer has no provenance, and `x` has no block), and the
-   guarantee ends there: foreign pointers in foreign data are outside
-   the slice-1 guarantee (and a foreign thread-local's initial pointer to or just past a foreign private object, at startup and at each `spawn`, where reconstruction can lose or change the pointer's provenance, and a later use that needs it (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) can fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2; handing a unit a pointer into private thread-local storage is the separate `envBad` rule of TRUST). Preserving them needs the relocations and the
+   `*p` in our units, while `x` has no block (no announcement of it has
+   given it one before the load, restriction 8), is undefined in the
+   source the theorems compare with (the rebuilt pointer has none of
+   `x`'s provenance: it is empty, or an exposed left neighbour's one
+   past its end), and the guarantee ends at that dereference (a use that needs no provenance,
+   such as `p != 0`, stays defined). A unit's read of such a pointer is an
+   integer-to-pointer conversion of its bytes (`Mem.Decode.ptrInts`),
+   which takes provenance only from the blocks live and exposed at the
+   load, so the foreign pointers in foreign data that the guarantee may
+   not cover are those whose provenance that conversion cannot
+   reconstruct when the pointer is decoded: a pointer to foreign
+   private storage with no live, exposed block then, as `p` here,
+   which loses its object: the rebuilt pointer is empty, or an exposed
+   neighbour's, by the candidate rule of *Empty provenance through a
+   union or a copy* (one past a left neighbour that ends at the
+   address, or the start of a right neighbour that begins there: with
+   `p = x + 2` for a private `static int x[2]` just before an exposed,
+   declared and used `int a[2]`, `*p` reads `a[0]` and `p[-1]` fails,
+   though C17 defines it through the original pointer, 6.5.6p8), so
+   that a later use
+   needing the original provenance can fail, undefined in the source,
+   where the guarantee ends (a use that the reconstructed pointer
+   still supports, such as `q - q`, stays defined). A pointer into a
+   foreign object that the linked units declare and one of them uses
+   is covered, when the compiler admits the declaration (a complete
+   type: `compileObj` refuses a used global of no size,
+   `startSize_of`) and the loaded symbol's extent covers the access:
+   such an object is one of the linked symbols (`C.unitSyms` keeps a
+   declaration only where its unit uses it, `C.usedSyms`, and
+   `C.Linked.syms` collects every unit's), with a live, exposed block
+   from startup (`C.InitBlock.objEnv`, `C.InitMem.exposedShared`,
+   `C.ExportReach.sym`), so with a foreign `int a[2] = {0, 7}; int *p
+   = a + 1;` and units declaring `extern int a[2]; extern int *p;` and
+   using both, `*p + a[0]` in a unit reads 7 in the source the
+   theorems compare with, as in the image, while the initial bytes of
+   `p` and `a` are still there at the reads (the environment may write
+   both before) (at an address that is both
+   the start of such an object and the end of an exposed neighbour,
+   the conversion gives restriction 3's ambiguity; when no linked unit
+   uses `a`, it has no block, and `*p` alone is then undefined, as for
+   `x`). Also
+   outside the guarantee is a foreign thread-local's initial pointer to or just past a foreign private object, at startup and at each `spawn`, where reconstruction can lose or change the pointer's provenance, and a later use that needs it (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) can fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution in which a unit uses such a pointer where its provenance is needed (a copy or a test against null stays in), CONCURRENCY.md 6.2; handing a unit a pointer into private thread-local storage is the separate `envBad` rule of TRUST. Preserving the excluded pointers needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
    have (its foreign pieces are opaque).
 8. **Foreign storage that an announcement cannot describe** (restricting
@@ -12202,17 +12240,36 @@ justified*):
    integer-to-pointer rules (exposure, `Mem.IntToPtr`); (d) a foreign
    object *with a symbol* that no unit declares (a GCC unit's global
    `int count;`, or one only foreign code names) is in the loaded
-   image's footprint too (`Open.footprint` reserves every object
-   symbol's extent, PR 21's sixth review), so a foreign function
-   returning `&count` cannot announce it either: the allocation is a
-   violation (`EnvSpec.imageArea`), and without it the pointer has empty
-   provenance (PR 21's seventh review; the checked image runs normally,
+   image's footprint too, as far as its symbol's recorded extent goes
+   (`Open.footprint` reserves every object symbol's extent, PR 21's
+   sixth review; a hand-written symbol of size 0 reserves no byte), so
+   a foreign function returning `&count` cannot announce it either
+   where the announcement's span meets a reserved range: the
+   allocation is then a violation (`EnvSpec.imageArea`; the footprint
+   is one condition on an allocation, beside the environment's area
+   and the target's mapping and writability checks, `Open.Ops.alloc`),
+   and without it the pointer has
+   none of the object's provenance: `OfAbi.ptr` takes provenance only
+   from the blocks live and exposed at the return, so it is empty, or
+   an exposed neighbour's by the candidate rule of *Empty provenance
+   through a union or a copy* (one past a left neighbour that ends at
+   the address, or the start of a right neighbour that begins there, as
+   for a `get_end()` returning one past an unannounced private array):
+   the original's provenance is lost, and the result's uses are those
+   of the rebuilt pointer (PR 21's seventh review; the checked image runs normally,
    the source is undefined at the dereference). A unit that declares the
    object (`extern int count;`) makes it one of the environment's
    objects with a block from startup (`Open.Iface.objs`,
    `C.InitBlock.objEnv`), which avoids the restriction. With such
-   storage the pointer has empty provenance in the source and the
-   guarantee ends after the return that hands it out. TODO: a read-only
+   storage the pointer has none of the storage's provenance in the
+   source (empty, or an exposed neighbour's, as in (d)), so a later
+   use that needs that provenance can fail, undefined in the source,
+   where the guarantee ends (a dereference; a test against null stays
+   defined), and where the contract requires the announcement,
+   a return without it is a violation (`envBad`) when it has the call's ABI shape (`C.RetShape`)
+  and its operations have an outcome (`C.Mem.EnvOps`); bad operations (`C.Mem.EnvBadOps`) make a
+  return of that shape a violation anyway, and operations with neither outcome (a read that
+  disagrees with memory, say) make it impossible, no violation (`C.EnvViolation`). TODO: a read-only
    allocation operation (`EnvOp.alloc` with a writability flag, a
    `.object false` block at the source, read-only bytes allowed at the
    target), and an announcement of existing foreign storage distinct
