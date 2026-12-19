@@ -9178,10 +9178,11 @@ of its own that the units do not declare (GCC's `int *get(void) {
 static int x = 7; return &x; }`) exposes an object the source has no
 block for: the startup memory has only the symbols' blocks
 (`Main.ImageMem`), and the private static is, in the case this
-paragraph describes, no symbol of the link model, so it has no extent in
-`objRanges` and none in the footprint. Neither of those puts it outside
-the environment's area `E.imageArea`, which is a separate premise
-(below). That depends on the linked model's symbol table
+paragraph describes, no symbol of the link model, so it contributes no
+extent to `objRanges` under its own name. That does not put it outside
+the footprint (between two `.text` pieces it lies in the `.text` hull,
+say), nor outside the environment's area `E.imageArea`: the example
+takes both as conditions (below). That depends on the linked model's symbol table
 (`L.symbols`): in a shared object or a dynamically linked executable the
 ELF reader can keep a local function or object of nonzero size in an
 allocated section as a localised definition (`Elf.File.localCandidate`,
@@ -15297,9 +15298,11 @@ refusal.
 * The decidable slice predicate of the theorems (`InSlice`) is defined
   in the trusted specification beside the intake
   (`VerifiedCCSpec.Frontend.Slice`); the semantics does not depend on
-  it. It holds of the unit the intake returns (`Slice.intake`) when the
-  intake's rejection array is empty: a pruned unit with rejections, which
-  the driver refuses, need not satisfy it. That unit is the elaborated unit without
+  it. It holds of the unit the intake returns (`Slice.intake`) if and
+  only if the intake's rejection array is empty, by definition (`intake`
+  returns `check` of the pruned unit, and `InSlice` is that `check`
+  finds nothing): a pruned unit with rejections, which the driver
+  refuses, does not satisfy it. That unit is the elaborated unit without
   the definitions of system headers with internal linkage that nothing
   else in the unit refers to and that have no symbol attribute (a `used`
   one, which GCC emits all the same, or one in a `section`, which may be

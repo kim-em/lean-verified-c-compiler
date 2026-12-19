@@ -127,10 +127,13 @@ environment may (`Scribble`):
   GCC unit's `count`, which its `next()`
   increments: an unlisted change, PR 21's sixth review). `Private` is
   a condition on target ranges only; that no C object of the source
-  semantics occupies such a byte is a separate correspondence (the
-  source's blocks for foreign objects at the extents the loader
-  assumption checks, `Main.ImageMem`), which is what lets the C
-  semantics never see it. The ranges reserved against the environment's allocations
+  semantics occupies such a byte is a separate correspondence, which
+  `Main.ImageMem` and the loader checks do not establish in every case:
+  for an object every declaration of which lacks a size, the source's
+  block has a size the environment chooses, which can cover bytes past
+  the symbol's recorded extent that are private here. `compileObj`
+  refuses units that use such an object (`Main.pin_consistent`), and
+  with that restriction the C semantics never sees a private byte. The ranges reserved against the environment's allocations
   (`footprint`) are wider: the extent of every object symbol the linked
   symbol table keeps (none for a symbol of size 0).
 
@@ -307,7 +310,8 @@ units declare without defining it and some unit uses, `F.objs`,
 unit's own `static int count;`, a global only foreign code names, or one
 our units declare but never use) contributes no visible extent under its
 own name: its bytes are private to the environment where `Private` holds
-of them (canonical, below `2 ^ 47`, and outside the code, the guard, the
+of them (canonical, below `2 ^ 47`, and outside the `.text` hull
+`[codeLo, codeHi)`, the guard, the
 stack, our pieces, every other visible extent, such as a declared and
 used alias's at the same address, and every live recorded allocation),
 so the environment may change those bytes unlisted (PR 21's sixth
@@ -896,10 +900,13 @@ permitted, the allocation meets the image's area, so it is a bad
 operation (`C.Mem.EnvBadOps.allocBad`, the source contract's `imageArea`
 check), and the guarantee ends at that return (`envBad`). A permitted
 response without an announcement rebuilds the returned pointer from the
-candidate blocks (`C.OfAbi.ptr`). When no block contains the address
-(none for the global under any name, such as a declared and used alias,
-and none still live from an earlier permitted announcement), it loses
-the original's provenance, and the guarantee ends where a later use
+candidates (`C.OfAbi.ptr`; `C.Mem.Cand`: live exposed object blocks
+whose range, one past the end included, contains the address), and can
+recover a different block: the one-past pointer of an exposed block
+ending at the global's address, say. When there is no candidate (no
+block for the global under any name, such as a declared and used alias,
+none still live from an earlier permitted announcement, and none ending
+there), it loses the original's provenance, and the guarantee ends where a later use
 needs it (PR 21's seventh review;
 docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=

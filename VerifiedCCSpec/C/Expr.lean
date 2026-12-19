@@ -1652,9 +1652,11 @@ format has no rule). -/
   ...), each once its value is held. A GNU range designator's stores,
   when the frontend replicates the same value expression for each
   element without a temporary, hold the value of one evaluation
-  (`litHold`): the model's sharing rule. (A value with side effects,
-  `++i` or `next()`, becomes a temporary's assignment and reads of it,
-  for which `litStart` has no rule, `RangeTemp`.) GCC's documentation promises
+  (`litHold`): the model's sharing rule. (In a function, a range over
+  more than one element whose value has side effects, `++i` or
+  `next()`, becomes a temporary's assignment and reads of it, for which
+  `litStart` and `litStartAgg` have no rule, `RangeTemp`; a range of
+  one element, `[0 ... 0] = ++i`, gets no temporary.) GCC's documentation promises
   only that a range value's side effects happen once, and GCC can compute
   a value with none again for each element (GCC 11.5 at `-O0 -fPIE`
   computes `&x` four times for `(int *[4]){[0 ... 3] = &x}`).

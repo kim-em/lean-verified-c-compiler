@@ -57,22 +57,25 @@ components `foreign` (GCC output, the C library, the startup files) into
 surviving resolution are distinct, `duplicateLabel`: it sees only labels,
 not unit tags); the source units link (`C.Linked.WF`);
 and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
-the boundary's addresses and a guard of at least a page; for an object
-some unit uses and no unit defines, every object symbol of its name at
-least as large as each sized declaration of it in any unit, used there
-or not, `Open.objsFit`, a size comparison only; the foreign definitions
-placed as the declarations require, `Open.declsFit`: each sized
-object's address aligned, its declared extent inside a foreign
-non-`.text` piece, an object symbol of its name present, and the
-declared extents pairwise disjoint; each external function's label in a
-foreign `.text` piece, with a function symbol; each declaration with no
-size at an aligned address; and every label our pieces mention
-resolved; and the volatile objects' extents, `Open.volsFit`: a volatile
-object of no C size takes a positive whole number of elements from its
-object symbol, in a foreign non-`.text` piece; each volatile extent is
-disjoint from the extents of the other objects our units declare and no
-unit defines; and each such object with no size it compares against has
-a symbol of a positive whole number of elements); and the environment `E` keeps its
+the boundary's addresses and a guard of at least a page; for each entry
+of `F.objs`, an object some unit uses and no unit defines, with each
+sized declaration of it in any unit, used there or not, every object
+symbol of its name at least as large as that size, `Open.objsFit`, a
+size comparison only; the foreign definitions placed as the interface's
+entries require, `Open.declsFit`: each `F.objs` entry's address aligned,
+its declared extent inside a foreign non-`.text` piece, an object symbol
+of its name present, and the extents of distinct labels disjoint; each
+name of `F.extNames` and of the link's arity table `L.externs` at an
+address inside a foreign `.text` piece that carries its label, with a
+function symbol; each `F.objAligns` entry at an aligned address; and
+every label our pieces mention resolved; and the volatile objects'
+extents, `Open.volsFit`: each volatile entry of no C size has an object
+symbol of a positive whole number of elements and, if placed, lies in a
+foreign non-`.text` piece; and each placed volatile extent is disjoint
+from the placed extents under other labels of `F.objs`, at their
+declared sizes, of the other volatile entries of no C size, and of the
+`F.objAligns` entries `F.objs` does not list, at their symbols' sizes,
+the last with a positive whole number of elements); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
 our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
@@ -299,28 +302,34 @@ lets identical string literals share (6.4.5p7) needs no change here.
 So a pointer that a foreign component stores in its data at startup (a
 relocated `int *p = &x;`) is integer bytes here, of no provenance. A
 unit's load of those unchanged startup bytes as an object pointer
-rebuilds a pointer from the blocks live and exposed at the load whose
-range, one past the end included, contains the address
-(`C.Mem.IntToPtr`, in the load's pointer decode, `C.Mem.Decode`; a
-function pointer's bytes go through `C.Mem.IntToFunPtr` instead). When
-there is none, the pointer has empty provenance (`IntToPtr.none`), and
+rebuilds a pointer from its candidates (`C.Mem.Cand`: the live, exposed
+object blocks with an address whose range, one past the end included,
+contains the address; `C.Mem.IntToPtr`, in the load's pointer decode,
+`C.Mem.Decode`). A function block is never such a candidate; a function
+pointer's bytes go through `C.Mem.IntToFunPtr` instead. When there is
+no candidate, the pointer has empty provenance (`IntToPtr.none`), and
 dereferencing it in our units is undefined in the source, and outside
 the slice-1 guarantee (docs/TRUST.md; docs/C-SEMANTICS.md,
 *Restrictions*, 7). That is the case for `x` the component's private
-static object when no linked unit declares and uses it, no exposed block
-ends where `x` begins, and no earlier announcement gave a block still
-live there. When a unit declares `x` with a complete type and uses it (a
-foreign `int a[2]; int *p = a + 1;`, with `a` declared, not defined, as
-`int[2]` and used in our units), `a` has its block from startup (`C.InitBlock.objEnv`), shared
-and exposed (`C.InitMem.sharedIff`, `exposedShared`), so it is a
-candidate for `a + 1`, inside the modelled block. The load gets `a`'s
-block when no other exposed block contains the address. At the block's
-end, where another exposed block begins, the address is both one past
-`a` and that block's first byte, and the pointer is ambiguous between
-the two (`IntToPtr.two`). Under a declaration with no size the modelled
-block can be smaller than the foreign definition, and an address past
-its end is no candidate of it (docs/TRUST.md, *The source's initial
-state*). -/
+static object when there is no candidate under any name: no linked unit
+declares and uses `x` or an alias of it (GCC's
+`__attribute__((alias("x")))`), no exposed object block ends where `x`
+begins, and no earlier announcement gave a block still live there. When
+a unit declares `x` with a complete type and uses it (a foreign
+`int a[2]; int *p = a + 1;`, with `a` declared, not defined, as
+`int[2]` and used in our units), `a` has its block from startup
+(`C.InitBlock.objEnv`), shared and exposed (`C.InitMem.sharedIff`,
+`exposedShared`), so it is a candidate for `a + 1`, inside the modelled
+block. The load gets `a`'s block when it is the only candidate. At the
+block's end, where another exposed object block begins, the address is
+both one past `a` and that block's first byte, and the pointer is
+ambiguous between the two distinct object candidates (`IntToPtr.two`).
+When every declaration of an object lacks a size, the model chooses its
+block's size (`C.InitBlock.objEnv`), which can be smaller or larger than
+the foreign definition: an address past a smaller block is no candidate
+of it, and a larger block can take in bytes past the recorded extent.
+`compileObj` refuses units that use such an object (`Main.pin_consistent`;
+docs/TRUST.md, *The source's initial state*). -/
 def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
   m.next = (srcOf T units).statics.length ∧
   (∀ b s blk a, (srcOf T units).statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →

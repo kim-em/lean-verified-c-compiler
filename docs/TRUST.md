@@ -461,8 +461,10 @@ would fit:
   (`C.Linked.WF.objTypes` and `defTypes`, which ask it of the linked
   global objects only, a block-scope `static` included, which the
   frontend makes a global), as x86-64 Linux's x87 one does. The link
-  premise covers global objects only: an automatic `long double`
-  object (`int f(void) { long double x; return &x != 0; }`) never enters
+  premise covers global objects only: on these targets (x86-64 Linux's
+  x87 format, AArch64's binary128; not `x86_64_linux_ldbl64`, whose
+  `long double` has a size), an automatic `long double` object
+  (`int f(void) { long double x; return &x != 0; }`) never enters
   `C.Linked.WF.objTypes`. It is excluded by the source semantics
   instead: entering its block has no step, since allocating it needs a
   known size (`AllocLocals`) and `Step.blockUB` applies only when every
@@ -1931,7 +1933,9 @@ assumes of the other code in the process:
   (*Volatile accesses* above, under the ABI matching) decides which of
   them are the source's volatile events. A volatile event matches an
   access of its kind, address and bytes (`AccsMatch.vol`), with no test
-  of the ranges. The static volatile ranges, which come from the source
+  of the ranges, and a memory `xchg`'s read and write of one span match
+  one source volatile write (`AccsMatch.xchg`), the read needing no event
+  of its own. The static volatile ranges, which come from the source
   and the link, not the compiler, decide the accesses that match no
   event: one that touches no volatile range is skipped (`skip`), and one
   that touches a range ends the block with `forbidden`. The open semantics does not read the compiled program's
@@ -3652,7 +3656,11 @@ alignment per object, merged over its declarations, and compare no
 specifiers. So an admitted `_Alignas(4)` declaration of `int g[6]`
 against an `_Alignas(16)` definition links (the C link predicate's
 divisibility; a scalar `int` of alignment 8 the intake refuses,
-`slice.align`), although C17 makes it undefined; refusing it would also refuse valid GNU C. A partial link (`-r`, `Driver.isPartialLink`, decided on
+`slice.align`), although C17 makes it undefined. A check that saw only
+the merged effective alignment could not refuse it without also refusing
+valid GNU C (`aligned(4)` against `aligned(16)`); one comparing the
+recorded `DeclLoc.alignas` could, leaving `DeclLoc.gnuAligned` to its own
+rule. A partial link (`-r`, `Driver.isPartialLink`, decided on
 the link options read with their operands, so that `-Wl,-Map,-r` is not
 one; PR 21's fifth review)
 produces an object, not an executable: it gets no startup code and no
