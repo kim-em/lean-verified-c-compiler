@@ -31,7 +31,8 @@ the passes produce:
   `Typed` function produces names only declared slots (`SlotsLt`: slot
   numbers below the number of the function's objects), and every
   `ptrDiff` it emits has the element size of a `Typed` subtraction,
-  positive and below `2 ^ 63` (`Slice.ptrDiffScaleOk`), so its scale
+  positive (`Typed.node'`'s `0 < sz`) and below `2 ^ 63`
+  (`Slice.ptrDiffScaleOk`), so its scale
   condition holds (`Select.scaleOkB`).
 
 Owner: lane T (totality).

@@ -1610,7 +1610,8 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int g = 0.5 + 0.25 > 0; int f(void) { return g; }" == some []
 
 /-! Kernel-checked forms of some of these refusals, the regression tests
-of their mutation checks. -/
+of their mutation checks, with the admitted cases beside them that each
+refusal must leave alone. -/
 
 private def ulQ : QualType := .mk (.int .ulong) {} none
 private def ex (n : ExprNode) (q : QualType) : Expr := .mk n q .rvalue (at_ "t.c")

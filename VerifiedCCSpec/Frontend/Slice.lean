@@ -917,9 +917,9 @@ def checkDiscarded (e : Expr) : Result :=
   | _ => reject "slice.discarded-lvalue" e.loc
       "an lvalue whose value is discarded, without its lvalue conversion, is outside the slice"
 
-/-- The element size of a pointer subtraction is below `2 ^ 63`, as
-selection's `ptrDiff` rule needs (its divisor is a positive signed 64-bit
-value). The frontend's `WellTyped` gives only a positive size, and
+/-- The element size of a pointer subtraction is below `2 ^ 63`: the
+condition selection's correctness asks of every `ptrDiff` instruction
+(`Select.scaleOkB`, a scale that is positive and below `2 ^ 63`). The frontend's `WellTyped` gives only a positive size, and
 `Bounds` bounds objects, not pointee types; no array object of a larger
 element type fits on the target, so such a subtraction is undefined in
 C17 (6.5.6p9), and the frontend's declarators already refuse such types.

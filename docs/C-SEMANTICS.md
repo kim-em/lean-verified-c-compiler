@@ -1024,7 +1024,8 @@ modification (`const_local_init_ok`).
   constraint violation, 6.5.6p3, which GNU C defines with an element
   size of 1; tests/intake/reject/ptrdiff-void.c), an element size of
   `2 ^ 63` or more (`slice.expr`, `Slice.ptrDiffScaleOk`: selection's
-  `ptrDiff` rule divides by a positive signed 64-bit value; no array
+  correctness asks a scale below `2 ^ 63` of every `ptrDiff`,
+  `Select.scaleOkB`; no array
   object of such an element type fits on the target, so the subtraction
   is undefined in C17, and the frontend's declarators refuse such types;
   `IntakeTests.ptr_diff_intake`), and a variably modified pointee behind
@@ -1037,11 +1038,17 @@ modification (`const_local_init_ok`).
   are a whole number of elements apart at any offset, packed or member
   arrays included, so the divisibility guard holds of every subtraction
   C17 defines; the range guard is C17's; the operands are unsequenced
-  as any binary operator's (6.5p2). Its one less defined case is a
-  pointer with empty provenance (foreign startup data or foreign storage
-  no announcement describes: restrictions 7 and 8), the *Restrictions on
-  the environment* entry of *Not yet kept out*, which pointer arithmetic
-  and relational comparison already reach. No other entry is added.
+  (6.5p2), and `NoConflict` makes conflicting accesses in them
+  undefined, as 6.5p2 does. Its less defined cases are two entries of
+  *Not yet kept out* that other operators already reach: a pointer with
+  empty provenance (foreign startup data or foreign storage no
+  announcement describes: restrictions 7 and 8), the *Restrictions on
+  the environment* entry, which pointer arithmetic and relational
+  comparison reach; and unsequenced stores to two members of one union
+  through pointers the environment hands over, which `NoConflict`
+  counts as a conflict where C17 6.5p2 sees two objects, the entry
+  *Pointers the environment hands over*, which every binary operator
+  reaches. No other entry is added.
   Tests: tests/intake/accept/ptrdiff.c (element sizes 1 to 12, signs,
   one past the end, an array member, a `const` pointee), and
   VerifiedCC/IR/Lc/LowerTests.lean (one `ptrDiff`, scaled).
@@ -5088,9 +5095,11 @@ operand or the intake to refuse it (lean-c-frontend
   `vla-ptrdiff-fixed-refused`, `vla-vmtype-pointer`): `p - q` for `Row
   **p, **q` (`typedef int Row[n]`) is the ordinary `ptrDiff`, which does
   not compare the rows' lengths (C17 6.5.6p3, 6.7.6.2p6; *Known
-  imprecisions*). Refused as `slice.vla` (any other pointer subtraction
-  is in the slice since #706: *Pointer operations*, *Subtraction in the
-  intake*).
+  imprecisions*). Refused as `slice.vla`. Since #706 the intake admits
+  ordinary fixed-stride subtraction subject to the checks of *Subtraction
+  in the intake* (*Pointer operations*), which still refuse a `void *`
+  operand and an element size of `2 ^ 63` or more; a subtraction of
+  pointers to a variably modified type, `int (*)[n]`, stays refused.
 * **Packed and under-aligned members** (mutant
   `vla-decay-packed-refused`). A decay asks the
   designator type's natural alignment whatever the structure's layout,
@@ -12333,9 +12342,10 @@ the first, from the environment, has no such refusal.
   be differently ambiguous, and compared as TS 6010 does (restriction 3).
   *Not less defined than TS 6010's user disambiguation, at the model's
   block granularity,* since #440 PR 2 (C17 6.3.2.3p5–6 leaves the
-  integer-to-pointer mapping implementation-defined). (Subtraction of two pointers, the restriction's other operation, is
-  refused already, whatever the pointers: `slice.expr`, and `slice.vla`
-  for variably modified pointees, 6.5.6p9.)
+  integer-to-pointer mapping implementation-defined). Subtraction of two pointers, the restriction's other operation, is
+  in the intake since #706 and takes the same `Mem.SameObj` rules over
+  `Mem.norm`, so two such loads subtract as they compare (6.5.6p9;
+  *Subtraction in the intake*).
 * *A copy past a subobject through a pointer read from an object or
   returned by a call*: `unsigned long *t = &s.tag; __builtin_memcpy(t,
   words, sizeof s)` (or `tagp()` returning `&s.tag`) with `struct S {
@@ -12382,9 +12392,10 @@ the first, from the environment, has no such refusal.
   past, one array object, or to members of one structure, later-declared members comparing greater,
   or of one union, comparing equal; a subtraction of them, under
   6.5.6p3's complete object types and 6.5.6p9's
-  same-array requirement, is defined the same way, in the semantics only: the intake
-  refuses an `int *` subtraction by `slice.expr`, one of variably
-  modified pointers by `slice.vla`). Ambiguities with no common
+  same-array requirement, is defined the same way, and since #706 the
+  intake admits it, refusing only `void *` operands, element sizes of
+  `2 ^ 63` or more and variably modified pointees, *Subtraction in the
+  intake*). Ambiguities with no common
   candidate, `(A, B)` against `(C, D)`, are undefined under every
   disambiguation, and one already resolved to a common candidate is a
   block pointer that the existing rules compare, the condition taken over
@@ -12603,7 +12614,11 @@ profile refusal):
   `char *buf`. The same holds for a union of the units whose address
   crosses the boundary (Codex round 2 of PR #279): with foreign helpers
   `word(&g)` and `byte(&g)` returning `&g.i` and `&g.c`, `((*p = 2) !=
-  0) + *q` has no member selector. A refusal by type (any object or
+  0) + *q` has no member selector. A pointer subtraction is one more
+  binary operator with unsequenced operands (Codex round 1 of PR #706):
+  `long f(int *p, unsigned *q) { return ((*p = 1), a + 1) - ((*q =
+  2U), a); }` for an array `a`, with `&u.i` and `&u.u`. A refusal by
+  type (any object or
   function of external linkage, or call to a function not defined in
   the unit, whose type reaches a union of two or more members) would
   refuse every exported union and every interface mentioning one.

@@ -282,6 +282,8 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
                        "outside the slice", rules) == "provenance"
       and gen.classify("slice.expr", "arithmetic on a 'void *' (a GNU extension) is outside the slice", rules)
       == "gnu-ext"
+      and gen.classify("slice.expr", "a pointer subtraction whose element size is 2^63 bytes or more is outside "
+                       "the slice", rules) == "bounds"
       and gen.classify("slice.conv", "a conversion from 'pointer to unsigned char' to 'pointer to int', from a "
                        "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
                        "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)

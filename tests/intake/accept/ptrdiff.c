@@ -5,7 +5,8 @@
    negative and zero differences; one past the end minus the start; two
    pointers into an array member of a structure; a const pointee against
    an unqualified one; the result converted to int, compared, used in a
-   condition and in further arithmetic; operands that are calls. Its
+   condition (as a truth value, zero and nonzero) and in further
+   arithmetic; operands that are calls. Its
    output is fixed (ptrdiff.stdout, exit 0). */
 int putchar(int c);
 
@@ -47,6 +48,7 @@ int main(void) {
   line(ss - &ss[5]);
   line(&is[4] - &is[1]);
   line(&ls[3] - &ls[0]);
+  line(&ls[0] - &ls[3]);
   line(&ts[2] - &ts[0]);
   line(&ts[0] - &ts[2]);
   /* Zero, and one past the end minus the start. */
@@ -67,6 +69,8 @@ int main(void) {
     line(n * 2 + (&ls[2] - ls));
     if (&is[2] - is == 2) putchar('y'); else putchar('n');
     if (is - &is[2] < 0) putchar('y'); else putchar('n');
+    if (&is[1] - is) putchar('y'); else putchar('n');
+    if (&is[1] - &is[1]) putchar('y'); else putchar('n');
     putchar('\n');
   }
   /* A scan: the distance to each value's first occurrence (5: not found). */

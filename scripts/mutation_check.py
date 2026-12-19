@@ -6984,7 +6984,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 62, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 697, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 707, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 332, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
@@ -11634,7 +11634,7 @@ MUTATIONS += [
                  "def ptrDiffScaleOk (sz : Nat) : Bool := decide (sz ≤ 2 ^ 63)\n")],
          test=(INTAKE_TESTS, "ptr_diff_intake")),
     dict(id="typed-ptrdiff-result",
-         what="Typed: a pointer subtraction of any integer result type is typed, not only ptrdiff_t",
+         what="Typed: a pointer subtraction of any slice integer result type is typed, not only ptrdiff_t",
          file=TYPED,
          hunks=[("      QualType.slice? ty == some (.int .long) && decide (0 < sz) && Slice.ptrDiffScaleOk sz\n",
                  "      qIsIntTy ty && decide (0 < sz) && Slice.ptrDiffScaleOk sz\n")],

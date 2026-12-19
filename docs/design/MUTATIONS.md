@@ -4466,7 +4466,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-vmtype-pointer` | Frontend/Slice | Slice.vmType: a pointer to a variably modified type is not variably modified | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
 | `ptrdiff-void-refused` | Frontend/Slice | Slice: a pointer subtraction of `void *` operands is not refused | tests/lean/IntakeTests `ptr_diff_intake` | not measured |
 | `ptrdiff-scale-bound` | Frontend/Slice | Slice.ptrDiffScaleOk: an element size of exactly 2^63 is admitted | tests/lean/IntakeTests `ptr_diff_intake` | not measured |
-| `typed-ptrdiff-result` | Frontend/Typed | Typed: a pointer subtraction of any integer result type is typed, not only `ptrdiff_t` | tests/lean/IntakeTests `ptr_diff_typed` | not measured |
+| `typed-ptrdiff-result` | Frontend/Typed | Typed: a pointer subtraction of any slice integer result type is typed, not only `ptrdiff_t` | tests/lean/IntakeTests `ptr_diff_typed` | not measured |
 | `typed-ptrdiff-positive` | Frontend/Typed | Typed: a pointer subtraction of element size 0 is typed | tests/lean/IntakeTests `ptr_diff_typed` | not measured |
 | `vla-lift-vm-ptr-add` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer addition on a pointer to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
 | `vla-lift-vm-ptr-diff` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer subtraction on pointers to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
