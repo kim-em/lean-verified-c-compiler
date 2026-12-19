@@ -432,8 +432,9 @@ assembly's hash then differs; a compile whose options name the frontend's privat
 cache is outside what the replay reproduces) and the
 time zone database (`TZDIR`, which the built-in preprocessor's local time
 reads for `__DATE__` and `__TIME__` when `SOURCE_DATE_EPOCH` gives no
-nonnegative integer it can parse, and for `__TIMESTAMP__`, the source
-file's modification time in local time, whatever the epoch; `TZ`'s relative names are looked
+nonnegative integer it can parse, and for `__TIMESTAMP__`, the
+modification time, in local time, of the file it is expanded in (a
+header included), whatever the epoch; `TZ`'s relative names are looked
 up in it and the system's zoneinfo directories, not in the working
 directory). -/
 def callerDirVars : List String := ["XDG_CACHE_HOME", "HOME", "TZDIR"]

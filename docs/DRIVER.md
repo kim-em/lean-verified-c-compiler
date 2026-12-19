@@ -505,7 +505,7 @@ asks of the backend:
 | `plt`, `semanticInterposition` | call through the GOT when `plt` is false; while `semanticInterposition` holds, never assume a non-interposable definition, except for the `pic` model's own-unit aliases, as follows. Under the `pic` model the unit's direct calls of the external-linkage functions it defines target their local aliases whatever `semanticInterposition` says (calls of its `static` functions use their unit-qualified labels, as in every model; this is lean-cc's rule, not a copy of GCC's code generation: GCC under `-fPIC -fsemantic-interposition` emits `call f@PLT` for an ordinary call of one default-visibility function from another, but binds some calls locally itself, such as a recursive call, `call g.localalias`): the final links are executables and the driver's checked shared objects (a partial link, `-r`, makes an object that carries its units' records forward to a final link, which is checked or not by the rules of the `pic` row above, *Checking separate links*). A definition in an executable comes first in the dynamic linker's lookup order, so nothing a shared library supplies could interpose on it; a shared object is linked with `-Bsymbolic-functions`, so its own calls of the functions it defines bind to them whatever another object defines (D1, *Shared objects* below); the image check refuses a link where another definition took its place (`--allow-multiple-definition`, say) |
 | `prefixMaps` | apply the maps to paths in debug information and `__FILE__` |
 | `ident` | omit the `.ident` note when false |
-| `tuning` | nothing: GCC's optimiser-tuning flags (`-funroll-loops`, `-fno-tree-*`, `-finline-limit=`, `--param`, …) cannot change a program's meaning and are recorded only so that nothing is dropped unseen |
+| `tuning` | nothing: GCC's optimiser-tuning flags (`-funroll-loops`, `-fno-tree-*`, `-finline-limit=`, `--param`, …) are recorded only so that nothing is dropped unseen. In GCC they change no defined program's meaning, but one can change a predefined macro (`-fno-inline`'s `__NO_INLINE__`) or the result of an optimisation-sensitive extension (`__builtin_constant_p`), which lean-cc's checked unit does not follow (the predefined-macro restriction, below) |
 
 ## Code-generation settings
 
@@ -1992,8 +1992,10 @@ is.
   the object. A known limit: the record does not hold the translation
   time, so the replay expands `__DATE__` and `__TIME__` with its own
   (or that of the `SOURCE_DATE_EPOCH` in effect), `__TIMESTAMP__`
-  depends on the source file's modification time and the time zone when
-  the replay runs (`SOURCE_DATE_EPOCH` does not fix it), and a unit whose
+  depends on the modification time of the file it is expanded in (the
+  source file or a header) and on the time zone when the replay runs
+  (`SOURCE_DATE_EPOCH` does not fix it, and touching a header can change
+  it), and a unit whose
   assembly then hashes differently from its record's fails this way (a refusal,
   never an unchecked image; #385). The standalone `--check-image` of a
   recorded image, when it replays the image's records (not under
@@ -2002,8 +2004,9 @@ is.
   refusal, and a matching one lets the other checks proceed. One `SOURCE_DATE_EPOCH` (digits only, a Unix time GCC
   accepts: a sign, which GCC takes and the replay's built-in preprocessor
   does not, can itself make the two disagree) in effect at the unit's
-  compilation, the link and any replaying `--check-image` makes those expansions
-  reproducible (a rebuild alone can fail again a second later);
+  compilation, the link and any replaying `--check-image` makes the
+  expansions of `__DATE__` and `__TIME__` reproducible, not those of
+  `__TIMESTAMP__` (a rebuild alone can fail again a second later);
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous: among every
   replayed record, before the discards are read;

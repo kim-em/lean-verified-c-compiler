@@ -10,10 +10,11 @@ later slices follow the same route.
 
 The intake, `InSlice p ∧ Typed p ∧ Scoped p` (`Main.Intake`,
 `VerifiedCCSpec/Correctness.lean`), is the premise on the units of
-Theorem 2' (`NoStuckStatement`) and, with `Bounds` and `Names`, the
-domain of totality; refinement and the safe-program corollary
-(`RefinesAt`, `SafeAt`) hold for every unit the compiler accepts, with
-no intake premise. A slice **widens these predicates
+Theorem 2' (`NoStuckStatement`), and, with `Bounds` and `Names`, the
+source-unit predicate of totality (which also asks a valid tag,
+`TagOk`). The refinement and safe-program statements (`RefinesAt`,
+`SafeAt`) have no intake premise; they keep their other premises (the
+link and load premises, and for `SafeAt` the source's safety). A slice **widens these predicates
 in place**; it does not add a parallel `InSlice2`. The names stay those
 of the first slice: `InSlice` is "the slice this compiler accepts", not
 "milestone 3's slice".

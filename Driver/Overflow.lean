@@ -18,10 +18,14 @@ tell a system header from user code that claims to be one: GCC flags a
 system macro expanded into user code as in a system header (`<stdbool.h>`'s
 `true`), a `#line` can give user code a system header's name, and a line
 marker written in the source (`# 7 "/usr/.../stdbool.h" 1 3 4`) is passed
-through as if the header were entered (PR #53, reviews 2 and 3). The
-driver's second elaboration of the parsed unit with no system headers
-(`overflowIn`) predates that exemption and does not rely on it: it
-refuses an overflow anywhere, system headers included.
+through as if the header were entered (PR #53, reviews 2 and 3). So
+there are two paths: a `const.overflow` the first elaboration reports,
+from a system header too, refuses the unit at once; and the driver
+elaborates the parsed unit a second time with no system headers
+(`overflowIn`), which predates the exemption and does not rely on it,
+reporting a `const.overflow` it finds or, after an error of its own,
+that the check is incomplete. Together they refuse an overflow
+anywhere, system headers included.
 None of the slice's glibc headers has one (`tests/run.sh`).
 
 The second pass may also be stricter: an elaborator lenient with system

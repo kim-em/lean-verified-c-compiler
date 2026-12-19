@@ -211,9 +211,11 @@ declaration per symbol, merged with its definition, a static prototype
 whose definition was pruned goes with it.
 
 The intake rejects every used static function without a body, whatever its
-`definition` field says (the frontend gives none such; the AST admits
-one), and so every used function without a body whose linkage is not
-external (an unused one is accepted, as above): a function has internal or external linkage (C17 6.2.2p3,
+`definition` field says (GNU's `alias` attribute gives one with
+`definition` set and no body: `static int f(void)
+__attribute__((alias("g")));`), and so every used function without a
+body whose linkage is not external (an unused ordinary declaration is
+accepted, as above): a function has internal or external linkage (C17 6.2.2p3,
 p5), so no linkage is an AST the frontend never gives. A static forward declaration followed by its definition is one
 entity with a body (`tests/intake/accept/staticfwd.c`).
 
@@ -1761,10 +1763,12 @@ or from the width of its bit-field. Nothing is stored.
   `strcpy`, `stpcpy`, `strcat`, `strncat`, `sprintf` and `vsprintf`, the
   bytes needed depend on the contents of memory: the lengths of strings,
   or of the formatted output (`ChkNeed.content`, `ChkNeed.zeroFirst`).
-  The checking functions' contracts judge a check from the arguments
-  alone (`ChkSpec.Fires`, `ChkSpec.MayFire`); a contract's `allowed` is
-  given the shared view of memory (`Mem.sharedView`), but these
-  contracts do not read the lengths from it.
+  Whether the check fires is decided from the arguments alone
+  (`ChkSpec.FiresV`, `ChkSpec.Fires`, `ChkSpec.MayFire`), not from the
+  lengths in memory; the contract a checking function is built from
+  (`Contract.chk`) still gets the shared view of memory
+  (`Mem.sharedView`) in its `pre` and `allowed`, so the base function's
+  own rule (`strcpy`'s copy of the source string, say) can read it.
   - `strcat`, `strncat`, `sprintf` and `vsprintf` (`ChkNeed.zeroFirst`):
     glibc's checking functions refuse an `os` of 0 before they read
     either string or the format, even for `strncat` with `n` 0. This is
@@ -2950,11 +2954,13 @@ undefined cases above) is undefined.
 
 `float` and `double` are IEEE 754 binary32 and binary64 (C17 6.2.5p10,
 F.2; docs/PROFILE.md, *Floating point*), of 4 and 8 bytes, aligned to
-their size; `long double` has no values on the default target (no
-chunk: the verified intake refuses it as a value there, though the
-pinned frontend elaborates `long double x = 1.0L;`); on
-`x86_64_linux_ldbl64` it is binary64 (`fltFmt`), and the ABI excludes it
-on every target (`abiFmt`). The operations are those of
+their size. In the model, `long double` has no values on the default
+target (`fltFmt` gives no x87 format, so no chunk), also in an AST given
+directly; on `x86_64_linux_ldbl64` it is binary64 (`fltFmt`), and the
+ABI excludes it
+on every target (`abiFmt`). The verified intake refuses `long double`
+values on every target, though the pinned frontend elaborates
+`long double x = 1.0L;`. The operations are those of
 `lean-hardware-float`'s C view (`X86Float.C`, `IEEEFloat.C`), which
 models the profile's dialect: `FLT_EVAL_METHOD == 0`, round to nearest,
 ties to even, no `FENV_ACCESS`. The control modes are fixed: they are
@@ -5851,14 +5857,14 @@ A call node whose operands are all evaluated is either:
   argument, a union, is not compatible with unit 0's `struct pt`
   (`ext_bind_second_ub`, `ext_bind_second_own_table`; 6.5.2.2p6). Tests
   in `VerifiedCC/C/SemTestsExtDef.lean`.
-  The contract's precondition, given the trace so far, the arguments as
-  unit values with their provenance (`Mem.argView`) and the shared view
-  of memory taken after the call has shared its arguments' blocks
-  (`Mem.sharedView`), must hold. The arguments become ABI values
+  The arguments become ABI values
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
-  pointer has none; a structure or union, its bytes, `ToAbi.agg`),
-  everything reachable from them is shared
-  (`ExposeClosure`), and the event `extCall f args sp` hands control to the
+  pointer has none; a structure or union, its bytes, `ToAbi.agg`), and
+  everything reachable from them is shared (`ExposeClosure`). Then the
+  contract's precondition, given the trace so far, the arguments as unit
+  values with their provenance (`Mem.argView`) and the shared view of
+  memory (`Mem.sharedView`), both of the memory after that sharing, must
+  hold, and the event `extCall f args sp` hands control to the
   environment. Its layout witness `sp`, the end of the call's argument
   window, is any value here: the source does not know the stack, and the
   ABI relation fixes it to the machine's (`Abi.AbiMatch`; docs/TRUST.md,
@@ -13279,10 +13285,13 @@ undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
 5.1.2.2.1p1; the closed program is stuck at startup); a definition
 less aligned than a declaration of its object in another unit
-(`Linked.WF.alignDef`, `def_align_unlinkable`; 6.7.5p8 makes it
-undefined only where the declarations' alignment specifiers differ, and
-lets a declaration with no specifier stand beside a definition with
-one). The
+(`Linked.WF.alignDef`, `def_align_unlinkable`), a comparison of
+effective alignments, not of specifiers. 6.7.5p8 asks of an object's
+other declarations the definition's alignment specifier or none where
+the definition has one, and none where it has none (its violation is
+undefined, 4p2), so a declaration with no specifier may stand beside a
+definition with one, and `extern _Alignas(16) int g;` beside a plain
+`int g = 1;` is undefined. The
 declaration's alignment is the one the frontend gives it, the ABI's 16
 for an array (of any rank) of at least 16 bytes, so `_Alignas(4) int
 g[2][3] = {{1}};` (or `int g[6]`) with a plain declaration of `g` in

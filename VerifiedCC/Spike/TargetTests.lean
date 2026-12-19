@@ -254,6 +254,24 @@ theorem b20d114_stackInstr :
   simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs, Operand.addrs,
     OnStack, at0]
 
+/-- **All four bit tests with a register bit index have a word offset**
+(`Operation.offsetReg`, docs/TRUST.md): `bt`, `bts`, `btr` and `btc
+[rsp], rax` each name `rax`, so none is a stack access whatever the
+registers; with an immediate bit index none has one (its word offset is
+0). -/
+theorem bitTests_offsetReg :
+    (Operation.offsetReg (w := .W64) (.bt (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64)))) = some (.low .rax .W64)) ∧
+      (Operation.offsetReg (w := .W64) (.bts (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64)))) = some (.low .rax .W64)) ∧
+      (Operation.offsetReg (w := .W64) (.btr (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64)))) = some (.low .rax .W64)) ∧
+      (Operation.offsetReg (w := .W64) (.btc (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64)))) = some (.low .rax .W64)) ∧
+      (Operation.offsetReg (w := .W64) (.bt (.mem (at0 .rsp)) (.imm (.int64 5))) = none) ∧
+      (Operation.offsetReg (w := .W64) (.btc (.mem (at0 .rsp)) (.imm (.int64 5))) = none) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.bts (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64)))) false) ∧
+      ¬ StackInstr (.regular .W64 .W64 (.btr (.mem (at0 .rsp)) (.regOrMem (.reg (.low .rax .W64)))) false) := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩ <;>
+  simp [StackInstr, StackOp, Operation.memOperands, Operation.ImplicitStack, RegOrMem.addrs, Operand.addrs,
+    OnStack, at0]
+
 /-- `push [rbx]`: a refused read (of `[rbx]`) is not a stack access,
 whatever its span; the refused write of the span at `rsp - 8` is. -/
 theorem pushMem_load_not_stack (rsp : UInt64) (span span' : Std.Rco Kraken.AddressBound)

@@ -47,8 +47,10 @@ inductive OptLevel where
 /-- Options that affect code generation. -/
 structure Opts where
   /-- A tag distinct for each unit of a link (the driver derives it from
-  the input C file's resolved path, `CUnit.tagOf`, or for a frozen unit
-  from its namespace, root and path, `Frozen.tagOf`). Emission qualifies the labels of internal-linkage
+  the input C file's resolved path, `CUnit.tagOf`, with a numeric suffix
+  when one invocation compiles that path again, `CUnit.uniqueTag`, or for
+  a frozen unit from its namespace, root and path, `Frozen.tagOf`; a
+  replay uses the tag its record saved). Emission qualifies the labels of internal-linkage
   symbols and local labels with it, so that the labels of linked units
   are distinct (docs/design/LINKING.md, *Symbol resolution*). Not part of
   any symbol with external linkage. -/

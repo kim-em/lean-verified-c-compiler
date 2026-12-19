@@ -943,9 +943,12 @@ and then a volatile write event (`SemTestsVolRMW.vol_add_step_trace`),
 and `Abi.AccsMatch` matches the two accesses to them, one `vol` case
 each; before C2c, the target's `Step.vol` refused such an instruction.
 
-While the compiler had no volatile objects (`NoVol`, before C2c), `volRanges = []` and
-every access was erasable, so the emission proof's obligation was only "the
-label is a `mem` event" (or none).
+Before C2c, while the compiler had no volatile objects (`NoVol`), an
+ordinary instruction's step was silent. From C2c an instruction's
+accesses form one `mem` label, and with `volRanges = []` `AccsMatch`
+erases every access (`skip`), so for a unit with no volatile object the
+emission proof's obligation is only "the label is a `mem` event" (or
+none).
 
 From PR C2c, `Open.lts` makes one `.mem xchg accs` event per instruction
 of ours that makes data accesses (`Open.memLabel`), holding all of that

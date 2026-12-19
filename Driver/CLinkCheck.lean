@@ -996,8 +996,10 @@ A caller with elaborated units that have not passed the intake
 Not checked (issue #91): that the alignment specifiers of an object's
 declarations agree, as C17 6.7.5p8 (C11 6.7.5p7) asks of `_Alignas`
 (a declaration with no specifier may stand beside a definition with
-one). The pinned frontend records each declaration's `_Alignas`
-(`DeclLoc.alignas`) apart from GNU's `aligned` (`DeclLoc.gnuAligned`, a
+one). The pinned frontend records, for each declaration, the effective
+nonzero alignment of its `_Alignas` specifiers (`DeclLoc.alignas`;
+`_Alignas(0)` alone gives none) apart from that of GNU's `aligned`
+(`DeclLoc.gnuAligned`, a
 minimum, which GCC links with a larger one on the definition:
 `aligned(4)` declared against `aligned(16)` defined), but this check
 reads only the effective alignment per object, merged over its
@@ -1128,7 +1130,8 @@ two `C.MainDef` boots): the freestanding startup (`Driver.startupAsm`)
 calls the global `main` with no arguments, so a `main(int argc, char
 **argv)` would read whatever the argument registers hold (PR 21's fifth
 review). The definition must be one of the units checked here (compiled
-in this invocation or replayed from a lean-cc object's record), with
+in this invocation, or replayed as a checked unit: from an object's unit
+record or a frozen unit's AST record), with
 external linkage (PR 21's sixth review): with none, the startup would
 call a `main` that a foreign object defines, of whatever signature,
 outside the theorems (a GCC object's `int main(int argc, char **argv)`
@@ -1137,7 +1140,7 @@ def mainProblem (progs : List Program) : Option String :=
   let mains := progs.flatMap fun P => P.functions.toList.filterMap fun f =>
     if f.symbol == "main" && f.linkage == .external then f.body.map (f, ·) else none
   if mains.isEmpty then
-    some "a freestanding link (-nostdlib) must define 'int main(void)' in a C unit compiled by lean-cc, in this invocation or replayed from a lean-cc object's record; a 'main' of a foreign object is not checked"
+    some "a freestanding link (-nostdlib) must define 'int main(void)' in a C unit compiled by lean-cc, compiled in this invocation or replayed as a checked unit (from an object's unit record or a frozen unit's AST record); a 'main' of a foreign object is not checked"
   else match mains.find? fun (d, body) => !(body.params.isEmpty && d.type.ret.ty == .int .int && !d.type.variadic) with
   | some _ => some "a freestanding link (-nostdlib) calls 'main' with no arguments (the driver's startup code), so only 'int main(void)' is supported there"
   | none => none
