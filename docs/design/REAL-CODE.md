@@ -9,7 +9,7 @@ changes no code and no rule. PLAN.md (*Milestones*, item 12; *Testing*,
 items 3, 4, 6, 7 and 9) stays the authority; where this document and
 PLAN.md differ, PLAN.md wins and this document is wrong.
 
-Snapshot base: `main` at `5e18548b3a637cc9b0bf68bcc2bea4db0ff3f85a`
+Snapshot base: `main` at `92c88697b496225f7cded6f5887ac58f0970fffa`
 (2026-12-19; the survey itself ran at `33330ef68`, section 2). The
 statuses of PRs and issues below are as of that commit, and are
 refreshed whenever this branch merges `main`.
@@ -160,7 +160,7 @@ compiled with Lake's
 | 2a | SQLite's testfixture: `sqlite3.c` again and 89 test and extension units | 12/90 | fn-ptr 77, bounds 46, aggregates 37, floats 35, provenance 20 | `-g` (every unit), Tcl, the `__sync_synchronize` fence of its `SQLITE_THREADSAFE=1` build, external function addresses under its `-fPIC` compile (3.2) |
 | 3 | Lua 5.4.9 (33 units) | 0/33 | pic 18, fn-ptr 12, floats 11, aggregates 9, d72-sequencing 5 | `setjmp`/`longjmp` |
 | 4 | curl 8.24.0, libcurl and the tool | 78/238 | enums-abi 139, aggregates 136, fn-ptr 104, abi-domain 63, bounds 36 | configure (4.3); its threads' coverage (#371) |
-| 5 | Redis 7.2.17 with its bundled dependencies | 9/147 | aggregates 89, fn-ptr 80, provenance 63, enums-abi 52, functions 44, floats 42 | `-g`, `-Werror=…` and hiredis's bare `-Werror`, hiredis's `-fPIC` function addresses, atomics, `llroundl`; its threads' coverage (#371) |
+| 5 | Redis 7.2.17 with its bundled dependencies | 9/146 | aggregates 89, fn-ptr 80, provenance 63, enums-abi 52, functions 44, floats 42 | `-g`, `-Werror=…` and hiredis's bare `-Werror`, hiredis's `-fPIC` function addresses, atomics, `llroundl`; its threads' coverage (#371) |
 | 6 | musl 1.2.5 | 79/1320 (260 past `hidden`) | pic 1068; past `hidden`: aggregates 555, bounds 491, asm 478, volatile 377 | a libc profile (3.6) |
 | 7 | CPython 3.15.3 | 5/398 | frontend 351 (336 of them the pyatomic `#error`, 3.7) | atomics, TLS (its thread-state globals) and so the concurrent entry's stream gate (with `%s` output) and GNU `pthread_getattr_np`, `pthread_getname_np` and `pthread_setname_np`, foreign objects and PIC function addresses in its shared extension modules, configure, `-g` |
 | 8 | the generated-C bootstrap (a local sample of emitted C) | 0/107 | atomics 107 | milestone 14's prerequisites |
@@ -177,7 +177,7 @@ reach them. The survey predates #776 (merged as 846ab347b): its
 `bounds` counts include `bounds.params` refusals of definitions and
 calls of 7 to 12 parameters, which #776 has cleared between `lean-cc`
 units (zlib's eight-parameter `deflateInit2_`, SQLite's 7 to 11, all
-86 of curl's `bounds` diagnostics, Redis's and CPython's, and musl's
+150 of curl's `bounds` diagnostics, Redis's and CPython's, and musl's
 internal calls such as `fgetgrent.c`'s seven-parameter call of
 `__getgrent_a`: 432 of musl's 491 `bounds` units have no other
 `bounds` refusal). The `bounds` refusals that stay are the two
@@ -453,8 +453,8 @@ are host tools, and which tests the TLS-disabled configuration skips.
 
 ### 3.5 Redis 7.2
 
-Built with `MALLOC=libc` (no jemalloc) and without TLS. 108 of the 147
-units are compiled with `-g` (`DEBUG=-g -ggdb` in `src/Makefile`), and
+Built with `MALLOC=libc` (no jemalloc) and without TLS. 108 of the 146
+units (the Makefile's deleted `<stdatomic.h>` probe, `foo.c`, is left out) are compiled with `-g` (`DEBUG=-g -ggdb` in `src/Makefile`), and
 98 with `-Werror=deprecated-declarations` (`WARN`); `lean-cc` refuses
 both (`-g` until milestone 11; `-Werror=NAME` with C input until
 lean-c-frontend can make a warning an error). The bundled hiredis's
@@ -841,7 +841,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | tls, vla, complex | 9 (TLS: 9 for lowering, 10 for admission) | semantics merged for TLS (#156), VLAs and `alloca` (#157) and complex (#167), lowering and admission remaining; vla issue #26 | musl (complex 46, vla 10), Redis (vla 4), CPython, Expat's configure (4.3) | |
 | unsupported | — (the tracker's category: `long double`, `__int128`, `_BitInt`, other targets) | the source model's wide-integer conversions, `unsigned __int128` to `double` among them (#176), merged; the intake refuses the types | musl (270, `long double`), SQLite (13, `__int128`), Redis (5, `long double`) | PLAN.md excludes musl's `long double` code only; SQLite's `__int128` is a current intake restriction, avoided by building with `-DSQLITE_DISABLE_INTRINSIC` (recorded as the configuration); Redis's `llroundl` needs a PLAN.md exclusion or a patch (4.4) |
 | frontend | — | lean-c-frontend | CPython (351: 336 the pyatomic `#error`, 15 others, 3.7), musl (11: x87 asm constraints, an incomplete tentative definition) | the pyatomic units go with atomics; the 15 others and musl's 11 need routing (`conv.incompatible-pointer` is a constraint violation, refusing it is allowed) |
-| hardening-debug | 11 | stack-clash S1a merged (#792, `StackProbed`); `-g` none | `-g` (4.1) | |
+| hardening-debug | 11 | stack-clash S1a merged (#792, `StackProbed`) and S1b1 (#834, the register classifier and how `%rsp` moves); `-g` none | `-g` (4.1) | |
 | codegen-settings | — | none | CPython (`-fno-omit-frame-pointer`) | |
 
 ### 5.2 By milestone
@@ -986,7 +986,7 @@ authority.
 | PR | Goal | Depends on | Review |
 |---|---|---|---|
 | RC-1 | Driver: `BoolInit`'s integer-object scanner admits the identifiers real code writes there that cannot bring a pointer in (enumeration constants, integer typedef names, tags, `offsetof` members), keeping `_Bool`, the `typeof` spellings, typedef names of `_Bool` and every pointer-forming token refused (`Driver/BoolInit.lean`; PR #795) | none | less than a day |
-| RC-2 | Driver: the same for `FoldedRem` (#66) and `Overflow` (#71), one PR each if they differ in size | none | a day each |
+| RC-2 | Driver: the same for `FoldedRem` (kim-em/lean-c-frontend#66) and `Overflow` (kim-em/lean-c-frontend#71), one PR each if they differ in size | none | a day each |
 | RC-3 | Tracker: a `tests/MANIFEST` record for Tcl 8.6.16, the collector's support for a row reading a second record, and SQLite's testfixture units as a row | none | a day |
 | RC-4 | Tracker: Redis 7.2.17 and curl 8.24.0 records and rows | none | a day |
 | RC-5 | Tracker: musl 1.2.5 and CPython 3.15.3 records and rows | RC-4's pattern | a day |
