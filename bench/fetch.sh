@@ -225,16 +225,17 @@ list_safe_zip() {
   done < <(unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
 }
 
-# canon PATH: PATH resolved (realpath -m, symlinks followed), exactly,
-# whatever newlines its names end in.
-canon() { local p; p=$(realpath -m -- "$1" && echo .) || return 1; p=${p%.}; printf '%s' "${p%$'\n'}"; }
+# canon VAR PATH: VAR set to PATH resolved (realpath -m, symlinks
+# followed), exactly, whatever newlines its names end in (a variable, not
+# a command substitution's output, which would lose trailing ones).
+canon() { local p; p=$(realpath -m -- "$2" && echo .) || return 1; p=${p%.}; printf -v "$1" '%s' "${p%$'\n'}"; }
 
 # verify_scratch_ok: --verify-only's scratch ($TMPDIR) is outside the
 # cache, each resolved, so that nothing is written in the cache; checked
 # when an archive needs extracting (a record without one writes nothing).
 verify_scratch_ok() {
   local c s
-  c=$(canon "$cache") && s=$(canon "${TMPDIR:-/tmp}") || die "cannot resolve the cache $cache or TMPDIR ${TMPDIR:-/tmp}"
+  canon c "$cache" && canon s "${TMPDIR:-/tmp}" || die "cannot resolve the cache $cache or TMPDIR ${TMPDIR:-/tmp}"
   [[ "$c" != / && "$s" != "$c" && "$s" != "$c"/* ]] \
     || die "TMPDIR (${TMPDIR:-/tmp}) is inside the cache $cache, which --verify-only does not write (set TMPDIR elsewhere)"
 }
@@ -403,7 +404,9 @@ for r in "${records[@]}"; do
     # Made only if absent (another user's lock may not be writable to this
     # one, who only reads it; two fetches may make it at once).
     mkdir -p -- "$cache" || die "cannot make the cache $cache"
-    [[ -e "$cache/.lock.$r" ]] || : >> "$cache/.lock.$r" 2> /dev/null || [[ -e "$cache/.lock.$r" ]] \
+    # Made readable to all (whatever this user's umask), so that another
+    # user who may write the record can take its lock.
+    [[ -e "$cache/.lock.$r" ]] || (umask 022 && : >> "$cache/.lock.$r") 2> /dev/null || [[ -e "$cache/.lock.$r" ]] \
       || die "cannot make the lock file $cache/.lock.$r"
     awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" \
       | { flock 3 && process_record "$r"; } 3< "$cache/.lock.$r"

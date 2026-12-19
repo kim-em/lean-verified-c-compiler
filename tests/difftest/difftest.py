@@ -211,16 +211,39 @@ def global_defs(obj):
     return defs, None
 
 
-# A crash or a tool's failure, however it exits (tests/build-systems/lib.sh's
-# crash_marker and bug_line): gcc reports an internal compiler error or a
-# crashed subprocess with status 1, and lean-cc a failed host tool.
+# A crash or a tool's failure, however it exits (after
+# tests/build-systems/lib.sh's crash_marker and bug_line, and
+# scripts/tracker/collect.py's PANIC), matched in the tools' own formats,
+# per line, so that a file name or quoted source text holding such words
+# is not one: Lean's panics and uncaught exceptions (which may also let
+# lean-cc exit 0); gcc's internal compiler error, located or not, and its
+# report of a subprocess killed by a signal; a shell's report of a killed
+# process; lean-cc's report of a failed host tool; and the preprocessor
+# failures' codes, ending a located diagnostic.
 CRASH_LINE = re.compile(
-    r"signal terminated program|Killed signal|Segmentation fault|core dumped|terminated by signal"
-    r"|terminated with signal|ld terminated|internal compiler error|^Killed$|^Aborted$|Bus error"
-    r"|a bug (in|of) lean-cc|this is a bug|uncaught exception|PANIC"
-    r"|\[(cpp\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]"
-    r"|preprocessor probe failed|the host gcc failed to answer|^lean-cc: '[^']+' failed with exit status \d+$",
+    r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: |INTERNAL PANIC: |PANIC: "
+    r"|Error: index out of bounds$|Error: invalid `String\.Pos` at `String\.get!`$)"
+    r"|^(\S+: |.*?:\d+(:\d+)?: )internal compiler error(: |$)"
+    r"|^\S+: (fatal error: )?(Killed signal terminated program|.*\bsignal terminated program) \S+$"
+    r"|^\S+: fatal error: ld terminated with signal \d+"
+    r"|^(\S+: line \d+: )?(\d+ )?(Segmentation fault|Bus error|Killed|Aborted)( \(core dumped\))?( .*)?$"
+    r"|^lean-cc: '[^']+' failed with exit status \d+$"
+    r"|^lean-cc: (\S.*?: )?(the frontend's preprocessor probe failed: |the host gcc failed to answer )"
+    r"|^.*?:\d+(:\d+)?: (error|fatal error): .*\[(cpp\.(failed|probe|target|compiler|dialect|diagnostic-limit"
+    r"|output-limit)|internal\.[a-z0-9.-]+)\]$",
     re.M)
+
+
+def compile_refusal(st, text, src):
+    """lean-cc's subset refusal of SRC as `-c` prints it: exit 1, the
+    frontend's warnings and notes, then one subset refusal line
+    (harness.subset_reason), with or without the summary that
+    `-fsyntax-only` adds (`lean-cc: 1 of 1 C inputs rejected`)."""
+    lines = [l for l in text.split("\n") if l.strip()]
+    if lines and harness.DRIVER_REFUSED.match(lines[-1]):
+        lines = lines[:-1]
+    return (st == 1 and bool(lines) and all(harness.NONFATAL.match(l) for l in lines[:-1])
+            and bool(harness.subset_reason(lines[-1], src)))
 
 
 def cut_refused(st, err, src):
@@ -232,7 +255,7 @@ def cut_refused(st, err, src):
     1) is a failure."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     return (st == harness.REFUSAL_EXIT and not harness.driver_failed(text, src) and not CRASH_LINE.search(text)
-            and (harness.is_rejection(st, text) or harness.is_driver_refusal(st, text, src)))
+            and (harness.is_rejection(st, text) or compile_refusal(st, text, src)))
 
 
 def object_problem(obj, want):
@@ -405,10 +428,17 @@ def classify(src, cfg, work, want=None, oracle=None):
     cc = res.get("cut_compile")
 
     def ref_unreadable(why):
-        if cc and not cut_refused(cut_st, cut_err, src):
-            return {"class": "cut-compile-fail", "why": f"compiler under test: status {cc['status']}", **res}
+        # (A compile that left an object but reported a crash, a Lean
+        # panic that let it exit 0 say, failed too. The reference tool's
+        # diagnostic is kept either way, in `ref_symbols`, for --raw-out.)
+        crashed = (cc and not cut_refused(cut_st, cut_err, src)) or (
+            not cc and CRASH_LINE.search(harness.decode(cut_err, 10 ** 9)))
+        if crashed:
+            return {"class": "cut-compile-fail", "why": f"compiler under test: status {cut_st}, and its output "
+                    "reports a crash" if not cc else f"compiler under test: status {cc['status']}",
+                    "ref_symbols": why, **res}
         return {"class": "invalid", "why": "cannot read the reference's object's symbols, so the external "
-                "definitions cannot be compared: " + why, **res}
+                "definitions cannot be compared: " + why, "ref_symbols": why, **res}
     has_main = None
     if cfg.runtime == "none":
         has_main, main_why = defines_main(ref_o)

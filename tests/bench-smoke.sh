@@ -265,6 +265,15 @@ TMPDIR="$t/cache/scratch" bench/fetch.sh --verify-only coremark > "$t/v.log" 2>&
   && pass "fetch.sh --verify-only of a record without archives ignores a TMPDIR inside the cache" \
   || fail "fetch.sh --verify-only coremark, TMPDIR inside the cache: $(tail -1 "$t/v.log")"
 rm -rf "$t/cache/scratch"; rm -f "$t/cachelink"
+# The same through a cache that is a symlink to a directory whose name
+# ends in a newline (which a command substitution would drop).
+nl=$'\n'; mkdir -p "$t/nl$nl"; cp -a "$t/cache/demo" "$t/nl$nl/demo"; ln -sfn "$t/nl$nl" "$t/nlcache"; mkdir -p "$t/nl$nl/scratch"
+if BENCH_CACHE="$t/nlcache" TMPDIR="$t/nlcache/scratch" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then
+  fail "fetch.sh --verify-only, a cache whose name ends in a newline: TMPDIR inside it must be refused"
+elif grep -q "is inside the cache" "$t/v.log" && [ -z "$(ls -A "$t/nl$nl/scratch")" ]; then
+  pass "fetch.sh --verify-only refuses a TMPDIR inside a cache whose name ends in a newline"
+else fail "fetch.sh --verify-only, a cache whose name ends in a newline: $(tail -1 "$t/v.log")"; fi
+rm -rf "$t/nl$nl"; rm -f "$t/nlcache"
 # An `unpacked` that is not a directory is said to be one.
 mv "$t/cache/demo/unpacked" "$t/demo-unpacked.away"; printf 'x\n' > "$t/cache/demo/unpacked"
 if bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only must refuse a file at unpacked"
@@ -278,6 +287,11 @@ if [ -w "$t/cache/.lock.demo" ]; then pass "fetch.sh with a read-only lock file 
 elif bench/fetch.sh demo > "$t/v.log" 2>&1; then pass "fetch.sh takes a record's lock through a lock file it cannot write"
 else fail "fetch.sh with a read-only lock file: $(tail -1 "$t/v.log")"; fi
 chmod u+w "$t/cache/.lock.demo"
+# A lock file this fetch makes is readable to all, whatever its umask.
+rm -f "$t/cache/.lock.demo"
+( umask 077 && bench/fetch.sh demo > "$t/v.log" 2>&1 ) && [ "$(stat -c %a "$t/cache/.lock.demo")" = 644 ] \
+  && pass "fetch.sh makes a record's lock file readable to all, under umask 077" \
+  || fail "fetch.sh's lock file under umask 077: mode $(stat -c %a "$t/cache/.lock.demo" 2>&1)"
 if BENCH_CACHE="$t/nocache" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/nocache" ]; then
   fail "fetch.sh --verify-only must refuse a missing cache without making it"
 elif grep -q "no cache at" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing cache, and does not make it"
@@ -303,7 +317,8 @@ import fcntl, os, signal, subprocess, sys, time
 lock, a_c, log, curl_log, arch, good = sys.argv[1:7]
 fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
-ino = os.fstat(fd).st_ino
+st = os.fstat(fd)
+dev_ino = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
 procs = []
 
 def start(argv, **kw):
@@ -321,7 +336,7 @@ try:
     def waiting():
         # A blocked request is listed with "->" before its type.
         with open("/proc/locks") as f:
-            return any("->" in l and "FLOCK" in l and l.split()[-3].endswith(f":{ino}") for l in f)
+            return any("->" in l and "FLOCK" in l and l.split()[-3] == dev_ino for l in f)
     deadline = time.monotonic() + 60
     while not waiting():
         if p.poll() is not None:
@@ -344,9 +359,13 @@ try:
         if f.read() != g.read() or not os.path.exists(curl_log):
             sys.exit("the fetch did not download the archive again after the lock was released")
 finally:
+    # Each group, even if its leader has exited (a descendant may remain).
     for q in procs:
-        if q.poll() is None:
-            os.killpg(q.pid, signal.SIGKILL); q.wait()
+        try:
+            os.killpg(q.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        q.wait()
 ' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" "$t/nonet.log" "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz" 2> "$t/lock.err" \
   && pass "fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record; --verify-only takes no lock" \
   || fail "fetch.sh and the record's lock: $(tail -1 "$t/lock.err")"

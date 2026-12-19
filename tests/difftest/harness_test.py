@@ -403,12 +403,24 @@ def run(d):
     # of diagnostics (past what the record keeps); and a compiler that
     # cannot be started.
     err1 = "echo 'x.c:1:1: error: no [slice.x]' >&2; "
-    ice1 = script(d, "cut-ice-exit1", err1 + "echo 'x.c:1:1: internal compiler error: Segmentation fault' >&2; exit 1\n")
+    ice1 = script(d, "cut-ice-exit1", err1 + "echo 'x.c:1:1: internal compiler error: in expand_expr, at expr.cc:1' >&2; exit 1\n")
+    sig1 = script(d, "cut-sig-exit1", err1 + "echo 'gcc: fatal error: Killed signal terminated program cc1' >&2; exit 1\n")
     as1 = script(d, "cut-as-exit1", err1 + "echo \"lean-cc: 'as' failed with exit status 139\" >&2; exit 1\n")
     unc1 = script(d, "cut-uncaught-exit1", err1 + "echo 'uncaught exception: index out of bounds' >&2; exit 1\n")
     late1 = script(d, "cut-late-ice", "i=0; while [ $i -lt 100 ]; do echo 'x.c:1:1: error: no, padding the "
                    "diagnostics past four thousand bytes [slice.x]' >&2; i=$((i + 1)); done; "
-                   "echo 'x.c:1:1: internal compiler error: Segmentation fault' >&2; exit 1\n")
+                   "echo 'x.c:1:1: internal compiler error: in expand_expr, at expr.cc:1' >&2; exit 1\n")
+    # Refusals, not crashes: lean-cc's subset refusal as `-c` prints it
+    # (no summary line), and a located rejection in a file whose path
+    # holds a crash word.
+    fold1 = script(d, "cut-folded-rem", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; prev=$a; done; '
+                   'printf \'lean-cc: %s:1:9: %s\\n\' "$src" ' + shlex.quote(harness.FOLDED_REM_MSG) + ' >&2; exit 1\n')
+    panicpath = script(d, "cut-panic-path", "echo '/tmp/PANIC/lib.c:1:1: error: uncaught exception: no [slice.x]' >&2; "
+                       "exit 1\n")
+    # A compile that writes its object and exits 0, but reports a Lean
+    # panic (which can return a default value and let lean-cc go on).
+    panic0 = script(d, "cut-panic-exit0", 'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done; '
+                    'gcc -c ' + shlex.quote(p) + ' -o "$o" && echo "PANIC at Foo.bar VerifiedCC.X:1:2: oops" >&2\n')
 
     def cfg_of(cut):
         return difftest.Config([cut], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
@@ -420,7 +432,8 @@ def run(d):
         c_crash = difftest.classify(p, cfg_crash, os.path.join(d, "w-lib-noref-crash"))
         c_ice1 = difftest.classify(p, cfg_of(ice1), os.path.join(d, "w-lib-noref-ice1"))
         c_exit1 = {n: difftest.classify(p, cfg_of(x), os.path.join(d, "w-lib-noref-" + n))["class"]
-                   for n, x in (("as", as1), ("uncaught", unc1), ("late", late1))}
+                   for n, x in (("as", as1), ("uncaught", unc1), ("late", late1), ("signal", sig1),
+                                ("folded-rem", fold1), ("panic-path", panicpath), ("panic-exit0", panic0))}
         c_nolaunch = difftest.classify(p, cfg_of(os.path.join(d, "no-such-cc")), os.path.join(d, "w-lib-noref-nl"))
         difftest.global_defs = flaky
         c_once = difftest.classify(p, cfgc, os.path.join(d, "w-lib-once"))
@@ -462,7 +475,7 @@ def run(d):
     harness.run(["gcc", "-c", os.path.join(d, "empty.c"), "-o", empty_o], timeout=120)
     t("global_defs: readelf's error on a symbol table past the end of the file is a failure, though it exits 0",
       st_gcc == 0 and good_why is None and set(good_defs) == {"f", "g"}
-      and bad_defs is None and "extends past end of file" in bad_why
+      and bad_defs is None and "extends past end of file" in bad_why and bad_why.startswith("readelf failed (status 0)")
       and difftest.object_problem(cut_sym, {}) is not None
       and difftest.global_defs(empty_o) == ({}, None) and difftest.object_problem(empty_o, {}) is None)
     # A symbol whose name is past the string table: readelf prints
@@ -508,7 +521,10 @@ def run(d):
     t("corpus: with an unreadable reference object, a crash reported with exit 1, and a compiler that cannot be "
       "started, fail the compiler under test",
       c_ice1["class"] == "cut-compile-fail" and "status 1" in c_ice1.get("why", "")
-      and c_exit1 == {"as": "cut-compile-fail", "uncaught": "cut-compile-fail", "late": "cut-compile-fail"}
+      and c_exit1 == {"as": "cut-compile-fail", "uncaught": "cut-compile-fail", "late": "cut-compile-fail",
+                      "signal": "cut-compile-fail", "panic-exit0": "cut-compile-fail",
+                      "folded-rem": "invalid", "panic-path": "invalid"}
+      and c_crash.get("ref_symbols") == "readelf failed (status 1): STAND-IN"
       and c_nolaunch["class"] == "cut-compile-fail")
     t("corpus: the reference object's symbols are read once",
       c_once["class"] == "compile-only" and len(ref_reads) == 1)

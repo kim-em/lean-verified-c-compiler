@@ -3264,19 +3264,22 @@ reproducible_s "$cc" "$fx/a.c" "$out" && pass "reproducible assembly output" || 
 # with the status REPRO_FAIL_AT names for its call (0 0: both succeed, the
 # control; 1 0: the first fails; 0 1: the second). With REPRO_NOWRITE it
 # writes nothing and succeeds: identical stale outputs left from before
-# must not pass for its own.
+# must not pass for its own. With REPRO_DIFF its second call writes
+# other bytes: two successful compiles that differ fail.
 mkdir -p "$out/repro-fail"
-printf '#!/bin/sh\nn=$(cat "$REPRO_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$REPRO_COUNT"\n[ -n "${REPRO_NOWRITE:-}" ] && exit 0\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo same > "$2"; shift; done\nset -- $REPRO_FAIL_AT\nshift $((n - 1)); exit "$1"\n' > "$out/repro-fail/cc"
+printf '#!/bin/sh\nn=$(cat "$REPRO_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$REPRO_COUNT"\n[ -n "${REPRO_NOWRITE:-}" ] && exit 0\nb=same; [ -n "${REPRO_DIFF:-}" ] && [ $n = 2 ] && b=other\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo $b > "$2"; shift; done\nset -- $REPRO_FAIL_AT\nshift $((n - 1)); exit "$1"\n' > "$out/repro-fail/cc"
 chmod +x "$out/repro-fail/cc" || fail "reproducible assembly output: the stand-in compiler could not be made"
-for at in "0 0" "1 0" "0 1" "nowrite"; do
+for at in "0 0" "1 0" "0 1" "nowrite" "differ"; do
   rm -f "$out/repro-fail/count"
   nw=; [ "$at" = nowrite ] && { nw=1; echo stale > "$out/repro-fail/r1.s"; echo stale > "$out/repro-fail/r2.s"; }
-  if REPRO_COUNT="$out/repro-fail/count" REPRO_FAIL_AT="${at/nowrite/0 0}" REPRO_NOWRITE=$nw \
+  df=; [ "$at" = differ ] && df=1
+  fa=$at; case $at in nowrite|differ) fa="0 0" ;; esac
+  if REPRO_COUNT="$out/repro-fail/count" REPRO_FAIL_AT="$fa" REPRO_NOWRITE=$nw REPRO_DIFF=$df \
      reproducible_s "$out/repro-fail/cc" "$fx/a.c" "$out/repro-fail"; then
     r=passes
   else r=fails; fi
   case "$at:$r" in
-    "0 0:passes"|"1 0:fails"|"0 1:fails"|"nowrite:fails") pass "reproducible assembly output: stand-in compiles ($at): $r the check" ;;
+    "0 0:passes"|"1 0:fails"|"0 1:fails"|"nowrite:fails"|"differ:fails") pass "reproducible assembly output: stand-in compiles ($at): $r the check" ;;
     *) fail "reproducible assembly output: stand-in compiles ($at) must $([ "$at" = "0 0" ] && echo pass || echo fail) the check" ;;
   esac
 done

@@ -6278,6 +6278,32 @@ try:
         sp_cli_rc_ = stale_prs.main(["--repo", "other/fork"])
 finally:
     stale_prs.subprocess.run = sp_real_run_
+# gh missing or timing out: that PR is unread, and the later ones are
+# still checked.
+sp_raise_seq_ = []
+
+
+def sp_raising_run_(argv, **kw):
+    sp_raise_seq_.append(argv[3])
+    if len(sp_raise_seq_) == 1:
+        raise FileNotFoundError("gh")
+    if len(sp_raise_seq_) == 2:
+        raise subprocess.TimeoutExpired(argv, 120)
+    return types.SimpleNamespace(returncode=0, stdout=b'{"state": "OPEN"}', stderr=b"")
+
+
+stale_prs.subprocess.run = sp_raising_run_
+try:
+    sp_raise_out_ = io.StringIO()
+    with contextlib.redirect_stdout(sp_raise_out_):
+        sp_raise_rc_ = stale_prs.main([])
+finally:
+    stale_prs.subprocess.run = sp_real_run_
+check("stale_prs: gh missing or timing out leaves that PR unread, and the CLI goes on to the others",
+      sp_raise_rc_ == 1 and sp_raise_out_.getvalue().count("could not be read (gh pr view failed)") == 2
+      and len(sp_raise_seq_) == len({n_ for u_ in gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker",
+                                                                         "unblockers.toml"))[0].values()
+                                     for n_ in u_.get("prs", [])}) > 2)
 check("stale_prs: the CLI asks gh about --repo's PRs",
       sp_cli_rc_ == 0 and sp_runs_ and all(r_[:3] == ["gh", "pr", "view"] and r_[4:6] == ["-R", "other/fork"]
                                          for r_ in sp_runs_))
