@@ -3850,10 +3850,11 @@ theorem timing_appends : True := by
   trivial
 
 /-- The middle end's outcome counts through the object and the report
-(docs/design/OPT.md, section 2.3, *Reporting*): four compilations
-recorded. Two, the first and the fourth, are of one source under one
-tag, alike in origin and with a pass of one name, so that only the
-compilation ordinal tells them apart; between them a compilation of the
+(docs/design/OPT.md, section 2.3, *Reporting*): four recorded groups.
+The first and the fourth reuse one compiled object (tag `u`), reported
+twice with different `fold` counts (`Backend.report`), and are recorded
+alike in source, replay flag and pass name, so that only the ordinal
+distinguishes their compilation identities; between them a compilation of the
 same parsed program with a test pass and another tag, labelled a replay
 of another source (`"g.c"`, `true`) for the reporting test (the driver's
 actual replay path is not exercised), whose rows must carry its own, and a compilation with no

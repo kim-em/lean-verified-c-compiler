@@ -516,10 +516,11 @@ files only. An included file is a system file when:
   system header that include one another, and a header found through a
   system entry that includes itself inside its include guard, are system
   files when the lookup and identity rules admit them: no inclusion of
-  them is through a user root (a primary file's `"../sys/h.h"` reaching
-  the self-including `sys/h.h` is a user lookup, even when the guard
-  skips its body), and no included file of their identity is a user
-  file. A beside hit no system entry leads to is not (a guarded user
+  them is a user one, and no included file of their identity is a user
+  file. (From `src/m.c`, `"../sys/h.h"` is a beside hit of the primary
+  file, `src/../sys/h.h`, so that spelling is a user file even when the
+  guard skips its body, and its identity, shared with `sys/h.h`, vetoes
+  the system spelling.) A beside hit no system entry leads to is not (a guarded user
   header that includes itself stays a user file). The rule takes the record's lookup
   history as complete, as a pinned run records it: every included file's
   first inclusion is a recorded lookup, so a file with no recorded way in

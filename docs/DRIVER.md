@@ -983,8 +983,10 @@ signature (`int main(void)` included). The `int main(void)` restriction
 belongs to the freestanding startup check above and to the proposed
 whole-program corollary's own premise: the closed target boots at the
 address of the label `main` when that is a valid call in (`Open.CStep.boot`:
-an address of our code, with the call-in conditions on the incoming
-stack and return address), and checks no C signature; the closed C
+an address of our code, with the full premise of `Open.Step.callIn`,
+such as the conditions on the incoming stack and return address, a
+clear direction flag, and the environment-memory relation with no
+operations at boot), and checks no C signature; the closed C
 semantics, `C.closedLTS`, boots `int main(void)` and `int main(int argc,
 char *argv[])` (`C.MainDef`); the
 whole-program corollary, that the closed target refines the closed

@@ -2833,8 +2833,9 @@ rather than modelling at the granularity of members); not `volatile`
 accesses that are not the member's volatile ones); of a type naming
 no enumerated type (`CType.hasEnum`: the semantics carries an enumerated
 type's values through its compatible integer type, C17 6.7.2.2p4, but
-has no load of an enumerated member object, and the aggregate store
-layout is unchecked for one, so the slice keeps them out of structures
+has no load of an enumerated member object, and the aggregate value
+store, `PadStore`, needs a layout, `LaidOut`, that it cannot establish
+for one, so the slice keeps them out of structures
 and unions, as it does elsewhere);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
@@ -4022,15 +4023,18 @@ it. A file can become a system file in several ways: it is found through
 the system search path (the frontend's own, which it puts on the
 `-isystem` path, the host's, and those of `C_INCLUDE_PATH`); it is a
 quoted header found beside a system includer, whose status it inherits;
-it uses `#pragma GCC system_header`, whose flag 3 then takes effect for
-the file at the next marker that enters or returns to it or names
-another presumed file (the return from a nested include actually
-entered, or a change of presumed file name), not before; or it has an
-explicit GNU marker with flag 3 that itself enters or returns to a file
-or names another presumed file (a header beginning `# 1 "h.h" 3`, whose
-presumed name `h.h` differs from the resolved path, `headerIntake` in
-tests/lean/DriverTests.lean; a marker with neither flag 1 nor flag 2
-that keeps the presumed name changes only its tokens' flag). The conditions are in
+it is an included file (in the primary file the pragma is ignored, with
+a warning) that uses `#pragma GCC system_header`, and an emitted marker
+carrying flag 3 then enters or returns to it or names another presumed
+file (the return from a nested include actually entered, or a change of
+presumed file name), not before; or its input has a GNU marker with
+flag 3, and the marker the preprocessor emits for it enters or returns
+to a file or names another presumed file (a header beginning
+`# 1 "h.h" 3`, whose presumed name `h.h` differs from the resolved path,
+`headerIntake` in tests/lean/DriverTests.lean). An emitted marker with
+neither flag 1 nor flag 2 that keeps the presumed name changes only its
+tokens' flag at the lexer, though the preprocessor's updated status can
+still pass to a quoted child or appear on a later return marker. The conditions are in
 docs/LVCC-COMPILE.md (*The record*, the `intakeInputs` row). A frozen
 unit's system files are not these. They are classified from its pinned
 record's manifest (its search order and `system` flags), the recorded

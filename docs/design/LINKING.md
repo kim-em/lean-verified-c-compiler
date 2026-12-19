@@ -731,7 +731,9 @@ contracts (`CUnit.foreignOf`, through `ImageCheck.protosOf` since decision
 standalone check, where an explicit `--foreign` contract can disagree
 with the derived prototype. The planned PR C3 removes the link model's
 arity gates, `LinkError.arity` and `noArity`, but not these inputs.
-`postLink` fails the build listing every problem. It runs on **freestanding links** (`-nostdlib`): the
+`postLink` fails the build and lists the diagnostics the image checker
+returns (a reader or model error is returned before the later checks
+run). It runs on **freestanding links** (`-nostdlib`): the
 driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
 startup object first (`Driver.startupAsm`: `_start` calls `main`, the
 return site is `__vcc_env_ret`, the process exits with `main`'s result),

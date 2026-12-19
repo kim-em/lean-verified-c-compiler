@@ -126,7 +126,9 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   `Target/X64/Open.lean`: the same `X64.Step` for the unit's instructions,
   with boundary steps labelled by a target event type of its own,
   `Abi.X64Event` (calls in and out and returns, each carrying the
-  machine data, every register, the direction flag and the data memory;
+  machine data, `MachineData`: the general-purpose and vector
+  registers, the modelled status flags, the direction flag, the FS and GS
+  bases and the data memory, but not the program counter;
   a call out also carries the stack's top, which bounds its stack
   arguments, and a call in carries the stack's bottom and the geometric
   upper bound `Open.bound`, the end of a pending call out's return slot
@@ -996,8 +998,9 @@ returns inside the units); on the source side the initial return becomes a call
 of `exit`, `.extCall "exit" [r] sp`, `C.Closed`'s `mainRet`, when
 `exit`'s contract precondition holds after the return (it reads the
 caller's C edition, the history as `Event.eraseLog (m.histView log)`,
-which drops the earlier returns' masked bytes, and with no mask for this
-return, the argument view and the shared-memory view, not only the
+which keeps of each earlier return's snapshot the addresses in its
+recorded mask, while the initial return from `main` contributes neither
+a `retOut` to the history nor a new mask, the argument view and the shared-memory view, not only the
 status; C17 5.1.2.2.3p1), and is
 undefined otherwise, `mainRetUB`, with no event to match; the ABI relation
 matches the call with `mainExit`, leaving `sp` free; lane G) refines
@@ -1353,8 +1356,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `int main(void)` with external linkage. That is the proposed theorem's
   own restriction, not the target's: `Open.CStep.boot` boots at the
   address of the label `main` when that is a valid call in (an address of
-  our code, `OurCode`, with the call-in conditions on the incoming stack
-  and return address, `Open.Step.callIn`), and checks no C signature (a
+  our code, `OurCode`, with the full premise of `Open.Step.callIn`: the
+  conditions on the incoming stack and return address, a clear direction
+  flag, and `EnvMem` with no operations at boot), and checks no C signature (a
   `main` that takes parameters passes it too), and C17 5.1.2.2.1p1 also allows `int main(int argc, char
   *argv[])`, which the closed C semantics boots (`C.MainDef`) and whose
   corollary needs a target start with the System V entry stack
@@ -1508,7 +1512,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     call, and `EmitGaps.extIndirect` (`extIndirect_of`) gives only that
     an indirect foreign call's target address is outside our code and
     is no admissible return address of the environment.
-    Proved: see `emitGaps_of`, from `IfaceMx`,
+    Proved: see `emitGaps_of`, from `Open.LinkLoaded` (which keeps a
+    declared foreign symbol out of our code) and `IfaceMx`, the latter of
     which the composition gets from `Main.iface_lower`. `ExtDecl` ranged over the unit's
     declarations (see it), and lowering keeps only the used ones (`C.usedSyms`, as `C.unitSyms`;
     an unused declaration has no block, so no pointer to it is called),
