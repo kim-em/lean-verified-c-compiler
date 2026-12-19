@@ -1902,7 +1902,9 @@ one-byte `_Bool` read (`Chunk.bool`, not a character chunk) of an unstored
 byte to `undef`, and a use that needs its value is undefined, until
 C3 (*Bytes and the uninitialised-read rule*). The intake refuses the
 union cases (an object holding a union by value) and `_Bool` members
-(`slice.type`); a plain integer read of a structure's member any of
+(`slice.type`); a plain multi-byte integer read (`c17-147`'s chunk,
+`Chunk.int n s` with `n > 1`: not a character, `_Bool` or enumerated
+type) of a structure's member any of
 whose bytes still holds `.undef`, in a structure whose type meets the
 slice's other checks, is admitted and is `c17-147`'s, less defined, not yet kept out, and a
 pointer member's is under *Using an indeterminate value* (*Not yet kept
@@ -1931,7 +1933,7 @@ whole-object assignment, arguments and results are outside the step, and
 the intake refuses a jump past an initialiser (`slice.jump-init`, which
 C17 permits, leaving the object indeterminate, 6.2.4p6, 6.8p3; 6.8.4.2
 and 6.8.6.1 constrain only jumps into a variably modified object's
-scope; a block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`, for an object holding a union by value declared without an initialiser, whether or not a jump skips the declaration; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c, for a jump past a declaration with an initialiser, which would leave the object as allocated), for the two declaration routes to a union whose bytes hold `.undef` (one declared without an initialiser, and a jump past a union's initialiser); a union declared with an initialiser that receives `.undef` bytes by any admitted store or copy, its initialiser's own stores included, from a structure or a scalar, is admitted, and its reads are the entries' (`c17-147` for a plain integer read, `c17-149` for copied bytes); a structure's plain integer reads are `c17-147`'s, its pointer reads under *Using an indeterminate value*. An uninitialised scalar
+scope; a block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`, for an object holding a union by value declared without an initialiser, whether or not a jump skips the declaration; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c, for a jump past a declaration with an initialiser, which would leave the object as allocated), for the two declaration routes to a union whose bytes hold `.undef` (one declared without an initialiser, and a jump past a union's initialiser); a union declared with an initialiser that receives `.undef` bytes by any admitted store or copy, its initialiser's own stores included, from a structure or a scalar, is admitted, and its reads are the entries' (`c17-147` for a plain multi-byte integer read, `Chunk.int n s` with `n > 1`, `c17-149` for copied bytes; a character member's read picks); a structure's plain multi-byte integer reads are `c17-147`'s, its pointer reads under *Using an indeterminate value*. An uninitialised scalar
 is still indeterminate, and a use of
 its value that needs a determinate value undefined (a copy into a
 non-volatile object of the same type, or a discard, is not), the
@@ -2157,9 +2159,11 @@ declaration is reached, also with no steps (no initialiser): for `struct
 S a[2][3];` at block scope, as already for `struct S s;` and `struct S
 a[2];`, the semantics gives the members the value zero, where C17
 6.7.9p10 leaves them indeterminate. More defined than C; the intake
-refuses `struct S a[2][3]` by its type (`Slice.checkObjTy`), with or
-without an initialiser, so no compiled program meets it for arrays of
-arrays (*Known imprecisions*); `struct S s;` and `struct S a[2];` are
+refuses a declaration whose own type is an array of arrays, `struct S
+a[2][3]` (`Slice.checkObjTy`), with or without an initialiser, so no
+compiled program declares one directly (*Known imprecisions*; such a
+member of an admitted structure, `struct T { struct S rows[2][3]; } t;`,
+is covered by `t`'s declaration, zeroed on the `initAgg` path); `struct S s;` and `struct S a[2];` are
 admitted, when they meet the slice's other checks, unless they hold a
 union or are `register`-like
 (`Slice.checkCompInit`, *Structures and unions*, `c17-13`). <a id="c17-18"></a>*More defined than C17 (6.7.9p10): forbids no optimisation* (`Step.initIndet` stays an alternative for these objects too, its `objSize` premise covering nested arrays, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours).
@@ -11967,7 +11971,7 @@ that direction are under *Restrictions of the supported domain* and
 | Section | C17 | Kept out by (refusal and test), or blocking follow-up |
 |---|---|---|
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
-| Structures and unions (a non-character read, a `_Bool` one included, of a union's other-member bytes; a scalar character lvalue load picks, outside a `register`-like object, `c17-146`; a structure's plain integer reads of members with a byte holding `.undef` are `c17-147`'s, its pointer reads under *Using an indeterminate value*) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`, for an object declared without an initialiser that holds a union by value, a jump past the declaration included; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.type` for `_Bool` members, and `slice.jump-init` for a jump past a declaration with an initialiser (tests/intake/reject/goto.c); a union declared with an initialiser that receives `.undef` bytes by any admitted store or copy, its initialiser's own stores included, from a structure or a scalar, is admitted (`c17-147`, `c17-149`) |
+| Structures and unions (a non-character read, a `_Bool` one included, of a union's other-member bytes; a scalar character lvalue load picks, outside a `register`-like object, `c17-146`; a structure's plain multi-byte integer reads (`Chunk.int n s`, `n > 1`) of members with a byte holding `.undef` are `c17-147`'s, its pointer reads under *Using an indeterminate value*) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`, for an object declared without an initialiser that holds a union by value, a jump past the declaration included; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.type` for `_Bool` members, and `slice.jump-init` for a jump past a declaration with an initialiser (tests/intake/reject/goto.c); a union declared with an initialiser that receives `.undef` bytes by any admitted store or copy, its initialiser's own stores included, from a structure or a scalar, is admitted (`c17-147`, `c17-149`) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted-read.c; against GCC's order, decision 43, the lost side effect, init-hoisted.c, and the trapping call first, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
@@ -13949,8 +13953,9 @@ refusal.
   still holding `.undef`, in a block whose `regLike` is false, picks a
   byte (`c17-145`; a member of a structure value, `Red.memberVal`, and a
   bit-field read, `BFRead`, take no pick), as C17 gives
-  an unspecified value; a plain multi-byte integer read of a member with
-  such a byte gives `mixed`, whose use that needs a determinate value
+  an unspecified value; a plain multi-byte integer read (`Chunk.int n
+  s` with `n > 1`, not an enumerated type) of a member with such a byte
+  gives `mixed`, whose use that needs a determinate value
   is undefined (a copy into an object of the same type, or a discard,
   is not; `c17-147`, less defined than C17); and a structure whose enclosing
   block the model marks `register`-like, whose character member read

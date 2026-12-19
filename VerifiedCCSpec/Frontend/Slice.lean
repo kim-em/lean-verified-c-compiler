@@ -3077,13 +3077,16 @@ While a byte still holds `.undef`:
 * a union's other member reads the bytes beyond the member stored that
   still hold `.undef` as indeterminate (6.2.6.1p7 makes them
   unspecified; bytes an earlier store wrote keep their values): a
-  multi-byte integer or pointer access decodes them to `mixed`, a
+  multi-byte integer access (`C.Chunk.int n s` with `n > 1`; an
+  enumerated type has no load rule, `C.chunkOf`) or a pointer access
+  decodes them to `mixed`, a
   one-byte `_Bool` one to `undef` (a character one picks,
   `C.Mem.LoadChar`): an object that holds a union by value, at any depth
   (`deepAll`), is refused here, and so is one whose layout the table does
   not give (a missing entry, for which `deepAll` fails too);
-* a plain multi-byte integer read of a member any of whose bytes still
-  holds `.undef` gives `mixed`, whose use that needs a determinate value
+* a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
+  a character, `_Bool` or enumerated type) of a member any of whose
+  bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
   (arithmetic, a comparison, a branch, passing or returning it) is
   undefined where C17 gives an unspecified value (a copy into an object of
   the same type, or a discard, is not): docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,

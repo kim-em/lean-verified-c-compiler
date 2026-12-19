@@ -315,7 +315,8 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   indeterminate value, can bring `.undef` bytes into it,
   docs/C-SEMANTICS.md `c17-149`, and a copied pointer fragment reads as
   `undef` once its pointee dies, `c17-143`); one without an initialiser,
-  meeting the conditions above, is admitted unless it holds a union by
+  meeting the conditions above and the slice's other type and layout
+  checks (`memberOk`: no const, volatile, enumerated, `_Bool`, atomic or complex member), is admitted unless it holds a union by
   value at any depth or is `register`-like
   (`checkCompInit`; since the aggregates unblocker's PR A,
   docs/C-SEMANTICS.md `c17-13`, `c17-146`, and `c17-147` for the plain
