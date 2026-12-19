@@ -1865,6 +1865,9 @@ theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a).
     case pointerToPointer =>
       unfold Slice.checkMemcpyPtr at hd
       split at hd
+      · simp [reject_ne] at hd
+      rename_i hfp
+      split at hd
       · rename_i hvp
         cases hw with
         | conv hC hcat hok hcf hp =>
@@ -1874,7 +1877,9 @@ theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a).
           have hr := ih _ p f g rfl hp ⟨hd, hm, fun s h => hrefs s (by simp [C.exprRefs, C.nodeRefs, h])⟩
           obtain ⟨hpe, hpv⟩ := hr.1 hpc
           simp only [Typed.expr, Typed.node', Typed.memcpyPtrOk, Bool.and_eq_true, Bool.or_eq_true]
-          exact ⟨⟨⟨hpe, isPtr_of hpv hpp⟩, .inr (qIsVoidPtr_of hvp)⟩, qIsVoidPtr_of hvp⟩
+          have hnf : ∀ r ps, Slice.QualType.slice? p.ty ≠ some (.ptr (.fn r ps)) := fun r ps hq => by
+            rw [hq] at hfp; simp [Slice.Ty.isFnPtr] at hfp
+          exact ⟨⟨⟨hpe, isPtr_of hpv hpp hnf⟩, .inr (qIsVoidPtr_of hvp)⟩, qIsVoidPtr_of hvp⟩
       · simp [reject_ne] at hd
     all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
   all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
