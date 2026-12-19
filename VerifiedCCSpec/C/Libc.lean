@@ -115,10 +115,12 @@ parameters is `int main(void)` (a sample theorem shows this of its
 program: `TrackerTheorems.Fib.callIn_main`); `int main(int, char **)`,
 called with arguments, is not covered. The operations of the two
 responses are otherwise unconstrained, but for `NoReads`, which is a
-premise on the environment: startup and `exit` list no read at all, not
-even of the C library's own storage (an `atexit` handler of the library
-reading its own state, C17 7.22.4.2p2, 7.22.4.4p2, is outside the
-contract, so the guarantee ends there). What startup and `exit` write to
+premise on the environment: startup and `exit` list no read
+(`EnvOp.read`) of memory the operations model, such as a buffer the
+environment announced (an `atexit` handler reading one, C17 7.22.4.2p2,
+7.22.4.4p2, is outside the contract, so the guarantee ends there). The
+environment's private state, which no operation lists (the C library's
+own counters, say), is not modeled, and a handler may read it. What startup and `exit` write to
 files is not said. And, as for `putchar`, no signal ends the process
 during startup or `exit` (`SIGPIPE` when `exit` flushes `stdout` to a
 pipe whose reader has closed, at its default action): that too is
