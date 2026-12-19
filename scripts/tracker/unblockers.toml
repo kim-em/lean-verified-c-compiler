@@ -437,6 +437,23 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 
 # --- Rules ------------------------------------------------------------------
 
+# fn-ptr F3b's refusals name it ("... outside the slice until fn-ptr
+# F3b"): function-pointer parameters and results, variadic arguments and
+# memcpy operands holding one, conversions between function pointers,
+# '&f', and structures or unions whose only reason is a member holding
+# one (Slice.compFnPtrHeld).
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
+match = "until fn-ptr F3b"
+unblocker = "fn-ptr"
+
+# A call through a pointer to a function with more than six parameters:
+# the parameter bound (Bounds, which also refuses the call's type).
+[[rule]]
+code = "slice.call"
+match = "a call through a pointer to a function with"
+unblocker = "bounds"
+
 # The restricted features a quoted type can name, each an unblocker of its
 # own whatever the first match: a diagnostic of the intake whose quoted
 # type names one needs its unblocker too. Only the four codes whose
@@ -729,7 +746,7 @@ unblocker = "abi-domain"
 
 [[rule]]
 code = "slice.expr"
-match = "only direct calls"
+match = "only direct calls|only calls of a named function or through a pointer to a function|decays to a pointer in the slice"
 unblocker = "fn-ptr"
 
 [[rule]]

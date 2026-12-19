@@ -2931,6 +2931,23 @@ def maxMemberOffset : Nat := 2 ^ 62
 def compOkMsg : String :=
   "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function (fn-ptr F3b's), or such a structure or union inside) is outside the slice"
 
+/-- Whether a structure or union `c`, or one it holds by value at any
+depth, has a member holding a pointer to a function (`CType.fnPtrHeld`,
+fn-ptr F3b's), and no other reason to be outside the slice
+(`compShallowOk` holds of each without those members), for the
+messages. -/
+def compFnPtrHeld (cs : Array Composite) (c : Nat) : Bool :=
+  !deepAll cs (fun d => d.members.all fun m => !CType.fnPtrHeld m.type.ty) c &&
+    deepAll cs (fun d => compShallowOk cs { d with members := d.members.filter fun m => !CType.fnPtrHeld m.type.ty }) c
+
+/-- Why the structure or union `c` is outside the slice (`compOk`): its
+own message when a member holding a pointer to a function is the only
+reason (`compFnPtrHeld`), else `compOkMsg`. -/
+def compOkMsgFor (cs : Array Composite) (c : Nat) : String :=
+  if compFnPtrHeld cs c then
+    "a member of a structure or union with a member holding a pointer to a function is outside the slice until fn-ptr F3b"
+  else compOkMsg
+
 /-- Member `i` of the structure or union `c` (which `.member` accesses):
 in a structure or union of the slice (`compOk`), and at an offset below
 `maxMemberOffset`. -/
@@ -2940,7 +2957,15 @@ def checkMember (cs : Array Composite) (loc : SrcPos) (c i : Nat) : Result :=
     | some mb => if decide (mb.offset < maxMemberOffset) then ok else
         reject "slice.member" loc "a member at an offset of 2^62 bytes or more is outside the slice"
     | none => reject "slice.member" loc "an access to a member the structure or union does not have"
-  else reject "slice.member" loc compOkMsg
+  else reject "slice.member" loc (compOkMsgFor cs c)
+
+/-- Why an object `what` of type `q`, holding the structure or union `c`,
+is outside the slice (`compOk`). -/
+def compObjMsg (cs : Array Composite) (c : Nat) (what : String) (q : QualType) : String :=
+  if compFnPtrHeld cs c then
+    s!"{what} has the type '{QualType.show q}' of a structure or union with a member holding a pointer to a function, outside the slice until fn-ptr F3b"
+  else
+    s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function (fn-ptr F3b's), or such a structure or union inside)"
 
 /-- An object of type `q`, of alignment `align`: if it is a structure or
 union, or an array of them, the structure or union is of the slice
@@ -2958,8 +2983,7 @@ def checkCompObj (cs : Array Composite) (loc : SrcPos) (what : String) (q : Qual
         if align == a || (isArr && sz * n ≥ 16 && align == max a 16) then ok else
           reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
       | _, _ => reject "slice.type" loc s!"{what} has an incomplete structure or union type"
-    else reject "slice.type" loc
-      s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function (fn-ptr F3b's), or such a structure or union inside)"
+    else reject "slice.type" loc (compObjMsg cs c what q)
   | none => ok
 
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
