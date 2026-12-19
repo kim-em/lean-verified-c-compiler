@@ -448,7 +448,6 @@ root = "scripts/tracker/classics"
 srcs = ["fizzbuzz.c"]
 link = true
 run = true
-witness = "strings"
 
 [[program]]
 name = "roman"
