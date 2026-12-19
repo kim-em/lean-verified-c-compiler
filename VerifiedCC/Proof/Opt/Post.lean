@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Emit.Correct
 
@@ -61,9 +61,6 @@ theorem refs_middleAt (o : Opts) {lc : Lc.Unit} {k : RefKey} (h : Refs (middleAt
   run_refs o h
 
 /-! ### What the startup facts read: the headers -/
-
-theorem syms_heads (gs : List Cfg.Unit) : Cfg.syms (gs.map unitHead) = Cfg.syms gs := by
-  simp only [Cfg.syms, List.zipIdx_map, List.flatMap_map]; rfl
 
 theorem genvOf_heads (gs : List Cfg.Unit) : Bridge.genvOf (gs.map unitHead) = Bridge.genvOf gs := by
   funext s; simp only [Bridge.genvOf, syms_heads]
