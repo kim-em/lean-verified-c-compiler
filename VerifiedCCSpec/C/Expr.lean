@@ -2503,8 +2503,9 @@ has a volatile member. -/
   array (C11 6.5.6p8), scaled by the element size computed at run time
   (the third operand, from the saved bounds): as `ptrAdd`, defined in the
   object and one past its end, undefined beyond. A pointer one past the
-  end of the whole block is not dereferenced or decayed (`Mem.Resolve`,
-  `arrayExtent`); one past the end of an inner array that the block
+  end of the whole block is not dereferenced, nor decayed where the
+  decay asks a positive extent (`Mem.Resolve`, `decayExtent`: the GNU
+  `int[0][n]` with no saved bound asks none); one past the end of an inner array that the block
   extends beyond (`a[0] + 2` in `int a[2][2][n]`) may decay, as the
   bounds are the whole object's (docs/C-SEMANTICS.md, *Known
   imprecisions*). The stride is the computed `size_t` value, wrapped or

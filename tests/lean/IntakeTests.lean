@@ -1635,8 +1635,11 @@ private def has (id : String) (src : String) : Bool :=
 -- The decay of a VLA pointer from foreign code at an empty flexible array
 -- member's as-if element, which the semantics leaves undefined where C17
 -- 6.7.2.1p18 defines it (docs/C-SEMANTICS.md, *Lifting `slice.vla`*, case
--- 6): kept out by `slice.vla` only, as the unit names no structure.
-#guard has "slice.vla" "void *row(void); int f(int n) { typedef int Row[n]; Row *p = row(); return *p != 0; }"
+-- 6): no dedicated refusal keeps it out, as the unit names no structure;
+-- today `slice.vla` and the generic checks of variably modified types and
+-- their conversions do, and this pins the whole set.
+#guard ids? "void *row(void); int f(int n) { typedef int Row[n]; Row *p = row(); return *p != 0; }" ==
+  some ["slice.type", "slice.vla", "slice.vla", "slice.type", "slice.conv", "slice.type", "slice.type"]
 -- A reference through another name of a symbol that `__asm__` labels
 -- share (`VarRef.global s (some n)`, lean-c-frontend a66caf2): refused
 -- under `slice.asm-shared`, as an object and as a callee

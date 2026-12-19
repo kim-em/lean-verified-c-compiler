@@ -1594,7 +1594,8 @@ theorem vla_rows_extent : arrayExtent T default rowsTy.ty = (1, 4) := rfl
 `int[2][3]` is 24 bytes at the alignment of `int`, and `long
 double[2][2]` 64 bytes at the frontend's alignment 16 (`arrayExtent`),
 the sizes of one row that a decay of `a` asks when no bound is saved
-(`decayExtent`, `vla_outer_rows_extent`). A decay of the row `a[i]`
+(`decayExtent`; the analogous case of `int[n][2]` is
+`vla_outer_rows_extent`). A decay of the row `a[i]`
 itself, of no run-time length, asks no bytes, only the alignment, so a
 misaligned one does not decay (6.5.3.2p4). -/
 theorem fixed_rows_extent :

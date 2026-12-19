@@ -275,6 +275,16 @@ theorem row_decay_one_past : Red ctxA (decayR (.blk 0 24)) matObj (.val (.ptr (.
   ⟨.arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 24 (by decide))),
     .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 16 (by decide)))⟩
 
+/-- **`a[2][0]` read is undefined**, although `a[2]` decays: the load of
+the `int` 24 bytes into `a`, one past its end, has no 4 bytes there
+(`Mem.Load`; C17 6.5.6p8, 6.3.2.1p2). -/
+theorem row_one_past_load_ub : ¬ ∃ b off m' v, matObj.Load (.int 4 true) 4 (.blk 0 24) b off m' v := by
+  rintro ⟨b, off, m', v, h⟩
+  cases h with
+  | mk hr =>
+    cases hr with
+    | blk hb _ _ hsz => simp [matObj, mem1] at hb; subst hb; simp [blk0, Chunk.size] at hsz
+
 theorem row_decay_past_one_past_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (decayR (.blk 0 28)) matObj r' m' := by
   intro h
   cases h with
@@ -318,6 +328,33 @@ theorem flex_row_decay :
     Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexObj (.val (.ptr (.blk 0 8)) []) flexObj :=
   .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ 0 _ 8 4 rfl (by decide) (by decide)))
 
+/-- `s`'s block, exposed at 4096 (announced to the environment), and no
+other object: the memory in which the foreign `row` returns. -/
+def flexExp : Mem := mem1 (blk0 8 8 (.object true) .unit (some 4096) true)
+
+/-- **The foreign handoff of `flex_row_decay`**: `row`'s result, the
+address 4104 one past `s`'s 8 bytes at 4096, decodes (`OfAbi.ptr`,
+`Mem.IntToPtr.one`: `s` is the only candidate) as the pointer to the end
+of `s`'s block, and its `*p` decays there to that pointer (C17
+6.7.2.1p18). -/
+theorem flex_row_decay_from_abi :
+    OfAbi ctxA.L.target #[] #[] flexExp (.pointer row1) (.mk 64 (BitVec.ofNat 64 4104)) flexExp.bumpAmb
+        (.ptr (.blk 0 8)) ∧
+      Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexExp.bumpAmb (.val (.ptr (.blk 0 8)) [])
+        flexExp.bumpAmb := by
+  have hc : Mem.Cand flexExp (BitVec.ofNat 64 4104).toNat 0 (blk0 8 8 (.object true) .unit (some 4096) true) 4096 :=
+    ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+  have hi : flexExp.IntToPtr (BitVec.ofNat 64 4104) (.blk 0 ((BitVec.ofNat 64 4104).toNat - 4096)) :=
+    .one hc fun b' blk' a' h => by
+      obtain ⟨hb, -⟩ := h
+      by_cases hne : b' = 0
+      · exact hne
+      · simp [flexExp, mem1, hne] at hb
+  have h8 : (BitVec.ofNat 64 4104).toNat - 4096 = 8 := by decide
+  rw [h8] at hi
+  refine ⟨OfAbi.ptr (fun _ h => nomatch h) hi, ?_⟩
+  exact .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ 0 _ 8 4 rfl (by decide) (by decide)))
+
 /-- **A decay commits nothing (c17-108)**: whatever its operand, a decay's
 step gives back the designator's pointer, an unresolved ambiguous one
 included (`*row()` for a foreign `int (*row(void))[2]` returning `&b`
@@ -347,7 +384,8 @@ def twoObj : Mem :=
 /-- **The decay of a row through an unresolved ambiguous pointer steps,
 and keeps the ambiguity (c17-108)**: the row `*p` is the upper candidate's
 (`Mem.Resolve.amb`: `b` at its start, aligned for `int`; the decay asks
-no bytes, so any live upper block would do), the
+no bytes, so any live upper object aligned for `int` would do, even one
+smaller than a row), the
 result is the same ambiguous pointer, and the memory is unchanged, no
 choice recorded (C17 6.3.2.1p3). -/
 theorem amb_row_decay :
