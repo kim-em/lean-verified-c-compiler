@@ -112,4 +112,10 @@ theorem scN_builtin :
     (scN [] (.builtin (.popcount 32) #[readX] "" false), scN ["x"] (.builtin (.popcount 32) #[readX] "" false)) = (false, true) := by
   decide
 
+/-- Both operands of a pointer subtraction are scoped (`scN`). -/
+theorem scN_ptrDiff :
+    (scN [] (.ptrDiff readX zero 4), scN [] (.ptrDiff zero readX 4), scN ["x"] (.ptrDiff readX readX 4)) =
+      (false, false, true) := by
+  decide
+
 end VerifiedCC.Proof.Progress.ScopeTests

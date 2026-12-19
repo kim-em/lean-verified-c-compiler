@@ -729,7 +729,6 @@ root = "scripts/tracker/classics"
 srcs = ["ptrdiff.c"]
 link = true
 run = true
-witness = "ptr-diff"
 
 [[program]]
 name = "revcast"
