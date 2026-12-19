@@ -89,16 +89,17 @@ theorem loop_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, Pu
     rintro _ ⟨fpa', hfa', rfl⟩
     refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
       (signed_int hT) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hPa ?_ ?_
-    · rw [List.append_assoc, ← charArg_nl]
+    · intro sp
+      rw [List.append_assoc, ← charArg_nl]
       exact hPl _ (hlj ▸ WritesPre.call hw₁)
-    intro h t' knr rv ops hx hr
+    intro sp h t' knr rv ops hx hr
     rw [← charArg_nl] at hr ⊢
-    have hw' : Writes (outL (j + 1)) (evs ++ (evs₁ ++ [.extCall "putchar" [.mk 32 (charArg '\n')],
+    have hw' : Writes (outL (j + 1)) (evs ++ (evs₁ ++ [.extCall "putchar" [.mk 32 (charArg '\n')] sp,
         .extRet (some (.mk 32 rv)) ops])) := by
       rw [outL_succ, hlj]; exact hw.append (hw₁.append (Writes.single hr))
     have hi₃ := hi₂.bindExt hx
-    have hPb : P (log₀ ++ evs ++ evs₁ ++ [.extCall "putchar" [.mk 32 (charArg '\n')], .extRet (some (.mk 32 rv)) ops]) := by
-      have := hPl _ (WritesPre.done (hlj ▸ hw₁.append (Writes.single hr)))
+    have hPb : P (log₀ ++ evs ++ evs₁ ++ [.extCall "putchar" [.mk 32 (charArg '\n')] sp, .extRet (some (.mk 32 rv)) ops]) := by
+      have := hPl _ (WritesPre.done (hlj ▸ hw₁.append (Writes.single (sp := sp) hr)))
       simpa only [List.append_assoc] using this
     have hj1 : -2 ^ 31 ≤ (j : Int) + 1 := by omega
     have hj2 : (j : Int) + 1 < 2 ^ 31 := by omega

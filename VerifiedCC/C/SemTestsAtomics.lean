@@ -2328,11 +2328,11 @@ theorem smallAt_consistent (m : Mem) (h : SmallAt m) : Mem.Consistent m (fun b =
     exact key b b' _ _ hne h₂ h₂'
 
 theorem callIn_atomic_param (log : List Event) :
-    (∃ a' m' bs, Step LG {} log (.wait [] mGs) (some (.callIn 64 [.mk 32 1] []))
+    (∃ a' m' bs, Step LG {} log (.wait [] mGs) (some (.callIn 64 [.mk 32 1] [] 0))
       (.stmt gBody.body (.endBlock bs .stop) a' [] m') ∧ a'.locals "x" = some 5) ∧
-    ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 32 1] []) ∧
-    EnvViolation LG {} log [] mGs (.callIn 64 [.unread false 32] []) ∧
-    ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 64 1] []) := by
+    ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 32 1] [] 0) ∧
+    EnvViolation LG {} log [] mGs (.callIn 64 [.unread false 32] [] 0) ∧
+    ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 64 1] [] 0) := by
   have ht : CallInTarget LG mGs 64 0 { fd "g" .external .external (some gBody) with type := gTy } gBody :=
     ⟨3, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have h₁ : SmallAt (mGs.alloc 4 4 []).1 := by
@@ -2399,7 +2399,7 @@ argument: `Step.callInVol` reads it as the unqualified base type
 (`CType.nonAtomic`), binds `x` to it, and goes on to the entry write of
 the volatile parameter (`volEntry`), before the body. -/
 theorem callInVol_atomic_param (log : List Event) :
-    ∃ a' m' bs, Step LGv {} log (.wait [] mGs) (some (.callIn 64 [.mk 32 1] []))
+    ∃ a' m' bs, Step LGv {} log (.wait [] mGs) (some (.callIn 64 [.mk 32 1] [] 0))
       (.stmt (volEntry gvBody) (.endBlock bs .stop) a' [] m') ∧ a'.locals "x" = some 5 := by
   have ht : CallInTarget LGv mGs 64 0 { fd "g" .external .external (some gvBody) with type := gvTy } gvBody :=
     ⟨3, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩

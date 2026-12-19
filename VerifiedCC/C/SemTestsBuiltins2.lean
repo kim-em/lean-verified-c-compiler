@@ -259,10 +259,10 @@ theorem chk_unknown_never_fires (c : Contract) (ty : Nat × FunType) (std : Std)
 as the call of the unchecked function, with its own arguments; other
 events are kept. -/
 theorem chk_proj :
-    chkProjLog [.extCall "__memcpy_chk" [a64 1, a64 2, a64 3, a64 4], .extCall "f" [a64 5],
-        .extCall "__snprintf_chk" [a64 1, a64 2, a32 0, a64 4, a64 5], .extRet none []] =
-      [.extCall "memcpy" [a64 1, a64 2, a64 3], .extCall "f" [a64 5], .extCall "snprintf" [a64 1, a64 2, a64 5],
-        .extRet none []] := by
+    chkProjLog [.extCall "__memcpy_chk" [a64 1, a64 2, a64 3, a64 4] 0x7f10, .extCall "f" [a64 5] 0x7f20,
+        .extCall "__snprintf_chk" [a64 1, a64 2, a32 0, a64 4, a64 5] 0x7f30, .extRet none []] =
+      [.extCall "memcpy" [a64 1, a64 2, a64 3] 0x7f10, .extCall "f" [a64 5] 0x7f20,
+        .extCall "snprintf" [a64 1, a64 2, a64 5] 0x7f30, .extRet none []] := by
   rfl
 
 /-- `__memcpy_chk(d, s, 8, 4)`: the destination would overflow, so the
