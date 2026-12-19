@@ -1201,17 +1201,27 @@ names another, and that PR may refine, merge or replace them.
   PLAN.md asks for the environment to be specified at the source
   level, and a C state has neither the caller's `%rsp` nor the lowest
   address our frames reach. So the draft separates two checks. The
-  source contract checks object lifetimes: an announcement must not
-  overlap a live source object. The stack ranges of the active calls
+  source memory transition checks object lifetimes: an announcement
+  must not overlap a live source object, a private one included
+  (`Mem.EnvOps.alloc`). A contract cannot make that check in full: it
+  reads its own inputs only (`Contract.pre` and `Contract.allowed`,
+  VerifiedCCSpec/C/Env.lean: among them the edition, the trace, the
+  arguments and their views, `SharedView` and, for `allowed`, the
+  response), and a private live block is in none of them, so two states whose inputs to the contract agree, one of them
+  with a private live block in the proposed range, get the same answer.
+  The stack ranges of the active calls
   are a layout witness carried with the trace. They are not part of the
   events that source contracts read: `Contract.allowed` and
   `Contract.pre` see the event log with the witness projected out. A
   contract's answer is therefore invariant when only the witness
   changes and its source-visible inputs stay the same. That is all the
   projection hides. A layout change can still move a revealed object:
-  if an export calls `host(&local)`, `local`'s address is in
-  `Mem.envView`, and a contract may tell two such addresses apart, as
-  it may for any compiler-chosen address the source reveals. A call in's witness is the low end of
+  if an export calls `host(&local)`, `local`'s block is shared, so its
+  address is in the shared view (`Mem.sharedView`) and in the
+  argument's `PtrView`, and a contract may tell two such addresses apart, as
+  it may for any compiler-chosen address that reaches a contract's
+  inputs (an argument, a shared byte, a shared block's base in the
+  view, `SharedView.blocks`, or the trace). A call in's witness is the low end of
   the stack it runs on (`stackLo`, PR C1) and its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
   call's `min (rsp + 8 + Open.argWindow) top`, the end of its argument window
@@ -1332,7 +1342,8 @@ names another, and that PR may refine, merge or replace them.
   Which announcements end must not depend on the layout. Two runs with
   the same events can place one buffer in an older caller's frame in
   one layout and in the returning callee's in another, and
-  `Contract.pre` sees block liveness through `Mem.envView`. So lifetime
+  `Contract.pre` sees which shared blocks are live (`Mem.sharedView`,
+  whose blocks are the live shared ones). So lifetime
   ends are source-visible operations. The environment ends its
   announcements explicitly, in the operations that the return event
   carries, as it makes them. The witness only checks the result: at

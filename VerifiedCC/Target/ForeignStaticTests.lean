@@ -33,11 +33,12 @@ at 4096:
   `unannounced_envBad`: under it, the return without the announcement is
   a contract violation of the environment (`envWrong`), not undefined
   behaviour of the units;
-* target: `announce_target`: the same operations are a listed operation
-  sequence of the target's environment (`Open.Ops`) over the loaded bytes
-  `7, 0, 0, 0` outside the read-only data, recording the allocation and
-  leaving every byte as it was: the real execution, with these operations
-  as its trace, is a target behaviour.
+* target: `announce_target`, a test of the target's memory-operation
+  relation: the same operations are a listed operation sequence of the
+  target's environment (`Open.Ops`) over the loaded bytes `7, 0, 0, 0`
+  outside the read-only data, recording the allocation and leaving every
+  byte as it was. It is not a target return step: those facts hold of a
+  machine state with no pending return as well.
 -/
 
 namespace VerifiedCC.Target.ForeignStaticTests

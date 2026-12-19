@@ -452,10 +452,14 @@ would fit:
   6.5.2.2 and 7.16.1.1 define, is outside the domain (no rule,
   `C.VaCallOut`); calls to foreign functions (`CallStep.external`) do
   not ask it; and `C.fltFmt` gives AArch64's binary128 `long double`
-  no format, so `C.scalarSize` none, and a unit that uses a `long
-  double` object (only its address, say, which C17 6.5.3.2 allows)
-  fails the link premise (`C.Linked.WF.objTypes`), as x86-64 Linux's x87
-  one does. A statement instantiated at
+  no format, so `C.scalarSize` none, and a unit that defines a `long
+  double` global object, or declares and uses one (only its address,
+  say, which C17 6.5.3.2 allows), fails the link premise
+  (`C.Linked.WF.objTypes` and `defTypes`, which ask it of the linked
+  global objects only, a block-scope `static` included, which the
+  frontend makes a global), as x86-64 Linux's x87 one does; a `long
+  double` automatic local is outside the compiler's intake instead
+  (`Slice`, which refuses the type). A statement instantiated at
   `Target.aarch64_linux` is not a claim of AArch64 conformance of the
   source semantics;
 - the acceptance predicates: `Slice` (sizes from
@@ -480,9 +484,9 @@ well-formed initial memory (`Mem.WF`, implied by `InitRel`) the source
 semantics never gets stuck. Nothing new is trusted: the statement is about
 the same semantics.
 
-**Totality's domain.** (Totality is proved only for a schedule where
-`middleAt_eq` holds, today's empty one: docs/design/OPT.md, section
-2.4, issue #770.) `TotalStatement compile Accepted`
+**Totality's domain.** (Totality is proved for any schedule whose
+passes meet the contract and x86-64's `Opt.X64Keeps`:
+docs/design/OPT.md, section 2.4.) `TotalStatement compile Accepted`
 (`VerifiedCCSpec/Correctness.lean`) says that `compile` succeeds on every
 unit satisfying `Accepted`, under options satisfying `Opts.TagOk`, and
 that the objects of linked such units link (*Totality's link conjunct*,
@@ -743,9 +747,9 @@ correctness proofs read `DefCovered` from `InSlice`. Mutants
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
 for the pinned frontend's judgement (`LeanCFrontend.Check.WellTyped`), and
-`Main.compile_total_wt` proves it (issue #28; as all of totality, only
-for a schedule where `middleAt_eq` holds, docs/design/OPT.md, section
-2.4, issue #770): it follows from
+`Main.compile_total_wt` proves it (issue #28; as all of totality, for
+any schedule whose passes meet the contract and `Opt.X64Keeps`,
+docs/design/OPT.md, section 2.4): it follows from
 `TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
 (`Proof.WellTyped.typed_of`, `scoped_of_wt`, below), which needs
 neither `Bounds` nor `Names`. The one conjunct of `Typed` the judgement
@@ -1520,15 +1524,23 @@ assumes of the other code in the process:
   produces it, `openLTS_abiEvents`). The guarantee is about our
   instructions' accesses on the matched part of the trace: the
   environment's operations (an `EnvOp.read` of a volatile range, say)
-  are matched with its events by `AbiMatch`, not by `AccsMatch`. **Known restriction: the ranges are addresses, not
-  objects** (the coordinator's ruling Q1:a during PR C2's planning).
-  `Main.ImageMem` pins only the revealed blocks to their link addresses,
-  so the source may place an unshared `static volatile` object at
-  another such object's linked address, and a target accessing the
-  wrong object still matches. Until #29 pins every symbol's block to its
-  link address, the guarantee for an unshared static volatile object is
-  per address, not per object. The slice refuses `volatile`, so no
-  compiled unit has one yet.
+  are matched with its events by `AbiMatch`, not by `AccsMatch`. The
+  ranges are addresses, and since #29 (ledger decision 49:d) they are
+  the objects' too: `ImageStart`'s memory pins the block of every
+  static object whose label the link places, revealed or not, to that
+  address (`Main.pin`, `Main.pins`), so the source cannot place an
+  unshared `static volatile` object at another such object's linked
+  address, and a target accessing the wrong object does not match. For an object of no C size (an array of unknown length that no
+  declaration completes) the range is its symbol's extent
+  (`volRangesOf`, `volsFit`), which need not be its block's size (the
+  environment's choice, `C.InitBlock.objEnv`): the per-object
+  guarantee covers the bytes of the range inside the pinned block, and
+  the bytes of the range past it are matched by address only (the
+  source may place another object there).
+  (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
+  guarantee for an unshared static volatile object was per address, not
+  per object: the coordinator's ruling Q1:a during PR C2's planning.)
+  The slice refuses `volatile`, so no compiled unit has one yet.
 - **Memory.** Unlisted, the environment changes only the free stack and a
   pending call out's argument window outside the live recorded
   allocations (`Open.FreeStack`, over the heap before the operations for
@@ -1623,10 +1635,27 @@ assumes of the other code in the process:
   (docs/design/COMPILER-ARCH.md, *Open points*; PR 21's tenth review).
 - **Foreign definitions of the declarations** (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`, integration round 3): every object our units
-  declare and no unit defines is defined by a foreign object symbol at
+  declare with a size and use (`F.objs`: a symbol no unit uses is not
+  listed, and a used one contributes every unit's sized declaration of
+  it, used there or not, so `declsFit` checks each one's alignment) and
+  no unit defines is defined by a
+  foreign object symbol at
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
-  non-`.text` piece, disjoint from the other declared objects; every
+  non-`.text` piece, disjoint from the declared extents of the other
+  `F.objs` objects (an `F.objAligns`-only symbol's extent is compared
+  only by `volsFit`, below, when volatile ranges are selected); an object
+  our units declare and use only as an array of unknown length (`extern
+  int a[];` with no complete declaration, in `F.objAligns` alone) is checked
+  by `declsFit` and `objsFit` only for an address that is a multiple of
+  its declarations' alignment (`declsFit` (d)), so its block's size
+  (`C.InitBlock.objEnv`) is not tied to the symbol's extent; whenever
+  volatile ranges are selected, `volsFit`, below, also checks such a
+  symbol's extent (nonzero, a multiple of its element's size where the
+  element is a scalar, else of 1, and apart
+  from the selected volatile ranges of other labels, whether or not the object is
+  volatile; for one with a volatile part that extent is its volatile
+  range), still not the block's size; every
   declared foreign function (`F.extNames`) and every external has an
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`
@@ -2782,9 +2811,15 @@ executables*) passes the linked-image check when the reader
     rules give that address; PR 21's tenth review), and a `PT_PHDR`
     (from which glibc computes the load bias, 0 for `ET_EXEC`) to be that
     table at that address (PR 21's seventh review);
-  - gives `__dso_handle`, whose symbol records size 0, an extent: see
+  - (the checker's ELF reader, not glibc's loader, `Elf.File.rawSymbols`)
+    gives `__dso_handle`, whose symbol records size 0, an extent of 8
+    where it is a defined global or weak `.symtab` symbol whose 8 bytes
+    lie in an allocated section that is not thread-local: see
     `Elf.File.dsoHandleSize` (trusted, as the symbol table's other
-    extents are; #169's nineteenth review);
+    extents are; #169's nineteenth review). A shared object's local
+    `__dso_handle` of size 0 gets none: the reader keeps a local symbol
+    only of nonzero size (`Elf.File.localCandidate`), so it has no
+    model extent;
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
