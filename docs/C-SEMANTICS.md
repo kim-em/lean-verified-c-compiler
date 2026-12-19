@@ -4149,11 +4149,13 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean` and
   (`heldBytes`, `Mem.wholePtr`), which decode to it whatever the memory.
   Other bytes read as a pointer are an integer's (`Mem.Decode.ptrInts`,
   `Mem.Decode.fnInts`), whose decoding depends on the memory when it
-  is made in two ways: the bytes' own fragments, whose referents must
-  be alive and placed for the bytes to have an integer value
-  (`RevealFrags`, `intBytes`: a function pointer slot whose top byte
-  came from `&x` decodes by `fnInts` while `x` lives and by `fnIndet`
-  after it dies), and the candidates for the resulting pointer (the
+  is made in two ways: the bytes' own fragments, whose referents, for a
+  fragment that designates a block, must be alive and placed for the
+  bytes to have an integer value (`RevealFrags`, `intBytes`; a fragment
+  of a bare address, such as a null pointer's, gives its byte directly:
+  a function pointer slot whose top byte came from `&x`, its seven
+  other bytes determinate, decodes by `fnInts` while `x` lives and can
+  be placed, and by `fnIndet` after it dies), and the candidates for the resulting pointer (the
   objects, or for a function pointer the functions, exposed and alive,
   and for an object pointer the ambiguity identifier it takes,
   `Mem.ambNext`), none of which the early read keeps, as it leaves the
@@ -5921,8 +5923,9 @@ A call node whose operands are all evaluated is either:
   argument, a union, is not compatible with unit 0's `struct pt`
   (`ext_bind_second_ub`, `ext_bind_second_own_table`; 6.5.2.2p6). Tests
   in `VerifiedCC/C/SemTestsExtDef.lean`.
-  The contract's precondition must hold, given the trace so far, the
-  arguments as a contract sees them (`Mem.argView`, `ArgView`: each
+  The contract's precondition must hold, given the calling unit's
+  edition (`(L.profile a.unit).std`), the trace so far as contracts see
+  it (`Event.eraseLog`), the arguments as a contract sees them (`Mem.argView`, `ArgView`: each
   pointer by its address, none for one into a dead or private block,
   and the shared blocks its provenance may designate) and the shared view of memory (`Mem.sharedView`, *The
   shared view*), both taken after the call has converted its

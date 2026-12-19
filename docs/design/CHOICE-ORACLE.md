@@ -439,7 +439,8 @@ today's `Step`, `CStep`, `openInitA`, `closedInitA`, `InitMem` and
 * the equivalence relates states through a projection that erases any
   bookkeeping PR 4 adds (origin keys, the unstable-read cache), and that
   bookkeeping stays out of every contract input (`Mem.sharedView` and
-  `Mem.argView` for an external contract, `Mem.envView` for an `asm`
+  `Mem.argView` for an external contract, `Mem.sharedView` for the
+  top-level caller, `EnvSpec.topLevel`, `Mem.envView` for an `asm`
   block's precondition), so both
   sides present the same inputs to the same contract; it is a bisimulation on related reachable states: from
   related states, each labelled transition on either side has one with

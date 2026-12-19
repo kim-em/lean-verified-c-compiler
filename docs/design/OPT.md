@@ -801,8 +801,10 @@ temporaries agreeing on every temporary live at the current point, as
 another relation (facts at points, bytes deferred in memory, hoisted
 values) introduces it in its PR, once, for the passes after it to
 reuse. Any relation that lets memory differ must, in every state where
-the environment or a callee can run, preserve what the `Cfg` semantics
-observes there and the transitions that follow: the top-level caller's
+the environment or a callee can run, give every behaviour of the
+transformed program a permitted behaviour of the input (the direction
+of `Opt.Refines`, 2.1) for what the `Cfg` semantics observes there and
+the transitions that follow: the top-level caller's
 contract on the shared view (`Cfg.ContractOK`, `EnvSpec.topLevel`, with
 `Mem.sharedView`'s variadic bookkeeping), the environment's operations
 on memory and the returns' snapshots, and whatever a callee or later
@@ -1513,7 +1515,8 @@ enable its optimisation (section 7).
   shared block's extent and bytes, `Mem.sharedView`, `ShBlock`), the
   environment's operations and the returns' snapshots, and the
   observable outcomes that depend on placement, private objects'
-  included (a comparison such as `s.a + 1 == s.b` of a private `struct { int
+  included: every outcome that a changed layout introduces needs an
+  input witness (a comparison such as `s.a + 1 == s.b` of a private `struct { int
   a[1], b[1]; } s`, whose members a split places apart, and whether an
   allocation can be placed at all). The shared view's observations
   arise, for example, for a slot that is shared, and for a private slot
