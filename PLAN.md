@@ -881,9 +881,8 @@ with checksums, and never commit it.
      `<math.h>`), which must
      land before
      it exits. Both stages (the `lean-cc` rebuild and the Lean stage)
-     also need ordinary string literals, whose intake and lowering the
-     compiler lacks (the intake refuses every retained literal,
-     `docs/C-SEMANTICS.md`; the generated `Driver/CheckImage.c`, part of
+     also need ordinary string literals, which have since landed
+     (#175, #226, #636, #741; `docs/C-SEMANTICS.md`) (the generated `Driver/CheckImage.c`, part of
      the `lean-cc` rebuild, calls
      `lean_cstr_to_nat("18446744073709551616")`; `lean-ffi-proofs`
      milestone 3's ByteArray map requests it earlier, through
@@ -1627,7 +1626,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       - Open, until #699: a contract that reads a past `retOut`
         snapshot can see private bytes, and `AsmContract.pre` still
         receives `Mem.envView`, both documented exceptions to "no
-        contract sees private memory"; assembly contracts see no memory
+        contract sees private memory"; `AsmContract.allowed` sees no memory
         (`toImage`'s callback coverage from a pending `asmMemory` block
         needs the extension, *Prerequisites*). Preconditions about a
         designated subobject need a designated-range witness, and until
@@ -1754,9 +1753,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       `callIn`'s operations and the memory before them) to the result,
       the memory after the return and the invocation's trace, with
       `ends` and `trap` for permitted process ends and traps. Memory is
-      given as `Mem.envView` (private blocks included, as `Contract.pre`
-      saw it before #237) until #239 moves `CallSpec` and `CallEntry` to
-      #237's shared view (*Memory-aware contracts*). `ImageGuarantee` and
+      given as #237's shared view (`Mem.sharedView`), since #756 moved
+      `CallSpec` and `CallEntry` to it (#239, *Memory-aware contracts*). `ImageGuarantee` and
       `CImplements.toImage` (both forms, with the call-local refinement
       theorem and entry coverage, #240) are designed in
       `docs/design/IMAGE-CHECK.md` (#293, which owns them, sections 3–4;
@@ -1764,8 +1762,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       this section's statements have the shapes its section 3 fixes,
       except where they differ from the landed definitions, which are
       authoritative: `VerifiedCCSpec/C/CallSpec.lean` takes no source
-      `cfg` and gives `CallSpec` `Mem.envView`, where section 3 still
-      has a `cfg` and shared memory (on #697).
+      `cfg`, where section 3 still has one (on #697); both give
+      `CallSpec` the shared view.
       With them, a user's proof about the frozen AST holds of the
       matching source invocation, and the image is related to it through
       the ABI relation: the image's ABI result, events and return
