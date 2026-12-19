@@ -15,6 +15,8 @@ text into the files they name.
 
 ## 1. The `stream s` key (to join 2.2's keys)
 
+Every statement in this note, and in its TRUST text, about what the pinned glibc does (which accesses it makes and when, which paths take which locks, which bits it writes) is a premise to be tested against the pin on #686 (ledger 109 d, the round-36 ruling), not an asserted fact; the C17 statements are the note's own.
+
 - `stream s`, for one opening of a stream (the round-131 stdio ruling):
   the generation `s` is fresh at each successful opening (the standard
   streams' at startup; its physical key exists from the opening's creation of the stream, before any hold or link, so a walk can acquire a provisional listed one before the opening returns and an unlisted one has it too, and is discarded if the opening fails), a successful `freopen` keeps it, and `fclose`, `pclose` (whatever the child's status; a `pclose` of a stream no `popen` opened is undefined, POSIX, `wrong`, the opening's origin recorded),
@@ -111,7 +113,7 @@ restrictions, blocking on #420 and #422, #422's including the flushes and closes
 **`docs/TRUST.md`**, in the environment premises' runtime-internal list
 (Part B's exit-time flushing clause, which covers each stream, is replaced by the one below; its terminal callback and effect rules stay):
 
-  - **stdio internals**: no stream a unit's call can reach (every listed one, which `fflush(NULL)` and exit-time flushing can visit, and any whose handle a unit holds; a foreign component's private unlisted stream is outside this clause, its stores to memory a unit can reach checked as ordinary environment operations and its private ones the component's own, and one later handed to a unit arrives with its history, generation and lock state from its opening, its foreign stream calls before the hand-over included), is backed by storage a
+  - **stdio internals** (each statement of what the pinned glibc does, here and in CONCURRENCY-STDIO.md, is a premise tested against the pin, #686): no stream a unit's call can reach (every listed one, which `fflush(NULL)` and exit-time flushing can visit, and any whose handle a unit holds; a foreign component's private unlisted stream is outside this clause, its stores to memory a unit can reach checked as ordinary environment operations and its private ones the component's own, and one later handed to a unit arrives with its history, generation and lock state from its opening, its foreign stream calls before the hand-over included), is backed by storage a
     unit can reach, has a hook (`fopencookie`'s) that accesses an object a unit can reach (except as Part B's terminal effect rule allows during exit cleanup, where a returning hook's store is replayed as an environment operation), or writes objects a unit can reach on a flush or close through a
     destination installed in the stream (a foreign `fmemopen` on a unit's buffer, or `open_memstream` given a
     unit's size slot, is `envBad`; the calling thread's `errno` is no such destination);
