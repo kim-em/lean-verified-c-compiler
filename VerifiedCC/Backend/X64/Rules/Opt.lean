@@ -33,6 +33,20 @@ instructions.
   `c` in a register first).
 * `cmpSwap`: the integer comparison `c op b` for a literal constant `c` is `b op' c`, with `op'` the
   mirrored comparison (`cmpMirror`) and `c` as the immediate.
+* `set64` (docs/design/OPT.md, B1): `x := e` at a 32-bit integer type
+  (either signedness), with `e`'s value in a register (a temporary, a
+  same-width conversion of one, or a computed value), is one 64-bit
+  `mov` of that register (`copy64Code`; the baseline: a 32-bit `mov`,
+  which emission makes a zero-extension, `movl %eax, %eax`). When
+  colouring gives `x` and the register one colour it is a self-move,
+  which destruction drops. Its side condition (`setRegSide`) leaves to
+  the baseline an `e` whose tile is an immediate (`regTiled`), which
+  the baseline moves in one instruction. Proved at 32 bits: the upper
+  half is the source register's, and no reader of `x`'s register takes
+  more than its low 32 bits (`Select.RegsOn`). `char` and `short` are
+  left to the baseline: callers extend narrow arguments by a de-facto
+  convention outside the trusted ABI, which a 64-bit copy would not
+  keep for a same-width change of signedness.
 
 Their proofs are in `Proof/Select/OptSound.lean`; `Select.correct_with`
 covers any list of rules, so `select` (`selectWith opt`), the pipeline's
@@ -88,6 +102,16 @@ def cmpSwapRule (w : Bits) (s : Bool) (op : Cmp) : Rule where
     by simp [symsOf, cmpSwapCode, sx, Instr.refSyms, opnd_refSyms h]⟩
   scratch_ssa := cmpSwapCode_ssa w s op _
 
+def set64Rule (s : Bool) : Rule where
+  name := "set64"
+  pat := .set (.int .b32 s) .reg
+  side := some setRegSide
+  code := copy64Code
+  sound := set64_sound s
+  code_ne_nil := fun _ _ _ _ _ => by simp [copy64Code]
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := copy64Code_ssa s
+
 /-- The commutative-operator rules at an integer type. -/
 def binSwapRules (w : Bits) (s : Bool) : List Rule :=
   [binSwapRule w s .add .add rfl, binSwapRule w s .mul .imul rfl, binSwapRule w s .and .and rfl,
@@ -96,6 +120,7 @@ def binSwapRules (w : Bits) (s : Bool) : List Rule :=
 /-- The optional rules, in the order the tiler breaks ties in. -/
 def opt : List Rule :=
   [ptrAddImmRule, ptrAddLeaRule] ++ ints.flatMap (fun p => binSwapRules p.1 p.2) ++
-    ints.flatMap (fun p => Cmp.all.map (cmpSwapRule p.1 p.2))
+    ints.flatMap (fun p => Cmp.all.map (cmpSwapRule p.1 p.2)) ++
+    [set64Rule false, set64Rule true]
 
 end VerifiedCC.Backend.X64.Rules

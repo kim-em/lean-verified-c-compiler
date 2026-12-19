@@ -99,6 +99,16 @@ def convCode (w : Bits) (s : Bool) (w' : Bits) : Code := fun _ os _ k =>
 /-- `x := e`: `?e`. -/
 def setCode (t : Sty) : Code := fun _ os d k => ([sx (.mov (Mx.width t) d.r (os.opnd 0))], .dest d.r, k)
 
+/-- `x := e` at a 32-bit integer type, as a 64-bit copy of the register
+holding `e`'s value: `?r`. The upper half is that register's, which no
+reader of `x` takes: a temporary's register holds its value in its low
+bits only (`Select.RegsOn`), so the result is never read as
+zero-extended. When colouring gives `x` and the source one register the
+copy is a 64-bit self-move, which destruction drops
+(`Destruct.dropSelf`); the baseline's 32-bit `mov` is a zero-extension,
+which stays. -/
+def copy64Code : Code := fun _ os d k => ([sx (.mov .b64 d.r (.reg (os.reg 0)))], .dest d.r, k)
+
 /-- `x := *p`: `?a`. -/
 def loadCode (t : Sty) : Code := fun _ os d k => ([sx (.mov (Mx.width t) d.r (.mem (os.addr 0)))], .dest d.r, k)
 

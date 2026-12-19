@@ -1368,7 +1368,8 @@ M9's header and slot-reference generalisation (F7, section 2.1).
     positive observation (one fixture may assert several) *(F3, 1a:
     tests/run.sh's `level:` block, an `imulq` at `-O0` and the indexed
     `lea` at `-O1`; M1, 1c: the `6 * 7` fixture above, and
-    `Proof/Opt/FoldTests.lean`'s positive fixtures)*.
+    `Proof/Opt/FoldTests.lean`'s positive fixtures; B1, 2a: tests/run.sh's
+    `32-bit copies` fixture and `SelectTests.set64_copy`)*.
 * **M1**: folding only where `Expr.eval` is defined; negative fixtures
   checked on the pass's input and output in Lean. *As implemented (PR
   1c, 2026-12-20):* `Opt.fold` (`Compile/Opt/Fold.lean`,
@@ -1410,7 +1411,42 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   `tests/lean/DriverTests.lean` (the counts through the pipeline at
   `-O1`) and tests/run.sh's time-report block (below).
 * **B1**: proved at the operand's width; nothing may take its result as
-  zero-extended; its fixture checks the selected `Mx`.
+  zero-extended; its fixture checks the selected `Mx`. *As implemented
+  (PR 2a, 2026-12-20):* one optional rule, `set64`
+  (`Backend/X64/Rules/Opt.lean`, at each signedness), selects
+  `x := e` at a 32-bit integer type as one 64-bit `Mx` `mov` of the
+  register holding `e`'s value (`copy64Code`), where the baseline gave a
+  32-bit `mov`, emitted as `movq %rX, %rax; movl %eax, %eax; movq %rax,
+  %rY`. When colouring gives the source and `x` one register the copy
+  is a 64-bit self-move, which destruction drops (`Destruct.dropSelf`),
+  so the three instructions go. The pattern is `?r` rather than a
+  temporary or a conversion of one, so it also covers the copy of a
+  computed value (an ALU result, a `setcc`, a widening `movx`) from its
+  scratch register into its temporary, which is where most of the
+  pattern came from. Its side condition (`setRegSide`, by `regTiled`)
+  leaves to the baseline a value whose tile is an immediate (a constant,
+  or a same-width or narrowing conversion of one), which the baseline
+  moves in one instruction. The proof (`set64_sound`,
+  `Proof/Select/OptSound.lean`) is at 32 bits: the copy leaves the
+  source's upper half in `x`'s register, and the selection relation
+  (`Select.RegsOn`) ties a temporary to its register's low bits only,
+  so every proved reader takes those; the audit of the consumers found
+  none that reads a 32-bit register as zero-extended (widening is
+  `movx` from the low bits, a `ptrAdd` index is 64-bit by type, and the
+  trusted ABI reads the low bytes of each argument and result
+  register, `Abi.piecesBytes`). `char` and `short` are left to the
+  baseline, by the coordinator's narrowing (2026-12-20): callers extend
+  narrow arguments to 32 bits by a de-facto convention that is outside
+  the trusted ABI, and a 64-bit copy would not keep it for a same-width
+  change of signedness; `SelectTests.set64_narrow_types_baseline` pins
+  their baseline code at `-O1`. What remains of the pattern is
+  emission's: the zero-extension after a 32-bit load from memory and
+  after a 32-bit parameter or call result, outside selection. Tests:
+  `Backend/X64/Mx/SelectTests.lean` (`set64_copy`, `set64_conv`,
+  `set64_computed`, `set64_narrow`, `set64_widen`, `set64_const`,
+  `set64_copy_baseline`, and the `optU` and `incU` fixtures at `-O0`
+  and `-O1`) and tests/run.sh's `32-bit copies` fixture (the
+  pattern at `-O0`, none at every other level, the same result).
 * **B2**: the coordinated migration lands independently; the first pin
   containing the asm library's forced-near form (the migration's, or a
   later pin PR) follows the form's upstream availability and records
