@@ -132,7 +132,7 @@ def fR : SymRef := { name := "f" }
 
 #guard unitR.funcs.length == 1
 -- The direct call, with its signature.
-#guard decide (Refs unitR (.call (some { name := "ext" }) { params := [.cint], ret := some .cint }))
+#guard decide (Refs unitR (.call (some { name := "ext" }) { params := [.cint], ret := some .cint, fnParams := [false] }))
 #guard !decide (Refs unitR (.call (some { name := "ext" }) { params := [], ret := some .cint }))
 -- The symbols named, the static one with internal linkage.
 #guard decide (Refs unitR (.sym { name := "obj" }))
@@ -161,7 +161,7 @@ def unitL : Cfg.Unit :=
 #guard unitL.funcs.length == 2
 -- A call of a function the unit defines is not foreign; nor is the address
 -- of an object it defines tentatively (C17 6.9.2p2); the foreign call is.
-#guard decide (Refs unitL (.call (some { name := "g" }) { params := [.cint], ret := some .cint }))
+#guard decide (Refs unitL (.call (some { name := "g" }) { params := [.cint], ret := some .cint, fnParams := [false] }))
 #guard !foreignCallB unitL { name := "g" } && foreignCallB unitL { name := "ext" }
 #guard decide (Refs unitL (.sym { name := "t" })) && decide (Defines unitL { name := "t" }) &&
   !decide (Foreign unitL ({ name := "t" }, .addr))
@@ -176,7 +176,7 @@ def sA : Expr .ptr := .sym { name := "a" }
 def sB : Expr .ptr := .slot 9
 def tP : Temp .ptr := ⟨0⟩
 def tI : Temp .cint := ⟨1⟩
-#guard instrRefs fR (.load tP sA 8 false) == [.sym { name := "a" }]
+#guard instrRefs fR (.load tP sA 8 .plain) == [.sym { name := "a" }]
 #guard instrRefs fR (.store sA sB 8) == [.sym { name := "a" }, .slot fR 9]
 #guard instrRefs fR (.init sB sA 8) == [.slot fR 9, .sym { name := "a" }]
 #guard instrRefs fR (.ptrAdd tP sA (.temp ⟨2⟩) 4 none) == [.sym { name := "a" }]
@@ -242,8 +242,8 @@ def unitC : Cfg.Unit :=
   | .error _ => { target := "", globals := [], decls := [], funcs := [] }
 
 #guard unitC.funcs.length == 2
-#guard decide (Refs unitC (.call (some { name := "sh", internal := true }) { params := [.cint], ret := some .cint })) &&
-  !decide (Refs unitC (.call (some { name := "sh" }) { params := [.cint], ret := some .cint }))
+#guard decide (Refs unitC (.call (some { name := "sh", internal := true }) { params := [.cint], ret := some .cint, fnParams := [false] })) &&
+  !decide (Refs unitC (.call (some { name := "sh" }) { params := [.cint], ret := some .cint, fnParams := [false] }))
 #guard !foreignCallB unitC { name := "sh", internal := true }
 #guard termRefs fR (.ret none) == [] && termRefs fR .trap == []
 
