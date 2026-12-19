@@ -8355,8 +8355,9 @@ Each external function is specified by a `Contract`:
   environment may compute silently for ever instead of responding: the
   environment's obligation (a contract can so tell a function that never
   returns but computes for ever from one that must respond, as `exit`,
-  which terminates). It is part of the contract format shared with the
-  frontend interpreter's libc model (PLAN.md, *External functions*), and
+  which terminates). It is part of this compiler's contract format,
+  which is to be unified with the frontend interpreter's libc model
+  (PLAN.md, *External functions*; follow-up work, not yet shared), and
   the semantics does not check it: `Step.envIdle` needs no permission,
   and the theorems' guarantee does not depend on `diverge`. Divergence is
   not an event, and a forbidden one is the environment's breach only of
