@@ -3949,6 +3949,16 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
 done
+# Every file in driver-reject/ is refused by the driver's own check after
+# elaboration (Driver/Refusal.lean), for the code its `expect:` line names.
+for f in "$root"/tests/intake/driver-reject/*.c; do
+  n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
+  [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
+  if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
+  elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$f" | has -F -- "outside the verified subset"; then
+    pass "intake: the driver refuses $n ($id)"
+  else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
+done
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
 # (GlobalVar.labelOwner) and for the items of its flattened initialiser

@@ -1077,6 +1077,17 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
     return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier and no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the operand of sizeof or an alignof, a structure or union's none of those keywords and no typedef name of _Bool)")
+  -- Two C names of one symbol (`__asm__` labels): the pinned frontend
+  -- folds `__builtin_constant_p` of an expression that compares their
+  -- addresses to 1, discarding its nonconstant operands, where GCC gives 0
+  -- (lean-c-frontend#382, #887 review round 3). The folding drops the
+  -- references, so the slice's `slice.asm-shared` never sees them. Until
+  -- the frontend's fix, every unit with such names is refused, its unused
+  -- system-header declarations included: a temporary guard for #382,
+  -- broader than the defect, lifted with its pin. (Folding the comparison
+  -- itself to unequal in a static initialiser is GCC 14's behaviour.)
+  if let some n := (p.sharedGlobals.toList.map (·.name) ++ p.sharedFunctions.toList.map (·.name)).head? then
+    return .error (subsetRefusal .asmSharedFold path s!"a unit in which __asm__ labels give one symbol several C names ('{n}' is one) is " ": the pinned frontend folds __builtin_constant_p of a comparison of two such names' addresses to 1 where GCC gives 0 (lean-c-frontend#382); this temporary guard, broader than the defect, is lifted with the frontend's fix")
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.

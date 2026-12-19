@@ -944,6 +944,15 @@ unblocker = "atomics"
 code = "slice.asm-shared"
 unblocker = "asm"
 
+# The driver's temporary refusal of every unit in which __asm__ labels
+# give one symbol several C names (driver.asm-shared-fold): the pinned
+# frontend folds __builtin_constant_p of a comparison of their addresses
+# to 1 (lean-c-frontend#382). A guard broader than the defect, lifted with
+# the frontend's fix.
+[[rule]]
+code = "driver.asm-shared-fold"
+unblocker = "asm"
+
 [[rule]]
 code = "slice.complex"
 unblocker = "complex"
