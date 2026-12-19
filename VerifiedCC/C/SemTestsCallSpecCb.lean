@@ -631,13 +631,15 @@ theorem pq_entry {log tr c} (h : Star SPQ (.wait [] pqMem, log) (.callIn 64 [] p
 
 /-- `p`'s specification, called after `pqLog` with `pqOps`: it returns
 7, after the callback's events; it ends the process only by the block's
-`exit`, and traps only at the block's turns, each with that entry. -/
+`exit`, and traps only at the block's turns, each with that entry. It
+sees the callback's call in with its layout witness erased to 0
+(`invView`'s `Event.eraseLog`, #789), whatever the stack top was. -/
 def pqSpec : CallSpec where
   pre _ := True
-  post _ r _ tr := r = some seven ∧ ∃ w sn sn', tr = T4 w sn ++ [.retOut (some seven) sn']
+  post _ r _ tr := r = some seven ∧ ∃ sn sn', tr = T4 0 sn ++ [.retOut (some seven) sn']
   ends e tr := e.log = pqLog ∧ e.ops = pqOps ∧ e.mem = pqMem.sharedView ∧ tr = [aEv, .exit 0 []]
   trap e tr := e.log = pqLog ∧ e.ops = pqOps ∧ e.mem = pqMem.sharedView ∧
-    (tr = [aEv] ∨ ∃ w sn, tr = [aEv, .callIn 80 [] [] w, .retOut (some eight) sn])
+    (tr = [aEv] ∨ ∃ sn, tr = [aEv, cEv, .retOut (some eight) sn])
 
 theorem getLast_concat {α} {t l : List α} {x : α} (h : t ++ [x] = l) : t = l.dropLast ∧ l.getLast? = some x := by
   subst h; simp
@@ -651,7 +653,7 @@ theorem pq_histView : pqMem.histView pqLog = pqLog := by
 (`invView`): `pqLog`'s return takes the first mask, the invocation's
 returns the rest. -/
 theorem invView_pqLog (ms : List (Nat → Prop)) (t : List Event) :
-    invView ms pqLog (.callIn 64 [] pqOps 0) t = histViewOf ms.tail t := by
+    invView ms pqLog (.callIn 64 [] pqOps 0) t = Event.eraseLog (histViewOf ms.tail t) := by
   cases ms <;> simp [invView, pqLog, histViewOf, cEv]
 
 /-- The projection keeps the events of `p`'s run, each return's
@@ -671,7 +673,7 @@ inside it, and every later return comes after
 `p`'s, which closes the invocation. -/
 theorem pq_ret : ∀ t r sn c stk' m', Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps 0 :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' →
-      pqSpec.post ⟨pqMem.histView pqLog, [], pqOps, pqMem.sharedView⟩ r m'.sharedView
+      pqSpec.post ⟨Event.eraseLog (pqMem.histView pqLog), [], pqOps, pqMem.sharedView⟩ r m'.sharedView
         (invView m'.retMasks pqLog (.callIn 64 [] pqOps 0) (t ++ [.retOut r sn])) := by
   intro t r sn c stk' m' h hd hc
   obtain ⟨c₁, h1, hp | hdead⟩ := pq_entry h
@@ -690,7 +692,7 @@ theorem pq_ret : ∀ t r sn c stk' m', Star SPQ (.wait [] pqMem, pqLog) (.callIn
         have ht : (T4 w₁ sn₁ ++ [Event.retOut (some seven) sn₂]).dropLast ++ [Event.retOut (some seven) sn₂] =
             T4 w₁ sn₁ ++ [Event.retOut (some seven) sn₂] := by simp [T4]
         obtain ⟨x, y, hv⟩ := ret_view m'.retMasks.tail w₁ sn₁ sn₂
-        exact ⟨rfl, w₁, x, y, by rw [ht, invView_pqLog, hv]⟩
+        exact ⟨rfl, x, y, by rw [ht, invView_pqLog, hv]; simp [T4, Event.eraseLog, aEv]⟩
       · have hrest' : t ++ [.retOut r sn] = (T4 w₁ sn₁ ++ .retOut (some seven) sn₂ :: rest') ++ [x] := by
           simpa using hrest
         obtain ⟨rfl, -⟩ := List.append_inj' hrest' rfl
@@ -964,7 +966,7 @@ theorem pq_noStuck : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pq
 
 theorem pq_halt : ∀ t c₀ l c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps 0 :: t) c₀ → SPQ.step c₀ l c →
     InCall (t ++ l.toList) → c.1 = .halted →
-    pqSpec.ends ⟨pqMem.histView pqLog, [], pqOps, pqMem.sharedView⟩
+    pqSpec.ends ⟨Event.eraseLog (pqMem.histView pqLog), [], pqOps, pqMem.sharedView⟩
       (invView c₀.1.retMasks pqLog (.callIn 64 [] pqOps 0) (t ++ l.toList)) := by
   intro t c₀ l c h hst hin hc
   have h' : Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps 0 :: (t ++ l.toList)) c := by
@@ -976,7 +978,7 @@ theorem pq_halt : ∀ t c₀ l c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [
 
 theorem pq_trap : ∀ t c₀ l c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps 0 :: t) c₀ → SPQ.step c₀ l c →
     InCall (t ++ l.toList) → c.1 = .trapped →
-    pqSpec.trap ⟨pqMem.histView pqLog, [], pqOps, pqMem.sharedView⟩
+    pqSpec.trap ⟨Event.eraseLog (pqMem.histView pqLog), [], pqOps, pqMem.sharedView⟩
       (invView c₀.1.retMasks pqLog (.callIn 64 [] pqOps 0) (t ++ l.toList)) := by
   intro t c₀ l c h hst hin hc
   have h' : Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps 0 :: (t ++ l.toList)) c := by
@@ -986,7 +988,7 @@ theorem pq_trap : ∀ t c₀ l c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [
   rcases this with h1 | ⟨w, sn, h1⟩ <;> rw [h1, invView_pqLog]
   · exact ⟨pq_histView, rfl, rfl, .inl (by simp [histViewOf, aEv])⟩
   · obtain ⟨sn', h2⟩ := trap_view c₀.1.retMasks.tail w sn
-    exact ⟨pq_histView, rfl, rfl, .inr ⟨w, sn', h2⟩⟩
+    exact ⟨pq_histView, rfl, rfl, .inr ⟨sn', by rw [h2]; simp [Event.eraseLog, aEv, cEv]⟩⟩
 
 /-- **`p` is totally correct for `pqSpec`.** Four fields are tested:
 

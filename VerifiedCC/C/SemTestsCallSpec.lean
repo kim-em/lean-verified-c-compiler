@@ -2020,7 +2020,7 @@ theorem o_inv_used {spec : CallSpec} {log : List Event}
     (hs : SymAddr LP EnvSpec.any (oMemOf oBlk [] fun _ => none) [.read 128 68] pSym 64)
     (hc : ∃ m₁, (oMemOf oBlk [] fun _ => none).EnvOps EnvSpec.any.imageArea [.read 128 68] m₁ ∧
       ContractOK LP EnvSpec.any log m₁ [] (.callIn 64 [.mk 32 7] [.read 128 68] 0))
-    (hpre : spec.pre ⟨(oMemOf oBlk [] fun _ => none).histView log, [.mk 32 7], [.read 128 68],
+    (hpre : spec.pre ⟨Event.eraseLog ((oMemOf oBlk [] fun _ => none).histView log), [.mk 32 7], [.read 128 68],
       (oMemOf oBlk [] fun _ => none).sharedView⟩)
     (hadm : CallAdmits LP EnvSpec.any (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68])
     (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps EnvSpec.any.imageArea [.read 128 68] m₁ → AtSixtyEight m₁) :
@@ -2076,7 +2076,7 @@ theorem o_permit_applies {Inv : Mem → Prop} {sym : Sym} {spec : CallSpec} {log
     (hI : CImplementsFrom LP e68 Inv sym spec) (hmi : MInv (oMemOf oBlk [] fun _ => none))
     (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps e68.imageArea [.read 128 68] m₁ → Inv m₁)
     (hs : SymAddr LP e68 (oMemOf oBlk [] fun _ => none) [.read 128 68] sym 64)
-    (hpre : spec.pre ⟨(oMemOf oBlk [] fun _ => none).histView log, [.mk 32 7], [.read 128 68],
+    (hpre : spec.pre ⟨Event.eraseLog ((oMemOf oBlk [] fun _ => none).histView log), [.mk 32 7], [.read 128 68],
       (oMemOf oBlk [] fun _ => none).sharedView⟩)
     (hadm : CallAdmits LP e68 (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68]) :
     CallInTotal LP e68 spec [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] 0 ∧
