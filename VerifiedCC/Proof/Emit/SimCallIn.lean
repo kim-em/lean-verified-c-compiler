@@ -699,26 +699,26 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   cases hfind : Mx.findByAddr E.P E.FL pc.toBitVec.toNat with
   | none =>
     have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
-        [.callIn pc.toBitVec.toNat [] ops] :=
-      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp)⟩
+        [.callIn pc.toBitVec.toNat [] ops (Abi.inWitness d')] :=
+      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp), rfl⟩
     obtain ⟨-, hgood | hbad⟩ := hmir
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-        (Mx.Step.envBad (ev := .callIn _ [] ops) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
+        (Mx.Step.envBad (ev := .callIn _ [] ops _) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-        (Mx.Step.envBad (ev := .callIn _ [] ops) ⟨.inl hfind, .inl hbad⟩), trivial⟩
+        (Mx.Step.envBad (ev := .callIn _ [] ops _) ⟨.inl hfind, .inl hbad⟩), trivial⟩
   | some p =>
   obtain ⟨u, fn⟩ := p
   obtain ⟨un, hu, hfm, hpcE⟩ := hEI.entry pc u fn hfind
   have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
-      [.callIn pc.toBitVec.toNat (inArgs fn.params d' (Open.bound E.I ctl)) ops] :=
-    Abi.EvMatch.one ⟨rfl, rfl, argsInAt_inArgs fn.params d' _⟩
+      [.callIn pc.toBitVec.toNat (inArgs fn.params d' (Open.bound E.I ctl)) ops (Abi.inWitness d')] :=
+    Abi.EvMatch.one ⟨rfl, rfl, argsInAt_inArgs fn.params d' _, rfl⟩
   have hshape := argsShape_inArgs fn.params fn.pflt d' (Open.bound E.I ctl) (hP.intSig u un fn hu hfm).1
     (hEI.pfltLen u un fn hu hfm)
   obtain ⟨hheap, hgood | hbad⟩ := hmir
   case inr =>
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inl hbad⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inl hbad⟩),
       trivial⟩
   -- a stack argument the environment did not pass: the source goes wrong
   by_cases hall : ∀ i p, fn.params[i]? = some p → (inVal d' (Open.bound E.I ctl) i p.1).isSome
@@ -738,7 +738,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
           cases this
     obtain ⟨m', hresp, -⟩ := hgood
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inr (.inr ⟨u, fn, m', hfind, hresp, hfalse⟩)⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inr (.inr ⟨u, fn, m', hfind, hresp, hfalse⟩)⟩),
       trivial⟩
   have hin := inArgs_eq hall
   rw [hin] at hlbl

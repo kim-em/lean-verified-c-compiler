@@ -5856,8 +5856,11 @@ A call node whose operands are all evaluated is either:
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
   pointer has none; a structure or union, its bytes, `ToAbi.agg`),
   everything reachable from them is shared
-  (`ExposeClosure`), and the event `extCall f args` hands control to the
-  environment.
+  (`ExposeClosure`), and the event `extCall f args sp` hands control to the
+  environment. Its layout witness `sp`, the end of the call's argument
+  window, is any value here: the source does not know the stack, and the
+  ABI relation fixes it to the machine's (`Abi.AbiMatch`; docs/TRUST.md,
+  *The layout witness*). No contract sees it (`Event.erase`).
 
 For when a call is undefined, see `CallStep`, `Step.callUB` and
 `VaCallOut` (C17 6.5.2.2p1, p6, p9, 6.3.2.3p8; the library's clause for
@@ -6364,7 +6367,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   covers). The modelled writes are an `EnvOp.write` to a shared object
   (`Mem.EnvOps`) in its responses during an external call, or in the
   operations of the event that ends its turn at the top level (a call
-  in, `callIn fa args ops`, `exit` or `abort`); and, during an `asm`
+  in, `callIn fa args ops top`, `exit` or `abort`); and, during an `asm`
   block, a write in the block's own `asmStep` or `asmRet` to memory the
   block may write (`Mem.AsmOps`: its memory output operands, shared or
   not, and with `asmMemory` the writable shared objects), since the block's callbacks,
@@ -8013,8 +8016,10 @@ environment has control (`State.wait`), it may:
 
 * return from the pending external call at the head of the waiting
   stack (`extRet v ops`);
-* call any function shared with it (`callIn fa args ops`), by its
-  address `fa`, as the ABI does: an exported function (external
+* call any function shared with it (`callIn fa args ops top`), by its
+  address `fa`, with the stack top `top` (the caller's `%rsp`, a layout
+  witness of the environment's choice that no contract sees,
+  `Event.erase`; docs/TRUST.md, *The layout witness*), as the ABI does: an exported function (external
   linkage), or one whose address has escaped, at the top level or as a
   callback during an external call or an `asm` block, from a block only
   if `asmMemory` holds (`asmRespOK`, *Inline assembly*). The target is
@@ -8067,7 +8072,8 @@ have no step is `EnvViolation`'s and `AsmViolation`'s.
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
 environment's state across calls and blocks, which the rules give the
-contracts (`Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
+contracts with the layout witnesses erased (`Event.eraseLog`;
+`Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
 and `trap`, `EnvSpec.topLevel`; the `diverge` clauses also take it, as
 obligations no rule checks), so a completed call (an
 `atexit` registration) constrains later ones (the `exit` that runs the
@@ -8214,7 +8220,7 @@ match no event (a call out with `%al` above 8 matches no `extCall`,
   C17's: a variadic definition is no call target). Every argument list
   fits there, so a machine call in there whose operations are admissible
   (a violation, `Mem.EnvBadOps`, or permitted, `Mem.EnvOps`) is matched
-  by a violation, by `callIn fa [] ops` for one (the matching event is
+  by a violation, by `callIn fa [] ops (Abi.inWitness d)` for one (the matching event is
   not unique there; follow-up #518). One whose operations include a read
   that disagrees with memory before any violation has no matching event:
   such a response is impossible, whatever its arguments, and no violation
@@ -8394,8 +8400,8 @@ missing value of a call, an indeterminate value or a dangling pointer
 environment's function with an enumerated parameter is checked as any
 other (`ExtCallOK`; `take_ext_call_ok`, `take_enum_step`: the call
 `take(get())` for `void take(enum u)` and `enum u get(void)`: the call of
-`get` makes `extCall "get" []`, its return of 7 fills `take`'s operand,
-and the call of `take` makes the event `extCall "take" [.mk 32 7]`;
+`get` makes `extCall "get" [] sp₁`, its return of 7 fills `take`'s operand,
+and the call of `take` makes the event `extCall "take" [.mk 32 7] sp₂`;
 `get_call_step`, `take_get_trace`; the pinned frontend gives `take` the
 call of `get` itself as its argument, of type `enum u`, with no
 conversion between: `SemTestsEnumAbiFrontend.frontend_take_get`).
@@ -12247,7 +12253,7 @@ justified*):
    environment's memory operations and observable I/O, as normal
    responses, an event only as the operations of an event it makes
    while it has control: whenever it has control, a call in
-   (`callIn fa args ops`), `exit` or `abort` (with a C `asm` block at
+   (`callIn fa args ops top`), `exit` or `abort` (with a C `asm` block at
    the head of the waiting stack, with input and output only, and a
    call in only from a block with `asmMemory`, `asmRespOK`); with an external call at the head of the
    waiting stack also `envStep` and `extRet`; in the source, with a C

@@ -380,11 +380,13 @@ still enters exit processing (Codex's tenth review of PR #230). An
 explicit call to `exit` has `dest = .at pc` with `pc = L.addr "exit"`
 (and `exit` among the interface's names, since a unit calls it), from
 which `CStep` refuses a return as now. On return from `main` (C17 5.1.2.2.3p1), the C
-side makes the event `extCall "exit" [status]`, without executing a call.
-`CStep.mainRet` emits the dedicated machine label
+side makes the event `extCall "exit" [status] sp` (`C.CStep.mainRet`,
+at any layout witness `sp`), without executing a call. The closed
+target's return from `main` (`Open.CStep.mainRet`) emits the dedicated machine label
 `X64Event.mainExit (status : BitVec 32)`, the status from `%eax`,
 and `AbiMatch` has the one case
-`.extCall "exit" [.mk 32 s], .mainExit s' => s = s'`. It is not a
+`.extCall f vs _, .mainExit s => f = "exit" ∧ vs = [.mk 32 s]`, which
+leaves the witness free. It is not a
 `callOut`, which would read the status from `%rdi` and check the call
 entry's state (Codex's seventh review of PR #230).
 
@@ -454,9 +456,11 @@ in a slot that is not readable (below). -/
 def ArgsInAt (vs : List AbiVal) (a : ArgState) (top : Nat) : Prop
 
 def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
-  | .extCall f vs,     .callOut pc a top => X.addr f = some pc ∧ ArgsAt vs a top ∧ AlOk vs a ∧
-                                            a.df = false ∧ (a.rsp.toNat + 8) % 16 = 0
-  | .callIn fa vs ops, .callIn pc a top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top
+  | .extCall f vs sp,  .callOut pc a top => X.addr f = some pc ∧ ArgsAt vs a top ∧ AlOk vs a ∧
+                                            a.df = false ∧ (a.rsp.toNat + 8) % 16 = 0 ∧
+                                            sp = outWitness a top  -- the layout witness (#645, PR B)
+  | .callIn fa vs ops w, .callIn pc a top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top ∧
+                                            w = inWitness a        -- the layout witness (#645, PR B)
   | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops,     .extRet r ops'    => ops = ops' ∧ RetAt v r
   | .retOut v mem,     .retOut r         => RetAt v r ∧ mem = X64.byte r.dmem
@@ -464,7 +468,7 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .envStep ops,      .envStep ops'     => ops = ops'
   | .exit s ops,       .exit s' ops'     => s = s' ∧ ops = ops'
   | .abort ops,        .abort ops'       => ops = ops'
-  | .extCall f vs,     .mainExit s       => f = "exit" ∧ vs = [.mk 32 s]   -- the closed model's return from main (§3)
+  | .extCall f vs _,   .mainExit s       => f = "exit" ∧ vs = [.mk 32 s]   -- the closed model's return from main (§3)
   | _, _                                 => False
 
 /-- One machine event against a block of C events. A `mem` event is matched

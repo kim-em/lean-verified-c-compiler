@@ -661,7 +661,7 @@ theorem closed_callback_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v 
     CStep L E (.run (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) log) (some (.retOut r sn))
       (.run s' (log ++ [.retOut r sn])) := by
   obtain ⟨m', rfl, -⟩ := callback_snapshot_in_hist L E log h
-  exact .step h (fun h' => by cases h') (fun _ _ _ _ h => by cases h)
+  exact .step h (fun h' => by cases h') (fun _ _ _ _ _ h => by cases h)
     (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ _ h' => by cases h')
 
 /-- **The closed semantics forwards every callback's return**, with its
@@ -673,7 +673,7 @@ theorem closed_callback_retOut_any (L : Linked) (E : EnvSpec) (log : List Event)
     CStep L E (.run (.ret v k a (fr :: stk) m) log) (some (.retOut r sn)) (.run s' (log ++ [.retOut r sn])) := by
   cases h with
   | retOut hn hT hE hsn =>
-    exact .step (.retOut hn hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ h => by cases h)
+    exact .step (.retOut hn hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
 

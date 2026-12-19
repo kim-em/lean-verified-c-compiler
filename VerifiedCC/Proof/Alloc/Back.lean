@@ -168,10 +168,10 @@ theorem back_callBad {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Boo
   rw [argsFit_renF, habi] at h3
   exact ⟨_, Step.callBad hfd h3, .wrong⟩
 
-theorem back_callExt {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
+theorem back_callExt {f : SymRef} {wit : Nat} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     (hrun : RunRel S a' (.call f args' ret' :: is') term' a code term) (hstk : StkRel S stk' stk)
     (h0 : f.internal = false) (h1 : findDirect (P.map (renU S)) a'.unit f = none) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) (some (.extCall f.name (abiArgs a'.regs args'))) s1 ∧
+    ∃ s1, Step P FL (.below FL) (.run a code term stk m) (some (.extCall f.name (abiArgs a'.regs args') wit)) s1 ∧
       SR S (.wait (.pending a' ret' is' term' :: stk') m a'.sp a'.heap) s1 := by
   obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
   obtain ⟨args, ret, rfl, rfl, rfl⟩ := Instr.rename_call hi.symm
@@ -236,12 +236,12 @@ theorem back_callIndBad {g' : VReg} {args' : List Arg} {ret' : Option (Bits × B
   rw [argsFit_renF, habi] at h3
   exact ⟨_, Step.callIndBad h0 hfd h3, .wrong⟩
 
-theorem back_callIndExt {g' : VReg} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
+theorem back_callIndExt {g' : VReg} {wit : Nat} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     {sym : C.Sym} (hrun : RunRel S a' (.callInd g' args' ret' :: is') term' a code term) (hstk : StkRel S stk' stk)
     (h0 : symAt (P.map (renU S)) FL (a'.regs g').toNat = some sym)
     (h1 : findDef (P.map (renU S)) sym = none) (h2 : sym.unit = none)
     (h3 : declFits (P.map (renU S)) sym.name args' ret' = true) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) (some (.extCall sym.name (abiArgs a'.regs args'))) s1 ∧
+    ∃ s1, Step P FL (.below FL) (.run a code term stk m) (some (.extCall sym.name (abiArgs a'.regs args') wit)) s1 ∧
       SR S (.wait (.pending a' ret' is' term' :: stk') m a'.sp a'.heap) s1 := by
   obtain ⟨g, args, ret, is, rfl, rfl, rfl, rfl, rfl, hsym, habi⟩ := symAt_back P FL hrun
   rw [hsym] at h0

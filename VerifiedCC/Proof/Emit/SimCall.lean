@@ -937,7 +937,7 @@ theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) {t : MachineState}
     (hra : load64 t.data.dmem t.data.regs.rsp.toNat = some ra)
     (hlo : E.I.base.stackLo ≤ t.data.regs.rsp.toNat) (hhi : t.data.regs.rsp.toNat + 8 ≤ E.I.base.top)
     (henv : EnvForeign E.I ctl)
-    (hsrc : Plus E.src s₀ [.extCall g vs] s')
+    (hsrc : Plus E.src s₀ [.extCall g vs (Abi.outWitness t.data E.I.base.top)] s')
     (hm : Match E (.wait t (.ext (Saved.of t.data.regs) ra (.at t.pc) :: ctl) h) s') :
     Ev E.EM (Open.lts E.I) E.src (Match E) s₀ 1 (.run t ctl h) := by
   have hin : ¬ Open.InnerRet ctl t.pc := by
@@ -953,7 +953,7 @@ theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) {t : MachineState}
   | unimpl hn => exact absurd hn hours
   | @callOut _ _ _ ra' _ _ hra' _ _ =>
     rw [hra] at hra'; cases hra'
-    exact .inl ⟨[.extCall g vs], _, Abi.EvMatch.one ⟨hX.addr g t.pc haddr, hargs, hal, hdf, halign⟩, hsrc, hm⟩
+    exact .inl ⟨[.extCall g vs _], _, Abi.EvMatch.one ⟨hX.addr g t.pc haddr, hargs, hal, hdf, halign, rfl⟩, hsrc, hm⟩
   | retOut hpc => exact absurd ⟨_, _, _, rfl, hpc⟩ hin
 
 /-- **Straight-line code, then a call instruction**: if every state at the
