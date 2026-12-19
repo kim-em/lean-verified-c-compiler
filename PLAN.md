@@ -2600,7 +2600,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
         its TLS for C units that use TLS themselves (the runtime's
         `PT_TLS` in Lake's default link is accepted since #296);
-        atomic structure members' C-level semantics and intake, earlier,
+        atomic structure members' intake, earlier,
         for `lean-ffi-proofs` milestone 2's `lean.h` smoke test, which
         retains `lean_thunk_get` (it reads the atomic `m_value` member,
         and calls `lean_to_thunk`, whose `lean_object *` to
