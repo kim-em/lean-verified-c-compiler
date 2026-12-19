@@ -837,8 +837,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   obtain ⟨un, hu, hfm, hpcE⟩ := hEI.entry pc u fn hfind
   have hpl := hEI.pfltLen u un fn hu hfm
   have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' E.I.base.stackLo (Open.bound E.I ctl) ops))
-      [.callIn pc.toBitVec.toNat (inArgs fn.params fn.pflt d' (Open.bound E.I ctl)) ops E.I.base.stackLo
-        (Abi.inWitness d')] :=
+      [.callIn pc.toBitVec.toNat (inArgs fn.params fn.pflt d' (Open.bound E.I ctl)) ops E.I.base.stackLo (Abi.inWitness d')] :=
     Abi.EvMatch.one ⟨rfl, rfl, argsInAt_inArgs fn.params fn.pflt d' _ (hEI.regsFit u un fn hu hfm) hpl
       (sse_param_width (hEI.sig u un fn hu hfm)), rfl, rfl⟩
   have hshape := argsShape_inArgs fn.params fn.pflt d' (Open.bound E.I ctl) hpl
