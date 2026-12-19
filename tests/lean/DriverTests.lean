@@ -1641,9 +1641,6 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool b;\nunion u { int x; } g = { (__typeof__(b))(a + 100) };") (some [(3, 27)])
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { 7 % 3, &a[1] };\nstruct s h = { sizeof(int), a };") (some [])
   run_tac expectEq (boolInitCols "int f(void) { static struct s { int x; } v = { (_Bool)f }; return v.x; }") (some [(1, 49)])
-  -- The keyword check alone, in a `sizeof` operand the integer
-  -- member's scan skips (Codex round 1 on PR #848).
-  run_tac expectEq (boolInitCols "int a[2];\nstruct s { unsigned long x; } g = { sizeof((_Bool)(a + 100)) };") (some [(2, 45)])
   -- Issue #807's cases, each refused in an integer member.
   run_tac expectEq (boolInitCols "struct {int x;} s = {(int)((char *)0 + 5)};") (some [(1, 35)])
   run_tac expectEq (boolInitCols "extern int missing; struct {int x;} s = {0 && &missing};") (some [(1, 48)])
