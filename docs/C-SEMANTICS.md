@@ -1325,7 +1325,7 @@ such as an enumeration constant or a case label. lean-c-frontend folds
 them the same way, and the intake sees only the folded constant
 (`tests/intake/accept/builtin-const.c`). In the static initialiser of an
 integer object one is still refused, before the intake, by lean-cc's scan
-of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool` or an enumerated type, tags and `offsetof` members (milestone 12's RC-1), outside a `sizeof` or alignof operand, which it skips (a `_Generic` controlling expression is scanned). Operands that are
+of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool` or an enumerated type, tags and `offsetof` members (milestone 12's RC-1), outside a `sizeof` or alignof operand, which it skips (a `_Generic` controlling expression is scanned); in a unit with a scope hazard (`BoolInit.scopeHazard`: a tag defined inside parentheses or brackets, a tag keyword inside a `_Generic` or `__builtin_constant_p`, issue #837, a tag defined after an attribute or `_Alignas` argument naming an identifier, or an enumeration whose constants have its type) it admits no identifier at all, in those operands too. Operands that are
 not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 `sizeof(int)`, since `sizeof` does not evaluate its operand (C17
 6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
@@ -13274,18 +13274,18 @@ declaring neither name as an object, function, parameter or automatic
 object of a function definition or file-scope typedef name of another
 type, naming it in no `typedef` declaration at block scope or that may
 name `_Bool`, from the `typedef` keyword on, members and parameters
-included, and in no `_Generic(...)` or `__builtin_constant_p(...)`,
-whose rolled-back and reordered declarations the pinned frontend can
-bind a later use to wrongly, issue #837; and no constant of an
-enumeration whose constants have the enumerated type: `BoolInit.intNames`),
+included: `BoolInit.intNames`),
 a tag or a member designator of `__builtin_offsetof` (with no index:
 the frontend does not check an index against its bound; and no
 `sizeof`, alignof, `_Generic` or nested `__builtin_offsetof` in its type
 name, where the operand exception below does not apply), and nothing
-that forms a pointer (a pointer declarator, a `*` followed by `)`, `*`,
-`[`, `,`, a qualifier or an attribute; a string literal but as a whole
-element or as an operand of a comma operator; a compound literal or a
-brace after `(`; `nullptr`; `->`; unary `&&`, a label's address; the
+that forms a pointer value (an abstract pointer declarator, a `*`
+followed by `)`, `*`, `[`, `,`, a qualifier or an attribute, where a
+named one, `int *A` in a prototype, declares a type and forms no value;
+a string literal but as a whole element or as an operand of a comma
+operator, the one pointer value admitted, in an arm the fold does not
+evaluate; a compound literal or a brace after `(` or `)`; `nullptr`;
+`->`; unary `&&`, a label's address, also after a cast's `)`; the
 pragmas the parser lifts out taken out first), outside the operand of
 `sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
 evaluated (C17 6.5.3.4p2, a variable length array's `sizeof` aside,
@@ -13297,7 +13297,23 @@ pointer rules are there because the pinned frontend also folds a
 pointer's arithmetic in `(int)((char *)0 + I)` and `(int)(void *)(I +
 1)` without its 6.5.6p8 or overflow check and drops a reference to an
 undefined name in `0 && &missing` (6.9p5; milestone 12's RC-1, Codex
-round 1 on PR #795, issue #807). These refuse defined initialisers too:
+round 1 on PR #795, issue #807). Before all of this, in a unit with a
+scope hazard (`BoolInit.scopeHazard`) no identifier and no
+`__builtin_offsetof` is admitted anywhere in the initialiser, the
+operands of `sizeof` and alignof included: a tag defined inside
+parentheses or brackets, a `struct`, `union` or `enum` keyword inside a
+`_Generic(...)` or `__builtin_constant_p(...)`, a tag defined after an
+attribute or `_Alignas` argument naming an identifier, or an
+enumeration whose constants have the enumerated type (GNU). The pinned
+frontend rolls back, reorders or binds out of source order the
+declarations of these constructs (issue #837; array bounds right to
+left, an initialiser's length before its own declarations, a GNU
+compound literal's `__typeof__` type name, an attribute's argument after
+the tag it precedes), or types such constants as the enumerated type
+where GCC gives `int`, so a later identifier, tag or member can take a
+value or layout other than C17's (6.2.1p4 and p7; Codex rounds 4 and 5
+on PR #795). The same defects reach automatic code, which this check
+does not cover. These refuse defined initialisers too:
 `_Bool f = a;`, `_Bool b = (_Bool)1;`, `_Bool c = E;` with an
 enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
 *)0` and `(unsigned char)(void *)1`;

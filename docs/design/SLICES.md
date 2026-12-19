@@ -542,7 +542,7 @@ integer object it is refused by lean-cc's token scan of the initialiser
 typedef names of integer types other than `_Bool` or an enumerated
 type, tags and `offsetof` members, outside the operand of `sizeof` or an
 alignof, which it skips; a `_Generic` controlling expression is not
-skipped), before the intake. An operand that is not
+skipped; in a unit with a scope hazard (a tag defined inside parentheses, issue #837's constructs, an attribute argument before a tag body, or a GNU enumeration whose constants have its type: `BoolInit.scopeHazard`) no identifier at all, in those operands too), before the intake. An operand that is not
 evaluated (of `sizeof`, or a `_Generic` controlling expression) is
 accepted (`sizeof(__builtin_clz(0))`, tests/intake/accept/builtins.c),
 unless it contains a `%`: the driver refuses a `%` or `%=` whose node
@@ -1011,7 +1011,9 @@ initializer is checked as its values (`checkStaticInit`). Through lean-cc, the d
 `Driver.BoolInit` refuses a scalar or integer-array static `unsigned
 long t = (unsigned long)&x;` (an object's name) and `long t = (long)(int
 *)0;` (a pointer declarator) before the slice check, while a structure
-or union member reaches it (issue #807) (docs/C-SEMANTICS.md, *Restrictions
+or union member reaches it if the aggregate's token check passes and
+the conversion is retained, as `struct { unsigned long n; } s = {
+(unsigned long)&x };` does (issue #807) (docs/C-SEMANTICS.md, *Restrictions
 of the supported domain*). The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b

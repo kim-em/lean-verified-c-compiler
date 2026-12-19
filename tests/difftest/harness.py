@@ -285,13 +285,16 @@ BOOL_INIT_MSG = (
     "typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant or "
     "a file-scope typedef name of an integer type other than _Bool or an enumerated type, "
     "neither declared by the unit as an object, function, parameter or automatic object of a "
-    "function definition or other typedef name nor named in a block-scope typedef declaration, "
-    "one that may name _Bool, a _Generic or a __builtin_constant_p, and no constant of an "
-    "enumeration whose constants have its type, a tag or an offsetof member with no index and "
-    "no sizeof, alignof or _Generic in its type name, and no pointer declarator, string "
-    "literal but a whole element, compound literal, statement expression, nullptr, -> or label "
-    "address (&&); a structure or union's none of those keywords and no typedef name of _Bool) "
-    "[driver.bool-init]")
+    "function definition or other typedef name nor named in a block-scope typedef declaration "
+    "or one that may name _Bool, a tag or an offsetof member with no index and no sizeof, "
+    "alignof, _Generic or nested offsetof in its type name, and no abstract pointer "
+    "declarator, string literal but a whole element or a comma operand, compound literal, "
+    "statement expression, nullptr, -> or label address (&&); in a unit with a tag defined "
+    "inside parentheses or brackets, a struct, union or enum keyword inside a _Generic or "
+    "__builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an "
+    "identifier, or an enumeration whose constants have its type, no identifier and no "
+    "offsetof at all, the operands of sizeof and alignof included; a structure or union's none "
+    "of those keywords and no typedef name of _Bool) [driver.bool-init]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.

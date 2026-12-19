@@ -1324,7 +1324,8 @@ static initializer (`slice.init`; through lean-cc, the driver's
 object or forming a pointer outside the operand of `sizeof` or an
 alignof, `unsigned long t = (unsigned long)&x;`, `long t = (long)(int
 *)0;` and `long t = (long)(int *)sizeof x;`, while a structure or union
-member reaches `slice.init`, issue #807), and with neither conversion pure for the retained
+member reaches `slice.init` if the aggregate's token check passes and
+the conversion is retained, as `(unsigned long)&x` does, issue #807), and with neither conversion pure for the retained
 values of an automatic object's initialiser-order and range checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun`,
 which now also refuses a member access through an inline conversion from
 an integer, and the other `slice.conv` refusals stay).
