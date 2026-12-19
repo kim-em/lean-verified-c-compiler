@@ -1570,7 +1570,10 @@ rule, no default values). An AST record's version changes when a new
 member is a theorem input (in `Opts` or the proof identity); a member
 that is not (as 7a's `config.codegen.stackClashProtection`, the gate's
 setting) leaves the version and is required by the check, which refuses
-a record lacking it by the member's name (no default value either). Each such PR
+a current record lacking it by the member's name (no default value
+either); a genuine record of an older lean-cc fails an earlier check
+first (a source record's executable digest, a frozen record's
+`noteFormat`), and is refused there. Each such PR
 adds cross-path fixtures: the same unit through each record-producing
 path that admits the setting, each replayed (the record-free paths as
 above); a negative fixture on each path that

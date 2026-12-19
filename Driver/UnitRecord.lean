@@ -242,6 +242,12 @@ def decode (s : String) : Except String Record := do
   -- unit's (`frozenVersion`) as one, which no source replay takes.
   if let some v := fs.head? then
     if v == frozenVersion then throw frozenRefusal
+    -- An older frozen format is named as a frozen one (`decodeFrozen`'s
+    -- diagnostic), not as another lean-cc's source note.
+    if v.startsWith "vcc-unit-frozen-" then
+      match decodeFrozen s with
+      | .error e => throw e
+      | .ok _ => throw frozenRefusal
     if v != version then
       -- The earlier formats (`vcc-unit-1` to `vcc-unit-5`) are an older
       -- lean-cc's; any other word is another lean-cc's, older or not.

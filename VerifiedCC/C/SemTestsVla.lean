@@ -2290,43 +2290,45 @@ def dynE (e : Ast.Expr) : Bool := hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.e
 /-- The statement `s`, in a unit declaring `__builtin_alloca`. -/
 def dynS (s : Stmt) : Bool := hasDynAlloc (dynUnit #[allocaDecl] #[dynFn s])
 
-/-- Each route below on its own (the allocation in that child only, every
-other operand static): a call's callee and an argument after the first,
-a non-`alloca` builtin's argument, a conditional's middle operand, a
-bound expression's second operand, the stride and operands of the
-variably modified pointer operations, the third operand of a
-compare-exchange, and the statements `if` (its else branch), `do` (its
-condition), `for` (its step), `switch` through `case` and `default`, a
-computed `goto` and a `vlaExit`'s jump. -/
+/-- Each route below, with `x` in that child only and every other
+operand static: a call's callee and an argument after the first, a
+non-`alloca` builtin's argument, a conditional's middle operand, a bound
+expression's second operand, the stride and operands of the variably
+modified pointer operations, the third operand of a compare-exchange. -/
+def routeEs (x : Ast.Expr) : List Ast.Expr :=
+  [.mk (.call x #[] default false) intTy .rvalue default,
+   .mk (.call idxE #[idxE, x] default false) intTy .rvalue default,
+   .mk (.builtin .embedder #[x] "__builtin_other" false) intTy .rvalue default,
+   .mk (.cond idxE x idxE) voidPtrTy .rvalue default,
+   .mk (.vlaBoundExpr "n" sizeE x) intTy .rvalue default,
+   .mk (.vmPtrAdd idxE idxE x false) voidPtrTy .rvalue default,
+   .mk (.vmPtrDiff idxE x idxE) intTy .rvalue default,
+   .mk (.vmPtrIncDec true true idxE x) voidPtrTy .rvalue default,
+   .mk (.vmPtrCompoundAssign idxE idxE x false) voidPtrTy .rvalue default,
+   .mk (.atomicCompareExchange idxE idxE x false .seqCst .seqCst false false) intTy .rvalue default]
+
+/-- The statements `if` (its else branch), `do` (its condition), `for`
+(its step), `switch` through `default` and through `case`, a computed
+`goto` and a `vlaExit`'s jump, with `x` in that child only. -/
+def routeSs (x : Ast.Expr) : List Stmt :=
+  [.ite idxE .null (.expr x), .doWhile .null x, .for none (some x) .null .none,
+   .switch idxE (.block #[] #[.case 1 1 .null, .default (.expr x)]),
+   .switch idxE (.case 1 1 (.expr x)), .computedGoto x, .vlaExit #["a"] (.ret (some x))]
+
+/-- Every route of `routeEs` and `routeSs` finds the allocation in its
+child, and the same route with that child static (`idxE`) has none, so
+a route that is dropped, or one that always answers yes, fails here. -/
 theorem dyn_routes_isolated :
-    dynE (.mk (.call allocaCallE #[] default false) intTy .rvalue default) = true ∧
-      dynE (.mk (.call idxE #[idxE, allocaCallE] default false) intTy .rvalue default) = true ∧
-      dynE (.mk (.builtin .embedder #[allocaCallE] "__builtin_other" false) intTy .rvalue default) = true ∧
-      dynE (.mk (.cond idxE allocaCallE idxE) voidPtrTy .rvalue default) = true ∧
-      dynE (.mk (.vlaBoundExpr "n" sizeE allocaCallE) intTy .rvalue default) = true ∧
-      dynE (.mk (.vmPtrAdd idxE idxE allocaCallE false) voidPtrTy .rvalue default) = true ∧
-      dynE (.mk (.vmPtrDiff idxE allocaCallE idxE) intTy .rvalue default) = true ∧
-      dynE (.mk (.vmPtrIncDec true true idxE allocaCallE) voidPtrTy .rvalue default) = true ∧
-      dynE (.mk (.vmPtrCompoundAssign idxE idxE allocaCallE false) voidPtrTy .rvalue default) = true ∧
-      dynE (.mk (.atomicCompareExchange idxE idxE allocaCallE false .seqCst .seqCst false false) intTy .rvalue default) = true ∧
-      dynS (.ite idxE .null (.expr allocaCallE)) = true ∧
-      dynS (.doWhile .null allocaCallE) = true ∧
-      dynS (.for none (some allocaCallE) .null .none) = true ∧
-      dynS (.switch idxE (.block #[] #[.case 1 1 .null, .default (.expr allocaCallE)])) = true ∧
-      dynS (.switch idxE (.case 1 1 (.vlaAlloc "a" sizeE 4))) = true ∧
-      dynS (.computedGoto allocaCallE) = true ∧
-      dynS (.vlaExit #["a"] (.ret (some allocaCallE))) = true := by
+    (routeEs allocaCallE).all dynE = true ∧ (routeEs idxE).all (!dynE ·) = true ∧
+      (routeSs allocaCallE).all dynS = true ∧ (routeSs idxE).all (!dynS ·) = true ∧
+      dynS (.switch idxE (.case 1 1 (.vlaAlloc "a" sizeE 4))) = true := by
   decide
 
 /-- The node kind matters, not the name: `__builtin_alloca` named by a
-variable, or by a builtin of another kind, is no allocation; and each
-route of `dyn_routes_isolated` with its operand static has none. -/
+variable, or by a builtin of another kind, is no allocation. -/
 theorem dyn_name_not_node :
     dynE (.mk (.var (.global allocaName)) voidPtrTy .lvalue default) = false ∧
-      dynE (.mk (.builtin .vaEnd #[idxE] allocaName false) (.mk .void {} none) .rvalue default) = false ∧
-      dynE (.mk (.call idxE #[idxE, idxE] default false) intTy .rvalue default) = false ∧
-      dynS (.ite idxE .null (.expr idxE)) = false ∧
-      dynS (.vlaExit #["a"] (.ret (some idxE))) = false := by
+      dynE (.mk (.builtin .vaEnd #[idxE] allocaName false) (.mk .void {} none) .rvalue default) = false := by
   decide
 
 end VerifiedCC.C.SemTestsVla

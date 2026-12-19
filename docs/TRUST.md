@@ -3895,7 +3895,10 @@ relocations against `.text`. These unwind tables are
   compiles or replays under (the compile, the frozen compile, a note's
   replay by the checked link and `--check-image`, explicit `--c-unit`s,
   an AST record's check; docs/DRIVER.md, *The rule*); a note of an
-  earlier format, with no field for it, is refused. The gate is vacuous
+  earlier format, with no field for it, is refused by every path that
+  decodes the note for replay (not by an explicit `--c-unit` check,
+  which compiles under the flags given and reads no note, nor by an
+  unchecked hosted link, which gives no guarantee). The gate is vacuous
   for every compiled body until milestone 9's admission PR (7b): the
   driver profile, the intake (`slice.vla`) and the frontend
   (`unsupported.builtin`) keep every dynamic allocation out of them (a

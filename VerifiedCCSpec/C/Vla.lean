@@ -123,7 +123,9 @@ theorem isAllocaCall_iff (P : Program) (nm : String) : isAllocaCall P nm = true 
 
 **Which units have a dynamic allocation**: the AST predicate
 `hasDynAlloc`. A dynamic allocation is a statement `Stmt.vlaAlloc`
-(the allocation of a variable length array's block, `Step.vlaAllocS`) or a
+(the allocation of a variable length array's block: `Step.vlaAllocS`
+starts evaluating its size, and `Step.vlaAllocV` allocates and binds the
+block once that is evaluated, C17 6.2.4p7, 6.7.6.2p5) or a
 call of `__builtin_alloca` in the form the semantics recognises
 (`IsAlloca`, `Step.alloca`: an embedder builtin node named `allocaName`
 in a unit elaborated with `allocaDecl`), anywhere in the unit: at any
@@ -226,11 +228,13 @@ def Stmt.listDynAlloc (P : Program) : List Stmt → Bool
 end
 
 mutual
-/-- A dynamic allocation in a static initialiser. A static initialiser
-is a constant expression (C17 6.7.9p4), in which an evaluated call is
-not allowed (6.6p3); an unevaluated one is (6.6p3's exception:
+/-- A dynamic allocation in a static initialiser. The expressions in a
+static initialiser are constant expressions or string literals (C17
+6.7.9p4), and a constant expression contains no evaluated call (6.6p3);
+an unevaluated one is allowed (6.6p3's exception:
 `sizeof(__builtin_alloca(12))`, whose operand is not evaluated,
-6.5.3.4p2). C does not erase that operand: that the unit keeps no
+6.5.3.4p2), the containing expression still meeting 6.6p6-9. C does not
+erase that operand: that the unit keeps no
 allocation node for it is the frontend's (it folds the `sizeof`), and
 that a checked unit has none here is the intake's. The case is covered
 so that the predicate depends on neither. -/

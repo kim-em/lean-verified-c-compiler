@@ -245,7 +245,9 @@ for f in -O2 -fomit-frame-pointer -fpie -fno-pie -fno-builtin -fno-unwind-tables
     && pass "$f accepted by the verified backend (emission tested elsewhere)" || fail "$f with the verified backend: $(head -1 "$out/cg.err")"
 done
 
-# Honoured as no-ops, so the assembly is the same as without them:
+# Honoured as no-ops, so the assembly is the same as without them (for
+# -fstack-clash-protection, the assembly before its unit note, which
+# names the setting):
 # -ffunction-sections and -fdata-sections (layout requests: at most one
 # section of each kind per unit, docs/DRIVER.md), each alone and
 # together, on a unit of several functions and objects of every section
@@ -357,8 +359,10 @@ code_of() {
 # note_fields OBJ: the fields of OBJ's one vcc-unit-6 descriptor (the
 # NUL-terminated fields of Record.encode), one repr per line, read from
 # the ELF note's exact descriptor bytes (its descsz) in the one
-# .note.vcc.unit section; it fails unless the descriptor ends with a NUL
-# and has exactly 15 fields and the argument count field 14 declares.
+# .note.vcc.unit section, of the notes whose owner is VCC and whose type
+# is the unit note's (1, UnitRecord.noteType); it fails unless exactly
+# one such descriptor is of that format, ends with a NUL and has exactly
+# 15 fields and the argument count field 14 declares.
 note_fields() {
   python3 -I -c 'import struct, sys
 b = open(sys.argv[1], "rb").read()
@@ -373,9 +377,10 @@ assert len(secs) == 1
 off, size = secs[0][4], secs[0][5]
 descs = []
 while off < secs[0][4] + size:
-    namesz, descsz, _ = struct.unpack_from("<III", b, off)
+    namesz, descsz, ty = struct.unpack_from("<III", b, off)
     d = off + 12 + (namesz + 3) // 4 * 4
-    descs.append(b[d:d + descsz])
+    if b[off + 12:off + 12 + namesz] == b"VCC\0" and ty == 1:
+        descs.append(b[d:d + descsz])
     off = d + (descsz + 3) // 4 * 4
 descs = [d for d in descs if d.startswith(b"vcc-unit-6\0")]
 assert len(descs) == 1 and descs[0].endswith(b"\0")
@@ -458,7 +463,9 @@ if (cd "$work" && "$cc" -fstack-clash-protection -c scm.c -o scm.o && "$cc" -fvc
    && [ "$(note_field "$work/scm.o" 11 2>/dev/null)" = stack-clash ] && f0=$(note_field "$work/scm0.o" 11 2>/dev/null) && [ -z "$f0" ] \
    && f1=$(note_field "$work/scm1.o" 11 2>/dev/null) && [ -z "$f1" ] \
    && d1=$(note_desc "$work/scm.o" 2>/dev/null) && d0=$(note_desc "$work/scm0.o" 2>/dev/null) && [ "$d1" = "$d0" ] \
-   && python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); i = b.index(b"vcc-unit-6\0"); sys.exit(0 if b[i:].split(b"\0")[11] == b"stack-clash" else 1)' "$work/scm2" \
+   && [ "$(note_field "$work/scm2" 11 2>/dev/null)" = stack-clash ] \
+   && (cd "$work" && "$cc" -fstack-clash-protection -S scm.c -o scm-S.s) 2>/dev/null \
+   && cmp -s "$work/scm-e1.s" <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/scm-S.s" | sed '${/^$/d}') \
    && "$work/scm" && "$work/scm2"; then
   pass "-fstack-clash-protection: the note names it (field 11 alone, the last flag winning), and the checked link, a one-invocation link, --check-image (records and --c-unit) and --emit-c-unit take it"
 else fail "-fstack-clash-protection recording and replay: $(tail -2 "$out/scm.log")"; fi

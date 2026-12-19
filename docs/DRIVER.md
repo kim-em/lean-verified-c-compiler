@@ -111,15 +111,18 @@ link only inventories the notes, and gives no guarantee). The gate is vacuous fo
 today: the driver profile's VLA refusal (`Driver.frontendProfile`), the
 intake's `slice.vla` and the frontend's refusal of `__builtin_alloca`
 (`unsupported.builtin`) keep every dynamic allocation out of them. One
-kind of unit reaches it (#880): a frozen unit with a VLA, or a
-`__builtin_alloca` its manifest registers, in an inline definition of
-`sharedFunctions` (an inline definition whose symbol another identifier
-defines), which the frozen intake does not check; neither the semantics
+kind of unit reaches it (#880): a frozen unit with a VLA in an inline
+definition of `sharedFunctions` (an inline definition whose symbol
+another identifier defines), which the frozen intake does not check (a
+supplied frozen AST could carry an embedder `__builtin_alloca` node there
+too, with `allocaDecl` among its `builtins`; the pinned frontend's
+manifest registers no embedder builtin, so no elaborated one does); neither the semantics
 nor the lowering reads that body, so nothing dynamic is compiled, and
 the gate refuses such a unit under the flag all the same. Milestone 9's
 admission PR (7b) lifts those refusals, keeps the gate and adds the
-no-dynamic-allocation premise (`¬ hasDynAlloc`) to the static
-theorems.
+no-dynamic-allocation premise (`¬ hasDynAlloc`) to the C-level static
+theorems (and a no-dynamic-frame premise, connected through lowering,
+to `emit_stackProbed`, which has no C AST).
 
 ### The profile
 

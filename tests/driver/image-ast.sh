@@ -119,7 +119,7 @@ mkdir -p alone && cp app a.o.vcc.json b.o.vcc.json c.json alone/
 # dynamic-allocation gate. An image of a unit compiled under the flag is
 # accepted from its record alone; that record with the setting flipped
 # rebuilds another note than the image's and is refused, and one without
-# the member (an older record) is refused by name.
+# the member (a current sidecar with the member deleted) is refused by name.
 if unit p b.c pkg bsc.o -fstack-clash-protection && link app-sc a.o bsc.o; then
   mkdir -p alone-sc && cp app-sc a.o.vcc.json bsc.o.vcc.json alone-sc/
   (cd alone-sc && "$cc" --check-image=app-sc --ast-record=a.o.vcc.json --ast-record=bsc.o.vcc.json) > sc1.log 2>&1 \
@@ -129,7 +129,7 @@ if unit p b.c pkg bsc.o -fstack-clash-protection && link app-sc a.o bsc.o; then
     "stack-clash setting on) has no AST record" sc2.log \
     "$cc" --check-image=app-sc --ast-record=a.o.vcc.json --ast-record=bsc-off.json
   py 'import json; r=json.load(open("bsc.o.vcc.json")); del r["config"]["codegen"]["stackClashProtection"]; json.dump(r,open("bsc-none.json","w"))'
-  refused "stack-clash: a record without the setting (an older record) is refused" \
+  refused "stack-clash: a current record with the setting deleted is refused" \
     "config.codegen.stackClashProtection" sc3.log \
     "$cc" --check-image=app-sc --ast-record=a.o.vcc.json --ast-record=bsc-none.json
 else fail "setup: the -fstack-clash-protection unit: $(cat bsc.o.log 2>/dev/null | tail -2)"; fi

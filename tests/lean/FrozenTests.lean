@@ -268,6 +268,11 @@ def noteText (fs : List String) : String := String.join (fs.map (· ++ "\x00"))
   | .error e => e == "a frozen unit record of format 'vcc-unit-frozen-2', not this lean-cc's 'vcc-unit-frozen-3' (rebuild the frozen objects an older lean-cc compiled)"
   | .ok _ => false
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
+-- The source decoder, which the checked link and the image check
+-- dispatch every other format word to, names it as a frozen one too.
+#guard match UnitRecord.decode (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"]) with
+  | .error e => e == "a frozen unit record of format 'vcc-unit-frozen-2', not this lean-cc's 'vcc-unit-frozen-3' (rebuild the frozen objects an older lean-cc compiled)"
+  | .ok _ => false
 -- A format word this lean-cc does not know is another lean-cc's, not
 -- necessarily an older one's.
 #guard match UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-4", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"]) with
@@ -353,9 +358,13 @@ setting on is refused by the gate, before any note comparison. -/
 def sharedVlaReplay (scp : Bool) : Except String String :=
   match compileScp sharedVlaSrc false with
   | .ok o =>
-    let out : Frozen.Output := { o with settings := { o.settings with stackClashProtection := scp } }
-    let src : AstRecord.FrozenSource := { version := "v", executableSha256 := String.ofList (List.replicate 64 (Char.ofNat 48)), object := .empty, out }
-    let rec_ := (AstRecord.frozenToJson src).render ++ "\n"
+    let src : AstRecord.FrozenSource := { version := "v", executableSha256 := String.ofList (List.replicate 64 (Char.ofNat 48)), object := .empty, out := o }
+    -- The record's Boolean edited in its text (the writer takes it from
+    -- the note, which says off); the member occurs once.
+    let text := (AstRecord.frozenToJson src).render ++ "\n"
+    let off := "\"stackClashProtection\":false"
+    let rec_ := if scp then text.replace off "\"stackClashProtection\":true" else text
+    if (text.splitOn off).length != 2 then .error "the record's stack-clash member is not written once" else
     match AstRecord.producerOf rec_ with
     | .ok (j, input) => match (AstRecord.replayFrozen j input "v").2 with
       | .ok _ => .ok "replayed"
@@ -366,6 +375,14 @@ def sharedVlaReplay (scp : Bool) : Except String String :=
 #guard match sharedVlaReplay true with
   | .error e => e.startsWith "lean-cc: the record's unit: a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
   | .ok _ => false
+-- The writer takes the record's Boolean from the note, so a hand-built
+-- output whose settings disagree with its note still writes the note's.
+#guard match compileScp sharedVlaSrc false with
+  | .ok o =>
+    let out : Frozen.Output := { o with settings := { o.settings with stackClashProtection := true } }
+    let src : AstRecord.FrozenSource := { version := "v", executableSha256 := "", object := .empty, out }
+    ((AstRecord.frozenToJson src).render.splitOn "\"stackClashProtection\":false").length == 2
+  | .error _ => false
 -- The PIE levels the library takes, and the code model it returns.
 #guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 0)).toOption.map (·.opts.codeModel)) == some .nonPic
 #guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 1)).toOption.map (·.opts.codeModel)) == some .pie

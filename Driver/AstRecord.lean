@@ -266,7 +266,9 @@ def frozenToJson (s : FrozenSource) : Json :=
     ("config", .obj #[("unitTag", .obj #[("tag", .str o.note.tag), ("namespace", .str o.note.ns),
                                           ("root", .str o.note.root), ("path", .str o.note.path)]),
                       ("profile", profileJson o.opts.profile),
-                      ("codegen", codegenJson o.settings.codegen o.note.pie 0)]),
+                      -- The stack-clash setting is the note's, so that the
+                      -- record and the object cannot disagree on it.
+                      ("codegen", codegenJson { o.settings.codegen with stackClashProtection := o.note.stackClash } o.note.pie 0)]),
     ("object", objectJson s.object o.asm),
     ("frozen", .obj #[("noteFormat", .str UnitRecord.frozenVersion),
                       ("manifest", .str o.input.record.manifest), ("main", .str o.input.record.main)])])
