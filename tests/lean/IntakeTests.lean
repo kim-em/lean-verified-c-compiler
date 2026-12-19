@@ -2583,3 +2583,18 @@ theorem fnptr_callee_checked :
       idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 23 intQ))) (fnTy (List.replicate 23 intQ))
         (Array.replicate 23 i0)).rejections) = ([], ["slice.call"]) := by
   decide +kernel
+
+/-- Which bound binds a call through a function pointer: `Bounds`, at
+six parameters (`Bounds.maxParams`, every call's function type), refuses
+a seven-parameter one the slice's own bound (`maxCallArgs`, 22 since
+#743) admits; the slice's bound (`slice.call`) is reached only past 22,
+where `Bounds` refuses too. So `Bounds` binds every program, and the
+slice's bound moves none. -/
+theorem fnptr_call_bounds :
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 7 intQ))) (fnTy (List.replicate 7 intQ))
+        (Array.replicate 7 i0)).rejections,
+      idsOf (VerifiedCC.Frontend.Bounds.tooMany (at_ "t.c") "a call" (fnTy (List.replicate 7 intQ))),
+      idsOf (VerifiedCC.Frontend.Bounds.tooMany (at_ "t.c") "a call" (fnTy (List.replicate 6 intQ))),
+      idsOf (VerifiedCC.Frontend.Bounds.tooMany (at_ "t.c") "a call" (fnTy (List.replicate 23 intQ)))) =
+    ([], ["bounds.params"], [], ["bounds.params"]) := by
+  decide +kernel

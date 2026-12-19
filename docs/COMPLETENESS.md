@@ -551,6 +551,18 @@ compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 
+**Newly refused: a function pointer as a variadic argument or a
+`__builtin_memcpy` operand** (fn-ptr F3a, #752). Before F3a the slice
+had no function pointer at all; F3a admits them, but not these two
+forms: `printf("%p", f)` or a trailing argument holding a function
+pointer (`Slice.checkVaArgs`, by `checkSigTy`, `slice.type`), and
+`__builtin_memcpy(b, fp, 8)`, a function pointer converted to `void *`
+or `const void *` as an operand (`Slice.checkMemcpyPtr`, `slice.conv`).
+`Typed` refuses both (a call type's parameters are `sigTyOk`; the
+operand's conversion needs an object pointer), so the intake refuses
+them first, with messages naming F3b. Lifted by fn-ptr F3b, which
+admits function-pointer parameters and conversions from them.
+
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`
 refuses a program its encoding does not decode to (the pinned codec
