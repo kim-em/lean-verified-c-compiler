@@ -5247,9 +5247,10 @@ the intake and the semantics. Strict C17 rejects it at file scope
   effects and reads no object repeats its value at each element; an
   expression leaf is a store per element, each with the same value
   expression (`frontend_lit_range_shared`: `(int[3]){[0 ...
-  1] = 7, [2] = ++i}`). GCC evaluates the value once, so the value
-  evaluated for one of them is held for all (`litHold`;
-  `lit_range_once`). A range of more than one element whose value reads
+  1] = 7, [2] = ++i}`). The semantics evaluates the value once and holds
+  it for all (`litHold`; `lit_range_once`), the shared value GCC's
+  range promises (GCC 11.5 at `-O0` may compute an address such as `&x`
+  again at each store, with the same result). A range of more than one element whose value reads
   an object (`[0 ... 1] = i`, since lean-c-frontend's decision 56) or
   has side effects the frontend holds in a `__range.N` temporary, and
   such a literal, when a store that survives the overrides assigns the
@@ -13924,12 +13925,17 @@ refusal.
   not apply, `&s.b` takes the address), which may be 1. *Less defined
   than C17 (6.7.9p23, 6.2.6.1p5, 6.3.2.1p2): kept out by*
   `slice.init-order` (`Slice.selfReadAt?`: a value naming the object
-  must read only subobjects earlier steps stored, by a constant path, or
-  write by one, and may not pass its address on; a value that reads
-  nothing, an address computation, is accepted, but after one is stored
+  must either read only subobjects earlier steps stored, by a constant
+  path, or write by one without reading it, and may not pass its address
+  on; a value that reads nothing, an address computation, is accepted;
+  after one is stored (any value naming the object that reads nothing,
+  `&s.a != 0` too, conservatively), or after a value writes the object,
   a later value naming the object must read nothing too, since a read of
-  the stored pointer reaches the object unseen, `{&s.b, (q = s.p, 1 /
-  *q)}`; a whole-object store, which has no prefill, is not checked;
+  a stored pointer reaches the object unseen, `{&s.b, (q = s.p, 1 /
+  *q)}`, and a write to a narrower union member leaves a wider one's
+  other bytes unspecified in C17 (6.2.6.1p7) where the semantics keeps
+  them, `{{.i = 0u}, s.u.c = 0, 1u / (s.u.i >> 8)}`; a whole-object
+  store, which has no prefill, is not checked;
   tests/lean/IntakeTests.lean, the self-read guards). <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318). The order is the frontend's steps', which is initialiser-list order
   (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
   each explicit step at its initialiser's place in the flattened list
@@ -13962,9 +13968,10 @@ refusal.
   for the descent of source positions it looked for in the
   layout-ordered steps. Further refusals stand beside it: a GNU range of
   more than one element whose value reads an object or has side effects
-  (its `__range.N` temporary, `checkLocal`, and the replicated reads of
-  it when two of its stores survive, `checkReplicated`, both
-  `slice.range`), a value naming the object with a zero or string step
+  (its `__range.N` temporaries, one per expression leaf, each refused by
+  `checkLocal`, and the replicated reads of one when two stores of the
+  same leaf survive, `checkReplicated`, both `slice.range`), a value
+  naming the object with a zero or string step
   (below), and, since #440 PR 3b, an integer-to-pointer conversion in a
   value beside another value that may read an object or have a side
   effect (`intToPtrSiblingAt?`). Lifting the refusal means the semantics adopting layout order
@@ -14319,25 +14326,33 @@ refusal.
   range), as GCC does. The intake refuses such a declaration
   (`slice.range`, `Slice.checkLocal` for each temporary, and
   `Slice.checkReplicated` for their reads, once per initialiser, when
-  two of the range's stores survive the overrides;
+  two stores of the same leaf survive the overrides, the first of which
+  assigns the temporary;
   tests/intake/reject/range.c, range-read.c, range-read-member.c,
   range-seed.c). The pinned frontend mis-elaborates a range nested in a
   range whose inner value is held in a temporary (`struct R r[2] = {[0
   ... 1] = {.v = {[0 ... 1] = n}}};` reads a `__range.0` it does not
   declare): the driver reports the frontend's well-typedness failure
   before the slice check, and `Slice.check` alone gives `slice.range`.
-  Any other range repeats each leaf of its value at each element: an
-  expression as a store with the same value expression, which reads no
-  object and has no side effect, a string as a string step, and `{}` as
-  a zero step. The intake accepts the repeated expression stores only
-  when every evaluation gives the same value (`Slice.checkReplicated`, a
-  check separate from the temporary's), which also excludes an
-  integer-to-pointer conversion
+  Any other range of more than one element repeats each leaf of its value
+  at each element: an expression as a store with the same value
+  expression, which reads no object and has no side effect, a string as
+  a string step, and `{}` as a zero step (a range of one element is one
+  ordinary store, `[0 ... 0] = n++` included). For an automatic object
+  the intake accepts the repeated expression stores only when every
+  evaluation gives the same value (`Slice.checkReplicated`, a check
+  separate from the temporary's; a static object's initialiser is
+  checked as its flattened values, `Slice.checkStaticInit`, so `int
+  *p[2] = {[0 ... 1] = (int *)16};` at file scope is accepted), which
+  also excludes an integer-to-pointer conversion
   (`[0 ... 1] = (int *)16`, refused by `Slice.checkReplicated`: each
   evaluation takes the provenance exposed when it runs, 6.3.2.3p5) and
   a value computing with floating values other than a constant
-  (`Slice.Expr.floatValued`: each evaluation of `0.0 / 0.0` may give its
-  own quiet NaN, `(int)(0.0 + 1.0)` included); lifting that refusal needs
+  (`Slice.Expr.floatValued`, syntactic and conservative: a floating
+  constant, operation, comparison or conversion from a floating value
+  anywhere in it, so `(int)(0.0 + 1.0)` and `(int)((double)0 +
+  (double)1)` too, though they have one result; each evaluation of `0.0
+  / 0.0` may give its own quiet NaN); lifting that refusal needs
   the value shared or shown to have one result, not the temporary's
   lift. A compound literal evaluates a repeated store expression once
   and holds it for each element (`Red.litHold`). For a
@@ -14367,6 +14382,15 @@ refusal.
   value, and its temporary is refused by `Slice.checkLocal`). Lifting
   the refusal of the temporary means admitting its assignment in the
   first store and its reads in the later ones (docs/COMPLETENESS.md).
+  A braced range value that is not constant, with one of its elements'
+  members overridden later, is elaborated differently from the pinned
+  GCC: in `int z; struct P a[2] = {[0 ... 1] = {7, &z}, [0].x = 2, [1].x
+  = 3};` at block scope the frontend keeps the range's `p` in both
+  elements, while GCC 11.5 at `-O0` leaves both `p` zero (with a
+  constant value, `&g` of a static `g`, it keeps them, as the frontend
+  does). The intake does not refuse it; it is a divergence from decision
+  43's baseline in the frontend's elaboration, which predates this
+  change for values that do not name the object, not in the semantics.
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to

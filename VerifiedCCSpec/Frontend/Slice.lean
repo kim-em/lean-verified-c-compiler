@@ -1622,8 +1622,12 @@ value is the one written. -/
 def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v
 
 /-- A value that computes with floating values: of a real or complex
-floating type other than a constant, or with a floating constant in it
-(under a conversion or comparison too, `(int)(0.0 + 1.0)`). Its
+floating type other than a constant, or with a floating operation,
+comparison or conversion from a floating value in it (a floating
+constant is under one of those; under
+a conversion or comparison too: `(int)(0.0 + 1.0)`, `(int)((double)0 +
+(double)1)`); a conservative syntactic test, which refuses exact
+operations such as `1.0 + 1.0` too. Its
 evaluations may differ even when it reads nothing: an operation with a
 NaN result may give any quiet NaN (`SemTestsFloat.zero_div_zero`), and
 one on a signalling NaN any of several results (`SemTestsFloat.snan_any`),
@@ -1633,7 +1637,11 @@ def Expr.floatValued : Expr → Bool
   | .mk (.floatConst _) _ _ _ | .mk (.complexConst ..) _ _ _ => false
   | e@(.mk _ (.mk t _ _) _ _) =>
     (t matches .float _ || t matches .complex _) ||
-      Expr.anyNode (fun | .floatConst _ | .complexConst .. => true | _ => false) e
+      Expr.anyNode (fun
+        | .arith _ k _ _ _ | .unary _ k _ => !(k matches .signed _ || k matches .unsigned _)
+        | .cmp _ k _ _ _ => !(k matches .signed _ || k matches .unsigned _ || k matches .pointer)
+        | .conv _ (.mk _ (.mk (.float _) _ _) _ _) _ _ | .conv _ (.mk _ (.mk (.complex _) _ _) _ _) _ _ => true
+        | _ => false) e
 
 /-- The first of two adjacent positions with the same offset. -/
 def adjacentOffset? : List SrcPos → Option SrcPos
@@ -1667,7 +1675,7 @@ def replicatedAt? (steps : List InitStep) : Option SrcPos :=
 def checkReplicated (steps : Array InitStep) : Result :=
   match replicatedAt? steps.toList with
   | some pos => reject "slice.range" pos
-      "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations give one value: they may read an object another initialiser's side effect changes between them, or compute with floating values, whose NaN results may differ"
+      "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations give one value: they may read an object another initialiser's side effect changes between them, convert an integer to a pointer, which takes the provenance exposed when it runs, or compute with floating values, whose NaN results may differ"
   | none => ok
 
 /-- The first of the positions that comes before the position before it
@@ -1835,23 +1843,25 @@ def Expr.selfPath? (x : String) : Expr → Option (List SubobjectStep)
   | _ => none
 
 /-- Every use of the local `x` in `e` is a read of a subobject in
-`stored` by a constant path (`Expr.selfPath?`) or a write to one of its
-subobjects by a constant path, combined by conversions other than an
+`stored` by a constant path (`Expr.selfPath?`) or, with `writes`, a
+write to one of its subobjects by a constant path, combined by conversions other than an
 lvalue one, arithmetic, comparisons, `!`, `&&`, `||`, `?:` and the comma
 operator; other uses (an address, a call, an increment) are not. A
 compound literal or statement expression, which the slice refuses
 (`slice.expr`), is not looked into. -/
-def Expr.selfUsesStored (x : String) (stored : List (List SubobjectStep)) : Expr → Bool
+def Expr.selfUsesStored (x : String) (stored : List (List SubobjectStep)) (writes : Bool) : Expr → Bool
   | e@(.mk n _ _ _) => !Expr.namesLocal x e || match n with
     | .conv .lvalue a _ _ => match Expr.selfPath? x a with
       | some p => stored.contains p
       | none => false
-    | .conv _ a _ _ | .unary _ _ a | .logNot a => Expr.selfUsesStored x stored a
+    | .conv _ a _ _ | .unary _ _ a | .logNot a => Expr.selfUsesStored x stored writes a
     | .arith _ _ a b _ | .cmp _ _ a b _ | .logAnd a b | .logOr a b | .comma a b =>
-      Expr.selfUsesStored x stored a && Expr.selfUsesStored x stored b
+      Expr.selfUsesStored x stored writes a && Expr.selfUsesStored x stored writes b
     | .cond c a b =>
-      Expr.selfUsesStored x stored c && Expr.selfUsesStored x stored a && Expr.selfUsesStored x stored b
-    | .assign l r => (!Expr.namesLocal x l || (Expr.selfPath? x l).isSome) && Expr.selfUsesStored x stored r
+      Expr.selfUsesStored x stored writes c && Expr.selfUsesStored x stored writes a &&
+        Expr.selfUsesStored x stored writes b
+    | .assign l r =>
+      (!Expr.namesLocal x l || (writes && (Expr.selfPath? x l).isSome)) && Expr.selfUsesStored x stored writes r
     -- Counted as naming every object by `Expr.namesLocal`, and refused
     -- anyway (`slice.expr`).
     | .compoundLit .. | .stmtExpr .. => true
@@ -1878,19 +1888,26 @@ there, whose rules (`c17-147`) the intake does not rely on. A
 whole-object store (`C.wholeInit`: a scalar's initialiser, or one
 structure value) is not checked: `Step.initS` takes it without a
 prefill, so `int x = again ? x + 1 : 41;` reads the object as it is.
-Once a stored value is an address computation naming `x` (`leaked`), a
-later read of a stored subobject may yield a pointer into `x`, through
-which a read of an unstored subobject names nothing (`{&s.b, (q = s.p,
-1 / *q)}`): from then on a value naming `x` must read nothing. A value
-that does not name `x` cannot reach it (`Expr.namesLocal`). -/
+A value either reads (`writes` false) or writes (with no read of `x`),
+not both. Once a stored value naming `x` reads nothing (an address
+computation, or any other such value: `&s.a != 0` too, conservatively),
+or a value writes to `x` (`dirty`), what the earlier stores wrote is no
+longer known: a later read of a stored subobject may yield a pointer
+into `x`, through which a read of an unstored subobject names nothing
+(`{&s.b, (q = s.p, 1 / *q)}`), and a write to one member of a union
+leaves the bytes of a wider one unspecified (C17 6.2.6.1p7) where the
+semantics keeps them (`{{.i = 0u}, s.u.c = 0, 1u / (s.u.i >> 8)}`).
+From then on a value naming `x` must read nothing. A value that does not
+name `x` cannot reach it (`Expr.namesLocal`). -/
 def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitStep → Option SrcPos
   | _, _, [] => none
-  | leaked, stored, .store path v :: rest =>
-    if Expr.initPure v then selfReadAt? x (leaked || Expr.namesLocal x v) (path.toList :: stored) rest
-    else if !Expr.namesLocal x v || (!leaked && Expr.selfUsesStored x stored v) then
-      selfReadAt? x leaked (path.toList :: stored) rest
+  | dirty, stored, .store path v :: rest =>
+    if Expr.initPure v then selfReadAt? x (dirty || Expr.namesLocal x v) (path.toList :: stored) rest
+    else if !Expr.namesLocal x v || (!dirty && Expr.selfUsesStored x stored false v) then
+      selfReadAt? x dirty (path.toList :: stored) rest
+    else if !dirty && Expr.selfUsesStored x [] true v then selfReadAt? x true (path.toList :: stored) rest
     else some v.loc
-  | leaked, stored, _ :: rest => selfReadAt? x leaked stored rest
+  | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
 
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
