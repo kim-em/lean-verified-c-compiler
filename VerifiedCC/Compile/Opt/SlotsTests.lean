@@ -84,7 +84,7 @@ def jmp (l : IR.Label) : Term := .jump ⟨l, []⟩
 -- Every function is checked: a unit whose first function is accepted and
 -- whose second allocates a live slot is rejected.
 def okFn : Cfg.Func := fn [] [(0, ⟨[], [.alloc [1], .free [1]], .ret none⟩)]
-def badFn : Cfg.Func := fn [] [(0, ⟨[], [.alloc [1, 1]], .ret none⟩)]
+def badFn : Cfg.Func := fn [] [(0, ⟨[], [.alloc [1], .alloc [1]], .ret none⟩)]
 #guard SlotDisc.check (unitOf okFn) && !SlotDisc.check { unitOf okFn with funcs := [okFn, badFn] }
 -- A parameter's slot allocated again.
 #guard !SlotDisc.check (unitOf (fn [(0, .cint)] [(0, ⟨[], [.alloc [0]], .ret none⟩)]))
@@ -126,24 +126,27 @@ def allocCount (g : Cfg.Unit) : Nat :=
   g.funcs.foldl (fun n f => (reach f).foldl (fun n l =>
     n + ((f.blocks.lookup l).map fun b => allocsIn b.body).getD 0) n) 0
 
-/-- For each path from `l` to a return without repeating a label (at
-most `n` blocks), the number of `alloc`s of a nonempty scope on it. -/
-def retAllocsN (f : Func) : Nat → List IR.Label → IR.Label → List Nat
+/-- The paths from `l` to a return without repeating a label (at most
+`n` blocks), each as the list of its blocks. -/
+def retPathsN (f : Func) : Nat → List IR.Label → IR.Label → List (List Cfg.Block)
   | 0, _, _ => []
   | n + 1, seen, l =>
     match f.blocks.lookup l with
     | none => []
     | some b =>
-      let here := allocsIn b.body
       match b.term with
-      | .ret _ => [here]
+      | .ret _ => [[b]]
       | _ => ((succs f l).filter (· ∉ l :: seen)).flatMap fun l' =>
-          (retAllocsN f n (l :: seen) l').map (here + ·)
+          (retPathsN f n (l :: seen) l').map (b :: ·)
+
+/-- The paths from the entry to a return in `g`'s functions. -/
+def retPaths (g : Cfg.Unit) : List (List Cfg.Block) :=
+  g.funcs.flatMap fun f => retPathsN f f.blocks.length [] f.entry
 
 /-- For each path from the entry to a return in `g`'s functions, the
 number of `alloc`s of a nonempty scope on it. -/
 def retAllocs (g : Cfg.Unit) : List Nat :=
-  g.funcs.flatMap fun f => retAllocsN f f.blocks.length [] f.entry
+  (retPaths g).map fun bs => (bs.map fun b => allocsIn b.body).sum
 
 /-- The slots definitely allocated at the start of each reachable block
 (a must-analysis from the entry: the intersection, over the reachable
@@ -223,6 +226,12 @@ def stored (g : Cfg.Unit) (s : SlotId) (v : Nat) : Bool :=
     ((f.blocks.lookup l).map fun b => b.body.any fun
       | .op (.store (.slot s') e _) => s' == s && constVal e == some v | _ => false).getD false
 
+/-- For each path from the entry to a return, the constants it stores to
+slot `s` directly, in order. -/
+def retStores (g : Cfg.Unit) (s : SlotId) : List (List Nat) :=
+  (retPaths g).map fun bs => bs.flatMap fun b => b.body.filterMap fun
+    | .op (.store (.slot s') e _) => if s' == s then constVal e else none | _ => none
+
 /-- The slot of the scope (the one slot of `g`'s only function that is
 not a parameter's). -/
 def localSlot (g : Cfg.Unit) : SlotId :=
@@ -245,10 +254,13 @@ def localSlot (g : Cfg.Unit) : SlotId :=
     stored g (localSlot g) 7 && storesAllocated g && SlotDisc.check g
 -- A `switch` dispatching into the scope of a slot at the switch body's
 -- top level (two `alloc`s, one on each dispatch path), both arms storing
--- to it.
+-- to it: each path to a return stores exactly one of 7 and 8 to it, and
+-- each value is stored on some path.
 #guard let g := mid "int s(int x) { switch (x) { int y; case 1: y = 7; return y; default: y = 8; return y; } return 1; }\n"
   g.funcs.length == 1 && allocCount g == 2 && (retAllocs g).length ≥ 2 && (retAllocs g).all (· ≤ 1) &&
-    stored g (localSlot g) 7 && stored g (localSlot g) 8 && storesAllocated g && SlotDisc.check g
+    (retStores g (localSlot g)).all (fun vs => vs == [7] || vs == [8]) &&
+    (retStores g (localSlot g)).contains [7] && (retStores g (localSlot g)).contains [8] &&
+    storesAllocated g && SlotDisc.check g
 -- In a nested compound statement (one `alloc`, on `case 1`'s dispatch;
 -- `case 0` returns before the compound).
 #guard let g := mid ("int s(int x) { switch (x) { case 0: return 2; { int y; case 1: y = 7; return y; } " ++
@@ -272,6 +284,10 @@ def st1 : Inst := .op (.store (.slot 1) (Expr.const (w := .b32) (s := true) 7) 4
 -- predecessor is unreachable (rejected).
 #guard storesAllocated (unitOf (fn [] [(0, ⟨[], [.alloc [1]], jmp 1⟩), (1, ⟨[], [], jmp 2⟩), (2, ⟨[], [st1], .ret none⟩)]))
 #guard !storesAllocated (unitOf (fn [] [(0, ⟨[], [st1], .ret none⟩), (5, ⟨[], [.alloc [1]], jmp 0⟩)]))
+-- An unreachable predecessor that frees the slot does not count: an
+-- allocation in the entry, then the store (accepted).
+#guard storesAllocated (unitOf (fn [] [(0, ⟨[], [.alloc [1]], jmp 1⟩), (1, ⟨[], [st1], .ret none⟩),
+  (5, ⟨[], [.free [1]], jmp 1⟩)]))
 -- A join: allocated on one arm only, so not definitely allocated after
 -- the join (rejected); on both arms (accepted).
 #guard !storesAllocated (unitOf (fn [] [(0, ⟨[], [], .branch (Expr.const (w := .b32) (s := true) 1) ⟨1, []⟩ ⟨2, []⟩⟩),

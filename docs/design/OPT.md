@@ -225,10 +225,13 @@ violation, holds when no model-only failure is reachable.
   headers are the target, the ordered symbol list, the string records
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
   declarations, and for each function its name, signature, slots and
-  parameters, in order. `Cfg.funcIn`, `FuncSymsUnique`, the symbols and
-  their sizes and the startup blocks' C side are stated through these
-  headers (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so
-  header equality carries them to the units after the passes; the
+  parameters, in order. `FuncSymsUnique`, the symbols and their sizes
+  and the startup blocks' C side are stated through these headers
+  (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
+  equality carries them to the units after the passes. `Cfg.funcIn` is
+  not a header fact: lookup after the passes finds the function by the
+  same key, with the same header, and returns it mapped through
+  `postFunc` (`funcIn_middles_get`), so its body is the pass's; the
   interface, the layout and the data image are of the post-pass units as
   emitted, placed and loaded (section 2.1, *As implemented*). One planned pass changes a function's slots: inlining (M9),
   where a caller gains its callee's slots. It generalises the header

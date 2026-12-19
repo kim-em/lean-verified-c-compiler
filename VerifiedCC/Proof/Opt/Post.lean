@@ -9,8 +9,8 @@ import VerifiedCC.Compile.Pipeline
 # The middle end's output after the passes, through its headers
 
 docs/design/OPT.md, section 2.1, F7, and *How a pass joins the chain*.
-The pipeline emits `middleAt o lc`, the middle end's output `middle lc`
-after the passes of `o`'s level. Every pass of the schedule keeps the
+The pipeline passes `middleAt o lc`, the middle end's output `middle lc`
+after the passes of `o`'s level, to selection. Every pass of the schedule keeps the
 headers (`Pass.Correct.header`), so `middleAt o lc` is `middle lc` with
 each function `middleFunc f` replaced by `postFunc o lc f`, of the same
 name, signature, slots and parameters (`middleAt_unit`, `postFunc_name`,

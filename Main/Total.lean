@@ -46,8 +46,8 @@ open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 within the first slice's bounds and names compiles, under options whose
 unit tag the asm library accepts (`Opts.TagOk`), and the objects of
 such units, of distinct tags, that link as C units, link with any
-foreign components fit for them (`ForeignFor`) at any placement satisfying `Placed` (apart from them, section bases
-aligned, within the address bound). Proved only for a
+foreign components fit for them (`ForeignFor`) at any placement satisfying `Placed` (one base per object and per section, every two pieces
+apart, ending at most at `2 ^ 47`). Proved only for a
 schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
 section 2.4). -/
 theorem total_intake : TotalIntakeStatement compileObj :=

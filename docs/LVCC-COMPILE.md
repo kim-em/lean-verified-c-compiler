@@ -760,7 +760,7 @@ stated in `VerifiedCCSpec/Correctness.lean`.
 
 | Theorem | Statement | Plain reading |
 |---|---|---|
-| `compile_refines` | `RefinesStatement` (`RefinesAt`) | Every behaviour of the loaded image is a behaviour of the linked C units in `E`, or extends a prefix after which the source reaches undefined behaviour or `E` breaks its contract, or is a stack-exhaustion fault after a source prefix (`Sem.Beh.Improves`). |
+| `compile_refines` | `RefinesStatement` (`RefinesAt`) | Every behaviour of the loaded image, read through the trusted relation between machine and C events (`abiRel`, `Abi.EvMatch`; `Sem.RefinesBy`, `Sem.Beh.ImprovesBy`), is a behaviour of the linked C units in `E`, or extends a prefix after which the source reaches undefined behaviour or `E` breaks its contract, or is a stack-exhaustion fault after a source prefix. |
 | `compile_no_stuck` | `NoStuckStatement` | The same, with a source behaviour that is not stuck. |
 | `compile_safe` | `SafeStatement` (`SafeAt`) | If no source execution from any matching start reaches undefined behaviour, undefined behaviour is no longer an excuse. Environment violations and stack faults still are. |
 

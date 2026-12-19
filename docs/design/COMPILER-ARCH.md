@@ -1320,9 +1320,11 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     8's PR 1a; its corollaries for one rule list are `Select.correct_with`,
     `correct_with []` for `-O0`, and `Select.correct`, `Rules.opt` for the
     other levels) takes `∀ g ∈ gs, Cfg.Ok g ∧
-    ShapeExtra g`, `FL.WF gs` and the stack mapped in `f₀`: `Linearise.ok`,
-    `Main.shapeExtra_of_pipeline` (the pipeline's check after
-    linearisation, `Compile.checkLinearised`), `layout_wf` and
+    ShapeExtra g`, `FL.WF gs` and the stack mapped in `f₀`, for the
+    units after the passes (`middles`): `Pre.ok` of `Main.pre_middles`
+    (`Linearise.ok` gives it of the linearised units, and the passes keep
+    `Pre`), `Main.shapeExtra_of_pipeline` (the pipeline's check after the
+    passes, `Compile.checkLinearised`), `layout_wf` and
     `InitRel.stackMapped`. Totality likewise passes `ShapeExtra`
     (`lin_checks`) to selection's `Mx.Ok` (`total_of_passes`'s
     `select_ok`): `Cfg.Ok` alone does not give it.
