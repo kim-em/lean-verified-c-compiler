@@ -6223,4 +6223,21 @@ check("tracker.yml: only the generated site and results.json are published (no p
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
       and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))
 
+# scripts/tracker/stale_prs.py: every listed PR's state read once; each one
+# not open (merged, closed, or unreadable) flagged, in the file's order.
+import stale_prs  # noqa: E402
+sp_ubs_ = {"a": {"prs": [1, 2]}, "b": {"prs": [2, 3]}, "c": {}}
+sp_calls_ = []
+sp_states_ = {1: "OPEN", 2: "MERGED", 3: None}
+sp_got_ = stale_prs.stale(sp_ubs_, lambda n: sp_calls_.append(n) or sp_states_[n])
+check("stale_prs: merged, closed and unreadable PRs in `prs` are flagged, each PR read once",
+      sp_got_ == [("a", 2, "MERGED"), ("b", 2, "MERGED"), ("b", 3, None)] and sorted(sp_calls_) == [1, 2, 3]
+      and stale_prs.stale(sp_ubs_, lambda n: "OPEN") == [])
+sp_ubs_real_, _ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+check("stale_prs: reads unblockers.toml as the generator does",
+      isinstance(stale_prs.stale(sp_ubs_real_, lambda n: "OPEN"), list))
+check("tracker.yml: the unblockers' PRs are checked with the workflow's token, as a warning only",
+      "python3 -I scripts/tracker/stale_prs.py || echo \"::warning::" in wf
+      and re.search(r"(?m)^      - name: Check that the unblockers' PRs are open\n        env:\n          GH_TOKEN: \$\{\{ github\.token \}\}\n", wf))
+
 sys.exit(1 if fails else 0)

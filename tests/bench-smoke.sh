@@ -207,6 +207,34 @@ expect_refused "unexpected file in a record directory"; rm -f "$t/cache/demo/std
 bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only after removing the stray file" \
   || fail "fetch.sh after removing the stray file"
 
+# Tool records are named: --kind=tool with none named is refused, not a
+# fetch of every tool record.
+if bench/fetch.sh --verify-only --kind=tool > "$t/v.log" 2>&1; then fail "fetch.sh --kind=tool with no records must be refused"
+elif grep -q "needs the tool records named" "$t/v.log"; then pass "fetch.sh --kind=tool with no records named is refused"
+else fail "fetch.sh --kind=tool alone: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+# A missing unpacked tree: --verify-only refuses it, saying so, and leaves
+# no scratch; a fetch extracts it again.
+mv "$t/cache/demo/unpacked" "$t/demo-unpacked.away"
+if bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only must refuse a missing unpacked tree"
+elif grep -q "demo: unpacked tree missing" "$t/v.log" && ! compgen -G "$t/cache/.tmp.*" > /dev/null; then
+  pass "fetch.sh --verify-only refuses a missing unpacked tree, leaving no scratch"
+else fail "fetch.sh --verify-only, missing unpacked tree: $(tail -2 "$t/v.log"); scratch: $(compgen -G "$t/cache/.tmp.*" | head -1)"; fi
+rm -rf "$t/demo-unpacked.away"
+bench/fetch.sh demo > /dev/null 2>&1 && grep -q "DEMO 1" "$u/b.h" \
+  && pass "fetch.sh extracts a missing unpacked tree again" || fail "fetch.sh re-extraction of a missing tree"
+# A fetch that may write waits for the record's lock: with another holder,
+# it does not start replacing the record's files; once the lock is free,
+# it goes on.
+printf 'x\n' >> "$u/a.c"
+: >> "$t/cache/.lock.demo"
+{ flock 3
+  if timeout 3 bench/fetch.sh demo > "$t/v.log" 2>&1; then fail "fetch.sh must wait for the record's lock"
+  elif [ "$(tail -1 "$u/a.c")" = x ]; then pass "fetch.sh waits for a record's lock before replacing its files"
+  else fail "fetch.sh changed the record while its lock was held"; fi
+} 3< "$t/cache/.lock.demo"
+bench/fetch.sh demo > /dev/null 2>&1 && [ "$(tail -1 "$u/a.c")" != x ] \
+  && pass "fetch.sh repairs the record once its lock is free" || fail "fetch.sh after the lock was released"
+
 # --- run.sh as documented. Before building, it verifies exactly the
 #     records the selected workloads and the compile-time experiment use.
 bench/run.sh --cc gcc --help > "$t/help.txt" 2>&1 && grep -q -- "--size-only" "$t/help.txt" \

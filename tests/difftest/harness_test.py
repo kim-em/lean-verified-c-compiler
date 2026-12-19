@@ -376,6 +376,20 @@ def run(d):
             f.write(src_text)
         t("corpus: " + what, difftest.classify(p, cfgc, os.path.join(d, "w-" + name), oracle=oracle)["class"] == want)
 
+    # A reference object whose symbols readelf cannot read: the external
+    # definitions cannot be compared, which is a failure, never a skip.
+    p = os.path.join(d, "lib.c")
+    real_defs = difftest.global_defs
+    difftest.global_defs = lambda obj: None if os.path.basename(obj) == "ref.o" else real_defs(obj)
+    try:
+        c = difftest.classify(p, cfgc, os.path.join(d, "w-lib-noref"))
+        prob = difftest.object_problem(os.path.join(d, "w-lib-noref", "cut.o"), os.path.join(d, "w-lib-noref", "ref.o"))
+    finally:
+        difftest.global_defs = real_defs
+    t("corpus: an unreadable reference object fails the definitions' comparison, not skips it",
+      c["class"] == "invalid" and "reference's object" in c.get("why", "") and prob is not None
+      and "reference's object" in prob)
+
     # --- An inconclusive verdict on a corpus program leaves gcc no oracle.
     unsup = script(d, "interp-unsup", 'echo \'{"status": "unsupported"}\'\n')
     p = os.path.join(d, "sub.c")

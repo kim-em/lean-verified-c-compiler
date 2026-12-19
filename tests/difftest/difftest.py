@@ -214,8 +214,12 @@ def object_problem(obj, ref_obj):
         return "the output is not an x86-64 relocatable object"
     got, want = global_defs(obj), global_defs(ref_obj)
     if got is None:
-        return "nm cannot read the output"
-    if want is not None and got != want:
+        return "readelf cannot read the output"
+    # (The caller checks the reference's object first; an unreadable one
+    # fails here too, never skipping the comparison.)
+    if want is None:
+        return "readelf cannot read the reference's object, so the external definitions cannot be compared"
+    if got != want:
         diff = sorted(n for n in set(got) | set(want) if got.get(n) != want.get(n))[:10]
         return ("the object's external definitions differ from the reference's (name: tested, reference): "
                 + ", ".join(f"{n}: {got.get(n)}, {want.get(n)}" for n in diff))
@@ -365,6 +369,12 @@ def classify(src, cfg, work, want=None, oracle=None):
             return {"class": "invalid", "why": "the file has an expected run output but defines no main", **res}
         if "cut_compile" in res:
             return {"class": "cut-compile-fail", **res}
+        # The reference's symbols must be readable: otherwise there is
+        # nothing to compare the object with, a failure of the reference's
+        # (not the compiler under test's), never a pass.
+        if global_defs(ref_o) is None:
+            return {"class": "invalid", "why": "readelf cannot read the reference's object, so the external "
+                    "definitions cannot be compared", **res}
         bad = object_problem(cut_o, ref_o)
         if bad:
             return {"class": "cut-compile-fail", "why": "compiler under test: " + bad, **res}

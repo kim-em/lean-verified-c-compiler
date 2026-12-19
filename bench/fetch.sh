@@ -15,6 +15,8 @@
 #   --verify-only: no network; only check what is already in the cache.
 #   --kind=K: refuse unless every named record is of kind K (bench/run.sh
 #   verifies the records its workloads use with --verify-only --kind=bench).
+#   With no records, --kind=bench is the default selection and --kind=tool
+#   is refused (tool records are named).
 #
 # Environment: BENCH_CACHE (default: <repo>/.cache/bench)
 #   BENCH_MANIFEST (default: <repo>/tests/MANIFEST; the tests use a small
@@ -57,8 +59,15 @@
 # place only after their checksum matches. Archives are listed first and
 # refused if any member is absolute, contains "..", or is not a regular
 # file or directory; they are then extracted into a fresh directory, on
-# every run, and the cached tree must match that extraction exactly. No
-# fetched file is ever executed or interpreted by this script.
+# every run, and the cached tree must match that extraction exactly: with
+# --verify-only a tree that differs (or is missing) is refused; otherwise it
+# is replaced by the fresh extraction of the verified archives (nothing is
+# downloaded again for it). No fetched file is ever executed or
+# interpreted by this script.
+#
+# Concurrency: a fetch that may write (no --verify-only) holds the lock
+# file $BENCH_CACHE/.lock.<record> (flock) while it processes that record,
+# so fetches sharing a cache do not replace one record's files at once.
 
 set -euo pipefail
 
@@ -259,13 +268,19 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     if [[ -d "$dir/unpacked" ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1; then
       rm -rf -- "$tmp"
     elif ((verify_only)); then
-      head -n 5 "$tmp/diff" >&2
+      if [[ -f "$tmp/diff" ]]; then
+        head -n 5 "$tmp/diff" >&2
+        rm -rf -- "$tmp"
+        die "$name: unpacked tree differs from its verified archives (run without --verify-only to re-extract)"
+      fi
       rm -rf -- "$tmp"
-      die "$name: unpacked tree differs from its verified archives (run without --verify-only to re-extract)"
+      die "$name: unpacked tree missing (run without --verify-only to extract it)"
     else
+      # (Under the record's lock, below: no other fetch replaces it
+      # meanwhile. mv -T fails rather than move the tree into a directory.)
       echo "  unpack ${unpacks[*]}"
       rm -rf -- "$dir/unpacked"
-      mv -- "$tmp/unpacked" "$dir/unpacked"
+      mv -T -- "$tmp/unpacked" "$dir/unpacked"
       rm -rf -- "$tmp"
     fi
   fi
@@ -329,10 +344,22 @@ if ((${#want[@]})); then
   done
   records=("${want[@]}")
 else
-  mapfile -t records < <(awk -F'\t' -v k="${need_kind:-bench}" '$2 == "kind" && $3 == k { print $1 }' <<<"$parsed")
+  # Tool records are processed only when named.
+  [[ "$need_kind" != tool ]] || die "--kind=tool needs the tool records named (refusing to select them all)"
+  mapfile -t records < <(awk -F'\t' '$2 == "kind" && $3 == "bench" { print $1 }' <<<"$parsed")
 fi
 
+# A fetch that may write a record holds that record's lock, the file
+# $BENCH_CACHE/.lock.<record>, for all of it: two fetches sharing a cache
+# do not download, replace or check one record at once. --verify-only
+# writes nothing and takes none (its cache may be read-only).
 for r in "${records[@]}"; do
-  awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" | process_record "$r"
+  if ((verify_only)); then
+    awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" | process_record "$r"
+  else
+    mkdir -p -- "$cache" && : >> "$cache/.lock.$r" || die "cannot make the lock file $cache/.lock.$r"
+    awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" \
+      | { flock 3 && process_record "$r"; } 3< "$cache/.lock.$r"
+  fi
 done
 echo "fetch.sh: all checksums verified"

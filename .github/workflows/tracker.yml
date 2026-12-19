@@ -262,6 +262,14 @@ jobs:
           fi
           cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"
 
+      # A `prs` entry of scripts/tracker/unblockers.toml that is no longer an
+      # open PR (merged or closed) gets a warning annotation, never a
+      # failure (the page still publishes).
+      - name: Check that the unblockers' PRs are open
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/tracker/stale_prs.py || echo "::warning::scripts/tracker/stale_prs.py exited $?"
+
       # Main may have moved while this built: check again that the revision
       # is on main (the decision to publish is the deploy job's).
       - id: newer

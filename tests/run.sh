@@ -3251,8 +3251,21 @@ for u in a b; do
   [ -e "$out/two-unit/gcc-$u.o" ] || gcc -O0 -c "$fx/$u.c" -o "$out/two-unit/gcc-$u.o" || fail "driver: gcc -c two-unit/$u.c"
 done
 # --- Reproducibility: identical inputs give identical bytes.
-"$cc" -S "$fx/a.c" -o "$out/r1.s"; (cd "$out" && "$cc" -S "$fx/a.c" -o r2.s)
-cmp -s "$out/r1.s" "$out/r2.s" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# reproducible_s CC SRC DIR: both compiles of SRC (from the current
+# directory and from DIR) succeed and give identical assembly.
+reproducible_s() {
+  rm -f "$3/r1.s" "$3/r2.s"
+  "$1" -S "$2" -o "$3/r1.s" && (cd "$3" && "$1" -S "$2" -o r2.s) && cmp -s "$3/r1.s" "$3/r2.s"
+}
+reproducible_s "$cc" "$fx/a.c" "$out" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# A compile that fails is no reproducibility, even when it leaves the
+# same bytes twice: a stand-in compiler writes its -o file and exits 1.
+mkdir -p "$out/repro-fail"
+printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo same > "$2"; shift; done\nexit 1\n' > "$out/repro-fail/cc"
+chmod +x "$out/repro-fail/cc"
+reproducible_s "$out/repro-fail/cc" "$fx/a.c" "$out/repro-fail" \
+  && fail "reproducible assembly output: a failing compile must not pass" \
+  || pass "reproducible assembly output: a failing compile fails the check"
 
 # --- Per-pass compile-time report.
 rm -f "$out/time.jsonl"

@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+"""Flag `prs` entries of scripts/tracker/unblockers.toml that are no longer
+open pull requests (merged or closed): `prs` lists the open PRs that carry
+an unblocker's work, and the tracker page links them as such.
+
+Usage: python3 -I scripts/tracker/stale_prs.py [--unblockers PATH] [--repo OWNER/REPO]
+
+Reads each listed PR's state with `gh pr view` (GH_TOKEN or gh's own
+login). Prints one GitHub Actions warning per PR that is not open (and one
+per PR whose state cannot be read), then a summary line. Exit status: 0
+every listed PR is open, 1 some are not (or could not be read), 2 a usage
+or data error. The tracker workflow runs it as a warning only: a stale
+entry does not stop the page from publishing."""
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import generate  # noqa: E402
+
+REPO = "kim-em/lean-verified-c-compiler"
+
+
+def gh_state(repo, n):
+    """The PR's state (OPEN, MERGED, CLOSED), or None if gh cannot read it."""
+    try:
+        r = subprocess.run(["gh", "pr", "view", str(n), "-R", repo, "--json", "state"],
+                           capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        st = json.loads(r.stdout).get("state")
+    except (ValueError, AttributeError):
+        return None
+    return st if isinstance(st, str) else None
+
+
+def stale(ubs, state_of):
+    """[(unblocker id, PR number, state or None)] for every listed PR that is
+    not OPEN, in the file's order; each PR's state is read once."""
+    seen, out = {}, []
+    for uid, u in ubs.items():
+        for n in u.get("prs", []):
+            if n not in seen:
+                seen[n] = state_of(n)
+            if seen[n] != "OPEN":
+                out.append((uid, n, seen[n]))
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--unblockers", default=os.path.join(HERE, "unblockers.toml"))
+    ap.add_argument("--repo", default=REPO)
+    a = ap.parse_args(argv)
+    try:
+        ubs, _ = generate.load_unblockers(a.unblockers)
+    except (OSError, generate.DataError, ValueError) as e:
+        print(f"stale_prs: {e}", file=sys.stderr)
+        return 2
+    bad = stale(ubs, lambda n: gh_state(a.repo, n))
+    for uid, n, st in bad:
+        what = f"is {st.lower()}" if st else "could not be read (gh pr view failed)"
+        print(f"::warning::scripts/tracker/unblockers.toml: unblocker {uid} lists PR #{n}, which {what}; "
+              "`prs` lists open PRs only")
+    total = sum(len(u.get("prs", [])) for u in ubs.values())
+    print(f"stale_prs: {len(bad)} of {total} listed PRs are not open")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

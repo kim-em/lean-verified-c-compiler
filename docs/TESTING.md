@@ -95,7 +95,14 @@ message fails rather than skips.)
 
 The authority on whether a program is in the first slice is the slice
 check itself: `lean-cc -fsyntax-only FILE.c`, which runs lean-c-frontend
-and `VerifiedCCSpec/Frontend/Slice.lean` and nothing else. The slice checker
+and the driver's checks of the source domain and nothing else: the
+frontend's own checker (`WellTyped`), the driver's refusals (below), and
+`Compile.sourceCheck`, the predicates compilation itself decides: the
+first slice (`VerifiedCCSpec/Frontend/Slice.lean`), its bounds
+(`Bounds.check`, so a well-formed C17 definition can still be outside it,
+for example one with more parameters than the bound), its symbol names
+(`Names.check`) and the facts `Typed` and `Scoped` (Driver/Frontend.lean).
+`-fsyntax-only` accepts exactly what compilation does not reject. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
 reject an out-of-slice one (a `long` function) with a `[slice.*]`
@@ -124,6 +131,9 @@ refusals of units that lean-c-frontend accepted (`frontendSlice`), and
 the driver does not print them as diagnostics:
 - an overflowing constant, or an overflow check that could not be
   completed, located at the input's path;
+- a C99 unit that reads the system `<threads.h>` (C11's thread support
+  library, which C99 does not have; decision 70(b)), located at the
+  input's path;
 - a folded `%`, or a pointer that may be converted to `_Bool` in a
   static initialiser, located at `FILE:L` or `FILE:L:C`.
 
@@ -459,7 +469,10 @@ them, `sizeof`, integer suffixes).
    count. A clean run
    must also have a permitted observation. The builds are, in order of
    preference:
-   - gcc ASan+UBSan, or clang ASan+UBSan if gcc's runtime is missing;
+   - gcc ASan+UBSan, or else clang ASan+UBSan: the first of the two whose
+     build passes both probes (below), so clang's is used when gcc's does
+     not build, does not run the clean probe cleanly, or does not report
+     the deliberate error, not only when gcc's runtime is missing;
    - clang MSan, which catches uninitialised reads.
 
    `harness.detect_sanitizers` only keeps a sanitizer whose deliberately
@@ -604,9 +617,11 @@ statuses. Compiler diagnostics quote source lines and observations are
 the program's output, so the raw results of failing and inconclusive
 files are written only with `--raw-out DIR`, a local directory that CI
 never sets or uploads. So nothing third-party is redistributed. At the
-milestone-3 slice the real check selects 4 of c-testsuite's 218 cases
-(220 less the excluded `00001.c` and `00141.c`; most use old-style `main()`
-definitions or library headers, which are outside the slice), and the 8
+milestone-3 slice the real check selected 4 of c-testsuite's then 218
+candidate cases (220 less the excluded `00001.c` and `00141.c`; most use
+old-style `main()` definitions or library headers, which are outside the
+slice; `00200.c` has been excluded since, so there are now 217
+candidates, `tests/MANIFEST`), and the 8
 files of the frontend corpus's record (of its 34 files outside `fail/`): 7
 compile-only, and `layout/enums_wide.c`, which gcc 11 rejects
 (`reference-rejects`).
@@ -633,9 +648,10 @@ FILE.c` for a corpus file). It must exit 0 and print one JSON object:
 
 `exit` is a normal process exit status: a death by signal is never a
 permitted observation. `stdout` is the output as text: UTF-8, with each
-byte that is not part of valid UTF-8 written as the lone surrogate
-U+DC80 + byte (Python's `surrogateescape`; in JSON, `"\udcff"` for byte
-0xff). The map is injective, so the harness compares exact bytes. A
+byte that is not part of valid UTF-8 (one of 0x80 to 0xff) written as
+the lone surrogate U+DC00 + byte, U+DC80 to U+DCFF (Python's
+`surrogateescape`; in JSON, `"\udc80"` for byte 0x80 and `"\udcff"` for
+byte 0xff). The map is injective, so the harness compares exact bytes. A
 compiled program outside the verdict is `disagree` (or
 `interp-disagree` if it equals gcc's observation); a reference outside it
 is `interp-disagree`. A reply from a command that exits non-zero, that is
@@ -675,8 +691,13 @@ hold:
 - every sanitizer build runs without a report and with a permitted
   observation.
 
-So a reduction cannot drift into a program with undefined behaviour, or
-out of the slice.
+So a reduction cannot drift out of the slice. The other checks are
+evidence against undefined behaviour, not a proof of its absence: a
+candidate can still have UB that neither the `-Werror` set nor the
+sanitizers catch, two unsequenced modifications of one scalar for
+example (`i++ + i++`, C17 6.5p2), which GCC warns about only outside that
+set and no sanitizer build detects. Before a reduced program is taken as
+evidence of a compiler defect, check it for such UB by hand.
 The reducer is:
 - **cvise** or **C-Reduce**, if one is on `PATH` (`--reducer auto`).
   These are optional host tools. They are not fetched, and CI does not
@@ -1197,13 +1218,16 @@ with gcc as the control, then with lean-cc, whose build must either succeed
 or fail cleanly: every lean-cc error a slice rejection with its reasons, a
 rejection by lean-c-frontend with its diagnostics, or the refusal of a
 named option with its reason. The log summarises the reasons, so it says
-what each project waits for. At milestone 4:
+what each project waits for. As checked at main `c66ab0614` (2026-12-20:
+Expat's configure run with `CC=lean-cc`, and each zlib and inih source
+compiled once with `lean-cc -c`, zlib's with the flags of the tracker's
+`zlib` row, `scripts/tracker/programs.toml`):
 
 | Project | Where lean-cc stops | Waiting for |
 |---|---|---|
-| expat | configure: "Expat requires a C99 compiler"; Autoconf's C99 test program has a variable-length array (`[unsupported.vla]`, lean-c-frontend's milestone 10; the frontend does not define `__STDC_NO_VLA__`, which would make Autoconf skip it) | VLAs, or `__STDC_NO_VLA__`; then structs, `const`, `for`, strings |
-| zlib | the build: all 15 sources (30 objects) outside the slice | `const`, `do`/`for`, structs, initialisers, string literals |
-| inih | the build: `ini.c` outside the slice (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | structs, `for`, `const`, strings, attributes |
+| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, in the same test program, automatic `va_list` objects with `va_copy` and `va_arg` (of a `double` too) and a flexible `double` array member; then structs, `const`, `for`, strings |
+| zlib | the build: 3 of the 15 library sources compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions and calls of eight parameters, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition |
+| inih | the build: `ini.c` outside the slice, with 24 diagnostics: function-pointer parameters, indirect calls and casts (23) and an uninitialised automatic structure (1) (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | function pointers (fn-ptr F3a and F3b) and aggregates PR A |
 
 The lean-cc builds run with a `PATH` whose first directory holds only
 copies of `tests/build-systems/lean-cc-wrap.sh`, as `cc`, `gcc`, `c99` and
