@@ -547,7 +547,7 @@ the target of its simulation).
   operations as integer ones, slot addresses as `lea` of `Base.slot`,
   symbol addresses as `lea` of `Base.sym`, `alloc`/`free` as nothing,
   calls as `Mx.call`. Total by exhaustive matching (every signature has
-  a case, a placeholder for a refused one); milestone 7 turned the
+  a case); milestone 7 turned the
   expression and straight-line instruction tiles into the baseline
   rules of the rule DSL, each carrying `RuleSound`. Branches, the other
   terminators, calls and `alloc`/`free` are instead fixed lowerings
@@ -564,11 +564,11 @@ the target of its simulation).
   `fixed_coverage` that every fixed signature has a fixed rule. Every
   signature is lowered (the refused ones are gone since S2b2a of #692).
   The `fltFree_*` lemmas tie the floating operations' table signatures
-  and the floating types a node records to `funcFltFree`, the
-  executable check the pipeline runs before selection
-  (`checkLinearised`, through `ShapeExtra.check` and
-  `FuncExtra.check`; `FuncExtra.fltFree` is its proof field), which S3
-  of #692 lifts.
+  and the floating parameter or result types in a call's signature to
+  `exprFltFree` and `instrFltFree`, the lowering's invariant at the flag off
+  (`Proof.Lower.IOk`) until #692's S3b. The check before selection
+  (`checkLinearised`, `ShapeExtra.check`) has no floating condition since
+  S3a.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
@@ -592,9 +592,9 @@ the target of its simulation).
   Calls and returns at a floating type are fixed signatures: a floating
   argument or result is recorded as SSE (`Mx.Arg.flt`, the call's
   result class), and a return's class is the function's result type's.
-  The pipeline refuses all of them before selection
-  (`FuncExtra.fltFree`). Until S2b2b of #692, emission refuses them
-  too: a call with a floating argument or result (`callArgsOk`), and a
+  Until S3a of #692 the pipeline refused all of them before selection
+  (`FuncExtra.fltFree`); `Select.correct` covers them since. Until S2b2b,
+  emission refused them too: a call with a floating argument or result (`callArgsOk`), and a
   function whose own signature has a floating parameter or result
   (`unitChecks`' signature check). S2b2b passes floating arguments in
   `%xmm0`-`%xmm7` and a floating result in `%xmm0`.
@@ -633,8 +633,8 @@ the target of its simulation).
   `Cfg.Ok`, the per-unit premise of `Select.correct`; totality reaches `Shape`
   from both (`Shape.of_ok`, below). See `ShapeExtra` and `FuncExtra`
   (`Proof/Select/Ok.lean`) for its fields (`blockParams`, `slotRefs`,
-  `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms`, `params`,
-  and `fltFree`, see `funcFltFree`). The selected entry block zeroes the
+  `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms` and
+  `params`). The selected entry block zeroes the
   registers of the temporaries live at the entry (the flat semantics
   starts every temporary at zero, `Mx` registers hold anything) before
   storing the arguments; the relation covers only the function's
@@ -1064,8 +1064,8 @@ first PR and agreed with lane G before its proof starts.
   theorems are stated per back end, and the chain above `Cfg` is shared.
 * **Later language slices.** Floating values (the IR already has
   `Sty.flt`, binary32 and binary64; selection lowers the floating
-  operations, calls and returns, and the pipeline's
-  check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
+  operations, calls and returns, proved since #692's S3a; the intake
+  admits them at S3b), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
   with the shared classifier, and variadic definitions (incoming stack
   parameters are in the slice since #755, `Bounds.maxParams` 22; calls
@@ -1437,9 +1437,11 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     unused or uncalled seven-parameter prototype does not falsify
     `Boundary.arity` (historical: `extOf` went with PR C2c, and an
     arity is a prototype's count of fixed INTEGER-class parameters, #707). The call's own bound is emission's `callArgsOk`
-    (at most six arguments per call then; 22 since stack arguments), and `unitChecks` also bounds every
-    function and declaration to 22 parameters (six until stack
-    parameters, #755); both are premises of `Emit.total'`,
+    (at most six arguments per call then; since stack arguments and
+    S2b2b of #692, 22 INTEGER ones and eight SSE ones, counted apart,
+    each SSE one 32 or 64 bits), and `unitChecks` also bounds every
+    function and declaration to 22 INTEGER and eight SSE parameters
+    (`regsFit`; six INTEGER ones until stack parameters, #755); both are premises of `Emit.total'`,
     discharged in `Main.total_intake` (`unitChecks_of_lower`, see it:
     from `Bounds`, which checks every declaration the unit keeps, and the
     typing facts of the calls).
