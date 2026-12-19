@@ -44,8 +44,8 @@ Derived too (lane E5):
   likewise `EntryIface.entry` (`findByAddr_entry_of`) and
   `ExtIntercepted.addr` (`abiAddr_ctxOf`);
 * from emission's checks (`unitChecks`, `Proof/Emit/EmitChecks.lean`):
-  `CallPlaced.noUndefInternal`, at most six parameters (`ParamsFit`,
-  `EntryIface.params6`) and at most `maxArgs` arguments of a call;
+  `CallPlaced.noUndefInternal` and at most `maxArgs` arguments of a
+  call;
 * `StoreWritable` (`storeWritable_of`, lane E6): no read-only byte of the
   image is `Mx.writable` for live allocations holding none (`HeapRO`,
   part of `OInv`): the stack by the loader, our modifiable objects by the
@@ -287,7 +287,7 @@ theorem match_frameOK {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : O
   obtain ⟨-, -, -, l, b, k, -, -, -, -, hpos⟩ := hm
   rcases hpos with hb | he | hc
   · exact hb.2.2.2.frameOK
-  · exact he.2.2.2.2.2.2.frameOK
+  · exact he.2.2.2.2.2.2.2.frameOK
   · obtain ⟨_, _, _, _, _, _, _, _, _, _, hr⟩ := hc
     exact hr.frameOK
 
@@ -322,8 +322,6 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       Mx.findDef E.P sym = some (u', fn) →
       ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
     (hNU : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false)
-    (hPL : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
-      f.params.length ≤ Backend.X64.argRegs.length)
     (hSW : StoreWritable E) (hSh : ShapeStep E.I) (G : EmitGaps E) :
     EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, termFrame_of hRO⟩
@@ -335,16 +333,15 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      params6 := hPL, stackLo := hlo, guardRW := hRW }
+      stackLo := hlo, guardRW := hRW }
     (extIntercepted_of G hAddr hDA hArgs hAbi) (slotsNodup_of_ok hOk) hGB
-  paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf⟩
+  paramsFit := fun u un f hu hf => (hOk.func hu hf).params
   envAgree := hEA
   entryIface :=
     { entry := hEntry
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entryBlock := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      params6 := hPL
       pfltLen := fun u un fn hu hf => by
         have := congrArg List.length (hOk.func hu hf).sig
         simpa [Mx.Func.pflt] using this.symm }
@@ -389,7 +386,7 @@ theorem emitCorrect_of_gaps
       (have h := guardRW_of hld.link.loaded; h) (have h := stackRW_of_loaded hld.link.loaded; h) hFL (extAddr_ctxOf os ms al objs L st F pl)
       (callArgs_of he hl) (callIndArgs_of he hl) (abiAddr_ctxOf os ms objs L st F pl) (findByAddr_entry_of he hl hFL)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
-      (paramsLe_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
+      (storeWritable_of he hl hb hL hld.link.loaded)
       (shapeStep_of hld.link.loaded.order) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

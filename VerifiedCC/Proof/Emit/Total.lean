@@ -13,7 +13,7 @@ defined twice (`emit_ok_iff`; the checker rejects that too,
 `emitUnit_defNames`), and on success its artifact is the emitted
 program and model (`emit_ok_eq`). Totality therefore needs both: the
 checker's acceptance of `(emitUnit o u alloc).asm` and `unitChecks`,
-which can refuse a unit the checker accepts (seven parameters, say).
+which can refuse a unit the checker accepts (23 parameters, say).
 `Emit.total'` (Proof/Emit/TotalText.lean; COMPILER-ARCH.md, section 3.5)
 states it with all its premises, from `checkSpec`
 (Proof/Asm/CheckSpec.lean), the checker's specification on emission's

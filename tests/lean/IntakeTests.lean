@@ -1359,7 +1359,9 @@ theorem static_unused_accepted :
   decide +kernel
 
 /-- A static function without a body whose `definition` field claims one
-(an AST the frontend never gives, but which the AST type admits): no
+(an AST the frontend never gives for an ordinary C17 declaration; a
+GNU `alias` attribute can give one, which the slice rejects anyway; the
+AST type admits it): no
 symbol is emitted for it, so it is rejected like a prototype (lane T,
 totality: emission's `callResolved` has no label to call). -/
 theorem static_bodyless_rejected :
@@ -1512,19 +1514,27 @@ theorem bounds_unused_decl_accepted :
     boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62)) .declaration] #[]) = [] := by
   decide +kernel
 
-/-- A declaration of a function of seven parameters. -/
-private def decl7 : FunctionDecl :=
-  { fnSym "g" with type := .mk intQ (List.replicate 7 intQ) false true, body := none, definition := .none }
+/-- A declaration of a function of `n` parameters. -/
+private def declN (n : Nat) : FunctionDecl :=
+  { fnSym "g" with type := .mk intQ (List.replicate n intQ) false true, body := none, definition := .none }
 
--- A used declaration has at most six parameters, even when it is never
--- called and only an initialiser takes its address (an AST whose flat
--- items name it; lane T, totality: `Lower.unit` keeps it in `decls`).
-theorem bounds_used_decl_rejected :
-    boundsOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })]
-      #[decl7]) = ["bounds.params"] := by
+/-- A unit whose initialiser takes the address of `d`. -/
+private def usesDecl (d : FunctionDecl) :=
+  unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })] #[d]
+
+-- A used declaration has at most 22 parameters (`Bounds.maxParams`, six
+-- in registers and sixteen on the stack), even when it is never called
+-- and only an initialiser takes its address (an AST whose flat items
+-- name it; lane T, totality: `Lower.unit` keeps it in `decls`).
+theorem bounds_used_decl_rejected : boundsOf (usesDecl (declN 23)) = ["bounds.params"] := by
+  decide +kernel
+theorem bounds_used_decl22_accepted : boundsOf (usesDecl (declN 22)) = [] := by
+  decide +kernel
+-- Seven, the first passed on the stack, are accepted.
+theorem bounds_used_decl7_accepted : boundsOf (usesDecl (declN 7)) = [] := by
   decide +kernel
 -- An unused one is no function of the unit.
-theorem bounds_unused_decl7_accepted : boundsOf (unitG #[] #[decl7]) = [] := by
+theorem bounds_unused_decl23_accepted : boundsOf (unitG #[] #[declN 23]) = [] := by
   decide +kernel
 
 -- A function has internal or external linkage (C17 6.2.2): one without a

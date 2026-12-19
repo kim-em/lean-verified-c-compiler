@@ -192,11 +192,17 @@ theorem shrink_ok (n : Nat) : ICode R (shrink n) := by
       refine ⟨?_, ih _ (by unfold shrinkMax at *; omega)⟩
       dir_ok
 
+theorem loadAt_ok (w : Bits) (A : Reg64) : ICode R (loadAt w A) := by
+  cases w <;> simp only [loadAt, ICode_cons, ICode_nil, and_true] <;> dir_ok
+
 theorem prologue_ok {c : FCtx} (ps : List (Bits × Mx.VReg)) : ICode R (prologue c ps) := by
   simp only [prologue, ICode_append]
-  refine ⟨⟨grow_ok _, ICode_flatMap fun x _ => stRsp_ok⟩, ICode_flatMap fun x _ => ?_⟩
-  simp only [ICode_cons, ICode_append]
-  exact ⟨⟨movReg_ok _ _, zext_ok _ _⟩, stV_ok _ _⟩
+  refine ⟨⟨⟨grow_ok _, ICode_flatMap fun x _ => stRsp_ok⟩, ICode_flatMap fun x _ => ?_⟩,
+    ICode_flatMap fun x _ => ?_⟩
+  · simp only [ICode_cons, ICode_append]
+    exact ⟨⟨movReg_ok _ _, zext_ok _ _⟩, stV_ok _ _⟩
+  · simp only [stackParamMove, ICode_append]
+    exact ⟨⟨leaRsp_ok, loadAt_ok _ _⟩, stV_ok _ _⟩
 
 theorem epilogue_ok {c : FCtx} : ICode R (epilogue c) := by
   simp only [epilogue, ICode_append, ICode_cons, ICode_nil, and_true]
@@ -249,9 +255,6 @@ theorem addr_ok {c : SCtx} {a : Mx.Addr}
       · next hf => simp only [ICode_cons, ICode_nil, and_true]; dir_ok
       · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
         exact ⟨ldImm_ok _ _, by dir_ok⟩
-
-theorem loadAt_ok (w : Bits) (A : Reg64) : ICode R (loadAt w A) := by
-  cases w <;> simp only [loadAt, ICode_cons, ICode_nil, and_true] <;> dir_ok
 
 theorem storeAt_ok (w : Bits) : ICode R (storeAt w) := by
   cases w <;> simp only [storeAt, ICode_cons, ICode_nil, and_true] <;> dir_ok

@@ -1935,8 +1935,8 @@ reserves both; an `__asm__` label is outside C17), and two entities of
 the unit with one symbol. `Bounds` rejects an object of the unit of
 `2 ^ 62` bytes or more, by type or by initialiser. Unused declarations
 are no symbols or objects of the unit and are not checked. The slice
-rejects every static function without a body, whatever its `definition`
-field says.
+rejects every used static function without a body (one in `C.usedSyms`
+of the checked unit), whatever its `definition` field says.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -1958,6 +1958,8 @@ field says.
 | `bounds1-init` | Frontend/Bounds | checkGlobal: initialiser length not bounded | IntakeTests `bounds_init_rejected` | not measured |
 | `bounds1-kept` | Frontend/Bounds | checkGlobal: unused declarations bounded | IntakeTests `bounds_unused_decl_accepted` | not measured |
 | `bounds1-used-decl` | Frontend/Bounds | check: a used declaration never called is not bounded | IntakeTests `bounds_used_decl_rejected` | not measured |
+| `bounds-params-up` | Frontend/Bounds | maxParams: `Slice.maxCallArgs + 1` (23 parameters accepted) | IntakeTests `bounds_used_decl_rejected` | not measured |
+| `bounds-params-down` | Frontend/Bounds | maxParams: `Slice.maxCallArgs - 1` (22 parameters refused) | IntakeTests `bounds_used_decl22_accepted` | not measured |
 | `s1-nolink-bodyless` | Frontend/Slice | checkStaticDecl: only internal linkage, not no linkage (C17 6.2.2) | IntakeTests `nolink_bodyless_rejected` | not measured |
 
 ## PR 21, round 2: idling during an external call is unconditional
