@@ -60,9 +60,9 @@ byte a call writes is its argument converted to `unsigned char` (C17
 pass ASCII), its low byte for another. -/
 inductive Writes : List Char → List Event → Prop
   | nil : Writes [] []
-  | cons {ch s r ops evs} :
+  | cons {ch s r ops evs sp} :
       (∀ sv, Libc.putchar.allowed .c17 [] [.mk 32 (charArg ch)] [] sv (.extRet (some (.mk 32 r)) ops)) → Writes s evs →
-      Writes (ch :: s) (.extCall "putchar" [.mk 32 (charArg ch)] :: .extRet (some (.mk 32 r)) ops :: evs)
+      Writes (ch :: s) (.extCall "putchar" [.mk 32 (charArg ch)] sp :: .extRet (some (.mk 32 r)) ops :: evs)
 
 /-- **The run of a program meant to write `out`**: the startup calls it
 in (a function it can call with no arguments, which `Run` does not
@@ -75,13 +75,13 @@ promise that the process then ended: `Libc.hostedTop`). The
 environment's operations at the call in and at the end, and the
 snapshot of the return, are any it makes. -/
 def Run (out : String) (tr : List Event) : Prop :=
-  ∃ fa ops evs sn ops', Writes out.toList evs ∧
-    tr = .callIn fa [] ops :: evs ++ [.retOut (some (.mk 32 0)) sn, .exit 0 ops']
+  ∃ fa ops top evs sn ops', Writes out.toList evs ∧
+    tr = .callIn fa [] ops top :: evs ++ [.retOut (some (.mk 32 0)) sn, .exit 0 ops']
 
 /-- **The run up to `main`'s return**: as `Run`, without the `.exit`
 response. -/
 def Returned (out : String) (tr : List Event) : Prop :=
-  ∃ fa ops evs sn, Writes out.toList evs ∧ tr = .callIn fa [] ops :: evs ++ [.retOut (some (.mk 32 0)) sn]
+  ∃ fa ops top evs sn, Writes out.toList evs ∧ tr = .callIn fa [] ops top :: evs ++ [.retOut (some (.mk 32 0)) sn]
 
 /-- A prefix of the run. -/
 def RunPrefix (out : String) (tr : List Event) : Prop := ∃ full, Run out full ∧ tr <+: full
@@ -102,7 +102,7 @@ infinite trace, and no divergence of the program's own. -/
 def Outcome (out : String) : Beh Event → Prop
   | .term tr => Run out tr ∨ tr = [] ∨ Returned out tr
   | .envBad tr => ∃ p e, tr = p ++ [e] ∧ RunPrefix out p
-  | .diverge tr => (∃ p c, tr = p ++ [.extCall "putchar" [.mk 32 c]]) ∧ RunPrefix out tr
+  | .diverge tr => (∃ p c sp, tr = p ++ [.extCall "putchar" [.mk 32 c] sp]) ∧ RunPrefix out tr
   | _ => False
 
 /-! ### The facts the sample theorems state
@@ -119,7 +119,7 @@ Each proof derives it from the program's full description, `Outcome`
 7.21.7.3p2), as a character (`charArg`'s inverse for a character below
 256); other events pass none. -/
 def evText : Event → List Char
-  | .extCall "putchar" [.mk 32 c] => [Char.ofNat (c.truncate 8).toNat]
+  | .extCall "putchar" [.mk 32 c] _ => [Char.ofNat (c.truncate 8).toNat]
   | _ => []
 
 /-- **The characters a trace passes to `putchar`**, in order. -/
@@ -159,7 +159,7 @@ infinite trace, and no divergence of the program's own. -/
 def Says (P : List Char → Prop) : Beh Event → Prop
   | .term tr => tr = [] ∨ P (text tr)
   | .envBad tr => ∃ p e T, tr = p ++ [e] ∧ P T ∧ Bytes T ∧ text p <+: T
-  | .diverge tr => (∃ p c, tr = p ++ [.extCall "putchar" [.mk 32 c]]) ∧ ∃ T, P T ∧ Bytes T ∧ text tr <+: T
+  | .diverge tr => (∃ p c sp, tr = p ++ [.extCall "putchar" [.mk 32 c] sp]) ∧ ∃ T, P T ∧ Bytes T ∧ text tr <+: T
   | _ => False
 
 end TrackerTheorems.Common

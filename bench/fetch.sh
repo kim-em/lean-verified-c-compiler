@@ -19,6 +19,36 @@
 # Environment: BENCH_CACHE (default: <repo>/.cache/bench)
 #   BENCH_MANIFEST (default: <repo>/tests/MANIFEST; the tests use a small
 #   offline manifest)
+#   GITHUB_TOKEN (optional; the tracker and nightly workflows set it on
+#   the fetch steps that fetch such files): a file pinned at a commit on
+#   raw.githubusercontent.com, at a URL of the form
+#   https://raw.githubusercontent.com/OWNER/REPO/SHA/PATH with SHA 40
+#   lowercase hex digits and every name in OWNER, REPO and PATH made of
+#   letters, digits, "_", "." and "-" and none of them "." or ".." (every
+#   pin in tests/MANIFEST is), is then fetched through the GitHub API's
+#   contents endpoint with the token, which is not subject to raw's
+#   unauthenticated rate limit (HTTP 429). Any other URL (a percent-encoded
+#   name or a branch, say) is fetched as it is, unauthenticated. The
+#   Authorization header goes to curl on its standard input (curl -q, so no
+#   curl configuration file of the host's is read either), never in its
+#   arguments, and curl runs without GITHUB_TOKEN in its environment; the
+#   token is never printed, and shell tracing (set -x) is turned off while
+#   it is handled. The checksum is verified the same way either way.
+#
+# Retries: a file fetched as it is is retried by curl --retry, with
+# exponential backoff (honouring Retry-After), on what this curl counts as
+# transient (HTTP 408, 429, 500, 502, 503 and 504, and more in newer
+# versions, and timeouts). A file fetched through the API is retried by
+# this script, which reads each response before the next attempt: a 403 or
+# 429 that GitHub marks as a rate limit (a Retry-After, or
+# x-ratelimit-remaining: 0) waits for the latest of 60 s, its Retry-After
+# (seconds or an HTTP date) and, with no requests remaining, its
+# x-ratelimit-reset; HTTP 408, 429, 500, 502, 503 and 504, a timeout and a
+# failed connection wait 1, 2, 4, ... up to 120 s; anything else (another
+# 403, a 404) fails at once. Every attempt gives up when it cannot connect
+# within 30 s or stalls (under 1 KB/s for 60 s). Either way no new attempt
+# starts more than 15 minutes after a file's first; an attempt that is
+# still transferring then is not cut short.
 #
 # Every record directory $BENCH_CACHE/<record> must be a real directory,
 # not a symlink (refused); $BENCH_CACHE itself may be a symlink.
@@ -46,7 +76,7 @@ for a in "$@"; do
       --) opts=0; continue ;;
       --verify-only) verify_only=1; continue ;;
       --kind=bench|--kind=tool) need_kind=${a#--kind=}; continue ;;
-      -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
+      -h|--help) sed -n '2,${/^#/!q;p}' "${BASH_SOURCE[0]}"; exit 0 ;;
       -*) echo "fetch.sh: unknown option $a" >&2; exit 2 ;;
     esac
   fi
@@ -70,15 +100,81 @@ check_sha() { # file expected
   [[ "$got" == "$2" ]] || die "checksum mismatch for $1: expected $2, got $got (refusing)"
 }
 
+# gh_api_url URL: for a raw.githubusercontent.com URL pinned at a commit,
+# the same file's GitHub API contents URL (fails for any other URL).
+gh_api_url() {
+  [[ "$1" =~ ^https://raw\.githubusercontent\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/([0-9a-f]{40})/([A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*)$ ]] || return 1
+  safe_rel "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/${BASH_REMATCH[4]}" || return 1
+  printf 'https://api.github.com/repos/%s/%s/contents/%s?ref=%s\n' \
+    "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[3]}"
+}
+
+# api_retry_wait HEADERS CURL-STATUS ATTEMPT: after a failed attempt
+# through the API, the seconds to wait before the next (see Retries
+# above), from the last response in curl's header dump HEADERS; fails if
+# the failure is not one to retry.
+api_retry_wait() {
+  local st= ra= rem= rst= line name val now w=0 t
+  if [[ -f "$1" ]]; then
+    while IFS= read -r line; do
+      line=${line%$'\r'}
+      if [[ "$line" =~ ^HTTP/[0-9.]+[[:space:]]+([0-9]{3}) ]]; then st=${BASH_REMATCH[1]}; ra= rem= rst=; continue; fi
+      [[ "$line" == *:* ]] || continue
+      name=${line%%:*}; val=${line#*:}
+      val=${val#"${val%%[![:space:]]*}"}; val=${val%"${val##*[![:space:]]}"}
+      case "${name,,}" in
+        retry-after) ra=$val ;; x-ratelimit-remaining) rem=$val ;; x-ratelimit-reset) rst=$val ;;
+      esac
+    done < "$1"
+  fi
+  now=$(date +%s)
+  if [[ "$st" == 403 || "$st" == 429 ]] && [[ -n "$ra" || "$rem" == 0 ]]; then
+    w=60
+    if [[ "$ra" =~ ^[0-9]+$ ]]; then ((10#$ra > w)) && w=$((10#$ra))
+    elif [[ -n "$ra" ]] && t=$(date -d "$ra" +%s 2> /dev/null); then ((t - now > w)) && w=$((t - now))
+    fi
+    if [[ "$rem" == 0 && "$rst" =~ ^[0-9]+$ ]] && ((rst - now > w)); then w=$((rst - now)); fi
+  elif [[ "$st" =~ ^(408|429|500|502|503|504)$ ]] || [[ "$2" =~ ^(6|7|28|35|52|55|56)$ ]]; then
+    w=$(( 1 << ($3 < 7 ? $3 : 7) )); ((w > 120)) && w=120
+  else
+    return 1
+  fi
+  echo "$w"
+}
+
 download() { # url dest-abs expected-sha
   local url=$1 dest=$2 sha=$3
   case "$url" in https://*) ;; *) die "refusing non-https URL $url" ;; esac
   if [[ -f "$dest" ]] && [[ "$(sha_of "$dest")" == "$sha" ]]; then return 0; fi
   ((verify_only)) && die "missing or corrupt in cache (run without --verify-only): $dest"
   local tmp; tmp=$(mktemp -d "$cache/.tmp.XXXXXX")
-  echo "  fetch $url"
-  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$tmp/file" -- "$url" \
-    || { rm -rf -- "$tmp"; die "download failed: $url"; }
+  local -a get=(env -u GITHUB_TOKEN curl -q --proto '=https' --tlsv1.2 -fsSL --connect-timeout 30
+                --speed-limit 1024 --speed-time 60 -D "$tmp/headers" -o "$tmp/file")
+  # The token's scope: no shell trace of its expansions.
+  local xt=0; case $- in *x*) xt=1; set +x ;; esac
+  local api tok=${GITHUB_TOKEN:-} deadline=$((SECONDS + 900)) n=0 rc w
+  if [[ -n "$tok" ]] && api=$(gh_api_url "$url"); then
+    # A token that could not be written into curl's config as is: refused
+    # rather than sent mangled or unauthenticated.
+    [[ "$tok" =~ ^[A-Za-z0-9_.-]+$ ]] || { rm -rf -- "$tmp"; die "GITHUB_TOKEN has characters a token does not have"; }
+    echo "  fetch $url (through the GitHub API, authenticated)"
+    while :; do
+      rc=0; rm -f -- "$tmp/headers"
+      printf 'header = "Authorization: Bearer %s"\n' "$tok" \
+        | "${get[@]}" -K - -H 'Accept: application/vnd.github.raw+json' -H 'X-GitHub-Api-Version: 2022-11-28' -- "$api" || rc=$?
+      ((rc == 0)) && break
+      n=$((n + 1))
+      w=$(api_retry_wait "$tmp/headers" "$rc" "$((n - 1))") && ((SECONDS + w < deadline)) \
+        || { rm -rf -- "$tmp"; die "download failed: $url (through $api; curl exit $rc)"; }
+      echo "  attempt $n failed (curl exit $rc); retrying in ${w}s"
+      sleep "$w"
+    done
+  else
+    echo "  fetch $url"
+    "${get[@]}" --retry 8 --retry-max-time 900 -- "$url" || { rm -rf -- "$tmp"; die "download failed: $url"; }
+  fi
+  tok=
+  ((xt)) && set -x
   local got; got=$(sha_of "$tmp/file")
   if [[ "$got" != "$sha" ]]; then
     rm -rf -- "$tmp"

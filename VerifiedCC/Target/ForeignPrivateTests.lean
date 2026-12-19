@@ -127,16 +127,16 @@ def nextFrame : Frame := .pending "next" [] [] intTy (.hole []) .discard .stop S
 
 /-- Listing the write of `count` is the environment's contract violation:
 the source has no object there. -/
-theorem listed_envBad : C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
+theorem listed_envBad : C.Step L2 EnvSpec.any [.extCall "next" [] 0] (.wait [nextFrame] Mem.empty)
     (some (.extRet (some (.mk 32 1)) [.write 0x403000 1])) .envWrong :=
   .envBad ⟨rfl, .inl (.writeBad fun b blk base h => by simp [Mem.SharedAt, Mem.empty] at h)⟩
 
 /-- **The return with no listed operation is no violation**: it steps on,
 and no step on it is `envWrong`. -/
 theorem unlisted_not_envBad :
-    (∃ s', C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
+    (∃ s', C.Step L2 EnvSpec.any [.extCall "next" [] 0] (.wait [nextFrame] Mem.empty)
       (some (.extRet (some (.mk 32 1)) [])) s') ∧
-    ∀ s', C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
+    ∀ s', C.Step L2 EnvSpec.any [.extCall "next" [] 0] (.wait [nextFrame] Mem.empty)
       (some (.extRet (some (.mk 32 1)) [])) s' → s' ≠ .envWrong := by
   have hof : OfAbiRet L2 (L2.comps 0) (L2.enums 0) Mem.empty (.int .int) (some (.mk 32 1)) Mem.empty (.int 1) :=
     .val (OfAbi.int (n := 4) (v := 1) (by decide) rfl rfl)

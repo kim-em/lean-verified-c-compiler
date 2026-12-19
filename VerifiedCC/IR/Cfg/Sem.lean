@@ -342,7 +342,7 @@ view `V` (as `Lc.ContractOK`:
 the library clauses of the external functions' contracts, which the C
 semantics reads at the calling unit's edition, are not checked). -/
 def ContractOK (E : EnvSpec) (log : List Event) (V : C.SharedView) : List Frame → Event → Prop
-  | [], ev => E.topLevel log V ev
+  | [], ev => E.topLevel (Event.eraseLog log) V ev.erase
   | _, _ => True
 
 /-! ### Allocation -/
@@ -405,13 +405,13 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   nor recorded; the call's signature agrees with every declaration of
   `sym` (`Lc.ExtSigOK`: equal, or, for a variadic declaration, it starts
   with the declaration's parameters and has its result). -/
-  | external {p vs b blk sym m₁ abis m₂} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+  | external {p vs b blk sym m₁ abis m₂ w} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       Lc.ExtSigOK (gs.map (·.decls)) sym sig →
       ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
-      CallStep log a dst f sig args body term stk m (some (.extCall sym abis))
+      CallStep log a dst f sig args body term stk m (some (.extCall sym abis w))
         (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₂)
 
 /-- The function at address `fa` the environment may call: a live
@@ -444,9 +444,9 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK E log m.sharedView stk (.extRet r ops) ∨
         ∃ f args hist rt dst body term a stk', stk = .pending f args hist rt dst body term a :: stk' ∧
           ¬ ∃ m₂ v, OfAbiRet m₁ rt r m₂ v))
-  | .callIn f args ops => (CallInShape gs m f args ∧ m.EnvBadOps E.imageArea ops) ∨
+  | .callIn f args ops w => (CallInShape gs m f args ∧ m.EnvBadOps E.imageArea ops) ∨
       ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape gs m₁ f args ∧
-        (¬ ContractOK E log m₁.sharedView stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget gs m₁ f u fn) ∨
+        (¬ ContractOK E log m₁.sharedView stk (.callIn f args ops w) ∨ (¬ ∃ u fn, CallInTarget gs m₁ f u fn) ∨
           ∃ u fn, CallInTarget gs m₁ f u fn ∧ ¬ ∃ m₂ vs, OfAbiList m₁ fn.abiParams args m₂ vs)
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log m.sharedView stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
@@ -564,16 +564,16 @@ inductive Step : State → Option Event → State → Prop
         (.run body term (a.setDst dst v) stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/
-  | callIn {stk m f args ops u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log m₁.sharedView stk (.callIn f args ops) →
+  | callIn {stk m f args ops w u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log m₁.sharedView stk (.callIn f args ops w) →
       CallInTarget gs m₁ f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
       BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb →
-      Step (.wait stk m) (some (.callIn f args ops))
-        (.run eb.body eb.term (Act.start u fn σ bs) (recordEv stk (.callIn f args ops)) m₃)
+      Step (.wait stk m) (some (.callIn f args ops w))
+        (.run eb.body eb.term (Act.start u fn σ bs) (recordEv stk (.callIn f args ops w)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction). -/
-  | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E log m₁.sharedView stk (.callIn f args ops) →
+  | callInUB {stk m f args ops w u fn m₁ m₂ vs} : ContractOK E log m₁.sharedView stk (.callIn f args ops w) →
       CallInTarget gs m₁ f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
       (¬ ∃ σ m₃ bs, BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs) →
-      Step (.wait stk m) (some (.callIn f args ops)) .wrong
+      Step (.wait stk m) (some (.callIn f args ops w)) .wrong
   /-- The environment terminates the process, after its operations (as
   the top-level caller's contract allows, when no call is pending). -/
   | exit {stk m s ops m₁} : ContractOK E log m.sharedView stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →

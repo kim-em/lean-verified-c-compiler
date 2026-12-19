@@ -263,7 +263,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
                   srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := resp_mapped hmap hresp }
         · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
             (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, Cfg.retFits_of_ofAbiRet hres, .inl hr⟩)⟩
-  | @callIn _ _ _ _ f args ops m' u fn' fr sp' b ρ hresp hfind hfit hfr hsp hlo hblk hin =>
+  | @callIn _ _ _ _ f args ops _ m' u fn' fr sp' b ρ hresp hfind hfit hfr hsp hlo hblk hin =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     have hb := entry_eq hblk; subst hb
     rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfind')).1.sig] at hfit
@@ -282,7 +282,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         (Cfg.FStep.callIn hn hfind' hr hvs hsp' hfr hlo hbp hblk')⟩
     · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
         (Cfg.FStep.envWrong ⟨hn, .inr ⟨u, fn, hfind', Cfg.argsFit_of_ofAbiList hvs⟩, .inl hr⟩)⟩
-  | @callInFault _ _ _ _ f args ops m' u fn' fr sp' hresp hfind hfit hfr hsp hlt =>
+  | @callInFault _ _ _ _ f args ops _ m' u fn' fr sp' hresp hfind hfit hfr hsp hlt =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfind')).1.sig] at hfit
     obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.params 0 (fn_facts hgs (findByAddr_mem hfind')).2.params_fltFree hfit
@@ -330,7 +330,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
           have hs' := StkRel.cons (.pending hA hbody hdst hdf hnf) hrest hout
           obtain ⟨res, hres⟩ := ofAbiRet_of_fits hnf hfits
           exact ⟨_, _, _, _, _, _, _, rfl, Cfg.retFits_of_ofAbiRet hres, .inl (respBad_widen hs' hw)⟩
-    | .callIn f args ops, ⟨hsh, hw⟩ =>
+    | .callIn f args ops _, ⟨hsh, hw⟩ =>
       refine ⟨hn, ?_, ?_⟩
       · rcases hsh with hnone | ⟨u, fn', hfd, hfit⟩
         · rw [findByAddr_selUnits, Option.map_eq_none_iff] at hnone
