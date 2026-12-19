@@ -7565,9 +7565,9 @@ rules and more by evaluation (`#guard`), through the driver's sorted
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `sf-close-none` | Frontend/SystemFiles | systemFiles: the fixed points stop at their seeds | tests/lean/SystemFilesTests `beside_chain_system` | FrozenKernelTests `kernel_system_files`, FrozenTests' `#guard`s on beside hits; not measured |
-| `sf-reached-seed` | Frontend/SystemFiles | systemFiles: the system files are reached from user entries | tests/lean/SystemFilesTests `beside_chain_system` | FrozenKernelTests `kernel_system_files`; not measured |
+| `sf-reached-seed` | Frontend/SystemFiles | systemFiles: the reachability pass is seeded from entries already excluded (user entries), so it has no seed | tests/lean/SystemFilesTests `beside_chain_system` | FrozenKernelTests `kernel_system_files`; not measured |
 | `sf-veto-identity` | Frontend/SystemFiles | systemFiles: no veto by a user file's identity | tests/lean/SystemFilesTests `main_identity_veto` | not measured |
 | `sf-veto-bytes` | Frontend/SystemFiles | systemFiles: no veto by the primary file's bytes | tests/lean/SystemFilesTests `main_bytes_veto` | not measured |
-| `sf-beside-any` | Frontend/SystemFiles | roleOf: every quoted search is a beside hit | tests/lean/SystemFilesTests `quoted_fallback_system` | not measured |
+| `sf-beside-any` | Frontend/SystemFiles | roleOf: every search with a recorded includer directory is a beside hit, also a quoted search that fell back to the search list | tests/lean/SystemFilesTests `quoted_fallback_system` | not measured |
 | `sf-user-role` | Frontend/SystemFiles | systemFiles: an unplaced (user) role does not seed the user files | tests/lean/SystemFilesTests `conflicting_user_role` | not measured |
-| `sf-dirof-slash` | Frontend/SystemFiles | dirOf: no final `/` | tests/lean/SystemFilesTests `dirOf_cases` | FrozenTests' `dirOf` comparison; not measured |
+| `sf-dirof-slash` | Frontend/SystemFiles | dirOf: no final `/`, which changes the directories that match a beside hit's | tests/lean/SystemFilesTests `dirOf_cases` | FrozenTests' `dirOf` comparison; not measured |

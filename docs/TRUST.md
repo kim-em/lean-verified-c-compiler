@@ -36,13 +36,15 @@ and the target's events still use), the x86-64 target model
 (`Target/X64/`: `Kraken.lean`, `Lift.lean`, `Machine.lean`, `Link.lean`,
 `Open.lean`, the first target instance), the intake's acceptance
 predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
-`Scoped`), the classification of a frozen unit's system files
-(`Frontend/SystemFiles.lean`: `SystemFiles.systemFiles`, `isSystem`, and
-`intake`, `Slice.intake` with them; below), the object interface (`Target/X64/Obj.lean`: `Object`,
+`Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
 `ObjSection`, `Object.component`, and `Object.Models`, which relates an
 object's model to its asm program; `Compile/Error.lean`: `Opts`,
 `CompileError`) and the statements (`Correctness.lean`). The library
-imports nothing from the compiler, the proofs, the driver or the tests:
+also owns definitions no main statement mentions. One of them is the
+classification of a frozen unit's system files
+(`Frontend/SystemFiles.lean`: `SystemFiles.systemFiles`, `isSystem`, and
+`intake`, `Slice.intake` with them; *The classification of a frozen
+unit's files* below). The library imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
 checks that every module of its elaborated import closure is owned by the specification or by a declared
 dependency (an allowlist: the packages of `lake-manifest.json` and the
@@ -332,8 +334,12 @@ light module of the record types, once lean-c-frontend has one
 `InternalCpp.dirOf` by characters: `tests/lean/FrozenTests.lean` compares
 the two on a list of paths.
 
-The classifier (`systemFiles` and its helpers) is written over lists,
-with structural recursion only, so that the kernel reduces it.
+The classifier (`systemFiles` and its helpers) is written over lists, and
+its own definitions use structural recursion only, which
+tests/lean/FrozenKernelTests.lean checks. The string operations it calls
+(`String.startsWith`, and the frontend's `joinPath`, through `endsWith`)
+are core Lean's, and some are defined by well-founded recursion. The
+kernel reduces them on the tested unit's paths.
 `intake` wraps `Slice.intake`, whose pruning uses well-founded recursion
 (`Slice.reachable`). The kernel still reduces it on a small unit, which
 `decide +kernel` shows: `tests/lean/FrozenKernelTests.lean` checks the

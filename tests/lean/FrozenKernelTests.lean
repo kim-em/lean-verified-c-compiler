@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import Lean
 import LeanCFrontendEmbed.IncludeC
 import VerifiedCCSpec.Frontend.SystemFiles
 
@@ -85,5 +86,43 @@ theorem kernel_intake_rejections :
 example : k.elaborated.program.functions.map (·.name) =
     #["inner_spare", "spare", "used", "local", "local_spare", "local_ld", "f"] := by
   decide +kernel
+
+/-- Whether the definition `n`'s value uses a constant of `WellFounded`
+(`WellFounded.fix`, `WellFounded.Nat.fix`), itself or through its own
+auxiliary definitions: a definition by well-founded recursion. -/
+def usesWF (env : Lean.Environment) (n : Lean.Name) : Bool :=
+  go 3 n
+where
+  /-- Through the auxiliary definitions under `n` (`n._unary`, the form
+  Lean gives a definition by well-founded recursion), to depth `d`. -/
+  go : Nat → Lean.Name → Bool
+  | 0, _ => false
+  | d + 1, m =>
+    match env.find? m with
+    | some ci => (ci.value?.map fun v => v.getUsedConstants.any fun c =>
+        (`WellFounded).isPrefixOf c || (n.isPrefixOf c && c != m && go d c)).getD false
+    | none => false
+
+/-- The definitions of `VerifiedCCSpec.Frontend.SystemFiles` (the module's
+own constants), with their auxiliary definitions. -/
+def classifierDefs (env : Lean.Environment) : List Lean.Name :=
+  match env.getModuleIdx? `VerifiedCCSpec.Frontend.SystemFiles with
+  | some i => (env.constants.toList.filterMap fun (n, _) =>
+      if env.getModuleIdxFor? n == some i then some n else none)
+  | none => []
+
+-- The classifier's own definitions use structural recursion only (none is
+-- defined by well-founded recursion), and there are some. The control:
+-- `Slice.reachable` is defined by well-founded recursion, and the check
+-- sees it.
+open Lean in
+#eval show CoreM Unit from do
+  let env ← getEnv
+  let ds := classifierDefs env
+  unless ds.length > 10 do throwError "SystemFiles: only {ds.length} definitions found"
+  let wf := ds.filter (usesWF env)
+  unless wf.isEmpty do throwError "SystemFiles: defined by well-founded recursion: {wf}"
+  unless usesWF env ``VerifiedCC.Frontend.Slice.reachable do
+    throwError "the control failed: Slice.reachable is not seen as well-founded"
 
 end FrozenKernelTests

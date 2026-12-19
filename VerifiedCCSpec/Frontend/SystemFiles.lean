@@ -16,9 +16,14 @@ its `Pinned.Record`), and its intake is the slice intake
 same definition, with the checks it adds around it.
 
 The classifier (`systemFiles` and its helpers) is over lists and the
-frontend's records, with structural recursion only, so that the kernel
-reduces it on a frozen unit's literal, for a consumer that states a
-property of a frozen unit's intake. `intake` wraps `Slice.intake`, whose
+frontend's records, and its own definitions use structural recursion
+only (tests/lean/FrozenKernelTests.lean checks that none is defined by
+well-founded recursion), so that the kernel reduces it on a frozen unit's
+literal, for a consumer that states a property of a frozen unit's intake.
+The string operations it calls are core Lean's and the frontend's
+(`String.startsWith`, and `InternalCpp.joinPath`, which uses `endsWith`).
+Some of those are defined by well-founded recursion, and the kernel
+reduces them on the paths of the unit tested. `intake` wraps `Slice.intake`, whose
 pruning uses well-founded recursion (`Slice.reachable`). The kernel
 still reduces it on a small unit, as `decide +kernel` shows
 (tests/lean/FrozenKernelTests.lean).
@@ -74,7 +79,9 @@ of the manifest and the record alone, so it replays exactly
   if the record maps `sys/./h.h` to that file's identity); the
   `identity` observations decide which lookup paths stay in the set: a
   lookup path is system only if every included path of its canonical
-  identity is (a path found only by a resource or existence query,
+  identity is (a path with no identity observation is its own identity,
+  so a user path `usr/x.h` with none vetoes a system path the record
+  maps to `usr/x.h`; a path found only by a resource or existence query,
   `__has_include("../sys/h.h")` say, is left out of the included paths,
   though the record shows it and its identity), and no file with the primary file's
   identity is, nor, when the record lacks the identity of either, one
@@ -244,7 +251,7 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : List String :=
   -- identity, or the path itself without one); they remove lookup
   -- spellings, and `Slice.prune` tests a location's file name against
   -- the spellings left. A canonical identity is system
-  -- only if every path of it is, and it is not the primary file's: its
+  -- only if every included lookup path of it is, and it is not the primary file's: its
   -- identity, or, when the record lacks either file's identity, its bytes
   -- (two files with known, distinct identities and equal bytes are
   -- distinct files, and the header's is system). A vetoed path is removed from `allowed` and

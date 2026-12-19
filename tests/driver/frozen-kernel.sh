@@ -21,25 +21,66 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 dir=$root/tests/lean/frozen-kernel
 mod=$root/tests/lean/FrozenKernelTests.lean
 
-# The listed digests, "PATH HEX" per line, from `fixtureDigests`.
-python3 -I -X utf8 - "$mod" > "$out/listed.txt" <<'PY' || { fail "frozen-kernel: cannot read fixtureDigests from FrozenKernelTests.lean"; }
+# The listed digests, "PATH HEX" per line, from `fixtureDigests`. The
+# whole list is parsed: every entry must be a pair of a relative path and
+# a 64-digit hexadecimal digest, and nothing else may be in the list.
+listed_ok=no
+if python3 -I -X utf8 - "$mod" > "$out/listed.txt" <<'PY'
 import re, sys
 src = open(sys.argv[1], encoding="utf-8").read()
-m = re.search(r"def fixtureDigests : List \(String × String\) :=\s*\[(.*?)\]\n", src, re.S)
+m = re.search(r"def fixtureDigests : List \(String × String\) :=\s*\[(.*?)\]\s*\n", src, re.S)
 if not m:
-    sys.exit(1)
-pairs = re.findall(r'\("([^"]+)", "([0-9a-f]{64})"\)', m.group(1))
+    sys.exit("no fixtureDigests list")
+body = m.group(1)
+entry = re.compile(r'\(\s*"([^"\\]*)"\s*,\s*"([^"\\]*)"\s*\)')
+pairs = [(e.group(1), e.group(2)) for e in entry.finditer(body)]
+rest = entry.sub("", body)
+if rest.replace(",", "").strip():
+    sys.exit("fixtureDigests has an entry that is not a pair of strings: " + rest.strip()[:80])
 if not pairs:
-    sys.exit(1)
+    sys.exit("fixtureDigests is empty")
+for p, h in pairs:
+    parts = p.split("/")
+    if not p or p.startswith("/") or any(c in ("", ".", "..") for c in parts):
+        sys.exit("fixtureDigests: not a plain relative path: " + p)
+    if not re.fullmatch(r"[0-9a-f]{64}", h):
+        sys.exit("fixtureDigests: not a SHA-256 digest: " + p + " " + h)
+if len({p for p, _ in pairs}) != len(pairs):
+    sys.exit("fixtureDigests: a path is listed twice")
 for p, h in pairs:
     print(p, h)
 PY
-(cd "$dir" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do
-  printf '%s %s\n' "$f" "$(sha256sum -- "$f" | cut -c1-64)"; done) > "$out/actual.txt"
-if [ -s "$out/listed.txt" ] && cmp -s <(LC_ALL=C sort "$out/listed.txt") "$out/actual.txt"; then
-  pass "frozen-kernel: the fixture's files are exactly those FrozenKernelTests.lean lists, with its digests"
+then listed_ok=yes; fi
+[ "$listed_ok" = yes ] || fail "frozen-kernel: cannot read fixtureDigests from FrozenKernelTests.lean"
+
+# inventory DIR OUT: "PATH HEX" for every entry of DIR, sorted. Each entry
+# must be a directory or a regular file (a symbolic link or any other
+# kind is refused), and the enumeration and every digest must succeed.
+inventory() {
+  local d=$1 o=$2 f h
+  ( cd "$d" && find . -mindepth 1 -print0 ) > "$o.list" || { echo "inventory: cannot enumerate $d" >&2; return 1; }
+  : > "$o.unsorted" || return 1
+  while IFS= read -r -d '' f; do
+    f=${f#./}
+    if [ -L "$d/$f" ]; then echo "inventory: $f is a symbolic link" >&2; return 1
+    elif [ -d "$d/$f" ]; then continue
+    elif [ -f "$d/$f" ]; then
+      h=$(sha256sum -- "$d/$f") || { echo "inventory: cannot hash $f" >&2; return 1; }
+      printf '%s %s\n' "$f" "${h%% *}" >> "$o.unsorted" || return 1
+    else echo "inventory: $f is neither a directory nor a regular file" >&2; return 1
+    fi
+  done < "$o.list"
+  LC_ALL=C sort "$o.unsorted" > "$o"
+}
+
+if inventory "$dir" "$out/actual.txt" 2> "$out/inventory.err"; then
+  if [ "$listed_ok" = yes ] && cmp -s <(LC_ALL=C sort "$out/listed.txt") "$out/actual.txt"; then
+    pass "frozen-kernel: the fixture's files are exactly those FrozenKernelTests.lean lists, with its digests"
+  else
+    fail "frozen-kernel: the fixture's files differ from FrozenKernelTests.lean's fixtureDigests: $(diff <(LC_ALL=C sort "$out/listed.txt") "$out/actual.txt" | head -5 | tr '\n' ' ')"
+  fi
 else
-  fail "frozen-kernel: the fixture's files differ from FrozenKernelTests.lean's fixtureDigests: $(diff <(LC_ALL=C sort "$out/listed.txt") "$out/actual.txt" | head -5 | tr '\n' ' ')"
+  fail "frozen-kernel: the fixture cannot be inventoried ($(head -2 "$out/inventory.err" | tr '\n' ' '))"
 fi
 
 # The expected record is the elaboration's now.
@@ -49,15 +90,22 @@ else
   fail "frozen-kernel: the expected record is not a new elaboration's ($(tail -2 "$out/fixture.log" | tr '\n' ' '))"
 fi
 
-# The control: the same comparison on a copy of the fixture with one header
-# changed by a byte fails.
-digests() { (cd "$1" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do
-  printf '%s %s\n' "$f" "$(sha256sum -- "$f" | cut -c1-64)"; done); }
-cp -R "$dir" "$out/changed" && printf ' ' >> "$out/changed/sys/inner.h"
-if ! cmp -s <(LC_ALL=C sort "$out/listed.txt") <(digests "$out/changed") && cmp -s "$out/actual.txt" <(digests "$dir"); then
-  pass "frozen-kernel: control: a fixture header changed by a byte no longer matches the list"
+# The controls: on a copy of the fixture, a header changed by a byte no
+# longer matches the list (cmp's status 1, a difference, not 2, a failed
+# comparison), and an extra symbolic link is refused.
+control=no
+if cp -R "$dir" "$out/changed" && printf ' ' >> "$out/changed/sys/inner.h" \
+   && inventory "$out/changed" "$out/changed.txt" 2>> "$out/inventory.err"; then
+  cmp -s <(LC_ALL=C sort "$out/listed.txt") "$out/changed.txt"; [ $? -eq 1 ] && control=yes
+fi
+[ "$control" = yes ] && [ "$listed_ok" = yes ] \
+  && pass "frozen-kernel: control: a fixture header changed by a byte no longer matches the list" \
+  || fail "frozen-kernel: control: a changed fixture header still matches the list, or the copy failed"
+if cp -R "$dir" "$out/linked" && ln -s local.h "$out/linked/src/extra.h" \
+   && ! inventory "$out/linked" "$out/linked.txt" 2> "$out/linked.err" && grep -q 'symbolic link' "$out/linked.err"; then
+  pass "frozen-kernel: control: an extra symbolic link in the fixture is refused"
 else
-  fail "frozen-kernel: control: a changed fixture header still matches the list"
+  fail "frozen-kernel: control: an extra symbolic link in the fixture is not refused"
 fi
 
 echo "frozen-kernel: $passes passed, $fails failed"
