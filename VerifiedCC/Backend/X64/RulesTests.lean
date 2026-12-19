@@ -112,9 +112,8 @@ theorem fixed_coverage : ∀ s ∈ Sigs.fixed, fixed.any (·.covers s) = true :=
 The selector refuses a node (gives it no code, or a placeholder) exactly
 when its signature is refused, and the refused signatures are those of
 `Sigs.refused` (`refuses_iff`). With the floating operations' table
-signatures (`OpSig.isFltOp`, which the table lowers; emission refuses
-the floating `Mx` instructions they produce, though a constant alone is
-an immediate), they are exactly what the pipeline's floating-point check
+signatures (`OpSig.isFltOp`, which the table lowers to the floating
+`Mx` instructions, or for a constant to an immediate), they are exactly what the pipeline's floating-point check
 refuses by a node's own constructor and recorded types: `exprFltFree`,
 `instrFltFree` and `termFltFree` hold exactly when no node has a refused
 or floating operation's signature (`OpSig.fltFree`) and, besides, no
