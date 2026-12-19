@@ -263,7 +263,7 @@ theorem call_internal_silent (E : EnvSpec) :
 /-- A call to a function of the environment is an `extCall` event. -/
 theorem call_external_event :
     Step R [unitG] EnvSpec.any [] (.run [.op (.call none (.direct ⟨"h", false⟩) voidSig [])] (.ret none) callerG [] memGH)
-      (some (.extCall "h" [] 0)) (.wait [.pending "h" [] [] none none [] (.ret none) callerG] memGH) := by
+      (some (.extCall "h" [] 0)) (.wait [.pending "h" [] [] none none [] (.ret none) callerG] memGH.pushView) := by
   refine .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl (by intro ds hds d hd; simp [unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl memGH_closed)
   decide
 
@@ -287,7 +287,7 @@ theorem ext_sig_mismatch (log : List Event) (a : Act) (dst : Option ATemp) (f : 
 goes to `x0`, the caller continues with `x0 = 5`. -/
 theorem extRet_sets_dst (m : Mem) :
     ∃ a', Step R [unitG] EnvSpec.any [] (.wait [.pending "h" [] [] (some ⟨.cint, false⟩) (some ⟨_, x0⟩) [] (.ret none) callerG] m)
-      (some (.extRet (some (.mk 32 5)) [])) (.run [] (.ret none) a' [] m) ∧ a'.temps ⟨_, x0⟩ = .int 5 :=
+      (some (.extRet (some (.mk 32 5)) [])) (.run [] (.ret none) a' [] m.popView) ∧ a'.temps ⟨_, x0⟩ = .int 5 :=
   ⟨_, .extRet .nil (.val (.int (s := true) (w := .b32) (v := 5))), by simp [Act.setDst, Temps.set]; rfl⟩
 
 /-! ### Symbols -/

@@ -366,7 +366,7 @@ example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {a
     {x : ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m m₁ : C.Mem} {ops} (b : BitVec 32)
     (hops : m.EnvOps E.imageArea ops m₁) :
     Lc.Step us E log (.wait (.pending f args [ev] (some ⟨.flt .f32, false⟩) (some x) k a :: stk) m)
-        (some (.extRet (some (.sse 32 b)) ops)) (.stmt .skip k { a with temps := a.temps.set x (.f32 b) } stk m₁) ∧
+        (some (.extRet (some (.sse 32 b)) ops)) (.stmt .skip k { a with temps := a.temps.set x (.f32 b) } stk m₁.popView) ∧
       Lc.RetShape (.pending f args [ev] (some ⟨.flt .f32, false⟩) (some x) k a :: stk) (some (.sse 32 b)) :=
   ⟨.extRet hops (.val .f32), by simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape]⟩
 

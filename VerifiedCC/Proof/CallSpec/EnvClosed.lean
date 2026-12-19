@@ -325,7 +325,7 @@ variable {L : Linked} {E : EnvSpec}
 theorem good_callStep {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
     {m : Mem} {l : Option Event} {s : State} (h : CallStep L E log e c k a stk m l s) : Good s := by
   cases h <;> simp only [Good]
-  exact fun _ => envClosed_bindExt (envClosed_of_exposeClosure (by assumption))
+  exact fun _ => (envClosed_bindExt (envClosed_of_exposeClosure (by assumption))).pushView
 
 /-- **Every step keeps `Good`.** -/
 theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hg : Good s) :
@@ -335,8 +335,8 @@ theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step
   case retOut => exact fun _ => (envClosed_of_exposeClosure (by assumption)).recordRet
   case envIdle => exact hg
   case envStep => exact fun _ => envClosed_envOps (by assumption) (hg trivial)
-  case asmEnter => exact fun hm => envClosed_asmShare hm (by assumption)
-  case asmS0 => exact fun hm => envClosed_asmShare hm (by assumption)
+  case asmEnter => exact fun hm => (envClosed_asmShare hm (by assumption)).pushView
+  case asmS0 => exact fun hm => (envClosed_asmShare hm (by assumption)).pushView
   case asmStep => exact fun hm => envClosed_asmOps hm (by assumption) (hg hm)
   case asmIdle => exact hg
   case emitCons => exact hg
@@ -528,7 +528,7 @@ theorem cImplements_of_total {sym : Sym} {spec : CallSpec}
     (h : ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) →
       SymAddr L E m ops sym fa →
       (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
-      spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ →
+      spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ →
       CallAdmits L E m fa args ops → CallInTotal L E spec stk m log fa args ops lo top) :
     CImplements L E sym spec :=
   fun stk m log fa args ops lo top hs hw hi ha hc hp hd =>

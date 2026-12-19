@@ -1317,7 +1317,7 @@ def tgtBlk : Block :=
 
 def memFr : Mem :=
   { blocks := fun b => if b = 0 then some blkFr else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
-      else none, next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else none, next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- In `memFr`, block 2 cannot be revealed (the reveal cause of
 `bf_zero_place_ub` and `SemTestsCompLitBF.lit_bf_zero_place_ub`). -/
@@ -1386,7 +1386,7 @@ def blkOob : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.
 
 def memOob : Mem :=
   { blocks := fun b => if b = 0 then some blkOob else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
-      else none, next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else none, next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- No `FragsInBlock` of `memOob`'s kept byte. -/
 theorem memOob_frags : ¬ memOob.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blkOob bfA 0)) := by

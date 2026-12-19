@@ -213,7 +213,10 @@ def recordEv : List Frame → Event → List Frame
 /-- The response is allowed, after the trace `log`, by the top-level
 caller's contract when no call is pending (`C.ContractOK`), which sees
 the shared view (`C.Mem.sharedView`) of the memory `m` the rule gives
-(before the response, or for a `callIn` after its operations) and the
+(before the response, or for a `callIn` after its operations), the
+view at the last handoff to the environment (`C.Mem.lastView`, #699: `Lc`
+keeps the views as C does, `C.Mem.pushView` at a call out,
+`C.Mem.popView` at its return, `C.Mem.recordRet` at a return) and the
 trace projected by `m`'s masks and erased (`Event.eraseLog
 (m.histView log)`, #699). `Lc` does
 not check the library clauses of a function's contract (`C.Contract`:
@@ -226,7 +229,7 @@ behaviour extending C's trace to that point refines (`Beh.Improves`:
 C's trace up to the undefined step, or up to and including the
 offending response, is a prefix of the `Lc` one). -/
 def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Event → Prop
-  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.sharedView ev.erase
+  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.lastView m.sharedView ev.erase
   | _, _ => True
 
 section Semantics
@@ -271,7 +274,7 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
       Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log a k stk m (.call dst f sig args) (some (.extCall sym abis w))
-        (.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₂)
+        (.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₂.pushView)
 
 /-- The function at address `fa` the environment may call
 (`C.CallInTarget`): a live function block of the units revealed at `fa`,
@@ -429,7 +432,7 @@ inductive Step : State → Option Event → State → Prop
   -- `envStep`, `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} : m.EnvOps E.imageArea ops m₁ →
       Cfg.OfAbiRet m₁ rt r m₂ v →
-      Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
+      Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂.popView)
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget us m₁ f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
       BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs →

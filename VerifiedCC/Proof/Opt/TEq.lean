@@ -171,7 +171,7 @@ theorem StkRel.extRet {K : Corr} {R : InstrSem} {gs : List Cfg.Unit} {E : C.EnvS
     (h : StkRel K stk' (.pending f args hist rt dst body term a :: stk))
     (hops : m.EnvOps E.imageArea ops m₁) (habi : OfAbiRet m₁ rt r m₂ v) :
     ∃ s', Step R gs E log (.wait stk' m) (some (.extRet r ops)) s' ∧
-      SRel K s' (.run body term (a.setDst dst v) stk m₂) := by
+      SRel K s' (.run body term (a.setDst dst v) stk m₂.popView) := by
   cases h with
   | cons hf hs =>
     cases hf with

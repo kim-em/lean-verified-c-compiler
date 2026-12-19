@@ -70,7 +70,7 @@ def bytesBlk (bs : List (BitVec 8)) (addr : Nat) (shared : Bool) (owner : Owner 
 
 /-- A two-block memory. -/
 def mem2 (b0 b1 : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some b0 else if b = 1 then some b1 else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some b0 else if b = 1 then some b1 else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mem1_blocks {b0 blk : Block} {b : BlockId} (h : (mem1 b0).blocks b = some blk) : b = 0 ∧ blk = b0 := by
@@ -301,7 +301,7 @@ indeterminate, is masked, and a string with such a byte is outside this
 example's precondition, though C17 7.24.6.3 gives it a length. -/
 def strlenC : Contract where
   pre _ _ args V := ∃ p a n B, args = [.ptr p] ∧ p.addr = some a ∧ B ∈ p.blocks ∧ StrIn V B a n
-  allowed _ _ args _ V ev := match ev with
+  allowed _ _ args _ _ V ev := match ev with
     | .extRet r ops => ∃ a n B, args = [.mk 64 a] ∧ V.blocks B ∧ StrIn V B a.toNat n ∧
         r = some (.mk 64 (BitVec.ofNat 64 n)) ∧ ops = []
     | _ => False
@@ -424,7 +424,7 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
       m₁ abis)
     (hl : abis.length = 1) (hcl : m₁.ExposeClosure [.ptr (.blk 7 0)] m₂) (h7 : m₂.blocks 7 = some strBlk) :
     CallStep L strlenE log e c k a stk m (some (.extCall "strlen" abis 0))
-      (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₂.bindExt "strlen" h t knr)) := by
+      (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₂.bindExt "strlen" h t knr).pushView) := by
   refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl
   refine ⟨_, 0x1000, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ?_, ?_, by decide, by decide, strlen_two h7⟩
   · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, Block.shKind, h7, strBlk, bytesBlk, blk0]
@@ -510,7 +510,7 @@ return then frees the object if, and only if, the count it sees is 0.
 No other event is allowed during the call (no `exit`, `abort` or
 callback, which could free the object otherwise). -/
 def decC : Contract where
-  allowed _ _ args hist V ev := match ev with
+  allowed _ _ args hist _ V ev := match ev with
     | .envStep ops => hist = [] ∧ ∃ a c, args = [.mk 64 a] ∧ V.byte a.toNat c ∧ ops = [.write a.toNat (c - 1)]
     | .extRet r ops => r = none ∧ (∃ ops', hist = [.envStep ops']) ∧ ∃ a, args = [.mk 64 a] ∧
         ((V.byte a.toNat 0 ∧ ops = [.free a.toNat]) ∨ (∃ c, V.byte a.toNat c ∧ c ≠ 0 ∧ ops = []))
@@ -641,7 +641,7 @@ def ObjAt (V : SharedView) (a n : Nat) : Prop :=
 /-- The top-level caller calls in only with a pointer to aligned storage
 for an `int` in a live shared object. -/
 def objE : EnvSpec :=
-  { topLevel := fun _ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
+  { topLevel := fun _ _ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
 
 theorem callIn_g {m : Mem} (h : m.blocks 0 = some gBlk) : CallInTarget LG m 64 0 gDecl gBody :=
   ⟨0, _, "g", h, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -745,7 +745,7 @@ def logPQ : List Event := [.callIn 80 [] [] 3 9, .retOut none snapPQ]
 /-- A top-level caller that calls in at 64 only with the witnesses erased,
 the past private byte masked and the past shared byte kept. -/
 def projE : EnvSpec :=
-  { topLevel := fun log _ ev => ev = .callIn 64 [] [] 0 0 ∧ Event.callIn 80 [] [] 0 0 ∈ log ∧
+  { topLevel := fun log _ _ ev => ev = .callIn 64 [] [] 0 0 ∧ Event.callIn 80 [] [] 0 0 ∈ log ∧
       (∀ r s, Event.retOut r s ∈ log → s 32 = none) ∧ ∃ r s, Event.retOut r s ∈ log ∧ s 96 = some 0 }
 
 /-- **The contract sees the projected, erased history**: the call in with

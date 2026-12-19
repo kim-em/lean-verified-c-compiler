@@ -103,7 +103,7 @@ def mcMem (dstW : Bool := true) (dstAlive : Bool := true) (upW : Bool := true) :
       else if b = 1 then some { obj16 (fun _ => .int 0) dstW with alive := dstAlive }
       else if b = 2 then some (obj16 (fun _ => .int 0) upW)
       else none,
-    next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 3, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem aligned_one (m : Mem) (p : Ptr) : Mem.Aligned m p 1 := fun _ _ => Nat.mod_one _
 

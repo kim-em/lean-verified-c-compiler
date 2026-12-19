@@ -1377,7 +1377,7 @@ contract the environment keeps, is no violation either. -/
 theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops}
     (hops : m.EnvOps E.imageArea ops m₁) (hnb : ¬ m.EnvBadOps E.imageArea ops) (f : String) (args : List AbiVal)
     (hist : List Event) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit = 1) (stk : List Frame)
-    (hal : (E.contract f).allowed .c17 (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops)) :
+    (hal : (E.contract f).allowed .c17 (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops)) :
     ¬ EnvViolation L2u E log (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m
         (.extRet (some (.agg (List.replicate 16 0))) ops) ∧
       ¬ EnvViolation L2u E log (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m
@@ -1401,11 +1401,11 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
 result of 4 bytes resumes the caller in unit 1 (`Step.extRet`). -/
 theorem extRet_agg_step (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops} {f : String} {args : List AbiVal}
     {hist : List Event} {e e' : RExpr} {fp : Footprint} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
-    (hal : (E.contract f).allowed .c17 (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops))
+    (hal : (E.contract f).allowed .c17 (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops))
     (hops : m.EnvOps E.imageArea ops m₁) (ha : a.unit = 1)
     (hp : PlugRet e (.hole fp) (.val (.agg ((List.replicate 4 0).map .int)) fp.settleCall) e') :
     Step L2u E log (.wait (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m)
-      (some (.extRet (some (.agg (List.replicate 4 0))) ops)) (.expr e' c k a stk m₁) :=
+      (some (.extRet (some (.agg (List.replicate 4 0))) ops)) (.expr e' c k a stk m₁.popView) :=
   .extRet hal hops (by rw [ha]; exact .val (.agg rfl)) hp
 
 /-- The callback is reachable: `g` is shared at 64, and its parameter `s`
@@ -1800,7 +1800,7 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
     (hr : noAbiTy L2u.target fty.ret.ty = false) (hpar : t.params.length = 1)
     (hpre : (E.contract sym).pre .c17 (Event.eraseLog (m₂.histView log)) [m₂.argView (.agg zeros4)] m₂.sharedView) (hcl : m.ExposeClosure [.agg zeros4] m₂) :
     CallStep L2u E log e c k a stk m (some (.extCall sym [.agg (List.replicate 4 0)] 0))
-      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) :=
+      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) hpre (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl
 
 /-- A function of unit 1 returning a `union u` to the environment
@@ -2006,7 +2006,7 @@ def Lh : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- `h` as block 0. -/
 def hMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "h") .unit none false) else none, next := 1,
-    clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `h(t)` for a `struct pt t` already read. -/
 def hCall : ExprNode := .call (.mk (.var (.global "h")) (.mk (.pointer (.mk (.function hTy) {} none)) {} none) .rvalue default)

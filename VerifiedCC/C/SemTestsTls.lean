@@ -659,7 +659,7 @@ def vBlk (size align a : Nat) (contents : Nat → AByte) (kind : BlockKind) : Bl
   { size, align, contents, alive := true, addr := some a, exposed := true, born := 0, died := none,
     shared := true, kind, owner := .unit, volatile := [] }
 
-def mV : Mem where
+def mV₀ : Mem where
   blocks := fun b =>
     if b = 0 then some (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true))
     else if b = 1 then some (vBlk 4 4 32 (fun i => bytesG.getD i .undef) (.object true))
@@ -672,11 +672,16 @@ def mV : Mem where
   vaSlots := fun _ _ => none
   vaLive := fun _ _ => false
   retMasks := []
+  handoffViews := []
+
+/-- `mV₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mV : Mem := { mV₀ with handoffViews := [mV₀.sharedView] }
 
 theorem mV_blocks (b : Nat) (blk : Block) (h : mV.blocks b = some blk) :
     b < 4 ∧ blk.addr = some (16 * (b + 1)) ∧ blk.shared = true ∧ blk.exposed = true ∧ blk.owner = .unit ∧
       blk.size ≤ 8 ∧ blk.align ∣ 16 ∧ blk.alive = true ∧ blk.died = none := by
-  simp only [mV] at h
+  simp only [mV, mV₀] at h
   split at h; · cases h; subst_vars; decide
   split at h; · cases h; subst_vars; decide
   split at h; · cases h; subst_vars; decide
@@ -689,10 +694,10 @@ whole pointer `&g`. -/
 theorem LV_initMem : InitMem LV mV := by
   have hstr : LV.strs = [] := by decide
   refine ⟨(by decide), rfl, ?_, (fun i x h => by rw [hstr] at h; cases h), ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
     ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
-    revert hb; simp only [mV]; intro hb; repeat' split at hb
+    revert hb; simp only [mV, mV₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · intro b s hs
     rw [LV_syms] at hs
@@ -709,11 +714,11 @@ theorem LV_initMem : InitMem LV mV := by
     | 3, hs =>
       cases hs
       exact ⟨_, rfl, .fnUnit LV_funDefs_f rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
-  · intro b h1 h2; rw [LV_syms, hstr] at h1; simp only [mV, List.length_cons, List.length_nil] at h1 h2; omega
+  · intro b h1 h2; rw [LV_syms, hstr] at h1; simp only [mV, mV₀, List.length_cons, List.length_nil] at h1 h2; omega
   · intro b h
     have : b ≠ 0 ∧ b ≠ 1 ∧ b ≠ 2 ∧ b ≠ 3 := by
       refine ⟨?_, ?_, ?_, ?_⟩ <;> (rintro rfl; exact absurd h (by decide))
-    simp [mV, this]
+    simp [mV, mV₀, this]
   · intro b blk hb ho
     rw [(mV_blocks b blk hb).2.2.2.2.1] at ho; cases ho
   · intro b blk hb
@@ -1055,7 +1060,7 @@ def xBlk : Block :=
   { size := 4, align := 4, contents := fun i => bytes3.getD i .undef, alive := true, addr := some 16,
     exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, volatile := [] }
 
-def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem bytes_x : Mem.getBytes xBlk 0 4 = ([3, 0, 0, 0] : List (BitVec 8)).map .int := rfl
 
@@ -1195,7 +1200,7 @@ def locBlk : Block :=
 
 /-- `mX` with `main`'s automatic object alive. -/
 def mXL : Mem :=
-  { blocks := fun b => if b = 0 then some xBlk else if b = 1 then some locBlk else none, next := 2, clock := 2, retMasks := [],
+  { blocks := fun b => if b = 0 then some xBlk else if b = 1 then some locBlk else none, next := 2, clock := 2, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`main`'s return ends its automatic objects, not its thread's
@@ -1293,7 +1298,7 @@ def hBlk : Block := vBlk 1 1 64 (fun _ => .undef) (.function (some 0) "h")
 /-- The memory before `x = 7;`: the main thread's instance of `x`
 holding its initialiser, and `h`'s block. -/
 def mH3 : Mem :=
-  { blocks := fun b => if b = 0 then some xBlk else if b = 3 then some hBlk else none, next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some xBlk else if b = 3 then some hBlk else none, next := 4, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def bytes7 : List AByte := [.int 7, .int 0, .int 0, .int 0]
 
@@ -1301,6 +1306,10 @@ def xBlk7 : Block := Mem.setBytes xBlk 0 bytes7
 
 /-- The memory after `x = 7;` (the store, `Mem.Store`). -/
 def mH7 : Mem := mH3.update 0 xBlk7
+
+/-- `mH7` after `main`'s return calls `exit` (`CStep.mainRet`): the call
+pushes the memory's view as `exit`'s own. -/
+def mH7x : Mem := { mH7 with handoffViews := mH7.sharedView :: mH7.sharedView :: mH7.handoffViews.tail }
 
 /-- A snapshot for `mH7` at `main`'s return (a witness of `Mem.SnapOK`):
 `x`'s instance, `7, 0, 0, 0` at 16, and nothing elsewhere, in particular
@@ -1349,7 +1358,7 @@ def regH : List Event := [.extCall "atexit" [.mk 64 64] 0, .extRet (some (.mk 32
 call returning `0` (7.22.4.4p2, 7.22.4.2p2, p3). -/
 def exitE : EnvSpec :=
   { contract := fun f => if f = "exit" then
-      { allowed := fun _ log _ _ _ ev => ev = .callIn 64 [] [] 0 0 → regH <:+: log }
+      { allowed := fun _ log _ _ _ _ ev => ev = .callIn 64 [] [] 0 0 → regH <:+: log }
     else Contract.any }
 
 /-- The registration is not in a trace with no `atexit` call. -/
@@ -1385,18 +1394,18 @@ theorem atexit_reads_main_tls :
     Red ⟨LH, aMain⟩ (.op (.assign xVar (ex (.intConst 7))) intTy [.loc (.blk 0 0) [], .val (.int 7) []]) mH3
         (.val (.int 7) [⟨true, 0, 0, 4, false, false, false, .plain⟩]) mH7 ∧
       CStep LH exitE (.run (.ret (.int 0) .stop aMain [] mH7) logH) (some (.extCall "exit" [.mk 32 0] 0))
-        (.run (.wait [exitFrame (.mk 32 0) aMain] mH7) (logH ++ [.extCall "exit" [.mk 32 0] 0])) ∧
-      (∃ a', CStep LH exitE (.run (.wait [exitFrame (.mk 32 0) aMain] mH7) (logH ++ [.extCall "exit" [.mk 32 0] 0]))
+        (.run (.wait [exitFrame (.mk 32 0) aMain] mH7x) (logH ++ [.extCall "exit" [.mk 32 0] 0])) ∧
+      (∃ a', CStep LH exitE (.run (.wait [exitFrame (.mk 32 0) aMain] mH7x) (logH ++ [.extCall "exit" [.mk 32 0] 0]))
           (some (.callIn 64 [] [] 0 0))
-          (.run (.stmt hBody.body (.endBlock [] .stop) a' (recordEv [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0)) mH7)
+          (.run (.stmt hBody.body (.endBlock [] .stop) a' (recordEv [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0)) mH7x)
             (logH ++ [.extCall "exit" [.mk 32 0] 0] ++ [.callIn 64 [] [] 0 0])) ∧
-        Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mH7
-          (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mH7) ∧
-      ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0] 0] mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) ∧
+        Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mH7x
+          (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mH7x) ∧
+      ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0] 0] mH7x [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) ∧
       ¬ ContractOK LH exitE [.extCall "atexit" [.mk 64 64] 0, .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0] 0]
-        mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) := by
-  have hb : mH7.blocks 0 = some xBlk7 := rfl
-  have hh : mH7.blocks 3 = some hBlk := rfl
+        mH7x [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) := by
+  have hb : mH7x.blocks 0 = some xBlk7 := rfl
+  have hh : mH7x.blocks 3 = some hBlk := rfl
   have hnc : NoConflict [([] : Footprint), []] := by
     rintro i j f g - hf - ⟨x, hx, -⟩
     have : f = [] := by
@@ -1406,7 +1415,7 @@ theorem atexit_reads_main_tls :
       (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl rfl rfl)
       ?_, .mainRet (main_ret_step7 _ _) trivial,
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
-        (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from
+        (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7x [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0] 0], rfl⟩)
         ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil)
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
@@ -1555,7 +1564,7 @@ theorem mV2_exitBlock (b : Nat) : ExitBlock LV 1 mV2 b ↔ b = 4 ∨ b = 5 := by
         have h1 : b ≠ 1 := by omega
         have h2 : b ≠ 2 := by omega
         have h3 : b ≠ 3 := by omega
-        simp only [mV, h0, h1, h2, h3, ite_false]
+        simp only [mV, mV₀, h0, h1, h2, h3, ite_false]
       rw [this] at hb; cases hb
     · have hl : LV.syms.length = 4 := by decide
       rw [hl] at hge
@@ -1619,8 +1628,8 @@ theorem threadStart_placed : ThreadStart LV mV mV2 1 (mV.threadStart LV).2.2 := 
     have h1 : b ≠ 1 := fun h => by subst h; exact absurd hb4 (by decide)
     have h2 : b ≠ 2 := fun h => by subst h; exact absurd hb4 (by decide)
     have h3 : b ≠ 3 := fun h => by subst h; exact absurd hb4 (by decide)
-    simp [mV, h0, h1, h2, h3]
-  · simp only [mV] at hb
+    simp [mV, mV₀, h0, h1, h2, h3]
+  · simp only [mV, mV₀] at hb
     repeat (first | (split at hb; · cases hb; decide) | cases hb)
   · intro b blk hb
     obtain ⟨hlt, hsz, hal, ha⟩ := mV2_blocks b blk hb
@@ -1663,7 +1672,7 @@ def fullBlk : Block :=
 /-- A memory that meets every other premise of `ThreadStart` for `LV`
 (time 1, its next block past `LV`'s four startup blocks, no block born
 now; `mFull_premises`) but whose one block fills the address space. -/
-def mFull : Mem := { blocks := fun b => if b = 0 then some fullBlk else none, next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mFull : Mem := { blocks := fun b => if b = 0 then some fullBlk else none, next := 4, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mFull_premises : 0 < mFull.clock ∧ LV.syms.length + LV.strs.length ≤ mFull.next ∧
     (∀ b, mFull.next ≤ b → mFull.blocks b = none) ∧
@@ -1750,7 +1759,7 @@ def bigTls : GlobalVar :=
 def LBig : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[bigTls] #[]] }
 
 /-- A memory with no block, at time 1. -/
-def mT0 : Mem := { blocks := fun _ => none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mT0 : Mem := { blocks := fun _ => none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **A thread of `LBig` does not start, though the memory before it has
 a placement** (`2 ^ 47` bytes; see `ThreadStart`, `Block.Fits`). -/
@@ -1799,7 +1808,7 @@ theorem threadStart_cursor_used (m' : Mem) (t : Nat) (inst : TlsMap) :
       (∀ b blk, mVOcc.blocks b = some blk → blk.born < mVOcc.clock) ∧
       ¬ ThreadStart LV mVOcc m' t inst := by
   refine ⟨by decide, by decide, fun b blk hb => ?_, ?_⟩
-  · simp only [mVOcc, mV] at hb
+  · simp only [mVOcc, mV, mV₀] at hb
     repeat (first | (split at hb; · cases hb; decide) | cases hb)
   · rintro ⟨-, -, hn, -⟩
     exact absurd (hn 4 (by decide)) (by simp [mVOcc])
@@ -1992,7 +2001,7 @@ response (here `pthread_create` returning `0`), as the boundary asks of
 the environment's specification, makes an unannounced success a contract
 violation as well. -/
 def createContract : Contract :=
-  { allowed := fun _ _ _ _ _ ev => ∀ ops, ev = .extRet (some (.mk 32 0)) ops → EnvOp.threadStart ∈ ops }
+  { allowed := fun _ _ _ _ _ _ ev => ∀ ops, ev = .extRet (some (.mk 32 0)) ops → EnvOp.threadStart ∈ ops }
 
 def EC : EnvSpec := { contract := fun f => if f = "pthread_create" then createContract else Contract.any }
 
@@ -2010,7 +2019,7 @@ environment's executions being labelled faithfully. -/
 theorem thread_create_unannounced_any (args : List AbiVal) (hist : List Event)
     (k : Cont) (a : Act) (m : Mem) :
     Step LV EnvSpec.any log (.wait [.pending "pthread_create" args hist intTy (.hole []) .discard k a] m)
-      (some (.extRet (some (.mk 32 0)) [])) (.expr (.val (.int 0) (Footprint.settleCall [])) .discard k a [] m) :=
+      (some (.extRet (some (.mk 32 0)) [])) (.expr (.val (.int 0) (Footprint.settleCall [])) .discard k a [] m.popView) :=
   .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here
 
 /-- **Ending the main thread before the process** (`thrd_exit` from

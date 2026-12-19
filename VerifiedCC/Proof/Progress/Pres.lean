@@ -566,7 +566,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
       exact enter_fun hU hdef hm₁ hbind
     | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl =>
       have hsusp := suspend hp hP hact he hh hl hgc hk
-      obtain ⟨hm', hkp⟩ := hm.pres (((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _ _))
+      obtain ⟨hm', hkp⟩ := hm.pres ((((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _ _)).trans (pushView_pres _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
         fun f hf => by
           rcases List.mem_cons.1 hf with rfl | hf
@@ -664,10 +664,10 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     have hframe := hfr _ (List.mem_cons_self ..)
     have hm₁ : MemOKAt fl L _ _ _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
       fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
-    obtain ⟨hm', hkp⟩ := hm₁.pres ((envOps_pres hops).trans (ofAbiRet_pres hof))
+    obtain ⟨hm', hkp⟩ := hm₁.pres (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _))
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
     exact ⟨hm', hact.sk (Keep.sizeKeep (by
-      obtain ⟨-, hk⟩ := ((envOps_pres hops).trans (ofAbiRet_pres hof)) hw; exact hk)), P, B, hP, rest⟩
+      obtain ⟨-, hk⟩ := (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _)) hw; exact hk)), P, B, hP, rest⟩
   | callInVol _ ht _ _ _ hv =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     rw [def_noVolParam hU hdef] at hv; cases hv
@@ -732,7 +732,7 @@ def InitMemUpTo (L : Linked) (m : Mem) : Prop :=
 theorem InitMemUpTo.of_initMem {m : Mem} (h : InitMem L m) : InitMemUpTo L m := by
   have e : ({ m with constraints := [] } : Mem) = m := by
     have hc := h.constraints
-    cases m; simp only [Mem.mk.injEq] at hc ⊢; exact ⟨trivial, trivial, trivial, trivial, trivial, trivial, hc.symm, trivial, trivial, trivial, trivial⟩
+    cases m; simp only [Mem.mk.injEq] at hc ⊢; exact ⟨trivial, trivial, trivial, trivial, trivial, trivial, hc.symm, trivial, trivial, trivial, trivial, trivial⟩
   exact ⟨e ▸ h, h.placed⟩
 
 /-- A startup memory, up to recorded placement facts, satisfies the invariant. -/

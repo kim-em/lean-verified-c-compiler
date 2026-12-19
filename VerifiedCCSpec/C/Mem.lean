@@ -248,6 +248,60 @@ def cplxOfBytes : FFmt → List (BitVec 8) → Val
   | .f32, bs => .c32 (BitVec.ofNat 32 (natOfBytes (bs.take 4))) (BitVec.ofNat 32 (natOfBytes (bs.drop 4)))
   | .f64, bs => .c64 (BitVec.ofNat 64 (natOfBytes (bs.take 8))) (BitVec.ofNat 64 (natOfBytes (bs.drop 8)))
 
+/-- What a live shared block is: an object, writable or not, owned by the
+units, by the environment's static storage, or by its allocations
+(`Owner`); or a function designator. -/
+inductive ShKind where
+  | object (writable : Bool) (owner : Owner)
+  | function
+  deriving DecidableEq, Repr
+
+/-- A live block shared with the environment, as a contract sees it: its
+address, size and kind. -/
+structure ShBlock where
+  base : Nat
+  size : Nat
+  kind : ShKind
+  deriving DecidableEq, Repr
+
+/-- A variadic argument slot of a shared `va_list` area (`Mem.vaSlots`),
+by address: the slot holds an argument that the call from unit `unit`
+passed with the promoted type `ty`, and it is the next argument when the
+`va_list`'s `gp_offset` is `gp` and its `overflow_arg_area` is the
+address `overflow`: none unless that area is in a live shared block with
+a revealed address, so a private overflow area's placement is not in
+the view. -/
+structure VaSlotView where
+  unit : Nat
+  ty : LeanCFrontend.Ast.CType
+  gp : Nat
+  overflow : Option Nat
+
+/-- **The shared view** (`Mem.sharedView`): the memory the environment
+shares with the units, by address. -/
+structure SharedView where
+  /-- The live shared blocks. -/
+  blocks : ShBlock → Prop
+  /-- `byte a v`: the address `a` is in a live shared object whose byte
+  there has the integer value `v`. A masked byte (indeterminate, or a
+  fragment of a pointer with no revealed address) has no value. -/
+  byte : Nat → BitVec 8 → Prop
+  /-- `vaSlot a s`: the variadic argument slot at address `a`, inside a
+  live shared object, is `s` (`Mem.vaSlots`). -/
+  vaSlot : Nat → VaSlotView → Prop
+  /-- `vaLive a`: a `va_list` structure at address `a`, its 24 bytes
+  (`vaListSize`) inside a live shared object, was initialised by
+  `va_start` or `va_copy` and not ended by `va_end` since
+  (`Mem.vaLive`). -/
+  vaLive : Nat → Prop
+
+/-- The empty shared view: no block, no byte. -/
+def SharedView.empty : SharedView where
+  blocks _ := False
+  byte _ _ := False
+  vaSlot _ _ := False
+  vaLive _ := False
+
 structure Mem where
   blocks : BlockId → Option Block
   next : BlockId
@@ -297,11 +351,28 @@ structure Mem where
   return; the full snapshot stays in the trace for the boundary
   relation. -/
   retMasks : List (Nat → Prop)
+  /-- **The views at the last handoffs** (#699, the second view): for
+  each context that is waiting for the environment or may wait for it
+  again, innermost first, the shared view (`Mem.sharedView`) of memory
+  when control last passed to the environment in it. The innermost is
+  the current context's: a pending external call's or `asm` block's,
+  or, with nothing pending, the top-level caller's; the outermost is
+  the top-level caller's. A call out and an `asm` block push the view
+  of memory as they hand over (`Mem.pushView`), their response pops it
+  (`Mem.popView`), and each return to the environment replaces the
+  innermost with the view after it (`Mem.recordRet`); at startup it is
+  the startup memory's view (`InitMem.handoffViews`). The semantics'
+  bookkeeping, not state of the program: no operation of the units or
+  of the environment reads it. The contracts receive the innermost
+  (`Mem.lastView`) beside the current view, so that a response can be
+  judged against memory as it was when the environment got control (a
+  decrement that must change a shared count by one). -/
+  handoffViews : List SharedView
 
 namespace Mem
 
 def empty : Mem :=
-  { blocks := fun _ => none, next := 0, clock := 0, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [] }
+  { blocks := fun _ => none, next := 0, clock := 0, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [], handoffViews := [] }
 
 def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }

@@ -55,7 +55,7 @@ def LD : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 def mD : Mem := mem1 (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
 
 /-- The environment's top-level caller never passes `0`. -/
-def divSpec : EnvSpec := { topLevel := fun _ _ ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → args ≠ [.mk 32 0] }
+def divSpec : EnvSpec := { topLevel := fun _ _ _ ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → args ≠ [.mk 32 0] }
 
 /-- `f(0)` from the top level. -/
 def call0 : Event := .callIn 64 [.mk 32 0] [] 0 0

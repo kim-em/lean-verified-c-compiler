@@ -57,7 +57,7 @@ terminates (C11 7.22.4.4p2): it may terminate at once only if none was
 registered. -/
 def atexitSpec : EnvSpec :=
   { contract := fun f => if f = "exit" then
-      { allowed := fun _ log _ hist _ ev => ev = .exit 0 [] ∧ (.extCall "atexit" [hPtr] 0 ∈ log → hist ≠ []) }
+      { allowed := fun _ log _ hist _ _ ev => ev = .exit 0 [] ∧ (.extCall "atexit" [hPtr] 0 ∈ log → hist ≠ []) }
     else Contract.any }
 
 /-- The contract of `exit` sees the registration made by an earlier,
@@ -128,7 +128,7 @@ theorem conflict_before_calls_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : 
 /-- `spin` writes `A` to standard output, then computes for ever. -/
 def spinSpec : EnvSpec :=
   { contract := fun f => if f = "spin" then
-      { allowed := fun _ _ _ hist _ ev => hist = [] ∧ ev = .envStep [.output 1 65],
+      { allowed := fun _ _ _ hist _ _ ev => hist = [] ∧ ev = .envStep [.output 1 65],
         diverge := fun _ _ _ hist => hist = [.envStep [.output 1 65]] } else Contract.any }
 
 def spinFrame (hist : List Event) (k : Cont) : Frame := .pending "spin" [] hist voidTy (.hole []) .discard k actA
@@ -332,7 +332,7 @@ def fragBlk : Block :=
 def tgtBlk : Block := blk0 4 4 (.object true) .unit none false
 
 def fragMem : Mem :=
-  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Block 1 placed at `0x7ffffffc`. -/
 def fragMem₁ : Mem := fragMem.update 1 { tgtBlk with addr := some 0x7FFFFFFC }

@@ -150,9 +150,13 @@ def zeroBlk (n al addr : Nat) : Block :=
 /-- `g` (block 0, `g.i` zero) and `a` (block 1, zeros). -/
 def gBlk : Block := zeroBlk 4 4 4096
 def aBlk : Block := zeroBlk 16 16 8192
-def m0 : Mem :=
-  { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some aBlk else none, next := 2, clock := 1, retMasks := [],
+def m0₀ : Mem :=
+  { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some aBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `m0₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def m0 : Mem := { m0₀ with handoffViews := [m0₀.sharedView] }
 
 /-- **`m0` is a startup memory of the unit** (`InitMem`): `g` and `a`
 zero-initialised, shared, exposed and at their load addresses. -/
@@ -161,9 +165,9 @@ theorem m0_init : InitMem LW m0 := by
   have hst : LW.strs = [] := by decide
   have hg : SemTestsMainArgv.Grid m0 := by
     intro b blk hb
-    rcases b with _ | _ | b <;> simp [m0, gBlk, aBlk, zeroBlk] at hb <;> subst hb <;> simp
+    rcases b with _ | _ | b <;> simp [m0, m0₀, gBlk, aBlk, zeroBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | _ | b
@@ -172,16 +176,16 @@ theorem m0_init : InitMem LW m0 := by
     · cases h
       exact ⟨aBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
     · simp at h
-  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | _ | b <;> simp [m0] at h1 h2 <;> omega
-  · intro b h; rcases b with _ | _ | b <;> simp [m0] at h ⊢
-  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, gBlk, aBlk, zeroBlk] at h <;> subst h <;> intro h <;> cases h
+  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | _ | b <;> simp [m0, m0₀] at h1 h2 <;> omega
+  · intro b h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h ⊢
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀, gBlk, aBlk, zeroBlk] at h <;> subst h <;> intro h <;> cases h
   · intro b blk h
-    rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> simp only [gBlk, aBlk, zeroBlk, true_iff]
+    rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> simp only [gBlk, aBlk, zeroBlk, true_iff]
     · exact .sym (s := ⟨none, "g"⟩) (by rw [hs]; rfl) rfl
     · exact .sym (s := ⟨none, "a"⟩) (by rw [hs]; rfl) rfl
-  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
-  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
-  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, m0₀] at h <;> subst h <;> rfl
 
 def gV : Ast.Expr := ex (.var (.global "g")) wTy
 def aV : Ast.Expr := ex (.var (.global "a")) aTy

@@ -6,6 +6,7 @@ import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Strings
 import VerifiedCCSpec.C.Volatile
 import VerifiedCCSpec.C.Profile
+import VerifiedCCSpec.C.Env
 
 /-!
 # Linked programs, symbols and the startup state
@@ -732,6 +733,10 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   extDefs : ∀ f, m.extDefs f = none
   /-- No return to the environment yet, so no snapshot mask (`Mem.retMasks`, #699). -/
   retMasks : m.retMasks = []
+  /-- Control is the environment's from the start, with nothing pending,
+  so the one view at a handoff is the top-level caller's, the startup
+  memory's (`Mem.handoffViews`, #699). -/
+  handoffViews : m.handoffViews = [m.sharedView]
   placed : ∃ pl, Mem.Consistent m pl
   -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
   /-- No variadic argument slot and no initialised `va_list` yet: they come

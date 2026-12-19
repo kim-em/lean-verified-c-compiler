@@ -309,6 +309,10 @@ theorem link_pres (m : Mem) (i j : Nat) : Pres m (m.link i j) := pres_of_blocks 
 theorem bindExt_pres (m : Mem) (sym : String) (h : Nat) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
     Pres m (m.bindExt sym h t knr) := pres_of_blocks rfl rfl rfl
 
+theorem pushView_pres (m : Mem) : Pres m m.pushView := pres_of_blocks rfl rfl rfl
+
+theorem popView_pres (m : Mem) : Pres m m.popView := pres_of_blocks rfl rfl rfl
+
 /-! ### Revealing, exposing and sharing -/
 
 /-- Revealing an address keeps the invariant: it is the block's address

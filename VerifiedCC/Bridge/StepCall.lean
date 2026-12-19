@@ -201,7 +201,9 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
   have hfev'' : fa.evalList FL args = some fvs' := hfev'
   rw [hfev] at hfev''; cases hfev''
   obtain ⟨m₁', hT', hI₁, hg₁⟩ := toAbiList_exists hM hlr (toAbiList_shape hT)
-  obtain ⟨m₂', hX, hI₂, hg₂⟩ := hI₁.exposeClosure_exists vs
+  obtain ⟨m₂₀, hX, hI₂₀, hg₂₀⟩ := hI₁.exposeClosure_exists vs
+  have hI₂ := hI₂₀.pushView
+  have hg₂ := hg₂₀.trans (Grow.pushView m₂₀)
   have hg := hg₁.trans hg₂
   have he := hg.memExt ta
   have hk' := Keeps.ofGrow hg
@@ -211,15 +213,15 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     simp only [List.length_map, ← this, hlen, Nat.min_self]
   have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m)
       (some (.extCall sym (fvs.map FVal.abi) wit))
-      (.wait (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk) m₂') :=
+      (.wait (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk) m₂₀.pushView) :=
     Step.call (CallStep.external hc hev hn hb hal hk hx hT' hlen' hX)
-  have hstk : StackRel FL ta m₂' (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)
+  have hstk : StackRel FL ta m₂₀.pushView (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)
       (.pending fa dst sig.ret sym body term :: fstk) := by
     have h := StackRel.pending (f := sym) (args := fvs.map FVal.abi) (hist := []) (ret := sig.abiRet) (dst := dst)
       (body := body) (term := term) (ha.keeps he hk') (hs.keeps he hk')
     rwa [Sig.abiRet_ty] at h
   have hnest' : Nested FL (.pending fa dst sig.ret sym body term :: fstk) := ⟨hfits, hnest⟩
-  have hown' : StackOwn FL ta m₂' (stkLive (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)) := by
+  have hown' : StackOwn FL ta m₂₀.pushView (stkLive (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)) := by
     rw [stkLive_cons]; exact stackOwn_grow hown hg
   refine ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
   exact

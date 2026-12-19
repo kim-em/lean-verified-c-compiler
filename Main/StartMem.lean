@@ -546,20 +546,25 @@ theorem stAlign_lit {S : Linked} {b : Nat} {x : Nat × StringData} (h : S.syms[b
 
 /-- The startup memory, every block unshared. -/
 noncomputable def preMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
-  { blocks := blockAt S FL f₀ false, next := S.statics.length, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := blockAt S FL f₀ false, next := S.statics.length, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 open Classical in
-/-- **The startup memory**: one block per static object (a symbol or a
+/-- **The startup memory**'s blocks: one per static object (a symbol or a
 string literal), shared (and revealed at its address in the layout) if
 the environment can reach it. -/
-noncomputable def startMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
+noncomputable def startMem₀ (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
   { blocks := fun b => blockAt S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) b,
-    next := S.statics.length, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := S.statics.length, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- **The startup memory**: `startMem₀`, with its own shared view as the
+one view at a handoff (`C.InitMem.handoffViews`, #699). -/
+noncomputable def startMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
+  { startMem₀ S FL f₀ with handoffViews := [(startMem₀ S FL f₀).sharedView] }
 
 theorem similar_pre (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) :
     Similar (preMem S FL f₀) (startMem S FL f₀) := by
   refine ⟨fun b => ?_, rfl, rfl⟩
-  simp only [preMem, startMem]
+  simp only [preMem, startMem, startMem₀]
   exact blockAt_map (fun _ => blockFor_key _) (fun _ _ => rfl)
 
 theorem startMem_reach {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)} {b : BlockId} :
@@ -598,21 +603,21 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     (hA : AddrFacts S FL f₀) : C.InitMem S (startMem S FL f₀) ∧ StartShape S FL f₀ (startMem S FL f₀) := by
   have hsz : ∀ {sh s}, (blockFor S FL f₀ sh s).size = symSize S s := blockFor_size _ _ _
   have hal : ∀ {sh s}, (blockFor S FL f₀ sh s).align = symAlign S s := blockFor_align _ _ _
-  refine ⟨⟨by simp [startMem, Linked.statics_length], rfl, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ?_, fun _ _ => rfl, fun _ _ => rfl,
+  refine ⟨⟨by simp [startMem, startMem₀, Linked.statics_length], rfl, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ?_, fun _ _ => rfl, fun _ _ => rfl,
     fun _ _ hb => by
       rcases blockAt_cases (startMem_blocks hb) with ⟨_, -, -, rfl⟩ | ⟨_, -, -, -, rfl⟩
       · exact blockFor_regLike
       · rfl⟩, ⟨rfl, ?_, ?_⟩⟩
   · intro b s hs
-    refine ⟨_, by simp only [startMem, blockAt, hs]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
+    refine ⟨_, by simp only [startMem, startMem₀, blockAt, hs]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩
   · intro i x hx
     have hs : S.syms[S.syms.length + i]? = none := List.getElem?_eq_none (by omega)
-    refine ⟨_, by simp only [startMem, blockAt, hs, Nat.add_sub_cancel_left, hx]; rfl,
+    refine ⟨_, by simp only [startMem, startMem₀, blockAt, hs, Nat.add_sub_cancel_left, hx]; rfl,
       ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
-  · intro b h1 h2; exact absurd h2 (by simp [startMem, Linked.statics_length]; omega)
-  · intro b h; exact blockAt_none (by simpa [startMem] using h)
+  · intro b h1 h2; exact absurd h2 (by simp [startMem, startMem₀, Linked.statics_length]; omega)
+  · intro b h; exact blockAt_none (by simpa [startMem, startMem₀] using h)
   · intro b blk hb ho hobj i _
     rcases blockAt_cases (startMem_blocks hb) with ⟨s, -, -, rfl⟩ | ⟨x, -, -, -, rfl⟩
     · refine .inl ?_
@@ -636,7 +641,7 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     split
     · rename_i h; rw [h]; obtain ⟨a, ha, -⟩ := hA.addr b s hs; simp [ha]
     · rename_i h; simp at h; simp [h]
-  · refine ⟨fun b => ((S.statics[b]?).bind FL.symAddr).getD 0, ⟨?_, ?_, fun c hc => by simp [startMem] at hc⟩⟩
+  · refine ⟨fun b => ((S.statics[b]?).bind FL.symAddr).getD 0, ⟨?_, ?_, fun c hc => by simp [startMem, startMem₀] at hc⟩⟩
     · intro b blk hb
       obtain ⟨s, hs, had, -, -⟩ := blockAt_addr (startMem_blocks hb)
       obtain ⟨a, ha, h1, h2, h3⟩ := hA.addr b s hs

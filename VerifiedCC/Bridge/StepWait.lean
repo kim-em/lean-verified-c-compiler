@@ -1195,11 +1195,14 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
         · rename_i h; subst h; cases hset
           exact (ha₁.temps.ext (MemExt.ofBlocks hb₂)).set y hTR
         · cases hset
-  obtain ⟨m₂, v, hOf, hb₂, hI₂, hTR⟩ := key
+  obtain ⟨m₂₀, v, hOf, hb₂₀, hI₂₀, hTR₀⟩ := key
+  have hb₂ : m₂₀.popView.blocks = m₁.blocks := hb₂₀
+  have hI₂ : MemInv ta₁ m₂₀.popView f' := hI₂₀.popView
+  have hTR := hTR₀.ext (MemExt.ofBlocks (ta := ta₁) (m := m₂₀) (m' := m₂₀.popView) rfl)
   have hs : Step instrSem gs E log (.wait (.pending fname args hist ret' dst rest term a :: stk') m)
-      (some (.extRet r ops)) (.run rest term (a.setDst dst v) stk' m₂) := .extRet hops hOf
-  have he₂ : MemExt ta₁ ta₁ m₁ m₂ := MemExt.ofBlocks hb₂
-  have hk₂ : Kept m₁ m₂ := Kept.ofBlocks hb₂
+      (some (.extRet r ops)) (.run rest term (a.setDst dst v) stk' m₂₀.popView) := .extRet hops hOf
+  have he₂ : MemExt ta₁ ta₁ m₁ m₂₀.popView := MemExt.ofBlocks hb₂
+  have hk₂ : Kept m₁ m₂₀.popView := Kept.ofBlocks hb₂
   have hg := hI.geo.2
   refine .inr ⟨_, .inr (.inr ⟨ta₁, ?_⟩), plus1 hs⟩
   refine ⟨reach_step hI.reach hs, ⟨rfl, rfl, hI₂, hsym₁.ext he₂, ?_, hk₂.stackRel he₂ hs₁, ?_⟩,
@@ -1212,9 +1215,9 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     rcases h with h | h
     · exact .inl (.inr h)
     · exact .inr h
-  · have hl : liveOf (.run rest term (a.setDst dst v) stk' m₂) = stkLive (.pending fname args hist ret' dst rest term a :: stk') := by
+  · have hl : liveOf (.run rest term (a.setDst dst v) stk' m₂₀.popView) = stkLive (.pending fname args hist ret' dst rest term a :: stk') := by
       cases dst <;> simp [liveOf, stkLive, frameAct, Cfg.Act.setDst]
-    show StackOwn FL ta₁ m₂ _
+    show StackOwn FL ta₁ m₂₀.popView _
     rw [hl]; exact stackOwn_blocks hb₂ hown₁
   · have := hI.code
     cases dst <;> exact this

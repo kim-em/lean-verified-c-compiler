@@ -97,7 +97,11 @@ def mainBlk : Block :=
 /-- The startup memory: `main`'s function block (block 0), shared with
 the environment and at `0x1000`, as `main` has external linkage
 (`InitMem`, `startup_mem`). -/
-def m₀ : Mem := { blocks := fun b => if b = 0 then some mainBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def m₀₀ : Mem := { blocks := fun b => if b = 0 then some mainBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `m₀₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def m₀ : Mem := { m₀₀ with handoffViews := [m₀₀.sharedView] }
 
 /-- The arguments `"a"` and `"xy"`. -/
 def args2 : ProgArgs := [[0x61], [0x78, 0x79]]
@@ -210,7 +214,7 @@ theorem grid_update (m : Mem) (b : BlockId) (blk blk' : Block) (h : Grid m) (hb 
 theorem mA_grid' : Grid mA := by
   intro b blk hb
   rcases b with _ | _ | _ | _ | b <;>
-    simp [mA, mS2, mS1, m₀, mainBlk, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
+    simp [mA, mS2, mS1, m₀, m₀₀, mainBlk, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
 
 theorem mA_grid : Mem.Consistent mA (fun b => 4096 * (b + 1)) := consistent_grid _ mA_grid' rfl
 
@@ -301,34 +305,34 @@ theorem startup_mem : InitMem (LAV) m₀ := by
   have hs : (LAV).syms = [⟨none, "main"⟩] := rfl
   have hg : Grid m₀ := by
     intro b blk hb
-    rcases b with _ | b <;> simp [m₀, mainBlk] at hb <;> subst hb <;> simp
+    rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at hb <;> subst hb <;> simp
   have hst : (LAV).strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
     ⟨_, consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
-    revert hb; simp only [m₀, mainBlk]; intro hb; repeat' split at hb
+    revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
     · cases h; exact ⟨_, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     · simp at h
-  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [m₀] at h1 h2
-  · intro b h; rcases b with _ | b <;> simp [m₀] at h ⊢
-  · intro b blk h; rcases b with _ | b <;> simp [m₀, mainBlk] at h <;> subst h <;> simp
+  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [m₀, m₀₀] at h1 h2
+  · intro b h; rcases b with _ | b <;> simp [m₀, m₀₀] at h ⊢
+  · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> simp
   · intro b blk h
-    rcases b with _ | b <;> simp [m₀, mainBlk] at h
+    rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h
     subst h; simp only [true_iff]; exact .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl
-  · intro b blk h; rcases b with _ | b <;> simp [m₀, mainBlk] at h <;> subst h <;> rfl
-  · intro b blk h; rcases b with _ | b <;> simp [m₀, mainBlk] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> rfl
 
 /-- The array `argv` with no arguments: block 1, at `0x2000`. -/
 def mZ : Mem := (m₀.allocArg 8 8 (argvBytes []) 0x2000).1
 
 theorem mZ_grid : Grid mZ := by
   intro b blk hb
-  rcases b with _ | _ | b <;> simp [mZ, m₀, mainBlk, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
+  rcases b with _ | _ | b <;> simp [mZ, m₀, m₀₀, mainBlk, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
 
 /-- **`argc = 0`** (5.1.2.2.1p2 allows it): the start with no arguments
 is an initial state of the closed program, and its boot binds `argc` to
@@ -366,7 +370,7 @@ Used by `SemTestsDeep.params_place_beyond` (issue #309; the full boot is
 /-- `main`'s block at address 1. -/
 def mainBlk1 : Block := { mainBlk with addr := some 1 }
 
-def mF0 : Mem := { blocks := fun b => if b = 0 then some mainBlk1 else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mF0 : Mem := { blocks := fun b => if b = 0 then some mainBlk1 else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A string of `2 ^ 47 - 19` characters at 2 and `argv` at `2 ^ 47 - 16`
 fill the address space beside `main`'s block at 1. -/
@@ -515,7 +519,7 @@ theorem argv_str_oob_ub :
     cases hl with
     | mk hr =>
       cases hr with
-      | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
+      | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, m₀₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
   | loadNullptr _ hty => cases hty
   | loadAgg _ _ hc => exact nomatch hc
 
@@ -526,7 +530,7 @@ theorem argv_array_oob_ub : ¬ ∃ b off m' v, mA.Load .ptr 8 (.blk 3 24) b off 
   cases h with
   | mk hr =>
     cases hr with
-    | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
+    | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, m₀₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
 
 /-! ### The arguments the host supplies -/
 

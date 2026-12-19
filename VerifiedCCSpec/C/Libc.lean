@@ -119,7 +119,7 @@ of it to call (C17 6.2.7p2, 7.1.4p2). Its argument is a value, not a
 pointer, so no clause looks at the shared view (the memory the units
 have exposed). -/
 def putchar : Contract where
-  allowed _ _ args _ _ ev := ∃ c : BitVec 32, args = [.mk 32 c] ∧ ∃ r ops, ev = .extRet (some (.mk 32 r)) ops ∧
+  allowed _ _ args _ _ _ ev := ∃ c : BitVec 32, args = [.mk 32 c] ∧ ∃ r ops, ev = .extRet (some (.mk 32 r)) ops ∧
     ((r = (c.truncate 8).zeroExtend 32 ∧ ops = [.output 1 (c.truncate 8)]) ∨
       (r = eof ∧ (ops = [] ∨ ops = [.output 1 (c.truncate 8)])))
   diverge _ _ _ _ := False
@@ -172,9 +172,9 @@ not a promise that the process ends: `exit`'s processing may block (its
 flush of `stdout` to a full pipe nobody reads), and the environment may
 not respond at all; the open semantics' waiting state after the return
 is final, so a behaviour may end at the return with no `.exit` (the
-environment stopped). Neither event depends on the shared view: startup
+environment stopped). Neither event depends on the shared views: startup
 passes no argument, and `exit` reads no memory of the units. -/
-def hostedTop (log : List Event) (_ : SharedView) : Event → Prop
+def hostedTop (log : List Event) (_ _ : SharedView) : Event → Prop
   | .callIn _ args ops _ _ => log = [] ∧ args = [] ∧ NoReads ops
   | .exit s ops => (∃ pre sn, log = pre ++ [.retOut (some (.mk 32 s)) sn]) ∧ NoReads ops
   | _ => False

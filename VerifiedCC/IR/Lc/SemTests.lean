@@ -258,7 +258,7 @@ def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
     born := 0, died := none, volatile := [] }
 
-def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Slot 0 is block 0. -/
 def ctxArr : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
@@ -282,7 +282,7 @@ holding a pointer ambiguous between them (one past block 0, or the start
 of block 1). -/
 def memAmb : Mem :=
   { blocks := fun b => if b = 0 then some arr else if b = 1 then some { arr with size := 4 } else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
 
@@ -307,7 +307,7 @@ theorem lc_ptrAdd_member_small :
 /-- Two adjacent blocks of 16 bytes, and temporary 1 ambiguous between
 them. -/
 def memAmb2 : Mem :=
-  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A member `ptrAdd` with a negative offset has no step, even where the
 whole object fits after the pointer and the offset fits before it: the
@@ -358,7 +358,7 @@ history leaves). -/
 def irM (ch : Nat → Option Bool) : Mem :=
   { blocks := fun b => if b = 0 then some (blkAt 0x100) else if b = 1 then some (blkAt 0x110)
       else if b = 2 then some (blkAt 0x120) else none,
-    next := 3, clock := 3, retMasks := [], ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
+    next := 3, clock := 3, retMasks := [], handoffViews := [], ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
     ambRep := fun k => if k = 3 then 2 else k, vaLive := fun _ _ => false }
 
 /-- Temporaries 1, 2, 4 and 5 holding `.amb 0 1 0`, `.amb 0 1 1`,
@@ -755,7 +755,7 @@ theorem lc_store_load :
 /-- A read-only (`const`) `int[4]`, block 0. -/
 def arrRO : Block := { arr with kind := .object false }
 
-def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The initialisation of a `const` object writes it (`InstrStep.init`,
 `Mem.Initialise`, as the C semantics' `Step.initV`), but a store into it
@@ -908,7 +908,7 @@ theorem lc_idle_needs_contract (m : Mem) (a : Act) :
 /-! ### The environment's operations during a call, and the trace -/
 
 /-- An environment whose contracts allow no response. -/
-def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ _ => False } }
+def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ _ _ => False } }
 
 /-- During an external call, the environment makes operations and keeps
 control, the call still pending, whatever the call's contract allows:
@@ -923,16 +923,16 @@ theorem lc_envStep_unchecked (m : Mem) (a : Act) :
 
 /-- An environment whose contracts allow a response only as the first
 event of the execution. -/
-def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun _ log _ _ _ _ => log = [] } }
+def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun _ log _ _ _ _ _ => log = [] } }
 
 /-- `Lc` accepts the same return of an external call on either trace
 (it checks no library clause): after an earlier event, which
 `firstOnly` forbids, as before it. -/
 theorem lc_extRet_unchecked (m : Mem) (a : Act) :
     Step [] firstOnly [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.extRet none []))
-      (.stmt .skip .stop a [] m) ∧
+      (.stmt .skip .stop a [] m.popView) ∧
     Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
-      (some (.extRet none [])) (.stmt .skip .stop a [] m) :=
+      (some (.extRet none [])) (.stmt .skip .stop a [] m.popView) :=
   ⟨.extRet .nil .void, .extRet .nil .void⟩
 
 /-! ### Pointer-to-integer conversion -/
@@ -942,7 +942,7 @@ def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
     born := 0, died := none, volatile := [] }
 
-def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Temporary 1 holds a pointer to block 0. -/
 abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
@@ -1015,7 +1015,7 @@ def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
     born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f" }
 
-def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment calls a function by its address (`C.CallInTarget`):
 a call-in at 100 runs `f`, one at 200 runs nothing. -/
