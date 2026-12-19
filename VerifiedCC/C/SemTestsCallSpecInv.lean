@@ -32,7 +32,7 @@ open VerifiedCC.C.SemTestsR2 VerifiedCC.C.SemTestsCallSpec
 /-- **`h` implements its specification** given only that it is totally
 correct: `KeepsInv` for `Mem.EnvClosed` is the semantics' own. -/
 theorem h_seven_of_total : CImplements LH EnvSpec.any hSym (retSpec seven) :=
-  Proof.CallSpec.cImplements_of_total fun _ _ _ _ _ _ _ hs hw hinv _ _ _ _ => h_total hs hw hinv
+  Proof.CallSpec.cImplements_of_total fun _ _ _ _ _ _ _ _ hs hw hinv _ _ _ _ => h_total hs hw hinv
 
 /-- **Startup establishes the baseline invariant** on `LV`'s startup
 (`SemTestsTls.LV_boots`): its waiting memory is `EnvClosed`. -/

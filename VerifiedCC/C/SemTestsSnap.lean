@@ -46,7 +46,15 @@ relates to the memory after the return's sharing closure
   it, whatever frame it resumes (`closed_callback_retOut`,
   `closed_callback_retOut_any`);
 * that the closed semantics' return from `main` is no `retOut`
-  (`closed_main_no_retOut`).
+  (`closed_main_no_retOut`);
+* the projected history the contracts see (`Mem.histView`, #699): each
+  return's snapshot restricted to the mask that return recorded
+  (`histView_restricts`), a past private byte unseen by a contract that
+  would read it while a shared one is seen (`private_past_byte_unseen`,
+  `shared_past_byte_seen`), a return without a recorded mask seen with
+  no bytes (`histView_no_mask`), and no startup memory with a mask
+  (`initMem_no_mask`, `initMem_not_mMask`); two returns, each seen through its
+  own mask (`histView_two_masks`).
 -/
 
 namespace VerifiedCC.C.SemTestsSnap
@@ -69,7 +77,7 @@ def hBlk : Block :=
     born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit }
 
 def mS : Mem :=
-  { blocks := fun b => if b = 0 then some sBlk else if b = 1 then some hBlk else none, next := 2, clock := 1,
+  { blocks := fun b => if b = 0 then some sBlk else if b = 1 then some hBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The four bytes of the object, `0xAA` and `0x55` for the undefined
@@ -164,7 +172,7 @@ def dBlk : Block :=
 def mD : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 2 then some tBlk else if b = 3 then some eBlk
       else if b = 4 then some dBlk else none,
-    next := 5, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 5, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The fragment's byte `0x30`, the allocation's `5`; nothing at the dead
 object's address. -/
@@ -236,7 +244,7 @@ def kBlk : Block :=
     born := 0, died := none, volatile := [], shared := true, kind := .object false, owner := .env }
 
 def mK : Mem :=
-  { blocks := fun b => if b = 0 then some kBlk else none, next := 1, clock := 1,
+  { blocks := fun b => if b = 0 then some kBlk else none, next := 1, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem sharedAt_mK {a b blk base} (h : SharedAt mK a b blk base) : b = 0 ∧ blk = kBlk ∧ base = 64 ∧ a = 64 := by
@@ -277,7 +285,7 @@ def pBlk : Block :=
     kind := .object true, owner := .unit }
 
 def mP : Mem :=
-  { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1,
+  { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Block 0 keeps `x`'s bytes, address, life and size. -/
@@ -404,7 +412,7 @@ snapshot `snapP` of `x`'s bytes, and leaves `x` shared. -/
 theorem return_addr_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) {q : LeanCFrontend.Ast.QualType}
     (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) :
     Step L E log (.ret (.ptr (.blk 0 0)) .stop a [] mP) (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (16 + 0)))) snapP))
-      (.wait [] mP2) := by
+      (.wait [] mP2.recordRet) := by
   have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mP a.fn.type.ret.ty.nonAtomic (.ptr (.blk 0 0)) mP1
       (some (.mk 64 (BitVec.ofNat 64 (16 + 0)))) := by
     rw [ha]
@@ -440,7 +448,7 @@ def pfBlk : Block :=
 
 def mL : Mem :=
   { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some xLBlk else if b = 2 then some pfBlk else none,
-    next := 3, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `g`'s byte; nothing at `x`'s old address; any byte (here `0xAB`, not
 `x`'s address's `0x20`) for the fragment of the now dangling `&x`. -/
@@ -482,7 +490,7 @@ agree with the old address in the dangling fragment, while it holds
 theorem return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
     (ha : a.fn.type.ret.ty.nonAtomic = .void) :
     Step L E log (.ret .void (.endBlock [1] .stop) a [] mL) (some (.retOut none snapL))
-      (.wait [] (mL.free 1 xLBlk)) := by
+      (.wait [] (mL.free 1 xLBlk).recordRet) := by
   have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic .void mL none := by
     rw [ha]; exact .void
   have hfree : mL.freeAll (Cont.endBlock [1] .stop).scopes = mL.free 1 xLBlk := rfl
@@ -511,7 +519,7 @@ pointer's value is then indeterminate). -/
 theorem return_local_addr (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) {q : LeanCFrontend.Ast.QualType}
     (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) :
     Step L E log (.ret (.ptr (.blk 1 0)) (.endBlock [1] .stop) a [] mL)
-      (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) snapL)) (.wait [] (mL.free 1 xLBlk)) ∧
+      (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) snapL)) (.wait [] (mL.free 1 xLBlk).recordRet) ∧
       (mL.free 1 xLBlk).blocks 1 = some { xLBlk with alive := false, died := some mL.clock } := by
   refine ⟨?_, by simp [Mem.free, Mem.update]⟩
   have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic (.ptr (.blk 1 0)) mL
@@ -547,7 +555,7 @@ theorem callback_return_after_free (L : Linked) (E : EnvSpec) (log : List Event)
     (rt : LeanCFrontend.Ast.QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) :
     Step L E log (.ret .void (.endBlock [1] .stop) a (.pending g args hist rt e c k' a' :: stk) mL)
       (some (.retOut none snapL))
-      (.wait (.pending g args (hist ++ [.retOut none snapL]) rt e c k' a' :: stk) (mL.free 1 xLBlk)) := by
+      (.wait (.pending g args (hist ++ [.retOut none (Snapshot.restrict snapL (mL.free 1 xLBlk).sharedMask)]) rt e c k' a' :: stk) (mL.free 1 xLBlk).recordRet) := by
   have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic .void mL none := by
     rw [ha]; exact .void
   have hfree : mL.freeAll (Cont.endBlock [1] .stop).scopes = mL.free 1 xLBlk := rfl
@@ -606,7 +614,7 @@ the snapshot (the fragment's byte is any byte, `snapOK_undef_any`; four
 bytes are no whole pointer, so nothing is reachable through them). -/
 theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (z : Int)
     (r : Option AbiVal) (sn : Snapshot) (s' : State)
-    (h : Step L E log (.ret (.int z) .stop a [] mS) (some (.retOut r sn)) s') : s' = .wait [] mS := by
+    (h : Step L E log (.ret (.int z) .stop a [] mS) (some (.retOut r sn)) s') : s' = .wait [] mS.recordRet := by
   cases h with
   | retOut _ hr hc _ =>
     have hm₁ : ∀ cs es t m₁ r', ToAbiRet L cs es mS t (.int z) m₁ r' → m₁ = mS := by
@@ -626,12 +634,14 @@ theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event)
 /-- **A callback's return is recorded, with its snapshot, in the history
 of the nearest pending frame**, here an external call's, which the
 call's contract reads (`hist`), and the snapshot is of the memory the
-environment then has (for an `asm` block's frame, see
+environment then has; the history holds it restricted to the addresses
+then shared (`Mem.sharedMask`), and the return's mask is recorded in the
+memory (`Mem.recordRet`) (for an `asm` block's frame, see
 `SemTestsAsm.asm_callback_return`). -/
 theorem callback_snapshot_in_hist (L : Linked) (E : EnvSpec) (log : List Event) {v k a f args hist rt e c k' a'
     stk m r sn s'}
     (h : Step L E log (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) (some (.retOut r sn)) s') :
-    ∃ m', s' = .wait (.pending f args (hist ++ [.retOut r sn]) rt e c k' a' :: stk) m' ∧ m'.SnapOK sn := by
+    ∃ m' : Mem, s' = .wait (.pending f args (hist ++ [.retOut r (Snapshot.restrict sn m'.sharedMask)]) rt e c k' a' :: stk) m'.recordRet ∧ m'.SnapOK sn := by
   cases h with
   | retOut _ _ _ hsn => exact ⟨_, rfl, hsn⟩
 
@@ -661,7 +671,7 @@ theorem closed_callback_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v 
     CStep L E (.run (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) log) (some (.retOut r sn))
       (.run s' (log ++ [.retOut r sn])) := by
   obtain ⟨m', rfl, -⟩ := callback_snapshot_in_hist L E log h
-  exact .step h (fun h' => by cases h') (fun _ _ _ _ _ h => by cases h)
+  exact .step h (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
     (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ _ h' => by cases h')
 
 /-- **The closed semantics forwards every callback's return**, with its
@@ -673,7 +683,7 @@ theorem closed_callback_retOut_any (L : Linked) (E : EnvSpec) (log : List Event)
     CStep L E (.run (.ret v k a (fr :: stk) m) log) (some (.retOut r sn)) (.run s' (log ++ [.retOut r sn])) := by
   cases h with
   | retOut hn hT hE hsn =>
-    exact .step (.retOut hn hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ _ h => by cases h)
+    exact .step (.retOut hn hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
 
@@ -688,5 +698,68 @@ theorem closed_main_no_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v k
   | step hs _ _ _ hf =>
     cases hs with
     | retOut => exact hf _ _ _ rfl rfl
+
+/-! ## The projected history (#699)
+
+A contract sees the trace through `Mem.histView`: a past return's
+snapshot restricted to the addresses that return shared (its mask in
+`Mem.retMasks`, recorded by `Step.retOut`). A snapshot may hold any byte
+where no live shared object is (`snapOK_elsewhere_any`); the contract
+does not see such a byte. -/
+
+/-- A past return's snapshot: the shared byte at 96 is 0, and 5 at the
+private address 32. -/
+def snapPriv : Snapshot := fun a => if a = 96 then some 0 else if a = 32 then some 5 else none
+
+/-- A memory whose one recorded return shared only 96. -/
+def mMask : Mem := { Mem.empty with retMasks := [fun a => a = 96] }
+
+def logPriv : List Event := [.callIn 64 [] [] 0 0, .retOut none snapPriv]
+
+/-- **Each return's snapshot is restricted to its mask**: the call in is
+kept, the return's snapshot keeps 96 and drops 32. -/
+theorem histView_restricts :
+    mMask.histView logPriv = [.callIn 64 [] [] 0 0, .retOut none (fun a => if a = 96 then some 0 else none)] := by
+  simp only [Mem.histView, mMask, logPriv, histViewOf]
+  congr 3
+  funext a
+  by_cases h : a = 96 <;> simp [Snapshot.restrict, snapPriv, h]
+
+/-- A top-level caller that calls in only once a past return showed
+`byte` at `a`. -/
+def peekE (a : Nat) (byte : BitVec 8) : EnvSpec :=
+  { topLevel := fun log _ _ => ∃ r s, Event.retOut r s ∈ log ∧ s a = some byte }
+
+/-- **A past private byte is unseen**: the contract that waits for the
+5 at 32 refuses the call in, though the trace's snapshot holds it. -/
+theorem private_past_byte_unseen (L : Linked) :
+    ¬ ContractOK L (peekE 32 5) logPriv mMask [] (.callIn 64 [] [] 0 0) := by
+  simp [ContractOK, peekE, histView_restricts]
+
+/-- ... and a shared one is seen: the contract that waits for the 0 at
+96 allows it. -/
+theorem shared_past_byte_seen (L : Linked) : ContractOK L (peekE 96 0) logPriv mMask [] (.callIn 64 [] [] 0 0) := by
+  simp only [ContractOK, peekE, histView_restricts]
+  exact ⟨none, fun a => if a = 96 then some 0 else none, by simp, rfl⟩
+
+/-- A return with no recorded mask is seen with no bytes. -/
+theorem histView_no_mask : Mem.empty.histView logPriv = [.callIn 64 [] [] 0 0, .retOut none (fun _ => none)] := by
+  simp [Mem.histView, Mem.empty, logPriv, histViewOf]
+
+/-- **No startup memory has a mask** (`InitMem.retMasks`). -/
+theorem initMem_no_mask (L : Linked) (m : Mem) (h : InitMem L m) : m.retMasks = [] := h.retMasks
+
+/-- ... so `mMask`, which has one, is no startup memory. -/
+theorem initMem_not_mMask (L : Linked) : ¬ InitMem L mMask := fun h => by
+  have := initMem_no_mask L _ h; simp [mMask] at this
+
+/-- **Each return is seen through its own mask**: two returns, the first
+sharing only 96 and the second only 32, each keep their own shared byte
+and lose the other. -/
+theorem histView_two_masks :
+    histViewOf [fun a => a = 96, fun a => a = 32] [.retOut none snapPriv, .retOut none snapPriv] =
+      [.retOut none (fun a => if a = 96 then some 0 else none), .retOut none (fun a => if a = 32 then some 5 else none)] := by
+  simp only [histViewOf, List.cons.injEq, Event.retOut.injEq, true_and, and_true]
+  constructor <;> funext a <;> by_cases h : a = 96 <;> by_cases h' : a = 32 <;> simp_all [Snapshot.restrict, snapPriv]
 
 end VerifiedCC.C.SemTestsSnap

@@ -3,7 +3,10 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Refs
+import VerifiedCC.Compile.Opt.Slots
 import VerifiedCC.Proof.Opt.Refines
+import VerifiedCC.Proof.Opt.ModelOnly
 import VerifiedCC.IR.Cfg.Lts
 import VerifiedCC.IR.Cfg.Check
 import VerifiedCC.Bridge.Inv
@@ -17,30 +20,34 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 (`run_refines`).
 
 * `Pre`: what every pass may assume of each unit and must keep: `Cfg.Ok`,
-  the blocks' parameters without duplicates, and `ProgCommon`, the
-  target-independent part of `Bridge.ProgOk`. (The slot discipline,
-  section 2.2, joins it in PR 1b-ii.)
+  the blocks' parameters without duplicates, `ProgCommon`, the
+  target-independent part of `Bridge.ProgOk`, and the slot discipline
+  (`SlotDisc`, section 2.2, `Compile/Opt/Slots.lean`), which gives
+  `Bridge.FreshAllocs'` (`Proof/Opt/Slots.lean`).
 * `Header`: a function's name, signature, slots and parameters (F7),
   which a pass keeps.
 * `Refs` and `Foreign`: the references a unit's blocks make, which a pass
   may not add to (emission's totality reads them), and the foreign
   symbols among them, which a pass keeps (the link's imports).
 * `Start`: the startup memory's facts a pass may use.
-* `ModelOnly`: the failures `Opt.Refines`' escapes may not use
-  (`Proof/Opt/Refines.lean`). Until the classification of the model's
-  failures lands (PR 1b-ii), every failure counts as model-only, so a
-  pass's proof may not use the source's undefined behaviour as an escape
-  (a target behaviour differing from the source's after a prefix where
-  the source reaches undefined behaviour). An exact match, a target
-  `ub tr` matched by the source's own `ub tr`, is no escape and stays
-  allowed; it may also drop a source behaviour ending in undefined
-  behaviour when the target's behaviours have other permitted witnesses.
+* `ModelOnly gs`: the states from which a step into undefined behaviour
+  is one `Opt.Refines`' escapes may not use (`Proof/Opt/Refines.lean`):
+  every state but the genuine ones (`Proof/Opt/ModelOnly.lean`), those
+  with an operand in a listed case among the operands a successful step
+  of their next instruction or terminator needs (for a branch, its
+  condition, or the taken edge's arguments once it has a truth value),
+  whatever else fails in the step,
+  selected integer operators' undefined cases on determinate operands
+  within their types' ranges (signed `INT_MIN % -1`, among others, is
+  left out). An exact match, a target `ub tr`
+  matched by the source's own `ub tr`, is no escape and is always
+  allowed.
 * `Some`: a pass applied to some of the units of a link (mixed levels).
 * `Pass.Correct`: the contract. `schedule_correct`: every pass of the
   schedule meets it. `run_refines`: the schedule, each unit at its own
   level, refines its input: `Sem.Refines` unconditionally (the conjunct
-  `Main/Compose.lean` consumes from PR 1b-ii), and `Opt.Refines ModelOnly` under
-  `NoModelOnly` of the input.
+  `Main/Compose.lean` consumes), and `Opt.Refines (ModelOnly gs)` under
+  `NoModelOnly` of the input, for `gs` the input units.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -71,78 +78,14 @@ structure Pre (g : Cfg.Unit) : Prop where
   ok : Cfg.Ok g
   nodup : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup
   prog : ProgCommon g
+  /-- The slot discipline (section 2.2): no `alloc` finds one of its
+  slots live (`freshAllocs_of_slotDisc`). -/
+  slots : SlotDisc g
 
-/-! ## References -/
+/-! ## References
 
-/-- A reference a unit's blocks make: a call, direct (`some f`) or
-indirect (`none`), with its signature; a symbol named; a slot named,
-with the function naming it. -/
-inductive RefKey where
-  | call (callee : Option SymRef) (sig : Sig)
-  | sym (g : SymRef)
-  | slot (fn : SymRef) (s : SlotId)
-  deriving DecidableEq, Repr
-
-/-- The references of an expression, its slots named by function `fn`. -/
-def exprRefs (fn : SymRef) : {t : Sty} → Expr t → List RefKey
-  | _, .temp _ => []
-  | _, .const _ => []
-  | _, .bin _ a b => exprRefs fn a ++ exprRefs fn b
-  | _, .shift _ a n => exprRefs fn a ++ exprRefs fn n
-  | _, .un _ a => exprRefs fn a
-  | _, .cmp _ a b => exprRefs fn a ++ exprRefs fn b
-  | _, .lnot a => exprRefs fn a
-  | _, .conv a => exprRefs fn a
-  | _, .sym g => [.sym g]
-  | _, .slot s => [.slot fn s]
-  | _, .null => []
-  | _, .fconst _ => []
-  | _, .fneg a => exprRefs fn a
-  | _, .fcmp _ a b => exprRefs fn a ++ exprRefs fn b
-  | _, .ftruth a => exprRefs fn a
-  | _, .itof a => exprRefs fn a
-  | _, .ftoi a => exprRefs fn a
-
-/-- The references of an instruction. -/
-def instrRefs (fn : SymRef) : Instr → List RefKey
-  | .set _ e => exprRefs fn e
-  | .load _ p _ _ => exprRefs fn p
-  | .store p v _ => exprRefs fn p ++ exprRefs fn v
-  | .init p v _ => exprRefs fn p ++ exprRefs fn v
-  | .ptrAdd _ p k _ _ => exprRefs fn p ++ exprRefs fn k
-  | .ptrCmp _ _ p q => exprRefs fn p ++ exprRefs fn q
-  | .ptrDiff _ p q _ => exprRefs fn p ++ exprRefs fn q
-  | .ptrToInt _ p => exprRefs fn p
-  | .intToPtr _ e => exprRefs fn e
-  | .ptrTruth _ p => exprRefs fn p
-  | .copy d s _ => exprRefs fn d ++ exprRefs fn s
-  | .call _ (.direct f) sig args => .call (some f) sig :: args.flatMap fun a => exprRefs fn a.2
-  | .call _ (.indirect p) sig args => .call none sig :: exprRefs fn p ++ args.flatMap fun a => exprRefs fn a.2
-  | .farith _ _ a b => exprRefs fn a ++ exprRefs fn b
-  | .fconv _ a => exprRefs fn a
-
-/-- The references of a block instruction: `alloc` and `free` name
-slots. -/
-def instRefs (fn : SymRef) : Inst → List RefKey
-  | .op i => instrRefs fn i
-  | .alloc ss => ss.map (.slot fn)
-  | .free ss => ss.map (.slot fn)
-
-/-- The references of an edge's arguments. -/
-def edgeRefs (fn : SymRef) (e : Edge) : List RefKey := e.args.flatMap fun a => exprRefs fn a.2
-
-/-- The references of a terminator: return values, branch conditions,
-edge arguments. -/
-def termRefs (fn : SymRef) : Term → List RefKey
-  | .jump e => edgeRefs fn e
-  | .branch c t f => exprRefs fn c ++ edgeRefs fn t ++ edgeRefs fn f
-  | .ret (some v) => exprRefs fn v.2
-  | .ret none => []
-  | .trap => []
-
-/-- The references of a function's blocks. -/
-def funcRefs (f : Func) : List RefKey :=
-  f.blocks.flatMap fun lb => lb.2.body.flatMap (instRefs f.name) ++ termRefs f.name lb.2.term
+The references of code (`RefKey`, `exprRefs`, `instRefs`, `termRefs`,
+`funcRefs`) are in `Compile/Opt/Refs.lean`, which the passes' code uses. -/
 
 /-- **The references a unit's blocks make.** -/
 def Refs (g : Cfg.Unit) (k : RefKey) : Prop := ∃ f ∈ g.funcs, k ∈ funcRefs f
@@ -210,9 +153,9 @@ theorem funcHead_eq {f f' : Func} (h : Header f = Header f') : funcHead f = func
   obtain ⟨rfl, rfl, rfl, rfl⟩ := h
   rfl
 
-/-- **The startup facts** a pass may use, which `Main/Compose.lean` is
-to derive from `C.InitMem` when it links the chain over `run_refines`
-(PR 1b-ii): each symbol's block has an entry in the block
+/-- **The startup facts** a pass may use, which `Main/Compose.lean`
+derives from the bridge's initial relation and `C.InitMem` when it links
+the chain over `run_refines` (`Main.start_of_initRel`): each symbol's block has an entry in the block
 table, below `m₀.next` (an entry, not a live block: `Mem.free` keeps it), no block exists at or above it (so no `alloc` reuses a
 symbol's block), and a function block's kind names its unit and
 function, or no unit for a foreign function (`Bridge.FunKindOK`). They
@@ -223,17 +166,6 @@ structure Start (gs : List Cfg.Unit) (m₀ : C.Mem) : Prop where
   noOther : ∀ b, m₀.next ≤ b → m₀.blocks b = none
   funs : ∀ b blk uo x, m₀.blocks b = some blk → blk.kind = .function uo x →
     ∃ s, Bridge.genvOf (gs.map unitHead) s = some b ∧ Bridge.FunKindOK (gs.map unitHead) s uo x
-
-/-! ## Model-only failures -/
-
-/-- **The model-only failures**, as the states their failing step is
-taken from: every one, until the classification of the model's
-failures against the admitted source profile lands (PR 1b-ii, before the
-first pass whose proof escapes through a source failure;
-docs/design/OPT.md, section 2.1). So `Opt.Refines ModelOnly` permits no
-escape through undefined behaviour of the source, only through an
-environment contract violation. -/
-def ModelOnly (_ : Cfg.State × List C.Event) : Prop := True
 
 /-! ## The contract -/
 
@@ -259,7 +191,7 @@ structure _root_.VerifiedCC.Compile.Opt.Pass.Correct (P : Pass) : Prop where
   noSsa : P.needsSsa = false
   /-- **The new link of the chain**, for every mixture of levels. -/
   correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Pre g) → Start gs m₀ → P.Some gs gs' →
-    Opt.Refines ModelOnly (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
+    Opt.Refines (ModelOnly gs) (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 
 /-- **Every pass of the schedule meets the contract.** -/
 theorem schedule_correct : ∀ P ∈ schedule, P.Correct := by
@@ -327,8 +259,8 @@ theorem runOn_refines (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (us : Lis
     (∀ p ∈ us, Pre (runOn ps p.1 p.2)) ∧
       Sem.Refines (Cfg.lts (us.map fun p => runOn ps p.1 p.2) E) (.wait [] m₀, [])
         (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) ∧
-      (NoModelOnly (Cfg.lts (us.map (·.2)) E) ModelOnly (.wait [] m₀, []) →
-        Opt.Refines ModelOnly (Cfg.lts (us.map fun p => runOn ps p.1 p.2) E) (.wait [] m₀, [])
+      (NoModelOnly (Cfg.lts (us.map (·.2)) E) (ModelOnly (us.map (·.2))) (.wait [] m₀, []) →
+        Opt.Refines (ModelOnly (us.map (·.2))) (Cfg.lts (us.map fun p => runOn ps p.1 p.2) E) (.wait [] m₀, [])
           (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, [])) := by
   obtain ⟨rs, rfl⟩ : ∃ rs, ps = rs.reverse := ⟨ps.reverse, by simp⟩
   induction rs with
@@ -369,6 +301,39 @@ theorem runOn_refines (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (us : Lis
     · exact hP.pre _ (hpre' p hp)
     · exact hpre' p hp
 
+/-- Passes that meet the contract keep `Pre`. -/
+theorem foldl_pre : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g, Pre g → Pre (ps.foldl (fun g P => P.unit g) g)
+  | [], _, _, h => h
+  | P :: ps, hps, g, h =>
+    foldl_pre ps (fun Q hQ => hps Q (List.mem_cons_of_mem _ hQ)) _ ((hps P List.mem_cons_self).pre g h)
+
+/-- Passes that meet the contract add no reference (`Pass.Correct.refs`). -/
+theorem foldl_refs : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g k,
+    Refs (ps.foldl (fun g P => P.unit g) g) k → Refs g k
+  | [], _, _, _, h => h
+  | P :: ps, hps, g, k, h =>
+    (hps P List.mem_cons_self).refs g k (foldl_refs ps (fun Q hQ => hps Q (List.mem_cons_of_mem _ hQ)) _ k h)
+
+theorem runOn_pre (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g : Cfg.Unit} (h : Pre g) :
+    Pre (runOn ps o g) :=
+  foldl_pre _ (fun P hP => hps P (List.mem_filter.mp hP).1) g h
+
+theorem runOn_refs (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g : Cfg.Unit} {k : RefKey}
+    (h : Refs (runOn ps o g) k) : Refs g k :=
+  foldl_refs _ (fun P hP => hps P (List.mem_filter.mp hP).1) g k h
+
+/-- **`Opt.run_pre`**: the schedule, at the level of options `o`, keeps
+`Pre` (`run_refines`' first conjunct, for one unit). -/
+theorem run_pre (o : Opts) {g : Cfg.Unit} (h : Pre g) : Pre (Opt.run o g).1 := by
+  rw [run_eq_runOn]; exact runOn_pre schedule schedule_correct o h
+
+/-- **`Opt.run_refs`**: the schedule, at the level of options `o`, adds no
+reference: every reference of its output is one of its input's, so
+every fact of emission's that holds of each reference of the input
+(`Proof/Emit/TotalSource.lean`, `KeyGood`) holds of the output's. -/
+theorem run_refs (o : Opts) {g : Cfg.Unit} {k : RefKey} (h : Refs (Opt.run o g).1 k) : Refs g k := by
+  rw [run_eq_runOn] at h; exact runOn_refs schedule schedule_correct o h
+
 /-- **`Opt.run_refines`**: the schedule, each unit at its own level
 (`Opt.run`), refines its input. -/
 theorem run_refines (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
@@ -376,8 +341,8 @@ theorem run_refines (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem
     (∀ p ∈ us, Pre (Opt.run p.1 p.2).1) ∧
       Sem.Refines (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
         (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) ∧
-      (NoModelOnly (Cfg.lts (us.map (·.2)) E) ModelOnly (.wait [] m₀, []) →
-        Opt.Refines ModelOnly (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
+      (NoModelOnly (Cfg.lts (us.map (·.2)) E) (ModelOnly (us.map (·.2))) (.wait [] m₀, []) →
+        Opt.Refines (ModelOnly (us.map (·.2))) (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
           (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, [])) := by
   simp only [run_eq_runOn]
   exact runOn_refines schedule schedule_correct us E m₀ hpre hst

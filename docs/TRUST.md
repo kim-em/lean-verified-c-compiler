@@ -33,8 +33,9 @@ statement mentions lives in the library `VerifiedCCSpec`
 (`Sem/Behaviour.lean`), the C semantics (`C/`, with the spike's memory
 and language, `Spike/Mem.lean` and `Spike/Lang.lean`, which the C memory
 and the target's events still use), the x86-64 target model
-(`Target/X64/`: `Kraken.lean`, `Lift.lean`, `Machine.lean`, `Link.lean`,
-`Open.lean`, the first target instance), the intake's acceptance
+(`Target/X64/`: `Kraken.lean`, `Machine.lean`, `Link.lean`, `Open.lean`,
+the first target instance, over the target-neutral lifting
+`Target/Lift.lean` and its Kraken import `Target/Kraken.lean`), the intake's acceptance
 predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 `Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
 `ObjSection`, `Object.component`, and `Object.Models`, which relates an
@@ -479,9 +480,11 @@ well-formed initial memory (`Mem.WF`, implied by `InitRel`) the source
 semantics never gets stuck. Nothing new is trusted: the statement is about
 the same semantics.
 
-**Totality's domain.** `TotalStatement compile Accepted`
+**Totality's domain.** (Totality is proved for any schedule whose
+passes meet the contract and x86-64's `Opt.X64Keeps`:
+docs/design/OPT.md, section 2.4.) `TotalStatement compile Accepted`
 (`VerifiedCCSpec/Correctness.lean`) says that `compile` succeeds on every
-unit satisfying `Accepted`, under a unit tag the asm library accepts, and
+unit satisfying `Accepted`, under options satisfying `Opts.TagOk`, and
 that the objects of linked such units link (*Totality's link conjunct*,
 below). The
 proved form is `TotalIntakeStatement compileObj`, with
@@ -489,10 +492,12 @@ proved form is `TotalIntakeStatement compileObj`, with
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
-`Frontend.Bounds` (22 parameters per defined function, per declaration
-the unit uses and per call's function type, a variadic call's arguments in all being bounded by the trusted
-slice check instead, `Slice.checkVaArgs`, at most 22, six in
-registers and 16 on the stack, `Slice.maxCallArgs`; objects below
+`Frontend.Bounds` (22 INTEGER and eight SSE parameters, counted apart,
+`Slice.sseTy`, per defined function, per declaration
+the unit uses and per call's function type, a variadic call's arguments being bounded by the trusted
+slice check instead, `Slice.checkVaArgs`, at most 22 INTEGER ones, six in
+registers and 16 on the stack, `Slice.maxCallArgs`, and eight SSE ones,
+`Slice.maxSseArgs`; objects below
 `2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols, other than the unit's string
 literals' `.str.N`, which `Slice.stringsOk` checks, are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3, or a
@@ -512,8 +517,7 @@ calls too and which accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
 
 **Totality's link conjunct** (decision 53, item 2). `TotalStatement`'s
-second conjunct says that units each satisfying `Accepted`, with unit
-tags the asm library accepts (`Opts.TagOk`) and distinct from each
+second conjunct says that units each satisfying `Accepted`, with unit tags satisfying `Opts.TagOk` and distinct from each
 other, that link as C units (`C.Linked.WF`), compile together
 (`units.mapM compile = .ok objs`) to objects that the model's linker
 links, for either link profile `prof` (`Link.Profile`, an executable or
@@ -739,7 +743,9 @@ correctness proofs read `DefCovered` from `InSlice`. Mutants
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
 for the pinned frontend's judgement (`LeanCFrontend.Check.WellTyped`), and
-`Main.compile_total_wt` proves it (issue #28): it follows from
+`Main.compile_total_wt` proves it (issue #28; as all of totality, for
+any schedule whose passes meet the contract and `Opt.X64Keeps`,
+docs/design/OPT.md, section 2.4): it follows from
 `TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
 (`Proof.WellTyped.typed_of`, `scoped_of_wt`, below), which needs
 neither `Bounds` nor `Names`. The one conjunct of `Typed` the judgement
@@ -956,9 +962,11 @@ are written to be read.
   and no DAZ or FTZ, matching the MXCSR premise in PLAN.md (stated for
   the open semantics in *The floating-point environment* below).
 - **The target lifting**, documented in `docs/TARGET-SEMANTICS.md`:
-  - `VerifiedCCSpec/Target/X64/Lift.lean`. `Out` (`:65`) turns Kraken's effect
+  - `VerifiedCCSpec/Target/Lift.lean`, which imports only Kraken's
+    target-neutral modules (`Target/Kraken.lean`), not an instruction set.
+    `Out` (`:74`) turns Kraken's effect
     trees into outcomes. Every `undefined` choice is a separate outcome
-    (`:76`). Access requests are checked against the image's permissions.
+    (`:89`). Access requests are checked against the image's permissions.
     Faults are kept apart from unimplemented instructions.
   - `VerifiedCCSpec/Target/X64/Machine.lean`. The open process: `Image`, the
     permissions `Image.perms` (`:181`: a read or write is permitted
@@ -1059,12 +1067,11 @@ are written to be read.
     descriptor or byte, but they and the trace can still carry facts
     about private storage, which a specification may use: a shared
     pointer fragment to a private pointee with a revealed address has a
-    value, one byte of the pointer's numeric representation; each
-    `retOut`'s snapshot (the matching return's included) is in the
-    trace, constrained by the source only at the bytes of live shared
-    objects (`Mem.SnapOK`) and equated by the boundary relation with the
-    target's whole data memory (#699); and an access to a private
-    `volatile` object is an event with its value. Facts that need the
+    value, one byte of the pointer's numeric representation; and an
+    access to a private `volatile` object is an event with its value.
+    The `retOut` snapshots it sees are projected (`Mem.histView`, *The
+    projected history* below): no byte at an address their return did
+    not share, though a shared byte may be a pointer fragment as above. Facts that need the
     raw memory (an unobserved private `static`'s contents) are the
     invariant `Inv`'s. A specification is a
     predicate over the source projection: carrying it to an image needs
@@ -1302,7 +1309,8 @@ assumes of the other code in the process:
   the domain.
 - **Calls in** by address: the environment may transfer to any address
   of our code (`Open.Step.callIn`), with the stack as above (`rsp + 8` a
-  multiple of 16, the return slot in the free stack), the direction flag
+  multiple of 16, the return slot in `[stackLo, bound)`, the geometric
+  interval, not checked against the live recorded allocations), the direction flag
   clear, and a return address in foreign code (`ForeignRet`), which may
   differ for every call in: a callback returns into its caller's code.
   Foreign code is the image's foreign `.text` or, in a dynamically
@@ -1340,7 +1348,7 @@ assumes of the other code in the process:
   `CallInShape` admits any argument list there (its first disjunct), the
   machine's call in at such an address, with admissible operations, is
   matched by a violation; the
-  emission proof uses the canonical `callIn fa [] ops (Abi.inWitness d)`, which matches
+  emission proof uses the canonical `callIn fa [] ops stackLo (Abi.inWitness d)`, which matches
   every machine call in there. The matching C event is not unique at
   such an address: another argument list whose layout the machine data
   satisfies matches too. Narrowing it to the canonical payload is
@@ -1375,7 +1383,8 @@ assumes of the other code in the process:
   relation has cases for all three since PR C2a: `ArgsInAt` matches an
   `unread` argument exactly to a stack slot that is not readable (a
   slot is readable when every value byte, not counting the slot's
-  padding, is mapped and inside the free stack), the
+  padding, is mapped and inside the geometric stack window below
+  `Open.bound`, which does not consult the live recorded allocations), the
   `callInUncovered` case a machine call in at the same address with the
   same operations, and `AccsMatch.forbidden` an unmatched access that
   touches a range of `Ctx.volRanges` (the static volatile ranges
@@ -1387,14 +1396,17 @@ assumes of the other code in the process:
   layout witness, the stack layout of the boundary
   (docs/design/CODE-MODELS.md, section 10, *The caller's objects on the
   same stack*): `C.Event.extCall f args sp`, with `sp` the end of the
-  call's argument window, and `C.Event.callIn fa args ops top`, with
-  `top` the call's stack top, the caller's `%rsp` before the call.
+  call's argument window, and `C.Event.callIn fa args ops lo top`, with
+  `lo` the low end of the stack the call runs on and `top` the call's
+  stack top, the caller's `%rsp` before the call.
   `Abi.AbiMatch` fixes both to the machine's. For a call out
   `X64Event.callOut pc d imageTop`, `sp = Abi.outWitness d imageTop`,
   that is `min (rsp + 8 + Open.argWindow) imageTop` at the callee's entry, the
   bound `Open.envBound` gives the environment's unlisted changes while
-  the call is the innermost pending one; and `top = Abi.inWitness d`, the callee's
-  `rsp + 8` at its entry. The closed machine's return from `main`
+  the call is the innermost pending one; and for a call in
+  `X64Event.callIn pc d stackLo bound ops`, `lo = stackLo`, the image's
+  bottom of the stack (since #645's PR C1), and `top = Abi.inWitness d`,
+  the callee's `rsp + 8` at its entry. The closed machine's return from `main`
   (`X64Event.mainExit`) carries no stack pointer, and leaves the witness
   of its `exit` call free. The source does not know the stack: its call
   steps admit any witness (`C.CallStep.external`, `C.Step.callIn`,
@@ -1405,18 +1417,81 @@ assumes of the other code in the process:
   `EnvSpec.topLevel`) gives it the trace, the history and the response
   with the witnesses erased (`C.Event.erase`, `C.Event.eraseLog`;
   `C.ContractOK`). `CImplementsFrom` quantifies over the entry's
-  witness. `CallEntry` does not carry it, but its `log` is the raw
-  trace before the entry, with the witnesses of earlier events, and the
+  witness. Nor does a function specification: `CallEntry.log` and the
   invocation's trace that `CallSpec`'s `post`, `ends` and `trap` receive
-  keeps the witnesses of its events. Apart from `Abi.AbiMatch`, no source step or
+  (`C.invView`) are erased too (#789). Apart from `Abi.AbiMatch`, no source step or
   memory-ownership check reads the witness yet: the environment's area is still the
   fixed `EnvSpec.imageArea`, the footprint still reserves the whole
-  stack, and the caller-side premises that a breach is the
+  stack, and the caller-side premises, which read `lo` to tell a stack
+  buffer from one elsewhere, that a breach is the
   environment's violation (`envBad`, docs/design/CODE-MODELS.md,
   section 10) are #645's PR C. `Event.callInUncovered` carries no
   witness: a step that admits it ends in `envWrong` (the environment's
   violation, when its operations are admissible), and no later event
   follows it.
+- **The projected history (#699, per-return snapshot masks).** A
+  `retOut`'s snapshot is constrained by the source only at the bytes of
+  live shared objects (`Mem.SnapOK`), and the boundary relation equates
+  it with the target's data memory, so the trace holds, at private
+  addresses, bytes the source leaves open. No contract or specification
+  sees them. `C.Step.retOut` records the addresses its return shares
+  (`Mem.sharedMask`, appended to the ghost field `Mem.retMasks` by
+  `Mem.recordRet`). The event in the trace keeps the full snapshot, which
+  `Abi.AbiMatch` relates; the copy the step records in the innermost
+  pending frame's history (`recordEv`'s argument) is restricted to the
+  mask. Every rule that gives a check the global trace gives it
+  `Event.eraseLog (m.histView log)`: each past snapshot restricted to
+  its own return's mask (`Mem.histView`, `histViewOf`). A pending
+  call's or block's own history (the frame's `hist`) is given as
+  `Event.eraseLog hist`: its returns were restricted when recorded. The
+  checks are `Contract.pre` (`C.CallStep.external`, `C.Step.callPreUB`,
+  `C.ExtPreOK`) and `allowed` (`C.ContractOK`), the `asm` contracts'
+  `pre`, `allowed` and `trap` (`C.Step.asmS`, `asmS0` and their `UB`
+  rules, `C.ContractOK`, `AsmContract.trap`, `C.Step.asmTrap`),
+  `EnvSpec.topLevel` (`C.ContractOK`'s empty stack), the `exit`
+  precondition of `C.CStep.mainRet` and `mainRetUB`, and the function
+  specifications (`CallEntry.log`, `C.invView`). `Lc` and `Cfg` record
+  and project the same way; the backend has no masks. What a reader
+  must check:
+  - **The premise `C.InitMem.retMasks`** (`VerifiedCCSpec/C/Program.lean`):
+    `m.retMasks = []`, no return yet, so no mask. It holds of every
+    startup memory the driver builds, and it is what makes the masks
+    line up with the trace's returns from the start.
+  - **`C.CStep.mainRet` and `mainRetUB`** (`VerifiedCCSpec/C/Closed.lean`)
+    consult the `retOut` step of `main`'s final return, to
+    `.wait [] m.recordRet`, and judge the `exit` precondition at `m`.
+    `mainRet` replaces the return with the call of `exit` and continues
+    from `m`, the memory before the mask is recorded, so the mask is
+    dropped with the event and the closed trace keeps one mask per
+    `retOut`. `mainRetUB`, where the precondition fails, steps silently
+    to `.wrong`.
+  - **One mask per `retOut`** (`RetAligned`,
+    `VerifiedCC/Proof/CStep/RetAligned.lean`): in every state reachable
+    from startup that has a memory, its `retMasks` has as many entries
+    as the trace has `retOut`s (`retAligned_reachable` for the open
+    semantics, `cRetAligned_reachable` for the closed one; every rule
+    but `Step.retOut` keeps the masks, `retAligned_step`). A terminated
+    state has no memory and no masks, which is why `CallInTotal`'s
+    `halt` and `trap` project the trace with the masks of the state
+    before the last step. `C.CallInTotal` and `C.CImplementsFrom`
+    quantify over arbitrary waiting configurations, so they include
+    ones whose masks and log disagree (a log with a `retOut` and no
+    mask, where that snapshot is seen as `none` everywhere, or a spare
+    mask). Those configurations are unreachable, and a specification
+    proved for them is about states no run has.
+  - **What is no longer observable.** A contract or specification can no
+    longer read a past return's snapshot at an address that return did
+    not share; the source left those bytes arbitrary, and an
+    environment never sees private memory, so no real contract relies
+    on them. What it sees of a past snapshot is the bytes at addresses
+    that return shared. Those can still carry facts about private
+    storage (a shared fragment of a pointer to a private object has one
+    byte of its address), and a shared byte with no integer value stays
+    as unconstrained as `SnapOK` leaves it, so an image-side proof still
+    needs its correspondence for those bytes.
+  - **`AsmContract.pre`** now receives the projected history as its
+    `allowed` and `trap` do; with the raw log, a block's precondition
+    could read past private bytes its own `allowed` cannot.
 - **Volatile accesses.** Every instruction of ours that makes data
   accesses is one `.mem xchg accs` event, holding its accesses in order
   with their addresses, widths and, when determined, bytes
@@ -1430,18 +1505,28 @@ assumes of the other code in the process:
   produces it, `openLTS_abiEvents`). The guarantee is about our
   instructions' accesses on the matched part of the trace: the
   environment's operations (an `EnvOp.read` of a volatile range, say)
-  are matched with its events by `AbiMatch`, not by `AccsMatch`. **Known restriction: the ranges are addresses, not
-  objects** (the coordinator's ruling Q1:a during PR C2's planning).
-  `Main.ImageMem` pins only the revealed blocks to their link addresses,
-  so the source may place an unshared `static volatile` object at
-  another such object's linked address, and a target accessing the
-  wrong object still matches. Until #29 pins every symbol's block to its
-  link address, the guarantee for an unshared static volatile object is
-  per address, not per object. The slice refuses `volatile`, so no
-  compiled unit has one yet.
-- **Memory.** Unlisted, the environment changes only the free stack, a
-  pending call out's argument window (the stack bytes above its return
-  slot up to `Open.envBound`, at most `Open.argWindow` = 128 of them and
+  are matched with its events by `AbiMatch`, not by `AccsMatch`. The
+  ranges are addresses, and since #29 (ledger decision 49:d) they are
+  the objects' too: `ImageStart`'s memory pins the block of every
+  static object whose label the link places, revealed or not, to that
+  address (`Main.pin`, `Main.pins`), so the source cannot place an
+  unshared `static volatile` object at another such object's linked
+  address, and a target accessing the wrong object does not match. For an object of no C size (an array of unknown length that no
+  declaration completes) the range is its symbol's extent
+  (`volRangesOf`, `volsFit`), which need not be its block's size (the
+  environment's choice, `C.InitBlock.objEnv`): the per-object
+  guarantee covers the bytes of the range inside the pinned block, and
+  the bytes of the range past it are matched by address only (the
+  source may place another object there).
+  (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
+  guarantee for an unshared static volatile object was per address, not
+  per object: the coordinator's ruling Q1:a during PR C2's planning.)
+  The slice refuses `volatile`, so no compiled unit has one yet.
+- **Memory.** Unlisted, the environment changes only the free stack and a
+  pending call out's argument window outside the live recorded
+  allocations (`Open.FreeStack`, over the heap before the operations for
+  the first `Scribble` and after them for the second; the window is the
+  stack bytes above its return slot up to `Open.envBound`, at most `Open.argWindow` = 128 of them and
   never past the top of the stack: the callee owns its stack
   arguments, psABI §3.2.3, and the target, which has no signatures,
   gives every call out the same window; a function of ours that may
@@ -1477,7 +1562,12 @@ assumes of the other code in the process:
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
-  bytes; a freed allocation's bytes become private. Its observable I/O
+  bytes; freeing one removes the first record at its address, if there
+  is one, and the
+  later unlisted changes classify each of its bytes by the resulting heap,
+  the image and the current bound: private (`Open.Private`), free stack
+  (`Open.FreeStack`), or neither and so kept (a stack byte above the
+  bound, for one). Its observable I/O
   (`EnvOp.output`, `EnvOp.input`) is listed too, and touches no memory:
   the bytes the process writes to and reads from files are in the trace,
   where the source's contracts constrain them. The target does not check
@@ -1526,10 +1616,27 @@ assumes of the other code in the process:
   (docs/design/COMPILER-ARCH.md, *Open points*; PR 21's tenth review).
 - **Foreign definitions of the declarations** (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`, integration round 3): every object our units
-  declare and no unit defines is defined by a foreign object symbol at
+  declare with a size and use (`F.objs`: a symbol no unit uses is not
+  listed, and a used one contributes every unit's sized declaration of
+  it, used there or not, so `declsFit` checks each one's alignment) and
+  no unit defines is defined by a
+  foreign object symbol at
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
-  non-`.text` piece, disjoint from the other declared objects; every
+  non-`.text` piece, disjoint from the declared extents of the other
+  `F.objs` objects (an `F.objAligns`-only symbol's extent is compared
+  only by `volsFit`, below, when volatile ranges are selected); an object
+  our units declare and use only as an array of unknown length (`extern
+  int a[];` with no complete declaration, in `F.objAligns` alone) is checked
+  by `declsFit` and `objsFit` only for an address that is a multiple of
+  its declarations' alignment (`declsFit` (d)), so its block's size
+  (`C.InitBlock.objEnv`) is not tied to the symbol's extent; whenever
+  volatile ranges are selected, `volsFit`, below, also checks such a
+  symbol's extent (nonzero, a multiple of its element's size where the
+  element is a scalar, else of 1, and apart
+  from the selected volatile ranges of other labels, whether or not the object is
+  volatile; for one with a volatile part that extent is its volatile
+  range), still not the block's size; every
   declared foreign function (`F.extNames`) and every external has an
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`

@@ -461,6 +461,13 @@ theorem AllI.append {a b : Code} (ha : AllI a) (hb : AllI b) : AllI (a ++ b) := 
   (List.mem_append.mp hd).elim (ha d) (hb d)
 theorem AllI.one {w : Width} (op : Operation w) : AllI [i64 op] := fun d hd => by
   simp only [List.mem_singleton] at hd; exact ⟨_, hd⟩
+theorem AllI.sse (op : AvxOperation .W128) : AllI [Backend.X64.isse op] := fun d hd => by
+  simp only [List.mem_singleton] at hd; exact ⟨_, hd⟩
+/-- A move into or out of a vector register, when `fl`. -/
+theorem AllI.ite (fl : Bool) (op : AvxOperation .W128) : AllI (if fl then [Backend.X64.isse op] else []) := by
+  cases fl
+  · exact AllI.nil
+  · exact AllI.sse op
 theorem AllI.two {w w' : Width} (op : Operation w) (op' : Operation w') : AllI [i64 op, i64 op'] := fun d hd => by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hd; rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
 
