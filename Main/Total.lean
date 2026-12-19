@@ -93,9 +93,9 @@ theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
 the lowering refuses a unit `sourceCheck` does not accept, so a unit
 that compiles satisfies the totality premise's source predicates,
 `Intake ∧ Bounds ∧ Names` (not the tag premise), among them `Intake`, the
-premise of Theorem 2' (`NoStuckStatement`; Theorem 2', as totality, is
-proved for any schedule meeting the contract: docs/design/OPT.md,
-section 2.4).
+premise of Theorem 2' (`NoStuckStatement`; Theorem 2' is proved for any
+schedule meeting the contract, and totality for any meeting the contract
+and x86-64's `Opt.X64Keeps`: docs/design/OPT.md, section 2.4).
 docs/LVCC-COMPILE.md cites it:
 the unit a `lean-cc -c` object was compiled from passed the intake. -/
 theorem sourceCheck_of_compileObj {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : Backend.X64.Object}

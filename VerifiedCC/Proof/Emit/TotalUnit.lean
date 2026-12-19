@@ -26,9 +26,11 @@ the lowered unit's functions' headers, objects and declarations:
 * the parameter bounds and the alignments `unitChecks` asks;
 * a selected call (`MCall`) passes `callResolved`, `callDeclared` and
   `callArgsOk`;
-* the bodies' facts after the passes (`post_good`: `Opt.run_refs` and
+and, from the bodies after the passes:
+
+* the bodies' facts (`post_good`: `Opt.run_refs` and
   `Opt.run_pre`, docs/design/OPT.md, section 2.1, *Emission's facts*);
-* assembled with them (`select_good`): `namesOk'_of`, and
+* assembled with the facts above (`select_good`): `namesOk'_of`, and
   `unitChecks_of_lower` given the placeability of the model's directives
   (`Placeable.emitUnit_placeable'`, which holds of every emitted unit).
 

@@ -168,10 +168,6 @@ theorem zip_selUnits (us : List (Opts × Ast.Program)) (ls : List Lc.Unit) :
     simp [X64.Select.selUnits, rulesOf, Proof.Emit.optsOf, X64.selectFor, middles, optsAt,
       List.getElem?_eq_getElem hn]
 
-/-- `Cfg.Ok` of the middle end's output (`Linearise.ok`, kept by SSA
-construction, `Ssa.ssa_ok`). -/
-theorem middle_ok {q : Lc.Unit} (h : Lc.Ok q) : Cfg.Ok (middle q) := Proof.Ssa.ssa_ok (Linearise.ok h)
-
 theorem map_middle (lcs : List Lc.Unit) : lcs.map middle = (lcs.map linearise).map ssa := by
   simp [middle, List.map_map, Function.comp_def]
 
@@ -739,7 +735,7 @@ of the units after the passes for a lowered unit, from the lowering and
 x86-64's `Opt.X64Keeps`, `lin_checks_of_slice`); these
 owed premises are discharged for the intake by `Main.total_intake`
 (`Main/Total.lean`), for any schedule whose passes meet the contract
-(docs/design/OPT.md, section 2.4). -/
+and x86-64's `Opt.X64Keeps` (docs/design/OPT.md, section 2.4). -/
 theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → Prop} {MxOk : X64.Mx.Unit → Prop}
     {NamesOk : Opts → X64.Mx.Unit → Prop}
     (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)

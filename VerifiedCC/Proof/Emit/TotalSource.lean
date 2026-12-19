@@ -13,7 +13,7 @@ import VerifiedCC.Proof.Opt.Pass
 This file proves, of the selected unit `m = selectWith opt g` (any
 optional rules `opt`) of a unit `g` whose blocks are `BlockGood` (for
 the intake, the middle end's output of a lowered unit `q` after the
-passes of any level, `middleAt o q`: `TotalUnit.post_good`), the facts
+passes of any level, `middleAt o q`: `Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`), the facts
 behind `NamesOk'` and emission's checks `unitChecks` that read the
 bodies. `Emit.total'` takes
 those premises of the *prepared* unit `prepare m` (preparation, which
@@ -193,7 +193,11 @@ variable {p : Ast.Program} {q : Lc.Unit}
 /-- What a direct call's reference (its callee and signature) satisfies
 in a lowered unit: as `CallGood`, without the destination, which is no
 reference (selection takes the result's width from the signature,
-`selDst`, so a pass may drop a dead result's destination). -/
+`selDst`, so a pass may drop a dead result's destination): a direct call
+of a function `d` the unit declares, through a prototyped function type
+`fty` compatible with `d`'s type, at the signature of
+`Slice.callType fty args` (for a variadic `fty`, its parameters followed
+by the trailing arguments' types), with `Typed.callArity`. -/
 def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop :=
   ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
@@ -377,7 +381,7 @@ typing: `blocksGood_of_refs`. The middle end's output has it of every
 reference (`refs_middle`), and a pass adds no reference
 (`Opt.Pass.Correct.refs`, `Opt.run_refs`) and keeps `ProgCommon`
 (`Opt.run_pre`), so the units after the passes have `BlockGood` too
-(`TotalUnit.post_good`). -/
+(`Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`). -/
 
 section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
@@ -386,8 +390,9 @@ variable {p : Ast.Program}
 
 /-- **What emission's totality takes of one reference** of the code of a
 unit lowered from `p`: a symbol named is one of the unit's by its
-linkage, used by its definitions (`SymGood`); a call is direct, with a
-callee and signature as `CallKey` asks; a slot named, nothing. -/
+linkage, used by its definitions, or a string literal's object
+(`SymGood`); a call is direct, with a callee and signature as `CallKey`
+asks; a slot named, nothing. -/
 def KeyGood (p : Ast.Program) : RefKey → Prop
   | .sym r => SymGood p (C.usedSyms p) r
   | .call (some f) sig => CallKey p (C.usedSyms p) f sig
@@ -520,7 +525,7 @@ theorem blockGood_of_refs {fn : Cfg.Func} (hr : ∀ k ∈ funcRefs fn, KeyGood p
 unit is good (`KeyGood`, over `Opt.Refs`) and `ProgCommon` holds of it:
 the facts emission's totality takes of the bodies, for any unit with
 these facts, such as the units after the passes
-(`TotalUnit.post_good`). -/
+(`Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`). -/
 theorem blocksGood_of_refs {g : Cfg.Unit} (hr : ∀ k, Refs g k → KeyGood p k) (hp : ProgCommon g) :
     ∀ fn ∈ g.funcs, ∀ lb ∈ fn.blocks, BlockGood p fn.sig.ret lb.2 := by
   intro fn hfn lb hlb
@@ -656,7 +661,7 @@ theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b)
 
 /-- **The blocks of the selected unit of a unit whose blocks are
 `BlockGood`** (such as the middle end's output of a lowered unit, after
-the passes: `TotalUnit.post_good`): their instructions are `MGood`, their
+the passes: `Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`): their instructions are `MGood`, their
 terminators name the unit's symbols, and return values of their
 function's result width, for any optional rules `opt`. -/
 theorem select_good {g : Cfg.Unit} (hg : ∀ fn ∈ g.funcs, ∀ lb ∈ fn.blocks, BlockGood p fn.sig.ret lb.2)

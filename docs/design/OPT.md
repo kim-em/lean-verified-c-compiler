@@ -4,11 +4,12 @@ Status: **design for milestone 8**. PR 1a (the optimisation level,
 section 8) has landed, with the measurements of section 7, and so have PR
 1b-i (the pass framework with an empty schedule; section 2.1, *As
 implemented*), PR 1b-ii-a (the slot discipline, section 2.2, and the
-Theorem 2 chain over any schedule, section 2.1) and PR 1b-ii-b (the
+Theorem 2 chain over any schedule, section 2.1), PR 1b-ii-b (the
 model-only classification, section 2.1; `Opt.BSim` and `Opt.MxBSim`,
 sections 2.1 and 2.5; `Opt.TEq`, section 2.3; the witness plan, section
 2.1; and the compile-time cap calculator, `scripts/compile_caps.py`,
-section 5); the rest has not (section 8). It fixes
+section 5) and PR 1b-ii-c (totality over any schedule, section 2.4); the
+rest has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -596,12 +597,21 @@ references through the passes of a level. Emission's facts on the bodies
 are `Proof.Emit.BlockGood` (`Proof/Emit/TotalSource.lean`), and
 `blocksGood_of_refs` derives them for any unit from a fact of each of
 its references, `KeyGood` (a symbol named is the unit's by its linkage,
-used by its definitions; a call is direct, of a function the unit
-declares, at the signature of a prototyped call type compatible with
-the declaration's, with `Typed.callArity`; a slot, nothing), and
-`ProgCommon`'s call and return typing (`Opt.run_pre`). The facts of
+used by its definitions, or a string literal's object; a call is direct,
+of a function `d` the unit declares, through a prototyped function type
+`fty` compatible with `d`'s, at the signature of `Slice.callType fty
+args`, `fty`'s extended by the trailing arguments' types for a variadic
+`fty`, with `Typed.callArity`; a slot, nothing), and `ProgCommon`'s call
+and return typing (`Opt.run_pre`). Through selection, `select_good`
+gives, for any unit whose blocks are `BlockGood`, instructions that are
+`MGood` (their symbols the source's, a call an `MCall`), terminators
+naming the source's symbols, and returns of the function's result
+width (`retWidthOk`). `Proof/Emit/TotalUnit.lean` combines these with
+the facts the passes keep in the headers (the functions' names and
+signatures, the unit's objects and declarations, `select_middleAt`) and
+the source's `Bounds`, `Names` and the unit tag, to conclude
 `callResolved`, `callDeclared`, `maxArgs`, `callArgsOk` and `NamesOk'`
-follow from those through selection (`select_good`, for any such unit).
+(`namesOk'_of`, `unitChecks_of_lower`).
 The middle end's output has `KeyGood` of every reference
 (`refs_middle`), so the units after the passes have `BlockGood`
 (`Proof.Emit.post_good`). A call's destination is no reference, and
