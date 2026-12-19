@@ -260,26 +260,48 @@ theorem names_fun {f : FunctionDecl} (hf : f ∈ Names.keptFunctions p) : (f.sym
 theorem names_glob {g : GlobalVar} (hg : g ∈ Names.keptGlobals p) : (g.symbol, g.loc) ∈ Names.names p :=
   List.mem_append_left _ (List.mem_flatMap.2 ⟨g, hg, List.mem_cons_self⟩)
 
-/-- Every symbol of the selected unit is a name `Names` checks. -/
-theorem ref_names (hu : Lower.unit Target.x86_64_linux p = .ok q) {g : SymRef}
-    (hg : g ∈ unitRefs o (selectWith opt (middle q))) : ∃ x ∈ Names.names p, x.1 = g.name := by
-  simp only [unitRefs, List.mem_append, List.mem_map] at hg
-  rcases hg with (⟨f, hf, rfl⟩ | ⟨y, hy, rfl⟩) | ⟨d, hd, rfl⟩
-  · obtain ⟨fd, hfd, b, hb, -, -, -, -, hn⟩ := mfunc_src hu hf
-    exact ⟨_, names_fun (mem_keptFunctions hfd (.inl (by simp [hb]))), by rw [hn]; rfl⟩
-  · rw [(select_linearise q).1] at hy
-    obtain ⟨g0, hg0, hk, hy0⟩ := global_of_mem hu hy
-    exact ⟨_, names_glob (mem_keptGlobals hg0 hk), by rw [(global_ok hy0).1]; rfl⟩
-  · rw [(select_linearise q).2.1] at hd
-    obtain ⟨f, hf, -, hc, -, hn⟩ := decl_of_mem hu hd
-    exact ⟨_, names_fun (mem_keptFunctions hf (.inr hc)), by rw [hn]; rfl⟩
+/-- A kept literal of a unit the intake accepts has the frontend's name
+(`Slice.litOk`). -/
+theorem litName_of_stringsOk {p : Ast.Program} (hS : Slice.stringsOk p = true) {d : StringData}
+    (hd : d ∈ p.strings.toList) : Slice.litName d.symbol = true := by
+  have := Slice.litOk_of_stringsOk hS hd
+  simp only [Slice.litOk, Bool.and_eq_true] at this
+  exact this.1
+
+/-- A literal's name, as the intake checks it (`Slice.litName`). -/
+theorem litName_spec {s : String} (h : Slice.litName s = true) : LitName s := by
+  unfold Slice.litName at h
+  split at h
+  · next ds hs =>
+    cases ds with
+    | nil => cases h
+    | cons c cs =>
+      simp only [List.isEmpty_cons, Bool.not_false, Bool.true_and, List.all_eq_true] at h
+      exact ⟨c, cs, hs, h⟩
+  · cases h
 
 /-- **`NamesOk.plain`.** -/
-theorem plain_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
-    ∀ g ∈ unitRefs o (selectWith opt (middle q)), NameOk g.name := by
+theorem plain_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+    ∀ g ∈ unitRefs o (selectWith opt (middle q)), RefOk g := by
   intro g hg
-  obtain ⟨x, hx, he⟩ := ref_names hu hg
-  rw [← he]; exact (names_sound hn).1 x hx
+  have hy : ∀ y ∈ q.globals, (∃ g0 ∈ p.globals.toList, kept p g0 = true ∧
+      Lower.global Target.x86_64_linux p.composites g0 = .ok y) → RefOk y.name := by
+    rintro y - ⟨g0, hg0, hk, hy0⟩
+    rw [(global_ok hy0).1]
+    exact .inl ((names_sound hn).1 _ (names_glob (mem_keptGlobals hg0 hk)))
+  simp only [unitRefs, List.mem_append, List.mem_map] at hg
+  rcases hg with (⟨f, hf, rfl⟩ | ⟨y, hy', rfl⟩) | ⟨d, hd, rfl⟩
+  · obtain ⟨fd, hfd, b, hb, -, -, -, -, hn'⟩ := mfunc_src hu hf
+    rw [RefOk, hn']
+    exact .inl ((names_sound hn).1 _ (names_fun (mem_keptFunctions hfd (.inl (by simp [hb])))))
+  · rw [(select_linearise q).1] at hy'
+    rcases global_of_mem hu hy' with h | ⟨d, hd, rfl⟩
+    · exact hy y hy' h
+    · exact .inr ⟨rfl, litName_spec (litName_of_stringsOk hS hd)⟩
+  · rw [(select_linearise q).2.1] at hd
+    obtain ⟨f, hf, -, hc, -, hn'⟩ := decl_of_mem hu hd
+    rw [RefOk, hn']
+    exact .inl ((names_sound hn).1 _ (names_fun (mem_keptFunctions hf (.inr hc))))
 
 theorem funcs_names {T : Target} : ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOf T p l fs →
     fs.map (·.name.name) = (l.filter (·.body.isSome)).map (·.symbol)
@@ -297,46 +319,66 @@ theorem globals_names {T : Target} {cs : Array Composite} : ∀ {l : List Global
     simp only [List.map_cons, (global_ok h).1, globals_names hr]
     rfl
 
-/-- Distinct names (without `.`) have distinct labels. -/
-theorem symLabel_inj {a b : SymRef} (ha : '.' ∉ a.name.toList) (hb : '.' ∉ b.name.toList)
+/-- Distinct symbols (`RefOk`) have distinct labels: an external
+symbol's has no `.`, an internal one's is the tag, `.` and its name. -/
+theorem symLabel_inj {a b : SymRef} (ha : RefOk a) (hb : RefOk b)
     (h : symLabel o a = symLabel o b) : a.name = b.name := by
+  have ext : ∀ {x : SymRef}, RefOk x → x.internal = false → '.' ∉ x.name.toList := by
+    rintro x (hx | ⟨hx, -⟩) hxi
+    · exact hx.2.2.2.2
+    · rw [hx] at hxi; cases hxi
   have h' := congrArg String.toList h
   rw [symLabel_toList, symLabel_toList] at h'
   apply String.toList_inj.mp
   split at h' <;> split at h'
   · have := List.append_cancel_left h'
     exact (List.cons.inj this).2
-  · exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) hb
-  · exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) ha
+  · exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) (ext hb (eq_false_of_ne_true ‹_›))
+  · exact absurd (h'.symm ▸ List.mem_append_right _ List.mem_cons_self) (ext ha (eq_false_of_ne_true ‹_›))
   · exact h'
 
 /-- **`NamesOk.distinct`.** -/
-theorem distinct_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+theorem distinct_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     (((selectWith opt (middle q)).funcs.map (·.name) ++ (selectWith opt (middle q)).globals.map (·.name)).map
       (symLabel o)).Nodup := by
   have hfn : ((selectWith opt (middle q)).funcs.map (·.name)).map (·.name) =
       (p.functions.toList.filter (·.body.isSome)).map (·.symbol) := by
     rw [(select_linearise q).2.2, List.map_map, List.map_map]
     exact funcs_names (unit_funcs hu)
+  obtain ⟨gs, hpw, hgs⟩ := unit_globals hu
   have hgn : ((selectWith opt (middle q)).globals.map (·.name)).map (·.name) =
-      (p.globals.toList.filter (kept p)).map (·.symbol) := by
-    rw [(select_linearise q).1, List.map_map]
-    exact globals_names (unit_globals hu)
+      (p.globals.toList.filter (kept p)).map (·.symbol) ++ p.strings.toList.map (·.symbol) := by
+    rw [(select_linearise q).1, hgs]
+    simp only [List.map_append, List.map_map, Function.comp_def]
+    rw [show gs.map (fun x => x.name.name) = _ from globals_names hpw]
+    rfl
   have hA : (((selectWith opt (middle q)).funcs.map (·.name) ++ (selectWith opt (middle q)).globals.map (·.name)).map
       (·.name)).Nodup := by
     rw [List.map_append, hfn, hgn]
     have hs : ((p.globals.toList.filter (kept p)).map (·.symbol) ++
         (p.functions.toList.filter (·.body.isSome)).map (·.symbol)).Sublist (Names.allSyms p) :=
       List.Sublist.append (List.filter_sublist.map _) (List.filter_sublist.map _)
-    exact List.perm_append_comm.nodup_iff.1 ((names_sound hn).2.sublist hs)
-  have hdot : ∀ g ∈ (selectWith opt (middle q)).funcs.map (·.name) ++ (selectWith opt (middle q)).globals.map (·.name),
-      '.' ∉ g.name.toList := by
+    have h0 := List.perm_append_comm.nodup_iff.1 ((names_sound hn).2.sublist hs)
+    have hl := Proof.Lower.strNames_nodup hS
+    have hdis : ∀ x ∈ (p.functions.toList.filter (·.body.isSome)).map (·.symbol) ++
+        (p.globals.toList.filter (kept p)).map (·.symbol), x ∉ p.strings.toList.map (·.symbol) := by
+      intro x hx hx'
+      obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hx'
+      rcases List.mem_append.1 hx with hx | hx
+      · obtain ⟨f, hf, he⟩ := List.mem_map.1 hx
+        exact Proof.Lower.str_ne_fun hS hd (List.mem_filter.1 hf).1 he
+      · obtain ⟨g, hg, he⟩ := List.mem_map.1 hx
+        exact Proof.Lower.str_ne_global hS hd (List.mem_filter.1 hg).1 he
+    rw [← List.append_assoc]
+    exact List.nodup_append.2 ⟨h0, hl, fun x hx y hy e => hdis x hx (e ▸ hy)⟩
+  have hok : ∀ g ∈ (selectWith opt (middle q)).funcs.map (·.name) ++ (selectWith opt (middle q)).globals.map (·.name),
+      RefOk g := by
     intro g hg
     have : g ∈ unitRefs o (selectWith opt (middle q)) := by
       unfold unitRefs; exact List.mem_append_left _ hg
-    exact (plain_of hn hu g this).2.2.2.2
+    exact plain_of hn hS hu g this
   rw [List.Nodup, List.pairwise_map] at hA ⊢
-  exact hA.imp_of_mem fun ha hb hne heq => hne (symLabel_inj (hdot _ ha) (hdot _ hb) heq)
+  exact hA.imp_of_mem fun ha hb hne heq => hne (symLabel_inj (hok _ ha) (hok _ hb) heq)
 
 /-! #### Objects -/
 
@@ -402,13 +444,21 @@ theorem itemLen_size : ∀ d : DataItem, DataItem.size d = Bounds.itemLen d
   | .zeros _ | .int _ _ | .float32 _ | .float64 _ | .float80 _ | .float128 _ | .addr _ _ | .labelAddr _ _ => rfl
 
 /-- The objects of the selected unit that it defines: lowered from object
-definitions of the source, with their initialisers. -/
+definitions of the source, with their initialisers, or a string literal's
+(`Lower.strGlobal`), with its code units. -/
 theorem mglobal_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {y : Lc.Global}
     (hy : y ∈ (selectWith opt (middle q)).globals) {items : Array DataItem} (hi : y.init = some items) :
-    ∃ g ∈ p.globals.toList, kept p g = true ∧ Lower.global Target.x86_64_linux p.composites g = .ok y ∧
-      g.status ≠ .declaration ∧ items = (g.init.map (·.flat)).getD #[.zeros y.size] := by
+    (∃ g ∈ p.globals.toList, kept p g = true ∧ Lower.global Target.x86_64_linux p.composites g = .ok y ∧
+      g.status ≠ .declaration ∧ items = (g.init.map (·.flat)).getD #[.zeros y.size]) ∨
+    ∃ d ∈ p.strings.toList, y = Lower.strGlobal Target.x86_64_linux d ∧
+      items = d.units.map (DataItem.int (C.unitSize Target.x86_64_linux d.elem) ·) := by
   rw [(select_linearise q).1] at hy
-  obtain ⟨g, hg, hk, hgy⟩ := global_of_mem hu hy
+  rcases global_of_mem hu hy with ⟨g, hg, hk, hgy⟩ | ⟨d, hd, rfl⟩
+  rotate_left
+  · refine .inr ⟨d, hd, rfl, ?_⟩
+    simp only [Lower.strGlobal, Option.some.injEq] at hi
+    exact hi.symm
+  refine .inl ?_
   have he := global_init hgy
   rw [hi] at he
   split at he
@@ -417,13 +467,54 @@ theorem mglobal_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {y : Lc.Glob
     refine ⟨g, hg, hk, hgy, fun h => by rw [h] at hd; exact absurd rfl hd, ?_⟩
     cases he; rfl
 
+/-- The alignment of an integer type of the target is a power of two of
+at most `2 ^ 16` bytes. -/
+theorem intAlign_pow (k : IntKind) : ∃ e, (Target.x86_64_linux.intLayout k).align = 2 ^ e ∧ e ≤ 16 := by
+  cases k <;> simp only [Target.x86_64_linux] <;> (repeat' split) <;>
+    first | exact ⟨0, rfl, by decide⟩ | exact ⟨1, rfl, by decide⟩ | exact ⟨2, rfl, by decide⟩ | exact ⟨3, rfl, by decide⟩ | exact ⟨4, rfl, by decide⟩
+
+/-- A string literal's object (`Lower.strGlobal`) is within `NamesOk.align`:
+its alignment is its element type's, and it has fewer than `2 ^ 32` code
+units of at most 4 bytes (`Slice.stringsOk`). -/
+theorem lit_align (hS : Slice.stringsOk p = true) {d : StringData} (hd : d ∈ p.strings.toList) :
+    (∃ k, (Lower.strGlobal Target.x86_64_linux d).align = 2 ^ k ∧ k ≤ 16) ∧
+      (Lower.strGlobal Target.x86_64_linux d).size < 2 ^ 63 ∧
+      ((d.units.map (DataItem.int (C.unitSize Target.x86_64_linux d.elem) ·)).toList.map DataItem.size).sum
+        < 2 ^ 63 := by
+  have hn : d.units.size < 2 ^ 32 := by
+    have := Slice.litOk_of_stringsOk hS hd
+    simp only [Slice.litOk, Bool.and_eq_true, decide_eq_true_eq] at this; exact this.2
+  obtain ⟨i, hi⟩ := List.getElem?_of_mem hd
+  have hk := Slice.strOk_of_stringsOk hS hi
+  simp only [Slice.strOk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hk
+  have hw : C.unitSize Target.x86_64_linux d.elem ≤ 4 := by
+    unfold C.unitSize; rcases hk.1.2 with (h | h) | h <;> omega
+  have hsum : ((d.units.map (DataItem.int (C.unitSize Target.x86_64_linux d.elem) ·)).toList.map DataItem.size).sum
+      = d.units.size * C.unitSize Target.x86_64_linux d.elem := by
+    rw [Array.toList_map, List.map_map]
+    simp only [Function.comp_def, DataItem.size]
+    have key : ∀ (l : List Nat) (w : Nat), (l.map fun _ => w).sum = l.length * w := by
+      intro l w; induction l with
+      | nil => simp
+      | cons _ _ ih => simp [ih, Nat.succ_mul, Nat.add_comm]
+    rw [key, Array.length_toList]
+  refine ⟨intAlign_pow d.elem, ?_, ?_⟩
+  · show d.units.size * C.unitSize Target.x86_64_linux d.elem < 2 ^ 63
+    have := Nat.mul_le_mul_left d.units.size hw
+    omega
+  · rw [hsum]
+    have := Nat.mul_le_mul_left d.units.size hw
+    omega
+
 /-- **`NamesOk.align`.** -/
 theorem align_of (hs : Slice.InSlice p) (hb : Bounds p) (ht : Typed p)
     (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     ∀ g ∈ (selectWith opt (middle q)).globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧
       g.size < 2 ^ 63 ∧ (items.toList.map DataItem.size).sum < 2 ^ 63 := by
   intro y hy items hi
-  obtain ⟨g, hg, hk, hgy, hd, hit⟩ := mglobal_src hu hy hi
+  rcases mglobal_src hu hy hi with ⟨g, hg, hk, hgy, hd, hit⟩ | ⟨d, hd, rfl, rfl⟩
+  rotate_left
+  · exact lit_align hs.strings hd
   obtain ⟨-, hsz, hal, -⟩ := global_ok hgy
   have hpow := bounds_aligns hb
   simp only [Bounds.alignPow2, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpow
@@ -448,7 +539,9 @@ theorem dataNames_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok
     ∀ g ∈ (selectWith opt (middle q)).globals, ∀ items, g.init = some items → ∀ s off,
       DataItem.addr s off ∈ items.toList → NameOk s := by
   intro y hy items hi s off hs
-  obtain ⟨g, hg, hk, -, hd, hit⟩ := mglobal_src hu hy hi
+  rcases mglobal_src hu hy hi with ⟨g, hg, hk, -, hd, hit⟩ | ⟨d, -, -, rfl⟩
+  rotate_left
+  · simp at hs
   rw [hit] at hs
   cases hgi : g.init with
   | none => rw [hgi] at hs; simp at hs
@@ -489,7 +582,13 @@ else its function, defined or a used declaration (of a signature, by
 `Typed.usedDeclsOk`). -/
 theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     ∀ g, SymGood p (C.usedSyms p) g → g ∈ unitRefs o (selectWith opt (middle q)) := by
-  rintro _ ⟨s, ln, rfl, hl, hs⟩
+  rintro _ (⟨s, ln, rfl, hl, hs⟩ | ⟨d, hd, rfl⟩)
+  rotate_left
+  · obtain ⟨gs, -, hgs⟩ := unit_globals hu
+    unfold unitRefs
+    refine List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨Lower.strGlobal Target.x86_64_linux d, ?_, rfl⟩))
+    rw [(select_linearise q).1, hgs]
+    exact List.mem_append_right _ (List.mem_map.2 ⟨d, hd, rfl⟩)
   unfold C.declLinkage at hl
   unfold unitRefs
   cases hfg : p.globals.toList.find? (·.symbol == s) with
@@ -600,7 +699,12 @@ theorem globalAlignOk_of (hq : lower p = .ok q) : ∀ g ∈ (selectWith opt (mid
   obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
   intro y hy
   rw [(select_linearise q).1] at hy
-  obtain ⟨g, hg, -, hgy⟩ := global_of_mem hu hy
+  rcases global_of_mem hu hy with ⟨g, hg, -, hgy⟩ | ⟨d, -, rfl⟩
+  rotate_left
+  · obtain ⟨e, he, -⟩ := intAlign_pow d.elem
+    simp only [globalAlignOk, Lower.strGlobal, he, Nat.log2_two_pow, beq_self_eq_true, Bool.and_true,
+      Bool.or_eq_true, decide_eq_true_eq]
+    exact .inr (Nat.two_pow_pos e)
   have hpow := bounds_aligns hb
   simp only [Bounds.alignPow2, List.all_eq_true, Bool.and_eq_true] at hpow
   have := hpow g hg
@@ -745,8 +849,8 @@ theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (
   obtain ⟨hs, hb, hn, hty, hu⟩ := src_of_lower hq
   exact {
     tag := ht
-    plain := fun g hg => plain_of hn hu g hg
-    distinct := distinct_of hn hu
+    plain := fun g hg => plain_of hn hs.strings hu g hg
+    distinct := distinct_of hn hs.strings hu
     align := align_of hs hb hty hu
     refs := fun f hf lb hlb =>
       have h := select_good hq hf lb hlb

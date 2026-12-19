@@ -525,12 +525,14 @@ frontend keeps such a body as a shared-name entry
 (`sharedFunctions`), and pruning keeps it with the symbol's entry, so
 the unit stays well typed; main's frontend discarded it. These of its
 dependencies are then kept and refused when outside the slice, although
-no expression uses the other name: a string literal in it
-(`slice.string`; IntakeTests `sharedStrSrc`, `prune_shared_names`), a
-system-header `static` function it alone calls (that function's own
-refusal, `slice.type` for a `double` one), and a system-header
-`static` object it alone reads (`slice.type` for a `double` one).
-These refusals are new: main admitted the three. Lifting them means
+no expression uses the other name: a system-header `static` function
+it alone calls (that function's own refusal, `slice.type` for a
+`double` one), and a system-header `static` object it alone reads
+(`slice.type` for a `double` one). These refusals are new: main
+admitted both. (A string literal in such a body, IntakeTests
+`sharedStrSrc` and `prune_shared_names`, was refused the same way
+until literal expressions joined the slice; it is now kept and
+compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 

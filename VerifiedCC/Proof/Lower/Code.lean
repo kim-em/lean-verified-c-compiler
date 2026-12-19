@@ -341,6 +341,10 @@ inductive LowLAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Expr .pt
   | local {fl x ty c l n s} : X.slotOf x = some s → LowLAt X fl (.mk (.var (.local x)) ty c l) n [] (.slot s) n
   | global {fl g ty c l n ln} : C.declLinkage X.P g = some ln →
       LowLAt X fl (.mk (.var (.global g)) ty c l) n [] (.sym (refOf g ln)) n
+  /-- A string literal of the unit: its read-only global (`Red.stringLit`,
+  `Lower.strGlobal`). -/
+  | str {fl s ty c l n} : (C.declLinkage X.P s).isNone = true → X.P.strings.any (·.symbol == s) = true →
+      LowLAt X fl (.mk (.stringLit s) ty c l) n [] (.sym ⟨s, true⟩) n
   | deref {fl e ty c l n code p n₁ sb} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
       LowLAt X fl (.mk (.deref e sb) ty c l) n code p n₁
   /-- A member: its object's address, then `ptrAdd` by the member's
