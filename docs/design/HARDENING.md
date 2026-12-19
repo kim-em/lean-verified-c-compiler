@@ -1082,8 +1082,9 @@ sketched:
   relative source arguments from two working directories (the note
   records the directory). It extends the existing comparisons of
   section 2; the `driver` area's assembly comparison of one absolute
-  source from two working directories (tests/run.sh:3252) is the one
-  R1 overlaps, and R1 moves it into `repro` rather than repeating it,
+  source from two working directories (tests/run.sh:3252, whose
+  discarded compile statuses #766 fixes) is the one R1 overlaps, and R1
+  moves it into `repro` rather than repeating it,
   its own working-directory checks covering the objects, records,
   archives and executables and the environment include paths.
 - **R2a onwards: mapped paths.** *Design pending: fixed in its own
