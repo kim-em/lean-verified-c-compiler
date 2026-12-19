@@ -1434,10 +1434,14 @@ accs` event is matched to a block of the source's events, in order:
 So, on the matched part of a trace, every access a unit's instruction
 makes to the bytes of the volatile ranges performs a source volatile
 access, in order, and none is missing; an unmatched one ends the matched
-part. The ranges are addresses: until #29 pins each symbol's block to its
-link address, the source may place an unshared static volatile object at
-another's linked address, so the guarantee is per address, not per
-object (docs/TRUST.md, *Volatile accesses*). For an automatic volatile
+part. The ranges are addresses; since #29 the initial states pin each
+static object whose label the link places to that address, revealed
+or not (`Main.pins`), so the source cannot place an unshared static volatile
+object at another's linked address, and the guarantee is per object
+over the bytes of its range inside its pinned block (for an object of
+no C size the range is the symbol's extent, which need not be the
+block's size, and the bytes past the block are matched by address
+only; docs/TRUST.md, *Volatile accesses*). For an automatic volatile
 object, and a volatile access to an object outside the ranges, every
 source access is matched in order, and the target may make others.
 (While the environment has control, its reads and writes of those
@@ -1485,8 +1489,11 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   volatile, `*(volatile int *)&x` for a plain global `int x` say (C17
   6.3.2.3p2 allows adding the qualifier; under this project's profile
   the access is volatile): `x` has no range, so its accesses are matched
-  in order, and an extra one is not excluded. The ranges are addresses
-  until #29 (*Matching*). A volatile member of a structure or union is
+  in order, and an extra one is not excluded. The ranges are addresses,
+  which the pins of #29 tie to the objects on the bytes where a selected
+  range and its object's pinned block overlap (*Matching*): a source
+  access there must match, and a target access outside every selected
+  range is not excluded. A volatile member of a structure or union is
   outside the model, and so is a volatile access the target makes as
   several accesses (GCC splits a `volatile __int128` into two 8-byte
   moves): `AccsMatch.vol` takes one access of the value's width.
