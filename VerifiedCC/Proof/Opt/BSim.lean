@@ -19,8 +19,10 @@ docs/design/OPT.md, sections 2.1, 2.3 and 2.5.
   entered by its event, `Cfg.Step.envBad`; generically a failing step can
   emit one too, though `Cfg.Step.callInUB`'s, from a waiting state, is
   always marked by `ModelOnly gs`, so never an escape there). A target's undefined behaviour may also be
-  matched exactly, by the source silently reaching undefined behaviour
-  of any kind (`Sem.SilentBad`): that is no escape. `Opt.BSim.refines`
+  matched by `Sem.SilentBad`: exactly, by the source silently reaching
+  undefined behaviour of any kind, which is no escape, or by a source
+  execution silently reaching an environment-violation state, an escape
+  at that trace. `Opt.BSim.refines`
   gives `Opt.Refines MO` from every related pair, and so `Sem.Refines`
   (`Opt.Refines.refines`).
 * `Opt.MxBSim T S`: the simulation of an `Mx` pass (F4): no escape at
@@ -57,7 +59,8 @@ structure BSim (MO : σ → Prop) (T : LTS τ ε) (S : LTS σ ε) where
   silently fails genuinely. -/
   final : ∀ {i t s}, R i t s → T.final t → BadAfter S MO s [] ∨ ∃ s', Star S s [] s' ∧ S.final s'
   /-- The target reaches undefined behaviour only if the source silently
-  does (an exact match), or silently breaks the environment's contract. -/
+  does (an exact match), or a source execution silently reaches an
+  environment-violation state. -/
   ub : ∀ {i t s}, R i t s → T.ub t → SilentBad S s
   /-- A target environment violation needs a genuine source failure. -/
   envBad : ∀ {i t s}, R i t s → T.envBad t → BadAfter S MO s []
