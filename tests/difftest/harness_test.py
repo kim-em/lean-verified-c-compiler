@@ -638,7 +638,7 @@ def run(d):
     os.makedirs(cdf, exist_ok=True)
     with open(os.path.join(cdf, "meta.json"), "w") as f:
         json.dump({"config": cfgf.to_json(), "result": {"class": "cut-compile-fail"}}, f)
-    t("reducer: a +fnptr case under the lexical check is unreducible, and under the real check reducible",
+    t("reducer: a +fnptr case under the lexical check is unreducible (make_checker refuses it), and configuring a real check lifts the restriction",
       difftest.membership(wfile("fnunproto.c", "static int g(int a, int b) { return a + b; }\n"
                                 "int main(void) { int (*p)() = g; return p(1, 2) - 3; }\n"), cfgf)[0] == "in"
       and cfgf.lexical_unreducible() is not None

@@ -507,7 +507,10 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .comma a b, fl => expr X a fl && expr X b fl &&
       (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
   -- Or of a function designator (`&f`, `&*fp`; C17 6.5.3.2p3, fn-ptr
-  -- F3b-i), to a pointer to its type, as its decay is.
+  -- F3b-i), to a pointer to a function of its slice type, as its decay
+  -- is. Neither arm checks the exact C type (the first takes any pointer
+  -- result; `Slice.Ty` forgets pointee qualifiers): the frontend's typing
+  -- (`WellTyped`) does.
   | .addrOf e, fl => lvalue X e fl &&
       (qIsPtr ty || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty))
   | .assign l r, fl => lvalue X l fl && isScalar l && expr X r fl && tyOf r == tyOf l && QualType.slice? ty == tyOf l

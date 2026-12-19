@@ -1280,7 +1280,9 @@ and `Bounds` caps every call's type at six parameters
   conversion between two function pointer types (6.3.2.3p8,
   `Slice.ptrToPtrConv`; a call through the result at a type incompatible
   with the function's is undefined, 6.5.2.2p9, as `C.CallStep` has it);
-  and `&f` and `&*fp`, the value the designator's decay has (6.5.3.2p3):
+  and `&f`, a pointer to the function `f` designates, the value its
+  decay has (6.5.3.2p3, 6.3.2.1p4), and `&*fp`, which is `fp` (6.5.3.2p3:
+  `&` and `*` cancel, so `&*z` of a null `z` is `z`):
   `Slice.checkNode` and `Typed.node'` check its slice type (`Slice.Ty`,
   which forgets the qualifiers of pointees) against the decay's, and the
   frontend's typing (`WellTyped`) its C type.
@@ -1291,9 +1293,13 @@ such a type is declared, defined and called directly as before), and a
 member holding a pointer to such a function type (`slice.type`, `slice.member`): fn-ptr F3b-ii,
 which keeps out the units whose twin structure types a call through a
 converted pointer could confuse (decision-72 case 2, `slice.fnptr-twin`).
-For good, a conversion between a function pointer and an object pointer
-or `void *` (`slice.conv`: no C17 conversion, 6.3.2.3p8), and so a
-`__builtin_memcpy` operand converted from one (`Slice.checkMemcpyPtr`).
+In the strict C17 slice, a conversion between a function pointer and an
+object pointer or `void *` (`slice.conv`: no C17 conversion, 6.3.2.3p1,
+p8, but J.5.7's common extension, which GCC and POSIX give; the tracker
+routes it to gnu-ext, and PLAN.md's milestone 14 needs `(void *)fn` for
+Lean's emitted C, a later slice's), and so a `__builtin_memcpy` operand
+converted from one (`Slice.checkMemcpyPtr`, whose message suggests
+`&fp`).
 The null pointer constant `(void *)0` compared with a function pointer,
 in either order, or cast to one (`p == (void *)0`, `(void *)0 == p`, so
 `p == NULL` with glibc's `NULL`, and `(F)(void *)0`; C17 6.3.2.3p3) waits

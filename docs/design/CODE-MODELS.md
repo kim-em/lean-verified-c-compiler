@@ -147,15 +147,17 @@ the function. The check refuses it, as it refuses every symbolic
 relocation of our pieces, because the address it resolves to lies
 outside the image. That refusal is the checker's, not the linker's,
 and it waits for the PIC slice with the GOT. Measured since fn-ptr F3a,
-in a PIE and with `-no-pie` alike: when no unit also calls the function
-directly, the image has no definition of it usable by the model, and
-the model's link fails (`LinkError.undefinedRef`); when one does, the
-check refuses the dynamic relocation the loader applies to our word
-(tests/run.sh, `fa-dso-data.c` and `fa-dso-mixed.c`). In a `-no-pie`
-link where a body also takes the address PC-relatively, `ld` makes a
-canonical PLT entry and resolves the word to it at link time, with no
-dynamic relocation: the check accepts it, and the two addresses compare
-equal (`fa-dso-canon.c`). So it is the link's outcome that decides, not
+in a PIE and with `-no-pie` alike, it is what the link makes of the
+function that decides. When the link gives it no address in the image,
+the model's link has no definition of it usable by the model, and fails
+(`LinkError.undefinedRef`; `fa-dso-data.c`, the word alone). When the
+loader writes the word, a dynamic relocation (as when a direct call
+gave the function a PLT entry, `fa-dso-mixed.c`), the check refuses
+that relocation. When a `-no-pie` link gives the function a canonical
+PLT entry and resolves the word to it at link time, with no dynamic
+relocation (a body also taking its address PC-relatively,
+`fa-dso-canon.c`), the check accepts it, and the two addresses compare
+equal (tests/run.sh). So it is the link's outcome that decides, not
 the unit's form.
 
 An address word naming a shared library's **object**
@@ -1702,12 +1704,15 @@ exception or keeps the old interception rule alive.
   retained relocations do not show.
 * **Function pointers passed into the library.** The intake admits
   function-pointer parameters (fn-ptr F3b-i), so a non-PIE C consumer
-  can pass `f` to an export that calls it. GCC and GNU ld pass the executable's canonical
-  PLT address. `Mem.IntToFunPtr` looks for an exact function-block
+  can pass `f` to an export that calls it. A consumer compiled as
+  non-PIC code and linked non-PIE (`-fno-pie -no-pie`) passes the
+  executable's canonical PLT address (GCC and GNU ld); a `-fPIC
+  -no-pie` one goes through the GOT and passes the address `dlsym`
+  returns, as in D1, and is not this case. `Mem.IntToFunPtr` looks for an exact function-block
   address, so it does not recover our `f` from that pointer. Calling it
   enters the PLT stub, environment code, which jumps to `f` keeping our
   return address: the tail-jump case, outside the guarantee by its
-  premise. Since fn-ptr F3b-i the slice has function-pointer parameters,
+  premise, when the consumer passes the canonical PLT address. Since fn-ptr F3b-i the slice has function-pointer parameters,
   so the case arises through one, as it already did through a function
   pointer the consumer stores in an object the library shares. The
   library defines `f`, but the pointer is the stub's address, not `f`'s

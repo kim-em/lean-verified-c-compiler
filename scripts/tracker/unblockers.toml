@@ -438,18 +438,6 @@ match = "is outside the slice until lean-c-frontend#327"
 unblocker = "fn-ptr"
 alone = true
 
-# A conversion between a pointer to a function and an object pointer or
-# 'void *', a __builtin_memcpy operand too: no C17 conversion (6.3.2.3p1,
-# p7, p8), a GNU/POSIX extension, refused for good; ahead of void-ptr's
-# rules. (A function pointer the frontend converts to 'void *' for a
-# comparison with '(void *)0' written first gets this message too, its
-# operand being no null pointer constant, until lean-c-frontend#327.)
-[[rule]]
-code = "slice.conv"
-match = "\\(no C17 conversion, 6\\.3\\.2\\.3p"
-unblocker = "gnu-ext"
-alone = true
-
 # A conversion between two pointers to function types, defined by C17
 # (6.3.2.3p8), one of whose function types is outside the slice: that
 # type's (fn-ptr's: F3b-ii, a variadic one; the type rules add another
@@ -476,6 +464,7 @@ alone = true
 code = "slice.type"
 match = "points to a function type without a prototype"
 unblocker = "functions"
+alone = true
 
 [[rule]]
 code = "slice.type"
@@ -488,6 +477,20 @@ unblocker = "fn-ptr"
 code = "slice.expr"
 match = "arithmetic on a pointer to a function \\(a GNU extension\\)"
 unblocker = "gnu-ext"
+
+# A conversion between a pointer to a function and one to an object or
+# to void, other than of '(void *)0', and a __builtin_memcpy operand so
+# converted: no C17 conversion, but J.5.7's common extension (GCC's and
+# POSIX's dlsym), so gnu-ext's alone (F3b does not lift it), ahead of
+# the generic pointer-conversion rule. (A function pointer the frontend
+# converts to 'void *' for a comparison with '(void *)0' written first
+# gets this message too, its operand being no null pointer constant,
+# until lean-c-frontend#327's pin bump: an accepted residue.)
+[[rule]]
+code = "slice.conv"
+match = "a common extension, J\\.5\\.7"
+unblocker = "gnu-ext"
+alone = true
 
 # The conversions between integers and pointers to functions name fn-ptr
 # F5 ("... outside the slice until fn-ptr F5"), ahead of the generic
@@ -557,9 +560,13 @@ type = "\\b_Atomic\\b"
 unblocker = "atomics"
 also = true
 
+# Not where the function type is the slice's and something else about
+# the pointer (a qualifier, an alignment, an array of arrays) is refused
+# (Slice.fnPtrTyMsg): that has its own unblocker.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
+match = "^(?!.*though its function type is the slice's)"
 unblocker = "fn-ptr"
 also = true
 

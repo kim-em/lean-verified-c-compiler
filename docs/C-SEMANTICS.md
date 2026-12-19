@@ -12058,7 +12058,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 | [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given: restriction 4, no block, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub` |
-| [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.rebuilt_unexposed`, `overwrite_not_whole`, `anon_call_wrong` |
+| [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*,
 *Lifted by #440 PR 3*; now admitted: tests/intake/accept/ptr-bytes.c,
@@ -12672,10 +12672,14 @@ defines the call (6.2.6.1p4, 7.24.2.1p2, 6.5.2.2p9), but here `p` has
 empty provenance and the call goes `wrong` (`Step.callUB`). This mirrors
 the object-pointer case above; TS 6010's provenance is that of objects,
 so for functions it is a departure from C17. Reading any byte of `p`
-first exposes `f` (`Mem.ExposeFrags`), and the call is then defined. fn-ptr
+as a value first (a character read, `((unsigned char *)&p)[0]` through
+a held pointer) exposes `f` (`Mem.ExposeFrags`), and the call is then
+defined; copying one with `__builtin_memcpy` keeps the fragment and
+exposes nothing. (Bytes of which one is indeterminate load as `mixed`
+instead, `Mem.Decode.fnIndet`.) fn-ptr
 F5, which owns the conversions between integers and function pointers,
 decides the exposure rule `Mem.IntToFunPtr` applies (#754);
-`SemTestsFnPtr.rebuilt_unexposed` and `overwrite_not_whole` pin today's
+`SemTestsFnPtr.witness_load` (the witness's bytes, in a memory whose `f` is unexposed, load as `.addr` of `f`'s address), `witness_call` (the call `p(43)` then goes `wrong`), `rebuilt_unexposed` and `overwrite_not_whole` pin today's
 empty provenance.
 
 **Lifted by #440 PR 3b.** `slice.conv` refused the conversions between
@@ -13249,7 +13253,7 @@ profile refusal):
   refusing every access to a function pointer object's bytes; fn-ptr F5,
   which owns the conversions between integers and function pointers,
   decides the exposure rule and lifts it (#754).
-  `SemTestsFnPtr.rebuilt_unexposed` and `overwrite_not_whole` pin it.
+  `SemTestsFnPtr.witness_load` (the witness's bytes, in a memory whose `f` is unexposed, load as `.addr` of `f`'s address), `witness_call` (the call `p(43)` then goes `wrong`), `rebuilt_unexposed` and `overwrite_not_whole` pin it.
 
 * *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
   The frontend elaborates `__builtin_expect(e, c)` to `e` converted to
@@ -14384,7 +14388,7 @@ refusal.
   S`, a call through a cast to a pointer to a function taking a
   block-scope `struct S` with the same tag and members is undefined,
   where a definition in another translation unit may be compatible with
-  both (6.2.7p1). *Less defined than C17 (6.2.7p1, 6.3.2.3p8, 6.5.2.2p9): kept out by* `slice.function` for the `int f();` case (tests/intake/reject/unproto.c), and for the call through a cast by the intake's direct-call check (`slice.expr`; tests/intake/reject/fncast-blockstruct.c, passing a block-scope `struct S` object's address through the cast).
+  both (6.2.7p1). *Less defined than C17 (6.2.7p1, 6.3.2.3p8, 6.5.2.2p9): kept out by* `slice.function` for the `int f();` case (tests/intake/reject/unproto.c), and for the call through a cast by the called pointer's type (`slice.type`, since fn-ptr F3a: its parameter holds a pointer to a structure, outside the slice until fn-ptr F3b-ii, which must keep this call out by its own refusal (`slice.fnptr-twin`); tests/intake/reject/fncast-blockstruct.c, passing a block-scope `struct S` object's address through the cast).
 * Initialisation does not give a subobject its object's qualifiers: in
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
   the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`

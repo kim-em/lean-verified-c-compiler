@@ -60,8 +60,8 @@ theorem checkNode_of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
 
 /-- A conversion the slice admits is not an integer conversion kind of a
 pointer. -/
-theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType} {nl : Bool}
-    (h : (Slice.checkConv loc k e.ty ty false nl).rejections.isEmpty = true) : convOk k e = true := by
+theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType} {n : Bool}
+    (h : (Slice.checkConv loc k e.ty ty (nullSrc := n)).rejections.isEmpty = true) : convOk k e = true := by
   have key : (k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) →
       convOk k e = true := fun hk => by
     obtain ⟨⟨k', hk'⟩, -⟩ := intToInt_parts (intConv_ok hk h)

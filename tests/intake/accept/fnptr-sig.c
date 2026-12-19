@@ -2,8 +2,9 @@
    to functions as parameters and results (C17 6.7.6.3), also nested in a
    function type (`sel`, called through a pointer too, and `hof`), as
    structure and union members, static and local, and arrays of them
-   (6.7.2.1), `&f` and `&*fp` (6.5.3.2p3, the same pointer as the decay's,
-   6.5.9p6; `&*z` of a null `z` is `z`), and conversions between two pointer
+   (6.7.2.1), `&f` (6.5.3.2p3: a pointer to `f`, equal to its decay,
+   6.5.9p6) and `&*fp` (6.5.3.2p3: the operators cancel, so it is `fp`;
+   `&*z` of a null `z` is `z`), and conversions between two pointer
    to function types and back (6.3.2.3p8: the result compares equal to
    the original pointer, and a call through it at the function's own type
    is defined). */

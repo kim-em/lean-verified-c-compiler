@@ -590,8 +590,10 @@ refused with every other use of a function pointer type (`slice.type`);
 F3a gives it its own guard and message: `__builtin_memcpy(b, fp, 8)`, a
 function pointer converted to `void *` or `const void *` as an operand
 (`Slice.checkMemcpyPtr`, `slice.conv`). That conversion is no C17
-conversion (6.3.2.3p8), so it stays refused, as every conversion
-between a function pointer and an object pointer is (`fnptr-memcpy.c`;
+conversion (6.3.2.3p1, p8; J.5.7 lists it as a common extension, routed
+to gnu-ext), so it stays refused, as every conversion between a
+function pointer and an object pointer is; its message suggests `&fp`
+(`fnptr-memcpy.c`;
 a copy of a function pointer object's bytes through `unsigned char`
 storage is another matter, docs/C-SEMANTICS.md, `c17-151`). `Typed`
 refuses it too (the operand's conversion needs an object pointer), so

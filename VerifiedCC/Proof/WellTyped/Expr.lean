@@ -859,9 +859,9 @@ theorem intToInt_parts {a b : QualType} (h : Slice.intToIntConv a b = true) :
     exact ⟨⟨k₁, h₁⟩, k₂, h₂, fun e => by rw [e] at h; exact absurd h (by decide)⟩
   · cases h
 
-theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType} {nl : Bool}
+theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType} {n : Bool}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion)
-    (h : (Slice.checkConv loc k a b false nl).rejections.isEmpty = true) : Slice.intToIntConv a b = true := by
+    (h : (Slice.checkConv loc k a b (nullSrc := n)).rejections.isEmpty = true) : Slice.intToIntConv a b = true := by
   revert h
   cases hi : Slice.intToIntConv a b
   · rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp only [Slice.checkConv, hi, Bool.false_eq_true, ite_false] <;>
@@ -929,8 +929,8 @@ theorem res_fnDecay (hS : Setting Γ X) {x : Expr} {fc fe : Bool} {ty : QualType
         · cases hm
     all_goals simp [Slice.checkFnDesignator, reject_ne] at hd
 
-theorem ptrToPtr_of {loc : SrcPos} {a b : QualType} {nl : Bool}
-    (h : (Slice.checkConv loc .pointerToPointer a b false nl).rejections.isEmpty = true) : Slice.ptrToPtrConv a b = true := by
+theorem ptrToPtr_of {loc : SrcPos} {a b : QualType} {n : Bool}
+    (h : (Slice.checkConv loc .pointerToPointer a b (nullSrc := n)).rejections.isEmpty = true) : Slice.ptrToPtrConv a b = true := by
   simp only [Slice.checkConv] at h
   cases hp : Slice.ptrToPtrConv a b
   · rw [hp] at h
@@ -966,7 +966,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
-  have hn' : (Slice.checkConv loc k x.ty ty false (Slice.nullConstVoid x)).rejections.isEmpty = true ∧
+  have hn' : (Slice.checkConv loc k x.ty ty (nullSrc := Slice.nullConstVoid x)).rejections.isEmpty = true ∧
       (checkExpr x (k == .toVoid)).rejections.isEmpty = true := by
     cases k <;> first
       | exact absurd rfl hk0
@@ -1762,7 +1762,7 @@ theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType} {args : Array Ex
         | none => exact absurd rfl (hn1 _ _ _ _ _ _ _ _ _)
         | some n => exact absurd rfl (hn2 _ _ _ _ _ _ _ _ _ _)
       · rfl
-    · simp [reject_ne] at h
+    · split at h <;> simp [reject_ne] at h
 
 theorem prototyped_erase (f : FunType) : f.erase.prototyped = f.prototyped := by
   obtain ⟨⟩ := f; rfl

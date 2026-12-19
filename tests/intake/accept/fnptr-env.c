@@ -7,7 +7,8 @@
    result and called; the address of a foreign function the unit
    declares, passed out and called through; and a function of the unit
    taking a pointer to a function, called back by the foreign side with
-   one (an incoming parameter). */
+   one (an incoming parameter), and one returning a pointer to a
+   function, called back by the foreign side, which calls the result. */
 int putchar(int c);
 
 int fapply(int (*f)(int), int x);
@@ -15,10 +16,12 @@ int fsumv(int n, ...);
 int (*fkeep(int (*f)(int)))(int);
 int fdec(int x);
 int fvia(int (*g)(int (*)(int), int), int (*f)(int), int x);
+int fpick(int (*(*pick)(int))(int), int k, int x);
 
 static int inc(int x) { return x + 1; }
 static int sq(int x) { return x * x; }
 static int uapply(int (*f)(int), int x) { return f(x) + 100; }
+static int (*upick(int k))(int) { return k ? sq : inc; }
 
 int main(void) {
   int (*k)(int) = fkeep(sq);
@@ -26,6 +29,7 @@ int main(void) {
   r += fkeep(inc) == inc;
   r += fsumv(4, inc, 1, sq, 2, inc, 3, sq, 4) - 26;
   r += fvia(uapply, sq, 3) - 109;
+  r += fpick(upick, 1, 3) - 9 + fpick(upick, 0, 3) - 4;
   putchar('0' + r / 10);
   putchar('0' + r % 10);
   putchar('\n');

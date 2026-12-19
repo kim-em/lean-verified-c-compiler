@@ -762,7 +762,7 @@ for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
 done
 # The standalone assembly path (CUnit.compileC) and -fsyntax-only apply
 # the same refusal, to each form.
-for t in init:2 assign:3 static:2 cross:2; do
+for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.s"
   if ! "$cc" --emit-c-unit="$shd/fa-$n.c" -fPIC -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
@@ -801,9 +801,12 @@ else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/er
 # The address of a shared library's function (CODE-MODELS section 2): in
 # a function body, ld refuses its PC-relative reference in a PIE, and a
 # -no-pie link takes it through a canonical PLT entry, checked; as an
-# address word in our data, the check refuses the link, PIE or not:
-# with no direct call, the model's link has no definition of it, and
-# with one, the loader writes our word.
+# address word in our data, what the link makes of the function
+# decides: given no address in the image (the word alone), the model's
+# link has no definition of it; given a PLT entry by a direct call, the
+# loader writes our word, a dynamic relocation the check refuses (both
+# models); given a canonical PLT entry at -no-pie by a body taking its
+# address too, the word is resolved at link time and the check accepts.
 printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
@@ -830,7 +833,8 @@ for t in "data:declared foreign function putchar is not a function defined outsi
 done
 # And passes it with '&f' as an argument (fn-ptr F3b-i, CODE-MODELS section 10).
 rm -f "$shd/fa-apply-pie"
-if scc "$shd/fa-apply.c" -o "$shd/fa-apply-pie" 2>"$shd/err" && "$shd/fa-apply-pie"; then
+if fp -pie scc "$shd/fa-apply.c" -o "$shd/fa-apply-pie" 2>"$shd/err" \
+   && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | grep -q "Type: *DYN" && "$shd/fa-apply-pie"; then
   pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, linked and run"
 else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
 # With a body's PC-relative reference too, a -no-pie link gives the
