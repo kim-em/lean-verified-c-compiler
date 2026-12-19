@@ -24,7 +24,7 @@ every unit `emit` produces (`emit_stackProbed`) and of every object
 `compileObj` produces (`compileObj_stackProbed`).
 -/
 
-namespace VerifiedCC.Proof.Emit
+namespace VerifiedCC.Proof.Emit.StackClash
 open VerifiedCC.Backend.X64 VerifiedCC.Compile VerifiedCC.IR
 open VerifiedCC.Target.X64 (StackProbed RspSafe GrowStep Probe rspTop Instr.regWrites)
 
@@ -488,4 +488,4 @@ theorem compileObj_stackProbed {o : Opts} {p : LeanCFrontend.Ast.Program} {obj :
     obtain ⟨_, -, -, -, -, -, -, he⟩ := compileUnit_ok.mp hc
     exact emit_stackProbed place_regsOk he
 
-end VerifiedCC.Proof.Emit
+end VerifiedCC.Proof.Emit.StackClash

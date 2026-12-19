@@ -33,7 +33,7 @@ test:
 -/
 
 namespace VerifiedCC.Proof.Emit.StackClashTests
-open VerifiedCC.Backend.X64 VerifiedCC.Proof.Emit
+open VerifiedCC.Backend.X64 VerifiedCC.Proof.Emit VerifiedCC.Proof.Emit.StackClash
 open VerifiedCC.Target.X64 (StackProbed RspSafe GrowStep Probe Instr.regWrites)
 
 /-- A directive list is not `StackProbed` if some instruction writes
