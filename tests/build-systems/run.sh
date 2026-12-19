@@ -159,9 +159,9 @@ image_checks() {
     if grep -E "\"-o\",\"([^\"]*/)?$(basename "$p")\"" "$times" 2>/dev/null | has '"pass":"check-image"'; then
       pass "$name: the build's own link of $(basename "$p") ran the linked-image check"
     else fail "$name: the build's own link of $(basename "$p") ran no linked-image check (no check-image pass in $times)"; fi
-    if ctl "$cc" --check-image="$p" > "$b/check-records.log" 2>&1; then
+    if ctl "$cc" --check-image="$p" > "$b/check-records-$(basename "$p").log" 2>&1; then
       pass "$name: $(basename "$p") passes the linked-image check from its unit records"
-    else rc=$?; fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(head -3 "$b/check-records.log") (the step's exit status $rc)"; fi
+    else rc=$?; fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(log_reasons "$b/check-records-$(basename "$p").log") (the step's exit status $rc)"; fi
   done
   # Each source as --c-unit, after the level the build compiled it at
   # (lv_UNIT, empty when it is unknown: the programs that link the unit
@@ -175,13 +175,13 @@ image_checks() {
     if ctl "$cc" --check-image="$4" -I"$b" -I"$s" "$lv_arith" --c-unit="$s/arith.c" "$lv_seq" --c-unit="$s/seq.c" \
          "$lv_demo" --c-unit="$s/demo.c" --foreign=putchar:1 > "$b/check-demo.log" 2>&1; then
       pass "$name: demo passes the linked-image check"
-    else rc=$?; fail "$name: demo fails the linked-image check: $(head -3 "$b/check-demo.log") (the step's exit status $rc)"; fi
+    else rc=$?; fail "$name: demo fails the linked-image check: $(log_reasons "$b/check-demo.log") (the step's exit status $rc)"; fi
   fi
   if [ -n "$lv_arith" ] && [ -n "$lv_seq" ] && [ -n "$lv_test_mini" ]; then
     if ctl "$cc" --check-image="$5" -I"$b" -I"$s" "$lv_arith" --c-unit="$s/arith.c" "$lv_seq" --c-unit="$s/seq.c" \
          "$lv_test_mini" --c-unit="$s/test-mini.c" > "$b/check-test.log" 2>&1; then
       pass "$name: test-mini passes the linked-image check"
-    else rc=$?; fail "$name: test-mini fails the linked-image check: $(head -3 "$b/check-test.log") (the step's exit status $rc)"; fi
+    else rc=$?; fail "$name: test-mini fails the linked-image check: $(log_reasons "$b/check-test.log") (the step's exit status $rc)"; fi
   fi
 }
 
@@ -340,7 +340,8 @@ else
     crc=0; (cd "$d/lean" && timeout 600 ctest > ctest.log 2>&1) || crc=$?
     if [ "$crc" -eq 0 ] && grep -qE "100% tests passed(, 0 tests failed)? out of 1$" "$d/lean/ctest.log"; then
       pass "cmake: lean-cc builds the project and ctest passes (1 test)"
-    else fail "cmake: ctest with lean-cc: $(log_reasons "$d/lean/ctest.log" '' "cmake/lean/ctest.log under the published logs (OUTDIR/logs.*)") (the step's exit status $crc$([ "$crc" -eq 124 ] && echo ': its timeout'))"; fi
+    elif [ "$crc" -eq 0 ]; then fail "cmake: ctest with lean-cc exited 0 but its summary is not the one expected, \"100% tests passed, 0 tests failed out of 1\" (exactly one test, passing): $(log_reasons "$d/lean/ctest.log" '' "cmake/lean/ctest.log under the published logs (OUTDIR/logs.*)")"
+    else fail "cmake: ctest with lean-cc fails: $(log_reasons "$d/lean/ctest.log" '' "cmake/lean/ctest.log under the published logs (OUTDIR/logs.*)") (the step's exit status $crc$([ "$crc" -eq 124 ] && echo ': its timeout'))"; fi
   else fail "cmake: the build with lean-cc fails: $(grep -E 'lean-cc|Error' "$d/lean-build.log" | head -3)"; fi
   build_ok "cmake: the build" "$inv_build"
   objects_by_lean cmake "$d/lean" 4 "$inv_cfg" "$inv_build"

@@ -391,11 +391,14 @@ level_is "two compiles of one source at different levels have no level" "$I" a.c
 # --- A failed step's log for its FAIL line (log_reasons).
 newdir logr
 one() { printf '%s' "${1//$'\n'/\\n}"; }
-printf '%s\n' "Start 1: test-mini" "1/1 Test #1: test-mini ........***Failed    0.01 sec" "" "0% tests passed, 1 tests failed out of 1" \
+printf '%s\n' "Start 1: test-mini" "1/1 Test #1: test-mini ........***Failed    0.01 sec" "" " 	" "0% tests passed, 1 tests failed out of 1" \
   "The following tests FAILED:" "	  1 - test-mini (Failed)" "Errors while running CTest" > "$D/ct.log"
 g=$(log_reasons "$D/ct.log")
-[ "$g" = "Start 1: test-mini | 1/1 Test #1: test-mini ........***Failed    0.01 sec | 0% tests passed, 1 tests failed out of 1 | The following tests FAILED: | 	  1 - test-mini (Failed) | Errors while running CTest" ] \
-  && ok "log_reasons: every non-empty line, in order, on one line" || bad "log_reasons: got: $(one "$g")"
+[ "$g" = "Start 1: test-mini | 1/1 Test #1: test-mini ........***Failed    0.01 sec |  	 | 0% tests passed, 1 tests failed out of 1 | The following tests FAILED: | 	  1 - test-mini (Failed) | Errors while running CTest" ] \
+  && ok "log_reasons: every non-empty line, in order, on one line (one of only blanks too)" || bad "log_reasons: got: $(one "$g")"
+printf 'bad 1\000 2\r\nexit 1\n' > "$D/nul.log"
+g=$(log_reasons "$D/nul.log"); [ "$g" = 'bad 1\x00 2\x0d | exit 1' ] \
+  && ok "log_reasons: a NUL and a carriage return are shown as \\xNN, not dropped" || bad "log_reasons: nul: $(one "$g")"
 printf '%s\n' "difftest: corpus: excluded by tests/MANIFEST: x.c: no licence" "FAILED: configure" "# build details" "Error: missing toolchain" > "$D/c.log"
 g=$(log_reasons "$D/c.log" '^difftest: corpus: excluded by tests/MANIFEST: ')
 [ "$g" = "FAILED: configure | # build details | Error: missing toolchain" ] \
@@ -417,6 +420,8 @@ printf '%s\n' "${x:0:1394}éx" > "$D/utf2.log"
 g=$(log_reasons "$D/utf2.log" '' shown.log); [ "$g" = "${x:0:1394}\\u00e9 ... (cut; the whole log: shown.log)" ] \
   && ok "log_reasons: an escape that fits is kept whole at the cut" || bad "log_reasons: escape kept: ${g: -60}"
 for loc in C en_US.iso88591 ja_JP.eucjp; do
+  if [ "$loc" != C ] && ! locale -a 2>/dev/null | grep -qxF "$loc"; then
+    echo "# as_text: the locale $loc is not installed here, so as_text is not run under it"; continue; fi
   g=$(printf 'FAIL x café € \360\237\230\200 caf\351\n' | LC_ALL=$loc as_text)
   [ "$g" = 'FAIL x caf\u00e9 \u20ac \U0001f600 caf\xe9' ] && [ -z "$(printf '%s' "$g" | LC_ALL=C tr -d '\000-\177')" ] \
     && ok "as_text: under LC_ALL=$loc, UTF-8 and other bytes become ASCII, each shown" || bad "as_text: $loc: $(one "$g")"
