@@ -9178,8 +9178,10 @@ of its own that the units do not declare (GCC's `int *get(void) {
 static int x = 7; return &x; }`) exposes an object the source has no
 block for: the startup memory has only the symbols' blocks
 (`Main.ImageMem`), and the private static is, in the case this
-paragraph describes, no symbol of the link model, so not in the image's
-area either. That depends on the linked model's symbol table
+paragraph describes, no symbol of the link model, so it has no extent in
+`objRanges` and none in the footprint. Neither of those puts it outside
+the environment's area `E.imageArea`, which is a separate premise
+(below). That depends on the linked model's symbol table
 (`L.symbols`): in a shared object or a dynamically linked executable the
 ELF reader can keep a local function or object of nonzero size in an
 allocated section as a localised definition (`Elf.File.localCandidate`,

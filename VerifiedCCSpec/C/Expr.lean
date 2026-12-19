@@ -1650,8 +1650,11 @@ format has no rule). -/
   held (`Red.litEval`, `Red.litHold`); the writes are made one at a
   time, the first pending step's first (`Red.litStore`, `Red.litZero`,
   ...), each once its value is held. A GNU range designator's stores,
-  which share one value expression, hold the value of one evaluation
-  (`litHold`): the model's sharing rule. GCC's documentation promises
+  when the frontend replicates the same value expression for each
+  element without a temporary, hold the value of one evaluation
+  (`litHold`): the model's sharing rule. (A value with side effects,
+  `++i` or `next()`, becomes a temporary's assignment and reads of it,
+  for which `litStart` has no rule, `RangeTemp`.) GCC's documentation promises
   only that a range value's side effects happen once, and GCC can compute
   a value with none again for each element (GCC 11.5 at `-O0 -fPIE`
   computes `&x` four times for `(int *[4]){[0 ... 3] = &x}`).
@@ -1743,7 +1746,9 @@ format has no rule). -/
         (.op (.compoundLit x ⟨[.store path e]⟩) ty [.val v (fp ++ fp')]) m
   /-- Hold the value just evaluated for its store, and for every pending
   store with the same value expression (`litHold`: a GNU range
-  designator's, whose stores share one evaluation, the model's rule,
+  designator's whose pending stores carry the same expression term,
+  source positions included, which then share one evaluation, the
+  model's rule,
   where GCC promises only that the value's side effects happen once; two
   expressions written separately differ in their source positions). No evaluation is then in
   progress. -/

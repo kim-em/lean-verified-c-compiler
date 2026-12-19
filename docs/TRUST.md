@@ -1700,7 +1700,7 @@ assumes of the other code in the process:
   rather than on C types, so a rejection is not by itself evidence of
   undefined C. Many rejected images are undefined (a definition of the
   other kind, or of a type incompatible with a declaration, C17 6.2.7p2;
-  declarations with different alignment specifiers, C17 6.7.5p8), but
+  declarations with inequivalent alignment specifiers, C17 6.7.5p8), but
   not all: a matching modelled object symbol of size zero, as a
   hand-written definition with no recorded size gives, fails `objsFit`
   when `F.objs` asks a positive size of it (below); an
@@ -1929,10 +1929,12 @@ assumes of the other code in the process:
   listing them, from the accesses Kraken's step asks for
   (`Target.OutA`, `Open.memLabel`), and the trusted matcher `AccsMatch`
   (*Volatile accesses* above, under the ABI matching) decides which of
-  them are the source's volatile events, against the static volatile
-  ranges, which come from the source and the link, not the compiler; an
-  access that touches a volatile range unmatched matches only
-  `forbidden`. The open semantics does not read the compiled program's
+  them are the source's volatile events. A volatile event matches an
+  access of its kind, address and bytes (`AccsMatch.vol`), with no test
+  of the ranges. The static volatile ranges, which come from the source
+  and the link, not the compiler, decide the accesses that match no
+  event: one that touches no volatile range is skipped (`skip`), and one
+  that touches a range ends the block with `forbidden`. The open semantics does not read the compiled program's
   table of volatile accesses (`Link.VolAcc`, `Object.vols`), which the
   link still carries and the linked-image check does not check (every
   compiled object's is empty, `compileObj_vols`). The trust is that the

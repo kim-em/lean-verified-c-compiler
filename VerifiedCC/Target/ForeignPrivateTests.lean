@@ -15,9 +15,10 @@ changes `count`'s bytes. The source semantics has no block for `count`
 (no unit declares and uses it, `Main.ImageMem`), so the change cannot be a listed
 operation: a listed write there is the environment's contract violation
 (`listed_envBad`). Since the sixth review it is an unlisted change of a
-byte private to the environment (`Open.Private`: `Open.image` makes only
-the objects the interface declares visible, `Iface.declares`: objects
-some unit declares and some unit uses), so the
+byte private to the environment (`Open.Private`: of the foreign
+objects, `Open.image` makes visible only the extents of those the
+interface selects, `Iface.declares`: objects some unit declares and some
+unit uses; our units' own pieces are visible as well), so the
 real execution is a target behaviour with no operation in its trace
 (`next_writes_count`), and the source's return with no operation is not
 a violation (`unlisted_not_envBad`). Before, every object symbol was

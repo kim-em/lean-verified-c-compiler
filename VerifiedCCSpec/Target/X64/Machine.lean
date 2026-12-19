@@ -696,11 +696,14 @@ instruction at address size `aw`, executing on the span `p` with registers
 zero-extended to 64 bits as Kraken's loads and stores do
 (`RegOrMem.interp`, `MachineData.set`, `RelRegOrMem.interp`, and their AVX
 forms). At a narrower address size Kraken takes the low bits of the base
-register, adds the displacement and truncates the sum. It is the offset
-before any segment base: Kraken's accessed (linear) address adds the FS
-or GS base of an `fs:` or `gs:` operand to it (`MachineData.linear`), so
-it is the accessed address exactly for an operand with no segment
-override, as `OnStack` requires. -/
+register, adds the displacement and truncates the sum. It is the
+operand's unadjusted effective address: an instruction's word offset
+(`Operation.wordOffset`, of a bit test with a register bit index) is
+added by `opAddrOff`, and the FS or GS base of an `fs:` or `gs:` operand
+by Kraken's linear address (`MachineData.linear`). So for an operand
+with no segment override, as `OnStack` requires, and no word offset, it
+is the accessed address; `bt qword [rsp], rcx` with `rcx = 64` reads at
+`rsp + 8`. -/
 def opAddr (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p : Std.Rco Int64) : BitVec 64 :=
   letI := I.exe.labels
   letI := I.exe.resolver
@@ -711,8 +714,8 @@ bytes (`Operation.wordOffset`), before any segment base, as `opAddr`:
 the displacement is added to
 `AddrExpr.interp` at the address size, modulo `2 ^ aw.bits`, before the
 zero extension, as for the bit tests `bt`, `bts`, `btr` and `btc [m], r`
-(Kraken's `effAddr`; eighteenth
-review). With `off = 0` it is `opAddr` (`opAddrOff_zero`). -/
+(the operand-plus-offset expression Kraken passes to `s.linear` to get
+its `effAddr`; eighteenth review). With `off = 0` it is `opAddr` (`opAddrOff_zero`). -/
 def opAddrOff (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p : Std.Rco Int64) (off : Int) :
     BitVec 64 :=
   letI := I.exe.labels

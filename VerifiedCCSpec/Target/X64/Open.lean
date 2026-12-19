@@ -125,9 +125,12 @@ environment may (`Scribble`):
   data, its heap's bookkeeping, its other mappings) and the bytes, outside
   those ranges, of every foreign object that no unit declares and uses (a
   GCC unit's `count`, which its `next()`
-  increments: an unlisted change, PR 21's sixth review), which no C
-  object of the source semantics occupies, so the C semantics never sees
-  it. The ranges reserved against the environment's allocations
+  increments: an unlisted change, PR 21's sixth review). `Private` is
+  a condition on target ranges only; that no C object of the source
+  semantics occupies such a byte is a separate correspondence (the
+  source's blocks for foreign objects at the extents the loader
+  assumption checks, `Main.ImageMem`), which is what lets the C
+  semantics never see it. The ranges reserved against the environment's allocations
   (`footprint`) are wider: the extent of every object symbol the linked
   symbol table keeps (none for a symbol of size 0).
 
@@ -309,9 +312,10 @@ stack, our pieces, every other visible extent, such as a declared and
 used alias's at the same address, and every live recorded allocation),
 so the environment may change those bytes unlisted (PR 21's sixth
 review). Its symbol's extent is still part of
-the loaded image's footprint (`footprint`), which the environment never
-allocates over, when the linked symbol table keeps the symbol with a
-nonzero size. -/
+the loaded image's footprint (`footprint`) when the linked symbol table
+keeps the symbol with a nonzero size, and the statements take an
+environment that never allocates over the footprint (`E.imageArea`
+covers it). -/
 def image (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : Image where
   base := L.toImage st
   ourText := ourTextOf L
@@ -737,8 +741,8 @@ its size is the symbol table's. The check asks:
 * (d) every entry of `F.objAligns` has an address that is a multiple of
   its alignment `al > 0`. An entry comes from a unit's merged
   declaration of a symbol (its `GlobalVar`, which the frontend merges
-  over the unit's declarations: `extern int a[]; extern int a[4];` in one
-  unit is one sized entry) whose type has no size there (`C.objSize` is
+  over the unit's declarations: two non-defining declarations of `a` in
+  one unit, of type `int[]` and then `int[4]`, are one sized entry) whose type has no size there (`C.objSize` is
   `none`: an array of unknown length, or an object of a structure or
   union type incomplete in that unit, C17 6.2.5p22), for a symbol no unit
   defines and some unit uses; that unit's declaration need not be used,
@@ -753,7 +757,7 @@ sizes and addresses rather than C types, so a failure is not by itself
 undefined C. Some failures are (a definition of the other kind, or
 incompatible with a declaration, C17 6.2.7p2: all declarations of an
 object or function shall have compatible types; declarations of an
-object in different units with different alignment specifiers, C17
+object in different units with inequivalent alignment specifiers, C17
 6.7.5p8), but the section rules, an object in a foreign piece that is
 not `.text`, (a), and a function's label in a foreign `.text` piece,
 (c), are the model's alone (C17 prescribes no ELF section), and a
@@ -872,9 +876,12 @@ units run on it), the `.text` hull (`Image.codeLo`,
 `codeHi`: our functions and the foreign functions our units call), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
 of every object symbol the symbol table keeps (`objRanges`, the
-symbol's address and size: a foreign object our units declare and use
-lies there, `objsFit`, and so does a foreign object no unit declares and
-uses whose symbol the link keeps, which contributes no extent to
+symbol's address and size: the declared extent of a sized foreign
+object our units declare and use lies there, by `declsFit`, which gives
+it an object symbol at its address, together with `objsFit`, which makes
+that symbol at least the declared size; a declaration with no size
+reserves only what its symbol, if any, has; and a foreign object no unit
+declares and uses whose symbol the link keeps lies there too, which contributes no extent to
 `Image.visible` under its own name, so the environment may change its
 bytes unlisted where `Private` holds of them, but not allocate over it; a symbol
 of size 0 reserves no byte, and an object with no symbol in the linked
@@ -883,14 +890,17 @@ that never allocates here (`C.EnvSpec.imageArea` covers the footprint,
 docs/C-SEMANTICS.md, *The environment*). So when a foreign function
 returns the address of such a global, two outcomes are possible. A
 response that announces a span meeting its reserved extent
-(`EnvOp.alloc`) can be a target step (`Step.extRet`), but in the source
-the allocation meets the image's area, so it is a bad operation
-(`C.Mem.EnvBadOps.allocBad`, the source contract's `imageArea` check),
-and the guarantee ends at that return (`envBad`). A permitted response
-without an announcement leaves the source with no block for a global no
-unit declares and uses, and the returned pointer, rebuilt from the
-candidate blocks (`C.OfAbi.ptr`), can lose the original's provenance;
-the guarantee ends where a later use needs it (PR 21's seventh review;
+(`EnvOp.alloc`) can be a target step (`Step.extRet`). In the source, for
+a return of admissible shape whose operations before the allocation are
+permitted, the allocation meets the image's area, so it is a bad
+operation (`C.Mem.EnvBadOps.allocBad`, the source contract's `imageArea`
+check), and the guarantee ends at that return (`envBad`). A permitted
+response without an announcement rebuilds the returned pointer from the
+candidate blocks (`C.OfAbi.ptr`). When no block contains the address
+(none for the global under any name, such as a declared and used alias,
+and none still live from an earlier permitted announcement), it loses
+the original's provenance, and the guarantee ends where a later use
+needs it (PR 21's seventh review;
 docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
   (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨

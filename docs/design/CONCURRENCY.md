@@ -3937,8 +3937,9 @@ Steps:
   The step runs through the existing lifting's interpreter
   (`Target/Lift.lean`: `Out`, permissions checked, faults kept
   apart from unsupported instructions, all choices quantified). It
-  collects every data access in order, through the overlay: the read
-  spans from the `require_read_access` hooks and the write spans from the
+  collects every granted data access in order, through the overlay, as
+  `Target.OutA` lists them (a hook the step refused contributes no
+  span): the read spans from the `require_read_access` hooks and the write spans from the
   `require_write_access` hooks that Kraken's loads and
   `MachineData.store` issue (`Target.OutA`), and reconstructs their
   bytes as the sequential lifting does (`Abi.liftAccesses`), with the
@@ -4827,12 +4828,16 @@ statements are stated the same way, over thread-tagged events:
   exceptions. First, a machine memory event `mem xchg pc accs` of thread
   `t` matches the whole block `cs.map Prod.snd`, as in `Abi.EvMatch`,
   when `Abi.AccsMatch` over `X.withVols live` consumes it with its
-  existing constructors (`vol`, `xchg`, `skip`, `forbidden`, which
-  consumes the `.forbidden` marker; any other C event in the block is
-  rejected), with `skip` extended only to the access that the image's
-  checked table of inline atomic instructions names for the instruction
-  at `pc`: its memory operand, the read and, for an exchange, the write
-  (the checked atomic exception, below); every other machine event
+  existing constructors (`nil`, which ends it, `vol`, `xchg`, `skip`,
+  and `forbidden`, which consumes the `.forbidden` marker; any other C
+  event in the block is rejected), with `skip` extended only to the
+  accesses that the image's checked table of inline atomic instructions
+  names for the instruction at `pc`: those of its memory operand, at the
+  recorded span, of each kind the instruction makes, the sole write of
+  an atomic store or flag clear, the sole read of an atomic load, and
+  the read and the write of an exchange (the checked atomic exception,
+  below; the per-thread proof obligation still ties each erased access
+  to the source step's atomic operation); every other machine event
   matches as in `Abi.EvMatch`. Second, until C6's concurrent snapshot relation a C `retOut v mem` matches a machine `retOut d` by `RetAt v d` alone (the snapshot erased, above; `TEvMatch` is the concurrency statements' relation only, and the sequential statements' `Abi.EvMatch` keeps #493's snapshot comparison), where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
   one machine event of thread `t` matches the C events of the same
   thread, as in the sequential relation;

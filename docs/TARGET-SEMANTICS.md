@@ -399,9 +399,11 @@ Steps:
   64-bit baseline `rsp + disp`, so the index, the word offset and the
   truncation may cancel (with `rcx = 1` and `rdx = -1`,
   `btc qword [rsp + rcx*8 - 8], rdx` adds `8` for the index and `-8` for
-  the word offset, and accesses `rsp - 8`). `StackAddr` alone does not
-  look at the base (`[rbx + 8]` with no index satisfies it); the base
-  `rsp` comes from `OnStack`.
+  the word offset, and accesses `rsp - 8`). `StackAddr` uses the base
+  register in both calculations and places no restriction on which
+  register it is (`[rbx + 8]` satisfies it at the 64-bit address size,
+  with no index and a zero word offset); the base `rsp` comes from
+  `OnStack`.
   At the 64-bit address size, for an operand without an index and an
   operation without a word-offset register (`Operation.offsetReg`), it
   always holds, and `StackInstrAt` is `StackInstr` (`StackInstr.at`). So
