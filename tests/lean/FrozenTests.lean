@@ -255,20 +255,26 @@ def note : UnitRecord.FrozenNote := { tag := "m_1", hash := "00", pie := 2, ns :
 #guard match UnitRecord.decode note.encode with
   | .error e => e == UnitRecord.frozenRefusal
   | .ok _ => false
--- Each guard of the frozen reader: another format word, a PIE level
--- spelled `02` or out of range, an empty tag, namespace, root or path, a
--- trailing field, a missing final NUL.
+-- Each guard of the frozen reader: another format word (the previous
+-- one's, and its seven-field layout), a PIE level spelled `02` or out of
+-- range, an optimisation level that is no spelling, an empty tag,
+-- namespace, root or path, a trailing field, a missing final NUL.
 def noteText (fs : List String) : String := String.join (fs.map (· ++ "\x00"))
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "02", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "3", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", ""])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c", "x"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen ((noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c"]).dropEnd 1).toString).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption == some note
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "02", "O0", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "-O1", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "3", "O0", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", ""])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c", "x"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen ((noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"]).dropEnd 1).toString).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption == some note
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O1", "p@d", "src", "m.c"])).toOption == some { note with level := .O1 }
+#guard (UnitRecord.decodeFrozen ({ note with level := .Os }).encode).toOption == some { note with level := .Os }
 
 -- The type-tree bound of the round trip (`Frozen.typeTreeSizes`).
 #guard (Frozen.typeTreeSizes (Json.obj #[("types", .arr #[
@@ -301,13 +307,13 @@ def plainManifest : Pinned.Manifest :=
   { roots := #[{ name := "frontend", system := true, kind := .frontend }, { name := "src", kind := .package "src" }],
     source := "src" }
 def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
-    (events : Array Pinned.Event := #[]) : Except String Frozen.Output :=
+    (events : Array Pinned.Event := #[]) (optLevel : OptLevel := .O0) : Except String Frozen.Output :=
   match LeanCFrontend.elaborate { dialect := (Dialect.parse? dialect).getD default } src "src/m.c" with
   | .ok e =>
     -- The manifest of the same dialect the program was elaborated in.
     let m := { plainManifest with target, dialect := (Dialect.parse? dialect).getD default }
     Frozen.compile { program := e.program, manifest := m, package := "p",
-                     record := { manifest := m.digest, main := "src/m.c", events } } { pie }
+                     record := { manifest := m.digest, main := "src/m.c", events } } { pie, optLevel }
   | .error _ => .error "not elaborated"
 -- The PIE levels the library takes, and the code model it returns.
 #guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 0)).toOption.map (·.opts.codeModel)) == some .nonPic
@@ -316,6 +322,16 @@ def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
 #guard match compileSrc "c17" "int f(int x) { return x; }\n" (pie := 3) with
   | .error e => (e.splitOn "PIE level is not 0, 1 or 2").length == 2
   | .ok _ => false
+-- The optimisation level: the unit is compiled at it (`p[i]`'s scaled
+-- index `lea (…,8)` at `-O1`, which `-O0` does not emit), and the returned
+-- theorem options, the settings and the note all name it.
+#guard match compileSrc "c17" "long at(long *p, long i) { return p[i]; }\n" (optLevel := .O1),
+             compileSrc "c17" "long at(long *p, long i) { return p[i]; }\n" with
+  | .ok o1, .ok o0 => o1.opts.optLevel == .O1 && o1.settings.optLevel == .O1 && o1.note.level == .O1 &&
+      o0.opts.optLevel == .O0 && o0.note.level == .O0 &&
+      ((o1.asm.splitOn "\n").any fun l => (l.splitOn "lea").length > 1 && (l.splitOn ",8), ").length > 1) &&
+      (o0.asm.splitOn ",8), ").length == 1
+  | _, _ => false
 -- The output names the compile's inputs and settings, and the AST's
 -- digest is that of its canonical encoding.
 #guard match compileSrc "c17" "int f(int x) { return x; }\n" (pie := 1) with

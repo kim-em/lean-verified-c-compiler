@@ -118,6 +118,10 @@ structure Compiled where
   record's); its code model is `CUnit.codeModelOf` of the two. -/
   pie : Nat
   pic : Nat
+  /-- The optimisation level it was compiled at (`Codegen.optLevel`, or
+  the unit record's, `Record.level`, for a replayed unit): no default, so
+  that every construction names it. -/
+  optLevel : OptLevel
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
@@ -149,15 +153,16 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden settings.optLevel p) with
     | .ok (obj, asm) =>
       -- A hidden library or reserved name is refused (issue #245).
       if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
-      let r := (← CUnit.recordOf i.path o tag asm).encode
+      let r := (← CUnit.recordOf i.path o settings.optLevel tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
       units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
-                             asm := if rec_ then asm else "", profile, pie := o.pieLevel, pic := o.picLevel })
+                             asm := if rec_ then asm else "", profile, pie := o.pieLevel, pic := o.picLevel,
+                             optLevel := settings.optLevel })
       -- The files the frontend's preprocessor read, for the dependency
       -- file (`Step.compile`; issue #540).
       let reads := if !hasDepFile o then none else ik.reads.map (·.toArray)
@@ -424,7 +429,7 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let src : AstRecord.Source := {
     version := versionString, executableSha256 := exe, intake := ik,
     unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic,
-                                         hiddenDefault := o.codegen.hidden },
+                                   hiddenDefault := o.codegen.hidden, optLevel := u.optLevel },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel, picLevel := o.picLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with
@@ -449,8 +454,9 @@ structure FrozenArgs where
 units*), or why they are not: the inputs (`--ast=`, `--pinned-record=`,
 `--manifest=`, `--package=`), the outputs (`-o`, `-fvcc-ast-record=`),
 the PIE level (`-fno-pie` and its spellings, `-fpie`, `-fPIE`, the last
-given, which must be), the optimisation level and the section flags (as
-the driver takes them: provenance), and `-fvisibility=default`; nothing
+given, which must be), the optimisation level (the last given, `-O0`
+with none: the level the unit is compiled at), the section flags (as the
+driver takes them: provenance), and `-fvisibility=default`; nothing
 else. -/
 def frozenArgs (args : List String) : Except String FrozenArgs := do
   -- The documents, the package and the record are given once each (a
@@ -970,9 +976,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               | .ok fz => pure fz
               | .error e => die s!"lean-cc: {out}: {e}"
             let some sc := sidecars.find? (·.note == fz)
-              | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level): give its AST record with -fvcc-frozen-record="
+              | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level): give its AST record with -fvcc-frozen-record="
             replayed := replayed.push { path := sc.replay.name, prog := sc.replay.unit, obj := sc.ob, record := r,
-                                        pie := fz.pie, pic := 0, profile := sc.replay.profile }
+                                        pie := fz.pie, pic := 0, profile := sc.replay.profile, optLevel := fz.level }
             continue
           let d ← match UnitRecord.decode r with
             | .ok d => pure d
@@ -986,9 +992,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- definition removed since) would be taken for foreign code.
             unless same do
               die (CUnit.staleMessage out d)
-            -- Recompiled under its record's profile, as `compileRecorded` does.
+            -- Recompiled under its record's profile and level, as `compileRecorded` does.
             replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie, pic := d.pic,
-                                        profile := (CUnit.replayDriverOptions d).cProfile }
+                                        profile := (CUnit.replayDriverOptions d).cProfile, optLevel := d.level }
         let us := here ++ replayed.toList
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided
