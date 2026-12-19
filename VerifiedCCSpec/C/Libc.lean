@@ -28,7 +28,8 @@ namespace VerifiedCC.C.Libc
 or of the environment's own allocations, which a read lists too. The
 top-level caller's responses make none (`hostedTop`), so none has a
 read's placement failure (`EnvPlaceFail`; an allocation over a placed
-block is still a violation, `EnvBadOps.allocBad`). -/
+block whose lifetime overlaps the new one's is still a violation,
+`EnvBadOps.allocBad`: a freed block's address may be reused). -/
 def NoReads (ops : List EnvOp) : Prop := ∀ op ∈ ops, ∀ a v, op ≠ .read a v
 
 /-- `EOF` (C17 7.21.1p3: a negative `int`), `-1` with glibc. -/
