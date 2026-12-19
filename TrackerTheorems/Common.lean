@@ -132,9 +132,14 @@ is line `k` (the facts the programs state are of non-empty pieces). -/
 def Piece (sep : Char) (k : Nat) (s : String) (T : List Char) : Prop :=
   (T.splitOn sep)[k]? = some s.toList
 
+/-- Every character of `s` is a byte (below 256), as those `text`
+records are. -/
+def Bytes (s : List Char) : Prop := ∀ ch ∈ s, ch.toNat < 256
+
 /-- **A behaviour whose writing has the property `P`** (read with
 `Behaves`): the characters the program passes to `putchar` are some
-`T` with `P T`, or a prefix of one, as far as it got:
+`T` with `P T`, or a prefix of one such `T` of bytes (`Bytes`: characters
+a run of `putchar` calls could pass), as far as it got:
 * `Beh.term`: the environment stopped while in control (at the top
   level: before calling the program in, with an empty trace, or after it
   returned), or the process ended; unless the trace is empty, what the
@@ -149,8 +154,8 @@ Nothing else: no undefined behaviour, no stuck state, no trap, no
 infinite trace, and no divergence of the program's own. -/
 def Says (P : List Char → Prop) : Beh Event → Prop
   | .term tr => tr = [] ∨ P (text tr)
-  | .envBad tr => ∃ p e T, tr = p ++ [e] ∧ P T ∧ text p <+: T
-  | .diverge tr => (∃ p c, tr = p ++ [.extCall "putchar" [.mk 32 c]]) ∧ ∃ T, P T ∧ text tr <+: T
+  | .envBad tr => ∃ p e T, tr = p ++ [e] ∧ P T ∧ Bytes T ∧ text p <+: T
+  | .diverge tr => (∃ p c, tr = p ++ [.extCall "putchar" [.mk 32 c]]) ∧ ∃ T, P T ∧ Bytes T ∧ text tr <+: T
   | _ => False
 
 end TrackerTheorems.Common

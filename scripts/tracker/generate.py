@@ -1050,12 +1050,13 @@ def lean_code(text):
     return lean_scan(text)[0]
 
 
-def statement_lines(text, name, where, ns=None):
-    """The 1-based lines (first, last) of the statement `def NAME` in the
-    Lean source `text`: from its doc comment (`/--`), if one ends on the
-    line above, to the last non-blank line before the next line that
-    starts at column 0 (the next top-level item; the body of a statement
-    is indented). A plain comment (`/-`) above it is no doc comment, and a
+def statement_span(text, name, where, ns=None):
+    """The 1-based lines (first, last, def) of the statement `def NAME` in
+    the Lean source `text`: from its doc comment (`/--`), if one ends on
+    the line above, to the last non-blank line before the next line whose
+    code (comments and literals blanked) starts at column 0 (the next
+    top-level item; the body of a statement is indented), and the line of
+    `def NAME` itself. A plain comment (`/-`) above it is no doc comment, and a
     `def NAME` in a comment does not count. The definition must be the
     plain form, `def NAME` at the start of a line (no attribute or
     modifier), and, given `ns`, in the namespace `ns` (by the `namespace`,
@@ -1090,11 +1091,19 @@ def statement_lines(text, name, where, ns=None):
             lo = text.count("\n", 0, a)
     hi = i
     k = i + 1
-    while k < len(lines) and (not lines[k].strip() or lines[k][0].isspace()):
-        if lines[k].strip():
+    # The end, on the scanned code (comments and literals blanked): a
+    # comment at column 0 does not end the body.
+    while k < len(code) and (not code[k].strip() or code[k][0].isspace()):
+        if code[k].strip():
             hi = k
         k += 1
-    return lo + 1, hi + 1
+    return lo + 1, hi + 1, i + 1
+
+
+def statement_lines(text, name, where, ns=None):
+    """The 1-based lines (first, last) of the statement `def NAME`
+    (statement_span, without its `def` line)."""
+    return statement_span(text, name, where, ns)[:2]
 
 
 def checkout_rev(root, file, text):
@@ -1110,15 +1119,12 @@ def checkout_rev(root, file, text):
     return head if REV.match(head) and blob == text.encode("utf-8") else None
 
 
-def statement_body(text, name, first, last):
-    """The statement `def NAME` on lines `first`..`last` of `text`
-    (statement_lines), without its doc comment: the source lines from
-    `def NAME` on, as written (comments, line breaks and spacing kept)."""
-    lines = text.split("\n")[first - 1:last]
-    k = next((i for i, l in enumerate(lines) if re.match(r"^def " + re.escape(name) + r"(\s|:|$)", l)), None)
-    if k is None:
-        raise DataError(f"the statement {name} has no `def {name}` line on its lines")
-    return "\n".join(lines[k:])
+def statement_body(text, defline, last):
+    """The statement from its `def` line `defline` (the one
+    statement_lines found in the scanned code, not an example in its doc)
+    to line `last` of `text`, as written (comments, line breaks and
+    spacing kept)."""
+    return "\n".join(text.split("\n")[defline - 1:last])
 
 
 def load_theorems(path=THEOREMS, root=REPO):
@@ -1142,10 +1148,11 @@ def load_theorems(path=THEOREMS, root=REPO):
                                               r["proofs"])
         with open(os.path.join(root, file), encoding="utf-8") as f:
             text = f.read()
-        stmts = [(n, *statement_lines(text, n, f"{file}", ns)) for n in names]
+        spans = [(n, *statement_span(text, n, f"{file}", ns)) for n in names]
+        stmts = [(n, lo, hi) for n, lo, hi, _ in spans]
         rev = table_rev if table_rev and checkout_rev(root, file, text) == table_rev else None
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev,
-                     "statements": stmts, "fact": statement_body(text, *stmts[0])}
+                     "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2])}
     return out
 
 

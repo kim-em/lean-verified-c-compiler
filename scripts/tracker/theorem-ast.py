@@ -89,7 +89,8 @@ def load_rows():
     try:
         rows = theoremrows.load(THEOREMS, PROGRAMS)
         with open(PROGRAMS, encoding="utf-8") as f:
-            progs = {p.get("name"): p for p in tomlsubset.loads(f.read()).get("program", [])}
+            progs = {p.get("name"): p for p in tomlsubset.loads(f.read()).get("program", [])
+                     if isinstance(p, dict) and isinstance(p.get("name"), str)}
     except (OSError, UnicodeDecodeError, ValueError, AttributeError) as e:
         raise InputError(str(e)) from e
     br = load_module("bench_run", os.path.join(REPO, "bench", "run.py"))
@@ -97,7 +98,8 @@ def load_rows():
     out = []
     for r in rows:
         p = progs.get(r["program"])
-        if p is None or len(p.get("bench", [])) != 1 or p["bench"][0] not in ws:
+        bench = p.get("bench") if p is not None else None
+        if not (isinstance(bench, list) and len(bench) == 1 and isinstance(bench[0], str) and bench[0] in ws):
             raise InputError(f"{r['program']}: not a program of programs.toml built from one bench workload")
         w = ws[p["bench"][0]]
         srcs = w["srcs"]

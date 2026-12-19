@@ -2147,9 +2147,13 @@ try:
           "no proof named yet" in cell_ and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"' in cell_
           and "href" not in cell2_ and gen.theorem_cell(None, {}, "") == "<td></td>"
           and "not at the published revision" in cell2_ and "not at the published revision" not in cell_)
-    check("statement_body: the statement from its def line, as written (spacing, comments and line breaks kept)",
-          gen.statement_body("x\n/-- d -/\ndef S : Prop /- := -/ :=\n  -- c\n  A  \"x  y\"\n", "S", 2, 5)
-          == "def S : Prop /- := -/ :=\n  -- c\n  A  \"x  y\"")
+    body_src_ = ("x\n/-- an example:\n```\ndef S : Prop := False\n```\n-/\ndef S : Prop /- := -/ :=\n/- a column-0 comment -/\n"
+                 "  -- c\n  A  \"x  y\"\n\ndef T : Prop := True\n")
+    sp_ = gen.statement_span(body_src_, "S", "x")
+    check("statement_body: the statement from its def line, as written (spacing, comments and line breaks kept), not"
+          " an example in its doc; a column-0 comment does not end it",
+          gen.statement_body(body_src_, sp_[2], sp_[1])
+          == "def S : Prop /- := -/ :=\n/- a column-0 comment -/\n  -- c\n  A  \"x  y\"")
     src_ = "\n".join(["/- a plain comment -/", "def S : Prop :=", "  True ∧", "", "    True", "", "/-- doc", "-/",
                        "def T : Prop :=", "  True", "theorem t : T := trivial"])
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"

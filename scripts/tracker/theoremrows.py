@@ -36,7 +36,8 @@ def load(path, programs_path):
         with open(path, encoding="utf-8") as f:
             doc = tomlsubset.loads(f.read())
         with open(programs_path, encoding="utf-8") as f:
-            progs = {p.get("name") for p in tomlsubset.loads(f.read()).get("program", []) if isinstance(p, dict)}
+            progs = {p.get("name") for p in tomlsubset.loads(f.read()).get("program", [])
+                     if isinstance(p, dict) and isinstance(p.get("name"), str)}
     except (OSError, UnicodeDecodeError, ValueError, AttributeError) as e:
         raise ValueError(f"{path}: {e}") from e
     if set(doc) != {"theorem"} or not isinstance(doc["theorem"], list):

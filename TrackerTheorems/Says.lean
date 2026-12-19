@@ -27,9 +27,6 @@ theorem text_cons (e : Event) (t : List Event) : text (e :: t) = evText e ++ tex
 theorem charArg_text {ch : Char} (hc : ch.toNat < 256) : Char.ofNat ((charArg ch).truncate 8).toNat = ch := by
   simp [charArg, Nat.mod_eq_of_lt hc]
 
-/-- Every character of `s` is below 256 (a byte). -/
-def Bytes (s : List Char) : Prop := ∀ ch ∈ s, ch.toNat < 256
-
 theorem Writes.text {s : List Char} {evs : List Event} (h : Writes s evs) (hb : Bytes s) : text evs = s := by
   induction h with
   | nil => rfl
@@ -67,8 +64,8 @@ theorem says_of_outcome {P : List Char → Prop} {out : String} (hb : Bytes out.
     · exact .inr ((h.text hb) ▸ hP)
     · exact .inl h
     · exact .inr ((h.text hb) ▸ hP)
-  | .envBad _, ⟨p, e, h, hp⟩ => ⟨p, e, out.toList, h, hP, hp.text hb⟩
-  | .diverge _, ⟨hc, hp⟩ => ⟨hc, out.toList, hP, hp.text hb⟩
+  | .envBad _, ⟨p, e, h, hp⟩ => ⟨p, e, out.toList, h, hP, hb, hp.text hb⟩
+  | .diverge _, ⟨hc, hp⟩ => ⟨hc, out.toList, hP, hb, hp.text hb⟩
   | .fault _, h | .ub _, h | .trap _, h | .stuck _, h | .react _, h => h.elim
 
 theorem CSpecOf.mono {program : LeanCFrontend.Ast.Program} {P Q : Beh Event → Prop} (hPQ : ∀ b, P b → Q b)

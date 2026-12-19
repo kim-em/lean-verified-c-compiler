@@ -6,14 +6,16 @@ import TrackerTheorems.Fib.Program
 import TrackerTheorems.Statements
 
 /-!
-# fib: the last line it passes to `putchar`, in C and in machine code
+# fib: line 38 of what it passes to `putchar`, in C and in machine code
 
 The tracker's `fib` (`scripts/tracker/classics/fib.c`, built with
 `-DFIB_MAX=38` as its bench workload is, docs/TRACKER.md, *Theorems*)
 prints `fib 0`, …, `fib 38` in decimal, one per line, with `putchar`.
 Its sample theorems state one fact about the characters it passes to
 `putchar` (attempts, which a call may fail with `EOF`): **line 38
-(counting from 0) is `39088169`**, which is `fib 38`. Getting it means
+(counting from 0) is `39088169`**, which is `fib 38`. (That it is the
+last line, and ends with a newline, is in the full description below,
+not the statements.) Getting it means
 running the whole loop, and every call of the recursive `fib` and of
 `print_ulong`, as the C semantics says.
 
@@ -75,10 +77,12 @@ def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece '\n' 38 "3
 
 /-- **The machine-code corollary's statement**: every behaviour of every
 link of the compiled program is, through the boundary relation, a source
-behaviour in which line 38 of the characters passed to `putchar` is
-`39088169`, or extends a prefix of one after which the environment broke
-its contract, or is a stack-exhaustion fault after a prefix of one
-(`Common.MachineSpecOf`). -/
+behaviour that `Common.Says` line 38 of the characters passed to
+`putchar` is `39088169` (that line, or, where the environment stopped
+before the call in, breached its contract or idled in a call of
+`putchar`, a prefix of a text with it), or extends a prefix of one after
+which the environment broke its contract, or is a stack-exhaustion fault
+after a prefix of one (`Common.MachineSpecOf`). -/
 def MachineSpec : Prop := Common.MachineSpecOf program (Common.Says (Common.Piece '\n' 38 "39088169"))
 
 end TrackerTheorems.Fib

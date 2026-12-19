@@ -705,7 +705,9 @@ or its correctness theorems import depends on it
   library's own, no foreign code runs inside the library's startup,
   `putchar` or `exit` (a constructor or `atexit` handler, a signal
   handler, a stream with user callbacks: so `exit` ends the process with
-  `main`'s value), and no signal ends the process during a call, at
+  `main`'s value as its argument), all the state of the library that `putchar`
+  touches (the stream's control object, buffer and error indicator) is
+  outside the memory the operations model, and no signal ends the process during a call, at
   startup or in `exit`'s flush (premises of the contracts); the program is called
   in as a function the startup can call with no arguments, which for each
   program its proof shows is `main` (fib's `callIn_main`);
