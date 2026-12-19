@@ -83,12 +83,17 @@ docs/design/SLICES.md).
   through an array of arrays, also inside a structure member, so no row
   of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator of more than one
   element whose value has side effects or reads an object, which the
-  frontend holds in a `__range.N` temporary:
+  frontend holds in a `__range.N` temporary, nor one whose replicated
+  value computes with floating values or converts between a pointer and
+  an integer, with no temporary:
   see `checkLocal` and `checkReplicated`;
   nor one whose designators put it out of layout order when a value has
   a side effect or reads an object, nor one with an integer-to-pointer
   conversion in a value and another value that may read an object or have
-  a side effect: see `checkInitOrder`),
+  a side effect, nor one with a value naming the object that may read or
+  modify an object beyond what `compSelfUseAt?` and `selfReadAt?` allow
+  (`int a[2] = {1, a[1]};`, in layout order and with no zero step): see
+  `checkInitOrder`),
   blocks, `if`,
   `while`, `do`, `for` (its clause-1 declaration is a block around it, in
   the frontend's AST), `switch` with its `case` (also GNU ranges) and
@@ -1860,6 +1865,19 @@ def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
   | some v => if vs.any (fun w => !Expr.initPure w && w.loc.offset != v.loc.offset) then some v.loc else none
   | none => none
 
+/-- The local `x` occurs in `e`, at any depth (`Expr.anyNode`: a compound
+literal's initialiser and a statement expression's body included). Unlike
+`Expr.namesLocal`, which counts every compound literal and statement
+expression as naming any object (the safe answer to whether `e` can
+reach `x`), this is the syntactic occurrence, used where the slice's
+initialiser checks attribute a use of `x` to a value: a value with a
+compound literal or statement expression is outside the slice anyway
+(`slice.expr`), so one that does not mention `x` gets no second reason
+(`struct S s = {1, ((int[]){7})[0]};`); for any other value the two
+agree. -/
+def Expr.mentionsLocal (x : String) (e : Expr) : Bool :=
+  Expr.anyNode (fun | .var (.local y) => y == x | _ => false) e
+
 /-- The subobject of the local `x` that `e` designates by a constant
 path (`x`, a member of one, or an element at a literal index of an array
 one, `a[k]`), as an initialisation step's path. -/
@@ -1954,18 +1972,18 @@ are refused by it (`checkInitOrder`); the rules hold for them too. -/
 def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitStep → Option (SrcPos × String)
   | _, _, [] => none
   | dirty, stored, .store path v :: rest =>
-    if Expr.initPure v then selfReadAt? x (dirty || Expr.namesLocal x v) (path.toList :: stored) rest
-    else if !Expr.namesLocal x v || (!dirty && Expr.selfUsesStored x stored [] v) then
+    if Expr.initPure v then selfReadAt? x (dirty || Expr.mentionsLocal x v) (path.toList :: stored) rest
+    else if !Expr.mentionsLocal x v || (!dirty && Expr.selfUsesStored x stored [] v) then
       selfReadAt? x dirty (path.toList :: stored) rest
     else if !dirty && Expr.selfUsesStored x [] (stored ++ nonzeroStored rest) v then
       selfReadAt? x true (path.toList :: stored) rest
-    else if dirty then some (v.loc, "an initialiser names the object it initialises after an earlier stored initialiser named it while reading nothing (an address in it, or a value computed from one) or wrote it: the slice does not track what such a value leaves reachable (a stored pointer may reach any subobject) or what a write leaves of the object, so a later initialiser naming it must read nothing")
+    else if dirty then some (v.loc, "an initialiser names the object it initialises after an earlier stored initialiser named it while reading nothing (an address in it, or a value computed from one) or has a write to it, found syntactically: the slice does not track what such a value leaves reachable (a stored pointer may reach any subobject) or what a write leaves of the object, so a later initialiser naming it must read nothing")
     else if Expr.anyNode (fun
         | .assign l _ | .compoundAssign _ _ l .. | .ptrCompoundAssign l .. | .intPtrAddAssign l ..
         | .vmPtrCompoundAssign l .. | .incDec _ _ l .. | .ptrIncDec _ _ l .. | .vmPtrIncDec _ _ l .. =>
-          Expr.namesLocal x l
+          Expr.mentionsLocal x l
         | _ => false) v then
-      some (v.loc, "an initialiser modifies the object it initialises, or an object it designates through an index or pointer computed from it, other than by a simple assignment, by a constant path and without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a value that elaborates to a nonzero integer constant with no conversion node: an increment, a compound assignment or a computed destination is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
+      some (v.loc, "an initialiser has a write, found syntactically and possibly never evaluated, to the object it initialises, or to an object it designates through an index or pointer computed from it, other than by a simple assignment, by a constant path and without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a value that elaborates to a nonzero integer constant with no conversion node: an increment, a compound assignment or a computed destination is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
     else some (v.loc, "an initialiser names the object it initialises in a way the slice cannot show reads only subobjects earlier initialisers stored: a subobject read before its store has no value C17 fixes, which the semantics need not give")
   | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
 
@@ -1990,7 +2008,7 @@ def compSelfUseAt? (x : String) (steps : List InitStep) : Option SrcPos :=
     | .store p _ | .zero p | .string p .. => p.any (· matches .member ..)
   if !inComp then none else
   steps.findSome? fun
-    | .store _ v => if !Expr.initPure v && Expr.namesLocal x v then some v.loc else none
+    | .store _ v => if !Expr.initPure v && Expr.mentionsLocal x v then some v.loc else none
     | _ => none
 
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
@@ -2059,7 +2077,7 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
       "the designators put the initialiser list out of the subobjects' layout order, and an initialiser may have a side effect or read an object: the semantics initialises in list order (C17 6.7.9p19), and the pinned GCC's order can differ"
   | none =>
     match steps.toList.findSome? (fun
-        | .store _ v => if !Expr.initPure v && Expr.namesLocal x v then some v.loc else none
+        | .store _ v => if !Expr.initPure v && Expr.mentionsLocal x v then some v.loc else none
         | _ => none) with
     | some pos =>
       if steps.toList.any (fun | .zero _ | .string _ _ _ => true | _ => false) then
