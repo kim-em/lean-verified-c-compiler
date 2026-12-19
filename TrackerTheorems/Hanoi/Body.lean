@@ -8,7 +8,7 @@ import TrackerTheorems.Hanoi.Program
 # The parts of `hanoi`'s definition
 
 The definition of `hanoi` in the frozen AST (`program`): its four `int`
-parameters, and its body's four statements, `if (n == 0) return;`, the
+parameters, and its body's five statements, `if (n == 0) return;`, the
 first recursive call, `moves++;`, the update of `check`, and the second
 recursive call, named and proved by evaluation.
 -/

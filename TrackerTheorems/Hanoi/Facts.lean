@@ -9,8 +9,9 @@ import TrackerTheorems.Common
 /-!
 # Facts about `hanoi`'s definition
 
-The x86-64 layout of `int` and `unsigned long long`, `hanoi`'s four
-parameters, its activation and its entry memory.
+The x86-64 layout of `int` and `unsigned long long`, and the integer
+conversions `hanoi`'s expressions use. Its parameters are in `Body.lean`,
+its activation and entry memory in `Frame.lean`.
 -/
 
 namespace TrackerTheorems.Hanoi

@@ -6,10 +6,11 @@ import TrackerTheorems.Hanoi.Body
 import TrackerTheorems.Logic.CallN
 
 /-!
-# The parts of `print_ull` and `main`
+# The parts of `hanoi`'s body, `print_ull` and `main`
 
-The definitions of `print_ull` and `main` in the frozen AST
-(`program`), and their parts, named, with their shapes, proved by
+The statements of `hanoi`'s body (its recursive calls' arguments and the
+update of `check`, `hanoiBody_body'`), and the definitions of
+`print_ull` and `main` in the frozen AST (`program`), and their parts, named, with their shapes, proved by
 evaluation.
 -/
 
@@ -71,7 +72,7 @@ abbrev lvS (s : String) (l₁ l₂ : SrcPos) : Expr :=
 /-- An `int` constant. -/
 abbrev cI (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tInt .rvalue l
 
-/-- The call `hanoi(27, 0, 2, 1)`. -/
+/-- The arguments of the call `hanoi(27, 0, 2, 1)`. -/
 abbrev mainArgs (l : List SrcPos) : Array Expr := #[cI 27 l[0]!, cI 0 l[1]!, cI 2 l[2]!, cI 1 l[3]!]
 
 theorem mainBody_body : ∃ (fnT pT gnT gT hnT hT' inT iT jnT jT : QualType) (l : List SrcPos)

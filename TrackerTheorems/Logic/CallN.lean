@@ -8,7 +8,8 @@ import TrackerTheorems.Logic.Call1
 # A direct call with pure arguments, any number, up to the call
 
 `f(e₁, …, eₙ)` for a function designator `f` (a variable, decayed:
-`FnF`) and pure arguments `eᵢ` (`PE`, each: `PEs`), as it is evaluated
+`FnF`) and pure integer arguments `eᵢ` that `pureVal` evaluates (`PE`,
+each: `PEs`), as it is evaluated
 (`CallN`), up to the call ready to be made (`readyN`, its arguments the
 values of the `eᵢ`, `ArgVals`): every execution from its source reaches
 it (`exec_callN`), with the memory unchanged. `Call1` is the case of one
@@ -152,7 +153,7 @@ theorem PEs.done_vals {es : List Ast.Expr} {ks : List RExpr} (h : PEs X m es ks)
       exact .cons hfp (ih hes fun k hk => hd k (by simp [hk]))
     · cases hv
 
-/-- Pure arguments not all done have a step, at the first not done. -/
+/-- Pure arguments not all done have a step, at an argument not done. -/
 theorem PEs.progress {es : List Ast.Expr} {ks : List RExpr} (h : PEs X m es ks) {vs : List Int}
     (hv : pureVals X m es = some vs) :
     (∃ (i : Nat) (k r₀ x k' : RExpr), ks[i]? = some k ∧ Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red X r₀ m x m) ∨ ArgVals ks vs := by
@@ -340,9 +341,10 @@ theorem CallN.progress {k : RExpr} (h : CallN X m r t lv pT lf es fty gen ty cat
       · exact .inr ⟨kas, hav, rfl⟩
 end
 
-/-- **Up to the call**: from the call's state in any form, every execution
-reaches the call ready to be made, its arguments' values `vs`, the
-memory unchanged. -/
+/-- **Up to the call**: from the call's state in any form (`CallN`),
+whose arguments have the pure integer values `vs` (`pureVals`), every
+execution reaches the call ready to be made, its arguments' values
+`vs`, the memory unchanged. -/
 theorem exec_callN {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {m : Mem} {r : VarRef}
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
     {ty : QualType} {cat : ValueCat} {l : SrcPos} {bf : BlockId} {c : ExprCont} {kk : Cont} {stk : List Frame}
@@ -421,7 +423,8 @@ theorem readyN_reads (hav : ArgVals kas vs) : Reads (readyN r t lv pT lf es fty 
 theorem readyN_rmwOpen (hav : ArgVals kas vs) : (readyN r t lv pT lf es fty gen ty bf kas).rmwOpen = false := by
   simp [RExpr.rmwOpen, heldRead_call, rmwOpenList, hav.rmwOpen]
 
-/-- **The steps of a call ready to be made** are its call steps. -/
+/-- **The steps of a call ready to be made**, given a call step from it
+(`hcs`), are its call steps. -/
 theorem step_readyN [E.PreTrue] (hc : NotAsm c) (hav : ArgVals kas vs)
     (hcs : ∃ l s, CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m l s)
     {l : Option Event} {s : State} (hs : Step L E log (.expr (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m) l s) :

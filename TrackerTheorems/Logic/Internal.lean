@@ -14,8 +14,8 @@ A ready call `f(e)` (`ready1`) whose calls are all internal steps into
 the callee's body, silently (`reach_ready1_internal`); a function that
 returns no value, called as a statement, returns to its caller's next
 statement (`exec_retVoid`); `return;` (`only_retNone`); the silent end of
-a body (`exec_bodyEnd`); and, in the closed semantics, a ready call of
-several arguments into the units (`exec_readyN_internal`).
+a body (`exec_bodyEnd`); and a ready call of several arguments into the
+units, a silent segment of `C.Step` (`Exec`, `exec_readyN_internal`).
 -/
 
 namespace VerifiedCC.Logic
@@ -81,8 +81,9 @@ theorem only_retNone {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont} {a
     Only L E log (.stmt (.ret none) k a stk m) (.ret .void k a stk m) :=
   ⟨.retNone, by intro l s hs; cases hs <;> simp_all⟩
 
-/-- **A ready call into the units, of several arguments**: its steps are
-its call steps, all silent. -/
+/-- **A ready call into the units, of several arguments**: given a call
+step from it (`hcs`, so the callee resolves and none of its UB cases
+applies), its steps are its call steps, all silent. -/
 theorem exec_readyN_internal {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State → Prop}
     {a : Act} {m : Mem} {r : VarRef} {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos}
     {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType} {bf : BlockId} {kas : List RExpr}

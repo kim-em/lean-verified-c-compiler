@@ -83,7 +83,8 @@ theorem exists_below {m : Mem} (hf : VerifiedCC.Logic.Mem.Fresh m) (pl : BlockId
 abbrev HBlock (u : Nat) (bh : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bh = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) "hanoi"
 
-/-- **A memory that is `MemOK` is one to call `hanoi` in.** -/
+/-- **A memory that is `MemOK`, with a live block of `hanoi` and the
+link's blocks below `m.next`, is one to call `hanoi` in** (`Pre`). -/
 theorem pre_of_memOK {L : Linked} {u bh bm bk N : Nat} (hL : Link L u bh bm bk N) {m : Mem} (hok : MemOK m)
     (hhb : HBlock u bh m) (hN : N ≤ m.next) : ∃ pl X, Pre u bh N m pl X := by
   obtain ⟨pl, hc⟩ := hok.minv.consistent
@@ -128,7 +129,10 @@ variable {L : Linked} {E : EnvSpec} {u bh bm bk bp bc N : Nat} {P : List Event �
   {W Q : State × List Event → Prop} {K : Cont} {log : List Event} {m : Mem}
 
 /-- **`print_ull(s);`** of a static `s` holding `v`: the calls of
-`putchar` for `v` in decimal, then the next statement. -/
+`putchar` for `v` in decimal, then, once each has returned as the
+contract allows, the next statement (`hk`); a state waiting in one of
+the calls is allowed (`W`), from which the environment may idle or
+break its contract. -/
 theorem reach_print (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {s : String}
     (hs : s = "moves" ∨ s = "check") {bs : BlockId} (hr : L.resolve u s = some bs) {v : Nat} (hv : v < 2 ^ 64)
     (hc : cellVal m bs 8 false 8 = some (v : Int)) (hok : MemOK m) (hext : ExtInv L E u pcFty m)
@@ -154,8 +158,10 @@ theorem reach_print (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : �
   exact reach_of_rule (fun h => exec_retVoid (puDecl_noreturn L) h) (hP _ (WritesPre.done hw))
     (hk evs m₂ hw hk₂ hok₂ hext₂)
 
-/-- **`putchar(c);`**: the call, answered as the contract allows, then
-the next statement. -/
+/-- **`putchar(c);`**: the call, then, once it has returned as the
+contract allows, the next statement (`hk`); the state waiting in it is
+allowed (`W`), from which the environment may idle or break its
+contract. -/
 theorem reach_putc (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {ch : Char} {x : Int}
     (hx : charArg ch = BitVec.ofInt 32 x) (hok : MemOK m) (hext : ExtInv L E u pcFty m) (hpb : PBlocks u bp bc m)
     (hP : P log) (hP₁ : P (log ++ [.extCall "putchar" [.mk 32 (charArg ch)]]))
@@ -197,9 +203,11 @@ theorem charArg_nl : charArg '\n' = BitVec.ofInt 32 10 := by decide
 documentation): from its entry in `m₀`, `moves` and `check` holding
 zero in private blocks, with the traces of those calls in progress
 allowed (`P`) and every state waiting in a call of `putchar` allowed
-(`W`), every execution reaches its `return 0` with the calls made
-(`Writes output.toList`), or ends allowed: the environment idling in a
-call, or breaking its contract. -/
+(`W`), a derivation of `Reach` from its entry to its `return 0`, with
+the calls made (`Writes output.toList`), each having returned as the
+contract allows, from which the continuation `hk` goes on; the states
+waiting in a call (where the environment may idle, or break its
+contract) are its allowed waits. -/
 theorem main_spec (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c)
     (log₀ : List Event) (m₀ : Mem) (hok₀ : MemOK m₀) (hext₀ : ExtInv L E u pcFty m₀) (hpb₀ : PBlocks u bp bc m₀)
     (hhb₀ : HBlock u bh m₀) (hN₀ : N ≤ m₀.next)

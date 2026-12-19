@@ -8,16 +8,19 @@ import TrackerTheorems.Logic.Stack
 /-!
 # Stores into the caller's memory, and calls of several parameters
 
-A call that stores into blocks of its caller (a unit's statics) keeps
-the caller's memory with those stores made: `Keeps (storeMem m b n v) m₂`
-(`Keeps.storeMem`: a frame survives a store made on both sides into a
-block of the caller). Stores into one cell overwrite each other
+A frame survives a store made on both sides into a block of the
+caller (`Keeps.storeMem`: from `Keeps m m₂`, `Keeps (storeMem m b n v)
+(storeMem m₂ b n v)`), so a call that stores into blocks of its caller
+(a unit's statics) and otherwise keeps its memory keeps the caller's
+memory with those stores made. Stores into one cell overwrite each other
 (`storeMem_storeMem`) and stores into different blocks commute
 (`storeMem_comm`), also with an allocation (`storeMem_alloc`).
 
-`Pushed m m' k`: `m'` is `m` with `k` fresh blocks, `m.next` to
-`m.next + k - 1`, allocated and initialised, as the binding of `k`
-parameters makes it (`Pushed.push`). A call whose body keeps `m'`
+`Pushed m m' k`: `m'` is `m` with the block counter and clock advanced
+by `k`, its blocks below `m.next` unchanged, and live, private blocks at
+`m.next` to `m.next + k - 1` (their contents unconstrained), as the
+binding of `k` parameters makes it (`Pushed.push`, which allocates and
+initialises each). A call whose body keeps `m'`
 (`Keeps m' m₂`) keeps `m` once its `k` blocks die (`Keeps.callN`;
 `Keeps.call` is the case of one).
 -/
@@ -154,7 +157,7 @@ theorem Keeps.storeMem {m₁ m₂ : Mem} (h : Keeps m₁ m₂) {b : BlockId} (hb
 
 /-! ### Calls of several parameters -/
 
-/-- **`m'` is `m` with `k` fresh blocks** (module documentation). -/
+/-- **`m'` is `m` with `k` more blocks** (module documentation). -/
 structure Pushed (m m' : Mem) (k : Nat) : Prop where
   next : m'.next = m.next + k
   clock : m'.clock = m.clock + k
@@ -412,7 +415,8 @@ theorem Pushed.storeMem {m E : Mem} {k : Nat} (h : Pushed m E k) {b : BlockId} (
     exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
   ext := by rw [storeMem_extDefs', storeMem_extDefs', h.ext]
 
-/-- **Stores above pushed blocks** are stores below them. -/
+/-- **Stores after a push into blocks below the pushed ones** can be
+made before the push. -/
 theorem Stores.pushed {S : List BlockId} {m E m' : Mem} {k : Nat} (hp : Pushed m E k) (hs : Stores S E m')
     (hS : ∀ b ∈ S, b < m.next) : ∃ m₀, Stores S m m₀ ∧ Pushed m₀ m' k := by
   induction hs with

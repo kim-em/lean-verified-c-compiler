@@ -220,8 +220,11 @@ open Common in
 /-- **`print_ull`'s body makes the calls of `putchar` for `v` in
 decimal** (module documentation): from its entry for a call in `m`, with
 the traces of those calls in progress allowed (`P`), and every state
-waiting in a call of `putchar` allowed (`W`), every execution reaches the
-return, the calls made (`Writes (digits v)`), `m` kept, or ends allowed. -/
+waiting in a call of `putchar` allowed (`W`), a derivation of `Reach`
+from its entry to the return, the calls made (`Writes (digits v)`, each
+having returned as the contract allows) and `m` kept, from which the
+continuation `hk` goes on; the states waiting in a call (where the
+environment may idle, or break its contract) are its allowed waits. -/
 theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State × List Event → Prop}
     (hW : ∀ c, PutW c → W c) (v : Nat) (hv : v < 2 ^ 64) :
     ∀ (m : Mem) (log : List Event) (stk : List Frame), MemOK m → ExtInv L E u pcFty m → PBlocks u bp bc m →

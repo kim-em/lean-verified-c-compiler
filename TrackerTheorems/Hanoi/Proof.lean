@@ -7,14 +7,17 @@ import TrackerTheorems.Hanoi.Exprs
 /-!
 # `hanoi`'s body
 
-**A call of `hanoi(n, s, d, v)` makes the moves `moves n s d v`**
-(`body_spec`): from a call with `n < 2 ^ 31` and pegs below 3, in a
-memory meeting `Pre`, every execution of the body returns, its stores
-into `moves` and `check` only, with `moves` advanced by the number of
-moves and each move folded into `check` (`Ends`), by induction on `n`.
-During the body the memory is the entry memory with stores into the
-statics, then a frame of it (`Mid`), which a store into a static and a
-recursive call (`exec_hanoiCall`, this theorem for `n - 1`) keep.
+**A call of `hanoi(n, s, d, v)` leaves the count and checksum of the
+moves `moves n s d v`** (`body_spec`): from a call with `n < 2 ^ 31`
+and pegs below 3, in a memory meeting `Pre` whose cells of `moves` and
+`check` are readable with values below `2 ^ 64`, every execution of the
+body returns, its stores into `moves` and `check` only, with `moves`
+advanced by the number of moves modulo `2 ^ 64` and each move, in order,
+folded into `check` (`Ends`), by induction on `n`. At the body's
+checkpoints (before and after each statement, outside the recursive
+calls) the memory is the entry memory with stores into the statics,
+then a frame of it (`Mid`), which a store into a static and a recursive
+call (`exec_hanoiCall`, this theorem for `n - 1`) keep.
 -/
 
 namespace TrackerTheorems.Hanoi
@@ -27,10 +30,10 @@ theorem foldl_step_lt : ∀ (l : List (Nat × Nat)) {C : Nat}, C < 2 ^ 64 → l.
 
 theorem moves_succ (n s d v : Nat) : moves (n + 1) s d v = moves n s v d ++ [(s, d)] ++ moves n v d s := rfl
 
-/-- **The memory `m'` during the body** of a call from `m`, entered in
-`E`: `E` with stores into the statics, then a frame of it, placed by
-`pl'` with the live blocks below the call's slot, agreeing with the
-caller's placement `pl` below `m.next`. -/
+/-- **The memory `m'` at the body's checkpoints** of a call from `m`,
+entered in `E`: `E` with stores into the statics, then a frame of it,
+placed by `pl'` with the live blocks below the next call's slot,
+`X + 16`, agreeing with the caller's placement `pl` below `m.next`. -/
 structure Mid (bm bk : BlockId) (m E : Mem) (pl : BlockId → Nat) (X : Nat) (pl' : BlockId → Nat) (m' : Mem) :
     Prop where
   frame : ∃ e, Stores [bm, bk] E e ∧ Keeps e m'
@@ -114,7 +117,7 @@ end
 section
 variable {L : Linked} {u bh bm bk N : Nat}
 
-/-- **`hanoi`'s body makes the moves** (module documentation). -/
+/-- **`hanoi`'s body leaves the count and checksum of the moves** (module documentation). -/
 theorem body_spec (hL : Link L u bh bm bk N) (E : EnvSpec) [E.PreTrue] (log : List Event) :
     ∀ n, n < 2 ^ 31 → BodySpec L E log u bh bm bk N n := by
   have hT := hL.target

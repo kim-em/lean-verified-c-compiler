@@ -9,13 +9,16 @@ import TrackerTheorems.Hanoi.Spec
 # A call of `hanoi`
 
 What a call of `hanoi(n, s, d, v)` from a memory `m` leaves (`Ends`):
-stores into `moves` and `check` only, then a frame of `m` (`Stores`,
-`Keeps`); `moves` advanced by the number of moves, `check` folded over
-them; a placement agreeing with the caller's. `BodySpec n` says every
-execution of the body, for a call in any memory meeting `Pre`, returns
-leaving that. A call statement of `hanoi` with pure arguments
-(`exec_hanoiCall`) runs, given `BodySpec` for its first argument, to
-the caller's next statement in such a memory.
+stores into `moves` and `check` only, then a frame of the memory after
+those stores (`Stores`, `Keeps`); `moves` advanced by the number of
+moves modulo `2 ^ 64`, `check` folded over them; a placement agreeing
+with the caller's. `BodySpec n` says every execution of the body, for a
+call in any memory meeting `Pre`, with pegs below 3 and readable cells
+of `moves` and `check` holding values below `2 ^ 64`, returns leaving
+that. A call statement of `hanoi` with pure arguments
+(`exec_hanoiCall`), whose values are `int`s, runs, given `BodySpec` for
+its first argument and those cells, to the caller's next statement in
+such a memory.
 -/
 
 namespace TrackerTheorems.Hanoi
@@ -38,8 +41,9 @@ def Post (u : Nat) (bm bk : BlockId) (m : Mem) (pl : BlockId → Nat) (n s d v A
   ∃ k m₂, st = .ret .void k (hAct u m.next) stk m₂ ∧ Ends bm bk m pl n s d v A C (m₂.freeAll k.scopes)
 
 /-- **The body of `hanoi(n, …)` returns**: from its entry for a call in
-any memory meeting `Pre`, with pegs below 3, every execution ends in
-`Post`. -/
+any memory meeting `Pre`, with pegs below 3, and the cells of `moves`
+and `check` readable with values `A, C < 2 ^ 64`, every execution ends
+in `Post`. -/
 def BodySpec (L : Linked) (E : EnvSpec) (log : List Event) (u bh bm bk N n : Nat) : Prop :=
   ∀ (m : Mem) (pl : BlockId → Nat) (X : Nat) (stk : List Frame) (s d v A C : Nat), Pre u bh N m pl X →
     s < 3 → d < 3 → v < 3 → A < 2 ^ 64 → C < 2 ^ 64 →
@@ -57,8 +61,10 @@ theorem args_range {n s d v : Nat} (hn : n < 2 ^ 31) (hs : s < 3) (hd : d < 3) (
   omega
 
 /-- **A call statement of `hanoi`** with pure arguments `es` of the
-values `n, s, d, v`: given `BodySpec n`, every execution goes on to the
-caller's next statement, in a memory the call `Ends` in. -/
+values `n, s, d, v` (`int`s), in a memory meeting `Pre` whose cells of
+`moves` and `check` are readable: given `BodySpec n`, every execution
+goes on to the caller's next statement, in a memory the call `Ends`
+in. -/
 theorem exec_hanoiCall (hL : Link L u bh bm bk N) [E.PreTrue] {Q : State → Prop} {n s d v A C : Nat}
     (ih : BodySpec L E log u bh bm bk N n) (hn : n < 2 ^ 31) (hs : s < 3) (hd : d < 3) (hv : v < 3)
     (hA : A < 2 ^ 64) (hC : C < 2 ^ 64) {a : Act} (ha : a.unit = u) {m : Mem} {pl : BlockId → Nat} {Y : Nat}

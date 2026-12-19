@@ -106,7 +106,7 @@ theorem step_top {log : List Event} {m : Mem} {l : Option Event} {s : State}
     · exact absurd hpf (not_envPlaceFail hok.2.2)
     · exact absurd hpf (not_envPlaceFail hok.2)
 
-/-- The run's events up to a point of `main`'s writing are a prefix of
+/-- The run's events up to a point of `main`'s `putchar` attempts are a prefix of
 the run. -/
 theorem runPrefix_of {fa : Nat} {ops : List EnvOp} {p : List Event} (h : WritesPre output.toList p) :
     RunPrefix output (.callIn fa [] ops :: p) := by
@@ -460,8 +460,8 @@ theorem digits_bytes (n : Nat) : Common.Bytes (digits n) := by
   have : c.val.toNat ≤ 57 := by simpa [UInt32.le_iff_toNat_le] using this
   omega
 
-/-- **The first number printed is `run.length`, `2 ^ 27 - 1`,
-`134217727`.** -/
+/-- **The first field of `output`**, up to its first space, is the
+decimal representation of `run.length`, `2 ^ 27 - 1`: `134217727`. -/
 theorem output_first : Common.Piece ' ' 0 "134217727" output.toList := by
   unfold Common.Piece
   rw [output_toList, run_length]

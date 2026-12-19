@@ -17,7 +17,7 @@ attempts to print, with `putchar`, the number of moves and the checksum
 in decimal, separated by a space and followed by a newline, and returns
 0. Its sample theorems state one fact about the characters it passes to
 `putchar` (attempts, which a call may fail with `EOF`): **the first
-number, the text before the first space, is `134217727`**, which is
+number, the text up to the first space (or the end), is `134217727`**, which is
 `2 ^ 27 - 1`, the number of moves for 27 discs. (The checksum after it,
 and the newline, are in the full description below, not the
 statements.) Getting it means running every call of the recursive
@@ -27,13 +27,15 @@ semantics says; the full description (`c_run`) covers the whole run.
 * **The C theorem** (`CSpec`, proved by `c_spec`): in the open semantics
   of the unit (`program`, `TrackerTheorems/Hanoi/Program.lean`), in an
   environment with `putchar`'s contract and a hosted program's top-level
-  caller (`Common.env`), from every initial state, no execution has
-  undefined behaviour, and every behaviour `Says` that the text before
-  the first space is `134217727` (`Common.Piece`): what the program
-  passes to `putchar` has that field; or the environment stopped before
-  calling the program in (the empty trace); or, where the environment
-  broke its contract, or idled for ever in a call of `putchar`, what the
-  program passed before is a prefix of a text that has it.
+  caller (`Common.env`), from every initial state under the C17
+  profile, no execution has undefined behaviour, and every behaviour
+  `Says` that the text up to the first space (or the end) is
+  `134217727` (`Common.Piece`): what the program passes to `putchar`
+  has that field; or the environment stopped before calling the program
+  in (the empty trace); or, where the environment broke its contract,
+  what the program passed before the breaching event, or, where it idled
+  for ever in a call of `putchar`, what it passed up to and including
+  that call's character, is a prefix of a text that has it.
 * **The machine-code corollary** (`MachineSpec`, proved by
   `machine_spec`): for every link of the object `Compile.compileObj`
   makes of the unit under the C17 profile, from every loaded state
@@ -55,7 +57,8 @@ namespace TrackerTheorems.Hanoi
 open VerifiedCC VerifiedCC.C VerifiedCC.Sem VerifiedCC.Main VerifiedCC.Target LeanCFrontend
 
 /-- The moves of the recursive solution that moves `n` discs from peg
-`src` to peg `dst` by way of peg `via`, in order, each `(from, to)`. -/
+`src` to peg `dst` by way of peg `via` (distinct pegs, for a solution),
+in order, each `(from, to)`. -/
 def moves : Nat → Nat → Nat → Nat → List (Nat × Nat)
   | 0, _, _, _ => []
   | n + 1, src, dst, via => moves n src via dst ++ [(src, dst)] ++ moves n via dst src
@@ -77,12 +80,12 @@ description (`c_run`) is of this output; the statements state its first
 number. -/
 def output : String := toString run.length ++ " " ++ toString (run.foldl step 0) ++ "\n"
 
-/-- The linked program of the unit, compiled with options `o`. -/
+/-- The source-level linked unit, under the options `o` (their profile). -/
 abbrev linked (o : Compile.Opts) : C.Linked := srcOf Target.x86_64_linux [(o, program)]
 
 /-- **The C theorem's statement**: the program has no undefined
 behaviour, and the first number of the characters it passes to
-`putchar`, the text before the first space, is `134217727` (as far as
+`putchar`, the text up to the first space (or the end), is `134217727` (as far as
 it gets, where the environment cuts it short: `Common.Says`). -/
 def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece ' ' 0 "134217727"))
 
@@ -90,7 +93,7 @@ def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece ' ' 0 "134
 link of the program compiled under the C17 profile, from a loaded state
 (`Open.LinkLoaded`) and with an image area covering its footprint, is,
 through the boundary relation, a source behaviour that `Common.Says` the
-text before the first space of the characters passed to `putchar` is
+text up to the first space (or the end) of the characters passed to `putchar` is
 `134217727` (that field, or, where the environment stopped before the
 call in, breached its contract or idled in a call of `putchar`, a prefix
 of a text with it), or extends a prefix of one after which the

@@ -182,7 +182,7 @@ theorem envStatic_word (hm : InitMem (linked o) m) {b : Nat} {blk : Block} (hb :
     rcases hpb with ⟨o', ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho
     exact ⟨tb, htb, hown'⟩
 
-/-- **The environment reaches no static** at startup. -/
+/-- **The environment reaches neither static** (`moves`, `check`) at startup. -/
 theorem exportReach_ge (hm : InitMem (linked o) m) {b : Nat} (h : ExportReach (linked o) m b) : 2 ≤ b := by
   have named : ∀ {b₀ : Nat} {tb : Block}, m.blocks b₀ = some tb →
       ((∃ s, (linked o).syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) → 2 ≤ b₀ := by
