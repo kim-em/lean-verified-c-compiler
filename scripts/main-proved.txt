@@ -1,6 +1,8 @@
-# The proved milestone-3 theorems, one per line as "MODULE NAME STATEMENT":
+# The proved main theorems (milestone 3) and hardening guarantees
+# (milestone 11), one per line as "MODULE NAME STATEMENT":
 # the module to import, the theorem's fully qualified name, and the
-# statement definition (VerifiedCCSpec/Correctness.lean) that, applied to
+# statement definition (VerifiedCCSpec/Correctness.lean, or
+# VerifiedCCSpec/Hardening.lean for a hardening guarantee) that, applied to
 # the compiler of scripts/main-compiler.txt, must be its type,
 # syntactically (scripts/CheckStatementType.lean), so that the theorem
 # cannot be given a weaker type, or be about another compiler, unnoticed.
@@ -16,3 +18,4 @@ Main.Theorems VerifiedCC.Main.compile_no_stuck VerifiedCC.Main.NoStuckStatement
 Main.Theorems VerifiedCC.Main.compile_safe VerifiedCC.Main.SafeStatement
 Main.Theorems VerifiedCC.Main.compile_total VerifiedCC.Main.TotalIntakeStatement
 Main.Theorems VerifiedCC.Main.compile_total_wt VerifiedCC.Main.TotalWTStatement
+Main.Hardening VerifiedCC.Main.compile_stackFrontier VerifiedCC.Main.StackFrontierStatement

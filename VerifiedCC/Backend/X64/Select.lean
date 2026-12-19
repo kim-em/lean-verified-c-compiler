@@ -483,8 +483,7 @@ any list of sound optional rules) only for a unit with both of
 well-formedness: every edge to a block of the function, with its arity,
 the entry block, declared slots, parameters matching the signature) and
 `ShapeExtra` (`Proof/Select/Ok.lean`: distinct block parameters and function names,
-declared slots, and `FuncExtra`, which includes `funcFltFree`: no
-floating operation, and no floating type where the ABI would pass it). `ShapeExtra` is no substitute for `Cfg.Ok`. In the compile
+declared slots, and `FuncExtra`). `ShapeExtra` is no substitute for `Cfg.Ok`. In the compile
 pipeline, linearisation gives `Cfg.Ok` (`Linearise.ok`), and the pipeline
 refuses a unit without `ShapeExtra` (`checkLinearised`) before
 selecting. Called directly on a unit without either, `selectWith` may give

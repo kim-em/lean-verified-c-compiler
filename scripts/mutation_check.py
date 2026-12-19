@@ -4392,8 +4392,8 @@ MUTATIONS += [
     dict(id="m4s-r1-union-init",
          what="Slice.checkCompInit: a local structure or union needs no initialiser",
          file=SLICE,
-         hunks=[("  | some _ => if inits.contains v.name then ok else",
-                 "  | some _ => if true then ok else")],
+         hunks=[("  | some c => if inits.contains v.name then ok else",
+                 "  | some c => if true then ok else")],
          test=(STRUCTS_TESTS, "comp_init")),
     dict(id="m4s-r1-compobj-arr1",
          what="Slice.checkCompObj: an array of one 16-byte structure may not be aligned to 16",
@@ -4749,10 +4749,28 @@ MUTATIONS += [
                  "  let roots := fs.flatMap funRoots")],
          test=(STRUCTS_TESTS, "enum_reach_unit")),
     dict(id="m4s-r3-comp-init-struct",
-         what="Slice.checkCompInit: a local of the first table entry (a structure, not a union) needs no initialiser",
+         what="Slice.checkCompInit: a local of the first table entry (a structure holding no union) needs an initialiser",
          file=SLICE,
-         hunks=[("  | some _ => if inits.contains v.name then ok else",
-                 "  | some c => if c == 0 || inits.contains v.name then ok else")],
+         hunks=[("  | some c => if inits.contains v.name then ok else",
+                 "  | some c => if inits.contains v.name then ok else if c == 0 then reject \"slice.init\" v.loc \"\" else")],
+         test=(STRUCTS_TESTS, "comp_init")),
+    dict(id="agg-a-union-unchecked",
+         what="Slice.checkCompInit: a union, or a structure holding one, needs no initialiser unless register-like (the regLikeIn check survives)",
+         file=SLICE,
+         hunks=[("      if !deepAll cs (fun d => !d.isUnion) c then",
+                 "      if false then")],
+         test=(STRUCTS_TESTS, "comp_init")),
+    dict(id="agg-a-union-shallow",
+         what="Slice.checkCompInit: only the object's own entry is asked to be no union, not the entries it holds",
+         file=SLICE,
+         hunks=[("      if !deepAll cs (fun d => !d.isUnion) c then",
+                 "      if (cs[c]?.map (·.isUnion)).getD true then")],
+         test=(STRUCTS_TESTS, "comp_init")),
+    dict(id="agg-a-reglike-unchecked",
+         what="Slice.checkCompInit: a register-like structure (C17 6.3.2.1p2, c17-146) needs no initialiser",
+         file=SLICE,
+         hunks=[("      else if C.regLikeIn fb v then",
+                 "      else if false then")],
          test=(STRUCTS_TESTS, "comp_init")),
 ]
 
@@ -19289,11 +19307,10 @@ MUTATIONS += [
 # --- Conversions to pointers to structures, unions and enumerated types
 # (issue #418, PR #441): `C.ptrAlign` asks the unit's composite and
 # enumeration tables and the pointee's own alignment, and
-# `Slice.checkCompCast` refuses a conversion, from a pointer to an object
-# type other than (possibly qualified) `void`, whose source pointee type is
-# less aligned (as `Slice.srcAlign` estimates it, falling back to 1 where
-# `objAlign` has no layout) than the destination's structure or union type
-# (or array element's; a comparison of type alignments, not of the value's).
+# `Slice.checkCompCast` refused (until #755 PR 3) a conversion, from a
+# pointer to an object type other than (possibly qualified) `void`, whose
+# source pointee type it estimated less aligned than the destination's
+# structure or union type; `ca-slice-compcast-restored` restores it.
 C_TESTS_CA = "VerifiedCC/C/SemTestsConvAlign.lean"
 MUTATIONS += [
     dict(id="ca-rowalign-comp",
@@ -19321,23 +19338,23 @@ MUTATIONS += [
          hunks=[("  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog X.act.unit) m k",
                  "  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog 0) m k")],
          test=(C_TESTS_CA, "red_struct_conv_no_step")),
-    dict(id="ca-slice-src-size",
-         what="Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted",
+    dict(id="ca-slice-compcast-restored",
+         what="Slice.compExpr: the composite alignment refusal (Slice.checkCompCast, before #755 PR 3) restored, so (struct s *)c for a char * c is refused",
          file=SLICE,
-         hunks=[("  max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)",
-                 "  max q.quals.align ((VerifiedCC.C.objSize Target.x86_64_linux cs q.ty).getD 1)")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="ca-slice-dst-size",
-         what="Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused",
-         file=SLICE,
-         hunks=[("        let da := (VerifiedCC.C.compAlign cs c).getD 1",
-                 "        let da := (VerifiedCC.C.objSize Target.x86_64_linux cs (.composite c)).getD 1")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="ca-slice-compcast",
-         what="Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted",
-         file=SLICE,
-         hunks=[("        if s.ty != .void && !(s.ty matches .function _) && sa < da then",
-                 "        if s.ty != .void && !(s.ty matches .function _) && false then")],
+         hunks=[("""  | .mk node _ _ loc => compNode cs loc node
+""", """  | .mk node ty _ loc => compNode cs loc node ++
+    match node, ty.ty with
+    | .conv .pointerToPointer e _ _, .pointer d =>
+      match e.ty.ty, CType.heldComp? d.ty with
+      | .pointer s, some c =>
+        if s.ty != .void && !(s.ty matches .function _) &&
+            max s.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs s.ty).getD 1)
+              < (VerifiedCC.C.compAlign cs c).getD 1 then
+          reject "slice.conv" loc "a stricter alignment (see Slice.checkCompCast)"
+        else ok
+      | _, _ => ok
+    | _, _ => ok
+""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
 ]
 
@@ -20838,7 +20855,7 @@ MUTATIONS += [
                  "    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → True\n")],
          test=(C_TESTS_CS, "hN_unsafe")),
     dict(id="cs-safe-envplace-drop",
-         what="CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, Step.envPlaceUB) is not safe, though h_seven admits it (h_runs' call with no operations still is safe)",
+         what="CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, Step.envPlaceUB) is not safe, though h_total's safe case admits it (h_runs' call with no operations still is safe)",
          file=C_CALLSPEC,
          hunks=[("    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l\n",
                  "    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → False\n")],
@@ -21292,6 +21309,29 @@ MUTATIONS += [
          file=SEM_PROGRESS,
          hunks=[("¬ (turn (x.st k) ∧ depth (x.st k) = D)", "¬ (depth (x.st k) = D)")],
          test=(C_TESTS_CB, "g_cb_progress")),
+]
+
+# --- Milestone 11, S1b2: the stack frontier (docs/TRUST.md, *The finite stack*) ---
+STACKFRONTIER = "VerifiedCCSpec/Target/X64/StackFrontier.lean"
+STACKFRONTIER_TESTS = "VerifiedCC/Proof/Emit/StackFrontierTests.lean"
+MUTATIONS += [
+    dict(id="sf-floor-guard",
+         what="StackFrontier: a step may leave %rsp anywhere from guardLo up (its first case at guardLo, not stackLo)",
+         file=STACKFRONTIER,
+         hunks=[("    I.base.stackLo ≤ s'.data.regs.rsp.toNat ∨\n", "    I.base.guardLo ≤ s'.data.regs.rsp.toNat ∨\n")],
+         test=(STACKFRONTIER_TESTS, "guard_then_quiet")),
+    dict(id="sf-no-fault",
+         what="StackFrontier: a step into the guard need not be followed by the fault",
+         file=STACKFRONTIER,
+         hunks=[("      OurCode I s'.pc ∧ (∃ l', Step I (.run s' ctl' h') l' .fault) ∧\n"
+                 "      ∀ l' t, Step I (.run s' ctl' h') l' t → t = .fault)",
+                 "      OurCode I s'.pc)")],
+         test=(STACKFRONTIER_TESTS, "guard_then_quiet")),
+    dict(id="codeat-extent",
+         what="CodeAt: the code must end at or below 2 ^ 12, which the test image (code from 0x1000) does not meet",
+         file=STACKFRONTIER,
+         hunks=[("(I.base.exe.program.map (·.size)).sum ≤ 2 ^ 47", "(I.base.exe.program.map (·.size)).sum ≤ 2 ^ 12")],
+         test=(STACKFRONTIER_TESTS, "codeAt")),
 ]
 
 # --- #699, per-return snapshot masks: the contracts and the function
