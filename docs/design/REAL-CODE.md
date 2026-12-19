@@ -29,8 +29,9 @@ their own, not milestone 12's: Lua 5.4 with its official test suite,
 zlib with `make test`, the frontend plan's larger applications, and an
 Autoconf, a CMake and a Meson project named in the manifest, which
 milestone 5 pins as Expat, zlib and inih (`docs/TESTING.md`, *Build
-systems*). This plan surveys Lua and zlib because they are closer than
-any milestone 12 project and exercise the same slices; it does not make
+systems*). This plan surveys Lua and zlib because they are smaller than the
+milestone 12 projects and exercise the same slices (zlib is also closer
+than any of them, Lua is behind SQLite: section 3); it does not make
 them milestone 12's.
 
 Item 4 is the bootstrap. The emitted C of `lean-cc` and of the Lean
@@ -151,12 +152,12 @@ compiled with Lake's
 | 0 | inih r58 (`ini.c`) | 0/1 | fn-ptr and aggregates (the one unit; the tracker also puts its identity cast under void-ptr)¹ | the tests' non-PIC compile and `-no-pie` link (3.0) |
 | 1 | zlib 1.3.1, the library and `make test`'s `example.c` and `minigzip.c` | 3/17 | aggregates 10, fn-ptr 8, void-ptr 7, bounds 6, enums-abi 5 | `testshared`: the `-fPIC` build, its version script, its exports, and the `zcalloc`/`zcfree` addresses under PIC (3.1) |
 | 2 | SQLite 3.55.0: `sqlite3.c`, `shell.c`, `speedtest1.c` | 0/3 | see 3.2 | the `driver` checks, atomics, compile time |
-| 2a | SQLite's testfixture: `sqlite3.c` again and 89 test and extension units | 12/90 | fn-ptr 77, bounds 46, aggregates 37, floats 35, provenance 20 | `-g` (every unit), Tcl, the `__sync_synchronize` fence of its `SQLITE_THREADSAFE=1` build (3.2) |
+| 2a | SQLite's testfixture: `sqlite3.c` again and 89 test and extension units | 12/90 | fn-ptr 77, bounds 46, aggregates 37, floats 35, provenance 20 | `-g` (every unit), Tcl, the `__sync_synchronize` fence of its `SQLITE_THREADSAFE=1` build, external function addresses under its `-fPIC` compile (3.2) |
 | 3 | Lua 5.4.9 (33 units) | 0/33 | pic 18, fn-ptr 12, floats 11, aggregates 9, d72-sequencing 5 | `setjmp`/`longjmp` |
 | 4 | curl 8.24.0, libcurl and the tool | 78/238 | enums-abi 139, aggregates 136, fn-ptr 104, abi-domain 63, bounds 36 | configure (4.3); its threads' coverage (#371) |
 | 5 | Redis 7.2.17 with its bundled dependencies | 9/147 | aggregates 89, fn-ptr 80, provenance 63, enums-abi 52, functions 44, floats 42 | `-g`, `-Werror=…`, atomics, `llroundl`; its threads' coverage (#371) |
 | 6 | musl 1.2.5 | 79/1321 (260 past `hidden`) | pic 1068; past `hidden`: aggregates 555, bounds 491, asm 478, volatile 377 | a libc profile (3.6) |
-| 7 | CPython 3.15.3 | 5/398 | frontend 351 (336 of them the pyatomic `#error`, 3.7) | atomics, TLS (its thread-state globals), configure, `-g` |
+| 7 | CPython 3.15.3 | 5/398 | frontend 351 (336 of them the pyatomic `#error`, 3.7) | atomics, TLS (its thread-state globals) and so the concurrent entry's stream gate, foreign objects in its shared extension modules, configure, `-g` |
 | 8 | the generated-C bootstrap (a local sample of emitted C) | 0/107 | atomics 107 | milestone 14's prerequisites |
 
 ¹ inih's one unit has 23 fn-ptr diagnostics and one aggregates
@@ -313,7 +314,16 @@ amalgamation with `-DSQLITE_THREADSAFE=1`, whose `sqlite3MemoryBarrier`
 uses GNU's `__sync_synchronize()`, refused (`profile.atomics`) in the
 recorded replay, so RC-15's relaxed load and store are not enough for
 it: the fence is needed too (C17's standard fences are 7.17.4), or a
-different, validated testfixture configuration. All its units are
+different, validated testfixture configuration. Its generated Makefile
+also compiles every unit with `-fPIC` (`CFLAGS.core`, which `main.mk`
+adds to each compile), and the amalgamation forms the addresses of
+functions with external linkage (`sqlite3_free`, passed as a destructor
+by `upperFunc`: C17 6.3.2.1p4), which F3a's PIC address guard refuses
+whether or not the unit defines the function (`Driver/FnAddr.lean` on
+#752); so the testfixture also needs that address in a PIC compile
+(the GOT access `docs/design/CODE-MODELS.md` leaves to a later slice),
+or a configuration that compiles it without `-fpic`/`-fPIC` (`make
+CFLAGS.core=`, not tried). All its units are
 compiled with `-g`, which
 SQLite's `configure` puts in its default `CFLAGS`. It links against the
 host `libtcl8.6`, foreign code (section 4.4). Its 12 compiling units are
@@ -442,8 +452,15 @@ host's C library, is checked (*Testing* item 6). For a shared
 `libc.so` the driver refuses what a libc build's link uses today: its
 checked `-shared` link refuses `-nostdlib`, `-nostartfiles`, startup
 objects other than gcc's default ones and user linker scripts
-(`sharedRefusal`, `Driver/Build.lean`; `docs/DRIVER.md`). Those
-refusals are the `-shared` path's only: an executable's link may use a
+(`sharedRefusal`, `Driver/Build.lean`; `docs/DRIVER.md`), and every
+linker option outside its list (`sharedLdOptions`). musl's `libc.so`
+rule always passes `-nostdlib -shared -Wl,-e,_dlstart`, and the entry
+option `-e` is outside that list; the surveyed `configure` also selected
+`-Wl,--sort-section,alignment`, `-Wl,--sort-common`,
+`-Wl,--exclude-libs=ALL` and `-Wl,--dynamic-list=./dynamic.list`
+(`LDFLAGS_AUTO`), all outside it too, which a configuration might
+drop where `-e` cannot be. Those refusals are the `-shared` path's
+only: an executable's link may use a
 linker script of its own and still pass the image check (the
 `own-dropfnote` case of `tests/link-image.sh`), so what a test
 executable's link against musl needs is a matter for D3's
@@ -489,7 +506,19 @@ or not select each. Third, behind the atomics: `Python/pystate.c` defines `_Py_t
 defines `WITH_THREAD` unconditionally), and the sequential intake
 refuses thread-local objects (C17 6.2.4p4), so CPython also needs
 milestone 9's TLS lowering, milestone 10's concurrent admission, and
-the checked TLS link the bootstrap needs (3.8).
+the checked TLS link the bootstrap needs (3.8). Through the concurrent
+entry a unit's stream calls are refused too (`docs/design/CONCURRENCY.md`,
+*streams*), and `pystate.c` calls `fprintf(stderr, …)` (C17 7.21.6.1)
+whether or not a run reaches it, so CPython's build needs that gate
+lifted (the stream model of `docs/design/CONCURRENCY-STDIO.md`, #430,
+implemented), not only #371. Fourth, the default build makes extension
+modules shared objects (`math` among them, `Modules/Setup.stdlib`),
+and `mathmodule.c` reads `PyExc_ValueError`, an object the interpreter
+defines: a foreign object, which the first checked shared-object
+profile refuses (`docs/design/CODE-MODELS.md`, D3, *Foreign objects are
+refused first*), so those modules need that profile's GOT access to
+foreign objects, or a configuration that builds them into the
+interpreter (not tried).
 
 ### 3.8 The generated-C bootstrap
 
@@ -713,7 +742,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | aggregates | 4 (structs) | PRs A #718, B #771 (structure assignment), C #778 (arrays of arrays); plan #709 | all | bit-field members and expressions and `const` and flexible array members are beyond #709 (RC-9, RC-10) |
 | floats | 4 (floats) | S2b2b is PR #800 (stacked on #776), then S3 | SQLite, Lua, Redis, curl, musl, CPython | also gates the `<math.h>` imports |
 | enums-abi | 4 | semantics merged (#205, #219, #220) | curl (139 units), Redis, zlib, CoreMark | RC-11 |
-| abi-domain | 4 | the ABI relation's C side merged (decision 50, #284) | curl (63), musl (273), Redis (22), CPython (8), zlib (2), SQLite (11 diagnostics) | its cases fall to other PRs: enumerated parameters to RC-11's second part, `va_list` parameters to RC-13's, aggregate parameters and results to decision 50's ABI PRs, musl's `long double` to its PLAN.md exclusion (Redis's `llroundl` is pending, 4.4) |
+| abi-domain | 4 | the ABI relation's C side merged (decision 50, #284) | curl (63), musl (273), Redis (22), CPython (8), zlib (2), SQLite (11 diagnostics) | its cases fall to other PRs: enumerated parameters to RC-11's second part, `va_list` parameters to RC-13's, aggregate parameters and results to milestone 4's slice of structures and unions passed under the ABI (PLAN.md), which must widen `AbiMatch`'s domain (`SigCovered` and `RetCovered` cover scalars only, `VerifiedCCSpec/C/AbiDomain.lean`; decision 50's PRs through C3 leave them outside it), musl's `long double` to its PLAN.md exclusion (Redis's `llroundl` is pending, 4.4) |
 | bounds | — | PR #776 in flight (`Bounds.maxParams` 22, the incoming stack loads, 22-parameter acceptance and 23-parameter refusal tests; the checked foreign call-out ceiling stays); issue #361 for the alignment conversions | SQLite (definitions with 7 to 11 parameters; conversions to a stricter-aligned structure pointer), zlib, curl, Redis, musl | RC-8 is #776's remainder: the checked interop tests, whose foreign call-outs need decision 50's C3 and #552; the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
 | varargs-defs | 4 (varargs) | source semantics merged (#161: variadic definitions, `va_start`, `va_arg`, `va_copy`) | SQLite, zlib, curl, Redis, Lua, musl | RC-13 |
 | volatile | 4 (volatile) | semantics merged (#162; `docs/C-SEMANTICS.md`, *Volatile accesses*) | SQLite, musl | RC-14 |
@@ -733,7 +762,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | tls, vla, complex | 9 (TLS: 9 for lowering, 10 for admission) | complex semantics merged (#167); vla issue #26 | musl (complex 46, vla 10), Redis (vla 4), CPython, Expat's configure (4.3) | |
 | unsupported | — (the tracker's category: `long double`, `__int128`, `_BitInt`, other targets) | the source model's wide-integer conversions, `unsigned __int128` to `double` among them (#176), merged; the intake refuses the types | musl (270, `long double`), SQLite (13, `__int128`), Redis (5, `long double`) | PLAN.md excludes musl's `long double` code only; SQLite's `__int128` is a current intake restriction, avoided by building with `-DSQLITE_DISABLE_INTRINSIC` (recorded as the configuration); Redis's `llroundl` needs a PLAN.md exclusion or a patch (4.4) |
 | frontend | — | lean-c-frontend | CPython (351: 336 the pyatomic `#error`, 15 others, 3.7), musl (11: x87 asm constraints, an incomplete tentative definition) | the pyatomic units go with atomics; the 15 others and musl's 11 need routing (`conv.incompatible-pointer` is a constraint violation, refusing it is allowed) |
-| hardening-debug | 11 | none | `-g` (4.1) | |
+| hardening-debug | 11 | stack-clash S1a merged (#792, `StackProbed`); `-g` none | `-g` (4.1) | |
 | codegen-settings | — | none | CPython (`-fno-omit-frame-pointer`) | |
 
 ### 5.2 By milestone
@@ -765,7 +794,9 @@ the table's last two rows are the option-only lanes (`-g`,
 * **Milestone 10** and after. Three things are separate. (1) The builds
   and the test suites as empirical checks, for configurations whose
   units pass the sequential intake (no `_Thread_local` object, 4.4):
-  these wait for neither milestone 10 nor #371. Through the sequential
+  these wait for neither milestone 10 nor #371. CPython has none (3.7):
+  its build waits for the concurrent entry, and there for the stream
+  gate's removal as well as #371. Through the sequential
   entry, now and after milestone 10, the `pthread_*` calls are foreign
   calls, and no theorem covers an execution once a thread the units can
   observe has started. (2) Coverage of the threads by the
@@ -924,9 +955,12 @@ Required test cases:
   A probe whose configure finishes asserts its cached result, its
   definition in the generated header (`AC_C_CONST`'s empty `#define
   const`; for a function probe the `HAVE_*` macro's presence or
-  absence), and the rejected invocation with its diagnostic id; `AC_CHECK_DECLS`, whose
-  configure stops, asserts the fatal outcome, the deciding diagnostic
-  and that no header was generated. `AC_CHECK_FUNCS` is tested with a present and an
+  absence), and the rejected invocation with its diagnostic id; `AC_CHECK_DECLS` has a staged verdict: until F3a
+  lands its configure stops, and the test asserts the fatal outcome, the
+  deciding diagnostic and that no header was generated; once F3a admits
+  the discarded function designator (C17 6.3.2.1p4), it asserts that
+  configure finishes and that the header defines the macro as 1 for a
+  declared name and 0 for an undeclared one. `AC_CHECK_FUNCS` is tested with a present and an
   absent function; what `lean-cc` answers for each after RC-7 is RC-7's
   to state. The toy project's existing positive harness is unchanged.
   The nightly checks assert their known stop until F3a lands, and then
