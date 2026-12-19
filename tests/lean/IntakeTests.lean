@@ -230,6 +230,8 @@ theorem self_read_rejected : True := by
       -- returns 9, list order 0; in the first value too.
       "int f(void) { int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
       "int f(void) { int a[12] = {(a[2] = 9, 1), 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
+      -- A negative constant written with a unary minus (not an `.intConst`).
+      "int f(void) { int a[3] = {1, (a[2] = 9, 2), -1}; return a[2]; }",
       -- A constant with a conversion, even one that keeps its value 3.
       "int f(void) { int a[3] = {1, (a[2] = 9, 2), 3U}; return a[2]; }",
       -- A constant that converts to 0 (`nonzeroStored` takes no conversion).
@@ -274,6 +276,22 @@ theorem self_use_reasons : True := by
       throwError "computed destination"
   trivial
 
+/-- A compound literal or statement expression that does not mention the
+object initialised is refused for itself (`slice.expr`) and gets no
+self-use reason (`Expr.mentionsLocal`); one that mentions it does. -/
+theorem self_use_occurrence : True := by
+  run_tac do
+    let noOrder := ["struct S { int x, y; }; int f(void) { struct S s = {1, ((int[]){7})[0]}; return s.y; }",
+      "struct S { int x, y; }; int f(void) { struct S s = {1, ({ int k = 2; k; })}; return s.y; }",
+      "int f(void) { int a[2] = {1, ((int[]){7})[0]}; return a[1]; }",
+      "int f(void) { int a[2] = {1, (((int[]){0})[0] = 2)}; return a[1]; }",
+      "int f(void) { int a[3] = {1, (a[0] = 9, 2), ((int[]){7})[0]}; return a[2]; }"].map ids?
+    unless noOrder.all (fun r => r.map (fun ids => ids.contains "slice.expr" && !ids.contains "slice.init-order") == some true) do
+      throwError m!"unrelated literal: got {repr noOrder}"
+    let c := ids? "int f(void) { int a[2] = {1, ((int[]){a[1]})[0]}; return a[1]; }"
+    unless c.map (·.contains "slice.init-order") == some true do throwError m!"control: got {repr c}"
+  trivial
+
 /-- In an array of scalars, a read of a stored subobject, a write to a stored
 subobject or to one a later step stores a nonzero constant into, and a
 scalar's whole-object store, which has no prefill, are accepted. -/
@@ -284,6 +302,8 @@ theorem self_read_stored_accepted : True := by
       -- A write from a later value to an element a later step stores a
       -- bare nonzero constant into.
       "int f(void) { int a[3] = {1, (a[2] = 9, 2), 3}; return a[2]; }",
+      -- A negative enumeration constant: an `.intConst` other than 0.
+      "enum { last = -1 }; int f(void) { int a[3] = {1, (a[2] = 9, 2), last}; return a[2]; }",
       -- A write after the subobject's store, which GCC makes too (9).
       "int f(void) { int a[12] = {1, (a[0] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
       "int f(void) { int x = x + 1; return x; }"].map ids?

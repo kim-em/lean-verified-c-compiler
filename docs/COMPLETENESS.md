@@ -645,7 +645,12 @@ structural comparison of `Ast.Program`).
      verdicts are conservative; lifting them needs `selfUsesStored` to
      look through those forms (a call by value only for its non-pointer
      arguments, the call itself being checked as for any value), not
-     the indeterminate-value rules.
+     the indeterminate-value rules. So is a constant index the path
+     recognizer (`Slice.Expr.selfPath?`) does not take, which wants a
+     literal index node: `{1, a[(int)0]}` and `{1, a[1 - 1]}` are
+     refused, `{1, a[0]}` and `{1, 0[a]}` accepted, for reads and
+     assignment destinations alike; lifting that needs a value-preserving
+     recognition of constant indices.
   3. *A write the pinned GCC may order differently*: a value may write,
      by a simple assignment to a constant path, only elements earlier
      steps stored or ones a later step stores a value into that
@@ -732,7 +737,12 @@ structural comparison of `Ast.Program`).
   frontend's and `Slice.check`'s on the elaborated unit. Lifting the
   frontend's refusal means the frontend introducing range temporaries
   only for runtime initialisation, and admitting the programs means
-  lifting `driver.bool-init` as well. Lifting the refusal of the temporary means
+  lifting `driver.bool-init` as well. A range temporary can also outlive
+  its initialiser's erasure: `int f(int n) { return sizeof((int[2]){[0
+  ... 1] = n}); }` keeps `__range.1` among the locals with no access to
+  it left (C17 6.5.3.4p2: the operand is not evaluated) and is refused
+  for it (`slice.range`); lifting that is the frontend dropping (or the
+  intake recognising) a temporary nothing accesses. Lifting the refusal of the temporary means
   admitting it: its assignment in the first store and its reads in the
   later ones, with the temporary named by nothing else; lifting the
   second needs the replicated value shared, or shown to have one
