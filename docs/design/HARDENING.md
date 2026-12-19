@@ -836,15 +836,19 @@ design note before its first PR*.
   allocated after a VLA's declaration (docs/C-SEMANTICS.md's model
   choice), so restoring a VLA's saved stack mark must not release a
   live `alloca` allocation; `alloca_survives_break` and the mixed
-  VLA/`alloca` case are its witnesses), which the companion's fitting-reservation theorem does
+  VLA/`alloca` case, `alloca_after_vla_exit`, are the source
+  semantics' witnesses), which the companion's fitting-reservation theorem does
   not give. The intake refuses the mixed case (`slice.vla-alloca`,
-  docs/design/VLA.md section 3.2: no `alloca` runs while a VLA is
-  live), and the compiler's checker `Cfg.DynOk` (VLA.md section 4.3)
-  states it on the IR, so S2a proves from it that a VLA's release frees
-  no `alloca` block. S2a keeps to emission and proofs, and keeps its dynamic
+  docs/design/VLA.md section 3.2: no `alloca` runs while a VLA of the
+  same activation is live), and the compiler's checker `Cfg.DynOk`
+  (VLA.md section 4.3) states it on the IR, so S2a proves from it that
+  a VLA's release frees no `alloca` block; for the compiler the mixed
+  case is a rejection fixture, and the positive witness is an `alloca`
+  allocated before a VLA that survives the VLA's release (VLA.md
+  section 7). S2a keeps to emission and proofs, and keeps its dynamic
   sequences behind an entry point `emit` does not call: S1a's landed
   `emit_stackProbed` quantifies over every successful `emit` on an
-  `Mx.Unit`, below the C intake, so a dynamic restore reachable from
+  `Mx.Unit` under an assignment satisfying `RegsOk`, below the C intake, so a dynamic restore reachable from
   `emit` would falsify it (and S1b2's `emit` corollary) before any C
   source is admitted. The admission PR below is the one that makes them
   reachable from `emit`, and it adds the no-dynamic-allocation premise
@@ -852,9 +856,10 @@ design note before its first PR*.
   allocation (lifting the driver profile's VLA refusal and the intake's
   `slice.vla`, or the frontend's `__builtin_alloca` refusal) changes
   the trusted intake, so it is milestone 9's separately marked TRUSTED
-  PR, after S2a and S1b2; that PR also installs the refusal of a unit
-  with a dynamic allocation under `-fstack-clash-protection`, which is
-  what establishes the static premise below for every unit the flag
+  PR (7b for VLAs, 7c for `alloca`, docs/design/VLA.md section 10),
+  after S2a and S1b2. The refusal of a unit with a dynamic allocation
+  under `-fstack-clash-protection` lands before it, vacuous, in
+  milestone 9's TRUSTED 7a; it is what establishes the static premise below for every unit the flag
   covers. The refusal is a driver gate (trusted driver code, re-run on
   replay from the recorded setting), not a refusal inside `compileObj`:
   both totality formulations use the AST-only `Accepted` predicate, and
@@ -867,8 +872,8 @@ design note before its first PR*.
   under the flag. The flag lives only in
   `Codegen` today: neither the ordinary nor the frozen unit note has a
   field for it, and `replayDriverOptions` reconstructs no such setting.
-  So the same PR records the effective setting in both notes and
-  reconstructs it on replay, so that the compile path, record replay,
+  So 7a records the effective setting in both notes and
+  reconstructs it on every replay path, so that the compile path, record replay,
   the checked link and a standalone image check all re-check the
   refusal from the recorded setting; a unit whose note lacks the field
   is not given the interim guarantee on that path. The static theorems quantify over every
@@ -880,7 +885,10 @@ design note before its first PR*.
   as it changes the text of S1b2's trusted statement, it is TRUSTED on
   that account too.
 - **S2b. TRUSTED: the guarantee for dynamic allocations.** Needs S2a,
-  S1b2 and milestone 9's admission PR (whose refusal it lifts).
+  S1b2 and milestone 9's VLA admission PR (7b in docs/design/VLA.md;
+  S2b lifts the refusal 7a installed), and covers every dynamic form,
+  the `alloca` ones included, so it does not wait for the `alloca`
+  admission (7c).
   `StackProbed` gains the allocation form and the restoration form
   (with the same exactness and their own negative witnesses; the
   restoration form keeps S2a's two lifetime rules), and `StackFrontier`'s domain is
@@ -1430,13 +1438,13 @@ sketched:
 | S1a (landed, #792), P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 (landed, #834) | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED admission PR needs S2a and S1b2, makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements, records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged) |
-| S2b | S2a, S1b2, milestone 9's admission PR (which needs the frontend's registration of `__builtin_alloca` and its repin, section 8) |
+| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED VLA admission PR (7b in docs/design/VLA.md) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements; its earlier TRUSTED 7a records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged), vacuous until 7b |
+| S2b | S2a, S1b2, milestone 9's VLA admission PR (7b in docs/design/VLA.md); it covers every dynamic `Mx` form, the `alloca` ones included, so it does not wait for the `alloca` admission (7c, which needs the frontend's registration of `__builtin_alloca` and its repin, section 8) |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
 | P2b3 | P2b2 |
 | P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); P3 installs the protector's refusal of dynamic allocations whichever of it and milestone 9's admission PR lands first |
-| P4 | P3, milestone 9's VLA and `alloca` slice (its admission PR after the frontend's `__builtin_alloca` registration and repin, section 8) |
+| P4 | P3, milestone 9's VLA admission PR (7b in docs/design/VLA.md), covering every dynamic form as S2b does; the `alloca` admission (7c) follows the frontend's `__builtin_alloca` registration and repin (section 8) |
 | C1b | C1a |
 | C1c | C1b, the companion's independent CET bits (filed and repinned first) |
 | C2a | C1c, the companion's SHSTK shapes (filed and repinned first) |
@@ -1471,7 +1479,7 @@ exception).
 
 | Flag | Today | Then |
 |---|---|---|
-| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b2: accepted, the guarantee; still no code change. From milestone 9's TRUSTED admission of a dynamic allocation (after S2a and S1b2; it records the setting in both unit notes, reconstructs it on replay and installs the refusal as a driver gate, so every path re-checks it and totality is unchanged) to S2b: a dynamic allocation refused under it, and the static theorems carry a no-dynamic-allocation premise |
+| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b2: accepted, the guarantee; still no code change. Milestone 9's 7a (docs/design/VLA.md) records the setting in both unit notes, reconstructs it on replay and installs the refusal as a driver gate, vacuous until an admission, so every path re-checks it and totality is unchanged; from milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, and the static theorems carry a no-dynamic-allocation premise |
 | `-fstack-protector`, `-strong`, `-all` | refused | P3; a dynamic allocation refused under them until P4 (a driver gate P3 installs, re-run on replay) |
 | `-fno-stack-protector` | accepted, changes nothing | P3: turns protection off, last wins |
 | `-fstack-protector-explicit` | refused | refused (no `stack_protect` attribute in the frontend) |
@@ -1681,7 +1689,9 @@ scheduled; the repin is that PR's predecessor (section 5,
 - **lean-c-frontend, `__builtin_alloca`:** the builtin's registration
   (glibc's `alloca` macro expands to it, and the pinned frontend
   refuses it in elaboration, section 2), and its repin. Milestone 9's
-  request; a predecessor of its admission PR, and so of S2b and P4.
+  request (lean-c-frontend#365); a predecessor of its `alloca`
+  admission PR (7c in docs/design/VLA.md), not of its VLA admission
+  (7b), S2b or P4.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)
