@@ -5965,6 +5965,31 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
 
+## #440 PR 3b: conversions between pointers and integers
+
+The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,
+the `Slice.tcIn` and `Slice.punBase` arms for a conversion from an
+integer, `Slice.directBase`'s lack of one, `Slice.checkStaticInit`'s refusal of
+a retained pointer-to-integer conversion and `Expr.readsNothing`'s
+classification of both conversions as impure for the initialiser checks,
+and `Slice.intToPtrSiblingAt?`'s refusal of an integer-to-pointer conversion
+beside another impure value of the same initialiser (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*). Each mutant but
+`m440b-inttoptr-sibling` was run once (`scripts/mutation_check.py -j 4`,
+without the artifact cache) and killed by the named test;
+`m440b-inttoptr-sibling`, added in review, has not been run (its killing
+test is the one it is listed with, to be confirmed by the weekly run).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m440b-ptrtoint-bool` | Frontend/Slice | Slice.ptrToIntConv: a pointer-to-integer conversion to _Bool is admitted | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
+| `m440b-inttoptr-src` | Frontend/Slice | Slice.intToPtrConv: any operand type converts to a pointer | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
+| `m440b-tcin-inttoptr` | Frontend/Slice | Slice.tcIn: a conversion from an integer is not type-changing, so a member access through it passes slice.pun | tests/lean/IntakeTests `intToPtr_pun` | not measured |
+| `m440b-punbase-inttoptr` | Frontend/Slice | Slice.punBase: a conversion from an integer is not a base, so an element access through it is refused | tests/lean/IntakeTests `intToPtr_pun` | not measured |
+| `m440b-directbase-wide` | Frontend/Slice | Slice.directBase: a conversion from an integer is a direct base, so checkBackCast admits (struct S *)(int *)n | tests/lean/IntakeTests `intToPtr_pun` | not measured |
+| `m440b-pure-conv` | Frontend/Slice | Expr.readsNothing: a conversion between a pointer and an integer is pure, so an out-of-order initialiser or a GNU range may reorder or replicate it | tests/lean/IntakeTests `ptr_int_conv_impure` | not measured |
+| `m440b-inttoptr-sibling` | Frontend/Slice | Slice.intToPtrSiblingAt?: an integer-to-pointer conversion with another impure value of the same initialiser is admitted | tests/lean/IntakeTests `intToPtr_sibling` | not measured |
+| `m440b-static-ptrtoint` | Frontend/Slice | Slice.checkStaticInit: a pointer-to-integer conversion in a static initializer is admitted | tests/lean/IntakeTests `static_ptrToInt_rejected` | not measured |
+
 ## `void *` in the intake (milestone 4, decision 46)
 
 `void *` is a slice type (`Slice.Ty.void`, a pointer's target only), the

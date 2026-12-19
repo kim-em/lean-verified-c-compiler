@@ -224,7 +224,14 @@ theorem head_ptrToInt {fl cf fe : Bool} {e ty k n p n₁ w s} (hT : X.T = L.targ
   have hnb : k₂ ≠ .bool := by
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, -, h⟩ | h
     · simp (config := { decide := true }) [Typed.nodeF, Slice.fltConvOk] at h
-    · simp [Typed.node', Typed.intConv] at h
+    · simp only [Typed.node', Bool.and_eq_true] at h
+      obtain ⟨k', hk'⟩ := slice_intTy h.2.1
+      obtain ⟨t, qs, w', hq, -, ht'⟩ := slice_ty hk'
+      subst hq
+      rcases ctype_slice ht' with ⟨k'', -, rfl, he⟩ | ⟨_, _, -, he⟩
+      · cases he; simp only [QualType.ty] at hk₂; cases hk₂
+        intro hb; subst hb; simp [Typed.qIsBool, hk'] at h
+      · cases he
   exact HeadOKAt.instr rfl (fun ρ' m' hi => step_ptrToInt hk₂ hs hnb hcu (hb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_ptrToInt_stuck hn hk₂ hs hnb hcu)
 
@@ -460,12 +467,40 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
     (hP.assignStuck hv hacc' hch hcl hcr)
 
 omit hA in
-/-- No integer to pointer conversion is typed. -/
-theorem tr_intToPtr {fl cf fe : Bool} {e ty k} (ht : TRAt Y fl (.op (.conv .intToPointer e cf fe) ty [k])) :
-    False := by
-  rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, -, h⟩ | h
-  · simp (config := { decide := true }) [Typed.nodeF, Slice.fltConvOk] at h
-  · simp [Typed.node', Typed.intConv] at h
+/-- A typed pointer type has a non-function pointee type (`void`
+included, C17 6.2.5p19): a fact about the type, not about a value of it,
+which may have no provenance and designate no object (`(void *)16`,
+6.3.2.3p5). -/
+theorem qIsPtr_obj {ty : QualType} (h : Typed.qIsPtr ty = true) :
+    ∃ q, ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f := by
+  unfold Typed.qIsPtr at h
+  split at h
+  · rename_i τ hτ
+    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+    rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q, τ', rfl, -⟩
+    · cases h'
+    · refine ⟨q, rfl, fun f hf => ?_⟩
+      obtain ⟨qt, qq, qw⟩ := q
+      simp only [QualType.ty] at hf; subst hf
+      simp [Slice.CType.slice?, Slice.QualType.slice?] at ht
+  · cases h
+
+/-- **An integer to pointer conversion** (admitted since #440 PR 3b): the
+lowered `intToPtr` is C's `Conv.intToPtr`, to a pointer to an object type. -/
+theorem head_intToPtr {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n w s v n₁}
+    (hg : GR L a (.op (.conv .intToPointer e cf fe) ty [k]))
+    (ht : TRAt Y fl (.op (.conv .intToPointer e cf fe) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) :
+    HeadOKAt L a X G ρ m fl (.op (.conv .intToPointer e cf fe) ty [k]) n (.instr (.intToPtr ⟨n₁⟩ v)) []
+      (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
+  have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hb := MRAt.bounds h
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  obtain ⟨q, hty, hq⟩ : ∃ q, ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f := by
+    rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, -, h⟩ | h
+    · simp (config := { decide := true }) [Typed.nodeF, Slice.fltConvOk] at h
+    · simp only [Typed.node', Bool.and_eq_true] at h; exact qIsPtr_obj h.2
+  exact HeadOKAt.instr rfl (fun ρ' m' hi => step_intToPtr hty hq hcu (hb.2.2 _ rfl) hi)
+    (rb_temp (by omega)) (by omega) (hP.intToPtrStuck hty hq hn hcu)
 
 end
 
