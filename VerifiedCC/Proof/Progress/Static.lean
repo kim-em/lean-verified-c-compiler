@@ -49,8 +49,8 @@ theorem ctype_slice {t : CType} {τ : Slice.Ty} (h : Slice.CType.slice? t = some
     · cases h; exact .inr ⟨_, _, rfl, rfl⟩
     · cases h
   · rename_i q _ _
-    cases h' : Slice.QualType.slice? q <;> simp [h'] at h
-    exact .inr ⟨q, _, rfl, h.symm⟩
+    obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨q, σ, rfl, h.symm⟩
   · cases h
 
 theorem scalar_access {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :

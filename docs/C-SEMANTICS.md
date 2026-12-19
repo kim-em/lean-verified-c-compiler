@@ -151,9 +151,9 @@ semantics.
 
 The slice is `int` (and the other integer types, which cost nothing
 extra), pointers, structures and unions (milestone 4: *Structures and
-unions*), one-dimensional fixed-size arrays of scalars and of structures
-and unions (the semantics also has arrays of arrays, which the intake
-refuses for now: *Arrays of arrays*),
+unions*), fixed-size arrays of the integer and pointer types of the
+slice, to any depth (arrays of arrays since aggregates PR C: *Arrays of
+arrays*), and one-dimensional ones of structures and unions,
 functions, `if`/`while` (and `do`, `for`, `break`, `continue`,
 `switch`, `case`, `default`), blocks, initialisations, `return`,
 globals, external calls and callbacks.
@@ -2410,14 +2410,26 @@ element objects, each of which is an array of five `int`s"). The frontend
 gives `int a[2][3]` as an array of 2 of an array of 3 of `int`, with the
 qualifiers on `int` (6.7.3p9). The semantics reads every such type
 structurally, through each dimension; nothing about it is
-one-dimensional. The intake (`Slice.QualType.object?`) still refuses an
-object (static or automatic) whose type is an array of arrays, and an
-automatic initialiser whose path goes through a member that is one
-(`Slice.rowsOnPath`, *Refused* below). A structure with such a member is
-otherwise in the slice as before: a static `struct S { int m[2][3]; int
-x; } g = {{{1}}, 7};` is the frontend's flattened data (`initBytes`), and
-reading `g.x` never involves the member. The compiler's handling of these
-is unchanged.
+one-dimensional. Since aggregates PR C the intake admits an object
+(static or automatic) whose type is an array of arrays of an integer or
+pointer type, to any depth (`Slice.QualType.object?`: `int m[2][3]`), and
+pointers to such arrays (`Slice.QualType.elem?`, `Slice.Ty.arr`: `int
+(*p)[3]`, the type `m` decays to, as a parameter, a local or a global),
+with their decay, indexing (`p[i][j]`), arithmetic and conversions
+(under the guards of any pointer conversion: `slice.pun` refuses
+`(*(int (*)[3])v)[0]` for a `void *v`, not `int (*p)[3] = v; return
+(*p)[0];`); the
+compiler lowers them as it does one-dimensional arrays (the frontend's
+`ptrAdd` scale is a row's size, a decay is the row's address, an
+object's slot or block is `objSize` bytes). It still refuses an array of
+arrays of structures or unions as an object's own type (a member of
+that type is carried by an admitted enclosing structure or union, as
+any member is), and every automatic initialisation step whose path meets
+an array of arrays, the object's own or a member's (`Slice.rowsOnPath`,
+*Refused* below). A static one, `int m[2][3] =
+{{1, 2}, {3}};`, is the frontend's flattened data (`initBytes`), as is a
+static structure with such a member, `struct S { int m[2][3]; int x; } g
+= {{{1}}, 7};`.
 
 | Rule | Clause | Where |
 |---|---|---|
@@ -2473,9 +2485,11 @@ union or are `register`-like
 
 **Inherited limitations.** These limitations hold for arrays of arrays
 as for one-dimensional arrays and structures. The intake refuses the
-first four (for arrays of arrays, all of them by type); the last two are
-more defined than C, and reach the compiler through one-dimensional
-arrays (the intake accepts `register int a[3]` and `int b[static 2]`):
+first four (for arrays of arrays: of structures by type, of volatile
+elements by their qualifiers); the last two are more defined than C, and
+reach the compiler through one-dimensional arrays and, since aggregates
+PR C, arrays of arrays (the intake accepts `register int a[3]`, `int
+b[static 2]`, `register int m[2][3];` and `int c[static 2][3]`):
 
 * an initialiser reached again by a backward `goto` inside the object's
   block runs on the same object after `initAgg`'s pre-zeroing, so for a
@@ -2506,8 +2520,8 @@ arrays (the intake accepts `register int a[3]` and `int b[static 2]`):
   { int x; } t = {1};` is not (the intake refuses every `volatile`
   object, `QualType.slice?`);
 * an array declared `register` decays as any other: the frontend's nodes
-  do not record the storage class, so `register int a[2][3] = {{1}};
-  return a[0][0];` is defined here, as `register int a[3]` indexed is,
+  do not record the storage class, so `register int a[2][3]; a[0][0] =
+  1; return a[0][0];` is defined here, as `register int a[3]` indexed is,
   where C17 6.3.2.1p3 makes the decay of a `register` array undefined.
   It restricts only the compiler. <a id="c17-19"></a>*More defined than C17 (6.3.2.1p3): forbids* treating a path as unreachable because it indexes or passes a `register` array;
 * a parameter declared with `static` in its outermost bound (`int
@@ -2524,12 +2538,21 @@ a[2][4] = {"ab", "cd"};` has no step: `initString` asks `hasVolatile`
 false, a refusal of *String literals*, as for a one-dimensional
 volatile array); a static one is the frontend's flattened data,
 `initBytes`, as any static initialiser. The intake refuses the
-declaration with every array of arrays.
+automatic one (`Slice.rowsOnPath`) and admits the static one of
+non-volatile elements (`static char a[2][4] = {"ab", "cd"};`; a volatile
+one is refused by its type).
 
 **Refused.** An automatic initialiser through an array of arrays
-is refused by the intake also where it is a member of a structure
-(`Slice.rowsOnPath`: `void f(void) { struct S { int m[2][3]; } s =
-{.m[1][2] = 7}; }`); a static one is flattened data, as before.
+is refused by the intake, of the object itself (`void f(void) { int
+a[2][3] = {{1}}; }`) or of a member of a structure (`Slice.rowsOnPath`:
+`void f(void) { struct S { int m[2][3]; } s = {.m[1][2] = 7}; }`), a
+restriction of the intake that the compiler's proofs do not need; a
+static one is flattened data, as before. A step whose path ends before
+such a member is not refused (`struct T { struct S s; int x; } t = {.x
+= 1};` zeroes `t.s` whole). An array of arrays of structures or unions
+is not an object type of the slice as an object's own type
+(`Slice.QualType.object?`; as a member, see above), nor is a pointer to
+an array of them a slice type (`Slice.QualType.elem?`).
 An incomplete array whose element is an array (`extern int
 m[][3];`) is not a declared type of the slice (`DeclTypeOK` asks a
 scalar element of an incomplete array, as it does for structures; the
@@ -2540,7 +2563,11 @@ the object (`int m[2][3]`, a compatible type, 6.7.6.2p6). Arrays of variable len
 the VLA slice's.
 
 Semantics tests: `VerifiedCC/C/SemTestsMultidim.lean`; the link check of
-such globals: `link_check_multidim` (tests/lean/DriverTests).
+such globals: `link_check_multidim` (tests/lean/DriverTests); the
+intake's: tests/lean/MultidimTests.lean and
+tests/intake/accept/arrays2d.c (rows, row pointers, `p[i][j]` through an
+`int (*)[N]` parameter, a `void *` round trip, `&m`, its output compared
+with gcc's).
 ## Structures and unions as values (`Red.loadAgg`, `Red.assignAgg`, milestone 4)
 
 This semantics represents a structure or union value by an object
@@ -5607,16 +5634,45 @@ operand or the intake to refuse it (lean-c-frontend
   address in the frontend, is the member, C17 6.5.3.2p3, and asks
   nothing, `derefAddr`; `flex_member_decay_deref_addr`,
   `frontend_flex_and_incomplete_rows`. A pointer to the member held in
-  an object is not.) *Less defined than C17 (6.7.2.1p18): kept out by* `slice.type` for the pointer to the member held in an object, whose `*q` decay is the spurious case (a pointer to an array type; tests/lean/StructsTests, the `int (*p)[] = &s.data` guard), and for an object of such a structure; and by `slice.member` for any selection of the member through a pointer (`Slice.checkMember`; tests/intake/reject/flexarray-member.c, the direct `p->r`, which is no spurious case itself but checks that refusal). The intake refuses every
+  an object is not.) *Less defined than C17 (6.7.2.1p18): kept out by* `slice.type` for the pointer to the member held in an object, whose `*q` decay is the spurious case (a pointer to an array of unknown length, which the intake refuses also since pointers to arrays of fixed length are in it, `Slice.QualType.elem?`; tests/lean/StructsTests, the `int (*p)[] = &s.data` guard), and for an object of such a structure; and by `slice.member` for any selection of the member through a pointer (`Slice.checkMember`; tests/intake/reject/flexarray-member.c, the direct `p->r`, which is no spurious case itself but checks that refusal). The intake refuses every
   structure with a flexible array member (`Slice.compShallowOk`;
   tests/lean/StructsTests: `struct s { int n; int a[]; } g;`, `struct S
   { long n; char c; int rows[][3]; } s;`, and the pointer decay itself,
   `struct S { int tag; int data[]; } s; int f(void) { int (*p)[] =
   &s.data; return *p != 0; }`, are `slice.type`, as is `int *q =
   *(&s.data);`), so the spurious
-  undefined behaviour is unreachable from accepted programs. The fix
+  undefined behaviour is unreachable through the accepted programs' own
+  pointers to the member. The fix
   needs a pointer value to remember that it points to a flexible array
-  member (its provenance), which no pointer value has; it is queued.
+  member (its provenance), which no pointer value has; it is queued
+  ([#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783)).
+  Since aggregates PR C (#778) the case reaches the compiler, and only
+  where the compiled unit receives from foreign code a pointer that
+  designates an empty flexible member of a foreign object, as a pointer
+  to an array of a fixed, positive length (a slice type: `int (*)[1]`;
+  `int (*)[3]` for a member `int rows[][3]`, which decays to it itself,
+  C17 6.3.2.1p3, so no cast is needed), or as a `void *` either unit
+  converts to one (6.3.2.3p1). It may come as a foreign function's
+  result, a callback's argument, a write into shared pointer storage (a
+  `void **` out-parameter, `Mem.EnvOps.write`), or the startup value of a
+  foreign pointer object (`int (*p)[3] = s.rows;`, an address constant,
+  6.6p9, read through `extern int (*p)[3];`). That last route is
+  c17-154's: a foreign startup pointer to a foreign private object is
+  integer bytes, and the unit's load rebuilds it from whatever live,
+  exposed candidate it finds (`Mem.IntToPtr`: none, one block, or an
+  ambiguity), so it meets this case only when the rebuilt pointer is a
+  block that ends there. Where the pointer is `.blk` at the end of the
+  object's block (no other live, exposed object starts at that address,
+  so `OfAbi.ptr` or `Mem.IntToPtr` decodes it as no ambiguity; at such a
+  boundary `Mem.Resolve.amb` lets the decay take the upper object
+  instead), `*p` decays as above, asking a row's bytes the object does
+  not have there.
+  Given the foreign `struct S { long tag; int rows[][3]; }; static struct
+  S s; int (*row(void))[3] { return s.rows; }` (or `int (*row(void))[1] {
+  return (int (*)[1])(void *)&s.data; }` for an `int data[]`), the
+  compiled `int f(void) { int (*p)[3] = row(); return p != 0 && *p !=
+  0; }` is undefined here, with `s` placed so that nothing starts where it
+  ends (`SemTestsMultidim.flex_row_decay_stuck`), and defined in C17. <a id="c17-153"></a>*Less defined than C17 (6.7.2.1p18): blocking* [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix: at a decay through a pointer into a flexible array member, not asking the row's bytes, which needs a pointer's provenance to remember the member. Until it lands the case stays admitted: it needs foreign code to hand the compiled unit a pointer designating an empty flexible member (a row pointer, or a `void *` either unit converts to one), decoded at the end of its object's block, and a compiled unit to decay `*p` without accessing the element.
   Likewise `*(flag ? &s.data : &s.data)`: `addrTarget` follows `&` and
   commas, not conditionals, so it asks one element where C17 6.7.2.1p18
   allows forming the pointer.
@@ -9975,10 +10031,12 @@ startup memory holds them like any other static initialiser.
   `Program.strings` entries that survive `prune` (`Slice.stringsOk`). The automatic
   initialisation of the rows of an array of arrays from literals stays
   refused (`Slice.rowsOnPath`, also through a structure member); the definition
-  of a file-scope static structure with such a member is accepted, each row a typed
+  of a file-scope static structure with such a member, or since aggregates
+  PR C of a standalone static array of arrays (`static char a[2][4] =
+  {"ab", "cd"};`), is accepted, each row a typed
   `StaticInit.string` and its startup bytes the enclosing initialiser's
-  flattened `GlobalInit.flat` (`C.initBytes`), though indexing the rows is outside
-  the slice. The check is
+  flattened `GlobalInit.flat` (`C.initBytes`), and its rows may be indexed
+  (`a[1][0]`). The check is
   on the unit's `strings`, after `prune` has removed the literals that no
   definition it keeps designates (`Slice.funStrs`, `Slice.globalStrs`):
   those of the unused header definitions it removes, and those the
@@ -12464,6 +12522,7 @@ that direction are under *Restrictions of the supported domain* and
 | Threads (planned, milestone 10) | 7.26.2.1p2, 7.26.5.5p2–3, 7.26.1p3, 7.26.6.4p4, 7.26.5.1p4, 7.22.3.1p2, 7.22.4.2p3 | blocking: [#477](https://github.com/kim-em/lean-verified-c-compiler/issues/477). A `wrong` verdict reached only through a runtime departure of the concurrency profile (CONCURRENCY.md 1.2.29 to 1.2.36: a `call_once` rerun after the runtime's reset, [c17-125](#c17-125); TSS destructor invocations past C17's budget or skipped by a truncated pass, [c17-126](#c17-126); and the null-key clear, `tss_create`'s unwritten `*key` and the result departures), its call's races and undefined operations and those of the threads, handlers and branches it enables, where C17 has no such call, clear or result, or makes the call the runtime skips (a race with a foreign component's own access takes CONCURRENCY.md 3.3's attribution; CONCURRENCY.md 1.2, 12) |
 | Threads (planned, milestone 10) | 7.22.3.3p2, 7.22.3.5p3 | blocking: [#482](https://github.com/kim-em/lean-verified-c-compiler/issues/482). A unit's `free` or `realloc` of a live block that a foreign call of `malloc`, `calloc`, `realloc` or `aligned_alloc` returned, which a foreign component lent it without registering (`EnvOp.mallocBlock`), is `wrong`, where C17 permits it (CONCURRENCY.md 2.2; the preferred lift is a registration obligation on the foreign side) |
 | Threads (planned, milestone 10) | 7.22.3p2 | blocking: #428. The model keeps the pinned glibc's `errno` accesses in `malloc`, `calloc`, `realloc`, `aligned_alloc` and `free` (`free(p)` and `realloc(p, 0)`'s restore after the allocator release, writes before an acquire, a failure's `ENOMEM`), so a race on a published `errno` slot with one is `wrong` (a race with a foreign access takes CONCURRENCY.md 3.3's attribution), where C17 leaves an allocator call's accesses outside its arguments out of race determination (CONCURRENCY.md 2.2) |
+| [Intake refusals for VLAs (an empty flexible array member's decay through a pointer to an array of fixed length, the pointer from foreign code)](#c17-153) | 6.7.2.1p18 | blocking: [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix (a pointer's provenance remembering the flexible member); reached since #778 only where the compiled unit receives from foreign code a pointer designating the member (a result, a callback's argument, a write into shared pointer storage or, as far as c17-154's rebuilt pointer gives a block ending there, a foreign pointer object's startup value; a row pointer, which `s.rows` already is, or a `void *` either unit converts), decoded at the end of its object's block; `SemTestsMultidim.flex_row_decay_stuck` pins today's undefined decay |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
@@ -13821,9 +13880,9 @@ for an array (of any rank) of at least 16 bytes, so `_Alignas(4) int
 g[2][3] = {{1}};` (or `int g[6]`) with a plain declaration of `g` in
 another unit is unlinkable here too, although C17 6.7.5p8 asks no
 specifier of the declaration and GCC links it; a refusal. The intake
-refuses the matrix by its type (`Slice.checkObjTy`), but not the
-one-dimensional array: `Slice.checkAlign` admits an explicit alignment
-equal to the element's, so `_Alignas(4) int g[6]` with a plain
+refuses neither (since aggregates PR C, the matrix included):
+`Slice.checkAlign` admits an explicit alignment equal to the element's,
+so `_Alignas(4) int g[6]` or `_Alignas(4) int g[2][3]` with a plain
 declaration elsewhere is a unit the intake accepts and a program the
 link check refuses (unlinkable, not miscompiled).
 
@@ -14653,12 +14712,13 @@ refusal.
   effective alignments (`GlobalVar.align`), not the specifiers that the
   frontend also records per declaration (`GlobalVar.declLocs`:
   `DeclLoc.alignas`, `DeclLoc.gnuAligned`). More defined than C. <a id="c17-105"></a>*More defined than C17 (6.7.5p8): forbids* treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement). The intake refuses
-  every array of arrays (`Slice.checkObjTy`), but not every such pair:
-  `Slice.checkAlign` admits an alignment equal to the element type's or,
-  for an array of at least 16 bytes, 16, so `_Alignas(16) int g[6] =
-  {1};` with `extern _Alignas(4) int g[6];` in another unit passes the
-  intake and the link check: a difference from C17 that reaches the
-  compiler.
+  the `_Alignas(8) int g[2][3]` definition (`slice.align`: `Slice.checkAlign` admits only an alignment equal to the
+  scalar element type's or, for an array of at least 16 bytes, 16), but
+  not every such pair: `_Alignas(16) int g[6] = {1};` with `extern
+  _Alignas(4) int g[6];` in another unit passes the intake and the link
+  check, and since aggregates PR C so does `_Alignas(16) int g[2][3] =
+  {{1}};` with `extern _Alignas(4) int g[2][3];`: a difference from C17
+  that reaches the compiler.
 * The checked branch of `Conv.ptrToPtr` (not from `void *`, not adding
   only qualifiers: *Alignment*) to a pointer to a structure, union or
   enumerated type, an atomic aggregate, a complex type or the x87 `long
@@ -14935,19 +14995,24 @@ refusal.
   takes the object after the pointer, but leaves the memory unchanged).
   Given `int (*p)[2]` both one past one object and the start of an
   `int[2]` after it, `*p - 1` may still pick the end of the first
-  object, although `*p` designates the second (6.5.3.2p4, 6.5.6p8). This
-  is outside the compiler's slice (pointers to arrays are not slice
-  types; the operand of a decay there is a variable or a member, which
-  `Red.member` has committed). The fix is for `Red.arrayDecay` to commit
+  object, although `*p` designates the second (6.5.3.2p4, 6.5.6p8).
+  Since aggregates PR C this reaches the compiler: pointers to arrays are
+  slice types (`Slice.QualType.elem?`), so the operand of a decay may be
+  `*p` (a pointer a foreign function returns may be ambiguous), where
+  before it was a variable, a string literal or a member, which
+  `Red.member` has committed; PR C adds the decay of a pointer-to-array
+  dereference. It is more defined than C, so it only
+  restricts the compiler. The fix is for `Red.arrayDecay` to commit
   an unresolved ambiguous pointer to the candidate `Mem.Resolve` actually
   resolves it to (`Resolve.amb`: the object after it), and to leave a
   pointer `Mem.norm` has already resolved (a candidate dead) as it is;
   not to commit by the extent it checks. <a id="c17-108"></a>*More defined than C17 (6.5.3.2p4, 6.5.6p8): forbids* committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined. (The extent can be 0: a flexible
   array member, `decayExtent`; an array of length 0, or of fixed length
   of rows whose size nothing gives here), and committing by 0 commits
-  nothing. It needs the compiler's proof to know
-  that the operand of a decay in the slice is never an unresolved
-  ambiguous pointer. Until #440 PR 2 it was also less defined: with
+  nothing. Since aggregates PR C a decay operand in the slice may be an
+  unresolved ambiguous pointer (`*row()` above), so the fix now also needs
+  the compiler's proof to follow the commitment at such a decay, or a
+  restriction of the slice. Until #440 PR 2 it was also less defined: with
   exported arrays `a` and `b`, `a` ending where `b` starts and both live
   and exposed, and a foreign `int (*row(void))[2]` returning `&b`, `int *p = *row(); int *q = *row();
   return p < q;` keeps the two fresh ambiguities `OfAbi.ptr` gives (each
@@ -14957,9 +15022,9 @@ refusal.
   in the comparison's result only: the link leaves the lower choice
   available after both decays (the decay commits nothing, above), so a
   later `q[-1]` can still reach `a`, where C17's decay designated `b[0]`
-  and the negative index is outside its array (6.5.6p8). The slice keeps
-  it out anyway (`slice.type`, tests/intake/reject/ptr-to-array.c and
-  matrix.c: no pointers to arrays or arrays of arrays).
+  and the negative index is outside its array (6.5.6p8). Since
+  aggregates PR C the slice admits the program (`int (*)[2]` is a slice
+  type); what is left is that more defined case.
 * The initialisation of a structure, union or array of them by an
   initialiser list zeroes the whole object first (`Step.initAgg`, as the
   lowering does), the explicitly initialised members included. Reached
@@ -15406,7 +15471,10 @@ refusal.
   designating the zero-byte `a` at its start, has no step either, as the
   two are the same address of a block with no bytes. Less defined than
   GCC's extension, which C17 does not have (6.7.6.2p1 asks a positive
-  length); the intake refuses arrays of arrays.
+  length); the intake refuses an array of length 0 in any dimension of
+  an object's type or of a pointer's target (`Slice.QualType.object?`,
+  `Slice.QualType.elem?`); a parameter's outermost bound, adjusted away
+  (6.7.6.3p7), is not checked (`int a[0][3]` is an `int (*)[3]`).
   The size expression of a parameter's outermost dimension (`int a[n]`,
   adjusted to `int *`) is not checked positive, and the frontend
   evaluates it only if it has side effects. A `static` in that
