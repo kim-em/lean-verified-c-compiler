@@ -62,13 +62,16 @@ which the summary tables and other entries link to (`(#c17-N)`). Each
 number names one entry: `scripts/doc_anchors.py` (tests/run.sh, the
 `scripts` area) fails when an `id` appears twice in a document or an
 untitled inline Markdown link to `#c17-N` (in the same file or a
-Markdown file of the tree, possibly wrapped across lines, and also in
-an example in a code span) names no anchor; a link with a title, a
-reference-style link or a prose mention is not checked. Two pull requests that take the next free
-number in parallel collide, so a pull request that adds anchors says
-which numbers it takes in its body when it opens, after those on main
-and in the open pull requests, and the one that merges second takes new
-ones.
+Markdown file of the tree, a bare destination or one in angle
+brackets, possibly wrapped across lines, and also in an example in a
+code span) names no anchor; a link with a title or a query, a
+reference-style link or a prose mention is not checked. Two pull
+requests that take the next free number in parallel for different
+entries collide, so a pull request that adds anchors says which
+numbers it takes in its body when it opens, after those on main and in
+the open pull requests, and the one that merges second takes new ones
+(two pull requests making the same edit to the same entry do not
+collide).
 
 The memory model is the one fixed by the milestone-2 spike
 (`docs/design/MEMORY-SPIKE.md`, `VerifiedCCSpec/Spike/Mem.lean`), generalised
@@ -782,7 +785,8 @@ fragment on: with `unsigned char first, again;` outliving `local`,
 gives `undef`, where C17 keeps the character `first` already held (this
 follows from `Red.memcpy` copying abstract bytes, as `lost_frag_copy`
 pins); this entry covers such copies too, including a hop into a
-pointer object, whatever the destination's other bytes: a direct
+pointer object whose resulting bytes do not represent a pointer to or
+just past the dying object, whatever they represent otherwise: a direct
 character read of the copied byte, through an `unsigned char *` set to
 the destination's address, gives `undef` (`LoadChar.undef`), and an
 environment read or a return's snapshot of a shared destination
@@ -796,9 +800,10 @@ dies, it decodes the dead fragment among the pointer's other bytes and
 gives `mixed` (`Mem.Decode.ptrIndet`; `Mem.Decode.fnIndet` for a
 function pointer destination), where C17 keeps the destination's
 value (6.3.2.3p3, 6.2.6.1p4, 7.24.2.1p2). These are cases of the
-semantics whatever the intake admits; a hop into a pointer object whose resulting bytes represent a
-pointer into the dying object, copied out after the death, is
-`c17-144`'s case. <a id="c17-143"></a>*Less
+semantics whatever the intake admits; a hop into a pointer object
+whose resulting bytes represent a pointer to or just past the dying
+object is `c17-144`'s case, its character and boundary reads and later
+copies included (C17 6.2.4p2 makes that pointer indeterminate). <a id="c17-143"></a>*Less
 defined than C17 (6.2.6.1p4, 7.24.1p3): blocking* C2 of #267's
 indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9: a
 decode through `Mem.intBytes` of a pointer-fragment byte (integer, at
@@ -833,7 +838,8 @@ that do not by themselves reach it, the copy from `q` to `&dst` with
 `int *dst` (the byte stays in a pointer object, which reaches this
 entry after the death through a direct character read of the byte, an
 environment read or a return's snapshot of it, or a later copy out,
-whatever the other bytes, and through a pointer load of it when the
+unless the resulting bytes represent a pointer to or just past the
+dying object, `c17-144`'s case, and through a pointer load of it when the
 resulting bytes still represent a determinate pointer) and a copy from `&s.bytes[i]` with a
 variable index `i & 1` in `struct S { unsigned char bytes[2]; int *p;
 }` (the old range check refused it as not shown to stay within the
@@ -6335,9 +6341,11 @@ the case as unreachable, and some forbid more, as said:
 * the record of the slots (`Mem.vaSlots`) is the semantics', not
   memory's, and the environment's writes to an area do not change it.
   The shared view projects it by address (`SharedView.vaSlot`: the
-  passing unit, the promoted type, the cursor position at which the
-  slot is next, and the overflow area's address if that area is
-  shared), for a slot starting inside a live shared object, with the
+  passing unit, the promoted type, and the cursor pair at which the
+  slot is next: the `gp_offset`, and the `overflow_arg_area` cursor as
+  an address, the overflow block's base plus the recorded offset, which
+  is `none` unless that block is live, shared and has an address,
+  `Mem.shBlock?`), for a slot starting inside a live shared object, with the
   initialised lists (`SharedView.vaLive`), for a `va_list` whose 24
   bytes lie inside one (*The shared view*). A list's
   areas enter it when they are shared: a `va_list` the units pass to the
@@ -8715,9 +8723,11 @@ every private block, is not this projection. `AsmContract.pre` keeps
   inside a shared object (a slot starting in it, a `va_list`'s 24 bytes
   within it): the
   variadic argument slots (`SharedView.vaSlot`, from `Mem.vaSlots`: the
-  passing unit, the promoted type, the cursor position at which the
-  slot is next, and the overflow area's address if that area is itself
-  shared) and the live `va_list` structures (`SharedView.vaLive`,
+  passing unit, the promoted type, and the cursor pair at which the
+  slot is next: the `gp_offset`, and the `overflow_arg_area` cursor as
+  an address, the overflow block's base plus the recorded offset, which
+  is `none` unless that block is live, shared and has an address,
+  `Mem.shBlock?`) and the live `va_list` structures (`SharedView.vaLive`,
   from `Mem.vaLive`). The type of each remaining argument is not in the
   bytes, and a `vprintf` contract needs it. When a unit passes a
   `va_list`, `ExposeClosure` shares the register save and overflow areas
@@ -12128,7 +12138,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Bytes and the uninitialised-read rule](#c17-148) (GNU C: a local whose only address use is a memory `asm` operand the frontend erases, in a statement expression that is not evaluated) | J.5.10 (GCC's memory operands), 6.3.2.1p2 | blocking: lean-c-frontend#312, a frontend change that marks the object of an erased `asm` operand whose constraint needs memory (`SemTestsIndet.frontend_regLike_erased_asm` pins today's behaviour) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
-| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`), or into a pointer object or subobject (for a character read or a boundary read of the byte whatever the object's other bytes, and for its pointer load where the resulting representation stays determinate in C17: a pointer to a surviving object or to a function, or the null pointer; the zero top byte of `&x` copied into the top byte of a pointer to another object, or of a null pointer, whose pointer load after `x` dies gives `mixed`, `Mem.Decode.ptrIndet`, or `Mem.Decode.fnIndet` for a function pointer destination, where C17 keeps the destination's value, 6.3.2.3p3, 6.2.6.1p4, 7.24.2.1p2): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9) for the byte values, and, for the pointer load of a determinate pointer destination, the pointer-value obligation recorded on #514 (*Subtraction in the intake*: the reloaded pointer must be the one its bytes represent, not a pointer rebuilt from integer bytes with provenance only from exposed blocks; no test pins that load yet), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
+| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`), or into a pointer object or subobject (for a character read or a boundary read of the byte unless the resulting bytes represent a pointer to or just past the dying object, `c17-144`'s case, and for its pointer load where the resulting representation stays determinate in C17: a pointer to a surviving object or to a function, or the null pointer; the zero top byte of `&x` copied into the top byte of a pointer to another object, or of a null pointer, whose pointer load after `x` dies gives `mixed`, `Mem.Decode.ptrIndet`, or `Mem.Decode.fnIndet` for a function pointer destination, where C17 keeps the destination's value, 6.3.2.3p3, 6.2.6.1p4, 7.24.2.1p2): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9) for the byte values, and, for the pointer load of a determinate pointer destination, the pointer-value obligation recorded on #514 (*Subtraction in the intake*: the reloaded pointer must be the one its bytes represent, not a pointer rebuilt from integer bytes with provenance only from exposed blocks; no test pins that load yet), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
 | [Pointers through bytes](#c17-144) (a read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: a non-volatile character read gives `undef` here (`Mem.Load`), where C17 gives an unspecified byte; a wider scalar read of such a copy that decodes through `Decode.indet`, such as an `unsigned`, gives `mixed` here, where C17 gives an unspecified value; a use that needs either is undefined here; a volatile read, a plain lvalue conversion, goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)` |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 | [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
@@ -12312,11 +12322,13 @@ justified*):
    `int count;`, or one only foreign code names) is in the loaded
    image's footprint too, as far as its symbol's recorded extent goes
    (`Open.footprint` reserves every object symbol's extent, PR 21's
-   sixth review; a hand-written symbol of size 0 reserves no byte, and
-   bytes outside the footprint's ranges, the stack, the `.text` hull,
-   our pieces and the object symbols' extents, can be announced), so a foreign function
-   returning `&count` cannot announce it either: the allocation is a
-   violation (`EnvSpec.imageArea`), and without it the pointer has
+   sixth review; a hand-written symbol of size 0 reserves no byte), so
+   a foreign function returning `&count` cannot announce it either
+   where the announcement's span meets a reserved range: the
+   allocation is then a violation (`EnvSpec.imageArea`; the footprint
+   is one condition on an allocation, beside the environment's area
+   and the target's mapping and writability checks, `Open.Ops.alloc`),
+   and without it the pointer has
    none of the object's provenance: `OfAbi.ptr` takes provenance only
    from the blocks live and exposed at the return, so it is empty, or
    an exposed neighbour's when the address is one past that neighbour's

@@ -19,9 +19,10 @@ DIR/docs and at the top of DIR (DIR defaults to .), this reports:
    Markdown is not checked; nor is a scheme-relative one (`//host/...`).
    A link that resolves outside DIR is reported. The link's target is
    percent-decoded (`Pointer%20Notes.md`), and the link may wrap across
-   lines. Only the untitled inline form `](target)` is recognised (not
-   `](target "title")` or a reference-style link), and it is recognised
-   anywhere, examples in code spans included.
+   lines. Only the untitled inline form `](target)` or `](<target>)` is
+   recognised (not `](target "title")` or a reference-style link), and
+   it is recognised anywhere, examples in code spans included; a
+   destination with a query (`?`) is not checked.
 
 Threat model: accidental collisions and typos only. Anchors are taken
 from the literal text `id="..."` (a nonempty value; an empty one is not
@@ -44,7 +45,8 @@ import sys
 import tempfile
 
 ID_RE = re.compile(r'(?<![\w-])id="([^"]+)"')
-LINK_RE = re.compile(r'\]\(\s*([^()\s#]*)#(c17-[0-9]+)\s*\)')
+# A bare destination, or one in angle brackets (`](<Pointer Notes.md#c17-N>)`).
+LINK_RE = re.compile(r'\]\(\s*(?:<([^<>\n#]*)#(c17-[0-9]+)>|([^()\s#<]*)#(c17-[0-9]+))\s*\)')
 SCHEME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
 
 
@@ -98,10 +100,17 @@ def check(root, targets=None):
         # The whole text, so that a link wrapped across lines is seen.
         for m in LINK_RE.finditer(text):
             n = text.count("\n", 0, m.start()) + 1
-            target, name = m.group(1), m.group(2)
-            if SCHEME_RE.match(target) or target.startswith("//") or (target and not target.endswith(".md")):
+            if m.group(2) is not None:
+                target, name = m.group(1), m.group(2)
+            else:
+                target, name = m.group(3), m.group(4)
+            # A URL (scheme or authority) or a destination with a query is
+            # not checked; the extension is tested after percent-decoding.
+            if SCHEME_RE.match(target) or target.startswith("//") or "?" in target:
                 continue
             local = urllib.parse.unquote(target)
+            if local and not local.endswith(".md"):
+                continue
             if not local:
                 tpath = path
             elif local.startswith("/"):
@@ -223,6 +232,11 @@ def selftest_cases(repo, tmp):
         ("a scheme-relative link is not checked", tree("schemerel", good + "[x](//example.org/a.md#c17-9)\n"), 0, ""),
         ("a link resolving outside the tree fails", tree("escape", good + "[x](../../../elsewhere.md#c17-1)\n"), 1, "outside the tree"),
         ("a link wrapped across lines is checked", tree("wrapped", good + "[see](\n#c17-99)\n"), 1, ':3: link to #c17-99'),
+        ("an angle-bracket link is checked",
+         tree("angle", good + "[x](<#c17-71>)\n", "[y](<Pointer Notes.md#c17-5>)\n", None, None,
+              {"docs/design/Pointer Notes.md": '<a id="c17-5"></a>\n'}), 1, 'no anchor id="c17-71"'),
+        ("a percent-escaped extension is decoded before the extension test",
+         tree("pctext", good, "[a](../C-SEMANTICS%2Emd#c17-72)\n"), 1, 'docs/C-SEMANTICS.md has no anchor id="c17-72"'),
         ("a percent-escaped target with a missing anchor fails",
          tree("pctdangle", good, "[a](Pointer%20Notes.md#c17-8)\n", None, None, {"docs/design/Pointer Notes.md": '<a id="c17-5"></a>\n'}),
          1, 'Pointer Notes.md has no anchor id="c17-8"'),

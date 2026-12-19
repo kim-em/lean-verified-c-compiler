@@ -1409,7 +1409,9 @@ assumes of the other code in the process:
   footprint (`Open.footprint`, every object symbol's extent, as far as
   that recorded extent goes: a symbol of size 0 reserves no byte), which
   the environment never allocates over, so the environment cannot announce
-  it to the units either: a foreign function returning the address of
+  it to the units either where the announcement's span meets that
+  extent (the footprint is one condition on an allocation, beside the
+  environment's area and the target's mapping and writability checks): a foreign function returning the address of
   such a global (one with a symbol that no unit declares) hands out a
   pointer without that object's provenance in the source (it takes
   provenance only from the blocks live and exposed at the return,
@@ -1608,14 +1610,17 @@ assumes of the other code in the process:
   and its contract should require that: the returned pointer takes
   provenance only from the blocks live and exposed when the result
   decodes, after the response's operations (`C.Step.extRet`,
-  `C.OfAbi.ptr`), so it recovers an announced object whose block is
-  still live and covers the address then (one ended by `EnvOp.free`,
-  in this response or an earlier one, is no candidate) where it is the
-  only candidate there (at an address where another live, exposed
-  object ends, restriction 3's ambiguity, `C.Mem.IntToPtr.two`, which
-  a precondition asking for exactly one block can reject), and otherwise
-  has none of the object's provenance, and a later use that needs it
-  can fail, where the guarantee ends. Whether a return without the announcement is
+  `C.OfAbi.ptr`). An announced object whose block is still live and
+  covers the address then is a candidate (one ended by `EnvOp.free`,
+  in this response or an earlier one, is not), with three cases: the
+  only candidate, the pointer recovers it; one of two, where another
+  live, exposed object starts or ends at the same address (either
+  orientation), the pointer is restriction 3's ambiguity
+  (`C.Mem.IntToPtr.two`), which keeps both candidates for a later use
+  to pick (`C.Mem.SameObj`) and which a precondition asking for exactly
+  one block can reject; no candidate, the pointer has none of the
+  object's provenance, and a later use that needs it can fail, where
+  the guarantee ends. Whether a return without the announcement is
   allowed is the contract's own requirement, separate from this
   decoding (`second_get_unannounced` in
   VerifiedCC/Target/ForeignStaticTests.lean: a contract that allows

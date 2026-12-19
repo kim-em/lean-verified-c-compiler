@@ -915,7 +915,9 @@ So the guarantee is exact for the static volatile objects
 `Open.volRangesOf` selects (those our units define, or declare and use;
 a foreign unit's own `static volatile int`, which no compiled unit
 declares, gets no range, so extra accesses to it are not excluded), per
-object since #29 within each pinned block (above), with the `xchg`
+object since #29 on the bytes where a selected range and its object's
+pinned block overlap (above; a target access outside every selected
+range is not excluded), with the `xchg`
 rule:
 no extra, missing or reordered accesses, *on the part of the trace that is
 matched*. Two exceptions from §5 apply as they do to every event. A target
