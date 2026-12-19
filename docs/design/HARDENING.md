@@ -39,7 +39,7 @@ sources*):
 | DWARF 4 | DWARF Debugging Information Format, Version 4 (June 10, 2010) | `.debug_loc` location lists, for `-gdwarf-4` (D2e1) |
 | GCC manual | 11.5, *Instrumentation Options*, *Debugging Options*, *x86 Options*, *Common Predefined Macros*, *Object Size Checking*; and 14.2 for `__FILE_NAME__` and `__builtin_dynamic_object_size` (both added in GCC 12) | the options' meaning and the macros they define, compared with the host gcc 11.5 (and the installed gcc 14.2.1, `gcc14-14.2.1-7.amzn2023.0.3`, for those two) as black boxes |
 | GNU binutils | 2.41 (`as` and `ld` manuals: `-mx86-used-note`, `-z ibt`, `-z shstk`, `-z cet-report`) | how the assembler writes the property note and how the linker merges it |
-| glibc | 2.34 (the host's), its manual's *Source Fortification* and the headers `features.h`, `sys/cdefs.h`, `bits/stdio2.h`, `bits/string_fortified.h` | when fortification is active and what each wrapper checks (F2a–F2c, F3) |
+| glibc | 2.34 (the host's), the GNU C Library manual for release 2.34 (*Source Fortification*) and the headers `features.h`, `sys/cdefs.h`, `bits/stdio2.h`, `bits/string_fortified.h` | when fortification is active and what each wrapper checks (F2a–F2c, F3) |
 | Linux kernel | `Documentation/arch/x86/shstk.rst` as of Linux 6.12 (the build hosts' kernel) | how user shadow stacks are enabled and reported (C2b) |
 
 No other compiler, verified compiler or formal C semantics was
@@ -183,7 +183,10 @@ whatever the inputs say. The inputs that count are the relocatable ones
 (including archive members the link extracts and the startup objects);
 GNU ld 2.41 ignores a shared library's note for this merge. The host gcc on the build machines (GCC 11.5,
 Red Hat build) does not enable CET by default (no `__CET__`, no
-`endbr64` in an ordinary function); `-fcf-protection=full` does. The
+`endbr64` in an ordinary function); `-fcf-protection=full` makes it
+generate `endbr64` and mark the object's property bits (code generation
+and marking; whether a process runs with CET enabled is a separate
+run-time fact, section 3). The
 linked-image check accepts read-only notes as foreign loader metadata
 without reading their bits (`Target/Elf.lean`), and `endbr64`-prefixed
 PLT entries (`-z ibtplt`).
@@ -385,9 +388,10 @@ metadata that assumption does not cover.
     and contract for a name the source unit need not declare), with the
     run-time resource premise that the library's own path (which adjusts
     `%rsp` and makes further calls) has the stack it needs, separate from
-    the call-entry headroom the compiled code is proved to give. The
-    main theorems quantify over links whose foreign components define
-    `foreignSyms`, the source's external symbol references
+    the call-entry headroom the compiled code is proved to give. Two
+    interfaces see the helper, and P1 states both. Totality
+    (`TotalStatement`, through `ForeignFor`) quantifies over links whose
+    foreign components define `foreignSyms`, the source's external symbol references
     (`Correctness.lean`), which include `__stack_chk_fail` only when the
     source itself refers to it, as a function it calls or as an object
     it reads (`extern int __stack_chk_fail;`, a wrong-kind provider
@@ -408,10 +412,19 @@ metadata that assumption does not cover.
     is the supported library's) and re-establishes both totality
     formulations under them, or reserves the name in the trusted
     admission predicate and reproves totality on that smaller domain
-    (Q1). Either
+    (Q1). Refinement (`RefinesAt`) instead goes through `LinkedFrom`,
+    the loaded image's interface, and the ABI relation, which see only
+    the source's prototypes: a protected `int f(void) { return 0; }`
+    has no prototype for the helper. So P1 also adds the synthesized
+    import to the loaded-image interface and the checked link's unit
+    interface (Driver/CUnit.lean), with its ABI (`void
+    __stack_chk_fail(void)`, no arguments, not returning) and its
+    provider contract, so that the refinement, the image check and the
+    checked link all know it. Either route
     changes the text of `VerifiedCCSpec/Correctness.lean` (or a
     definition it names) and so waits for Kim (Q1's option (c) needs no
-    such change).
+    such change to `foreignSyms`, though it still needs the interface
+    entry for refinement).
 
   Proved: the emission relation keeps "the canary slot holds the canary
   word" for every live activation of a protected function, from the
@@ -434,11 +447,16 @@ metadata that assumption does not cover.
   call; an environment that idles forever after it, `Open.Step.envIdle`,
   is a non-terminating execution outside this part). And the target
   takes that branch, in a run from related initial states, only after a
-  matched prefix: if the target's trace up to the failure edge is `t`,
-  the source has a bad trace `u` (one ending at UB or `envBad`) that is a
-  prefix of `t`, so the source's failure is witnessed no later than the
-  edge (a source bad at `[a]` while the target emits `b` before the
-  mismatch is witnessed by `[a]`, a prefix of the target's `[a, b]`). `Beh.Improves` alone
+  matched prefix: the target's events and the source's differ in type
+  (a target `callIn` carries machine data and a stack bound, a C one ABI
+  arguments, and target memory events correspond to zero or several C
+  events), so the relation is the one `HasPrefixBy` uses for whole
+  behaviours: some prefix of the target's trace ending no later than the
+  failure edge `Chop`s, under the ABI relation, to a bad trace of the
+  source (one ending at UB or `envBad`), so the source's failure is
+  witnessed no later than the edge (a source bad after `[a]` while the
+  target emits a further event before the mismatch is witnessed by the
+  target prefix that chops to `[a]`). `Beh.Improves` alone
   does not give this (after a matched prefix ending in the source's
   `envBad`, it permits any target suffix, and it does not identify the
   failure edge or which check failed), so the theorem is about the
@@ -684,27 +702,27 @@ design note before its first PR*.
   arithmetic, exact-page boundaries, an allocation that does not fit
   reaching the witnessed guard fault, and restoration on the scope exits
   it supports), which the companion's fitting-reservation theorem does
-  not give. S2a keeps to emission and proofs, and installs the refusal
-  of a unit with a dynamic allocation under `-fstack-clash-protection`
-  (a refusal, not TRUSTED) ahead of any admission. Admitting a dynamic
+  not give. S2a keeps to emission and proofs. Admitting a dynamic
   allocation (lifting the driver profile's VLA refusal and the intake's
   `slice.vla`, or the frontend's `__builtin_alloca` refusal) changes
   the trusted intake, so it is milestone 9's separately marked TRUSTED
-  PR, whichever comes first, with S2a's refusal (or the same refusal
-  carried in it) a prerequisite. The static theorems quantify over every
+  PR, after S2a; that PR also installs, in the trusted intake (so that
+  every record replay re-checks it), the refusal of a unit with a
+  dynamic allocation under `-fstack-clash-protection`, which is what
+  establishes the static premise below for every unit the flag covers,
+  on the compile path and on replay alike. The static theorems quantify over every
   `compileObj` code section, and a dynamic frame (which restores `%rsp`
   from a saved mark) is outside `StackProbed`, so from that admission PR
   until S2b, S1a's `compileObj_stackProbed` and S1b2's guarantee carry
   the premise that the unit has no dynamic allocation: the admission PR
   adds it (it must, since the proof no longer holds without it), and,
   as it changes the text of S1b2's trusted statement, it is TRUSTED on
-  that account too. The driver's refusal under the flag is what keeps
-  the premise true of every compiled unit the flag covers.
+  that account too.
 - **S2b. TRUSTED: the guarantee for dynamic allocations.** Needs S2a and
   S1b2. `StackProbed` gains the allocation form (with the same exactness
   and its own negative witnesses), and `StackFrontier`'s domain is
   extended to dynamic frames, the no-dynamic-allocation premise is
-  removed, and S2a's refusal is lifted. Until S2b, the guarantee's
+  removed, and the admission PR's refusal is lifted. Until S2b, the guarantee's
   domain is static frames, and a unit with a dynamic allocation compiled
   with `-fstack-clash-protection` is refused, from the first PR that
   admits one.
@@ -728,8 +746,11 @@ and mixed units (section 2).
   definition of `__stack_chk_fail` (explicit admission and
   winning-provider premises with both totality formulations
   re-established, or the name reserved in the trusted admission
-  predicate with totality reproved, section 3); and the freestanding
-  refusal (Q5). Exact
+  predicate with totality reproved, section 3); the helper's entry in
+  the totality interface (`foreignSyms`) and, separately, in the
+  refinement and checked-link interfaces (`LinkedFrom`, the unit
+  interface, with its zero-argument ABI and provider contract); and
+  the freestanding refusal (Q5). Exact
   text to the coordinator. Named tests and mutants on each clause, among
   them an environment memory operation on the span during a pending call
   and an allocation announced over it, both excluded by the premise.
@@ -769,9 +790,10 @@ and mixed units (section 2).
   by our code. The failure call is a call out, so a protected function
   reserves the outgoing argument area (`outAreaOf` counts it, as
   `callsOut` does an IR call): otherwise, in a protected leaf (under
-  `-fstack-protector-all`) with no area, the pending call's
-  `envBound` window would cover the canary and the return address
-  (tested on a protected leaf). Where the function has CFI rows
+  `-fstack-protector-all`) with no area and a small frame (its slots
+  within the 128-byte window), the pending call's `envBound` window
+  would cover the canary and the return address (tested on such a small
+  protected leaf; the area is reserved whatever the frame's size). Where the function has CFI rows
   (`cfiFits`, section 2), the body's rows apply in the block, and a
   debugger stopped in the helper recovers the protected function's
   caller (checked in the `unwind` area, P2b2 adding `gdb` to CI, which
@@ -785,14 +807,19 @@ and mixed units (section 2).
   statements: arrival and the outcome under the progress premise, from a
   well-formed activation at the mismatch edge; and the edge-specific
   prefix implication, over a run from related initial states (the
-  target's trace `t` up to the edge has as a prefix a source trace ending
-  in UB or a contract violation, section 3, its UB class as Q2 rules). Tests in
+  target's trace up to the edge has a prefix that `Chop`s, under the ABI
+  relation, to a source trace ending in UB or a contract violation,
+  section 3, its UB class as Q2 rules). Tests in
   the model: the exact-fit boundary (the guard fault at the call).
 - **P3. TRUSTED: the driver setting and the tests.** Needs P2b3. Flag
   parsing into the mode, the records and replay (section 6).
   `-fstack-protector-strong` protects every function with an array (or
   an object containing one at any depth of members) or an address-taken
-  object, a superset of GCC's `-strong` on the frontend's source domain;
+  object, or a call of a function named `alloca` (an ordinary external
+  declaration, which GCC 11.5 in GNU17 recognises as its builtin and
+  protects, while the pinned frontend treats it as a normal call, C17
+  6.5.2.2), a superset of GCC's `-strong` on the frontend's source
+  domain, the `alloca`-call case tested;
   `-fstack-protector-all` protects every function; `-fstack-protector`
   protects the `-strong` set (pending Q3); `-fstack-protector-explicit`
   stays refused; `-fno-stack-protector` turns protection off, the last of
@@ -866,7 +893,10 @@ and mixed units (section 2).
   object. So the exact verdict (the input's note equals the merge of
   its constituents' settings) is given only with constituent evidence,
   an object lean-cc itself assembled (its read-back) or partially linked
-  with its constituents recorded; for any other input the verdict is
+  with its constituents and its effective force options recorded (GNU
+  ld 2.41's `ld -r -z ibt` and `-z shstk` set the bit even with an
+  unmarked input, so a partial link whose force options are unknown is
+  not given the exact verdict); for any other input the verdict is
   conservative: an input claiming a bit its recorded units do not all
   ask for is refused, and a cleared bit is reported ("IBT property bit
   absent" on that input), never refused and never explained. The final
@@ -901,8 +931,11 @@ and mixed units (section 2).
   the same invocation; a source fixture that reads `__CET__`. The
   linked obligation on resolved tracked destinations is exercised on
   its own, apart from the note and the shadow-stack checks: the checked
-  link reads the bytes at each resolved destination of our tracked
-  references and refuses a link where one does not start with
+  link reads the bytes at each resolved destination of the tracked
+  references covered by an IBT claim (those of `branch` units; a `none`
+  unit's own indirect prologue-to-block jump is not covered, so a mixed
+  `branch`/`none` link is checked on its `branch` units only) and
+  refuses a link where one does not start with
   `endbr64`. In C1c, before function pointers are admitted, our tracked
   references are emission's own (block labels, trampolines, failure
   blocks), so C1c tests the checker end to end on those and on
@@ -954,7 +987,7 @@ sketched:
 | F2a | the wrapper inventory against glibc 2.34, per configuration Q9 allows (including `-fno-inline`, which defines `__NO_INLINE__`) and per call form, with the calls C17 defines that each check aborts (Q12's list) | not trusted (a document) | nothing |
 | F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction as Q12 rules (section 3: a format glibc accepts never given an abort-permitting contract; a writable `%n` format glibc aborts on refused, or under Q12(a) admitted with that exact abort in its contract) and the provider premise | TRUSTED | F2a (Q12) |
 | F2c | the wrappers through the intake; its first slice is the source-side change for inline-only bodies whose external definition is foreign (section 3), and a gate refusing any `__*_chk` call without an installed exact contract | TRUSTED; may change `Correctness.lean`'s text (Kim) | F1, F2b |
-| F3 | activation (Q9's predefined macros, recorded and replayed, with the accepted flags that change them, such as `-fno-inline` giving `__NO_INLINE__`, in the preprocessing identity) and the end-to-end matrix tests, for `_FORTIFY_SOURCE=1` and `=2` only. One rule for level 3 from F3 until Q13 is ruled and F4 lands, checked on the macro state where `<features.h>` is processed (not the command line's: a source may `#undef` and redefine `_FORTIFY_SOURCE` or `__OPTIMIZE__` before including it, C17 6.10.3.5): glibc's downgrade of a request above 2 to level 2 is refused, wherever it happens and however the gate was opened (F3's macros, or an explicit `-D__OPTIMIZE__=1`, as at `-O0 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`). glibc signals exactly that downgrade with its own `#warning _FORTIFY_SOURCE > 2 is treated like 2 on this platform` (which `-w` suppresses), so F3 makes that diagnostic from a system header an error whatever `-w` says; the replay re-runs the preprocessing and so re-derives it | TRUSTED | F2c (Q9) |
+| F3 | activation (Q9's predefined macros, recorded and replayed, with the accepted flags that change them, such as `-fno-inline` giving `__NO_INLINE__`, in the preprocessing identity) and the end-to-end matrix tests, for `_FORTIFY_SOURCE=1` and `=2` only. One rule for level 3 from F3 until Q13 is ruled and F4 lands, checked on the macro state where `<features.h>` is processed (not the command line's: a source may `#undef` and redefine `_FORTIFY_SOURCE` or `__OPTIMIZE__` before including it, C17 6.10.3.5): the effective level glibc selects (`__USE_FORTIFY_LEVEL` as `<features.h>` computes it) must be in F3's domain, 0 to 2, so a level 3 selected directly is refused (as with `-U__GNUC__ -D__GNUC__=12 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`, where the pinned headers select level 3 with no warning, and a macro wrapper such as `printf` reaches its checked entry without an object-size node); and, separately, glibc's downgrade of a request above 2 to level 2 is refused, however the gate was opened (F3's macros, or an explicit `-D__OPTIMIZE__=1`, as at `-O0 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`): glibc signals exactly that downgrade with its own `#warning _FORTIFY_SOURCE > 2 is treated like 2 on this platform` (which `-w` suppresses), so F3 makes that diagnostic from a system header an error whatever `-w` says. Source-note replay re-runs the preprocessing and so re-derives both verdicts; the AST-based paths (`--check-ast-record`, frozen compiles) start after preprocessing, so the record carries the effective level and the downgrade verdict as part of the preprocessing identity, and an AST-based check without them refuses a `_FORTIFY_SOURCE` setting | TRUSTED | F2c (Q9) |
 | F4 | level 3, or level 3 documented as giving level 2 (F4's own diagnostic, distinct from glibc's `#warning`, and docs/DRIVER.md stating the gate as glibc's `__OPTIMIZE__ > 0` test with its separate GCC/Clang version check) | TRUSTED either way: (a) changes the advertised version and the contracts; (b) lifts F3's refusal, so that the invocation succeeds with F4's diagnostic, which changes acceptance on the replayed path (docs/TRUST.md) | F3 (Q13) |
 
 ### D: debug information
@@ -973,7 +1006,15 @@ sketched:
   the function declaration's, until D1b4.
 - **D1b2. Line rows and the file table.** Needs D1a and D1b1. One `.loc`
   before the first instruction of each sequence that has one, coalesced,
-  never left pending after a sequence that emits nothing. The file table
+  never left pending after a sequence that emits nothing. An
+  instruction interval with no position (a function's prologue, before
+  its first positioned statement) gets one: the enclosing function's
+  declaration position, as GCC gives a prologue, so no row's range runs
+  on from one function into the next function's unpositioned code (GNU
+  `as` 2.41, with two functions in one `.text` and no row between, gives
+  the first function's last row the second's prologue; DWARF 5 §6.2);
+  tested by asserting the decoded range at the start of a second
+  function. The file table
   and the rows are built together so the companion's checker accepts
   both: a presumed name or line it refuses (C17 6.10.4p3–4 allows names
   and lines it does not, such as `#line 1 ""`) keeps the name out of
@@ -1183,7 +1224,7 @@ sketched:
 | S1a, P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only); its refusal under `-fstack-clash-protection` precedes, or lands with, milestone 9's TRUSTED admission PR for dynamic allocations |
+| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only); milestone 9's TRUSTED admission PR follows it and installs the refusal under `-fstack-clash-protection` in the trusted intake |
 | S2b | S2a, S1b2 |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
@@ -1224,7 +1265,7 @@ exception).
 
 | Flag | Today | Then |
 |---|---|---|
-| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b2: accepted, the guarantee; still no code change. From milestone 9's admission of a dynamic allocation (which follows S2a's refusal, or carries the same refusal itself) to S2b: a dynamic allocation refused under it, and the static theorems carry a no-dynamic-allocation premise |
+| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b2: accepted, the guarantee; still no code change. From milestone 9's TRUSTED admission of a dynamic allocation (after S2a; it installs the refusal in the trusted intake, so replay re-checks it) to S2b: a dynamic allocation refused under it, and the static theorems carry a no-dynamic-allocation premise |
 | `-fstack-protector`, `-strong`, `-all` | refused | P3; a dynamic allocation refused under them until P4 |
 | `-fno-stack-protector` | accepted, changes nothing | P3: turns protection off, last wins |
 | `-fstack-protector-explicit` | refused | refused (no `stack_protect` attribute in the frontend) |
@@ -1268,11 +1309,15 @@ how its formats encode it:
   protector, IBT, SHSTK, `-g`, and `-fdebug-prefix-map=`, which changes
   no preprocessing and no `__FILE__`, as `macroPrefixMaps` already
   distinguishes, so needs no frontend attestation). Every protector and CET option has both
-  parts. A frozen compile accepts a setting only if the frozen record
-  shows the AST was preprocessed with the same preprocessing identity,
-  and records the code-generation part as the note does; if the frozen
-  format cannot show that identity, the frozen compile refuses the
-  setting. The preprocessing identity originates in lean-c-frontend's
+  parts. The new attestation gate applies only to settings that change
+  preprocessing: a frozen compile accepts such a setting only if the
+  frozen record shows the AST was preprocessed with the same
+  preprocessing identity, and refuses it if the frozen format cannot
+  show that identity. A setting with no preprocessing part (`-g`,
+  `-fdebug-prefix-map=`) goes through the existing frozen-input
+  validation only, and is recorded as emission identity as the note
+  records it (a pre-#279 record with no predefined-macro digest can
+  still be compiled with `-g`). The preprocessing identity originates in lean-c-frontend's
   pinned manifest and record (the manifest holds the ordered macro
   options; the record binds the manifest by digest and has an optional
   predefined-macro digest, absent in a pre-#279 record that still
@@ -1306,9 +1351,12 @@ close while one fails or while a ruling it depends on is pending:
 - **CET:** C1c, C2a and C2b merged, every mode's bits checked on the
   assembled objects, for units with and without code; a linked IBT
   claim made only with C1c's resolved-destination evidence (every resolved
-  tracked destination of our references checked to start with
-  `endbr64`), and the environment-supplied destinations named as a
-  premise.
+  tracked destination of the references covered by an IBT claim, those
+  of `branch` units, checked to start with `endbr64`), and the
+  environment-supplied destinations named as a premise; a final IBT bit
+  forced by `-z ibt` over a link with a `none` unit is reported as
+  forced and not backed by that evidence, and no IBT claim is made for
+  it.
 - **`_FORTIFY_SOURCE`:** F3 merged, Q13 ruled and F4 merged in the
   form the ruling selects (level 3 implemented, or documented as giving
   level 2 with its diagnostic); every
@@ -1378,10 +1426,18 @@ scheduled; the repin is that PR's predecessor (section 5,
   parity is the companion's own, tracked separately.
 - **lean-c-frontend, macro maps:** `-fmacro-prefix-map=` (and
   `-ffile-prefix-map=`'s macro part) applied to the expansions of
-  `__FILE__`, `__FILE_NAME__` (by gcc 14.2's rule) and `__BASE_FILE__`,
-  with R3's input spelling for each (`__FILE__` the presumed name,
-  `#line` names included; `__FILE_NAME__` its basename, then mapped;
-  `__BASE_FILE__` the primary input), keeping the presumed location.
+  `__FILE__`, `__FILE_NAME__` and `__BASE_FILE__` in their string
+  expansions, with R3's input spelling for each (`__FILE__` the
+  presumed name, `#line` names included; `__FILE_NAME__` its basename,
+  then mapped; `__BASE_FILE__` the primary input), keeping the presumed
+  location. The rule is by expansion context: GCC 14.2.1 maps
+  `__FILE_NAME__` in a string expression, but resolves `#include
+  __FILE_NAME__` with the unmapped name (with `#line 1
+  "/usr/include/limits.h"` and a map of `limits.h` to a missing header,
+  the include still finds `limits.h`), and GCC 11 and 14 already differ
+  on `#include __FILE__` (docs/TOOLCHAIN.md); R3 follows GCC 14.2.1 for
+  string expansions and leaves header operands unmapped (C17 6.10.2p4,
+  6.10.8.1p1), with a fixture for each.
   Needed by R3.
 - **lean-c-frontend, declaration origins:** each declaration's physical
   origin (the path of its expansion-site file) in the interface the
@@ -1410,7 +1466,10 @@ scheduled; the repin is that PR's predecessor (section 5,
   reconcile the two when it does), and each also fixes how a source
   declaration or definition of the name is treated without breaking
   the totality statements (explicit premises, or the name reserved in
-  the admission predicate, section 3); (c) does not. (a) An external call of
+  the admission predicate, section 3); (c) does not. All three add the
+  helper to the loaded-image and checked-link interfaces that refinement
+  uses (`LinkedFrom`, with its zero-argument ABI and provider contract,
+  section 3). (a) An external call of
   `__stack_chk_fail`, whose contract says the environment ends the process
   as `abort` does (abnormal termination), after an attempt to write its
   message whose delivered bytes may be none (standard error closed),
@@ -1447,8 +1506,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   stronger statement. Recommendation: (a).
 - **Q3: plain `-fstack-protector`.** (a) Protect the `-strong` set
   (every function with an array, or an object containing one at any
-  depth of members, or an address-taken object), a superset of GCC's
-  selection on the frontend's source domain. GCC 11.5's selection, at
+  depth of members, or an address-taken object, or a call of a function
+  named `alloca`, which GCC recognises as its builtin), a superset of
+  GCC's selection on the frontend's source domain. GCC 11.5's selection, at
   its default `ssp-buffer-size` of 8, protects functions with character
   arrays of at least 8 bytes or `alloca`, counting stack allocations,
   with a recursive rule over aggregate members that also selects, at
