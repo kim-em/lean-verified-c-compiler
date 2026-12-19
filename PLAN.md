@@ -1324,8 +1324,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       asks that, at every covered target, for every outcome of the
       `callIn`'s operations and every successful decoding of its
       arguments there, `BindParams` binds the whole parameter list
-      jointly in the resulting full memory (otherwise `callInUB` fires
-      before the body); target eligibility (`SymAddr`), decoding (which
+      jointly in the resulting full memory (otherwise, for a call the
+      contract permits, `callInUB` fires before the body; a denied one is
+      the environment's violation, as `Step.lean` defines); target eligibility (`SymAddr`), decoding (which
       may fail, leaving the condition vacuous without admitting a call)
       and the contract's admission (`ContractOK`) are separate checks.
       Binding depends on the full post-decoding source memory, private
@@ -1573,8 +1574,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       external-call or top-level contract sees private memory. The
       design is #237's: its PR and its settled rulings are
       authoritative for the projection (keyed by address, with byte
-      definedness masks, pointer arguments and aggregate fragments
-      presented with provenance after `PadStore`), the points at which
+      definedness masks, and how pointer arguments and aggregate
+      fragments are presented to `pre`), the points at which
       each check samples memory (after exposure for `pre`, immediately
       before a response for `extRet`, `envStep`, `exit` and `abort`,
       after a `callIn`'s operations, per outcome, for its check), the
@@ -1746,8 +1747,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       authoritative: `VerifiedCCSpec/C/CallSpec.lean` takes no source
       `cfg` and gives `CallSpec` `Mem.envView`, where section 3 still
       has a `cfg` and shared memory (on #697).
-      With them, a user's proof about the frozen AST holds of the image
-      without trusting the frontend's elaboration or the compiler. The C semantics stays trusted as the
+      With them, a user's proof about the frozen AST holds of the
+      matching source invocation, and the image is related to it through
+      the ABI relation: the image's ABI result, events and return
+      snapshot (constrained by the source's shared bytes) match that
+      invocation's, without trusting the frontend's elaboration or the
+      compiler; a postcondition about private memory, provenance or
+      definedness is a fact about the source witness, not a reading of
+      the image's private bytes (`docs/design/IMAGE-CHECK.md`). The C semantics stays trusted as the
       meaning of the AST, and a claim about the C source text still needs
       the source-to-AST correspondence, that is, the frontend (*Trusted
       base*). In a new library `VerifiedCCLogic`, importing
@@ -1774,8 +1781,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       wrapper around `ext()` can return 0 under C99 and 1 under C17), and
       the contracts and callee specifications its proof assumes (a
       wrapper proved to return zero under one `EnvSpec` need not under
-      another); regression tests show that reuse across editions, and
-      across a same-body declaration mismatch, is refused. Otherwise the proof is
+      another); regression tests show that a proof relying on one of
+      these facts is refused where it differs (a wrapper of `ext()` whose
+      result depends on the edition's contract clauses; a whole-call
+      proof whose caller uses the result of an `int` body that may run
+      off its end, C17 6.9.1p12), while a body proof that relies on
+      neither (an identical pure scalar body under C99 and C17) is
+      reused; the edition-dependent external-call and result-sensitive
+      cases belong to the follow-on that supports those boundaries. Otherwise the proof is
       over those dependencies as parameters;
       and `c_exec`, a
       symbolic executor with loop invariants. `C.CallInTotal`,
@@ -2226,7 +2239,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       tests pass. Milestone 12's bootstrap test is the
       large form.
     - **Prerequisites** (of the exits after the first; the first exit
-      needs none of them):
+      needs none of them beyond what has landed: its statements already
+      use the source half of #493, `retOut`'s snapshot, below):
       - the later repin to the frontend commit that completes milestone
         16, which the exits that consume kim-em/lean-c-frontend#200's
         outstanding deliverables need (the occurrence list with origins,
