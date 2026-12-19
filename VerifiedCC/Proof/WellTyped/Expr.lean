@@ -1347,6 +1347,11 @@ theorem isVoidTy_eq_of_erase {a b : QualType} (ha : ValTy a) (hb : ValTy b) (h :
 theorem nonAtomic_sig {t : CType} (h : SigTy t) : t.nonAtomic = t := by
   cases t <;> first | rfl | simp [SigTy, Slice.CType.slice?] at h
 
+theorem nonAtomic_of_slice {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) : q.ty.nonAtomic = q.ty := by
+  obtain ⟨t, qs, w⟩ := q
+  have h' := qslice_ct h
+  cases t <;> first | rfl | simp [Slice.CType.slice?] at h'
+
 theorem eraseList_slice : ∀ {ps qs : List QualType}, QualType.eraseList ps = QualType.eraseList qs →
     ps.map Slice.QualType.slice? = qs.map Slice.QualType.slice?
   | [], [], _ => rfl
@@ -1480,6 +1485,43 @@ theorem compat_fun_left {T : Target} {P : Program} {f : FunType} {t : CType} (h 
   | funOld _ _ => exact ⟨_, rfl⟩
   | funProtoOld _ _ _ => exact ⟨_, rfl⟩
   | funOldProto _ _ _ => exact ⟨_, rfl⟩
+
+theorem compat_fun_right {T : Target} {P : Program} {g : FunType} {t : CType} (h : Compatible T P t (.function g)) :
+    ∃ f, t = .function f := by
+  cases h with
+  | same h =>
+    cases t <;> simp [CType.erase] at h
+    exact ⟨_, rfl⟩
+  | funProto _ _ _ => exact ⟨_, rfl⟩
+  | funOld _ _ => exact ⟨_, rfl⟩
+  | funProtoOld _ _ _ => exact ⟨_, rfl⟩
+  | funOldProto _ _ _ => exact ⟨_, rfl⟩
+
+theorem fnPtrHeld_ptr {t : CType} {q : Quals} {w : Option String} (h : ∀ f, t ≠ .function f) :
+    Slice.CType.fnPtrHeld (.pointer ⟨t, q, w⟩) = Slice.CType.fnPtrHeld t := by
+  cases t <;> first | rfl | exact absurd rfl (h _)
+
+/-- Compatible types hold pointers to functions alike. -/
+theorem fnPtrHeld_compat {T : Target} {P : Program} : ∀ {a b : CType}, Compatible T P a b →
+    Slice.CType.fnPtrHeld a = Slice.CType.fnPtrHeld b
+  | _, _, .same h => by rw [← fnPtrHeld_erase, h, fnPtrHeld_erase]
+  | .pointer ⟨ta, qa, wa⟩, .pointer ⟨tb, qb, wb⟩, .pointer hq hc => by
+    have ih := fnPtrHeld_compat hc
+    simp only [QualType.ty] at hc ih
+    by_cases hf : ∃ f, ta = .function f
+    · obtain ⟨f, rfl⟩ := hf
+      obtain ⟨g, rfl⟩ := compat_fun_left hc
+      rfl
+    · have hf' : ∀ f, ta ≠ .function f := fun f h => hf ⟨f, h⟩
+      have hg : ∀ g, tb ≠ .function g := fun g hg => by
+        subst hg; obtain ⟨f, hf2⟩ := compat_fun_right hc; exact hf' f hf2
+      rw [fnPtrHeld_ptr hf', fnPtrHeld_ptr hg, ih]
+  | .array ⟨ta, qa, wa⟩ _, .array ⟨tb, qb, wb⟩ _, .array hq hc _ => by
+    have ih := fnPtrHeld_compat hc
+    simp only [QualType.ty] at ih
+    simpa [Slice.CType.fnPtrHeld] using ih
+  | _, _, .enumInt _ | _, _, .intEnum _ | _, _, .funProto _ _ _ | _, _, .funOld _ _
+  | _, _, .funProtoOld _ _ _ | _, _, .funOldProto _ _ _ | _, _, .atomic _ => rfl
 
 /-- The type of a pointer to a function a call goes through is a pointer
 to the call's type (`Typed.fnPtrTo`), which is not variadic (`Slice.Ty.fn`). -/
