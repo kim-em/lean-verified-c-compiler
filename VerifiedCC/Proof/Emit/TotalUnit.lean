@@ -697,7 +697,9 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
   | _ => rfl
 
 /-- **`unitChecks`: a selected call of a function the unit does not
-define calls a declaration of the unit with its widths.** -/
+define calls a declaration of the unit with its widths** (for a
+variadic declaration, the call's widths start with its parameters' and
+its result width is the declaration's). -/
 theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
     callDeclared (select (middle q)) i = true := by
   obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq

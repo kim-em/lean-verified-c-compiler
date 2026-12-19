@@ -148,8 +148,7 @@ theorem frontend_va_promotions : True := by
   trivial
 
 /-- **A call of a variadic function is in the slice, typed at its call
-type** (issue #687): for `int v(short, ...)` called as `v(s, s, c, b)`
-an `int` named argument and trailing `short`, `char` and `_Bool` ones
+type** (issue #687): for `int v(short, ...)` called with an `int` named argument and trailing `short`, `char` and `_Bool` ones
 (`v(n, s, c, b)`), the frontend converts the named argument to `short`
 (6.5.2.2p7, as if by assignment) and promotes the trailing ones to
 `int` (each argument's own type checked); `Slice.callType` is then

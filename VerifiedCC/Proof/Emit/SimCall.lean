@@ -433,7 +433,9 @@ every declaration against the environment's definition type `t`, with or
 without a contract (C17 6.2.7p2), and `ExtTypeOK` the call's type
 against `t` (6.5.2.2p9); slice 1's function types are prototyped, and
 compatible prototyped types lower to one signature
-(`Proof.Common.sigOf?_compat`), so the call has no `C.CallStep` and
+(`Proof.Common.sigOf?_compat`; at the IR, `Mx.declFits` asks the call's
+widths to be the declaration's, or, for a variadic one, to start with
+them, with its result width), so the call has no `C.CallStep` and
 `Step.callUB` applies. The intermediate languages check it as
 `Lc.ExtSigOK` and `Mx.declFits` (lane E6). -/
 structure ExtIntercepted (E : ECtx) : Prop where

@@ -536,8 +536,9 @@ a unit that does not exist names nothing; the external `ghost` is
   | _, _ => false
 
 /-! A direct call of an external function the unit does not define has a
-declaration of its widths (`callDeclared`, lane A22: `IfaceMx.callDecl`,
-the environment intercepts it at the declaration's widths): a call with
+declaration of its widths (`callDeclared`, lane A22: `IfaceMx.callDecl`;
+for a variadic declaration, of a prefix of them; the call's actual
+arguments are `AbiMatch`'s): a call with
 no declaration, or one of other argument or result widths, fails
 emission's checks; a call of the unit's own function, or of an internal
 one, needs none. -/

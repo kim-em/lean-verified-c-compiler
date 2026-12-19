@@ -857,7 +857,8 @@ call of the `void` `vput` (through `vput_al`, which records `%al` too) stores th
 checks each value (the fold is a polynomial in unsigned arithmetic, so a
 wrong register or wrong bits almost surely change it; a pointer is
 observed by its target, or by whether it is null) and that `%al` is at most 8 (psABI 3.5.7; `vmix_al_seen` starts
-at `0xff`, so a call that misses `vmix_al` fails), exiting with the
+at `0xff`, and `vput_al` has its own slot, so a call that reaches the
+other shim fails), exiting with the
 failing call's number `n` for a wrong value and `100 + n` for a `%al`
 above 8. That the frontend promotes a narrow argument is
 not observable there (the emitter extends narrow arguments anyway).
@@ -868,7 +869,10 @@ command. The quick mode runs it with gcc -O0 (the reference), with the
 compiler under test, and with lean-cc's checked link
 (`-fvcc-require-image-check`) of its caller and the GCC objects.
 
-Floats, aggregates, unions, packed types, varargs definitions and function pointers
+Floats, aggregates, unions, packed types, the rest of varargs (stack
+arguments of variadic calls, floating and mixed-class arguments, and
+variadic definitions; the varargs test above covers integer and pointer
+arguments in registers only) and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
 `gen_abi.py` gains those parameter kinds with them, and bumps
 `GENERATOR_VERSION`.

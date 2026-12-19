@@ -1794,8 +1794,8 @@ since PR 21's first review (below).
 `Typed` asks a call's function type to be compatible with the unit's
 declaration of the callee (`Typed.calleeCompat`; C17 6.5.2.2p2, p9 and
 6.7.6.3p15), so that the signature the lowering gives a direct call
-(`sigOf?` of the call's type) is that of the callee's lowered
-declaration (emission's `callDeclared`, `IfaceMx.callDecl`).
+(`sigOf?` of `Slice.callType` of the call's type) is that of the callee's
+lowered declaration, or extends its parameters for a variadic one (emission's `callDeclared`, `IfaceMx.callDecl`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

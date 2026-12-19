@@ -16,7 +16,9 @@ the unit declares, by their linkage (`SymGood`: `refOf s ln` with
 `C.declLinkage P s = some ln`), and only to symbols its definitions
 use (`s ∈ C.usedSyms P`); and every call is a direct call of a function
 the unit declares, through a prototyped type compatible with the
-declaration's, at the signature of that type (`CallGood`).
+declaration's, at the signature of its call type (`Slice.callType`:
+that type, extended by the trailing arguments' types for a variadic
+one; `CallGood`).
 
 `lowR_good` (expressions, by induction on `LowR`) and `lowS_good`
 (statements, by induction on `LowS`) state it with `Lc.Stmt.Every`

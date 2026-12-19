@@ -5609,9 +5609,11 @@ A call node whose operands are all evaluated is either:
   `int f(int (*)[]) { ... }` declared as `int f(int (*)[2]);` may be
   called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`).
   Since every declaration is checked against `t` with or without a
-  contract, a call whose lowered signature differs from a prototyped
-  declaration's (an indirect call through a pointer type of other
-  widths, say) is undefined (`Step.callUB`): compatible prototyped types
+  contract, a call whose lowered signature disagrees with a prototyped
+  declaration's (differs from it for a non-variadic declaration; for a
+  variadic one, does not start with its parameters or has another
+  result, while `int v(int, ...); v(1, 2)` agrees; an indirect call
+  through a pointer type of other widths, say) is undefined (`Step.callUB`): compatible prototyped types
   lower to one signature (`Proof.Common.sigOf?_compat`), which the
   intermediate languages check as `Lc.ExtSigOK`
   (`Proof.Common.extSigOK_of_extCallOK`; lane E6, no new rule). Without

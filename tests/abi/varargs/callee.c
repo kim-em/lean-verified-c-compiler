@@ -13,6 +13,7 @@
 #include <stdarg.h>
 
 unsigned char vmix_al_seen;
+unsigned char vput_al_seen;
 unsigned long vput_seen;
 
 static unsigned long vfold(const char *kinds, va_list ap) {

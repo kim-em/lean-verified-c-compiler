@@ -2450,8 +2450,10 @@ void *__real_memcpy(void *d, const void *s, size_t n);
    wrapped, flushed at each record. */
 static void trace(const char *fmt, ...) {
   static FILE *t;
-  if (!t) t = fopen(getenv("VCC_LIBC_TRACE"), "a");
-  va_list ap; va_start(ap, fmt); vfprintf(t, fmt, ap); va_end(ap); fflush(t); }
+  const char *path = getenv("VCC_LIBC_TRACE");
+  if (!t && (!path || !(t = fopen(path, "a")))) { fputs("trace: cannot open VCC_LIBC_TRACE\n", stderr); _Exit(97); }
+  va_list ap; va_start(ap, fmt); int w = vfprintf(t, fmt, ap); va_end(ap);
+  if (w < 0 || fflush(t) != 0) { fputs("trace: cannot write VCC_LIBC_TRACE\n", stderr); _Exit(98); } }
 void *__wrap_malloc(size_t n) { trace("malloc %zu\n", n); return __real_malloc(n); }
 void __wrap_free(void *p) { trace("free %s\n", p ? "ptr" : "null"); __real_free(p); }
 void *__wrap_memset(void *d, int c, size_t n) { trace("memset %zu %d\n", n, c); return __real_memset(d, c, n); }
@@ -2463,8 +2465,16 @@ int __wrap_fprintf(FILE *s, const char *f, ...) {
   va_list ap; va_start(ap, f); trace("fprintf %s\n", s == stdout ? "stdout" : s == stderr ? "stderr" : "file");
   int r = vfprintf(s, f, ap); va_end(ap); return r; }
 int __wrap_snprintf(char *d, size_t n, const char *f, ...) {
-  va_list ap; va_start(ap, f); trace("snprintf %zu\n", n); int r = vsnprintf(d, n, f, ap); va_end(ap); return r; }
+  va_list ap; va_start(ap, f); trace("snprintf %zu %s\n", n, d ? "buf" : "null"); int r = vsnprintf(d, n, f, ap); va_end(ap); return r; }
 WRAP
+# check_run_err NAME EXE DIR: one run of EXE, its stdout, stderr and exit
+# status compared with gcc's (exp_out, DIR/exp.stderr, exp_rc).
+check_run_err() {
+  local rc
+  "$2" > "$3/run.stdout" 2> "$3/run.stderr"; rc=$?
+  if cmp -s "$3/run.stdout" "$exp_out" && cmp -s "$3/run.stderr" "$3/exp.stderr" && [ "$rc" == "$exp_rc" ]; then pass "$1"
+  else fail "$1 (stdout/stderr/exit differ: rc=$rc)"; fi
+}
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
   gcc -O0 -fno-builtin "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
@@ -2474,10 +2484,7 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   else fail "accept-libc $n: gcc's program does not exit 0 printing $n.stdout"; continue; fi
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" -o "$o/lean-run" \
-    && check_run "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
-    && { "$o/lean-run" > /dev/null 2> "$o/lean-run.stderr"; cmp -s "$o/lean-run.stderr" "$o/exp.stderr" \
-           && pass "accept-libc $n: lean-cc -c and gcc link: its stderr is gcc's" \
-           || fail "accept-libc $n: lean-cc -c and gcc link: stderr differs from gcc's"; } \
+    && check_run_err "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's (stdout, stderr, exit)" "$o/lean-run" "$o" \
     || fail "accept-libc $n: lean-cc -c and gcc link"
   calls=$(sed -n 's/^ *calls (one name per call site): \(.*\) \*\/$/\1/p' "$f")
   if [ -z "$calls" ]; then fail "accept-libc $n: no calls: line"
@@ -2515,6 +2522,7 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
       cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || trc=1
     done
     cmp -s "$o/gcc-traced.stderr" "$o/lean-traced.stderr" || trc=1
+    cmp -s "$o/gcc-traced.stderr" "$o/exp.stderr" || trc=1
     for c in $(printf '%s\n' $calls | sort -u); do
       want=$(printf '%s\n' $calls | grep -cx "$c")
       got=$(grep -c "^$c " "$o/gcc-trace.txt")
@@ -2525,10 +2533,7 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
     else fail "accept-libc $n: library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"; fi
   else fail "accept-libc $n: the traced links"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
-    && check_run "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
-    && { "$o/dyn" > /dev/null 2> "$o/dyn.stderr"; cmp -s "$o/dyn.stderr" "$o/exp.stderr" \
-           && pass "accept-libc $n: lean-cc checked link: its stderr is gcc's" \
-           || fail "accept-libc $n: lean-cc checked link: stderr differs from gcc's"; } \
+    && check_run_err "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's (stdout, stderr, exit)" "$o/dyn" "$o" \
     || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"
 done
 # A variadic prototype's arity is its fixed parameters' count (issue #687;
@@ -2991,6 +2996,14 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# Seven fixed parameters of a variadic prototype: the call's count
+# (slice.call) and both parameter bounds (bounds.params, at the
+# declaration and at the call), in that order.
+printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7); }\n' > "$out/va-seven-fixed.c"
+if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then fail "intake: va-seven-fixed.c must be refused"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[slice.call] [bounds.params] [bounds.params] " ]; then
+  pass "intake: a call through a seven-fixed-parameter variadic prototype gets slice.call and both bounds.params"
+else fail "intake: va-seven-fixed.c: $(head -4 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the
