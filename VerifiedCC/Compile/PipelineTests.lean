@@ -12,7 +12,10 @@ Every accepted first-slice program (`tests/intake/accept`) passes the
 checks after the middle end (`ShapeExtra`, `progExtra`) and compiles
 through `compileUnit`, with the lanes' passes; a unit with a
 slot of size 0, or with a slot aligned to more than 16, fails
-`checkLinearised`. An exception fails the build.
+`checkLinearised`. The check reads the back end's premise
+(`Backend.ready`): with a back end like x86-64's whose premise refuses
+every unit (`refuseAll`), every accepted program fails `checkLinearised`
+and `compileWith`. An exception fails the build.
 -/
 
 namespace VerifiedCC.Compile.PipelineTests
@@ -26,6 +29,9 @@ def zeroSlots (g : Cfg.Unit) : Cfg.Unit :=
 /-- The unit with every slot aligned to 32 (more than the frame base's 16). -/
 def overAligned (g : Cfg.Unit) : Cfg.Unit :=
   { g with funcs := g.funcs.map fun f => { f with slots := f.slots.map fun d => { d with align := 32 } } }
+
+/-- x86-64's back end with a premise that refuses every unit. -/
+def refuseAll : Backend.Backend := { Backend.x64 with ready := fun _ => false }
 
 def checkPipeline : IO PUnit := do
   let dir : System.FilePath := "tests/intake/accept"
@@ -50,12 +56,17 @@ def checkPipeline : IO PUnit := do
         let g := middle lc
         unless Backend.X64.Select.ShapeExtra.check g do throw (IO.userError s!"{f.path}: not ShapeExtra")
         unless progExtra g do throw (IO.userError s!"{f.path}: fails progExtra")
-        unless (compileUnit { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p).isOk do throw (IO.userError s!"{f.path}: compileUnit fails")
+        let o : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+        unless (compileUnit o p).isOk do throw (IO.userError s!"{f.path}: compileUnit fails")
+        if (checkLinearised refuseAll g).isOk then
+          throw (IO.userError s!"{f.path}: checkLinearised passes a back end whose premise refuses the unit")
+        if (compileWith refuseAll o p).isOk then
+          throw (IO.userError s!"{f.path}: compileWith compiles for a back end whose premise refuses the unit")
         if g.funcs.any (!·.slots.isEmpty) then
           negatives := negatives + 1
-          if (checkLinearised (zeroSlots g)).isOk then
+          if (checkLinearised Backend.x64 (zeroSlots g)).isOk then
             throw (IO.userError s!"{f.path}: a slot of size 0 passes checkLinearised")
-          if (checkLinearised (overAligned g)).isOk then
+          if (checkLinearised Backend.x64 (overAligned g)).isOk then
             throw (IO.userError s!"{f.path}: a slot aligned to 32 passes checkLinearised")
   if negatives == 0 then throw (IO.userError "no accepted program has a slot (the negative test did not run)")
 

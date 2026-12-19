@@ -16,8 +16,10 @@ lowering, linearisation, the milestone-7 SSA passes and the milestone-8
 optimisations) and the memory bridge are target-neutral: they depend on
 the target only through the frontend's data layout (`LeanCFrontend.Target`,
 sizes and alignments) and the flat layout's stack convention. A
-`Backend` is everything below `Cfg`: its machine language, selection,
-assignment and emission, and its artifact. Milestone 3 has one, `x64`
+`Backend` is everything below `Cfg`: its machine language, the premise
+its selection takes of the middle end's output, selection, assignment
+and emission, and its artifact (docs/design/AARCH64.md, PR R1: the
+shared pipeline, `Compile.compileWith`, names nothing of one back end). Milestone 3 has one, `x64`
 (`Backend/X64.lean`); AArch64 (milestone 13) is a second value of this
 type, with its own correctness theorem against its own target semantics.
 
@@ -35,6 +37,12 @@ structure Backend where
   Mach : Type
   /-- The artifact for one translation unit. -/
   Obj : Type
+  /-- The premise this back end's selection takes of the middle end's
+  output beyond `Cfg.Ok`, decided. The pipeline checks it before
+  selection (`Compile.checkLinearised`), an internal error if it fails;
+  the back end's totality proof shows the middle end's output passes it.
+  For x86-64 it is `X64.Select.ShapeExtra.check`. -/
+  ready : Cfg.Unit → Bool
   /-- Instruction selection: total. It depends on the unit's options
 (its optimisation level chooses the optional rules). -/
   select : Opts → Cfg.Unit → Mach

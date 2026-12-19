@@ -130,8 +130,11 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   mapping). The spike's lifting and theorems stay as milestone-2
   evidence. This is a trusted-base change (`needs-human-review`).
 * **D8. The target is a parameter below `Cfg`** (`Backend.Backend`,
-  `VerifiedCC/Backend/Target.lean`): a machine language, a total
-  selection, an emission, an artifact. Above `Cfg` the target enters only
+  `VerifiedCC/Backend/Target.lean`): a machine language, the premise
+  its selection takes of the middle end's output (`ready`, decided;
+  x86-64's is `ShapeExtra.check`, and the pipeline's
+  `Compile.checkLinearised B` checks it), a total selection, an
+  emission, an artifact. Above `Cfg` the target enters only
   through the frontend's data layout (`LeanCFrontend.Target`) and the
   flat layout's stack convention.
 
