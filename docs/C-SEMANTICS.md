@@ -12190,15 +12190,19 @@ justified*):
    exposed at the load (`Mem.Cand`, `Mem.IntToPtr`: none gives empty
    provenance, one gives that block's, two give restriction 3's
    ambiguity), and a candidate can be a block other than the original
-   object (a neighbour, an earlier announcement of part of the storage,
-   or the block of another name for it, such as an alias). So the
+   object: a neighbour (one past a lower object that ends at the
+   address, which supports no access there, or the start of an upper
+   object that begins there, which does), an earlier announcement of
+   part of the storage, or the block of another name for it, such as an
+   alias. So the
    guarantee covers a foreign startup pointer's uses only as far as the
    rebuilt pointer supports them: with a foreign `static int x = 7; int
    *p = &x;` and no block for `x` at the load, `*p` in a unit is
    undefined in the source the theorems compare with unless a candidate
    supports it, and a use that needs the original provenance (`p[-1]`
-   from one past `x`, a same-object comparison, a contract's check) can
-   fail where C17 defines it (6.5.6p8); a test against null stays
+   from one past `x`, a relational comparison, a contract's check) can
+   fail where C17 defines it (6.5.6p8 for `p[-1]`, 6.5.8p5 for the
+   comparison, and the function's own clause for a library contract); a test against null stays
    defined while the rebuilt pointer's block, if it has one, is live
    (`Mem.PtrEq`). A foreign object that the linked units declare and
    one of them uses has a live, exposed block from startup
@@ -12209,16 +12213,20 @@ justified*):
    GCC PIE whose unit reads the foreign `relro_tab`), so it is among the
    candidates: with a foreign `int a[2] = {0, 7}; int *p = a + 1;` and
    units declaring and using `extern int a[2]; extern int *p;`, `*p`
-   reads 7 in the source, as in the image, while at an address shared
+   reads `a[1]`'s current value in the source, as in the image (7
+   until something writes it; the environment can write it before the
+   first load, `Step.callIn`), while at an address shared
    with a neighbour a use still depends on the ambiguity's resolution
-   and on any contract's check. A typed copy of a loaded pointer keeps
-   the rebuilt pointer (`Mem.Decode.ptrWhole`); a byte copy keeps the
-   integer bytes, which a later load decodes afresh. Also outside the
+   and on any contract's check. A typed copy of a loaded pointer stores
+   the rebuilt pointer whole (`Mem.Decode.ptrWhole`), and a byte copy
+   of that copy carries it on; a byte copy of the foreign `p`'s own
+   bytes keeps the integer bytes, which a later load decodes afresh. Also outside the
    guarantee are the uses of a foreign thread-local's initial pointer
    to or just past a foreign private object, at startup and at each
    `spawn`, that TRUST's premise for them excludes (CONCURRENCY.md
    6.2); handing a unit a pointer into private thread-local storage is
-   the separate `envBad` rule of TRUST. Preserving the excluded pointers needs the relocations and the
+   the separate `envBad` rule of the planned concurrency model (TRUST,
+   CONCURRENCY.md 2.3). Preserving the excluded pointers needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
    have (its foreign pieces are opaque).
 8. **Foreign storage that an announcement cannot describe** (restricting
@@ -12238,8 +12246,11 @@ justified*):
    integer-to-pointer rules (exposure, `Mem.IntToPtr`); (d) storage in the loaded image's footprint
    (`Open.footprint`: among others the modelled extent of every object
    symbol the linked model keeps, a foreign `int count;` that no unit
-   declares included, PR 21's sixth review; which symbols are kept, and
-   their extents, are in its docstring) cannot be announced where the
+   declares included, PR 21's sixth review; the half-open extents are
+   `Open.objRanges`, so a symbol of modelled size 0 reserves no byte, and
+   which symbols are kept, with their sizes, comes from the ELF reader,
+   `ImageCheck.modelWith`, `Elf.File.rawSymbols`,
+   `Elf.File.dsoHandleSize`) cannot be announced where the
    announcement's span meets it: under the theorems' premise that the
    environment's area covers the footprint (`E.imageArea`, a premise of
    `Main.RefinesAt`), an allocation there is a bad operation
@@ -12249,18 +12260,20 @@ justified*):
    the candidate blocks at the return (`C.OfAbi.ptr`, by restriction
    7's rule): the original's provenance can be lost, so `*get_end()`
    can read a neighbour and `get_end()[-1]` can fail though C17
-   defines it (6.5.6p8), while a candidate that is the storage's own
-   block recovers it (a unit's declaration and use of the object,
+   defines it (6.5.6p8), while the storage's own block, where it is a
+   candidate, is recovered when it is the only one or a use selects it
+   from an ambiguity (`Mem.SameObj`) (a unit's declaration and use of the object,
    `extern int count;`, or of another name for it, gives it a block from
    startup, `Open.Iface.objs`, `C.InitBlock.objEnv`) (PR 21's seventh
    review; for `&count` the checked image runs normally, and the source
    is undefined at a dereference that no candidate supports). Where the
    contract requires the announcement, a return without it can be a
-   violation; the response verdicts (a violation, an impossible return,
-   or `wrong` where a read's exposure or sharing closure cannot be
-   placed) are `C.EnvViolation`, `C.Mem.EnvBadOps` and
-   `C.Step.envPlaceUB` with `C.EnvPlaceFail`'s guards
-   (`env_ret_place_ub`). TODO: a read-only
+   violation. A response's verdict is `C.EnvViolation` (for a return of
+   the call's ABI shape, `C.RetShape`: operations with an outcome,
+   `C.Mem.EnvOps`, that the contract does not allow, or operations that
+   reach a bad one, `C.Mem.EnvBadOps`; an `envBad` step), `wrong` by
+   `C.Step.envPlaceUB` under `C.EnvPlaceFail`'s guards
+   (`env_ret_place_ub`), or else an impossible return. TODO: a read-only
    allocation operation (`EnvOp.alloc` with a writability flag, a
    `.object false` block at the source, read-only bytes allowed at the
    target), and an announcement of existing foreign storage distinct

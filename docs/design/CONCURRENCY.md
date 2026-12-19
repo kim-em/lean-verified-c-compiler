@@ -4735,16 +4735,19 @@ initial source state, and the source `spawn` rule pins each of the new
 thread's TLS blocks at `base + off` from that map (2.3), a verified
 unit's thread-local initialised from its abstract initialiser, not from
 the template's bytes, and a foreign thread-local with integer bytes
-matching the relocated in-memory template, at startup and at each
-`spawn` (2.3; its initialiser is opaque, and a relocated address such
-as a PIE's `&payload` depends on the load bias), which the source state
-or the LTS keeps as an immutable byte image (as the sequential
-`TlsInstance` rule takes the startup memory `m₀`), so a parent's
-overwrite of its own instance does not reach a child, so both
+matching the template as relocated in the loaded image, at startup and
+at each `spawn` (2.3; its initialiser is opaque, and a relocated address
+such as a PIE's `&payload` depends on the load bias): those bytes,
+captured once from the loaded image (not `L.tlsTemplate`'s file bytes),
+are an immutable input of both machines' startup and `spawn` checks
+(as the sequential `TlsInstance` rule takes the startup memory `m₀`),
+so a parent's overwrite of its own instance does not reach a child, and
+both
 machines bind a child's TLS objects to one link-specific layout, and
 2.3's wrong-offset regression tests that shared binding. Tests: deferred
 to PR C6, among them one that checks a foreign thread-local pointer's
-exact relocated address at a nonzero PIE bias, at startup and in a
+exact relocated address at a nonzero PIE bias, derived independently
+of the template under test, on both machines, at startup and in a
 child spawned after the parent overwrote its own instance.
 
 `E` is the thread-aware environment specification of 2.5. The

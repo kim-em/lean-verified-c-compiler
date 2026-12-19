@@ -1451,21 +1451,24 @@ assumes of the other code in the process:
   our units' pieces, the extent of every object symbol our units declare,
   and its live allocations); it may map and unmap private bytes. A
   foreign object no unit declares under any of its names (a GCC unit's
-  own `count`, which its `next()` increments) is private, so the
-  environment changes it unlisted (PR 21's sixth review). Where the
-  linked model keeps its symbol, it is in the loaded image's footprint
-  (`Open.footprint`, whose docstring gives the kept symbols and their
-  modelled extents), and under the theorems' premise that
-  `E.imageArea` covers the footprint, an allocation over it is a bad
-  operation (`EnvBadOps.allocBad`), even where the target's
+  own `count`, which its `next()` increments) has private bytes while
+  no live allocation of the environment covers them (`Private`), so the
+  environment changes them unlisted (PR 21's sixth review). Where the
+  linked model keeps its symbol, its modelled extent is in the loaded
+  image's footprint (`Open.footprint`, `Open.objRanges`: half-open, so
+  a symbol of modelled size 0 reserves no byte; the kept symbols and
+  their sizes come from the ELF reader, `ImageCheck.modelWith`,
+  `Elf.File.dsoHandleSize`), and under the theorems' premise that
+  `E.imageArea` covers the footprint, an allocation over that extent
+  is a bad operation (`EnvBadOps.allocBad`), even where the target's
   `Open.Ops.alloc` would take it, so the environment cannot announce
-  it to the units. A foreign function returning its address then hands
+  the object to the units where the announcement's span meets it. A foreign function returning its address then hands
   out a pointer rebuilt from the candidate blocks at the return
   (`C.OfAbi.ptr`, `C.Mem.IntToPtr`), which can lack the object's
   provenance, so a later use that needs it can fail, where the
-  guarantee ends; the response verdicts are `C.EnvViolation`,
-  `C.Mem.EnvBadOps` and `C.Step.envPlaceUB` with `C.EnvPlaceFail`'s
-  guards (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
+  guarantee ends; a response's verdict is `C.EnvViolation` (of which
+  `C.Mem.EnvBadOps` is one premise) or `C.Step.envPlaceUB` under
+  `C.EnvPlaceFail`'s guards (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
   8 (d); declaring and using it, or another name for it, in a unit
   avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
@@ -1599,9 +1602,9 @@ assumes of the other code in the process:
   by the placement facts the initial memory records, `Main.pin`, ledger
   decision 49:d; a foreign object's bytes the loaded bytes as integers),
   and the safe-program corollary asks safety
-  of these only. Excluded from the guarantee: **the uses that need the
-  original provenance of a pointer that a foreign component stores in
-  its data at startup** (a relocated `int *p = &x;` of a foreign
+  of these only. Excluded from the guarantee: **the uses of a pointer
+  that a foreign component stores in its data at startup that need
+  provenance its load does not rebuild** (a relocated `int *p = &x;` of a foreign
   `static int x`). Such a pointer is integer bytes in the initial
   memory, and a unit's load rebuilds it from the candidate blocks live
   and exposed at the load (`C.Mem.Decode.ptrInts`, `C.Mem.IntToPtr`;
@@ -1612,7 +1615,8 @@ assumes of the other code in the process:
   them uses has its block from startup (`C.Linked.syms`, `C.usedSyms`,
   `C.InitBlock.objEnv`, under the conditions given there), so it is
   among the candidates: a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
-  declared and used in our units, gives `*p == 7`.
+  declared and used in our units, gives `*p` the current value of
+  `a[1]` (7 until something writes it).
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
@@ -1623,19 +1627,22 @@ assumes of the other code in the process:
   earlier announcement gave it a block still live) must announce the
   storage by an allocation (`EnvOp.alloc`, in that response or an
   earlier one) for the units to recover its provenance, with writes of
-  its bytes (`EnvOp.write`) where the contract or a later read needs
-  their values: the returned pointer is rebuilt from the candidate
+  its bytes (`EnvOp.write`) where a later read needs their values (the
+  return's contract sees the shared view from before the response's
+  operations, `C.Step.extRet`, so it checks a write of the same
+  response through the event's operation list): the returned pointer is rebuilt from the candidate
   blocks live and exposed after the response's operations
   (`C.Step.extRet`, `C.OfAbi.ptr`, `C.Mem.IntToPtr`), so it recovers the
   storage only where the storage's block is among them, and otherwise
   a later use that needs that provenance can fail, where the guarantee
-  ends. Whether a return without the announcement is allowed is the
-  contract's own requirement (`second_get_unannounced` in
-  VerifiedCC/Target/ForeignStaticTests.lean checks that a contract can
-  allow the first `get` only with its announcement and a later one
-  without); the response verdicts are `C.EnvViolation`,
-  `C.Mem.EnvBadOps` and `C.Step.envPlaceUB` with `C.EnvPlaceFail`'s
-  guards (`env_ret_place_ub`).
+  ends. Whether the contract requires the announcement is the
+  contract's own choice (in VerifiedCC/Target/ForeignStaticTests.lean,
+  `unannounced_envBad`, `announce_allowed` and `second_get_unannounced`:
+  a first `get` without the announcement is not allowed, one with it
+  is, and a later one is without it); a response's verdict is
+  `C.EnvViolation` (of which `C.Mem.EnvBadOps` is one premise) or
+  `C.Step.envPlaceUB` under `C.EnvPlaceFail`'s guards
+  (`env_ret_place_ub`).
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment
