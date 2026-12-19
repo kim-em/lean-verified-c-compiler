@@ -160,7 +160,7 @@ image_checks() {
     else fail "$name: the build's own link of $(basename "$p") ran no linked-image check (no check-image pass in $times)"; fi
     if ctl "$cc" --check-image="$p" > "$b/check-records.log" 2>&1; then
       pass "$name: $(basename "$p") passes the linked-image check from its unit records"
-    else fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(image_diag "$b/check-records.log")"; fi
+    else rc=$?; fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(image_diag "$b/check-records.log") (exit status $rc)"; fi
   done
   # Each source as --c-unit, after the level the build compiled it at
   # (lv_UNIT, empty when it is unknown: the programs that link the unit
@@ -174,13 +174,13 @@ image_checks() {
     if ctl "$cc" --check-image="$4" -I"$b" -I"$s" "$lv_arith" --c-unit="$s/arith.c" "$lv_seq" --c-unit="$s/seq.c" \
          "$lv_demo" --c-unit="$s/demo.c" --foreign=putchar:1 > "$b/check-demo.log" 2>&1; then
       pass "$name: demo passes the linked-image check"
-    else fail "$name: demo fails the linked-image check: $(image_diag "$b/check-demo.log")"; fi
+    else rc=$?; fail "$name: demo fails the linked-image check: $(image_diag "$b/check-demo.log") (exit status $rc)"; fi
   fi
   if [ -n "$lv_arith" ] && [ -n "$lv_seq" ] && [ -n "$lv_test_mini" ]; then
     if ctl "$cc" --check-image="$5" -I"$b" -I"$s" "$lv_arith" --c-unit="$s/arith.c" "$lv_seq" --c-unit="$s/seq.c" \
          "$lv_test_mini" --c-unit="$s/test-mini.c" > "$b/check-test.log" 2>&1; then
       pass "$name: test-mini passes the linked-image check"
-    else fail "$name: test-mini fails the linked-image check: $(image_diag "$b/check-test.log")"; fi
+    else rc=$?; fail "$name: test-mini fails the linked-image check: $(image_diag "$b/check-test.log") (exit status $rc)"; fi
   fi
 }
 
@@ -336,9 +336,10 @@ else
   same_header cmake "$d/lean/config.h" "$d/gcc/config.h"
   new_invocations "$d" inv-build; inv_build=$LEANCC_INVOCATIONS
   if (cd "$d" && timeout 1800 cmake --build lean -j $jobs > lean-build.log 2>&1); then
-    if (cd "$d/lean" && timeout 600 ctest > ctest.log 2>&1) && grep -qE "100% tests passed(, 0 tests failed)? out of 1$" "$d/lean/ctest.log"; then
+    (cd "$d/lean" && timeout 600 ctest > ctest.log 2>&1); crc=$?
+    if [ "$crc" -eq 0 ] && grep -qE "100% tests passed(, 0 tests failed)? out of 1$" "$d/lean/ctest.log"; then
       pass "cmake: lean-cc builds the project and ctest passes (1 test)"
-    else fail "cmake: ctest with lean-cc: $(ctest_reasons "$d/lean/ctest.log")"; fi
+    else fail "cmake: ctest with lean-cc: $(ctest_reasons "$d/lean/ctest.log") (ctest exit status $crc$([ "$crc" -eq 124 ] && echo ': its timeout'))"; fi
   else fail "cmake: the build with lean-cc fails: $(grep -E 'lean-cc|Error' "$d/lean-build.log" | head -3)"; fi
   build_ok "cmake: the build" "$inv_build"
   objects_by_lean cmake "$d/lean" 4 "$inv_cfg" "$inv_build"

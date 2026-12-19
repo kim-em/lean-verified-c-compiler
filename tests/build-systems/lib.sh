@@ -341,8 +341,11 @@ compile_level() {
 # only those are rewritten, so a path (/var/tmp/demo_abc/seq.c) stays
 # as it is. Without the hash, an unchanged failure keeps its text,
 # which is its key in the daily run's issues (scripts/daily_main.py).
+# A shell's job report for a killed checker (run.sh: line 163: 5 Killed)
+# loses its line number and PID the same way; callers add the status.
 image_diag() {
   head -3 "$1" | sed -E \
+    -e 's/: line [0-9]+: +[0-9]+ /: /' \
     -e 's/(\.Lv(arith|seq|demo|test_5f_mini)_5f_)[0-9a-f]{1,16}([^0-9A-Za-z]|$)/\1<tag>\3/g' \
     -e 's/((^|[^0-9A-Za-z_./-])(arith|seq|demo|test_mini)_)[0-9a-f]{1,16}\./\1<tag>./g'
 }

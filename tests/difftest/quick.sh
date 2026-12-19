@@ -57,7 +57,8 @@ fail() {
 # read says so. What changes from one occurrence to the next is left
 # out: a shell's job report's line number and PID (quick.sh: line 578:
 # 12345 Killed), and the random part of the corpus mode's scratch
-# directories (difftest-corpus-XXXXXXXX, corpus-XXXXXXXX). Callers add
+# directories (difftest-corpus-XXXXXXXX and its corpus-XXXXXXXX). A
+# traceback's frames are left out (its exception line is kept). Callers add
 # the run's exit status, which a killed run's report may not show.
 corpus_reasons() {
   [ -r "$1" ] || { echo "the corpus log $1 cannot be read"; return; }
@@ -65,7 +66,9 @@ corpus_reasons() {
     /^difftest: (corpus: excluded by tests\/MANIFEST: |slice check: |corpus: [0-9]+ candidate files; |corpus: no compiler with -ftrivial-auto-var-init here)/ { cont = 0; next }
     /^difftest: corpus: .* tested, [0-9]+ failing/ { summ = $0; cont = 0; next }
     /^(FAIL|difftest: )/ { n++; cont = (n <= 3); extra = 0; if (cont) out = out (out == "" ? "" : "\n") $0; next }
-    /^([A-Za-z_][A-Za-z0-9_.]*)?(Error|Exception|Interrupt|Exit|StopIteration)(: |$)/ { exc = $0; cont = 0; next }
+    /^Traceback \(most recent call last\):$/ { tb = 1; cont = 0; next }
+    tb && /^[ \t]/ { next }
+    /^([A-Za-z_][A-Za-z0-9_.]*)?(Error|Exception|Interrupt|Exit|StopIteration)(: |$)/ { exc = $0; cont = 0; tb = 0; next }
     /^(PASS|SKIP|NOTE|#) / { cont = 0; next }
     cont && extra < 4 && NF { out = out " " $0; extra++; next }
     NF { last = $0 }
@@ -75,7 +78,7 @@ corpus_reasons() {
       if (exc != "") out = out (out == "" ? "" : "\n") exc
       if (out == "") out = (last == "" ? "the log has only informational lines, or none" : "no failure or summary line; the log ends: " last)
       print out
-    }' "$1" | sed -E -e 's/: line [0-9]+: +[0-9]+ /: /' -e 's/((^|[^A-Za-z0-9_])(difftest-)?corpus-)[A-Za-z0-9_]{8}\b/\1XXXXXXXX/g'
+    }' "$1" | sed -E -e 's/: line [0-9]+: +[0-9]+ /: /' -e 's/(^|[^A-Za-z0-9_])difftest-corpus-[A-Za-z0-9_]{8}\b/\1difftest-corpus-XXXXXXXX/g' -e 's/(difftest-corpus-XXXXXXXX\/corpus-)[A-Za-z0-9_]{8}\b/\1XXXXXXXX/g'
 }
 skip() { echo "SKIP difftest: $1"; }
 py() { python3 -I "$@"; }
