@@ -83,6 +83,18 @@ or makes it wide-oriented first (`fclose`, `fwide`, through calls to the
 environment this contract does not cover) is outside it; the programs
 it is used with call no other function of the library.
 
+*No foreign code in the library's callbacks.* The process is the C
+library's own hosted startup, `stdout` and `exit`, with no code of
+anyone else's run inside them: no constructor or `atexit` handler that
+ends the process otherwise (`_Exit(7)` from a handler, 7.22.4.5p2), or
+writes, or reads modeled memory; no signal handler that runs during a
+call (a POSIX `SIGPIPE` handler writing to descriptor 2, then
+returning); no `stdout` replaced by a stream with user callbacks
+(glibc's `fopencookie`). Their effects are not in the contract, which
+lists none, so the guarantee ends where such code runs. This is one
+premise, of which the stream's orientation and buffer, and the signals,
+above, are instances.
+
 *Type.* The contract gives `putchar`'s type (`putcharTy`), so a call is
 checked against it (`ExtDefOK`): a unit that declares `putchar` with
 an incompatible type (`unsigned putchar(unsigned)`) has no definition
@@ -102,9 +114,9 @@ with no arguments; with a trace whose last event is the return of that
 call with an `int` (`retOut`), it ends the process with that value as
 its status (C17 5.1.2.2.3: returning from the initial call of `main` is
 equivalent to calling `exit` with its value; 7.22.4.4p5). Neither
-response reads memory (`NoReads`: a whole program shares none of the
-units' memory with the startup code). No other response is allowed: no
-second call in, no `abort`, no `exit` before the call returns.
+response lists a read of memory the operations model (`NoReads`, a
+premise, below). No other response is allowed: no second call in, no
+`abort`, no `exit` before the call returns, and no other status.
 
 *A single-entry, no-argument startup.* The contract does not name the
 function called: it is any function the environment can call, one the
@@ -119,9 +131,12 @@ premise on the environment: startup and `exit` list no read
 (`EnvOp.read`) of memory the operations model, such as a buffer the
 environment announced (an `atexit` handler reading one, C17 7.22.4.2p2,
 7.22.4.4p2, is outside the contract, so the guarantee ends there). The
-environment's private state, which no operation lists (the C library's
-own counters, say), is not modeled, and a handler may read it. What startup and `exit` write to
-files is not said. And, as for `putchar`, no signal ends the process
+library's private state, which no operation lists (its own counters and
+buffers, say), is not modeled, and its exit processing may read it. What
+startup and `exit` write to files is not said. And, as for `putchar`, no
+foreign code runs inside them (`putchar`'s contract, *No foreign code*:
+no constructor, no `atexit` handler but the library's own, so `exit`
+ends the process with `main`'s value), and no signal ends the process
 during startup or `exit` (`SIGPIPE` when `exit` flushes `stdout` to a
 pipe whose reader has closed, at its default action): that too is
 outside the contract. Neither event depends on the shared view: startup
