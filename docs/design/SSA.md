@@ -4,15 +4,13 @@ Status: **implemented; milestone 7 is complete.** Every pull request
 of section 10 has landed, proved, and each pass is in the pipeline; the
 *As implemented* notes record where the code departs from or refines
 this design. The baseline measurement (section 9), a shell script and
-its measured table, was a separate PR, #184. What milestone 7 leaves
-open, and where each item now lives:
+its measured table, was a separate PR, #184. The refused signatures
+that milestone 7 left in the coverage check (6.2; decision 41, PLAN.md,
+*The compiler*) are gone: the floats slice emptied the list, the
+floating operations in #692's S1 and a call's floating result and a
+floating return in S2b2a, which removed it (6.2, *As implemented*).
+What milestone 7 leaves open, and where each item now lives:
 
-* the refused signatures of the coverage check (6.2): decision 41
-  (PLAN.md, *The compiler*), to be emptied by the floats slice (PLAN.md
-  milestone 4), not by this milestone. The floating operations left the
-  list in #692's S1, and a call's floating result and a floating return
-  in S2b2a, which removed the refused signatures (6.2, *As
-  implemented*);
 * floating temporaries are not renamed by construction (3.4), so a unit
   with a floating temporary defined twice (`SsaTests.floatTwice`), or
   whose definition does not dominate one of its reachable uses
@@ -20,8 +18,8 @@ open, and where each item now lives:
   floating temporary with no definition is allowed);
   `Ssa.construct_ssa` is stated under
   `FloatSsa` for that reason, until floats are renamed once selection
-  takes them (3.4). That is separate from emptying the refused list:
-  an empty list would not make construction rename floats;
+  takes them (3.4). That was separate from emptying the refused list:
+  the empty list did not make construction rename floats;
 * local colouring of registers live over a single instruction, against
   the interference growth of per-function scratch registers: issue
   #262 (6.3, *As implemented*);

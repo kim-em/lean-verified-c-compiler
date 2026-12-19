@@ -168,13 +168,13 @@ theorem fltFree_args (es : List AExpr) : es.all (exprFltFree ·.2) = (argsSigs e
 
 theorem fltFree_instr (i : IR.Instr) :
     instrFltFree i = ((instrSigs i).all (·.fltFree) &&
-      match i with | .call _ _ sig _ => sigFltFree sig | _ => true) := by
+      match i with | .call _ _ sig _ => sig.params.all (!·.isFlt) && sig.ret.all (!·.isFlt) | _ => true) := by
   cases i with
   | call d c sig args =>
     cases c <;>
-      simp [instrFltFree, instrSigs, sigOf, calleeFltFree, fltFree_fixed,
+      simp [instrFltFree, instrSigs, sigOf, calleeFltFree, fltFree_fixed, sigFltFree,
         List.all_append, fltFree_expr, ← fltFree_args, Bool.and_assoc] <;>
-      simp only [Bool.and_comm]
+      simp only [Bool.and_assoc, Bool.and_comm]
   | _ => simp [instrFltFree, instrSigs, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append,
       fltFree_expr]
 
@@ -645,10 +645,11 @@ def fltF : Cfg.Func :=
 #guard (selFunc [] fltF).check
 
 /-- ... keeps the signature, so its classes are `[true, false]` and an
-SSE result, has 32-bit parameters, and returns the loaded register at
-32 bits. -/
+SSE result, has 32-bit parameters, loads slot 0 into the register, and
+returns it at 32 bits. -/
 theorem flt_func_selected :
-      (selFunc [] fltF).sig = fltF.sig ∧ (selFunc [] fltF).pflt = [true, false] ∧ (selFunc [] fltF).rflt = true ∧
+      (selFunc [] fltF).sig = fltF.sig ∧
+      ((selFunc [] fltF).block 0).map (·.body) = some [.mov .b32 (tempReg (fs 1)) (.mem { base := .slot 0 })] ∧ (selFunc [] fltF).pflt = [true, false] ∧ (selFunc [] fltF).rflt = true ∧
       (selFunc [] fltF).params.map (·.1) = [.b32, .b32] ∧
       ((selFunc [] fltF).block 0).map (·.term) = some (.ret (some (.b32, tempReg (fs 1)))) := by
   decide +kernel

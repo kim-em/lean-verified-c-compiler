@@ -345,7 +345,26 @@ theorem extRet_sse :
       (.run { act0 (regs2 0 0) with regs := regs2 0 0, heap := Bridge.Flat.heapAfter [] [] } [] (.ret none) [] mem0) :=
   Step.extRet rfl ⟨mem0, mem0, scr, .nil, scr⟩ rfl
 
-/-- ... while an INTEGER one of the same width is no response at all,
+/-- ... and with operations that break the contract, it is a violation
+(`EnvWrong.extRet`) ... -/
+theorem extRet_sse_envBad : L.step pendSse (some (.extRet (some (.sse 64 7)) [.write 0x3F8 0])) .envWrong :=
+  Step.envBad ⟨_, _, _, _, _, rfl, rfl, ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
+
+/-- `inc`'s registers after a kept `float` result `0x80000000` in `r 1`. -/
+def regsK : Regs := (regs2 0 0).set (r 1) 0x80000000
+
+/-- A kept `float` result (`some (.b32, true, some (r 1))`) ... -/
+def pendSseK : State := .wait [.pending (act0 (regs2 0 0)) (some (.b32, true, some (r 1))) [] (.ret none)] mem0 0x3E8 []
+
+/-- ... puts the result's bits in the low 32 bits of its register, and
+leaves the others' registers alone. -/
+theorem extRet_sse_kept :
+    L.step pendSseK (some (.extRet (some (.sse 32 0x80000000)) []))
+      (.run { act0 (regs2 0 0) with regs := regsK, heap := Bridge.Flat.heapAfter [] [] } [] (.ret none) [] mem0) ∧
+    low .b32 (regsK (r 1)) = 0x80000000 ∧ regsK (r 0) = 0 :=
+  ⟨Step.extRet rfl ⟨mem0, mem0, scr, .nil, scr⟩ ⟨_, rfl, fun x h => by cases h; rfl⟩, rfl, rfl⟩
+
+/-- ... while an INTEGER result of the same width is no response at all,
 even with operations that break the contract (`resultFits`). -/
 theorem extRet_sse_shape (s : State) :
     ¬ L.step pendSse (some (.extRet (some (.mk 64 7)) [])) s ∧

@@ -107,9 +107,12 @@ theorem waitFrames {E : ECtx} (hg : E.I.base.guardLo ≤ E.I.base.stackLo) : Wai
   subst hsp
   exact ⟨⟨this.2.1, by omega, this.2.2⟩, hMA.mapped y this.1 this.2.2⟩
 
-/-- The source's result of a pending call with result `ret`, from the
-machine data `d` it returns with: the low bits of `rax` at the result's
-width. -/
+/-- The source's result of a pending call with an INTEGER result `ret`,
+from the machine data `d` it returns with: the low bits of `rax` at the
+result's width, as `.mk`. For an SSE result it is not the call's result
+(that is in `%xmm0`, and `Mx.resultFits` refuses a `.mk` for it); its
+caller has the INTEGER fact from `Placed.intCalls`, and S2b2b changes
+it. -/
 def extRetVal (ret : Option (Bits × Bool × Option Mx.VReg)) (d : MachineData) : Option C.AbiVal :=
   ret.map fun p => .mk p.1.n (d.regs.rax.toBitVec.setWidth p.1.n)
 
