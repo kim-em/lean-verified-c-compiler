@@ -714,9 +714,12 @@ object that may hold `.undef` bytes. A `_Bool` read of a copied
 `undef` (`Mem.Decode`, `Chunk.bool`) and its use goes `wrong`; that is
 not less defined than C17: the copied byte's unspecified value may be
 any byte, 2 among them, which is a trap representation of `_Bool` on
-this target (6.2.6.1p5; the model treats every byte other than 0 and 1
-so, *Using an indeterminate value*), so C17 leaves an execution of the
-program undefined too. It lifts with
+this target (6.2.6.1p5): `_Bool`'s only values are 0 and 1, an
+implementation-defined choice recorded in docs/PROFILE.md, *Data model*
+(System V AMD64 ABI §3.1.2), and the model has no decode for any other
+byte (`Chunk.bool`, *Bytes and the uninitialised-read rule*), so C17
+leaves an execution of the program undefined too (coordinator ruling on
+#718, round 4). It lifts with
 #719, which picks each
 `.undef` byte at the copy (in `Red.memcpy`, and for scalar copies and
 foreign reads alike) so that the source and its copies agree, or with

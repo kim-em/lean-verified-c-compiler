@@ -43,7 +43,11 @@ Target: x86-64 Linux, System V AMD64 psABI, ELF, LP64, little-endian.
 ## Data model
 
 `char` is signed, 8 bits; `short` 16, `int` 32, `long` and pointers 64,
-`long long` 64; `_Bool` 1 byte; `float` binary32, `double` binary64; `long
+`long long` 64; `_Bool` 1 byte, whose only values are 0 and 1, every
+other byte being a trap (non-value) representation of `_Bool` (System V
+AMD64 ABI §3.1.2; C17 6.2.5p2, 6.2.6.1p5, 6.2.6.2p1, J.3.13; the model's
+`Chunk.bool` has no decode for them, docs/C-SEMANTICS.md, *Bytes and the
+uninitialised-read rule*); `float` binary32, `double` binary64; `long
 double` values are not supported (rejected by the frontend). Layouts come
 from the frontend's composite table and are never recomputed here.
 
