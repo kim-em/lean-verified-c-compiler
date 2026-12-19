@@ -46,7 +46,7 @@ out; the object-pointer case is TS 6010's, `Mem.Decode.ptrInts`):
   fragments in order;
 * `witness_load` and `witness_call`: concretely, in a memory whose `f`
   is live at `0x1000` and unexposed, those bytes load as `.addr 0x1000`,
-  and `p(43)` through it goes `wrong`.
+  and `p(43)` (any argument) through it goes `wrong`.
 
 fn-ptr F5's exposure rule for function pointers (#754) flips
 `rebuilt_unexposed` for that witness.
@@ -231,20 +231,20 @@ theorem witness_load : Mem.Decode wMem .fnPtr wBytes wMem (.ptr (.addr 0x1000)) 
   exact h
 
 /-- **And a call through it goes `wrong`**, its argument evaluated, as
-`p(43)` (`Step.callUB`). -/
+`p(43)` or `q(41)`, whatever the argument's value `a` (`Step.callUB`). -/
 theorem witness_call {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
     {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
-    {ty : QualType} {fp fa : Footprint} :
-    Step L E log (.expr (.op (.call fn args fty gen) ty [.val (.ptr (.addr 0x1000)) fp, .val (.int 43) fa])
+    {ty : QualType} {fp fa : Footprint} {a : Val} :
+    Step L E log (.expr (.op (.call fn args fty gen) ty [.val (.ptr (.addr 0x1000)) fp, .val a fa])
       c k act stk m) none .wrong := by
   have hn : ∀ b, m.norm (.addr 0x1000) ≠ .blk b 0 := by intro b; simp [Mem.norm]
-  have hv : ∀ p vs fps, valsOf [.val (.ptr (.addr 0x1000)) fp, .val (.int 43) fa] = some (.ptr p :: vs, fps) →
+  have hv : ∀ p vs fps, valsOf [.val (.ptr (.addr 0x1000)) fp, .val a fa] = some (.ptr p :: vs, fps) →
       p = .addr 0x1000 := by
     intro p vs fps h
     simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at h
     exact h.1.1.symm
   have hcs : ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty [.val (.ptr (.addr 0x1000)) fp,
-      .val (.int 43) fa]) c k act stk m l s := by
+      .val a fa]) c k act stk m l s := by
     rintro ⟨l, s, h⟩
     obtain ⟨_, _, _, _, _, kids, _, _, p, vs, fps, b, hp, hk, hb⟩ := callStep_blk h
     cases hp with
@@ -254,7 +254,7 @@ theorem witness_call {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
       rcases hm with rfl | rfl <;> cases hk'
   refine Step.callUB (@Plug.here _ (.op (.call fn args fty gen) ty
-      [.val (.ptr (.addr 0x1000)) fp, .val (.int 43) fa])) ?_ ?_ ?_ ?_ hcs
+      [.val (.ptr (.addr 0x1000)) fp, .val a fa])) ?_ ?_ ?_ ?_ hcs
     (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
   · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
   · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
@@ -309,8 +309,11 @@ theorem indet_eq_no_step {X : Ctx} {a b : Ast.Expr} {fe : Bool} {ty : QualType} 
 null address (`Red.deref`), and its decay gives that pointer back
 (`Red.funDecay`), so `q` is null, where C17 makes the evaluated
 indirection undefined (6.5.3.2p4; p3's cancellation is `&*p`'s only).
-GCC folds it so; docs/C-SEMANTICS.md records it with the weak function's
-decay of `*f`. -/
+The same holds for any non-null address where no function is (as from
+the bytes of `1UL`): `Red.deref` designates the address `p` holds. GCC
+folds it so; docs/C-SEMANTICS.md records it with the weak function's
+decay of `*f`, c17-158, which forbids eliminating such a path for the
+invalid indirection alone. -/
 
 /-- **`*p` of the null pointer designates the null address**. -/
 theorem null_deref {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {fp : Footprint} {m : Mem} :
@@ -326,7 +329,9 @@ theorem null_deref_decay {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType
 
 `F p = f, q = 0; unsigned long bits; __builtin_memcpy(&bits, &p, 8);
 void *v = (void *)bits; __builtin_memcpy(&q, &v, 8); return q(41);`
-(and the `void **` spelling, `*(void **)&q = v;` then a whole copy):
+(the model treats a store through a held `void **` and then a whole copy
+alike, but that variant breaks C17 6.5p7, an `F` stored through a `void *`
+lvalue, so it is no C17 witness):
 reading `bits` exposes `f`, but the conversion to `void *` finds no
 object candidate at its address (`IntToPtr`'s candidates are objects),
 so `v` is `.addr` (`exposed_cast`); the copy into `q` moves `v`'s eight

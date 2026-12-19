@@ -22,6 +22,9 @@ state that `ImageStart` admits, `imageStart_consistent` gives the
 disjunction: `.wrong`, or `.wait [] m'` with `m'` placed consistently.
 -/
 
+-- The chain is generic in the schedule: no proof here may unfold it.
+attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
+
 namespace VerifiedCC.Main
 
 variable {prof : VerifiedCC.Target.Link.Profile}
@@ -113,8 +116,8 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   have hrev : ∀ b s blk a, (srcOf .x86_64_linux units).statics[b]? = some s → m.blocks b = some blk →
       blk.addr = some a → (X64.Emit.layout L objs st).symAddr s = some a := by
     intro b s blk a hbs' hblk ha
-    have hmem : s ∈ IR.Cfg.syms (lcs.map middle) := by rw [syms_eq hlw]; exact List.mem_of_getElem? hbs'
-    obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ Bridge.symsOf (lcs.map middle) := by
+    have hmem : s ∈ IR.Cfg.syms (middles (units.map (·.1)) lcs) := by rw [syms_eq hlw]; exact List.mem_of_getElem? hbs'
+    obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
       cases hsy : (srcOf .x86_64_linux units).syms[b]? with
       | some s' =>
         rw [Proof.Lower.statics_getElem?_syms hsy] at hbs'; cases hbs'

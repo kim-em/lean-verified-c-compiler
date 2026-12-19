@@ -1359,7 +1359,9 @@ theorem static_unused_accepted :
   decide +kernel
 
 /-- A static function without a body whose `definition` field claims one
-(an AST the frontend never gives, but which the AST type admits): no
+(an AST the frontend never gives for an ordinary C17 declaration; a
+GNU `alias` attribute can give one, which the slice rejects anyway; the
+AST type admits it): no
 symbol is emitted for it, so it is rejected like a prototype (lane T,
 totality: emission's `callResolved` has no label to call). -/
 theorem static_bodyless_rejected :
@@ -1512,19 +1514,62 @@ theorem bounds_unused_decl_accepted :
     boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62)) .declaration] #[]) = [] := by
   decide +kernel
 
-/-- A declaration of a function of seven parameters. -/
-private def decl7 : FunctionDecl :=
-  { fnSym "g" with type := .mk intQ (List.replicate 7 intQ) false true, body := none, definition := .none }
+/-- A declaration of a function of `n` parameters. -/
+private def declN (n : Nat) : FunctionDecl :=
+  { fnSym "g" with type := .mk intQ (List.replicate n intQ) false true, body := none, definition := .none }
 
--- A used declaration has at most six parameters, even when it is never
--- called and only an initialiser takes its address (an AST whose flat
--- items name it; lane T, totality: `Lower.unit` keeps it in `decls`).
-theorem bounds_used_decl_rejected :
-    boundsOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })]
-      #[decl7]) = ["bounds.params"] := by
+/-- A unit whose initialiser takes the address of `d`. -/
+private def usesDecl (d : FunctionDecl) :=
+  unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })] #[d]
+
+-- A used declaration has at most 22 parameters (`Bounds.maxParams`, six
+-- in registers and sixteen on the stack), even when it is never called
+-- and only an initialiser takes its address (an AST whose flat items
+-- name it; lane T, totality: `Lower.unit` keeps it in `decls`).
+theorem bounds_used_decl_rejected : boundsOf (usesDecl (declN 23)) = ["bounds.params"] := by
+  decide +kernel
+theorem bounds_used_decl22_accepted : boundsOf (usesDecl (declN 22)) = [] := by
+  decide +kernel
+-- Seven, the first passed on the stack, are accepted.
+theorem bounds_used_decl7_accepted : boundsOf (usesDecl (declN 7)) = [] := by
   decide +kernel
 -- An unused one is no function of the unit.
-theorem bounds_unused_decl7_accepted : boundsOf (unitG #[] #[decl7]) = [] := by
+theorem bounds_unused_decl23_accepted : boundsOf (unitG #[] #[declN 23]) = [] := by
+  decide +kernel
+
+/-- A used declaration of `ni` `int` and `nf` `double` parameters. -/
+private def declMix (ni nf : Nat) : FunctionDecl :=
+  { fnSym "g" with
+    type := .mk intQ (List.replicate ni intQ ++ List.replicate nf dblQ) false true, body := none, definition := .none }
+private def usesG (d : FunctionDecl) : Program :=
+  unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })] #[d]
+
+/-- Parameters are bounded per register class (F16, #692's S2b2b): 22
+`int` (six in registers, the rest on the stack) and eight `double` ones
+pass, a 23rd `int` or a ninth `double` is `bounds.params`, and so are
+fourteen `double`s that a total of 22 would not tell from six plus
+eight. -/
+theorem bounds_params_per_class :
+    (boundsOf (usesG (declMix 22 8)), boundsOf (usesG (declMix 23 0)), boundsOf (usesG (declMix 0 9)),
+      boundsOf (usesG (declMix 23 8)), boundsOf (usesG (declMix 0 14)), boundsOf (usesG (declMix 7 8))) =
+      ([], ["bounds.params"], ["bounds.params"], ["bounds.params"], ["bounds.params"], []) := by
+  decide +kernel
+
+private def fltQ : QualType := .mk (.float .float) {} none
+private def iptrQ : QualType := .mk (.pointer intQ) {} none
+
+/-- A used declaration of `ni` `int`s, a pointer, and `nf` `float`s. -/
+private def declPF (ni nf : Nat) : FunctionDecl :=
+  { fnSym "g" with
+    type := .mk intQ (List.replicate ni intQ ++ [iptrQ] ++ List.replicate nf fltQ) false true, body := none,
+    definition := .none }
+
+/-- `float` is of class SSE and a pointer of class INTEGER (`Slice.sseTy`):
+21 `int`s, a pointer and eight `float`s pass; a 22nd `int` next to the
+pointer, or a ninth `float`, is `bounds.params`. -/
+theorem bounds_params_float_pointer :
+    (boundsOf (usesG (declPF 21 8)), boundsOf (usesG (declPF 22 0)), boundsOf (usesG (declPF 0 9))) =
+      ([], ["bounds.params"], ["bounds.params"]) := by
   decide +kernel
 
 -- A function has internal or external linkage (C17 6.2.2): one without a
@@ -2545,12 +2590,36 @@ theorem variadic_named_double :
     ([], ["slice.type"]) := by
   decide +kernel
 
-/-- 23 arguments with a trailing `double` (floats on) get both
-refusals, the count's first, so neither hides the other. -/
+/-- A variadic call's arguments are counted per register class (F16,
+#692's S2b2b): 22 `int` arguments and a named `double` (23 in all) are
+accepted, as are eight named `double`s and 22 `int`s; a ninth named
+`double` is `slice.call`, and so is a 23rd `int` next to the `double`. -/
+theorem variadic_per_class :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (#[d0] ++ Array.replicate 22 i0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
+        (Array.replicate 8 d0 ++ Array.replicate 22 i0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 9 dblQ) true true)
+        (Array.replicate 9 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (#[d0] ++ Array.replicate 23 i0) true).rejections) =
+    ([], [], ["slice.call"], ["slice.call"]) := by
+  decide +kernel
+
+/-- 23 `int` arguments and a trailing `double` (floats on) get both
+refusals, the INTEGER count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :
-    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push d0) true).rejections =
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 |>.push d0) true).rejections =
       ["slice.call", "slice.type"] := by
   decide +kernel
+
+-- Eight named `double`s, 23 INTEGER arguments and a trailing `double`
+-- (floats on) get all three refusals: the INTEGER count's, then the SSE
+-- count's (both `slice.call`, told apart by their messages' classes), then
+-- the trailing type's.
+#guard ((checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
+        (Array.replicate 8 d0 ++ Array.replicate 23 i0 |>.push d0) true).rejections.toList.map
+      fun r => (r.id, decide ((r.message.splitOn "of class INTEGER").length > 1),
+        decide ((r.message.splitOn "of class SSE").length > 1))) ==
+      [("slice.call", true, false), ("slice.call", false, true), ("slice.type", false, false)]
 
 /-- `callType` appends the trailing arguments' types and is not
 variadic; a non-variadic type is its own (`Typed.callArity`'s tests are
@@ -2619,22 +2688,21 @@ theorem fnptr_callee_checked :
         (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
   decide +kernel
 
-/-- Which bound binds a call through a function pointer: `Bounds`, at
-six parameters (`Bounds.maxParams`: `Bounds.checkNode` checks every
-call node's function type), refuses a seven-parameter one the slice's own bound (`maxCallArgs`, 22 since
-#743) admits; the slice's bound (`slice.call`) is reached only past 22,
-where `Bounds` refuses too. So `Bounds` binds every program, and the
-slice's bound moves none. -/
+/-- The bounds of a call through a function pointer agree: `Bounds`
+(`Bounds.maxParams`: `Bounds.checkNode` checks every call node's
+function type) and the slice's own (`maxCallArgs`) are both 22 since
+#776 (six in registers, the rest on the stack), so a seven-parameter
+call is admitted by both and a 23-parameter one refused by both. -/
 theorem fnptr_call_bounds :
     (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 7 intQ))) (fnTy (List.replicate 7 intQ))
         (Array.replicate 7 i0)).rejections,
       idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
         (.call (fnPtrE (fnTy (List.replicate 7 intQ))) (Array.replicate 7 i0) (fnTy (List.replicate 7 intQ)) false)),
       idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
-        (.call (fnPtrE (fnTy (List.replicate 6 intQ))) (Array.replicate 6 i0) (fnTy (List.replicate 6 intQ)) false)),
+        (.call (fnPtrE (fnTy (List.replicate 22 intQ))) (Array.replicate 22 i0) (fnTy (List.replicate 22 intQ)) false)),
       idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
         (.call (fnPtrE (fnTy (List.replicate 23 intQ))) (Array.replicate 23 i0) (fnTy (List.replicate 23 intQ)) false))) =
-    ([], ["bounds.params"], [], ["bounds.params"]) := by
+    ([], [], [], ["bounds.params"]) := by
   decide +kernel
 
 /-- The messages of `check`, or `none` if elaboration failed. -/

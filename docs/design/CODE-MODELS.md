@@ -121,7 +121,7 @@ outside the image, where the boundary does not intercept (today a call
 through a pointer to a foreign function is stuck,
 docs/TARGET-SEMANTICS.md, *Known gaps*). The PIE slice adds **no GOT
 access to our code**. Since fn-ptr F3a the intake has function pointer
-values, so units take such addresses, and three cases arise:
+values, so units take such addresses, and four cases arise:
 
 * the address of a function defined in the executable needs no GOT:
   `lea f(%rip)` links as a PIE;
@@ -129,14 +129,31 @@ values, so units take such addresses, and three cases arise:
   function body (`int (*p)(int) = putchar;`) is refused at link time by
   `ld`, under `-pie`, with the error above, which the driver passes on as
   the link's failure: the compile cannot tell a shared library's
-  function from one another unit of the executable defines. `-no-pie`
-  links it, through a canonical PLT entry, and the check accepts it
-  (tests/run.sh, the shared-library block's `fa-dso` tests);
-* modelling it as GCC does, through a GOT slot holding an address
-  outside the image, belongs with the GOT slice that follows the first
-  PIC slice (section 10). There, every preemptible symbol needs the GOT: `LinkModel.got`, a resolver for
-  `@GOTPCREL`, `ld`'s `GOTPCRELX`-to-`lea` relaxation, and calls
-  intercepted at addresses outside the image.
+  function from one another unit of the executable defines;
+* a non-PIE build is refused by the driver (`Driver.FnAddr`,
+  `[driver.fn-addr-nopie]`). A `-no-pie` link resolves our PC-relative
+  reference to a PLT stub of the executable's, and a PLT stub is not the
+  function's canonical address unless `ld` made it so (a nonzero
+  `st_value` for the function in the executable's `.dynsym`). Measured
+  (fn-ptr F3a's sixth review): with GCC 11.5 and GNU ld 2.41, a GCC
+  library's `grab()` storing the address of its own `inc` gave the
+  library's body address, through its GOT, while our `-fno-pie` unit's
+  `lea inc(%rip)` gave the stub, with `st_value` 0, so the two compared
+  unequal (C17 6.5.9p6), and the check, which compares only our bytes,
+  accepted the image. So a `-fno-pie` compile refuses the address of a
+  function with external linkage the unit only declares, in a body or an
+  address word alike, and a dynamically linked `ET_EXEC` is refused by
+  the delivery link's check and by `--check-image` when one of its C
+  units takes the address of a function no C unit of the link defines
+  (a `-fPIE` unit linked `-no-pie`). The address of a function a unit of
+  the link defines is unaffected: the executable's definition is
+  canonical;
+* modelling it as GCC does, through a GOT slot holding the function's
+  own address, lifts both (#859), and belongs with the GOT slice that
+  follows the first PIC slice (section 10). There, every preemptible
+  symbol needs the GOT: `LinkModel.got`, a resolver for `@GOTPCREL`,
+  `ld`'s `GOTPCRELX`-to-`lea` relaxation, and calls intercepted at
+  addresses outside the image.
 
 An address word in our data naming a shared library's function
 (`long (*f)(long) = labs;`, with `<stdlib.h>`) is different from a
@@ -146,18 +163,18 @@ the function. The check refuses it, as it refuses every symbolic
 relocation of our pieces, because the address it resolves to lies
 outside the image. That refusal is the checker's, not the linker's,
 and it waits for the PIC slice with the GOT. Measured since fn-ptr F3a,
-in a PIE and with `-no-pie` alike, it is what the link makes of the
-function that decides. When the link gives it no address in the image,
-the model's link has no definition of it usable by the model, and fails
+in a PIE, it is what the link makes of the function that decides. When
+the link gives it no address in the image, the model's link has no
+definition of it usable by the model, and fails
 (`LinkError.undefinedRef`; `fa-dso-data.c`, the word alone). When the
 loader writes the word, a dynamic relocation (as when a direct call
 gave the function a PLT entry, `fa-dso-mixed.c`), the check refuses
-that relocation. When a `-no-pie` link gives the function a canonical
-PLT entry and resolves the word to it at link time, with no dynamic
-relocation (a body also taking its address PC-relatively,
-`fa-dso-canon.c`), the check accepts it, and the two addresses compare
-equal (tests/run.sh). So it is the link's outcome that decides, not
-the unit's form.
+that relocation. A non-PIE build of either, and of a word with a body
+also taking the address (`fa-dso-canon.c`), is refused by the driver,
+as above: a `-no-pie` link can resolve the word to a PLT stub at link
+time, with no dynamic relocation, and the check would accept it, but
+the stub is not canonical unless `ld` made it so (tests/run.sh, the
+`fa-dso` and `fa-grab` tests, handed to #859).
 
 An address word naming a shared library's **object**
 (`extern int optind; int *p = &optind;`, valid under C17 6.6p7 and p9)
@@ -1152,8 +1169,8 @@ names another, and that PR may refine, merge or replace them.
   export. So ownership is per call. The footprint's stack is, for each
   active call into our units, the range from that call's top down to
   its live frames' lowest point: the current stack pointer while it
-  runs, and the call out's witness (`rsp + 8 + Open.argWindow`, below) while it is
-  suspended. Space that a completed internal helper used below that
+  runs, and the call out's witness (`rsp + 8 + Open.argWindow`, cut at
+  the stack's top, below) while it is suspended. Space that a completed internal helper used below that
   point is dead and is not ours. A foreign callee may put a buffer
   there and pass it to a callback. While a nested call runs, the
   outer call's live frames are suspended but stay ours: the environment
@@ -1180,7 +1197,11 @@ names another, and that PR may refine, merge or replace them.
   The restriction covers the whole announced range, not only the
   object the announcement names: no `const`- or `volatile`-qualified
   subobject may lie anywhere in it. It is a premise on the concrete
-  caller, in docs/TRUST.md, not a source-level `envBad` case.
+  caller, in docs/TRUST.md, not a source-level `envBad` case. (Superseded
+  by #645's Q2: a breach of a caller-side premise is the environment's
+  violation, `envBad`, including a qualified subobject in the range under
+  C17 6.7.3p6; PR C records how. The rest of this paragraph is the
+  earlier reasoning.)
   `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
   writable block for an `int` and a `volatile int` with the same
   address, size and bytes, so the source events cannot tell them
@@ -1228,9 +1249,9 @@ names another, and that PR may refine, merge or replace them.
   `Mem.envView`, and a contract may tell two such addresses apart, as
   it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
-  call's `rsp + 8 + Open.argWindow`, the end of its argument window
+  call's `min (rsp + 8 + Open.argWindow) top`, the end of its argument window
   (since stack arguments, `Open.envBound`: the environment may change
-  the 128 bytes above the return slot, where our suspended frame keeps
+  at most 128 bytes above the return slot, ending before the stack top, where our suspended frame keeps
   only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
   free stack for a callback's return slot still ends at its `rsp + 8`, the end of its return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the
@@ -1238,7 +1259,7 @@ names another, and that PR may refine, merge or replace them.
   reuse it for a callback's return address, an ordinary call and not
   the tail-jump case. The ownership check, that an announcement lies
   outside the witnessed ranges, reads the witness. The source semantics
-  admits any witness in the stack, and the simulation fixes it to the
+  admits any witness (PR C may confine it to the stack), and the simulation fixes it to the
   machine's, as it fixes other compiler-chosen addresses. Two runs with
   the same trace and witness give the environment the same freedom,
   and the contracts see the same log whatever the witness. The machine
@@ -1255,6 +1276,17 @@ names another, and that PR may refine, merge or replace them.
   behaviour. With matching witnesses, lifetimes and memory permissions
   agree in both directions. This is part of the proposed shape for
   Kim, not settled text.
+  Since #645's PR B the events carry the witness: a call out's is
+  `C.Event.extCall`'s `sp`, a call in's `C.Event.callIn`'s `top`.
+  `Abi.AbiMatch` fixes them to the machine's (`Abi.outWitness`, the
+  argument window's end cut at the top as `Open.envBound` is, and
+  `Abi.inWitness`, the callee's `rsp + 8`), the source's steps admit any
+  witness, and every rule that consults a contract gives it the erased
+  events (`C.Event.erase`, `C.Event.eraseLog`, in `C.ContractOK` and at
+  each `pre`, `allowed` and `trap`). Apart from `Abi.AbiMatch`, no
+  source step or memory-ownership check reads the witness yet: the
+  environment's area that depends on the state, the footprint, the
+  caller-side premises and the simulation over them are PR C.
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
@@ -1272,14 +1304,20 @@ names another, and that PR may refine, merge or replace them.
   stack argument starts at `%rsp + 8`, which is the caller's pre-call
   `%rsp`, and the argument area is the callee's during the call
   (docs/design/ABI-MATCH.md, "The callee owns its stack arguments").
-  The calls into our units pass every argument in registers (`Bounds`:
-  six parameters, `stackSize = 0`), so the area is empty; only our
-  calls out, of variadic functions, pass stack arguments (since
-  call-stack-args). Once calls in take stack parameters,
-  the area, from the pre-call `%rsp` up by the call's argument size, is
-  a second bound kept apart from the first: no live announcement may
-  intersect it either, and the window's end is that area's end, not the
-  pre-call `%rsp`. The premise is about the stack range
+  Calls into our units take stack parameters since #755 (`Bounds`: up
+  to 22 parameters, the seventh on in the area), so a call in's
+  incoming argument area is not empty in general: it runs from the
+  pre-call `%rsp` up by the call's stack-argument size (eight bytes per
+  INTEGER parameter past the sixth; one eightbyte for a callback with
+  seven), and ends there. That incoming footprint, the one this premise
+  concerns, is a second bound kept apart from the first: no live
+  announcement may intersect it either, and its end is that area's end,
+  not the pre-call `%rsp`. The other direction is a different extent:
+  a pending call out from our code (stack arguments since
+  call-stack-args) gives the environment the fixed 128-byte outgoing
+  window `Open.argWindow` from the caller's body `%rsp` (its
+  `Frame.outArea`), whatever the number of stack arguments the call
+  passes, even none. The premise is about the stack range
   only: a buffer elsewhere, on the heap or in static data, at a lower
   address is unaffected. As the psABI has it, nothing below the
   caller's `%rsp` survives a call: the red zone is for a function's own
@@ -1330,7 +1368,13 @@ names another, and that PR may refine, merge or replace them.
   frame after it resumes. In it, the host makes a listed update to the
   first export's shared local before the second call. Another fixture
   announces one caller buffer and passes it to two successive exports,
-  and the second sees only the first's writes.
+  and the second sees only the first's writes. These four fixtures (a
+  caller's buffer, one buffer to two exports, the reentrant callback
+  with a host-local buffer, and the host function that passes a local
+  buffer and returns before deeper calls) are run tests of
+  `tests/run.sh`, a gcc host calling a library from the checked
+  `-shared` link: they check the outputs the machine gives. Their
+  coverage by the theorem comes with #645's PR C.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 

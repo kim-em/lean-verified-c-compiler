@@ -234,11 +234,13 @@ def funTypeOk (f : FunType) : (floats : Bool := false) → Bool
 /-- A call passes as many arguments as the type it passes them as has
 parameters (`Slice.callType`: for a variadic type, at least its named
 parameters' number), and a call through a variadic type at most
-`Slice.maxCallArgs` (`Slice.checkVaArgs`; `Bounds` bounds the others
-through their callee's declaration). -/
+`Slice.maxCallArgs` of class INTEGER and `Slice.maxSseArgs` of class
+SSE (`Slice.checkVaArgs`; `Bounds` bounds the others through their
+callee's declaration). -/
 def callArity (fty : FunType) (args : Array Expr) : Bool :=
   args.size == (callType fty args).params.length &&
-    (!fty.variadic || decide ((callType fty args).params.length ≤ Slice.maxCallArgs))
+    (!fty.variadic || decide (Slice.intCount (callType fty args).params ≤ Slice.maxCallArgs) &&
+      decide (Slice.sseCount (callType fty args).params ≤ Slice.maxSseArgs))
 
 /-- The result type of a function type, as an expression's: the call has
 it. -/
@@ -273,8 +275,8 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
   -- A call through a pointer to a function (fn-ptr F3a): the call's type
   -- is the pointee's (`fnPtrTo`), which the frontend calls through, with
   -- at most `Slice.maxCallArgs` (22) parameters, the slice's bound on a
-  -- call's arguments; `Bounds` caps every call's type at six parameters
-  -- (`Bounds.maxParams`), and binds. The equality is of the slice types
+  -- call's arguments; `Bounds` caps every call's type at the same 22
+  -- INTEGER parameters (`Bounds.maxParams`). The equality is of the slice types
   -- (`Slice.Ty`), which drop qualifiers (`QualType.slice?` forgets the
   -- slice's: `F` and `F const` project alike, as do `int (*)(const int
   -- *)` and `int (*)(int *)`); the exact pointee signature, up to the

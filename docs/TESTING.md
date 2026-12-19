@@ -195,9 +195,11 @@ and through calls back from the environment into the unit's named
 function `dt_unit_cb`), and calls with up to six arguments. All of
 these are on by default, and the unit tests check that each occurs in the
 default output. The opt-in feature `+manyargs` adds functions and calls
-with up to eight arguments, some on the stack, which are outside the first
-slice's parameter bound (`Bounds`, `[bounds.params]`): it was on by
-default until generator version 3, when lean-cc began compiling C. The opt-in feature `+fnptr` adds
+with up to eight arguments, some on the stack, which were outside the
+slice's parameter bound (`Bounds`, `[bounds.params]`) until stack
+parameters (#755): it was on by default until generator version 3, when
+lean-cc began compiling C, and stays opt-in so that the default output
+keeps its meaning. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
 `dt_apply`), whose function-pointer parameters are outside the slice
 until fn-ptr F3b; it is kept for that slice. The lexical fallback, which
@@ -789,20 +791,12 @@ Every check has a numbered site. A failing run prints its sites, and
 (stack) int value`.
 
 `abi.py run --seeds A:B` first checks that `caller.c` and `callee.c` are
-in the first slice but for its parameter bound (*The slice check*; a
-pair outside it is `invalid`): every pair has stack arguments, which
-`Bounds` excludes (`[bounds.params]`; they come with the ABI slice), so
-the real slice check's rejection of a pair for that reason alone counts
-as in (`harness.slice_check`'s `exempt`). For the same reason a compile
-by the compiler under test that fails with exit 1 and `[bounds.params]`
-reasons alone is an **expected rejection**: the combinations needing that
-object are reported as such, not run and not failed, and the run says
-how many seeds were rejected so (`abi: N of M seeds rejected by the
-compiler under test as expected`). Any other compile failure fails.
-`lean-cc` at milestone 3 rejects every pair so, so the ABI interop of
-PLAN.md's item 2 starts with the slice that lifts the bound; until then
-the quick mode shows only that gcc–gcc passes and that the rejections are
-exactly the expected ones.
+in the slice (*The slice check*; a pair outside it is `invalid`). Every
+pair has stack arguments (at most 14 parameters), which the slice passes
+since stack parameters (`Bounds.maxParams`, 22, #755), so any compile
+failure by the compiler under test fails, `[bounds.params]` included.
+Until #755 every pair was an expected rejection of `lean-cc` for that
+bound alone.
 It compiles them once with the compiler under test and once with gcc. It
 links all four combinations with `probe.c` (gcc -O2), `abi_rt.c` and
 `abi_asm.S`, and runs each. It also has the compiler under test compile
@@ -1091,7 +1085,7 @@ or a failing test's FAIL line, as far as the body holds them, and main's
 revision, unless an open issue of the script's already lists them all.
 Failures it could not file (GitHub down, or more than one issue holds)
 go first in the next run's issue. `scripts/daily_main.py` is that report
-step, and `tests/daily_main_test.py` tests it. The log is
+step, and `tests/daily_main_test.py` tests it, and runs the script twice end to end against a scratch repository: once with the directory it was started from removed while its suite runs, and once with a differing version on main, run as a candidate and installed. Cron runs the installed copy in `~/.local/share/vcc-daily-main`. Each run works from a snapshot of the script and its helper of its own, in the state directory. A run started by cron or by hand makes it as it starts, before it takes the state's lock, under a shared lock that installing a version takes exclusively (if the directory it was started from has gone already, it copies the version its entry point names now); a candidate runs from a snapshot its launcher makes from the worktree. So installing another version while a run goes on (from another state's run, say) cannot take its report step away (#675). A version installed by hand outside that lock can still remove a directory as a starting run is about to copy it. The log is
 `/var/tmp/daily-main/cron.log`; each run's check logs (and, once
 reported, its `report.json`) are in `/var/tmp/daily-main/runs/`, the
 newest 30 kept, and any not yet reported kept until it is.
@@ -1113,9 +1107,8 @@ class.
   and the interpreter coverage is reported as pending; once it is, report
   the three-way and `interp-inconclusive` counts as well.
 - **ABI:** seeds 0–1999, all four combinations and the delivery path, 0
-  failures. At milestone 3 every pair is an expected rejection of
-  `lean-cc` (stack arguments, `[bounds.params]`): the criterion applies
-  from the slice that lifts `Bounds`.
+  failures. Until stack parameters (#755) every pair was a rejection of
+  `lean-cc` (`[bounds.params]`); since then the criterion applies.
 
 The quick ranges in `tests/run.sh` are part of CI from the first day that
 `lean-cc` compiles C.

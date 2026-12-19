@@ -177,7 +177,7 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- The optimisation level is the one given (`o.codegen.optLevel`).
   | .ok p =>
     -- The driver's PIC refusal (`Driver.FnAddr`), as at the compile.
-    if let some e := FnAddr.picRefusal (codeModelOf o.pieLevel o.picLevel == .pic) p then return .error e
+    if let some e := FnAddr.addrRefusal (codeModelOf o.pieLevel o.picLevel == .pic) (codeModelOf o.pieLevel o.picLevel == .nonPic) p then return .error e
     return ((compileProgram path (uniqueTag used (← canonical path)) o.cProfile
       (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind (checkHiddenLibrary path)).map (p, ·)
 
@@ -203,7 +203,7 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
   | .error e => return .error e
   | .ok p =>
     -- The driver's PIC refusal (`Driver.FnAddr`), as at the compile.
-    if let some e := FnAddr.picRefusal (codeModelOf o.pieLevel o.picLevel == .pic) p then return .error e
+    if let some e := FnAddr.addrRefusal (codeModelOf o.pieLevel o.picLevel == .pic) (codeModelOf o.pieLevel o.picLevel == .nonPic) p then return .error e
     let tag := uniqueTag [] (← canonical path)
     return (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind
       fun (ob, t) => (checkHiddenLibrary path ob).map (·, t)
@@ -535,15 +535,21 @@ recorded one differ (a source, header or option changed since the
 compile, say, or the note itself was altered), the callers refuse the unit as stale before
 comparing any image (`staleMessage`: the delivery link and
 `--check-image`). -/
-def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
+def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
+    (onCompiled : Backend.X64.Obj → IO Unit := fun _ => pure ()) :
     IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
     match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
     | .error e => return .error e
     | .ok p =>
       -- The profile of its dialect (as `compileCSrc`), at its level.
-      return (compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden r.level p).map fun ob =>
-        (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
+      match compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden r.level p with
+      | .error e => return .error e
+      | .ok ob =>
+        -- Told of the object inside the replay's scope, so that a failure
+        -- removing its scratch directory does not lose it (`--time-report`).
+        onCompiled ob
+        return .ok (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The refusal of the image `out` for the recorded unit `d` whose
 recompiled assembly does not hash as its record says: the image holds the

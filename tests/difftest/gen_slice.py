@@ -71,7 +71,7 @@ INT_MIN = -2147483648
 
 # Feature name -> (default on?, description).
 FEATURES = {
-    "fnptr": (False, "pointers to functions of type int (*)(int, int) (outside the slice)"),
+    "fnptr": (False, "pointers to functions of type int (*)(int, int) (outside the lexical first slice; the real intake admits them since fn-ptr F3a, but not a function-pointer parameter such as dt_apply's until F3b)"),
     "callback": (True, "calls from the environment back into the unit's named dt_unit_cb"),
     "ptrinit": (True, "global pointers initialised with addresses"),
     "void": (True, "functions returning void"),
@@ -80,7 +80,7 @@ FEATURES = {
     "bitwise": (True, "& | ^ ~ on int"),
     "shift": (True, "<< and >> on int (guarded or masked operands)"),
     "rawarith": (True, "+ - * / % applied directly to range-limited operands"),
-    "manyargs": (False, "functions and calls with more than six arguments (outside the slice's Bounds, [bounds.params])"),
+    "manyargs": (False, "functions and calls with more than six arguments, some on the stack (in the slice since stack parameters)"),
     "static": (True, "static functions and globals (internal linkage)"),
     "nested": (True, "declarations in nested blocks"),
     "arrays": (True, "one-dimensional int arrays, indexing and pointer + int"),

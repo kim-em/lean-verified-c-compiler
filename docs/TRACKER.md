@@ -707,7 +707,7 @@ current rules, so an old diagnostic may land in another unblocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 arguments is `slice.call`, under `bounds` (the slice's bound, `Slice.maxCallArgs`: six in registers and 16 on the stack, an implementation limit as the parameter bounds are; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones, is `slice.call`, under `bounds` (the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` is refused by its type alone, apart from the counts, so 22 INTEGER arguments and a trailing `double` get `slice.type` and no `slice.call`; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
 A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
@@ -756,7 +756,10 @@ unblocker that no program, demo or not, is left blocked by alone is
 retired, its rules routed to the unblocker that owns the refusals:
 `varargs-calls`, when calls passed stack arguments (`times.c`, its
 demo, compiles), its one refusal left, a call of more than 22
-arguments, going to `bounds`.
+arguments, going to `bounds`. A demo that compiles is replaced if its
+unblocker still blocks programs: `rgb.c`, `bounds`' demo until
+definitions took stack parameters, by `words.c`, a byte pointer
+converted back to a word pointer.
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its
@@ -847,7 +850,9 @@ or its correctness theorems import depends on it
   has undefined behaviour and every behaviour `Common.Says` the fact: the
   characters the program passes to `putchar` (`Common.text`, the bytes
   the calls attempt) have the property (for fib, `Common.Piece '\n' 38
-  "39088169"`: line 38, counting from 0, is `39088169`), or, where the
+  "39088169"`: line 38, counting from 0, is `39088169`; for hanoi,
+  built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
+  number, the moves for 27 discs, is `2 ^ 27 - 1`), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing

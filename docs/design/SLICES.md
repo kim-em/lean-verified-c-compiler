@@ -731,7 +731,8 @@ which changes which unsequenced accesses are undefined.
   the top-level `restrict` of their parameters). A pointer to `volatile
   void` is not (the qualifiers slice refuses `volatile`).
 * `Slice.ptrToPtrConv`: a `pointerToPointer` conversion between any two
-  pointer types of the slice, implicit (assignment, initialisation,
+  object or `void` pointer types of the slice (a conversion to or from a
+  pointer to a function is refused, *Function pointers* below), implicit (assignment, initialisation,
   argument passing, return, the result type of `?:` (C17 6.5.15p6), and
   the operands of a comparison) or cast (lean-c-frontend `docs/AST.md`, *Conversions*: a
   cast between different pointer types is `pointerToPointer` with
@@ -1201,30 +1202,38 @@ semantics' `CallStep.external` emits the call's event at those types,
 which AbiMatch's `callOut` relates to the argument registers and, from
 the seventh argument on, to the stack (psABI 3.2.3: the emitted code
 stores them at the bottom of its frame, the outgoing argument area,
-before the call); the emitted code sets `%al` to 0 before every call
-(no vector registers, psABI 3.5.7).
+before the call); the emitted code sets `%al` before every call to its
+number of SSE arguments (`Frame.alSet`, psABI 3.5.7), which for the
+shipped C intake, floats off, is always 0.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
-  arguments in all (`slice.call`: with integer and pointer arguments
-  only, six go in registers and the rest on the stack, in the 128-byte
-  outgoing argument area, which is the target's argument window,
-  ABI-MATCH.md 4, so at most 16 there; the count is a total, also with
-  the internal floats flag, under which a floating fixed parameter would
-  take a vector register instead), and a trailing argument whose type is not
+  INTEGER or more than eight SSE arguments (`slice.call`, counted per
+  class since floats S2b2b: six INTEGER ones go in registers and the
+  rest on the stack, in the 128-byte outgoing argument area, which is
+  the target's argument window, ABI-MATCH.md 4, so at most 16 there;
+  with the internal floats flag a floating named parameter takes a
+  vector register and counts against the eight SSE ones; with the
+  shipped flag off there is none), and a trailing argument whose type is not
   an integer or pointer type of the slice (`slice.type`; a `double`
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
   emission proof needs (`Bounds` bounds only fixed parameters: of the
-  definitions, the used declarations and the calls' function types, so
-  a call through a seven-parameter variadic prototype also gets
-  `bounds.params`).
+  definitions, the used declarations and the calls' function types, at
+  22 INTEGER and eight SSE ones, so a call through a variadic prototype
+  of 23 INTEGER parameters also gets `bounds.params`; one through a
+  prototype of seven INTEGER parameters is in the intake, its foreign
+  callee refused by the link's arity gate, `LinkError.arity`, six fixed
+  INTEGER parameters, until abi-match PR C3; the SSE cap, eight, is
+  `Bounds`' and, for a foreign callee, the image check's `sseProblems`,
+  so seven fixed SSE parameters fit both, though the flags-off C intake
+  refuses them).
 * A variadic definition is refused (`slice.function`, "has a variadic
   definition"), a distinct message from the calls' refusals (issue
   #335).
 * The declarations (`Lc.FuncDecl.variadic`) of variadic functions match
   a call whose parameters extend theirs and whose result is theirs
   (`Lc.DeclSigOK` by types; `Mx.declFits` and `Emit.callDeclared` by
-  widths), and the linked-image check gives a variadic
+  widths and register classes), and the linked-image check gives a variadic
   prototype the arity of its fixed parameters (`ImageCheck.protosOf`,
   `CUnit.foreignOf`).
 
@@ -1253,8 +1262,8 @@ types: integer types or pointer chains ending in an integer type or
 `long *`, `char **`, `const void *`; `Slice.Ty.fnSigOk`: no structure,
 union or function pointer at any depth, so `int (*)(struct S *)` is
 refused). A call through one passes at most `Slice.maxCallArgs` (22)
-arguments, and `Bounds` caps every call's type at six parameters
-(`Bounds.maxParams`), which binds. Admitted:
+arguments, and `Bounds` caps every call's type at the same 22 INTEGER
+parameters (`Bounds.maxParams`, stack arguments since #776). Admitted:
 
 * a function designator decaying to its address, as a value (C17
   6.3.2.1p4): `int (*f)(int) = inc;`, `g = inc;`, `ops[i] = add;`, and a
@@ -1303,13 +1312,17 @@ later fn-ptr stage), and one to an unprototyped function type too (its
 message naming that, under `functions`). A refused type does not hide
 its operation's reason: arithmetic on, a conversion from or to, and
 `&f` of such a pointer also report their own (`Slice.refusedOpWhy`).
-The decay of `*p` for a null `p` (`F q = *p;`) is admitted and gives the
-null pointer, *more defined than C17* (6.5.3.2p4: GCC's folding, as for
-a weak function's `*f`, docs/C-SEMANTICS.md; `SemTestsFnPtr.null_deref`,
-`null_deref_decay`).
+The decay of `*p` (`F q = *p;`) is admitted and gives `p` back, for a
+null `p` (the null pointer) and for one holding any other address where
+no function is, *more defined than C17* (6.5.3.2p4: GCC's folding, as
+for a weak function's `*f`; it forbids eliminating such a path for the
+invalid indirection alone, docs/C-SEMANTICS.md, c17-158;
+`SemTestsFnPtr.null_deref`, `null_deref_decay`).
 Through lean-cc, a PIC compile refuses the address of a function with
 external linkage (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
-docs/COMPLETENESS.md, CODE-MODELS.md §10).
+docs/COMPLETENESS.md, CODE-MODELS.md §10), and a non-PIE build the
+address of a function no unit defines (`[driver.fn-addr-nopie]`,
+CODE-MODELS.md §2, #859).
 
 `Typed`'s `isPtr` and `qIsPtr` are object pointers only; `isFnPtrE` and
 `qIsFnPtr` are the function-pointer predicates. The semantics is

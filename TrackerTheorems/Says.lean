@@ -30,22 +30,22 @@ theorem charArg_text {ch : Char} (hc : ch.toNat < 256) : Char.ofNat ((charArg ch
 theorem Writes.text {s : List Char} {evs : List Event} (h : Writes s evs) (hb : Bytes s) : text evs = s := by
   induction h with
   | nil => rfl
-  | @cons ch s r ops evs _ _ ih =>
+  | @cons ch s r ops evs sp _ _ ih =>
     have h1 : ch.toNat < 256 := hb ch List.mem_cons_self
     have h2 : Bytes s := fun c hc => hb c (List.mem_cons_of_mem _ hc)
     rw [text_cons, text_cons, ih h2]
-    have he : evText (.extCall "putchar" [.mk 32 (charArg ch)]) = [ch] := by
+    have he : evText (.extCall "putchar" [.mk 32 (charArg ch)] sp) = [ch] := by
       simp only [evText]; rw [charArg_text h1]
     rw [he]; rfl
 
 theorem Run.text {out : String} {tr : List Event} (h : Run out tr) (hb : Bytes out.toList) : text tr = out.toList := by
-  obtain ⟨_, _, _, _, _, hw, rfl⟩ := h
+  obtain ⟨_, _, _, _, _, _, hw, rfl⟩ := h
   simp [text_cons, text_append, evText, hw.text hb]
   rfl
 
 theorem Returned.text {out : String} {tr : List Event} (h : Returned out tr) (hb : Bytes out.toList) :
     text tr = out.toList := by
-  obtain ⟨_, _, _, _, hw, rfl⟩ := h
+  obtain ⟨_, _, _, _, _, hw, rfl⟩ := h
   simp [text_cons, text_append, evText, hw.text hb]
   rfl
 

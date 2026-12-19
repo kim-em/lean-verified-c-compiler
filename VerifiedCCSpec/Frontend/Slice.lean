@@ -50,8 +50,10 @@ docs/design/SLICES.md).
   declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
   or `unsigned __int128`, no
   pointer to `volatile void`, no multidimensional arrays or pointers to arrays, no
-  structure or union parameters or results, no enums, floating types or
-  function pointers, no complex or atomic types, no variable length
+  structure or union parameters or results, no enums or floating types,
+  no function pointers but those of `Ty.fn` (fn-ptr F3a: prototyped,
+  non-variadic, with integer and pointer signatures, not as parameters,
+  results or members until F3b), no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
   structure or union with a `const` member (`memberOk`).
@@ -126,7 +128,8 @@ docs/design/SLICES.md).
   function type of the slice (fn-ptr F3a, `checkCallee`); and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares),
   a variadic one included, whose trailing arguments are of the slice's
-  scalar types after the default argument promotions (C17 6.5.2.2p7;
+  scalar types after the default argument promotions, not function
+  pointers until fn-ptr F3b (C17 6.5.2.2p7;
   `defaultArgPromotion` between integer types is in `checkConv`);
   the byte swap (of its operand's type, `checkBuiltinTy`) and bit-count builtins, `__builtin_unreachable`,
   `__builtin_trap`, and the overflow-checking builtins
@@ -274,8 +277,9 @@ inductive Ty where
   | void
   /-- A function type, as a pointer's target only (fn-ptr F3a): a
   prototyped, non-variadic function type (C17 6.7.6.3) returning `ret`
-  (`void` for none) and taking `params`, each, as the result, an integer
-  type or a pointer, at any depth, to an integer type or `void`
+  (`Ty.void` for a `void` result) and taking `params` (`.nil` for
+  `(void)`), each, as a non-`void` result, an integer type or a pointer,
+  at any depth, to an integer type or `void`
   (`Ty.fnSigOk`: no structure, union or function at any depth). The slice has no objects,
   values or lvalues of a function type: `ptr (fn ..)` is a pointer to a
   function, whose value is the decay of a function designator
@@ -516,17 +520,22 @@ its signature gives: unprototyped (the functions entry's), variadic
 parameter or result outside `Ty.fnSigOk` (`sigTyWhy`), each such one
 named, so that each quoted type's own unblocker is found. -/
 def fnPtrTyMsg (what : String) (q : QualType) : String :=
+  -- A pointer to a function itself, or a type holding one (an array of
+  -- them, a pointer to one).
+  let direct := CType.isFnPtr q.ty
+  let kind := if direct then "a pointer to a function type" else "which holds a pointer to a function type"
+  let it := if direct then "it" else "the pointer it holds"
   let why := match CType.heldFun? q.ty with
     | some (.mk ret ps variadic prototyped) =>
       let sig := (sigTyWhy "result" ret).toList ++
         ps.zipIdx.filterMap fun (p, i) => sigTyWhy s!"parameter {i + 1}" p
       let sigS := if sig.isEmpty then "" else "; " ++ String.intercalate "; " sig
-      if !prototyped then "it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)" ++ sigS
-      else if variadic then "it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is fn-ptr's, after F3b)" ++ sigS
+      if !prototyped then s!"{it} points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)" ++ sigS
+      else if variadic then s!"{it} points to a variadic function type, outside the slice (a call through a pointer to a variadic function is fn-ptr's, after F3b)" ++ sigS
       else if sig.isEmpty then "outside the slice, though its function type is the slice's"
       else String.intercalate "; " sig
     | none => "outside the slice"
-  s!"{what} has type '{QualType.show q}', a pointer to a function type: {why}"
+  s!"{what} has type '{QualType.show q}', {kind}: {why}"
 
 /-- Check that `q` is a slice type, for `what`; with `floats`, also a
 floating type (`QualType.flt?`). -/
@@ -1805,31 +1814,58 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
 
-/-- The most arguments a call passes: six in the integer argument
-registers and up to sixteen more on the stack, in the caller's 128-byte
-outgoing argument area (psABI §3.2.3; `Open.argWindow`, `Frame.outArea`).
-Only a call of a variadic function, which can pass more than its type's
-parameters (or only them, C17 6.5.2.2p7), passes more than six: it is
-bounded by this here (`checkVaArgs`, `Typed.callArity`), as a total
-count, though with the floats flag a floating fixed parameter would go
-in a vector register. `Bounds` bounds the parameters of the unit's
-definitions, of the declarations it uses and of its calls' function
-types by six (`Bounds.maxParams`). -/
+/-- The most INTEGER-class arguments a call passes: six in the integer
+argument registers and up to sixteen more on the stack, in the caller's
+128-byte outgoing argument area (psABI §3.2.3; `Open.argWindow`,
+`Frame.outArea`). A call of a variadic function, which can pass more
+than its type's parameters (or only them, C17 6.5.2.2p7), is bounded by
+this here (`checkVaArgs`, `Typed.callArity`). Arguments are counted per
+register class (`intCount`, `sseCount`): a floating one (with the floats
+flag) goes in a vector register, at most `maxSseArgs` of them. `Bounds`
+bounds the parameters of the unit's definitions, of the declarations it
+uses and of its calls' function types by the same counts
+(`Bounds.maxParams`, `maxSseArgs`), so a fixed-arity call passes at most
+these many too. -/
 def maxCallArgs : Nat := 22
+
+/-- The most SSE-class (`float`, `double`) arguments a call passes, or
+parameters a function has: eight, all in `%xmm0`-`%xmm7` (psABI
+§3.2.3); none goes on the stack, which the slice does not compile. -/
+def maxSseArgs : Nat := 8
+
+/-- A parameter or argument type of class SSE (psABI §3.2.3): `float`
+or `double` (`QualType.flt?`); every other type of the slice is of
+class INTEGER. -/
+def sseTy (q : QualType) : Bool := (QualType.flt? q).isSome
+
+/-- The number of types of `ts` counted against the INTEGER limit: those
+not of class SSE (`sseTy`). Every such type the slice admits is of class
+INTEGER; a type outside the slice (a `_Complex` one, say, which the ABI
+may pass in SSE registers) is counted here too, and has its own type
+refusal, so the class the count diagnostics name holds of every
+argument and parameter that passes the intake. -/
+def intCount (ts : List QualType) : Nat := (ts.filter (!sseTy ·)).length
+
+/-- The number of types of class SSE in `ts` (`sseTy`). -/
+def sseCount (ts : List QualType) : Nat := (ts.filter sseTy).length
 
 /-- The trailing arguments of a call through a variadic function type
 `fty` (those past its named parameters, `Slice.callType`): each has a
 scalar type of the slice after the default argument promotions (C17
-6.5.2.2p7), not a floating type, whatever `floats` says (`%al` stays
-zero before a call, `Frame.alZero`), and not a structure or union
-(`C.VarAggs`), nor one holding a pointer to a function (`checkSigTy`:
-fn-ptr F3b's, as for parameters); and the call passes at most
-`maxCallArgs` arguments in all. -/
+6.5.2.2p7), not a floating type, whatever `floats` says, and not a
+structure or union (`C.VarAggs`), nor one holding a pointer to a
+function (`checkSigTy`: fn-ptr F3b's, as for parameters); and the call
+passes, at the types of `callType`, at most `maxCallArgs` arguments of
+class INTEGER and `maxSseArgs` of class SSE (its named floating ones,
+with the floats flag). -/
 def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
   if fty.variadic then
-    (if args.size ≤ maxCallArgs then ok else
+    (if intCount (callType fty args).params ≤ maxCallArgs then ok else
       reject "slice.call" loc
-        s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}") ++
+        s!"a call of the variadic function '{name}' passes {intCount (callType fty args).params} arguments of class INTEGER; the slice passes at most {maxCallArgs}") ++
+    (if sseCount (callType fty args).params ≤ maxSseArgs then ok else
+      reject "slice.call" loc
+        s!"a call of the variadic function '{name}' passes {sseCount (callType fty args).params} arguments of class SSE; the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
       (fun acc a => acc ++ checkSigTy loc s!"a variadic argument of '{name}'" a.ty) ok
   else ok
@@ -1849,8 +1885,8 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
   -- A call through a pointer to a function (fn-ptr F3a, C17 6.5.2.2p1):
   -- `fp(x)`, `ops[i](a, b)`, `(*fp)(x)`. Its type is the pointee's, which
   -- is prototyped and not variadic (`Ty.fn`), with at most `maxCallArgs`
-  -- (22) parameters; `Bounds` caps every call's type at six
-  -- (`Bounds.maxParams`), so it binds, and this message starts at 23.
+  -- (22) parameters; `Bounds` caps every call's type at the same 22
+  -- INTEGER parameters (`Bounds.maxParams`), and refuses 23 too.
   | _ =>
     match QualType.slice? fn.ty with
     | some (.ptr (.fn _ _)) => checkFunType loc "the called function" fty floats ++

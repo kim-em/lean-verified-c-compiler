@@ -245,6 +245,15 @@ def checkPath (path : String) (units : List CompiledUnit) (foreign : List Foreig
     | .error e => ("", [s!"independent disassembler: {e}"])
   return err ++ (checkFile b lst units foreign envRet start iface protos).map toString
 
+/-- Is the image `b` a dynamically linked non-PIE executable (`ET_EXEC`
+with a dynamic section)? Its C units' addresses of a function none of
+them defines are refused (`FnAddr.linkNoPieRefusal`). An image that does
+not parse is not: the check refuses it. -/
+def dynamicNonPie (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC && !f.dynamic.isEmpty
+  | .error _ => false
+
 /-- The bytes of the driver's startup code (`Driver.startupAsm`) after
 its `call main` (`e8` and a 32-bit displacement): `movl %eax, %edi`,
 `movl $231, %eax` (`exit_group`), `syscall`, `hlt`. -/
@@ -522,19 +531,30 @@ by this `lean-cc` (`version`): the frozen replay of `lean-cc
 the image check does not need; the note it would carry is compared with
 the image's instead. A C source's record is refused: a source unit's
 note is replayed from its source (`CUnit.compileRecorded`), not from a
-record. -/
-def sidecarOf (version file text : String) : Except String Sidecar := do
-  let (j, input) ← AstRecord.producerOf text
-  unless input == "frozen-ast" do
-    throw "a C source's AST record, not a frozen unit's (--ast-record= takes the records of lean-cc --compile-frozen)"
-  let r ← AstRecord.checkParsed j input none "" version none
-  let some (note, ob, prof) := r.frozen | throw "no frozen replay"
-  let name := note.root ++ "/" ++ note.path
-  let cm := CUnit.codeModelOf note.pie 0
-  let replay : ImageCert.Replay :=
-    { name := name, tag := note.tag, codeModel := cm, doc := r.unitDoc, unit := r.unit, profile := prof,
-      optLevel := note.level }
-  return { file := file, note := note, ob := ob, replay := replay }
+record. With the result, the unit's name and recompiled object,
+whenever the replay compiled the unit, accepted or not
+(`AstRecord.replayFrozen`): the driver reports that compilation either
+way (`--time-report`, `recordOutcomes`). -/
+def replaySidecar (version file text : String) :
+    Option (String × VerifiedCC.Backend.X64.Obj) × Except String Sidecar :=
+  match AstRecord.producerOf text with
+  | .error e => (none, .error e)
+  | .ok (j, input) =>
+    if input != "frozen-ast" then
+      (none, .error "a C source's AST record, not a frozen unit's (--ast-record= takes the records of lean-cc --compile-frozen)")
+    else
+      let (compiled, res) := AstRecord.replayFrozen j input version
+      (compiled.map fun (note, ob) => (note.root ++ "/" ++ note.path, ob), do
+        let r ← res
+        let some (note, ob, prof, _) := r.frozen | throw "no frozen replay"
+        let replay : ImageCert.Replay :=
+          { name := note.root ++ "/" ++ note.path, tag := note.tag, codeModel := CUnit.codeModelOf note.pie 0,
+            doc := r.unitDoc, unit := r.unit, profile := prof, optLevel := note.level }
+        return { file := file, note := note, ob := ob, replay := replay })
+
+/-- `replaySidecar`'s result. -/
+def sidecarOf (version file text : String) : Except String Sidecar :=
+  (replaySidecar version file text).2
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
   match VerifiedCC.Target.ImageUnits.registry.lookup n with
@@ -946,6 +966,14 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
     -- (#447).
     if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
       return ← fail "lean-cc: --check-image: the given units (--unit, --c-unit) have no code or data, so nothing would be compared with a model"
+    -- In a dynamically linked non-PIE executable, the C units' addresses
+    -- of a function none of them defines (`FnAddr.linkNoPieRefusal`).
+    if !loaderOnly then
+      let b ← match imageBytes with
+        | some b => pure b
+        | none => IO.FS.readBinFile path
+      if dynamicNonPie b then
+        if let some e := FnAddr.linkNoPieRefusal (srcs.toList.map (·.1)) then return ← fail e
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)

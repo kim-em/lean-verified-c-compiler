@@ -150,7 +150,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let p := ik.unit
     -- In a PIC compile, the address of a function with external linkage
     -- is refused (`Driver.FnAddr`, docs/design/CODE-MODELS.md §10).
-    if let some e := FnAddr.picRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) p then die e
+    if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) (CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic) p then die e
     -- The profile with the edition of the dialect the unit was elaborated
     -- under (`Options.cProfile`), whatever `settings` says of it.
     let profile := { settings.profile with std := o.cProfile.std }
@@ -159,6 +159,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
     match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden settings.optLevel p) with
     | .ok (obj, asm) =>
+      recordOutcomes ref i.path false obj
       -- A hidden library or reserved name is refused (issue #245).
       if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
       let r := (← CUnit.recordOf i.path o settings.optLevel tag asm).encode
@@ -708,7 +709,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroPrefixMaps o.codegen.prefixMaps)) with
       | .ok p =>
         -- The PIC refusal, as at the compile (`Driver.FnAddr`).
-        if let some e := FnAddr.picRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) p then
+        if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) (CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic) p then
           IO.eprintln e; failed := failed + 1
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
@@ -1026,7 +1027,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         if extra.any frozenNote then
           for f in o.frozenRecords do
             let text ← try IO.FS.readFile f catch e => die s!"lean-cc: -fvcc-frozen-record={f}: {e}"
-            match ← timed ref s!"replay:{f}" (IO.lazyPure fun _ => CheckImage.sidecarOf versionString f text) with
+            let (ob, res) ← timed ref s!"replay:{f}" (IO.lazyPure fun _ => CheckImage.replaySidecar versionString f text)
+            -- Its counts, whether or not the replay is accepted (a pass ran).
+            if let some (name, ob) := ob then recordOutcomes ref name true ob
+            match res with
             | .ok sc =>
               if let some p := sidecars.find? (·.note == sc.note) then
                 die s!"lean-cc: -fvcc-frozen-record={f}: the AST record of the frozen unit {sc.replay.name} is given twice (also {p.file})"
@@ -1047,7 +1051,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           let d ← match UnitRecord.decode r with
             | .ok d => pure d
             | .error e => die s!"lean-cc: {out}: {e}"
-          match ← timed ref s!"replay:{d.path}" (CUnit.compileRecorded mkTempDir d) with
+          -- Its counts, whether or not the image's object is its (a pass
+          -- ran), recorded as soon as it compiled (`onCompiled`).
+          match ← timed ref s!"replay:{d.path}" (CUnit.compileRecorded mkTempDir d (recordOutcomes ref d.path true)) with
           | .error e => die s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
           | .ok (p, obj, same) =>
             -- A unit that recompiles to other assembly than its object's
@@ -1067,6 +1073,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           for u in us do
             unless CUnit.codeModelOf u.pie u.pic == .pic do
               die s!"lean-cc: {out}: -shared: the unit '{u.path}' was not compiled as PIC (-fpic or -fPIC); a shared object's units must all be"
+        -- In a dynamically linked non-PIE executable, the units'
+        -- addresses of a function none of them defines
+        -- (`FnAddr.linkNoPieRefusal`): those compiled as PIEs, which their
+        -- compile did not refuse.
+        if !o.shared && CheckImage.dynamicNonPie (← IO.FS.readBinFile path) then
+          if let some e := FnAddr.linkNoPieRefusal (us.map (·.prog)) then die e
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided
         -- before any way out of the check (PR 61's third review).

@@ -206,7 +206,7 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     obtain ⟨fn, hfd, rfl⟩ := findDirect_back P h1
     rw [habi] at h3
     exact ⟨_, _, Step.callBad hfd h3, .wrong⟩
-  | @callExt _ f args ret _ _ _ _ h0 h1 =>
+  | @callExt _ f args ret _ _ _ _ _ h0 h1 =>
     rw [call_args hpos hrg]
     rw [hs.unit, findDirect_unit, Option.map_eq_none_iff] at h1
     refine ⟨0, _, Step.callExt h0 h1, ?_⟩
@@ -236,7 +236,7 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     obtain ⟨fn, hfd, rfl⟩ := findDef_back P h1
     rw [habi] at h3
     exact ⟨_, _, Step.callIndBad h0 hfd h3, .wrong⟩
-  | @callIndExt _ g args ret _ _ _ _ sym h0 h1 h2 h3 =>
+  | @callIndExt _ g args ret _ _ _ _ sym _ h0 h1 h2 h3 =>
     rw [callInd_args hpos hrg]
     rw [symAt_unit, callInd_target hpos hrg] at h0
     rw [findDef_unit, Option.map_eq_none_iff] at h1
