@@ -30,7 +30,10 @@ at each symbol's address, its object's startup bytes
   - an address word `&x + off`, whose 8 bytes are those of the address of
     the label `refLabel` gives `x`. That label is the one of the symbol
     the C semantics resolves `x` to (`refLabel_addr`: `refInternal`
-    decides linkage as `C.declLinkage` does, `refInternal_eq`). The
+    decides linkage as `C.declLinkage` does, `refInternal_eq`; a string
+    literal's symbol `.str.N`, which `C.Linked.resolve` takes to the
+    literal's object, is the unit's internal object of the literal,
+    `refInternal_lit`, labelled `tag..str.N`). The
     offset is within the block, one past the end included, because the
     initialisers are defined (`C.InitAddrsOK`). The label has an
     address because the loaded word is the directive's bytes
@@ -502,71 +505,15 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
     · show fn.name = _
       rw [func_name hffn, hfs, hr _ hfl]
 
-omit [Profiles ps] in
-/-- `Linked.strBlock u sym = none` when unit `u` has no literal named
-`sym`. -/
-theorem strBlock_none {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) {T : Target} {pf : Nat → C.Profile}
-    {sym : String} (hnl : ∀ d ∈ P.strings.toList, d.symbol ≠ sym) :
-    (⟨T, ps, pf⟩ : C.Linked).strBlock u sym = none := by
-  have hn : (⟨T, ps, pf⟩ : C.Linked).strs.findIdx? (fun x => x.1 == u && x.2.symbol == sym) = none := by
-    rw [List.findIdx?_eq_none_iff]
-    intro x hx
-    obtain ⟨P', hP', hd⟩ := Proof.Lower.strs_mem hx
-    cases h1 : x.1 == u
-    · rfl
-    · rw [beq_iff_eq.1 h1] at hP'
-      have hP'' : P' = P := by
-        have : (⟨T, ps, pf⟩ : C.Linked).units[u]? = ps[u]? := rfl
-        rw [this, hP] at hP'; cases hP'; rfl
-      subst hP''
-      simp only [Bool.true_and]
-      exact beq_false_of_ne (hnl _ hd)
-  simp [C.Linked.strBlock, hn]
-
-/-- A name `Names` checks (`NameOk`, no `.`) is no string literal's
-symbol (`.str.N`, `Slice.litName`). -/
-theorem lit_ne_of_nameOk {P : Ast.Program} {U : Lc.Unit} (hPU : lower P = .ok U) {sym : String}
-    (hn : Proof.Emit.NameOk sym) : ∀ d ∈ P.strings.toList, d.symbol ≠ sym := by
-  intro d hd e
-  obtain ⟨c, cs, hcs, -⟩ := Proof.Emit.litName_spec (Proof.Emit.litName_of_stringsOk
-    (Proof.Lower.lower_strings hPU) hd)
-  rw [e] at hcs
-  exact hn.2.2.2.2 (by rw [hcs]; exact List.mem_cons_self)
-
-/-- A block-scope static's name (`StaticName`, `name.N`) is no string
-literal's symbol (`.str.N`): it starts with a character other than
-`.`, or, with an empty `name`, continues with a digit, not `s`. -/
-theorem lit_ne_of_staticName {P : Ast.Program} {U : Lc.Unit} (hPU : lower P = .ok U) {sym : String}
-    (hn : Proof.Emit.StaticName sym) : ∀ d ∈ P.strings.toList, d.symbol ≠ sym := by
-  intro d hd e
-  obtain ⟨c, cs, hcs, -⟩ := Proof.Emit.litName_spec (Proof.Emit.litName_of_stringsOk
-    (Proof.Lower.lower_strings hPU) hd)
-  rw [e] at hcs
-  obtain ⟨n, ds, hs, hdot, -, -, hne, hdig⟩ := hn
-  rw [hs] at hcs
-  cases n with
-  | cons x xs =>
-    simp only [List.cons_append, List.cons.injEq] at hcs
-    exact hdot (hcs.1 ▸ List.mem_cons_self)
-  | nil =>
-    cases ds with
-    | nil => exact hne rfl
-    | cons y ys =>
-      simp only [List.nil_append, List.cons.injEq] at hcs
-      have := hdig y List.mem_cons_self
-      rw [hcs.2.1] at this
-      revert this; decide
-
-/-- A name an initialiser of a lowered unit takes the address of is no
-string literal's symbol. -/
-theorem lit_ne_of_addr {P : Ast.Program} {U : Lc.Unit} (hPU : lower P = .ok U) {y : Lc.Global}
-    (hy : y ∈ U.globals) {items : Array DataItem} (hyi : y.init = some items) {sym : String} {off : Int}
-    (hm : DataItem.addr sym off ∈ items.toList) : ∀ d ∈ P.strings.toList, d.symbol ≠ sym := by
-  obtain ⟨-, -, hn, -, hu'⟩ := Proof.Emit.src_of_lower hPU
-  have hy' : y ∈ (selectWith Rules.opt (middle U)).globals := by rw [(select_linearise U).1]; exact hy
-  rcases Proof.Emit.dataNames_of hn (Proof.Lower.lower_strings hPU) hu' y hy' _ hyi sym off hm with h | ⟨-, h⟩
-  · exact lit_ne_of_nameOk hPU h
-  · exact lit_ne_of_staticName hPU h
+/-- **A string literal of a lowered unit, as an initialiser's name,
+resolves to the unit's internal object of the literal** (`refInternal`). -/
+theorem refInternal_lit {P : Ast.Program} {U : Lc.Unit} (hU : lower P = .ok U) {d : StringData}
+    (hd : d ∈ P.strings.toList) : refInternal (prepare (selectWith opt (middle U))) d.symbol = true := by
+  obtain ⟨y, hf, hi⟩ := Proof.Emit.lit_find (Proof.Lower.lower_strings hU) (lower_ok hU).2.2 hd
+  unfold refInternal
+  simp only [prepare]
+  rw [(select_linearise U).1, hf]
+  exact hi
 
 /-- **The address an initialiser's name resolves to**: the block the C
 semantics resolves `sym` to in unit `u` is at the address of the label
@@ -575,23 +522,52 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
     (he : (os.zip ((Select.selUnits O (lcs.map middle)).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
     (hlen : os.length = ((Select.selUnits O (lcs.map middle)).map prepare).length)
     {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lcs[u]? = some U) (hPU : lower P = .ok U)
-    (ht : Frontend.Typed P) (hwf : (srcL ps).WF) {sym : String} (hnl : ∀ d ∈ P.strings.toList, d.symbol ≠ sym)
+    (ht : Frontend.Typed P) (hwf : (srcL ps).WF) {sym : String}
     (hused : (C.usedSyms P).contains sym = true) {b : Nat} (hb : (srcL ps).resolve u sym = some b) :
-    ∃ s, (srcL ps).syms[b]? = some s ∧
+    ∃ s, (srcL ps).statics[b]? = some s ∧
       (Emit.layout L objs st).symAddr s = Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u) (middle U))) sym) := by
   unfold C.Linked.resolve at hb
   rw [hP] at hb
-  -- No string literal resolves: none of the unit's has the name (`hnl`).
-  obtain ⟨l, hl, hb⟩ : ∃ l, C.declLinkage P sym = some l ∧ (srcL ps).blockOf (C.symOf u sym l) = some b := by
-    cases hl : C.declLinkage P sym with
-    | some l => simp only [hl] at hb; exact ⟨l, rfl, hb⟩
-    | none => simp [hl, strBlock_none hP hnl] at hb
+  cases hl : C.declLinkage P sym with
+  | none =>
+    -- A string literal of the unit (`Linked.strBlock`): its object is the
+    -- unit's internal global of the literal, `Lower.strGlobal`.
+    simp only [hl] at hb
+    unfold C.Linked.strBlock at hb
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.1 hb
+    obtain ⟨hilt, hix, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hi
+    simp only [Bool.and_eq_true, beq_iff_eq] at hix
+    obtain ⟨hxu, hxs⟩ := hix
+    obtain ⟨P', hP', hd⟩ := Proof.Lower.strs_mem (List.getElem_mem hilt)
+    rw [hxu] at hP'
+    have hPP : P' = P := by
+      have : (srcL ps).units[u]? = ps[u]? := rfl
+      rw [this, hP] at hP'; cases hP'; rfl
+    subst hPP
+    refine ⟨⟨some u, sym⟩, ?_, ?_⟩
+    · unfold C.Linked.statics
+      rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, List.getElem?_map,
+        List.getElem?_eq_getElem hilt]
+      simp [hxu, hxs]
+    · have hri := refInternal_lit (opt := O u) hPU hd
+      rw [hxs] at hri
+      obtain ⟨gs, -, hgs⟩ := unit_globals (lower_ok hPU).2.2
+      have hy : Lower.strGlobal Target.x86_64_linux ((srcL ps).strs[i]).2 ∈ U.globals := by
+        rw [hgs]; exact List.mem_append_right _ (List.mem_map.2 ⟨_, hd, rfl⟩)
+      obtain ⟨items, hyi⟩ := Option.isSome_iff_exists.1
+        (Proof.Lower.strGlobal_init Target.x86_64_linux ((srcL ps).strs[i]).2)
+      have h := Proof.Emit.ourObj_symAddr (L := L) (st := st) he hlen (ms_get_of hU) hy hyi
+      rw [Proof.Lower.strGlobal_name, hxs] at h
+      simp only [refLabel, hri]
+      exact h
+  | some l =>
+  simp only [hl] at hb
   unfold C.Linked.blockOf at hb
   split at hb
   · rename_i hs
     cases hb
-    refine ⟨C.symOf u sym l, by
-      rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hs), List.getElem_idxOf], ?_⟩
+    refine ⟨C.symOf u sym l, Proof.Lower.statics_getElem?_syms (by
+      rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hs), List.getElem_idxOf]), ?_⟩
     have hri := refInternal_eq (opt := O u) hP hPU ht hwf hused hl hs
     have hlab : refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u) (middle U))) sym =
         symLabel (Proof.Emit.optsOf os u) (Lower.refOf sym l) := by
@@ -847,11 +823,10 @@ theorem dataImagePiece : DataImagePiece := by
           obtain ⟨b'', blk'', hres', hblk, h0, hle⟩ := hok s hsm (u, g) hdm ini hgi sy off hm
           rw [hres] at hres'; cases hres'
           have hused := used_of_addr hg hst hgi hm
-          have hnl := lit_ne_of_addr hPU hy hyi (by rw [hgi]; simpa using hm)
-          obtain ⟨s'', hs'', hfl⟩ := refLabel_addr he hlen hPu hU hPU ht hwf hnl hused hres
+          obtain ⟨s'', hs'', hfl⟩ := refLabel_addr he hlen hPu hU hPU ht hwf hused hres
           obtain ⟨S', hS'⟩ := Option.isSome_iff_exists.1 (hsome sy off (by rw [hgi]; simpa using hm))
           refine ⟨h0, blk'', S', hblk, ?_, by omega, hS'⟩
-          rw [Bridge.startTa_eq (s := s'') (by unfold Bridge.symAt; rw [hsyms]; exact Proof.Lower.statics_getElem?_syms hs''),
+          rw [Bridge.startTa_eq (s := s'') (by unfold Bridge.symAt; rw [hsyms]; exact hs''),
             hfl, hS']
       obtain ⟨tl, htl, hrel⟩ := items_rel (Bridge.startTa (lcs.map middle) (Emit.layout L objs st)) m₀ _ hcl haddr
       have hgb : Proof.Emit.globalBytes (Proof.Emit.symNat L) (Proof.Emit.optsOf (units.map (·.1)) u)

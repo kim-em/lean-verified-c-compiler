@@ -615,6 +615,40 @@ theorem align_of (hs : Slice.InSlice p) (hb : Bounds p) (ht : Typed p)
       rw [List.map_congr_left (fun d _ => itemLen_size d)]
       omega
 
+/-- The first of a lowered unit's objects named as one of its string
+literals is internal: no object of the source has the literal's symbol,
+and every literal's object is internal. -/
+theorem lit_find (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q)
+    {d : StringData} (hd : d ∈ p.strings.toList) :
+    ∃ y, q.globals.find? (·.name.name == d.symbol) = some y ∧ y.name.internal = true := by
+  cases hf : q.globals.find? (·.name.name == d.symbol) with
+  | some y =>
+    refine ⟨y, rfl, ?_⟩
+    have hy := List.mem_of_find?_eq_some hf
+    have he := List.find?_some hf
+    rcases global_of_mem hu hy with ⟨g, hg, -, hgy⟩ | ⟨d', -, rfl⟩
+    · rw [(global_ok hgy).1] at he
+      exact absurd (beq_iff_eq.1 (by simpa [Lower.refOf] using he))
+        (Proof.Lower.str_ne_global hS hd hg)
+    · rfl
+  | none =>
+    obtain ⟨gs, -, hgs⟩ := unit_globals hu
+    have hy : Lower.strGlobal Target.x86_64_linux d ∈ q.globals := by
+      rw [hgs]; exact List.mem_append_right _ (List.mem_map.2 ⟨d, hd, rfl⟩)
+    exact absurd (by rw [Proof.Lower.strGlobal_name]; exact beq_self_eq_true _)
+      (List.find?_eq_none.1 hf _ hy)
+
+/-- A string literal of a unit whose literals are `stringsOk` resolves, as
+an initialiser's name, to the unit's internal object of the literal
+(`refInternal`). -/
+theorem refInternal_lit (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q)
+    {d : StringData} (hd : d ∈ p.strings.toList) :
+    refInternal (selectWith opt (middle q)) d.symbol = true := by
+  obtain ⟨y, hf, hi⟩ := lit_find hS hu hd
+  unfold refInternal
+  rw [(select_linearise q).1, hf]
+  exact hi
+
 /-- **A reference to a block-scope static object resolves internal**
 (`refInternal`): every global of the unit with its name is its lowering,
 of no linkage, since no other object and no literal has its symbol. -/
@@ -648,8 +682,7 @@ theorem refInternal_static (hn : Names p) (hS : Slice.stringsOk p = true)
 /-- **`NamesOk'.dataNames`.** -/
 theorem dataNames_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     ∀ g ∈ (selectWith opt (middle q)).globals, ∀ items, g.init = some items → ∀ s off,
-      DataItem.addr s off ∈ items.toList →
-        NameOk s ∨ (refInternal (selectWith opt (middle q)) s = true ∧ StaticName s) := by
+      DataItem.addr s off ∈ items.toList → RefOk ⟨s, refInternal (selectWith opt (middle q)) s⟩ := by
   intro y hy items hi s off hs
   rcases mglobal_src hu hy hi with ⟨g, hg, hk, -, hd, hit⟩ | ⟨d, -, -, rfl⟩
   rotate_left
@@ -660,16 +693,32 @@ theorem dataNames_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.
   | some i =>
     rw [hgi] at hs
     simp only [Option.map_some, Option.getD_some] at hs
-    have hd' : (g.status == .declaration) = false := by revert hd; cases g.status <;> decide
-    have hm : (s, g.loc) ∈ Names.names p := by
-      refine List.mem_append_left _ (List.mem_flatMap.2 ⟨g, mem_keptGlobals hg hk, List.mem_cons_of_mem _ ?_⟩)
-      refine List.mem_map.2 ⟨s, ?_, rfl⟩
-      unfold Names.initSyms
-      rw [hd', hgi]
-      exact List.mem_filterMap.2 ⟨_, hs, rfl⟩
-    rcases symOk_cases ((names_sound hn).1 _ hm) with h | ⟨g1, hg1, hb, rfl⟩
-    · exact .inl h
-    · exact .inr ⟨refInternal_static hn hS hu hg1 hb, (blockStatic_spec hb).2.2⟩
+    cases hl : Names.isLit p s
+    · have hd' : (g.status == .declaration) = false := by revert hd; cases g.status <;> decide
+      have hm : (s, g.loc) ∈ Names.names p := by
+        refine List.mem_append_left _ (List.mem_flatMap.2 ⟨g, mem_keptGlobals hg hk, List.mem_cons_of_mem _ ?_⟩)
+        refine List.mem_map.2 ⟨s, List.mem_filter.2 ⟨?_, by simp [hl]⟩, rfl⟩
+        unfold Names.initSyms
+        rw [hd', hgi]
+        exact List.mem_filterMap.2 ⟨_, hs, rfl⟩
+      rcases symOk_cases ((names_sound hn).1 _ hm) with h | ⟨g1, hg1, hb, rfl⟩
+      · exact .inl h
+      · exact .inr (.inr ⟨refInternal_static hn hS hu hg1 hb, (blockStatic_spec hb).2.2⟩)
+    · obtain ⟨j, hj, he⟩ : ∃ (j : Nat) (hj : j < p.strings.size), p.strings[j].symbol = s := by
+        simpa [Names.isLit] using hl
+      have hd := Array.getElem_mem_toList (xs := p.strings) hj
+      subst he
+      exact .inr (.inl ⟨refInternal_lit hS hu hd, litName_spec (litName_of_stringsOk hS hd)⟩)
+
+/-- A literal's name (`LitName`, `.str.N`) is not the reserved name. -/
+theorem litName_not_reserved {s : String} (h : LitName s) : s ∉ VerifiedAsm.Check.reservedNames := by
+  obtain ⟨c, cs, hcs, -⟩ := h
+  intro hm
+  simp only [VerifiedAsm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at hm
+  subst hm
+  have h2 : "_GLOBAL_OFFSET_TABLE_".toList.head? = some '_' := by decide
+  rw [hcs] at h2
+  cases h2
 
 /-- A block-scope static's name (`StaticName`) has a `.`, so it is not
 reserved. -/
@@ -686,8 +735,9 @@ theorem dataRefs_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.u
     ∀ g ∈ (selectWith opt (middle q)).globals, ∀ items, g.init = some items → ∀ s off,
       DataItem.addr s off ∈ items.toList → s ∉ VerifiedAsm.Check.reservedNames :=
   fun g hg items hi s off hs => by
-    rcases dataNames_of hn hS hu g hg items hi s off hs with h | ⟨-, h⟩
+    rcases dataNames_of hn hS hu g hg items hi s off hs with h | ⟨-, h⟩ | ⟨-, h⟩
     · exact h.2.1
+    · exact litName_not_reserved h
     · exact staticName_not_reserved h
 
 /-! #### References -/
