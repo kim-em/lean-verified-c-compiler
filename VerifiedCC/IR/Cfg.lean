@@ -92,6 +92,13 @@ structure Func where
   blocks : List (Label × Block)
   deriving Repr
 
+/-- The parameters at the ABI boundary: their types, marked as the
+signature marks pointers to functions (`Sig.fnParams`), which a call in
+reads its arguments at. -/
+def Func.abiParams (f : Func) : List AbiTy := abiTys (f.params.map (·.2)) f.sig.fnParams
+
+@[simp] theorem Func.abiParams_ty (f : Func) : f.abiParams.map (·.ty) = f.params.map (·.2) := abiTys_ty _ _
+
 structure Unit where
   target : String
   /-- Every symbol the unit declares or defines, in the C semantics'

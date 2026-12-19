@@ -11,11 +11,12 @@ import VerifiedCCSpec.Sem.Behaviour
 /-!
 # The semantics of `Mx`
 
-`Mx.lts P FL` (docs/design/COMPILER-ARCH.md, *Instruction selection*):
+`Mx.lts P FL O` (docs/design/COMPILER-ARCH.md, *Instruction selection*):
 an open semantics of a list of `Mx` units over flat memory, with the C
 semantics' events (`C.Event`) and the environment as the rest of the
-process. It is the target of selection's simulation (against the flat
-`Cfg` semantics) and the source of emission's (against the X64 lifting).
+process. With today's share of the stack, `O := EnvStack.below FL`, it
+is the target of selection's simulation (against the flat `Cfg`
+semantics) and the source of emission's (against the X64 lifting).
 
 **State.** Memory is flat (`Bridge.Flat.FMem`: the mapped bytes, as
 Kraken's data memory, shared with the flat `Cfg` semantics). An activation of a function
@@ -59,8 +60,11 @@ are dead, its spill slots and return address are the code generator's).
 **The environment** behaves as in the flat `Cfg` semantics
 (`IR/Cfg/Flat.lean`), with the same definitions (`Bridge.Flat.Scribble`,
 `FlatLayout.Private`, `Bridge.Flat.EnvOps`, `Bridge.Flat.heapAfter`):
-while it has control it may use (clobber) the free stack below the stack
-pointer and change, map or unmap the bytes private to it (outside the
+while it has control it may use (clobber) the free stack, the bytes its
+share of the stack lets it change unlisted (`EnvStack`, a parameter of
+the semantics: today the bytes below the wait state's bound,
+`EnvStack.below`; what they may overlap is the instance's), and change,
+map or unmap the bytes private to it (outside the
 stack, the units' symbols and its live allocations, which the state
 records: `Act.heap`, the heap of a wait state; as `Target.Open`), its
 operations (`C.EnvOp`) read and
@@ -145,9 +149,9 @@ def Act.reserved (a : Act) (x : Nat) : Bool :=
 /-- A suspended activation. -/
 inductive Frame where
   /-- At an internal call: the result goes to `ret`, then `rest` and `term`. -/
-  | internal (a : Act) (ret : Option (Bits × Option VReg)) (rest : List Instr) (term : Term)
+  | internal (a : Act) (ret : Option (Bits × Bool × Option VReg)) (rest : List Instr) (term : Term)
   /-- At an external call. -/
-  | pending (a : Act) (ret : Option (Bits × Option VReg)) (rest : List Instr) (term : Term)
+  | pending (a : Act) (ret : Option (Bits × Bool × Option VReg)) (rest : List Instr) (term : Term)
 
 /-- The reserved bytes of the suspended activations: each frame's own
 bytes, and a pending external call's alignment pad
@@ -158,16 +162,62 @@ def stkReserved : List Frame → Nat → Bool
   | .pending a _ _ _ :: stk, x =>
       a.reserved x || (decide (frameBase a.sp ≤ x) && decide (x < a.sp)) || stkReserved stk x
 
+/-- The highest stack pointer today's share of the stack
+(`EnvStack.below`) lets the environment call in with: at a pending
+external call, the aligned stack pointer of the call; otherwise its
+own. -/
+def envTop : List Frame → Nat → Nat
+  | .pending .. :: _, sp => frameBase sp
+  | _, sp => sp
+
+/-- **The stack nobody owns**, a parameter of the semantics: the part of
+the stack that the environment may use while it has control, at a wait
+state with call stack `stk`, bound `sp` and live allocations `h`.
+`free stk sp h` holds the bytes it may change unlisted (`EnvResp` reads
+it with the allocations before its operations, then with those after
+them; `EnvRespBad`, which has only the first unlisted change, with those
+before), which a snapshot leaves unconstrained (`SnapAt`, with the
+returning activation's allocations); `top stk sp h` the stack tops it may
+call in with (`EnvSP`, which adds the alignment and the room above the
+guard), which `Step.callIn` and `Step.callInFault` read with the
+allocations after the call in's operations. The live allocations are an
+argument so that an instance can leave out the stack buffers the
+environment announces; any disjointness from reserved bytes or
+allocations is the instance's (`EnvStack.below`, today's, has none of
+its own). -/
+structure EnvStack where
+  free : List Frame → Nat → Heap → Nat → Prop
+  top : List Frame → Nat → Heap → Nat → Prop
+
+/-- Today's share of the stack: the fixed free stack `[FL.stackLo, sp)`
+below the bound, calls in at or below `envTop`. -/
+def EnvStack.below (FL : FlatLayout) : EnvStack where
+  free _ sp _ := Flat.below FL.stackLo sp
+  top stk sp _ sp' := sp' ≤ envTop stk sp
+
+@[simp] theorem EnvStack.below_free {FL : FlatLayout} {stk : List Frame} {sp : Nat} {h : Heap} {x : Nat} :
+    (EnvStack.below FL).free stk sp h x ↔ FL.stackLo ≤ x ∧ x < sp := Iff.rfl
+
+@[simp] theorem EnvStack.below_top {FL : FlatLayout} {stk : List Frame} {sp : Nat} {h : Heap} {sp' : Nat} :
+    (EnvStack.below FL).top stk sp h sp' ↔ sp' ≤ envTop stk sp := Iff.rfl
+
+instance {FL : FlatLayout} {stk : List Frame} {sp : Nat} {h : Heap} {x : Nat} :
+    Decidable ((EnvStack.below FL).free stk sp h x) := inferInstanceAs (Decidable (Flat.below _ _ _))
+
+instance {FL : FlatLayout} {stk : List Frame} {sp : Nat} {h : Heap} {sp' : Nat} :
+    Decidable ((EnvStack.below FL).top stk sp h sp') := inferInstanceAs (Decidable (_ ≤ _))
+
 /-- **The snapshot at a return to the environment** (`C.Event.retOut`,
 as `Cfg.SnapAt`): `s` holds the memory `m` the environment resumes with
-at every byte that is neither in the free stack `[FL.stackLo, sp)` nor
-a reserved byte of the suspended frames `stk` (an alignment pad
-included); an unreserved byte at `sp` itself must agree. Those are the
-bytes where emission keeps `Mx`'s memory (the byte equality of
-`Proof.Emit.WaitAgree`). The free stack and the reserved bytes are
-unconstrained. -/
-def SnapAt (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (s : C.Snapshot) : Prop :=
-  ∀ x, stkReserved stk x = false → ¬ (FL.stackLo ≤ x ∧ x < sp) → s x = m x
+(at a wait state with bound `sp` and live allocations `h`) at every byte
+that is neither in the free stack (`O.free stk sp h`; today
+`[FL.stackLo, sp)`) nor a reserved byte of the suspended frames `stk`
+(an alignment pad included); under `EnvStack.below`, an unreserved byte
+at `sp` itself must agree. Those are the bytes where emission keeps
+`Mx`'s memory (the byte equality of `Proof.Emit.WaitAgree`). The free
+stack and the reserved bytes are unconstrained. -/
+def SnapAt (O : EnvStack) (stk : List Frame) (sp : Nat) (h : Heap) (m : FMem) (s : C.Snapshot) : Prop :=
+  ∀ x, stkReserved stk x = false → ¬ O.free stk sp h x → s x = m x
 
 inductive State where
   /-- Running `code` then `term` in activation `a`. -/
@@ -242,77 +292,91 @@ shifts, modulo 32 otherwise (Intel SDM, SAL/SAR/SHL/SHR). -/
 def shiftMask (w : Bits) (c : BitVec 64) : Nat :=
   (c.setWidth 8).toNat % (if w = .b64 then 64 else 32)
 
-/-- The arguments of a call as ABI values. -/
-def abiArgs (ρ : Regs) (args : List Arg) : List C.AbiVal :=
-  args.map fun x => .mk x.w.n (low x.w (ρ x.reg))
+/-- The ABI value of `w` bits `x` of class SSE (`flt`, a floating value)
+or INTEGER. -/
+def abiOf (flt : Bool) (w : Bits) (x : BitVec w.n) : C.AbiVal := if flt then .sse w.n x else .mk w.n x
 
-/-- ABI values fit parameters: same number, same widths. -/
-def argsFit : List (Bits × VReg) → List C.AbiVal → Bool
-  | [], [] => true
-  | (w, _) :: ps, .mk n _ :: vs => n == w.n && argsFit ps vs
-  | _, _ => false
+/-- The arguments of a call as ABI values, each of its class. -/
+def abiArgs (ρ : Regs) (args : List Arg) : List C.AbiVal :=
+  args.map fun x => abiOf x.flt x.w (low x.w (ρ x.reg))
+
+/-- ABI values fit parameters of classes `fl` (`Func.pflt`): same number,
+same widths, same classes. -/
+def argsFit : List (Bits × VReg) → List Bool → List C.AbiVal → Bool
+  | [], [], [] => true
+  | (w, _) :: ps, false :: fl, .mk n _ :: vs => n == w.n && argsFit ps fl vs
+  | (w, _) :: ps, true :: fl, .sse n _ :: vs => n == w.n && argsFit ps fl vs
+  | _, _, _ => false
 
 /-- Registers holding ABI values in their low bits (the bits above are
-any bits). -/
+any bits), of either class. -/
 def ArgsIn : List (Bits × VReg) → List C.AbiVal → Regs → Prop
   | [], [], _ => True
   | (w, r) :: ps, .mk n x :: vs, ρ => ∃ h : n = w.n, low w (ρ r) = h ▸ x ∧ ArgsIn ps vs ρ
+  | (w, r) :: ps, .sse n x :: vs, ρ => ∃ h : n = w.n, low w (ρ r) = h ▸ x ∧ ArgsIn ps vs ρ
   | _, _, _ => False
 
-/-- A result in register `r` at width `w`, when `v` is a value of that
-width; otherwise (no value, or another width: an internal callee that
-returns nothing or a narrower value) any value. -/
-def ResultIn (ρ ρ' : Regs) : Option (Bits × Option VReg) → Option C.AbiVal → Prop
-  | some (w, some r), v => ∃ y, ρ' = ρ.set r y ∧ ∀ x : BitVec w.n, v = some (.mk w.n x) → low w y = x
+/-- A result in register `r` at width `w` and class `fl`, when `v` is a
+value of that width and class (`abiOf`); otherwise (no value, or
+another shape: an internal callee that returns nothing or a narrower
+value) any value. -/
+def ResultIn (ρ ρ' : Regs) : Option (Bits × Bool × Option VReg) → Option C.AbiVal → Prop
+  | some (w, fl, some r), v => ∃ y, ρ' = ρ.set r y ∧ ∀ x : BitVec w.n, v = some (abiOf fl w x) → low w y = x
   | _, _ => ρ' = ρ
 
 /-- **The shape rule for a return** (as `Cfg.RetFits`): the result of an
-external call has the call's result width (`none` for `void`), whether
-or not it is used. Any other response is no response at all, neither a
-step nor a violation (`EnvWrong`); Mx has no SSE or aggregate values. -/
-def resultFits : Option (Bits × Option VReg) → Option C.AbiVal → Bool
+external call has the call's result width and class (`none` for
+`void`), whether or not it is used. Any other response is no response
+at all, neither a step nor a violation (`EnvWrong`); Mx has no
+aggregate values. -/
+def resultFits : Option (Bits × Bool × Option VReg) → Option C.AbiVal → Bool
   | none, none => true
-  | some (w, _), some (.mk n _) => n == w.n
+  | some (w, false, _), some (.mk n _) => n == w.n
+  | some (w, true, _), some (.sse n _) => n == w.n
   | _, _ => false
 
+/-- The shape of a value of width `w` and class `fl` (`true`: SSE). -/
+def shapeOf (fl : Bool) (w : Bits) : C.AbiShape := if fl then .sse w.n else .int w.n
+
 /-- **The shape rule for a call in's arguments** (as `Cfg.ArgsFit`): one
-INTEGER value per parameter, of its width. -/
-def ArgsShape (ps : List (Bits × VReg)) (args : List C.AbiVal) : Prop :=
-  ps.map (fun p => C.AbiShape.int p.1.n) = args.map C.AbiVal.shape
+value per parameter, of its width and class (`fl`, `Func.pflt`). The
+class list has one entry per parameter for a function of `Func.Ok` (both
+come from its signature); for lists of other lengths `zipWith` keeps the
+shorter. -/
+def ArgsShape (ps : List (Bits × VReg)) (fl : List Bool) (args : List C.AbiVal) : Prop :=
+  List.zipWith (fun p f => shapeOf f p.1) ps fl = args.map C.AbiVal.shape
 
 /-- Arguments that fit (`argsFit`) have the parameters' shapes. -/
-theorem argsShape_of_argsFit : ∀ {ps : List (Bits × VReg)} {args : List C.AbiVal},
-    argsFit ps args = true → ArgsShape ps args
-  | [], [], _ => rfl
-  | (w, _) :: ps, v :: vs, h => by
-    cases v with
-    | mk n x =>
-      simp only [argsFit, Bool.and_eq_true, beq_iff_eq] at h
-      obtain ⟨rfl, h⟩ := h
-      have := argsShape_of_argsFit h
-      simp only [ArgsShape, List.map_cons, List.cons.injEq] at this ⊢
-      exact ⟨rfl, this⟩
-    | _ => simp [argsFit] at h
-  | [], _ :: _, h | _ :: _, [], h => by simp [argsFit] at h
-
-/-- The highest stack pointer the environment may call in with: at a
-pending external call, the aligned stack pointer of the call; otherwise
-its own. -/
-def envTop : List Frame → Nat → Nat
-  | .pending .. :: _, sp => frameBase sp
-  | _, sp => sp
+theorem argsShape_of_argsFit : ∀ {ps : List (Bits × VReg)} {fl : List Bool} {args : List C.AbiVal},
+    argsFit ps fl args = true → ArgsShape ps fl args
+  | [], [], [], _ => rfl
+  | (w, _) :: ps, f :: fl, v :: vs, h => by
+    have key : ∀ (b : Bool), f = b → shapeOf f w = v.shape ∧ argsFit ps fl vs = true := by
+      intro b hb
+      subst hb
+      cases f <;> cases v <;> simp only [argsFit, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h <;>
+        first | exact absurd h id | (obtain ⟨rfl, h⟩ := h; exact ⟨rfl, h⟩)
+    obtain ⟨h1, h2⟩ := key f rfl
+    have := argsShape_of_argsFit h2
+    simp only [ArgsShape, List.zipWith_cons_cons, List.map_cons, List.cons.injEq] at this ⊢
+    exact ⟨h1, this⟩
+  | [], [], _ :: _, h | [], _ :: _, _, h | _ :: _, [], _, h | _ :: _, _ :: _, [], h => by
+    simp [argsFit] at h
 
 /-- The stack pointers the environment may call in with: 16-byte
-aligned, above the guard with room for a return address, at or below
-`envTop` (as `Cfg.EnvSP`). -/
-def EnvSP (FL : FlatLayout) (stk : List Frame) (sp sp' : Nat) : Prop :=
-  sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ sp' ≤ envTop stk sp
+aligned, above the guard with room for a return address, and where the
+environment's share of the stack `O` puts a call in's stack top (at a
+wait state with call stack `stk` and bound `sp`, with `h` the live
+allocations after the call in's operations; today at or below `envTop`,
+as `Cfg.EnvSP`). -/
+def EnvSP (FL : FlatLayout) (O : EnvStack) (stk : List Frame) (sp : Nat) (h : Heap) (sp' : Nat) : Prop :=
+  sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ O.top stk sp h sp'
 
 /-! ### Instructions -/
 
 section Semantics
 
-variable (P : List Unit) (FL : FlatLayout)
+variable (P : List Unit) (FL : FlatLayout) (O : EnvStack)
 
 /-- The bytes of the read-only globals the units define. -/
 def readOnly (x : Nat) : Bool :=
@@ -482,16 +546,18 @@ def findDirect (u : Nat) (f : SymRef) : Option (Nat × Func) := findDef P (Cfg.s
 
 /-- An external call of `name` with arguments `args` and result `ret`
 fits every declaration of `name` with external linkage in the units: the
-arguments have the widths of its parameters (for a variadic declaration,
-they start with them: `Lc.DeclSigOK`), and a result taken has the
-width of its result (`Lc.ExtSigOK` of the call's signature, after
-selection; a call whose result is discarded may call a non-`void`
-function). -/
-def declFits (name : String) (args : List Arg) (ret : Option (Bits × Option VReg)) : Bool :=
+arguments have the widths and classes of its parameters (for a variadic
+declaration, they start with them: `Lc.DeclSigOK`), and the call's
+result has the width and class of its result (`Lc.ExtSigOK` of the
+call's signature, after selection). A call's result records the
+signature's result type whether its value is taken or discarded: a
+discarded `double` result is `some (.b64, true, none)`, and `ret = none`
+is a `void` result, which fits only a `void` declaration. -/
+def declFits (name : String) (args : List Arg) (ret : Option (Bits × Bool × Option VReg)) : Bool :=
   P.all fun u => u.decls.all fun d => d.name != { name, internal := false } ||
-    ((if d.variadic then (d.sig.params.map (fun t => (width t).n)).isPrefixOf (args.map (·.w.n))
-      else d.sig.params.map (fun t => (width t).n) == args.map (·.w.n)) &&
-      d.sig.ret.map (fun t => (width t).n) == ret.map (·.1.n))
+    ((if d.variadic then (d.sig.params.map (fun t => ((width t).n, t.isFlt))).isPrefixOf (args.map fun a => (a.w.n, a.flt))
+      else d.sig.params.map (fun t => ((width t).n, t.isFlt)) == args.map fun a => (a.w.n, a.flt)) &&
+      d.sig.ret.map (fun t => ((width t).n, t.isFlt)) == ret.map fun r => (r.1.n, r.2.1))
 
 /-- The function symbol at address `x`, for an indirect call. -/
 def symAt (x : Nat) : Option C.Sym :=
@@ -510,17 +576,17 @@ def enter (u : Nat) (fn : Func) (fr : FrameLayout) (B outSP : Nat) (ρ : Regs) (
 
 /-- The environment's operations at a wait state (call stack `stk`, stack
 pointer `sp`, live allocations `h`): its unlisted changes to the free
-stack and its private bytes, its operations, and its unlisted changes
-again, private as the operations left its allocations (as
-`Cfg.EnvResp`). The units' memory is not protected from allocation here
-(`O` is empty). -/
+stack (`O.free`) and its private bytes, its operations, and its unlisted
+changes again, to the free stack and private bytes as the operations
+left its allocations (as `Cfg.EnvResp`). The units' memory is not
+protected from allocation here (`EnvOps`'s owned bytes are none). -/
 def EnvResp (stk : List Frame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) (m' : FMem) : Prop :=
-  ∃ m₁ m₂, Scribble (FL.Private (symsOf P) h) FL.stackLo sp m m₁ ∧
+  ∃ m₁ m₂, Scribble (FL.Private (symsOf P) h) (O.free stk sp h) m m₁ ∧
     EnvOps (fun x => stkReserved stk x = true) (fun _ => False) (fun x => readOnly P FL x = true) m₁ ops m₂ ∧
-    Scribble (FL.Private (symsOf P) (heapAfter h ops)) FL.stackLo sp m₂ m'
+    Scribble (FL.Private (symsOf P) (heapAfter h ops)) (O.free stk sp (heapAfter h ops)) m₂ m'
 
 def EnvRespBad (stk : List Frame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) : Prop :=
-  ∃ m₁, Scribble (FL.Private (symsOf P) h) FL.stackLo sp m m₁ ∧
+  ∃ m₁, Scribble (FL.Private (symsOf P) h) (O.free stk sp h) m m₁ ∧
     EnvBadOps (fun x => stkReserved stk x = true) (fun _ => False) (fun x => readOnly P FL x = true) m₁ ops
 
 /-- The shape rule for a call in (as `Cfg.FCallInShape`): where the
@@ -528,7 +594,7 @@ units define no function, any arguments; at a function, its parameters'
 shapes. -/
 def CallInShape (fa : Nat) (args : List C.AbiVal) : Prop :=
   findByAddr P FL fa = none ∨
-    ∃ u fn, findByAddr P FL fa = some (u, fn) ∧ ArgsShape fn.params args
+    ∃ u fn, findByAddr P FL fa = some (u, fn) ∧ ArgsShape fn.params fn.pflt args
 
 /-- The environment broke its contract with event `ev`, at a wait state
 with call stack `stk`, memory `m` and stack pointer `sp`: a return to a
@@ -539,13 +605,13 @@ of the parameters' shapes are not their values (an `unread` one), or operations 
 address where the units define no function, after permitted operations (as `Cfg.EnvWrong`); or an `exit` or `abort` whose operations are impermissible. A response without the shapes of the pending call's result or the callee's parameters is none (`resultFits`, `CallInShape`). -/
 def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet v ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ resultFits r v = true ∧
-      EnvRespBad P FL stk sp m h ops
+      EnvRespBad P FL O stk sp m h ops
   | .callIn fa args ops => CallInShape P FL fa args ∧ (
-      EnvRespBad P FL stk sp m h ops ∨ (∃ m', EnvResp P FL stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨
-        ∃ u fn m', findByAddr P FL fa = some (u, fn) ∧ EnvResp P FL stk sp m h ops m' ∧
-          argsFit fn.params args = false)
-  | .exit _ ops | .abort ops => EnvRespBad P FL stk sp m h ops
-  | .envStep ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ EnvRespBad P FL stk sp m h ops
+      EnvRespBad P FL O stk sp m h ops ∨ (∃ m', EnvResp P FL O stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨
+        ∃ u fn m', findByAddr P FL fa = some (u, fn) ∧ EnvResp P FL O stk sp m h ops m' ∧
+          argsFit fn.params fn.pflt args = false)
+  | .exit _ ops | .abort ops => EnvRespBad P FL O stk sp m h ops
+  | .envStep ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ EnvRespBad P FL O stk sp m h ops
   | _ => False
 
 /-- The step relation. -/
@@ -560,18 +626,18 @@ inductive Step : State → Option C.Event → State → Prop
   other registers anything. -/
   | callInt {a f args ret is t stk m u fn fr b ρ} :
       findDirect P a.unit f = some (u, fn) → FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
+      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
       fn.block fn.entry = some b → ArgsIn fn.params (abiArgs a.regs args) ρ →
       Step (.run a (.call f args ret :: is) t stk m) none
         (.run (enter u fn fr (frameBase a.sp) 0 ρ a.heap) b.body b.term (.internal a ret is t :: stk) m)
   /-- The callee's frame would reach the guard: its probe faults. -/
   | callFault {a f args ret is t stk m u fn fr} :
       findDirect P a.unit f = some (u, fn) → FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
+      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
       Step (.run a (.call f args ret :: is) t stk m) none .fault
   /-- A call with arguments of other widths than the callee's parameters. -/
   | callBad {a f args ret is t stk m u fn} :
-      findDirect P a.unit f = some (u, fn) → argsFit fn.params (abiArgs a.regs args) = false →
+      findDirect P a.unit f = some (u, fn) → argsFit fn.params fn.pflt (abiArgs a.regs args) = false →
       Step (.run a (.call f args ret :: is) t stk m) none .wrong
   /-- A call to a function no unit defines: an external call. -/
   | callExt {a f args ret is t stk m} : f.internal = false → findDirect P a.unit f = none →
@@ -581,18 +647,18 @@ inductive Step : State → Option C.Event → State → Prop
   | callIndInt {a g args ret is t stk m sym u fn fr b ρ} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
       FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
+      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
       fn.block fn.entry = some b → ArgsIn fn.params (abiArgs a.regs args) ρ →
       Step (.run a (.callInd g args ret :: is) t stk m) none
         (.run (enter u fn fr (frameBase a.sp) 0 ρ a.heap) b.body b.term (.internal a ret is t :: stk) m)
   | callIndFault {a g args ret is t stk m sym u fn fr} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
       FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
+      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
       Step (.run a (.callInd g args ret :: is) t stk m) none .fault
   | callIndBad {a g args ret is t stk m sym u fn} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
-      argsFit fn.params (abiArgs a.regs args) = false →
+      argsFit fn.params fn.pflt (abiArgs a.regs args) = false →
       Step (.run a (.callInd g args ret :: is) t stk m) none .wrong
   /-- An indirect call to an external function: a function symbol with
   external linkage that no unit defines. -/
@@ -623,14 +689,14 @@ inductive Step : State → Option C.Event → State → Prop
   /-- Return into the caller of the units; the frame holds anything
   afterwards. -/
   | retInt {a v stk m c ret is t m' ρ} : FrameMem a.sp a.base m m' →
-      ResultIn c.regs ρ ret (v.map fun (w, r) => .mk w.n (low w (a.regs r))) →
+      ResultIn c.regs ρ ret (v.map fun (w, r) => abiOf a.fn.rflt w (low w (a.regs r))) →
       Step (.run a [] (.ret v) (.internal c ret is t :: stk) m) none
         (.run { c with regs := ρ, heap := a.heap } is t stk m')
   /-- Return to the environment, with the value of the register, if
   any, ... -/
   | retOut {a v stk m m' s} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
-      (v = none → a.fn.sig.ret = none) → FrameMem a.sp a.base m m' → SnapAt FL stk a.outSP m' s →
-      Step (.run a [] (.ret v) stk m) (some (.retOut (v.map fun (w, r) => .mk w.n (low w (a.regs r))) s))
+      (v = none → a.fn.sig.ret = none) → FrameMem a.sp a.base m m' → SnapAt O stk a.outSP a.heap m' s →
+      Step (.run a [] (.ret v) stk m) (some (.retOut (v.map fun (w, r) => abiOf a.fn.rflt w (low w (a.regs r))) s))
         (.wait stk m' a.outSP a.heap)
   /-- ... or, for a `ret none` of a non-`void` function (it reached the
   end of its body, or ran `return;`), with bits of the function's type
@@ -639,37 +705,37 @@ inductive Step : State → Option C.Event → State → Prop
   violates the constraint of 6.8.6.4p1). Into a caller of the units (`retInt`), the
   destination register likewise receives any bits. -/
   | retOutMissing {a t y stk m m' s} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
-      a.fn.sig.ret = some t → FrameMem a.sp a.base m m' → SnapAt FL stk a.outSP m' s →
-      Step (.run a [] (.ret none) stk m) (some (.retOut (some (.mk (width t).n y)) s)) (.wait stk m' a.outSP a.heap)
+      a.fn.sig.ret = some t → FrameMem a.sp a.base m m' → SnapAt O stk a.outSP a.heap m' s →
+      Step (.run a [] (.ret none) stk m) (some (.retOut (some (abiOf t.isFlt (width t) y)) s)) (.wait stk m' a.outSP a.heap)
   /-- A trap (`Cfg.FStep.trap`). -/
   | trap {a stk m} : Step (.run a [] .trap stk m) none .trapped
   -- The environment.
   /-- The pending external call returns, after the environment's use of
   the free stack and its operations. -/
   | extRet {a ret is t stk m sp h v ops m' ρ} : resultFits ret v = true →
-      EnvResp P FL (.pending a ret is t :: stk) sp m h ops m' → ResultIn a.regs ρ ret v →
+      EnvResp P FL O (.pending a ret is t :: stk) sp m h ops m' → ResultIn a.regs ρ ret v →
       Step (.wait (.pending a ret is t :: stk) m sp h) (some (.extRet v ops))
         (.run { a with regs := ρ, heap := heapAfter h ops } is t stk m')
   /-- The environment calls a function of the units, with a 16-byte
   aligned stack pointer `sp'` of its choice, above the guard with room for
-  a return address, at or below `envTop`. -/
+  a return address, where `O` lets it call in (`EnvSP`). -/
   | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
-      EnvResp P FL stk sp m h ops m' →
-      findByAddr P FL f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      EnvSP FL stk sp sp' → FL.stackLo + fr.size ≤ sp' →
+      EnvResp P FL O stk sp m h ops m' →
+      findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
+      EnvSP FL O stk sp (heapAfter h ops) sp' → FL.stackLo + fr.size ≤ sp' →
       fn.block fn.entry = some b → ArgsIn fn.params args ρ →
       Step (.wait stk m sp h) (some (.callIn f args ops))
         (.run (enter u fn fr sp' sp ρ (heapAfter h ops)) b.body b.term stk m')
   /-- A call in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h f args ops m' u fn fr sp'} :
-      EnvResp P FL stk sp m h ops m' →
-      findByAddr P FL f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      EnvSP FL stk sp sp' → sp' < FL.stackLo + fr.size →
+      EnvResp P FL O stk sp m h ops m' →
+      findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
+      EnvSP FL O stk sp (heapAfter h ops) sp' → sp' < FL.stackLo + fr.size →
       Step (.wait stk m sp h) (some (.callIn f args ops)) .fault
   /-- The environment terminates the process, after its operations. -/
-  | exit {stk m sp h s ops m'} : EnvResp P FL stk sp m h ops m' →
+  | exit {stk m sp h s ops m'} : EnvResp P FL O stk sp m h ops m' →
       Step (.wait stk m sp h) (some (.exit s ops)) .halted
-  | abort {stk m sp h ops m'} : EnvResp P FL stk sp m h ops m' →
+  | abort {stk m sp h ops m'} : EnvResp P FL O stk sp m h ops m' →
       Step (.wait stk m sp h) (some (.abort ops)) .halted
   /-- During an external call the environment may compute silently (for
   ever: no contract is checked here, as in the flat semantics). -/
@@ -677,16 +743,17 @@ inductive Step : State → Option C.Event → State → Prop
       Step (.wait (.pending a ret is t :: stk) m sp h) none (.wait (.pending a ret is t :: stk) m sp h)
   /-- During an external call the environment makes operations and keeps
   control; the call stays pending (as `Cfg.FStep.envStep`). -/
-  | envStep {a ret is t stk m sp h ops m'} : EnvResp P FL (.pending a ret is t :: stk) sp m h ops m' →
+  | envStep {a ret is t stk m sp h ops m'} : EnvResp P FL O (.pending a ret is t :: stk) sp m h ops m' →
       Step (.wait (.pending a ret is t :: stk) m sp h) (some (.envStep ops))
         (.wait (.pending a ret is t :: stk) m' sp (heapAfter h ops))
-  | envBad {stk m sp h ev} : EnvWrong P FL stk m sp h ev → Step (.wait stk m sp h) (some ev) .envWrong
+  | envBad {stk m sp h ev} : EnvWrong P FL O stk m sp h ev → Step (.wait stk m sp h) (some ev) .envWrong
 
 end Semantics
 
-/-- The semantics of the linked `Mx` units `P` under the flat layout `FL`. -/
-def lts (P : List Unit) (FL : FlatLayout) : LTS State C.Event where
-  step := Step P FL
+/-- The semantics of the linked `Mx` units `P` under the flat layout `FL`,
+with the environment's share of the stack `O` (today `EnvStack.below FL`). -/
+def lts (P : List Unit) (FL : FlatLayout) (O : EnvStack) : LTS State C.Event where
+  step := Step P FL O
   final := fun | .wait [] _ _ _ => True | .halted => True | _ => False
   ub := fun | .wrong => True | _ => False
   fault := fun | .fault => True | _ => False

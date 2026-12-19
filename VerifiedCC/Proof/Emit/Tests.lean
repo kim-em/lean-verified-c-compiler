@@ -64,7 +64,7 @@ def sumto : Mx.Func where
           term := .jmp { target := 1, args := [v 1, v 2] } }),
     (1, { params := [v 3, v 4], body := [],
           term := .br .b32 .l (v 3) (.reg (v 0)) { target := 2, args := [] } { target := 3, args := [v 4] } }),
-    (2, { params := [], body := [.call { name := "twice", internal := true } [⟨.b32, true, v 3⟩] (some (.b32, v 5)),
+    (2, { params := [], body := [.call { name := "twice", internal := true } [⟨.b32, true, v 3, false⟩] (some (.b32, false, v 5)),
             .alu .add .b32 (v 6) (v 4) (.reg (v 5)), .alu .add .b32 (v 7) (v 3) (.imm 1)],
           term := .jmp { target := 1, args := [v 7, v 6] } }),
     (3, { params := [v 8], body := [.store .b32 { base := .slot 0 } (.reg (v 8)),
@@ -85,10 +85,10 @@ def opsBody : List Mx.Instr :=
    .movx .sign .b8 (v 8) (.reg (v 0)),
    .neg .b16 (v 9) (v 0), .not .b64 (v 10) (v 0),
    .lea (v 11) { base := .reg (v 0), index := some (v 1, .s8), disp := 5000000000 },
-   .call { name := "ext_check" } [⟨.b64, true, v 2⟩, ⟨.b64, true, v 3⟩, ⟨.b64, true, v 4⟩, ⟨.b64, true, v 5⟩, ⟨.b64, true, v 6⟩, ⟨.b64, true, v 7⟩] none,
-   .call { name := "ext_check" } [⟨.b64, true, v 8⟩, ⟨.b64, true, v 9⟩, ⟨.b64, true, v 10⟩, ⟨.b64, true, v 11⟩, ⟨.b64, true, v 0⟩, ⟨.b64, true, v 1⟩]
+   .call { name := "ext_check" } [⟨.b64, true, v 2, false⟩, ⟨.b64, true, v 3, false⟩, ⟨.b64, true, v 4, false⟩, ⟨.b64, true, v 5, false⟩, ⟨.b64, true, v 6, false⟩, ⟨.b64, true, v 7, false⟩] none,
+   .call { name := "ext_check" } [⟨.b64, true, v 8, false⟩, ⟨.b64, true, v 9, false⟩, ⟨.b64, true, v 10, false⟩, ⟨.b64, true, v 11, false⟩, ⟨.b64, true, v 0, false⟩, ⟨.b64, true, v 1, false⟩]
      none,
-   .call { name := "ext_small" } [⟨.b8, true, v 0⟩, ⟨.b16, false, v 0⟩, ⟨.b16, true, v 0⟩, ⟨.b8, false, v 0⟩] none]
+   .call { name := "ext_small" } [⟨.b8, true, v 0, false⟩, ⟨.b16, false, v 0, false⟩, ⟨.b16, true, v 0, false⟩, ⟨.b8, false, v 0, false⟩] none]
 
 def ops : Mx.Func where
   name := { name := "ops" }
@@ -226,7 +226,7 @@ def unit2 (fname : String) : Mx.Unit where
 -- An indirect call through a parameter (lane D's `callInd`): the program
 -- checks and every instruction encodes.
 def indBlock : Mx.Block :=
-  { params := [], body := [.callInd (v 0) [⟨.b64, true, v 1⟩, ⟨.b32, true, v 1⟩] (some (.b16, v 2))], term := .ret none }
+  { params := [], body := [.callInd (v 0) [⟨.b64, true, v 1, false⟩, ⟨.b32, true, v 1, false⟩] (some (.b16, false, v 2))], term := .ret none }
 
 def unit3 : Mx.Unit where
   target := "x86_64-linux"
@@ -414,27 +414,42 @@ theorem global_align_cases :
       unitChecks { alignUnit with globals := [{ name := { name := "x" }, size := 12, align := 12, readOnly := false, init := some #[] }] } [] = false := by
   decide +kernel
 
-/-! Every call passes at most six arguments and every declaration has at
-most six parameters (`callArgsOk`, lane E6): seven are refused, directly
-or indirectly, although the asm library's checker accepts the program. -/
-def argsN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b32, true, v 0⟩
+/-! Every call passes at most 22 arguments (`callArgsOk`, `maxArgs`: six
+in registers, sixteen on the stack) and every declaration has at most
+six parameters (`unitChecks`'s declaration check; lane E6): 23
+arguments, or a declaration of seven parameters, are refused, directly
+or indirectly, although the asm library's checker accepts the
+program. -/
+def argsN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b32, true, v 0, false⟩
 def declN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
   { name := { name := "ext7" }, sig := { params := List.replicate n .cint, ret := none }, variadic := false }
+def vdeclN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl := { declN n with variadic := true }
 
 #guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) spillAll).toOption.isSome
-#guard (emitUnit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 7]) spillAll).asm.check.isEmpty
+#guard (emitUnit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 23) none] [vdeclN 1]) spillAll).asm.check.isEmpty
 #guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 6]) spillAll).toOption.isNone
-#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 7) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 9) none] [vdeclN 1]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 22) none] [vdeclN 1]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 23) none] [vdeclN 1]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 23) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) none]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 6) none]) spillAll).toOption.isSome
+-- at the new count bound, the SSE guards still refuse: an SSE argument
+-- (the last, on the stack), and an SSE result, used or discarded
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 21 ++ [⟨.b64, true, v 0, true⟩]) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, some (v 0)))]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, none))]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, false, none))]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [] [declN 7]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [] [declN 6]) spillAll).toOption.isSome
 
-/-- Seven arguments to a call, direct or indirect, or a declaration of
-seven parameters fail emission's checks; six pass (named, for the
-mutation check). -/
+/-- 23 arguments to a call, direct or indirect, or a declaration of
+seven parameters fail emission's checks; 22 pass, as do six. -/
 theorem seven_args_unchecked :
-    unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 6]) [] = false ∧
-      unitChecks (badUnit .b32 [.callInd (v 0) (argsN 7) none]) [] = false ∧
+    unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 23) none] [vdeclN 1]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 22) none] [vdeclN 1]) [] = true ∧
+      unitChecks (badUnit .b32 [.callInd (v 0) (argsN 23) none]) [] = false ∧
+      unitChecks (badUnit .b32 [.callInd (v 0) (argsN 22) none]) [] = true ∧
       unitChecks (badUnit .b32 [.callInd (v 0) (argsN 6) none]) [] = true ∧
       unitChecks (badUnit .b32 [] [declN 7]) [] = false ∧
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) [] = true := by
@@ -447,11 +462,11 @@ result width; a non-variadic `int vext(int)` takes exactly its one. -/
 def vaDecl (variadic : Bool) : VerifiedCC.IR.Lc.FuncDecl :=
   { name := { name := "vext" }, sig := { params := [.cint], ret := some .cint }, variadic }
 theorem variadic_call_declared :
-    let ok := fun (args : List Mx.Arg) (ret : Option (VerifiedCC.IR.Bits × Option Mx.VReg)) (va : Bool) =>
+    let ok := fun (args : List Mx.Arg) (ret : Option (VerifiedCC.IR.Bits × Bool × Option Mx.VReg)) (va : Bool) =>
       unitChecks (badUnit .b32 [.call { name := "vext" } args ret] [vaDecl va]) []
-    (ok (argsN 3) (some (.b32, some (v 1))) true, ok (argsN 1) (some (.b32, some (v 1))) true,
-      ok [] (some (.b32, some (v 1))) true, ok [⟨.b64, true, v 0⟩, ⟨.b32, true, v 0⟩] (some (.b32, some (v 1))) true,
-      ok (argsN 3) (some (.b64, some (v 1))) true, ok (argsN 3) (some (.b32, some (v 1))) false) =
+    (ok (argsN 3) (some (.b32, false, some (v 1))) true, ok (argsN 1) (some (.b32, false, some (v 1))) true,
+      ok [] (some (.b32, false, some (v 1))) true, ok [⟨.b64, true, v 0, false⟩, ⟨.b32, true, v 0, false⟩] (some (.b32, false, some (v 1))) true,
+      ok (argsN 3) (some (.b64, false, some (v 1))) true, ok (argsN 3) (some (.b32, false, some (v 1))) false) =
     (true, true, false, false, false, false) := by
   decide +kernel
 
@@ -459,9 +474,9 @@ theorem variadic_call_declared :
 def vaDecl2 : VerifiedCC.IR.Lc.FuncDecl :=
   { name := { name := "vext2" }, sig := { params := [.cint, .int .b64 true], ret := some .cint }, variadic := true }
 theorem variadic_call_declared_two :
-    (unitChecks (badUnit .b32 [.call { name := "vext2" } [⟨.b32, true, v 0⟩, ⟨.b64, true, v 0⟩, ⟨.b32, true, v 0⟩]
-        (some (.b32, some (v 1)))] [vaDecl2]) [],
-      unitChecks (badUnit .b32 [.call { name := "vext2" } (argsN 3) (some (.b32, some (v 1)))] [vaDecl2]) []) =
+    (unitChecks (badUnit .b32 [.call { name := "vext2" } [⟨.b32, true, v 0, false⟩, ⟨.b64, true, v 0, false⟩, ⟨.b32, true, v 0, false⟩]
+        (some (.b32, false, some (v 1)))] [vaDecl2]) [],
+      unitChecks (badUnit .b32 [.call { name := "vext2" } (argsN 3) (some (.b32, false, some (v 1)))] [vaDecl2]) []) =
     (true, false) := by
   decide +kernel
 
@@ -485,6 +500,41 @@ theorem variadic_declSigOK :
       ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint, .cint], ret := some .cint } ∧
       VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint], ret := some .cint } := by
   unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
+
+/-- `Lc.DeclSigOK` compares a variadic declaration's marks of pointers to
+functions too (`Sig.fnParams`, `Sig.fnRet`): `FP pick(FP, ...)` agrees
+with a call that has its marks and trailing arguments, not with one of
+`int *pick(int *, ...)` (C17 6.7.6.3p15), at either the result or the
+named parameter. Only the named parameters' marks are compared, so a
+call that omits a trailing argument's (unmarked) agrees too, and so does
+one passing a pointer to a function through `...` (C17 6.5.2.2p7). -/
+theorem variadic_declSigOK_marks :
+    let d : VerifiedCC.IR.Lc.FuncDecl :=
+      { name := { name := "pick" }, variadic := true,
+        sig := { params := [.ptr], ret := some .ptr, fnParams := [true], fnRet := true } }
+    VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true, false], fnRet := true } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true, false], fnRet := false } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [false, false], fnRet := true } ∧
+      VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true], fnRet := true } ∧
+      VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, true], fnRet := true } := by
+  intro d; unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
+
+/-- The marks compare literally at the declaration's parameters: a
+declaration that omits them (`fnParams := []`, every parameter unmarked)
+agrees with a call that omits them, and with no call that marks its
+named parameter, nor with one that writes its `false` out. -/
+theorem variadic_declSigOK_omitted :
+    let d : VerifiedCC.IR.Lc.FuncDecl :=
+      { name := { name := "pick" }, variadic := true, sig := { params := [.ptr], ret := some .ptr } }
+    VerifiedCC.IR.Lc.DeclSigOK d { params := [.ptr, .cint], ret := some .ptr } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d { params := [.ptr], ret := some .ptr, fnParams := [true] } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d { params := [.ptr], ret := some .ptr, fnParams := [false] } := by
+  intro d; unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
 
 /-! `Emit.symName` (5fc22a0): a symbol of internal linkage has a name only
 if its unit defines the label `tag.name`; an internal object the unit
@@ -546,9 +596,9 @@ theorem undeclared_call_unchecked :
     unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 2) none] [declN 2]) [] = true ∧
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 2) none]) [] = false ∧
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 2) none] [declN 3]) [] = false ∧
-      unitChecks (badUnit .b32 [.call { name := "ext7" } [⟨.b64, true, v 0⟩] none] [declN 1]) [] = false ∧
-      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 1) (some (.b32, v 1))] [declN 1]) [] = false ∧
-      unitChecks (badUnit .b32 [.call { name := "r" } (argsN 1) (some (.b32, v 1))]) [] = true := by
+      unitChecks (badUnit .b32 [.call { name := "ext7" } [⟨.b64, true, v 0, false⟩] none] [declN 1]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 1) (some (.b32, false, v 1))] [declN 1]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "r" } (argsN 1) (some (.b32, false, v 1))]) [] = true := by
   decide
 
 /-! ## Registers shared across a call
@@ -587,7 +637,7 @@ def regsOuter : Mx.Func where
   params := [(.b64, v 0)]
   entry := 0
   blocks := [(0, { params := [], body := [.alu .add .b64 (v 1) (v 0) (.imm 1000),
-    .call { name := "regsInner" } [⟨.b64, true, v 0⟩] (some (.b64, v 2)),
+    .call { name := "regsInner" } [⟨.b64, true, v 0, false⟩] (some (.b64, false, v 2)),
     .alu .add .b64 (v 3) (v 1) (.reg (v 2))], term := .ret (some (.b64, v 3)) })]
 
 def regsSix : Mx.Func where
@@ -615,7 +665,7 @@ def regsViaCb : Mx.Func where
   params := [(.b64, v 0)]
   entry := 0
   blocks := [(0, { params := [], body := [.alu .add .b64 (v 1) (v 0) (.imm 1000),
-    .call { name := "regs_cb" } [⟨.b64, true, v 0⟩] (some (.b64, v 2)),
+    .call { name := "regs_cb" } [⟨.b64, true, v 0, false⟩] (some (.b64, false, v 2)),
     .alu .add .b64 (v 3) (v 1) (.reg (v 2))], term := .ret (some (.b64, v 3)) })]
 
 /-- `swap a b n` swaps `x` and `y` `n` times on its loop's back edge (a

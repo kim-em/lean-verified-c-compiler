@@ -437,7 +437,6 @@ root = "scripts/tracker/classics"
 srcs = ["times.c"]
 link = true
 run = true
-witness = "varargs-calls"
 
 [[program]]
 name = "fizzbuzz"
@@ -448,7 +447,6 @@ root = "scripts/tracker/classics"
 srcs = ["fizzbuzz.c"]
 link = true
 run = true
-witness = "strings"
 
 [[program]]
 name = "roman"
@@ -651,6 +649,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["lcg.c"]
+link = true
+run = true
+
+[[program]]
+name = "utoa"
+title = "Decimal conversion into a block-scope static buffer named str"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["utoa.c"]
 link = true
 run = true
 witness = "names"

@@ -174,19 +174,21 @@ under the context's assignment. -/
 def ectxOf (E : ECtx) (u fi : Nat) (f : Mx.Func) : SCtx := sctxOf (E.opts u) (E.fns u) fi f (E.al f)
 
 /-- The code of a call before its result's store (`callRet`): the
-argument moves, for an indirect call the target into `r10`, then
-`%al := 0` (`alZero`) and the `call`, in that order. Empty for other
-instructions. -/
+stack arguments and the argument moves, for an indirect call the target
+into `r10`, then `%al := 0` (`alZero`) and the `call`, in that order.
+Empty for other instructions. -/
 def callPre (c : SCtx) : Mx.Instr → Code
-  | .call f args _ => argMoves c.toFCtx args ++ [alZero, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)]
+  | .call f args _ =>
+      stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++
+        [alZero, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)]
   | .callInd g args _ =>
-      argMoves c.toFCtx args ++ c.ldV .r10 g ++ [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)]
+      stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ c.ldV .r10 g ++ [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)]
   | _ => []
 
-theorem instr_call (c : SCtx) (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Option Mx.VReg)) :
+theorem instr_call (c : SCtx) (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)) :
     c.instr (.call f args ret) = callPre c (.call f args ret) ++ callRet c.toFCtx (Mx.Instr.retReg ret) := rfl
 
-theorem instr_callInd (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Option Mx.VReg)) :
+theorem instr_callInd (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)) :
     c.instr (.callInd g args ret) = callPre c (.callInd g args ret) ++ callRet c.toFCtx (Mx.Instr.retReg ret) := rfl
 
 /-- **A placement of the emitted code** in the open image. -/
@@ -227,6 +229,15 @@ structure Placed (E : ECtx) : Prop where
     ∃ ad, E.I.base.addr (symLabel (E.opts u) g) = some ad ∧ ad.toBitVec = BitVec.ofNat 64 A
   /-- The assignment is valid for every function of the units. -/
   valid : AlValid E
+  /-- No function's signature has a floating type (`unitChecks`:
+  emission passes everything in the INTEGER registers until #692's
+  S2b2b). -/
+  intSig : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
+    f.pflt.all (!·) = true ∧ f.rflt = false
+  /-- No call passes an argument, or has a result, of class SSE
+  (`callArgsOk`, the same guard). -/
+  intCalls : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
+    ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true
 
 /-- The innermost call in of `ctl` returns to foreign code. -/
 def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=

@@ -239,10 +239,23 @@ def unitRefs (_o : Opts) (m : Mx.Unit) : List SymRef :=
   m.funcs.map (·.name) ++ m.globals.map (·.name) ++ m.decls.map (·.name)
 
 /-- The name of a string literal's object, `.str.N` with `N` decimal
-(`Frontend.Slice.litName`): no symbol of another kind ends its label
-with `.` and a digit. -/
+(`Frontend.Slice.litName`): its label `tag..str.N` is no other symbol's,
+since the part after its last `.` starts with a digit, as no plain
+name does, and the part before it ends in `..str`, as a block-scope
+static's (`StaticName`, `tag'.n`) does only for `n = str`, which is
+excluded. -/
 def LitName (s : String) : Prop :=
   ∃ c cs, s.toList = '.' :: 's' :: 't' :: 'r' :: '.' :: c :: cs ∧ ∀ x ∈ c :: cs, x.isDigit = true
+
+/-- The name of a block-scope static object, `name.N` (`Frontend.Names.blockStatic`):
+a part `n` of plain characters without `.`, other than `str`, then `.`
+and a decimal number. In its label `tag.n.N` the part after the last
+`.` is nonempty and decimal, as in a literal's, and it is apart from a
+literal's by the part before: a literal's is `tag..str`, and `tag'.n`
+is that only for `n = str`. -/
+def StaticName (s : String) : Prop :=
+  ∃ n ds, s.toList = n ++ '.' :: ds ∧ '.' ∉ n ∧ n ≠ ['s', 't', 'r'] ∧
+    (∀ x ∈ n, VerifiedAsm.Names.isPlainChar x = true) ∧ ds ≠ [] ∧ ∀ x ∈ ds, x.isDigit = true
 
 /-- **Names and sizes within the asm library's rules**, beyond `Mx.Ok`:
 
@@ -252,7 +265,9 @@ def LitName (s : String) : Prop :=
 * `plain`: every symbol name of the unit is plain, not reserved, does
   not start with `.L` or `__vcc_`, and has no `.` (C identifiers), or
   is an internal symbol's `.str.N` with `N` decimal (`LitName`, a
-  string literal's object, labelled `tag..str.N`);
+  string literal's object, labelled `tag..str.N`), or an internal
+  symbol's `name.N` (`StaticName`, a block-scope static object,
+  labelled `tag.name.N`);
 * `distinct`: the unit's symbols (functions, objects, declarations) have
   distinct labels, except that a declaration may repeat a definition;
 * `align`: every object the unit defines (with an initialiser) has an alignment that is a power of two of at most
@@ -271,7 +286,7 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
     ¬ o.unitTag.startsWith "__vcc_"
   plain : ∀ g ∈ unitRefs o m, (VerifiedAsm.Names.isPlain g.name = true ∧
     g.name ∉ VerifiedAsm.Check.reservedNames ∧ ¬ g.name.startsWith ".L" ∧ ¬ g.name.startsWith "__vcc_" ∧
-    '.' ∉ g.name.toList) ∨ (g.internal = true ∧ LitName g.name)
+    '.' ∉ g.name.toList) ∨ (g.internal = true ∧ LitName g.name) ∨ (g.internal = true ∧ StaticName g.name)
   distinct : ((m.funcs.map (·.name) ++ m.globals.map (·.name)).map (symLabel o)).Nodup
   align : ∀ g ∈ m.globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧ g.size < 2 ^ 63 ∧
     (items.toList.map DataItem.size).sum < 2 ^ 63

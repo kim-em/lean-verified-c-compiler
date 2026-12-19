@@ -24,8 +24,7 @@ the slots of the selected code coming from each rule's `RefsOk`
   state (see
   `ShapeExtra` and `FuncExtra` for the fields: among them distinct block
   parameters, declared slot references, distinct function names in the
-  unit, and each function's `FuncExtra`, whose `fltFree` gives
-  `FuncShape.sigNoFlt`).
+  unit, and each function's `FuncExtra`).
   `Select.ok_of_cfgOk` combines the two.
 
 Owner: lane D.
@@ -71,7 +70,6 @@ structure FuncShape (f : Cfg.Func) : Prop where
   slots : (f.slots.map (·.id)).Nodup
   paramSlots : ∀ p ∈ f.params, p.1 ∈ f.slots.map (·.id)
   slotRefs : ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)
-  sigNoFlt : sigFltFree f.sig = true
 
 structure Shape (g : Cfg.Unit) : Prop where
   funcs : ∀ f ∈ g.funcs, FuncShape f
@@ -137,14 +135,12 @@ private theorem sub_r {a b : List SlotId} : ∀ s ∈ b, s ∈ a ++ b := fun _ h
 theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt i k).1 (instrSlots i) := by
   cases i with
   | call dst f sig args =>
-      cases hr : sig.ret.all (!·.isFlt)
-      case false => rw [selInstr_call_flt opt _ _ _ _ hr]; exact .nil
       cases f with
       | direct f =>
-          rw [selInstr_direct _ _ _ _ _ hr]
+          rw [selInstr_direct]
           exact (selArgs_slots args k).append (.single (by simp [Mx.Instr.slots]))
       | indirect p =>
-          rw [selInstr_indirect _ _ _ _ _ hr]
+          rw [selInstr_indirect]
           exact (((toReg_selExpr_slots p k).mono sub_l).append ((selArgs_slots args _).mono sub_r)).append
             (.single (by simp [Mx.Instr.slots]))
   | _ =>
@@ -164,9 +160,7 @@ theorem selTerm_slots (t : Cfg.Term) (k : Nat) :
   | ret v =>
       rcases v with _ | ⟨t, e⟩
       · exact ⟨.nil, rfl⟩
-      · cases ht : t.isFlt
-        · rw [selTerm_ret _ _ ht]; exact ⟨toReg_selExpr_slots e k, rfl⟩
-        · rw [selTerm_ret_flt _ _ ht]; exact ⟨.nil, rfl⟩
+      · rw [selTerm_ret]; exact ⟨toReg_selExpr_slots e k, rfl⟩
   | trap => exact ⟨.nil, rfl⟩
 
 theorem selBody_slots : ∀ (is : List Cfg.Inst) (k : Nat), SlotsIn (selBody opt is k).1 (is.flatMap instSlots)
@@ -196,9 +190,7 @@ theorem selTerm_edges (t : Cfg.Term) (k : Nat) :
   | ret v =>
     rcases v with _ | ⟨t, e⟩
     · rfl
-    · cases ht : t.isFlt
-      · rw [selTerm_ret _ _ ht]; rfl
-      · rw [selTerm_ret_flt _ _ ht]; rfl
+    · rw [selTerm_ret]; rfl
   | trap => rfl
 
 end
@@ -319,7 +311,6 @@ theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc opt f).Ok where
     · obtain ⟨l, mb⟩ := lb
       obtain ⟨b, k', hb, rfl⟩ := mem_selBlocks opt hlb
       exact h.slotRefs _ hb s (selBlock_slots (opt := opt) b k' s hs)
-  sigNoFlt := by simpa [selFunc, sigFltFree] using h.sigNoFlt
 
 /-- Selection keeps every function's name, signature and slots, and the
 unit's target, globals and declarations. -/
@@ -486,11 +477,7 @@ theorem Shape.of_ok {g : Cfg.Unit} (h : Cfg.Ok g) (hx : ShapeExtra g) : Shape g 
       sig := ok.sig
       slots := ok.slotIds
       paramSlots := ok.params
-      slotRefs := hx.slotRefs f hf
-      sigNoFlt := by
-        have := (hx.funcs f hf).fltFree
-        simp only [funcFltFree, Bool.and_eq_true] at this
-        exact this.1.1 }
+      slotRefs := hx.slotRefs f hf }
   names := hx.names
 
 /-- `Cfg.Ok`, with `ShapeExtra`, gives well-formed `Mx`. -/

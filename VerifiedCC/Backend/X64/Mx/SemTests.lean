@@ -76,7 +76,7 @@ def incF : Func :=
 /-- `deep()` calls `inc`; its frame is large. -/
 def deepF : Func :=
   { name := { name := "deep" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0,
-    blocks := [(0, { params := [], body := [.call { name := "inc" } [⟨.b32, true, r 0⟩] none], term := .ret none })] }
+    blocks := [(0, { params := [], body := [.call { name := "inc" } [⟨.b32, true, r 0, false⟩] none], term := .ret none })] }
 
 /-- A read-only global `k` of 8 bytes. -/
 def kG : Lc.Global := { name := { name := "k" }, size := 8, align := 8, readOnly := true, init := some #[] }
@@ -235,9 +235,9 @@ theorem lea_slot : regAfter (regs2 0 0) (.lea (r 1) { base := .slot 0, disp := 2
 
 /-! ### The boundary -/
 
-def L := lts [U] FL
+def L := lts [U] FL (.below FL)
 
-theorem scr {Pv : Nat → Prop} {lo sp : Nat} {m : FMem} : Flat.Scribble Pv lo sp m m :=
+theorem scr {Pv F : Nat → Prop} {m : FMem} : Flat.Scribble Pv F m m :=
   fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩
 
 /-- The registers of `inc` after the call in with argument 5. -/
@@ -292,7 +292,7 @@ theorem callIn_unknown_impossible :
   cases h with
   | envBad hw =>
     have hk : (⟨none, "k"⟩, 8) ∈ symsOf [U] := by simp [symsOf, U, kG, Cfg.symOfRef]
-    have hm : ∀ m₁, Flat.Scribble (FL.Private (symsOf [U]) []) FL.stackLo FL.top mem0 m₁ → m₁ 0x2000 = some 0x10 :=
+    have hm : ∀ m₁, Flat.Scribble (FL.Private (symsOf [U]) []) (Flat.below FL.stackLo FL.top) mem0 m₁ → m₁ 0x2000 = some 0x10 :=
       fun m₁ he => ((he 0x2000).2 (by simp [FL]) (fun hp => hp.2.2.1 ⟨_, 8, 0x2000, hk, by simp [FL], by omega,
         by omega⟩)).trans (by simp [mem0])
     obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
@@ -315,8 +315,8 @@ theorem env_write_retaddr_envBad : L.step pendSt (some (.extRet none [.write 0x3
   Step.envBad ⟨_, _, _, _, _, rfl, rfl, ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
 
 /-- The state during an external call of `int` result whose result the
-caller discards (`some (.b32, none)`). -/
-def pendDisc : State := .wait [.pending (act0 (regs2 0 0)) (some (.b32, none)) [] (.ret none)] mem0 0x3E8 []
+caller discards (`some (.b32, false, none)`). -/
+def pendDisc : State := .wait [.pending (act0 (regs2 0 0)) (some (.b32, false, none)) [] (.ret none)] mem0 0x3E8 []
 
 /-- A discarded `int` result still has the call's width: a 32-bit result
 returns without changing the caller's registers ... -/
@@ -329,6 +329,46 @@ theorem extRet_discarded :
 neither a step nor a violation (`resultFits`). -/
 theorem extRet_discarded_shape (s : State) :
     ¬ L.step pendDisc (some (.extRet none [])) s ∧ ¬ L.step pendDisc (some (.extRet (some (.mk 64 7)) [])) s := by
+  constructor <;> intro h <;> cases h with
+  | extRet hf _ _ => cases hf
+  | envBad hw =>
+    obtain ⟨_, _, _, _, _, hstk, hf, _⟩ := hw
+    cases hstk; cases hf
+
+/-- The state during an external call of `double` result whose result
+the caller discards (`some (.b64, true, none)`). -/
+def pendSse : State := .wait [.pending (act0 (regs2 0 0)) (some (.b64, true, none)) [] (.ret none)] mem0 0x3E8 []
+
+/-- An SSE result of the call's width returns ... -/
+theorem extRet_sse :
+    L.step pendSse (some (.extRet (some (.sse 64 7)) []))
+      (.run { act0 (regs2 0 0) with regs := regs2 0 0, heap := Bridge.Flat.heapAfter [] [] } [] (.ret none) [] mem0) :=
+  Step.extRet rfl ⟨mem0, mem0, scr, .nil, scr⟩ rfl
+
+/-- ... and with operations that break the contract, it is a violation
+(`EnvWrong.extRet`) ... -/
+theorem extRet_sse_envBad : L.step pendSse (some (.extRet (some (.sse 64 7)) [.write 0x3F8 0])) .envWrong :=
+  Step.envBad ⟨_, _, _, _, _, rfl, rfl, ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
+
+/-- `inc`'s registers after a kept `float` result `0x80000000` in `r 1`. -/
+def regsK : Regs := (regs2 0 0).set (r 1) 0x80000000
+
+/-- A kept `float` result (`some (.b32, true, some (r 1))`) ... -/
+def pendSseK : State := .wait [.pending (act0 (regs2 0 0)) (some (.b32, true, some (r 1))) [] (.ret none)] mem0 0x3E8 []
+
+/-- ... puts the result's bits in the low 32 bits of its register, and
+leaves the others' registers alone. -/
+theorem extRet_sse_kept :
+    L.step pendSseK (some (.extRet (some (.sse 32 0x80000000)) []))
+      (.run { act0 (regs2 0 0) with regs := regsK, heap := Bridge.Flat.heapAfter [] [] } [] (.ret none) [] mem0) ∧
+    low .b32 (regsK (r 1)) = 0x80000000 ∧ regsK (r 0) = 0 :=
+  ⟨Step.extRet rfl ⟨mem0, mem0, scr, .nil, scr⟩ ⟨_, rfl, fun x h => by cases h; rfl⟩, rfl, rfl⟩
+
+/-- ... while an INTEGER result of the same width is no response at all,
+even with operations that break the contract (`resultFits`). -/
+theorem extRet_sse_shape (s : State) :
+    ¬ L.step pendSse (some (.extRet (some (.mk 64 7)) [])) s ∧
+      ¬ L.step pendSse (some (.extRet (some (.mk 64 7)) [.write 0x3F8 0])) s := by
   constructor <;> intro h <;> cases h with
   | extRet hf _ _ => cases hf
   | envBad hw =>
@@ -382,7 +422,7 @@ theorem callIn_object_addr_envBad : L.step (init FL mem0) (some (.callIn 0x2000 
 
 /-- ... and has no accepted effect. -/
 theorem env_write_retaddr_not_ok (m m' : FMem) :
-    ¬ EnvResp [U] FL [.pending (act0 (regs2 0 0)) none [] (.ret none)] 0x3E8 m [] [.write 0x3F8 0] m' := by
+    ¬ EnvResp [U] FL (.below FL) [.pending (act0 (regs2 0 0)) none [] (.ret none)] 0x3E8 m [] [.write 0x3F8 0] m' := by
   rintro ⟨_, _, _, h, _⟩
   cases h with
   | write hr _ _ _ => exact hr (by decide)
@@ -397,7 +437,7 @@ theorem inc_not_private (h : Flat.Heap) : ¬ FL.Private (symsOf [U]) h 0x1000 :=
 the address of `inc`) is impossible (the environment maps memory before
 using it): it is neither accepted ... -/
 theorem env_alloc_unmapped_not_ok (m' : FMem) :
-    ¬ EnvResp [U] FL [] 0x400 mem0 [] [.alloc 0x1000 1] m' := by
+    ¬ EnvResp [U] FL (.below FL) [] 0x400 mem0 [] [.alloc 0x1000 1] m' := by
   rintro ⟨mh, _, hm, h, _⟩
   cases h with
   | alloc ha _ =>
@@ -409,7 +449,7 @@ theorem env_alloc_unmapped_not_ok (m' : FMem) :
 /-- ... but over mapped memory it is (`Mx` does not protect the units'
 memory from allocation: the flat semantics' violation is refinement's
 freedom). -/
-theorem env_alloc_mapped_ok : EnvResp [U] FL [] 0x400 mem0 [] [.alloc 0x2000 8] mem0 :=
+theorem env_alloc_mapped_ok : EnvResp [U] FL (.below FL) [] 0x400 mem0 [] [.alloc 0x2000 8] mem0 :=
   ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩
 
 /-- `mem0` with `[0x3000, 0x3010)` mapped (an allocation of the
@@ -419,7 +459,7 @@ def memH' : FMem := fun x => if x = 0x3000 then some 1 else memH x
 
 /-- The bytes of a live allocation of the environment are not private to
 it: it changes them only by its listed writes. -/
-theorem env_scribble_alloc_kept : ¬ EnvResp [U] FL [] 0x400 memH [(0x3000, 0x3010)] [] memH' := by
+theorem env_scribble_alloc_kept : ¬ EnvResp [U] FL (.below FL) [] 0x400 memH [(0x3000, 0x3010)] [] memH' := by
   rintro ⟨m₁, m₂, h1, hops, h2⟩
   cases hops
   have hnp : ¬ FL.Private (symsOf [U]) [(0x3000, 0x3010)] 0x3000 :=
@@ -455,7 +495,7 @@ def snap350 : C.Snapshot := fun x => if x = 0x350 then some 9 else mem0 x
 /-- `mem0` with another byte of the global `k`. -/
 def snapK : C.Snapshot := fun x => if x = 0x2000 then some 9 else mem0 x
 
-theorem snapAt_350 : SnapAt FL [] 0x400 mem0 snap350 := by
+theorem snapAt_350 : SnapAt (.below FL) [] 0x400 [] mem0 snap350 := by
   intro x _ hfs
   by_cases hx : x = 0x350
   · subst hx; exact absurd ⟨by decide, by decide⟩ hfs
@@ -500,7 +540,7 @@ def deepAct : Act :=
   { unit := 0, fn := deepF, base := 0x400, frame := deepFr, outSP := 0x400, regs := fun _ => 0, heap := [] }
 
 theorem callInt_fault :
-    L.step (.run deepAct [.call { name := "inc" } [⟨.b32, true, r 0⟩] none] (.ret none) [] mem0) none .fault :=
+    L.step (.run deepAct [.call { name := "inc" } [⟨.b32, true, r 0, false⟩] none] (.ret none) [] mem0) none .fault :=
   Step.callFault (u := 0) (fn := incF) (fr := fr) rfl rfl (by decide) (by decide)
 
 /-- A function with a loop whose back edge swaps its two parameters. -/
@@ -523,24 +563,45 @@ theorem U_ok : U.check = true := by
 
 /-- A unit declaring `int h(int)`. -/
 def UH : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, ⟨[.cint], some .cint⟩, false⟩], funcs := [] }
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, { params := [.cint], ret := some .cint }, false⟩], funcs := [] }
 
 /-- Through a pointer of `h`'s type the call fits, with the result taken
 or discarded; through `long (*)(long)` it does not, so `callIndWrong`
 applies (C17 6.5.2.2p9 with 6.2.7p2). A function the units do not
 declare is not constrained. -/
 theorem declFits_cases :
-    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b32, none)) = true ∧
-    declFits [UH] "h" [⟨.b32, true, r 0⟩] none = false ∧
-    declFits [UH] "h" [⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false ∧
-    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b64, r 1)) = false ∧
-    declFits [UH] "g" [⟨.b64, true, r 0⟩] none = true := by
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b32, false, none)) = true ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] none = false ∧
+    declFits [UH] "h" [⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b64, false, r 1)) = false ∧
+    declFits [UH] "g" [⟨.b64, true, r 0, false⟩] none = true := by
+  decide
+
+/-- A unit declaring `double hd(double)`. -/
+def UHD : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hd" }, { params := [.flt .f64], ret := some (.flt .f64) }, false⟩],
+    funcs := [] }
+
+/-- Classes are compared as well as widths: against `double hd(double)`
+an SSE argument and result fit, taken or discarded; a 64-bit INTEGER
+argument, or a 64-bit INTEGER result, taken or discarded, does not; and
+against `int h(int)` a 32-bit SSE argument or result does not. -/
+theorem declFits_classes :
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, true, r 1)) = true ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, true, none)) = true ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, false⟩] (some (.b64, true, r 1)) = false ∧
+    declFits [UHD] "hd" [⟨.b64, true, r 0, false⟩] (some (.b64, true, r 1)) = false ∧
+    declFits [UHD] "hd" [⟨.b64, true, r 0, true⟩] (some (.b64, true, r 1)) = true ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, false, r 1)) = false ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, false, none)) = false ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, true⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b32, true, none)) = false := by
   decide
 
 /-- A unit declaring `int h(int, ...)` (issue #687). -/
 def UHV : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, ⟨[.cint], some .cint⟩, true⟩], funcs := [] }
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, { params := [.cint], ret := some .cint }, true⟩], funcs := [] }
 
 /-- Against a variadic declaration a call fits when its arguments start
 with the declared parameters' widths and its result has the result's
@@ -548,25 +609,40 @@ width; a call missing the fixed argument, with a wrong fixed width or a
 wrong result width does not; and every unit's declaration is checked
 (`UH`, the non-variadic `int h(int)`, refuses the two-argument call). -/
 theorem declFits_variadic :
-    declFits [UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UHV] "h" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UHV] "h" [] (some (.b32, r 1)) = false ∧
-    declFits [UHV] "h" [⟨.b64, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false ∧
-    declFits [UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b64, r 1)) = false ∧
-    declFits [UHV, UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UHV, UH] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false := by
+    declFits [UHV] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHV] "h" [⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHV] "h" [] (some (.b32, false, r 1)) = false ∧
+    declFits [UHV] "h" [⟨.b64, true, r 0, false⟩, ⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UHV] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b64, false, r 1)) = false ∧
+    declFits [UHV, UHV] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHV, UH] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = false := by
+  decide
+
+/-- A unit declaring `int hf(float, ...)`. -/
+def UHF : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hf" }, { params := [.flt .f32], ret := some .cint }, true⟩],
+    funcs := [] }
+
+/-- Against a variadic declaration the fixed arguments' classes are
+compared too: `hf(x, d)` with a `float` `x` and a trailing `double` fits;
+the same call with `x` an INTEGER of its width does not; the trailing
+argument's class is not constrained. -/
+theorem declFits_variadic_classes :
+    declFits [UHF] "hf" [⟨.b32, false, r 0, true⟩, ⟨.b64, false, r 0, true⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHF] "hf" [⟨.b32, false, r 0, false⟩, ⟨.b64, false, r 0, true⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UHF] "hf" [⟨.b32, false, r 0, true⟩, ⟨.b64, false, r 0, false⟩] (some (.b32, false, r 1)) = true := by
   decide
 
 /-- A unit declaring `int h2(int, long, ...)`: both fixed widths are
 checked, the second too. -/
 def UHV2 : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h2" }, ⟨[.cint, .int .b64 true], some .cint⟩, true⟩],
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h2" }, { params := [.cint, .int .b64 true], ret := some .cint }, true⟩],
     funcs := [] }
 
 theorem declFits_variadic_two :
-    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩, ⟨.b32, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false ∧
-    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false := by
+    declFits [UHV2] "h2" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩, ⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHV2] "h2" [⟨.b32, true, r 0, false⟩, ⟨.b32, true, r 0, false⟩, ⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UHV2] "h2" [⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = false := by
   decide
 
 /-! ### `trap` (milestone 4, `__builtin_trap()`) -/
@@ -574,8 +650,8 @@ theorem declFits_variadic_two :
 /-- The terminator `trap` steps to `trapped`, the LTS's trap, which is not
 final. -/
 theorem mx_trap {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {stk : List Frame} {m : FMem} :
-    (Mx.lts P FL).step (.run a [] .trap stk m) none .trapped ∧ (Mx.lts P FL).trap .trapped ∧
-      ¬ (Mx.lts P FL).final .trapped :=
+    (Mx.lts P FL (.below FL)).step (.run a [] .trap stk m) none .trapped ∧ (Mx.lts P FL (.below FL)).trap .trapped ∧
+      ¬ (Mx.lts P FL (.below FL)).final .trapped :=
   ⟨.trap, trivial, fun h => h⟩
 
 
@@ -583,27 +659,27 @@ theorem mx_trap {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {stk : List Frame
 
 /-- A disagreement exactly at `sp`, outside the reserved bytes, is no
 snapshot: the free stack is `[stackLo, sp)`. -/
-theorem snapAt_rejects_sp (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (s : C.Snapshot)
-    (hr : stkReserved stk sp = false) (hne : s sp ≠ m sp) : ¬ SnapAt FL stk sp m s :=
-  fun h => hne (h sp hr (by omega))
+theorem snapAt_rejects_sp (FL : FlatLayout) (stk : List Frame) (sp : Nat) (h : Flat.Heap) (m : FMem) (s : C.Snapshot)
+    (hr : stkReserved stk sp = false) (hne : s sp ≠ m sp) : ¬ SnapAt (.below FL) stk sp h m s :=
+  fun hs => hne (hs sp hr (by simp))
 
 /-- Nor is one at a byte below the stack's low end (not free stack,
 though below `sp`). -/
-theorem snapAt_rejects_below_lo (FL : FlatLayout) (stk : List Frame) (sp x : Nat) (m : FMem) (s : C.Snapshot)
-    (hx : x < FL.stackLo) (hr : stkReserved stk x = false) (hne : s x ≠ m x) : ¬ SnapAt FL stk sp m s :=
-  fun h => hne (h x hr (by omega))
+theorem snapAt_rejects_below_lo (FL : FlatLayout) (stk : List Frame) (sp x : Nat) (h : Flat.Heap) (m : FMem) (s : C.Snapshot)
+    (hx : x < FL.stackLo) (hr : stkReserved stk x = false) (hne : s x ≠ m x) : ¬ SnapAt (.below FL) stk sp h m s :=
+  fun hs => hne (hs x hr (by simp; omega))
 
 /-- A disagreement just below `sp`, in the free stack, is allowed. -/
-theorem snapAt_free_any (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (v : Option (BitVec 8))
-    (hlo : FL.stackLo < sp) : SnapAt FL stk sp m (fun y => if y = sp - 1 then v else m y) := by
+theorem snapAt_free_any (FL : FlatLayout) (stk : List Frame) (sp : Nat) (h : Flat.Heap) (m : FMem) (v : Option (BitVec 8))
+    (hlo : FL.stackLo < sp) : SnapAt (.below FL) stk sp h m (fun y => if y = sp - 1 then v else m y) := by
   intro x _ hfs
   by_cases hx : x = sp - 1
-  · exact absurd ⟨by omega, by omega⟩ hfs
+  · exact absurd (show FL.stackLo ≤ x ∧ x < sp by omega) hfs
   · simp [hx]
 
 /-- So is one at a reserved byte of a suspended frame. -/
-theorem snapAt_reserved_any (FL : FlatLayout) (stk : List Frame) (sp x₀ : Nat) (m : FMem) (v : Option (BitVec 8))
-    (hx : stkReserved stk x₀ = true) : SnapAt FL stk sp m (fun y => if y = x₀ then v else m y) := by
+theorem snapAt_reserved_any (FL : FlatLayout) (stk : List Frame) (sp x₀ : Nat) (h : Flat.Heap) (m : FMem) (v : Option (BitVec 8))
+    (hx : stkReserved stk x₀ = true) : SnapAt (.below FL) stk sp h m (fun y => if y = x₀ then v else m y) := by
   intro x hr _
   by_cases h : x = x₀
   · subst h; rw [hx] at hr; cases hr

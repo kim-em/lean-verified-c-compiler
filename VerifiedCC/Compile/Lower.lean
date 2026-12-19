@@ -190,25 +190,44 @@ def retOf (T : Target) (q : QualType) (floats : Bool := false) : LM (Option Sty)
   | .void => pure none
   | _ => some <$> styOf T q floats
 
-/-- The signature of a function type. -/
+/-- A pointer to a function type, which C accesses at its own chunk
+(`C.Chunk.fnPtr`) and reads from the ABI as the function exposed at the
+address if there is one (`C.OfAbi.funPtr`), where a pointer to an
+object type or to `void` is read as by an integer-to-pointer conversion. Its IR type is `ptr` as for any
+pointer; its loads and its values from the environment are marked
+(`LoadKind.fnPtr`, `Sig.fnParams`, `Sig.fnRet`). -/
+def isFnPtr : CType → Bool
+  | .pointer (.mk (.function _) _ _) => true
+  | _ => false
+
+/-- The marks of a parameter list (`Sig.fnParams`): which parameters
+are pointers to functions (`isFnPtr`). -/
+def fnMarks (ps : List QualType) : List Bool := ps.map fun q => isFnPtr q.ty
+
+/-- The signature of a function type, with its pointers to functions
+marked (`Sig.fnParams`, `Sig.fnRet`). -/
 def sigOf? (T : Target) (f : FunType) (floats : Bool := false) : Option Sig := do
   let ps ← f.params.mapM fun q => styOf? T q.ty floats
+  let fns := fnMarks f.params
   match f.ret.ty with
-  | .void => pure ⟨ps, none⟩
-  | t => pure ⟨ps, some (← styOf? T t floats)⟩
+  | .void => pure { params := ps, ret := none, fnParams := fns }
+  | t => pure { params := ps, ret := some (← styOf? T t floats), fnParams := fns, fnRet := isFnPtr t }
 
 def sigOf (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
   match sigOf? T f floats with
   | some s => pure s
   | none => fail "a function type outside the lowering's scalar types"
 
-/-- Whether a read through an lvalue of type `q` is a character read
-(`C.Mem.LoadV`: its chunk is a one-byte integer's, which a `_Bool`'s is
-not), so that its `load` is flagged (`Instr.load`). -/
-def charRead (T : Target) (q : QualType) : Bool :=
+/-- How a read through an lvalue of type `q` reads (`Instr.load`,
+`LoadKind`): a character read (`C.Mem.LoadV`: its chunk is a one-byte
+integer's, which a `_Bool`'s is not), a read of a pointer to a function
+type (its chunk is `C.Chunk.fnPtr`, which the IR type `ptr` does not
+give), or a plain read. -/
+def readKind (T : Target) (q : QualType) : LoadKind :=
   match C.accessOf T q with
-  | some (.int 1 _, _) => true
-  | _ => false
+  | some (.int 1 _, _) => .char
+  | some (.fnPtr, _) => .fnPtr
+  | _ => .plain
 
 /-- The alignment of an access through an lvalue of type `q`
 (`C.accessOf`). -/
@@ -439,7 +458,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let t ← styOf X.T ty fl
     let al ← alignOfQ X.T e.ty
     let x ← fresh t
-    emitI (.load x a al (charRead X.T e.ty))
+    emitI (.load x a al (readKind X.T e.ty))
     pure (some ⟨t, .temp x⟩)
   | .conv .arrayDecay e _ _, fl | .conv .functionDecay e _ _, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
@@ -624,7 +643,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al (charRead X.T l.ty))
+    emitI (.load x a al (readKind X.T l.ty))
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let z ← setFresh (← arithExpr op y vr)
@@ -638,7 +657,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct true
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al (charRead X.T l.ty))
+    emitI (.load x a al (readKind X.T l.ty))
     match tc with
     -- Computed in a floating type (`Red.fcompound`): `l`'s value to the
     -- computation type, `farith`, and back to `l`'s type, never `_Bool`
@@ -671,7 +690,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let vi ← needVal (← rvalue X i fl)
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    emitI (.load q a al false)
+    emitI (.load q a al .plain)
     let q' ← ptrAddFresh (.temp q) vi sz sub
     emitI (.store a q' al)
     pure (some ⟨.ptr, q'⟩)
@@ -681,7 +700,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al (charRead X.T l.ty))
+    emitI (.load x a al (readKind X.T l.ty))
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let ⟨w, s, ey⟩ ← asInt y
@@ -695,7 +714,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct true
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al (charRead X.T l.ty))
+    emitI (.load x a al (readKind X.T l.ty))
     match tl with
     -- On a floating object (`Red.fincDec`): `x ± 1.0` in its format,
     -- stored; the value is the new or the old one.
@@ -720,7 +739,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let a ← lvalue X l fl
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    emitI (.load q a al false)
+    emitI (.load q a al .plain)
     let q' ← fresh .ptr
     emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz none)
     emitI (.store a (.temp q') al)
@@ -1224,14 +1243,6 @@ def liftOpt {α : Type} (msg : String) : Option α → Except CompileError α
 /-- The linkage of a symbol as a reference: internal unless external. -/
 def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external⟩
 
-/-- A result type that is a pointer to a function: outside the slice,
-and outside the results the lowering's calls return (`Cfg.OfAbiRet`
-reads a pointer result as a data pointer), so `func` rejects it. -/
-def retFnPtr (q : QualType) : Bool :=
-  match q.ty with
-  | .pointer (.mk (.function _) _ _) => true
-  | _ => false
-
 /-- Lower a function definition. Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
 `const` object's read-only (`C.localKind`), one with a volatile part
@@ -1249,7 +1260,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
-    (if retFnPtr f.type.ret then none else sigOf? T f.type floats)
+    (sigOf? T f.type floats)
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }

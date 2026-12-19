@@ -18,7 +18,7 @@ namespace VerifiedCC.IR.Cfg.LtsTests
 
 open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.C
 
-def fn0 : Func := { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := [], params := [], entry := 0, blocks := [] }
+def fn0 : Func := { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := [], params := [], entry := 0, blocks := [] }
 
 def act0 : Act := { unit := 0, fn := fn0, slots := fun _ => none, live := [], temps := Temps.init }
 

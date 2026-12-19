@@ -29,8 +29,8 @@ Owner: lane A.
 
 namespace VerifiedCC.IR
 
-/-- The callee of a call. Function pointers are outside the slice;
-`indirect` is there so that the later slice does not change the type. -/
+/-- The callee of a call: a function by its symbol, or the value of a
+pointer to a function. -/
 inductive Callee where
   | direct (f : SymRef)
   | indirect (p : Expr .ptr)
@@ -44,11 +44,14 @@ inductive FBin where
 inductive Instr where
   /-- `x := e`. -/
   | set {t : Sty} (x : Temp t) (e : Expr t)
-  /-- `x := *p`, an access of type `t` at alignment `align`; `char` for a
-  read through a character type (`C.Mem.LoadV`: a byte stored as `.undef` in
-  an object that is not `register`-like reads as a picked byte), which
-  the IR type alone does not tell apart from a `_Bool`'s. -/
-  | load {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (char : Bool)
+  /-- `x := *p`, an access of type `t` at alignment `align`, read as
+  `kind` says (`LoadKind`): `char` for a read through a character type
+  (`C.Mem.LoadV`: a byte stored as `.undef` in an object that is not
+  `register`-like reads as a picked byte), which the IR type alone does
+  not tell apart from a `_Bool`'s; `fnPtr` for a read of a pointer to a
+  function type (`C.Chunk.fnPtr`), which the IR type alone does not tell
+  apart from a pointer to an object. -/
+  | load {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (kind : LoadKind)
   /-- `*p := v`. -/
   | store {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat)
   /-- `*p := v` as the initialisation of (a scalar subobject of) an

@@ -12,7 +12,7 @@ import VerifiedCC.Proof.Emit.SimCall
 (`emit_unitChecks`). From a link of emitted units:
 
 * **at most six parameters** (`paramsLe_of`, `EntryIface.params6`) and
-  six arguments of a call (`callArgs_of`, `callIndArgs_of`);
+  `maxArgs` arguments of a call (`callArgs_of`, `callIndArgs_of`);
 * **no call of an undefined internal function** (`noUndefInternal_of`,
   `CallPlaced.noUndefInternal`);
 * **every directive of the linked program is placeable**
@@ -112,29 +112,31 @@ theorem noUndefInternal_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
     have := List.find?_eq_none.mp hnone (u, g) (mx_funcsOf_mem hu hg)
     simp [hgf] at this
 
-/-- **An indirect call passes at most six arguments** (`callArgsOk`). -/
+/-- **An indirect call passes at most `maxArgs` arguments** (`callArgsOk`). -/
 theorem callIndArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
     let E := ctxOf os ms al objs L st F pl
-    ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ Backend.X64.argRegs.length := by
+    ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ maxArgs := by
   intro E u g args ret hc
   obtain ⟨un, fn, l, b, k, hu, hf, hb, hk⟩ := hc
   have hu' : ms[u]? = some un := hu
   have h := unitChecks_callArgs (unitChecks_of he hl hu') fn hf (l, b) (block_mem hb) _ (List.mem_of_getElem? hk)
-  simpa [callArgsOk] using h
+  simp only [callArgsOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1
 
-/-- **A direct call passes at most six arguments** (`callArgsOk`). -/
+/-- **A direct call passes at most `maxArgs` arguments** (`callArgsOk`). -/
 theorem callArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
     let E := ctxOf os ms al objs L st F pl
-    ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ Backend.X64.argRegs.length := by
+    ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ maxArgs := by
   intro E u f args ret hc
   obtain ⟨un, fn, l, b, k, hu, hf, hb, hk⟩ := hc
   have hu' : ms[u]? = some un := hu
   have h := unitChecks_callArgs (unitChecks_of he hl hu') fn hf (l, b) (block_mem hb) _ (List.mem_of_getElem? hk)
-  simpa [callArgsOk] using h
+  simp only [callArgsOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1
 
 /-! ## The linked program's directives -/
 

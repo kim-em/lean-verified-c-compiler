@@ -144,10 +144,11 @@ theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat
 
 /-- A flagged load (`LoadAt`): a load, or a character read's pick, which
 rewrites one byte of the block. -/
-theorem loadAt {ch : Bool} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
     (h : LoadAt ch m c al p b off m' v) : OwnK m m' := by
   cases ch
-  · exact load h
+  case plain => exact load h
+  case fnPtr => exact load h
   rcases Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, m₀, blk, x, rfl, hl, hb, -, hu, rfl, -⟩
   · exact load h
   · obtain ⟨rfl, hb₀⟩ := Mem.pick_mem hl hb hu
@@ -208,20 +209,21 @@ theorem toAbiRet {m : Mem} {t : Option Sty} {v : Val} {m' : Mem} {x : Option Abi
   | missing => exact refl _
   | missingFlt => exact refl _
 
-theorem ofAbi {m : Mem} {t : Sty} {a : AbiVal} {m' : Mem} {v : Val} (h : OfAbi m t a m' v) : OwnK m m' := by
+theorem ofAbi {m : Mem} {t : AbiTy} {a : AbiVal} {m' : Mem} {v : Val} (h : OfAbi m t a m' v) : OwnK m m' := by
   cases h with
   | int => exact refl _
   | ptr => exact ofEq rfl rfl
+  | fnPtr => exact refl _
   | f32 => exact refl _
   | f64 => exact refl _
 
-theorem ofAbiList {m : Mem} {ts : List Sty} {as : List AbiVal} {m' : Mem} {vs : List Val}
+theorem ofAbiList {m : Mem} {ts : List AbiTy} {as : List AbiVal} {m' : Mem} {vs : List Val}
     (h : OfAbiList m ts as m' vs) : OwnK m m' := by
   induction h with
   | nil => exact refl _
   | cons ho _ ih => exact (ofAbi ho).trans ih
 
-theorem ofAbiRet {m : Mem} {t : Option Sty} {a : Option AbiVal} {m' : Mem} {v : Val} (h : OfAbiRet m t a m' v) :
+theorem ofAbiRet {m : Mem} {t : Option AbiTy} {a : Option AbiVal} {m' : Mem} {v : Val} (h : OfAbiRet m t a m' v) :
     OwnK m m' := by
   cases h with
   | void => exact refl _

@@ -4,8 +4,8 @@ Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
 (section 10), its PRs 2 (#304), 3, 4a, 4b (PIC PRs 4a and 4b read and
 check a shared object, section 10) and 6a (the compile side: `-fpic` and
 `-fPIC` objects for executables), 5 (the library statement) and 6b
-(lean-cc's own checked `-shared` link) implemented; a checked consumer
-of a checked library (6c) is next.** PLAN.md, milestone 6, asks for the
+(lean-cc's own checked `-shared` link) and 6c (a checked consumer of a
+checked library) implemented.** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -1137,7 +1137,7 @@ names another, and that PR may refine, merge or replace them.
   export. So ownership is per call. The footprint's stack is, for each
   active call into our units, the range from that call's top down to
   its live frames' lowest point: the current stack pointer while it
-  runs, and the call out's witness (`rsp + 8`, below) while it is
+  runs, and the call out's witness (`rsp + 8 + Open.argWindow`, below) while it is
   suspended. Space that a completed internal helper used below that
   point is dead and is not ours. A foreign callee may put a buffer
   there and pass it to a callback. While a nested call runs, the
@@ -1213,7 +1213,11 @@ names another, and that PR may refine, merge or replace them.
   `Mem.envView`, and a contract may tell two such addresses apart, as
   it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
-  call's `rsp + 8`, the end of its return slot, as `Open.bound` takes it
+  call's `rsp + 8 + Open.argWindow`, the end of its argument window
+  (since stack arguments, `Open.envBound`: the environment may change
+  the 128 bytes above the return slot, where our suspended frame keeps
+  only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
+  free stack for a callback's return slot still ends at its `rsp + 8`, the end of its return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the
   outgoing return slot stays free stack: the host callee may pop it and
   reuse it for a callback's return address, an ordinary call and not
@@ -1253,8 +1257,10 @@ names another, and that PR may refine, merge or replace them.
   stack argument starts at `%rsp + 8`, which is the caller's pre-call
   `%rsp`, and the argument area is the callee's during the call
   (docs/design/ABI-MATCH.md, "The callee owns its stack arguments").
-  The first slice's calls pass every argument in registers (`Bounds`,
-  `stackSize = 0`), so the area is empty. Once stack arguments enter,
+  The calls into our units pass every argument in registers (`Bounds`:
+  six parameters, `stackSize = 0`), so the area is empty; only our
+  calls out, of variadic functions, pass stack arguments (since
+  call-stack-args). Once calls in take stack parameters,
   the area, from the pre-call `%rsp` up by the call's argument size, is
   a second bound kept apart from the first: no live announcement may
   intersect it either, and the window's end is that area's end, not the
@@ -1281,8 +1287,13 @@ names another, and that PR may refine, merge or replace them.
   announcements explicitly, in the operations that the return event
   carries, as it makes them. The witness only checks the result: at
   the return, no live announcement may remain in the stack below the
-  resumed call out's witness (its `rsp + 8`), the space the resumed
-  activation may reuse. A return that leaves one there is the
+  resumed call out's witness (its `rsp + 8 + Open.argWindow`, cut at
+  the top as `Open.envBound` is), the space the resumed activation may
+  reuse: the free stack below its `rsp + 8` and its outgoing argument
+  area above it, which its next call out writes. The host may announce a
+  buffer in the argument window while the call is pending (the callee
+  owns its stack arguments, and the window is below the witness, so not
+  ours), but must end it by the return. A return that leaves one there is the
   environment's contract violation, outside the guarantee.
   Announcements in older caller frames above it stay live unless the
   operations end them. The source and the machine see the same
@@ -1290,7 +1301,12 @@ names another, and that PR may refine, merge or replace them.
   code neither overwrites a live announcement nor gets stuck on one
   without a guard-page fault. A fixture has a callback's
   host function announce a local buffer and return, after which the
-  resumed export calls deeper over the same addresses. This is
+  resumed export calls deeper over the same addresses. Another has the
+  host function announce bytes of the export's outgoing stack argument
+  (in `[rsp + 8, envBound)` of the pending call out), call back while
+  the announcement is live, and then end it before the return, which is
+  allowed, or leave it live at the return, which is refused: the case
+  only the window's cutoff decides. This is
   the proposed shape of the statement, not settled text: it changes the
   loading premises, and it goes to Kim with the D4 statement text. A
   fixture passes a buffer the caller owns to an export. A reentrant
@@ -2105,14 +2121,13 @@ Each PR is reported before it starts.
    `-z nodlopen`, which the image check refuses after the link, leaving
    an earlier output as it was), with `-nodefaultlibs`, `-nolibc` and
    `--gc-sections` links checked.
-   **6c**, the consumer relaxations below: a checked link against a
-   checked library.
+   **6c**, the consumer relaxations below (#722), is implemented: a
+   checked link against a checked library.
    
    A checked library also carries its units' records (`.note.vcc.unit`,
-   which GNU ld keeps in a shared object). Today a link that loads a
-   shared library with records is refused, both when it is named
-   (`Driver/UnitRecord.lean`, the refusal of a shared library with
-   lean-cc's units) and when it is loaded through a linker script
+   which GNU ld keeps in a shared object). Before 6c a link that loaded
+   a shared library with records was refused, both when it was named
+   (`UnitRecord.prescan`) and when it was loaded through a linker script
    (`Driver/Main.lean`, after the map). A consumer link against such a
    library treats it as foreign, as any shared library is: part of the
    consumer's environment. Its records are ignored, neither replayed
@@ -2124,8 +2139,10 @@ Each PR is reported before it starts.
    need the recorded sources at their recorded paths
    (`CUnit.compileRecorded`), which an installed library does not ship.
    The library's own guarantee comes from the check of its `-shared`
-   link, which has the link map. The refusals above are therefore
-   relaxed for a shared library in a consumer link. Fixtures link a
+   link, which has the link map. 6c therefore removes both refusals: the
+   pre-scan skips a shared library's records, and the map's loaded
+   files are not read for them. Fixtures (`tests/run.sh`, the driver
+   area's *Shared objects* block and *Separate links*) link a
    checked consumer against a checked library, directly and through a
    linker script, and against a library linked by plain `gcc -shared`
    from recorded objects: the consumer is checked the same way in each

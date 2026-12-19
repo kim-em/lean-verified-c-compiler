@@ -395,6 +395,10 @@ def run(d):
     ct = harness.manifest_record("c-testsuite")
     t("manifest: c-testsuite excludes 00141.c (uninitialised reads) with a reason",
       ct and any(e.split(" ", 1)[0].endswith("/00141.c") and len(e.split(" ", 1)) == 2 for e in ct.get("exclude", [])))
+    ct_rev = ct and difftest.git_rev(ct.get("revision", [""])[0])
+    t("manifest: c-testsuite excludes 00200.c (left shifts of negative values) at the pinned revision's path, with a reason",
+      ct and ct_rev and any(e.split(" ", 1)[0] == f"c-testsuite-{ct_rev}/tests/single-exec/00200.c" and "6.5.7p4" in e
+                            for e in ct.get("exclude", [])))
     t("manifest: c-testsuite excludes 00001.c (no .otags, so no stated licence)",
       ct and any(e.split(" ", 1)[0].endswith("/00001.c") and "otags" in e for e in ct.get("exclude", [])))
     t("manifest: c-testsuite's scc evidence is scc's LICENSE at the pinned revision 355356a9",

@@ -70,11 +70,12 @@ theorem LoadV.ext {m m' : Mem} {c al p b off v} (h : LoadV m c al p b off m' v) 
     | undef h hb hu => exact .char (.undef (h.ext d) hb hu)
     | pick h hb hr hu => exact .char (.pick (h.ext d) hb hr hu)
 
-theorem _root_.VerifiedCC.IR.LoadAt.ext {ch : Bool} {m m' : Mem} {c al p b off v} (h : IR.LoadAt ch m c al p b off m' v) :
+theorem _root_.VerifiedCC.IR.LoadAt.ext {ch : LoadKind} {m m' : Mem} {c al p b off v} (h : IR.LoadAt ch m c al p b off m' v) :
     IR.LoadAt ch (m.withExt d) c al p b off (m'.withExt d) v := by
   cases ch
   · exact Load.ext d h
   · exact LoadV.ext d h
+  · exact Load.ext d h
 
 theorem PtrAdd.ext {m : Mem} {p k q} (h : PtrAdd m p k q) : PtrAdd (m.withExt d) p k q := by
   cases h with

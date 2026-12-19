@@ -1534,16 +1534,17 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
 
-/-- The most arguments a call passes: all of them in the six integer
-argument registers (psABI §3.2.3; the emitter has no stack arguments
-yet). `Bounds` bounds by it the parameters of the unit's definitions,
-of the declarations it uses and of its calls' function types
-(`Bounds.maxParams`); a call of a variadic function, which
-can pass more than its type's parameters (or only them, C17 6.5.2.2p7),
-is bounded by it here (`checkVaArgs`, `Typed.callArity`), as a total
+/-- The most arguments a call passes: six in the integer argument
+registers and up to sixteen more on the stack, in the caller's 128-byte
+outgoing argument area (psABI §3.2.3; `Open.argWindow`, `Frame.outArea`).
+Only a call of a variadic function, which can pass more than its type's
+parameters (or only them, C17 6.5.2.2p7), passes more than six: it is
+bounded by this here (`checkVaArgs`, `Typed.callArity`), as a total
 count, though with the floats flag a floating fixed parameter would go
-in a vector register. -/
-def maxCallArgs : Nat := 6
+in a vector register. `Bounds` bounds the parameters of the unit's
+definitions, of the declarations it uses and of its calls' function
+types by six (`Bounds.maxParams`). -/
+def maxCallArgs : Nat := 22
 
 /-- The trailing arguments of a call through a variadic function type
 `fty` (those past its named parameters, `Slice.callType`): each has a
@@ -1556,7 +1557,7 @@ def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Exp
   if fty.variadic then
     (if args.size ≤ maxCallArgs then ok else
       reject "slice.call" loc
-        s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}, all in registers") ++
+        s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}") ++
     (args.toList.drop fty.params.length).foldl
       (fun acc a => acc ++ checkTy loc s!"a variadic argument of '{name}'" a.ty) ok
   else ok
@@ -2308,7 +2309,9 @@ def strOk (p : Program) (i : Nat) (d : StringData) : Bool :=
 /-- The frontend's name of a string literal's object, `.str.N` with `N`
 decimal (`freshName ".str"`). It is no C identifier, and its label in
 the emitted assembly, `tag..str.N`, is no other symbol's: the part after
-its last `.` starts with a digit, as no identifier does. -/
+its last `.` starts with a digit, as no identifier does, and the part
+before it ends in `..str`, as a block-scope static's `tag'.n` does only
+for `n = str`, which `Names.blockStatic` excludes. -/
 def litName (s : String) : Bool :=
   match s.toList with
   | '.' :: 's' :: 't' :: 'r' :: '.' :: ds => !ds.isEmpty && ds.all Char.isDigit
@@ -3860,8 +3863,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- definitions designate, so it removes those the frontend recorded
   -- unreferenced, of a folded `sizeof "abc"` or of brace elision. For a
   -- literal as an expression see `checkExpr` and `InSlice.strings`; one
-  -- whose address a static initialiser takes is refused by
-  -- `Names.check` (`names.symbol`). An array
+  -- whose address a static initialiser takes is checked here too, its
+  -- symbol left out of `Names.check` (`Names.isLit`). An array
   -- initialised from one references no literal object (`prune` removes
   -- any entry left unreferenced): automatic, it is a
   -- string step (`InitStep.string`); static, a `StaticInit.string` with

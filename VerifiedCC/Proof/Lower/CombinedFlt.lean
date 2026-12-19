@@ -414,7 +414,7 @@ operands' accesses conflict (with the read of the load), which is
 undefined, or the load is the C load and the stages begin. -/
 theorem fcompound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : FCompTy T k o l ct tc fc tl f fo)
     (hp : tl ≠ .ptr) (hal : C.alignOf T l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
-    (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp tl) a al (charRead T l.ty)) m ρ' m₁) :
+    (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp tl) a al (readKind T l.ty)) m ρ' m₁) :
     ∃ b off x, ρ' = fcT₁ ρ n₂ tl x ∧ C.accessOf T l.ty = some (Cfg.chunkOf tl, al) ∧
       m.LoadV (Cfg.chunkOf tl) al p b off m₁ x ∧
       (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂ ∨
@@ -423,7 +423,7 @@ theorem fcompound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : FCompTy T k 
   | @load _ _ _ _ _ _ _ b off _ _ ha' hl =>
     rw [ha] at ha'; cases ha'
     have hacc := accessOf_styT hty.sl hty.nbl hp hal
-    replace hl := loadAt_charRead hacc hl
+    replace hl := loadAt_readKind hacc hl
     refine ⟨_, _, _, rfl, hacc, hl, ?_⟩
     by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂
     · exact .inl hnc

@@ -223,8 +223,9 @@ this implementation, not of C:
 
 * `Frontend.Names` (`VerifiedCCSpec/Frontend/Names.lean`): every symbol of
   the unit (the objects and functions it defines, or declares and uses,
-  and the symbols its initialisers take the address of) is an ASCII
-  identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
+  and the symbols its initialisers take the address of, other than the
+  unit's string literals' `.str.N`, which `Slice.stringsOk` checks) is an
+  ASCII identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
   `__vcc_`, and no two objects or functions of the unit share a symbol.
   Identifiers beginning with an underscore and an uppercase letter, or
   with two underscores, are reserved (C17 7.1.3), so a strictly
@@ -236,7 +237,20 @@ this implementation, not of C:
   Other symbols are restricted only through `__asm__` labels (a GNU
   extension outside C17): a label starting with `.L` is an assembler
   local label, one with a `.` collides with section names and with the
-  compiler's `tag.name` labels of internal symbols. The frontend gives
+  compiler's `tag.name` labels of internal symbols. The one dotted
+  symbol taken is a block-scope static object's (6.2.4p3, no linkage,
+  6.2.2p6; `Names.blockStatic`): the frontend lifts it to a global
+  `name.N` (its identifier, `.` and a number unique in the unit), a
+  definition with one block-scope `static` declaration, labelled
+  `tag.name.N`, as an object and as an address in an initialiser.
+  Its semantics is that of any static of the unit (one object,
+  initialised before startup, alive for the whole execution, C17
+  6.2.4p3; *The startup state*, `InitMem`),
+  so the lift adds no undefined behaviour. One identifier is refused,
+  `str`: `tag.str.N` is the label `tag'..str.N` of a string literal of
+  another unit when `tag` is `tag'` with a `.` appended, which the
+  unit tags `Opts.TagOk` allows (`tests/intake/reject/block-static-str.c`;
+  docs/TRUST.md, *Totality's domain*). The frontend gives
   one entity per symbol (C17 6.2.2), so distinctness costs a C program
   nothing. Unused declarations are not symbols of the unit and are not
   checked.
@@ -244,8 +258,9 @@ this implementation, not of C:
   the unit defines, or declares and uses, and no call's function type,
   has more than six parameters (all in registers, until the ABI slice;
   a direct call of a variadic function, which may pass more than its
-  type's parameters, is bounded to six arguments in all by the slice
-  check, `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or
+  type's parameters, is bounded to 22 arguments in all, six in registers
+  and 16 on the stack, by the slice check, `Slice.checkVaArgs`, and
+  `Typed.callArity`), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space
@@ -261,14 +276,11 @@ for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
 point*; the intake refuses it), variadic definitions in the intake (the
 semantics has their rules: *Variadic functions*; direct calls of
-variadic functions are in the slice, with at most six integer or
+variadic functions are in the slice, with at most 22 integer or
 pointer arguments in all, `slice.call`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
-those with a floating computation type have none yet), a string
-literal's address in a static initialiser in the intake (`names.symbol`;
-literals as expressions in function bodies are in the intake: *String
-literals*, `Slice.intake`, `Slice.prune` and `InSlice.strings`), compound literals and
+those with a floating computation type have none yet), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
@@ -5310,8 +5322,10 @@ object and an address initialiser, which the intake checks as globals
 and the existing startup semantics initialises (*Storage*, below). That
 makes such a literal representable in the semantics, not accepted by the
 compiler: the static object is named `__compound_literal.N`, and
-`Frontend.Names.nameOk` rejects a symbol containing a dot, so the
-intake's `names.symbol` check refuses the unit (`frontend_lit_file_scope`).
+`Frontend.Names.symOk` rejects a symbol containing a dot that is no
+block-scope static's (`Names.blockStatic`: the literal's object has no
+declaration), so the intake's `names.symbol` check refuses the unit
+(`frontend_lit_file_scope`).
 The exception is GNU C's same-type initialiser, `int x = (int){42};`. At
 either scope the frontend takes a literal of the declared object's own
 type as the braced list itself (its `compoundAsList?`). That leaves no
@@ -6273,8 +6287,9 @@ definitions: the intake refuses a variadic definition
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
 trailing arguments' types; `Typed.funTypeOk` asks that type, which is
-not variadic), with at most six integer or pointer arguments in all
-(`Slice.checkVaArgs`, `slice.call` and `slice.type`; `Typed.callArity`),
+not variadic), with at most 22 integer or pointer arguments in all
+(`Slice.checkVaArgs`, `slice.call` and `slice.type`; `Typed.callArity`:
+six in registers, the rest on the stack, docs/design/ABI-MATCH.md 4),
 and is an ordinary external call (`CallStep.external`) of those
 arguments (docs/design/SLICES.md, *Calls of variadic functions*).
 
@@ -9516,8 +9531,12 @@ startup memory holds them like any other static initialiser.
   (`extern int x __asm__(".str.0");`) it renames the literal
   (`.str.0.1`), which `Slice.litName` refuses. A
   literal's address in a static initialiser (`static char *p = "hi";`)
-  stays refused, `names.symbol` (`Frontend.Names`: `.str.N` is no
-  identifier), until the compiler emits such relocations. An array
+  is in the intake: `Frontend.Names` checks the symbols an initialiser
+  takes the address of other than the unit's literals' (`Names.isLit`),
+  whose names `Slice.stringsOk` checks instead, and the compiler emits
+  the address word as a relocation against the unit's internal object of
+  the literal, labelled `tag..str.N` (`Emit.refLabel`, `refInternal`;
+  `Main.DataImageProof.refLabel_addr`). An array
   initialised from a literal is in the intake (docs/design/SLICES.md,
   *Arrays initialised from string literals*), by two paths (a later
   designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,
