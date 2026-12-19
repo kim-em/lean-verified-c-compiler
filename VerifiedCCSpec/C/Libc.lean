@@ -95,9 +95,12 @@ lists none, so the guarantee ends where such code runs. The toolchain's
 own startup and exit hooks count as the library's: the C runtime objects
 an ordinary link brings in (GCC's `crtbegin.o` `frame_dummy` in
 `.init_array`, `__do_global_dtors_aux` in `.fini_array`), which call no
-function of the units, return control, and have only private effects. This is one
-premise, of which the stream's orientation and buffer, and the signals,
-above, are instances. Likewise all the state of the library that
+function of the units, return control, and have only private effects.
+This premise stands beside the others, which are independent of it: the
+stream's orientation and buffer (a unit could call `fwide` or `setvbuf`
+before the call, 7.21.2p4, 7.21.5.6p2) and the signals (the kernel ends
+the process on `SIGPIPE` at its default action with no callback run).
+Likewise all the state of the library that
 `putchar` reads or writes is its own, outside the memory the operations
 model: the stream's control object (glibc's `_IO_2_1_stdout_`, which a
 unit could declare and read), its buffer and its error indicator (C17
@@ -146,8 +149,9 @@ library's private state, which no operation lists (its own counters and
 buffers, say), is not modeled, and its exit processing may read it. What
 startup and `exit` write to files is not said. And, as for `putchar`, no
 foreign code runs inside them (`putchar`'s contract, *No foreign code*:
-no constructor, no `atexit` handler but the library's own, so `exit`
-ends the process with `main`'s value as its argument), and no signal ends the process
+no constructor, no `atexit` handler but the library's own, so the
+hosted runtime calls `exit` with `main`'s value, which the `.exit`
+response records), and no signal ends the process
 during startup or `exit` (`SIGPIPE` when `exit` flushes `stdout` to a
 pipe whose reader has closed, at its default action): that too is
 outside the contract. The `.exit` event is the environment's response,
