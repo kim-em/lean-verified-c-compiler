@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.Compile.Ssa
+import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Backend.X64
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.Select.Ok
@@ -16,14 +17,19 @@ Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The pipeline*).
 
 ```
 LeanCFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit ──ssa──▶ Cfg.Unit
-  ──B.select──▶ B.Mach ──B.emit──▶ B.Obj          (B : Backend)
+  ──Opt.run o──▶ Cfg.Unit ──B.select──▶ B.Mach ──B.emit──▶ B.Obj ──B.report──▶ B.Obj   (B : Backend)
 ```
 
 The middle end (`middle`) is linearisation followed by SSA construction
-(docs/design/SSA.md).
+(docs/design/SSA.md); at options `o` it is followed by the passes of
+`o`'s level (`middleAt`, `Opt.run`; docs/design/OPT.md), whose outcome
+counts the object carries (`Backend.report`, `X64.Obj.passes`).
+`compileBare` is `compileUnit` with the counts dropped: emission's
+object, which the composition reads (`compileBare_ok`).
 
-`compileUnit` (the x86-64 instance) is the function both main theorems
-are about. Only `lower` rejects (on the named source predicates).
+`compileObj`, `compileUnit` (the x86-64 instance) with the object's
+compiler-side fields forgotten, is the function both main theorems are
+about. Only `lower` rejects (on the named source predicates).
 
 **Checks between passes.** Each is decidable, and an internal error if it
 fails, so that correctness may assume it and totality owes it (PLAN.md,
@@ -37,7 +43,8 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   composition independent of which `lower` is in place;
 * after `lower`, the lowered unit is well formed (`Lc.Ok`, the premise of
   `Linearise.correct`; `Lower.total` proves it);
-* after the middle end (`linearise`, then `ssa`), lane D's `ShapeExtra` of its output
+* after the middle end (`linearise`, then `ssa`, then the passes of the
+  unit's level, `middleAt`), lane D's `ShapeExtra` of its output
   (`ShapeExtra.check`, `Proof/Select/Ok.lean`), the premise of
   `Select.correct` beyond `Cfg.Ok`; and the facts the memory bridge
   takes beyond `Cfg.Ok` (`progExtra`, which with `Cfg.Ok` gives lane C's
@@ -107,13 +114,23 @@ def checkLinearised (g : IR.Cfg.Unit) : Except CompileError Unit :=
     if progExtra g then .ok () else .error (.internal "pipeline" "the linearised unit fails the bridge's checks (progExtra)")
   else .error (.internal "pipeline" "the linearised unit is not ShapeExtra")
 
-/-- Compile one translation unit for back end `B`. -/
-def compileWith (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError B.Obj := do
+/-- Compile one translation unit for back end `B`, with middle-end passes
+`ps` (those of the unit's level run, `Opt.passesAt`). The compiler runs
+the schedule (`compileWith`); other pass lists are for tests of the
+pipeline's reporting. -/
+def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) :
+    Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let g := ssa (linearise lc)
-  checkLinearised g
-  B.emit o (B.select o g)
+  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (linearise lc))
+  checkLinearised r.1
+  let obj ← B.emit o (B.select o r.1)
+  pure (B.report obj r.2)
+
+/-- Compile one translation unit for back end `B`: with the schedule's
+passes (`Opt.run`). -/
+def compileWith (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError B.Obj :=
+  compileWithPasses Opt.schedule B o p
 
 /-- Compile one translation unit for x86-64: the asm library's checked
 program and its model. The caller must check the frontend's `WellTyped`
@@ -122,9 +139,23 @@ of the AST API check `WellTyped` first*). -/
 def compileUnit (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj :=
   compileWith x64 o p
 
+/-- The middle end at options `o`: linearisation, SSA construction, and
+the passes of `o`'s level (`Opt.run`, docs/design/OPT.md, section 2). -/
+def middleAt (o : Opts) (lc : IR.Lc.Unit) : IR.Cfg.Unit := (Opt.run o (middle lc)).1
+
+/-- With today's empty schedule (`Opt.schedule`), the middle end at
+every level is `middle`. -/
+theorem middleAt_eq (o : Opts) (lc : IR.Lc.Unit) : middleAt o lc = middle lc := rfl
+
+/-- `compileUnit` with the middle end's outcome counts dropped
+(`X64.Obj.strip`): emission's output (`compileBare_ok`), the objects the
+composition reads. -/
+def compileBare (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj :=
+  (compileUnit o p).map X64.Obj.strip
+
 /-- **The compiler the main theorems are about**: `compileUnit`, the
 driver's entry point, with the compiler-side fields of its output (the
-frames and the tag) forgotten, so that it is a compiler in the sense of
+frames, the tag and the outcome counts) forgotten, so that it is a compiler in the sense of
 the specification (`Main.Compiler`, `VerifiedCCSpec/Correctness.lean`).
 `scripts/CheckStatementType.lean` checks that the proved theorems are
 about this constant, and that its body is exactly this. -/
@@ -149,14 +180,16 @@ theorem checkLowered_ok {p : LeanCFrontend.Ast.Program} {lc : IR.Lc.Unit} :
   cases Frontend.Typed.check p <;> cases Proof.Progress.Scoped.check p <;> cases lc.check <;> simp
 
 /-- `compileUnit` succeeds exactly when lowering does, the checks after it
-and after the middle end pass, and emission succeeds on the allocated, destructed selection of the middle end's output (the shape the
-composition of the per-pass lemmas uses, `Main/Compose.lean`). -/
+and after the middle end pass, and emission succeeds on the allocated,
+destructed selection of the middle end's output; its object is
+emission's with the passes' outcome counts attached. -/
 theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj} :
     compileUnit o p = .ok obj ↔
       ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
-        X64.Select.ShapeExtra (middle lc) ∧ progExtra (middle lc) = true ∧
-        X64.emit o (X64.prepare (X64.selectFor o (middle lc))) X64.place = .ok obj := by
-  unfold compileUnit compileWith
+        X64.Select.ShapeExtra (middleAt o lc) ∧ progExtra (middleAt o lc) = true ∧
+        ∃ obj₀, X64.emit o (X64.prepare (X64.selectFor o (middleAt o lc))) X64.place = .ok obj₀ ∧
+          obj = obj₀.withPasses (Opt.run o (middle lc)).2 := by
+  unfold compileUnit compileWith compileWithPasses
   constructor
   · intro hc
     cases h : lower p with
@@ -168,18 +201,54 @@ theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj
         cases u
         simp only [bind, Except.bind, h, hk] at hc
         obtain ⟨h₁, h₂, h₃⟩ := checkLowered_ok.mp hk
-        cases hg : checkLinearised (ssa (linearise lc)) with
+        cases hg : checkLinearised (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1 with
         | error e => rw [hg] at hc; cases hc
         | ok u =>
           cases u
           rw [hg] at hc
           obtain ⟨h₄, h₅⟩ := checkLinearised_ok.mp hg
-          rw [x64_select, x64_emit] at hc
-          exact ⟨lc, rfl, h₁, h₂, h₃, h₄, h₅, hc⟩
-  · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, he⟩
-    unfold middle at h₄ h₅ he
+          simp only [x64_select, x64_emit] at hc
+          cases he : X64.emit o (X64.prepare (X64.selectFor o (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1)) X64.place with
+          | error e => rw [he] at hc; cases hc
+          | ok obj₀ =>
+            rw [he] at hc
+            cases hc
+            exact ⟨lc, rfl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩
+  · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩
+    unfold middleAt middle Opt.run at h₄ h₅ he
     simp only [bind, Except.bind, hl, checkLowered_ok.mpr ⟨h₁, h₂, h₃⟩, checkLinearised_ok.mpr ⟨h₄, h₅⟩]
-    rw [x64_select, x64_emit]
-    exact he
+    simp only [x64_select, x64_emit, he]
+    rfl
+
+/-- `compileBare` succeeds exactly when `compileUnit` does, with
+emission's object (the shape the composition of the per-pass lemmas
+uses, `Main/Compose.lean`). -/
+theorem compileBare_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj} :
+    compileBare o p = .ok obj ↔
+      ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
+        X64.Select.ShapeExtra (middleAt o lc) ∧ progExtra (middleAt o lc) = true ∧
+        X64.emit o (X64.prepare (X64.selectFor o (middleAt o lc))) X64.place = .ok obj := by
+  unfold compileBare
+  constructor
+  · intro hc
+    cases hu : compileUnit o p with
+    | error e => rw [hu] at hc; cases hc
+    | ok obj' =>
+      rw [hu] at hc
+      cases hc
+      obtain ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩ := compileUnit_ok.mp hu
+      rw [X64.Obj.strip_withPasses (X64.emit_passes he)]
+      exact ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, he⟩
+  · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, he⟩
+    rw [compileUnit_ok.mpr ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj, he, rfl⟩]
+    show Except.ok ((obj.withPasses _).strip) = _
+    rw [X64.Obj.strip_withPasses (X64.emit_passes he)]
+
+/-- `compileObj` forgets the counts too: it is `compileBare`'s object,
+the compiler-side fields forgotten. -/
+theorem compileObj_bare (o : Opts) (p : LeanCFrontend.Ast.Program) :
+    compileObj o p = (compileBare o p).map X64.Obj.toObject := by
+  unfold compileObj compileBare
+  cases compileUnit o p <;> rfl
 
 end VerifiedCC.Compile

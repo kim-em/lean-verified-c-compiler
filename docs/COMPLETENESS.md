@@ -6,9 +6,13 @@ decided by a source predicate that is a premise of the totality theorem,
 or proved unreachable. The totality theorem is about
 `VerifiedCC.Compile.compileObj` (`VerifiedCC/Compile/Pipeline.lean`),
 which is `compileUnit`, the driver's entry point, with its output mapped
-to the object the statements see (`X64.Obj.toObject`), so its error
-branches are `compileUnit`'s, listed below;
-its statement is `Main.TotalStatement` (`VerifiedCCSpec/Correctness.lean`), and
+to the object the statements see (`X64.Obj.toObject`, which forgets the
+object's compiler-side fields), so its error branches are
+`compileUnit`'s, listed below;
+its statements are `Main.TotalIntakeStatement` and `Main.TotalWTStatement`,
+the instances of the schema `Main.TotalStatement` with the intake and
+with the pinned frontend's `WellTyped` and the named source predicates as the acceptance predicate
+(`VerifiedCCSpec/Correctness.lean`), and
 `Main.total_of_passes` (`Main/Compose.lean`) proves its first conjunct
 (every accepted unit compiles) from the lanes' totality lemmas; its
 second (the objects of linked units link, `Link.link`) follows
@@ -49,8 +53,8 @@ and totality owes it.
 | 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions (`e.defs`), checked after rows 5 and 4 pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
 | 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise: `WellTyped` with `InSlice` implies both (`Proof.WellTyped.typed_of`, `scoped_of_wt`; `total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
-| 8 | `Compile/Pipeline.lean`, `checkLinearised`, after SSA construction | `.internal "pipeline"` when the middle end's output (`ssa (linearise lc)`) is not `ShapeExtra` (lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`); `Main.compile_total` |
-| 9 | `Compile/Pipeline.lean`, `checkLinearised`, after SSA construction | `.internal "pipeline"` when the middle end's output fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size, calls agreeing with their signatures, returned values of the result type; and, beyond `ProgOk`, slot alignments dividing 16, which emission's frame layout needs, `FrameLayout.WF`) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments from the first slice's natural alignments (`Slice.checkAlign`; lanes A, B); kept by construction (`Proof.Ssa.ssa_progExtra`) |
+| 8 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `.internal "pipeline"` when the middle end's output (`middleAt o lc`, the unit of `Opt.run o (ssa (linearise lc))`) is not `ShapeExtra` (lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`; `Main.lin_checks_of_slice`, which `Main.compile_total` uses, with the empty schedule's `middleAt o lc = middle lc` by definition, `middleAt_eq`); through a nonempty schedule, `Proof.Opt.middleAt_x64` (from each scheduled pass's `X64Keeps`) is the preservation lemma available |
+| 9 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `.internal "pipeline"` when the middle end's output (`middleAt o lc`) fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size, calls agreeing with their signatures, returned values of the result type; and the x86-64 frame's restriction, slots of an alignment dividing 16, which emission's frame layout needs, `FrameLayout.WF`, and `Opt.X64Keeps` carries through the passes) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments from the first slice's natural alignments (`Slice.checkAlign`; lanes A, B); kept by construction (`Proof.Ssa.ssa_progExtra`; `Main.lin_checks_of_slice`, with the empty schedule's `middleAt_eq`); through a nonempty schedule, `Proof.Opt.middleAt_x64` is the preservation lemma available |
 
 Totality is stated for unit tags the asm library accepts
 (`Opts.TagOk`, a premise of `TotalStatement`: a plain label starting
