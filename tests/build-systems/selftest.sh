@@ -14,7 +14,8 @@
 # marker in a record or a build log, a tree with a link, a reasonless
 # refusal, a negative probe that never reached the linker, a changed
 # pinned file, a demo that hangs, a cache verified against an overriding
-# manifest, and required parts that do not run. Fast: no build tool runs.
+# manifest, a unit optimisation level that is not recorded or not one,
+# and required parts that do not run. Fast: no build tool runs.
 #
 # OUTDIR must not exist or be an empty real directory (as run.sh's); it
 # is never deleted or emptied, and every fixture is made below it.
@@ -350,6 +351,41 @@ inv probe-link; fake_rec "$I" 1 "/usr/bin/ld: conftest.o: in function \`main':\n
 probe_reached_linker "link" "$I" mini_no_such_function; expect pass "probe_reached_linker: an undefined reference at the link passes"
 inv probe-cc; fake_rec "$I" 1 "lean-cc: conftest.c: outside the slice (1 reason above)\n"
 probe_reached_linker "cc" "$I" mini_no_such_function; expect fail "probe_reached_linker: a probe refused by the compiler fails"
+
+# --- The optimisation level each unit was compiled at (compile_level,
+# for the linked-image check of the sources).
+# args_rec DIR RC ARG...: a wrapper record with exit status RC and those
+# arguments.
+args_rec() {
+  local r; r=$(mktemp "$1/inv.XXXXXXXX"); local rc=$2; shift 2
+  printf '%s\0' "$@" > "$r.args"; pwd -P > "$r.cwd"; : > "$r.err"; echo "$rc" > "$r.rc"
+}
+# level_is NAME DIR SRC WANT [WHY]: compile_level gives WANT, or, for
+# WANT -, fails with a reason containing WHY.
+level_is() {
+  if compile_level "$2" "$3"; then
+    [ "$4" != - ] && [ "$CL_LEVEL" = "$4" ] && ok "compile_level: $1" || bad "compile_level: $1 (got $CL_LEVEL)"
+  else
+    [ "$4" = - ] && [[ $CL_WHY == *"$5"* ]] && ok "compile_level: $1 ($CL_WHY)" || bad "compile_level: $1 (failed: $CL_WHY)"
+  fi
+}
+inv levels; args_rec "$I" 0 -DHAVE_CONFIG_H -I. -g0 -O2 -MT a.o -MD -c -o a.o ../src/a.c
+args_rec "$I" 0 -c ../src/b.c -o b.o; args_rec "$I" 0 -O1 -c -O3 c.c
+args_rec "$I" 1 -O0 -c ../src/a.c; args_rec "$I" 0 -O2 a.o b.o -o demo; args_rec "$I" 0 -O2 -E ../src/b.c
+args_rec "$I" 0 -O2 -Xassembler -O0 -Xlinker -O1 -c e.c; args_rec "$I" 0 -O3 -MT f.c -c -o g.o g.c
+args_rec "$I" 0 -O2 -c ../src/a.c -o a2.o
+level_is "Autoconf's -O2 is read from the compile" "$I" a.c -O2
+level_is "a compile with no level is at -O0" "$I" b.c -O0
+level_is "the last level of a compile applies" "$I" c.c -O3
+level_is "a level given to the assembler or the linker is not the compile's" "$I" e.c -O2
+level_is "an option's operand naming the source is not a compile of it" "$I" f.c - "no successful compile of f.c"
+level_is "a source no successful compile names has no level" "$I" d.c - "no successful compile of d.c"
+inv levels-o; args_rec "$I" 0 -O -c h.c; args_rec "$I" 0 -O1 -c h.c
+level_is "-O is -O1" "$I" h.c -O1
+inv levels-rsp; args_rec "$I" 0 @flags -c r.c
+level_is "a compile with a response file has no level read" "$I" r.c - "response file"
+inv levels-two; args_rec "$I" 0 -O2 -c ../src/a.c; args_rec "$I" 0 -O1 -c ../src/a.c
+level_is "two compiles of one source at different levels have no level" "$I" a.c - "a.c was compiled at -O1 and at -O2 in"
 
 # --- A pinned file changed by the build.
 # The fixture is a new regular file (cat, never a copy of a link), so the
