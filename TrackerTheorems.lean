@@ -21,6 +21,7 @@ import TrackerTheorems.Logic.Measure
 import TrackerTheorems.Logic.MemOK
 import TrackerTheorems.Logic.Nodes
 import TrackerTheorems.Logic.Open
+import TrackerTheorems.Logic.Params
 import TrackerTheorems.Logic.Putchar
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Shape
@@ -43,3 +44,5 @@ import TrackerTheorems.Fib.Main
 import TrackerTheorems.Fib.Whole
 import TrackerTheorems.Fib.Theorem
 import TrackerTheorems.Fib.Machine
+import TrackerTheorems.Hanoi.Program
+import TrackerTheorems.Hanoi.Spec
