@@ -8,7 +8,8 @@ import VerifiedCC.Frontend.CopyFacts
 /-!
 # The `copy` of a structure assignment
 
-`CopyHeadAt.agg` and `CopyHeadAt.aggOp`, at either flag, as `copy_agg`.
+`CopyHeadAt.agg` and `CopyHeadAt.aggOp`, at either flag (`copy_aggLocs`,
+`copy_aggHead`, `copy_aggHeadOp`).
 The operands' code has run: C catches up on the left designator and on
 the right one, under its lvalue conversion. Then the lowered `copy` of
 the structure's size is C's two steps: `Red.loadAgg`, which reads the

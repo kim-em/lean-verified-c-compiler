@@ -157,7 +157,8 @@ theorem padStore_iff {T : Target} {cs : Array Composite} {t : CType} {bs bs' : L
 assigns**, not volatile: its size and alignment, its layout and no
 volatile part; and what the byte-copy proof asks besides, no padding
 byte (the C rules step on a padded structure too, `PadStore` letting a
-padding byte change, but the copy's bytes are then not the store's). -/
+padding byte change; without padding the store's bytes are the copy's,
+with it they need not be). -/
 theorem copyOk_facts {cs : Array Composite} {c : Nat} {q : QualType} (h : Slice.copyOk cs c = true)
     (hq : q.ty = .composite c) (hv : q.quals.volatile = false) :
     ∃ n al, objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n ∧ n ≤ Slice.maxCopySize ∧

@@ -2842,9 +2842,10 @@ number of such elements, not volatile; or a complete structure (no
 union) of at most `maxCopySize` bytes without a flexible array member or
 bit-fields, whose members are of such types, not volatile, each with its
 storage size (`C.layoutSize`), and cover every byte of its size. The
-bound is checked before the bytes are, and an element type of no element
-(a GNU zero-length array) is refused, so the check's work is bounded by
-the copied structure's size. `fuel` bounds the depth of structures within
+bound is checked at each structure before its bytes are, and an array of
+no element (a GNU zero-length array) is refused, so each structure the
+check visits is at most `maxCopySize` bytes, its byte walk scanning its
+members for each byte. `fuel` bounds the depth of structures within
 structures: a structure met with no fuel left is refused (`false`), so
 running out narrows the slice and admits nothing. `copyOk` gives it
 `cs.size + 1`, the number of entries of the table plus one: a
@@ -3855,17 +3856,22 @@ end
 
 A structure assignment's whole store (`C.Red.assignAgg`) and whole read
 (`C.Red.loadAgg`) cover every byte of their objects, whatever members
-they hold, and the semantics finds them in conflict with an unsequenced
-access to any of those bytes: also to another member of a union holding
-the structure, reached through a pointer, where C17 has distinct objects
-(6.5p2, 6.2.5p20), and also where a call's body orders the two (6.5.2.2p10;
-`fullChecks`' call-order check does not see the members of a whole
-access). The slice admits a structure assignment only where no access is
-unsequenced with them: as the whole of its full expression, an operand
-of a comma there, or the operand of a cast to `void` there (`aggPlaced`),
-its own operands without a side effect (`ExprNode.noEffect`), so they
-are value computations, sequenced before its store (6.5.16p3), and the
-comma's other operand is sequenced with it (6.5.17p2). -/
+they hold, and the semantics finds the store in conflict with an
+unsequenced access to any of those bytes, and the read with an
+unsequenced write to any of them: also to another member of a union
+holding the structure, reached through a pointer, where C17 has distinct
+objects (6.5p2, 6.2.5p20), and also where a call's body orders the two
+(6.5.2.2p10; `fullChecks`' call-order check does not relate a whole
+access to a named automatic object whose address the function never
+takes to that object's members). The slice admits a structure assignment
+only where no access is unsequenced with its store and no write with its
+read: as the whole of its full expression, an operand of a comma there,
+or the operand of a cast to `void` there (`aggPlaced`), its own operands
+without a side effect (`ExprNode.noEffect`), so they are value
+computations, sequenced before its store (6.5.16p3), and the comma's
+other operand is sequenced with it (6.5.17p2). Its whole read may still
+be unsequenced with its operands' other reads (`out[p->b.i & 1u] =
+p->a`), which the semantics does not find in conflict either. -/
 
 /-- A node with no side effect of its own (C17 5.1.2.3p2): no store,
 call, builtin, or read of a volatile object; its operands are

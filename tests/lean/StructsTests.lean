@@ -1192,6 +1192,9 @@ theorem agg_assign_source : True := by
   run_tac expectEq (ids? "struct s { int a; } x, y, z; void f(void) { x = y = z; }") (some ["slice.type", "slice.expr"])
   run_tac expectEq (ids? "struct s { int a; } x, y, z; void f(int c) { x = c ? y : z; }") (some ["slice.type"])
   run_tac expectEq (ids? "struct s { int a; } x, y; void f(void) { x = (x, y); }") (some ["slice.type"])
+  run_tac expectEq ((ids? "struct s { int a; } x; struct s g(void); void f(void) { x = g(); }").map (·.contains "slice.type")) (some true)
+  run_tac expectEq ((ids? "struct s { int a; } x; void f(void) { x = (struct s){1}; }").map (·.contains "slice.expr")) (some true)
+  run_tac expectEq (ids? "struct s { int a; } x, y; void f(void) { x = (struct s)y; }") (some ["slice.type"])
   trivial
 
 /-- The place of a structure assignment (`Slice.aggPlaced`, Codex
@@ -1212,6 +1215,7 @@ theorem agg_assign_placed : True := by
   run_tac expectEq (ids? "struct s { int a; } x, y; int i; void f(void) { i = (x = y, 1); }") (some ["slice.expr"])
   run_tac expectEq (ids? "struct s { int a; } a[2]; int g(void); void f(void) { a[g()] = a[0]; }") (some ["slice.expr"])
   run_tac expectEq ((ids? "struct s { int a; } a[2]; volatile int k; void f(void) { a[0] = a[k]; }").map (·.contains "slice.expr")) (some true)
+  run_tac expectEq (ids? "struct s { int a; } a[2]; void f(void) { a[__builtin_popcount(0u)] = a[0]; }") (some ["slice.expr"])
   trivial
 
 /-- A structure of entry `c`, as a local designator `x`, optionally volatile. -/

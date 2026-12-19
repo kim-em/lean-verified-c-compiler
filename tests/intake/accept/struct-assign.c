@@ -4,7 +4,9 @@
    expression's root, its operands without side effects), of structures of no
    padding byte whose members are integers, pointers, arrays and such
    structures: between globals, locals, members, array elements and
-   objects through pointers, a structure assigned to itself, and the swaps
+   objects through pointers, a structure assigned to itself, copies
+   sequenced by a comma with a call that changes the source before them or
+   the destination after them, and the swaps
    of a heap sort of records (original work, Apache-2.0). */
 int putchar(int c);
 
@@ -23,6 +25,8 @@ static void put(unsigned v) {
   do { d[n++] = (char)('0' + v % 10); v /= 10; } while (v);
   while (n) putchar(d[--n]);
 }
+
+static void bump(struct rec *q) { q->key += 1; }
 
 static void sift(struct rec *h, int i, int n) {
   for (;;) {
@@ -65,9 +69,12 @@ int main(void) {
   c = b;
   for (i = 0; i < 5; i++) putchar(c.c[i]);
   putchar('\n');
+  bump(&g1), (void)(g2 = g1);
+  g1 = g2, bump(&g1);
+  put((unsigned)g2.key); putchar(' '); put((unsigned)g1.key); putchar('\n');
   for (i = 0; i < 3; heap[i] = heap[i + 1], i++) ;
   sort(heap, 9);
-  for (i = 0; i < 9; i++) { put((unsigned)heap[i].key); putchar(':'); put(heap[i].val); putchar(' '); }
+  for (i = 0; i < 9; i++) { if (i) putchar(' '); put((unsigned)heap[i].key); putchar(':'); put(heap[i].val); }
   putchar('\n');
   return 0;
 }

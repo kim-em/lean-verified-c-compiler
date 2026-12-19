@@ -411,7 +411,9 @@ expression statement, a `for` loop's third clause, the left operand of
 a comma, or under a cast to `void`), in its place (the whole full
 expression, an operand of a comma there, or under a cast to `void`
 there, with operands that have no side effect: `Slice.checkAggPlaced`,
-so that no access is unsequenced with its whole store or read), of a
+so that no access is unsequenced with its whole store and no write with
+its whole read; other reads of its operands may be unsequenced with that
+read, as in C17 without conflict), of a
 structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
 (`maxCopySize`), with no padding byte, and whose members at any depth
@@ -431,7 +433,9 @@ Each refusal (`tests/intake/reject/struct-assign.c`,
 `tests/lean/StructsTests.lean`) is an obscure corner or a later step:
 
 * a structure with a padding byte (6.2.6.1p6 lets the store change it,
-  `PadStore`; the copy would have to choose), a union (6.2.6.1p7), a
+  `PadStore`, which stores a `.undef` padding byte as a concrete one, so
+  the byte copy, keeping the marker, would not be a store the semantics
+  has), a union (6.2.6.1p7), a
   bit-field member, a floating, enumerated, atomic or complex member, a
   `volatile` member or operand (the copy would access volatile objects,
   events), a flexible array member or an array of no element, or more
