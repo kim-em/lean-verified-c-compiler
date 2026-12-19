@@ -49,7 +49,8 @@ AMD64 ABI §3.1.2; C17 6.2.5p2, 6.2.6.1p2 for the implementation-defined
 representation, 6.2.6.1p5 for a non-value one; the model's
 `Chunk.bool` has no decode for them, docs/C-SEMANTICS.md, *Bytes and the
 uninitialised-read rule*); `float` binary32, `double` binary64; `long
-double` values are not supported (rejected by the frontend). Layouts come
+double` values are not supported (refused by the verified intake; the
+pinned frontend elaborates them). Layouts come
 from the frontend's composite table and are never recomputed here.
 
 ## Integers

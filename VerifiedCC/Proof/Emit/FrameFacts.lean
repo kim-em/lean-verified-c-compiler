@@ -7,24 +7,38 @@ import VerifiedCC.Backend.X64.Frame
 /-!
 # Emission proof toolkit: facts about frames
 
-The shape of `Frame.ofFunc f a` (`Backend/X64/Frame.lean`), as offsets
+The shape of `Frame.ofFunc f a p` (`Backend/X64/Frame.lean`; `p = true`
+for a protected frame), as offsets
 below the frame base `B`. An object at offset `o` of `n` bytes occupies
 `[B - o, B - o + n)`, so it is described by the offset interval
 `[o - n, o)`:
 
 ```
 [0, 8)                                    the return address
-[o - s.size, o), 8 ≤ o - s.size, o ≤ saveBase   slot s (at offset o)
+[8, 16)                                   the canary, in a protected frame (p = true)
+[o - s.size, o), slotStart p ≤ o - s.size, o ≤ saveBase   slot s (at offset o)
 [saveBase + 8 i, saveBase + 8 (i + 1))     save i, i < (usedSaved f a).length
 [spillBase + 8 k, spillBase + 8 (k + 1))   spill k, k < spills
 [edgeBase + 8 j, edgeBase + 8 (j + 1))     edge entry j, j < edgeCount f
-edgeBase + 8 edgeCount f ≤ size, size % 16 = 0
+[size - outAreaOf f, size)                 the outgoing argument area
+edgeBase + 8 edgeCount f + outAreaOf f ≤ size, size % 16 = 0
 ```
 
-with `saveBase = Frame.saveBase f`, `spillBase = saveBase + 8 · #saves`
+with `saveBase = Frame.saveBase f p`, `slotStart p` 8, or 16 when
+`p = true`, `spillBase = saveBase + 8 · #saves`
 and `edgeBase = spillBase + 8 · spills` (`ofFunc_layout`). Disjointness
 of any two kinds of object follows by arithmetic from these; the common
 ones are stated (`slot_disjoint`, `spill_disjoint_*`, …).
+
+Each layout fact about the backend's frame holds of `Frame.ofFunc f a p`
+for either `p`, and the canary facts (*The canary*, below) of `p = true`
+(milestone 11, P2a; the two about the flat semantics'
+projection, `slotOff_at` and `frameOf_size`, are of the unprotected
+frame, which `frameOf` projects; most state the weaker bound `8 ≤ o - s.size`,
+which holds of both): with `p = true` the slots start at offset 16
+(`slotStart`), after the canary's `[8, 16)`, and the slots, saves,
+spills, edge buffer and outgoing area all lie below the canary (*The
+canary*, below); the return address is above it.
 -/
 
 namespace VerifiedCC.Proof.Emit
@@ -96,25 +110,30 @@ theorem pairwise_of_ne {α : Type _} {R : α → α → Prop} :
     · subst h2; exact .inr (hc a ha')
     · exact pairwise_of_ne hl ha' hb' hab
 
-/-- The end of the slot area, rounded to 8: the save area starts here. -/
-def Frame.saveBase (f : Mx.Func) : Nat := roundUp (layoutSlots 8 f.slots).2 8
+/-- The slots start at offset 8 or more: past the return address (and
+past the canary, at 16, in a protected frame). -/
+theorem slotStart_ge (p : Bool) : 8 ≤ slotStart p := by cases p <;> decide
 
-variable {f : Mx.Func} {a : Assignment}
+/-- The end of the slot area, rounded to 8: the save area starts here. -/
+def Frame.saveBase (f : Mx.Func) (p : Bool := false) : Nat := roundUp (layoutSlots (slotStart p) f.slots).2 8
+
+variable {f : Mx.Func} {a : Assignment} {p : Bool}
 
 /-- **A slot's place**: its declaration (the first with its id) lies in
 `[o - size, o)` with `8 ≤ o - size` and `o ≤ saveBase`, and `o` is a
 multiple of its alignment. -/
-theorem slot_at {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a).slots.lookup x = some o) :
-    ∃ s, f.slots.find? (·.id == x) = some s ∧ 8 + s.size ≤ o ∧ o ≤ Frame.saveBase f ∧
+theorem slot_at {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a p).slots.lookup x = some o) :
+    ∃ s, f.slots.find? (·.id == x) = some s ∧ 8 + s.size ≤ o ∧ o ≤ Frame.saveBase f p ∧
       o % slotAlign s.align = 0 := by
-  obtain ⟨Z, h1, h2, h3, h4, -⟩ := layoutSlots_spec 8 f.slots
-  have hs : (Frame.ofFunc f a).slots = (layoutSlots 8 f.slots).1 := rfl
+  obtain ⟨Z, h1, h2, h3, h4, -⟩ := layoutSlots_spec (slotStart p) f.slots
+  have hs : (Frame.ofFunc f a p).slots = (layoutSlots (slotStart p) f.slots).1 := rfl
   rw [hs, h1] at h
-  obtain ⟨p, hp, hid, ho, hf⟩ := lookup_map_pair h
+  obtain ⟨q, hq, hid, ho, hf⟩ := lookup_map_pair h
   rw [h2] at hf
-  have hp4 := h4 p hp
-  have hr := roundUp_ge (layoutSlots 8 f.slots).2 8 (by decide)
-  exact ⟨p.1, hf, by omega, by unfold Frame.saveBase; omega, by rw [← ho]; exact hp4.2.2⟩
+  have hp4 := h4 q hq
+  have h8 := slotStart_ge p
+  have hr := roundUp_ge (layoutSlots (slotStart p) f.slots).2 8 (by decide)
+  exact ⟨q.1, hf, by omega, by unfold Frame.saveBase; omega, by rw [← ho]; exact hp4.2.2⟩
 
 theorem slotOff_at {x : SlotId} {o : Nat} (h : (frameOf f a).slotOff x = some o) :
     ∃ s, f.slots.find? (·.id == x) = some s ∧ 8 + s.size ≤ o ∧ o ≤ Frame.saveBase f ∧
@@ -123,11 +142,11 @@ theorem slotOff_at {x : SlotId} {o : Nat} (h : (frameOf f a).slotOff x = some o)
 /-- **Distinct slots are disjoint**: their offset intervals `[o - size,
 o)` do not overlap. -/
 theorem slot_disjoint {x y : SlotId} {o o' : Nat} {sx sy : SlotDecl} (hxy : x ≠ y)
-    (hx : (Frame.ofFunc f a).slots.lookup x = some o) (hy : (Frame.ofFunc f a).slots.lookup y = some o')
+    (hx : (Frame.ofFunc f a p).slots.lookup x = some o) (hy : (Frame.ofFunc f a p).slots.lookup y = some o')
     (hsx : f.slots.find? (·.id == x) = some sx) (hsy : f.slots.find? (·.id == y) = some sy) :
     o + sy.size ≤ o' ∨ o' + sx.size ≤ o := by
-  obtain ⟨Z, h1, h2, -, -, h5⟩ := layoutSlots_spec 8 f.slots
-  have hs : (Frame.ofFunc f a).slots = (layoutSlots 8 f.slots).1 := rfl
+  obtain ⟨Z, h1, h2, -, -, h5⟩ := layoutSlots_spec (slotStart p) f.slots
+  have hs : (Frame.ofFunc f a p).slots = (layoutSlots (slotStart p) f.slots).1 := rfl
   rw [hs, h1] at hx hy
   obtain ⟨p, hp, hpid, hpo, hpf⟩ := lookup_map_pair hx
   obtain ⟨q, hq, hqid, hqo, hqf⟩ := lookup_map_pair hy
@@ -164,38 +183,39 @@ theorem spillCount_ge : ∀ (vs : List Mx.VReg) (n : Nat),
 
 /-- Every spill home of a virtual register of `f` is a spill slot of the
 frame (validity of the assignment is not needed). -/
-theorem spill_lt {v : Mx.VReg} {k : Nat} (hv : v ∈ f.vregs) (hk : a.loc v = .spill k) :
-    k < (Frame.ofFunc f a).spills :=
+theorem spill_lt {v : Mx.VReg} {k : Nat} (hv : v ∈ f.vregs) (hk : a.loc v = .spill k) (p : Bool := false) :
+    k < (Frame.ofFunc f a p).spills :=
   (spillCount_ge (a := a) f.vregs 0).2 v hv k hk
 
-theorem spill_lt_of_valid {v : Mx.VReg} {k : Nat} (_ : a.Valid f) (hv : v ∈ f.vregs) (hk : a.loc v = .spill k) :
-    k < (Frame.ofFunc f a).spills := spill_lt hv hk
+theorem spill_lt_of_valid {v : Mx.VReg} {k : Nat} (_ : a.Valid f) (hv : v ∈ f.vregs) (hk : a.loc v = .spill k)
+    (p : Bool := false) : k < (Frame.ofFunc f a p).spills := spill_lt hv hk p
 
 /-- **The layout of the frame**, as offset arithmetic. -/
-structure Layout (f : Mx.Func) (a : Assignment) : Prop where
-  slotEnd : 8 ≤ Frame.saveBase f
-  saveBase8 : Frame.saveBase f % 8 = 0
-  spillBase : (Frame.ofFunc f a).spillBase = Frame.saveBase f + 8 * (usedSaved f a).length
-  edgeBase : (Frame.ofFunc f a).edgeBase = (Frame.ofFunc f a).spillBase + 8 * (Frame.ofFunc f a).spills
-  spills : (Frame.ofFunc f a).spills = spillCount f a
-  edgeEnd : (Frame.ofFunc f a).edgeBase + 8 * edgeCount f ≤ (Frame.ofFunc f a).size
+structure Layout (f : Mx.Func) (a : Assignment) (p : Bool := false) : Prop where
+  slotEnd : 8 ≤ Frame.saveBase f p
+  saveBase8 : Frame.saveBase f p % 8 = 0
+  spillBase : (Frame.ofFunc f a p).spillBase = Frame.saveBase f p + 8 * (usedSaved f a).length
+  edgeBase : (Frame.ofFunc f a p).edgeBase = (Frame.ofFunc f a p).spillBase + 8 * (Frame.ofFunc f a p).spills
+  spills : (Frame.ofFunc f a p).spills = spillCount f a
+  edgeEnd : (Frame.ofFunc f a p).edgeBase + 8 * edgeCount f ≤ (Frame.ofFunc f a p).size
   /-- The outgoing argument area lies below the edge buffer, at the
   frame's bottom. -/
-  outEnd : (Frame.ofFunc f a).edgeBase + 8 * edgeCount f + outAreaOf f ≤ (Frame.ofFunc f a).size
-  size16 : (Frame.ofFunc f a).size % 16 = 0
-  size8 : 8 ≤ (Frame.ofFunc f a).size
-  saves : ∀ r o, (r, o) ∈ (Frame.ofFunc f a).saves →
-    ∃ i, (usedSaved f a)[i]? = some r ∧ o = Frame.saveBase f + 8 * (i + 1)
+  outEnd : (Frame.ofFunc f a p).edgeBase + 8 * edgeCount f + outAreaOf f ≤ (Frame.ofFunc f a p).size
+  size16 : (Frame.ofFunc f a p).size % 16 = 0
+  size8 : 8 ≤ (Frame.ofFunc f a p).size
+  saves : ∀ r o, (r, o) ∈ (Frame.ofFunc f a p).saves →
+    ∃ i, (usedSaved f a)[i]? = some r ∧ o = Frame.saveBase f p + 8 * (i + 1)
 
-theorem ofFunc_layout (f : Mx.Func) (a : Assignment) : Layout f a := by
-  obtain ⟨Z, -, -, h3, -, -⟩ := layoutSlots_spec 8 f.slots
-  have hsb := roundUp_ge (layoutSlots 8 f.slots).2 8 (by decide)
-  have hsz : (Frame.ofFunc f a).edgeBase + 8 * edgeCount f + outAreaOf f ≤ (Frame.ofFunc f a).size :=
-    roundUp_ge ((Frame.ofFunc f a).edgeBase + 8 * edgeCount f + outAreaOf f) 16 (by decide)
+theorem ofFunc_layout (f : Mx.Func) (a : Assignment) (p : Bool := false) : Layout f a p := by
+  obtain ⟨Z, -, -, h3, -, -⟩ := layoutSlots_spec (slotStart p) f.slots
+  have h8 := slotStart_ge p
+  have hsb := roundUp_ge (layoutSlots (slotStart p) f.slots).2 8 (by decide)
+  have hsz : (Frame.ofFunc f a p).edgeBase + 8 * edgeCount f + outAreaOf f ≤ (Frame.ofFunc f a p).size :=
+    roundUp_ge ((Frame.ofFunc f a p).edgeBase + 8 * edgeCount f + outAreaOf f) 16 (by decide)
   refine ⟨by unfold Frame.saveBase; omega, roundUp_mod _ _, rfl, rfl, rfl, by omega, hsz, roundUp_mod _ _,
     ?_, ?_⟩
-  · have : 8 ≤ (Frame.ofFunc f a).edgeBase := by
-      show 8 ≤ roundUp (layoutSlots 8 f.slots).2 8 + 8 * (usedSaved f a).length + 8 * spillCount f a
+  · have : 8 ≤ (Frame.ofFunc f a p).edgeBase := by
+      show 8 ≤ roundUp (layoutSlots (slotStart p) f.slots).2 8 + 8 * (usedSaved f a).length + 8 * spillCount f a
       omega
     omega
   · intro r o h
@@ -205,96 +225,153 @@ theorem ofFunc_layout (f : Mx.Func) (a : Assignment) : Layout f a := by
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨i, List.mem_zipIdx_iff_getElem?.mp hm, rfl⟩
 
-theorem size_mod16 (f : Mx.Func) (a : Assignment) : (Frame.ofFunc f a).size % 16 = 0 := (ofFunc_layout f a).size16
-theorem size_ge8 (f : Mx.Func) (a : Assignment) : 8 ≤ (Frame.ofFunc f a).size := (ofFunc_layout f a).size8
+theorem size_mod16 (f : Mx.Func) (a : Assignment) (p : Bool := false) : (Frame.ofFunc f a p).size % 16 = 0 := (ofFunc_layout f a p).size16
+theorem size_ge8 (f : Mx.Func) (a : Assignment) (p : Bool := false) : 8 ≤ (Frame.ofFunc f a p).size := (ofFunc_layout f a p).size8
 theorem frameOf_size (f : Mx.Func) (a : Assignment) : (frameOf f a).size = (Frame.ofFunc f a).size := rfl
 
 /-- A save lies in the save area: after the slots, before the spills. -/
-theorem save_at {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a).saves) :
-    Frame.saveBase f + 8 ≤ o ∧ o ≤ (Frame.ofFunc f a).spillBase := by
-  obtain ⟨i, hi, rfl⟩ := (ofFunc_layout f a).saves r o h
+theorem save_at {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a p).saves) :
+    Frame.saveBase f p + 8 ≤ o ∧ o ≤ (Frame.ofFunc f a p).spillBase := by
+  obtain ⟨i, hi, rfl⟩ := (ofFunc_layout f a p).saves r o h
   have : i < (usedSaved f a).length := by
     rcases Nat.lt_or_ge i (usedSaved f a).length with h | h
     · exact h
     · rw [List.getElem?_eq_none h] at hi; cases hi
-  rw [(ofFunc_layout f a).spillBase]; omega
+  rw [(ofFunc_layout f a p).spillBase]; omega
 
 /-- Distinct saves are 8 bytes apart. -/
-theorem save_disjoint {r r' : Reg64} {o o' : Nat} (h : (r, o) ∈ (Frame.ofFunc f a).saves)
-    (h' : (r', o') ∈ (Frame.ofFunc f a).saves) (hne : (r, o) ≠ (r', o')) : o + 8 ≤ o' ∨ o' + 8 ≤ o := by
-  obtain ⟨i, hi, rfl⟩ := (ofFunc_layout f a).saves r o h
-  obtain ⟨i', hi', rfl⟩ := (ofFunc_layout f a).saves r' o' h'
+theorem save_disjoint {r r' : Reg64} {o o' : Nat} (h : (r, o) ∈ (Frame.ofFunc f a p).saves)
+    (h' : (r', o') ∈ (Frame.ofFunc f a p).saves) (hne : (r, o) ≠ (r', o')) : o + 8 ≤ o' ∨ o' + 8 ≤ o := by
+  obtain ⟨i, hi, rfl⟩ := (ofFunc_layout f a p).saves r o h
+  obtain ⟨i', hi', rfl⟩ := (ofFunc_layout f a p).saves r' o' h'
   have : i ≠ i' := fun e => by subst e; rw [hi] at hi'; cases hi'; exact hne rfl
   omega
 
 /-- A spill slot's offset (its end below the frame base). -/
-theorem spill_in {k : Nat} (hk : k < (Frame.ofFunc f a).spills) :
-    (Frame.ofFunc f a).spillBase + 8 * (k + 1) + 8 * edgeCount f ≤ (Frame.ofFunc f a).size := by
-  have L := ofFunc_layout f a; have := L.edgeEnd; rw [L.edgeBase] at this; omega
+theorem spill_in {k : Nat} (hk : k < (Frame.ofFunc f a p).spills) :
+    (Frame.ofFunc f a p).spillBase + 8 * (k + 1) + 8 * edgeCount f ≤ (Frame.ofFunc f a p).size := by
+  have L := ofFunc_layout f a p; have := L.edgeEnd; rw [L.edgeBase] at this; omega
 
 /-- **A spill slot is inside the frame**: `rsp + spillOff k` and the 8
 bytes from it lie below `rsp + size` (the frame base). -/
-theorem spillOff_add8 {k : Nat} (hk : k < (Frame.ofFunc f a).spills) :
-    (Frame.ofFunc f a).spillOff k + 8 ≤ (Frame.ofFunc f a).size := by
+theorem spillOff_add8 {k : Nat} (hk : k < (Frame.ofFunc f a p).spills) :
+    (Frame.ofFunc f a p).spillOff k + 8 ≤ (Frame.ofFunc f a p).size := by
   have := spill_in (a := a) hk
-  have L := ofFunc_layout f a
+  have L := ofFunc_layout f a p
   unfold Frame.spillOff Frame.rspOff; rw [L.spillBase] at this ⊢
   have := L.slotEnd; omega
 
-theorem spillOff_eq (k : Nat) :
-    (Frame.ofFunc f a).spillOff k = (Frame.ofFunc f a).size - ((Frame.ofFunc f a).spillBase + 8 * (k + 1)) := rfl
+theorem spillOff_eq (k : Nat) (p : Bool := false) :
+    (Frame.ofFunc f a p).spillOff k = (Frame.ofFunc f a p).size - ((Frame.ofFunc f a p).spillBase + 8 * (k + 1)) := rfl
 
 /-- An edge-buffer entry is inside the frame. -/
-theorem edgeOff_add8 {j : Nat} (hj : j < edgeCount f) :
-    (Frame.ofFunc f a).edgeOff j + 8 ≤ (Frame.ofFunc f a).size := by
-  have L := ofFunc_layout f a
+theorem edgeOff_add8 {j : Nat} (hj : j < edgeCount f) (p : Bool := false) :
+    (Frame.ofFunc f a p).edgeOff j + 8 ≤ (Frame.ofFunc f a p).size := by
+  have L := ofFunc_layout f a p
   have := L.edgeEnd; have := L.slotEnd
   unfold Frame.edgeOff Frame.rspOff; rw [L.edgeBase, L.spillBase] at *; omega
 
 /-- Spill slots are disjoint from the slots. -/
-theorem spill_disjoint_slot {k : Nat} {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a).slots.lookup x = some o) :
-    o ≤ (Frame.ofFunc f a).spillBase + 8 * k := by
+theorem spill_disjoint_slot {k : Nat} {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a p).slots.lookup x = some o) :
+    o ≤ (Frame.ofFunc f a p).spillBase + 8 * k := by
   obtain ⟨s, -, -, ho, -⟩ := slot_at h
-  rw [(ofFunc_layout f a).spillBase]; omega
+  rw [(ofFunc_layout f a p).spillBase]; omega
 
 /-- Spill slots are disjoint from the saves. -/
-theorem spill_disjoint_save {k : Nat} {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a).saves) :
-    o ≤ (Frame.ofFunc f a).spillBase + 8 * k := by
+theorem spill_disjoint_save {k : Nat} {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a p).saves) :
+    o ≤ (Frame.ofFunc f a p).spillBase + 8 * k := by
   have := (save_at h).2; omega
 
 /-- Spill slots are disjoint from each other. -/
-theorem spill_disjoint_spill {k k' : Nat} (hne : k ≠ k') :
-    (Frame.ofFunc f a).spillBase + 8 * (k + 1) ≤ (Frame.ofFunc f a).spillBase + 8 * k' ∨
-    (Frame.ofFunc f a).spillBase + 8 * (k' + 1) ≤ (Frame.ofFunc f a).spillBase + 8 * k := by omega
+theorem spill_disjoint_spill {k k' : Nat} (hne : k ≠ k') (p : Bool := false) :
+    (Frame.ofFunc f a p).spillBase + 8 * (k + 1) ≤ (Frame.ofFunc f a p).spillBase + 8 * k' ∨
+    (Frame.ofFunc f a p).spillBase + 8 * (k' + 1) ≤ (Frame.ofFunc f a p).spillBase + 8 * k := by omega
 
 /-- Spill slots are disjoint from the edge buffer. -/
-theorem spill_disjoint_edge {k j : Nat} (hk : k < (Frame.ofFunc f a).spills) :
-    (Frame.ofFunc f a).spillBase + 8 * (k + 1) ≤ (Frame.ofFunc f a).edgeBase + 8 * j := by
-  rw [(ofFunc_layout f a).edgeBase]; omega
+theorem spill_disjoint_edge {k j : Nat} (hk : k < (Frame.ofFunc f a p).spills) :
+    (Frame.ofFunc f a p).spillBase + 8 * (k + 1) ≤ (Frame.ofFunc f a p).edgeBase + 8 * j := by
+  rw [(ofFunc_layout f a p).edgeBase]; omega
 
 /-- Edge-buffer entries are disjoint from the slots and the saves. -/
-theorem edge_disjoint_slot {j : Nat} {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a).slots.lookup x = some o) :
-    o ≤ (Frame.ofFunc f a).edgeBase + 8 * j := by
-  have := spill_disjoint_slot (k := 0) h; rw [(ofFunc_layout f a).edgeBase]; omega
+theorem edge_disjoint_slot {j : Nat} {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a p).slots.lookup x = some o) :
+    o ≤ (Frame.ofFunc f a p).edgeBase + 8 * j := by
+  have := spill_disjoint_slot (k := 0) h; rw [(ofFunc_layout f a p).edgeBase]; omega
 
-theorem edge_disjoint_save {j : Nat} {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a).saves) :
-    o ≤ (Frame.ofFunc f a).edgeBase + 8 * j := by
-  have := (save_at h).2; rw [(ofFunc_layout f a).edgeBase]; omega
+theorem edge_disjoint_save {j : Nat} {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a p).saves) :
+    o ≤ (Frame.ofFunc f a p).edgeBase + 8 * j := by
+  have := (save_at h).2; rw [(ofFunc_layout f a p).edgeBase]; omega
 
 /-- Everything but the return address is below it: the slots, saves,
 spills and edge entries start at offset 8 or more. -/
-theorem slot_below_ret {x : SlotId} {o : Nat} {s : SlotDecl} (h : (Frame.ofFunc f a).slots.lookup x = some o)
+theorem slot_below_ret {x : SlotId} {o : Nat} {s : SlotDecl} (h : (Frame.ofFunc f a p).slots.lookup x = some o)
     (hs : f.slots.find? (·.id == x) = some s) : 8 ≤ o - s.size := by
   obtain ⟨s', hs', h1, -⟩ := slot_at h; rw [hs] at hs'; cases hs'; omega
 
-theorem save_below_ret {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a).saves) : 8 ≤ o - 8 := by
-  have := (save_at h).1; have := (ofFunc_layout f a).slotEnd; omega
+theorem save_below_ret {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a p).saves) : 8 ≤ o - 8 := by
+  have := (save_at h).1; have := (ofFunc_layout f a p).slotEnd; omega
 
-theorem spill_below_ret (k : Nat) : 8 ≤ (Frame.ofFunc f a).spillBase + 8 * k := by
-  have L := ofFunc_layout f a; rw [L.spillBase]; have := L.slotEnd; omega
+theorem spill_below_ret (k : Nat) (p : Bool := false) : 8 ≤ (Frame.ofFunc f a p).spillBase + 8 * k := by
+  have L := ofFunc_layout f a p; rw [L.spillBase]; have := L.slotEnd; omega
 
-theorem edge_below_ret (j : Nat) : 8 ≤ (Frame.ofFunc f a).edgeBase + 8 * j := by
-  have L := ofFunc_layout f a; rw [L.edgeBase]; have := spill_below_ret (f := f) (a := a) 0; omega
+theorem edge_below_ret (j : Nat) (p : Bool := false) : 8 ≤ (Frame.ofFunc f a p).edgeBase + 8 * j := by
+  have L := ofFunc_layout f a p; rw [L.edgeBase]; have := spill_below_ret (f := f) (a := a) 0 p; omega
+
+/-! ### The canary (milestone 11, P2a)
+
+A protected frame (`Frame.ofFunc f a true`) has the canary at offset
+16, `[B - 16, B - 8)`, directly below the return address: every slot
+lies below it (`slot_below_canary`), and so do the saves, spills, edge
+entries and the outgoing area below them (all past `saveBase`,
+`saveBase_ge_slotStart`). So a write that proceeds upward from inside a
+slot past its end reaches the canary before the return address; nothing
+more is claimed (an out-of-bounds write may skip it, C17 6.5.6p8). An
+unprotected frame has no canary (`canary_off`). -/
+
+theorem slotStart_true : slotStart true = 16 := rfl
+
+theorem canary_on : (Frame.ofFunc f a true).canary = some 16 := rfl
+theorem canary_off : (Frame.ofFunc f a).canary = none := rfl
+
+/-- The save area starts past the slots' start: at 8 or more, and at 16
+or more in a protected frame. -/
+theorem saveBase_ge_slotStart : slotStart p ≤ Frame.saveBase f p := by
+  obtain ⟨Z, -, -, h3, -, -⟩ := layoutSlots_spec (slotStart p) f.slots
+  have := roundUp_ge (layoutSlots (slotStart p) f.slots).2 8 (by decide)
+  unfold Frame.saveBase; omega
+
+/-- **Every slot lies below the canary**: in a protected frame a slot
+at offset `o` of `s.size` bytes occupies `[o - s.size, o)` with
+`16 ≤ o - s.size`, so its bytes are below `B - 16`, where the canary
+starts. -/
+theorem slot_below_canary {x : SlotId} {o : Nat} {s : SlotDecl}
+    (h : (Frame.ofFunc f a true).slots.lookup x = some o)
+    (hs : f.slots.find? (·.id == x) = some s) : 16 + s.size ≤ o := by
+  obtain ⟨Z, h1, h2, -, h4, -⟩ := layoutSlots_spec (slotStart true) f.slots
+  have hl : (Frame.ofFunc f a true).slots = (layoutSlots (slotStart true) f.slots).1 := rfl
+  rw [hl, h1] at h
+  obtain ⟨q, hq, -, ho, hf⟩ := lookup_map_pair h
+  rw [h2, hs] at hf; cases hf
+  have := (h4 q hq).1
+  rw [← ho]; exact this
+
+/-- The saves, spills and edge entries lie below the canary as well. -/
+theorem save_below_canary {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a true).saves) : 16 ≤ o - 8 := by
+  have := (save_at h).1; have := saveBase_ge_slotStart (f := f) (p := true)
+  rw [slotStart_true] at this; omega
+
+theorem spill_below_canary (k : Nat) : 16 ≤ (Frame.ofFunc f a true).spillBase + 8 * k := by
+  have L := ofFunc_layout f a true; rw [L.spillBase]
+  have := saveBase_ge_slotStart (f := f) (p := true); rw [slotStart_true] at this; omega
+
+theorem edge_below_canary (j : Nat) : 16 ≤ (Frame.ofFunc f a true).edgeBase + 8 * j := by
+  have L := ofFunc_layout f a true; rw [L.edgeBase]
+  have := spill_below_canary (f := f) (a := a) 0; omega
+
+/-- A protected frame holds the canary: at least 16 bytes below the
+frame base. -/
+theorem size_ge16_of_prot : 16 ≤ (Frame.ofFunc f a true).size := by
+  have L := ofFunc_layout f a true
+  have := L.edgeEnd; have := edge_below_canary (f := f) (a := a) 0; omega
 
 /-! ### Offsets fit 32 bits -/
 
