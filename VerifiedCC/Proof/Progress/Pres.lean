@@ -276,7 +276,7 @@ theorem GoodStepAt.storeOK (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List
     (h : GoodStepAt fl P a B ty (.store path e)) (hok : InitStoreOK L.target (L.comps a.unit) ty path) :
     Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   rw [hU.target, comps_of_unit hP] at hok
-  rcases hok with ⟨off, sty, hsub, -⟩ | ⟨off, bf, hbf⟩
+  rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
   · exact (h.store hsub).2
   · exfalso
     have h₁ := h.1

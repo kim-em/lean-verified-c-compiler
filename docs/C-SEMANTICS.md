@@ -4557,7 +4557,7 @@ object.
   (lean-c-frontend's `docs/AST.md`, `init.override`), so `Step.initStore`
   never sees `f()` in `int a[1] = { [0] = f(), [0] = 0 };`; C17 permits
   but does not require skipping that evaluation (6.7.9p19 and its
-  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*No longer more defined than C17 (6.7.9p23):* since #688 the evaluations are in any order, each value just before its store or earlier, held until its store's turn (`Step.initEarly`, *The order of an initialiser's writes*), so every schedule 6.7.9p23 allows is the semantics' too, except for the fixed-order values listed there (a hoisted value, kept out by `Slice.checkHoisted`; a GNU range temporary; an overridden value, [c17-38](#c17-38)). The writes stay in the frontend's step order, which is list order (6.7.9p19) since lean-c-frontend 63fa194. An initialiser whose value cannot be stored is
+  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*No longer more defined than C17 (6.7.9p23):* since #688 the evaluations are in any order, each value just before its store or earlier, held until its store's turn (`Step.initEarly`, *The order of an initialiser's writes*), so every schedule of the retained values' evaluations that 6.7.9p23 allows, relative to the model's writes, is the semantics' too (the writes' own places, an implicit zero's included, stay fixed, [c17-57](#c17-57)), except for the fixed-order values listed there (a hoisted value, kept out by `Slice.checkHoisted`; a GNU range temporary; an overridden value, [c17-38](#c17-38)). The writes stay in the frontend's step order, which is list order (6.7.9p19) since lean-c-frontend 63fa194. An initialiser whose value cannot be stored is
   undefined (`Step.initUB`).
 * **Selection and iteration** (6.8.4, 6.8.5): the controlling expression
   is a full expression compared with 0 (`truth`); branching on an
@@ -4719,11 +4719,14 @@ integers.
   evaluations of the initialiser list's expressions indeterminately
   sequenced, and says nothing about when the members with no
   initialiser are zeroed (6.7.9p21, p10). The semantics fixes one of
-  those orders: every step, a store, a zero step (`Step.initZero`,
-  `Step.initZeroVol`) or a string step, is taken when it is the first
-  pending one, in the frontend's (layout) order, so zero steps run among
-  the stores in member order and the volatile writes, explicit and
-  implicit, happen in that order (issue #113). What the compilers do: the
+  orders: every step's write, a store's, a zero step's (`Step.initZero`,
+  `Step.initZeroVol`) or a string step's, is made when it is the first
+  pending one, in the frontend's order (the explicit writes in list
+  order, 6.7.9p19, since lean-c-frontend 63fa194; each zero step right
+  after the explicit step that precedes it in layout, [c17-57](#c17-57)),
+  so the volatile writes, explicit and implicit, happen in that order
+  (issue #113); the values' evaluations are in any order, 6.7.9p23
+  (`Step.initEarly`). What the compilers do: the
   order lean-cc runs is its lowering's, the same, while gcc may zero
   those members at another point,
   so an initialiser that reads the array could see either value under
@@ -9437,7 +9440,8 @@ does: the first `count` units, then zeros to the end (6.7.9p21, the
 elements left over are initialised as for static storage, 6.7.9p10).
 Like `Step.initStore`, the step is taken when it is the first pending
 step of the declaration's list (*Statements*), so before a later
-store's initialiser is evaluated (`init_string_before_store`): in
+store's write, though that store's value may be evaluated first
+(`Step.initEarly`, `init_string_before_store`): in
 `{ (x.s[0] = 'X', 1), "ab" }` the store comes first and the string then
 overwrites the write, as list order (6.7.9p19) has it. A string step
 carries no position, so where the designators could put it out of list
@@ -11898,7 +11902,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Unsequenced accesses (6.5p2)](#c17-36) | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and a read of another of a different size or offset as undefined on the reading of footnote 97 under which the read accesses the stored member's value (C17 does not establish that reading: 6.5.2.3p3 designates the named member, and the footnote explains why the shared bytes affect the result), or assuming that the two do not overlap; either order of the two stays allowed |
 | [Unsequenced accesses (6.5p2)](#c17-37) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types (or treating such an assignment as undefined: `u.i = u.n` for an `int i` and an initialised `unsigned int n` of one union has a step), and, for a structure or union assignment, assuming that an exactly overlapping source has a compatible type (`AggSrcOverlap` excludes equal offsets and compares no types, so an exact overlap of incompatible aggregates reached through a cast has a step) |
 | [Statements](#c17-38) | 6.7.9p19 | evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed) |
-| [Statements](#c17-39) | 6.7.9p23 | (withdrawn: since #688 the values are evaluated in any order, `Step.initEarly`) |
+| [Statements](#c17-39) | 6.7.9p23 | (withdrawn: since #688 the retained values are evaluated in any order relative to the writes, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |
 | [Statements](#c17-40) | 6.8.5p6 | deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*) |
 | [Variable length arrays and `alloca`](#c17-117) | 6.7.6p3, 6.8p4 | treating as undefined, or interleaving, unsequenced side effects on one object in the size expressions of one full declarator (`int a[i++][i++]`) |
 | [Variable length arrays and `alloca`](#c17-118) | 6.5p5 | assuming that the size of a VLA type is representable in `size_t` (folding a comparison of `sizeof(Row)` on that assumption) |
@@ -11924,7 +11928,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variadic functions](#c17-55) | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
 | [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit step that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[2] = { (a[1] = 9, 1) };` the zero of `a[1]` comes after the store of `a[0]`, whose value writes 9 to `a[1]`, so `a[1]` ends as 0, and moved first it would end as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
-| [Volatile accesses](#c17-58) | 6.7.9p23 | (withdrawn: since #688 the values are evaluated in any order, `Step.initEarly`) |
+| [Volatile accesses](#c17-58) | 6.7.9p23 | (withdrawn: since #688 the retained values are evaluated in any order relative to the writes, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |
 | [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
 | [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object in storage the semantics records no range for (a foreign unit's private static reached through a pointer, a block announced by `EnvOp.alloc`) as unreachable |
 | [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object |
@@ -11974,7 +11978,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Known imprecisions (TODO)](#c17-104) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
 | [Known imprecisions (TODO)](#c17-105) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
 | [Known imprecisions (TODO)](#c17-106) | 6.3.2.3p7 | (withdrawn: `Conv` takes the unit's program, so a checked conversion asks the alignment of structure, union, enumerated, atomic, complex and x87 `long double` pointees with a layout in the acting unit, issue #418; an incomplete structure or union has natural alignment 1, asking only its `Quals.align`, [c17-128](#c17-128)) |
-| [Known imprecisions (TODO)](#c17-107) | 6.7.9p23 | (withdrawn: since #688 the values are evaluated in any order, `Step.initEarly`) |
+| [Known imprecisions (TODO)](#c17-107) | 6.7.9p23 | (withdrawn: since #688 the retained values are evaluated in any order relative to the writes, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |
 | [Known imprecisions (TODO)](#c17-108) | 6.5.3.2p4, 6.5.6p8 | committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined |
 | [Known imprecisions (TODO)](#c17-109) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
 | [Known imprecisions (TODO)](#c17-110) | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable (no source compilation by the driver pays it: it refuses alignment specifiers on members; a frozen compile can) |
@@ -13873,14 +13877,24 @@ refusal.
   include the compiler's: lowering keeps the frontend's step order, each
   value just before its store (`Proof.Lower.initStore_init`), and
   `SemTestsR1.init_list_order`, `init_second_first`, `init_first_held`
-  and `init_held_waits` show the source side. A value whose store has no
-  rule (`InitStoreOK`) is not evaluated early; it is undefined or
-  outside the domain at its turn either way. A value is held whatever it
+  and `init_held_waits` show the source side. A value is evaluated early
+  when its store has a destination (`InitStoreOK`, a subobject or a
+  bit-field); the restrictions of the write itself, such as the missing
+  rule for a structure or union inside a volatile object (`volAbove`),
+  apply at its turn (`Step.initSlotsHeld`), so `volatile struct O o =
+  {1 / z, (exit(0), s)};` has the execution that exits first
+  (`SemTestsStructAbi.init_vol_outer_member_early`). (A single remaining
+  such store has no rule even for its value's evaluation, `initStore`:
+  outside the domain, and refused by the intake.) A value is held whatever it
   is, the missing value of a call (6.9.1p12) or a floating value for a
   bit-field included: its use, and the conversion to the field's width,
   are its initialisation (6.7.9p11, p19), checked at the write, which an
-  execution that ends earlier never makes. Three cases keep a fixed
-  order:
+  execution that ends earlier never makes. The writes' places are the
+  model's: an implicit zero step stays at its place among the stores
+  ([c17-57](#c17-57)), and a zero or string step over a non-volatile
+  subobject is one write (`initZero`, `initString`), so a value is
+  evaluated before or after it, not between its bytes (unobservable).
+  Three cases keep a fixed order of evaluation:
   - a value that names the object in a store after the first elaborated
     step: the frontend hoists it (`hoistSelfReads`), so it is evaluated
     at its temporary's initialisation, before the retained values and

@@ -37,17 +37,15 @@ def InitSlot.pendingSteps : List InitSlot → List InitStep
   | .step s :: rest => s :: pendingSteps rest
   | .held .. :: rest => pendingSteps rest
 
-/-- The subobject at `path` of an object of type `ty` has a store rule
-for an initialiser's value: `Step.initStore`'s (an object of a
-non-composite type, or a structure or union not inside a volatile object)
-or `Step.initStoreBF`'s (a bit-field). Only such a store's value is
-evaluated early (`Step.initEarly`), so that its held value always
-reaches the write context of its store (`Step.initSlotsHeld`,
-`Step.initSlotsHeldBF`), whose own checks still apply there (`initUB`,
-`initAggV`'s `VolIn`, `initBFUB`). -/
+/-- The store at `path` of an object of type `ty` has a destination: a
+subobject (`subobject`) or a bit-field (`bfSubobject`). Only such a
+store's value is evaluated early (`Step.initEarly`); the restrictions of
+its write (a structure or union inside a volatile object, `volAbove`;
+`initUB`, `initAggV`'s `VolIn`, `initBFUB`) apply when its turn comes
+(`Step.initSlotsHeld`, `Step.initSlotsHeldBF`), so an execution that
+ends before then is not lost to them. -/
 def InitStoreOK (T : Target) (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) : Prop :=
-  (∃ off sty, subobject T cs ty path.toList = some (off, sty) ∧
-    ∀ c, sty.ty = .composite c → volAbove cs ty path.toList = false) ∨
+  (∃ off sty, subobject T cs ty path.toList = some (off, sty)) ∨
   ∃ off bf, bfSubobject T cs ty path.toList = some (off, bf)
 
 end VerifiedCC.C

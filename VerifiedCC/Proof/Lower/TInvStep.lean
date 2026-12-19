@@ -312,7 +312,7 @@ theorem typed_storeOK {P : Program} {a : C.Act} {ty : QualType} {path : Array Su
     (hok : C.InitStoreOK (srcL ps).target ((srcL ps).comps a.unit) ty path) : Typed.expr (actY P a) e fl = true := by
   have hT' : (actY P a).T = Target.x86_64_linux := rfl
   have hP' : (actY P a).P = P := rfl
-  rcases hok with ⟨off, sty, hsub, -⟩ | ⟨off, bf, hbf⟩
+  rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
   · cases fl <;> simp only [Typed.initStep] at hst
     all_goals
       rw [hT', hP'] at hst

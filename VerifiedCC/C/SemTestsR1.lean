@@ -555,7 +555,7 @@ allows (`int a[2] = { f(), g() }` may call `g` first). -/
 theorem init_second_first (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
       (.expr (.src e1) (.initHold b tableTy [.step st0] #[.element 1] e1 []) k a stk m) :=
-  .initEarly (pre := [st0]) (post := []) rfl (.inl ⟨4, intTy, rfl, fun _ h => nomatch h⟩)
+  .initEarly (pre := [st0]) (post := []) rfl (.inl ⟨4, intTy, rfl⟩)
     (by rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩; rcases i with _ | _ | i <;> simp [st0, st1, e1, ex] at hi)
 
 /-- **The first value may be held too** (issue #688), so that a later
@@ -565,7 +565,7 @@ theorem init_first_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
       (.expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0)) [.step st1])
         k a stk m) :=
-  .initEarly (pre := []) (post := [st1]) rfl (.inl ⟨0, intTy, rfl, fun _ h => nomatch h⟩)
+  .initEarly (pre := []) (post := [st1]) rfl (.inl ⟨0, intTy, rfl⟩)
     (by rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩; rcases i with _ | _ | i <;> simp [st0, st1, e1, ex] at hi)
 
 /-- **Then the second value, before the first write**: with the first
@@ -578,7 +578,7 @@ theorem init_second_after_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) 
       (.expr (.src e1) (.initHold b tableTy [.held #[.element 0] (ex (.intConst 0)) v fp] #[.element 1] e1 [])
         k a stk m) :=
   .initSlotsEarly (pre := [.held #[.element 0] (ex (.intConst 0)) v fp]) (post := []) rfl
-    (.inl ⟨4, intTy, rfl, fun _ h => nomatch h⟩)
+    (.inl ⟨4, intTy, rfl⟩)
     (by
       rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
       rcases i with _ | i <;> simp [InitSlot.pendingSteps, st1, e1, ex] at hi)
@@ -609,7 +609,7 @@ theorem init_slots_head_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (s
       (.expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0))
         [.held #[.element 1] e1 v fp]) k a stk m) :=
   .initSlotsEarly (pre := []) (post := [.held #[.element 1] e1 v fp]) rfl
-    (.inl ⟨0, intTy, rfl, fun _ h => nomatch h⟩)
+    (.inl ⟨0, intTy, rfl⟩)
     (by
       rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
       rcases i with _ | i <;> simp [InitSlot.pendingSteps, st0, ex] at hi)
@@ -653,7 +653,7 @@ evaluated first, `a[0]`'s and `a[1]`'s steps still ahead. -/
 theorem init_third_first (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1, st2] k) a stk m) none
       (.expr (.src e2) (.initHold b tableTy [.step st0, .step st1] #[.element 2] e2 []) k a stk m) :=
-  .initEarly (pre := [st0, st1]) (post := []) rfl (.inl ⟨8, intTy, rfl, fun _ h => nomatch h⟩)
+  .initEarly (pre := [st0, st1]) (post := []) rfl (.inl ⟨8, intTy, rfl⟩)
     (by rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
         rcases i with _ | _ | _ | i <;> simp [st0, st1, st2, e1, e2, ex] at hi)
 
@@ -671,7 +671,7 @@ theorem init_slots_early (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk :
     Step L2 E log (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp, .step st2] k) a stk m) none
       (.expr (.src e2) (.initHold b tableTy [.step st0, .held #[.element 1] e1 v fp] #[.element 2] e2 []) k a stk m) :=
   .initSlotsEarly (pre := [.step st0, .held #[.element 1] e1 v fp]) (post := []) rfl
-    (.inl ⟨8, intTy, rfl, fun _ h => nomatch h⟩)
+    (.inl ⟨8, intTy, rfl⟩)
     (by
       rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
       rcases i with _ | _ | i <;> simp [InitSlot.pendingSteps, st0, st2, e2, ex] at hi)
@@ -712,11 +712,9 @@ theorem init_early_needs_rule (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (
     cases h
     have h9 : subobject L2.target (L2.comps a.unit) tableTy [.element 9] = none := rfl
     have b9 : bfSubobject L2.target (L2.comps a.unit) tableTy [.element 9] = none := rfl
-    rcases hok with ⟨off, sty, hsub, -⟩ | ⟨off, bf, hbf⟩
-    · rw [show (#[SubobjectStep.element 9] : Array SubobjectStep).toList = [.element 9] from rfl, h9] at hsub
-      cases hsub
-    · rw [show (#[SubobjectStep.element 9] : Array SubobjectStep).toList = [.element 9] from rfl, b9] at hbf
-      cases hbf
+    rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
+    · cases hsub.symm.trans h9
+    · cases hbf.symm.trans b9
 
 /-! ### Returning from `main` -/
 

@@ -1278,6 +1278,18 @@ theorem bf_held_store (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) (fp 
       (.expr (.val v fp) (.initBF 0 0 bfB false) (.initSlots 0 s1Ty [] k) actS [] m) :=
   .initSlotsHeldBF rfl
 
+/-- **A bit-field's value may be evaluated before the step ahead of
+it** (C17 6.7.9p23, `Step.initEarly`, the bit-field branch of
+`InitStoreOK`): `b`'s, before the zero step of `a`. -/
+theorem bf_early (E : EnvSpec) (log : List Event) (k : Cont) :
+    Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0], .store #[.member 0 1] eB] k) actS []
+        (memB [7])) none
+      (.expr (.src eB) (.initHold 0 s1Ty [.step (.zero #[.member 0 0])] #[.member 0 1] eB []) k actS [] (memB [7])) :=
+  .initEarly (pre := [.zero #[.member 0 0]]) (post := []) rfl (.inr ⟨_, _, rfl⟩)
+    (by
+      rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+      rcases i with _ | _ | i <;> simp [eB, ex] at hi)
+
 /-- **Bit-field steps are taken first pending step first** (6.7.9p19):
 with the store of `b` pending before the zero step of `a`, the store's
 initialiser is the only evaluation, for its write or held for it; with them the other way round, the zero

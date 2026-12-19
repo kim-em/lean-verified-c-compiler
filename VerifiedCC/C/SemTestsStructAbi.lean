@@ -1955,6 +1955,20 @@ theorem init_vol_outer_member_stuck (E : EnvSpec) (log : List Event) (k : Cont) 
     exact absurd (hva 7 rfl) (by decide)
   | initStoreBF hsub => simp [bfSubobject] at hsub
 
+/-- **But its value may be evaluated early** (`Step.initEarly`, C17
+6.7.9p23): only the store's write has no rule, and an evaluation that
+ends the execution first (`(exit(0), v)`) never reaches it. Here a
+second store to `s` is pending after a first one, with no range
+temporary. -/
+theorem init_vol_outer_member_early (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame)
+    (e₁ e₂ : Ast.Expr) (hr : ¬ RangeTemp [.store #[.member 8 0] e₁, .store #[.member 8 0] e₂]) :
+    Step L E log (.stmt .null (.initRest 0 (.mk (.composite 8) { volatile := true } none)
+      [.store #[.member 8 0] e₁, .store #[.member 8 0] e₂] k) X.act stk (mObj 24)) none
+      (.expr (.src e₂) (.initHold 0 (.mk (.composite 8) { volatile := true } none)
+        [.step (.store #[.member 8 0] e₁)] #[.member 8 0] e₂ []) k X.act stk (mObj 24)) :=
+  .initEarly (pre := [.store #[.member 8 0] e₁]) (post := []) rfl
+    (.inl ⟨_, _, rfl⟩) hr
+
 /-- A structure initialised by the missing value of a call
 (`struct pt s = f();`, `f` falling off its end) is undefined (C11
 6.9.1p12, `Step.initAggUB`). -/
