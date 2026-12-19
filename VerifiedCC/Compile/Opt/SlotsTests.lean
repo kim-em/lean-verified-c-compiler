@@ -188,17 +188,38 @@ def allocReachesTarget (g : Cfg.Unit) : Bool :=
     !R.contains p.1 && !D.isEmpty && !p.2.term.edges.isEmpty &&
       p.2.term.edges.all fun e => !R.contains e.target && D.all (· ∈ infer f e.target)
 
+/-- The value of a constant expression. -/
+def constVal : {t : Sty} → Expr t → Option Nat
+  | _, .const v => some v.toNat
+  | _, _ => none
+
+/-- Block `l` of `f` returns the constant `v` (`L2`'s block, below). -/
+def returnsConst (f : Func) (l : IR.Label) (v : Nat) : Bool :=
+  match f.blocks.lookup l with
+  | some ⟨_, _, .ret (some ⟨_, e⟩)⟩ => constVal e == some v
+  | _ => false
+
 -- An unreachable `goto` into a scope: its target block is not reachable
 -- from the entry, and is reached from an unreachable predecessor, which
 -- allocates the slot; the inference visits the predecessor first, so the
--- target's set has it.
+-- target's set has it. The edge checked is `L1`'s to `L2`'s block, the
+-- one returning 1.
 #guard let g := mid "int f(void) { return 0; L1: goto L2; { int x; L2: return 1; } }\n"
-  g.funcs.length == 1 && allocReachesTarget g && SlotDisc.check g
+  g.funcs.length == 1 && allocReachesTarget g && SlotDisc.check g &&
+    g.funcs.all fun f => f.blocks.any fun p =>
+      !(bodyAfter [] p.2.body).isEmpty && !(reach f).contains p.1 &&
+        p.2.term.edges.any fun e => returnsConst f e.target 1 &&
+          (bodyAfter [] p.2.body).all (· ∈ infer f e.target)
 -- The seeding rule directly: the target (block 2) comes before its
 -- unreachable predecessor (block 5) in the block list. Seeded in that
 -- order, block 2 would take the empty set and the edge would fail.
 #guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], .ret none⟩), (2, ⟨[], [], .ret none⟩),
   (5, ⟨[], [.alloc [1]], jmp 2⟩)]))
+-- An unreachable cycle with no block lacking predecessors, so the second
+-- seeding sweep annotates nothing: the final sweep (all blocks) seeds
+-- block 5 with the empty set, and block 6 takes `[1]`.
+#guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], .ret none⟩), (5, ⟨[], [.alloc [1]], jmp 6⟩),
+  (6, ⟨[], [.free [1]], jmp 5⟩)]))
 
 /-- The slot a direct access (`store` to or `load` from a slot's
 address) of `i` names. -/
@@ -222,11 +243,6 @@ address. -/
 def storesAllocated (g : Cfg.Unit) : Bool :=
   g.funcs.all fun f => (reach f).all fun l =>
     ((f.blocks.lookup l).map fun b => liveAtUses (must f l) b.body).getD true
-
-/-- The value of a constant expression. -/
-def constVal : {t : Sty} → Expr t → Option Nat
-  | _, .const v => some v.toNat
-  | _, _ => none
 
 /-- Some block reachable from the entry stores the constant `v` to slot
 `s` directly. -/
@@ -264,11 +280,12 @@ def localSlot (g : Cfg.Unit) : SlotId :=
 -- check itself is about freshness, and would accept it). Which dispatch
 -- value reaches which store is linearisation's correctness
 -- (`Linearise.correct`), proved, and not checked here.
--- A `goto` into a scope with a slot (one `alloc`, before the store, on
--- the one path into `L`: the fixture does not fix the block it is in).
+-- A `goto` into a scope with a slot: exactly one path to a return, with
+-- one `alloc` and the store of 7 (before it: `storesAllocated`); the
+-- fixture does not fix the block the `alloc` is in.
 #guard let g := mid "int f(void) { goto L; { int x; L: x = 7; return x; } }\n"
-  g.funcs.length == 1 && acyclic g && allocCount g == 1 && !(retAllocs g).isEmpty && (retAllocs g).all (· == 1) &&
-    stored g (localSlot g) 7 && storesAllocated g && SlotDisc.check g
+  g.funcs.length == 1 && acyclic g && allocCount g == 1 && retTrace g (localSlot g) == [(1, [some 7])] &&
+    storesAllocated g && SlotDisc.check g
 -- A `switch` dispatching into the scope of a slot at the switch body's
 -- top level (two `alloc`s, one on each dispatch path), both arms storing
 -- to it: each path to a return stores exactly one of 7 and 8 to it, and
@@ -279,13 +296,14 @@ def localSlot (g : Cfg.Unit) : SlotId :=
     (retTrace g (localSlot g)).contains (1, [some 7]) && (retTrace g (localSlot g)).contains (1, [some 8]) &&
     storesAllocated g && SlotDisc.check g
 -- In a nested compound statement (one `alloc`, on `case 1`'s dispatch;
--- `case 0` returns before the compound): the path that stores 7 has one
--- `alloc`, and every other path stores nothing to the slot and has none.
+-- `case 0` returns before the compound): exactly three paths to a
+-- return, one through the scope (one `alloc`, storing 7) and two outside
+-- it (`case 0` and `default`: no `alloc`, no store to the slot).
 #guard let g := mid ("int s(int x) { switch (x) { case 0: return 2; { int y; case 1: y = 7; return y; } " ++
     "default: return 0; } return 1; }\n")
   g.funcs.length == 1 && acyclic g && allocCount g == 1 &&
-    (retTrace g (localSlot g)).all (fun p => p == (1, [some 7]) || p == (0, [])) &&
-    (retTrace g (localSlot g)).contains (1, [some 7]) && (retTrace g (localSlot g)).length ≥ 3 &&
+    (retTrace g (localSlot g)).length == 3 && (retTrace g (localSlot g)).count (1, [some 7]) == 1 &&
+    (retTrace g (localSlot g)).count (0, []) == 2 &&
     storesAllocated g && SlotDisc.check g
 -- `storesAllocated` rejects a store whose block is reached from a block
 -- that does not allocate the slot (the allocation misplaced), a store
@@ -346,6 +364,10 @@ def loopFn : Cfg.Func :=
 #guard !funcOk (fn [] [(0, ⟨[], [.alloc [1]], jmp 1⟩), (1, ⟨[], [], .ret none⟩)]) (fun _ => [])
 -- `free` needs no membership: freeing a slot not yet allocated is accepted.
 #guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.free [1]], .ret none⟩)]))
+-- `free` removes only the named slots: slot 1 stays live after
+-- `free [0]`, so allocating it again is rejected.
+#guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [0, 1], .free [0], .alloc [1]], .ret none⟩)]))
+#guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [0, 1], .free [0], .alloc [0]], .ret none⟩)]))
 -- Edge consistency from an unreachable predecessor: block 5 reaches
 -- block 2 with slot 1 live, and block 2 allocates it.
 #guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], jmp 2⟩), (2, ⟨[], [.alloc [1], .free [1]], .ret none⟩),

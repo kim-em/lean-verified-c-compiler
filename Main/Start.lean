@@ -18,8 +18,9 @@ loader's, `stack_of_loaded`), and two facts of `m₀`: its blocks are of
 the units' shape (`Bridge.StartMem`, from `m`'s by `startMem_pin`) and
 the loaded bytes are related to its bytes under the layout
 (`Bridge.DataImage`, through `ByteRel`: a pointer's fragments to the
-address's bytes; pinning leaves the block table, so this relation, as
-`m`'s). Pieces 1 to 3 are of the unpinned `m`.
+address's bytes). `Bridge.DataImage` reads only the block table, which
+pinning leaves as it is, so it holds of `m₀` under the same layout and
+loaded bytes as of `m`. Pieces 1 to 3 are of the unpinned `m`.
 
 The proof is split in three pieces, each stated here as a `Prop`, and
 the assembly (`bridgeInit_of_pieces`, `Chain.ofPieces`) is proved from

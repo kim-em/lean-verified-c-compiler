@@ -28,7 +28,7 @@ at each symbol's address, its object's startup bytes
   - an integer's bytes, little-endian (`itemInt_byte`);
   - a zero run's zeros;
   - an address word `&x + off`, whose 8 bytes are those of the address of
-    the label `refLabel` gives `x`. That label is the one of the symbol
+    the label `refLabel` gives `x`, plus `off`. That label is the one of the symbol
     the C semantics resolves `x` to (`refLabel_addr`: `refInternal`
     decides linkage as `C.declLinkage` does, `refInternal_eq`; a string
     literal's symbol `.str.N`, which `C.Linked.resolve` takes to the

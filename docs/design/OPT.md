@@ -771,8 +771,10 @@ discipline (`SlotsTests.joinFn`). The inference is not proved complete.
 The check returns a Boolean that nothing in the framework calls: a pass
 that relies on it for `Pre.slots` of its candidate must return
 `fallback` when it fails (F6). `SlotDisc.check` binds the inferred map
-once per function, so the check is linear in the function up to the set
-operations (section 5). `Proof/Opt/Slots.lean` proves
+once per function: the inference is a worklist that annotates each label
+once, then `funcOk` validates the annotation in one pass (section 5's
+rule is of that validator), so the whole check is linear in the
+function up to the set operations. `Proof/Opt/Slots.lean` proves
 `freshAllocs_of_slotDisc : (∀ g ∈ gs, SlotDisc g) → Bridge.FreshAllocs' gs E m₀`
 by an invariant of every reachable state (each activation's live slots
 are within the annotation at its point, `Disc`);
