@@ -119,8 +119,9 @@ theorem compileObj_vols {o : Compile.Opts} {p : LeanCFrontend.Ast.Program} {obj 
   | ok u =>
     simp only [hc, Except.map, Except.ok.injEq] at h
     subst h
-    obtain ⟨lc, -, -, -, -, -, -, he⟩ := Compile.compileUnit_ok.mp hc
-    exact Proof.Emit.emit_vols he
+    obtain ⟨lc, -, -, -, -, -, -, obj₀, he, rfl⟩ := Compile.compileUnit_ok.mp hc
+    have hv := Proof.Emit.emit_vols he
+    exact hv
 
 /-- The checker's units of the compiled objects `objs`, named `names`
 (`List.zip`: give as many names as objects, or the extra ones are dropped). -/

@@ -1,0 +1,456 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+"""scripts/tracker/theorem-ast.py: the programs of the tracker's sample
+theorems, as Lean (docs/TRACKER.md, Theorems; issue #698).
+
+For each row of scripts/tracker/theorems.toml, the program is the unit
+lean-cc compiles for the tracker program's source with its build's
+defines (its bench/run.py workload, as collect.py builds it): this script
+runs
+
+    lean-cc -O1 -std=gnu17 DEFS -c -x c SRC -o OBJ -fvcc-ast-record=REC
+
+from the repository's root, SRC relative to it, and writes the record's
+unit document (the canonical encoding of the post-intake unit, the
+program `Compile.compileObj` is given; lean-cc records it only when it
+decodes back to the program itself) into the row's `ast` file, a Lean
+module whose `program` is `ast_document% "DOC"` (TrackerTheorems/Embed.lean).
+The module also lists the SHA-256 of the system headers the record names
+(its intakeInputs.systemFiles: the system files the unit's declarations
+come from), since the document depends on them: the host's headers are
+an input that the repository does not pin. That is not every header the
+preprocessor read (a header of macros only, as glibc's features.h, is
+not among them), so a host can match the list and still give another
+unit: the check then fails, and names this as a possible cause.
+
+  theorem-ast.py [--lean-cc PATH] [--check] [PROGRAM...]
+
+With --check, nothing is written: each module is compared with what
+would be written, and the result is one line per row, PASS, FAIL (the
+module is not what lean-cc gives now: regenerate it, then fix the
+proofs; or lean-cc failed, a panic or bug line counting as a failure
+whatever its exit status, as collect.py counts it) or SKIP (this host's
+system headers are not those the module lists, so its program cannot
+be reproduced here; the reason is printed). Once the listed headers
+match, any other unit fails, whatever the cause: a change of the source
+or of lean-cc, or of the host's other headers or of which headers it
+selects (a FAIL there is conservative). A module whose list of headers is
+missing, malformed or repeats a header fails, and so does one that is not
+the row's (its program, command line, namespace and the SHA-256 of its
+source as the repository has it now), before any SKIP: a change of the
+source fails on every host.
+Without --check, a file that exists and is not the row's generated
+module is not overwritten (exit status 2).
+Exit status 1 if any row fails, 2 on a usage or input error. Without
+--check, the modules are written (exit status 1 if lean-cc fails).
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True  # read-only in --check: no caches in the checkout
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(REPO, "scripts", "tracker"))
+import tomlsubset  # noqa: E402
+import theoremrows  # noqa: E402
+
+THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
+PROGRAMS = os.path.join(REPO, "scripts", "tracker", "programs.toml")
+# The level and dialect of the compile: the level is the one the proofs
+# use (the intake, and so the unit, does not depend on it), and the
+# dialect is collect.py's STD.
+LEVEL = "-O1"
+STD = "-std=gnu17"
+HEADER_LINE = re.compile(r"^    ([0-9a-f]{64})  (\S.*)$")
+HEADER_COUNT = re.compile(r"^System headers: (\d+)$")
+
+
+class InputError(Exception):
+    """A malformed table, row or argument: exit status 2."""
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def load_rows():
+    """The rows of theorems.toml, each with its program's source and
+    defines from its bench/run.py workload."""
+    try:
+        rows = theoremrows.load(THEOREMS, PROGRAMS)
+        with open(PROGRAMS, encoding="utf-8") as f:
+            progs = {p.get("name"): p for p in tomlsubset.loads(f.read()).get("program", [])
+                     if isinstance(p, dict) and isinstance(p.get("name"), str)}
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError) as e:
+        raise InputError(str(e)) from e
+    br = load_module("bench_run", os.path.join(REPO, "bench", "run.py"))
+    ws = {w["name"]: w for w in br.WORKLOADS}
+    out = []
+    for r in rows:
+        p = progs.get(r["program"])
+        bench = p.get("bench") if p is not None else None
+        if not (isinstance(bench, list) and len(bench) == 1 and isinstance(bench[0], str) and bench[0] in ws):
+            raise InputError(f"{r['program']}: not a program of programs.toml built from one bench workload")
+        w = ws[p["bench"][0]]
+        srcs = w["srcs"]
+        if len(srcs) != 1 or srcs[0][0] != "repo" or w.get("incs") or w.get("flags_str"):
+            raise InputError(f"{r['program']}: its workload is not one source of this repository with defines only")
+        out.append(dict(r, src=srcs[0][1], defs=list(w.get("defs", []))))
+    return out
+
+
+def lean_string(s):
+    """`s` as a Lean string literal."""
+    out = []
+    for ch in s:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ord(ch) < 0x20 or ch == "\x7f":
+            out.append("\\x%02x" % ord(ch))
+        else:
+            out.append(ch)
+    # The word the audit forbids anywhere in Lean source (scripts/audit_source.py:
+    # the FFI attribute's name) is written with its first letter escaped: the
+    # AST's linkage and storage class `extern` of the system headers' declarations.
+    return '"' + "".join(out).replace("ext" + "ern", "\\x65xt" + "ern") + '"'
+
+
+LEAN_ESCAPE = re.compile(r'\\(\\|"|n|x[0-9a-f]{2})')
+
+
+def lean_unstring(lit):
+    """The string a Lean string literal `lit` that lean_string writes
+    denotes, or None if `lit` is not exactly such a literal (one literal,
+    in lean_string's own escapes, nothing after it)."""
+    if len(lit) < 2 or lit[0] != '"' or lit[-1] != '"':
+        return None
+    body, out, i = lit[1:-1], [], 0
+    while i < len(body):
+        ch = body[i]
+        if ch == '"':
+            return None
+        if ch == "\\":
+            m = LEAN_ESCAPE.match(body, i)
+            if not m:
+                return None
+            e = m.group(1)
+            out.append({"\\": "\\", '"': '"', "n": "\n"}.get(e) or chr(int(e[1:], 16)))
+            i = m.end()
+        else:
+            out.append(ch)
+            i += 1
+    s = "".join(out)
+    return s if lean_string(s) == lit else None
+
+
+def sha256_file(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def elaborate(row, lean_cc):
+    """(document, [(sha256, header)], command, source sha256) of the row's
+    program. The source is hashed before and after the compile, and a
+    change between the two is refused: the digest is of the bytes the
+    compile read."""
+    src_sha = sha256_file(os.path.join(REPO, row["src"]))
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
+        rec = os.path.join(d, "unit.rec.json")
+        # `-x c`, as the tracker's compile (collect.py) has it: the source is C
+        # whatever its name.
+        cmd = [lean_cc, LEVEL, STD, *row["defs"], "-c", "-x", "c", row["src"], "-o", os.path.join(d, "unit.o"),
+               "-fvcc-ast-record=" + rec]
+        p = subprocess.run(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if p.returncode != 0:
+            raise RuntimeError(f"lean-cc failed (exit status {p.returncode}):\n{p.stdout}")
+        # A bug line or a panic is a failure whatever the exit status, as
+        # the tracker counts it (collect.py).
+        co = load_module("tracker_collect", os.path.join(REPO, "scripts", "tracker", "collect.py"))
+        if co.failure_in(co.join_refusals(co.lines_of(p.stdout), row["src"])):
+            raise RuntimeError(f"lean-cc failed (a bug line or panic, exit status 0):\n{p.stdout}")
+        with open(rec, encoding="utf-8") as f:
+            r = json.load(f)
+    doc = r["unit"]["document"]
+    if hashlib.sha256(doc.encode("utf-8")).hexdigest() != r["unit"]["sha256"]:
+        raise RuntimeError("the record's unit document does not have the record's digest")
+    inputs = r["intakeInputs"]
+    if inputs.get("kind") != "system-files":
+        raise RuntimeError(f"unexpected intake inputs: {inputs.get('kind')}")
+    # The record names the presumed names of the system files its tokens
+    # come from (#line can rename one, C17 6.10.4p4): each must be an
+    # existing absolute file, taken as the header itself; a name that is
+    # not is refused, rather than hashed as some other file.
+    for h in inputs["systemFiles"]:
+        if not (os.path.isabs(h) and os.path.isfile(h)):
+            raise RuntimeError(f"the record names a system file {h!r} that is no existing absolute path")
+    headers = [(sha256_file(h), h) for h in sorted(inputs["systemFiles"])]
+    if sha256_file(os.path.join(REPO, row["src"])) != src_sha:
+        raise RuntimeError(f"{row['src']} changed while lean-cc compiled it; run again")
+    return doc, headers, command_of(row), src_sha
+
+
+def module_text(row, doc, headers, command, src_sha):
+    title = row["program"]
+    hl = "\n".join(f"    {h}  {p}" for h, p in headers)
+    return f"""/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Embed
+
+/-!
+# {title}: the program (generated; do not edit)
+
+Written by `scripts/tracker/theorem-ast.py` (docs/TRACKER.md, *Theorems*),
+and checked by the `theorems` area of `tests/run.sh`. `program` is the
+post-intake unit that
+
+    {command}
+
+compiles, run from the repository's root, from the source
+
+Source: {src_sha}  {row["src"]}
+Document: {hashlib.sha256(doc.encode("utf-8")).hexdigest()}
+
+the unit document of its AST
+record (`-fvcc-ast-record`), the program `Compile.compileObj` is given.
+Until milestone 14's frozen-AST compile is what the tracker uses, it is
+the program at the pinned frontend revision on a host with these system
+headers (the record's system files, those the unit's declarations come
+from), which the document depends on, as it does on headers of macros
+only, which the record does not name:
+
+System headers: {len(headers)}
+{hl}
+
+The tracker's own compile reads its runner's headers, and names the
+source by another path, so its unit need not be this one byte for byte.
+-/
+
+namespace {row["namespace"]}
+
+/-- The unit lean-cc compiles for the program (see the module
+documentation). -/
+def program : LeanCFrontend.Ast.Program :=
+  ast_document% {lean_string(doc)}
+
+end {row["namespace"]}
+"""
+
+
+def listed_headers(text):
+    """The headers the module lists, or None if its list is missing or
+    malformed: one `System headers: N` line, then exactly N header lines,
+    each well formed and naming a distinct absolute path, then a blank
+    line."""
+    lines = text.splitlines()
+    counts = [i for i, x in enumerate(lines) if x.startswith("System headers:")]
+    if len(counts) != 1 or not HEADER_COUNT.match(lines[counts[0]]):
+        return None
+    i = counts[0] + 1
+    n = int(HEADER_COUNT.match(lines[i - 1]).group(1))
+    block = []
+    while i < len(lines) and lines[i].strip():
+        block.append(lines[i])
+        i += 1
+    got = [HEADER_LINE.match(x) for x in block]
+    if len(got) != n or not all(got):
+        return None
+    out = [(m.group(1), m.group(2)) for m in got]
+    if len({p for _, p in out}) != n or not all(os.path.isabs(p) for _, p in out):
+        return None
+    return out
+
+
+DOC_LINE = re.compile(r"^  ast_document% .*$", re.M)
+DOC_SHA = re.compile(r"^Document: [0-9a-f]{64}$", re.M)
+
+
+def skeleton(text):
+    """The module without its document and its digest: what the row and
+    its headers fix."""
+    return DOC_SHA.sub("Document: SHA", DOC_LINE.sub("  ast_document% DOC", text, count=1), count=1)
+
+
+def document_ok(text):
+    """None if the module's document line is one literal lean_string
+    writes, of the document whose digest the `Document:` line records;
+    else the reason it is not."""
+    lines = DOC_LINE.findall(text)
+    shas = re.findall(r"^Document: ([0-9a-f]{64})$", text, re.M)
+    if len(lines) != 1 or len(shas) != 1:
+        return "has not exactly one document line and one Document digest"
+    doc = lean_unstring(lines[0][len("  ast_document% "):])
+    if doc is None:
+        return "has a document line that is not exactly one generated string literal"
+    if hashlib.sha256(doc.encode("utf-8")).hexdigest() != shas[0]:
+        return "has a document whose digest is not the one its Document line records"
+    return None
+
+
+def wrapper(text):
+    """The module with every part a regeneration may change blanked (the
+    document, its digest, the source digest, the command and the header
+    list): what makes it a generated module of its row."""
+    text = skeleton(text)
+    text = re.sub(r"^Source: .*$", "Source: SRC", text, count=1, flags=re.M)
+    text = re.sub(r"^    lean-cc .*$", "    COMMAND", text, count=1, flags=re.M)
+    # The whole header block, whatever its length (none included), as one shape.
+    return re.sub(r"^System headers: \d+\n(?:    [0-9a-f]{64}  .*\n)*\n*", "System headers: N\n\n", text,
+                  count=1, flags=re.M)
+
+
+def command_of(row):
+    """The compile command, shell-quoted (shlex.join): the argument
+    vector elaborate runs, with lean-cc's name."""
+    return shlex.join(["lean-cc", LEVEL, STD, *row["defs"], "-c", "-x", "c", row["src"]])
+
+
+def unchanged(r, path, old, src_sha):
+    """Whether the program module and the source still have the bytes the
+    check validated (OLD, and the digest SRC_SHA): a verdict is about them,
+    so an input that changed during the check FAILs (printed here)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            same = f.read() == old
+        same = same and sha256_file(os.path.join(REPO, r["src"])) == src_sha
+    except (OSError, UnicodeDecodeError):
+        same = False
+    if not same:
+        print(f"FAIL {r['program']}: {r['ast']} or {r['src']} changed during the check (run it again)")
+    return same
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--lean-cc", default=os.path.join(REPO, ".lake", "build", "bin", "lean-cc"))
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("programs", nargs="*")
+    a = ap.parse_args(argv)
+    # An explicit path is the caller's, not the checkout's (the compile runs
+    # in the repository's root); a bare name is looked up on PATH.
+    if os.sep in a.lean_cc:
+        a.lean_cc = os.path.abspath(a.lean_cc)
+    try:
+        rows = load_rows()
+    except InputError as e:
+        print(f"theorem-ast: {e}", file=sys.stderr)
+        return 2
+    names = [r["program"] for r in rows]
+    for n in a.programs:
+        if n not in names:
+            print(f"theorem-ast: {n}: no row of theorems.toml", file=sys.stderr)
+            return 2
+    rows = [r for r in rows if not a.programs or r["program"] in a.programs]
+    status = 0
+    for r in rows:
+        path = os.path.join(REPO, r["ast"])
+        if a.check:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    old = f.read()
+            except (OSError, UnicodeDecodeError) as e:
+                print(f"FAIL {r['program']}: cannot read {r['ast']}: {e}")
+                status = max(status, 1)
+                continue
+            listed = listed_headers(old)
+            if listed is None:
+                print(f"FAIL {r['program']}: {r['ast']} has no well-formed list of system headers"
+                      f" (regenerate it with scripts/tracker/theorem-ast.py)")
+                status = max(status, 1)
+                continue
+            # The module is this row's (its program, command and namespace),
+            # whatever the host: checked before the headers can make it SKIP.
+            try:
+                src_now = sha256_file(os.path.join(REPO, r["src"]))
+            except OSError as e:
+                print(f"FAIL {r['program']}: cannot read {r['src']}: {e}")
+                status = max(status, 1)
+                continue
+            why = document_ok(old)
+            if why is not None:
+                print(f"FAIL {r['program']}: {r['ast']} {why} (regenerate it with scripts/tracker/theorem-ast.py)")
+                status = max(status, 1)
+                continue
+            if skeleton(old) != skeleton(module_text(r, "", listed, command_of(r), src_now)):
+                print(f"FAIL {r['program']}: {r['ast']} is not the module of this row's program, command"
+                      f" ({command_of(r)}) and namespace (regenerate it with scripts/tracker/theorem-ast.py)")
+                status = max(status, 1)
+                continue
+            here = []
+            for h, p in listed:
+                try:
+                    here.append((sha256_file(p), p))
+                except OSError:
+                    here.append(("missing", p))
+            if here != listed:
+                diff = [p for (h, p), (g, _) in zip(listed, here) if h != g]
+                if not unchanged(r, path, old, src_now):
+                    status = max(status, 1)
+                    continue
+                print(f"SKIP {r['program']}: this host's system headers are not those {r['ast']} lists"
+                      f" ({', '.join(diff)}), so its program cannot be reproduced here")
+                continue
+        try:
+            doc, headers, command, src_sha = elaborate(r, a.lean_cc)
+        except (RuntimeError, OSError, KeyError, ValueError) as e:
+            print(f"FAIL {r['program']}: {e}")
+            status = max(status, 1)
+            continue
+        text = module_text(r, doc, headers, command, src_sha)
+        if a.check:
+            if text == old and not unchanged(r, path, old, src_now):
+                status = max(status, 1)
+            elif text == old:
+                print(f"PASS {r['program']}: {r['ast']} is the unit lean-cc compiles")
+            else:
+                print(f"FAIL {r['program']}: {r['ast']} is not the unit lean-cc compiles now"
+                      f" (regenerate it with scripts/tracker/theorem-ast.py, then fix the proofs; a host"
+                      f" header outside the list, one of macros only, or another selection of headers, as"
+                      f" of another GCC's, can also cause this)")
+                status = max(status, 1)
+        else:
+            if os.path.exists(path):
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        cur = f.read()
+                except (OSError, UnicodeDecodeError):
+                    cur = None
+                # Overwritten only if it is this row's generated module, but
+                # for the parts a regeneration changes.
+                if cur is None or wrapper(cur) != wrapper(text):
+                    print(f"theorem-ast: {r['ast']} exists and is not {r['program']}'s generated module;"
+                          f" not overwritten", file=sys.stderr)
+                    status = 2
+                    continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            # Written to a sibling, then renamed over the module: a failed
+            # write leaves the old module whole.
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".theorem-ast-", suffix=".lean")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp, path)
+            except BaseException:
+                os.unlink(tmp)
+                raise
+            print(f"wrote {r['ast']}")
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

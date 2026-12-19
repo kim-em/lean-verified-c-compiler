@@ -8731,9 +8731,9 @@ The milestone 14 plan (#236) asks for more than this slice gives (follow-up
 environment and kept per pending call; allocator identity in each
 pointer's presentation (which needs an origin on `EnvOp.alloc`); the
 typed `va_list` cursor projection (AbiMatch PR F) in place of the raw
-slot records; AbiMatch's proof that it preserves the view at the target;
-and the move of function specifications (`CallSpec`) to the view, which
-is #239.
+slot records; and AbiMatch's proof that it preserves the view at the
+target. Function specifications (`CallSpec`, `CallEntry`) see the view
+too (#239, *Function specifications*).
 
 **Foreign static storage exposed through a call** (PR 21's third
 review). A foreign function that hands the units the address of storage
@@ -11248,10 +11248,33 @@ are about the open semantics `openLTS` in an environment `E`.
   the entry too, a postcondition on the result, the memory after the
   matching `retOut` and the invocation's trace, and what a process end
   (`ends`) and a trap (`trap`) during the call must satisfy, given the
-  invocation's trace up to them. Memory is seen as a contract's
-  precondition sees it (`Mem.envView`, private blocks included; the
-  response checks, `Contract.allowed`, receive no `Mem` argument,
-  though they may see a `retOut`'s snapshot in the trace).
+  invocation's trace up to them. Memory is the shared view
+  (`Mem.sharedView`, *The shared view*; #239): the live shared blocks
+  with a revealed address, their defined integer bytes and their
+  `va_list` records, by address, as the response
+  checks (`Contract.allowed`, `EnvSpec.topLevel`) see it, of the waiting
+  memory before the entry's operations and of the waiting memory the
+  matching `retOut` reaches. The two interfaces differ otherwise: an
+  external precondition (`Contract.pre`) receives the arguments as unit
+  values with their provenance (`Mem.argView`) and the view after the
+  call shares their blocks, while a specification receives the ABI
+  arguments of the `callIn`. Neither memory view has a private block
+  (its descriptor or its bytes), but the views and the trace can still
+  carry facts about private storage, which a specification may use: a
+  shared pointer fragment to a private pointee with a revealed address
+  has a value, one byte of the pointer's numeric representation; each
+  `retOut`'s snapshot, the matching return's included, is in the trace,
+  constrained by the source only at the bytes of live shared objects
+  (`Mem.SnapOK`: at a private address a source return admits any byte
+  or none) and equated by the boundary relation with the target's whole
+  data memory (until #699); and an access to a private `volatile`
+  object is an event with its value. Facts that need the raw memory (an
+  unobserved private `static`'s contents) are
+  `CImplementsFrom`'s invariant, over the raw memory. The
+  specification's predicates are over the source projection: carrying
+  one to an image needs a proved correspondence for what it observes
+  (a byte the source masks may hold any value in the image;
+  `docs/design/IMAGE-CHECK.md`, section 4).
 * **`CallInTotal`**, from a waiting configuration whose top frame is no
   internal one (with one, the callee could return into it with no
   `retOut`): no execution of the

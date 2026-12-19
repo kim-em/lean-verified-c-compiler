@@ -3573,6 +3573,96 @@ theorem timing_appends : True := by
   run_tac do expectEq (← timingAppends) [true, true, true, true, true, true, true]
   trivial
 
+/-- The middle end's outcome counts through the object and the report
+(docs/design/OPT.md, section 2.3, *Reporting*): three compilations,
+two of one source under one tag, alike in origin and with a pass of one
+name, so that only the compilation ordinal tells them apart, and between
+them a replay of another source and tag, whose rows must carry its own;
+with different nonempty counts and a fallback among them. The first's counts are attached by hand (`Backend.report`,
+`X64.Obj.withPasses`); the second's come from a test-only pass list run
+through the pipeline's own attachment (`compileWithPasses`; the
+shipped schedule is empty). Both are recorded as the driver records
+them (`recordOutcomes`) and written by `writeTiming`. Each record
+carries its unit's source, tag, origin and compilation, in order. -/
+def timingOutcomes : IO Bool := do
+  let some p := (VerifiedCC.IR.Lc.LowerTests.parse "int f(int x) { return x; }").toOption | return false
+  let o : VerifiedCC.Compile.Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  -- A pass that falls back on every function, scheduled at `-O1` only.
+  let refusing : VerifiedCC.Compile.Opt.Pass :=
+    { name := "refusing", prep := fun g => { unit := g }, run := fun _ _ => .fallback, needsSsa := false, levels := [.O1] }
+  let viaPasses (lvl : VerifiedCC.Compile.OptLevel) :=
+    VerifiedCC.Compile.compileWithPasses [refusing] VerifiedCC.Backend.x64 { o with optLevel := lvl, unitTag := "r" } p
+  let (.ok a, .ok b, .ok b0) := (VerifiedCC.Compile.compileUnit o p, viaPasses .O1, viaPasses .O0) | return false
+  -- The shipped schedule reports nothing; the test list reports its one
+  -- function's fallback at `-O1` and is not run at `-O0`.
+  unless a.passes.isEmpty && b0.passes.isEmpty && b.passes == [{ name := "refusing", fallback := 1 }] do return false
+  -- The passes' output is what is checked and selected: a pass adding an
+  -- unreachable block that returns 7 changes the emitted assembly, and
+  -- passes whose output fails one of the checks after the middle end
+  -- (`noShape`, `badAlign`, below) are refused with that check's error.
+  let extra : VerifiedCC.IR.Cfg.Block := { params := [], body := [], term := .ret (some ⟨.cint, .const 7⟩) }
+  let adds : VerifiedCC.Compile.Opt.Pass :=
+    { name := "adds", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
+      run := fun _ f => .changed { f with blocks := f.blocks ++ [(999, extra)] } fun e => by
+        have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.blocks.length) e
+        simp at this }
+  -- A block naming an undeclared slot in an instruction and returning an
+  -- `int` (not `ShapeExtra`, though `progExtra` holds), and a slot of
+  -- alignment 3 (not `progExtra`): each pass's output fails its own check.
+  let noShape : VerifiedCC.Compile.Opt.Pass :=
+    { name := "noShape", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
+      run := fun _ f => .changed { f with blocks := f.blocks ++ [(998, { params := [], body := [.op (.ptrToInt (⟨1⟩ : VerifiedCC.IR.Temp .cint) (.slot 999))], term := .ret (some ⟨.cint, .const 7⟩) })] }
+        fun e => by
+          have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.blocks.length) e
+          simp at this }
+  let badAlign : VerifiedCC.Compile.Opt.Pass :=
+    { name := "badAlign", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
+      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, volatile := [] }] }
+        fun e => by
+          have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.slots.length) e
+          simp at this }
+  let .ok c := VerifiedCC.Compile.compileWithPasses [adds] VerifiedCC.Backend.x64 { o with optLevel := .O1, unitTag := "r" } p | return false
+  -- Against the same level's compile with the pass refusing (`b`).
+  unless c.passes == [{ name := "adds", changed := 1 }] && c.asm.print != b.asm.print do return false
+  let .error (.internal "pipeline" "the linearised unit is not ShapeExtra") :=
+    VerifiedCC.Compile.compileWithPasses [noShape] VerifiedCC.Backend.x64 { o with optLevel := .O1 } p | return false
+  let .error (.internal "pipeline" "the linearised unit fails the bridge's checks (progExtra)") :=
+    VerifiedCC.Compile.compileWithPasses [badAlign] VerifiedCC.Backend.x64 { o with optLevel := .O1 } p | return false
+  let a' := VerifiedCC.Backend.x64.report a [("fold", 0, 3, 0)]
+  let a := VerifiedCC.Backend.x64.report a [("fold", 1, 2, 0), ("dce", 0, 2, 1)]
+  let ref ← IO.mkRef ({} : Timing)
+  recordOutcomes ref "f.c" false a
+  recordOutcomes ref "g.c" true b
+  -- A third, like the first in source, tag and origin, with a pass of its
+  -- name: only the ordinal tells their `fold` rows apart.
+  -- A compilation with no rows between: its ordinal is still taken.
+  recordOutcomes ref "f.c" false b0
+  recordOutcomes ref "f.c" false a'
+  let d ← scratchDir "outcomes"
+  try
+    writeTiming (d ++ "/t.json") ["x"] (← ref.get)
+    let .ok j := Lean.Json.parse (← IO.FS.readFile (d ++ "/t.json")).trimAscii.toString | return false
+    let .ok os := j.getObjValAs? (List Lean.Json) "outcomes" | return false
+    let row (o : Lean.Json) : Option (Nat × String × String × Bool × String × Nat × Nat × Nat) := do
+      let .ok i := o.getObjValAs? Nat "compilation" | none
+      let .ok u := o.getObjValAs? String "unit" | none
+      let .ok t := o.getObjValAs? String "tag" | none
+      let .ok r := o.getObjValAs? Bool "replay" | none
+      let .ok n := o.getObjValAs? String "pass" | none
+      let .ok c := o.getObjValAs? Nat "changed" | none
+      let .ok k := o.getObjValAs? Nat "noChange" | none
+      let .ok f := o.getObjValAs? Nat "fallback" | none
+      some (i, u, t, r, n, c, k, f)
+    let .ok n := j.getObjValAs? Nat "compilations" | return false
+    return n == 4 && os.map row == [some (0, "f.c", "u", false, "fold", 1, 2, 0), some (0, "f.c", "u", false, "dce", 0, 2, 1),
+      some (1, "g.c", "r", true, "refusing", 0, 0, 1), some (3, "f.c", "u", false, "fold", 0, 3, 0)]
+  finally
+    IO.FS.removeDirAll d
+
+theorem timing_outcomes : True := by
+  run_tac do expectEq (← timingOutcomes) true
+  trivial
+
 /-! ## SHA-256 (`Driver.Sha256`, the algorithm of FIPS 180-4): NIST's
 example values and test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
 
