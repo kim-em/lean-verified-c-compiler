@@ -144,6 +144,8 @@ def instrSigs (i : IR.Instr) : List OpSig :=
     | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprSigs p ++ exprSigs q
     | .call _ (.direct _) _ args => argsSigs args
     | .call _ (.indirect p) _ args => exprSigs p ++ argsSigs args
+    | .vload _ p _ _ => exprSigs p
+    | .vstore p v _ => exprSigs p ++ exprSigs v
 
 theorem fltFree_expr {t : Sty} (e : Expr t) : exprFltFree e = (exprSigs e).all (·.fltFree) := by
   induction e <;> simp_all [exprSigs, exprFltFree, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append]
@@ -672,5 +674,44 @@ theorem pick_temp :
 one kept, a tie keeps the earlier. -/
 theorem larger_fold :
     [("a", 1), ("b", 3), ("c", 3), ("d", 2)].foldl (larger (·.2)) none = some ("b", 3) := by decide
+
+/-! ### Volatile accesses: their own signatures and patterns -/
+
+def vlI : IR.Instr := .vload (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 4 .plain
+def ldI : IR.Instr := .load (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 4 .plain
+def vsI : IR.Instr := .vstore (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 4
+def stI : IR.Instr := .store (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 4
+
+/-- A volatile load and store have their own table signatures, not the
+ordinary load's and store's ... -/
+theorem vol_sigs : sigOf vlI = .table (.vload .cint) ∧ sigOf vsI = .table (.vstore .cint) ∧
+    sigOf vlI ≠ sigOf ldI ∧ sigOf vsI ≠ sigOf stI := by decide
+
+/-- ... and their own patterns: each matches its instruction, binding
+the alignment, and not the ordinary one, nor the ordinary patterns
+them. -/
+theorem vol_pats :
+    ((Pat.vload .cint .expr).matchI vlI).map (·.metas) = some [.nat 4] ∧
+    ((Pat.vstore .cint .expr .expr).matchI vsI).map (·.metas) = some [.nat 4] ∧
+    (Pat.vload .cint .expr).matchI ldI = none ∧ (Pat.load .cint .expr).matchI vlI = none ∧
+    (Pat.vstore .cint .expr .expr).matchI stI = none ∧ (Pat.store .cint .expr .expr).matchI vsI = none :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The alignment bound is the instruction's, not the type's: at
+alignment 1 an `int` access binds `.nat 1`. -/
+theorem vol_pats_align :
+    ((Pat.vload .cint .expr).matchI (.vload (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 1 .plain)).map (·.metas) = some [.nat 1] ∧
+    ((Pat.vstore .cint .expr .expr).matchI (.vstore (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 1)).map (·.metas) =
+      some [.nat 1] :=
+  ⟨rfl, rfl⟩
+
+/-- A pattern matches only its scalar type: an `unsigned int` pattern
+matches no `int` access of the same width, either way round. -/
+theorem vol_pats_type :
+    (Pat.vload (.int .b32 false) .expr).matchI vlI = none ∧
+    (Pat.vstore (.int .b32 false) .expr .expr).matchI vsI = none ∧
+    (Pat.vload .cint .expr).matchI (.vload (t := .int .b32 false) ⟨0⟩ (.temp ⟨1⟩) 4 .plain) = none ∧
+    (Pat.vstore .cint .expr .expr).matchI (.vstore (t := .int .b32 false) (.temp ⟨1⟩) (.temp ⟨2⟩) 4) = none :=
+  ⟨rfl, rfl, rfl, rfl⟩
 
 end VerifiedCC.Backend.X64.RulesTests

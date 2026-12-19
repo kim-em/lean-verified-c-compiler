@@ -243,7 +243,9 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   have hinfo := cstep_at huniq hvals (fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic) hcs
   cases h with
   | instr hi => cases hi
-  | instrUB hc _ => simp [Cfg.isCall] at hc
+  | instrUB hc _ _ => simp [Cfg.isCall] at hc
+  | vol hv => cases hv
+  | volUB hv => cases hv
   | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hft hinfo) hno
   | call hcall => ?_
   cases hcall with
