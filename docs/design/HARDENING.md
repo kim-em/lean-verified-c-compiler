@@ -742,7 +742,7 @@ metadata that assumption does not cover.
 
 | Dependency | Needed by | State |
 |---|---|---|
-| milestone 9, VLAs and `alloca`: their C semantics and the IR and lowering of the allocation | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10), not started |
+| milestone 9, VLAs and `alloca`: their C semantics, the IR, the lowering of VLAs and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; source `alloca` lowering comes later, 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10), not started |
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
@@ -853,7 +853,7 @@ design note before its first PR*.
   sequences behind an entry point `emit` does not call: S1a's landed
   `emit_stackProbed` quantifies over every successful `emit` on an
   `Mx.Unit` under an assignment satisfying `RegsOk`, below the C intake, so a dynamic restore reachable from
-  `emit` would falsify it (and S1b2's `emit` corollary) before any C
+  `emit` would falsify it (and S1b2's `compileObj_stackFrontier`, built from `compileObj_stackProbed`) before any C
   source is admitted. Milestone 9's TRUSTED VLA admission PR (7b,
   docs/design/VLA.md sections 7 and 10), after S2a and S1b2, is the one
   that makes them reachable from `emit`, for every dynamic `Mx` form,
@@ -900,9 +900,13 @@ design note before its first PR*.
   `%rsp`, which must be probed like any other step) and `pop %rbp`
   (an upward move), both outside today's `RspSafe`, with `pop %rsp`
   staying outside the accepted shape; the shape tests cover both, a
-  push reaching the guard on a legal entry (a callback with `B =
-  stackLo + 8` is excluded by the 16-byte alignment invariant, so the
-  test builds a legal entry or checks the state-local shape alone). All
+  the push's implicit store being the access classified. A legal
+  entry's push cannot reach the guard (`B` is 16-byte aligned, the
+  return word at `B - 8` is in the stack and `stackLo` is 16-byte
+  aligned, so `B ≥ stackLo + 16`), so the tests take the lowest legal
+  entry, where the push fits exactly, and the next frame-growth step,
+  which faults; a test of the state-local push classifier on a
+  synthetic state is labelled as such. All
   four have the same exactness and their own negative witnesses (the
   restoration form keeps S2a's two lifetime rules), and `StackFrontier`'s domain is
   extended to dynamic frames, over related reachable states (section
@@ -1011,7 +1015,7 @@ and mixed units (section 2).
   contract violation is a prefix (`HasPrefixBy`'s relation, section 3;
   its UB class as Q2 rules). Tests in
   the model: the exact-fit boundary (the guard fault at the call).
-- **P3. TRUSTED: the driver setting and the tests.** Needs P2b3. Flag
+- **P3. TRUSTED: the driver setting and the tests.** Needs P2b3, and milestone 9's 7a (docs/design/VLA.md), whose AST predicate its protector gate uses. Flag
   parsing into the mode, the records and replay (section 6), the
   frozen-image certificate's reconstruction of `Compile.Opts` included
   (replacing P1's explicit `.off` with the recorded mode, with its
@@ -1453,7 +1457,7 @@ sketched:
 | S1a (landed, #792), P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 (landed, #834) | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED VLA admission PR (7b in docs/design/VLA.md) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements; its earlier TRUSTED 7a records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged), vacuous until 7b |
+| S2a | milestone 9's VLA and `alloca` semantics, IR, VLA lowering and the backend's allocation forms, not the source `alloca` lowering of 7c-2 (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED VLA admission PR (7b in docs/design/VLA.md) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements; its earlier TRUSTED 7a records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged), vacuous until 7b |
 | S2b | S2a, S1b2, milestone 9's VLA admission PR (7b in docs/design/VLA.md); it covers every dynamic `Mx` form, the `alloca` ones included, so it does not wait for the `alloca` admission (7c, which needs the frontend's registration of `__builtin_alloca` and its repin, section 8) |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
