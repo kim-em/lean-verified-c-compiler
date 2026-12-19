@@ -1486,7 +1486,7 @@ the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
 `verifiedRefusal`), so that none is accepted without being carried
 out, but for the documented exceptions there (the section flags, kept
-as layout no-ops, `-fstack-clash-protection`, and the flags asking for
+as layout no-ops, and the flags asking for
 no unwind tables, which are emitted all the same). `preflight` refuses, after planning (so that a planning refusal is
 reported first) and before any step runs, what the backend is already
 known to refuse (an option its frontend does not take). `postLink` runs
@@ -1608,13 +1608,12 @@ it honours `-funwind-tables`, `-fasynchronous-unwind-tables` and
 the CFI limits (a function past them gets none). It honours every setting
 except: debug information, the visibilities `protected` and `internal`,
 keeping the frame pointer and `-fno-plt`.
-Three settings are exceptions to "refused unless carried out", accepted
+Two settings are exceptions to "refused unless carried out", accepted
 though nothing is done for them: per-function and per-object sections
 (`-ffunction-sections`, `-fdata-sections`), object-layout requests for
 which, by this project's choice (#243; the split is #244's), the output
 keeps its layout, at most one section of each kind per unit
-(`Codegen.functionSections`); `-fstack-clash-protection`, under its
-dated exception (`Codegen.stackClashProtection`); and
+(`Codegen.functionSections`); and
 `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, under which the
 tables are emitted all the same, as unwinders expect of most code. The
 tuning settings (`Codegen.tuning`, `-funroll-loops` say) are recorded
