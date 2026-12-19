@@ -468,9 +468,9 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
   | none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to void, to structures and unions and to arrays of a fixed, positive length of slice types, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to void, to structures and unions and to arrays of a fixed, positive length of slice types, const or not, not volatile)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile)"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
 type, a structure or union, a one-dimensional array of either, or an
@@ -481,9 +481,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   | none, none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to void, to structures and unions and to arrays of a fixed, positive length of slice types, structures and unions, one-dimensional arrays of them other than of float and double, and arrays of arrays of the integer and pointer types, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them other than of float and double, and arrays of arrays of the integer and pointer types, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to void, to structures and unions and to arrays of a fixed, positive length of slice types, structures and unions, one-dimensional arrays of them, and arrays of arrays of the integer and pointer types, const or not, not volatile)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays of arrays of the integer and pointer types, const or not, not volatile)"
 
 /-- Check a function type: prototyped, slice parameters and a slice or
 `void` result. It may be variadic (`...`): a variadic function may be

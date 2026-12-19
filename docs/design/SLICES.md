@@ -757,7 +757,8 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   pointer other than `void *` to a pointer type of a stricter alignment
   (`(int *)cp` for a `char *cp`, `(long *)ip`) is refused
   (`Slice.checkBackCast`, `slice.conv`; decision 72; the alignment is
-  approximated by `Ty.size`, in which a structure or union counts as 1,
+  approximated by `Ty.align` (a scalar's size, an array's element's,
+recursively), in which a structure or union counts as 1,
   so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
   structure or union destination is left to `Slice.checkCompCast` below): `Conv.ptrToPtr`
   checks the destination's alignment at a known address, which the
@@ -1255,7 +1256,9 @@ state_t[4][4]`), with what C17 does with them: the decay of an array of
 arrays to a pointer to its first row (6.3.2.1p3), `p[i][j]`, `(*p)[j]`,
 row-pointer arithmetic, differences and comparisons (6.5.6, 6.5.8,
 6.5.9), `&m`, `sizeof`, and conversions between such pointers and
-`void *` or other object pointers. The semantics is unchanged: it had
+`void *` or other object pointers, under the conversion guards of any
+pointer (`slice.pun`: `(*(int (*)[3])v)[0]` for a `void *v` is refused,
+while `int (*p)[3] = v; return (*p)[0];` is in). The semantics is unchanged: it had
 arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 
 * `Slice.Ty.arr t n`, an array of `n` elements of `t`, is a pointer's
@@ -1301,8 +1304,10 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 
 Decision 72: one case admitted here is less defined than C17,
 c17-153 (#783): the decay of `*p` for a pointer to an array of fixed
-length pointing at an empty flexible array member, its address supplied
-by foreign code (converted by either unit), asks
+length that the compiled unit receives from foreign code (a result, an
+argument, shared storage or a startup value; no cast needed for a member
+`int rows[][3]`, docs/C-SEMANTICS.md, c17-153) designating an empty
+flexible array member, asks
 the row's bytes, where C17 6.7.2.1p18 defines it; it stays admitted until
 the semantic fix (`SemTestsMultidim.flex_row_decay_stuck` pins it). The
 others are more defined: row bounds are the whole object's (c17-17,

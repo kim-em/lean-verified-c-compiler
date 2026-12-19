@@ -2137,7 +2137,10 @@ one-dimensional. Since aggregates PR C the intake admits an object
 pointer type, to any depth (`Slice.QualType.object?`: `int m[2][3]`), and
 pointers to such arrays (`Slice.QualType.elem?`, `Slice.Ty.arr`: `int
 (*p)[3]`, the type `m` decays to, as a parameter, a local or a global),
-with their decay, indexing (`p[i][j]`), arithmetic and conversions; the
+with their decay, indexing (`p[i][j]`), arithmetic and conversions
+(under the guards of any pointer conversion: `slice.pun` refuses
+`(*(int (*)[3])v)[0]` for a `void *v`, not `int (*p)[3] = v; return
+(*p)[0];`); the
 compiler lowers them as it does one-dimensional arrays (the frontend's
 `ptrAdd` scale is a row's size, a decay is the row's address, an
 object's slot or block is `objSize` bytes). It still refuses an array of
@@ -5327,20 +5330,27 @@ operand or the intake to refuse it (lean-c-frontend
   member (its provenance), which no pointer value has; it is queued
   ([#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783)).
   Since aggregates PR C (#778) the case reaches the compiler, and only
-  where foreign code supplies the empty member's address: a pointer to an
-  array of a fixed, positive length is a slice type (`int (*)[1]`; `int
-  (*)[1][3]` for a member `int rows[][3]`), and the address of an empty
-  flexible member of a foreign object, from a foreign function's result,
-  a callback's argument or a write into shared pointer storage (a `void
-  **` out-parameter, `Mem.EnvOps.write`), may become one, converted by
-  either unit (6.3.2.3p1: `int (*p)[1] = row();` for a foreign `void
-  *row(void)`), where `*p` decays as above, asking a row's bytes the
+  where the compiled unit receives from foreign code a pointer that
+  designates an empty flexible member of a foreign object, as a pointer
+  to an array of a fixed, positive length (a slice type: `int (*)[1]`;
+  `int (*)[3]` for a member `int rows[][3]`, which decays to it itself,
+  C17 6.3.2.1p3, so no cast is needed), or as a `void *` either unit
+  converts to one (6.3.2.3p1). It may come as a foreign function's
+  result, a callback's argument, a write into shared pointer storage (a
+  `void **` out-parameter, `Mem.EnvOps.write`), or the startup value of a
+  foreign pointer object (`int (*p)[3] = s.rows;`, an address constant,
+  6.6p9, read through `extern int (*p)[3];`, `EnvBytes`). Where the pointer
+  is then `.blk` at the end of the object's block (no other live, exposed
+  object starts at that address, so `OfAbi.ptr` decodes it as no
+  ambiguity; at such a boundary `Mem.Resolve.amb` lets the decay take the
+  upper object instead), `*p` decays as above, asking a row's bytes the
   object does not have there.
-  Given the foreign `struct S { long tag; int data[]; }; static struct S
-  s; int (*row(void))[1] { return (int (*)[1])(void *)&s.data; }`, the
-  compiled `int f(void) { int (*p)[1] = row(); return p != 0 && *p !=
-  0; }` is undefined here (`SemTestsMultidim.flex_row_decay_stuck`) and
-  defined in C17. <a id="c17-153"></a>*Less defined than C17 (6.7.2.1p18): blocking* [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix: at a decay through a pointer into a flexible array member, not asking the row's bytes, which needs a pointer's provenance to remember the member. Until it lands the case stays admitted: it needs foreign code to supply an empty flexible member's address, either unit to convert it to a pointer to an array of fixed length, and a compiled unit to decay `*p` without accessing the element.
+  Given the foreign `struct S { long tag; int rows[][3]; }; static struct
+  S s; int (*row(void))[3] { return s.rows; }` (or `int (*row(void))[1] {
+  return (int (*)[1])(void *)&s.data; }` for an `int data[]`), the
+  compiled `int f(void) { int (*p)[3] = row(); return p != 0 && *p !=
+  0; }` is undefined here, with `s` placed so that nothing starts where it
+  ends (`SemTestsMultidim.flex_row_decay_stuck`), and defined in C17. <a id="c17-153"></a>*Less defined than C17 (6.7.2.1p18): blocking* [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix: at a decay through a pointer into a flexible array member, not asking the row's bytes, which needs a pointer's provenance to remember the member. Until it lands the case stays admitted: it needs foreign code to hand the compiled unit a pointer designating an empty flexible member (a row pointer, or a `void *` either unit converts to one), decoded at the end of its object's block, and a compiled unit to decay `*p` without accessing the element.
   Likewise `*(flag ? &s.data : &s.data)`: `addrTarget` follows `&` and
   commas, not conditionals, so it asks one element where C17 6.7.2.1p18
   allows forming the pointer.
@@ -12059,7 +12069,7 @@ that direction are under *Restrictions of the supported domain* and
 | Threads (planned, milestone 10) | 7.26.2.1p2, 7.26.5.5p2–3, 7.26.1p3, 7.26.6.4p4, 7.26.5.1p4, 7.22.3.1p2, 7.22.4.2p3 | blocking: [#477](https://github.com/kim-em/lean-verified-c-compiler/issues/477). A `wrong` verdict reached only through a runtime departure of the concurrency profile (CONCURRENCY.md 1.2.29 to 1.2.36: a `call_once` rerun after the runtime's reset, [c17-125](#c17-125); TSS destructor invocations past C17's budget or skipped by a truncated pass, [c17-126](#c17-126); and the null-key clear, `tss_create`'s unwritten `*key` and the result departures), its call's races and undefined operations and those of the threads, handlers and branches it enables, where C17 has no such call, clear or result, or makes the call the runtime skips (a race with a foreign component's own access takes CONCURRENCY.md 3.3's attribution; CONCURRENCY.md 1.2, 12) |
 | Threads (planned, milestone 10) | 7.22.3.3p2, 7.22.3.5p3 | blocking: [#482](https://github.com/kim-em/lean-verified-c-compiler/issues/482). A unit's `free` or `realloc` of a live block that a foreign call of `malloc`, `calloc`, `realloc` or `aligned_alloc` returned, which a foreign component lent it without registering (`EnvOp.mallocBlock`), is `wrong`, where C17 permits it (CONCURRENCY.md 2.2; the preferred lift is a registration obligation on the foreign side) |
 | Threads (planned, milestone 10) | 7.22.3p2 | blocking: #428. The model keeps the pinned glibc's `errno` accesses in `malloc`, `calloc`, `realloc`, `aligned_alloc` and `free` (`free(p)` and `realloc(p, 0)`'s restore after the allocator release, writes before an acquire, a failure's `ENOMEM`), so a race on a published `errno` slot with one is `wrong` (a race with a foreign access takes CONCURRENCY.md 3.3's attribution), where C17 leaves an allocator call's accesses outside its arguments out of race determination (CONCURRENCY.md 2.2) |
-| [Intake refusals for VLAs (an empty flexible array member's decay through a pointer to an array of fixed length, the member's address from foreign code)](#c17-153) | 6.7.2.1p18 | blocking: [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix (a pointer's provenance remembering the flexible member); reached since #778 only where foreign code supplies the member's address (a result, a callback's argument or a write into shared pointer storage), converted by either unit; `SemTestsMultidim.flex_row_decay_stuck` pins today's undefined decay |
+| [Intake refusals for VLAs (an empty flexible array member's decay through a pointer to an array of fixed length, the pointer from foreign code)](#c17-153) | 6.7.2.1p18 | blocking: [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix (a pointer's provenance remembering the flexible member); reached since #778 only where the compiled unit receives from foreign code a pointer designating the member (a result, a callback's argument, a write into shared pointer storage or a foreign pointer object's startup value; a row pointer, which `s.rows` already is, or a `void *` either unit converts), decoded at the end of its object's block; `SemTestsMultidim.flex_row_decay_stuck` pins today's undefined decay |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |

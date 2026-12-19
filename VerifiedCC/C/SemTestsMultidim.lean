@@ -279,9 +279,12 @@ def flexObj : Mem := mem1 (blk0 8 8 (.object true) .unit none false)
 /-- `int [1]` and `int (*)[1]`. -/
 def row1 : QualType := .mk (.array intTy (.fixed 1)) {} none
 def row1PtrTy : QualType := .mk (.pointer row1) {} none
-/-- `*p` for `int (*p)[1] = row();`, a row designator, and its decay. -/
+/-- `*p` for `int (*p)[1] = row();`, a row designator, as the frontend
+gives the unary `*` of a local pointer (`.deref` not from a subscript,
+over the lvalue conversion of `p`), and its decay. -/
 def flexRowLv : Ast.Expr :=
-  .mk (.deref (.mk (.var (.local "p")) row1PtrTy .rvalue default) true) row1 .lvalue default
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) row1PtrTy .lvalue default) false false)
+    row1PtrTy .rvalue default) false) row1 .lvalue default
 def flexRowDecay : ExprNode := .conv .arrayDecay flexRowLv false false
 
 /-- **c17-153, pinned: the decay of `*p` through a pointer to an empty
@@ -326,12 +329,14 @@ theorem decay_commits_nothing {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p 
 
 /-- Two live object blocks, `a` (block 0, 8 bytes) and `b` (block 1, a
 24-byte `int [2][3]`), and the pointer `.amb 0 1 5` both one past `a` and
-the start of `b`, with no recorded choice (as `OfAbi.ptr` gives a foreign
-`int (*row(void))[3]`'s result `&b` where `a` ends at `b`). -/
+the start of `b`, with no recorded choice: a state after `Mem.IntToPtr`
+has issued identifier 5 (`ambNext` is past it), as for a foreign `int
+(*row(void))[3]`'s result `b` (its decay, `&b[0]`) where `a` ends at `b`. -/
 def twoObj : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 8 8 (.object true) .unit none false)
       else if b = 1 then some (blk0 24 16 (.object true) .unit none false) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false,
+    ambNext := 6 }
 
 /-- **The decay of a row through an unresolved ambiguous pointer steps,
 and keeps the ambiguity (c17-108)**: the row `*p` is the upper candidate's

@@ -49,6 +49,12 @@ static long sum_rows(const unsigned int (*r)[3], int n) {
 
 static int trace(int m[][2]) { return m[0][0] + m[1][1]; }
 
+/* A row pointer as a result. */
+static int (*next_row(int (*p)[3]))[3] { return p + 1; }
+
+/* Static rows from string literals (C17 6.7.9p14, p21). */
+static char words[2][4] = { "ab", "cd" };
+
 /* A row pointer's stride is a row's size, 12 bytes for int (*)[3]:
    p + 1, q - p, sizeof *p and p[1][0]. */
 static int m3[3][3] = { { 0, 1, 2 }, { 3, 4, 5 }, { 6, 7, 8 } };
@@ -116,6 +122,9 @@ int main(void) {
   line(*ptrs[0][1] + *ptrs[1][1]);
 
   strides(m3, m3 + 2);
+  line(next_row(m3)[0][1] + (*next_row(next_row(m3)))[2]);
+  line(words[1][0]);
+  line(words[1][2] + words[1][3] + words[0][1]);
   {
     struct T t = { .x = 1 };
     line(t.s.m[1][2] + t.x);
