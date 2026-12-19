@@ -9,6 +9,11 @@ changes no code and no rule. PLAN.md (*Milestones*, item 12; *Testing*,
 items 3, 4, 6, 7 and 9) stays the authority; where this document and
 PLAN.md differ, PLAN.md wins and this document is wrong.
 
+Snapshot base: `main` at `5e18548b3a637cc9b0bf68bcc2bea4db0ff3f85a`
+(2026-12-19; the survey itself ran at `33330ef68`, section 2). The
+statuses of PRs and issues below are as of that commit, and are
+refreshed whenever this branch merges `main`.
+
 ## 1. What milestone 12 asks
 
 PLAN.md's milestone 12 names musl, Redis or curl, CPython, SQLite's Tcl
