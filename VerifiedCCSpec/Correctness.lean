@@ -57,10 +57,12 @@ components `foreign` (GCC output, the C library, the startup files) into
 surviving resolution are distinct, `duplicateLabel`: it sees only labels,
 not unit tags); the source units link (`C.Linked.WF`);
 and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
-the boundary's addresses and a guard of at least a page, every object
-our units declare and the foreign components define at least as large as
-their declarations, `Open.objsFit`, the foreign definitions of the units'
-declarations placed as the declarations require, `Open.declsFit`, and the
+the boundary's addresses and a guard of at least a page; every object
+symbol matching an object our units declare with a size and use, and no
+unit defines, at least as large as that size, `Open.objsFit`, a size
+comparison only; such a definition present, an object symbol in a
+foreign non-`.text` piece, and the foreign definitions of the units'
+declarations placed as the declarations require, `Open.declsFit`; and the
 extents of the volatile objects, `Open.volsFit`); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
@@ -286,15 +288,22 @@ memory model's (`C.Mem.Consistent`), so the read-only storage that C17
 lets identical string literals share (6.4.5p7) needs no change here.
 
 So a pointer that a foreign component stores in its data at startup (a
-relocated `int *p = &x;`) is an integer here, of no provenance. When `x`
-is the component's private static object, one that no linked unit
-declares and uses, that storage has no block: dereferencing such a
-pointer in our units is undefined in the source, and outside the slice-1
-guarantee (docs/TRUST.md; docs/C-SEMANTICS.md, known restrictions). When
-a unit declares and uses `x` (a foreign `int a[2]; int *p = a + 1;`, `a`
-declared and used in our units), `x` has its block from startup
-(`C.InitBlock.objEnv`), and a use of the pointer can recover that block
-(docs/TRUST.md, *The source's initial state*). -/
+relocated `int *p = &x;`) is integer bytes here, of no provenance. A
+unit's load of it rebuilds a pointer from the blocks live and exposed at
+the load (`C.Mem.IntToPtr`, in the load's pointer decode, `C.Mem.Decode`).
+When none contains the address (`x` the component's private static
+object, one that no linked unit declares and uses, and no earlier
+announcement gave a block still live there), the pointer has empty
+provenance, and dereferencing it in our units is undefined in the
+source, and outside the slice-1 guarantee (docs/TRUST.md;
+docs/C-SEMANTICS.md, *Restrictions*, 7). When a unit declares and
+uses `x` (a foreign `int a[2]; int *p = a + 1;`, `a` declared and used
+in our units), `x` has its block from startup (`C.InitBlock.objEnv`),
+shared and exposed (`C.InitMem.sharedIff`, `exposedShared`), so it is a
+candidate: the load gets `x`'s block when no other exposed block
+contains the address (at `x`'s end, beside another exposed block, it is
+ambiguous between the two, `IntToPtr.two`) (docs/TRUST.md, *The source's
+initial state*). -/
 def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
   m.next = (srcOf T units).statics.length ∧
   (∀ b s blk a, (srcOf T units).statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →

@@ -690,20 +690,25 @@ def StackInstr : Instr → Prop
   | .avx .W64 _ op => AvxOperation.addrs op ≠ [] ∧ ∀ a ∈ AvxOperation.addrs op, OnStack a ∧ a.idx = none
   | _ => False
 
-/-- The address Kraken computes for the memory operand `a` of an
+/-- The effective address Kraken computes for the memory operand `a` of an
 instruction at address size `aw`, executing on the span `p` with registers
 `r`: `AddrExpr.interp` at that address size, with the image's labels,
 zero-extended to 64 bits as Kraken's loads and stores do
 (`RegOrMem.interp`, `MachineData.set`, `RelRegOrMem.interp`, and their AVX
 forms). At a narrower address size Kraken takes the low bits of the base
-register, adds the displacement and truncates the sum. -/
+register, adds the displacement and truncates the sum. It is the offset
+before any segment base: Kraken's accessed (linear) address adds the FS
+or GS base of an `fs:` or `gs:` operand to it (`MachineData.linear`), so
+it is the accessed address exactly for an operand with no segment
+override, as `OnStack` requires. -/
 def opAddr (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p : Std.Rco Int64) : BitVec 64 :=
   letI := I.exe.labels
   letI := I.exe.resolver
   (AddrExpr.interp (address_size := ⟨aw⟩) a r p).zeroExtend 64
 
-/-- The address Kraken accesses for the memory operand `a` displaced by
-`off` bytes (`Operation.wordOffset`): the displacement is added to
+/-- The effective address of the memory operand `a` displaced by `off`
+bytes (`Operation.wordOffset`), before any segment base, as `opAddr`:
+the displacement is added to
 `AddrExpr.interp` at the address size, modulo `2 ^ aw.bits`, before the
 zero extension, as for the bit tests `bt`, `bts`, `btr` and `btc [m], r`
 (Kraken's `effAddr`; eighteenth
@@ -720,18 +725,21 @@ theorem opAddrOff_zero (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p :
 
 /-- The memory operand `a`, displaced by `off` bytes
 (`Operation.wordOffset`), addresses, at address size `aw` (registers `r`,
-span `p`), the stack slot it names: the address Kraken accesses
-(`opAddrOff`) equals the address of `a` at the 64-bit address size
+span `p`), the stack slot it names: the effective address Kraken computes
+(`opAddrOff`, before any segment base) equals the address of `a` at the 64-bit address size
 without its index (`{a with idx := none}`; its displacement `disp`
 kept), without the word offset `off` and without truncation. It is an
 equality of the final addresses only: the index, the word offset and the
 truncation need not each contribute nothing, and they may cancel (with
 `rcx = 1` and `rdx = -1`, `btc qword [rsp + rcx*8 - 8], rdx` adds `8`
 for the index and `-8` for the word offset, and satisfies it). The
-relation itself does not look at the base: `[rbx + 8]` with no index,
-or an `fs:` operand, satisfies it too. Specialised to a base of `rsp`
+relation uses the base in both addresses but does not restrict the
+choice of base register: at the 64-bit address size, with no index and
+no word offset, `[rbx + 8]` satisfies it, and so does an `fs:` operand,
+whose segment base neither side adds. Specialised to a base of `rsp`
 with no segment (`OnStack`, as `StackInstrAt` requires), the baseline is
-`rsp + disp`, and this is the semantic, address-based condition for an
+`rsp + disp`, the effective address is the accessed address, and this is
+the semantic, address-based condition for an
 access to the stack slot `rsp + disp` (seventeenth review;
 eighteenth: the displacement; the sixteenth review's `FullAddr` compared
 with the 64-bit address of `a` itself and required no index

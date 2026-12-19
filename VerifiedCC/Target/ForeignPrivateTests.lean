@@ -24,9 +24,11 @@ a violation (`unlisted_not_envBad`). Before, every object symbol was
 visible, so the target environment could not change `count` unlisted.
 
 * `c_links`: the fixture links; `count_private`: `count`'s bytes are
-  private; `count_declared_visible`: had the units declared and used
-  `count` (in `F.objs`), they would not be (a declaration with no use in
-  any unit leaves it out of the interface, `C.usedSyms`); `count_footprint`: they are still in the
+  private; `count_declared_visible`: with an interface entry for `count`
+  in `F.objs` (`cFdecl`, built directly: what a unit's declaration and
+  use of `count` would give, while a declaration with no use in any unit
+  gives none, `C.usedSyms`), its first byte is not private;
+  `count_footprint`: they are still in the
   loaded image's footprint, which the environment never allocates over;
 * `next_writes_count`: the return of `next` with no listed operation,
   with `count` incremented, is a step of the open target semantics;
@@ -81,8 +83,9 @@ abbrev cI : Open.Image := Open.image cL LinkTests.st cF
 theorem count_private : ∀ k, k < 4 → Open.Private cI [] (0x403000 + k) := by
   unfold Open.Private Open.InRanges; decide +kernel
 
-/-- Had our unit declared and used `count` (`cFdecl`), its bytes would
-be visible, not private. -/
+/-- With an interface entry for `count` (`cFdecl`, as a unit's declaration
+and use of it would give), the first byte of `count` is visible, not
+private. -/
 theorem count_declared_visible : ¬ Open.Private (Open.image cL LinkTests.st cFdecl) [] 0x403000 := by
   unfold Open.Private Open.InRanges; decide +kernel
 

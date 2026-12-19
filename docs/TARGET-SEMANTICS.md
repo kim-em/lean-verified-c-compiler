@@ -441,8 +441,9 @@ Steps:
   - `ret`: a refused read of the span starting at `rsp` (Kraken loads the
     eight-byte return address from all of `rsp` whatever the address size);
 
-  these are all of Kraken's instructions with an implicit stack access
-  (Kraken models no `enter`; it models `leave`, whose load is at `rbp`,
+  these are the implicit stack accesses `ImplicitStackFault` recognises
+  (Kraken models no `enter`; it models `leave`, whose implicit load is
+  at `rbp`,
   not `rsp`, and which `Operation.memOperands` excludes, so its fault is
   never a stack access; `movs` and `stos` address through `rsi`/`rdi`,
   not the stack);
@@ -946,9 +947,13 @@ of the symbol table that the interface declares, `objRanges L
 F.declares`: the foreign objects our units declare and some unit uses,
 `F.objs` and `F.objAligns`). A foreign object that no unit declares and
 uses (the fixture's `count`, which no unit declares; or one only
-declared) is not visible, so its bytes, outside our pieces and the other
-visible extents, are the environment's private memory, which it changes
-unlisted (PR 21's sixth review; test `Target/ForeignPrivateTests.lean`).
+declared) contributes no visible extent under its own name; its bytes
+are the environment's private memory, which it changes unlisted, where
+`Open.Private` holds of them: canonical, and outside the code hull (a
+foreign `.rodata` piece between two `.text` pieces is inside it), the
+guard, the stack, our pieces, every other visible extent and every live
+recorded allocation (PR 21's sixth review; test
+`Target/ForeignPrivateTests.lean`).
 Its symbol's extent is still reserved against the environment's
 allocations (`Open.footprint`) when the linked symbol table keeps it with
 a nonzero size.

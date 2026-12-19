@@ -226,8 +226,11 @@ unit's retained reference (`C.usedSyms`), not C17's source use: C17
 `sizeof` or `_Alignof` whose result is an integer constant, while the
 elaborated unit has lost the references that constant folding dropped,
 so `static int f(void); int x = 1 ? 0 : f();` uses `f` in C17 but has
-no retained reference, and the intake accepts it (docs/TRUST.md, the
-units' own linking conditions). An unused one (`static int
+no retained reference, and the elaborated-AST check (`slice.static`)
+accepts it (docs/TRUST.md, the units' own linking conditions); the
+driver's source path refuses that unit for another reason, the static
+initialiser's token scan, which admits no such identifier
+(`driver.bool-init`, `Driver.BoolInit`). An unused one (`static int
 unused(void);`) is accepted (PR 21's third review): the lowering keeps a
 body-less declaration only when `C.usedSyms` has it (`Lower.unit`), so it
 takes no part in the program (`tests/intake/accept/static-unused.c`). The check runs on the unit the intake keeps, after an
@@ -2319,10 +2322,11 @@ so a packed bit-field member of an unpacked structure is accepted,
 (of objects, and of members: `Member.align` must be the member type's
 alignment), alignment specifiers and `aligned` attributes on members
 even of the type's own alignment (C17 6.2.7p1 compares the specifiers
-across units. The elaborated AST records them: a member's resulting
-alignment is `Member.align`, and apart from it `Member.alignas` (its
-`_Alignas` specifiers) and `Member.gnuAligned` (its `aligned`
-attributes). No check compares them across units yet, so the driver's
+across units. The elaborated AST records their effect: a member's
+resulting alignment is `Member.align`, and apart from it the strongest
+effective explicit alignment of each kind, `Member.alignas` (its
+`_Alignas` specifiers: `_Alignas(4) _Alignas(8)` gives `8`, `_Alignas(0)`
+alone none) and `Member.gnuAligned` (its `aligned` attributes). No check compares them across units yet, so the driver's
 source path refuses them on the syntax tree, `Driver.alignedMemberAt`,
 in system headers too, but for GCC's `max_align_t`; the intake's own
 check reads only `Member.align`)
@@ -9175,13 +9179,21 @@ static int x = 7; return &x; }`) exposes an object the source has no
 block for: the startup memory has only the symbols' blocks
 (`Main.ImageMem`), and the private static is, in the case this
 paragraph describes, no symbol of the link model, so not in the image's
-area either. That depends on the ELF reader: in a shared object or a
-dynamically linked executable it can keep a local function or object
-of nonzero size in an allocated section as a localised definition
-(`Elf.File.localCandidate`, `Elf.File.rawSymbols`), and where it keeps `x`'s local `STT_OBJECT`
-(GCC's `x.0`, of size 4) that extent is in the loaded image's footprint,
-so the announcement below is a bad operation (`EnvBadOps.allocBad`;
-restriction 8 (d)). The contract
+area either. That depends on the linked model's symbol table
+(`L.symbols`): in a shared object or a dynamically linked executable the
+ELF reader can keep a local function or object of nonzero size in an
+allocated section as a localised definition (`Elf.File.localCandidate`,
+`Elf.File.rawSymbols`), and the model of an executable then leaves the
+localised foreign definitions out (`ImageCheck.modelWith`); where
+`L.symbols` keeps `x`'s local `STT_OBJECT` (GCC's `x.0`, of size 4)
+with its size, that extent is in the loaded image's footprint, so the
+announcement below is a bad operation (`EnvBadOps.allocBad`;
+restriction 8 (d)). Its absence from `L.symbols` is not enough for the
+announcement either: the announced span must lie wholly outside the
+environment's area `E.imageArea`, which may reserve more than the
+footprint, and outside the footprint's code, stack and unit pieces,
+with the allocation's other guards (`Mem.EnvOps.alloc`) and, at the
+target, the bytes mapped and writable. The contract
 describes it as an *announcement*: the response that first hands out
 the address allocates the object (`EnvOp.alloc a n`) and writes its
 current bytes (`EnvOp.write`), in its operations. `Step.extRet` applies
@@ -13776,9 +13788,13 @@ profile refusal):
     candidates, and (a) and (c), read-only data and the provenance of
     announced bytes), and restriction 15's pointer to a
     private object named only in a template; restriction 8 also has a
-    contract-violation case: an announcement the allocation's guards
-    refuse (in the image's area, (b) and (d): `EnvBadOps.allocBad`) is
-    a bad operation, which ends the guarantee at its event (`envBad`);
+    contract-violation case: in an event of an admissible shape, after a
+    permitted prefix of its operations, an announcement the allocation's
+    guards refuse (in the image's area, (b) and (d): `EnvBadOps.allocBad`)
+    is a bad operation, which ends the guarantee at its event (`envBad`);
+    a response with a wrong ABI shape, or whose earlier operation is
+    impossible (a read reporting a shared byte's wrong value), is no
+    step at all, and the allocation is never reached;
   - operations the target model lacks: restriction 16's thread start
     and main-thread exit are not in `Open.Ops`, so the `envBad`
     exception does not cover the real execution, and the theorems say
@@ -15322,7 +15338,10 @@ refusal.
   the initializer expressions' evaluations indeterminately sequenced,
   and 6.7.9p19 orders the initialisation in list order; GNU's range
   designators promise that the side effects of a `[lo ... hi]` value
-  happen once): kept out by* `slice.range` (tests/intake/reject/range-seed.c, a witness the current steps still tell apart: `int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `int *p = &z` initially and `seed(q)` setting `p = q` and `*q = 1`, where the first range store changes what the second evaluation reads (`a[2] == 3`), and a single evaluation gives `a[2] == 2` (seed first, GCC 11.5's order) or 1, in either order C17 6.7.9p23 allows; range-read.c and range-read-member.c, refusal tests of the replicated reads with no temporary, whose example `++i` can be evaluated between the reads (`Step.initEarly`); range.c, the generated range temporary).
+  happen once, and promise no single evaluation of a value without them:
+  the comparison with GCC is the measured `range-seed.c` case below, where
+  GCC 11.5 at `-O0 -fPIE` evaluates the value once; the other fixtures
+  test the conservative refusal): kept out by* `slice.range` (tests/intake/reject/range-seed.c, a witness the current steps still tell apart: `int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `int *p = &z` initially and `seed(q)` setting `p = q` and `*q = 1`, where the first range store changes what the second evaluation reads (`a[2] == 3`), and a single evaluation gives `a[2] == 2` (seed first, GCC 11.5's order) or 1, in either order C17 6.7.9p23 allows; range-read.c and range-read-member.c, refusal tests of the replicated reads with no temporary, whose example `++i` can be evaluated between the reads (`Step.initEarly`); range.c, the generated range temporary).
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
@@ -15695,10 +15714,15 @@ refusal.
   the operation defined. Milestone 10 will replace the negative rule with
   positive undefined cases, one per access and kind, each labelled like
   `AtomicAcc` with no default (concurrency design, R12).
-* Progress is proved for the compiler's slice: no linked units of the
-  slice get stuck from the statements' startup memory
-  (`C.progress`, VerifiedCC/Proof/Progress/Main.lean), which gives
-  `Main.progressUnits` and, through it, `Main.compile_no_stuck`. The
+* Progress is proved for linked units that are typed and scoped
+  (`C.progress`, VerifiedCC/Proof/Progress/Main.lean: from `UnitsAt`,
+  which asks the x86-64 target and `Frontend.TypedAt` and
+  `Proof.Progress.Scoped` of each unit, and a startup memory up to recorded
+  placement facts, `InitMemUpTo`, no behaviour is stuck). `InSlice` alone
+  is not enough (`ScopeTests.checkGap` passes it with a local whose
+  binding is never allocated). `Main.progressUnits` takes the units'
+  `Typed` and `Scoped`, and `Main.compile_no_stuck` discharges them from
+  `Intake`. The
   interpreter soundness and adequacy results of PLAN.md, relating the
   frontend's reference interpreter to this semantics, are not proved
   yet.

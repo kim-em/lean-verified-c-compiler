@@ -3940,10 +3940,16 @@ Steps:
   collects every data access in order, through the overlay: the read
   spans from the `require_read_access` hooks and the write spans from the
   `require_write_access` hooks that Kraken's loads and
-  `MachineData.store` issue (`Target.OutA`), with the bytes read from
-  the overlaid memory (so a load forwarded from the buffer is still a
+  `MachineData.store` issue (`Target.OutA`), and reconstructs their
+  bytes as the sequential lifting does (`Abi.liftAccesses`), with the
+  overlaid memory as the step's input: a read's bytes are those the
+  memory holds at that access, after the instruction's own earlier
+  writes (a forward two-iteration `rep movsb` from `a` to `a + 1` reads
+  at `a + 1` the byte its first iteration wrote), a write's those it
+  left, and a byte the lifting cannot determine, on a fault path say,
+  stays undetermined. So a load forwarded from the buffer is still a
   read access, with the buffered bytes, and a volatile load so forwarded
-  makes its event) and the written bytes from the resulting memory.
+  makes its event.
   Then:
   - if the instruction is **locked** (`lock` is set, or it is `xchg`
     with a memory operand) or is **`mfence`**, the step is possible only
@@ -4819,12 +4825,15 @@ statements are stated the same way, over thread-tagged events:
   cs`. It holds when every event of `cs` is tagged `t` and
   `Abi.EvMatch (X.withVols live) x (cs.map Prod.snd)` holds, with two
   exceptions. First, a machine memory event `mem xchg pc accs` of thread
-  `t` matches when `Abi.AccsMatch` over `X.withVols live` matches `accs`
-  to the volatile events of `cs` in order, where `skip` may also erase
-  the access that the image's checked table of inline atomic
-  instructions names for the instruction at `pc` (the checked atomic
-  exception, below); every other machine event matches as in
-  `Abi.EvMatch`. Second, until C6's concurrent snapshot relation a C `retOut v mem` matches a machine `retOut d` by `RetAt v d` alone (the snapshot erased, above; `TEvMatch` is the concurrency statements' relation only, and the sequential statements' `Abi.EvMatch` keeps #493's snapshot comparison), where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
+  `t` matches the whole block `cs.map Prod.snd`, as in `Abi.EvMatch`,
+  when `Abi.AccsMatch` over `X.withVols live` consumes it with its
+  existing constructors (`vol`, `xchg`, `skip`, `forbidden`, which
+  consumes the `.forbidden` marker; any other C event in the block is
+  rejected), with `skip` extended only to the access that the image's
+  checked table of inline atomic instructions names for the instruction
+  at `pc`: its memory operand, the read and, for an exchange, the write
+  (the checked atomic exception, below); every other machine event
+  matches as in `Abi.EvMatch`. Second, until C6's concurrent snapshot relation a C `retOut v mem` matches a machine `retOut d` by `RetAt v d` alone (the snapshot erased, above; `TEvMatch` is the concurrency statements' relation only, and the sequential statements' `Abi.EvMatch` keeps #493's snapshot comparison), where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
   one machine event of thread `t` matches the C events of the same
   thread, as in the sequential relation;
 - **`live` is the set of volatile ranges of every TLS instance live at

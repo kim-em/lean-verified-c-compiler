@@ -1621,9 +1621,10 @@ assumes of the other code in the process:
   top-level activity that no such event follows is in none.
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result (the
-  driver's freestanding startup contract; the closed target boots
-  whatever function the label `main` names, `Open.CStep.boot`, so the
-  form is a premise of the proposed whole-program corollary, not of
+  driver's freestanding startup contract; the closed target boots at
+  the address of the label `main`, subject to the call-in conditions,
+  and reads no function symbol or signature there, `Open.CStep.boot`, so
+  the form is a premise of the proposed whole-program corollary, not of
   boot; the closed C semantics boots that form and `int
   main(int argc, char *argv[])`, `C.MainDef`, whose target side, the
   System V entry stack, is not modelled yet). This is an assumption of the closed semantics only: the
@@ -1645,10 +1646,12 @@ assumes of the other code in the process:
   non-`.text` piece, disjoint from the declared extents of the other
   `F.objs` objects (an `F.objAligns`-only symbol's extent is compared
   only by `volsFit`, below, when volatile ranges are selected). `F.objAligns`
-  lists every declaration of no size (an array of unknown length, or an
-  object of a structure type incomplete in its unit) of such a used,
-  undefined symbol, whether or not that declaration is used in its own
-  unit and whether or not another declaration gives the symbol a size,
+  has an entry for each unit whose merged declaration of such a used,
+  undefined symbol (its `GlobalVar`: `extern int a[]; extern int a[4];`
+  in one unit is one sized declaration) has no size there (an array of
+  unknown length, or an object of a structure or union type incomplete
+  in that unit, C17 6.2.5p22), whether or not that unit uses it and
+  whether or not another unit's declaration gives the symbol a size,
   and `declsFit` (d) checks each one's alignment; an object
   our units declare and use only without a size (`extern
   int a[];` with no complete declaration, in `F.objAligns` alone) is checked
@@ -1698,7 +1701,9 @@ assumes of the other code in the process:
   undefined C. Many rejected images are undefined (a definition of the
   other kind, or of a type incompatible with a declaration, C17 6.2.7p2;
   declarations with different alignment specifiers, C17 6.7.5p8), but
-  not all: a symbol with no recorded size fails `objsFit` (below); an
+  not all: a matching modelled object symbol of size zero, as a
+  hand-written definition with no recorded size gives, fails `objsFit`
+  when `F.objs` asks a positive size of it (below); an
   address less aligned than a declaration's alignment does
   not show which alignment specifiers the definition was written with;
   and the link's arity gate refuses an assembler-defined foreign
@@ -3635,14 +3640,17 @@ and the gate ask only that each declaration's divide the definition's,
 which is what the program needs. They do not check C17 6.7.5p8, that
 the `_Alignas` specifiers of an object's declarations are equivalent
 and that the definition has one if another declaration does (issue
-#91). The pinned frontend records, for each declaration, its `_Alignas`
-specifiers apart from GNU's `aligned` (`DeclLoc.alignas`,
-`DeclLoc.gnuAligned`; `aligned` is a minimum, which GCC links with a
-larger one on the definition), but the checks read only the effective
+#91). The pinned frontend records, for each declaration, the effective
+nonzero alignment of each kind, its `_Alignas` specifiers' largest apart
+from its GNU `aligned` attributes' (`DeclLoc.alignas`,
+`DeclLoc.gnuAligned`; `_Alignas(4) _Alignas(8)` gives `some 8`,
+`_Alignas(0)` alone `none`; `aligned` is a minimum, which GCC links with
+a larger one on the definition), but the checks read only the effective
 alignment per object, merged over its declarations, and compare no
-specifiers. So `_Alignas(4)`
-declared against `_Alignas(8)` defined links, although C17 makes it
-undefined; refusing it would also refuse valid GNU C. A partial link (`-r`, `Driver.isPartialLink`, decided on
+specifiers. So an admitted `_Alignas(4)` declaration of `int g[6]`
+against an `_Alignas(16)` definition links (the C link predicate's
+divisibility; a scalar `int` of alignment 8 the intake refuses,
+`slice.align`), although C17 makes it undefined; refusing it would also refuse valid GNU C. A partial link (`-r`, `Driver.isPartialLink`, decided on
 the link options read with their operands, so that `-Wl,-Map,-r` is not
 one; PR 21's fifth review)
 produces an object, not an executable: it gets no startup code and no
@@ -3857,8 +3865,10 @@ relocations against `.text`. These unwind tables are
   The rule is in
   `docs/TARGET-SEMANTICS.md`, and its checks are in
   `Spike/CodegenProof/Guard.lean` and `Spike/TargetTests.lean`. A `ud2`
-  in our code is not a fault: it traps (`Open.Step.trap`, the trap of
-  `__builtin_trap()`, `Sem.Beh.trap`). Any
+  in our code is a fault at the lifting layer (`OutA` gives `.fault
+  .invalidOpcode`) and a trap at the behaviour layer: `Open.Step.trap`
+  takes that outcome to the `.trap` state, the trap of
+  `__builtin_trap()` (`Sem.Beh.trap`), not to `failHw`. Any
   other fault reaches the failed state `failHw`, an unimplemented
   outcome `unsupported` (both stuck, with the reason recorded; a refused
   fetch is not such a fault, since `hwFault` requires `Fetch`, under which

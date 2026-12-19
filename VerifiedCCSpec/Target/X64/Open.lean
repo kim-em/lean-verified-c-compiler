@@ -302,11 +302,13 @@ the interface declares (its address and `.size`: a foreign object our
 units declare without defining it and some unit uses, `F.objs`,
 `F.objAligns`). A foreign object that no unit declares and uses (a GCC
 unit's own `static int count;`, a global only foreign code names, or one
-our units declare but never use) is not among them: its bytes are
-private to the environment (`Private`) where they are also outside our
-pieces, the other visible extents, the code, the guard, the stack and
-every live recorded allocation, so the environment may change them
-unlisted (PR 21's sixth review). Its symbol's extent is still part of
+our units declare but never use) contributes no visible extent under its
+own name: its bytes are private to the environment where `Private` holds
+of them (canonical, below `2 ^ 47`, and outside the code, the guard, the
+stack, our pieces, every other visible extent, such as a declared and
+used alias's at the same address, and every live recorded allocation),
+so the environment may change those bytes unlisted (PR 21's sixth
+review). Its symbol's extent is still part of
 the loaded image's footprint (`footprint`), which the environment never
 allocates over, when the linked symbol table keeps the symbol with a
 nonzero size. -/
@@ -732,12 +734,16 @@ its size is the symbol table's. The check asks:
   missing-address strengthening makes the driver accept no fewer images.
   (The image check's object-kind rule is a refusal of its own: a
   contract does not make a foreign `STT_OBJECT` a function.)
-* (d) every entry of `F.objAligns` (a declaration without a size, an
-  array of unknown length or an object of a structure type incomplete in
-  its unit, of a symbol no unit defines and some unit uses; the
-  declaration itself used or not, and whether or not `F.objs` lists the
-  symbol from another declaration; with alignment `al`) has an address
-  that is a multiple of `al > 0`.
+* (d) every entry of `F.objAligns` has an address that is a multiple of
+  its alignment `al > 0`. An entry comes from a unit's merged
+  declaration of a symbol (its `GlobalVar`, which the frontend merges
+  over the unit's declarations: `extern int a[]; extern int a[4];` in one
+  unit is one sized entry) whose type has no size there (`C.objSize` is
+  `none`: an array of unknown length, or an object of a structure or
+  union type incomplete in that unit, C17 6.2.5p22), for a symbol no unit
+  defines and some unit uses; that unit's declaration need not be used,
+  and another unit's sized declaration may put the symbol in `F.objs`
+  too.
 * (e) every label our pieces mention has an address (`ourMentionsOf`),
   as a link resolving every reference of the sections it keeps gives.
 
@@ -868,19 +874,24 @@ pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
 of every object symbol the symbol table keeps (`objRanges`, the
 symbol's address and size: a foreign object our units declare and use
 lies there, `objsFit`, and so does a foreign object no unit declares and
-uses whose symbol the link keeps, which is not in `Image.visible`, so the
-environment may change it unlisted, but not allocate over it; a symbol
+uses whose symbol the link keeps, which contributes no extent to
+`Image.visible` under its own name, so the environment may change its
+bytes unlisted where `Private` holds of them, but not allocate over it; a symbol
 of size 0 reserves no byte, and an object with no symbol in the linked
 table none). The statements take an environment
 that never allocates here (`C.EnvSpec.imageArea` covers the footprint,
-docs/C-SEMANTICS.md, *The environment*). So a foreign function cannot
-announce a span meeting such a global's reserved extent
-(`EnvOp.alloc`) when it returns its address. Where no unit declares and
-uses the global, the source has no block for it (and none from an
-announcement), and the returned pointer, rebuilt from
-the candidate blocks (`C.OfAbi.ptr`), can lose the original's
-provenance; the guarantee ends where a use needs it (PR 21's seventh
-review; docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
+docs/C-SEMANTICS.md, *The environment*). So when a foreign function
+returns the address of such a global, two outcomes are possible. A
+response that announces a span meeting its reserved extent
+(`EnvOp.alloc`) can be a target step (`Step.extRet`), but in the source
+the allocation meets the image's area, so it is a bad operation
+(`C.Mem.EnvBadOps.allocBad`, the source contract's `imageArea` check),
+and the guarantee ends at that return (`envBad`). A permitted response
+without an announcement leaves the source with no block for a global no
+unit declares and uses, and the returned pointer, rebuilt from the
+candidate blocks (`C.OfAbi.ptr`), can lose the original's provenance;
+the guarantee ends where a later use needs it (PR 21's seventh review;
+docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
   (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
     InRanges (ourRanges L ++ objRanges L fun _ => true) x
