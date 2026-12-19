@@ -18,7 +18,8 @@ the lowering's totality (`Proof.Lower.total`, from the first slice,
 (`middle_ok`: `Linearise.ok` and `Ssa.ssa_ok`; `Select.ok_of_cfgOk`), the
 checks after the middle end (`lin_checks_of_slice`, with
 `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra`), and emission's (`Emit.total'`, from the asm
-library's checker's specification `checkSpec`, `NamesOk'` of the
+library's checker's specification, proved here for the pinned checker
+(`checkSpec`, `Proof/Asm/CheckSpec.lean`), `NamesOk'` of the
 selected unit (`X64.selectFor o`, with the level's rules `X64.rulesFor o`;
 the supporting lemmas over `selectWith opt` hold for any rule list), `namesOk'_of`, and emission's checks, `unitChecks_of_lower`
 with `Placeable.emitUnit_placeable`, both kept by register allocation
@@ -26,6 +27,15 @@ and SSA destruction: `Destruct.namesOk'_prepare`,
 `Destruct.unitChecks_prepare`, `Destruct.prepare_ok`). The statement's
 link conjunct follows from the first (`Links.total_of_compiles`: the
 compiled objects of linked units link, `Main/Links.lean`).
+
+The proofs read the units `middle` gives, through
+`middleAt_totality` (`Main/Compose.lean`), so they use `middleAt_eq`,
+which today's empty schedule discharges: totality is proved only for a
+schedule where `middleAt_eq` holds. Issue #770 (PR
+1b-ii-c; docs/design/OPT.md, section 2.4) makes it generic in the
+schedule: `Opt.run_pre`, `Opt.run_refs`, the x86-64 pass list's
+`Opt.X64Keeps` (`ShapeExtra` and `progExtra` of the output), emission's
+facts over `Opt.Refs`, and placeability of the passes' output.
 -/
 
 namespace VerifiedCC.Main
@@ -33,7 +43,14 @@ namespace VerifiedCC.Main
 open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
-within the first slice's bounds and names compiles. -/
+within the first slice's bounds and names compiles, under options
+satisfying `Opts.TagOk`, and the objects of such units, each of a tag
+satisfying `Opts.TagOk` and the tags distinct, that link as C units,
+link with any
+foreign components fit for them (`ForeignFor`) at any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
+section, every two pieces `Apart`, each ending at most at `2 ^ 47`). Proved only for a
+schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
+section 2.4). -/
 theorem total_intake : TotalIntakeStatement compileObj :=
   Links.total_of_compiles <| total_of_passes (Accepted := fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
     (CfgOk := IR.Cfg.Ok) (MxOk := X64.Mx.Unit.Ok)
@@ -68,8 +85,12 @@ theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
 
 /-- **A compiled unit passed the intake**: `compileObj` lowers first, and
 the lowering refuses a unit `sourceCheck` does not accept, so a unit
-that compiles satisfies the totality premise, among it `Intake`, the
-premise of Theorem 2' (`NoStuckStatement`). docs/LVCC-COMPILE.md cites it:
+that compiles satisfies the totality premise's source predicates,
+`Intake ∧ Bounds ∧ Names` (not the tag premise), among them `Intake`, the
+premise of Theorem 2' (`NoStuckStatement`; Theorem 2' is proved for any
+schedule meeting the contract, unlike totality: issue #770,
+docs/design/OPT.md, section 2.4).
+docs/LVCC-COMPILE.md cites it:
 the unit a `lean-cc -c` object was compiled from passed the intake. -/
 theorem sourceCheck_of_compileObj {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : Backend.X64.Object}
     (h : compileObj o p = .ok obj) : sourceCheck p = .ok () := by
