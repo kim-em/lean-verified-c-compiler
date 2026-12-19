@@ -749,7 +749,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
     obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
-    exact hm₃.recordEv _
+    exact (hm₃.recordEv _).recordRet
   | retOutUB => trivial
   | retOutShareUB => trivial
   | trap => trivial
@@ -827,7 +827,7 @@ def InitMemUpTo (L : Linked) (m : Mem) : Prop :=
 theorem InitMemUpTo.of_initMem {m : Mem} (h : InitMem L m) : InitMemUpTo L m := by
   have e : ({ m with constraints := [] } : Mem) = m := by
     have hc := h.constraints
-    cases m; simp only [Mem.mk.injEq] at hc ⊢; exact ⟨trivial, trivial, trivial, trivial, trivial, trivial, hc.symm, trivial, trivial, trivial⟩
+    cases m; simp only [Mem.mk.injEq] at hc ⊢; exact ⟨trivial, trivial, trivial, trivial, trivial, trivial, hc.symm, trivial, trivial, trivial, trivial⟩
   exact ⟨e ▸ h, h.placed⟩
 
 /-- A startup memory, up to recorded placement facts, satisfies the invariant. -/

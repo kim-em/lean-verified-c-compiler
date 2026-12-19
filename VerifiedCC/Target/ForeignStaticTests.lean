@@ -218,12 +218,12 @@ theorem unannounced_envBad (m : Mem) :
       ∀ s', Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] m) (some (.extRet getRet [])) s' →
         s' = .envWrong := by
   refine ⟨.envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl ?_)⟩⟩, fun s' h => ?_⟩
-  · simp [ContractOK, getFrame, getSpec, announceOps]
+  · simp [ContractOK, getFrame, getSpec, announceOps, Mem.histView, histViewOf]
   · cases h with
-    | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps] at hal
+    | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps, Mem.histView, histViewOf] at hal
     | envBad => rfl
     | asmBad h => simp [AsmViolation] at h
-    | envPlaceUB _ hc => simp [ContractOK, getFrame, getSpec, announceOps] at hc
+    | envPlaceUB _ hc => simp [ContractOK, getFrame, getSpec, announceOps, Mem.histView, histViewOf] at hc
 
 /-! ### The target side -/
 

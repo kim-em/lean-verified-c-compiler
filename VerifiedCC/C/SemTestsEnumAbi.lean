@@ -342,7 +342,7 @@ value would be 8 bits wide. -/
 theorem retOut_enum_step (E : EnvSpec) {k : Cont} {m m₃ : Mem} {sn : Snapshot}
     (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) (hsn : m₃.SnapOK sn) :
     Step L2e E log (.ret (.int 7) k act1 [] m) (some (.retOut (some (.mk 32 7)) sn))
-        (.wait (recordEv [] (.retOut (some (.mk 32 7)) sn)) m₃) ∧
+        (.wait (recordEv [] (.retOut (some (.mk 32 7)) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) ∧
       ToAbi L2e.target (L2e.comps 0) (L2e.enums 0) m (.enum 0) (.int 7) m (.mk 8 7) :=
   ⟨.retOut (fun _ _ _ _ _ h => by cases h) (.val (.enum rfl rfl (.int (n := 4) rfl))) hcl hsn,
     .enum rfl rfl (.int (n := 1) rfl)⟩
@@ -359,7 +359,7 @@ where entry 1 is missing). -/
 theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ : Mem} {sn : Snapshot}
     (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) (hsn : m₃.SnapOK sn) :
     Step L2e E log (.ret (.int 7) k act1s [] m) (some (.retOut (some (.mk 32 7)) sn))
-        (.wait (recordEv [] (.retOut (some (.mk 32 7)) sn)) m₃) ∧
+        (.wait (recordEv [] (.retOut (some (.mk 32 7)) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) ∧
       (L2e.enums 0)[1]? = none ∧ ¬ Step L2e E log (.ret (.int 7) k act1s [] m) none .wrong := by
   have hr : ToAbiRet L2e (L2e.comps act1s.unit) (L2e.enums act1s.unit) m act1s.fn.type.ret.ty (.int 7) m
       (some (.mk 32 7)) := .val (.enum rfl rfl (.int (n := 4) rfl))
@@ -382,7 +382,7 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] h t knr)
     (hr : noAbiTy L2e.target fty.ret.ty = false)
-    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog log) [m₂.argView (.int 7)] m₂.sharedView) (hcl : m.ExposeClosure [.int 7] m₂) :
+    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog (m₂.histView log)) [m₂.argView (.int 7)] m₂.sharedView) (hcl : m.ExposeClosure [.int 7] m₂) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
       (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre
