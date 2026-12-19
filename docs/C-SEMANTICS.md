@@ -60,8 +60,10 @@ for the inventory*).
 **Anchors.** A tagged entry carries an HTML anchor, `<a id="c17-N"></a>`,
 which the summary tables and other entries link to (`(#c17-N)`). Each
 number names one entry: `scripts/doc_anchors.py` (tests/run.sh, the
-`scripts` area) fails when an `id` appears twice in a document or a
-`c17-N` link names no anchor. Two pull requests that take the next free
+`scripts` area) fails when an `id` appears twice in a document or an
+inline Markdown link to `#c17-N` (in the same file or a Markdown file
+of the tree, possibly wrapped across lines) names no anchor; a
+reference-style link or a prose mention is not checked. Two pull requests that take the next free
 number in parallel collide, so a pull request that adds anchors says
 which numbers it takes in its body when it opens, after those on main
 and in the open pull requests, and the one that merges second takes new
@@ -701,7 +703,8 @@ function exposed at the address they spell, or, with none there, that
 address with empty provenance (the null pointer among them), as an
 integer-to-pointer conversion to a function pointer type does
 (`Decode.fnInts`, `Mem.IntToFunPtr`; `env_callback_bytes` pins this
-decode); with an indeterminate byte among them the value is `mixed`
+decode); when the fragments among them are revealed (`RevealFrags`)
+and a byte then has no integer value, the value is `mixed`
 (`Decode.fnIndet`). So a callback whose address the environment wrote
 into shared memory as integer bytes can be called, by the call rule
 for a compatible function type (C17 6.5.2.2p9; PR 10's fourth
@@ -824,9 +827,10 @@ char *)&p, 1)` and the copy from `q` with `int **q = &p`, which reach
 this entry as the example does. It also admits, as intake controls
 that do not by themselves reach it, the copy from `q` to `&dst` with
 `int *dst` (the byte stays in a pointer object, which reaches this
-entry only through a pointer load after the death when the resulting
-bytes still represent a determinate pointer, or once the byte is copied
-out) and a copy from `&s.bytes[i]` with a
+entry after the death when the resulting bytes still represent a
+determinate pointer: through a pointer load of it, a direct character
+read of the byte, an environment read or a return's snapshot of it, or
+once the byte is copied out) and a copy from `&s.bytes[i]` with a
 variable index `i & 1` in `struct S { unsigned char bytes[2]; int *p;
 }` (the old range check refused it as not shown to stay within the
 member; the guard is an intake control, and `s.bytes`, zero-filled,
@@ -4134,7 +4138,8 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean` and
   ambiguity identifier it takes (`Mem.ambNext`; `fnInts` takes none), none of which the
   early read keeps, as it leaves the memory as it is. So such a read, or
   an indeterminate one, is not made early, conservatively, but when the
-  compound steps (`compound_read_ptr_ints_refused`).
+  compound steps (`compound_read_ptr_ints_refused`, the object-pointer
+  witness; for a function pointer, `heldBytes`'s `.fnPtr` case).
   The right operand must have no builtin left to evaluate, as the read
   comes after the builtin's accesses (`RExpr.earlyOk true`, also in the
   later operands of a sequenced operator past its first,
@@ -12294,8 +12299,8 @@ justified*):
    source (empty, or an exposed neighbour's, as in (d)), so a later
    use that needs that provenance can fail, undefined in the source,
    where the guarantee ends (a dereference; a test against null stays
-   defined), and a contract that requires the announcement fails at
-   the return itself (`envBad`). TODO: a read-only
+   defined), and where the contract requires the announcement,
+   a return that is otherwise a possible response (a result of the call's ABI shape, `C.RetShape`, and operations whose reads agree with memory, `C.EnvViolation`) is itself a violation (`envBad`). TODO: a read-only
    allocation operation (`EnvOp.alloc` with a writability flag, a
    `.object false` block at the source, read-only bytes allowed at the
    target), and an announcement of existing foreign storage distinct
@@ -12729,9 +12734,11 @@ reload: `x.p`'s object if it is still the only one, an ambiguity with a
 fresh identifier at the boundary of two adjacent such objects
 (restriction 3), another object if `x.p`'s object has died and a
 surviving one covers the address, or empty provenance if none does.
-The rule is the same for every rebuilt pointer: the candidates are the
-blocks live and exposed at the load, whatever happened to the original
-object. An original that is still live but was never exposed (its
+The rule is the same for every rebuilt object pointer: the candidates
+are the object blocks live and exposed at the load whose range contains
+the address, one past the end included (`Mem.Cand`; a function block is
+no candidate, and a function pointer has its own rule,
+`Mem.IntToFunPtr`), whatever happened to the original object. An original that is still live but was never exposed (its
 bytes copied by `__builtin_memcpy`, which exposes nothing) is no
 candidate, so where its address is also one past the end of an exposed
 neighbour the rebuilt pointer is that neighbour's, not the original's
@@ -12743,8 +12750,8 @@ bytes are no longer one pointer's fragments in order, reloads as `a +
 intake*). The
 same holds of an address from the environment (`C.OfAbi.ptr`, under the
 environment's announcement premise, *External contracts*): a foreign
-pointer one past a foreign private object, at an address where an
-exposed block starts, is that block's (or restriction 3's ambiguity,
+object pointer one past a foreign private object, at an address where
+a live, exposed object block starts, is that block's (or restriction 3's ambiguity,
 where another exposed block also ends there).
 Reconstruction can select the original block, but only intact
 fragments carry the stored pointer through unchanged: a

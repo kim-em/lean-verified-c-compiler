@@ -3546,7 +3546,7 @@ during the call (the arguments, the thread's own state and the
 bookkeeping); a contract that depends on the contents of shared memory
 reads them by a modelled access (an `EnvOp` read, race-checked and
 ordered like any other), since the shared view it is given
-(`Mem.sharedView`) holds each shared location's modification-order tip, which a peer on TSO may not yet see
+(`Mem.sharedView`) projects each shared byte's current modification-order tip wherever it has an integer value (`intByte`), and a peer on TSO may not yet see that tip
 (5.1.2.4p23, p31; 7.1.4p5). The concurrent theorems enforce this by a
 hypothesis on the environment, `PreLocal`, beside `LibatomicOK`: each
 `Contract.pre` gives the same answer on two memories that differ only

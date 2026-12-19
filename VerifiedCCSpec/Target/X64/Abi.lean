@@ -56,8 +56,10 @@ it (`Sem.RefinesBy`, `Sem/Match.lean`):
   the initial states pin the block of each static object whose label
   the link places to that address (`Main.pins`), revealed or not, so the source cannot place an unshared
   static volatile object at another's address, and the guarantee is per
-  object, over the object's range: for an object of no C size, its
-  symbol's extent, which need not be its block's size
+  object over the bytes of its range inside its pinned block. For an
+  object of no C size the range is its symbol's extent, which need not
+  be its block's size, and the bytes of the range past the block are
+  matched by address only: another source object may be placed there
   (docs/design/ABI-MATCH.md §7). For an
   automatic volatile object, and a
   volatile access to an object outside `volRanges`, every source access

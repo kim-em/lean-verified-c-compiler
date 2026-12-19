@@ -3536,7 +3536,7 @@ if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "
 elif [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
 else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
 # --- The documents' HTML anchors are unique in each file and every
-#     `(#c17-N)` link names one (#721), and the check fails on planted
+#     inline `(#c17-N)` or `(FILE.md#c17-N)` link names one (#721), and the check fails on planted
 #     duplicates and dangling links (scripts/doc_anchors.py --selftest,
 #     which also checks this tree).
 python3 -I "$root/scripts/doc_anchors.py" --selftest > "$out/doc-anchors.log" 2>&1; r=$?

@@ -903,17 +903,20 @@ The trusted guarantee is in `AccsMatch`:
   `ImageStart`'s memory carries the pins (`Main.pin`). The set of
   volatile objects is the one `volRangesOf` already takes from the
   source and the link, and the guarantee for an unshared static volatile
-  object is per object, over its range (for an object of no C size, the
-  symbol's extent, `volsFit`, which need not be the size of the block
-  `C.InitBlock.objEnv` gives it; before #29 it was per address, a TRUST.md Known
-  restriction from PR C2c on); the slice refuses `volatile`, so no
+  object is per object over the bytes of its range inside its pinned
+  block (for an object of no C size the range is the symbol's extent,
+  `volsFit`, which need not be the size of the block
+  `C.InitBlock.objEnv` gives it, and the bytes past the block are
+  matched by address only; before #29 it was per address, a TRUST.md
+  Known restriction from PR C2c on); the slice refuses `volatile`, so no
   compiled unit has one.
 
 So the guarantee is exact for the static volatile objects
 `Open.volRangesOf` selects (those our units define, or declare and use;
 a foreign unit's own `static volatile int`, which no compiled unit
 declares, gets no range, so extra accesses to it are not excluded), per
-object since #29 (above), with the `xchg` rule:
+object since #29 within each pinned block (above), with the `xchg`
+rule:
 no extra, missing or reordered accesses, *on the part of the trace that is
 matched*. Two exceptions from §5 apply as they do to every event. A target
 that faults, as permitted, makes none of the source's later accesses. If

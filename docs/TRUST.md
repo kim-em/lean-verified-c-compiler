@@ -1364,8 +1364,10 @@ assumes of the other code in the process:
   address, and a target accessing the wrong object does not match. For an object of no C size (an array of unknown length that no
   declaration completes) the range is its symbol's extent
   (`volRangesOf`, `volsFit`), which need not be its block's size (the
-  environment's choice, `C.InitBlock.objEnv`), so the per-object
-  guarantee covers the bytes of that range only.
+  environment's choice, `C.InitBlock.objEnv`): the per-object
+  guarantee covers the bytes of the range inside the pinned block, and
+  the bytes of the range past it are matched by address only (the
+  source may place another object there).
   (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
   guarantee for an unshared static volatile object was per address, not
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
@@ -1393,8 +1395,8 @@ assumes of the other code in the process:
   `C.OfAbi.ptr`, and the object has none), so a later use that needs
   that provenance can fail, undefined in the source, where the
   guarantee ends (a dereference, say; a test against null stays
-  defined), and a contract that requires the announcement fails at the
-  return itself (`envBad`) (PR 21's
+  defined), and where the contract requires the announcement,
+  a return that is otherwise a possible response (a result of the call's ABI shape, `C.RetShape`, and operations whose reads agree with memory, `C.EnvViolation`) is itself a violation (`envBad`) (PR 21's
   seventh review; docs/C-SEMANTICS.md, *Restrictions*, 8 (d); declaring
   and using it in a unit avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
@@ -1453,14 +1455,17 @@ assumes of the other code in the process:
   foreign object symbol at
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
-  non-`.text` piece, disjoint from the other declared objects; an object
+  non-`.text` piece, disjoint from the declared extents of the other
+  `F.objs` objects (an `F.objAligns`-only symbol's extent is compared
+  only by `volsFit`, below, when volatile ranges are selected); an object
   our units declare only as an array of unknown length (`extern int
   a[];` with no complete declaration, in `F.objAligns` alone) is checked
   by `declsFit` and `objsFit` only for an address that is a multiple of
   its declarations' alignment (`declsFit` (d)), so its block's size
   (`C.InitBlock.objEnv`) is not tied to the symbol's extent; whenever
   volatile ranges are selected, `volsFit`, below, also checks such a
-  symbol's extent (nonzero, a multiple of the alignment, and apart
+  symbol's extent (nonzero, a multiple of its element's size where the
+  element is a scalar, else of 1, and apart
   from the selected volatile ranges, whether or not the object is
   volatile; for one with a volatile part that extent is its volatile
   range), still not the block's size; every
@@ -1555,9 +1560,13 @@ assumes of the other code in the process:
   symbol's extent covers the access: that object is a linked symbol
   (`C.Linked.syms` keeps a declaration that some unit uses,
   `C.usedSyms`) whose block is live and exposed from startup, so the
-  load recovers it (a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
-  declared `extern int a[2]; extern int *p;` and used in our units,
-  gives `*p == 7`).
+  load recovers it where it is the only candidate at the address (where
+  another live, exposed object ends at the same address, the load gives
+  restriction 3's ambiguity, `C.Mem.IntToPtr.two`, and a contract's
+  precondition that asks for exactly one block can reject it): a
+  foreign `int a[2] = {0, 7}; int *p = a + 1;`, declared `extern int
+  a[2]; extern int *p;` and used in our units, gives `*p == 7` while
+  the initial bytes of `p` and `a` are still there at the reads.
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
@@ -1565,20 +1574,25 @@ assumes of the other code in the process:
   under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). Foreign
   pointers in foreign data whose provenance that load cannot recover are
   not covered at their uses that need it. A foreign function that
-  hands out a pointer to its own storage must have announced the
-  object (`EnvOp.alloc` and `EnvOp.write` of its bytes, in that
-  response or an earlier one), and its contract should require that:
-  the returned pointer takes provenance only from the blocks live and
-  exposed when the result decodes, after the response's operations
-  (`C.Step.extRet`, `C.OfAbi.ptr`), so it recovers an object announced
-  by this response or an earlier one, and otherwise has none of the
-  object's provenance, and a later use that needs it can fail, where
-  the guarantee ends. Whether a return without the announcement is
+  hands out a pointer to its own storage that has no block (storage
+  that no linked unit declares and uses; a declared and used object
+  has its block from startup, and an allocation over it is forbidden,
+  `EnvSpec.imageArea`) must have announced the object (`EnvOp.alloc`
+  and `EnvOp.write` of its bytes, in that response or an earlier one),
+  and its contract should require that: the returned pointer takes
+  provenance only from the blocks live and exposed when the result
+  decodes, after the response's operations (`C.Step.extRet`,
+  `C.OfAbi.ptr`), so it recovers an announced object whose block is
+  still live and covers the address then (one ended by `EnvOp.free`,
+  in this response or an earlier one, is no candidate), and otherwise
+  has none of the object's provenance, and a later use that needs it
+  can fail, where the guarantee ends. Whether a return without the announcement is
   allowed is the contract's own requirement, separate from this
   decoding (`second_get_unannounced` in
   VerifiedCC/Target/ForeignStaticTests.lean: a contract that allows
   the first `get` only with its announcement and a later one without);
-  where the contract requires it, the return itself fails (`envBad`).
+  where the contract requires it, a return that is otherwise a possible response (a result of the call's ABI shape, `C.RetShape`, and operations whose reads agree with memory, `C.EnvViolation`) is itself a violation
+  (`envBad`).
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment

@@ -700,14 +700,18 @@ temporaries agreeing on every temporary live at the current point, as
 another relation (facts at points, bytes deferred in memory, hoisted
 values) introduces it in its PR, once, for the passes after it to
 reuse. Any relation that lets memory differ must, in every state where
-the environment, a callee or a contract can run, preserve what each of
-them observes and the transitions that follow: an `asm` block's
-precondition sees the whole memory (`AsmContract.pre` takes
-`Mem.envView`), an external contract the blocks shared with the
-environment, by address, with their bytes (`Mem.sharedView`, after the
-call has shared what its arguments reach), and a callee or later unit
-code whatever its own steps read. Equality of the whole memory at those
-states, as `Opt.TEq` above has, is the simplest way to meet this.
+the environment or a callee can run, preserve what the `Cfg` semantics
+observes there and the transitions that follow: the top-level caller's
+contract on the shared view (`Cfg.ContractOK`, `EnvSpec.topLevel`, with
+`Mem.sharedView`'s variadic bookkeeping), the environment's operations
+on memory and the returns' snapshots, and whatever a callee or later
+unit code reads. The source contracts (an `asm` block's
+`AsmContract.pre`, on `Mem.envView`, and an external function's
+`Contract.pre` and `allowed`, on `Mem.sharedView`) are not checked at
+the `Cfg` level (as in `Lc`); the C-to-IR simulation accounts for them
+(COMPILER-ARCH.md, *Lowering*), and a `Cfg` pass inherits that through
+the composition of the refinements. Equality of the whole memory at
+those states, as `Opt.TEq` above has, is the simplest way to meet this.
 
 **SSA facts.** Passes that rely on single definitions and dominance use
 SSA of the non-floating temporaries (`Cfg.SsaInt`), which M2 proves of
@@ -1387,21 +1391,21 @@ enable its optimisation (section 7).
 ## 10. Left out, deliberately
 
 * Removing unused slots and splitting aggregate slots above the bridge
-  (M8's former items). An `asm` block's precondition sees the whole
-  block table (`AsmContract.pre` takes `Mem.envView`), and an external
-  contract each shared block's extent and bytes (`Mem.sharedView`,
-  `ShBlock`), so these can change what a precondition observes: a pass
-  above the bridge would have to keep those observations (and the
-  placement-dependent outcomes and snapshots) wherever they apply: a
-  slot that is shared, a function with an `asm` block, and a private
-  slot whose pointer fragments reach shared bytes (a fragment copied
-  into a shared byte, whose definedness and value `Mem.sharedView`
-  shows, *The shared view* in docs/C-SEMANTICS.md). The work is
-  deferred; a pass below the bridge need not preserve the source
-  contracts' inputs directly, but still has the flat trace and
-  snapshot obligations (`Cfg.Flat.SnapAt`), and a C-semantics change
-  to what contracts may see would be a trusted change and is not
-  proposed.
+  (M8's former items). Removing or splitting a slot changes the block
+  table, so a pass above the bridge would have to keep what the `Cfg`
+  semantics observes (section 2.3, *The relations*): the top-level
+  caller's contract on the shared view (`Cfg.ContractOK`, with each
+  shared block's extent and bytes, `Mem.sharedView`, `ShBlock`), the
+  environment's operations and the returns' snapshots, and the
+  placement-dependent outcomes, wherever they apply: a slot that is
+  shared, and a private slot whose pointer fragments reach shared bytes
+  (a fragment copied into a shared byte, whose definedness and value
+  `Mem.sharedView` shows, *The shared view* in docs/C-SEMANTICS.md).
+  The source contracts are not checked at the `Cfg` level, so they are
+  no obligation of such a pass. The work is deferred; a pass below the
+  bridge has the flat trace and snapshot obligations instead
+  (`Cfg.Flat.SnapAt`), and a C-semantics change to what contracts may
+  see would be a trusted change and is not proposed.
 * Profile-guided decisions: there is no profiling run in the build.
 * Optimisations needing whole-program knowledge across translation units
   (link-time optimisation). Compilation is per unit and refinement is of

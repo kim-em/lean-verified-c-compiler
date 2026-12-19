@@ -820,8 +820,9 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
   address with empty provenance (the null pointer among them), as for an
   integer-to-pointer conversion to a function pointer type
   (`IntToFunPtr`, C11 6.3.2.3p5), so that the environment can store a
-  callback the units then call. With an indeterminate byte, `fnIndet`
-  gives `mixed`. -/
+  callback the units then call. When the fragments are revealed
+  (`RevealFrags`) and a byte then has no integer value, `fnIndet` gives
+  `mixed`. -/
   | fnInts {bs m' ints p} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = some ints →
       IntToFunPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .fnPtr bs m' (.ptr p)
   | fnIndet {bs m'} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = none →

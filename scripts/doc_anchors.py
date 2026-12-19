@@ -17,7 +17,9 @@ DIR/docs and at the top of DIR (DIR defaults to .), this reports:
    `/`), whose target file has no such anchor (or does not exist). A
    link with a URL scheme (`https://...`) or to a file that is not
    Markdown is not checked; nor is a scheme-relative one (`//host/...`).
-   A link that resolves outside DIR is reported.
+   A link that resolves outside DIR is reported. The link's target is
+   percent-decoded (`Pointer%20Notes.md`), and the link may wrap across
+   lines.
 
 Threat model: accidental collisions and typos only. Anchors are taken
 from the literal text `id="..."` (a nonempty value; an empty one is not
@@ -33,6 +35,7 @@ when it cannot set up its scratch trees.
 
 import os
 import re
+import urllib.parse
 import shutil
 import subprocess
 import sys
@@ -74,7 +77,10 @@ def anchors(path, cache):
     return cache[path]
 
 
-def check(root):
+def check(root, targets=None):
+    """The problems of the tree at root; with a set `targets`, also
+    collect into it the files outside the scanned documents that the
+    links resolve to."""
     problems = []
     cache = {}
     files = md_files(root)
@@ -87,25 +93,37 @@ def check(root):
         for i, lines in sorted(ids.items()):
             if len(lines) > 1:
                 problems.append(f"{rel}: anchor id=\"{i}\" appears {len(lines)} times (lines {', '.join(map(str, lines))})")
-        for n, line in enumerate(text.splitlines(), 1):
-            for m in LINK_RE.finditer(line):
-                target, name = m.group(1), m.group(2)
-                if SCHEME_RE.match(target) or target.startswith("//") or (target and not target.endswith(".md")):
-                    continue
-                if not target:
-                    tpath = path
-                elif target.startswith("/"):
-                    tpath = os.path.normpath(os.path.join(root, target.lstrip("/")))
-                else:
-                    tpath = os.path.normpath(os.path.join(os.path.dirname(path), target))
-                rroot = os.path.realpath(root)
-                if os.path.commonpath([rroot, os.path.realpath(tpath)]) != rroot:
-                    problems.append(f"{rel}:{n}: link to {target}#{name}: outside the tree")
-                elif not os.path.isfile(tpath):
-                    problems.append(f"{rel}:{n}: link to {target}#{name}: no such file")
-                elif name not in anchors(tpath, cache)[1]:
-                    where = os.path.relpath(tpath, root)
-                    problems.append(f"{rel}:{n}: link to #{name}: {where} has no anchor id=\"{name}\"")
+        # The whole text, so that a link wrapped across lines is seen.
+        for m in LINK_RE.finditer(text):
+            n = text.count("\n", 0, m.start()) + 1
+            target, name = m.group(1), m.group(2)
+            if SCHEME_RE.match(target) or target.startswith("//") or (target and not target.endswith(".md")):
+                continue
+            local = urllib.parse.unquote(target)
+            if not local:
+                tpath = path
+            elif local.startswith("/"):
+                tpath = os.path.normpath(os.path.join(root, local.lstrip("/")))
+            else:
+                tpath = os.path.normpath(os.path.join(os.path.dirname(path), local))
+            rroot = os.path.realpath(root)
+            if os.path.commonpath([rroot, os.path.realpath(tpath)]) != rroot:
+                problems.append(f"{rel}:{n}: link to {target}#{name}: outside the tree")
+                continue
+            try:
+                os.stat(tpath)
+                exists = True
+            except (FileNotFoundError, NotADirectoryError):
+                exists = False
+            # Any other OSError (an unreadable directory) propagates: exit 2.
+            if not exists or not os.path.isfile(tpath):
+                problems.append(f"{rel}:{n}: link to {target}#{name}: no such file")
+                continue
+            if targets is not None and tpath not in files:
+                targets.add(tpath)
+            if name not in anchors(tpath, cache)[1]:
+                where = os.path.relpath(tpath, root)
+                problems.append(f"{rel}:{n}: link to #{name}: {where} has no anchor id=\"{name}\"")
     return problems
 
 
@@ -150,9 +168,13 @@ def selftest():
 def selftest_cases(repo, tmp):
     fails = 0
 
-    def tree(name, sem, other=None, top=None, readme=None):
+    def tree(name, sem, other=None, top=None, readme=None, extra=None):
         d = os.path.join(tmp, name)
         os.makedirs(os.path.join(d, "docs", "design"))
+        for relp, body in (extra or {}).items():
+            os.makedirs(os.path.dirname(os.path.join(d, relp)), exist_ok=True)
+            with open(os.path.join(d, relp), "w", encoding="utf-8") as f:
+                f.write(body)
         if sem is not None:
             with open(os.path.join(d, "docs", "C-SEMANTICS.md"), "w", encoding="utf-8") as f:
                 f.write(sem)
@@ -194,15 +216,28 @@ def selftest_cases(repo, tmp):
         ("a link with spaces inside the parentheses is checked", tree("spaced", good + "[x]( #c17-7 )\n"), 1, 'no anchor id="c17-7"'),
         ("a scheme-relative link is not checked", tree("schemerel", good + "[x](//example.org/a.md#c17-9)\n"), 0, ""),
         ("a link resolving outside the tree fails", tree("escape", good + "[x](../../../elsewhere.md#c17-1)\n"), 1, "outside the tree"),
+        ("a link wrapped across lines is checked", tree("wrapped", good + "[see](\n#c17-99)\n"), 1, ':3: link to #c17-99'),
+        ("a percent-escaped target is decoded",
+         tree("pct", good, "[a](Pointer%20Notes.md#c17-5)\n", None, None, {"docs/design/Pointer Notes.md": '<a id="c17-5"></a>\n'}), 0, ""),
+        ("a target outside docs/ and the top level is checked",
+         tree("deep", good + "[w](../tests/witness.md#c17-6)\n", None, None, None, {"tests/witness.md": "no anchor\n"}),
+         1, 'tests/witness.md has no anchor id="c17-6"'),
     ]
-    # A copy of the real documents (docs/ and the top-level Markdown
-    # files, every target the check resolves), with one numeric anchor of
-    # docs/C-SEMANTICS.md planted again at its end.
+    # A copy of the real documents (docs/, the top-level Markdown files,
+    # and every other file the real tree's links resolve to, at the same
+    # relative paths), with one numeric anchor of docs/C-SEMANTICS.md
+    # planted again at its end.
     real = os.path.join(tmp, "realdup")
     shutil.copytree(os.path.join(repo, "docs"), os.path.join(real, "docs"))
     for name in sorted(os.listdir(repo)):
         if name.endswith(".md") and os.path.isfile(os.path.join(repo, name)):
             shutil.copy2(os.path.join(repo, name), os.path.join(real, name))
+    targets = set()
+    check(repo, targets)
+    for t in sorted(targets):
+        dst = os.path.join(real, os.path.relpath(t, repo))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(t, dst)
     sem = os.path.join(real, "docs", "C-SEMANTICS.md")
     with open(sem, encoding="utf-8") as f:
         text = f.read()
