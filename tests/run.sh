@@ -2026,6 +2026,40 @@ if (cd "$sl/gone2/src" && "$cc" -c -Iinc "$sl/gone2/keep/a.c" -o "$sl/gone2/a.o"
    && has -F "its working directory $(cd "$sl" && pwd -P)/gone2/src cannot be entered" < "$out/stage.err"; then
   pass "separate link: --check-image of an image whose recorded directory is gone is refused (cannot be entered)"
 else fail "separate link: --check-image with a gone recorded directory: $(head -3 "$out/stage.err")"; fi
+#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): one
+#     SOURCE_DATE_EPOCH fixes __DATE__ and __TIME__ for the replay, not
+#     __TIMESTAMP__, which follows the modification time of the file it is
+#     expanded in. Unchanged, the link is checked; after the header is
+#     touched, with its bytes and the epoch the same, the replay is stale
+#     and the link is refused, publishing nothing.
+mkdir -p "$sl/ts/inc"
+printf 'const char *vcc_ts(void) { return __TIMESTAMP__; }\n' > "$sl/ts/inc/ts.h"
+printf '#include "ts.h"\n' > "$sl/ts/c.c"
+touch -d '2020-01-01 00:00:00 UTC' "$sl/ts/inc/ts.h"
+rm -f "$sl/ts/app" "$sl/ts/app2"
+if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -c -Iinc c.c -o c.o) 2>"$out/stage.err" \
+   && (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c.o -o app) 2>>"$out/stage.err" \
+   && touch -d '2021-06-01 12:00:00 UTC' "$sl/ts/inc/ts.h" \
+   && { (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c.o -o app2) 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app2" ]; then
+  pass "separate link: SOURCE_DATE_EPOCH does not fix __TIMESTAMP__: a header touched after the compile makes the replay stale, and the link is refused"
+else fail "separate link: __TIMESTAMP__ in a touched header: $(head -3 "$out/stage.err")"; fi
+#     The same header with its bytes and modification time fixed, under a
+#     zone found only through the caller-relative TZDIR: the replay reads
+#     the zone there even with SOURCE_DATE_EPOCH set (the link is checked;
+#     a replay that ignored TZDIR would expand the placeholder), and after
+#     the zone's offset changes the replay is stale and the link refused.
+mkdir -p "$sl/ts/tz/Vcc"
+cp /usr/share/zoneinfo/Etc/GMT-5 "$sl/ts/tz/Vcc/Zone"
+touch -d '2020-01-01 00:00:00 UTC' "$sl/ts/inc/ts.h"
+rm -f "$sl/ts/app3" "$sl/ts/app4"
+if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -c -Iinc c.c -o c2.o) 2>"$out/stage.err" \
+   && (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c2.o -o app3) 2>>"$out/stage.err" \
+   && cp /usr/share/zoneinfo/Etc/GMT+3 "$sl/ts/tz/Vcc/Zone" \
+   && { (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c2.o -o app4) 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app4" ]; then
+  pass "separate link: __TIMESTAMP__ follows the zone of the caller-relative TZDIR at the replay: a changed zone makes the replay stale, and the link is refused"
+else fail "separate link: __TIMESTAMP__ under a caller-relative TZDIR zone: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
@@ -4622,7 +4656,7 @@ timeout 20 "$cc" -fsyntax-only "$out/sizeofs.c" 2>"$out/s1.err" \
 # the frontend without checking its arithmetic (Driver/BoolInit.lean).
 printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { return flag; }\n' > "$out/boolinit.c"
 if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "intake: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
-else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+else grep -q "^lean-cc: $out/boolinit.c:2:14: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer in a static _Bool initialiser refused" || fail "intake: boolinit.c: $(head -3 "$out/s1.err")"; fi
 # Issue #62: a cast to a typeof type may convert to _Bool with no _Bool
 # keyword (C23's typeof(true), GNU17's __typeof__ of a _Bool object);
@@ -4631,8 +4665,46 @@ else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser 
 # the helper level, DriverTests' bool_init_typeof).
 printf '_Bool b;\nint x = (__typeof__(b))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser (booltypeof.c, -std=gnu17) must be refused"
-else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser refused (-std=gnu17)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
+# Milestone 12's RC-1 (Codex round 1 on PR #795, issue #807): an integer
+# object's static initialiser names only enumeration constants, typedef
+# names of integer types other than _Bool or an enumerated type, tags and
+# offsetof members, and forms no pointer value outside an unevaluated
+# operand (but a comma operand's string); in a unit with a scope hazard
+# (BoolInit.scopeHazard) no identifier at all (ri-hazard), since
+# the frontend folds pointer arithmetic, its overflow and references to
+# undefined names without a check. Each form is refused at its token;
+# real code's forms pass (tests/intake/accept/static-int-idents.c).
+# ri-nested-td and ri-proto are scope-hazard units (a tag body in
+# parentheses), refused by the strict scan, and refused by the ordinary
+# scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
+# _Bool one): they pass under both; the fallback's own case is
+# ri-hazard, and the typedef scan's depth fix is ri-struct-td's and
+# ri-block-td's.
+for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
+         'ri-ovf|enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);|2:21' \
+         'ri-and|extern int missing;\nint x = 0 && &missing;|2:15' \
+         'ri-cond|extern int missing;\nint x = 1 ? 7 : !&missing;|2:19' \
+         'ri-generic|extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);|2:19' \
+         'ri-offsetof|struct S { int a[2]; };\nenum { I = 7 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);|3:49' \
+         'ri-nested-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);|3:10' \
+         'ri-td|typedef _Bool B;\nint a[2];\nint x = 1 + (B)(a + 100);|3:14' \
+         'ri-td2|typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);|4:14' \
+         'ri-obj|int x;\nunsigned long t = (unsigned long)&x;|2:35' \
+         'ri-lit|long t = (long)(int *)0;|1:22' \
+         'ri-shadow|typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);|3:16' \
+         'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);|3:16' \
+         'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };|3:26' \
+         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }|2:70' \
+         'ri-pragma|enum { I = 5 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
+         'ri-hazard|enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}|4:18'; do
+  n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
+  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
+  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.bool-init)"
+  else grep -q "^lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer.* \\[driver\\.bool-init\\]$" "$out/s1.err" \
+    && pass "intake: $n.c refused at $at (driver.bool-init)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
+done
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
 # -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
 # -Xpreprocessor (the separate-link replay is tested at the helper

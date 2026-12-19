@@ -95,7 +95,11 @@ message fails rather than skips.)
 
 The authority on whether a program is in the first slice is the slice
 check itself: `lean-cc -fsyntax-only FILE.c`, which runs lean-c-frontend
-and `VerifiedCCSpec/Frontend/Slice.lean` and nothing else. The slice checker
+and `VerifiedCCSpec/Frontend/Slice.lean`, with the driver's own
+prechecks of the elaborated unit between them (`Driver/Frontend.lean`:
+the constant-overflow, folded-remainder, static-initialiser
+(`Driver/BoolInit.lean`) and attribute checks, among others; the
+whole sequence is `Driver/Frontend.lean`'s `frontendSliceFull`). The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
 reject an out-of-slice one (a `long` function) with a `[slice.*]`
@@ -124,8 +128,11 @@ refusals of units that lean-c-frontend accepted (`frontendSlice`), and
 the driver does not print them as diagnostics:
 - an overflowing constant, or an overflow check that could not be
   completed, located at the input's path;
-- a folded `%`, or a pointer that may be converted to `_Bool` in a
-  static initialiser, located at `FILE:L` or `FILE:L:C`.
+- a folded `%`, or a static initialiser's token that
+  `Driver.BoolInit` refuses (one that may form a pointer or convert one
+  to `_Bool`, an identifier it does not admit, or any identifier or
+  `__builtin_offsetof` in a unit with a scope hazard), located
+  at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any
 `file:line:col: error:` line with exit 1 is a rejection, whoever printed
@@ -1200,7 +1207,7 @@ tree is always set up, built and tested too:
 
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|
-| Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information (milestone 11) | `-Ddebug=false` | milestone 11 |
+| Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information, and the driver refuses `-g` | `-Ddebug=false` | `-g`'s line tables, which milestone 14 takes from milestone 11's debug-information work (PLAN.md, milestone 14, *unwind information*) |
 
 Autoconf 2.69 is skipped (its test program `int main ()` has no
 prototype); CMake identifies lean-cc as an unknown compiler
