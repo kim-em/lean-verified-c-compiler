@@ -153,9 +153,30 @@ icc="python3 -I $here/fake_interp.py"
 # --- Unit tests.
 py "$here/harness_test.py" > "$out/unit.log" 2>&1; urc=$?
 grep -aE '^(PASS|FAIL|SKIP) ' "$out/unit.log" | sed 's/^\(PASS\|FAIL\|SKIP\) difftest unit: /\1 difftest: unit: /'
-head -c "$(grep -acE '^(PASS|FAIL|SKIP) ' "$out/unit.log")" /dev/zero | tr '\0' . >> "$results"
+nunit=$(grep -acE '^(PASS|FAIL|SKIP) ' "$out/unit.log")
+head -c "$nunit" /dev/zero | tr '\0' . >> "$results"
 fails=$((fails + $(grep -ac '^FAIL ' "$out/unit.log")))
-[ "$urc" -ne 0 ] && ! grep -aq '^FAIL ' "$out/unit.log" && fail "unit tests exited $urc: $(tail -3 "$out/unit.log")"
+# unit_unfinished LOG RC N: why the unit tests' run (LOG, exit RC, N
+# result lines) did not finish, as tests/run.sh's sub_harness asks of a
+# sub-harness (#773), or nothing: a non-zero exit needs a FAIL line, N >= 1
+# (SKIPs included), and LOG's last line is the completion trailer,
+# "difftest unit: N results".
+unit_unfinished() {
+  local log=$1 rc=$2 n=$3
+  if [ "$rc" -ne 0 ] && ! grep -aq '^FAIL ' "$log"; then echo "unit tests exited $rc: $(tail -3 "$log" | tr '\n\000' '  ')"
+  elif [ "$n" -lt 1 ]; then echo "unit tests ran nothing: no PASS, FAIL or SKIP line (exit $rc): $(tail -3 "$log" | tr '\n\000' '  ')"
+  elif ! printf 'difftest unit: %s results\n' "$n" | cmp -s - <(tail -n 1 -- "$log"); then
+    echo "unit tests did not finish: their last line is not \"difftest unit: $n results\": $(tail -3 "$log" | tr '\n\000' '  ')"; fi
+}
+why=$(unit_unfinished "$out/unit.log" "$urc" "$nunit"); [ -z "$why" ] || fail "$why"
+# Its cases: an empty exit 0, results with no trailer, a miscounted
+# trailer, a crash with no FAIL line fail; a finished run, SKIPs counted, passes.
+uu() { printf "$1" > "$out/uu.log"; [ -n "$(unit_unfinished "$out/uu.log" "$2" "$3")" ]; }
+if uu '' 0 0 && uu 'PASS difftest unit: a\n' 0 1 && uu 'PASS difftest unit: a\ndifftest unit: 2 results\n' 0 1 \
+   && uu 'PASS difftest unit: a\ndifftest unit: 1 results\n' 2 1 \
+   && ! uu 'PASS difftest unit: a\nSKIP difftest unit: b\ndifftest unit: 2 results\n' 0 2; then
+  pass "unit tests: a run that ran nothing, stopped early, miscounts or crashed is unfinished; a finished one is not"
+else fail "unit tests: unit_unfinished misjudges a case"; fi
 
 # --- The compiler under test, and the slice check. The real slice check
 #     (lean-cc -fsyntax-only) is required as soon as lean-cc has a

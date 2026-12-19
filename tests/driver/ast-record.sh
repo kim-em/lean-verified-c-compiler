@@ -17,8 +17,14 @@ cc=$1; out=$2
 case $cc in */*) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "ast-record: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+results="$(cd "$out" && pwd)/.results.count"; : > "$results"  # absolute: the harness may cd
+pass() { printf . >> "$results"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+skip() { printf . >> "$results"; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # py SCRIPT ARGS: python3 in isolated mode (no user site directory, no
@@ -808,7 +814,7 @@ if command -v setfacl > /dev/null && mkdir -p acl && chmod 700 acl && env -u POS
   if "$cc" -c fnv1a.c -o acl.o -fvcc-ast-record=acl/x.rec > r.log 2>&1 && env -u POSIXLY_CORRECT getfacl -cne acl/x.rec 2> /dev/null | has -E "^user:65534:r--[[:space:]]+#effective:r"; then
     pass "record: the directory's default ACL is the published record's"
   else fail "record: default ACL ($(env -u POSIXLY_CORRECT getfacl -c acl/x.rec 2>&1 | tr '\n' ' '); $(tail -2 r.log))"; fi
-else echo "SKIP record: default ACL (no setfacl, or ACLs unsupported here)"; fi
+else skip "record: default ACL (no setfacl, or ACLs unsupported here)"; fi
 echo 'not a record' > notes.txt
 alias_refused "the record over a file that is not a record" notes.txt -c fnv1a.c -o notes.o -fvcc-ast-record=notes.txt
 rm -f fresh.o
@@ -838,7 +844,7 @@ if [ -d /proc/self/cwd ]; then
   if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=/proc/self/cwd/fresh.o > r.log 2>&1; then fail "alias: the record as /proc/self/cwd/OBJ accepted"
   elif [ ! -e fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record as /proc/self/cwd/OBJ refused, nothing written"
   else fail "alias: the record as /proc/self/cwd/OBJ: $(tail -2 r.log)"; fi
-else echo "SKIP alias: /proc/self/cwd (no procfs)"; fi
+else skip "alias: /proc/self/cwd (no procfs)"; fi
 # A name that cannot be written now (a trailing /, a regular file as a
 # directory, also after a missing one; an existing directory), given as
 # the record or as the object, is refused with a diagnostic naming it,
@@ -986,4 +992,5 @@ cp fnv1a.rec deep3.rec
        && pass "round trip: the refusal, after the object, keeps an earlier record's bytes" || fail "round trip: earlier record: $(tail -1 r8.log)"; }
 
 echo "ast-record: $passes passed, $fails failed"
+echo "ast-record: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

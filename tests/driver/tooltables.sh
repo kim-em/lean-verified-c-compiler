@@ -31,13 +31,18 @@ out=$2
 root=$(cd "$(dirname "$0")/../.." && pwd)
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0; skips=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "tooltables: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+results="$(cd "$out" && pwd)/.results.count"; : > "$results"  # absolute: the harness may cd
+pass() { printf . >> "$results"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
-skip() { skips=$((skips+1)); echo "SKIP $1"; }
+skip() { printf . >> "$results"; skips=$((skips+1)); printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 
 # With Lake's artifact cache, the .olean files can be in the cache only;
 # LAKE_RESTORE_ARTIFACTS puts them in .lake/build, where `lake env lean`
@@ -60,7 +65,7 @@ printf '\t.text\n\t.globl f\nf:\n\tret\n' > "$tmpl/mri-f.s"
 printf '\t.text\n\t.globl g\ng:\n\tret\n' > "$tmpl/mri-g.s"
 printf '\t.globl h\n\t.set h, 0x1234\n\t.section .note.GNU-stack,"",@progbits\n' > "$tmpl/syms.s"
 (cd "$tmpl" && as f.s -o fdef.o && as start.s -o start.o && as syms.s -o syms.o && as g.s -o lib.o \
-  && ar rcs libfx.a lib.o && rm lib.o) || { echo "FAIL cannot build the template"; exit 1; }
+  && ar rcs libfx.a lib.o && rm lib.o) || { fail "cannot build the template"; exit 1; }
 ld --verbose | sed -n '/^======/,/^======/p' | sed '1d;$d' > "$tmpl/default.ld"
 printf '{ global: *; };\n' > "$tmpl/vers.map"
 printf '{ f; };\n' > "$tmpl/dyn.list"
@@ -234,4 +239,5 @@ for w in --force-exe-suffix -force-exe-suffix; do
 done
 
 echo "---"; echo "$passes passed, $fails failed, $skips skipped"
+echo "tooltables: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

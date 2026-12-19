@@ -41,8 +41,8 @@ case $cc in /*) ;; *) cc="$PWD/$cc" ;; esac
 # run.sh's real run, not for these cases, which set their own.
 unset BUILD_SYSTEMS_REQUIRE BUILD_SYSTEMS_SKIP
 passes=0; fails=0
-ok() { passes=$((passes+1)); echo "PASS $1"; }
-bad() { fails=$((fails+1)); echo "FAIL $1"; }
+ok() { printf . >> "$BS_RESULTS"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+bad() { printf . >> "$BS_RESULTS"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
 # The helpers' own verdicts are recorded, not printed as results.
 verdict=""
 pass() { verdict="pass: $1"; }
@@ -57,6 +57,10 @@ outdir=$OUTDIR_RESOLVED
 # deliberate crashes below leave nothing outside it (PR 50's fifth
 # review); OUTDIR gets the logs at the end.
 make_workspace || exit 2
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the
+# last line printed is "build-systems-selftest: N results", N the number of result lines.
+BS_RESULTS="$WORK/.results.count"; : > "$BS_RESULTS" || exit 2
 trap 'finish_run "$outdir"' EXIT
 make_scratch "$WORK" selftest || exit 2
 out=$SCRATCH
@@ -650,4 +654,5 @@ BUILD_SYSTEMS_REQUIRE=real BUILD_SYSTEMS_SKIP=autoconf,cmake,meson BENCH_CACHE="
   || bad "run.sh: REQUIRE=real: exit $rc: $(grep '^FAIL\|^SKIP' "$out/r3.log" | head -3 | tr '\n' ' ')"
 
 echo "---"; echo "$passes passed, $fails failed"
+echo "build-systems-selftest: $(wc -c < "$BS_RESULTS" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

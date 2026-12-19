@@ -28,9 +28,14 @@ set -uo pipefail
 cc=$1; out=$2
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
-skip() { echo "SKIP $1"; }
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "probes: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+results="$(cd "$out" && pwd)/.results.count"; : > "$results"  # absolute: the harness may cd
+pass() { printf . >> "$results"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+skip() { printf . >> "$results"; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 
 # The diagnostic of an expected rejection: a tool's test program outside
 # the first slice.
@@ -154,4 +159,5 @@ EOF
 else skip "meson: not installed"; fi
 
 echo "---"; echo "$passes passed, $fails failed"
+echo "probes: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

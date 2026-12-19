@@ -31,7 +31,7 @@ skip() {
   local part=$1 msg=$2 req=${BUILD_SYSTEMS_REQUIRE:-}
   if { in_list "$part" "$toy_parts" && in_list toy "$req"; } || { in_list "$part" "$real_parts" && in_list real "$req"; }; then
     fail "$msg; required (BUILD_SYSTEMS_REQUIRE=$req), so this is a failure"
-  else echo "SKIP $msg"; fi
+  else printf . >> "${BS_RESULTS:-/dev/null}"; echo "SKIP ${msg//$'\n'/ }"; fi
 }
 
 # skipped PART: is PART listed in BUILD_SYSTEMS_SKIP (a local choice)?

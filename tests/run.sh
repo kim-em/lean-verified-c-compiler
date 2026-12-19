@@ -97,15 +97,16 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
-# sub_harness LABEL NAME LOG RC: the results of a sub-harness that wrote
-# LOG and exited RC: its PASS, FAIL and SKIP lines printed, its PASS and
+# sub_harness LABEL NAME LOG RC [TAG]: the results of a sub-harness that wrote
+# LOG and exited RC: its PASS, FAIL and SKIP lines printed (with TAG, a
+# fixed word, as "PASS TAG: ..."), its PASS and
 # FAIL lines counted; a failure for a non-zero exit with no FAIL line; and
 # a failure unless LOG's last line is the harness's completion trailer,
 # "NAME: N results", N >= 1 the number of its result lines (SKIPs
 # included), byte for byte and newline-ended: a harness that stopped early, or returned 0 having run
 # nothing, did not finish (#649). LABEL names it in the failures.
 sub_harness() {
-  local label=$1 name=$2 log=$3 rc=$4 n=0 p=0 f=0 l st=0
+  local label=$1 name=$2 log=$3 rc=$4 tag=${5-} n=0 p=0 f=0 l st=0
   # A log that is missing or cannot be read (its redirection failed) is
   # the failure, before any count is read from it.
   if [ ! -f "$log" ] || [ ! -r "$log" ]; then fail "$label: its log $log is missing or cannot be read (exit $rc)"; return; fi
@@ -116,7 +117,7 @@ sub_harness() {
   # the log has it (a NUL too; a last line without its newline gains one).
   grep -aE '^(PASS|FAIL|SKIP) ' -- "$log" > "$log.results" || st=$?
   if [ "$st" -gt 1 ]; then fail "$label: its log $log could not be read (grep exit $st; the harness's exit $rc)"; return; fi
-  cat -- "$log.results"
+  if [ -n "$tag" ]; then sed -E "s/^(PASS|FAIL|SKIP) /\1 $tag: /" -- "$log.results"; else cat -- "$log.results"; fi
   while IFS= read -r l; do
     n=$((n + 1)); case $l in "PASS "*) p=$((p + 1)) ;; "FAIL "*) f=$((f + 1)) ;; esac
   done < "$log.results" 2>/dev/null
@@ -3834,11 +3835,7 @@ for t in flags tooltables probes ast-record frozen-ast image-ast; do
   else
     "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   fi
-  grep -E '^(PASS|FAIL|SKIP) ' "$out/driver-$t.log" | sed "s/^\(PASS\|FAIL\|SKIP\) /\1 driver-$t: /"
-  passes=$((passes + $(grep -c '^PASS ' "$out/driver-$t.log")))
-  fails=$((fails + $(grep -c '^FAIL ' "$out/driver-$t.log")))
-  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/driver-$t.log"; then
-    fail "tests/driver/$t.sh exited $trc: $(tail -3 "$out/driver-$t.log")"; fi
+  sub_harness "tests/driver/$t.sh" "$t" "$out/driver-$t.log" "$trc" "driver-$t"
 done
 fi # driver
 
@@ -3852,11 +3849,8 @@ if area build-systems; then
 #     (PR 50's first review). Then its self-tests (selftest.sh).
 for t in run selftest; do
   CMAKE_GENERATOR=Ninja "$root/tests/build-systems/$t.sh" "$cc" "$out/build-systems-$t" > "$out/build-systems-$t.log" 2>&1; trc=$?
-  grep -E '^(PASS|FAIL|SKIP|#) ' "$out/build-systems-$t.log" | sed -E "s/^(PASS|FAIL|SKIP|#) /\1 build-systems-$t: /"
-  passes=$((passes + $(grep -c '^PASS ' "$out/build-systems-$t.log")))
-  fails=$((fails + $(grep -c '^FAIL ' "$out/build-systems-$t.log")))
-  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/build-systems-$t.log"; then
-    fail "tests/build-systems/$t.sh exited $trc: $(tail -3 "$out/build-systems-$t.log")"; fi
+  { grep -a '^# ' "$out/build-systems-$t.log" || :; } | sed "s/^# /# build-systems-$t: /"  # its notes
+  sub_harness "tests/build-systems/$t.sh" "build-systems-$t" "$out/build-systems-$t.log" "$trc" "build-systems-$t"
 done
 fi # build-systems
 
@@ -5799,6 +5793,40 @@ for prog, (name, log) in want.items():
 PY
 then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest and ABI runs are each checked by it"
 else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
+# With a TAG, each replayed line is relabelled "PASS TAG: ...", and only that.
+printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" "tagged: 3 results" > "$out/sub-harness/tag.log"
+sh_got=$(passes=0 fails=0; sub_harness "case tag" tagged "$out/sub-harness/tag.log" 1 driver-x > "$out/sub-harness/tag.out"; echo "$passes $fails")
+if [ "$sh_got" = "1 1" ] && printf '%s\n' "PASS driver-x: a" "SKIP driver-x: b" "FAIL driver-x: c" | cmp -s - "$out/sub-harness/tag.out"
+then pass "sub_harness: a TAG relabels each replayed line, and the counts are the log's"
+else fail "sub_harness: with a TAG: adds $sh_got (want 1 1), replays $(head -c 300 "$out/sub-harness/tag.out" | tr '\n' '|')"; fi
+# #773: the driver children, build-systems, visibility, emit smoke and
+# regalloc runs are each checked by sub_harness, with the trailer name
+# their script prints (its exit status the run's), and their logs are
+# not counted another way.
+if python3 -I -X utf8 - "$root" <<'PY'
+import re, sys
+root = sys.argv[1]
+t = open(f"{root}/tests/run.sh").read()
+want = [  # log, trailer name in run.sh, script, trailer name the script prints
+    ("driver-$t.log", '"$t"', None, None),
+    ("build-systems-$t.log", '"build-systems-$t"', None, None),
+    ("visibility.log", "visibility", "tests/visibility/run.sh", "visibility"),
+    ("emit-smoke.log", '"emit smoke"', "tests/emit/smoke.sh", "emit smoke"),
+    ("regalloc-corpus.log", '"regalloc corpus"', "tests/regalloc-corpus.sh", "regalloc corpus"),
+]
+for log, name, script, tname in want:
+    m = re.search(rf'> "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n(?:.*\n){{0,2}}? *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"( "[^"]+")?\n', t)
+    assert m, log
+    assert not re.search(rf"grep -c '\^(PASS|FAIL) ' \"\$out/{re.escape(log)}\"", t), log
+    if script:
+        assert f'echo "{tname}: ' in open(f"{root}/{script}").read(), script
+for c in ("flags", "tooltables", "probes", "ast-record", "frozen-ast", "image-ast"):
+    assert f'echo "{c}: $(wc -c < "$results"' in open(f"{root}/tests/driver/{c}.sh").read(), c
+for c in ("run", "selftest"):
+    assert f'echo "build-systems-{c}: $(wc -c < "$BS_RESULTS"' in open(f"{root}/tests/build-systems/{c}.sh").read(), c
+PY
+then pass "sub_harness: the driver children, build-systems, visibility, emit smoke and regalloc runs are each checked by it, their scripts printing the trailer (#773)"
+else fail "sub_harness: a driver, build-systems, visibility, emit or regalloc run is not checked by sub_harness (#773)"; fi
 fi # scripts
 
 if area scripts; then
@@ -6108,14 +6136,7 @@ fi # unwind
 if area visibility; then
 # --- Symbol visibility end to end (tests/visibility/run.sh, #245).
 "$root/tests/visibility/run.sh" > "$out/visibility.log" 2>&1; vrc=$?
-grep -E '^(PASS|FAIL) ' "$out/visibility.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/visibility.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/visibility.log")))
-if [ "$vrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/visibility.log"; then
-  fail "visibility tests exited $vrc: $(tail -3 "$out/visibility.log")"; fi
-# The area has no skip path: a run with no result is a failure (round 15).
-if ! grep -qE '^(PASS|FAIL) ' "$out/visibility.log"; then
-  fail "visibility tests reported no result: $(tail -3 "$out/visibility.log")"; fi
+sub_harness "visibility tests" visibility "$out/visibility.log" "$vrc"
 fi # visibility
 
 if area emit; then
@@ -6125,8 +6146,8 @@ if area emit; then
 #     without GNU as, objdump or gcc (PR 21's first review).
 if command -v as > /dev/null && as --version 2>/dev/null | has "GNU assembler" \
    && command -v objdump > /dev/null && command -v gcc > /dev/null; then
-  if "$root/tests/emit/smoke.sh" > "$out/emit-smoke.log" 2>&1; then pass "emit smoke: $(tail -1 "$out/emit-smoke.log")"
-  else fail "emit smoke (tests/emit/smoke.sh): $(tail -3 "$out/emit-smoke.log")"; fi
+  "$root/tests/emit/smoke.sh" > "$out/emit-smoke.log" 2>&1; erc=$?
+  sub_harness "emit smoke (tests/emit/smoke.sh)" "emit smoke" "$out/emit-smoke.log" "$erc"
 else echo "SKIP emit smoke: needs GNU as, objdump and gcc"; fi
 fi # emit
 
@@ -6134,9 +6155,8 @@ if area regalloc; then
 # --- The register allocator on the intake corpus as it is now, and a
 #     C program compiled with it, run (tests/regalloc-corpus.sh).
 if command -v as > /dev/null && command -v gcc > /dev/null; then
-  if "$root/tests/regalloc-corpus.sh" > "$out/regalloc-corpus.log" 2>&1; then
-    pass "$(tail -2 "$out/regalloc-corpus.log" | paste -sd ';' -)"
-  else fail "regalloc corpus (tests/regalloc-corpus.sh): $(tail -3 "$out/regalloc-corpus.log")"; fi
+  "$root/tests/regalloc-corpus.sh" > "$out/regalloc-corpus.log" 2>&1; rrc=$?
+  sub_harness "regalloc corpus (tests/regalloc-corpus.sh)" "regalloc corpus" "$out/regalloc-corpus.log" "$rrc"
 else echo "SKIP regalloc corpus: needs GNU as and gcc"; fi
 fi # regalloc
 

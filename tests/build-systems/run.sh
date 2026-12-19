@@ -92,12 +92,12 @@ case $cc in /*) ;; *) cc="$PWD/$cc" ;; esac
 case $out in /*) ;; *) out="$PWD/$out" ;; esac
 [ -x "$cc" ] && [ -f "$cc" ] || { echo "build-systems: $cc is not an executable lean-cc" >&2; exit 2; }
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
+pass() { printf . >> "$BS_RESULTS"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted diagnostic would
 # be lost.
 # (as_text: lib.sh.)
-fail() { fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }" | as_text; }
+fail() { printf . >> "$BS_RESULTS"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }" | as_text; }
 note() { echo "# $1"; }
 # shellcheck source=tests/build-systems/lib.sh
 . "$here/lib.sh"
@@ -109,6 +109,10 @@ outdir=$OUTDIR_RESOLVED
 # (publish_results; PR 50's fifth review). The workspace is then removed.
 case ${BENCH_CACHE:-} in ''|/*) ;; *) BENCH_CACHE="$PWD/$BENCH_CACHE" ;; esac
 make_workspace || exit 2
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the
+# last line printed is "build-systems-run: N results", N the number of result lines.
+BS_RESULTS="$WORK/.results.count"; : > "$BS_RESULTS" || exit 2
 out=$WORK
 cd -- "$WORK" || exit 2
 export LEANCC_REAL=$cc
@@ -559,4 +563,5 @@ if real inih inih-r58 meson ninja; then
 fi
 
 echo "---"; echo "$passes passed, $fails failed"
+echo "build-systems-run: $(wc -c < "$BS_RESULTS" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

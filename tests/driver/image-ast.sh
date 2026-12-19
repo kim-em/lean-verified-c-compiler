@@ -20,8 +20,14 @@ case $cc in /*) ;; *) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;; es
 case $fx in /*) ;; *) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "image-ast: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+results="$(cd "$out" && pwd)/.results.count"; : > "$results"  # absolute: the harness may cd
+pass() { printf . >> "$results"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+skip() { printf . >> "$results"; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 py() { python3 -I -X utf8 -c "$@"; }
 cd "$out" || exit 2
@@ -496,4 +502,5 @@ refused "driver: a version-3 AST record is refused" "another version" lk19.log \
   "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv3.json)
 
 echo "image-ast: $passes passed, $fails failed"
+echo "image-ast: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]
