@@ -351,9 +351,10 @@ little-endian ELF section and program headers):
   the `PT_LOAD` program headers of the linked executable, i.e. the `LOAD`
   rows of `readelf -lW`. `load_filesz` sums `FileSiz` likewise. This is the
   target metric. It includes the C runtime start files the link driver
-  selects (which can differ between compilers: on the pinned machine
-  clang links GCC 14's, while `lean-cc` links with the host's GCC 11
-  toolchain) and the dynamic-linking tables, which are much the same but
+  selects: glibc's (`crt1.o`, `crti.o`, `crtn.o`) and GCC's (`crtbegin.o`,
+  `crtend.o`), whose GCC installation can differ between compilers (on
+  the pinned machine clang links GCC 14's, while `lean-cc` links the
+  host's GCC 11's), and the dynamic-linking tables, which are much the same but
   not identical (when inlining a copy removes a build's last call to
   glibc's `memcpy`, it can also remove a dynamic symbol and a relocation).
   The bytes the builds share dilute ratios on small programs, and those

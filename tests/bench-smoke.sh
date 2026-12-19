@@ -274,6 +274,66 @@ elif grep -q "is inside the cache" "$t/v.log" && [ -z "$(ls -A "$t/nl$nl/scratch
   pass "fetch.sh --verify-only refuses a TMPDIR inside a cache whose name ends in a newline"
 else fail "fetch.sh --verify-only, a cache whose name ends in a newline: $(tail -1 "$t/v.log")"; fi
 rm -rf "$t/nl$nl"; rm -f "$t/nlcache"
+# A manifest larger than a pipe's buffer (here, with filler tool records),
+# which bash would write to a temporary file in $TMPDIR for a here-string
+# (made and unlinked at once, so seen through inotify, not a listing):
+# with a TMPDIR inside the cache, a record without archives still
+# verifies and one with an archive is refused for its TMPDIR, neither
+# making a file there.
+cp "$t/MANIFEST" "$t/MANIFEST-big"
+for i in $(seq 500); do
+  printf '\n[fill-%s]\nkind: tool\nfetch: %064d fill/f https://example.invalid/%0200d\n' "$i" 0 0
+done >> "$t/MANIFEST-big"
+# watch-create DIR LOG CMD...: CMD run, its output in LOG; prints the
+# names of the files made in DIR meanwhile; exits with CMD's status.
+cat > "$t/watch-create.py" << 'EOF'
+import ctypes, os, struct, subprocess, sys
+d, log, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
+libc = ctypes.CDLL(None, use_errno=True)
+fd = libc.inotify_init1(os.O_NONBLOCK)
+if fd < 0 or libc.inotify_add_watch(fd, d.encode(), 0x100) < 0:  # IN_CREATE
+    sys.exit(f"watch-create: cannot watch {d}")
+with open(log, "w") as f:
+    rc = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT).returncode
+buf = b""
+while True:
+    try:
+        buf += os.read(fd, 65536)
+    except BlockingIOError:
+        break
+while buf:
+    n = struct.unpack_from("iIII", buf)[3]
+    print(buf[16:16 + n].rstrip(b"\0").decode(errors="replace"))
+    buf = buf[16 + n:]
+sys.exit(rc)
+EOF
+mkdir -p "$t/cache/scratch"
+if [ "$(wc -c < "$t/MANIFEST-big")" -lt 131072 ]; then fail "the large manifest is too small: $(wc -c < "$t/MANIFEST-big") bytes"
+elif ! made=$(BENCH_MANIFEST="$t/MANIFEST-big" TMPDIR="$t/cache/scratch" python3 -I "$t/watch-create.py" "$t/cache/scratch" \
+                "$t/v.log" bench/fetch.sh --verify-only coremark) || [ -n "$made" ]; then
+  fail "fetch.sh --verify-only coremark, a large manifest and TMPDIR in the cache: made [${made//$'\n'/ }]: $(head -1 "$t/v.log")"
+elif made=$(BENCH_MANIFEST="$t/MANIFEST-big" TMPDIR="$t/cache/scratch" python3 -I "$t/watch-create.py" "$t/cache/scratch" \
+              "$t/v.log" bench/fetch.sh --verify-only demo) || [ -n "$made" ] || ! grep -q "is inside the cache" "$t/v.log"; then
+  fail "fetch.sh --verify-only demo, a large manifest and TMPDIR in the cache: made [${made//$'\n'/ }]: $(tail -1 "$t/v.log")"
+else pass "fetch.sh --verify-only reads a large manifest without making a file in TMPDIR"; fi
+rm -rf "$t/cache/scratch"
+# The cache bind-mounted at another path, in a user and mount namespace
+# of this test's own (skipped where one cannot be made): a TMPDIR inside
+# that path is inside the cache.
+mkdir -p "$t/bindcache"
+if ! unshare -rm true 2> /dev/null; then pass "fetch.sh --verify-only, a bind-mounted cache (skipped: no user namespace)"
+elif unshare -rm bash -c 'mount --bind "$1" "$2" && mkdir -p "$2/scratch" && TMPDIR="$2/scratch" bench/fetch.sh --verify-only demo' \
+       _ "$t/cache" "$t/bindcache" > "$t/v.log" 2>&1; then
+  fail "fetch.sh --verify-only must refuse a TMPDIR inside the cache seen through a bind mount"
+elif grep -q "is inside the cache" "$t/v.log"; then pass "fetch.sh --verify-only refuses a TMPDIR inside a bind mount of the cache"
+else fail "fetch.sh --verify-only, a bind-mounted cache: $(tail -1 "$t/v.log")"; fi
+rm -rf "$t/cache/scratch"; rmdir "$t/bindcache"
+# A relative TMPDIR whose name starts with a dash is a path, not an option.
+mkdir -p "$t/-vtmp"
+(cd "$t" && BENCH_CACHE="$t/cache" TMPDIR=-vtmp "$root/bench/fetch.sh" --verify-only demo) > "$t/v.log" 2>&1 \
+  && [ -z "$(ls -A "$t/-vtmp")" ] && pass "fetch.sh --verify-only with a relative TMPDIR starting with a dash" \
+  || fail "fetch.sh --verify-only, TMPDIR=-vtmp: $(tail -1 "$t/v.log")"
+rm -rf "$t/-vtmp"
 # An `unpacked` that is not a directory is said to be one.
 mv "$t/cache/demo/unpacked" "$t/demo-unpacked.away"; printf 'x\n' > "$t/cache/demo/unpacked"
 if bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only must refuse a file at unpacked"
@@ -292,6 +352,17 @@ rm -f "$t/cache/.lock.demo"
 ( umask 077 && bench/fetch.sh demo > "$t/v.log" 2>&1 ) && [ "$(stat -c %a "$t/cache/.lock.demo")" = 644 ] \
   && pass "fetch.sh makes a record's lock file readable to all, under umask 077" \
   || fail "fetch.sh's lock file under umask 077: mode $(stat -c %a "$t/cache/.lock.demo" 2>&1)"
+# ... and whatever the cache's default ACL, which a new file inherits in
+# place of the umask (skipped where ACLs cannot be set). No scratch is left.
+rm -f "$t/cache/.lock.demo"
+if ! setfacl -d -m u::rwx,g::---,o::--- "$t/cache" 2> /dev/null; then
+  pass "fetch.sh's lock file under a default ACL (skipped: cannot set one)"
+else
+  bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?; setfacl -k "$t/cache"
+  [ "$acl_rc" = 0 ] && [ "$(stat -c %a "$t/cache/.lock.demo")" = 644 ] && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
+    && pass "fetch.sh makes a record's lock file readable to all, under an owner-only default ACL" \
+    || fail "fetch.sh's lock file under a default ACL: exit $acl_rc, mode $(stat -c %a "$t/cache/.lock.demo" 2>&1)"
+fi
 if BENCH_CACHE="$t/nocache" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/nocache" ]; then
   fail "fetch.sh --verify-only must refuse a missing cache without making it"
 elif grep -q "no cache at" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing cache, and does not make it"
@@ -302,15 +373,17 @@ if bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/cache/demo" ]
 elif grep -q "demo: not in the cache" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing record, and does not make its directory"
 else fail "fetch.sh --verify-only, missing record: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
 mv "$t/demo.away" "$t/cache/demo"
-# A fetch that may write waits for the record's lock: once it is seen
-# waiting (its flock in /proc/locks, blocked behind the holder's), it has
-# not touched the record's files, nor downloaded anything (the record's
-# archive is corrupted, so it must download it again, through a stand-in
-# curl that serves the good one); once the lock is released, the same
-# fetch goes on, downloads it, succeeds and repairs the tree. --verify-only
-# takes no lock: while the same exclusive lock is held, it completes.
-printf 'x\n' >> "$u/a.c"
-cp "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz"; printf 'x' >> "$t/cache/demo/demo.tar.gz"
+# --verify-only takes no lock: while an exclusive lock on the record is
+# held, it verifies the good archive and tree, extraction and all. A fetch
+# that may write waits for the record's lock: once it is seen waiting (its
+# flock in /proc/locks, blocked behind the holder's), it has not touched
+# the record's files, nor downloaded anything (the tree and the archive
+# are corrupted first, so it must download the archive again, through a
+# stand-in curl that serves the good one); once the lock is released, the
+# same fetch goes on, downloads it, succeeds and repairs the tree. (Each
+# process's group is killed at the end; its leader is waited for without
+# being reaped until then, so that the group's id cannot be reused.)
+cp "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz"
 rm -f "$t/nonet.log"
 PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" NONET_SERVE="$t/good.tar.gz" python3 -I -c '
 import fcntl, os, signal, subprocess, sys, time
@@ -326,11 +399,30 @@ def start(argv, **kw):
     procs.append(p)
     return p
 
+def ended(p):
+    """The exit status of P if it has ended, else None; it is not reaped."""
+    r = os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    if r is None or r.si_pid == 0:
+        return None
+    return r.si_status if r.si_code == os.CLD_EXITED else -r.si_status
+
+def wait_unreaped(p, timeout):
+    deadline = time.monotonic() + timeout
+    while (rc := ended(p)) is None:
+        if time.monotonic() > deadline:
+            sys.exit(f"{p.args} did not end within {timeout} s")
+        time.sleep(0.05)
+    return rc
+
 try:
-    v = start(["bench/fetch.sh", "--verify-only", "demo"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    _, verr = v.communicate(timeout=120)
-    if v.returncode == 0 or "checksum mismatch" not in verr and "missing or corrupt" not in verr:
-        sys.exit(f"--verify-only did not complete its check while the lock was held: {verr[-200:]}")
+    verr = os.path.join(os.path.dirname(log), "lock-verify.err")
+    v = start(["bench/fetch.sh", "--verify-only", "demo"], stdout=subprocess.DEVNULL, stderr=open(verr, "w"))
+    if wait_unreaped(v, 120) != 0:
+        sys.exit(f"--verify-only did not verify the good record while the lock was held: {open(verr).read()[-200:]}")
+    with open(a_c, "a") as f:
+        f.write("x\n")
+    with open(arch, "ab") as f:
+        f.write(b"x")
     p = start(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
     def waiting():
@@ -339,8 +431,8 @@ try:
             return any("->" in l and "FLOCK" in l and l.split()[-3] == dev_ino for l in f)
     deadline = time.monotonic() + 60
     while not waiting():
-        if p.poll() is not None:
-            sys.exit(f"the fetch ended (exit {p.returncode}) while the lock was held")
+        if (rc := ended(p)) is not None:
+            sys.exit(f"the fetch ended (exit {rc}) while the lock was held")
         if time.monotonic() > deadline:
             sys.exit("the fetch was not seen waiting for the lock within 60 s")
         time.sleep(0.05)
@@ -350,8 +442,8 @@ try:
     if os.path.exists(curl_log):
         sys.exit("the fetch downloaded while the lock was held")
     os.close(fd)
-    if p.wait(timeout=120) != 0:
-        sys.exit(f"the fetch failed (exit {p.returncode}) after the lock was released")
+    if (rc := wait_unreaped(p, 120)) != 0:
+        sys.exit(f"the fetch failed (exit {rc}) after the lock was released")
     with open(a_c) as f:
         if f.read().splitlines()[-1:] == ["x"]:
             sys.exit("the fetch did not repair the tree after the lock was released")
@@ -359,7 +451,8 @@ try:
         if f.read() != g.read() or not os.path.exists(curl_log):
             sys.exit("the fetch did not download the archive again after the lock was released")
 finally:
-    # Each group, even if its leader has exited (a descendant may remain).
+    # Each group, even if its leader has exited (a descendant may remain),
+    # its leader not yet reaped; then the leader is reaped.
     for q in procs:
         try:
             os.killpg(q.pid, signal.SIGKILL)

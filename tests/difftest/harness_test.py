@@ -410,13 +410,38 @@ def run(d):
     late1 = script(d, "cut-late-ice", "i=0; while [ $i -lt 100 ]; do echo 'x.c:1:1: error: no, padding the "
                    "diagnostics past four thousand bytes [slice.x]' >&2; i=$((i + 1)); done; "
                    "echo 'x.c:1:1: internal compiler error: in expand_expr, at expr.cc:1' >&2; exit 1\n")
+    # The same in other tools' real formats (as bash, gcc and clang print
+    # them): bash's padded reports of a child killed by SIGSEGV, SIGILL and
+    # SIGFPE, and its bare report of one killed by SIGTERM; clang's report
+    # of a crashed frontend; a bare internal compiler error; gcc's
+    # "confused by earlier errors" notice; and the frontend's unlocated
+    # preprocessor failure.
+    real_crashes = {
+        "bash-segv": "bash: line 1:     4 Segmentation fault      (core dumped) sh -c 'kill -SEGV $$'",
+        "bash-ill": "bash: line 1: 707273 Illegal instruction     (core dumped) sh -c 'kill -ILL $$'",
+        "bash-fpe": "bash: line 1: 715881 Floating point exception(core dumped) sh -c 'kill -FPE $$'",
+        "bash-term": "Terminated",
+        "clang-signal": "clang: error: clang frontend command failed due to signal (use -v to see invocation)",
+        "bare-ice": "internal compiler error: Segmentation fault",
+        "confused": "x.c:3:1: confused by earlier errors, bailing out",
+        "cfront-unlocated": "lean-cfront: error: the preprocessor's output exceeds its limit [cpp.output-limit]"}
+    real_crash_cuts = {n: script(d, "cut-" + n, err1 + "printf '%s\\n' " + shlex.quote(l) + " >&2; exit 1\n")
+                       for n, l in real_crashes.items()}
     # Refusals, not crashes: lean-cc's subset refusal as `-c` prints it
-    # (no summary line), and a located rejection in a file whose path
-    # holds a crash word.
+    # (no summary line), a located rejection in a file whose path holds a
+    # crash word, one whose presumed file name (#line) starts with a
+    # signal's name, and gcc's own rejection without a column (as
+    # -fno-show-column prints it).
     fold1 = script(d, "cut-folded-rem", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; prev=$a; done; '
                    'printf \'lean-cc: %s:1:9: %s\\n\' "$src" ' + shlex.quote(harness.FOLDED_REM_MSG) + ' >&2; exit 1\n')
     panicpath = script(d, "cut-panic-path", "echo '/tmp/PANIC/lib.c:1:1: error: uncaught exception: no [slice.x]' >&2; "
                        "exit 1\n")
+    abortpath = script(d, "cut-aborted-path", "echo 'Aborted transaction.c:1:9: error: expected expression' >&2; "
+                       "exit 1\n")
+    bad_c = os.path.join(d, "nocol-bad.c")
+    with open(bad_c, "w") as f:
+        f.write("int f(void) { return 1 }\n")
+    nocol = script(d, "cut-gcc-nocol", "exec gcc -fno-show-column -c " + shlex.quote(bad_c) + " -o /dev/null\n")
     # A compile that writes its object and exits 0, but reports a Lean
     # panic (which can return a default value and let lean-cc go on).
     panic0 = script(d, "cut-panic-exit0", 'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done; '
@@ -433,7 +458,12 @@ def run(d):
         c_ice1 = difftest.classify(p, cfg_of(ice1), os.path.join(d, "w-lib-noref-ice1"))
         c_exit1 = {n: difftest.classify(p, cfg_of(x), os.path.join(d, "w-lib-noref-" + n))["class"]
                    for n, x in (("as", as1), ("uncaught", unc1), ("late", late1), ("signal", sig1),
-                                ("folded-rem", fold1), ("panic-path", panicpath), ("panic-exit0", panic0))}
+                                ("folded-rem", fold1), ("panic-path", panicpath), ("panic-exit0", panic0),
+                                ("aborted-path", abortpath), ("gcc-nocol", nocol), *real_crash_cuts.items())}
+        c_panic0 = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0"))
+        c_panic0_want = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0-want"),
+                                          want="cut-compile-fail")
+        nocol_st, _, nocol_err = harness.run([nocol], timeout=120)
         c_nolaunch = difftest.classify(p, cfg_of(os.path.join(d, "no-such-cc")), os.path.join(d, "w-lib-noref-nl"))
         difftest.global_defs = flaky
         c_once = difftest.classify(p, cfgc, os.path.join(d, "w-lib-once"))
@@ -495,6 +525,31 @@ def run(d):
     cn_defs, cn_why = difftest.global_defs(corrupt_o)
     t("global_defs: a symbol name readelf prints as <corrupt> is a failure",
       cn_defs is None and "could not read a symbol's name" in cn_why and "<corrupt>" in cn_why)
+    # A symbol table whose size is zeroed: readelf exits 0 and reports no
+    # entries (nm "no symbols"); a failure, not an object defining
+    # nothing, for the output and for the reference, which defines f and g.
+    with open(good_o, "rb") as f:
+        elf = bytearray(f.read())
+    for i in range(shnum):
+        o = shoff + i * shentsize
+        if int.from_bytes(elf[o + 4:o + 8], "little") == 2:
+            elf[o + 0x20:o + 0x28] = bytes(8)
+    zero_o = os.path.join(d, "zero-symtab.o")
+    with open(zero_o, "wb") as f:
+        f.write(elf)
+    zero_defs, zero_why = difftest.global_defs(zero_o)
+    zero_ref = script(d, "ref-zero-symtab", "o=; while [ $# -gt 0 ]; do [ \"$1\" = -o ] && o=$2; shift; done; "
+                      "cp " + shlex.quote(zero_o) + " \"$o\"\n")
+    real_ref = harness.REFERENCE
+    harness.REFERENCE = [zero_ref]
+    try:
+        r_zero = difftest.classify(good_c, cfgc, os.path.join(d, "w-zero-symtab"))
+    finally:
+        harness.REFERENCE = real_ref
+    t("global_defs: a symbol table readelf reports with 0 entries is a failure, for the output and the reference",
+      zero_defs is None and "contains 0 entries" in zero_why
+      and (difftest.object_problem(zero_o, {}) or "").startswith("cannot read the output's symbols: ")
+      and r_zero["class"] == "invalid" and "contains 0 entries" in r_zero.get("ref_symbols", ""))
     # The whole probe sequence on a real unreadable reference object: a
     # stand-in reference compiler writes an ELF header and nothing more.
     # nm cannot read it; the file is invalid, the reference's failure,
@@ -523,9 +578,16 @@ def run(d):
       c_ice1["class"] == "cut-compile-fail" and "status 1" in c_ice1.get("why", "")
       and c_exit1 == {"as": "cut-compile-fail", "uncaught": "cut-compile-fail", "late": "cut-compile-fail",
                       "signal": "cut-compile-fail", "panic-exit0": "cut-compile-fail",
-                      "folded-rem": "invalid", "panic-path": "invalid"}
+                      "folded-rem": "invalid", "panic-path": "invalid", "aborted-path": "invalid",
+                      "gcc-nocol": "invalid", **{n: "cut-compile-fail" for n in real_crashes}}
       and c_crash.get("ref_symbols") == "readelf failed (status 1): STAND-IN"
       and c_nolaunch["class"] == "cut-compile-fail")
+    t("corpus: gcc's rejection without a column (-fno-show-column) is a located rejection, exit 1",
+      nocol_st == 1 and re.search(rb"(?m)^\S*nocol-bad\.c:1: error: ", nocol_err) is not None)
+    t("corpus: a compile that exits 0 with a panic keeps its output in the result, and a reduction for "
+      "cut-compile-fail keeps it",
+      c_panic0["class"] == "cut-compile-fail" and "PANIC at" in c_panic0.get("cut_compile", {}).get("stderr", "")
+      and c_panic0_want["class"] == "cut-compile-fail")
     t("corpus: the reference object's symbols are read once",
       c_once["class"] == "compile-only" and len(ref_reads) == 1)
 

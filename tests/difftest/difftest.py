@@ -193,10 +193,16 @@ def global_defs(obj):
     readelf does, for a symbol table that extends past the end of the
     file), read in the C locale, or a symbol whose name it could not read
     (`<corrupt>`, which it prints silently, for a name past the string
-    table)."""
+    table), or a symbol table it reports with no entries (not even the
+    null entry every one has)."""
     st, out, err = harness.run(["readelf", "-s", "-W", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
     if st != 0 or re.search(rb"(?m)^readelf: Error: ", err):
         return None, f"readelf failed (status {st}): " + harness.decode(err, 600)
+    # (A symbol table always has its reserved null entry: one that reports
+    # none is damaged, its size zeroed say, which readelf prints silently.)
+    zero = re.search(r"(?m)^Symbol table '[^\n]*' contains 0 entries", out.decode(errors="replace"))
+    if zero:
+        return None, f"readelf found an empty symbol table, which has no null entry: {zero.group(0)}"
     defs = {}
     for ln in out.decode(errors="replace").splitlines():
         f = ln.split()
@@ -212,26 +218,39 @@ def global_defs(obj):
 
 
 # A crash or a tool's failure, however it exits (after
-# tests/build-systems/lib.sh's crash_marker and bug_line, and
-# scripts/tracker/collect.py's PANIC), matched in the tools' own formats,
-# per line, so that a file name or quoted source text holding such words
-# is not one: Lean's panics and uncaught exceptions (which may also let
-# lean-cc exit 0); gcc's internal compiler error, located or not, and its
-# report of a subprocess killed by a signal; a shell's report of a killed
-# process; lean-cc's report of a failed host tool; and the preprocessor
-# failures' codes, ending a located diagnostic.
+# tests/build-systems/lib.sh's crash_marker and bug_line, the pinned
+# frontend's isHostCrashLine, and scripts/tracker/collect.py's PANIC),
+# matched in the tools' own formats, per line, so that a file name or
+# quoted source text holding such words is not one: Lean's panics and
+# uncaught exceptions (which may also let lean-cc exit 0); a compiler's
+# crash notice (internal compiler error, or gcc's "confused by earlier
+# errors, bailing out") after a location, a driver's name or nothing,
+# its driver's report of a pass that died (by a signal, gcc's and
+# clang's), and clang's request for a bug report; a shell's report of a
+# process killed by a signal (bash's padded job report, or the signal's
+# name alone on its line); lean-cc's report of a failed host tool; and
+# the preprocessor failures' codes, ending a diagnostic, located or the
+# frontend's unlocated one (`lean-cfront: error: `). A driver's name has
+# no colon, so that a located diagnostic is never taken for a driver's.
+SIGNAL_NAMES = (r"(Segmentation fault|Bus error|Killed|Aborted|Illegal instruction|Terminated"
+                r"|Floating point exception|Trace/breakpoint trap)")
 CRASH_LINE = re.compile(
     r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: |INTERNAL PANIC: |PANIC: "
     r"|Error: index out of bounds$|Error: invalid `String\.Pos` at `String\.get!`$)"
-    r"|^(\S+: |.*?:\d+(:\d+)?: )internal compiler error(: |$)"
-    r"|^\S+: (fatal error: )?(Killed signal terminated program|.*\bsignal terminated program) \S+$"
-    r"|^\S+: fatal error: ld terminated with signal \d+"
-    r"|^(\S+: line \d+: )?(\d+ )?(Segmentation fault|Bus error|Killed|Aborted)( \(core dumped\))?( .*)?$"
+    r"|^([^\s:]+: |.*?:\d+(:\d+)?: )?(internal compiler error(: |$)|confused by earlier errors, bailing out$)"
+    r"|^[^\s:]+: (?!.*?:\d+(:\d+)?: )(fatal error: |error: )?.*\b(signal terminated program \S+$|got fatal signal|frontend command failed)"
+    r"|^[^\s:]+: fatal error: ld terminated with signal \d+"
+    r"|^PLEASE submit a bug report"
+    r"|^[^\s:]+: line \d+:[ \t]+(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?([ \t].*)?$"
+    r"|^(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?[ \t]*$"
     r"|^lean-cc: '[^']+' failed with exit status \d+$"
     r"|^lean-cc: (\S.*?: )?(the frontend's preprocessor probe failed: |the host gcc failed to answer )"
-    r"|^.*?:\d+(:\d+)?: (error|fatal error): .*\[(cpp\.(failed|probe|target|compiler|dialect|diagnostic-limit"
-    r"|output-limit)|internal\.[a-z0-9.-]+)\]$",
+    r"|^(.*?:\d+(:\d+)?|lean-cfront): (error|fatal error): .*\[(cpp\.(failed|probe|target|compiler|dialect"
+    r"|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]$",
     re.M)
+# A compiler's rejection of a source file: `file:line:col: error: `, or
+# `file:line: error: ` (gcc's with -fno-show-column, which --cc may pass).
+CUT_DIAG = re.compile(r"^.+?:\d+(:\d+)?: error: ", re.M)
 
 
 def compile_refusal(st, text, src):
@@ -249,13 +268,13 @@ def compile_refusal(st, text, src):
 def cut_refused(st, err, src):
     """Did the compiler under test refuse SRC on purpose (status ST and
     its whole standard error ERR: exit 1 with a `file:line:col: error:`
-    rejection or one of lean-cc's subset refusals, and no driver failure
+    (or `file:line: error:`, CUT_DIAG) rejection or one of lean-cc's subset refusals, and no driver failure
     or crash or tool failure line, CRASH_LINE), rather than fail? Anything
     else (a crash, a timeout, a launch failure, a crash reported with exit
     1) is a failure."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     return (st == harness.REFUSAL_EXIT and not harness.driver_failed(text, src) and not CRASH_LINE.search(text)
-            and (harness.is_rejection(st, text) or compile_refusal(st, text, src)))
+            and (bool(CUT_DIAG.search(text)) or compile_refusal(st, text, src)))
 
 
 def object_problem(obj, want):
@@ -391,7 +410,9 @@ def classify(src, cfg, work, want=None, oracle=None):
         res["cut_compile"] = {"status": st, "stderr": harness.decode(err)}
         if want not in (None, "cut-compile-fail"):
             return {"class": "uninteresting"}
-    elif want == "cut-compile-fail":
+    elif want == "cut-compile-fail" and not CRASH_LINE.search(harness.decode(err, 10 ** 9)):
+        # (A compile that left an object but reported a crash may still
+        # be one: ref_unreadable, below.)
         return {"class": "uninteresting"}
     # Slice membership, independently of code generation: a compiler that
     # rejects an out-of-slice program is right, and a reduction must not
@@ -434,8 +455,12 @@ def classify(src, cfg, work, want=None, oracle=None):
         crashed = (cc and not cut_refused(cut_st, cut_err, src)) or (
             not cc and CRASH_LINE.search(harness.decode(cut_err, 10 ** 9)))
         if crashed:
-            return {"class": "cut-compile-fail", "why": f"compiler under test: status {cut_st}, and its output "
-                    "reports a crash" if not cc else f"compiler under test: status {cc['status']}",
+            if not cc:
+                # (Its output kept too, so that --raw-out shows the crash.)
+                return {"class": "cut-compile-fail", "why": f"compiler under test: status {cut_st}, and its "
+                        "output reports a crash", "ref_symbols": why,
+                        "cut_compile": {"status": cut_st, "stderr": harness.decode(cut_err)}, **res}
+            return {"class": "cut-compile-fail", "why": f"compiler under test: status {cc['status']}",
                     "ref_symbols": why, **res}
         return {"class": "invalid", "why": "cannot read the reference's object's symbols, so the external "
                 "definitions cannot be compared: " + why, "ref_symbols": why, **res}

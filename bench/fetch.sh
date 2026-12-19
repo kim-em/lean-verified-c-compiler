@@ -233,11 +233,24 @@ canon() { local p; p=$(realpath -m -- "$2" && echo .) || return 1; p=${p%.}; pri
 # verify_scratch_ok: --verify-only's scratch ($TMPDIR) is outside the
 # cache, each resolved, so that nothing is written in the cache; checked
 # when an archive needs extracting (a record without one writes nothing).
+# Sets vscratch to TMPDIR resolved (absolute, so that a name starting
+# with a dash is never taken for an option).
 verify_scratch_ok() {
-  local c s
+  local c s id a
+  local inside="TMPDIR (${TMPDIR:-/tmp}) is inside the cache $cache, which --verify-only does not write (set TMPDIR elsewhere)"
   canon c "$cache" && canon s "${TMPDIR:-/tmp}" || die "cannot resolve the cache $cache or TMPDIR ${TMPDIR:-/tmp}"
-  [[ "$c" != / && "$s" != "$c" && "$s" != "$c"/* ]] \
-    || die "TMPDIR (${TMPDIR:-/tmp}) is inside the cache $cache, which --verify-only does not write (set TMPDIR elsewhere)"
+  [[ "$c" != / && "$s" != "$c" && "$s" != "$c"/* ]] || die "$inside"
+  # The cache seen at another path too (a bind mount of it): no existing
+  # ancestor of TMPDIR is the cache's directory itself. (A bind mount of
+  # one of the cache's subdirectories is not seen; nor is it supported.)
+  id=$(stat -c %d:%i -- "$c") || die "cannot read the cache $cache"
+  a=$s
+  while :; do
+    [[ -e "$a" && "$(stat -c %d:%i -- "$a")" == "$id" ]] && die "$inside"
+    [[ "$a" == / ]] && break
+    a=${a%/*}; a=${a:-/}
+  done
+  vscratch=$s
 }
 
 process_record() { # name, then fields on stdin as "key<TAB>value"
@@ -266,7 +279,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
   fi
   local f sha dest url
   for f in "${fetches[@]}"; do
-    read -r sha dest url <<<"$f"
+    read -r sha dest url < <(printf '%s\n' "$f")
     [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "$name: bad sha256 '$sha'"
     safe_rel "$dest" || die "$name: unsafe dest '$dest'"
     [[ "$dest" != unpacked && "$dest" != unpacked/* ]] || die "$name: dest may not be under unpacked/"
@@ -283,7 +296,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     # (it may be read-only); otherwise it is in the cache, so that the tree
     # is moved into place within one file system.
     local tmp
-    if ((verify_only)); then verify_scratch_ok; tmp=$(mktemp -d "${TMPDIR:-/tmp}/vcc-fetch.XXXXXX")
+    if ((verify_only)); then verify_scratch_ok; tmp=$(mktemp -d -- "$vscratch/vcc-fetch.XXXXXX")
     else tmp=$(mktemp -d "$cache/.tmp.XXXXXX"); fi
     mkdir "$tmp/unpacked"
     for f in "${unpacks[@]}"; do
@@ -312,7 +325,8 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
       die "$name: unpacked tree missing (run without --verify-only to extract it)"
     else
       # (Under the record's lock, below: no other fetch replaces it
-      # meanwhile. mv -T fails rather than move the tree into a directory.)
+      # meanwhile. mv -T takes unpacked as the destination itself, so the
+      # tree is never moved into a directory there.)
       echo "  unpack ${unpacks[*]}"
       rm -rf -- "$dir/unpacked"
       mv -T -- "$tmp/unpacked" "$dir/unpacked"
@@ -325,7 +339,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
   local -A allowed=()
   local e
   for f in "${fetches[@]}"; do
-    read -r sha dest url <<<"$f"
+    read -r sha dest url < <(printf '%s\n' "$f")
     allowed["$dest"]=f
     e=$dest
     while [[ "$e" == */* ]]; do e=${e%/*}; allowed["$e"]=d; done
@@ -340,7 +354,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     esac
   done < <(find "$dir" -mindepth 1 -path "$dir/unpacked" -prune -print0 -o -print0)
   for f in "${selects[@]}"; do
-    read -r sha dest <<<"$f"
+    read -r sha dest < <(printf '%s\n' "$f")
     safe_rel "$dest" || die "$name: unsafe select '$dest'"
     [[ -f "$dir/unpacked/$dest" ]] || die "$name: selected file missing: $dest"
     check_sha "$dir/unpacked/$dest" "$sha"
@@ -356,6 +370,20 @@ else
   mkdir -p -- "$cache"
 fi
 
+# make_lock LOCK: the lock file made if absent, readable to all (whatever
+# this user's umask or the cache's default ACL), so that another user who
+# may write the record can take its lock: its mode is set on a scratch
+# file, which is then linked to LOCK. ln, unlike a rename, never replaces
+# a lock another fetch made meanwhile, which stays the lock.
+make_lock() {
+  local t ok=0
+  [[ -e "$1" ]] && return 0
+  t=$(mktemp -- "$cache/.tmp.XXXXXX") || die "cannot make the lock file $1"
+  if chmod 644 -- "$t" && { ln -T -- "$t" "$1" 2> /dev/null || [[ -e "$1" ]]; }; then ok=1; fi
+  rm -f -- "$t"
+  ((ok)) || die "cannot make the lock file $1"
+}
+
 # Parse the manifest into records: "name<TAB>key<TAB>value" lines.
 parsed=$(awk '
   /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
@@ -366,13 +394,18 @@ parsed=$(awk '
     if (i == 0) { print "ERR\tline " NR ": expected key: value"; exit }
     printf "%s\t%s\t%s\n", rec, substr($0, 1, i - 1), substr($0, i + 2)
   }' "$manifest")
-if grep -q $'^ERR\t' <<<"$parsed"; then die "tests/MANIFEST: $(grep $'^ERR\t' <<<"$parsed" | cut -f2-)"; fi
+# (The parsed manifest is read through pipes, never a here-string, which
+# bash may write to a temporary file in $TMPDIR: --verify-only's TMPDIR
+# is checked only when an archive needs extracting.)
+parsed_out() { printf '%s\n' "$parsed"; }
+perr=$(parsed_out | awk -F'\t' '$1 == "ERR" { print $2 }')
+[[ -z "$perr" ]] || die "tests/MANIFEST: $perr"
 
-mapfile -t records < <(cut -f1 <<<"$parsed" | awk '!seen[$0]++')
+mapfile -t records < <(parsed_out | cut -f1 | awk '!seen[$0]++')
 # Every record has exactly one kind, bench or tool.
 declare -A kind_of=()
 for r in "${records[@]}"; do
-  k=$(awk -F'\t' -v r="$r" '$1 == r && $2 == "kind" { print $3 }' <<<"$parsed")
+  k=$(awk -F'\t' -v r="$r" '$1 == r && $2 == "kind" { print $3 }' < <(parsed_out))
   [[ "$k" == bench || "$k" == tool ]] || die "tests/MANIFEST: record [$r] needs exactly one 'kind: bench' or 'kind: tool'"
   kind_of["$r"]=$k
 done
@@ -384,7 +417,7 @@ if ((${#want[@]})); then
   done
   records=("${want[@]}")
 else
-  mapfile -t records < <(awk -F'\t' '$2 == "kind" && $3 == "bench" { print $1 }' <<<"$parsed")
+  mapfile -t records < <(awk -F'\t' '$2 == "kind" && $3 == "bench" { print $1 }' < <(parsed_out))
 fi
 
 # A fetch that may write a record holds that record's lock, the file
@@ -395,7 +428,7 @@ fi
 # it), so its cache may be read-only.
 for r in "${records[@]}"; do
   if ((verify_only)); then
-    awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" | process_record "$r"
+    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | process_record "$r"
   else
     # (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file
     # system's flock takes an exclusive lock through any descriptor, but
@@ -404,11 +437,8 @@ for r in "${records[@]}"; do
     # Made only if absent (another user's lock may not be writable to this
     # one, who only reads it; two fetches may make it at once).
     mkdir -p -- "$cache" || die "cannot make the cache $cache"
-    # Made readable to all (whatever this user's umask), so that another
-    # user who may write the record can take its lock.
-    [[ -e "$cache/.lock.$r" ]] || (umask 022 && : >> "$cache/.lock.$r") 2> /dev/null || [[ -e "$cache/.lock.$r" ]] \
-      || die "cannot make the lock file $cache/.lock.$r"
-    awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" \
+    make_lock "$cache/.lock.$r"
+    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' \
       | { flock 3 && process_record "$r"; } 3< "$cache/.lock.$r"
   fi
 done

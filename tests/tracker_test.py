@@ -6268,6 +6268,15 @@ check("stale_prs.gh_state: `gh pr view N -R REPO --json state`; a failed gh, a m
       "is None",
       sp_runs_ and all(r_ == ["gh", "pr", "view", "42", "-R", "own/repo", "--json", "state"] for r_ in sp_runs_)
       and sp_gh_res_ == ["MERGED", "OPEN", None, None, None, None, None])
+# A fixed unblockers file, listing PRs 5, 6 and 7 (6 twice), for the CLI's
+# tests: not the shipped file, whose PRs change as they merge.
+SP_TOML_ = ('[[unblocker]]\nid = "unclassified"\norder = 0\n\n'
+            '[[unblocker]]\nid = "x"\norder = 1\nprs = [5, 6]\n\n'
+            '[[unblocker]]\nid = "y"\norder = 2\nprs = [6, 7]\n')
+sp_fix_dir_ = tempfile.mkdtemp(prefix="vcc-stale-prs-")
+sp_fix_ = os.path.join(sp_fix_dir_, "ub.toml")
+with open(sp_fix_, "w", encoding="utf-8") as f:
+    f.write(SP_TOML_)
 # The CLI's own route to gh, with --repo: subprocess.run stubbed below
 # gh_state, so the repository the CLI is given is the one gh is asked.
 sp_runs_.clear()
@@ -6275,7 +6284,7 @@ sp_real_run_ = stale_prs.subprocess.run
 stale_prs.subprocess.run = sp_fake_run_(0, b'{"state": "OPEN"}')
 try:
     with contextlib.redirect_stdout(io.StringIO()):
-        sp_cli_rc_ = stale_prs.main(["--repo", "other/fork"])
+        sp_cli_rc_ = stale_prs.main(["--repo", "other/fork", "--unblockers", sp_fix_])
 finally:
     stale_prs.subprocess.run = sp_real_run_
 # gh missing or timing out: that PR is unread, and the later ones are
@@ -6296,16 +6305,16 @@ stale_prs.subprocess.run = sp_raising_run_
 try:
     sp_raise_out_ = io.StringIO()
     with contextlib.redirect_stdout(sp_raise_out_):
-        sp_raise_rc_ = stale_prs.main([])
+        sp_raise_rc_ = stale_prs.main(["--unblockers", sp_fix_])
 finally:
     stale_prs.subprocess.run = sp_real_run_
 check("stale_prs: gh missing or timing out leaves that PR unread, and the CLI goes on to the others",
-      sp_raise_rc_ == 1 and sp_raise_out_.getvalue().count("could not be read (gh pr view failed)") == 2
-      and len(sp_raise_seq_) == len({n_ for u_ in gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker",
-                                                                         "unblockers.toml"))[0].values()
-                                     for n_ in u_.get("prs", [])}) > 2)
+      # (PR 5 unread, and PR 6, listed twice; PR 7 read.)
+      sp_raise_rc_ == 1 and sp_raise_out_.getvalue().count("could not be read (gh pr view failed)") == 3
+      and "PR #7" not in sp_raise_out_.getvalue()
+      and sorted(sp_raise_seq_) == ["5", "6", "7"])
 check("stale_prs: the CLI asks gh about --repo's PRs",
-      sp_cli_rc_ == 0 and sp_runs_ and all(r_[:3] == ["gh", "pr", "view"] and r_[4:6] == ["-R", "other/fork"]
+      sp_cli_rc_ == 0 and sorted(r_[3] for r_ in sp_runs_) == ["5", "6", "7"] and all(r_[:3] == ["gh", "pr", "view"] and r_[4:6] == ["-R", "other/fork"]
                                          for r_ in sp_runs_))
 
 
@@ -6325,9 +6334,6 @@ def sp_main_(toml, states):
         shutil.rmtree(d_, ignore_errors=True)
 
 
-SP_TOML_ = ('[[unblocker]]\nid = "unclassified"\norder = 0\n\n'
-            '[[unblocker]]\nid = "x"\norder = 1\nprs = [5, 6]\n\n'
-            '[[unblocker]]\nid = "y"\norder = 2\nprs = [6, 7]\n')
 sp_rc_, sp_out_, sp_asked_ = sp_main_(SP_TOML_, {5: "OPEN", 6: "MERGED"})
 check("stale_prs: the CLI reads the file it is given, queries each PR once, warns per entry naming that file, "
       "and exits 1",
@@ -6384,14 +6390,17 @@ sp_job_ = job_text.get("stale-prs", "")
 sp_step_ = re.search(r"(?ms)^      - name: Check that the unblockers' PRs are open\n(.*?)(?=^      - |\Z)", sp_job_)
 sp_run_ = re.search(r"(?m)^        run: (.*)$", sp_step_.group(1)).group(1) if sp_step_ else ""
 sp_stubbed_ = sp_run_.replace("python3 -I scripts/tracker/stale_prs.py", "sp_stub", 1)
+# (Run only once the replacement is seen to have removed the real
+# script, which would otherwise ask the live gh.)
+sp_stub_ok_ = sp_stubbed_.startswith("sp_stub || ") and "python3" not in sp_stubbed_
 sp_res_ = {}
-for rc_ in ("0", "1", "2"):
+for rc_ in ("0", "1", "2") if sp_stub_ok_ else ():
     r_ = subprocess.run(["bash", "-e", "-c", f"sp_stub() {{ return {rc_}; }}\n" + sp_stubbed_],
                         capture_output=True, text=True, timeout=60)
     sp_res_[rc_] = (r_.returncode, r_.stdout.strip())
 check("tracker.yml: the stale-prs job runs the check with the workflow's token, and its step never fails "
       "(a nonzero exit is a warning)",
-      sp_step_ is not None and sp_stubbed_.startswith("sp_stub || ") and "python3" not in sp_stubbed_
+      sp_step_ is not None and sp_stub_ok_
       and "        env:\n          GH_TOKEN: ${{ github.token }}\n" in sp_step_.group(1)
       and sp_res_ == {"0": (0, ""), "1": (0, "::warning::scripts/tracker/stale_prs.py exited 1"),
                       "2": (0, "::warning::scripts/tracker/stale_prs.py exited 2")})
@@ -6399,4 +6408,5 @@ check("tracker.yml: no job needs stale-prs, which cannot fail the run",
       not re.search(r"(?m)^    needs:.*stale-prs", wf) and "    continue-on-error: true\n" in sp_job_
       and "    needs: current\n    if: needs.current.outputs.publish == 'true'\n" in sp_job_)
 
+shutil.rmtree(sp_fix_dir_, ignore_errors=True)
 sys.exit(1 if fails else 0)
