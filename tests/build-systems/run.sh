@@ -338,7 +338,7 @@ else
   if (cd "$d" && timeout 1800 cmake --build lean -j $jobs > lean-build.log 2>&1); then
     if (cd "$d/lean" && timeout 600 ctest > ctest.log 2>&1) && grep -qE "100% tests passed(, 0 tests failed)? out of 1$" "$d/lean/ctest.log"; then
       pass "cmake: lean-cc builds the project and ctest passes (1 test)"
-    else fail "cmake: ctest with lean-cc: $(grep -v '^Total Test time' "$d/lean/ctest.log" | grep . | sed -E 's/ +[0-9]+\.[0-9]+ sec$//' | tail -3)"; fi
+    else fail "cmake: ctest with lean-cc: $(ctest_reasons "$d/lean/ctest.log")"; fi
   else fail "cmake: the build with lean-cc fails: $(grep -E 'lean-cc|Error' "$d/lean-build.log" | head -3)"; fi
   build_ok "cmake: the build" "$inv_build"
   objects_by_lean cmake "$d/lean" 4 "$inv_cfg" "$inv_build"

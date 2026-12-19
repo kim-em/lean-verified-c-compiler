@@ -41,7 +41,7 @@ pass() { echo "PASS difftest: $1"; }
 # daily run's issues (scripts/daily_main.py).
 fail() {
   fails=$((fails+1))
-  local m; m=$(printf '%s\n' "$1" | sed -E '/difftest: ([0-9]+ seeds|corpus: .* tested, [0-9]+ failing)/ s/\) in [0-9]+(\.[0-9]+)?s( \(|$)/)\2/')
+  local m; m=$(printf '%s\n' "$1" | sed -E '/difftest: ([0-9]+ seeds|corpus: .* tested, [0-9]+ failing)/ s/\) in -?[0-9]+(\.[0-9]+)?s( \(|$)/)\2/')
   printf 'FAIL difftest: %s\n' "${m//$'\n'/ }"
 }
 # corpus_reasons LOG: why a corpus run failed, from its log: the first
@@ -53,8 +53,14 @@ fail() {
 # count, the uninitialised-read guard's absence). The last Python
 # exception line is kept too, wherever it falls (stdout is buffered, so
 # a traceback can come before the case lines). A log with none of these
-# gives its last line, or says it has none.
+# gives its last other line, or says it has none; a log that cannot be
+# read says so. What changes from one occurrence to the next is left
+# out: a shell's job report's line number and PID (quick.sh: line 578:
+# 12345 Killed), and the random part of the corpus mode's scratch
+# directories (difftest-corpus-XXXXXXXX, corpus-XXXXXXXX). Callers add
+# the run's exit status, which a killed run's report may not show.
 corpus_reasons() {
+  [ -r "$1" ] || { echo "the corpus log $1 cannot be read"; return; }
   awk '
     /^difftest: (corpus: excluded by tests\/MANIFEST: |slice check: |corpus: [0-9]+ candidate files; |corpus: no compiler with -ftrivial-auto-var-init here)/ { cont = 0; next }
     /^difftest: corpus: .* tested, [0-9]+ failing/ { summ = $0; cont = 0; next }
@@ -69,7 +75,7 @@ corpus_reasons() {
       if (exc != "") out = out (out == "" ? "" : "\n") exc
       if (out == "") out = (last == "" ? "the log has only informational lines, or none" : "no failure or summary line; the log ends: " last)
       print out
-    }' "$1"
+    }' "$1" | sed -E -e 's/: line [0-9]+: +[0-9]+ /: /' -e 's/((^|[^A-Za-z0-9_])(difftest-)?corpus-)[A-Za-z0-9_]{8}\b/\1XXXXXXXX/g'
 }
 skip() { echo "SKIP difftest: $1"; }
 py() { python3 -I "$@"; }
@@ -575,7 +581,7 @@ elif [ "$cts" = ok ]; then
   corpora+=(--c-testsuite)
   d="$out/c-testsuite-gcc"
   if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'c-testsuite: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
-  else fail "c-testsuite with gcc: $(corpus_reasons "$d.log")"; fi
+  else rc=$?; fail "c-testsuite with gcc: $(corpus_reasons "$d.log") (exit status $rc)"; fi
 else skip "c-testsuite corpus not fetched (bench/fetch.sh c-testsuite)"; fi
 if [ -d "$root/.lake/packages/LeanCFrontend/tests" ]; then
   corpora+=(--frontend)
@@ -586,7 +592,7 @@ if [ -d "$root/.lake/packages/LeanCFrontend/tests" ]; then
   else fail "corpus --frontend with a wrong checksum: $(tail -1 "$out/fe-bad.log")"; fi
   d="$out/frontend-gcc"
   if dt corpus --frontend --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'frontend: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
-  else fail "frontend corpus with gcc: $(corpus_reasons "$d.log")"; fi
+  else rc=$?; fail "frontend corpus with gcc: $(corpus_reasons "$d.log") (exit status $rc)"; fi
 else skip "frontend corpus (lean-c-frontend is not a dependency of this checkout)"; fi
 
 # --- The compiler under test.
@@ -644,6 +650,6 @@ sys.exit(0 if a > 0 else 1)' "$d/summary.json")
   else fail "$cut vs gcc -O0 (+voidptr,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
-  else fail "$cut on the corpora: $(corpus_reasons "$d.log")"; fi
+  else rc=$?; fail "$cut on the corpora: $(corpus_reasons "$d.log") (exit status $rc)"; fi
 fi
 [ "$fails" -eq 0 ]

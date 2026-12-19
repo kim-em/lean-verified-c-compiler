@@ -335,13 +335,27 @@ compile_level() {
 # shown as <tag>. A unit's tag is its stem, `_`, and a hash of the
 # source's absolute path in hexadecimal without leading zeros, so 1 to
 # 16 digits (Driver/CUnit.lean, tagOf), and the path is under this run's
-# fresh workspace; it appears as itself in an internal symbol's label
-# (seq_HASH.last) and encoded in a local label (.Lvseq_5f_HASH_0_1,
-# `_` as _5f_: Backend/X64/Seq.lean, encTag). Without the hash, an
-# unchanged failure keeps its text, which is its key in the daily run's
-# issues (scripts/daily_main.py).
+# fresh workspace. The tag appears encoded in a local label, after .Lv
+# (.Lvseq_5f_HASH, `_` as _5f_: Backend/X64/Seq.lean, encTag), and as
+# itself before the dot of an internal symbol's label (seq_HASH.last);
+# only those are rewritten, so a path (/var/tmp/demo_abc/seq.c) stays
+# as it is. Without the hash, an unchanged failure keeps its text,
+# which is its key in the daily run's issues (scripts/daily_main.py).
 image_diag() {
-  head -3 "$1" | sed -E 's/(arith|seq|demo|test_mini|test_5f_mini)(_5f_|_)[0-9a-f]{1,16}([^0-9A-Za-z]|$)/\1\2<tag>\3/g'
+  head -3 "$1" | sed -E \
+    -e 's/(\.Lv(arith|seq|demo|test_5f_mini)_5f_)[0-9a-f]{1,16}([^0-9A-Za-z]|$)/\1<tag>\3/g' \
+    -e 's/((^|[^0-9A-Za-z_./-])(arith|seq|demo|test_mini)_)[0-9a-f]{1,16}\./\1<tag>./g'
+}
+
+# ctest_reasons LOG: why ctest failed, from its output: the failed
+# tests' records (N - NAME (Failed), (SEGFAULT), ...) and the count
+# summary (NN% tests passed, ...), else its last three lines; without
+# durations (0.01 sec), so that an unchanged failure keeps its text.
+ctest_reasons() {
+  local r
+  r=$(grep -E '^[[:space:]]*[0-9]+ - .+ \([^)]+\)$|tests passed, [0-9]+ tests? failed out of [0-9]+' "$1" 2>/dev/null | head -4)
+  [ -n "$r" ] || r=$(grep -v '^Total Test time' "$1" 2>/dev/null | grep . | tail -3)
+  printf '%s\n' "${r:-the ctest log $1 is empty or cannot be read}" | sed -E 's/ +[0-9]+\.[0-9]+ sec$//'
 }
 
 # clean_failure NAME DIR BUILD-RC [ALLOW]: a failed build is clean: the
