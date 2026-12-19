@@ -180,7 +180,7 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       · exact valOk_congr ht.2 (valOk_styOf (hT ▸ hs) _)
       · obtain ⟨_, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
         rw [hk, styOf?_comp] at hs; cases hs
-    | assignAgg hk _ _ _ =>
+    | assignAgg _ hk _ _ _ =>
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at ht
       obtain ⟨_, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec (ht.2.resolve_left fun h => by
         obtain ⟨τ, hτ⟩ := scalar_of h.1.1.1
@@ -586,7 +586,7 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
           exact ⟨valOk_congr ht.2 (valOk_styOfT (hT ▸ hs) _), fltOk_none (slice_flt? hτ')⟩
         · obtain ⟨_, _, _, _, _, _, _, -, hk, -⟩ := aggAssignOk_spec ha
           rw [hk, styOf?_comp] at hs; cases hs
-    | assignAgg hk _ _ _ =>
+    | assignAgg _ hk _ _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, Typed.isFlt] at ht
         obtain ⟨κ, hκ⟩ := Option.isSome_iff_exists.mp ht.1.1.1.2

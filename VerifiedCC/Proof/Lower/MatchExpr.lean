@@ -395,6 +395,19 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | assign {fl lv rv ty kl kr n cl a n₁ t cr v n₂ al} : MLAt fl kl n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
       MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr → C.alignOf X.T lv.ty.ty = some al →
       MRAt fl (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
+  /-- A structure assignment `lv = e` (`LowRAt.assignAgg`), its right
+  operand not yet unfolded: the left designator, then the right one's
+  code, then the `copy`. -/
+  | assignAgg {fl lv e cf fe rty c' l' ty kl n cl a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
+      MLAt fl kl n cl a n₁ → LowLAt X fl e n₁ ce b n₂ → AggCopy X k sz →
+      MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')])
+        n (cl ++ ce ++ [.instr (.copy a b sz)]) none n₂
+  /-- A structure assignment whose left designator is evaluated and whose
+  right operand's lvalue conversion is unfolded (`Red.unfold`). -/
+  | assignAggOp {fl lv e cf fe rty c' l' ty kl ke n a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
+      MLAt fl kl n [] a n₁ → MLAt fl ke n₁ ce b n₂ → AggCopy X k sz →
+      MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [ke]])
+        n (ce ++ [.instr (.copy a b sz)]) none n₂
   | compound {fl op ak lv rv ct tc fc ty kl kr n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
       MLAt fl kl n cl a n₁ → MRAt fl kr n₁ cr (some vr) n₂ → Seq2 cl kr → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
       styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
@@ -597,6 +610,7 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .compound .., hc, _ | _, _, _, _, _, .ptrCompound .., hc, _ | _, _, _, _, _, .incDec .., hc, _
   | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _
   | _, _, _, _, _, .ovfTail .., hc, _ | _, _, _, _, _, .memcpy .., hc, _
+  | _, _, _, _, _, .assignAgg .., hc, _ | _, _, _, _, _, .assignAggOp .., hc, _
   | _, _, _, _, _, .fltConv .., hc, _ | _, _, _, _, _, .fneg .., hc, _ | _, _, _, _, _, .farith .., hc, _
   | _, _, _, _, _, .fcmp .., hc, _ | _, _, _, _, _, .fcompound .., hc, _ | _, _, _, _, _, .fincDec .., hc, _ => by
     simp at hc
@@ -794,6 +808,15 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
   | _, _, _, _, _, .memcpy _ ha => by
     obtain ⟨h₁, h₂, h₃⟩ := MArgsAt.bounds ha
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
+  | _, _, _, _, _, .assignAgg _ hl he _ => by
+    obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := lowL_temps he
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), .none⟩
+  | _, _, _, _, _, .assignAggOp _ hl he _ => by
+    obtain ⟨h₁, -, -⟩ := MLAt.bounds hl
+    obtain ⟨h₄, h₅, -⟩ := MLAt.bounds he
+    exact ⟨by omega, (h₅.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst])), .none⟩
   | _, _, _, _, _, .fltConv _ h _ _ hst _ => by
     obtain ⟨h₁, h₂, -⟩ := MRAt.bounds h
     cases hst <;>

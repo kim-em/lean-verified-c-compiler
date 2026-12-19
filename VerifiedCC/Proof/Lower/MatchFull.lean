@@ -55,11 +55,12 @@ open VerifiedCC.Proof.CStep VerifiedCC.Sem
 (`CompTy.conv`). -/
 theorem compoundConv_of_srcT {fe : Bool} {Y : Frontend.Typed.Ctx} {o k l r ct tc fc ty c lc}
     (h : SrcT Y (.mk (.compoundAssign o k l r ct tc fc fe) ty c lc)) : Frontend.Typed.compoundConv tc fc = true := by
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · simp only [Frontend.Typed.expr, Frontend.Typed.node', Bool.and_eq_true] at h
     exact h.2.1
   · simp [Frontend.Typed.lvalue] at h
   · simp [Frontend.Typed.callee] at h
+  · simp [AggSrcT] at h
 
 /-- The lowered test of a loop condition: branch out of the loop when
 false. -/

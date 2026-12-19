@@ -692,16 +692,19 @@ theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv)
     rename_i k hk
     split at h
     · rename_i e cf fe rty c' l'
-      obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
-      obtain ⟨ce, b, s₂, heme, hle, k₂⟩ := bindL (ihe e cf fe rty c' l' rfl) k₁
-      split at k₂
-      · rename_i sz hsz
-        obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
-        obtain ⟨hn₃, ho₃⟩ := run_emitI h₃
-        obtain ⟨rfl, rfl⟩ := run_pure k₃
-        refine ⟨_, (heml.trans heme).trans (Em.push ho₃), ?_⟩
-        rw [hn₃]; exact .assignAgg hk hll hle hsz
-      · exact (run_fail k₂).elim
+      split at h
+      · rename_i hok
+        obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+        obtain ⟨ce, b, s₂, heme, hle, k₂⟩ := bindL (ihe e cf fe rty c' l' rfl) k₁
+        split at k₂
+        · rename_i sz hsz
+          obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
+          obtain ⟨hn₃, ho₃⟩ := run_emitI h₃
+          obtain ⟨rfl, rfl⟩ := run_pure k₃
+          refine ⟨_, (heml.trans heme).trans (Em.push ho₃), ?_⟩
+          rw [hn₃]; exact .assignAgg rfl hk hll hle ⟨hok, hk ▸ hsz⟩
+        · exact (run_fail k₂).elim
+      · exact (run_fail h).elim
     · exact (run_fail h).elim
   obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
   obtain ⟨t, s₂, h₂, k₂⟩ := run_bind k₁
@@ -997,7 +1000,7 @@ theorem inv_call {fn args fty gen ty c l} (ihf : RInvAt X fl fn) (iha : AInvAt X
   cases hd : directOf fn with
   | some f =>
     obtain ⟨ty₁, c₁, l₁, cf, fe, ty₂, c₂, l₂, rfl⟩ := directOf_some hd
-    rw [rvalueNode.eq_42] at h
+    rw [rvalueNode.eq_41] at h
     obtain ⟨rf, s₀, h₀, k₀⟩ := run_bind h
     obtain ⟨ln, hln, rfl, e₀⟩ := run_symRef h₀
     obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
@@ -1027,7 +1030,7 @@ theorem inv_call {fn args fty gen ty c l} (ihf : RInvAt X fl fn) (iha : AInvAt X
       rw [hn₅, hn₄]; exact .callVal hlc hla hsig hret
 
   | none =>
-    rw [rvalueNode.eq_43] at h
+    rw [rvalueNode.eq_42] at h
     · obtain ⟨cc, p, s₀, hemc₀, hlp, k₀⟩ := bindRP ihf h
       obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
       obtain ⟨rfl, e₁⟩ := run_pure h₁

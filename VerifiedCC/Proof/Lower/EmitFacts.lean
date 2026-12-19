@@ -482,11 +482,21 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     exact ⟨this.1, RGood.of this.2⟩
   case assign =>
     intro _ lv rv ty c l n cl a n₁ t cr v n₂ al hL hs hR hal ihl ihr ht hr
-    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr] at ht
+    obtain ⟨g₁, -, g₂, -⟩ := node'_assignScalar ht (styOf?_noComp hs)
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
-    have h1 := ihl ht.1.1.1.1 (fun s hs => hr s (.inl hs))
-    have h2 := ihr ht.1.1.2 (fun s hs => hr s (.inr hs))
+    have h1 := ihl g₁ (fun s hs => hr s (.inl hs))
+    have h2 := ihr g₂ (fun s hs => hr s (.inr hs))
     exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2, h2.2.get⟩, trivial⟩), RGood.of h2.2.get⟩
+  case assignAgg =>
+    intro _ lv rv e cf fe rty c' l' ty c l n cl a n₁ ce b n₂ k sz hrv hk hL hE hsz ihl ihe ht hr
+    subst hrv
+    simp only [Typed.expr] at ht
+    obtain ⟨g₁, g₂, -⟩ := node'_assignAgg ht hk
+    simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
+    have h1 := ihl g₁ (fun s hs => hr s (.inl hs))
+    have h2 := ihe g₂ (fun s hs => hr s (.inr hs))
+    exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2, h2.2⟩, trivial⟩), RGood.none⟩
   case compound =>
     intro _ op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er _ hL hR hs hs' hal hk har ihl ihr ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht

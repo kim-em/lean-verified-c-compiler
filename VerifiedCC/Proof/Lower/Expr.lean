@@ -373,7 +373,8 @@ theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool
 /-- The lowering of a structure assignment `l = e` (`e` under its lvalue
 conversion): the two addresses, then the `copy` of the structure's size. -/
 theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe : Bool} {rty : QualType} {c : ValueCat}
-    {lc : LeanCFrontend.SrcPos} {fl : Bool} {k : Nat} (h : l.ty.ty = .composite k) :
+    {lc : LeanCFrontend.SrcPos} {fl : Bool} {k : Nat} (h : l.ty.ty = .composite k)
+    (hok : Frontend.Slice.copyOk X.P.composites k = true) :
     rvalueNode X ty (.assign l (.mk (.conv .lvalue e cf fe) rty c lc)) fl = (do
       let a ← lvalue X l fl
       let b ← lvalue X e fl
@@ -383,7 +384,7 @@ theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe 
         pure none
       | none => fail "a structure assignment of unknown size") := by
   rw [rvalueNode]; split
-  · rfl
+  · rename_i hk'; rw [h] at hk'; cases hk'; simp only [hok, if_true]; rfl
   · rename_i hc; exact absurd h (hc k)
 
 /-- The left operand of a structure assignment has no lowered scalar type. -/

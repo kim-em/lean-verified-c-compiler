@@ -54,33 +54,38 @@ theorem HeadOKAt.instr {fl : Bool} {k : C.RExpr} {n n' : Nat} {i : Instr} {r : O
   | instr h => simpa [flatS] using AdvAt.of_cum (fl := fl) (hs _ _ h) hr hn
 
 theorem nis_of_gr {nd ty ks} (hg : GR L a (.op nd ty ks)) (hnc : ∀ f args fty gen, nd ≠ .call f args fty gen)
-    (htr : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe) : C.NodeInSlice L.target nd ty :=
-  nodeOK_slice (gr_op hg).1 hnc htr
+    (htr : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe)
+    (hag : ¬ AggOK L.target (L.comps a.unit) nd ty := by simp [AggOK]) : C.NodeInSlice L.target nd ty :=
+  nodeOK_slice (gr_op hg).1 hnc htr hag
 
 theorem rb_temp {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp ⟨x⟩⟩) :=
   fun _ hv => by cases hv; exact ReadsBelow.temp h
 
 /-- The typing of a node other than a designator or a callee. -/
 theorem srcT_expr {Y : Typed.Ctx} {nd ty c l} (h : SrcT Y (.mk nd ty c l)) (hl : Typed.lvalue Y (.mk nd ty c l) = false)
-    (hc : Typed.callee Y (.mk nd ty c l) = false) : Typed.node' Y ty nd = true := by
-  rcases h with h | h | h
+    (hc : Typed.callee Y (.mk nd ty c l) = false) (ha : ¬ AggSrcT Y false (.mk nd ty c l)) :
+    Typed.node' Y ty nd = true := by
+  rcases h with h | h | h | h
   · simpa [Typed.expr] using h
   · rw [hl] at h; cases h
   · rw [hc] at h; cases h
+  · exact (ha h).elim
 
 theorem tr_node {Y : Typed.Ctx} {nd ty ks} (h : TR Y (.op nd ty ks))
-    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false) :
+    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
+    (ha : ∀ c l, ¬ AggSrcT Y false (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
     Typed.node' Y ty nd = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
-  exact srcT_expr hst (hl c l) (hc c l)
+  exact srcT_expr hst (hl c l) (hc c l) (ha c l)
 
 /-- The typing of a node with the flag: of the floats slice (`nodeF`) for
 its nodes (`fltNode`), the other typing (`node'`) otherwise. -/
 theorem tr_nodeFl {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl (.op nd ty ks))
-    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false) :
+    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
+    (ha : ∀ c l, ¬ AggSrcT Y fl (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
     (fl = true ∧ Typed.fltNode ty nd = true ∧ Typed.nodeF Y ty nd = true) ∨ Typed.node' Y ty nd fl = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
-  rcases hst with h | h | h
+  rcases hst with h | h | h | h
   · cases fl
     · exact .inr (by simpa [Typed.expr] using h)
     · by_cases hf : Typed.fltNode ty nd = true
@@ -88,6 +93,7 @@ theorem tr_nodeFl {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl (.op nd 
       · exact .inr (by simpa [Typed.expr, hf] using h)
   · rw [hl] at h; cases h
   · rw [hc] at h; cases h
+  · exact (ha c l h).elim
 
 /-- A slice type has the same lowered type with the flag (it is no
 floating type). -/
@@ -180,12 +186,13 @@ theorem head_convInt {fl cf fe : Bool} {ck e ty k n w s v n₁ w' s'} (hT : X.T 
       (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
-  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hnl : ck ≠ .lvalue := by rcases hck with rfl | rfl | rfl | rfl | rfl <;> decide
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) (not_aggOK_conv hnl)
   have hs := styOf?_unflag hs (fun _ h => by cases h)
   obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs
   rw [hk₂] at hs
   rcases tr_nodeFl ht (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl)
-    (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl) with ⟨-, hf, -⟩ | hty
+    (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl) (fun _ _ => not_aggSrcT_conv hnl) with ⟨-, hf, -⟩ | hty
   · -- A floating operand: its lowered value is an integer one, which C
     -- does not convert.
     have hfty : Slice.QualType.flt? ty = none := by
@@ -381,7 +388,7 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
           rw [← intOfBytes_byte] at hd'
           exact CUm.red (.load hv hacc (.other (by simp) (.mk hres hb hd')) hc) hok
         · obtain ⟨hmore, hdet⟩ := load_placed hw hpos hL
-          refine .inr ⟨id, _, m, IsCtx.id, .refl .., .inr (.placed hmore hin ?_)⟩
+          refine .inr ⟨id, _, m, IsCtx.id, .refl .., .inl (.inr (.placed hmore hin ?_))⟩
           refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m₂ hred hnp => ?_)
           cases hred with
           | defer => exact hnp _ _ rfl
@@ -412,10 +419,23 @@ theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e t
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MLAt.bounds hl
+  have hna : ∀ c l, ¬ AggSrcT Y fl (.mk (.conv .lvalue e cf fe) ty c l) := by
+    rintro _ _ ⟨_, _, _, _, _, _, k', he, hk', -⟩
+    simp only [Ast.Expr.mk.injEq] at he
+    rw [← he.2.1] at hk'; exact styOf?_noComp hs k' hk'
+  have hne : ∀ k', e.ty.ty ≠ .composite k' := by
+    rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) hna with ⟨-, -, hty⟩ | hty
+    · simp only [Typed.nodeF, Bool.and_eq_true] at hty
+      obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.mp hty.1.2
+      rw [flt?_ty hfk]; intro _ h; cases h
+    · simp only [Typed.node', Bool.and_eq_true, Typed.isScalar, Typed.tyOf] at hty
+      obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hty.1.2
+      exact styOf?_noComp (styOf?_slice hτ)
   obtain ⟨hv, hacc⟩ := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    (fun ⟨_, _, ⟨c, hc⟩, _⟩ => hne c hc)
   rw [hT] at hs hal
   have hfin : ∃ c, C.accessOf L.target e.ty = some (c, al) ∧ ChunkR c t := by
-    rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, -, hty⟩ | hty
+    rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) hna with ⟨-, -, hty⟩ | hty
     · -- A floating load: the chunk of the format.
       simp only [Typed.nodeF, Bool.and_eq_true] at hty
       obtain ⟨⟨-, hfe⟩, heq⟩ := hty
@@ -450,6 +470,8 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
   have hcr := MRAt.catchUp (m := m) hA hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have bl := MLAt.bounds hl; have br := MRAt.bounds hr
   obtain ⟨hv, hacc⟩ := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    (fun ⟨⟨c, hc⟩, _⟩ => styOf?_noComp hs c hc)
+  have hnc := styOf?_noComp hs
   rw [hT] at hs hal
   have hfin : ∃ c, C.accessOf L.target lv.ty = some (c, al) ∧ ChunkR c t := by
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, -, hty⟩ | hty
@@ -457,8 +479,9 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
       simp only [Typed.nodeF, Bool.and_eq_true] at hty
       obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.mp hty.1.1.1.2
       exact ⟨_, flt_access (flt?_ty hfk) hs hal, .refl _⟩
-    · simp only [Typed.node', Bool.and_eq_true, Typed.isScalar, Typed.tyOf, beq_iff_eq] at hty
-      obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hty.1.1.1.2
+    · obtain ⟨-, hsc, -⟩ := node'_assignScalar hty hnc
+      simp only [Typed.isScalar, Typed.tyOf] at hsc
+      obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hsc
       rw [styOf?_slice_fl fl hτ] at hs
       exact slice_access hT' hτ hs hal hacc
   obtain ⟨c, hacc', hch⟩ := hfin

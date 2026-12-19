@@ -116,7 +116,27 @@ def accepted (src : String) : Bool :=
 #guard ids? "struct s { char c; _Alignas(8) int x; } g;" == some ["slice.type"]
 -- Codex round 4: a misaligned array of arrays.
 #guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice.type"]
-#guard ids? "struct s { int a; } x, y; void f(void) { x = y; }" == some ["slice.type"]
+-- Structure assignment (aggregates PR B): where its value is discarded,
+-- of a structure of no padding byte whose members are integers,
+-- pointers, arrays and such structures.
+#guard accepted "struct s { int a; } x, y; void f(void) { x = y; }"
+#guard accepted "struct s { long a; char *p; int v[2]; } x; void f(struct s *q) { *q = x, (void)(x = *q); }"
+#guard accepted "struct i { int a; }; struct o { struct i in; long b; } x; void f(void) { x.in = x.in; }"
+#guard accepted "struct s { char c[3]; } a[2]; void f(void) { int i; for (i = 0; i < 1; a[i] = a[i + 1], i++) ; }"
+-- a padding byte, a union, a bit-field, a volatile member or object, a
+-- flexible array member's structure (no complete object), more than 4096 bytes
+#guard ids? "struct s { char c; int a; } x, y; void f(void) { x = y; }" == some ["slice.type"]
+#guard ids? "union u { int a; char c; } x, y; void f(void) { x = y; }" == some ["slice.type"]
+#guard ids? "struct s { int a : 3; int b; } x, y; void f(void) { x = y; }" == some ["slice.type"]
+#guard (ids? "struct s { volatile int a; } x, y; void f(void) { x = y; }").map (·.contains "slice.type") == some true
+#guard ids? "struct s { int a; } x; volatile struct s y; void f(void) { x = y; }" == some ["slice.type", "slice.type"]
+#guard ids? "struct s { int a; } y; volatile struct s x; void f(void) { x = y; }" == some ["slice.type", "slice.type"]
+#guard ids? "struct s { char c[4097]; } x, y; void f(void) { x = y; }" == some ["slice.type"]
+-- its value used, or a right operand that is no designator
+#guard ids? "struct s { int a; } x, y; int f(void) { return (x = y).a; }" == some ["slice.expr"]
+#guard ids? "struct s { int a; } x, y, z; void f(void) { x = y = z; }" == some ["slice.type"]
+#guard ids? "struct s { int a; } x, y, z; void f(int c) { x = c ? y : z; }" == some ["slice.type"]
+#guard ids? "struct s { int a; } x, y; void f(void) { x = (x, y); }" == some ["slice.type"]
 #guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type", "slice.abi"]
 #guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice.expr"]
 #guard ids? "struct s { int n; int a[]; } g;" == some ["slice.type"]
@@ -1152,5 +1172,17 @@ theorem d72_call_order :
 -- with the structure (`compShallowOk`).
 #guard (ids? "struct S { int tag; int data[]; } s; int f(int flag) { int *q = *(flag ? &s.data : &s.data); return q != 0; }").map
   (·.contains "slice.type") == some true
+
+-- `Slice.copyTyOk`'s fuel (the bound of structures within structures):
+-- a structure met with no fuel left is refused, so running out admits
+-- nothing. A structure that holds itself (a cyclic table, which the
+-- frontend never builds) exhausts `copyOk`'s bound, `cs.size + 1`, and is
+-- refused; an acyclic nesting is admitted within it.
+def sSelf : Composite := comp #[{ name := some "s", type := compTy 0, offset := 0, align := 4 }] 4 4
+#guard Slice.copyTyOk #[sSelf] (#[sSelf].size + 1) (.composite 0) = false
+#guard Slice.copyTyOk #[sAB] 0 (.composite 0) = false
+#guard Slice.copyTyOk #[sAB] 1 (.composite 0) = true
+#guard Slice.copyTyOk #[sAB, sOut] 1 (.composite 1) = false
+#guard Slice.copyTyOk #[sAB, sOut] (#[sAB, sOut].size + 1) (.composite 1) = true
 
 end VerifiedCC.StructsTests

@@ -631,21 +631,24 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
   | .assign l r, fl =>
     match l.ty.ty with
-    | .composite _ =>
+    | .composite k =>
       match r with
-      | .mk (.conv .lvalue e _ _) _ _ _ => do
+      | .mk (.conv .lvalue e _ _) _ _ _ =>
         -- A structure assignment (`Red.loadAgg` of `e`, then
         -- `Red.assignAgg`): the two addresses, then a `copy` of the
-        -- structure's bytes, which have no padding (`Slice.copyOk`), so
-        -- the store keeps them as they are (`PadStore`). No value: the
-        -- slice admits it only where its value is discarded.
-        let a ← lvalue X l fl
-        let b ← lvalue X e fl
-        match C.objSize X.T X.P.composites l.ty.ty with
-        | some n =>
-          emitI (.copy a b n)
-          pure none
-        | none => fail "a structure assignment of unknown size"
+        -- structure's bytes. The structure has no padding (`Slice.copyOk`,
+        -- which the intake checks too), so the store keeps them as they
+        -- are (`PadStore`). No value: the slice admits it only where its
+        -- value is discarded.
+        if Frontend.Slice.copyOk X.P.composites k then do
+          let a ← lvalue X l fl
+          let b ← lvalue X e fl
+          match C.objSize X.T X.P.composites l.ty.ty with
+          | some n =>
+            emitI (.copy a b n)
+            pure none
+          | none => fail "a structure assignment of unknown size"
+        else fail "a structure assignment of a structure the slice does not copy"
       | _ => fail "a structure assignment from a value that is not an lvalue"
     | _ => do
       let a ← lvalue X l fl

@@ -532,6 +532,10 @@ theorem node_conv {cf fe : Bool} {Y : Typed.Ctx} {k e ty} (hk : k = .intPromotio
   rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [Typed.node']
 
 
+/-- An array is larger than its list (the measure of `lowR_ok`). -/
+theorem sizeOf_array {α : Type} [SizeOf α] (a : Array α) : sizeOf a = 1 + sizeOf a.toList := by
+  cases a; simp
+
 section exprs
 variable {N : Nat} {X : ECtx} (hN : ∀ x s, X.slotOf x = some s → s < N) {Y : Typed.Ctx}
 include hN
@@ -642,10 +646,25 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
   | _, _, _, _, _, .addrOf hl, ht => by
     have := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
     simp_all
-  | _, _, _, _, _, .assign hl _ hr _, ht => by
-    have h1 := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
-    have h2 := lowR_ok hr (by simp_all [Typed.expr, Typed.node'])
+  | _, _, _, _, _, .assign hl hs hr _, ht => by
+    obtain ⟨h₁, -, h₂, -⟩ := node'_assignScalar ht (styOf?_noComp hs)
+    have h1 := lowL_ok hl h₁
+    have h2 := lowR_ok hr h₂
     simp_all
+  | _, _, _, _, _, .assignAgg (a := a) (b := b) hrv hk hl he _, ht => by
+    subst hrv
+    obtain ⟨h₁, h₂, -⟩ := node'_assignAgg ht hk
+    have k₁ := lowL_ok hl h₁
+    have k₂ := lowL_ok he h₂
+    have hi : ∀ n, IOk N (.copy a b n) := fun n => by
+      refine ⟨rfl, fun s hs => ?_, by simp [instrFltFree, k₁.2.2, k₂.2.2]⟩
+      simp only [instrSlots, List.mem_append] at hs
+      rcases hs with hs | hs
+      · exact k₁.2.1 s hs
+      · exact k₂.2.1 s hs
+    refine ⟨?_, by simp [ROk]⟩
+    simp only [codeOk_append, codeOk_cons, codeOk_nil, every_instr, List.append_nil]
+    exact ⟨⟨k₁.1, k₂.1⟩, hi _, trivial⟩
   | _, _, _, _, _, .compound hl hr _ _ _ _ ha, ht => by
     have h1 := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
     have h2 := lowR_ok hr (by simp_all [Typed.expr, Typed.node'])
@@ -706,6 +725,9 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
     have := lowArgs_ok ha _ ht.1.2
     have hsf := sigOf?_fltFree hs
     simp_all
+termination_by e _ _ _ _ _ _ => sizeOf e
+decreasing_by all_goals first | decreasing_tactic | (simp_wf; simp only [sizeOf_array]; omega)
+
 
 theorem lowL_ok : ∀ {e n code p n'}, LowL X e n code p n' → Typed.lvalue Y e = true → CodeOk N code ∧ SlotsLt N p
   | _, _, _, _, _, .local hs, _ => by simpa using hN _ _ hs
@@ -717,6 +739,8 @@ theorem lowL_ok : ∀ {e n code p n'}, LowL X e n code p n' → Typed.lvalue Y e
   | _, _, _, _, _, .member h _, ht => by
     have := lowL_ok h (by simp_all [Typed.lvalue])
     simp_all [constOf]
+termination_by e _ _ _ _ _ _ => sizeOf e
+
 
 theorem lowArgs_ok : ∀ {es n code vs n'}, LowArgs X es n code vs n' → ∀ qs, Typed.argList Y es qs = true →
     CodeOk N code ∧ ∀ v ∈ vs, SlotsLt N v.2
@@ -727,6 +751,7 @@ theorem lowArgs_ok : ∀ {es n code vs n'}, LowArgs X es n code vs n' → ∀ qs
     have h1 := lowR_ok h ht.1.1.1
     have h2 := lowArgs_ok hs qs ht.2
     simp_all
+termination_by es _ _ _ _ _ _ _ => sizeOf es
 end
 
 end exprs
