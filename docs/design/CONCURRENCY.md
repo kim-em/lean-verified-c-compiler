@@ -4423,7 +4423,7 @@ initial bytes on the target, in place of `ImageMem`'s
 thread-local's initial pointer to or just past a foreign private object is an
 integer of no provenance, as `ImageStart` makes a foreign data pointer,
 here and at every `spawn`, and an execution in which a unit's use of one has another outcome
-than C17 gives the original pointer (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it, or, once the block it normalises to has died, an equality or null test; docs/C-SEMANTICS.md, `c17-154`) is outside the C17 guarantee by a premise of `docs/TRUST.md`: the statements still relate it, with the source `wrong` there), **the checked TLS template's
+than C17 gives the original pointer (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it, or, once the block it normalises to has died, an equality or null test; docs/C-SEMANTICS.md, `c17-154`) is outside the C17 guarantee by a premise of `docs/TRUST.md`; the refinement and no-stuck statements keep their meaning for the source model there, in which such a use is `wrong` or has another result, and the safe corollary still asks the source to be safe), **the checked TLS template's
 symbol-to-offset map** (`L.tlsTemplate`, kept in the state for every
 later `spawn`, 2.3), no histories (every location starts with its
 implicit initial entry, 3.2), empty race records and channels, and the
@@ -4752,7 +4752,13 @@ machines bind a child's TLS objects to one link-specific layout, and
 to PR C6, among them one that checks a foreign thread-local pointer's
 exact relocated address at a nonzero PIE bias, derived independently
 of the template under test, on both machines, at startup and in a
-child spawned after the parent overwrote its own instance.
+child spawned after the parent overwrote its own instance, and the
+regressions `docs/TRUST.md`'s premise on a foreign thread-local's
+initial pointer to or just past a foreign private object lists, among
+them, at startup and at a `spawn`, one that saves the pointer while an
+exposed neighbour that begins at its address lives and tests the saved
+copy against null after the neighbour has died
+(docs/C-SEMANTICS.md, `c17-154`).
 
 `E` is the thread-aware environment specification of 2.5. The
 sequential statements' `C.EnvSpec` lifts to it (`C.EnvSpec.toConc`,

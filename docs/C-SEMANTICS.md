@@ -12059,7 +12059,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
 | [Pointers through bytes](#c17-144) (a read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: a non-volatile character read gives `undef` here (`Mem.Load`), where C17 gives an unspecified byte; a wider scalar read of such a copy that decodes through `Decode.indet`, such as an `unsigned`, gives `mixed` here, where C17 gives an unspecified value; a use that needs either is undefined here; a volatile read, a plain lvalue conversion, goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)` |
-| [Foreign startup pointers](#c17-154) (a use that needs a live pointer, such as an equality comparison, a test against null or for truth, a conversion to an integer or passing or returning it, or a read of a byte copied from its representation, of a foreign startup pointer to or just past a foreign private object, once the block that a unit's load rebuilt it into, as normalised at the use, has died) | 6.2.4p2, 6.5.9p6, 6.2.6.1p4 | blocking: [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818) (`SemTestsRebuiltNull.rebuilt_null_after_death_stuck`); intake cannot see it (the pointer is in foreign bytes); outside the theorems by TRUST's premises for foreign startup pointers |
+| [Foreign startup pointers](#c17-154) (a use that needs a live pointer, such as an equality comparison, a test against null or for truth, a conversion to an integer or passing or returning it, or a read of a copied byte that still holds a fragment of it, of a foreign startup pointer to or just past a foreign private object, once the block that a unit's load rebuilt it into, as normalised at the use, has died) | 6.2.4p2, 6.5.9p6, 6.2.6.1p4 | blocking: [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818) (`SemTestsRebuiltNull.rebuilt_null_after_death_stuck`); intake cannot see it (the pointer is in foreign bytes); outside the theorems by TRUST's premises for foreign startup pointers |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 | [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
 
@@ -12246,13 +12246,19 @@ justified*):
    provenance), one block (a neighbour's, or the object's own where
    restriction 8 lets an announcement before the load give it one), or
    an ambiguity between a block that ends at the address and one that
-   begins there. Once the block the rebuilt value normalises to at a use
-   (`Mem.norm`: an ambiguity's recorded choice, else its live
-   candidate, else the lower one) has died, every use whose rule needs
-   the pointer live (`Mem.LivePtr`) has no normal reduction, so the
-   source goes `wrong` (`RedUB.placed`, `Step.exprUBSome`), where C17
-   defines the use of the original pointer, whose object still lives.
-   For example: an equality comparison, a test against null included
+   begins there. `Mem.norm` resolves the value at each use: an
+   ambiguity's recorded choice; with no choice, the ambiguity itself
+   while both candidates live (a use can then pick either), the live
+   one when only one does, and the lower one, dead, when neither does;
+   a single block as it is. Once the block the value normalises to has
+   died, every use whose rule needs the pointer live (`Mem.LivePtr`)
+   has no normal step, and the source goes `wrong` by that operation's
+   undefinedness rule (`RedUB.placed` with `Step.exprUBSome` for an
+   expression, `Step.condUB` for a condition, `Step.volUB`,
+   `Step.atomicUB`, the call rules, `Step.retIndetUB` for a return),
+   where C17 defines the use of the original pointer, whose object still
+   lives, and the use is otherwise defined (a conversion's result
+   representable, say). For example: an equality comparison, a test against null included
    (`Mem.PtrEq`; 6.5.9p6); a truth test (`if (q)`, `!q`, `(_Bool)q`, a
    loop condition, `&&`, `||`, `?:`; `Mem.ptrTruth` through `truth`;
    6.3.1.2p1, 6.8.4.1p2, 6.5.3.3p5); a conversion to an integer
@@ -12260,16 +12266,22 @@ justified*):
    `ToAbi.ptr` at the boundary; 6.5.2.2p4, 6.8.6.4p3); a volatile load
    or store of a pointer object holding it (`VolAbi.ptr`); and a
    compare-exchange whose compared value it is (`AtomicSame.ptr`;
-   7.17.7.4p2). A byte of its representation copied while that block
-   lived reads as indeterminate afterwards (`Mem.intByte`, as for
-   `c17-143` and `c17-144`), where C17 keeps the byte's value. A
+   7.17.7.4p3). A byte copied from its representation that still holds
+   a fragment of the rebuilt pointer (an abstract-byte copy,
+   `__builtin_memcpy`) reads as indeterminate once that block has died
+   (`Mem.intByte`, as for `c17-143` and `c17-144`), where C17 keeps the
+   byte's value; a byte already read as an integer (a character load
+   while the block lived) keeps it. A
    non-volatile copy of the whole pointer keeps it
-   (`Mem.Decode.ptrWhole`). Intake cannot see the case: the pointer is
-   in a foreign component's bytes, and the unit's own operations are
-   ordinary ones. TRUST's premises for foreign startup pointers exclude
+   (`Mem.Decode.ptrWhole`). Intake cannot see the case: it sees neither
+   the foreign initialiser nor the rebuilt provenance, and the unit's
+   operations are ordinary ones (a unit's load of a foreign data pointer
+   is admitted; a unit's `_Thread_local` declaration is refused today,
+   `slice.global`, until the concurrency profile admits it). TRUST's premises for foreign startup pointers exclude
    such executions from the guarantee. Pinned by
-   `SemTestsRebuiltNull.rebuilt_null_after_death_stuck` and
-   `SemTestsRebuiltNull.saved_reload_dead`.
+   `SemTestsRebuiltNull.rebuilt_null_after_death_stuck`,
+   `SemTestsRebuiltNull.saved_reload_dead` and
+   `SemTestsRebuiltNull.saved_ne_null_no_red`.
 8. **Foreign storage that an announcement cannot describe** (restricting
    the guarantee; PR 21's third review; see *External contracts*,
    *Foreign static storage exposed through a call*). A foreign function

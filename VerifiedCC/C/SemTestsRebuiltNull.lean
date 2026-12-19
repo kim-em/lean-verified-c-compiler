@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.C.Mem
+import VerifiedCCSpec.C.Expr
 
 /-!
 # A rebuilt pointer's test against null after its block dies (issue #805)
@@ -109,18 +109,44 @@ theorem fresh_ne_null_dead : (nm false).PtrEq (.addr (BitVec.ofNat 64 0x2000)) (
     (a₁ := 0x2000) (a₂ := 0) trivial trivial (fun b o₁ o₂ h => by cases h.1) rfl rfl
   simpa using h
 
-/-- The saved copy: the loaded pointer stored whole (its eight
-fragments, as `Mem.encode` writes a pointer) and reloaded after `n` has
-died is still `n`'s start (`Mem.Decode.ptrWhole`), the value whose
-comparison with null `rebuilt_null_after_death_stuck` shows has no
-outcome. -/
-theorem saved_reload_dead :
-    Mem.Decode (nm false) .ptr ((List.range 8).map fun i => (.frag (.blk 0 0) i : AByte)) (nm false) (.ptr (.blk 0 0)) :=
+/-- The memory after the load (`load_live_into_neighbour`), and then after
+`n` dies (`Mem.free`). -/
+def mLoaded : Mem := (nm true).bumpAmb
+def mDead : Mem := mLoaded.free 0 (nBlk true)
+
+/-- The saved copy's bytes, as a typed store writes the loaded pointer
+(`Mem.encode`): its eight fragments. -/
+def savedBytes : List AByte := (List.range 8).map fun i => (.frag (.blk 0 0) i : AByte)
+
+theorem encode_saved : Mem.encode .ptr (.ptr (.blk 0 0)) = some savedBytes := rfl
+
+theorem n_dead : ¬ Mem.LivePtr mDead (.blk 0 0) := by
+  simp [Mem.LivePtr, Mem.isAlive, mDead, mLoaded, Mem.free, Mem.update, Mem.bumpAmb, nBlk]
+
+/-- **The saved copy**: reloaded after `n` has died, the stored bytes
+are still `n`'s start (`Mem.Decode.ptrWhole`). -/
+theorem saved_reload_dead : Mem.Decode mDead .ptr savedBytes mDead (.ptr (.blk 0 0)) :=
   .ptrWhole (by decide)
 
-theorem saved_null_dead_stuck (r : Bool) :
-    (∃ v, Mem.Decode (nm false) .ptr ((List.range 8).map fun i => (.frag (.blk 0 0) i : AByte)) (nm false) v ∧
-      ∀ p, v = .ptr p → ¬ (nm false).PtrEq ((nm false).norm p) (.addr 0) r) :=
-  ⟨_, saved_reload_dead, fun p h => by cases h; exact rebuilt_null_after_death_stuck r⟩
+/-- Its comparison with null has no `Mem.PtrEq` outcome. -/
+theorem saved_null_dead_stuck (r : Bool) : ¬ mDead.PtrEq (mDead.norm (.blk 0 0)) (mDead.norm (.addr 0)) r := by
+  intro h
+  cases h with
+  | known hp => exact n_dead hp
+  | unknownNe hp => exact n_dead hp
+  | unknownMay hp => exact n_dead hp
+
+/-- **The expression `saved != 0` has no normal reduction** there: no
+`Red` rule takes the comparison of the reloaded pointer with null. -/
+theorem saved_ne_null_no_red (X : Ctx) {a b fe ty} {f₁ f₂ : Footprint} :
+    ¬ ∃ r' m', Red X (.op (.cmp .ne .pointer a b fe) ty [.val (.ptr (.blk 0 0)) f₁, .val (.ptr (.addr 0)) f₂])
+      mDead r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h <;> first
+    | exact saved_null_dead_stuck _ (by assumption)
+    | (rename_i ho _ _; rcases ho with h | h | h | h <;> cases h)
+    | (rename_i i _ _ _ h; rcases i with _ | _ | i <;> simp at h)
+    | (rename_i hn _ _ _; cases hn)
+    | (rename_i h; simp [vmStride] at h)
 
 end VerifiedCC.C.SemTestsRebuiltNull
