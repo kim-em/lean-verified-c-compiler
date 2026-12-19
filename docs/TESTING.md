@@ -852,17 +852,19 @@ compiled by the compiler under test, calls `callee.c`'s variadic `vmix`
 first argument names and folds them into one value, with none to five
 trailing arguments of the integer types and pointers (`char`, `short`
 and `_Bool` among them, promoted to `int`, and a null pointer); each
-call goes through `al.S`'s `vmix_al`, which records `%al`, and a last
-call of the `void` `vput` (through `vput_al`, which records `%al` too) stores the same fold in a global. The caller
-checks each value (the fold is a polynomial in unsigned arithmetic, so a
-wrong register or wrong bits almost surely change it; a pointer is
-observed by its target, or by whether it is null) and that `%al` is at most 8 (psABI 3.5.7; `vmix_al_seen` starts
-at `0xff`, and `vput_al` has its own slot, so a call that reaches the
-other shim fails), exiting with the
-failing call's number `n` for a wrong value and `100 + n` for a `%al`
-above 8. That the frontend promotes a narrow argument is
-not observable there (the emitter extends narrow arguments anyway).
-`abi.py varargs` builds and runs it with the harness's compiler command
+call goes through `al.S`'s `vmix_al`, which records `%al` and counts its
+entries; a call of the `void` `vput` (through `vput_al`, with its own
+slot and count) stores the same fold in a global; and a last call of
+`vmix2` passes an `int` to a named `short` before the format. The caller
+checks each value (the fold is a polynomial in unsigned arithmetic, so
+a wrong register or wrong bits almost surely change it; a pointer is
+observed by its target, or by whether it is null), that `%al` is at
+most 8 (psABI 3.5.7), and that each call entered its own shim once and
+the other not at all, exiting for the failing call `n` with `n` for a
+wrong value, `100 + n` for a `%al` above 8 and `200 + n` for a call
+that missed its shim. That the frontend promotes a narrow trailing
+argument is not observable there (the emitter extends narrow arguments
+anyway). `abi.py varargs` builds and runs it with the harness's compiler command
 line and code model, and tells a build failure or a crash (exit 2) from
 a mismatch (exit 1); with `--link-cc` the objects are linked by that
 command. The quick mode runs it with gcc -O0 (the reference), with the

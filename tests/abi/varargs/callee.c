@@ -8,12 +8,14 @@
    pointer to int, 1 if null and 0 otherwise), and folds them into one
    value (a polynomial in unsigned arithmetic); vput stores the same
    fold of its arguments in vput_seen, for a call of a void function.
-   vmix_al and vput_al (al.S) record the %al the callee is entered with
-   first. */
+   vmix_al and vput_al (al.S) count their entries and record the %al
+   the callee is entered with first. vmix2 takes a named short first. */
 #include <stdarg.h>
 
 unsigned char vmix_al_seen;
 unsigned char vput_al_seen;
+unsigned vmix_al_entries;
+unsigned vput_al_entries;
 unsigned long vput_seen;
 
 static unsigned long vfold(const char *kinds, va_list ap) {
@@ -47,4 +49,13 @@ void vput(const char *kinds, ...) {
   va_start(ap, kinds);
   vput_seen = vfold(kinds, ap);
   va_end(ap);
+}
+
+/* A named short before the format: its value, then vfold's. */
+unsigned long vmix2(short h, const char *kinds, ...) {
+  va_list ap;
+  va_start(ap, kinds);
+  unsigned long acc = (unsigned long)h * 1000003UL + vfold(kinds, ap);
+  va_end(ap);
+  return acc;
 }

@@ -1417,10 +1417,13 @@ without a rule the varargs builtins, `__builtin_va_arg_pack` and
 `__builtin_alloca` declared exactly as `allocaDecl` (`IsAlloca`;
 `Red.allocaUnfold`, `Step.alloca`)
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
-*Complex types*). The intake still refuses all of these (`Frontend/Slice`:
-`slice.builtin` for the object sizes and the overflow predicates,
-`slice.expr` for `fabs` and `sqrt`), so no compiled program reaches the
-new rules yet. Semantics tests:
+*Complex types*). The intake still refuses these builtin nodes
+(`Frontend/Slice`: `slice.builtin` for the object sizes and the overflow
+predicates, `slice.expr` for `fabs` and `sqrt`), so no compiled program
+reaches their rules yet. A checking function itself
+(`__builtin___printf_chk`, which the frontend makes a call of the
+external `__printf_chk`) is an ordinary external call, in the slice
+since the varargs calls slice when its arguments are (issue #687). Semantics tests:
 `VerifiedCC/C/SemTestsBuiltins2.lean`.
 
 **`__builtin_object_size(p, type)` and `__builtin_dynamic_object_size(p,
@@ -5609,7 +5612,7 @@ A call node whose operands are all evaluated is either:
   `int f(int (*)[]) { ... }` declared as `int f(int (*)[2]);` may be
   called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`).
   Since every declaration is checked against `t` with or without a
-  contract, a call whose lowered signature disagrees with a prototyped
+  contract, a prototyped call (the lowering's domain) whose lowered signature disagrees with a prototyped
   declaration's (differs from it for a non-variadic declaration; for a
   variadic one, does not start with its parameters or has another
   result, while `int v(int, ...); v(1, 2)` agrees; an indirect call

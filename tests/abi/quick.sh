@@ -266,9 +266,11 @@ else
   if [ "$rc" -eq 0 ]; then pass "varargs calls: $cut caller of a GCC variadic callee using va_arg"
   else fail "varargs calls: $cut (exit $rc): $(head -3 "$vo/cut.out")"; fi
 fi
-# lean-cc's checked link of its caller with the GCC objects (the image
-# check resolving vmix_al, vput_al, vmix and vput to the objects' own
-# .text), whatever the compiler under test.
+# lean-cc's checked link of its caller with the GCC objects, whatever the
+# compiler under test: the image check validates the compiled caller's
+# call targets (vmix_al, vput_al, vmix2 in the objects' own .text); the
+# shims' jumps into vmix and vput are foreign code, which the executable
+# test's values check.
 lc="$root/.lake/build/bin/lean-cc"
 if [ ! -x "$lc" ]; then skip "varargs calls: lean-cc's checked link (no lean-cc built)"
 elif [ "$lrc" -eq 3 ] || [ "$lrc" -eq 4 ]; then skip "varargs calls: lean-cc's checked link (lean-cc does not compile C yet, probe status $lrc)"

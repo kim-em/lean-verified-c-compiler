@@ -515,7 +515,8 @@ Notes:
   open for PR C. One option is the pending-call data on events that §8
   needs; another is a canonical violation for changes beyond it. Until
   the compiler emits stack arguments (`Bounds`: at most 6 INTEGER
-  arguments, through PR D), `stackSize = 0` and today's protection is
+  parameters; for a variadic call, at most 6 INTEGER arguments in all,
+  `Slice.checkVaArgs` and `Typed.callArity`, since PR D), `stackSize = 0` and today's protection is
   exact.
 - Stack arguments are covered as soon as the classifier places one on the
   stack. More than 6 INTEGER or 8 SSE arguments stop being a boundary

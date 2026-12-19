@@ -410,8 +410,9 @@ def cmd_varargs(a):
     harness's non-PIE code model), linked by gcc with callee.c (gcc -O0, its
     variadic vmix reading the trailing arguments with va_arg) and al.S
     (-no-pie), and run. Exit 0 if every check passes; 1 if the program ran
-    and reported a mismatch (the caller's status names the failing call: 1
-    to 8 a wrong value, 101 to 108 a %al above 8); 2 if a part does not
+    and reported a mismatch (the caller's status names the failing call n: n (1 to 9)
+    a wrong value, 100 + n a %al above 8, 200 + n a call that missed its
+    shim or entered the other); 2 if a part does not
     build or link, or the program did not run to completion (a crash, a
     timeout or another status), which is never taken for a mismatch. With
     --link-cc, the objects are linked by that command instead (split as a
@@ -444,12 +445,16 @@ def cmd_varargs(a):
         if st == 0:
             print("varargs abi ok")
             return 0
-        if isinstance(st, int) and 1 <= st <= 8:
-            got = "vput_seen, the void vput's record," if st == 8 else "vmix's value"
+        if isinstance(st, int) and 1 <= st <= 9:
+            got = {8: "vput_seen, the void vput's record,", 9: "vmix2's value (a named short)"}.get(st, "vmix's value")
             print(f"FAIL varargs: call {st} of caller.c: {got} differs from its fold")
             return 1
         if isinstance(st, int) and 101 <= st <= 108:
             print(f"FAIL varargs: call {st - 100} of caller.c: %al above 8 (psABI 3.5.7)")
+            return 1
+        if isinstance(st, int) and 201 <= st <= 208:
+            print(f"FAIL varargs: call {st - 200} of caller.c: did not enter its own shim exactly once, "
+                  "or entered the other one")
             return 1
         print(f"abi: varargs: the test did not run to completion (status {st})", file=sys.stderr)
         return 2

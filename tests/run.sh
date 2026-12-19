@@ -2515,22 +2515,25 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
-    trc=0
+    why=""
     for w in gcc lean; do
       : > "$o/$w-trace.txt"
-      VCC_LIBC_TRACE="$o/$w-trace.txt" "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" || trc=1
-      cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || trc=1
+      VCC_LIBC_TRACE="$o/$w-trace.txt" "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" \
+        || why="$why; the traced $w program failed"
+      cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || why="$why; the traced $w program's stdout is not $n.stdout"
     done
-    cmp -s "$o/gcc-traced.stderr" "$o/lean-traced.stderr" || trc=1
-    cmp -s "$o/gcc-traced.stderr" "$o/exp.stderr" || trc=1
+    cmp -s "$o/gcc-traced.stderr" "$o/lean-traced.stderr" || why="$why; the traced programs' stderr differ"
+    cmp -s "$o/gcc-traced.stderr" "$o/exp.stderr" || why="$why; the traced gcc program's stderr is not the untraced one's"
     for c in $(printf '%s\n' $calls | sort -u); do
       want=$(printf '%s\n' $calls | grep -cx "$c")
       got=$(grep -c "^$c " "$o/gcc-trace.txt")
-      [ "$got" -ge "$want" ] || trc=1
+      [ "$got" -ge "$want" ] || why="$why; gcc's trace has $got of the $want $c calls the calls: line names"
     done
-    if [ "$trc" -eq 0 ] && cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt"; then
+    cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt" \
+      || why="$why; library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"
+    if [ -z "$why" ]; then
       pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(wc -l < "$o/gcc-trace.txt") calls, in order, with their sizes)"
-    else fail "accept-libc $n: library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"; fi
+    else fail "accept-libc $n: traced runs${why#;}"; fi
   else fail "accept-libc $n: the traced links"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
     && check_run_err "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's (stdout, stderr, exit)" "$o/dyn" "$o" \
@@ -2540,7 +2543,7 @@ done
 # ImageCheck.protosOf): the replay of printf.c's checked link, from the
 # source (--c-unit) or from the image's own unit records, derives
 # printf:1 whatever its calls pass, accepts it, fprintf:2 and snprintf:3
-# explicitly, and refuses printf:2.
+# explicitly, and refuses printf:2, fprintf:1 and snprintf:2.
 o="$out/accept-libc-printf"; f="$root/tests/intake/accept-libc/printf.c"
 if [ -x "$o/dyn" ]; then
   "$cc" --check-image="$o/dyn" --c-unit="$f" 2>"$o/replay.err" \
@@ -2556,6 +2559,14 @@ if [ -x "$o/dyn" ]; then
     || { grep -q "foreign function printf is declared with 2 arguments (--foreign), but our units' prototype has 1" "$o/replay2.err" \
          && pass "accept-libc printf: the replay refuses printf:2" \
          || fail "accept-libc printf: --foreign=printf:2: $(head -3 "$o/replay2.err")"; }
+  for t in fprintf:1:2 snprintf:2:3; do
+    fn=${t%%:*}; r=${t#*:}; bad=${r%%:*}; good=${r#*:}
+    "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign="$fn:$bad" 2>"$o/replay-$fn.err" \
+      && fail "accept-libc printf: --foreign=$fn:$bad must be refused (the prototype has $good)" \
+      || { grep -q "foreign function $fn is declared with $bad arguments (--foreign), but our units' prototype has $good" "$o/replay-$fn.err" \
+           && pass "accept-libc printf: the replay refuses $fn:$bad ($good fixed parameters)" \
+           || fail "accept-libc printf: --foreign=$fn:$bad: $(head -3 "$o/replay-$fn.err")"; }
+  done
   "$cc" --check-image="$o/dyn" --foreign=printf:2 2>"$o/replay3.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused from the image's records too" \
     || { grep -q "foreign function printf is declared with 2 arguments (--foreign), but our units' prototype has 1" "$o/replay3.err" \
