@@ -2057,7 +2057,8 @@ try:
     # files (the committed lean-cc results are checked at the end).
     benchfiles = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "gcc-*.json")))
     leanfiles = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "lean-cc-*.json")))
-    blive = gen.load_bench(benchfiles + leanfiles)
+    clangfiles = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "clang-*.json")))
+    blive = gen.load_bench(benchfiles + clangfiles + leanfiles)
     with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
         g1_ = json.load(f)
     with open(os.path.join(ROOT, "bench", "results", "lean-cc-O1.json")) as f:
@@ -2065,25 +2066,27 @@ try:
     def num_(x):
         return isinstance(x, (int, float)) and not isinstance(x, bool)
     lv_ = {}
-    for lv in ("-O0", "-O1", "-O2", "-O3"):
-        with open(os.path.join(ROOT, "bench", "results", f"gcc-{lv[1:]}.json")) as f:
-            lv_[lv] = json.load(f)
+    for comp in ("gcc", "clang"):
+        for lv in ("-O0", "-O1", "-O2", "-O3"):
+            with open(os.path.join(ROOT, "bench", "results", f"{comp}-{lv[1:]}.json")) as f:
+                lv_[comp, lv] = json.load(f)
     with open(os.path.join(ROOT, "bench", "results", "gcc-Os-size.json")) as f:
         os_ = json.load(f)
-    want_ = {(n, lv): l1_["workloads"][n]["runtime"]["median"] / lv_[lv]["workloads"][n]["runtime"]["median"]
-             for n in ("fib", "hanoi") for lv in lv_}
+    want_ = {(n, k): l1_["workloads"][n]["runtime"]["median"] / lv_[k]["workloads"][n]["runtime"]["median"]
+             for n in ("fib", "hanoi") for k in lv_}
     wants_ = {(n, b): l1_["workloads"][n]["size"]["exe"]["load_memsz"] / f_["workloads"][n]["size"]["exe"]["load_memsz"]
               for n in ("fib", "hanoi") for b, f_ in (("-O1", g1_), ("-Os", os_))}
-    got_ = {k: gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", k[1]), k[0], True) for k in want_}
+    got_ = {k: gen.bench_ratio(blive, ("lean-cc", "-O1"), k[1], k[0], True) for k in want_}
     gots_ = {k: gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", k[1]), k[0], False) for k in wants_}
-    with_ratio_ = {w["name"] for w in br.WORKLOADS for lv in ("-O0", "-O1", "-O2", "-O3")
-                   if gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", lv), w["name"], True) is not None}
+    with_ratio_ = {w["name"] for w in br.WORKLOADS for k in lv_
+                   if gen.bench_ratio(blive, ("lean-cc", "-O1"), k, w["name"], True) is not None}
     bad_ = ([k for k in want_ if not num_(got_[k]) or abs(got_[k] - want_[k]) > 1e-9]
             + [k for k in wants_ if not num_(gots_[k]) or abs(gots_[k] - wants_[k]) > 1e-9])
-    check("bench/results: the committed lean-cc -O1 and gcc results give the classics' runtime ratios against "
-          "gcc -O0 to -O3 and size ratios against -O1 and -Os, each the quotient of the files' values, and no "
-          f"other workload a runtime ratio (wrong or missing: {bad_}; with ratios: {sorted(with_ratio_)})",
-          bool(leanfiles) and not bad_ and with_ratio_ == {"fib", "hanoi"})
+    check("bench/results: the committed lean-cc -O1, gcc and clang results give the classics' runtime ratios "
+          "against gcc and clang -O0 to -O3 and size ratios against gcc -O1 and -Os, each the quotient of the "
+          f"files' values, and no other workload a runtime ratio (wrong or missing: {bad_}; with ratios: "
+          f"{sorted(with_ratio_)})",
+          bool(leanfiles) and len(clangfiles) == 4 and not bad_ and with_ratio_ == {"fib", "hanoi"})
     outdir = os.path.join(work, "site")
     rc = gen.main(["--results", rpath, "--out", outdir, "--bench"] + benchfiles)
     check("generate: exits 0", rc == 0)
@@ -2119,7 +2122,7 @@ try:
     check("generate: static files copied",
           all(os.path.isfile(os.path.join(outdir, "static", f)) for f in gen.STATIC)
           and os.path.isfile(os.path.join(outdir, ".nojekyll")))
-    check("generate: clang columns explained when clang is missing", "clang: not available" in text["index.html"])
+    check("generate: clang columns explained when clang is missing", "clang: unavailable during collection" in text["index.html"])
     check("generate: the varargs unblocker is listed with its plan link",
           'id="u-varargs-calls"' in text["index.html"] and "PLAN.md#milestones" in text["index.html"])
     check("generate: an unmapped frontend code goes to the frontend unblocker", 'id="u-frontend"' in text["index.html"])

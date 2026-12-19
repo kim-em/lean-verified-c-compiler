@@ -335,6 +335,7 @@ theorem instr_ok {c : SCtx} {i : Mx.Instr}
       exact ha f h.1 h.2
     · exact hs f (by simp [instrSyms])
   | callInd f args ret => exact callIndSeq_ok (c := c.toFCtx) _ _ _
+  | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest => exact ICode_nil
 
 theorem jumpTo_ok {l : String} (hl : R l) : ICode R (jumpTo l) := by
   simp only [jumpTo, ICode_cons, ICode_nil, and_true]

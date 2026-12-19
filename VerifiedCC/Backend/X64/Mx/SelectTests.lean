@@ -43,8 +43,11 @@ function.
   every operator and every comparison, against tables written out in
   the tests); `cmp_const_left_wide` (a constant above 32 bits);
   `swap_two_literals` (only the right literal moved); `nested_swaps` (a swap tile under a swap tile: order,
-  scratch registers and the next index); `optU` (`#guard`s): the pipeline's `select` itself picks
-  the `lea`, the swapped `add` and the mirrored `setcc`;
+  scratch registers and the next index); `optU` (`#guard`s): the pipeline's selection at `-O1`
+  (`selectFor`, which is `select` at every nonzero level) picks the `lea`,
+  the swapped `add` and the mirrored `setcc`; at `-O0` its code is the
+  baseline's (`selectWith []`) and has no indexed `lea`, and `rulesFor`
+  is empty (`rfl`) there and `Rules.opt` at every other level (proved);
 * `all_select_ok` (a `#guard`): a function using every instruction and every
   expression former selects to a unit `Mx.Unit.check` accepts;
 * `call_args_signedness`: call arguments carry their widths and
@@ -423,7 +426,7 @@ def cmpSwapOk (w : Bits) (s : Bool) (op : Cmp) : Bool :=
 theorem cmp_const_left_all : Rules.ints.all (fun p => Rules.Cmp.all.all (cmpSwapOk p.1 p.2)) = true := by
   decide +kernel
 
-/-- Through the pipeline's `select` (not `selectWith Rules.opt`): a
+/-- Through the pipeline's selection (`selectFor`, not `selectWith Rules.opt`): a
 function with a `ptrAdd` at scale 8, `5 + a` and `5 < a`. -/
 def optB : Cfg.Block :=
   { params := [],
@@ -441,11 +444,39 @@ def optF : Cfg.Func :=
 
 def optU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [optF] }
 
-def optCode : List Mx.Instr := (select optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)
+/-- The options of a unit compiled at `lvl` (`Opts.optLevel`). -/
+def optsAt (lvl : Compile.OptLevel) : Compile.Opts :=
+  { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := lvl }
+
+/-- The code the pipeline's selection (`selectFor`) gives at `-O1`. -/
+def optCode : List Mx.Instr := (selectFor (optsAt .O1) optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)
+
+/-- The code it gives at `-O0` (no optional rule, `rulesFor`). -/
+def optCode0 : List Mx.Instr := (selectFor (optsAt .O0) optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)
+
+-- The rules themselves: none at `-O0`, `Rules.opt` at every other level.
+#guard (rulesFor (optsAt .O0)).isEmpty
+#guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => (rulesFor (optsAt l)).length == Rules.opt.length
+-- Exactly: the empty list at `-O0`, `Rules.opt` itself at every other
+-- level (rules hold functions, so by proof, not by `#guard`).
+example : rulesFor (optsAt .O0) = [] := rfl
+example (l : Compile.OptLevel) (h : l ≠ .O0) : rulesFor (optsAt l) = Rules.opt := by
+  simp [rulesFor, optsAt, h]
+-- At every nonzero level the pipeline's selection is `select`, with
+-- `Rules.opt`; at `-O0`, the baseline (`selectWith []`).
+#guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
+  toString (repr ((selectFor (optsAt l) optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body))) ==
+    toString (repr ((select optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)))
+#guard toString (repr optCode0) == toString (repr ((selectWith [] optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)))
+-- `-O0` has no indexed `lea` (the baseline multiplies and adds).
+#guard !optCode0.any fun
+  | .lea _ { base := .reg _, index := some _, disp := _ } => true
+  | _ => false
 
 -- The fixture is in SSA form, as the pipeline's input to `select` is.
 #guard Cfg.Ssa.checkUnit optU
-#guard (select optU).check
+#guard (selectFor (optsAt .O1) optU).check
+#guard (selectFor (optsAt .O0) optU).check
 #guard optCode.any fun
   | .lea d { base := .reg b, index := some (i, .s8), disp := 0 } =>
     d == tempReg pq && d != tempReg pt && b == tempReg pt && i == tempReg ot
@@ -529,9 +560,9 @@ function's instructions write, in block order. -/
 def scratchDefs (f : Mx.Func) : List Nat :=
   f.blocks.flatMap fun lb => lb.2.body.flatMap fun i => (i.defs.map (·.id)).filter (· % 3 == 1)
 
--- With the pipeline's optional rules (`select`): `optU`'s swapped `add`
--- and mirrored `setcc` write two distinct scratch registers.
-#guard (select optU).funcs.all fun f => (scratchDefs f).Nodup && (scratchDefs f).length == 2
+-- With the pipeline's optional rules (`selectFor` at `-O1`): `optU`'s
+-- swapped `add` and mirrored `setcc` write two distinct scratch registers.
+#guard (selectFor (optsAt .O1) optU).funcs.all fun f => (scratchDefs f).Nodup && (scratchDefs f).length == 2
 
 /- Scratch registers are numbered per function (SSA.md 5.4, S3): each
 is written by one instruction of the function, across all its tiles and

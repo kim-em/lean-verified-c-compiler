@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64.Rules.Baseline
 import VerifiedCC.Backend.X64.Rules.Opt
 import VerifiedCC.IR.Cfg.Live
+import VerifiedCCSpec.Compile.Error
 
 /-!
 # Instruction selection: `Cfg` to `Mx`, by proved rules
@@ -184,10 +185,8 @@ theorem Pick.hole_lt {t : Sty} {e : Expr t} (p : Pick e) {b : Bound} (hb : b ∈
     (h : sizeOf e' ≤ b.size) : sizeOf e' < sizeOf e :=
   Nat.lt_of_le_of_lt h (matchTop_size p.hmatch b hb)
 
-/-- The tile of a pure expression, with scratch registers from `k`. An
-expression of a refused signature (a floating operation) is not lowered:
-its tile is a placeholder that computes nothing (the pipeline refuses such
-a unit before selection, `funcFltFree`). -/
+/-- The tile of a pure expression, with scratch registers from `k` (every
+expression has a table signature: `sigOf_expr_table`). -/
 def selExpr (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) : Tile :=
   match hs : sigOf e with
   | .table s =>
@@ -196,7 +195,7 @@ def selExpr (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) : Tile :=
     let (ic, out, k₂) := p.rule.code p.m os .none k₁
     (ih ++ ic.map (·.val), out.toOpnd, k₂)
   | .fixed f => absurd hs (sigOf_expr_ne_fixed e f)
-  | .refused _ => ([], .imm 0, k)
+  | .refused r => absurd hs (sigOf_expr_ne_refused e r)
 termination_by sizeOf e
 decreasing_by
   exact Pick.hole_lt (pick opt e s hs) ‹_› ‹_›
@@ -213,22 +212,7 @@ theorem selExpr_eq (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) {s : TSig}
   rw [selExpr]; split
   · next s' hs' => obtain rfl : s = s' := OpSig.table.inj (hs.symm.trans hs'); rfl
   · next f hs' => exact absurd hs' (sigOf_expr_ne_fixed e f)
-  · next r hs' => cases hs.symm.trans hs'
-
-/-- An expression of a refused signature has the placeholder tile. -/
-theorem selExpr_refused (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) {r : RSig} (hs : sigOf e = .refused r) :
-    selExpr opt e k = ([], .imm 0, k) := by
-  rw [selExpr]; split
-  · next s' hs' => cases hs.symm.trans hs'
-  · next f hs' => exact absurd hs' (sigOf_expr_ne_fixed e f)
-  · rfl
-
-/-- An expression's signature is a table one or a refused one. -/
-theorem sigOf_expr_cases {t : Sty} (e : Expr t) : (∃ s, sigOf e = .table s) ∨ ∃ r, sigOf e = .refused r := by
-  cases h : sigOf e with
-  | table s => exact .inl ⟨s, rfl⟩
-  | fixed f => exact absurd h (sigOf_expr_ne_fixed e f)
-  | refused r => exact .inr ⟨r, rfl⟩
+  · next r hs' => exact absurd hs' (sigOf_expr_ne_refused e r)
 
 /-- A temporary's tile is its register, with no code. -/
 theorem selExpr_temp (opt : List Rule) {t : Sty} (x : Temp t) (k : Nat) :
@@ -251,8 +235,7 @@ def tileInstr (opt : List Rule) (i : IR.Instr) (k : Nat) : List Mx.Instr × Nat 
 
 /-- The tile of an instruction from scratch index `k`, and the next free
 index: a call by its fixed rule, any other instruction by its rule. A
-call whose signature returns a floating value, and a floating
-instruction, are refused: no code (`tileInstr`). -/
+call whose signature returns a floating value is refused: no code. -/
 def selInstr (opt : List Rule) : IR.Instr → Nat → List Mx.Instr × Nat
   | .call dst (.direct f) sig args, k => match sig.ret with
     | some (.flt _) => ([], k)
@@ -529,14 +512,14 @@ any list of sound optional rules) only for a unit with both of
 well-formedness: every edge to a block of the function, with its arity,
 the entry block, declared slots, parameters matching the signature) and
 `ShapeExtra` (`Proof/Select/Ok.lean`: distinct block parameters and function names,
-declared slots, and `FuncExtra`, which includes having no floating
-operation, `funcFltFree`). `ShapeExtra` is no substitute for `Cfg.Ok`. In the compile
+declared slots, and `FuncExtra`, which includes `funcFltFree`: no
+floating operation, and no floating type where the ABI would pass it). `ShapeExtra` is no substitute for `Cfg.Ok`. In the compile
 pipeline, linearisation gives `Cfg.Ok` (`Linearise.ok`), and the pipeline
 refuses a unit without `ShapeExtra` (`checkLinearised`) before
 selecting. Called directly on a unit without either, `selectWith` may give
 wrong code: a jump to a missing label, or a placeholder for a node of a
-refused signature (`Rules.Sigs.refused`: a floating operation, a call
-returning a floating value, a floating return). -/
+refused signature (`Rules.Sigs.refused`: a call returning a floating
+value, a floating return). -/
 def selectWith (opt : List Rules.Rule) (u : Cfg.Unit) : Mx.Unit :=
   { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map (Select.selFunc opt),
     visAttrs := u.visAttrs }
@@ -545,5 +528,15 @@ def selectWith (opt : List Rules.Rule) (u : Cfg.Unit) : Mx.Unit :=
 (`Backend/X64/Rules/Opt.lean`; see `selectWith` for the premises of its
 correctness). -/
 def select (u : Cfg.Unit) : Mx.Unit := selectWith Rules.opt u
+
+/-- The optional rules a unit compiled with options `o` is selected
+with: none at `O0` (docs/design/OPT.md, F3: `-O0` runs no optional
+optimisation), `Rules.opt` at every other level. -/
+def rulesFor (o : Compile.Opts) : List Rules.Rule :=
+  if o.optLevel = .O0 then [] else Rules.opt
+
+/-- **The selector the pipeline runs** for a unit compiled with options
+`o`: `selectWith (rulesFor o)`. -/
+def selectFor (o : Compile.Opts) (u : Cfg.Unit) : Mx.Unit := selectWith (rulesFor o) u
 
 end VerifiedCC.Backend.X64
