@@ -17,9 +17,8 @@ stays permitted after a trace the source can produce, as in
 `Sem.Beh.Improves`.
 
 * `Opt.Refines.refines`: it implies `Sem.Refines`, the form the chain's
-  links take. (`Main/Compose.lean`'s link over the schedule is PR
-  1b-ii's; while the schedule is empty the composition uses
-  `Compile.middleAt_eq`.)
+  links take. (`Main/Compose.lean` links the chain over the schedule
+  through `run_refines`' `Sem.Refines` conjunct.)
 * `Opt.Refines.refl`: every program refines itself (an escape is not
   needed).
 * `Opt.Refines.trans`: two of them compose **under the premise**
