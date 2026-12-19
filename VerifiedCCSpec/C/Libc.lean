@@ -91,7 +91,11 @@ writes, or reads modeled memory; no signal handler that runs during a
 call (a POSIX `SIGPIPE` handler writing to descriptor 2, then
 returning); no `stdout` replaced by a stream with user callbacks
 (glibc's `fopencookie`). Their effects are not in the contract, which
-lists none, so the guarantee ends where such code runs. This is one
+lists none, so the guarantee ends where such code runs. The toolchain's
+own startup and exit hooks count as the library's: the C runtime objects
+an ordinary link brings in (GCC's `crtbegin.o` `frame_dummy` in
+`.init_array`, `__do_global_dtors_aux` in `.fini_array`), which call no
+function of the units, return control, and have only private effects. This is one
 premise, of which the stream's orientation and buffer, and the signals,
 above, are instances. Likewise all the state of the library that
 `putchar` reads or writes is its own, outside the memory the operations
