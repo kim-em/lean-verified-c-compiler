@@ -734,6 +734,10 @@ gets it wrong, not because the plan prescribes an answer.
   - a link requested with a PAC-enabled PLT (`DT_AARCH64_PAC_PLT`),
     which reaches phase B's refusal or the verdict S4 chooses, against a
     plain eager PLT;
+  - a BTI-guarded image (the pinned `ld` supports `-z force-bti`, and
+    Kraken treats `bti` as a no-op without enforcing landing pads),
+    with S4's refusal or loader premise asserted, against a plain eager
+    image;
   - glibc's `memcpy`, an `STT_GNU_IFUNC` in a foreign DSO, through an
     actual imported call (not an inlined `__builtin_memcpy`): the
     fixture distinguishes the runtime-selected callable binding from
@@ -933,15 +937,18 @@ integer function.
   caller's own record, which the caller may use afterwards (7.16p3's
   footnote). A by-value helper that leaves the list untouched
   (`peek(ap); va_arg(ap, int)`) is a positive case against one that
-  consumes an argument. A list made by `va_copy` is a third case. Lifecycle
-  controls: `va_start` twice on a live list and `va_copy` onto a live
-  destination (both undefined, C17 7.16.1p1, 7.16.1.2p2, 7.16.1.4p2–3),
+  consumes an argument. A list made by `va_copy` is a third case.
+  Lifecycle controls, each asserting the repository's verdict
+  (docs/C-SEMANTICS.md, *Model choices*, which defines cases C17
+  leaves undefined): `va_start` twice on a live list and `va_copy`
+  onto a live destination (undefined in C17 7.16.1.2p2, 7.16.1.4p3;
+  defined here, the structure set again, so the cursor restarts),
   against `va_end` then reinitialisation and two live copies that
-  advance independently. Each `va_end` is owed by the function that
-  started or copied the list (7.16.1p1): a helper that advances the
-  caller's list through `&ap` while the caller ends it, against a
-  helper that tries to end the caller's list, and a helper-owned
-  `va_copy` that the helper ends itself. An initialised, empty foreign
+  advance independently. A helper that advances the caller's list
+  through `&ap` while the caller ends it, a helper's `va_end(*p)` on
+  the caller's list (undefined in C17 7.16.1p1; defined here, and the
+  end takes effect, since `Mem.vaLive` is by the structure's location),
+  and a helper-owned `va_copy` that the helper ends itself. An initialised, empty foreign
   list (a variadic call with no unnamed arguments) that a helper copies
   and ends without fetching is a positive control, separate from the
   exhausted-`va_arg` negative (C17 7.16.1p1, 7.16.1.2p2).
@@ -960,11 +967,13 @@ integer function.
   slot remains spills past it (the alignment rule first), against the
   last placement that fits, with the next argument read to check the
   cursor. A copied list record stored outside the variadic frame but
-  pointing into it outlives that frame, with two verdicts: a
-  `va_copy(saved, ap); return;` that omits the owed `va_end` fails at
-  the return (7.16.1p1, 7.16.1.3p2); and one that ends it before
-  returning, then fetches through the surviving record, is refused even
-  if the stale bytes remain mapped (C17 6.2.4p2, 7.16.1.1p2). An
+  pointing into it outlives that frame, with two verdicts, for a
+  global `saved`: `va_copy(saved, ap); return;` without the `va_end`
+  returns normally (C17 7.16.1p1 and 7.16.1.3p2 make it undefined, and
+  the repository defines it, docs/C-SEMANTICS.md); and a later fetch
+  through the surviving record, whose variadic activation has ended,
+  is refused even if the stale bytes remain mapped (C17 6.2.4p2,
+  7.16.1.1p2). An
   unnamed 24-byte non-HFA is passed as a pointer to a copy (stage B.4,
   which the `va_arg` appendix's pseudocode leaves out), so it consumes
   one GP slot: a GCC interop case fetches it and a following scalar,
@@ -974,18 +983,18 @@ integer function.
   our `int f(int tag, ...)` with a trailing `double` therefore needs a
   source call-in transition and a boundary representation of the
   unnamed arguments.
-- **The C checks.** These are `va_start`'s restrictions on its last
-  named parameter (7.16.1.4p4: the operand must be the rightmost
-  parameter's identifier, so `void f(int first, int last, ...)` with
-  `va_start(ap, first)` against `va_start(ap, last)`, a verdict at the
-  source boundary, since the pin only warns `expr.va-start-last`; a
-  `short tag` against the `int` neighbour, and a `register int tag` and a parameter declared with
-  array or function type; the pinned frontend drops `va_start`'s second
-  operand, records no `register` storage class in `LocalVar`, and has
-  no `Param.outerBound` for `int tag[]`, so F3 adds a source-level
-  check or a frontend metadata prerequisite, each rejection paired
-  with a permitted declaration; C17 7.16.1.4p4, 6.7.6.3p7–8), the default argument promotions (C17
-  6.5.2.2p7), and `va_arg`'s type match with its exceptions (7.16.1.1p2:
+- **The C checks.** `va_start`'s restrictions on its last named
+  parameter (7.16.1.4p4) are not checks here: the repository defines a
+  `parmN` that is not the rightmost named parameter, or is `register`,
+  an array, a function or of a type that promotes (`short`), as GCC
+  does, and `va_start` does not depend on `parmN`, which the frontend
+  drops (docs/C-SEMANTICS.md, *Model choices*). F3 keeps those
+  verdicts, with AArch64 fixtures that these cases run as their
+  rightmost-`int` neighbours do (`void f(int first, int last, ...)` with
+  `va_start(ap, first)` against `va_start(ap, last)`, and a `short tag`
+  against `int tag`); making them rejections would be a source-policy
+  change, outside milestone 13. The checks are the default argument
+  promotions (C17 6.5.2.2p7), and `va_arg`'s type match with its exceptions (7.16.1.1p2:
   signed and unsigned versions of a type for representable values,
   character pointers and `void *`). The machine payload has no C type
   tag, so the steps are: access and validate the list record; identify
@@ -995,7 +1004,12 @@ integer function.
   and slot against the source or contract information for that
   argument; fetch and decode the payload; then make the value-dependent
   check of 7.16.1.1p2's signed/unsigned exception (`VaArgOK` takes the
-  value). Cases: a `char *` read as `void *` (permitted) against an
+  value), and the saved array-bound check (`VaShape`, ABI-MATCH.md):
+  `&row` for `int row[3]` passed through `...` and read through a
+  pointer-to-VLA typedef whose evaluated bound is 2 is refused (C17
+  6.7.6.2p6, 7.16.1.1p2), with a matching bound and an
+  unspecified-bound pointer as positive neighbours, carried over from
+  the existing regression (`C/SemTestsVarargs.lean`). Cases: a `char *` read as `void *` (permitted) against an
   incompatible pointer pairing; `1` and `-1` passed as `int` and read as `unsigned
   int`, through the same call site. For a list GCC created and passed
   as `&ap` to a non-variadic function of ours, the helper's signature
@@ -1063,7 +1077,10 @@ integer function.
   faults if alignment checking is enabled; C17 7.24.2.1 gives `memcpy`
   no alignment precondition) or rests on an S3 premise on Normal memory
   and the alignment control; the existing 4,096-byte case
-  (`tests/intake/accept/memcpy.c`), which exercises the loop, and a
+  (`tests/intake/accept/memcpy.c`), whose byte comparison passes with
+  a fully unrolled copy too (what the x86-64 lowering emits today), so
+  a selection-level assertion checks that it takes the loop lowering,
+  with a small-copy control, and a
   large copy whose size is not a multiple of 8, with both source
   endpoints protected or traced, for the loop's tail; a semantic negative for an overlapping
   copy (`__builtin_memcpy(a + 1, a, 8)`, C17 7.24.2.1p2); a
@@ -1241,8 +1258,12 @@ integer function.
   - The target is threaded through every place that fixes
     `x86_64_linux` today: `CLinkCheck.problem` and its `Linked`,
     `CUnit`'s interface and prototypes, and `FrozenIntake`'s target
-    check. B5b decides whether the frozen-AST and image-certificate
-    modes support AArch64 in this milestone, or refuse it with a test.
+    check. B5b decides whether the frozen-AST, image-certificate and
+    ordinary AST-record (`--check-ast-record=REC OBJ`,
+    `Driver/AstRecord.lean`, which uses the x86-64 ELF predicate and
+    `checkWellTyped` at `x86_64_linux` today) modes support AArch64 in
+    this milestone, and tests each one's selected-target check or its
+    unsupported-target diagnostic.
     Equal scalar sizes do not give equal object alignment: the
     pinned x86-64 frontend gives a plain `int g[6]` a 16-byte effective
     global alignment and the AArch64 frontend gives it 4. So a two-unit
@@ -1317,7 +1338,10 @@ integer function.
     pair also forces an over-cap `callee_0` and an over-cap callback,
     so every pair that involves the compiler fails as a whole, and a
     run could pass on expected refusals and GCC/GCC runs alone. The
-    area adds a phase profile that constrains both callee and callback
+    area ports `abi.py`'s assembly probe (`abi_asm.S`, x86-64 source
+    the AArch64 assembler rejects) to a target-selected one, with a
+    control that makes its callee-save check fail, and adds a phase
+    profile that constrains both callee and callback
     arities, the forced cases included, and asserts nonzero executed
     cases and check sites in every required pairing.
   - The area sets up its own `PATH`. The x86-64 prelude (assembling
@@ -1341,7 +1365,12 @@ integer function.
     produced a verdict at `aarch64_linux`, with a plain-`char`
     discriminator), over the AArch64
     accepted set. GCC gets the repository's profile flags
-    (docs/PROFILE.md), among them `-ffp-contract=off`. The verdict keeps
+    (docs/PROFILE.md), among them `-ffp-contract=off`, made
+    target-specific for the reference, sanitizer and
+    initialisation-guard builds: the x86-64 profile's signed plain
+    `char` (`-fsigned-char`) would give `((char)-1 < 0)` x86-64's
+    result (C17 6.2.5p15), so the plain-`char` discriminator checks
+    GCC's observation as well as the interpreter's verdict. The verdict keeps
     the interpreter's distinction between a unique result and a
     permitted set: for example, a call whose operands' evaluation order
     is unspecified (C17 6.5.2.2p10) may give either allowed observation.
@@ -1385,7 +1414,12 @@ integer function.
       composite over 16 bytes passed by reference, an even-register-pair
       argument, a stack-spilled argument, the indirect result), each
       part once the intake admits it, a variadic definition called
-      from GCC, and, in F3, a generated call that passes an unnamed
+      from GCC, a variadic call with an indirect result (a large
+      structure result with named and unnamed arguments, in both
+      mixed-compiler directions, checking the returned members and the
+      consumed arguments, so that a clobbered `x8` or a named argument
+      shifted out of `x0` is caught; PLAN.md's ABI item) once both are
+      admitted, and, in F3, a generated call that passes an unnamed
       `float` (promoted to `double`) to a GCC variadic callee.
 
     The 22-argument call's 14 stack slots test the call-out
@@ -1422,6 +1456,10 @@ integer function.
     recorded exclusions (such as `00141.c`'s uninitialised reads and
     the signed negative left shift), then selected by the AArch64
     intake; under QEMU in the cross lane, natively in the native lane.
+    The quick harness skips c-testsuite when the corpus cache is empty
+    (`tests/difftest/quick.sh`), so a required lane verifies or
+    provisions the pinned corpus, asserts that eligible cases ran, and
+    tests the empty-cache outcome.
   - **Refusals.** The refusal fixtures of section 2.4, each with its
     positive neighbour.
   - **Unwinding.** The port of the `unwind` area's fixture: the system
@@ -1556,7 +1594,12 @@ goldens stay unchanged, apart from moved modules.
   predicates. R6 names each of these obligations and states how the
   layout's bound agrees with S1's C-memory bound. R6's own tests are
   flat-only: they bind a parameter and access a local above `2 ^ 47`
-  under a larger layout profile. The C-to-flat integration control,
+  under a larger layout profile, assert `FlatLayout.WF` of that high
+  layout (the flat call step does not require it, so the access alone
+  cannot show `WF.top` changed), and access a private environment
+  address above `2 ^ 47` outside the stack and the symbols (the bound
+  in `FlatLayout.Private`), with the same address under the x86-64
+  profile as the negative control. The C-to-flat integration control,
   which also establishes `MemInv.placed`, comes after S1 and R6 (in
   B1). The return slot's removal is exercised by a flat slot directly
   against the frame base in the zero-return-slot profile, bound and
