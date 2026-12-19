@@ -100,6 +100,9 @@ structure Unit where
   the startup memory is symbol `i` of `Cfg.syms`, deduplicated across
   units as `C.Linked.syms` is. -/
   syms : List SymRef := []
+  /-- The symbols of the unit's string literals (`Lc.Unit.strs`, copied
+  by linearisation). -/
+  strs : List String := []
   globals : List Lc.Global
   decls : List Lc.FuncDecl
   funcs : List Func

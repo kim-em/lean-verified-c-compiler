@@ -200,6 +200,11 @@ structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
   LT : L.target = Target.x86_64_linux
   slot : ∀ x s, X.slotOf x = some s → G.slot s = a.locals x
   sym : ∀ g ln, C.declLinkage X.P g = some ln → G.sym (refOf g ln) = L.resolve a.unit g
+  /-- A string literal of the unit, whose symbol it does not declare, is
+  its read-only global (`Lower.strGlobal`), the literal's block
+  (`C.Linked.strBlock`). -/
+  str : ∀ s, (C.declLinkage X.P s).isNone = true → X.P.strings.any (·.symbol == s) = true →
+    G.sym ⟨s, true⟩ = L.strBlock a.unit s
 
 section
 variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
@@ -456,6 +461,7 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
   | localVar => simp [C.kidsOf] at hk
   | floatConst => simp [C.kidsOf] at hk
   | globalVar => simp [C.kidsOf] at hk
+  | stringLit => simp [C.kidsOf] at hk
   | intConst => simp [C.kidsOf] at hk
   | sizeofType => simp [C.kidsOf] at hk
   | alignofType => simp [C.kidsOf] at hk
@@ -749,6 +755,13 @@ theorem LowLAt.catchUp (hA : AtomR X G L a) :
       obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hb
       refine .inl ⟨_, _, .single (RStep.red (C.Red.globalVar hb)), ?_⟩
       simp [Expr.eval, hA.sym _ _ hl, hb]
+    | node hk => simp [C.kidsOf] at hk
+  | _, _, _, _, _, _, .str hn hs, _, hg, _ => by
+    cases hg with
+    | stringLit hb =>
+      obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hb
+      refine .inl ⟨_, _, .single (RStep.red (C.Red.stringLit hb)), ?_⟩
+      simp [Expr.eval, hA.str _ hn hs, hb]
     | node hk => simp [C.kidsOf] at hk
   | _, _, _, _, _, _, .deref (e := e) (sb := sb) h, hc, hg, ht => by
     have hk : C.kidsOf (.deref e sb) = some [e] := rfl

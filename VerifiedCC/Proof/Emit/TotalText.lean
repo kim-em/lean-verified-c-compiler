@@ -887,13 +887,50 @@ def NameOk (s : String) : Prop :=
   isPlain s = true ∧ s ∉ VerifiedAsm.Check.reservedNames ∧ ¬ s.startsWith ".L" ∧ ¬ s.startsWith "__vcc_" ∧
     '.' ∉ s.toList
 
+/-- The label `tag.name` of an internal symbol whose name has plain
+characters. -/
+theorem symLabel_facts_int {o : Opts} (ht : TagOk o.unitTag) {g : SymRef} (hi : g.internal = true)
+    (hcs : ∀ x ∈ g.name.toList, PlainTail x) : SymFacts (symLabel o g) := by
+  obtain ⟨htp, hfront, htv⟩ := ht
+  rw [startsWith_iff, vcc_tl] at htv
+  unfold symLabel
+  rw [if_pos hi]
+  obtain ⟨t, ts, ht, htc, hts⟩ := isPlain_iff.mp htp
+  have htl : (o.unitTag ++ "." ++ g.name).toList = t :: (ts ++ '.' :: g.name.toList) := by
+    simp [String.toList_append, ht, dot_toList]
+  have ht' : t ≠ '.' := by
+    rw [String.front_eq, String.front?_eq, ht] at hfront
+    simp only [List.head?_cons, Option.getD_some] at hfront
+    rintro rfl
+    rcases hfront with h | h
+    · revert h; decide
+    · exact absurd h (by decide)
+  refine ⟨?_, ?_, ⟨t, _, htl, ht'⟩, ?_⟩
+  · refine isPlain_of htl ?_ ?_
+    · simp only [isAsciiAlpha, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at htc ⊢
+      rcases htc with h | ⟨h, -⟩
+      · exact .inl h
+      · exact absurd h ht'
+    · simp only [List.forall_mem_append, List.forall_mem_cons]
+      exact ⟨hts, by decide, hcs⟩
+  · intro h
+    simp only [VerifiedAsm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at h
+    have := congrArg (fun x => '.' ∈ String.toList x) h
+    simp [String.toList_append, dot_toList] at this
+  · intro h
+    have h1 : ['_', '_', 'v', 'c', 'c', '_'] <+: o.unitTag.toList := by
+      rw [ht]
+      rw [htl] at h
+      exact prefix_of_append_dot (by decide) (by simpa using h)
+    exact htv h1
+
 theorem symLabel_facts' {o : Opts} (ht : TagOk o.unitTag) {g : SymRef} (hg : NameOk g.name) :
     SymFacts (symLabel o g) := by
+  cases hi : g.internal
+  case true => exact symLabel_facts_int ht hi (plain_chars hg.1)
   obtain ⟨hp, hr, hL, hv, hdot⟩ := hg
-  obtain ⟨htp, hfront, htv⟩ := ht
   rw [startsWith_iff, dotL_tl] at hL
   rw [startsWith_iff, vcc_tl] at hv
-  rw [startsWith_iff, vcc_tl] at htv
   obtain ⟨c, cs, hs, hc, hcs⟩ := isPlain_iff.mp hp
   have hc' : c ≠ '.' := by
     rintro rfl
@@ -906,40 +943,65 @@ theorem symLabel_facts' {o : Opts} (ht : TagOk o.unitTag) {g : SymRef} (hg : Nam
       | nil => cases h
       | cons d ds => simp only [List.head?_cons, Option.some.injEq] at h; subst h; exact ⟨ds, rfl⟩
   unfold symLabel
-  split
-  · obtain ⟨t, ts, ht, htc, hts⟩ := isPlain_iff.mp htp
-    have htl : (o.unitTag ++ "." ++ g.name).toList = t :: (ts ++ '.' :: g.name.toList) := by
-      simp [String.toList_append, ht, dot_toList]
-    have ht' : t ≠ '.' := by
-      rw [String.front_eq, String.front?_eq, ht] at hfront
-      simp only [List.head?_cons, Option.getD_some] at hfront
-      rintro rfl
-      rcases hfront with h | h
-      · revert h; decide
-      · exact absurd h (by decide)
-    refine ⟨?_, ?_, ⟨t, _, htl, ht'⟩, ?_⟩
-    · refine isPlain_of htl ?_ ?_
-      · simp only [isAsciiAlpha, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at htc ⊢
-        rcases htc with h | ⟨h, -⟩
-        · exact .inl h
-        · exact absurd h ht'
-      · simp only [List.forall_mem_append, List.forall_mem_cons]
-        exact ⟨hts, by decide, plain_chars hp⟩
-    · intro h
-      simp only [VerifiedAsm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at h
-      have := congrArg (fun x => '.' ∈ String.toList x) h
-      simp [String.toList_append, dot_toList] at this
-    · intro h
-      have h1 : ['_', '_', 'v', 'c', 'c', '_'] <+: o.unitTag.toList := by
-        rw [ht]
-        rw [htl] at h
-        exact prefix_of_append_dot (by decide) (by simpa using h)
-      exact htv h1
-  · refine ⟨hp, hr, ⟨c, cs, hs, hc'⟩, hv⟩
+  rw [if_neg (by simp [hi])]
+  exact ⟨hp, hr, ⟨c, cs, hs, hc'⟩, hv⟩
+
+/-- A digit is a plain character. -/
+theorem plainTail_digit {x : Char} (h : x.isDigit = true) : PlainTail x := by
+  apply plainTail_of
+  simp only [isPlainChar, isAsciiDigit, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact .inl (.inl (.inr h))
+
+/-- The characters of a literal's name (`LitName`) are plain. -/
+theorem litName_chars {s : String} (h : LitName s) : ∀ x ∈ s.toList, PlainTail x := by
+  obtain ⟨c, cs, hs, hd⟩ := h
+  rw [hs]
+  intro x hx
+  simp only [List.mem_cons] at hx
+  rcases hx with rfl | rfl | rfl | rfl | rfl | hx
+  · exact plainTail_of (by decide)
+  · exact plainTail_of (by decide)
+  · exact plainTail_of (by decide)
+  · exact plainTail_of (by decide)
+  · exact plainTail_of (by decide)
+  · exact plainTail_digit (hd x (by simpa using hx))
+
+/-- No plain name starts with a digit. -/
+theorem digit_not_start {c : Char} {cs : List Char} (h : c.isDigit = true) :
+    (isAsciiAlpha c || c == '_' || (c == '.' && cs.head? == some 'L')) = false := by
+  have hn : '0'.toNat ≤ c.toNat ∧ c.toNat ≤ '9'.toNat := by
+    simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨h.1, h.2⟩
+  have e0 : '0'.toNat = 48 := rfl
+  have e9 : '9'.toNat = 57 := rfl
+  have ne : ∀ d : Char, d.toNat < 48 ∨ 57 < d.toNat → c ≠ d := by
+    rintro d hd rfl; omega
+  have ha : ¬ ('a' ≤ c) := fun hz => by
+    have : 'a'.toNat ≤ c.toNat := hz
+    have : 'a'.toNat = 97 := rfl
+    omega
+  have hA : ¬ ('A' ≤ c) := fun hz => by
+    have : 'A'.toNat ≤ c.toNat := hz
+    have : 'A'.toNat = 65 := rfl
+    omega
+  have hu := ne '_' (by decide)
+  have hd := ne '.' (by decide)
+  simp [isAsciiAlpha, ha, hA, hu, hd]
+
+/-- What `NamesOk.plain` asks of a symbol: a plain name, or an internal
+literal's (`LitName`). -/
+def RefOk (g : SymRef) : Prop := NameOk g.name ∨ (g.internal = true ∧ LitName g.name)
+
+theorem symLabel_facts'' {o : Opts} (ht : TagOk o.unitTag) {g : SymRef} (hg : RefOk g) :
+    SymFacts (symLabel o g) := by
+  rcases hg with hg | ⟨hi, hl⟩
+  · exact symLabel_facts' ht hg
+  · exact symLabel_facts_int ht hi (litName_chars hl)
 
 theorem symLabel_facts {o : Opts} {m : Mx.Unit} (hn : NamesOk o m) {g : SymRef} (hg : g ∈ unitRefs o m) :
     SymFacts (symLabel o g) :=
-  symLabel_facts' hn.tag (hn.plain g hg)
+  symLabel_facts'' hn.tag (hn.plain g hg)
 
 end syms
 

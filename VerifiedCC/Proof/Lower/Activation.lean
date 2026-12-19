@@ -66,6 +66,10 @@ theorem ActRAt.atomR {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc
     show Lc.resolve us a'.unit (refOf g ln) = _
     rw [hr.unit]
     exact resolve_refOfAt (T := Target.x86_64_linux) h hr.prog hl
+  str := fun s _ hs => by
+    show Lc.resolve us a'.unit ⟨s, true⟩ = _
+    rw [hr.unit]
+    exact resolve_strAt (T := Target.x86_64_linux) h hr.prog hs
 
 theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {P : Program}
     {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :

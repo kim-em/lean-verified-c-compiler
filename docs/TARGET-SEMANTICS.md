@@ -1026,14 +1026,15 @@ The C semantics produces an `AbiVal.sse` for a `float` or `double`
 argument, result or callback argument (`C.ToAbi`, `C.OfAbi`;
 docs/C-SEMANTICS.md, *Floating point*), the bit pattern `AbiMatch` reads
 where the classifier places a value of class SSE. The intake refuses
-floating point, so no compiled program reaches such a step. Two checks
-outside the open semantics still count arguments rather than slots,
-until the compiler passes floating values (docs/design/FLOATS.md,
-section 8): the linked-image check's foreign functions
-(`ImageCheck.ForeignFn`, `--foreign=NAME:ARITY`, `LinkError.arity` above
-six) and emission's argument caps (`Emit.callArgsOk`, `unitChecks`).
-Both are about INTEGER-only units today, for which the count and the
-slots agree.
+floating point, so no compiled program reaches such a step. The
+linked-image check's foreign functions count their arguments per class
+(`ImageCheck.ForeignFn`: INTEGER, `arity`, the link model's arity, which
+`LinkError.arity` bounds by six; SSE, `sse`, at most eight; and the
+result's class, `sseRet`; `--foreign=NAME:N[+M][:sse|:int]`). Emission's
+argument caps (`Emit.callArgsOk`, `unitChecks`) still count all
+arguments against six, until the compiler passes floating values
+(docs/design/FLOATS.md, section 8); they are about INTEGER-only units
+today, for which the two counts agree.
 
 **The floating-point environment at the boundary** (docs/TRUST.md,
 *The floating-point environment*). Kraken has no MXCSR: its SSE

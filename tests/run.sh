@@ -2760,7 +2760,7 @@ rm -f "$r11/pie2" "$r11/pie2.d"
   || fail "--check-image without --foreign: $(head -3 "$r11/err")"
 "$cc" --check-image="$r11/free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" --foreign=putchar:2 2>"$r11/err" \
   && fail "--check-image --foreign=putchar:2 must be refused (the prototype has 1)" \
-  || { grep -q "foreign function putchar is declared with 2 arguments (--foreign), but our units' prototype has 1" "$r11/err" \
+  || { grep -q "foreign function putchar is declared as putchar:2 (--foreign), but our units' prototype gives putchar:1" "$r11/err" \
        && pass "--check-image: an explicit arity disagreeing with the prototype is still refused" \
        || fail "--check-image --foreign=putchar:2: $(head -3 "$r11/err")"; }
 #     An output the file system refuses (/dev/full) is an error, not a
@@ -3050,6 +3050,8 @@ int __wrap_fprintf(FILE *s, const char *f, ...) {
   int r = vfprintf(s, f, ap); va_end(ap); return r; }
 int __wrap_snprintf(char *d, size_t n, const char *f, ...) {
   va_list ap; va_start(ap, f); trace("snprintf %zu %s\n", n, d ? "buf" : "null"); int r = vsnprintf(d, n, f, ap); va_end(ap); return r; }
+int __real_puts(const char *s);
+int __wrap_puts(const char *s) { trace("puts %zu\n", strlen(s)); return __real_puts(s); }
 WRAP
 # check_run_err NAME EXE DIR: one run of EXE, its stdout, stderr and exit
 # status compared with gcc's (exp_out, DIR/exp.stderr, exp_rc).
@@ -3084,9 +3086,9 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
   # wrappers (ld --wrap) that count the calls of malloc, free, memset,
-  # memcpy, printf, fprintf and snprintf, one line per call in order with
+  # memcpy, printf, fprintf, snprintf and puts, one line per call in order with
   # its byte count (and free's null arguments, printf's format length,
-  # fprintf's stream and snprintf's size; each line is the name, a space
+  # fprintf's stream, snprintf's size and puts's string length; each line is the name, a space
   # and its details, written to the file $VCC_LIBC_TRACE names, apart
   # from the program's stderr, which must also be gcc's), and forward them to the C library (the variadic ones
   # through vprintf, vfprintf and vsnprintf), must both exit 0
@@ -3095,7 +3097,7 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   # the line names called at least as often as it names it (a skipped,
   # inlined, added or misdirected call changes the record). The relocation
   # count above is a separate, static check.
-  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf"
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf -Wl,--wrap=puts"
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
@@ -3140,22 +3142,44 @@ if [ -x "$o/dyn" ]; then
     || fail "accept-libc printf: replay: $(head -3 "$o/replay.err")"
   "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:2 2>"$o/replay2.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused (the prototype has 1 fixed parameter)" \
-    || { grep -q "foreign function printf is declared with 2 arguments (--foreign), but our units' prototype has 1" "$o/replay2.err" \
+    || { grep -q "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" "$o/replay2.err" \
          && pass "accept-libc printf: the replay refuses printf:2" \
          || fail "accept-libc printf: --foreign=printf:2: $(head -3 "$o/replay2.err")"; }
   for t in fprintf:1:2 snprintf:2:3; do
     fn=${t%%:*}; r=${t#*:}; bad=${r%%:*}; good=${r#*:}
     "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign="$fn:$bad" 2>"$o/replay-$fn.err" \
       && fail "accept-libc printf: --foreign=$fn:$bad must be refused (the prototype has $good)" \
-      || { grep -q "foreign function $fn is declared with $bad arguments (--foreign), but our units' prototype has $good" "$o/replay-$fn.err" \
+      || { grep -q "foreign function $fn is declared as $fn:$bad (--foreign), but our units' prototype gives $fn:$good" "$o/replay-$fn.err" \
            && pass "accept-libc printf: the replay refuses $fn:$bad ($good fixed parameters)" \
            || fail "accept-libc printf: --foreign=$fn:$bad: $(head -3 "$o/replay-$fn.err")"; }
   done
   "$cc" --check-image="$o/dyn" --foreign=printf:2 2>"$o/replay3.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused from the image's records too" \
-    || { grep -q "foreign function printf is declared with 2 arguments (--foreign), but our units' prototype has 1" "$o/replay3.err" \
+    || { grep -qF -e "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" \
+           -e "foreign function printf is declared with conflicting contracts printf:2 and printf:1" \
+           -e "foreign function printf is declared with conflicting contracts printf:1 and printf:2" "$o/replay3.err" \
          && pass "accept-libc printf: the replay from the image's records refuses printf:2" \
          || fail "accept-libc printf: --foreign=printf:2 (records): $(head -3 "$o/replay3.err")"; }
+  # The floating fields of a variadic prototype's contract: printf's named
+  # parameter is INTEGER and its result INTEGER, so printf:1+1 and
+  # printf:1:sse are refused, from the source and from the records.
+  for c in 1+1 1:sse; do
+    for mode in src rec; do
+      if [ $mode = src ]; then set -- --c-unit="$f"; else set --; fi
+      # From the source the explicit contract replaces the derived one, so
+      # the prototype comparison reports it; from the records both are
+      # declared, and the conflict may be reported too.
+      if [ $mode = src ]; then alt1=; alt2=; else
+        alt1="foreign function printf is declared with conflicting contracts printf:$c and printf:1"
+        alt2="foreign function printf is declared with conflicting contracts printf:1 and printf:$c"; fi
+      "$cc" --check-image="$o/dyn" "$@" --foreign="printf:$c" 2>"$o/replay-f.err" \
+        && fail "accept-libc printf: --foreign=printf:$c ($mode) must be refused" \
+        || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign), but our units' prototype gives printf:1" \
+               ${alt1:+-e "$alt1"} ${alt2:+-e "$alt2"} "$o/replay-f.err" \
+             && pass "accept-libc printf: the replay ($mode) refuses printf:$c" \
+             || fail "accept-libc printf: --foreign=printf:$c ($mode): $(head -3 "$o/replay-f.err")"; }
+    done
+  done
 else fail "accept-libc printf: no checked link to replay"; fi
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 fi # intake

@@ -1020,13 +1020,18 @@ totality would have to prove unreachable, which is the same proof again.
   A virtual register is 64 bits, each instruction says which low bits it
   reads, and every write defines all 64 (5.2), so views never overlap
   in the allocator's model.
-* **Register classes and tied operands.** One class today: the
-  general-purpose registers. The floats slice adds the SSE registers;
-  then the colouring runs once per class (a virtual register's class is
-  fixed by the instructions that define it, `Mx.Func.Ok` checking that it
-  is consistent), and the interference relation only relates registers
-  of one class. `Mx` is three-address, and emission makes it two-address
-  through scratch, so no operand is tied in `Mx`.
+* **Register classes and tied operands.** One class: the
+  general-purpose registers. The floats slice keeps it: a floating value
+  lives in a 64-bit virtual register (a `float`'s bits zero-extended),
+  coloured like any other. Emission moves it into the SSE scratch
+  registers `%xmm13`-`%xmm15` for the floating instructions that compute
+  in SSE (arithmetic, conversions between formats or with integers,
+  comparisons, which read the flags) and back; negation, a sign-bit
+  `xor`, and a conversion to the same format stay in general registers
+  (docs/design/FLOATS.md, section 9, *As built: emission*). So no SSE
+  register is allocated and no second colouring runs. `Mx` is
+  three-address, and emission makes it two-address through scratch, so
+  no operand is tied in `Mx`.
 * **Spilling.** For strict SSA, restricted to the blocks reachable from
   the entry, the full interference graph is chordal (dominance, and so
   `Cfg.Ssa`, constrains only reachable code: four unreachable blocks
