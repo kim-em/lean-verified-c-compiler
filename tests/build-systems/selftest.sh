@@ -413,16 +413,26 @@ import re, sys
 t = open(sys.argv[1]).read()
 parts = re.split(r"\n# -{10,} *(\w+)\n", t)
 names = dict(zip(parts[1::2], parts[2::2]))
-want = {"Autoconf": "inv-rebuild", "CMake": "inv-build", "Meson": "inv-rebuild"}
-for part, inv in want.items():
+want = {"Autoconf": ("inv-rebuild", "timeout 1800 make check > rebuild.log"), "CMake": ("inv-build", "timeout 1800 cmake --build lean"),
+        "Meson": ("inv-rebuild", "timeout 1800 ninja > rebuild.log")}
+ic_body = re.search(r"^image_checks\(\) \{\n(.*?)^\}", t, re.M | re.S)[1]
+assert re.search(r'^ +own_link_checked "\$name" "\$times" "\$mark" "\$\(basename "\$p"\)"$', ic_body, re.M) and "link_checked" not in ic_body.replace("own_link_checked", "")
+for part, (inv, build) in want.items():
     b = names[part]
     calls = re.findall(r'^ *image_checks \w+ (?:"[^"]*" ){5}"\$tmark" "[^"]*"$', b, re.M)
     marks = [m.start() for m in re.finditer(rf'new_invocations "\$d" {inv}[^\n]*; tmark=\$\(times_mark "\$d/lean-link-times\.jsonl"\)', b)]
     ic = b.find("image_checks ")
-    assert len(calls) == 1 and len(marks) == 1 and marks[0] < ic and b.count("tmark=") == 1, part
+    assert len(calls) == 1 and len(marks) == 1 and b.count(build) == 1 and marks[0] < b.index(build) < ic and b.count("tmark=") == 1, part
 PY
 then ok "run.sh: each toy build's image_checks gets the mark taken before the build it checks (Autoconf's and Meson's rebuild, CMake's build)"
 else bad "run.sh: an image_checks call without its build's mark"; fi
+
+# image_checks's verdict (own_link_checked) on the shared report: the
+# rebuild's unchecked link of demo fails though the initial build's was
+# checked; the rebuild's checked test-mini passes.
+T4="$D/t4.jsonl"; { tl_line ./demo 1; tl_line test-mini 1; tl_line ./demo 0; tl_line sub/test-mini 1; } > "$T4"
+own_link_checked "shared" "$T4" 2 demo; expect fail "own_link_checked: the rebuild's unchecked link fails on the shared report"
+own_link_checked "shared" "$T4" 2 test-mini; expect pass "own_link_checked: the rebuild's checked link passes on the shared report"
 
 # --- The negative probe reached the linker.
 inv probe-link; fake_rec "$I" 1 "/usr/bin/ld: conftest.o: in function \`main':\nconftest.c:(.text+0x5): undefined reference to \`mini_no_such_function'\ncollect2: error: ld returned 1 exit status\n"

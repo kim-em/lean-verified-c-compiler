@@ -149,9 +149,7 @@ setup() {
 # linked), since the units' code depends on it (Autoconf's default CFLAGS
 # has -O2 for lean-cc; CMake's and Meson's builds here are at -O0).
 # lean-cc runs directly, so with the original PATH (its host gcc).
-# published LOG: LOG's name for a reader of the published logs (finish_run
-# copies the workspace's logs into OUTDIR/logs.* and removes it).
-published() { printf '%s under the published logs (OUTDIR/logs.*)' "${1#"$WORK"/}"; }
+# published LOG (lib.sh): LOG's name for a reader of the published logs.
 image_checks() {
   local name=$1 b=$2 s=$3 times=$6 mark=$7 inv=$8
   local p u lv_arith lv_seq lv_demo lv_test_mini
@@ -161,9 +159,7 @@ image_checks() {
     # of the invocation that linked it (PR 61's first review), among the
     # lines the build checked here appended, after line MARK (times_mark;
     # an earlier build's link in the same report does not count, #748).
-    if link_checked "$times" "$mark" "$(basename "$p")"; then
-      pass "$name: the build's own link of $(basename "$p") ran the linked-image check"
-    else fail "$name: the build's own link of $(basename "$p") ran no linked-image check (a link of it with no check-image pass, or none, in $(published "$times") after line $mark)"; fi
+    own_link_checked "$name" "$times" "$mark" "$(basename "$p")"
     if ctl "$cc" --check-image="$p" > "$b/check-records-$(basename "$p").log" 2>&1; then
       pass "$name: $(basename "$p") passes the linked-image check from its unit records"
     else rc=$?; fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(log_reasons "$b/check-records-$(basename "$p").log" '' "$(published "$b/check-records-$(basename "$p").log")") (the step's exit status $rc)"; fi

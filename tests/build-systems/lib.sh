@@ -568,9 +568,9 @@ times_mark() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
 # invocation whose report has a host:link pass (a link that failed has
 # none, and is the build's own failure, checked by build_ok); it is of
 # PROG when its effective output (the last -o FILE or -oFILE) has the
-# basename PROG (the toy projects' programs have distinct basenames; an
-# -o operand forwarded with -Xlinker or -Wl, which the toy builds never
-# pass, is read as the output too). A
+# basename PROG (the toy projects' programs have distinct basenames, and
+# their links name the output with -o FILE or -oFILE, never a forwarded
+# linker option). A
 # line that is not a report line (an object with an `args` list of
 # strings and a `passes` list of objects with a string `pass`) fails.
 link_checked() {
@@ -602,6 +602,18 @@ for line in sys.stdin:
         links += 1
         bad = bad or "check-image" not in passes
 sys.exit(0 if links and not bad else 1)' "$3"
+}
+
+# published LOG: LOG's name for a reader of the published logs (finish_run
+# copies the workspace's logs into OUTDIR/logs.* and removes it).
+published() { printf '%s under the published logs (OUTDIR/logs.*)' "${1#"$WORK"/}"; }
+
+# own_link_checked NAME TIMES MARK PROG: image_checks's verdict on the
+# build's own link of PROG (link_checked after line MARK of TIMES), as
+# pass or fail.
+own_link_checked() {
+  if link_checked "$2" "$3" "$4"; then pass "$1: the build's own link of $4 ran the linked-image check"
+  else fail "$1: the build's own link of $4 ran no linked-image check (a link of it with no check-image pass, or none, in $(published "$2") after line $3)"; fi
 }
 
 # rebuilt_after NAME TREE STAMP MIN: every object under TREE is newer

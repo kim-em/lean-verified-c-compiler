@@ -105,6 +105,9 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # nothing, did not finish (#649). LABEL names it in the failures.
 sub_harness() {
   local label=$1 name=$2 log=$3 rc=$4 n
+  # A log that is missing or cannot be read (its redirection failed) is
+  # the failure, before any count is read from it.
+  if [ ! -f "$log" ] || [ ! -r "$log" ]; then fail "$label: its log $log is missing or cannot be read (exit $rc)"; return; fi
   grep -E '^(PASS|FAIL|SKIP) ' "$log"
   passes=$((passes + $(grep -c '^PASS ' "$log")))
   fails=$((fails + $(grep -c '^FAIL ' "$log")))
@@ -122,7 +125,9 @@ sub_harness() {
 # directory the fixture's commands run in).
 lake_scratch() {
   local parent
-  parent=$(realpath -e -- "${TMPDIR:-/var/tmp}") && [ -d "$parent" ] && lake_dir=$(mktemp -d "$parent/vcc-lake.XXXXXX") && [ -d "$lake_dir" ]
+  # NUL-delimited, so that a name ending in a newline keeps it.
+  IFS= read -r -d '' parent < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$parent" ] \
+    && lake_dir=$(mktemp -d "$parent/vcc-lake.XXXXXX") && [ -d "$lake_dir" ]
 }
 # sq WORD: WORD quoted for sh (a path written into a generated script),
 # every byte kept (a trailing newline too).
@@ -4968,6 +4973,9 @@ for r, h in zip(rows, hit):
 for i, w in enumerate(want):
     if w and sum(h == [i] for h in hit) != 1:
         bad.append(f"the branch on {w} has {sum(h == [i] for h in hit)} rows")
+# Row 5's correction (#717): the code-model check is named as not run.
+if not any(r.startswith("| 5 |") and "`X86Asm.Program.checkCodeModel`, is not run" in r for r in rows):
+    bad.append("row 5 does not say that the code-model check (X86Asm.Program.checkCodeModel) is not run")
 print("; ".join(bad) if bad else f"{len(rows)} rows for {errors} branches")
 sys.exit(1 if bad else 0)
 PY
@@ -4976,6 +4984,7 @@ grep -v '^| 5a | `Backend/X64/Emit\.lean`, `emit` |' "$cdoc" > "$out/census/no-5
 awk '/^\| 5 \| `Backend\/X64\/Emit\.lean`, `emit` \|/ { r5 = $0 } /^\| 5a \| `Backend\/X64\/Emit\.lean`, `emit` \|/ { sub(/^\| 5 /, "| 5a ", r5); print r5; next } { print }' "$cdoc" > "$out/census/dup-5.md"
 sed 's/`checkSpec`/`MissingNamespace.Program.check`/' "$cdoc" > "$out/census/unknown.md"
 sed 's/`Program.check` reports/`Cfg.check` reports/' "$cdoc" > "$out/census/other-check.md"
+sed 's/`X86Asm.Program.checkCodeModel`, is not run/`X86Asm.Program.checkCodeModel`, is run/' "$cdoc" > "$out/census/code-model.md"
 python3 -I - "$root/VerifiedCC/Backend/X64/Emit.lean" "$out/census/Emit4.lean" "$out/census/EmitProse.lean" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
@@ -4989,6 +4998,7 @@ census_ctl() { # DOC WANT [SRC]: the check fails on DOC (and emit's source SRC) 
 if census=$(python3 -I -c "$census_py" "$root" "$cdoc") && census_ctl "$out/census/no-5a.md" "census rows for emit" \
    && census_ctl "$out/census/dup-5.md" "has 2 rows" && census_ctl "$out/census/unknown.md" "names no declaration" \
    && census_ctl "$out/census/other-check.md" "the branch on VerifiedAsm.Program.check has 0 rows" \
+   && census_ctl "$out/census/code-model.md" "code-model check" \
    && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "4 error branches, 4 guards" "$out/census/Emit4.lean" \
    && python3 -I -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
   pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, and for a fourth branch, and ignores .error in prose"
@@ -5077,6 +5087,19 @@ def py_hits(text):
         if len(node.args) > TEMP[name]:
             vals.append(node.args[TEMP[name]])
         for v in vals:
+            # A fallback, `os.environ.get(VAR) or "/var/tmp"` or
+            # `os.environ.get(VAR, "/var/tmp")`, is exempt only under TMPDIR.
+            if isinstance(v, ast.BoolOp) and isinstance(v.op, ast.Or) and len(v.values) == 2:
+                g, v = v.values
+            elif isinstance(v, ast.Call) and len(v.args) == 2:
+                g, v = v, v.args[1]
+            else:
+                g = None
+            if g is not None:
+                tmpdir = isinstance(g, ast.Call) and isinstance(g.func, ast.Attribute) and g.func.attr == "get" \
+                    and g.args and isinstance(g.args[0], ast.Constant) and g.args[0].value == "TMPDIR"
+                if tmpdir:
+                    continue
             if isinstance(v, ast.Constant) and isinstance(v.value, (str, bytes)):
                 p = v.value.decode("utf-8", "replace") if isinstance(v.value, bytes) else v.value
                 if vt_path(p.rstrip("/") or "/"):
@@ -5105,12 +5128,12 @@ mkdir -p "$out/scratch-lint"
 # on the line naming it.
 vt=/var/tmp
 printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\nmktemp -d -p %s; echo done\nmktemp -d -p %s>/dev/null\nf=$(mktemp -d "${VCC_SCRATCH:-%s}/x.XXXXXX")\n' "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.sh"
-printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\ng = tempfile.mkdtemp(dir=b"%s")\nh = tempfile.mkdtemp("", "vcc-", "%s")\ni = tempfile.TemporaryFile(dir="%s")\nj = tempfile.SpooledTemporaryFile(0, "w+b", -1, None, None, None, None, "%s")\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
+printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\ng = tempfile.mkdtemp(dir=b"%s")\nh = tempfile.mkdtemp("", "vcc-", "%s")\ni = tempfile.TemporaryFile(dir="%s")\nj = tempfile.SpooledTemporaryFile(0, "w+b", -1, None, None, None, None, "%s")\nimport os\nk = tempfile.mkdtemp(dir=os.environ.get("TEMP") or "%s")\nl = tempfile.mkdtemp(dir=os.environ.get("TEMP", "%s"))\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
 printf 'd=$(mktemp -d "${TMPDIR:-%s}/x.XXXXXX")  # falls back to %s\ne=$(mktemp -d %s-cache/x.XXXXXX)\nf=$(mktemp -d); echo "mention %s"\n' "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/good.sh"
-printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "%s")\ne = tempfile.mkdtemp(dir="%s2")\n' "$vt" "$vt" > "$out/scratch-lint/good.py"
+printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "%s")\ne = tempfile.mkdtemp(dir="%s2")\nf = tempfile.mkdtemp(dir=os.environ.get("TMPDIR", "%s"))\n' "$vt" "$vt" "$vt" > "$out/scratch-lint/good.py"
 ctl=$(python3 -I -c "$scratch_py" /nonexistent "$out/scratch-lint")
 sl=$out/scratch-lint
-want_ctl="$sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.py:8 $sl/bad.py:9 $sl/bad.sh:1 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6"
+want_ctl="$sl/bad.py:11 $sl/bad.py:12 $sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.py:8 $sl/bad.py:9 $sl/bad.sh:1 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6"
 found=$(python3 -I -c "$scratch_py" "$out" "$root/tests"); r=$?
 if [ "$r" -eq 0 ] && [ -z "$found" ] && [ "$ctl" = "$want_ctl" ]; then
   pass "scratch: no test script makes scratch directly under /var/tmp in the forms checked (mktemp operands, tempfile's dir); the planted forms are found, the TMPDIR fallback and siblings are not"
@@ -5132,11 +5155,12 @@ mkdir -p "$out/sub-harness"
 sh_case() { # NAME RC WANT LINES...: sub_harness on a log of LINES (none: an empty file), exit RC;
   # WANT is "PASSES FAILS REPLAYED": what it adds to the counts, and how many lines it prints
   local name=$1 rc=$2 want=$3 got; shift 3
-  if [ $# -eq 0 ]; then : > "$out/sub-harness/$name.log"; else printf '%s\n' "$@" > "$out/sub-harness/$name.log"; fi
+  if [ "${1-}" = --missing ]; then rm -f "$out/sub-harness/$name.log"; shift
+  elif [ $# -eq 0 ]; then : > "$out/sub-harness/$name.log"; else printf '%s\n' "$@" > "$out/sub-harness/$name.log"; fi
   got=$(passes=0 fails=0; sub_harness "case $name" fake "$out/sub-harness/$name.log" "$rc" > "$out/sub-harness/$name.out"
         echo "$passes $fails $(grep -cE '^(PASS|FAIL|SKIP) fake: ' "$out/sub-harness/$name.out")")
   # The replay is exactly the log's result lines, in order: no other line of it.
-  [ "$(grep -v '^FAIL case ' "$out/sub-harness/$name.out")" = "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/sub-harness/$name.log")" ] || got="$got (replay differs)"
+  [ "$(grep -v '^FAIL case ' "$out/sub-harness/$name.out")" = "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/sub-harness/$name.log" 2>/dev/null)" ] || got="$got (replay differs)"
   if [ "$got" = "$want" ]; then pass "sub_harness: $name: adds $want (passes, failures, replayed lines)"
   else fail "sub_harness: $name: adds $got (passes, failures, replayed lines), not $want"; fi
 }
@@ -5149,6 +5173,7 @@ sh_case "a finished harness" 0 "1 0 2" "PASS fake: a" "# note" "SKIP fake: b" "f
 sh_case "a finished harness of SKIPs only" 0 "0 0 1" "SKIP fake: a" "fake: 1 results"
 sh_case "a failing finished harness" 1 "1 1 2" "PASS fake: a" "FAIL fake: b" "fake: 2 results"
 sh_case "a crash with no FAIL line" 2 "1 1 1" "PASS fake: a" "fake: 1 results"
+sh_case "a missing log" 0 "0 1 0" --missing
 # Each of the six sub-harnesses' runs is checked by sub_harness with its
 # trailer name, on the next line, and its log is not read otherwise.
 if python3 -I - "$root/tests/run.sh" <<'PY'

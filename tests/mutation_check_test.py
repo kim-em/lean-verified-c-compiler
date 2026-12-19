@@ -20,6 +20,7 @@ import tempfile
 
 if sys.version_info < (3, 11):  # lib_roots reads lakefile.toml with tomllib (docs/TOOLCHAIN.md)
     print(f"FAIL mutation-check: Python 3.11 or later is needed (tomllib), not {sys.version.split()[0]}")
+    print("mutation-check: 1 results")  # a finished run of one failing check (tests/run.sh's trailer)
     sys.exit(1)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
