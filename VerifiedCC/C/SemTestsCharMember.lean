@@ -1054,10 +1054,8 @@ theorem vla_bound_transparent :
       lvThrough (fun _ => true) true (vlaB addrGc) = true := by
   decide
 
-/-- The designator of `&g.c` through the bound is `g.c`, and so is the
-object of a copy from it. -/
-theorem vla_bound_addr : addrTarget (vlaB addrGc) = some gMemberC ∧ addrObj (vlaB addrGc) = some gMemberC :=
-  ⟨rfl, rfl⟩
+/-- The object of a copy from `&g.c` through the bound is `g.c`. -/
+theorem vla_bound_addr : addrObj (vlaB addrGc) = some gMemberC := rfl
 
 /-- The object a pointer designates (`ptrObj`) through the bound is the
 one `rest` designates. -/

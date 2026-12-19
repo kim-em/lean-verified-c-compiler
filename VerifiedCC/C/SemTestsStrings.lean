@@ -605,7 +605,7 @@ theorem str_subscript : ∃ fp m', RedStar (staticCtx LS 0) (.src hiE) mS (.val 
     obtain ⟨x, hx, -⟩ := hc
     have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
     subst this; cases hx
-  have hres : mS.Resolve (mS.norm (.blk 1 0)) 3 1 1 0 :=
+  have hres : mS.Resolve (mS.norm (.blk 1 0)) 0 1 1 0 :=
     .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)
   refine ⟨_, _, .step .here (.unfold rfl) (.step (.kid (i := 0) rfl .here) (.unfold rfl)
     (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)

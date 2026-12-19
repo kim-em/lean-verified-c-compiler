@@ -348,8 +348,9 @@ partial def decayOperand (e : Ast.Expr) : Option Ast.Expr :=
 
 /-- A flexible array member (`int data[]`) is a member of type
 `.array _ .incomplete`, and its decay asks no size (`decayExtent`, C17
-6.7.2.1p18), so `s->data` is defined even with no room for an element,
-and so is `*(&s->data)`, a `deref` of the member's address (`derefAddr`);
+6.7.2.1p18: no array type of no run-time length does), so `s->data` is
+defined even with no room for an element, and so is `*(&s->data)`, a
+`deref` of the member's address;
 `Row (*p)[]` for `typedef int Row[n]` points to an `.incomplete` array of
 VLA rows, whose decay asks one row (`vla_decay_incomplete_rows`). -/
 theorem frontend_flex_and_incomplete_rows : True := by

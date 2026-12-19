@@ -1323,15 +1323,12 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
   g = {.n = 3};` is in; an automatic one with that initialiser
   is refused, `slice.init`: MultidimTests `multidim_programs`).
 
-Decision 72: one case admitted here is less defined than C17,
-c17-153 (#783): the decay of `*p` for a pointer to an array of fixed
-length that the compiled unit receives from foreign code (a result, an
-argument, shared storage or, where c17-154's rebuilt pointer gives a block, a startup value; no cast needed for a member
-`int rows[][3]`, docs/C-SEMANTICS.md, c17-153) designating an empty
-flexible array member, asks
-the row's bytes, where C17 6.7.2.1p18 defines it; it stays admitted until
-the semantic fix (`SemTestsMultidim.flex_row_decay_stuck` pins it). The
-others are more defined: row bounds are the whole object's (c17-17,
+Decision 72: the cases admitted here are more defined than C17. The
+decay of `*p` for a pointer to an array asks no bytes (c17-160, since
+#783): a row one past the end of its object, or only partly in it,
+decays, as an empty flexible array member's as-if element may be there
+(C17 6.7.2.1p18; `SemTestsMultidim.flex_row_decay`, a pointer to such a
+member from foreign code); row bounds are the whole object's (c17-17,
 c17-104), and the decay of `*p` through an ambiguous pointer commits
 nothing (c17-108); a `register` array of arrays and an `int a[static
 2][3]` parameter reach the compiler as their one-dimensional forms did
@@ -1343,7 +1340,7 @@ Tests: tests/lean/MultidimTests.lean (`object_multidim`,
 `ptr_to_array_types` and `decay_row`, with their mutations, and the
 regressions `backcast_array`, `multidim_programs` and
 `multidim_outside`), VerifiedCC/C/SemTestsMultidim.lean
-(`frontend_row_stride`, `flex_row_decay_stuck`) and
+(`frontend_row_stride`, `flex_row_decay`, `row_decay_one_past`) and
 `tests/intake/accept/arrays2d.c` (its output compared with gcc's). Two
 reject tests, `ptr-to-array.c` and `matrix.c`, are accepted now and
 removed. Missing: automatic initialisers of arrays of arrays, arrays of

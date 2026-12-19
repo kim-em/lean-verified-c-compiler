@@ -25,8 +25,9 @@ mutation (docs/design/MUTATIONS.md, *PR 10 review 3, C semantics*):
   (`ExtTypeOK`, `Contract.knr`);
 * empty old-style definitions against prototypes (6.7.6.3p15):
   `empty_oldstyle_proto_unlinkable` (`Linked.WF.knrProto`);
-* one-past designators of incomplete arrays (6.5.6p8):
-  `one_past_incomplete_decay_ub` (`arrayExtent`);
+* one-past designators of incomplete arrays (6.5.6p8, 6.7.2.1p18):
+  `one_past_incomplete_decay_ok`, `past_one_past_incomplete_decay_ub`
+  (`decayExtent`);
 * `const` automatic objects (6.7.3p6): `const_local_readonly`,
   `const_param_readonly` (`localKind`), `const_local_init_ok`
   (`Step.initV`, `Mem.Initialise`);
@@ -223,17 +224,26 @@ def derefInc : Ast.Expr := .mk (.deref (ex (.intConst 0)) false) incArrTy .lvalu
 
 def decayInc : ExprNode := .conv .arrayDecay derefInc false false
 
-/-- `*p` designates one past the end of `a` (block 0, 8 bytes): no array
-is there (C11 6.5.6p8), so the decay has no step, although the length
-of `*p`'s type is unknown. -/
-theorem one_past_incomplete_decay_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op decayInc ptrTy [.loc (.blk 0 8) []]) intObj r' m' := by
+/-- `*p` designates one past the end of `a` (block 0, 8 bytes), and
+decays: the decay of an array type with no run-time length asks no
+bytes (`decayExtent`), since an empty flexible array member's as-if
+element may be there (C17 6.7.2.1p18), so the designator need only be
+in its object or one past its end, aligned. More defined than C17
+6.5.6p8 for `int (*p)[] = &a + 1` (docs/C-SEMANTICS.md, `c17-160`). -/
+theorem one_past_incomplete_decay_ok :
+    Red ctxA (.op decayInc ptrTy [.loc (.blk 0 8) []]) intObj (.val (.ptr (.blk 0 8)) []) intObj :=
+  .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 8 4 rfl (by decide) (by decide)))
+
+/-- Two past the end of `a` it still has no step: the designator is
+outside its object. -/
+theorem past_one_past_incomplete_decay_ub (m' : Mem) (r' : RExpr) :
+    ¬ Red ctxA (.op decayInc ptrTy [.loc (.blk 0 12) []]) intObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
-    have : decayExtent ctxA.L ctxA.act intObj derefInc = (4, 4) := rfl
+    have : decayExtent ctxA.L ctxA.act intObj derefInc = (0, 4) := rfl
     rw [this] at hext; cases hext
     cases hr with
     | blk hb _ _ hle => simp [intObj, mem1] at hb; subst hb; exact absurd hle (by decide)

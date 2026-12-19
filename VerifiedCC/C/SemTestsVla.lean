@@ -1591,10 +1591,12 @@ fixture, which has no saved bound). -/
 theorem vla_rows_extent : arrayExtent T default rowsTy.ty = (1, 4) := rfl
 
 /-- Fixed rows reached through a VLA, `int a[n][2][3]`: the row type
-`int[2][3]` asks its whole 24 bytes, so a row designator with only 12
-bytes left in the object does not decay (6.3.2.1p1, 6.3.2.1p3), at the
-alignment of `int`, so a misaligned one does not either (6.5.3.2p4);
-`long double[2][2]` asks 64 bytes at the frontend's alignment 16. -/
+`int[2][3]` is 24 bytes at the alignment of `int`, and `long
+double[2][2]` 64 bytes at the frontend's alignment 16 (`arrayExtent`),
+the sizes of one row that a decay of `a` asks when no bound is saved
+(`decayExtent`, `vla_outer_rows_extent`). A decay of the row `a[i]`
+itself, of no run-time length, asks no bytes, only the alignment, so a
+misaligned one does not decay (6.5.3.2p4). -/
 theorem fixed_rows_extent :
     arrayExtent T default (.array (.mk (.array intTy (.fixed 3)) {} none) (.fixed 2)) = (24, 4) ∧
       arrayExtent T default (.array (.mk (.array (.mk (.float .longDouble) {} none) (.fixed 2)) {} none) (.fixed 2))
@@ -1687,24 +1689,28 @@ theorem vla_decay_incomplete_rows :
     decayExtent LV actA mAp (dz (.mk (.array vlaTy .incomplete) {} none)) = (8, 4) ∧
       decayExtent LV actA mAp (dz (.mk (.array vlaTy .unspecified) {} none)) = (8, 4) := ⟨rfl, rfl⟩
 
-/-- `int[][0]` (a GNU extension): its rows have size 0, but a decay asks
-one byte, so a designator one past the end of an object does not decay. -/
+/-- `int[][0]` (a GNU extension): its rows have size 0, but `arrayExtent`
+gives one byte, so where a decay asks it (the fallback for a type with a
+run-time length, `int[n][0]` with no saved bound, `decayExtent`) a
+designator one past the end of an object does not decay. A decay of
+`int[][0]` itself, of no run-time length, asks no bytes. -/
 theorem incomplete_zero_rows_extent :
     arrayExtent T default (.array (.mk (.array intTy (.fixed 0)) {} none) .incomplete) = (1, 4) := rfl
 
 /-- `int data[][3]`, the flexible array member of a structure (block 0),
 asks no size at its decay (C17 6.7.2.1p18: it behaves as if it had one
-element even when no row fits), while `*p` of the same type for `int
-(*p)[][3]` asks one row of 12 bytes. -/
+element even when no row fits), and nor does `*p` of the same type for
+`int (*p)[][3]`, which may designate the member too: a decay of an array
+type with no run-time length asks no bytes (`decayExtent`, #783). -/
 def flexTy : QualType := .mk (.array (.mk (.array intTy (.fixed 3)) {} none) .incomplete) {} none
 
 theorem flex_member_decay_extent :
     decayExtent LV actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 2) flexTy .lvalue default) = (0, 4) ∧
-      decayExtent LV actA mAp (dz flexTy) = (12, 4) := ⟨rfl, rfl⟩
+      decayExtent LV actA mAp (dz flexTy) = (0, 4) := ⟨rfl, rfl⟩
 
 /-- `*(&s.data)` for the flexible array member `s.data` designates the
-member (C17 6.5.3.2p3), so it asks no size either (`derefAddr`), and nor
-does `*&*&s.data`; `*q` for any other pointer `q` asks one row. -/
+member (C17 6.5.3.2p3), and asks no size either, and nor do `*&*&s.data`
+and `*q` for any other pointer `q` of that type. -/
 def flexM : Ast.Expr := .mk (.member (dz (.mk (.composite 0) {} none)) 0 2) flexTy .lvalue default
 def flexPtrTy : QualType := .mk (.pointer flexTy) {} none
 def derefAddrOf (x : Ast.Expr) : Ast.Expr :=
@@ -1713,13 +1719,13 @@ def derefAddrOf (x : Ast.Expr) : Ast.Expr :=
 theorem flex_member_decay_deref_addr :
     decayExtent LV actA mAp (derefAddrOf flexM) = (0, 4) ∧
       decayExtent LV actA mAp (derefAddrOf (derefAddrOf flexM)) = (0, 4) ∧
-      decayExtent LV actA mAp (.mk (.deref (dz flexPtrTy) false) flexTy .lvalue default) = (12, 4) :=
+      decayExtent LV actA mAp (.mk (.deref (dz flexPtrTy) false) flexTy .lvalue default) = (0, 4) :=
   ⟨rfl, rfl, rfl⟩
 
 /-- `*((void)0, &s.data)` designates the flexible member too (the address
 as a comma expression's value), and so does `*((void)0, ((void)0,
-&s.data))`: their decays ask no size, while `*((void)0, q)` for a pointer
-`q` of that type asks an element. -/
+&s.data))`: their decays ask no size, nor does `*((void)0, q)` for a
+pointer `q` of that type. -/
 def commaFlex (p : Ast.Expr) : Ast.Expr :=
   .mk (.deref (.mk (.comma (.mk (.intConst 0) (.mk .void {} none) .rvalue default) p) flexPtrTy .rvalue default)
     false) flexTy .lvalue default
@@ -1728,7 +1734,15 @@ theorem flex_member_decay_comma_addr :
     decayExtent LV actA mAp (commaFlex (.mk (.addrOf flexM) flexPtrTy .rvalue default)) = (0, 4) ∧
       decayExtent LV actA mAp (commaFlex (.mk (.comma (.mk (.intConst 0) (.mk .void {} none) .rvalue default)
         (.mk (.addrOf flexM) flexPtrTy .rvalue default)) flexPtrTy .rvalue default)) = (0, 4) ∧
-      decayExtent LV actA mAp (commaFlex (dz flexPtrTy)) = (12, 4) := ⟨rfl, rfl, rfl⟩
+      decayExtent LV actA mAp (commaFlex (dz flexPtrTy)) = (0, 4) := ⟨rfl, rfl, rfl⟩
+
+/-- `*(flag ? &s.data : &s.data)` designates the flexible member as well
+(C17 6.5.15p4, 6.5.3.2p3), and its decay asks no size. -/
+def condFlex : Ast.Expr :=
+  .mk (.deref (.mk (.cond (dz intTy) (.mk (.addrOf flexM) flexPtrTy .rvalue default)
+    (.mk (.addrOf flexM) flexPtrTy .rvalue default)) flexPtrTy .rvalue default) false) flexTy .lvalue default
+
+theorem flex_member_decay_cond_addr : decayExtent LV actA mAp condFlex = (0, 4) := rfl
 
 /-- A pointer to a VLA type, or to an array with VLA rows, asks the
 alignment of the innermost element at a conversion (6.3.2.3p7), which
@@ -1753,7 +1767,7 @@ theorem vm_ptr_align_typedef :
       arrayExtent T default (.array (.mk (.array elemA (.fixed 2)) {} none) (.variable bnd)) = (64, 32) ∧
       decayExtent LV actA mAp (dz alRowTy) = (64, 32) ∧
       decayExtent LV actA mAp (dz (.mk vlaTy.ty { align := 32 } none)) = (8, 32) ∧
-      decayExtent LV actA mAp (dz (.mk (.array intTy (.fixed 4)) { align := 32 } none)) = (16, 32) :=
+      decayExtent LV actA mAp (dz (.mk (.array intTy (.fixed 4)) { align := 32 } none)) = (0, 32) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **Packed members are refused** (docs/C-SEMANTICS.md, *Variable
@@ -1782,9 +1796,9 @@ def sR0 : Ast.Expr :=
 
 theorem packed_member_decay_natural :
     decayExtent LVp actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)
-      (.mk (.array intTy (.fixed 1)) {} none) .lvalue default) = (4, 4) ∧
-    decayExtent LVp actA mAp sR = (32, 32) ∧
-    decayExtent LVp actA mAp sR0 = (32, 32) := ⟨rfl, rfl, rfl⟩
+      (.mk (.array intTy (.fixed 1)) {} none) .lvalue default) = (0, 4) ∧
+    decayExtent LVp actA mAp sR = (0, 32) ∧
+    decayExtent LVp actA mAp sR0 = (0, 32) := ⟨rfl, rfl, rfl⟩
 
 /-- `(Row *)(b + 1)` for `typedef int Row[n]` and a character pointer `b`
 to an object aligned to 16 is undefined at the conversion (6.3.2.3p7). -/

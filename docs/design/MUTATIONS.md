@@ -1326,7 +1326,6 @@ parameter test `const_param_readonly` guards the same definition as
 | `c-r3-env-step-bad` | C/Step | EnvViolation: an envStep the contract forbids is no violation | C/SemTestsR3 `envStep_contract_checked` | none |
 | `c-r3-ext-knr` | C/Step | ExtTypeOK: a call without a prototype to an old-style definition of the environment has no exceptions of 6.5.2.2p6 (f(1u) for int f(x) int x; is undefined) | C/SemTestsR3 `ext_knr_arg_exception` | none |
 | `c-r3-empty-oldstyle` | C/Program | Linked.WF.knrProto: an empty old-style definition int f() { ... } is not checked against prototypes | C/SemTestsR3 `empty_oldstyle_proto_unlinkable` | none |
-| `c-r3-incomplete-decay` | C/Expr | arrayExtent: an array of unknown length has extent 0, so a one-past designator decays | C/SemTestsR3 `one_past_incomplete_decay_ub` | none |
 | `c-r3-const-local` | C/Step | localKind: const automatic objects are writable, so *(int *)&x = 2 for const int x is defined | C/SemTestsR3 `const_local_readonly` | none |
 | `c-r3-const-init` | C/Step | Step.initV: an initialiser is a store, so a const automatic object cannot be initialised | C/SemTestsR3 `const_local_init_ok` | none |
 | `c-r3-main-type` | C/Closed | MainDef: main's return type is not checked, so int *main(void) boots | C/SemTestsR3 `ptr_main_not_booted` | none |
@@ -2421,7 +2420,8 @@ members, and members below `2 ^ 62` (docs/design/SLICES.md). The named
 tests are `VerifiedCC/C/SemTestsStructs.lean` (semantics) and
 `tests/lean/StructsTests.lean` (intake). Existing mutations were
 updated for the changed texts (`c-subobject-offset`,
-`c-r3-incomplete-decay`, `typed1-global-size`, `objsof-unused-decl`:
+`c-r3-incomplete-decay`, removed by #783 as a duplicate of
+`vla-extent-zero-rows`, `typed1-global-size`, `objsof-unused-decl`:
 `sizeOf` became `objSize` with the unit's table).
 The link check's agreement of sizes (`symOK`, `Linked.WF.sameSize`) has
 the regression test `link_sizes_agree` but no mutation: weakening it
@@ -4557,10 +4557,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-shape-atomic` | C/Expr | SameShape: lengths behind atomic types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
 | `vla-shape-function` | C/Expr | SameShape: lengths behind function return types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
 | `vla-lenval-bound` | C/Expr | lenVal: a variable length is never known | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
-| `vla-decay-derefaddr` | C/Expr | decayExtent: `*&e` is not `e`'s designator (`*(&s.data)` asks an element past a flexible member) | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
-| `vla-derefaddr-depth` | C/Expr | addrTarget: only one `*&` is cancelled | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
-| `vla-derefaddr-comma` | C/Expr | addrTarget: a comma's right operand is not followed (`*((void)0, &s.data)` asks an element past the flexible member) | VerifiedCC/C/SemTestsVla `flex_member_decay_comma_addr` | not measured |
-| `vla-decay-flex` | C/Expr | decayExtent: a flexible array member asks one row, so its decay is undefined when no row fits | VerifiedCC/C/SemTestsVla `flex_member_decay_extent` | not measured |
+| `vla-decay-flex` | C/Expr | decayExtent: an array type with no run-time length asks its size (as before #783), so a designator one past its object (an empty flexible array member's as-if element) does not decay | C/SemTestsR3 `one_past_incomplete_decay_ok` | not measured |
 | `vla-decay-rows` | C/Expr | decayExtent: an array of unknown length of VLA rows asks one byte, not one row | VerifiedCC/C/SemTestsVla `vla_decay_incomplete_rows` | not measured |
 | `vla-extent-zero-rows` | C/Expr | arrayExtent: an array of unknown length of rows of size 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `incomplete_zero_rows_extent` | not measured |
 | `vla-ptrdiff-stride` | C/Expr | Red.vmPtrDiff: a stride of 0 is not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_diff_zero_stride_ub` | not measured |
@@ -5762,7 +5759,6 @@ killed in their named tests.
 | `vlab-elemrepr` | C/Expr | elemRepr: a member's address under the bound is taken for a representation access | C/SemTestsCharMember `vla_bound_transparent` | |
 | `vlab-arrrepr` | C/Expr | arrRepr: a pointer into a member array under the bound is taken for one into a representation | C/SemTestsCharMember `vla_bound_transparent` | |
 | `vlab-lvthrough` | C/Expr | lvThrough: an address under the bound is not followed | C/SemTestsCharMember `vla_bound_transparent` | |
-| `vlab-addrtarget` | C/Expr | addrTarget: the designator of an address under the bound is lost | C/SemTestsCharMember `vla_bound_addr` | |
 | `vlab-addrobj` | C/Expr | addrObjP: a copy through the bound designates nothing (Codex round 14) | C/SemTestsCharMember `vla_bound_addr` | |
 | `vlab-ptrobj` | C/Expr | ptrObj: the object a pointer under the bound designates is lost | C/SemTestsCharMember `vla_bound_ptrObj` | |
 
