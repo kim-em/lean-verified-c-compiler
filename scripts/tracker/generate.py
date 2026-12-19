@@ -958,14 +958,16 @@ def a_href(url, inner):
     return f'<a href="{esc(url)}">{inner}</a>' if url else inner
 
 
-def source_html(s, ctx, tree=False):
+def source_html(s, ctx, tree=False, quote=False):
     """One file (a collect.py `source`, or a bench/run.py path made one)
-    as linked text."""
+    as linked text (a repository path shell-quoted if QUOTE, as an
+    operand in a command)."""
     if "repo" in s:
         url = repo_url(ctx, s["repo"], tree)
         why = ("" if url else " (no revision recorded: not linked)" if not ctx["commit"] else
                " (not checked to be the revision's in the collection's checkout: not linked)")
-        return a_href(url, f"<code>{esc(s['repo'] or '.')}</code>") + why
+        shown = shlex.quote(s["repo"]) if quote else s["repo"] or "."
+        return a_href(url, f"<code>{esc(shown)}</code>") + why
     if "record" in s:
         label = f"<code>{esc(s['record'])}/{esc(s.get('path'))}</code>"
         lk = None if tree else record_link(ctx["recs"], s["record"], s.get("path", ""))
@@ -1017,9 +1019,10 @@ def records_html(srcs, ctx, host=True):
         out.append(f"<code>[{esc(rec)}]</code> ({up_html}, {esc(r.get('revision') or 'revision not recorded')})")
     return ("<li>Third-party files are from the <code>tests/MANIFEST</code> records " + ", ".join(out)
             + ", at the pins of the collection's manifest"
-            + ((", which bench/fetch.sh checked the cached files against (their SHA-256 checksums) before the builds"
-                if ctx["inputs_checked"] else ", which this collection did not check the cached files against "
-                "(collect.py --no-verify)") if host else "") + ".</li>")
+            + ((", which bench/fetch.sh checked the cached files against (their SHA-256 checksums) before the builds "
+                "and after them" if ctx["inputs_checked"] else ": not checked, so the files linked are the pinned "
+                "ones, not confirmed to be the ones built (collect.py --no-verify, or the cached files did not "
+                "verify again after the builds)") if host else "") + ".</li>")
 
 
 def bench_source(p):
@@ -1101,7 +1104,7 @@ def host_measured_html(p, results, ctx):
         reads = [source_html(s, ctx) for s in b.get("gen_inputs", [])]
         out.append("<li>Generation step, run once before the builds, from the repository's top directory with "
                    f"<code>CC</code> set to the collection's gcc ({esc(gcc.get('version'))}): <code>bash</code> "
-                   + source_html(g[0], ctx) + " " + cmd_html([Ph("ROOT"), Ph("GENDIR")] + g[1:])
+                   + source_html(g[0], ctx, quote=True) + " " + cmd_html([Ph("ROOT"), Ph("GENDIR")] + g[1:])
                    + (" (ROOT: " + source_html(b["gen_root"], ctx, tree=True) + ")" if b.get("gen_root") else "")
                    + (", reading " + ", ".join(reads) if reads else "")
                    + "; it writes the generated units and headers into <code>generated/</code> (GENDIR), "
@@ -1158,9 +1161,11 @@ def bench_run_html(recipe, ctx, label):
                                                                        or "with no arguments")
             + (", after an untimed run at " + cmd_html(ref["args"]) + " whose output must equal "
                "the upstream reference " + source_html(bench_source(("cache", ref["file"])), ctx) if ref else "")
-            + (", and an untimed validation run at " + cmd_html(val["args"]) + " of a validation build, which "
-               "this table gives as " + cmd_html(val["defs"]) + " in place of the defines (the results files "
-               "record its arguments, not its defines)" if val else "")
+            + (", and an untimed validation run at " + cmd_html(val["args"]) + " of a validation build, whose "
+               "defines this table gives as " + cmd_html(list(val["defs"]) + (
+                   [Ph("'-DFLAGS_STR=\"CFLAGS\"'")] if recipe.get("flags_str") else []))
+               + " (in place of the run's own; the results files record its arguments, not its defines)"
+               if val else "")
             + ".</li>")
 
 
@@ -1232,6 +1237,7 @@ def bench_measured_html(p, bench, results, ctx):
            + ", then run as a whole process (standard input empty, standard output and error to files; wall clock from "
            "its launch to its <code>wait4</code>), the warm-up and each timed run's output "
            "checked against the workload's expected value in " + source_html({"repo": "bench/expected.tsv"}, ctx)
+           + " (or, where a results file says it recorded that value, against its first run's)"
            + " (this revision's table, which the results files do not fingerprint) "
            f'(see <a href="../index.html#{RUNTIMES_ID}">what the runtimes measure</a>).</p>']
     have = ctx["inputs"].get("repo") if isinstance(ctx["inputs"].get("repo"), dict) else {}
@@ -1312,6 +1318,9 @@ def bench_measured_html(p, bench, results, ctx):
                         probs.append(f"{who}: it records no untimed {part} run, which the recipe has")
                     elif got is not None and part not in want:
                         probs.append(f"{who}: it records an untimed {part} run, which the recipe does not have")
+                    elif got is not None and any(not isinstance(got.get(x), (str, list)) for x in fields):
+                        probs.append(f"{who}: its untimed {part} run records no "
+                                     + " or ".join(x for x in fields if not isinstance(got.get(x), (str, list))))
                     elif got is not None and any(got.get(x) != want[part].get(x) for x in fields):
                         probs.append(f"{who}: its untimed {part} run is not the recipe's: it ran "
                                      + args_text(got.get("args"))
@@ -1324,17 +1333,18 @@ def bench_measured_html(p, bench, results, ctx):
             fin = f.get("protocol", {}).get("inputs") or {}
             for path in sorted(set(used_by[mode] if mode else repo_used)):
                 got = (fin.get("repo") or {}).get(path) if isinstance(fin.get("repo"), dict) else None
-                if have.get(path) is None:
+                if not is_digest(have.get(path)):
                     probs.append(f"{who}: {path} could not be read in the collection's checkout")
-                elif not isinstance(got, str):
+                elif not is_digest(got):
                     probs.append(f"{who}: it records no fingerprint of {path}")
                 elif got != have[path]:
                     probs.append(f"{who}: its {path} differs from the collection checkout's"
                                  + (" (the revision's)" if path in ctx["verified"] else "")
                                  + " (by their SHA-256 fingerprints)")
-            if has_records and not isinstance(fin.get("manifest_sha256"), str):
+            if has_records and not is_digest(fin.get("manifest_sha256")):
                 no_manifest.append(who)
-            elif has_records and fin["manifest_sha256"] != ctx["inputs"].get("manifest_sha256"):
+            elif has_records and is_digest(ctx["inputs"].get("manifest_sha256")) \
+                    and fin["manifest_sha256"] != ctx["inputs"]["manifest_sha256"]:
                 other_manifest.append(who)
         for path in repo_used + ["bench/run.py"]:
             if path not in ctx["verified"]:
@@ -1350,20 +1360,7 @@ def bench_measured_html(p, bench, results, ctx):
                                 if not probs else "What the results files recorded is not all the collection "
                                 "revision's, so the recipe and files above are not claimed as what they measured: "
                                 + esc("; ".join(probs)) + ".")
-                      + ("" if not has_records else
-                         " The third-party files are not linked: this checkout's tests/MANIFEST is not the "
-                         "collection's." if ctx["recs"] is None else
-                         " The third-party files are the collection's tests/MANIFEST pins, the manifest the "
-                         "results were measured with." if not other_manifest and not no_manifest else
-                         " The third-party files are linked at the collection's tests/MANIFEST pins." if not other_manifest else
-                         " The third-party files are linked at the collection's tests/MANIFEST pins; "
-                         + esc(", ".join(other_manifest)) + (" was" if len(other_manifest) == 1 else " were")
-                         + " measured with another tests/MANIFEST (the results record its fingerprint only), "
-                         "whose pins for these files may differ.")
-                      + ("" if not (has_records and no_manifest and ctx["recs"] is not None) else
-                         " " + esc(", ".join(no_manifest)) + " recorded no tests/MANIFEST fingerprint, so the pins "
-                         "its third-party files were measured at are not known.")
-                      + "</li>")
+                      + third_party_html(has_records, ctx, probs, other_manifest, no_manifest) + "</li>")
         for k, f in files:
             pr, h = f.get("protocol", {}), f.get("host", {})
             flags = " ".join(f.get("cflags") or []) or "none"
@@ -1376,22 +1373,57 @@ def bench_measured_html(p, bench, results, ctx):
             samples = (wrec.get("runtime") or {}).get("samples") if isinstance(wrec.get("runtime"), dict) else None
             n = len(samples) if isinstance(samples, list) else None
             runs = (f"{esc(n)} timed runs (its recorded samples"
-                    + (f"; it records reps {esc(pr.get('reps'))} and warm-up {esc(pr.get('warmup'))}, which do not "
-                       "agree with them" if n != pr.get("reps") or not isinstance(pr.get("warmup"), int)
-                       or pr.get("warmup") < 0 else "") + ")"
+                    + (f"; it records reps {esc(pr.get('reps'))}, which does not agree with them"
+                       if n != pr.get("reps") else "") + ")"
                     if n is not None else f"timed runs (no samples recorded; reps {esc(pr.get('reps'))})")
+            wu = pr.get("warmup")
+            warm = (f"{esc(wu)} warm-up" if isinstance(wu, int) and not isinstance(wu, bool) and wu >= 0
+                    else "a warm-up count not recorded" if wu is None else f"an invalid warm-up count ({esc(wu)})")
             chk = ("" if wrec.get("check") == "ok" else
-                   "; its expected value was recorded into bench/expected.tsv from this run, not checked against it"
+                   "; its expected value was missing from bench/expected.tsv and was taken from its first run "
+                   "(bench/run.py --update-expected), which was checked only by the workload's required and "
+                   "forbidden patterns; every later run was checked against that value"
                    if wrec.get("check") == "recorded" else f"; its output check: {esc(wrec.get('check'))}")
             ul.append(f"<li>{esc(k[0])} {esc(k[1])}: {esc(f.get('cc_version'))}, CFLAGS <code>{esc(flags)}</code>, "
                       f"LDFLAGS <code>{esc(ld)}</code>; {esc(pr.get('metric') or 'wall-clock seconds')}, the "
                       f"{esc(pr.get('statistic') or 'median')} of {runs} after "
-                      f"{esc(pr.get('warmup'))} warm-up{chk}, {esc(MODE_LABEL[file_mode(f)])}, "
+                      f"{warm}{chk}, {esc(MODE_LABEL[file_mode(f)])}, "
                       f"protocol {esc(pr.get('version'))}, {pin} "
                       f"{esc(h.get('cpu_model'))} (<code>{esc(f.get('_file'))}</code>).</li>")
         ul.append("</ul>")
         out.append("".join(x for x in ul if x))
     return "\n".join(out)
+
+
+def is_digest(x):
+    """Whether X is a recorded SHA-256 fingerprint (64 hex digits)."""
+    return isinstance(x, str) and re.fullmatch(r"[0-9a-f]{64}", x) is not None
+
+
+def third_party_html(has_records, ctx, probs, other_manifest, no_manifest):
+    """What the results files' manifest fingerprints say of the third-party
+    files: the collection's pins are claimed as measured only when every
+    file's manifest is the collection's and nothing else differs (PROBS);
+    a different or missing fingerprint is said so, linked or not."""
+    if not has_records:
+        return ""
+    if ctx["recs"] is None:
+        out = (" The third-party files are not linked: this checkout's tests/MANIFEST is not the collection's"
+               + ("" if is_digest(ctx["inputs"].get("manifest_sha256")) else
+                  " (the collection recorded no manifest fingerprint)") + ".")
+    elif not other_manifest and not no_manifest and not probs:
+        out = (" The third-party files are the collection's tests/MANIFEST pins, the manifest the results were "
+               "measured with.")
+    else:
+        out = " The third-party files are linked at the collection's tests/MANIFEST pins."
+    if other_manifest:
+        out += (" " + esc(", ".join(other_manifest)) + (" was" if len(other_manifest) == 1 else " were")
+                + " measured with another tests/MANIFEST (the results record its fingerprint only), whose pins "
+                "for these files may differ.")
+    if no_manifest:
+        out += (" " + esc(", ".join(no_manifest)) + " recorded no tests/MANIFEST fingerprint, so the pins its "
+                "third-party files were measured at are not known.")
+    return out
 
 
 def args_text(args):

@@ -370,7 +370,8 @@ option's are, a toolchain file by its base name), the timed runs per row
 linked), whether `bench/fetch.sh` checked the rows' cached inputs
 (`inputs_checked`: false with `--no-verify`, when no row has a record's
 files, or when they no longer verify against the same manifest after the
-builds), `bench/run.py`'s input fingerprints (null for a file that could
+builds; the page then says the files linked are the pinned ones, not
+confirmed to be the ones built), `bench/run.py`'s input fingerprints (null for a file that could
 not be read; the collection stops if the manifest changed while the
 cache was checked against it), workload table and
 repository inputs at the revision (`inputs`, `workloads`, `repo_inputs`),
@@ -426,9 +427,11 @@ from a run's launch to its `wait4`, its standard output and error going
 to files. Evidence a results file does not record (a build id,
 arguments, a fingerprint, the manifest's) is said to be missing, not
 taken for a difference; the median is of the file's recorded samples
-(their number given, and any disagreement with its recorded `reps` and
-`warmup`); a run whose expected value it recorded (`check: recorded`) is
-said not to have been checked; and include directories or headers its
+(their number given, and any disagreement with its recorded `reps`; a
+missing or negative `warmup` is said to be so); for a workload whose
+expected value it recorded (`check: recorded`), that the value was taken
+from its first run and the later runs checked against it; a fingerprint
+that is not a SHA-256 counts as missing; and include directories or headers its
 CFLAGS add are named, as the fingerprints do not cover them. `bench/expected.tsv`, which the runs' outputs are checked
 against, is not fingerprinted, so the page links the collection
 revision's and says so. The third-party files are pinned by

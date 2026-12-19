@@ -1001,7 +1001,12 @@ class Program:
             # display_path shows it, so no host path is published; every
             # other argument as given (redact_arg, not strip_paths, which
             # would take `https://h/a` for a path).
-            a = redact_arg(a, self.roots)
+            # A slash not starting a path (`101 / 20`) is left as it is.
+            j = re.match(JOINED_PATH_OPTION + "(?=/)", a)
+            m = re.search(r"(?:^|(?<=[= ,]))/", a)
+            i = j.end() if j else m.start() if m else None
+            if i is not None and re.match(r"/[^\s/]", a[i:]):
+                a = redact_arg(a, self.roots)
             # A quoted one (-DDATA="/home/x/data") too, quotes kept; and a
             # system path left whole (a toolchain archive) by its base name.
             a = re.sub(r"(?<=[= ,])([\"'])(/[^\"']*)\1",

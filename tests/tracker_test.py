@@ -2644,6 +2644,28 @@ try:
                            "bench-measured")
     rt_nbok_ = rt_wlsec_(rt_nb_, "bg-nbody", lambda w_: None)
     rt_nbref_ = rt_wlsec_(rt_nb_, "bg-nbody", lambda w_: w_["reference_check"].update(file="benchmarksgame/fasta-output.txt"))
+
+    def rt_samemanifest_(edit_):
+        with open(rt_g1f_) as g_:
+            d_ = json.load(g_)
+        d_["protocol"]["inputs"]["manifest_sha256"] = rt_res_["inputs"]["manifest_sha256"]
+        edit_(d_["workloads"]["bg-nbody"])
+        q_ = os.path.join(work, "rt-same-nb.json")
+        with open(q_, "w") as g_:
+            json.dump(d_, g_)
+        return rt_section_(gen.program_html(rt_nb_, rt_res_, gen.load_bench([q_]), ubs, {}, gen.REPO_URL), "bench-measured")
+    rt_samenb_ = rt_samemanifest_(lambda w_: None)
+    rt_samenbref_ = rt_samemanifest_(lambda w_: w_["reference_check"].update(file="benchmarksgame/fasta-output.txt"))
+    # With this checkout's manifest not the collection's, a known
+    # manifest difference is still said.
+    rt_nolinkdiff_ = rt_section_(gen.program_html(rt_nb_, dict(rt_res_, inputs=dict(rt_res_["inputs"], manifest_sha256="2" * 64)),
+                                                  gen.load_bench([rt_g1f_]), ubs, {}, gen.REPO_URL), "bench-measured")
+    check("generate: the measured pins are claimed only with the same manifest and nothing else differing; a "
+          "manifest difference is said even when nothing is linked",
+          "the manifest the results were measured with" in rt_samenb_
+          and "the manifest the results were measured with" not in rt_samenbref_
+          and "The third-party files are not linked" in rt_nolinkdiff_
+          and "gcc -O1 was measured with another tests/MANIFEST" in rt_nolinkdiff_)
     rt_fibargs_ = rt_wlsec_(rt_res_["programs"][0], "fib", lambda w_: w_.update(args=["1"]))
     check("generate: a recorded reference file other than the recipe's, or other arguments, is named, and an "
           "argument mismatch is not said to be a file one",
@@ -2715,13 +2737,22 @@ try:
     rt_samp_ = rt_edit_fib_(lambda d_: (d_["workloads"]["fib"]["runtime"].update(samples=[0.4] * 4),
                                         d_["workloads"]["fib"].update(check="recorded"),
                                         d_.update(cflags=d_["cflags"] + ["-I/x/compat"])))
+    rt_unkd_ = rt_edit_fib_(lambda d_: d_["protocol"]["inputs"]["repo"].update(
+        {"scripts/tracker/classics/fib.c": "unknown"}))
+    rt_nofile_ = rt_wlsec_(rt_nb_, "bg-nbody", lambda w_: w_["reference_check"].pop("file"))
+    check("generate: a fingerprint that is not a SHA-256, or a reference run without its file, is missing evidence",
+          "it records no fingerprint of scripts/tracker/classics/fib.c" in rt_unkd_ and "differs from" not in rt_unkd_
+          and "gcc -O1: its untimed reference run records no file" in rt_nofile_ and "None" not in rt_nofile_)
     check("generate: missing evidence is named as missing; the median's run count is the recorded samples'; a "
           "recorded expected value is not called checked; CFLAGS include paths are named",
           "gcc -O1: it records no build id" in rt_miss_ and "gcc -O1: it records no arguments" in rt_miss_
           and "gcc -O1: it records no fingerprint of scripts/tracker/classics/fib.c" in rt_miss_
           and "None" not in rt_miss_ and "differs from" not in rt_miss_
           and "the median of 4 timed runs (its recorded samples; it records reps 5" in rt_samp_
-          and "recorded into bench/expected.tsv from this run, not checked against it" in rt_samp_
+          and "warm-up count not recorded" in rt_edit_fib_(lambda d_: d_["protocol"].pop("warmup"))
+          and "an invalid warm-up count (-1)" in rt_edit_fib_(lambda d_: d_["protocol"].update(warmup=-1))
+          and "was taken from its first run" in rt_samp_ and "every later run was checked against that value" in rt_samp_
+          and "it records reps 5, which does not agree" in rt_samp_ and "after 1 warm-up" in rt_samp_
           and "-I/x/compat) add include directories" in rt_samp_ and "are the ones measured" not in rt_samp_
           and "the median of 5 timed runs (its recorded samples)" in rt_bsec_["fib"])
     # A fingerprint that differs from an unchecked checkout's is not said
@@ -2742,17 +2773,29 @@ try:
           and all(rt_gi_[n_][-2:] == ["lean-toolchain", "tests/MANIFEST"] for n_ in ("lean-binarytrees", "lean-deriv", "lean-rbmap")))
     # A row's literal arguments are published as given; only a host path
     # the collection made is redacted; a generation step's ROOT is its row's.
-    rt_litp_ = collect.Program(dict(toml_rows_["wc"], args=["https://example.org/a", "-DX=/opt/y"],
+    rt_litp_ = collect.Program(dict(toml_rows_["wc"], args=["https://example.org/a", "-DX=/opt/y", "101 / 20"],
                                     defs=["-DURL=\"http://h/p\"", '-DDATA="/home/alice/data"']), br, rt_cache_)
     rt_litp_.libs += ["/usr/lib/gcc/x86_64-linux/11/libgcc.a"]
     rt_lit_ = rt_litp_.describe()
     rt_lnx_ = rt_res_["programs"][3]["build"]
     check("collect: literal arguments and defines are published as given, an absolute path operand by its "
           "display path; a generation step's ROOT is recorded",
-          rt_lit_["args"] == ["https://example.org/a", "-DX=y"] and rt_lit_["defs"] == ['-DURL="http://h/p"', '-DDATA="data"']
+          rt_lit_["args"] == ["https://example.org/a", "-DX=y", "101 / 20"] and rt_lit_["defs"] == ['-DURL="http://h/p"', '-DDATA="data"']
           and rt_lit_["libs"][-1] == "libgcc.a"
           and rt_lnx_.get("gen_root") == {"record": "linux-lib", "path": ""}
           and "(ROOT: " in lnx_sec_)
+    rt_sp_ = dict(rt_lnx_, gen=[{"repo": "scripts/tracker/packages/linux/my gen.sh"}] + rt_lnx_["gen"][1:])
+    rt_spp_ = gen.program_html(dict(rt_res_["programs"][3], build=rt_sp_), rt_res_, {}, ubs, {}, gen.REPO_URL)
+    rt_cmv_ = rt_section_(rt_pages_.get("coremark", "") or gen.program_html(
+        dict(rt_row_("fib", "classic", timed_=False), name="coremark", bench=["coremark"]), rt_res_,
+        gen.load_bench(benchfiles), ubs, {}, gen.REPO_URL), "bench-measured")
+    rt_unchk_ = rt_section_(gen.program_html(rt_res_["programs"][2], dict(rt_res_, inputs_checked=False), {}, ubs, {},
+                                             gen.REPO_URL), "host-measured")
+    check("generate: a script name is shell-quoted in the generation command; CoreMark's validation defines keep "
+          "FLAGS_STR; unchecked cached inputs are said not to be confirmed",
+          gen.esc("'scripts/tracker/packages/linux/my gen.sh'") in rt_section_(rt_spp_, "host-measured")
+          and gen.esc("-DVALIDATION_RUN=1 '-DFLAGS_STR=\"CFLAGS\"'") in rt_cmv_
+          and "not confirmed to be the ones built" in rt_unchk_ and "--no-verify" in rt_unchk_)
     check("collect: a negative --run-reps is refused",
           raises(lambda: collect.main(["--lean-cc", "x", "--run-reps", "-1", "--out", os.path.join(work, "neg.json")]),
                  SystemExit))
