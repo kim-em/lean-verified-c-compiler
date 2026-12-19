@@ -9,5 +9,6 @@ import Main.LinkOk
 import Main.Links
 import Main.Total
 import Main.Theorems
+import Main.Hardening
 import Main.Handoff
 import Main.PinConsistent

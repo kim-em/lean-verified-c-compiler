@@ -49,6 +49,8 @@ import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCCSpec.Frontend.SystemFiles
 import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Correctness
+import VerifiedCCSpec.Target.X64.StackFrontier
+import VerifiedCCSpec.Hardening
 
 /-!
 # The specification

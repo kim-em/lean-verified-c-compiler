@@ -7,12 +7,11 @@
  * converted back to a pointer to the record (software tracker,
  * docs/TRACKER.md).
  *
- * The bounds demo: its only construct outside lean-cc's intake is the
- * conversion of a byte pointer to a pointer to a structure of a stricter
- * alignment (C17 6.3.2.3p7; the address is a record's, so it is aligned),
- * which the intake refuses whatever the value (bounds,
- * Slice.checkCompCast), so it needs no other unblocker. It prints with
- * putchar.
+ * The last bounds demo: the conversion of a byte pointer to a pointer to
+ * a structure of a stricter alignment (C17 6.3.2.3p7; the address is a
+ * record's, so it is aligned), which the intake refused whatever the
+ * value until #755 PR 3 (Slice.checkCompCast); with it, the bounds
+ * unblocker was finished. It prints with putchar.
  */
 #include <stdio.h>
 
