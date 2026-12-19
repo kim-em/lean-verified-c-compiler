@@ -172,13 +172,15 @@ means the setting lean-cc defines itself (F3).
 its unit needs among `.text`, `.rodata`, `.data` and `.bss` (the emitter
 drops empty parts; GNU `as` 2.41 still writes empty `.text`, `.data` and
 `.bss` section headers, so a unit without code is told by content, not
-by the headers), the unit note
-`.note.vcc.unit`, `.note.GNU-stack`, an `.eh_frame` when some function
-gets CFI. The compiler writes no property note. On the build hosts
+by the headers). The ELF object also carries metadata outside the
+model's sections: the unit note `.note.vcc.unit`, `.note.GNU-stack`, and
+an `.eh_frame` when some function gets CFI. The compiler writes no property note. On the build hosts
 (binutils 2.41), `as` adds a `.note.gnu.property` with only the "x86 ISA
 used" and "x86 feature used" properties (it omits the note under
-`-mx86-used-note=no`, and `-B` can select another assembler), so the
-presence of that note is a host observation, not an invariant. What the
+`-mx86-used-note=no`, and an assembler other than the host's, as for
+user assembly or an external reassembly of `-S` output, may differ; the
+C path itself refuses `-B`, tests/driver/flags.sh), so the presence of
+that note is a host observation, not an invariant. What the
 compiler establishes is only what it requests: no directive it emits
 sets a `GNU_PROPERTY_X86_FEATURE_1_AND` bit, and the host `as` invoked as
 the driver invokes it writes none. No check reads the bits back today;
@@ -583,14 +585,18 @@ metadata that assumption does not cover.
     well as 2 (a request above the derived bound with an empty source
     and room for the terminator aborts, though C17 7.29.6.4.1p2 and
     7.22.8.1p2 define the call for `mbsrtowcs` and `mbstowcs`; the same
-    call of `mbsnrtowcs` is defined by POSIX, not C17, so it is an
+    call of `mbsnrtowcs` is defined by POSIX (XSH `mbsnrtowcs`), not C17, so it is an
     inventory entry under its POSIX contract, approved by the same Q12
     rule as an extension the profile admits); these are the cases that
     matter for defined source behaviour, not the whole list: the
     `__glibc_fortify_n` wide-memory and bounded-copy wrappers (`wmemcpy`,
     `wmemmove`, `wmempcpy`, `wmemset`, `wcsncpy`, `wcpncpy`) divide the
     sentinel too, but a count above the derived bound is already outside
-    their defined behaviour (C17 7.29.4.2.1p2); all on Q12's list if
+    their defined behaviour (C17 7.29.4.2.2p2–3 for `wcsncpy`,
+    7.29.4.2.3p2 for `wmemcpy`, 7.29.4.2.4p2 for `wmemmove`,
+    7.29.4.6.2p2 for `wmemset`; the extension contracts for POSIX
+    `wcpncpy` and GNU `wmempcpy`), so they stay in F2a's inventory and
+    off Q12's list, which keeps the otherwise-defined calls above if
     those wrappers are admitted; the level-2 format checks (`%n` in
     a writable format) do not depend on it, and an arithmetic guard
     that does not use the size (`__fread_chk`'s overflow check of
@@ -694,7 +700,7 @@ metadata that assumption does not cover.
 | lean-c-frontend: statement positions for statements without an expression | D1b4 | not requested |
 | lean-c-frontend: each declaration's physical origin path (section 8) | R2b | not requested |
 | function-pointer F3a/F3b (#752 and its successor: calls through function pointers) | C2b's indirect-call fixtures (the `call r10` path) and the end-to-end foreign tracked-destination fixtures (C1c tests those on hand-built objects) | in review |
-| milestone 12's SQLite build through `lean-cc` | R4 | not started |
+| milestone 12's SQLite build through `lean-cc` | R4; the debug compile-time criterion of section 7 | not started |
 
 C1a to C1c have no function-pointer dependency: C1a pads every function
 entry, whether or not its address is taken. Each cross-repository change
@@ -737,7 +743,8 @@ design note before its first PR*.
   witnesses for each accepted form and the classifier's footprints, and
   the exact steps of the emitter's `grow` and `shrink` across several
   guard pages.
-- **S1b1. The classifier against Kraken.** Needs S1a; not TRUSTED. An
+- **S1b1. The classifier against Kraken.** Landed (#834, `92c88697`).
+  Needs S1a; not TRUSTED. An
   instruction whose classifier omits `%rsp` leaves it unchanged; the
   `sub`, `add`, direct and register `call` and `ret` forms move it as
   stated; the probe's only access is its read at `%rsp`; tested on
@@ -966,7 +973,14 @@ and mixed units (section 2).
   statements are unchanged), over the dynamic-allocation forms whether or not
   milestone 9 has admitted them yet (vacuous until then), recorded and
   replayed with the protector setting (section 6), and milestone 9's
-  admission PR keeps it.
+  admission PR keeps it. The gate sees only the driver's path, so the
+  compiler entry is made safe on its own: until P4, `compileObj` under a
+  protection mode emits a function with a dynamic allocation
+  unprotected (the canary invariant of `Emit.correct` is claimed for
+  protected functions only), so `Emit.correct` and both totality
+  formulations hold for every `Opts` without a new premise, and the
+  gate is what keeps the driver from delivering that unprotected
+  function under a protector option.
 
 ### C: control-flow protection
 
@@ -987,7 +1001,11 @@ and mixed units (section 2).
 - **C1b. The companion's CET check, proved to pass.** Needs C1a. Emission
   runs the companion's CET-specific checks (`Target.cet`'s two checks,
   `checkLandingPads` and `unnamedCodeAddresses`, the latter refusing a
-  code-label address with an addend) on the existing emitter's output, and `Emit.total` is extended
+  recognised address expression into code that no admitted label
+  names, as section 2 describes it: a nonzero addend from a code label,
+  outside the PC-relative jump-table entry form; `.quad f + 0` is
+  accepted, and the SHSTK `entryRef` restriction of section 8 is a
+  separate check) on the existing emitter's output, and `Emit.total` is extended
   to them, proved to pass on the admitted domain. Not the full
   `X86Asm.check`: its `checkLink` treats a default-visible undefined
   symbol as preemptible and rejects the bare `call g` and the
@@ -1225,7 +1243,14 @@ sketched:
   removes `.debug_line` and `.debug_info`) is still checked there and
   reported as delivering no debug information; standalone
   `--check-image` on an image without those sections reports "no debug
-  information" and gives no version verdict, rather than refusing. On this path the host `as` writes its own
+  information" and gives no version verdict, rather than refusing.
+  Compressed debug sections, which the checked link's
+  `--compress-debug-sections` allows, are recognised in both of binutils
+  2.41's forms (`zlib-gnu` renames `.debug_line` to `.zdebug_line`;
+  `zlib-gabi` keeps the name and sets `SHF_COMPRESSED`) and decompressed
+  before the version is read; any other compression gets its own
+  "unsupported compressed debug information" verdict, distinct from
+  stripped output. On this path the host `as` writes its own
   assembler-language compilation unit; D2e1 replaces it. Tests: `gdb`
   sets a breakpoint by line and `bt` names file and line through
   compiled frames, with and without `-O`; a `backtrace()` fixture through
@@ -1297,7 +1322,7 @@ sketched:
 | PR | Needs |
 |---|---|
 | S1a (landed, #792), P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
-| S1b1 | S1a |
+| S1b1 (landed, #834) | S1a |
 | S1b2 | S1b1 |
 | S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED admission PR needs S2a and S1b2, makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements, records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged) |
 | S2b | S2a, S1b2, milestone 9's admission PR |
@@ -1431,7 +1456,8 @@ close while one fails or while a ruling it depends on is pending:
   of every unit whose effective mode has the IBT bit, `branch` and
   `full`, checked to start with `endbr64`), and the
   environment-supplied destinations named as a premise; a final IBT bit
-  forced by `-z ibt` over a link with a `none` unit is reported as
+  forced by `-z ibt` over a link with a unit whose effective mode lacks
+  the IBT bit (`none` or `return`) is reported as
   forced and not backed by that evidence, and no IBT claim is made for
   it.
 - **`_FORTIFY_SOURCE`:** F3 merged, Q13 ruled and F4 merged in the
@@ -1630,8 +1656,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   (`slice.builtin`) until F1 admits it; (b) keep
   "unknown" everywhere, so `_FORTIFY_SOURCE` compiles but its size-based
   capacity comparisons do not fire (except in the wrappers that convert
-  the sentinel into an element bound, section 3: `swprintf`,
-  `vswprintf`, `mbsrtowcs`, `mbstowcs`, `mbsnrtowcs`; the level-2 format checks still
+  the sentinel into an element bound, section 3 giving the full list;
+  those that matter for defined calls are `swprintf`, `vswprintf`,
+  `mbsrtowcs`, `mbstowcs` and `mbsnrtowcs`; the level-2 format checks still
   apply; under GCC an unknown size routes `fread`'s wrapper to the
   unchecked function, losing its arithmetic guard, but under the
   pinned frontend's `__builtin_constant_p` elaboration the wrapper
@@ -1675,7 +1702,7 @@ scheduled; the repin is that PR's predecessor (section 5,
   fits, `fread` with a request larger than the known size though the
   stream holds less, `swprintf` with a bound above
   `SIZE_MAX / sizeof(wchar_t)` into an unknown-size object, `mbsrtowcs`,
-  `mbstowcs` (C17) and `mbsnrtowcs` (POSIX, under its POSIX contract)
+  `mbstowcs` (C17) and `mbsnrtowcs` (POSIX, XSH `mbsnrtowcs`, under its POSIX contract)
   with a request above the bound their checked arm derives the same
   way, and `%n`
   through a format glibc judges writable, at level 2); F2a lists them all, per wrapper, and the question is put with
