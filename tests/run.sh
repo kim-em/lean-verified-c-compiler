@@ -3672,7 +3672,7 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # loop's run.
 for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-seven:6:slice.call:a call of the variadic function 'printf' passes 7 arguments; the slice passes at most 6, all in registers" \
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments; the slice passes at most 22" \
          "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
@@ -3680,13 +3680,14 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# Seven fixed parameters of a variadic prototype: the call's count
-# (slice.call) and both parameter bounds (bounds.params, at the
-# declaration and at the call), in that order.
+# Seven fixed parameters of a variadic prototype: both parameter bounds
+# (bounds.params, at the declaration and at the call), in that order;
+# the call's seven arguments are within the call's bound (Slice.checkVaArgs,
+# 22), so no slice.call.
 printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7); }\n' > "$out/va-seven-fixed.c"
 if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then fail "intake: va-seven-fixed.c must be refused"
-elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[slice.call] [bounds.params] [bounds.params] " ]; then
-  pass "intake: a call through a seven-fixed-parameter variadic prototype gets slice.call and both bounds.params"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[bounds.params] [bounds.params] " ]; then
+  pass "intake: a call through a seven-fixed-parameter variadic prototype gets both bounds.params, and no slice.call"
 else fail "intake: va-seven-fixed.c: $(head -4 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
@@ -4202,13 +4203,14 @@ for std in "" "-std=c17"; do
     && pass "intake: the slice's glibc headers have no overflow or folded remainder (${std:-default})" || fail "intake: allhdr.c ${std}: $(head -3 "$out/s1.err")"
 done
 # PR #53, review 3: block-scope statics without an initialiser are
-# zero-initialised, so the driver's _Bool-initialiser check passes them
-# (the slice then refuses their renamed symbols, names.symbol); 40 sizeof
+# zero-initialised (C17 6.7.9p10), so the driver's _Bool-initialiser
+# check passes them, and since block-scope statics (#711) the unit is
+# accepted; 40 sizeof
 # terms in a static initialiser are checked quickly (the scan was
 # exponential in them).
 printf 'int f(void) { static int x; static _Bool b; static _Bool ba[3]; return x + b + ba[0]; }\nint main(void) { return f(); }\n' > "$out/bstatic.c"
-"$cc" -fsyntax-only "$out/bstatic.c" 2>"$out/s1.err"
-if grep -q "names.symbol" "$out/s1.err" && ! grep -q "could convert a pointer to _Bool" "$out/s1.err"; then
+"$cc" -fsyntax-only "$out/bstatic.c" 2>"$out/s1.err"; bst=$?
+if [ "$bst" = 0 ] && [ ! -s "$out/s1.err" ]; then
   pass "intake: block-scope statics without an initialiser pass the _Bool-initialiser check"
 else fail "intake: bstatic.c: $(head -3 "$out/s1.err")"; fi
 printf 'unsigned long n = %s0;\nint main(void) { return 0; }\n' "$(for i in $(seq 40); do printf 'sizeof(int) + '; done)" > "$out/sizeofs.c"

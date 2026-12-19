@@ -271,19 +271,20 @@ namespace Select
 
 open Rules
 
-/-- Compute a list of expressions into registers, with their widths and
-signedness. -/
+/-- Compute a list of expressions into registers, with their widths,
+signedness and classes (`Mx.Arg.flt`: a floating argument is SSE). -/
 def selArgs (T : ETiler) : List AExpr → Nat → List Mx.Instr × List Mx.Arg × Nat
   | [], k => ([], [], k)
   | ⟨t, e⟩ :: es, k =>
       let (ie, r, k₁) := toReg (T t e k)
       let (is, rs, k₂) := selArgs T es k₁
-      (ie ++ is, ⟨Mx.width t, stySigned t, r⟩ :: rs, k₂)
+      (ie ++ is, ⟨Mx.width t, stySigned t, r, t.isFlt⟩ :: rs, k₂)
 
-/-- The result of a call of result type `r`: its width, with the
-register of the destination `dst` if the result is used. -/
-def selDst (r : Option Sty) (dst : Option ATemp) : Option (Bits × Option Mx.VReg) :=
-  r.map fun t => (Mx.width t, dst.map fun d => tempReg d.2)
+/-- The result of a call of result type `r`: its width and class (`true`
+for a floating result, SSE), with the register of the destination `dst`
+if the result is used. -/
+def selDst (r : Option Sty) (dst : Option ATemp) : Option (Bits × Bool × Option Mx.VReg) :=
+  r.map fun t => (Mx.width t, t.isFlt, dst.map fun d => tempReg d.2)
 
 /-- An edge: its arguments computed into registers first. -/
 def selEdge (T : ETiler) (e : Cfg.Edge) (k : Nat) : List Mx.Instr × Mx.Edge × Nat :=

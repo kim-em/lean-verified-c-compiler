@@ -76,8 +76,8 @@ inductive RunRel : Nat → Act → List Mx.Instr → Term → Act → List Mx.In
       RunRel ((seqF a.fn e).length - k) a' ((emF a.fn e).drop k) (.jmp ⟨e.target, []⟩) a [] term stk m
 
 /-- Suspended activations, at the point after a call. -/
-structure SuspRel (a' : Act) (ret' : Option (Bits × Option VReg)) (rest' : List Mx.Instr) (term' : Term)
-    (a : Act) (ret : Option (Bits × Option VReg)) (rest : List Mx.Instr) (term : Term) : Prop where
+structure SuspRel (a' : Act) (ret' : Option (Bits × Bool × Option VReg)) (rest' : List Mx.Instr) (term' : Term)
+    (a : Act) (ret : Option (Bits × Bool × Option VReg)) (rest : List Mx.Instr) (term : Term) : Prop where
   same : Same a' a
   fn : a'.fn = func a.fn
   ok : a.fn.Ok

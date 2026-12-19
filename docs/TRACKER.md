@@ -22,7 +22,7 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
-| `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/2`; version 2 records, for each of lean-cc's units, whether one of its reasons has a code, and the generator reads no other version) |
+| `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/3`; it records, for each of lean-cc's units, whether one of its reasons has a code, and, since version 3, in each row that reached its build, its build and run, `build`, and at the top level `run_reps`, `programs_file`, `inputs_checked`, `inputs`, `verified`, `workloads` and `repo_inputs` (*What the runtimes measure*); the generator reads no other version) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
@@ -333,6 +333,149 @@ value, and the index never uses it in a ratio. The host runtimes above are not a
 program pages' ratios, appear once a `lean-cc` results file is given;
 until then the index says so and the program pages show the baselines.
 
+## What the runtimes measure
+
+Every runtime number on the page leads to an account of what was timed.
+Each runtime ratio on the index (the *host runtime* and the benchmark
+protocol's *runtime* columns) links to its program page's section on it,
+and both column headings link to the index's section *What the runtimes
+measure*, which says in a few sentences what each column times and links
+`collect.py`, the programs file, `bench/run.py`, `docs/BENCHMARKS.md` and
+the repository's own benchmark inputs (`bench/embench/`, `bench/lua/`,
+the classics), at the revision the results were collected at (the
+results' `commit`), where the collection checked them (see below).
+
+On a program page, *What the host runtimes measure* (for a row that runs)
+gives the sources, each linked at the revision measured (see below); the include
+directories; the generation step, if any, with the record files it reads
+(`gen_inputs`), its working directory (the repository's), its `ROOT`
+argument (the row's `root`, `gen_root`) and its `CC` (the collection's
+gcc); the defines (`fib`'s `-DFIB_MAX=...`, from `bench/run.py`,
+and the like); the compile and link commands and each compiler's version;
+the run's arguments, standard input file, other data files (`inputs`) and
+the variables it unsets; and what is timed: the whole process, from its
+launch to its exit (wall clock around Python's `subprocess.run`, its
+standard output and error read through pipes), as one checked run (the warm-up), then up to `run_reps`
+timed runs, each checked again, and the median of all of them (timing stops at the first that
+fails, and then no time is shown; with `--run-reps 0`,
+that nothing was timed). Commands are shown as a shell would need them:
+each real argument quoted where it has to be, placeholders (`CC`,
+`LEVEL`, `UNIT`, `-IDIR` for each include directory, ...) as they are. A library with no
+`main` is run through a driver of ours (`repo_srcs`): the page links the
+driver and says what it calls and how many times (`driver_calls`, which
+every such row must have; `collect.py` refuses one without it). These
+come from the results file: `collect.py` records the build and run of
+each row that reached its build (`build`; a row with missing inputs or a
+failed generation step has none) with no host path (files as this
+repository's paths, a record's paths or `generated/` names; arguments,
+the generation step's link arguments included, redacted as a refused
+option's are, a toolchain file by its base name), the timed runs per row
+(`run_reps`), the programs file's path in the repository
+(`programs_file`; null for a `--programs` file elsewhere, which is not
+linked), whether `bench/fetch.sh` checked the rows' cached inputs
+(`inputs_checked`: false with `--no-verify`, when no row has a record's
+files, or when they no longer verify against the same manifest after the
+builds; the page then says the files linked are the pinned ones, not
+confirmed to be the ones built), `bench/run.py`'s input fingerprints (null for a file that could
+not be read; the collection stops if the manifest changed while the
+cache was checked against it), workload table and
+repository inputs at the revision (`inputs`, `workloads`, `repo_inputs`),
+and the repository paths the collection checked its checkout had as at
+the revision, as `git status` compares them (`verified`): each is in the commit and `git status` shows
+nothing under it (modified, staged, untracked or ignored), with `HEAD`
+still the commit. A row's own paths (its build's `verified`: its files,
+`collect.py`, the programs file, and `bench/run.py` for a workload's
+build) are checked before its generation step and builds and again after
+them, and the programs file (by its real path, the one read) and
+`bench/run.py` also before they are read (and `collect.py` at its
+start); the paths every page links (`collect.py`, the programs file,
+`bench/run.py`, `docs/BENCHMARKS.md`, `bench/expected.tsv`, the workload
+table's repository files and directories) at the start and the end of the
+collection. Arguments, defines and link arguments are published as
+given, except an absolute path operand whose first component is a
+directory of the host (a generated archive in a generation step's link
+arguments, or a host path given in a row; a slash in literal text such as
+`-DN=(100 /20)` is kept; the build lists the arguments so shortened,
+`redacted`, and the page says they are not runnable as shown), shown
+as its `generated/`, record or repository path, or its base name (a
+system path, such as a toolchain archive or `/usr/include/...`, by its
+base name too). An include directory of a record is shown with the
+headers the record fetches under it, each linked; one of a GitHub archive
+as its tree page; one of another archive by its path in the archive (its
+headers not listed). An external generation script is shown as `SCRIPT`,
+named beside the command. Only a checked path is linked at the revision; any other
+repository path is named, with why it is not linked. Third-party files
+are linked by the manifest instead (below). A row with host
+runtimes but no `build`, or results with host runtimes but no `run_reps`
+or `inputs`, is a data error. The program page's own runtime numbers
+(each host median, each protocol median and runtime ratio) link to these
+sections too.
+
+For a benchmark workload, *What the protocol runtimes measure* gives
+the `bench/run.py` recipe the collection loaded for it (from
+`workloads`; attributed to the revision only when the collection checked
+`bench/run.py`), in the modes of the results files shown (both modes for a
+file whose mode is not recorded; a mode's build and run once, or once
+per mode where the modes differ): the build (sources, include
+directories and the repository files in them, defines, libraries) and
+the run (arguments, files given as arguments, such as the Lua scripts,
+the untimed reference run and its reference file, and the validation run,
+whose defines the results files do not record); what a harness of ours
+that is the workload's `main` calls (`bench/embench/harness.c`); and, for each results
+file shown, the compiler, `CFLAGS` and `LDFLAGS`, the metric, the median
+of how many timed runs after how many warm-ups, the mode, the protocol
+version and the pinned CPU (or that it was not pinned, or that the file
+does not say), with links to `docs/BENCHMARKS.md` and `bench/run.py`.
+The results files record no revision, so the page checks them against
+the collection's: when every file's `build_id` (which covers the
+sources, include directories, defines and libraries, but not whether
+CoreMark's `FLAGS_STR` is given), arguments, untimed runs' arguments and
+reference files, and SHA-256 fingerprints of the workload's repository
+inputs (its mode's own) are those of its mode's recipe, and the
+collection checked those inputs and `bench/run.py` (`verified`), it says
+so, and that those fingerprinted repository files (named; none for a
+workload with only third-party sources) are the ones measured, and
+otherwise names each discrepancy, with what the file recorded (a file
+of unrecorded mode is checked against no recipe). The protocol times
+from a run's launch to its `wait4`, its standard output and error going
+to files. Evidence a results file does not record (a build id,
+arguments, a fingerprint, the manifest's) is said to be missing, not
+taken for a difference; the median is of the file's recorded samples
+(the value shown is the recorded median, whatever `statistic` says; the
+number of runs given by the samples, and any disagreement with, or
+absence of, its recorded `reps`; a
+missing or negative `warmup` is said to be so); for a workload whose
+expected value it recorded (`check: recorded`), that the value was taken
+from the first run of the measured recipe, which passed the other output checks, and
+the later runs had to match it; for the Lua workloads, that startup code
+named by `LUA_INIT_5_4` or `LUA_INIT` would run in each timed process and
+is not checked; a fingerprint
+that is not a SHA-256 counts as missing; and include directories or headers its
+CFLAGS add are named, as the fingerprints do not cover them. `bench/expected.tsv`, which the runs' outputs are checked
+against for the warm-up and timed runs (all but a first run of the
+measured recipe that supplied a missing value; an untimed reference or
+validation run is checked as its page says), is not fingerprinted, so the page links the collection
+revision's and says so. The third-party files are pinned by
+`tests/MANIFEST`, which the results files fingerprint whole: the page
+says they are the ones measured only when every file's manifest
+fingerprint is the collection's and nothing else differs; that a file was
+measured with another manifest, whose pins may differ, when its
+fingerprint differs from the collection's; and that its pins are not known
+when it records none. When the collection itself recorded no manifest
+fingerprint, the page says this checkout's manifest cannot be matched to
+it, rather than that it differs.
+
+A repository file is linked as its GitHub page at the results' revision.
+A record's file is linked from its `tests/MANIFEST` record: a fetched
+file at its URL (a GitHub or GitLab raw URL as its page at the pinned
+commit), a file of a GitHub archive as its page at the archive's commit
+or tag, and a file of another archive as its path in the archive, linked
+to the archive's URL (each path URL-encoded). The manifest is read, as
+`bench/fetch.sh` reads it, from the checkout
+`generate.py` runs in, and only when its SHA-256 is the one the
+collection recorded (`inputs`); otherwise the record files are named but
+not linked.
+
 ## Packages
 
 Besides the benchmarks, the milestone 5 software and the classics, the
@@ -549,14 +692,22 @@ expression, other operations on one in a static initialiser) and
 `unsupported.computed-goto` (a computed `goto` in a function with a
 variably modified declaration or type name) still go there too.
 
-The unblocker definitions and the classification rules stay configured.
-The page shows an unblocker's row only while a collected program has that
-blocker.
+The unblocker definitions and the classification rules stay configured
+while their construct is refused, and the page shows an unblocker's row
+only while a collected program has that blocker. An unblocker whose
+construct the intake now takes is retired: its definition and its rules
+go, and any demo's witness of it (`strings`, once literals' addresses in
+static initialisers were admitted; `string-init` and `const` before it).
+`generate.py` refuses a saved results file only if one of its rows
+carries a retired witness (a pre-retirement `fizzbuzz` row's `strings`):
+collect it again, or render it with its revision's table
+(`--unblockers`). Any other saved file renders, its diagnostics under the
+current rules, so an old diagnostic may land in another unblocker.
 
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than six arguments is `slice.call`, under `varargs-calls` (the slice passes every argument in a register); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic") is not reclassified correctly, and is to be collected again.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 arguments is `slice.call`, under `bounds` (the slice's bound, `Slice.maxCallArgs`: six in registers and 16 on the stack, an implementation limit as the parameter bounds are; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
 A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
@@ -582,10 +733,8 @@ order the others land in (whether it then compiles is to be seen, as
 above; `common` is a deliberate refusal, so its demo stays refused). Each is an
 ordinary program that does one thing with the one construct its
 unblocker covers, and avoids the others' constructs: a `printf` call
-is `varargs-calls` only past its limits, and a static table of string
-literals (`static const char *const w[] = {"hi"};`) is `strings`, so the
-demos print with, for example, `putchar`, `puts`, `fputs`, or `printf`
-with a literal format. A demo that needs a compiler
+is `bounds` only past its limits, so the demos print with, for
+example, `putchar`, `puts`, `fputs`, or `printf` with a literal format. A demo that needs a compiler
 option for its construct (`-fvisibility=protected` for `pic`,
 `-fno-omit-frame-pointer` for `codegen-settings`, `-g` for
 `hardening-debug`, `-fcommon` for `common`, `-std=c17` for
@@ -602,7 +751,12 @@ GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
 stage; the structure type with a flexible array member that it needs
 would be refused by the intake under `aggregates` too, hidden behind the
 frontend's refusal (as above). An unblocker with no possible demo says
-why in its `no_demo` (in `unblockers.toml`): only `unclassified`.
+why in its `no_demo` (in `unblockers.toml`): only `unclassified`. An
+unblocker that no program, demo or not, is left blocked by alone is
+retired, its rules routed to the unblocker that owns the refusals:
+`varargs-calls`, when calls passed stack arguments (`times.c`, its
+demo, compiles), its one refusal left, a call of more than 22
+arguments, going to `bounds`.
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its

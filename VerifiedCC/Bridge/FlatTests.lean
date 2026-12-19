@@ -140,7 +140,7 @@ def gSym : C.Sym := ⟨none, "g"⟩
 def hSym : C.Sym := ⟨none, "h"⟩
 
 def fBody : List Inst := [.alloc [0], .op (.store (Expr.slot 0) (Expr.const (w := .b32) (s := true) 42) 4),
-    .op (.load (ti 0) (.slot 0) 4 false), .free [0]]
+    .op (.load (ti 0) (.slot 0) 4 .plain), .free [0]]
 
 def fTerm : Term := .ret (some ⟨.cint, .temp (ti 0)⟩)
 
@@ -164,11 +164,11 @@ def gFun : Func where
   blocks := [(0, { params := [], body := [.alloc [0], .op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1 none),
     .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]], term := .ret none })]
 
-def eSig : Sig := ⟨[.cint], some .cint⟩
+def eSig : Sig := { params := [.cint], ret := some .cint }
 
 def hCallE : Inst := .op (.call (some ⟨.cint, ti 1⟩) (.direct ⟨"e", false⟩) eSig [⟨.cint, Expr.const (w := .b32) (s := true) 7⟩])
 
-def hBody : List Inst := [.op (.call (some ⟨.cint, ti 0⟩) (.direct ⟨"f", false⟩) ⟨[], some .cint⟩ []), hCallE]
+def hBody : List Inst := [.op (.call (some ⟨.cint, ti 0⟩) (.direct ⟨"f", false⟩) { params := [], ret := some .cint } []), hCallE]
 
 def hTerm : Term := .ret (some ⟨.cint, Expr.bin .add (.temp (ti 0)) (.temp (ti 1))⟩)
 
@@ -230,7 +230,7 @@ def sNaN32 : BitVec 32 := 0x7FA00001
 
 def kx : Temp (.flt .f32) := ⟨0⟩
 
-def kBlock : Block := { params := [], body := [.op (.load kx (.slot 0) 4 false)], term := .ret (some ⟨_, .temp kx⟩) }
+def kBlock : Block := { params := [], body := [.op (.load kx (.slot 0) 4 .plain)], term := .ret (some ⟨_, .temp kx⟩) }
 
 /-- `float k(float x) { return x; }`, with `x` in slot 0. -/
 def kFun : Func where
@@ -266,7 +266,7 @@ theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1
   exact Star.event (.retOut (r := some ⟨.flt .f32, sNaN32⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl)) (.refl _)
 
 /-- `double e2(long, double);` -/
-def e2Sig : Sig := ⟨[.int .b64 true, .flt .f64], some (.flt .f64)⟩
+def e2Sig : Sig := { params := [.int .b64 true, .flt .f64], ret := some (.flt .f64) }
 
 def cx : Temp (.flt .f64) := ⟨0⟩
 
@@ -363,7 +363,7 @@ theorem store_retaddr_wrong : Star (flatLTS [unit1] FL1)
 
 /-- A load from an unmapped address is undefined. -/
 theorem load_unmapped_wrong : Star (flatLTS [unit1] FL1)
-    (.run gAct [.op (.ptrAdd ⟨1⟩ .null (.const 0x100) 1 none), .op (.load (ti 2) (.temp ⟨1⟩) 4 false)] (.ret none) [] m1)
+    (.run gAct [.op (.ptrAdd ⟨1⟩ .null (.const 0x100) 1 none), .op (.load (ti 2) (.temp ⟨1⟩) 4 .plain)] (.ret none) [] m1)
     [] .wrong := by
   refine Star.silent (.instr rfl) ?_
   exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)

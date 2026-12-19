@@ -106,7 +106,7 @@ theorem enter_compound {fl fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n�
     (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
     (hns : C.NodeInSlice L.target (.compoundAssign op ak lv rv ct tc fc fe) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some vr)) (hm : MemEq m mL) :
-    EnterOK L a G ρ m mL fl (.load (⟨n₂⟩ : Temp (.int wl sl)) a' al (charRead Target.x86_64_linux lv.ty)) n₀ (compSets n₂ a' al (wl := wl) (sl := sl) er)
+    EnterOK L a G ρ m mL fl (.load (⟨n₂⟩ : Temp (.int wl sl)) a' al (readKind Target.x86_64_linux lv.ty)) n₀ (compSets n₂ a' al (wl := wl) (sl := sl) er)
       (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
       (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [.loc q f₁, .val yv f₂]) := by
   by_cases hyi : ∃ y, yv = .int y
@@ -137,7 +137,7 @@ theorem enter_compound {fl fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n�
     | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | compound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq (charRead_loadAt hacc hl')⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')⟩
     | fcompound _ _ _ _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -146,7 +146,7 @@ theorem enter_incDec {fl fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl
     (hT : L.target = Target.x86_64_linux) (hty : IncTy Target.x86_64_linux ak lv ct wl wc sl sc kl kc)
     (hv : lv.ty.quals.volatile = false) (hal : C.alignOf Target.x86_64_linux lv.ty.ty = some al)
     (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁) (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL) :
-    EnterOK L a G ρ m mL fl (.load (⟨n₁⟩ : Temp (.int wl sl)) a' al (charRead Target.x86_64_linux lv.ty)) n₀
+    EnterOK L a G ρ m mL fl (.load (⟨n₁⟩ : Temp (.int wl sl)) a' al (readKind Target.x86_64_linux lv.ty)) n₀
       (compSets n₁ a' al (wl := wl) (sl := sl) (incEr inc n₁ wc sc))
       (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
       (.op (.incDec pre inc lv ak ct fe) ty [.loc q fp]) := by
@@ -154,7 +154,7 @@ theorem enter_incDec {fl fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
   · obtain ⟨hsC, hmC⟩ := hs.memEq hm
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
-    exact .inr ⟨_, .refl, .incDec hty hv hacc (loadAt_charRead hacc hl) hq hra hn₀ .s₁ hmC⟩
+    exact .inr ⟨_, .refl, .incDec hty hv hacc (loadAt_readKind hacc hl) hq hra hn₀ .s₁ hmC⟩
   · have hns : C.NodeInSlice L.target (.incDec pre inc lv ak ct fe) ty := by
       rw [hT]
       exact ⟨hv, by rw [hacc]; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩
@@ -165,7 +165,7 @@ theorem enter_incDec {fl fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | incDec _ hacc' _ _ _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq (charRead_loadAt hacc hl')⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')⟩
     | fincDec _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -177,7 +177,7 @@ theorem enter_ptrCompound {fl : Bool} {lv i sz sub ty q f₁ yv f₂ n₀ a' al 
     (hek : ReadsBelow n₂ ek) (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
     (hns : C.NodeInSlice L.target (.ptrCompoundAssign lv i sz sub) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.int w s, ek⟩)) (hm : MemEq m mL) :
-    EnterOK L a G ρ m mL fl (.load (⟨n₂⟩ : Temp .ptr) a' al false) n₀ (cx ++ [.instr (.store a' xr al)]) (some ⟨.ptr, xr⟩) n₃
+    EnterOK L a G ρ m mL fl (.load (⟨n₂⟩ : Temp .ptr) a' al .plain) n₀ (cx ++ [.instr (.store a' xr al)]) (some ⟨.ptr, xr⟩) n₃
       (.op (.ptrCompoundAssign lv i sz sub) ty [.loc q f₁, .val yv f₂]) := by
   by_cases hyi : ∃ y, yv = .int y
   rotate_left
@@ -225,7 +225,7 @@ theorem enter_ptrIncDec {fl : Bool} {pre inc lv sz ty q fp n₀ a' al n₁ mL}
     (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁)
     (hns : C.NodeInSlice L.target (.ptrIncDec pre inc lv sz) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL) :
-    EnterOK L a G ρ m mL fl (.load (⟨n₁⟩ : Temp .ptr) a' al false) n₀
+    EnterOK L a G ρ m mL fl (.load (⟨n₁⟩ : Temp .ptr) a' al .plain) n₀
       [.instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
         .instr (.store a' (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]
       (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
@@ -250,7 +250,7 @@ theorem enter_fcompound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀
     (hcy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy) (hcz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz)
     (hrd : ReadsBelow n₂ er) (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
     (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.flt f, er⟩)) (hm : MemEq m mL) :
-    EnterOK L a G ρ m mL true (.load (⟨n₂⟩ : Temp tl) a' al (charRead Target.x86_64_linux lv.ty)) n₀ (fcompSets n₂ a' al tl fo er cy cz)
+    EnterOK L a G ρ m mL true (.load (⟨n₂⟩ : Temp tl) a' al (readKind Target.x86_64_linux lv.ty)) n₀ (fcompSets n₂ a' al tl fo er cy cz)
       (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4) (fcompRedex op ak lv rv ct tc fc fe ty q f₁ yv f₂) := by
   have hacc := accessOf_styT hty.sl hty.nbl (fltConvR_noPtr hcy).1 hal
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
@@ -271,7 +271,7 @@ theorem enter_fcompound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀
     | compound _ _ _ _ _ hk' => exact fcomp_not_int hty.slice hk'
     | fcompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq (charRead_loadAt hacc hl')⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')⟩
 
 theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
@@ -279,13 +279,13 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
     (hk : C.arithFltOf Target.x86_64_linux ak = some f)
     (hs : C.FltIncDecInSlice Target.x86_64_linux ak lv.ty.ty ct.ty)
     (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁) (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL) :
-    EnterOK L a G ρ m mL true (.load (⟨n₁⟩ : Temp (.flt f)) a' al (charRead Target.x86_64_linux lv.ty)) n₀ (fincSets n₁ a' al f inc)
+    EnterOK L a G ρ m mL true (.load (⟨n₁⟩ : Temp (.flt f)) a' al (readKind Target.x86_64_linux lv.ty)) n₀ (fincSets n₁ a' al f inc)
       (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)
       (.op (.incDec pre inc lv ak ct fe) ty [.loc q fp]) := by
   refine ⟨fun ρ' mL' hst => ?_, fun hn => ?_⟩
   · obtain ⟨hsC, hmC⟩ := hst.memEq hm
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
-    exact .inr ⟨_, .refl, .fincDec hv hacc hk hs ((loadAt_charRead hacc hl).load_of_nonChar (by simp)) hq hra hn₀ .s₁ hmC⟩
+    exact .inr ⟨_, .refl, .fincDec hv hacc hk hs ((loadAt_readKind hacc hl).load_of_nonChar (by simp)) hq hra hn₀ .s₁ hmC⟩
   · have hns : C.NodeInSlice L.target (.incDec pre inc lv ak ct fe) ty := by
       rw [hT]; exact ⟨hv, by rw [hacc]; rfl, .inr hs⟩
     refine Wrongs.of_nored (inSlice1 rfl hns) ?_
@@ -296,7 +296,7 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
     | incDec _ _ _ _ hk' => cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk' hk
     | fincDec _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
-      exact instrStuck_memEq hm hn ⟨_, _, .load hq (charRead_loadAt hacc (C.Mem.LoadV.other (c := .flt f) (by simp) hl'))⟩
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc (C.Mem.LoadV.other (c := .flt f) (by simp) hl'))⟩
 
 /-! ### At the head -/
 

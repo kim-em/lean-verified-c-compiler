@@ -40,7 +40,7 @@ open VerifiedCC.C (EnvOp)
 may leave any values in them (here, any `z`), and its event carries them. -/
 theorem extRet_any_xmm (I : Image) (s : MachineState) (sv : Saved) (ra : BitVec 64) (dest : Dest)
     (ctl : List Ctl) (h : Heap) (ops : List EnvOp) (m' : DataMem) (h' : Heap) (d' : MachineData) (z : RegZmms)
-    (henv : EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h') (hm : d'.dmem = m')
+    (henv : EnvMem I (envBound I (.ext sv ra dest :: ctl)) s.data.dmem h ops m' h') (hm : d'.dmem = m')
     (hsv : sv.Holds { d'.regs with rsp := sv.rsp }) (hsp : d'.regs.rsp = sv.rsp + 8) (hdf : d'.df = false) :
     Open.Step I (.wait s (.ext sv ra dest :: ctl) h)
       (some (.extRet { d' with zmms := z } ops)) (.run ⟨{ d' with zmms := z }, Int64.ofBitVec ra⟩ ctl h') :=
@@ -49,7 +49,7 @@ theorem extRet_any_xmm (I : Image) (s : MachineState) (sv : Saved) (ra : BitVec 
 /-- The environment calls in with any values in the `%xmm` registers. -/
 theorem callIn_any_xmm (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap) (pc : Int64) (ops : List EnvOp)
     (m' : DataMem) (h' : Heap) (d' : MachineData) (ra : BitVec 64) (z : RegZmms) (ho : OurCode I pc)
-    (henv : EnvMem I (bound I ctl) s.data.dmem h ops m' h') (hal : (d'.regs.rsp.toNat + 8) % 16 = 0)
+    (henv : EnvMem I (envBound I ctl) s.data.dmem h ops m' h') (hal : (d'.regs.rsp.toNat + 8) % 16 = 0)
     (hlo : I.base.stackLo ≤ d'.regs.rsp.toNat) (hb : d'.regs.rsp.toNat + 8 ≤ bound I ctl) (hra : ForeignRet I ra)
     (hld : load64 m' d'.regs.rsp.toNat = some ra) (hm : d'.dmem = m') (hdf : d'.df = false) :
     Open.Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat { d' with zmms := z } (bound I ctl) ops))

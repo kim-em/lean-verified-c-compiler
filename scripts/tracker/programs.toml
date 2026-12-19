@@ -43,6 +43,16 @@
 #   args     arguments of that run
 #   stdin    the file (in this repository) that run reads as its input
 #   unset_env  environment variables removed for that run
+#   inputs   files in this repository that run reads or its driver
+#            includes as data (other than stdin), linked on the program
+#            page (docs/TRACKER.md, What the runtimes measure)
+#   gen_inputs  the record's files the generation step reads (relative to
+#            root), linked on the program page
+#   gen_repo_inputs  this repository's files the generation step reads,
+#            linked on the program page
+#   driver_calls  for a row run through a driver of ours (run with
+#            repo_srcs): what the driver calls in the library, and how
+#            many times, in one run (required; shown on the program page)
 #   witness  an only-blocker demo: the one unblocker (unblockers.toml id,
 #            not unclassified) it is written to be refused for; generate.py
 #            --check-witnesses exits 3, and the index names the demo,
@@ -243,6 +253,7 @@ repo_srcs = ["scripts/tracker/packages/glibc-libm/driver.c"]
 defs = []
 link = true
 run = true
+driver_calls = "__floor, __ceil, __trunc, __round, __rint and __fabs 44 times each (22 entries, 14 special and 8 plain, one value in both lists, each with both signs) and __copysign 176 times (each of the 44 with the sign donors +0, -0, +1 and -1)"
 
 [[program]]
 name = "sqlite3-shell"
@@ -303,6 +314,10 @@ gen = ["scripts/tracker/packages/linux/gen-crc32table.sh"]
 defs = ["-DCONFIG_64BIT=1", "-fno-strict-aliasing"]
 link = true
 run = true
+# The compressed streams the driver inflates.
+inputs = ["scripts/tracker/packages/linux/inflate-data.h"]
+gen_inputs = ["lib/gen_crc32table.c", "lib/crc32defs.h", "include/linux/crc32poly.h"]
+driver_calls = "once each: sort on 2000 ints, sort_r on 700 12-byte records, sort on 700 u64 and on 700 5-byte keys (each checked against the C library's qsort), and list_sort on a 1500-node list; crc32_le, crc32_be and __crc32c_le 17 times each (on \"123456789\", on 8 offsets of a 10,007-byte buffer and on 8 of its prefixes), and crc32_le once more on the inflated output; zlib_inflate_blob once on a raw deflate stream (2693 bytes out); then zlib_inflate_workspacesize and zlib_inflateInit2 once each, zlib_inflate 46 times on a 958-byte zlib stream, at most 37 bytes in and 61 out a call, to its end (2693 bytes out), and zlib_inflateEnd once"
 
 [[program]]
 name = "lean-binarytrees"
@@ -312,6 +327,9 @@ record = "lean4-compile-bench"
 root = "lean4-compile-bench"
 gen = ["scripts/tracker/packages/lean/emit.sh", "binarytrees"]
 gen_srcs = ["binarytrees.c"]
+gen_inputs = ["tests/compile_bench/binarytrees.lean"]
+# emit.sh selects the toolchain by lean-toolchain and checks it against tests/MANIFEST.
+gen_repo_inputs = ["lean-toolchain", "tests/MANIFEST"]
 link = true
 run = true
 args = ["14"]
@@ -324,6 +342,9 @@ record = "lean4-compile-bench"
 root = "lean4-compile-bench"
 gen = ["scripts/tracker/packages/lean/emit.sh", "deriv"]
 gen_srcs = ["deriv.c"]
+gen_inputs = ["tests/compile_bench/deriv.lean"]
+# emit.sh selects the toolchain by lean-toolchain and checks it against tests/MANIFEST.
+gen_repo_inputs = ["lean-toolchain", "tests/MANIFEST"]
 link = true
 run = true
 args = ["7"]
@@ -336,6 +357,9 @@ record = "lean4-compile-bench"
 root = "lean4-compile-bench"
 gen = ["scripts/tracker/packages/lean/emit.sh", "rbmap"]
 gen_srcs = ["rbmap.c"]
+gen_inputs = ["tests/compile_bench/rbmap.lean"]
+# emit.sh selects the toolchain by lean-toolchain and checks it against tests/MANIFEST.
+gen_repo_inputs = ["lean-toolchain", "tests/MANIFEST"]
 link = true
 run = true
 args = ["100000"]
@@ -437,7 +461,6 @@ root = "scripts/tracker/classics"
 srcs = ["times.c"]
 link = true
 run = true
-witness = "varargs-calls"
 
 [[program]]
 name = "fizzbuzz"
@@ -448,7 +471,6 @@ root = "scripts/tracker/classics"
 srcs = ["fizzbuzz.c"]
 link = true
 run = true
-witness = "strings"
 
 [[program]]
 name = "roman"
@@ -651,6 +673,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["lcg.c"]
+link = true
+run = true
+
+[[program]]
+name = "utoa"
+title = "Decimal conversion into a block-scope static buffer named str"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["utoa.c"]
 link = true
 run = true
 witness = "names"
@@ -910,6 +942,7 @@ incs = ["."]
 repo_srcs = ["scripts/tracker/packages/crypto/md5-driver.c"]
 link = true
 run = true
+driver_calls = "md5_init and md5_final 4 times each and md5_update 1002 times: the digests of the empty message and of \"abc\" (one md5_update call), then of 1000 bytes of 'a', fed in 1000 one-byte md5_update calls and in one call"
 
 [[program]]
 name = "bcon-sha1"
@@ -922,6 +955,7 @@ incs = ["."]
 repo_srcs = ["scripts/tracker/packages/crypto/sha1-driver.c"]
 link = true
 run = true
+driver_calls = "sha1_init and sha1_final 4 times each and sha1_update 1002 times: the digests of the empty message and of \"abc\" (one sha1_update call), then of 1000 bytes of 'a', fed in 1000 one-byte sha1_update calls and in one call"
 
 [[program]]
 name = "bcon-sha256"
@@ -934,6 +968,7 @@ incs = ["."]
 repo_srcs = ["scripts/tracker/packages/crypto/sha256-driver.c"]
 link = true
 run = true
+driver_calls = "sha256_init and sha256_final 4 times each and sha256_update 1002 times: the digests of the empty message and of \"abc\" (one sha256_update call), then of 1000 bytes of 'a', fed in 1000 one-byte sha256_update calls and in one call"
 
 [[program]]
 name = "bcon-md2"
@@ -946,6 +981,7 @@ incs = ["."]
 repo_srcs = ["scripts/tracker/packages/crypto/md2-driver.c"]
 link = true
 run = true
+driver_calls = "md2_init and md2_final 4 times each and md2_update 1002 times: the digests of the empty message and of \"abc\" (one md2_update call), then of 1000 bytes of 'a', fed in 1000 one-byte md2_update calls and in one call"
 
 [[program]]
 name = "bcon-arcfour"
@@ -958,6 +994,7 @@ incs = ["."]
 repo_srcs = ["scripts/tracker/packages/crypto/arcfour-driver.c"]
 link = true
 run = true
+driver_calls = "arcfour_key_setup and arcfour_generate_stream twice each: the keys \"Key\" and \"Wiki\", with 9 and 5 bytes of key stream, each XORed with its plaintext"
 
 [[program]]
 name = "bcon-base64"
@@ -970,6 +1007,7 @@ incs = ["."]
 repo_srcs = ["scripts/tracker/packages/crypto/base64-driver.c"]
 link = true
 run = true
+driver_calls = "base64_encode and base64_decode 6 times each: the prefixes of \"foobar\" of 1 to 6 bytes, encoded and the encoding decoded"
 
 [[program]]
 name = "bcon-rot13"
@@ -982,6 +1020,7 @@ incs = ["."]
 repo_srcs = ["scripts/tracker/packages/crypto/rot-13-driver.c"]
 link = true
 run = true
+driver_calls = "rot13 twice on one 56-character string (both alphabets and four other characters), the second call undoing the first"
 
 [[program]]
 name = "wjcrypt-aes"
@@ -994,6 +1033,7 @@ incs = ["."]
 repo_srcs = ["scripts/tracker/packages/crypto/wjaes-driver.c"]
 link = true
 run = true
+driver_calls = "AesInitialise, AesEncrypt and AesDecrypt 3 times each: one 16-byte block under a 128-, a 192- and a 256-bit key, encrypted and decrypted"
 
 [[program]]
 name = "zlib-adler32"
@@ -1007,6 +1047,7 @@ repo_srcs = ["scripts/tracker/packages/zlib-adler32/driver.c"]
 defs = ["-DHAVE_UNISTD_H", "-D_LARGEFILE64_SOURCE=1"]
 link = true
 run = true
+driver_calls = "adler32 136,434 times (12 of them for the initial value) and adler32_combine once: \"Wikipedia\" (9 bytes); a 100,000-byte input whole, then in pieces of at most 1, 4, 13, 40, 121, 364, 1093 and 3280 bytes (the last piece of a pass can be shorter; 136,418 calls); and its two halves, combined"
 
 # The backlog: compiled only.
 

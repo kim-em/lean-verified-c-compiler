@@ -61,16 +61,6 @@
 # --- Intake PRs in flight ---------------------------------------------------
 
 [[unblocker]]
-id = "strings"
-title = "String literals' addresses in static initialisers (static const char *w[] = {\"hi\"})"
-order = 15
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = []
-issues = []
-note = "literals as expressions in function bodies are in the slice (the string-literal expressions PR); a literal's address in a static initialiser is refused, names.symbol, until the compiler emits its relocation"
-
-[[unblocker]]
 id = "void-ptr"
 title = "Conversions to and from void * (and other pointer conversions)"
 order = 12
@@ -96,15 +86,6 @@ plan = "the-compiler"
 milestone = ""
 prs = []
 issues = [361]
-
-[[unblocker]]
-id = "varargs-calls"
-title = "Calls of variadic functions passing more than six arguments (printf and friends, stack arguments)"
-order = 13
-plan = "milestones"
-milestone = "4 (varargs)"
-prs = []
-issues = []
 
 [[unblocker]]
 id = "floats"
@@ -150,8 +131,8 @@ title = "Function pointers (indirect calls, callbacks)"
 order = 21
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = []
-issues = []
+prs = [712, 726]
+issues = [727]
 
 [[unblocker]]
 id = "functions"
@@ -227,12 +208,13 @@ issues = []
 
 [[unblocker]]
 id = "names"
-title = "Symbol names the slice does not take (block-scope statics, reserved names)"
+title = "Symbol names the slice does not take (reserved names, dotted asm labels, generated file-scope compound-literal symbols, a block-scope static named str)"
 order = 30
 plan = "the-compiler"
 milestone = "4 (language slices)"
 prs = []
 issues = []
+note = "block-scope statics are in since #711 (name.N, labelled tag.name.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
 
 [[unblocker]]
 id = "driver"
@@ -265,7 +247,7 @@ note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.
 
 [[unblocker]]
 id = "bounds"
-title = "Size, alignment and parameter bounds of the intake"
+title = "Size, alignment, parameter and argument-count bounds of the intake"
 order = 31
 plan = "the-compiler"
 milestone = ""
@@ -508,25 +490,25 @@ code = "slice.function"
 match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
 
+# A call of a variadic function passing more than 22 arguments
+# (Slice.maxCallArgs): an implementation limit of the intake, as the
+# parameter bounds are.
 [[rule]]
 code = "slice.call"
-unblocker = "varargs-calls"
+unblocker = "bounds"
 
 [[rule]]
 code = "slice.function"
 unblocker = "functions"
 
-# Today a literal's object is refused only when a declaration has its
-# name as an assembler name (`__asm__(".str.0")`), a naming clash; an
-# old record's slice.string (the literal refused outright) is strings.
+# String literals are in the slice, as expressions and as addresses in
+# static initialisers: in ordinary source a literal's object is refused
+# only when a declaration has its name as an assembler name
+# (`__asm__(".str.0")`), a naming clash; the catch-all also takes the
+# other slice.string reasons (a literal of 2 ^ 32 code units or more).
 [[rule]]
 code = "slice.string"
-match = "^a string literal object clashes with a name"
 unblocker = "names"
-
-[[rule]]
-code = "slice.string"
-unblocker = "strings"
 
 # An explicitly aligned type ('aligned(32) array of int'), first: the
 # alignment is what the slice refuses, whatever the element type.
@@ -700,11 +682,6 @@ unblocker = "floats"
 [[rule]]
 code = "slice.conv"
 unblocker = "aggregates"
-
-[[rule]]
-code = "slice.expr"
-match = "string literals"
-unblocker = "strings"
 
 [[rule]]
 code = "slice.expr"
@@ -1083,14 +1060,6 @@ unblocker = "tls"
 [[rule]]
 code = "driver.option"
 unblocker = "unsupported"
-
-# A string literal's label (the frontend's '.str.N', for the static array
-# of C17 6.4.5p6): the literal is what the slice refuses, not a name of
-# the program's.
-[[rule]]
-code = "names.symbol"
-match = "^the symbol '\\.str\\.[0-9]+' "
-unblocker = "strings"
 
 [[rule]]
 code = "names.*"

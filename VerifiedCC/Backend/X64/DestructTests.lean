@@ -286,27 +286,27 @@ def dxAllocAsm : Except String String := do
 /-- A call whose result is discarded (a width and no register) emits no
 result move: its code is that of a call with no result. -/
 theorem call_discarded_no_move (c : SCtx) (f : SymRef) (args : List Mx.Arg) :
-    c.instr (.call f args (some (.b32, none))) = c.instr (.call f args none) := rfl
+    c.instr (.call f args (some (.b32, false, none))) = c.instr (.call f args none) := rfl
 
 theorem callInd_discarded_no_move (c : SCtx) (f : Mx.VReg) (args : List Mx.Arg) :
-    c.instr (.callInd f args (some (.b32, none))) = c.instr (.callInd f args none) := rfl
+    c.instr (.callInd f args (some (.b32, false, none))) = c.instr (.callInd f args none) := rfl
 
 /-- A kept result does move: the code differs from a discarded one's. -/
 theorem call_kept_moves (c : SCtx) (f : SymRef) (args : List Mx.Arg) (v : Mx.VReg) :
-    c.instr (.call f args (some (.b32, some v))) ≠ c.instr (.call f args none) := by
+    c.instr (.call f args (some (.b32, false, some v))) ≠ c.instr (.call f args none) := by
   simp [SCtx.instr, callSeq, callRet, Mx.Instr.retReg, zext]
 
 /-- Every call sets `%al` to `0` (`alZero`, `xor eax, eax`) just before
 the `call` (psABI §3.5.7; decision 50), direct or indirect, after the
-argument moves and, for an indirect call, after the target's load into
+stack arguments' stores and the argument moves and, for an indirect call, after the target's load into
 `r10`, so the zeroing cannot clobber an argument or the target. -/
-theorem call_sets_al (c : SCtx) (f : SymRef) (args : List Mx.Arg) (r : Option (Bits × Option Mx.VReg)) :
-    c.instr (.call f args r) = argMoves c.toFCtx args ++
+theorem call_sets_al (c : SCtx) (f : SymRef) (args : List Mx.Arg) (r : Option (Bits × Bool × Option Mx.VReg)) :
+    c.instr (.call f args r) = stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++
       [alZero, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)] ++ callRet c.toFCtx (Mx.Instr.retReg r) :=
   rfl
 
-theorem callInd_sets_al (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Option Mx.VReg)) :
-    c.instr (.callInd g args r) = argMoves c.toFCtx args ++ c.toFCtx.ldV .r10 g ++
+theorem callInd_sets_al (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Bool × Option Mx.VReg)) :
+    c.instr (.callInd g args r) = stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ c.toFCtx.ldV .r10 g ++
       [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c.toFCtx (Mx.Instr.retReg r) :=
   rfl
 

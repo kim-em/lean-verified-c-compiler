@@ -415,7 +415,7 @@ def SavedAgree (sv : Saved) (ρ : Reg64 → BitVec 64) : Prop :=
 
 /-- Instruction `k` of block `l` of `c`'s function is a call with result
 `ret`, after which `is` and `t` remain. -/
-def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Option Mx.VReg)) (is : List Mx.Instr)
+def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool × Option Mx.VReg)) (is : List Mx.Instr)
     (t : Mx.Term) : Prop :=
   ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
     ((∃ f args, b.body[k]? = some (.call f args ret)) ∨ ∃ g args, b.body[k]? = some (.callInd g args ret))
@@ -445,11 +445,14 @@ inductive Rest (E : ECtx) (M : DataMem) :
       Open.ForeignRet E.I ra → a.base ≤ a.outSP →
       Pend E M stk ctl →
       Rest E M a ρc stk (.env sv ra :: ctl)
-/-- The pending external calls and what lies below them. -/
+/-- The pending external calls and what lies below them. A pending call's
+function may call out (`callsOut`), so its frame's bottom is the outgoing
+argument area, the environment's argument window (`Open.envBound`). -/
 inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Prop
   | nil : Pend E M [] []
   | pending {c ret is t stk ctl l k sv ra dest} :
       FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
+      callsOut c.fn = true →
       ActHomes E c (savedView sv) M → Rest E M c (callerView E c (savedView sv) M) stk ctl →
       Pend E M (.pending c ret is t :: stk) (.ext sv ra dest :: ctl)
 end
@@ -847,7 +850,7 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   variadic declaration, of that type extended by the trailing arguments,
   `Slice.callType`). -/
   callDecl : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
-    (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Option Mx.VReg)),
+    (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)),
     ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
     f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
     ∃ d ∈ un.decls, d.name = f ∧ (d.sig.params.map (fun t => (Mx.width t).n) <+: args.map (·.w.n)) ∧
