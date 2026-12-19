@@ -2502,7 +2502,7 @@ earlier ones were updated for the changed texts: `m4s-r1-union-init`
 | `m4s-r3-enum-reach-seen` | Frontend/Slice | reachAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
 | `m4s-r3-enum-reach-unit` | Frontend/Slice | checkLinkReach: no walk | tests/lean/StructsTests `enum_reach_unit` | not measured |
 | `m4s-r3-enum-reach-roots` | Frontend/Slice | checkLinkReach: the globals are no roots | tests/lean/StructsTests `enum_reach_unit` | not measured |
-| `m4s-r3-comp-init-struct` | Frontend/Slice | checkCompInit: a structure local without an initialiser | tests/lean/StructsTests `comp_init` | not measured |
+| `m4s-r3-comp-init-struct` | Frontend/Slice | checkCompInit: a structure local without an initialiser (since the aggregates unblocker's PR A, the reverse: a local of entry 0, a structure holding no union, refused) | tests/lean/StructsTests `comp_init` | not measured |
 
 **Rebased onto PR #56.** The structure and union checks of statements
 (`Slice.compStmt`) reach the bodies of the new `do` and `for` loops.
@@ -6029,6 +6029,23 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-call-order-size` | Frontend/Slice | Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
+
+## Aggregates PR A: automatic structures without an initialiser
+
+`Slice.checkCompInit` admits an automatic structure, or an array of
+them, declared without an initialiser, unless it holds a union by value
+at any depth, or the table lacks an entry its by-value walk needs
+(`deepAll` fails for both), or it is `register`-like (`C.regLikeIn`;
+docs/C-SEMANTICS.md, `c17-146`). `m4s-r1-union-init` was updated for the changed text (`some
+c`), and `m4s-r3-comp-init-struct` now refuses a local of entry 0
+alone (a structure holding no union) without an initialiser, which the
+change admits.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `agg-a-union-unchecked` | Frontend/Slice | checkCompInit: a union, or a structure holding one, needs no initialiser unless `register`-like (the `regLikeIn` check survives) | tests/lean/StructsTests `comp_init` | not measured |
+| `agg-a-union-shallow` | Frontend/Slice | checkCompInit: only the object's own entry asked to be no union | tests/lean/StructsTests `comp_init` | not measured |
+| `agg-a-reglike-unchecked` | Frontend/Slice | checkCompInit: a `register`-like structure needs no initialiser | tests/lean/StructsTests `comp_init` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 
