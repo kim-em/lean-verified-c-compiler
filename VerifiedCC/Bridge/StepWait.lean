@@ -306,10 +306,11 @@ memory: no live object is in either. -/
 theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame} {fstk : List FFrame} {sp : Nat}
     {H : Heap} (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk) (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk)
     (hown : StackOwn FL ta m (stkLive stk)) (hH : HeapInv gs FL ta m H)
-    (hm : Scribble (FL.Private (symsOf gs) H) FL.stackLo sp f f') : MemInv ta m f' := by
+    (hm : Scribble (FL.Private (symsOf gs) H) (below FL.stackLo sp) f f') : MemInv ta m f' := by
   apply hI.fmem
   intro b blk a i hb hal ho hta hi
   refine (hm (a + i)).2 ?_ (hH.notPrivate hb hal ho hta hi)
+  simp only [below]
   have htop := stkSp_le_top hg.2
   rcases hown b blk a hb hal hta with h | h
   · unfold OutStack at h; omega
@@ -318,7 +319,7 @@ theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame}
 /-- The environment's unlisted changes keep the mapping of the stack and
 the 16 bytes below it. -/
 theorem scribble_stack {H : Heap} {sp : Nat} {f f' : FMem}
-    (hm : Scribble (FL.Private (symsOf gs) H) FL.stackLo sp f f') {j : Nat} (h1 : FL.stackLo - 16 ≤ j)
+    (hm : Scribble (FL.Private (symsOf gs) H) (below FL.stackLo sp) f f') {j : Nat} (h1 : FL.stackLo - 16 ≤ j)
     (h2 : j < FL.top) : (f' j).isSome = (f j).isSome := by
   by_cases hj : FL.stackLo ≤ j ∧ j < sp
   · exact (hm j).1 hj
