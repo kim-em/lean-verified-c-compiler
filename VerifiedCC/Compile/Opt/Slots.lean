@@ -9,8 +9,10 @@ import VerifiedCC.IR.Cfg.Sem
 # The slot discipline
 
 docs/design/OPT.md, section 2.2. A **slot discipline** for a function
-annotates each label with a set of its slots (`A l`, a list read as a
-set). It is checked to be:
+annotates each label with a set of slot identifiers (`A l`, a list read
+as a set; nothing requires them to be declared slots of the function:
+that operands name declared slots is `Cfg.Ok`'s check). It is checked to
+be:
 
 * **seeded by the parameters**: the entry's set includes every
   parameter slot, which `BindParams` makes live before the first block
@@ -36,9 +38,11 @@ label taking the first set that reaches it) with `funcOk`, and a
 successful check implies `SlotDisc g` (`SlotDisc.check_sound`). It does
 not decide `SlotDisc`: a label first reached with a smaller set than a
 later predecessor brings has no valid inferred set, though a larger one
-may be a discipline. The inference is not proved complete: a unit it
-fails on is one whose candidate a pass refuses (docs/design/OPT.md, F6),
-and that is observed, not proved.
+may be a discipline. The inference is not proved complete. The check
+returns a Boolean and nothing in the framework calls it: a pass that
+uses it to establish `Pre.slots` of its candidate must itself return
+`fallback` when it fails (docs/design/OPT.md, F6), and that its
+candidates pass is observed, not proved.
 -/
 
 namespace VerifiedCC.Compile.Opt
@@ -166,7 +170,8 @@ def inferFrom (bm : Std.HashMap Label Block) (ann : Std.HashMap Label (List Slot
       match hb : bm[l]? with
       | some blk =>
         have := unannotated_lt (D := D) h hb
-        inferFrom bm (ann.insert l D) (blk.term.edges.map (fun e => (e.target, bodyAfter D blk.body)) ++ ws)
+        let D' := bodyAfter D blk.body
+        inferFrom bm (ann.insert l D) (blk.term.edges.map (fun e => (e.target, D')) ++ ws)
       | none => inferFrom bm ann ws
 termination_by ws => ((bm.keys.filter fun x => !ann.contains x).length, ws.length)
 decreasing_by
@@ -191,16 +196,19 @@ def inferAnn (f : Func) : Std.HashMap Label (List SlotId) :=
     (fun ann lb => inferFrom bm ann [(lb.1, [])])
     (inferFrom bm {} [(f.entry, f.params.map (·.1))])
 
-/-- The inferred annotation (the empty set for a label with none),
-computed once per function: the map is built before the function reading
-it. -/
-def infer (f : Func) : Label → List SlotId :=
-  let ann := inferAnn f
-  fun l => ann.getD l []
+/-- The inferred annotation (the empty set for a label with none), as a
+specification: `SlotDisc.check` binds the map itself, so as to build it
+once per function. -/
+def infer (f : Func) : Label → List SlotId := fun l => (inferAnn f).getD l []
 
 /-- **The checker**: every function of `g` respects its inferred
 annotation. -/
-def SlotDisc.check (g : Cfg.Unit) : Bool := g.funcs.all fun f => funcOk f (infer f)
+def SlotDisc.check (g : Cfg.Unit) : Bool :=
+  g.funcs.all fun f =>
+    -- The map is built once per function, before the lookup function
+    -- `funcOk` calls for each block captures it (not `f`).
+    let ann := inferAnn f
+    funcOk f fun l => ann.getD l []
 
 theorem SlotDisc.check_sound {g : Cfg.Unit} (h : SlotDisc.check g = true) : SlotDisc g := by
   intro f hf

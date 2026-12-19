@@ -48,7 +48,10 @@ theorem progressUnits : ProgressUnits := fun E units m₀ ht hs h₀ tr =>
 /-- **Theorem 2**: compiled units refine their source. -/
 theorem compile_refines : RefinesStatement Compile.compileObj := chain.refines
 
-/-- **Theorem 2'**: every machine behaviour is permitted by a source behaviour that is not stuck. -/
+/-- **Theorem 2'**: every machine behaviour is permitted by a source behaviour that is not stuck.
+Proved for any schedule whose passes meet the contract; unlike totality,
+it does not use `middleAt_eq` (docs/design/OPT.md, section 2.4, issue
+#770). -/
 theorem compile_no_stuck : NoStuckStatement Compile.compileObj := chain.noStuck (ProgressStatement.of_units progressUnits)
 
 /-- **The safe-program corollary.** -/
@@ -57,8 +60,9 @@ theorem compile_safe : SafeStatement Compile.compileObj := safe_of_refines compi
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
 within the first slice's implementation limits (`Bounds`, `Names`)
 compiles, for every unit tag the asm library accepts; the objects of
-linked such units link with any foreign components fit for them.
-Its current proof reads the units `middle` gives (`middleAt_totality`),
+such units, with accepted, distinct tags, that link as C units, link
+with any foreign components fit for them (`ForeignFor`) at any placement
+apart from them (`Placed`). Its current proof reads the units `middle` gives (`middleAt_totality`),
 so uses `middleAt_eq`, which today's empty schedule discharges: it is
 proved only for a schedule where `middleAt_eq` holds;
 issue #770 and docs/design/OPT.md, section 2.4, make it generic in the
@@ -69,7 +73,9 @@ theorem compile_total : TotalIntakeStatement Compile.compileObj := total_intake
 that the pinned frontend's `WellTyped` judgement admits for x86-64
 Linux, in the first slice and within its implementation limits
 (`Bounds`, `Names`), compiles, for every unit tag the asm library
-accepts, and the objects of linked such units link. `WellTyped` and
+accepts, and the objects of such units, with accepted, distinct tags,
+that link as C units, link with any foreign components fit for them
+(`ForeignFor`) at any placement apart from them (`Placed`). `WellTyped` and
 `InSlice` give the intake's `Typed` and `Scoped`
 (`Proof.WellTyped.typed_of`, `scoped_of_wt`, issue #28). As
 `compile_total`, proved only for a schedule where `middleAt_eq` holds

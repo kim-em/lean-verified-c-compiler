@@ -217,7 +217,9 @@ p5), so no linkage is an AST the frontend never gives. A static forward declarat
 entity with a body (`tests/intake/accept/staticfwd.c`).
 
 **Implementation limits of totality.** The totality theorem
-(`Main.TotalIntakeStatement`) asks that every unit within the intake
+(`Main.TotalIntakeStatement`; proved only for a schedule where
+`middleAt_eq` holds, today's empty one, docs/design/OPT.md, section 2.4,
+issue #770) asks that every unit within the intake
 and two further decidable source predicates compiles. Both are limits of
 this implementation, not of C:
 

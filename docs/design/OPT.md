@@ -540,9 +540,12 @@ with it.
 `Opt.Pre`, and `correct` does not assume it: the refinement on `Cfg.lts`
 is target-independent. Each back end adds its own preservation
 obligation for its pass list, for x86-64 `Opt.X64Keeps P : ∀ g,
-ShapeExtra g → progExtra g → ShapeExtra (P.x64 g).1 ∧ progExtra (P.x64 g).1`,
-over the x86-64 application `P.x64 g` that the pipeline, totality and
-the `Some` witness all use (section 2.3). `progExtra` also checks
+ShapeExtra g → progExtra g → ShapeExtra (P.unit g) ∧ progExtra (P.unit g)`
+as implemented (`Proof/Opt/X64.lean`), over the application `P.unit g`
+that the pipeline and `Pass.Some` use. The proposed interface of the
+first validated pass, an x86-64 application `P.x64 g` that the pipeline,
+totality and the `Some` witness all use (section 2.3), would replace
+`P.unit` there. `progExtra` also checks
 that every slot's alignment divides 16, which is the x86-64 frame
 layout's restriction, so `Opt.Pre` takes only its target-independent
 part, `Opt.ProgCommon` (positive slot sizes, calls agreeing with their
@@ -686,8 +689,9 @@ reachable input state to inherit freshness from.
 
 So the framework replaces the reachability route by a static one, proved
 once *(proved, PR 1b-ii-a)*. A **slot discipline** for a function is an
-annotation of each label with a set of its slots that includes every
-slot with a live instance there (an over-approximation). It is checked
+annotation of each label with a set of slot identifiers that includes
+every slot with a live instance there (an over-approximation; that
+operands name declared slots is `Cfg.Ok`'s check, not the discipline's). It is checked
 to be:
 
 * **seeded by the parameters**: the entry's set includes every parameter
@@ -737,8 +741,12 @@ reaches it; it terminates by a measure, no fuel), and
 `SlotDisc.check_sound` gives `SlotDisc` from a successful check. It does
 not decide `SlotDisc`: a join first reached with a smaller set than a
 later predecessor brings fails the check though a larger set may be a
-discipline (`SlotsTests.joinFn`). The inference is not proved complete (a unit it fails on is
-refused, F6). `Proof/Opt/Slots.lean` proves
+discipline (`SlotsTests.joinFn`). The inference is not proved complete.
+The check returns a Boolean that nothing in the framework calls: a pass
+that relies on it for `Pre.slots` of its candidate must return
+`fallback` when it fails (F6). `SlotDisc.check` binds the inferred map
+once per function, so the check is linear in the function up to the set
+operations (section 5). `Proof/Opt/Slots.lean` proves
 `freshAllocs_of_slotDisc : (∀ g ∈ gs, SlotDisc g) → Bridge.FreshAllocs' gs E m₀`
 by an invariant of every reachable state (each activation's live slots
 are within the annotation at its point, `Disc`);

@@ -786,7 +786,9 @@ def ArityAgrees (S : C.Linked) (c : Link.Component) : Prop :=
   ∀ d ∈ c.defs, d.func = true → ∀ n, S.declArity d.name = some n → d.arity = some n
 ```
 
-**Theorem 1 (totality).** `TotalStatement` (`VerifiedCCSpec/Correctness.lean`),
+**Theorem 1 (totality).** (Proved only for a schedule where
+`middleAt_eq` holds, today's empty one: docs/design/OPT.md, section
+2.4, issue #770.) `TotalStatement` (`VerifiedCCSpec/Correctness.lean`),
 in outline, with `units : List (Opts × Ast.Program)` (tagged units) and
 `Main.srcOf T units` the C program of their sources at the C-level
 target `T` (not the `srcOf` of plain programs above):
@@ -863,7 +865,10 @@ it (`Main.imageAreaOK_of_footprint`: the stack directly, the units'
 symbols by `Proof.Emit.symsInFootprint_of`, from the link's placement
 and the interface against the units, `IfaceMx`, integration round 3).
 
-**Theorem 2' (no unexpected stuck states).** Under the premises of
+**Theorem 2' (no unexpected stuck states).** (Proved, as Theorem 2, for
+any schedule whose passes meet the contract: docs/design/OPT.md,
+sections 2.1 and 2.4, issue #770 for the difference with totality.)
+Under the premises of
 Theorem 2 and, as sketched, `∀ p ∈ units, Slice.InSlice p` (as stated,
 `NoStuckStatement` takes `Main.Intake` of each unit, which adds `Typed`
 and `Scoped`: `ScopeTests.checkGap` checks an AST that is `InSlice`
@@ -927,13 +932,14 @@ and destructing first), `FL = Emit.layout L objs st` and
 `f₀ = flatOf s₀`:
 
 ```
-Open.lts (L.toImage st)         ⊑  Mx.lts as FL             Emit.correct     (E)
+Open.lts (Open.image L st (ifaceOf …))  ⊑  Mx.lts as FL     Emit.correct     (E, up to the ABI event relation)
 Mx.lts as FL                    ⊑  Mx.lts ms FL             Destruct.correct, then
                                                             Alloc.correct    (milestone 7)
 Mx.lts ms FL                    ⊑  Cfg.flatLTS gs₁ FL       Select.correct_units (D)
 Cfg.flatLTS gs₁ FL              ⊑  Cfg.lts gs₁ E            Bridge.correct   (C), FL.WF from Main.layout_wf
                                                             (Proof.Emit.layout_wf_of_gaps),
-                                                            InitRel and m₀ from Bridge.init
+                                                            m₀ from piece 1 (StartMemPiece), InitRel from
+                                                            Bridge.init (Main.bridgeInit_of_pieces)
 Cfg.lts gs₁ E                   ⊑  Cfg.lts gs E             Opt.run_refines  (milestone 8)
 Cfg.lts gs E                    ⊑  Cfg.lts ls E             Ssa.correct      (milestone 7)
 Cfg.lts ls E                    ⊑  Lc.lts lcs E             Linearise.correct (B)
@@ -1272,7 +1278,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   NoStuckStatement` (with `C.progress_units`) and `compile_safe :
   SafeStatement` with no obligation left as a hypothesis, from
   `Chain.ofPieces`, for any schedule whose passes meet the contract
-  (docs/design/OPT.md, section 2.1). They are
+  (docs/design/OPT.md, section 2.1; totality's proof, unlike these, uses
+  `middleAt_eq`: section 2.4 there, issue #770). They are
   listed in `scripts/main-proved.txt` (axioms, statement type, kernels);
   their statements stay tracked through `scripts/main-statements.txt`
   (docs/design/HYGIENE.md).

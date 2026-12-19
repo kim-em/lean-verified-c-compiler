@@ -47,7 +47,8 @@ Mx.lts as FL             ⊑  Mx.lts ms FL         Destruct.prepare_correct
                                                  (Destruct.correct, then Alloc.correct)
 Mx.lts ms FL             ⊑  Cfg.flatLTS gs₁ FL   Select.correct_units (lane D)
 Cfg.flatLTS gs₁ FL       ⊑  Cfg.lts gs₁ E        Bridge.correct    (lane C), FL.WF from layout_wf,
-                                                 InitRel and m₀ from Bridge.init
+                                                 m₀ from piece 1 (StartMemPiece), InitRel from
+                                                 Bridge.init (bridgeInit_of_pieces)
 Cfg.lts gs₁ E            ⊑  Cfg.lts gs E         Opt.run_refines   (its Sem.Refines conjunct)
 Cfg.lts gs E             ⊑  Cfg.lts ls E         Ssa.correct
 Cfg.lts ls E             ⊑  Lc.lts lcs E         Linearise.correct (lane B)

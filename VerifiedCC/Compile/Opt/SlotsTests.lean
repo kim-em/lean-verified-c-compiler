@@ -77,6 +77,10 @@ def jmp (l : IR.Label) : Term := .jump ⟨l, []⟩
 -- The same with the loop header annotated with slot 1, so the back edge
 -- passes inclusion and the `alloc` check alone rejects it.
 #guard !funcOk (fn [] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [.alloc [1]], jmp 1⟩)]) (fun l => if l = 1 then [1] else [])
+-- The entry's set must include the parameter slots: a return-only
+-- function with a parameter and the empty annotation is rejected.
+#guard !funcOk (fn [(0, .cint)] [(0, ⟨[], [], .ret none⟩)]) (fun _ => [])
+#guard funcOk (fn [(0, .cint)] [(0, ⟨[], [], .ret none⟩)]) (fun _ => [0])
 -- A parameter's slot allocated again.
 #guard !SlotDisc.check (unitOf (fn [(0, .cint)] [(0, ⟨[], [.alloc [0]], .ret none⟩)]))
 -- One `alloc` naming a slot twice.
@@ -101,23 +105,48 @@ def allocCount (g : Cfg.Unit) : Nat :=
 -- from an unreachable predecessor, which the inference visits first.
 #guard let g := mid "int f(void) { return 0; L1: goto L2; { int x; L2: return 1; } }\n"
   g.funcs.length == 1 && SlotDisc.check g
+/-- Some `alloc` of `is` names slot `s`. -/
+def allocsSlot (s : SlotId) (is : List Inst) : Bool := is.any fun | .alloc ss => ss.contains s | _ => false
+
+/-- The slots `is` stores to directly (`store` to a slot's address). -/
+def storeSlots (is : List Inst) : List SlotId := is.filterMap fun | .op (.store (.slot s) _ _) => some s | _ => none
+
+/-- **Each store to a slot follows an allocation of it on every path into
+its block**: the block allocates the slot itself, or it has
+predecessors and each of them allocates it. -/
+def storesAllocated (g : Cfg.Unit) : Bool :=
+  g.funcs.all fun f => f.blocks.all fun lb => (storeSlots lb.2.body).all fun s =>
+    allocsSlot s lb.2.body ||
+      (let ps := f.blocks.filter fun p => p.2.term.edges.any (·.target == lb.1)
+       !ps.isEmpty && ps.all fun p => allocsSlot s p.2.body)
+
+/-- Some block of `g` stores to a slot (so `storesAllocated` is not
+vacuous). -/
+def hasStore (g : Cfg.Unit) : Bool := g.funcs.any fun f => f.blocks.any fun lb => !(storeSlots lb.2.body).isEmpty
+
 -- In the next three, the scope is entered only by the jump or the
 -- dispatch, and linearisation allocates its slot on each path that enters
--- it: the number of `alloc`s is the number of such paths, so a path that
--- lost its allocation fails the test (the check itself is about
--- freshness, and would accept it).
+-- it: each block storing to the slot is reached only from blocks that
+-- allocate it (`storesAllocated`), and the number of `alloc`s is the
+-- number of such paths. So a path that lost or misplaced its allocation
+-- fails the test (the check itself is about freshness, and would accept
+-- it).
 -- A `goto` into a scope with a slot: one path (the jump) enters it.
 #guard let g := mid "int f(void) { goto L; { int x; L: x = 7; return x; } }\n"
-  g.funcs.length == 1 && allocCount g == 1 && SlotDisc.check g
+  g.funcs.length == 1 && allocCount g == 1 && hasStore g && storesAllocated g && SlotDisc.check g
 -- A `switch` dispatching into the scope of a slot at the switch body's
 -- top level: two paths (`case 1` and `default`) enter it.
 #guard let g := mid "int s(int x) { switch (x) { int y; case 1: y = 7; return y; default: return 0; } return 1; }\n"
-  g.funcs.length == 1 && allocCount g == 2 && SlotDisc.check g
+  g.funcs.length == 1 && allocCount g == 2 && hasStore g && storesAllocated g && SlotDisc.check g
 -- In a nested compound statement: one path (`case 1`'s dispatch; `case 0`
 -- returns before the compound).
 #guard let g := mid ("int s(int x) { switch (x) { case 0: return 2; { int y; case 1: y = 7; return y; } " ++
     "default: return 0; } return 1; }\n")
-  g.funcs.length == 1 && allocCount g == 1 && SlotDisc.check g
+  g.funcs.length == 1 && allocCount g == 1 && hasStore g && storesAllocated g && SlotDisc.check g
+-- `storesAllocated` rejects a store whose block is reached from a block
+-- that does not allocate the slot (the allocation misplaced).
+#guard !storesAllocated (unitOf (fn [] [(0, ⟨[], [], jmp 1⟩), (2, ⟨[], [.alloc [1]], .ret none⟩),
+  (1, ⟨[], [.op (.store (.slot 1) (Expr.const (w := .b32) (s := true) 7) 4)], .ret none⟩)]))
 
 /-! ### SSA's synthetic entry -/
 

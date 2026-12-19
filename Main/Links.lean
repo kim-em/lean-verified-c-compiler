@@ -1518,7 +1518,7 @@ theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} :
     exact ⟨b :: bs, by simp [List.mapM_cons, hb, hbs, bind, Except.bind, pure, Except.pure]⟩
 
 /-- **The compiled objects link** with any foreign components fit for the
-units, at any placement apart from them. As all of totality, proved only
+units (`ForeignFor`), at any placement apart from them (`Placed`). As all of totality, proved only
 for a schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
 section 2.4). -/
 theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
@@ -1589,7 +1589,8 @@ theorem defs_only_of_compile {units : List (Opts × Ast.Program)} {objs : List O
 /-- **Theorem 1 from its first conjunct**: units that each compile
 (every accepted unit under options of an accepted tag, `Opts.TagOk`),
 with accepted, distinct tags, that link as C units, compile to objects
-that link.
+that link with any foreign components fit for them (`ForeignFor`), at
+any placement apart from them (`Placed`).
 Proved only for a schedule where `middleAt_eq` holds (issue #770,
 docs/design/OPT.md, section 2.4). -/
 theorem total_of_compiles {Accepted : Ast.Program → Prop}

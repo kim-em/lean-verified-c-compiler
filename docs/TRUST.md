@@ -479,7 +479,9 @@ well-formed initial memory (`Mem.WF`, implied by `InitRel`) the source
 semantics never gets stuck. Nothing new is trusted: the statement is about
 the same semantics.
 
-**Totality's domain.** `TotalStatement compile Accepted`
+**Totality's domain.** (Totality is proved only for a schedule where
+`middleAt_eq` holds, today's empty one: docs/design/OPT.md, section
+2.4, issue #770.) `TotalStatement compile Accepted`
 (`VerifiedCCSpec/Correctness.lean`) says that `compile` succeeds on every
 unit satisfying `Accepted`, under a unit tag the asm library accepts, and
 that the objects of linked such units link (*Totality's link conjunct*,
