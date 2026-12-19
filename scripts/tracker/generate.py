@@ -1998,7 +1998,8 @@ def theorem_cell(t, results, repo, page=False):
     def url(lo, hi):
         return f'{esc(repo)}/blob/{esc(rev)}/{esc(t["file"])}#L{lo}-L{hi}'
     _, lo, hi = t["statements"][0]
-    summary = f'<a href="{url(lo, hi)}">{esc(t["summary"])}</a>' if link else esc(t["summary"])
+    summary = (f'<a class="summary" href="{url(lo, hi)}">{esc(t["summary"])}</a>' if link
+               else f'<span class="summary">{esc(t["summary"])}</span>')
     other = ""
     if not link:
         at = f'commit {esc(t["rev"][:12])}' if t.get("rev") else "an uncommitted file"

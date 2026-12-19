@@ -26,7 +26,8 @@
 #
 # The page's Theorem column shows the summary, linked to the C
 # statement's lines of `file` at the revision published (when the
-# checkout generating it is that revision, with `file` as committed); a
+# checkout generating it is that revision, with this table, `file` and
+# `ast` as committed); a
 # program with no row shows a dash. The program's page also links each
 # statement and shows the C statement's text.
 

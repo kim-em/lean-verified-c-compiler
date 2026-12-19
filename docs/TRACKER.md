@@ -17,8 +17,9 @@ holds those lean-cc `-O1` compiles, with their sample theorems (*Theorems*),
 their compile-time ratios and their runtime ratios (*Runtime and code
 size*); it has no *Blocked by* column. *Refused* holds the rest, those
 refused, ordered by their observed blockers, then those not collected or
-failed otherwise (a failed link, an error), with what blocks each
-(*Unblockers*); it has no *Theorem*, compile-time or runtime column, so a
+failed otherwise (a failed link, an error), with the observed refusal
+blockers of each (*Unblockers*; a program that failed otherwise has none
+there, and its page says what failed); it has no *Theorem*, compile-time or runtime column, so a
 program not collected shows no benchmark ratio on the index, only on its
 own page.
 
@@ -826,8 +827,9 @@ package: the C semantics of every statement the program runs, and the
 compiler's correctness (Kim's preference, relayed by the coordinator,
 2026-12-19). The index's Theorem column (in its *Compiles* table) shows
 the fact in words, the row's `summary` in `theorems.toml`, linked to the C
-statement's lines at the revision published (or, when the table was read at
-another revision than the published one, unlinked, and says so), and says
+statement's lines at the revision published (when the table, the statements
+file and the program module were all read at the published revision;
+otherwise unlinked, and it says so), and says
 "no proof named yet" when `theorems.toml` names no proofs; a program with
 no row shows a dash. The summary is required: 1 to 120 printable
 characters (so one line), with no leading or trailing whitespace; Kim approves each (ledger 167): for fib, "Line 38 is

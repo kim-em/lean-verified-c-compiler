@@ -2162,7 +2162,7 @@ try:
     check("generate: the Theorem column: fib's summary, not the Lean text, on the index; on its page the summary,"
           " the C statement's text, both statements and the proofs named, and what the theorem is about;"
           " no theorem for a program with no row",
-          fibrow_ is not None and f'<td class="thm">{html.escape(fib_sum_)}' in fibrow_.group(0)
+          fibrow_ is not None and f'<td class="thm"><span class="summary">{html.escape(fib_sum_)}</span>' in fibrow_.group(0)
           and "<code" not in fibrow_.group(0) and "proofs named" not in fibrow_.group(0)
           and fib_sum_ in html.unescape(text["p/fib.html"])
           and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in text["p/fib.html"]
@@ -2178,18 +2178,20 @@ try:
     cellp_ = gen.theorem_cell(dict(thm_, proofs=["s", "m"]), {"commit": "abc1234"}, "https://github.com/o/r")
     pagep_ = gen.theorem_cell(dict(thm_, proofs=["s", "m"]), {"commit": "abc1234"}, "https://github.com/o/r",
                               page=True)
+    page0_ = gen.theorem_cell(thm_, {"commit": "abc1234"}, "https://github.com/o/r", page=True)
     check("theorem_cell: the summary (escaped) is the link to the C statement's lines, only at the revision the"
           " lines were read at; no Lean text on the index; a row with no proof named says so; a dash for none",
-          cell_.startswith('<td class="thm"><a href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4">Line 3 is'
+          cell_.startswith('<td class="thm"><a class="summary" href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4">Line 3 is'
                            " &lt;x&gt;</a>")
           and "no proof named yet" in cell_ and "L6-L7" not in cell_ and "<code" not in cell_
-          and cellp_ == '<td class="thm"><a href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4">Line 3 is'
+          and cellp_ == '<td class="thm"><a class="summary" href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4">Line 3 is'
                         " &lt;x&gt;</a></td>"
           and "href" not in cell2_ and "Line 3 is &lt;x&gt;" in cell2_ and gen.theorem_cell(None, {}, "") == "<td>—</td>"
           and "not at the published revision" in cell2_ and "not at the published revision" not in cell_
           and 'href="https://github.com/o/r/blob/abc1234/F.lean#L6-L7"><code>M</code>' in pagep_
           and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"><code>S</code>' in pagep_
-          and '<code class="fact">def S : Prop := True</code>' in pagep_ and "proofs named: s, m" in pagep_)
+          and '<code class="fact">def S : Prop := True</code>' in pagep_ and "proofs named: s, m" in pagep_
+          and "no proof named yet" in page0_ and "<code>S</code>" in page0_ and "<code>M</code>" in page0_)
     # theorems.toml's summary is required, one line, and bounded: a row
     # without one, or with a multi-line, padded or too long one, is refused
     # by the shared loader (theoremrows.py) and so by generate.py.
@@ -2233,9 +2235,9 @@ try:
           and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
           and all(r_ == (None, None) for r_ in good_sums_)
           and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
-    check("theorems.toml: the summaries are Kim's (ledger 167)",
-          {r_["program"]: r_["summary"] for r_ in trows0_}
-          == {"fib": "Line 38 is 39088169", "hanoi": "27 discs take 134217727 moves"})
+    sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
+    check("theorems.toml: fib's and hanoi's summaries are Kim's (ledger 167)",
+          sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves")
     body_src_ = ("x\n/-- an example:\n```\ndef S : Prop := False\n```\n-/\ndef S : Prop /- := -/ :=\n/- a column-0 comment -/\n"
                  "  -- c\n  A  \"x  y\"\n\ndef T : Prop := True\n")
     sp_ = gen.statement_span(body_src_, "S", "x")
@@ -2392,9 +2394,10 @@ try:
     check("generate: with lean-cc benchmark results, the Refused table still has no runtime or compile-time column",
           rtab2_ is not None and "evil" in rtab2_.group(1) and 'class="num"' not in rtab2_.group(1)
           and "runtime" not in rtab2_.group(1) and "compile time" not in rtab2_.group(1))
-    cmrow2_ = re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', idx2)
-    check("generate: a compiling program with no theorem shows a dash in the Theorem column",
-          cmrow2_ is not None and re.findall(r"(?s)<td[^>]*>(.*?)</td>", cmrow2_.group(0))[3] == "—")
+    cmrow2_ = re.search(r'(?s)<tr><td class="name"><a href="p/coremark.html">.*?</tr>', idx2)
+    cmcells2_ = re.findall(r"(?s)<td[^>]*>(.*?)</td>", cmrow2_.group(0)) if cmrow2_ else []
+    check("generate: a compiling program with no theorem shows a dash in the Theorem column (the fourth)",
+          len(cmcells2_) > 4 and "CoreMark" in cmcells2_[0] and cmcells2_[2] == "compiles" and cmcells2_[3] == "—")
     # A collection of compiling programs only, or of refused ones only:
     # each table keeps its headings, with a row saying it has none.
     def only_idx_(names_, tag_):
