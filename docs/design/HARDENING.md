@@ -1778,9 +1778,16 @@ scheduled; the repin is that PR's predecessor (section 5,
   or a mandatory document-level capability field (a further optional
   field at format version 1 would not tell a new unmarked document from
   an old one that erased the bound); with its consumer repin, a predecessor of
-  milestone 9's 7b (docs/design/VLA.md section 3.4). Sent to the
-  lean-c-frontend session on 2026-12-20; its frontend PR number is
-  recorded here when assigned.
+  milestone 9's 7b (docs/design/VLA.md section 3.4). This is
+  lean-c-frontend #386, in progress, which takes the second option: a
+  mandatory document-level `"capabilities": [...]` field containing
+  `"sizeof-erased-vm"`, with the AST format version unchanged, and the
+  per-node marker on the `sizeof` and `_Alignof` nodes whose variably
+  modified bound was erased (the frontend is also auditing `typeof`,
+  `_Generic`, `__builtin_types_compatible_p`, `offsetof` and compound
+  literals for the same erasure; it reports that GCC 11 and 14 never
+  evaluate the erased bound, which C17 6.7.6.2p5 permits, so the
+  slice's refusal is conservative).
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)
