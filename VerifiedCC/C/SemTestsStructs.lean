@@ -170,7 +170,7 @@ of block 1), whose choice is not made yet. -/
 def ptBlk : Block := blk0 16 8 (.object true) .unit none false
 
 def ambMem : Mem :=
-  { blocks := fun b => if b = 0 ∨ b = 1 then some ptBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 ∨ b = 1 then some ptBlk else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def ambP : Ptr := .amb 0 1 0
 

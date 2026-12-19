@@ -351,7 +351,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | retIndetUB => exact good_nil _
   | retOut _ _ hta hec =>
     refine Good.sub ?_ (h.mono (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans
-      (OwnK.ofGrow (exposeClosure_grow hec))))
+      ((OwnK.ofGrow (exposeClosure_grow hec)).trans (OwnK.ofGrow (Grow.recordRet _)))))
     intro x hx
     simp only [liveOf, stkLive_recordEv] at hx
     exact List.mem_append_right _ hx
