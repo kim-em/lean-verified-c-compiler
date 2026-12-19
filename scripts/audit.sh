@@ -6,7 +6,9 @@
 #     (scripts/Audit.lean): no axioms declared, transitive axioms only the
 #     standard three, no extern or implemented_by;
 # that the specification imports nothing from the compiler
-# (scripts/spec-imports.sh); that the executable lean-cc imports no
+# (scripts/spec-imports.sh); that the proof tools VerifiedCCLogic import
+# only the specification and nothing trusted imports them
+# (scripts/logic-imports.sh); that the executable lean-cc imports no
 # test module and not the umbrella VerifiedCC (scripts/exe-imports.sh);
 # and that Driver/Pins.lean names the toolchain and the manifest's
 # revisions (scripts/check-pins.sh).
@@ -41,6 +43,8 @@ lake env lean --run scripts/Audit.lean "${mods[@]}" || status=1
 for m in "${solo[@]}"; do lake env lean --run scripts/Audit.lean "$m" || status=1; done
 # The specification imports nothing from the compiler (with its self-test).
 scripts/spec-imports.sh || status=1
+# The proof tools are imported by nothing trusted (with its self-test).
+scripts/logic-imports.sh || status=1
 # lean-cc links no test module (with its self-test).
 scripts/exe-imports.sh || status=1
 # The pins the AST records carry are the manifest's (Driver/Pins.lean).

@@ -165,7 +165,10 @@ one) or none (`void`). Under the System V ABI arguments within the
 registers take the next register of their own class (psABI §3.2.3), so
 the counts fix the occupied registers of each bank whatever the order of
 the classes; which parameter position uses which register, and the
-widths, are the prototype's and the ABI relation's (`Abi.AbiMatch`). -/
+widths, are the prototype's and the ABI relation's (`Abi.AbiMatch`). For
+a variadic function the counts are its fixed parameters', metadata the
+arity checks compare until PR C3 removes them: a call's actual
+arguments are the ABI relation's. -/
 structure ForeignFn where
   name : Label
   arity : Nat
@@ -2450,14 +2453,18 @@ def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunTy
   { name := g, arity := (ft.params.filter fun q => !sseTy T q.ty).length,
     sse := (ft.params.filter fun q => sseTy T q.ty).length, sseRet := sseTy T ft.ret.ty }
 
-/-- The foreign functions linked C units declare with a prototype and
-not variadic, with external linkage, no unit defining them and some unit
-using them (as `Open.extNamesOf`), with their prototypes' contracts
-(`protoOf`): the prototypes `arityProblems` compares the contracts with.
+/-- The foreign functions linked C units declare with a prototype, with
+external linkage, no unit defining them and some unit using them (as
+`Open.extNamesOf`), with their prototypes' contracts (`protoOf`; of a
+variadic one, `printf`, its named parameters': a call passes them and
+its trailing arguments, `Slice.callType`; the open semantics' event is
+the machine state at the call, which `Abi.AbiMatch` relates to the
+source event's argument list, so this contract neither gives nor bounds
+that list): the prototypes `arityProblems` compares the contracts with.
 C3: kept until PR C3 removes the arity-dependent checks. -/
 def protosOf (S : C.Linked) : List ForeignFn :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && !f.type.variadic && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
       some (protoOf S.target f.symbol f.type)
     else none
@@ -2467,7 +2474,9 @@ third review): every foreign function of the units' prototypes (`protos`,
 `protosOf`, each with its prototype's contract) that is declared
 (`ForeignFn`, its contract, whose arity the link model's externals
 carry) is declared with the prototype's contract: as many INTEGER and SSE
-arguments, and the same result class. `--foreign=get:1` against the
+arguments, and the same result class (for a variadic prototype,
+`printf`, its fixed parameters' contract, metadata only: a call's actual
+arguments are the ABI relation's, `AbiMatch`). `--foreign=get:1` against the
 units' `int get(void);` is refused, and so is `--foreign=get:0` against
 `double get(void);`: the contract describes another calling convention
 than the one the units' calls follow. C3: kept until PR C3 removes the

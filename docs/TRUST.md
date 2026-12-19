@@ -51,6 +51,17 @@ local root) built in a private scratch directory. The
 module paths moved; the namespaces did not (`VerifiedCC.C.*`,
 `VerifiedCC.Target.*`, `VerifiedCC.Main.RefinesStatement`, …).
 
+**The proof tools are not trusted.** The library `VerifiedCCLogic`
+(`VerifiedCCLogic/`, milestone 14, #241: the execution judgment
+`Exec`, the symbolic executor `c_exec` over `C.Step`, and function
+specifications) proves things *about* C units against the
+specification; nothing a statement mentions is in it, and its theorems
+are checked by the kernel like any other. `scripts/logic-imports.sh`
+(run by `scripts/audit.sh`) checks that it imports only itself, the
+specification and the declared dependencies, and that no module of
+`VerifiedCCSpec`, `VerifiedCC`, `Main` or `Driver` imports it, with a
+self-test on planted imports.
+
 **The compiler the theorems are about.** The statements quantify over a
 compiler, `compile : Compiler` (`Opts → Ast.Program → Except
 CompileError Object`), so its body is not part of what they depend on.
@@ -459,7 +470,9 @@ proved form is `TotalIntakeStatement compileObj`, with
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
-`Frontend.Bounds` (six parameters per function and call, objects below
+`Frontend.Bounds` (six parameters per function and per call's function
+type, a variadic call's arguments in all being bounded by the trusted
+slice check instead, `Slice.checkVaArgs`; objects below
 `2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3; no two
 entities of a unit share a symbol). Both are trusted: a weaker
@@ -2168,8 +2181,8 @@ half of `Link.LinkLoaded.pieces` (no piece at address 0,
 their interface), that every declared foreign function with a
 prototype of its name in `protos` is declared
 (`--foreign=NAME:N[+M][:sse|:int]`) with that prototype's contract: its
-numbers of INTEGER and SSE arguments and its result's class
-(`ImageCheck.ForeignFn`, `protoOf`, `arityProblems`; PR 21's third
+numbers of INTEGER and SSE arguments and its result's class, for a
+variadic one (`printf`) its fixed parameters' (`ImageCheck.ForeignFn`, `protoOf`, `arityProblems`; PR 21's third
 review; it stays until PR C3 removes the arity-dependent checks). The
 link model's arity of a foreign function is its INTEGER count, which
 `LinkError.arity` bounds by six; the check refuses a contract with more

@@ -234,7 +234,8 @@ def CallReadyAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us 
     Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp ∧
     Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs ∧
     Pw (AbiTyRAt fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
-    Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux fty fl = some sig ∧ DstTy dst sig.ret ∧
+    Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig ∧
+    DstTy dst sig.ret ∧
     (∀ P, ps[a.unit]? = some P → X.E = (funcCtx Target.x86_64_linux P a.body).E) ∧ X.vars = funcVars a.body ∧
     ∀ e', C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) (.hole fps.flatten) e' →
       EM.susp X e' c k a dst (kflat K).1 (kflat K).2 a'

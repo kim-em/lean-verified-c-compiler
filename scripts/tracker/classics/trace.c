@@ -4,8 +4,7 @@
  * scripts/tracker/classics/trace.c: a library unit's release-build trace
  * hook, a variadic function that discards its arguments, beside the
  * checksum it would trace (software tracker, docs/TRACKER.md). It is
- * compiled alone (-c), as a library's unit is: the program that calls the
- * hook, a variadic call, would need the varargs-calls unblocker too.
+ * compiled alone (-c), as a library's unit is.
  *
  * The varargs-defs demo: its only construct outside lean-cc's intake is
  * the definition of a variadic function (C17 6.9.1, 6.7.6.3p9), so it
