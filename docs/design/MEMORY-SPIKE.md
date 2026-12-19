@@ -25,7 +25,7 @@ Spike source program  ──constprop──▶  Spike program  ──(identity)�
 * `Spike/Codegen.lean`, `Spike/CodegenProof.lean`: the code generator and
   `compile_correct` (backward simulation from flat memory to `Target/X64`),
   with `tiny_correct` showing its hypotheses are satisfiable.
-* `Target/X64/Lift.lean`: Kraken's effect trees as a relation, with access
+* `Target/Lift.lean` (at the spike, `Target/X64/Lift.lean`): Kraken's effect trees as a relation, with access
   permissions checked and faults kept apart from unimplemented
   instructions.
 

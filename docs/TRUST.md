@@ -33,8 +33,9 @@ statement mentions lives in the library `VerifiedCCSpec`
 (`Sem/Behaviour.lean`), the C semantics (`C/`, with the spike's memory
 and language, `Spike/Mem.lean` and `Spike/Lang.lean`, which the C memory
 and the target's events still use), the x86-64 target model
-(`Target/X64/`: `Kraken.lean`, `Lift.lean`, `Machine.lean`, `Link.lean`,
-`Open.lean`, the first target instance), the intake's acceptance
+(`Target/X64/`: `Kraken.lean`, `Machine.lean`, `Link.lean`, `Open.lean`,
+the first target instance, over the target-neutral lifting
+`Target/Lift.lean` and its Kraken import `Target/Kraken.lean`), the intake's acceptance
 predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 `Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
 `ObjSection`, `Object.component`, and `Object.Models`, which relates an
@@ -956,9 +957,11 @@ are written to be read.
   and no DAZ or FTZ, matching the MXCSR premise in PLAN.md (stated for
   the open semantics in *The floating-point environment* below).
 - **The target lifting**, documented in `docs/TARGET-SEMANTICS.md`:
-  - `VerifiedCCSpec/Target/X64/Lift.lean`. `Out` (`:65`) turns Kraken's effect
+  - `VerifiedCCSpec/Target/Lift.lean`, which imports only Kraken's
+    target-neutral modules (`Target/Kraken.lean`), not an instruction set.
+    `Out` (`:74`) turns Kraken's effect
     trees into outcomes. Every `undefined` choice is a separate outcome
-    (`:76`). Access requests are checked against the image's permissions.
+    (`:89`). Access requests are checked against the image's permissions.
     Faults are kept apart from unimplemented instructions.
   - `VerifiedCCSpec/Target/X64/Machine.lean`. The open process: `Image`, the
     permissions `Image.perms` (`:181`: a read or write is permitted

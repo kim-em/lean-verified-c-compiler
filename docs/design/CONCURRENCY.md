@@ -3918,7 +3918,7 @@ Steps:
   memory it is given is `mem` overlaid with `t`'s buffer, newest entry
   winning: a load sees the thread's own buffered writes (forwarding).
   The step runs through the existing lifting's interpreter
-  (`Target/X64/Lift.lean`: `Out`, permissions checked, faults kept
+  (`Target/Lift.lean`: `Out`, permissions checked, faults kept
   apart from unsupported instructions, all choices quantified). It
   collects the write spans from the `require_write_access` hooks that
   Kraken's `MachineData.store` issues, in order, and reads the written
@@ -4288,7 +4288,7 @@ The model's correctness rests on a **footprint theorem** about Kraken's
 step, **as the lifting interprets it**. The raw `Effects` tree does not
 preserve the mapping (`nonmem_load` and `nonmem_store` take a
 replacement `DataMem`); the lifting's `Out` interpreter
-(`Target/X64/Lift.lean`) ends those branches in a fault, so the theorem
+(`Target/Lift.lean`) ends those branches in a fault, so the theorem
 is stated over the `Out` outcomes, successful and failing, with
 `nonmem_*` terminal; the conclusions about final memory are for the
 successful ones; a failing one caused by a memory access identifies its
