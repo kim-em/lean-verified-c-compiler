@@ -11,8 +11,9 @@ import Lean.Elab.Tactic
 
 Arrays whose elements are arrays, to any depth (C11 6.7.6.2p3,
 6.5.2.1p3; docs/C-SEMANTICS.md, *Arrays of arrays*): their sizes and
-alignments (`objSize`, `objAlign`), the extent of a row's decay
-(`arrayExtent`, `decayExtent`: none for these types), the paths of initialisers into them (`subobject`),
+alignments (`objSize`, `objAlign`), the layout extent of an array type
+(`arrayExtent`) and the bytes a row's decay checks (`decayExtent`: none
+for these types, only the alignment), the paths of initialisers into them (`subobject`),
 `const` at any depth (`constObj`) and the zeroing of arrays of arrays of
 structures (`holdsComp`); entering the block of a local `int a[2][3]`
 (`block_enters`); indexing, row decay, pointer arithmetic and
@@ -262,8 +263,9 @@ theorem row_decay : Red ctxA (decayR (.blk 0 12)) matObj (.val (.ptr (.blk 0 12)
 /-- **`a[2]`, one past the last row, decays**, and so does a designator
 16 bytes in, whose row only partly fits: a decay of an array type with
 no run-time length asks no bytes (`decayExtent`), as an empty flexible
-array member's as-if element can be anywhere in or just past an object
-(C17 6.7.2.1p18; `flex_row_decay`). More defined than C17 (6.5.6p8, the
+array member's as-if element, at the member's offset, can be at the end
+of its object or have too little room there for a whole element (C17
+6.7.2.1p18; `flex_row_decay`). More defined than C17 (6.5.6p8, the
 result of `a + 2` is not the operand of an evaluated `*`; 6.5.3.2p4:
 docs/C-SEMANTICS.md, `c17-160`); `a[2][0]` is still undefined, as its
 access is checked. A designator 28 bytes in, beyond one past the end,
@@ -310,7 +312,8 @@ an array type with no run-time length, so the designator, one past the
 end of `s`'s block, decays to `p` itself; an access of `(*p)[0]` is
 checked by the access (`Mem.Load`). A redex-only test: it starts from
 the decay with the pointer already in hand, after the foreign handoff
-(the result's decoding, `OfAbi.ptr`, is the ABI's for any pointer). -/
+(the result's decoding, `OfAbi.ptr`, is the ABI's for any object
+pointer or `void *` result). -/
 theorem flex_row_decay :
     Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexObj (.val (.ptr (.blk 0 8)) []) flexObj :=
   .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ 0 _ 8 4 rfl (by decide) (by decide)))
@@ -343,7 +346,8 @@ def twoObj : Mem :=
 
 /-- **The decay of a row through an unresolved ambiguous pointer steps,
 and keeps the ambiguity (c17-108)**: the row `*p` is the upper candidate's
-(`Mem.Resolve.amb`: 12 bytes of `b` at its start, aligned for `int`), the
+(`Mem.Resolve.amb`: `b` at its start, aligned for `int`; the decay asks
+no bytes, so any live upper block would do), the
 result is the same ambiguous pointer, and the memory is unchanged, no
 choice recorded (C17 6.3.2.1p3). -/
 theorem amb_row_decay :
@@ -861,11 +865,42 @@ def LQ : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 initialiser evaluates `a + 2`, one past the last row, then decays the
 row there, which steps in the static context (`staticCtx`, which has no
 activation) as at block scope (`row_decay_one_past`): the decay asks no
-bytes, so the pointer is `a + 24`, the relocation the frontend flattens
-it to and the one `&a[2]` has (`row_addr_one_past`). More defined than
-C17 6.5.6p8 (docs/C-SEMANTICS.md, `c17-160`). -/
+bytes, so `*(a + 2) + 0` and `&` give the pointer 24 bytes into `a`, the
+relocation the frontend flattens it to and the one `&a[2]` has
+(`row_addr_one_past`). An evaluation of the whole initialiser to that
+value (a witness, not `InitExprsOK`, which quantifies over every
+evaluation). More defined than C17 6.5.6p8 (docs/C-SEMANTICS.md,
+`c17-160`). -/
 theorem static_row_one_past_decays :
-    Red (staticCtx LQ 0) (.op rowDecayG ptrTy [.loc (.blk 0 24) []]) matObj (.val (.ptr (.blk 0 24)) []) matObj :=
-  .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 24 (by decide)))
+    ∃ fp m', RedStar (staticCtx LQ 0) (.src qExpr) matObj (.val (.ptr (.blk 0 24)) fp) m' := by
+  have hres : LQ.resolve 0 "a" = some 0 := by decide
+  have hb : matObj.blocks 0 = some (blk0 24 16 (.object true) .unit none false) := rfl
+  exact ⟨_, _,
+      .step .here (.unfold rfl)
+      (.step (.kid (i := 0) rfl .here) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))))
+        (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
+          (.kid (i := 0) rfl .here)))))) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
+          (.kid (i := 0) rfl (.kid (i := 0) rfl .here))))))) (.globalVar hres)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
+          (.kid (i := 0) rfl .here))))))
+        (.arrayDecay rfl (.blk hb rfl rfl (by decide) (aligned_mat 0 (by decide))))
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
+          (.kid (i := 1) rfl .here)))))) .intConst
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))))
+        (.ptrAdd noConflict_nil2 (.blk hb rfl rfl (by decide) (by decide) (by decide)))
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) .deref
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
+        (.arrayDecay rfl (.blk hb rfl rfl (by decide) (aligned_mat 24 (by decide))))
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))) .intConst
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+        (.ptrAdd noConflict_nil2 (.blk hb rfl rfl (by decide) (by decide) (by decide)))
+      (.step (.kid (i := 0) rfl .here) .deref
+      (.step .here .addrOf .refl))))))))))))))))⟩
 
 end VerifiedCC.C.SemTestsMultidim

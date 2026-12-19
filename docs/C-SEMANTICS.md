@@ -2385,7 +2385,7 @@ static structure with such a member, `struct S { int m[2][3]; int x; } g
 | alignment: the element type's, to any depth, for arrays of fixed length (`objAlign` of `int [][3]` is `none`, as of `int []`); the alignment `ptrAlign` computes for a pointer to an array (the requirement of a checked conversion, not the alignment of the pointer object) is the innermost element type's through any lengths, and at least every `Quals.align` the frontend keeps along the array type and on the pointee itself (`ptrAlign` of `int (*)[][3]` asks 4; with the GNU `typedef int Row[8] __attribute__((aligned(32))); typedef Row Matrix[2];`, `Matrix *` asks 32) | System V AMD64 ABI §3.1.2 ("an array uses the same alignment as its elements") | `objAlign`; `ptrAlign`, `rowAlign` |
 | a local array of at least 16 bytes, of any rank, is 16-aligned | System V AMD64 ABI §3.1.2 | `localAlign` (the whole object's `objSize`) |
 | `a[i][j]` is `*(*(a + i) + j)`: `a` decays to `int (*)[3]`, `a + i` moves `i` rows of 12 bytes, `*(a + i)` designates the row, an `int [3]`, which decays to `int *` | 6.5.2.1p2, p3, 6.3.2.1p3, 6.5.6p8 | the frontend's nodes (its `ptrAdd` scale), `Red.ptrAdd`, `Red.deref`, `Red.arrayDecay` |
-| a row designator decays if it is in its object or one past its end, aligned for the element: `a[2]`, one past the last row, decays (so `&a[2][0]` is `a + 24`, while `a[2][0]` is undefined at the access), and so does a designator with fewer than 12 bytes left, where an empty flexible array member's as-if element may be (6.7.2.1p18; more defined than C17, c17-160). This checks no row's bytes, nor that a row starts there (*Known imprecisions*) | 6.5.6p8, 6.5.3.2p4, 6.7.2.1p18 | `decayExtent` (no bytes for a type with no run-time length), `Mem.Resolve` |
+| a row designator decays if it is in its object or one past its end, aligned for the element: `a[2]`, one past the last row, decays (so `&a[2][0]` is 24 bytes from the start of `a`, while `a[2][0]` is undefined at the access), and so does a designator with fewer than 12 bytes left, where an empty flexible array member's as-if element may be (6.7.2.1p18; more defined than C17, c17-160). This checks no row's bytes, nor that a row starts there (*Known imprecisions*) | 6.5.6p8, 6.5.3.2p4, 6.7.2.1p18 | `decayExtent` (no bytes for a type with no run-time length), `Mem.Resolve` |
 | a checked conversion (`Conv.ptrToPtr` from an object pointer other than `void *`, not adding only qualifiers; an identity cast, `Conv.castPtr`, checks none) to a pointer to an array of arrays (`(int (*)[2][3])(char *)p`) is undefined unless the pointer is aligned for the element type at its innermost depth and for every alignment the frontend keeps along the type (`ptrAlign`; a conversion from `void *` is not checked, as for any pointer type: *Alignment*), a structure or union there included (its table entry's alignment, as for a pointer to a structure: *Structures and unions*, *Alignment checks*) | 6.3.2.3p7 | `Conv.ptrToPtr`, `ptrAlign`, `rowAlign` |
 | `p - q` of row pointers counts rows, and is undefined unless the distance is a whole number of rows | 6.5.6p9 | `Red.ptrDiff` (the frontend's scale) |
 | `sizeof a`, `sizeof a[0]`: integer constants | 6.5.3.4p2 | the frontend folds them |
@@ -3189,7 +3189,9 @@ Each tagged conversion node of the frontend has one meaning:
   address (6.3.2.1p3). The designator of an evaluated `*p` of array type
   is checked by no access when it decays, so the decay checks it
   (`decayExtent`, `Mem.Resolve`): it must be in a live object or one past
-  its end, and aligned for its element, so a null, dangling, misaligned
+  its end, and aligned for its element and for any alignment the
+  frontend keeps on the type (`Quals.align`, a GNU `aligned` typedef),
+  so a null, dangling, misaligned
   `p`, or one beyond one past the end, is an invalid indirection here
   (6.5.3.2p4; `int (*p)[2] = 0; int *q = *p;` is undefined,
   `null_array_decay_ub`). For an array type with no run-time length it
@@ -3199,9 +3201,12 @@ Each tagged conversion node of the frontend has one meaning:
   object puts it, at the end of its block (`int (*p)[1]` for `struct S {
   long tag; int data[]; }`, `SemTestsMultidim.flex_row_decay`) or
   partly past it (an allocation too small for one element), while no
-  pointer value records that it points into such a member. A variable
-  length array's designator must be its whole array (*Variable length
-  arrays and `alloca`*). <a id="c17-160"></a>*More defined than C17 (6.5.6p8, 6.5.3.2p4): forbids* deducing, from an evaluated `*p` of array type that only decays (no access), that `p` designates a whole array object: `a[2]` for `int a[2][3]` (`&a[2][0]`, also as a static initialiser), `*(&a + 1)`, `*p` for `int (*p)[] = &a + 1` (`one_past_incomplete_decay_ok`), and a row designator only part of whose row is in the object (`SemTestsMultidim.row_decay_one_past`) decay, to the designator's address; an access through the resulting pointer is checked as any access is. No GCC or Clang pass is known to use the undefined decay: both form the address without a load (Clang's `getelementptr inbounds` allows one past the end), so the compiler gives up nothing it does today. `&*p` involves no decay
+  pointer value records that it points into such a member. A designator
+  of a type with a run-time length asks a byte range (`decayExtent`):
+  the type's exact size from the saved bounds when known, else one
+  row's, else `arrayExtent`'s fallback (one byte for `int[2][n]`); a
+  range of bytes, not that an array starts there (*Variable length
+  arrays and `alloca`*). <a id="c17-160"></a>*More defined than C17 (6.5.6p8, 6.5.3.2p4): forbids* deducing, from an evaluated `*p` of array type that only decays (no access), that `p` designates a whole array object: `a[2]` for `int a[2][3]` (`&a[2][0]`, also as a static initialiser), `*(&a + 1)`, `*p` for `int (*p)[] = &a + 1` (`one_past_incomplete_decay_ok`), and a row designator only part of whose row is in the object (`SemTestsMultidim.row_decay_one_past`) decay, to the designator's address; an access through the resulting pointer is checked as any access is. No GCC or Clang optimisation pass is known to use the undefined decay: in ordinary, uninstrumented builds both form the address without a load (Clang's `getelementptr inbounds` allows one past the end), so the compiler gives up nothing it does today. (Instrumentation is another matter: Clang's `-fsanitize=array-bounds` traps `&a[2][0]`.) This entry concerns designators of a type with no run-time length; a VLA designator still asks its exact size (`vlaExact`). `&*p` involves no decay
   and stays defined (6.5.3.2p3, `addr_deref_null_ok`). The alignment
   check makes the decay of a misaligned array member of a packed
   structure (`int a[2]` at offset 1) undefined, where on the pinned
@@ -5463,13 +5468,15 @@ refusal of its own, so that lifting the blanket `slice.vla` refusal
 cannot expose it. Each dedicated refusal has a test and a mutant
 (docs/design/MUTATIONS.md). The last entry, the flexible member, is
 inherited from a rule independent of `slice.vla`, with its own test
-`comp_ok` and the mutant `m4s-compok-fam`.
+`comp_ok` and the mutant `m4s-compok-fam`, for the compiled unit's own
+structures; its route through a pointer from foreign code has none
+(case 6 of the list below).
 
 **Lifting `slice.vla`.** The PR that admits VLAs into the slice must
 keep every refusal in this list, or fix its cause and drop the refusal
 with its entry here. The dedicated refusals are `vlaExitRetStmtExpr`
 and `ExprNode.vmPtrDiffFixed` (`Frontend/Slice.lean`), and the packed
-and flexible-member refusals of `Slice.compShallowOk`. Five VLA cases
+and flexible-member refusals of `Slice.compShallowOk`. Six VLA cases
 have no dedicated refusal; lifting `slice.vla` requires a fix or a new
 refusal for each, and cases 4 and 5 are **blockers**: they are acceptable
 only behind `slice.vla`, and the refusal cannot be lifted until
@@ -5497,7 +5504,16 @@ restores main's early read:
    kept out by `slice.vla` (#320);
 5. **blocker:** the same early read barred by a builtin in `e`, an
    untaken `?:` arm included (`RExpr.earlyOk`; `flag ? __builtin_popcount(n)
-   : 1` with `flag` zero), kept out by `slice.vla` (#320).
+   : 1` with `flag` zero), kept out by `slice.vla` (#320);
+6. the decay of `*p` for a pointer to a VLA designating an empty
+   flexible array member's as-if element, from foreign code (`typedef
+   int Row[n]; Row *p = row(); return *p != 0;` with `n` 1, where the
+   foreign `row` returns `(void *)&s.data` for an empty `int data[]`):
+   the decay asks the row's exact size (`vlaExact`) where C17
+   6.7.2.1p18 defines it (the flexible-member entry below). The compiled
+   unit names no structure with a flexible member, so
+   `Slice.compShallowOk` does not refuse it: it is kept out by
+   `slice.vla` only.
 
 A model restriction is behind `slice.vla` as well: a type name's bound
 too large for `size_t` has no step (`Red.vlaBoundL`, *Bounds in type
@@ -5580,9 +5596,9 @@ operand or the intake to refuse it (lean-c-frontend
   rows[][3]; } s;` (size 16, `rows` at 12), `s.r` and `s.rows` decay, as
   C17 6.7.2.1p18 allows (the member behaves as an array of one element
   whose pointer may be formed; only its access, and a pointer past it,
-  are undefined), and so do `*p` for `int (*p)[] = &s.r`, for `int
-  (*p)[1] = (int (*)[1])(void *)&s.r` and for `int (*p)[3] = s.rows`
-  (`SemTestsMultidim.flex_row_decay`), `*(&s.r)`, `*((void)0, &s.r)` and
+  are undefined), and so do `*p` for `int (*p)[1] = (int (*)[1])(void
+  *)&s.r` (`SemTestsMultidim.flex_row_decay`) and, by the same rule,
+  for `int (*p)[] = &s.r` and `int (*p)[3] = s.rows`, and `*(&s.r)`, `*((void)0, &s.r)` and
   `*(flag ? &s.r : &s.r)` (`flex_member_decay_deref_addr`,
   `flex_member_decay_comma_addr`, `flex_member_decay_cond_addr`): such a
   decay asks only a live object, in it or one past its end, aligned
@@ -5591,11 +5607,13 @@ operand or the intake to refuse it (lean-c-frontend
   (`vlaExact`), so `*p` for `int (*p)[n] = (int (*)[n])(void *)&s.r`
   with `n` 1, which C17 6.7.2.1p18 defines as the as-if element, has no
   step when the member is empty. *Less defined than C17 (6.7.2.1p18):
-  kept out by* `slice.vla` (a pointer to a variably modified type,
-  tests/lean/IntakeTests.lean `vla_nodes_rejected`) and `slice.type`
-  for every structure with a flexible array member, the compiled unit's
-  own: the case needs a VLA pointer, which the intake refuses, and VLA
-  admission (milestone 9) is to revisit it (the VLA design, #873).
+  kept out by* `slice.vla` (a pointer to a variably modified type;
+  tests/lean/IntakeTests.lean, the `Row *p = row()` guard), and, for a
+  pointer to the compiled unit's own structure, also by `slice.type`
+  for every structure with a flexible array member. A pointer from
+  foreign code needs no such structure in the unit, so `slice.vla` alone
+  keeps that route out: it is case 6 of *Lifting `slice.vla`*, which VLA
+  admission (milestone 9, the VLA design, #873) must fix or refuse.
 
 `alloca` through the libc name (a macro for `__builtin_alloca` in
 glibc's `<alloca.h>`) is the builtin once the embedder declares it.
@@ -12279,7 +12297,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Effective types](#c17-3) | 6.5p7 | type-based alias analysis (GCC's `-fstrict-aliasing`, on from `-O2`), the profile field `aliasing` (*The profile and its costs*) |
 | [Alignment](#c17-4) | 6.3.2.3p1, p7 | inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment |
 | [Pointer operations](#c17-5) | 6.3.2.3p7, 6.5.6p8 | using the first element's representation as the bound of a character pointer derived from it (`(unsigned char *)&a[0] + 5` for `int a[2]`), to rule out its reaching the next element; the library's rule for `memcpy` covers only the library's accesses, not ordinary character-pointer arithmetic |
-| [Conversions (`Conv`)](#c17-160) | 6.5.6p8, 6.5.3.2p4 | deducing, from an evaluated `*p` of array type that only decays, that `p` designates a whole array object (`a[2]` for `int a[2][3]`, `*(&a + 1)`, a row only partly in its object), which no known GCC or Clang pass does |
+| [Conversions (`Conv`)](#c17-160) | 6.5.6p8, 6.5.3.2p4 | deducing, from an evaluated `*p` of an array type with no run-time length that only decays, that `p` designates a whole array object (`a[2]` for `int a[2][3]`, `*(&a + 1)`, a row only partly in its object), which no known GCC or Clang pass does |
 | [Bytes and the uninitialised-read rule](#c17-145) | 3.19.3, 6.2.6.1p4, p5, with DR 260, DR 451 | for a C scalar character read (`Mem.LoadV`) of a byte stored as `.undef` in a block whose `regLike` is false (a foreign `.read` of the byte reports its own value and leaves it `.undef`), giving repeated character reads of one indeterminate byte, with no write between, different bits (with the same signedness, different values), or treating the value read (of a `.undef` byte of a block whose `regLike` is false) as indeterminate: a use of it is undefined only where the consuming operation's own checks make it so for the value picked, never for its indeterminacy (deleting its path, or folding `c == c` to anything but 1) |
 | [Integers](#c17-137) | 6.5.7p4 | taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer) |
 | [Builtins](#c17-6) | 6.7.3p6 | discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`) |
@@ -12442,7 +12460,7 @@ that direction are under *Restrictions of the supported domain* and
 | Threads (planned, milestone 10) | 7.26.2.1p2, 7.26.5.5p2–3, 7.26.1p3, 7.26.6.4p4, 7.26.5.1p4, 7.22.3.1p2, 7.22.4.2p3 | blocking: [#477](https://github.com/kim-em/lean-verified-c-compiler/issues/477). A `wrong` verdict reached only through a runtime departure of the concurrency profile (CONCURRENCY.md 1.2.29 to 1.2.36: a `call_once` rerun after the runtime's reset, [c17-125](#c17-125); TSS destructor invocations past C17's budget or skipped by a truncated pass, [c17-126](#c17-126); and the null-key clear, `tss_create`'s unwritten `*key` and the result departures), its call's races and undefined operations and those of the threads, handlers and branches it enables, where C17 has no such call, clear or result, or makes the call the runtime skips (a race with a foreign component's own access takes CONCURRENCY.md 3.3's attribution; CONCURRENCY.md 1.2, 12) |
 | Threads (planned, milestone 10) | 7.22.3.3p2, 7.22.3.5p3 | blocking: [#482](https://github.com/kim-em/lean-verified-c-compiler/issues/482). A unit's `free` or `realloc` of a live block that a foreign call of `malloc`, `calloc`, `realloc` or `aligned_alloc` returned, which a foreign component lent it without registering (`EnvOp.mallocBlock`), is `wrong`, where C17 permits it (CONCURRENCY.md 2.2; the preferred lift is a registration obligation on the foreign side) |
 | Threads (planned, milestone 10) | 7.22.3p2 | blocking: #428. The model keeps the pinned glibc's `errno` accesses in `malloc`, `calloc`, `realloc`, `aligned_alloc` and `free` (`free(p)` and `realloc(p, 0)`'s restore after the allocator release, writes before an acquire, a failure's `ENOMEM`), so a race on a published `errno` slot with one is `wrong` (a race with a foreign access takes CONCURRENCY.md 3.3's attribution), where C17 leaves an allocator call's accesses outside its arguments out of race determination (CONCURRENCY.md 2.2) |
-| [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
+| [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the decay of a VLA pointer at an empty flexible array member's as-if element, the pointer from foreign code (6.7.2.1p18, case 6 there); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.init` (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
@@ -14583,11 +14601,12 @@ refusal.
   whole object, not the row: `a[0][3]` for `int a[2][3]` is `a[1][0]`,
   where C17 6.5.6p8 (and J.2) make it undefined (*Arrays of arrays*).
   The same for subtraction and relational comparison of pointers into
-  different rows. Likewise, the decay of an array designator checks
-  only that it is in its object or one past its end, aligned for the
-  element (`decayExtent`, `Mem.Resolve`; since #783 no bytes for a type
-  with no run-time length, c17-160), not that an array subobject starts
-  there: for `int
+  different rows. Likewise, the decay of an array designator of a type
+  with no run-time length checks only that it is in its object or one
+  past its end, aligned for the element (`decayExtent`, `Mem.Resolve`;
+  since #783, c17-160), and that of a VLA type a range of bytes (its
+  exact size when the saved bounds give it); neither checks that an
+  array subobject starts there: for `int
   a[2][2][3]`, `*(int (*)[2][3])((char *)&a + 4)` decays, although no
   `int [2][3]` starts 4 bytes in (6.3.2.1p3). More defined than C; the
   compiler must not use row bounds. <a id="c17-104"></a>*More defined than C17 (6.3.2.1p1, p3, 6.5.6p8): forbids* using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used).
@@ -14894,10 +14913,9 @@ refusal.
   an unresolved ambiguous pointer to the candidate `Mem.Resolve` actually
   resolves it to (`Resolve.amb`: the object after it), and to leave a
   pointer `Mem.norm` has already resolved (a candidate dead) as it is;
-  not to commit by the extent it checks. <a id="c17-108"></a>*More defined than C17 (6.5.3.2p4, 6.5.6p8): forbids* committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined. (The extent can be 0: a flexible
-  array member, `decayExtent`; an array of length 0, or of fixed length
-  of rows whose size nothing gives here), and committing by 0 commits
-  nothing. Since aggregates PR C a decay operand in the slice may be an
+  not to commit by the extent it checks. <a id="c17-108"></a>*More defined than C17 (6.5.3.2p4, 6.5.6p8): forbids* committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined. (The extent is 0 for every designator of an array type with no
+  run-time length, `decayExtent`, c17-160, and can be 0 for a VLA one
+  of rows of size 0), and committing by 0 commits nothing. Since aggregates PR C a decay operand in the slice may be an
   unresolved ambiguous pointer (`*row()` above), so the fix now also needs
   the compiler's proof to follow the commitment at such a decay, or a
   restriction of the slice. Until #440 PR 2 it was also less defined: with
@@ -15428,7 +15446,7 @@ refusal.
   (`int[2][n]`) one byte, at the innermost element's alignment: enough
   to make a designator one past the end of the object undefined
   (`vla_rows_one_past_no_step`), not its whole size; the fallback asks
-  rows of fixed length in full (`int[2][3]` is 24 bytes,
+  statically sized rows in full (`int[2][3]` is 24 bytes,
   `fixed_rows_extent`) and at least one byte for rows of size 0
   (`incomplete_zero_rows_extent`). A designator of an array type with no
   run-time length asks no bytes (*Conversions*, `arrayDecay`, c17-160),

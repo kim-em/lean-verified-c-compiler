@@ -1603,15 +1603,19 @@ theorem fixed_rows_extent :
         = (64, 16) := ⟨rfl, rfl⟩
 
 /-- A variable outer length over fixed rows, `int a[n][2]`: one row of 8
-bytes is asked for, at the alignment of `int`, so a misaligned `int
-(*)[2]` from `*p` does not decay (6.5.3.2p4). -/
+bytes is the fallback a decay of `a` asks when no bound is saved, at
+the alignment of `int` (a decay of the row `a[i]`, an `int[2]`, asks no
+bytes, only that alignment, so a misaligned one does not decay,
+6.5.3.2p4). -/
 theorem vla_outer_rows_extent :
     arrayExtent T default (.array (.mk (.array intTy (.fixed 2)) {} none) (.variable bnd)) = (8, 4) := rfl
 
 /-- Rows of `long double[2]`, `long double a[n][2]`: the slice has no
 `long double` values, but the rows have the frontend's layout, 32 bytes
-at alignment 16, so a row designator one past the object does not
-decay (6.5.6p8). -/
+at alignment 16, the fallback a decay of `a` asks when no bound is
+saved, so such a designator one past the object does not decay
+(6.5.6p8); a decay of a row itself, of no run-time length, asks no
+bytes. -/
 theorem vla_ld_rows_extent :
     arrayExtent T default (.array (.mk (.array (.mk (.float .longDouble) {} none) (.fixed 2)) {} none) (.variable bnd))
       = (32, 16) := rfl
@@ -1695,7 +1699,9 @@ run-time length, `int[n][0]` with no saved bound, `decayExtent`) a
 designator one past the end of an object does not decay. A decay of
 `int[][0]` itself, of no run-time length, asks no bytes. -/
 theorem incomplete_zero_rows_extent :
-    arrayExtent T default (.array (.mk (.array intTy (.fixed 0)) {} none) .incomplete) = (1, 4) := rfl
+    arrayExtent T default (.array (.mk (.array intTy (.fixed 0)) {} none) .incomplete) = (1, 4) ∧
+      decayExtent LV actA mAp (dz (.mk (.array (.mk (.array intTy (.fixed 0)) {} none) .incomplete) {} none))
+        = (0, 4) := ⟨rfl, rfl⟩
 
 /-- `int data[][3]`, the flexible array member of a structure (block 0),
 asks no size at its decay (C17 6.7.2.1p18: it behaves as if it had one
@@ -1737,7 +1743,8 @@ theorem flex_member_decay_comma_addr :
       decayExtent LV actA mAp (commaFlex (dz flexPtrTy)) = (0, 4) := ⟨rfl, rfl, rfl⟩
 
 /-- `*(flag ? &s.data : &s.data)` designates the flexible member as well
-(C17 6.5.15p4, 6.5.3.2p3), and its decay asks no size. -/
+(C17 6.5.15p4 gives the address, 6.5.3.2p3 forms it and p4 the
+designator), and its decay asks no size. -/
 def condFlex : Ast.Expr :=
   .mk (.deref (.mk (.cond (dz intTy) (.mk (.addrOf flexM) flexPtrTy .rvalue default)
     (.mk (.addrOf flexM) flexPtrTy .rvalue default)) flexPtrTy .rvalue default) false) flexTy .lvalue default

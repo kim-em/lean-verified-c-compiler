@@ -1034,7 +1034,8 @@ part of its row in the object (`a[2]` for `int a[2][3]`, 6.5.6p8,
 through the resulting pointer is checked by the access. For an array
 type with a run-time length, its exact size from the saved bounds
 (`vlaExact`; C11 6.3.2.1p1: the designator must designate an object of
-that size), when known, and otherwise, for an array of incomplete or
+that size, checked as a range of that many bytes, not that an array
+starts there), when known, and otherwise, for an array of incomplete or
 unknown length (`[]`, a callee's `[*]` or a bound not known here) whose
 rows have a run-time length, the exact size of one row when known (an
 array object has at least one element, 6.2.5p20, 6.7.6.2p1); in both, at least one byte,
@@ -1044,7 +1045,7 @@ an array has a byte, `vlaBytes`); otherwise `arrayExtent`'s size. Less
 defined than C17 for an empty flexible member's as-if element designated
 through a pointer to a variable length array (`int (*p)[n]` with `n`
 1 for `int data[]`), refused with VLAs (docs/C-SEMANTICS.md,
-*Intake refusals for VLAs*). The alignment is the designator type's
+*Intake refusals for VLAs*, and case 6 of *Lifting `slice.vla`*). The alignment is the designator type's
 natural one in every case: `arrayExtent`'s, and at least the one the
 frontend keeps on the type (`Quals.align`, an `aligned` typedef).
 **Refused:** a designator that a
@@ -1055,7 +1056,8 @@ the natural alignment, so it is undefined here where GCC reads it
 (docs/C-SEMANTICS.md, *Variable length arrays and `alloca`*, packed
 members); the intake refuses packed structures and VLAs. Only the
 designator's type matters, so `*(&s.data)`, `*((void)0, &s.data)` and
-`*(flag ? &s.data : &s.data)` decay as `s.data` does (C17 6.5.3.2p3). -/
+`*(flag ? &s.data : &s.data)` decay as `s.data` does (C17 6.5.17p2 and
+6.5.15p4 give the address, 6.5.3.2p3, p4 the designator). -/
 def decayExtent (L : Linked) (a : Act) (m : Mem) (e : Expr) : Nat × Nat :=
   let P := L.prog a.unit
   let t := e.ty.ty
@@ -1232,9 +1234,11 @@ format has no rule). -/
   For an array type with no run-time length it asks no bytes, so a
   designator one past the end of an object decays (an empty flexible
   array member's as-if element may be there, 6.7.2.1p18; more defined
-  than C17's 6.5.6p8 otherwise, docs/C-SEMANTICS.md, `c17-160`); a
-  variable length array's must be the whole array. `&*e` is not a decay,
-  and stays defined (6.5.3.2p3, `Red.addrOf`). -/
+  than C17's 6.5.6p8 otherwise, docs/C-SEMANTICS.md, `c17-160`); for a
+  type with a run-time length it asks the byte extent `decayExtent`
+  gives (the exact size when the saved bounds give it, otherwise a row's
+  or a fallback), a range of bytes, not that an array starts there.
+  `&*e` is not a decay, and stays defined (6.5.3.2p3, `Red.addrOf`). -/
   | arrayDecay {e cst fe ty p fp m n al b off} : decayExtent X.L X.act m e = (n, al) →
       m.Resolve (m.norm p) n al b off →
       Red X (.op (.conv .arrayDecay e cst fe) ty [.loc p fp]) m (.val (.ptr p) fp) m

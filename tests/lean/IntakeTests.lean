@@ -1632,6 +1632,11 @@ private def has (id : String) (src : String) : Bool :=
 #guard has "slice.vla" "int f(int n, int (*p)[n]) { p -= 1; return 0; }"
 #guard has "slice.vla" "int f(int n, int (*p)[n]) { ++p; return 0; }"
 #guard has "slice.vla" "int f(int n, int (*p)[n]) { p--; return 0; }"
+-- The decay of a VLA pointer from foreign code at an empty flexible array
+-- member's as-if element, which the semantics leaves undefined where C17
+-- 6.7.2.1p18 defines it (docs/C-SEMANTICS.md, *Lifting `slice.vla`*, case
+-- 6): kept out by `slice.vla` only, as the unit names no structure.
+#guard has "slice.vla" "void *row(void); int f(int n) { typedef int Row[n]; Row *p = row(); return *p != 0; }"
 -- A reference through another name of a symbol that `__asm__` labels
 -- share (`VarRef.global s (some n)`, lean-c-frontend a66caf2): refused
 -- under `slice.asm-shared`, as an object and as a callee

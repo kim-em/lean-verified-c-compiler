@@ -1323,8 +1323,8 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
   g = {.n = 3};` is in; an automatic one with that initialiser
   is refused, `slice.init`: MultidimTests `multidim_programs`).
 
-Decision 72: the cases admitted here are more defined than C17. The
-decay of `*p` for a pointer to an array asks no bytes (c17-160, since
+Decision 72: the departures from C17 that the decay and row rules
+admit here are all more defined. The decay of `*p` for a pointer to an array asks no bytes (c17-160, since
 #783): a row one past the end of its object, or only partly in it,
 decays, as an empty flexible array member's as-if element may be there
 (C17 6.7.2.1p18; `SemTestsMultidim.flex_row_decay`, a pointer to such a

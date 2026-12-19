@@ -2309,7 +2309,11 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   -- Lifting this refusal: keep the dedicated refusals of the VLA cases
   -- the semantics makes more undefined than C17 (docs/C-SEMANTICS.md,
   -- *Intake refusals for VLAs*: `vlaExitRetStmtExpr`, `vmPtrDiffFixed`,
-  -- and `compShallowOk`'s), and teach the decision-72 pass (`d72Stmt`,
+  -- and `compShallowOk`'s), fix or refuse the cases with none (its
+  -- *Lifting `slice.vla`* list: a VLA pointer from foreign code at an
+  -- empty flexible array member, case 6, needs no structure in the
+  -- unit, so `compShallowOk` does not cover it), and teach the
+  -- decision-72 pass (`d72Stmt`,
   -- `Stmt.addrLocals`) the VLA statements' expressions (`vlaBound`,
   -- `vlaAlloc`, the `ret` of a `vlaExit`), which it skips while this
   -- refusal stands.

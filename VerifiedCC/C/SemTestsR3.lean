@@ -234,8 +234,8 @@ theorem one_past_incomplete_decay_ok :
     Red ctxA (.op decayInc ptrTy [.loc (.blk 0 8) []]) intObj (.val (.ptr (.blk 0 8)) []) intObj :=
   .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 8 4 rfl (by decide) (by decide)))
 
-/-- Two past the end of `a` it still has no step: the designator is
-outside its object. -/
+/-- 12 bytes into `a`'s 8-byte block, 4 bytes beyond one past its end,
+it still has no step: the designator is outside its object. -/
 theorem past_one_past_incomplete_decay_ub (m' : Mem) (r' : RExpr) :
     ¬ Red ctxA (.op decayInc ptrTy [.loc (.blk 0 12) []]) intObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
