@@ -847,7 +847,9 @@ or its correctness theorems import depends on it
   has undefined behaviour and every behaviour `Common.Says` the fact: the
   characters the program passes to `putchar` (`Common.text`, the bytes
   the calls attempt) have the property (for fib, `Common.Piece '\n' 38
-  "39088169"`: line 38, counting from 0, is `39088169`), or, where the
+  "39088169"`: line 38, counting from 0, is `39088169`; for hanoi,
+  built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
+  number, the moves for 27 discs, is `2 ^ 27 - 1`), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing
