@@ -472,18 +472,17 @@ rule*), apart from the character read below:
   modified bound (`int g(int x[(&c, 1)]);`, `_Alignas(int (*)[(&c,
   1)])`, `profile.vla`) and the atomic builtins (`profile.atomics`), and
   the tests elaborate them with permissive frontend options. For GNU
-  `asm` (J.5.10): an operand whose constraint needs memory (`"m"`) sets
-  no mark of its own (an explicit `&` or decay in it does), and one in a
-  statement expression that is not evaluated (`(void)sizeof ({ __asm__
-  ("" : "=m" (c)); 0; })`, or in an unselected `_Generic` association)
-  leaves no trace in the body, so its object is taken as `register`-like
-  (`SemTestsIndet.frontend_regLike_erased_asm`) and a use of its
-  indeterminate character value that needs a determinate value (`c + 1`)
-  goes `wrong`, though GCC requires a memory operand's object to have an
-  address (a `register` one is refused). <a id="c17-148"></a>*Less
-  defined than GNU C: blocking* a frontend change that marks the object
-  of an erased `asm` operand whose constraint needs memory
-  (lean-c-frontend#312). Of a byte whose current
+  `asm` (J.5.10): <a id="c17-148"></a>an operand whose constraint allows
+  memory only (`"m"`, `"=m"`, `"+m"`, `"=mi"`) marks its object too, as
+  GCC requires such an operand's object to have an address (a `register`
+  one is refused), also in a statement expression that is not evaluated
+  (`(void)sizeof ({ __asm__ ("" : "=m" (c)); 0; })`, or in an unselected
+  `_Generic` association), which leaves no trace in the body
+  (lean-c-frontend#312, at `4d074b96`), so `C.regLikeIn` does not take
+  its object as `register`-like
+  (`SemTestsIndet.frontend_regLike_erased_asm`). An operand that also
+  allows a register (`"rm"`) sets no mark of its own, as GCC need not
+  give its object an address. Of a byte whose current
   contents are indeterminate (`.undef`: never written, or since made so
   by a copy of an indeterminate byte, by `va_end`, by an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or by reaching the object's declaration again, `Step.initIndet`,
   6.8p3, 6.7.9p10: in `int n = 0; again:; unsigned char c; if (n++)
@@ -4396,7 +4395,7 @@ object.
   (lean-c-frontend's `docs/AST.md`, `init.override`), so `Step.initStore`
   never sees `f()` in `int a[1] = { [0] = f(), [0] = 0 };`; C17 permits
   but does not require skipping that evaluation (6.7.9p19 and its
-  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`) (the steps are in list order since lean-c-frontend 63fa194: the explicit writes follow 6.7.9p19's list order, and `{ [1] = f(), [0] = g() }` runs `f()` first, one of the evaluation orders 6.7.9p23 leaves unspecified; a value that names the object, in a store after the first elaborated step (which may be an implicit zero), the frontend evaluates before every store, `hoistSelfReads`, which the intake refuses unless it is an address that cannot be undefined, `Slice.checkHoisted`, `Slice.Expr.hoistSafe`). An initialiser whose value cannot be stored is
+  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318) (the steps are in list order since lean-c-frontend 63fa194: the explicit writes follow 6.7.9p19's list order, and `{ [1] = f(), [0] = g() }` runs `f()` first, one of the evaluation orders 6.7.9p23 leaves unspecified; since lean-c-frontend's decision 56 each value, one that names the object included, is evaluated at its own step, so `{1, a[0]}` reads `a[0]` after the store of 1). An initialiser whose value cannot be stored is
   undefined (`Step.initUB`).
 * **Selection and iteration** (6.8.4, 6.8.5): the controlling expression
   is a full expression compared with 0 (`truth`); branching on an
@@ -6273,7 +6272,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   The semantics evaluates each initialiser just before its store, so
   this also evaluates the initialisers in list order: a refinement of
   6.7.9p23, which leaves the order of the evaluations unspecified (list
-  order is one of the orders it allows; *Known imprecisions*). <a id="c17-58"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`), for volatile and other objects alike (with each initialiser in place, `int a[2] = {1, a[0]};` reads `a[0]` after its store; the frontend evaluates that value, which names the object, before every store, `hoistSelfReads`, so it reads `a[0]` indeterminate, and the intake refuses it, `Slice.checkHoisted`). A zero step over
+  order is one of the orders it allows; *Known imprecisions*). <a id="c17-58"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318), for volatile and other objects alike (with each initialiser in place, as the frontend evaluates it since its decision 56, `int a[2] = {1, a[0]};` reads `a[0]` after its store). A zero step over
   a structure or union with volatile parts has no rule (the slice has no
   volatile member), and the zeroing of a whole structure or union by
   `Step.initAgg` makes no event: the events of a volatile structure or
@@ -11725,7 +11724,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Unsequenced accesses (6.5p2)](#c17-36) | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and a read of another of a different size or offset as undefined on the reading of footnote 97 under which the read accesses the stored member's value (C17 does not establish that reading: 6.5.2.3p3 designates the named member, and the footnote explains why the shared bytes affect the result), or assuming that the two do not overlap; either order of the two stays allowed |
 | [Unsequenced accesses (6.5p2)](#c17-37) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types (or treating such an assignment as undefined: `u.i = u.n` for an `int i` and an initialised `unsigned int n` of one union has a step), and, for a structure or union assignment, assuming that an exactly overlapping source has a compatible type (`AggSrcOverlap` excludes equal offsets and compares no types, so an exact overlap of incompatible aggregates reached through a cast has a step) |
 | [Statements](#c17-38) | 6.7.9p19 | evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed) |
-| [Statements](#c17-39) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`) (the steps are in list order since lean-c-frontend 63fa194: the explicit writes follow 6.7.9p19's list order, and `{ [1] = f(), [0] = g() }` runs `f()` first, one of the evaluation orders 6.7.9p23 leaves unspecified; a value that names the object, in a store after the first elaborated step (which may be an implicit zero), the frontend evaluates before every store, `hoistSelfReads`, which the intake refuses unless it is an address that cannot be undefined, `Slice.checkHoisted`, `Slice.Expr.hoistSafe`) |
+| [Statements](#c17-39) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318) (the steps are in list order since lean-c-frontend 63fa194: the explicit writes follow 6.7.9p19's list order, and `{ [1] = f(), [0] = g() }` runs `f()` first, one of the evaluation orders 6.7.9p23 leaves unspecified; since lean-c-frontend's decision 56 each value, one that names the object included, is evaluated at its own step, so `{1, a[0]}` reads `a[0]` after the store of 1) |
 | [Statements](#c17-40) | 6.8.5p6 | deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*) |
 | [Variable length arrays and `alloca`](#c17-117) | 6.7.6p3, 6.8p4 | treating as undefined, or interleaving, unsequenced side effects on one object in the size expressions of one full declarator (`int a[i++][i++]`) |
 | [Variable length arrays and `alloca`](#c17-118) | 6.5p5 | assuming that the size of a VLA type is representable in `size_t` (folding a comparison of `sizeof(Row)` on that assumption) |
@@ -11751,7 +11750,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variadic functions](#c17-55) | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
 | [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit step that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[2] = { (a[1] = 9, 1) };` the zero of `a[1]` comes after the store of `a[0]`, whose value writes 9 to `a[1]`, so `a[1]` ends as 0, and moved first it would end as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
-| [Volatile accesses](#c17-58) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`), for volatile and other objects alike (with each initialiser in place, `int a[2] = {1, a[0]};` reads `a[0]` after its store; the frontend evaluates that value, which names the object, before every store, `hoistSelfReads`, so it reads `a[0]` indeterminate, and the intake refuses it, `Slice.checkHoisted`) |
+| [Volatile accesses](#c17-58) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318), for volatile and other objects alike (with each initialiser in place, as the frontend evaluates it since its decision 56, `int a[2] = {1, a[0]};` reads `a[0]` after its store) |
 | [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
 | [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object in storage the semantics records no range for (a foreign unit's private static reached through a pointer, a block announced by `EnvOp.alloc`) as unreachable |
 | [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object |
@@ -11801,7 +11800,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Known imprecisions (TODO)](#c17-104) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
 | [Known imprecisions (TODO)](#c17-105) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
 | [Known imprecisions (TODO)](#c17-106) | 6.3.2.3p7 | (withdrawn: `Conv` takes the unit's program, so a checked conversion asks the alignment of structure, union, enumerated, atomic, complex and x87 `long double` pointees with a layout in the acting unit, issue #418; an incomplete structure or union has natural alignment 1, asking only its `Quals.align`, [c17-128](#c17-128)) |
-| [Known imprecisions (TODO)](#c17-107) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`) |
+| [Known imprecisions (TODO)](#c17-107) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318) |
 | [Known imprecisions (TODO)](#c17-108) | 6.5.3.2p4, 6.5.6p8 | committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined |
 | [Known imprecisions (TODO)](#c17-109) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
 | [Known imprecisions (TODO)](#c17-110) | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable (no source compilation by the driver pays it: it refuses alignment specifiers on members; a frozen compile can) |
@@ -11825,8 +11824,7 @@ may have no row (those kept out by `slice.range`, `slice.fenv`,
 `slice.conv`, `slice.function`, `slice.attribute` or `profile.vla`,
 among others); the in-place sentences (*Less defined than ...*) are the
 list, as far as the audit has tagged it (*Conventions*). One row, `c17-127`, is
-less defined than C99, not C17: a C99-only departure; one, `c17-148`, is
-less defined than GNU C, for an `asm` operand (J.5.10). The other entries in
+less defined than C99, not C17: a C99-only departure. The other entries in
 that direction are under *Restrictions of the supported domain* and
 *Known imprecisions*.
 
@@ -11835,7 +11833,6 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Structures and unions (a non-character read, a `_Bool` one included, of padding or of a union's other-member bytes; a character read picks, outside a `register`-like object, `c17-146`) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
-| Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted-read.c; against GCC's order, decision 43, the lost side effect, init-hoisted.c, and the trapping call first, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
@@ -11858,7 +11855,6 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
-| [Bytes and the uninitialised-read rule](#c17-148) (GNU C: a local whose only address use is a memory `asm` operand the frontend erases, in a statement expression that is not evaluated) | J.5.10 (GCC's memory operands), 6.3.2.1p2 | blocking: lean-c-frontend#312, a frontend change that marks the object of an erased `asm` operand whose constraint needs memory (`SemTestsIndet.frontend_regLike_erased_asm` pins today's behaviour) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
@@ -13665,17 +13661,14 @@ refusal.
   the writes in the frontend's order, which is initialiser-list order
   since lean-c-frontend 63fa194 (the entry on initialiser evaluation
   order above), and the evaluations in that order too, one of those
-  6.7.9p23 allows, except for a value that names the object in a store
-  after the first elaborated step: the frontend hoists it
-  (`hoistSelfReads`), so it is evaluated at its temporary's
-  initialisation, before every store of the object (in `int a[2] = {1,
-  a[0]};`, `a[0]` is read before the store of 1). GCC 11 at `-O0`
-  can use another order. The intake refuses, conservatively, a list
-  with a value that may read or modify an object, where the stores are
-  out of layout order or such a value names the object beside a zero or
-  string step (`Slice.checkInitOrder`, `slice.init-order`), and, separately, a hoisted value unless it is an
-  address that cannot be undefined (`Slice.checkHoisted`,
-  `Slice.Expr.hoistSafe`, also `slice.init-order`).
+  6.7.9p23 allows, a value naming the object included: the frontend
+  evaluates each value in place, at its own step (its decision 56,
+  lean-c-frontend#318; in `int a[2] = {1, a[0]};`, `a[0]` is read after
+  the store of 1). GCC 11 at `-O0` can use another order. The intake
+  refuses, conservatively, a list with a value that may read or modify
+  an object, where the stores are out of layout order or such a value
+  names the object beside a zero or string step
+  (`Slice.checkInitOrder`, `slice.init-order`).
   <a id="c17-148"></a>*Less defined than C17 (6.7.9p23): not yet kept out*
   ([#688](https://github.com/kim-em/lean-verified-c-compiler/issues/688)).
   Evaluating the values in list order is one order 6.7.9p23 allows, and
@@ -13896,34 +13889,22 @@ refusal.
   (`Step.initStore` and the other `Step.init*` rules take only the first
   pending step, each initialiser evaluated just before its store), one
   of the orders 6.7.9p23 allows, so this is more defined than C17 where
-  another order would expose undefined behaviour. A value in a store
-  after the first elaborated step that names the object is the exception
-  (the first step may be an implicit zero, so `int a[2] = { [1] = a[0]
-  };` hoists its only explicit initialiser, and a GNU range's one written
-  value gives several stores): the frontend evaluates
-  it into a temporary before every store of the object (lean-c-frontend
-  63fa194, `hoistSelfReads`), so in `int a[2] = {1, a[0]};` it reads
-  `a[0]` before the store of 1, an indeterminate value, where GCC 11 at
-  `-O0` reads it after (1). The hoisting also moves the value before the
-  initialisers before it: in `struct S { int x; int *p; } s = {first(),
-  &s.x + 32};` it makes the out-of-bounds addition (6.5.6p8) before
-  `first()`, which GCC calls first, so if `first` traps the execution is
-  defined in GCC's order and undefined in the hoisted one. The intake
-  refuses a hoisted value unless it is an address whose evaluation
-  cannot be undefined (`Slice.Expr.hoistSafe`: names, members, `&`, the
-  decay of an array or function designator, and a literal index (`constIdx?`) into a
-  decayed array of a fixed length, up to one past its end for an
-  addition and for `&a[k]` (6.5.3.2p3), and before it for a subscript
-  that is read; a converted index only when the constant is in 0..127,
-  which the conversions `constIdx?` follows (not one to `_Bool`) keep (6.3.1.3p1), so
-  `(unsigned int)(signed char)255` is refused), so `.x = &s.y`,
-  `&s.a[1]` and `&s.a[2]` of an `int a[2]` stay accepted (`Slice.checkHoisted`, `slice.init-order`;
-  `init_hoisted_rejected`, `hoisted_unsafe_rejected`,
-  tests/intake/reject/init-hoisted.c, init-hoisted-read.c), following
-  GCC (decision 43); main, before the frontend hoisted, admitted
-  `{1, a[0]}` and the trap example, so this refusal is new. It
-  goes when the frontend keeps such a value in place or marks the
-  hoisting (kim-em/lean-c-frontend#233). *Less defined than C17 (6.7.9p23, 6.7.9p10): kept out by* `slice.init-order` (`Slice.checkHoisted`, `Slice.Expr.hoistSafe`; tests/intake/reject/init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`): the hoisted order reads an indeterminate value, where C17 also allows the order with the value evaluated in place. Where it loses a side effect to a later store (tests/intake/reject/init-hoisted.c: `a[1] = 9` zeroed again, where GCC 11.5's layout order keeps 9), or makes an undefined operation before an initialiser that ends the execution (`first()`, which traps, called first by GCC, where C17 6.7.9p23 also allows evaluating `&s.x + 32` first), the baseline is GCC's order (decision 43), not C17, which leaves those choices open (6.7.9p19, p23); the same refusal keeps them out. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`). The order is the frontend's steps', which is initialiser-list order
+  another order would expose undefined behaviour. This holds for a value
+  that names the object too: the frontend evaluates each value at its
+  own step, in place (its decision 56, lean-c-frontend#318; before it,
+  lean-c-frontend 63fa194's `hoistSelfReads` evaluated such a value into
+  a temporary before every store of the object, and the intake refused
+  it unless it was an address that could not be undefined). So in `int
+  a[2] = {1, a[0]};` the value reads `a[0]` after the store of 1, as GCC
+  11 at `-O0` does, and in `struct S { int x; int *p; } s = {first(),
+  &s.x + 32};` the out-of-bounds addition (6.5.6p8) comes after
+  `first()`, as in GCC; both are accepted
+  (tests/intake/accept/init-self-read.c, init-self-address.c;
+  `inplace_address_accepted`). C17 also allows evaluating `a[0]` first
+  (an unspecified value, the array not being `register`-like), or `&s.x +
+  32` before a `first()` that ends the execution (undefined): the
+  semantics keeps only list order, the more defined side
+  ([c17-39](#c17-39)). <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318). The order is the frontend's steps', which is initialiser-list order
   (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
   each explicit step at its initialiser's place in the flattened list
   (an explicit `{}`, GNU and C23, and a string included), the elements
@@ -13949,27 +13930,24 @@ refusal.
   `init_order_rejected`, tests/intake/reject/init-order.c,
   init-order-struct.c), and accepts such a list of values that read
   nothing (tests/intake/accept/init-order-const.c), for which the two
-  orders give the same object. For a list with no hoisted value,
-  `checkInitOrder` refuses exactly the lists it refused before 63fa194; the test now sorts the list-ordered
+  orders give the same object. `checkInitOrder` refuses exactly the
+  lists it refused before 63fa194; the test now sorts the list-ordered
   stores into layout order before looking for the descent of source
   positions it looked for in the layout-ordered steps. Two further
   refusals stand beside it: a GNU range's value that reads an object
   (`checkReplicated`, `slice.range`), and a value naming the object with
-  a zero or string step (below). The values the frontend now hoists (above) it no
-  longer sees in place, and `checkHoisted` refuses them instead,
-  unless the value is an address that cannot be undefined
-  (`Expr.hoistSafe`). Lifting the refusal means the semantics adopting layout order
+  a zero or string step (below). Lifting the refusal means the semantics adopting layout order
   (decision 43; docs/COMPLETENESS.md). Zero steps and string steps carry
   no source position. An explicit `{}` (GNU and C23) and a string take
   their initialiser's place in the list, and an implicit zero, for a
   subobject left out, the frontend's choice of place (right after the
   explicit step before it in layout), which the intake does not
   rely on: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the
-  frontend evaluates the comma before every store (it names `a`, in a store
-  after the first step), so before the zero step of `a[1]`, which `a[1]`
-  then holds (0), where GCC zeroes `a[1]` first (9), and the intake
-  refuses it (`checkHoisted`; tests/intake/reject/init-hoisted.c). The
-  intake refuses an initialiser of `x` with such a step and a value with
+  pinned frontend places the zero step of `a[1]` right after the store
+  of 1, so the comma's `a[1] = 9` comes after it and `a[1]` ends as 9,
+  as in GCC, but another place 6.7.9p19 allows would zero it again, and
+  the intake refuses it (`checkInitOrder`;
+  tests/intake/reject/init-self-zero.c). The intake refuses an initialiser of `x` with such a step and a value with
   a side effect that names `x` (`Expr.namesLocal`;
   `init_order_names_rejected`, tests/intake/reject/init-order-empty.c,
   init-order-string.c). That is the only way to reach `x` during its

@@ -105,7 +105,8 @@ def pragmaNoop (d : Pragma) : Bool :=
 /-! ### GNU range designators -/
 
 /-- The frontend's temporary for the shared value of a GNU range
-designator (`[lo ... hi] = x` with side effects in `x`; lean-c-frontend
+designator (`[lo ... hi] = x` with side effects in `x`, or reading an
+object, since lean-c-frontend's decision 56; lean-c-frontend
 `docs/AST.md`, *Initialisers*): an unnamed automatic object (no source
 name) `__range.N`. Its name contains a `.`, which no C identifier does, so
 no object the program declares is taken for one. -/

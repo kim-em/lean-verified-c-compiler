@@ -81,10 +81,9 @@ docs/design/SLICES.md).
   from a literal's code units, `strArrOk`; of the whole object or of a subobject,
   an array element or a member at any depth, not a bit-field, on no path
   through an array of arrays, also inside a structure member, so no row
-  of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator whose value has side effects,
-  which the frontend holds in a `__range.N` temporary: see `checkLocal`;
-  nor one whose value reads an object and is stored into two or more
-  elements, each store evaluating it again: see `checkReplicated`;
+  of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator whose value has side effects or
+  reads an object, which the frontend holds in a `__range.N` temporary:
+  see `checkLocal` and `checkReplicated`;
   nor one whose designators put it out of layout order when a value has
   a side effect or reads an object, nor one with an integer-to-pointer
   conversion in a value and another value that may read an object or have
@@ -1583,7 +1582,9 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
 /-! ### GNU range designators without a temporary
 
 A GNU range designator (`[lo ... hi] = x`) whose value has no side
-effects gets no `__range.N` temporary (`checkLocal`): the frontend gives
+effects and reads no object gets no `__range.N` temporary (the frontend
+holds any other value in one, `checkLocal`, since lean-c-frontend's
+decision 56, lean-c-frontend#318): the frontend gives
 each element of the range a store of the same elaborated `x`, at the same
 position, so `x` is evaluated once per element. GCC's documentation
 promises only that its side effects happen once; GCC can recompute a
@@ -1604,21 +1605,12 @@ PR 3b: each evaluation of `(int *)((unsigned long)a + sizeof a)` may
 give its own provenance). -/
 
 
-/-- A read of a temporary the frontend evaluated a value into before the
-initialisation that names it (`hoistSelfReads`: a local `__initv.N`, of
-the value's unqualified type; a C local the frontend renames to that form,
-a shadowing `__initv`, is refused by `checkLocal`, `isUserInitvName`): the lvalue
-conversion of the temporary. `checkHoisted` refuses every such value
-that may read or modify an object, so in a unit it accepts the value read
-reads nothing, as the original in its place did; `checkInitOrder` takes
-the read for what it stands for. -/
-def Expr.hoistedRead : Expr → Bool
-  | .mk (.conv .lvalue (.mk (.var (.local t)) q _ _) _ _) _ _ _ => t.startsWith "__initv." && !q.quals.volatile
-  | _ => false
-
-/-- A value of an initialiser that reads nothing (`Expr.readsNothing`), or
-the read of a hoisted temporary (`Expr.hoistedRead`). -/
-def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v || Expr.hoistedRead v
+/-- A value of an initialiser that reads nothing (`Expr.readsNothing`).
+The pinned frontend evaluates every value of a local's initialiser at its
+own step, in place (lean-c-frontend's decision 56, lean-c-frontend#318:
+no value is hoisted into a temporary before the object's stores), so the
+value is the one written. -/
+def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v
 
 /-- The first of two adjacent positions with the same offset. -/
 def adjacentOffset? : List SrcPos → Option SrcPos
@@ -1626,18 +1618,17 @@ def adjacentOffset? : List SrcPos → Option SrcPos
   | _ => none
 
 /-- The position of a value stored by two steps of one initialiser, when
-it reads an object or has a side effect (`Expr.initPure`: the read of a
-temporary the frontend hoisted counts as the value hoisted, which
-`checkHoisted` refuses unless it reads nothing): a GNU range
+it reads an object or has a side effect (`Expr.initPure`): a GNU range
 designator's value, replicated without a temporary. A replicated value is
 the same expression at the same position (the frontend's elaboration of a
 range). Two values are taken to be one when their positions have the same
 byte `offset`, which identifies a token occurrence in the preprocessed
 text (unlike the line and column, which `#line` can repeat): distinct
 values that only share a position the frontend made up (offset 0) are
-refused too, as a precaution. The later stores of a range with side
-effects, which read its `__range.N` temporary, are reported here as well
-as by `checkLocal`: telling a temporary from a user's `__range`, renamed
+refused too, as a precaution. The later stores of a range whose value is
+held in a `__range.N` temporary (one with side effects or that reads an
+object), which read the temporary, are reported here as well as by
+`checkLocal`, so such a range is refused twice: telling a temporary from a user's `__range`, renamed
 `__range.N` too, needs the function's objects. The positions are sorted by offset, so
 that equal ones are adjacent. -/
 def replicatedAt? (steps : List InitStep) : Option SrcPos :=
@@ -1837,12 +1828,20 @@ object (`Expr.initPure`) and either
   last in list order, first in layout order, and
   `{.b = (s.s[0] = 'z', 1), .s = "ab"}` initialises `s.s` last.
 
-For lists with no hoisted value, the layout-descent and self-reference
-cases are the programs refused while the frontend gave layout order,
-re-expressed for list-order steps (a hoisted one is `checkHoisted`'s);
-the integer-to-pointer sibling case is new with #440 PR 3b. An out-of-order list whose values read
-nothing is accepted: its values are fixed for the whole initialiser (a read of a
-value the frontend hoisted counts as the value, `Expr.initPure`); so is
+The layout-descent and self-reference cases are the programs refused
+while the frontend gave layout order, re-expressed for list-order steps;
+the integer-to-pointer sibling case is new with #440 PR 3b. Since
+lean-c-frontend's decision 56 (lean-c-frontend#318) every value is
+evaluated at its own step, in place, so a value that names `x` reads or
+writes it there: `int a[2] = {1, a[0]};` reads `a[0]` after the store
+of 1, as GCC (`-O0`) does, and is accepted (no zero or string step).
+The self-reference case still refuses `int a[3] = {[0] = 1, [2] = (a[1] =
+9, 2)};` and `int a[2] = {[1] = a[0]};`, whose implicit zeros the
+frontend places at a time of its choosing (6.7.9p19 leaves it open),
+conservatively: the pinned frontend's place for those (right after the
+explicit step before them in layout) gives GCC's result in both, but the
+intake does not rely on it. An out-of-order list whose values read
+nothing is accepted: its values are fixed for the whole initialiser; so is
 `int a[4] = {f()};`, whose zero steps no value can reach. A value at a
 position the frontend made up (offset 0) after a source one is refused
 too, as a precaution. Admitting more means the semantics adopting GCC's
@@ -1873,108 +1872,6 @@ def initOf? : Stmt → Option (String × Array InitStep)
   | .init x steps => some (x, steps)
   | .case _ _ s | .default s | .label _ s => initOf? s
   | _ => none
-
-/-- An integer constant, possibly converted by the conversion kinds
-accepted here (integer promotion, usual arithmetic conversion, cast,
-assignment; a conversion to `_Bool` is `.toBool`, not one of them): only
-if it is between 0 and 127, which the slice's integer types represent, so
-that these conversions keep its value (C17 6.3.1.3p1). -/
-def Expr.constIdx? : Expr → Option Int
-  | .mk (.intConst k) _ _ _ => some k
-  | .mk (.conv k e _ _) _ _ _ =>
-    if k == .intPromotion || k == .usualArith || k == .cast || k == .assign then
-      match Expr.constIdx? e with
-      | some v => if decide (0 ≤ v) && decide (v ≤ 127) then some v else none
-      | none => none
-    else none
-  | _ => none
-
-/-- A designator of an array of a fixed length, decayed, and its length. -/
-def Expr.decayedFixedLen? : Expr → Option Nat
-  | .mk (.conv .arrayDecay (.mk _ (.mk (.array _ (.fixed n)) _ _) _ _) _ _) _ _ _ => some n
-  | _ => none
-
-/-- A value that may be evaluated before the initialisers before it
-(`hoistedSelfRef?`): it reads nothing and none of its operations can be
-undefined, so that evaluating it early cannot make undefined an
-execution that one of those initialisers ends first (a call of a
-function that traps, C17 5.1.2.3p4). An address: names, members, `&`,
-the decay of an array or function designator, and a subscript or
-pointer addition of a literal index (`constIdx?`) within a decayed array of a fixed
-length (up to one past its end for the addition and for `&` of a
-subscript, before it for a subscript otherwise, 6.5.6p8, 6.5.3.2p3), the
-index's conversions keeping its value. Any other operation (arithmetic,
-a comparison, a conversion) is taken to be possibly undefined. -/
-def Expr.hoistSafe : Expr → Bool
-  | .mk (.var _) _ _ _ => true
-  -- `&a[n]` is `a + n` (6.5.3.2p3): one past the end too.
-  | .mk (.addrOf (.mk (.deref (.mk (.ptrAdd a i _ false) _ _ _) _) _ _ _)) _ _ _ =>
-    match Expr.decayedFixedLen? a, Expr.constIdx? i with
-    | some n, some k => decide (0 ≤ k) && decide (k ≤ n) && Expr.hoistSafe a
-    | _, _ => false
-  | .mk (.addrOf e) _ _ _ | .mk (.member e _ _) _ _ _ => Expr.hoistSafe e
-  | .mk (.conv k e _ _) _ _ _ => (k == .arrayDecay || k == .functionDecay) && Expr.hoistSafe e
-  | .mk (.ptrAdd a i _ false) _ _ _ => match Expr.decayedFixedLen? a, Expr.constIdx? i with
-    | some n, some k => decide (0 ≤ k) && decide (k ≤ n) && Expr.hoistSafe a
-    | _, _ => false
-  | .mk (.deref (.mk (.ptrAdd a i _ false) _ _ _) _) _ _ _ => match Expr.decayedFixedLen? a, Expr.constIdx? i with
-    | some n, some k => decide (0 ≤ k) && decide (k < n) && Expr.hoistSafe a
-    | _, _ => false
-  | _ => false
-
-/-- The position of a value that the frontend evaluated, before the
-initialisation of the object `x` it names, into a temporary
-(lean-c-frontend `hoistSelfReads`, since 63fa194): an `init` of a block
-item whose value names the object that the run of `init` items after it
-ends with initialising, and is not an address whose evaluation cannot
-be undefined (`Expr.hoistSafe`): one that may read or modify an object,
-or be undefined, before an initialiser before it ends the execution. In
-the source, the value is an initialiser of `x` after its first
-elaborated step, which may be an implicit zero (`int a[2] = { [1] =
-a[0] };` hoists its only explicit initialiser; a GNU range's value gives
-several steps): no initialiser can name an object before its
-declaration (C17 6.2.1p7, the
-frontend's local names are unique), so only such a hoisting puts the
-name there. The frontend evaluates the value before every store of `x`;
-GCC (`-O0`) can evaluate it later:
-`int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)};` gives `a[1] == 0` in the
-frontend's order (the zero step of `a[1]` follows the write) and 9 in
-GCC's, and in `int a[2] = {1, a[0]};` the frontend reads `a[0]` before
-it is stored. In `struct S { int x; int *p; } s = {first(), &s.x + 32};`
-the frontend's order makes the out-of-bounds addition before `first()`,
-which GCC calls first: if it traps, GCC's execution is defined. Following
-the pinned GCC (decision 43), such a value is refused, as
-`checkInitOrder` refuses the others. Linear in the block:
-each value is compared with one object's name. -/
-def hoistedSelfRef? (ss : List Stmt) : Option SrcPos :=
-  (ss.foldr step (none, none)).2
-where
-  /-- From the right: the object the run of `init` items after this one
-  initialises (the frontend puts the temporaries right before the
-  object's own `init`, so the run's last item is that object's, and the
-  temporaries before it name it), and the position found so far. -/
-  step (st : Stmt) (acc : Option String × Option SrcPos) : Option String × Option SrcPos :=
-    match initOf? st, acc.1 with
-    | none, _ => (none, acc.2)
-    | some (t, _), none => (some t, acc.2)
-    | some (t, steps), some x =>
-      -- Only the frontend's temporaries (`__initv.N`; a C local of that
-      -- name is refused, `isUserInitvName`): `namesLocal` holds of every
-      -- compound literal and statement expression, which another local's
-      -- initialiser may hold.
-      if t.startsWith "__initv." && steps.toList.any (fun | .store _ v => Expr.namesLocal x v | _ => false) then
-        (some x, (steps.toList.findSome? fun
-          | .store _ v => if !Expr.hoistSafe v && Expr.namesLocal x v then some v.loc else none
-          | _ => none).orElse fun _ => acc.2)
-      else (some t, acc.2)
-
-/-- Refuse a value the frontend evaluated before the initialisation of
-the object it names (`hoistedSelfRef?`). -/
-def checkHoisted (ss : Array Stmt) : Result :=
-  match hoistedSelfRef? ss.toList with
-  | some pos => reject "slice.init-order" pos
-      "an initialiser that names the object it initialises, after its first initialisation step, may read or modify an object or be undefined: the frontend evaluates it before the object's stores and the initialisers before it, and the pinned GCC's order can differ"
-  | none => ok
 
 /-- The position of a statement's first expression, if it has one at its
 top: the best position for a rejection of the statement, or of the
@@ -2158,7 +2055,7 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .expr e, fl => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)
   | .init x steps, fl =>
     steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok ++ checkReplicated steps ++ checkInitOrder x steps
-  | .block _ body, fl => checkStmts loc body fl ++ checkHoisted body
+  | .block _ body, fl => checkStmts loc body fl
   | .ite c t e, fl => checkExpr c (floats := fl) ++ checkStmt c.loc t fl ++ checkStmt c.loc e fl
   | .while c b, fl => checkExpr c (floats := fl) ++ checkStmt c.loc b fl
   | .ret (some e), fl =>
@@ -2430,22 +2327,14 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
       i.flat.foldl (fun acc d => acc ++ DataItem.refs d) ok)
 
 /-- The frontend's temporary for the shared value of a GNU range
-designator (`[lo ... hi] = x` with side effects in `x`, `docs/AST.md` of
+designator (`[lo ... hi] = x` with side effects in `x`, or reading an
+object, `docs/AST.md` of
 lean-c-frontend, *Initialisers*): an unnamed automatic object (no source
 name) `__range.N`. Its name contains a `.`, which no C identifier does, so
 no object the program declares is taken for one (a user's shadowed
 `__range` is also renamed `__range.N`, but keeps its source name). -/
 def isRangeTemp (v : LocalVar) : Bool :=
   v.source.isEmpty && v.name.startsWith "__range."
-
-/-- A local of the program whose internal name is that of a hoisted
-temporary (`__initv.N`, `Expr.hoistedRead`): a C local named `__initv`
-that shadows another, which the frontend renames `__initv.N`. Its reads
-would pass for a hoisted temporary's in `checkInitOrder`, so it is
-refused; the identifier is reserved (C17 7.1.3p1: it begins with two
-underscores), and declaring it is undefined (7.1.3p2). -/
-def isUserInitvName (v : LocalVar) : Bool :=
-  !v.source.isEmpty && v.name.startsWith "__initv."
 
 def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   let what := s!"'{if v.source.isEmpty then v.name else v.source}' in '{fn}'"
@@ -2457,11 +2346,7 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   -- constructs*).
   (if isRangeTemp v then
     reject "slice.range" v.loc
-      s!"a GNU range designator whose value has side effects (held in '{v.name}' in '{fn}') is outside the slice"
-   else ok) ++
-  (if isUserInitvName v then
-    reject "slice.init-order" v.loc
-      s!"{what} is named like the frontend's hoisted initialiser temporaries ('{v.name}'): a reserved identifier, outside the slice"
+      s!"a GNU range designator whose value has side effects or reads an object (held in '{v.name}' in '{fn}') is outside the slice"
    else ok) ++
   (match v.asmRegister with
     | some r => reject "slice.asm" v.loc s!"{what} is an explicit register variable (register {r}), outside the slice"
