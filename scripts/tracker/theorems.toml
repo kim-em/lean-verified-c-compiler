@@ -14,14 +14,22 @@
 #   statements  the statements the page links to, in that file, each a
 #               definition in `namespace`: the C theorem's, then the machine-code
 #               corollary's
+#   summary     the fact the statements state, in words, as the page's
+#               Theorem column shows it (required; 1 to 120 printable
+#               characters, so one line, with no leading or trailing
+#               whitespace), linked to the C statement; Kim
+#               approves each (ledger 167)
 #   proofs      the theorems in `namespace` that prove them, one per
 #               statement, in order; omitted until they are proved (the page
 #               says no proof is named yet). tests/run.sh's theorems area
 #               checks each (scripts/tracker/theorem-proofs.py)
 #
-# The page's Theorem column links each name to its lines of `file` at
-# the revision published (when the checkout generating it is that
-# revision, with `file` as committed); a program with no row shows nothing.
+# The page's Theorem column shows the summary, linked to the C
+# statement's lines of `file` at the revision published (when the
+# checkout generating it is that revision, with this table, `file` and
+# `ast` as committed); a
+# program with no row shows a dash. The program's page also links each
+# statement and shows the C statement's text.
 
 [[theorem]]
 program = "fib"
@@ -29,6 +37,7 @@ namespace = "TrackerTheorems.Fib"
 ast = "TrackerTheorems/Fib/Program.lean"
 file = "TrackerTheorems/Fib/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
+summary = "Line 38 is 39088169"
 proofs = ["c_spec", "machine_spec"]
 
 [[theorem]]
@@ -37,6 +46,7 @@ namespace = "TrackerTheorems.Hanoi"
 ast = "TrackerTheorems/Hanoi/Program.lean"
 file = "TrackerTheorems/Hanoi/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
+summary = "27 discs take 134217727 moves"
 proofs = ["c_spec", "machine_spec"]
 
 [[theorem]]
@@ -45,3 +55,4 @@ namespace = "TrackerTheorems.Rgb"
 ast = "TrackerTheorems/Rgb/Program.lean"
 file = "TrackerTheorems/Rgb/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
+summary = "Alpha 0 blend gives pure #0040ff"

@@ -82,7 +82,7 @@ theorem instSlots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instSlots (
   cases i <;> simp [rwInst, instSlots, instrSlots_renI]
 
 theorem instExtra_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instExtra (rwInst N σ n i) = instExtra i := by
-  cases i <;> simp [rwInst, instExtra, scaleOkB_renI, sigOk_renI]
+  cases i <;> simp [rwInst, instExtra, scaleOkB_renI, sigOk_renI, isVol_renI]
 
 theorem callTypedB_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : callTypedB (rwInst N σ n i) = callTypedB i := by
   cases i <;> simp [rwInst, callTypedB, sigOk_renI]

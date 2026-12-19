@@ -72,7 +72,7 @@ def flagObs : CallSpec where
   trap _ _ := True
 
 /-- The write's only outcome. -/
-theorem flag_write_eq {m₁} (h : flagMemR.EnvOps EnvSpec.any.imageArea opsF m₁) : m₁ = flagSetR := by
+theorem flag_write_eq {A : Nat → Prop} {m₁} (h : flagMemR.EnvOps A opsF m₁) : m₁ = flagSetR := by
   cases h with
   | write hsa _ hrest =>
     cases hrest
