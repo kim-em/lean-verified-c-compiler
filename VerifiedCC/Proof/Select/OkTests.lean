@@ -26,11 +26,11 @@ floating part:
   `unitChecks` refuses such a declaration (`mx_flt_decl_refused`), and
   `emit` itself refuses a unit defining such a function and accepts one
   defining `long f(long)`;
-* `mx_flt_instr_refused`: `long f(long)` with an integer `mov` in a
-  second block passes `unitChecks` and `emit`; with any floating
-  instruction there instead, integer signatures throughout, both refuse it
-  (selection has floating rules; emission takes none of their
-  instructions yet).
+* `mx_flt_instr_accepted`: `long f(long)` with an integer `mov` in a
+  second block passes `unitChecks` and `emit`, and so does every form of
+  every floating instruction there instead (each format, operator,
+  comparison, integer width and signedness), integer signatures
+  throughout: emission has a sequence for each (`SCtx.instr`).
 
 Ordinary regression tests: the compiler is outside the mutation scope
 (docs/design/MUTATIONS.md).
@@ -102,26 +102,35 @@ def defUnit (p r : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], 
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D D) spillAll).toOption.isNone
 
 /-- `mxId L L` with the instruction `i` in a second block, reached from
-the entry block: integer signatures throughout, so only the
-no-floating-instruction conjunct of `unitChecks` can refuse it. -/
+the entry block: integer signatures throughout. -/
 def instrUnit (i : Mx.Instr) : Mx.Unit :=
   { target := "x86_64-linux", globals := [], decls := [],
     funcs := [{ mxId L L with
       blocks := [(0, { params := [], body := [], term := .jmp ⟨1, []⟩ }),
         (1, { params := [], body := [i], term := .ret (some (.b64, ⟨0⟩)) })] }] }
 
-/-- One of each floating instruction. -/
+/-- Every form of every floating instruction. -/
 def fltInstrs : List Mx.Instr :=
-  [.fbin .f64 .add ⟨0⟩ ⟨0⟩ ⟨0⟩, .fneg .f64 ⟨0⟩ ⟨0⟩, .fcvt .f64 .f32 ⟨0⟩ ⟨0⟩, .itof .b64 true .f64 ⟨0⟩ ⟨0⟩,
-    .ftoi .f64 .b64 true ⟨0⟩ ⟨0⟩, .fsetcc .f64 .lt ⟨0⟩ ⟨0⟩ ⟨0⟩, .ftest .f64 ⟨0⟩ ⟨0⟩]
+  let fs : List C.FFmt := [.f32, .f64]
+  let ws : List IR.Bits := [.b8, .b16, .b32, .b64]
+  let ss := [true, false]
+  (fs.flatMap fun f => [IR.FBin.add, .sub, .mul, .div].map fun op => .fbin f op ⟨0⟩ ⟨0⟩ ⟨0⟩) ++
+  (fs.map fun f => .fneg f ⟨0⟩ ⟨0⟩) ++
+  (fs.flatMap fun f => fs.map fun f' => .fcvt f f' ⟨0⟩ ⟨0⟩) ++
+  (fs.flatMap fun f => ws.flatMap fun w => ss.map fun s => .itof w s f ⟨0⟩ ⟨0⟩) ++
+  (fs.flatMap fun f => ws.flatMap fun w => ss.map fun s => .ftoi f w s ⟨0⟩ ⟨0⟩) ++
+  (fs.flatMap fun f => [IR.Cmp.eq, .ne, .lt, .le, .gt, .ge].map fun op => .fsetcc f op ⟨0⟩ ⟨0⟩ ⟨0⟩) ++
+  (fs.map fun f => .ftest f ⟨0⟩ ⟨0⟩)
 
-theorem mx_flt_instr_refused :
+theorem fltInstrs_length : fltInstrs.length = 60 := by decide
+
+theorem mx_flt_instr_accepted :
     unitChecks (instrUnit (.mov .b64 ⟨0⟩ (.reg ⟨0⟩))) [] = true ∧
-      fltInstrs.all (fun i => !unitChecks (instrUnit i) []) = true := by decide
+      fltInstrs.all (fun i => unitChecks (instrUnit i) []) = true := by decide
 
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (instrUnit (.mov .b64 ⟨0⟩ (.reg ⟨0⟩))) spillAll).toOption.isSome
 #guard fltInstrs.all fun i =>
-  (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (instrUnit i) spillAll).toOption.isNone
+  (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (instrUnit i) spillAll).toOption.isSome
 
 end VerifiedCC.Proof.Select.OkTests

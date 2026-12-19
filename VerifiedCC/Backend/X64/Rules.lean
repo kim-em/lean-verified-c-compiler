@@ -756,32 +756,6 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
   ∀ m, pat.Binds m → ∀ k os, Shaped m k os → ∀ d,
     (∀ s ∈ slotsOf (code m os d k).1, s ∈ m.slots) ∧ (∀ g ∈ symsOf (code m os d k).1, g ∈ m.syms)
 
-/-- A pattern with no floating constructor. -/
-def Pat.fltFree : Pat → Bool
-  | .fconst _ | .fneg .. | .fcmp .. | .ftruth .. | .itof .. | .ftoi .. | .farith .. | .fconv .. => false
-  | .bin _ _ _ a b | .shift _ _ _ _ _ a b | .cmp _ _ _ a b => a.fltFree && b.fltFree
-  | .un _ _ _ a | .lnot _ _ a | .conv _ _ _ _ a => a.fltFree
-  | .set _ a | .load _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.fltFree
-  | .store _ a b | .init _ a b | .ptrAdd a b | .ptrCmp _ a b | .ptrDiff a b | .copy a b => a.fltFree && b.fltFree
-  | .expr | .reg | .addr | .temp _ | .const .. | .sym | .slot | .null => true
-
-/-- The code of a rule whose pattern has no floating constructor has no
-floating instruction (`Mx.Instr.isFlt`), on every path. Emission has no
-sequence for one yet and refuses a unit that has one (`Emit.unitChecks`);
-a unit with no floating operation (`funcFltFree`) selects to one with
-none (`Proof/Select/FltCode.lean`). -/
-def FltOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat) : Prop :=
-  pat.fltFree = true → ∀ m os d k, ∀ c ∈ (code m os d k).1, c.val.isFlt = false
-
-theorem fltOk_of_all {pat : Pat} {code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat}
-    (h : ∀ m os d k, ((code m os d k).1.all fun c => !c.val.isFlt) = true) : FltOk pat code :=
-  fun _ m os d k c hc => by simpa using List.all_eq_true.1 (h m os d k) c hc
-
-/-- A floating rule's `FltOk`: its pattern has a floating constructor. -/
-theorem fltOk_of_flt {pat : Pat} {code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat}
-    (h : pat.fltFree = false) : FltOk pat code :=
-  fun h' => by rw [h] at h'; cases h'
-
 /-! ### Soundness -/
 
 /-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by. -/
@@ -875,9 +849,6 @@ structure Rule where
   code_ne_nil : pat.isInstr = true → ∀ m o d k, (code m o d k).1 ≠ []
   refs_ok : RefsOk pat code
   scratch_ssa : ScratchSsa pat code
-  /-- A pattern with no floating constructor has code with no floating
-  instruction (what emission takes). -/
-  flt_ok : FltOk pat code
 
 /-- The rule has no side condition. -/
 def Rule.sideFree (r : Rule) : Bool := r.side.isNone

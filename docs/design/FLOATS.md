@@ -1591,13 +1591,43 @@ baseline needs none.
 There is one register bank. A floating vreg is an ordinary 64-bit vreg,
 binary32 zero-extended, so register allocation and the frame are
 unchanged: floating values spill to the same 8-byte slots, which need no
-16-byte alignment (S2 checks this against the emitted sequences).
-`%xmm13`–`%xmm15` are emission scratch, live only within one
-instruction's sequence, never across instructions or calls. Emission
-refuses the floating instructions (`Emit.unitChecks`) until S2, and the
-pipeline's `funcFltFree` keeps them out of the selected code
-(`selectWith_noFlt`, which discharges that one conjunct of
-`unitChecks`). S3 drops `funcFltFree`.
+16-byte alignment (every sequence below is register to register, so no
+SSE memory operand arises). `%xmm13`–`%xmm15` are emission scratch, live
+only within one instruction's sequence, never across instructions or
+calls. The pipeline's `funcFltFree` keeps the floating instructions out
+of the selected code until S3, which drops it.
+
+**As built: emission (#692, S2a).** Each floating instruction has a
+sequence (`SCtx.instr`, `Backend/X64/Seq.lean`, *Floating point*): its
+operands are loaded into `%rax` and `%rcx` as every instruction's are,
+moved into `%xmm14` and `%xmm15` (`movq`), computed there, and the result
+moved back to `%rax` (`movd`, which zero-extends a binary32 result, or
+`movq`) and stored to the destination's home. Where they differ from the
+table of section 5, the sequences are:
+- an integer of any width is extended to 64 bits (`movsx`/`cbw`, or
+  `movzx`/a 32-bit `mov`) and converted with the 64-bit `cvtsi2s{s,d}q`;
+  that is one rounding of the exact value, and an unsigned one below
+  `2^64` is below `2^63` once extended unless it is `uint64`;
+- `uint64` → F is `Builtin.u64ToFloat` with `cmov` in place of its
+  branch (`u64ToFltCore`): the conversion of `(n >> 1) | (n & 1)`,
+  doubled, selected when the top bit is set;
+- F → any integer type but `uint64` is the 64-bit `cvtts{s,d}2si`, whose
+  low bits are the result wherever the conversion is defined (the
+  defined range lies within `int64`); F → `uint64` is
+  `Builtin.floatToU64` with `cmov` (`fltToU64Core`);
+- `-x` flips the sign bit with a general-register `xor`;
+- a comparison is one `ucomis{s,d}` (operands swapped for `<` and `<=`)
+  and `seta`/`setae`, or for `==` and `!=` also the parity flag
+  (`sete` and `setnp`, `setne` or `setp`); the truth value is `!=`
+  against `+0.0` loaded by `movq` from a zeroed general register.
+
+The stepping proofs are `Proof/Emit/SeqFlt.lean` (`instr_fbin` …
+`instr_ftest`), against the C view: `F32`/`F64`'s operations,
+`cmpPred`, and the `Consumer` facts `u64ToF64_eq`,
+`toU64Seq_of_toInt?` and `Spec.cvtt_of_toInt?_some`. `simAt_flt`
+(`Proof/Emit/SimFlt.lean`) puts them in the instruction simulation, so
+`unitChecks` no longer refuses a floating instruction. Floating
+parameters, arguments and results (the ABI) are S2b's.
 
 **Instruction-selection subset (F15).** Only these, all baseline SSE2
 with legacy encodings, all modelled by Kraken at `00992c82d`, and all
@@ -2379,9 +2409,10 @@ it to be closed.
    (R1, or local ones). `classify_scalar_agrees`, which this step used
    to name, is gone since decision 50's PR C2c: `AbiMatch` uses the
    classifier itself (section 11). The split is #692's: S1 is `Mx` and
-   selection of the floating operations (section 9, "As built"); S2 is
-   emission, the floating ABI at calls, returns and parameters, and the
-   unsigned 64-bit sequences; S3 drops `funcFltFree`.
+   selection of the floating operations (section 9, "As built"); S2a is
+   emission of the floating instructions, the unsigned 64-bit sequences
+   included (section 9, "As built: emission"); S2b is the floating ABI at
+   calls, returns and parameters; S3 drops `funcFltFree`.
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).

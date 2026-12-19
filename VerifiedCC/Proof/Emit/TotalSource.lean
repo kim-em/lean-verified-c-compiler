@@ -5,7 +5,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.EmitFacts
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Ssa.Preserve
-import VerifiedCC.Proof.Select.FltCode
 
 /-!
 # Emission's premises, from the source
@@ -470,16 +469,14 @@ theorem unitChecks_intro {m : Mx.Unit} {secs : List ObjSection}
     (hdf : ∀ d ∈ m.decls, (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt)) = true)
     (hg : ∀ g ∈ m.globals, globalAlignOk g = true)
     (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true)
-    (hff : ∀ f ∈ m.funcs, (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true)
-    (hnf : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isFlt = false) :
+    (hff : ∀ f ∈ m.funcs, (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true) :
     unitChecks m secs = true := by
   have hff' := fun f hf => Bool.and_eq_true _ _ ▸ hff f hf
   have hdf' := fun d hd => Bool.and_eq_true _ _ ▸ hdf d hd
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
-  exact ⟨⟨⟨⟨⟨⟨⟨fun f hf => ⟨hp f hf, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
+  exact ⟨⟨⟨⟨⟨⟨fun f hf => ⟨hp f hf, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
     by simpa [List.all_eq_true] using hd⟩, ha⟩, fun d hd => ⟨hdc d hd, by
       have := hdf' d hd; simp only [List.all_eq_true] at this; exact this⟩⟩, hg⟩, hc⟩, fun f hf => by
-      have := hff' f hf; simp only [List.all_eq_true] at this; exact this⟩,
-    fun f hf lb hlb i hi => by simpa using hnf f hf lb hlb i hi⟩
+      have := hff' f hf; simp only [List.all_eq_true] at this; exact this⟩
 
 end VerifiedCC.Proof.Emit

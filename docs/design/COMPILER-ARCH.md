@@ -531,10 +531,9 @@ the target of its simulation).
   check the pipeline runs before selection (`checkLinearised`, through
   `ShapeExtra.check` and `FuncExtra.check`; `FuncExtra.fltFree` is its
   proof field). That check rejects more than the refused signatures:
-  every floating operation (a table signature with a baseline rule;
-  emission refuses the floating `Mx` instructions those rules produce,
-  though a floating constant alone selects to an immediate, which it
-  takes), and a call returning an integer
+  every floating operation (a table signature with a baseline rule,
+  whose floating `Mx` instructions emission takes; S3 of #692 lifts
+  this), and a call returning an integer
   with a floating parameter, which has a fixed signature, so the
   refused list does not enumerate every floating rejection.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
@@ -554,9 +553,9 @@ the target of its simulation).
   checks signature completeness and coverage. The floating operations
   have baseline rules over `Mx`'s floating instructions (`fbin`,
   `fneg`, `fcvt`, `itof`, `ftoi`, `fsetcc`, `ftest`; docs/design/FLOATS.md
-  section 9), which emission does not take yet (`Emit.unitChecks`); a
-  floating constant is the exception, an immediate of its bits with no
-  instruction.
+  section 9), which emission takes (`SCtx.instr`, proved in
+  `Proof/Emit/SeqFlt.lean`); a floating constant is the exception, an
+  immediate of its bits with no instruction.
   Calls returning a floating value and floating returns have refused
   signatures (`Rules.Sigs.refused`), which selection does not lower.
   The pipeline refuses all of them before selection
