@@ -1,7 +1,7 @@
 # Target semantics
 
 Status: **draft from the milestone-2 spike; waits for human review.**
-The definitions described here are in `VerifiedCCSpec/Target/X64/Lift.lean`,
+The definitions described here are in `VerifiedCCSpec/Target/Lift.lean`,
 `VerifiedCCSpec/Target/X64/Machine.lean`, (milestone 3, *Linked programs* below)
 `VerifiedCCSpec/Target/X64/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`, and
 (milestone 3, *The open semantics, labelled by machine events* below)
@@ -54,7 +54,7 @@ never runs these operations. The change matters for what the target
 semantics says about any code that does run them, and it will matter for
 lean-cc's own code once the floating-point slice lands.
 
-## Lifting Kraken's effects (`Target/X64/Lift.lean`)
+## Lifting Kraken's effects (`Target/Lift.lean`)
 
 `Executable.step` returns an effect tree. `Target.Out P e o` is the
 relation "tree `e` can end in outcome `o` under permissions `P`":
