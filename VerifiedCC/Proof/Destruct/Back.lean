@@ -145,8 +145,8 @@ theorem retVal_agree {f : Func} {v : Option (Bits × VReg)} {l : IR.Label} {b : 
     have := hpos.tuses hr r (by simp [Mx.Term.uses])
     simp [this]
 
-theorem plus_one {s s1 : State} {l : Option C.Event} (h : Step P FL s l s1) : Plus (Mx.lts P FL) s l.toList s1 := by
-  simpa using Plus.step (L := Mx.lts P FL) h (Star.refl s1)
+theorem plus_one {s s1 : State} {l : Option C.Event} (h : Step P FL (.below FL) s l s1) : Plus (Mx.lts P FL (.below FL)) s l.toList s1 := by
+  simpa using Plus.step (L := Mx.lts P FL (.below FL)) h (Star.refl s1)
 
 /-! ### Instructions -/
 
@@ -159,8 +159,8 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     {stk' stk : List Frame} {m : FMem} (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok)
     (hrg : Agree a.fn a'.regs a.regs) (hpos : Pos a.fn (i :: r) term l b) (hstk : StkRel stk' stk)
     {lb : Option C.Event} {t1 : State}
-    (ht : Step (P.map Destruct.unit) FL (.run a' (i :: (dropSelf r ++ tailF a.fn term)) (dT a.fn l term) stk' m) lb t1) :
-    ∃ n s1, Step P FL (.run a (i :: r) term stk m) lb s1 ∧ SR FL n t1 s1 := by
+    (ht : Step (P.map Destruct.unit) FL (.below FL) (.run a' (i :: (dropSelf r ++ tailF a.fn term)) (dT a.fn l term) stk' m) lb t1) :
+    ∃ n s1, Step P FL (.below FL) (.run a (i :: r) term stk m) lb s1 ∧ SR FL n t1 s1 := by
   cases ht with
   | @exec _ _ _ _ _ _ ρ' m' h =>
     rw [exec_unit, hs.reserved, stkReserved_rel hstk] at h
@@ -260,8 +260,8 @@ theorem br_edge {a' a : Act} {w : Bits} {c : Cond} {x : VReg} {y : Opnd} {e₁ e
     (ht : takeEdge a' (if (emF a.fn (brEdge j e₁ e₂)).isEmpty then ⟨(brEdge j e₁ e₂).target, []⟩
       else ⟨splitLabel (splitBase a.fn) l j, []⟩) = some (ρ', b')) :
     ∃ n s1, SR FL n (.run { a' with regs := ρ' } b'.body b'.term stk' m) s1 ∧
-      (Plus (Mx.lts P FL) (.run a [] (.br w c x y e₁ e₂) stk m) [] s1 ∨
-        (Star (Mx.lts P FL) (.run a [] (.br w c x y e₁ e₂) stk m) [] s1 ∧ n < idx a.fn (.br w c x y e₁ e₂))) := by
+      (Plus (Mx.lts P FL (.below FL)) (.run a [] (.br w c x y e₁ e₂) stk m) [] s1 ∨
+        (Star (Mx.lts P FL (.below FL)) (.run a [] (.br w c x y e₁ e₂) stk m) [] s1 ∧ n < idx a.fn (.br w c x y e₁ e₂))) := by
   split at ht
   · rename_i hE
     have hseq : seqF a.fn (brEdge j e₁ e₂) = [] := by
@@ -300,9 +300,9 @@ theorem readOp_agree {f : Func} {a' a : Act} (hs : Same a' a) (hrg : Agree f a'.
 theorem back_term {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {stk' stk : List Frame} {m : FMem}
     (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok) (hrg : Agree a.fn a'.regs a.regs)
     (hpos : Pos a.fn [] term l b) (hstk : StkRel stk' stk) {lb : Option C.Event} {t1 : State}
-    (ht : Step (P.map Destruct.unit) FL (.run a' (tailF a.fn term) (dT a.fn l term) stk' m) lb t1) :
-    ∃ n s1, SR FL n t1 s1 ∧ (Plus (Mx.lts P FL) (.run a [] term stk m) lb.toList s1 ∨
-      (Star (Mx.lts P FL) (.run a [] term stk m) lb.toList s1 ∧ n < idx a.fn term)) := by
+    (ht : Step (P.map Destruct.unit) FL (.below FL) (.run a' (tailF a.fn term) (dT a.fn l term) stk' m) lb t1) :
+    ∃ n s1, SR FL n t1 s1 ∧ (Plus (Mx.lts P FL (.below FL)) (.run a [] term stk m) lb.toList s1 ∨
+      (Star (Mx.lts P FL (.below FL)) (.run a [] term stk m) lb.toList s1 ∧ n < idx a.fn term)) := by
   cases term with
   | jmp e =>
     rw [tailF_jmp, dT_jmp, ← List.drop_zero (l := emF a.fn e)] at ht
@@ -363,8 +363,8 @@ variable (hP : ∀ m ∈ P, m.Ok)
 include hP
 
 theorem back_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat.Heap} (hstk : StkRel stk' stk)
-    {lb : Option C.Event} {t1 : State} (ht : Step (P.map Destruct.unit) FL (.wait stk' m sp h) lb t1) :
-    ∃ n s1, Step P FL (.wait stk m sp h) lb s1 ∧ SR FL n t1 s1 := by
+    {lb : Option C.Event} {t1 : State} (ht : Step (P.map Destruct.unit) FL (.below FL) (.wait stk' m sp h) lb t1) :
+    ∃ n s1, Step P FL (.below FL) (.wait stk m sp h) lb s1 ∧ SR FL n t1 s1 := by
   cases ht with
   | extRet h1 h2 h3 =>
     rw [envResp_rel FL P hstk] at h2
@@ -414,9 +414,9 @@ theorem back_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat
 theorem step_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label} {b : Block} {stk' stk : List Frame}
     {m : FMem} (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok) (hrg : Agree a.fn a'.regs a.regs)
     (hpos : Pos a.fn code term l b) (hstk : StkRel stk' stk) {lb : Option C.Event} {t1 : State}
-    (ht : Step (P.map Destruct.unit) FL (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) lb t1) :
-    ∃ i' s1, SR FL i' t1 s1 ∧ (Plus (Mx.lts P FL) (.run a code term stk m) lb.toList s1 ∨
-      (Star (Mx.lts P FL) (.run a code term stk m) lb.toList s1 ∧ i' < idx a.fn term)) := by
+    (ht : Step (P.map Destruct.unit) FL (.below FL) (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) lb t1) :
+    ∃ i' s1, SR FL i' t1 s1 ∧ (Plus (Mx.lts P FL (.below FL)) (.run a code term stk m) lb.toList s1 ∨
+      (Star (Mx.lts P FL (.below FL)) (.run a code term stk m) lb.toList s1 ∧ i' < idx a.fn term)) := by
   obtain ⟨sl, rest, rfl, hsl, hd, hrest⟩ := split_self code
   have hstar := star_selfs P FL (a := a) (term := term) (stk := stk) (m := m) (rest := rest) hsl
   have hpos' := hpos.drop
@@ -436,8 +436,8 @@ theorem step_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Labe
 units: by at least one step with the same label, or by none with a
 smaller index. -/
 theorem step_back {i : Nat} {t s t1 : State} {lb : Option C.Event} (hr : SR FL i t s)
-    (ht : Step (P.map Destruct.unit) FL t lb t1) :
-    ∃ i' s1, SR FL i' t1 s1 ∧ (Plus (Mx.lts P FL) s lb.toList s1 ∨ (Star (Mx.lts P FL) s lb.toList s1 ∧ i' < i)) := by
+    (ht : Step (P.map Destruct.unit) FL (.below FL) t lb t1) :
+    ∃ i' s1, SR FL i' t1 s1 ∧ (Plus (Mx.lts P FL (.below FL)) s lb.toList s1 ∨ (Star (Mx.lts P FL (.below FL)) s lb.toList s1 ∧ i' < i)) := by
   cases hr with
   | run hrun hstk =>
     cases hrun with

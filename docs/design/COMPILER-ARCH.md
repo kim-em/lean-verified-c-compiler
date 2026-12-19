@@ -572,6 +572,13 @@ the target of its simulation).
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
+  The stack the environment may use while it has control is a parameter,
+  `Mx.EnvStack`: the bytes it may change unlisted and where it may call
+  in. Every refinement of the compiler chain (selection, allocation,
+  destruction, emission) instantiates it with `Mx.EnvStack.below FL`, the free
+  stack below the wait state's bound, as the flat semantics has it; the
+  schematic `Mx.lts ms FL` in this document means that instance (#645
+  plans another for the library profile).
 * **Relation.** Same memory, same stack and frames; each virtual
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`

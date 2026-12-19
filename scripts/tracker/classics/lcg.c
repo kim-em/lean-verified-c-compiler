@@ -5,10 +5,10 @@
  * generator (C17 7.22.2.2p5), its state kept in a block-scope static
  * (software tracker, docs/TRACKER.md).
  *
- * The names demo: its only construct outside lean-cc's intake is an
- * object with static storage declared in a block (C17 6.2.4p3), whose
- * symbol the slice does not take, so it needs no other unblocker. It
- * prints with putchar.
+ * It was the names demo: its one construct that was outside lean-cc's
+ * intake is an object with static storage declared in a block (C17
+ * 6.2.4p3), whose symbol the slice takes since block-scope statics
+ * (Names.blockStatic), so it compiles. It prints with putchar.
  */
 #include <stdio.h>
 

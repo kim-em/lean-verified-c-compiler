@@ -227,12 +227,13 @@ issues = []
 
 [[unblocker]]
 id = "names"
-title = "Symbol names the slice does not take (block-scope statics, reserved names)"
+title = "Symbol names the slice does not take (reserved names, dotted asm labels, generated file-scope compound-literal symbols, a block-scope static named str)"
 order = 30
 plan = "the-compiler"
 milestone = "4 (language slices)"
 prs = []
 issues = []
+note = "block-scope statics are in since #711 (name.N, labelled tag.name.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
 
 [[unblocker]]
 id = "driver"

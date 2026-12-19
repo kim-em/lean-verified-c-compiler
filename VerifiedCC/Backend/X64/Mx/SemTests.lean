@@ -235,9 +235,9 @@ theorem lea_slot : regAfter (regs2 0 0) (.lea (r 1) { base := .slot 0, disp := 2
 
 /-! ### The boundary -/
 
-def L := lts [U] FL
+def L := lts [U] FL (.below FL)
 
-theorem scr {Pv : Nat → Prop} {lo sp : Nat} {m : FMem} : Flat.Scribble Pv lo sp m m :=
+theorem scr {Pv F : Nat → Prop} {m : FMem} : Flat.Scribble Pv F m m :=
   fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩
 
 /-- The registers of `inc` after the call in with argument 5. -/
@@ -292,7 +292,7 @@ theorem callIn_unknown_impossible :
   cases h with
   | envBad hw =>
     have hk : (⟨none, "k"⟩, 8) ∈ symsOf [U] := by simp [symsOf, U, kG, Cfg.symOfRef]
-    have hm : ∀ m₁, Flat.Scribble (FL.Private (symsOf [U]) []) FL.stackLo FL.top mem0 m₁ → m₁ 0x2000 = some 0x10 :=
+    have hm : ∀ m₁, Flat.Scribble (FL.Private (symsOf [U]) []) (Flat.below FL.stackLo FL.top) mem0 m₁ → m₁ 0x2000 = some 0x10 :=
       fun m₁ he => ((he 0x2000).2 (by simp [FL]) (fun hp => hp.2.2.1 ⟨_, 8, 0x2000, hk, by simp [FL], by omega,
         by omega⟩)).trans (by simp [mem0])
     obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
@@ -382,7 +382,7 @@ theorem callIn_object_addr_envBad : L.step (init FL mem0) (some (.callIn 0x2000 
 
 /-- ... and has no accepted effect. -/
 theorem env_write_retaddr_not_ok (m m' : FMem) :
-    ¬ EnvResp [U] FL [.pending (act0 (regs2 0 0)) none [] (.ret none)] 0x3E8 m [] [.write 0x3F8 0] m' := by
+    ¬ EnvResp [U] FL (.below FL) [.pending (act0 (regs2 0 0)) none [] (.ret none)] 0x3E8 m [] [.write 0x3F8 0] m' := by
   rintro ⟨_, _, _, h, _⟩
   cases h with
   | write hr _ _ _ => exact hr (by decide)
@@ -397,7 +397,7 @@ theorem inc_not_private (h : Flat.Heap) : ¬ FL.Private (symsOf [U]) h 0x1000 :=
 the address of `inc`) is impossible (the environment maps memory before
 using it): it is neither accepted ... -/
 theorem env_alloc_unmapped_not_ok (m' : FMem) :
-    ¬ EnvResp [U] FL [] 0x400 mem0 [] [.alloc 0x1000 1] m' := by
+    ¬ EnvResp [U] FL (.below FL) [] 0x400 mem0 [] [.alloc 0x1000 1] m' := by
   rintro ⟨mh, _, hm, h, _⟩
   cases h with
   | alloc ha _ =>
@@ -409,7 +409,7 @@ theorem env_alloc_unmapped_not_ok (m' : FMem) :
 /-- ... but over mapped memory it is (`Mx` does not protect the units'
 memory from allocation: the flat semantics' violation is refinement's
 freedom). -/
-theorem env_alloc_mapped_ok : EnvResp [U] FL [] 0x400 mem0 [] [.alloc 0x2000 8] mem0 :=
+theorem env_alloc_mapped_ok : EnvResp [U] FL (.below FL) [] 0x400 mem0 [] [.alloc 0x2000 8] mem0 :=
   ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩
 
 /-- `mem0` with `[0x3000, 0x3010)` mapped (an allocation of the
@@ -419,7 +419,7 @@ def memH' : FMem := fun x => if x = 0x3000 then some 1 else memH x
 
 /-- The bytes of a live allocation of the environment are not private to
 it: it changes them only by its listed writes. -/
-theorem env_scribble_alloc_kept : ¬ EnvResp [U] FL [] 0x400 memH [(0x3000, 0x3010)] [] memH' := by
+theorem env_scribble_alloc_kept : ¬ EnvResp [U] FL (.below FL) [] 0x400 memH [(0x3000, 0x3010)] [] memH' := by
   rintro ⟨m₁, m₂, h1, hops, h2⟩
   cases hops
   have hnp : ¬ FL.Private (symsOf [U]) [(0x3000, 0x3010)] 0x3000 :=
@@ -455,7 +455,7 @@ def snap350 : C.Snapshot := fun x => if x = 0x350 then some 9 else mem0 x
 /-- `mem0` with another byte of the global `k`. -/
 def snapK : C.Snapshot := fun x => if x = 0x2000 then some 9 else mem0 x
 
-theorem snapAt_350 : SnapAt FL [] 0x400 mem0 snap350 := by
+theorem snapAt_350 : SnapAt (.below FL) [] 0x400 [] mem0 snap350 := by
   intro x _ hfs
   by_cases hx : x = 0x350
   · subst hx; exact absurd ⟨by decide, by decide⟩ hfs
@@ -574,8 +574,8 @@ theorem declFits_variadic_two :
 /-- The terminator `trap` steps to `trapped`, the LTS's trap, which is not
 final. -/
 theorem mx_trap {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {stk : List Frame} {m : FMem} :
-    (Mx.lts P FL).step (.run a [] .trap stk m) none .trapped ∧ (Mx.lts P FL).trap .trapped ∧
-      ¬ (Mx.lts P FL).final .trapped :=
+    (Mx.lts P FL (.below FL)).step (.run a [] .trap stk m) none .trapped ∧ (Mx.lts P FL (.below FL)).trap .trapped ∧
+      ¬ (Mx.lts P FL (.below FL)).final .trapped :=
   ⟨.trap, trivial, fun h => h⟩
 
 
@@ -583,27 +583,27 @@ theorem mx_trap {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {stk : List Frame
 
 /-- A disagreement exactly at `sp`, outside the reserved bytes, is no
 snapshot: the free stack is `[stackLo, sp)`. -/
-theorem snapAt_rejects_sp (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (s : C.Snapshot)
-    (hr : stkReserved stk sp = false) (hne : s sp ≠ m sp) : ¬ SnapAt FL stk sp m s :=
-  fun h => hne (h sp hr (by omega))
+theorem snapAt_rejects_sp (FL : FlatLayout) (stk : List Frame) (sp : Nat) (h : Flat.Heap) (m : FMem) (s : C.Snapshot)
+    (hr : stkReserved stk sp = false) (hne : s sp ≠ m sp) : ¬ SnapAt (.below FL) stk sp h m s :=
+  fun hs => hne (hs sp hr (by simp))
 
 /-- Nor is one at a byte below the stack's low end (not free stack,
 though below `sp`). -/
-theorem snapAt_rejects_below_lo (FL : FlatLayout) (stk : List Frame) (sp x : Nat) (m : FMem) (s : C.Snapshot)
-    (hx : x < FL.stackLo) (hr : stkReserved stk x = false) (hne : s x ≠ m x) : ¬ SnapAt FL stk sp m s :=
-  fun h => hne (h x hr (by omega))
+theorem snapAt_rejects_below_lo (FL : FlatLayout) (stk : List Frame) (sp x : Nat) (h : Flat.Heap) (m : FMem) (s : C.Snapshot)
+    (hx : x < FL.stackLo) (hr : stkReserved stk x = false) (hne : s x ≠ m x) : ¬ SnapAt (.below FL) stk sp h m s :=
+  fun hs => hne (hs x hr (by simp; omega))
 
 /-- A disagreement just below `sp`, in the free stack, is allowed. -/
-theorem snapAt_free_any (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (v : Option (BitVec 8))
-    (hlo : FL.stackLo < sp) : SnapAt FL stk sp m (fun y => if y = sp - 1 then v else m y) := by
+theorem snapAt_free_any (FL : FlatLayout) (stk : List Frame) (sp : Nat) (h : Flat.Heap) (m : FMem) (v : Option (BitVec 8))
+    (hlo : FL.stackLo < sp) : SnapAt (.below FL) stk sp h m (fun y => if y = sp - 1 then v else m y) := by
   intro x _ hfs
   by_cases hx : x = sp - 1
-  · exact absurd ⟨by omega, by omega⟩ hfs
+  · exact absurd (show FL.stackLo ≤ x ∧ x < sp by omega) hfs
   · simp [hx]
 
 /-- So is one at a reserved byte of a suspended frame. -/
-theorem snapAt_reserved_any (FL : FlatLayout) (stk : List Frame) (sp x₀ : Nat) (m : FMem) (v : Option (BitVec 8))
-    (hx : stkReserved stk x₀ = true) : SnapAt FL stk sp m (fun y => if y = x₀ then v else m y) := by
+theorem snapAt_reserved_any (FL : FlatLayout) (stk : List Frame) (sp x₀ : Nat) (h : Flat.Heap) (m : FMem) (v : Option (BitVec 8))
+    (hx : stkReserved stk x₀ = true) : SnapAt (.below FL) stk sp h m (fun y => if y = x₀ then v else m y) := by
   intro x hr _
   by_cases h : x = x₀
   · subst h; rw [hx] at hr; cases hr
