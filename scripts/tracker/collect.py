@@ -1360,7 +1360,7 @@ def _collect(argv):
     # hashed is the one bench/fetch.sh verifies against.
     if os.environ.get("BENCH_MANIFEST") == "":
         del os.environ["BENCH_MANIFEST"]
-    elif "BENCH_MANIFEST" in os.environ:
+    elif os.path.exists(os.environ.get("BENCH_MANIFEST", "")):  # (a path the kernel refuses stays refused)
         os.environ["BENCH_MANIFEST"] = os.path.realpath(os.environ["BENCH_MANIFEST"])
     git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
     commit = git.stdout.strip() if git.returncode == 0 else None

@@ -1136,8 +1136,9 @@ def host_measured_html(p, results, ctx):
                    f"build's matching its standard output and exit status), on {where}.</li>")
     else:
         out.append("<li>Timed: the whole process, from its launch to its exit (wall clock, around Python's "
-                   "<code>subprocess.run</code>, with its standard output and error read through pipes). gcc -O1's first run, "
-                   "which must exit 0, is the reference; every other build's first run must match its standard "
+                   "<code>subprocess.run</code>, with its standard output and error read through pipes). gcc -O1's first run "
+                   "is the reference if it exits 0 and every timed gcc -O1 run matches it (otherwise there is "
+                   "none, and no other build is compared); every other build's first run must match its standard "
                    "output and exit status. Each first run is the warm-up, then "
                    + (f"up to {esc(n)} timed runs" if isinstance(n, int) else "the timed runs")
                    + " follow if that run passed, each matching the first again; timing stops at the first that "
@@ -1479,7 +1480,7 @@ def runtimes_html(results, repo, ctx):
                + ": the program is built as its row of " + programs_file_html(ctx)
                + " gives it (every unit with <code>-std=gnu17</code> at the level and the row's defines), run "
                "with the row's arguments and standard input, once to check its output and exit status against "
-               "gcc <code>-O1</code>'s, then "
+               "gcc <code>-O1</code>'s (the reference, if that run exits 0 and its timed runs all match it), then "
                + (f"up to {esc(results.get('run_reps'))} times" if isinstance(results.get("run_reps"), int) else "a number of times")
                + ", each checked again (timing stops at the first that fails, and no time is shown), by " + source_html({"repo": "scripts/tracker/collect.py"}, ctx) + ".</p>")
     out.append("<p><strong>Runtime</strong> (the benchmark protocol, " + source_html({"repo": "docs/BENCHMARKS.md"}, ctx)

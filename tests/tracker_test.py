@@ -2401,6 +2401,10 @@ try:
           and not rt_bad_links_(rt_section_(rt_idx_, "runtimes"))
           and all(f"/tree/{rt_commit_}/bench/{d_}\"" in rt_idx_ for d_ in ("embench", "lua"))
           and f"/blob/{rt_commit_}/docs/BENCHMARKS.md\"" in rt_idx_)
+    # Codex round 16: gcc -O1 is a reference only if its timed runs agree.
+    check("generate: the index says gcc -O1's run is the reference only if it exits 0 and its timed runs match it",
+          gen.esc("(the reference, if that run exits 0 and its timed runs all match it)")
+          in rt_section_(rt_idx_, "runtimes"))
     # Each program page: its sources, defines, arguments, inputs and driver.
     fibw_ = next(w_ for w_ in br.WORKLOADS if w_["name"] == "fib")
     sha_sec_ = rt_section_(rt_pages_["bcon-sha256"], "host-measured")
@@ -4156,7 +4160,8 @@ try:
     check("collect: records --run-reps and a --programs file outside the repository (null), which the page names "
           "as not linked",
           uej_["run_reps"] == 2 and uej_["programs_file"] is None
-          and "up to 2 timed runs follow" in uep_ and "timing stops at the first that does not" in uep_
+          and "up to 2 timed runs follow" in uep_
+          and "is the reference if it exits 0 and every timed gcc -O1 run matches it (otherwise there is none" in uep_ and "timing stops at the first that does not" in uep_
           and "the median of all 2" in uep_ and "a programs file outside this repository" in uep_
           and "programs.toml" not in rt_section_(uep_, "host-measured"))
     # The driver quotes the whole argument, spaces and all: still a refusal.
