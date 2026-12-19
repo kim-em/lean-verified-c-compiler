@@ -120,6 +120,7 @@ for t in git python3 timeout flock setsid sha256sum; do
 done
 mkdir -p "$state/runs" "$bin" || exit 2
 bin=$(readlink -e "$bin") && [ -n "$bin" ] || exit 2  # compared with readlink -f paths below
+: >> "$bin/.lock" || exit 2  # (the lock file of Snapshots, below)
 # Snapshots: a run works from a copy of this script and its helper of its
 # own, in a fresh directory $state/.self.PID.XXXXXX (PID: the process that
 # removes it at its exit), and never from a version directory in $bin: that
@@ -141,15 +142,15 @@ bin=$(readlink -e "$bin") && [ -n "$bin" ] || exit 2  # compared with readlink -
 # snapshot DIR: copy the pair into DIR (see above).
 snapshot() {
   local src srch
-  { flock -s -w 600 8 || return 1
+  { flock -s -w 600 3 || return 1
     src=$self; srch=$helper
     if [ ! -f "$src" ] || [ ! -f "$srch" ]; then src=$(readlink -f "$0"); srch=$(dirname "$src")/daily_main.py; fi
     cp -- "$src" "$1/daily-main.sh" && cp -- "$srch" "$1/daily_main.py" && chmod +x "$1/daily-main.sh" || return 1
     [ "$src" = "$self" ] || echo "daily-main: $self went before it was copied; running $src (what $0 names now)"
-  } 8> "$bin/.lock"
+  } 3< "$bin/.lock"
 }
 # insnap: whether this script runs from a snapshot in this state.
-insnap() { case "$self" in "$state"/.self.*/daily-main.sh) [ "$(dirname "$(dirname "$self")")" = "$state" ] ;; *) false ;; esac; }
+insnap() { [[ "$self" == "$state"/.self.*/daily-main.sh ]] && [ "$(dirname "$(dirname "$self")")" = "$state" ]; }
 # own_snapshot: copy this script and its helper into a fresh snapshot,
 # made the running version (copy=its directory, which the caller's EXIT
 # trap removes).
@@ -368,13 +369,13 @@ elif [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/d
       # snapshot). A version that cannot be removed is reported, after
       # the switch.
       tgt=$cand; stage=$bin/.stage.$$; left=
-      if { flock -x -w 600 8 \
+      if { flock -x -w 600 3 \
              && if cmp -s "$ccopy/daily-main.sh" "$cand/daily-main.sh" && cmp -s "$ccopy/daily_main.py" "$cand/daily_main.py"; then :
                 else { [ ! -e "$cand" ] || tgt=$cand.$$; } && rm -rf "$stage" "$tgt" && mkdir "$stage" \
                        && cp "$ccopy/daily-main.sh" "$ccopy/daily_main.py" "$stage/" && chmod +x "$stage/daily-main.sh" "$stage/daily_main.py" \
                        && mv -T "$stage" "$tgt"; fi \
              && ln -sfn "$(basename "$tgt")/daily-main.sh" "$bin/daily-main.sh.new.$$" && mv -fT "$bin/daily-main.sh.new.$$" "$bin/daily-main.sh" \
-             && { for d in "$bin"/v-*; do [ "$d" = "$tgt" ] || rm -rf "$d" || left="$left $d"; done; :; }; } 8> "$bin/.lock"; then
+             && { for d in "$bin"/v-*; do [ "$d" = "$tgt" ] || rm -rf "$d" || left="$left $d"; done; :; }; } 3< "$bin/.lock"; then
         [ -z "$left" ] || echo "daily-main: installed $(basename "$tgt"), but could not remove:$left" >&2
       else rm -rf "$stage" "$bin/daily-main.sh.new.$$"; echo "daily-main: could not install main's version" >&2; exit 2; fi
       exit "$crc"
