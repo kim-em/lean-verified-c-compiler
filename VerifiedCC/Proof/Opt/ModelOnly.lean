@@ -11,8 +11,10 @@ docs/design/OPT.md, sections 2.1 and 3.3. `Opt.Refines MO` lets a pass
 use the source's undefined behaviour as an escape only through a step
 from a state that `MO` does not mark (`Proof/Opt/Refines.lean`). The
 contract's marking, `ModelOnly gs`, is the complement of an **exact,
-positive list of genuine failures** (`Genuine`): every failing
-transition of `Cfg.lts` not in the list counts as model-only. Passes may
+positive list of genuine failures** (`Genuine`): every step of
+`Cfg.lts` into undefined behaviour from a state not in the list counts
+as model-only (an environment violation is not undefined behaviour, so
+never model-only and never against `NoModelOnly`). Passes may
 assume the absence of undefined behaviour only through this list. The
 list errs on the side of caution: a failure the model has where the
 admitted source profile defines the behaviour must never be in it, and
@@ -51,14 +53,17 @@ computation type, its operands converted first. Lowering also
 synthesizes signed 64-bit operators of its own (the negated offset of
 `p - i`, the counters of a zero-initialisation); their listed cases
 would need a displacement or count of `2 ^ 63`, beyond every object's
-bound, so no source execution reaches them. A hand-built `Cfg`
+bound, so a defined source execution never requires them (a source
+execution that reaches one has already made its C pointer subtraction
+undefined, 6.5.6p8). A hand-built `Cfg`
 expression at a narrower type (a `.b8` shift of 1 by 8) is genuine by
 this list though no C expression lowers to it: the list classifies
 `Cfg` transitions, and that one is undefined in the IR as written.
 An operator nested inside an operand
-counts too: every subexpression of a `Cfg` expression is evaluated (it
-has no short-circuit form), as C evaluates every operand of these
-operators.
+counts too: a `Cfg` expression has no short-circuit form, and evaluates
+only if every operand does, as C evaluates every operand of these
+operators (`Expr.eval` may stop at the first failing operand, and either
+operand's listed case makes the node genuine).
 
 **Left out, so model-only**, each deliberately:
 

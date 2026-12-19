@@ -326,8 +326,9 @@ through the whole schedule under the premise, and concludes
 `Sem.Refines` without it. `Main/Compose.lean` (from PR 1b-ii) consumes
 that unconditional `Sem.Refines` conjunct, never the `Opt.Refines` one,
 whose premise the main theorems do not take (with the conservative
-`ModelOnly`, any reachable failure outside its genuine list, a load out
-of bounds say, already falsifies it). The
+`ModelOnly`, any reachable step into undefined behaviour from a state
+outside its genuine list, a load out of bounds say, already falsifies
+it; an environment violation does not). The
 validated route's generic lifting concludes the same relations.
 
 *As implemented (PR 1b-i, 2026-12-19).* The code and the contract are
@@ -412,7 +413,9 @@ computation type after the promotions): signed
 overflow of `+`, `-`, `*`, unary `-` and of `INT_MIN / -1` (C17 6.5p5),
 `/` or `%` by zero (6.5.5p5), and a shift count out of range (6.5.7p3),
 each undefined in C99, C11 and C17 alike, so judged without the
-edition. Every other failure is model-only, deliberately: signed
+edition. Every other step into undefined behaviour is model-only
+(environment violations are not undefined behaviour, and never
+falsify the premise), deliberately: signed
 `INT_MIN % -1` (no clause in C99's 6.5.5p6), `ftoi` out of range
 (undefined in the shipped profile, docs/PROFILE.md, and left out only as
 a conservative choice of the list), every failure an indeterminate
@@ -855,9 +858,13 @@ output's function for each input function, the corresponding code
 points, and the temporaries that must agree at a source point), and
 relates suspended frames by requiring their activations related again
 for every value installed in the two destinations; its lemmas are the
-agreement of final, failing and trapped states, the stack checks of the
-environment's steps, and reflexivity under the identity correspondence.
-`TEq` keeps memory equal. In `Cfg` a contract sees memory only as the
+agreement of `final`, `ub`, `envBad` and `trap` (progress is left to the
+simulation proof), the stack checks of the environment's steps, and
+reflexivity under the identity correspondence.
+`TEq` keeps memory equal. A pending call's return is a step only if its
+operations are permitted (`Mem.EnvOps`) and its result converts in the
+resulting memory (`OfAbiRet`), so a relation that lets memory differ
+must match both. In `Cfg` a contract sees memory only as the
 top-level caller's, on an empty stack, at the shared view
 (`Cfg.ContractOK`, `Mem.sharedView`); with a call pending `Cfg` checks
 no library contract. The library's clauses (`C.ExtPreOK`,

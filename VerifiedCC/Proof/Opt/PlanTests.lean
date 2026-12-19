@@ -110,6 +110,27 @@ def plan₁ : Std.HashSet Witness := (UnitCtx.ofUnit g₁).plan
 #guard !keepsPlan plan₁ (fnWith "second" [callTo "puts"] retPuts) (fnWith "second" [callTo "puts"] (.ret none))
 #guard !keepsPlan plan₁ (fnWith "first" [callTo "puts"] (.ret none)) (fnWith "first" [nop] (.ret none))
 
+/-! ### Blocks
+
+`twoBlocks` has blocks 5 and 7, each with one instruction at position
+0; `puts` is called in block 7 only, then in block 5 too in a later
+version. The witness names block 7, and a candidate that moves the call
+to block 5 loses it. -/
+
+def twoBlocks (b5 b7 : List Inst) : Func :=
+  { name := { name := "main" }, sig := sigV, slots := [], params := [], entry := 5,
+    blocks := [(5, { params := [], body := b5, term := .jump ⟨7, []⟩ }), (7, { params := [], body := b7, term := .ret none })] }
+
+def g₄ : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [twoBlocks [nop] [callTo "puts"]] }
+
+#guard planOf g₄ == [⟨{ name := "puts" }, true, { name := "main" }, 7, 0⟩]
+#guard !keepsPlan (UnitCtx.ofUnit g₄).plan (twoBlocks [nop] [callTo "puts"]) (twoBlocks [callTo "puts"] [nop])
+#guard keepsPlan (UnitCtx.ofUnit g₄).plan (twoBlocks [nop] [callTo "puts"]) (twoBlocks [callTo "puts"] [callTo "puts"])
+
+/- With calls in both blocks, the first site in block order is block 5's. -/
+#guard planOf { g₄ with funcs := [twoBlocks [callTo "puts"] [callTo "puts"]] } ==
+    [⟨{ name := "puts" }, true, { name := "main" }, 5, 0⟩]
+
 /-! ### Objects and linkage
 
 `g₂` defines the object `data` and declares `ext`, and defines an

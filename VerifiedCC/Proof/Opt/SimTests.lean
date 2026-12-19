@@ -22,6 +22,9 @@ frames are related and agree on its return's shape. An eventful failing
 step is an escape only unmarked, and an environment violation reached
 by an event matches itself exactly, and is a genuine escape for a
 target that terminates; a target resource fault needs no source fault;
+a silently looping target has no simulation against a source with no
+step, and a reactive one matches a source with silent steps between its
+events;
 and a suspended frame's differing live temporary is related once both
 destinations receive the value.
 -/
@@ -157,6 +160,54 @@ def simEnvEscape : Opt.BSim (fun _ => True) tgtV envL where
     exact .inr (.inl (.inr ⟨true, .step (l := some ()) ⟨rfl, rfl, rfl⟩ (.refl true), rfl⟩))
 
 example : Opt.Refines (fun _ => True) tgtV false envL false := simEnvEscape.refines (i := 0) ⟨rfl, rfl⟩
+
+/-! ### Infinite executions
+
+A target that loops silently (`tgtLoop`) is related by no `Opt.BSim` to
+a source with no step (`srcStop`), every state marked: each target step
+would need the rank to fall forever. A target that emits an event at
+each step (`tgtReact`) is related to a source taking a silent step
+between its events (`srcReact`) by an `Opt.MxBSim`. -/
+
+def tgtLoop : LTS _root_.Unit _root_.Unit := { step := fun _ l _ => l = none, final := fun _ => False, ub := fun _ => False }
+def srcStop : LTS _root_.Unit _root_.Unit := { step := fun _ _ _ => False, final := fun _ => True, ub := fun _ => False }
+
+theorem no_bsim_loop (sim : Opt.BSim (fun _ => True) tgtLoop srcStop) : ∀ i, ¬ sim.R i () () := by
+  have hS : ∀ s, ¬ srcStop.envBad s := fun _ h => h
+  intro i
+  induction i using Nat.strongRecOn with
+  | _ i ih =>
+    intro h
+    rcases sim.step h (show tgtLoop.step () none () from rfl) with hb | hb | ⟨i', s', h', hp | ⟨-, hi⟩⟩
+    · exact badAfter_marked hS hb
+    · exact badAfter_marked hS hb
+    · have hno : ∀ {tr : List _root_.Unit} {s'' : _root_.Unit}, Plus srcStop () tr s'' → False := by
+        intro tr s'' hp; cases hp with | step h _ => exact h
+      exact hno hp
+    · exact ih i' hi h'
+
+def tgtReact : LTS _root_.Unit _root_.Unit := { step := fun _ l _ => l = some (), final := fun _ => False, ub := fun _ => False }
+def srcReact : LTS Bool _root_.Unit :=
+  { step := fun s l s' => (s = false ∧ l = some () ∧ s' = true) ∨ (s = true ∧ l = none ∧ s' = false),
+    final := fun _ => False, ub := fun _ => False }
+
+def simReact : Opt.MxBSim tgtReact srcReact where
+  R _ _ _ := True
+  final _ h := h.elim
+  ub _ h := h.elim
+  envBad _ h := h.elim
+  trap _ h := h.elim
+  progress _ _ _ _ := .inr (.inr (.inr ⟨some (), (), rfl⟩))
+  step {_ _ s l _} _ hs := by
+    have hl : l = some () := hs
+    subst hl
+    cases s with
+    | false => exact ⟨0, true, trivial, .inl (.step (l := some ()) (.inl ⟨rfl, rfl, rfl⟩) (.refl true))⟩
+    | true =>
+      exact ⟨0, true, trivial, .inl (.step (l := none) (.inr ⟨rfl, rfl, rfl⟩)
+        (.step (l := some ()) (.inl ⟨rfl, rfl, rfl⟩) (.refl true)))⟩
+
+example : Opt.Refines (fun _ => True) tgtReact () srcReact false := simReact.refines_all (i := 0) trivial _
 
 /-! ### A target resource fault
 

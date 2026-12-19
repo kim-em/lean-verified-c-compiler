@@ -79,12 +79,15 @@ shipped before it.
   `compileUnit` is reported beside `wall_ns` by the same rule, and does
   not decide.
   The calculator takes the tables and their runs' exit statuses:
-  `--p0 FILE STATUS` exactly once; `--pr LEVELS FILE STATUS` once for
-  each distinct pipeline of the PR build other than `-O0`'s, the
-  all-passes cap checked once for each; and `--base LEVELS FILE STATUS`
-  for the levels the pass joins, `O0` included (a baseline change, whose
-  `P_L` is `P_0`), the per-pass cap checked at each of them against the
-  PR run standing for its level. `LEVELS` is one level or a
+  `--p0 FILE STATUS` exactly once, with `--p0-levels LEVELS` for the
+  other levels whose PR pipeline is `-O0`'s; `--pr LEVELS FILE STATUS`
+  once for each distinct pipeline of the PR build other than `-O0`'s,
+  the all-passes cap checked once for each, every level from `O1` to `Og`
+  in exactly one `--pr` or in `--p0-levels`; and
+  `--base LEVELS FILE STATUS` for the levels the pass joins, `O0`
+  included (a baseline change), the per-pass cap checked at each of them
+  against the PR run standing for its level (`P_0` at `O0` and at
+  `--p0-levels`). `LEVELS` is one level or a
   comma-separated list of levels one run stands for: which levels share
   a pipeline is the caller's to say. It checks that each table's `TOTAL`
   row names one of its levels and agrees with its rows, and that no

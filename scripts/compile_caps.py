@@ -3,8 +3,8 @@
 """The compile-time cap calculator (docs/design/OPT.md, sections 3.3 and 5;
 docs/OPTIMISATIONS.md, *Compile-time caps*).
 
-python3 -I scripts/compile_caps.py --p0 FILE STATUS
-                                  --pr LEVELS FILE STATUS [--pr ...]
+python3 -I scripts/compile_caps.py --p0 FILE STATUS [--p0-levels LEVELS]
+                                  [--pr LEVELS FILE STATUS ...]
                                   --base LEVELS FILE STATUS [--base ...]
 
 Each FILE is a table that `scripts/codegen-baseline.sh --out FILE` wrote,
@@ -16,14 +16,20 @@ pipeline in that build.
 
 * `--p0` (exactly once): the PR build at `--level O0` (`P_0`: no optional
   pass or selection rule).
-* `--pr LEVELS` (at least once): the PR build, one run for each distinct
-  pipeline of the PR build other than -O0's (never O0: that is `--p0`).
-  The all-passes cap is checked once for each `--pr`.
+* `--p0-levels LEVELS` (at most once): the levels other than O0 whose PR
+  pipeline is -O0's, so that `P_0` stands for them too (no all-passes
+  check there: their figure would be 0).
+* `--pr LEVELS`: the PR build, one run for each distinct pipeline of the
+  PR build other than -O0's (never O0: that is `--p0`). The all-passes
+  cap is checked once for each `--pr`. Every level O1, O2, O3, Os and Og
+  is in exactly one `--pr` or in `--p0-levels`, so that every pipeline is
+  accounted for; with all of them in `--p0-levels` (a change to the
+  baseline only), no `--pr` is given.
 * `--base LEVELS` (at least once): the base build, for the levels whose
   pipeline the PR's pass joins, O0 included (a baseline change at -O0).
   The per-pass cap is checked at each level listed, against the PR run
-  standing for that level (`--p0` at O0), once for each distinct pair of
-  runs.
+  standing for that level (`--p0` at O0 and at `--p0-levels`), once for
+  each distinct pair of runs.
 
 Each table's `TOTAL` row must name one of the levels it is given for
 (O0 for `--p0`), and agree with its rows (their count and sums). A level
@@ -60,8 +66,8 @@ Exit status: 0 if every cap holds; 1 if one fails; 3 if none fails and
 one is inconclusive; 2 for a usage or input error (a table that is not
 `codegen-baseline.sh`'s or whose `TOTAL` row is malformed or disagrees
 with its rows, a `failed` row in a table whose run is given status 0, a level that does not match, a level given twice, `--p0`
-not given exactly once, no `--pr` or no `--base`, `--pr O0`, a `--base`
-level no `--pr` stands for).
+not given exactly once, a level other than O0 in no `--pr` and not in
+`--p0-levels` or in both, no `--base`, `--pr O0`).
 """
 import argparse
 import re
@@ -167,11 +173,17 @@ def set_figure(runs, num_plus, num_minus, den, prefix, col):
     return fig, (not reasons), reasons, len(paired)
 
 
+def fmt3(x):
+    """`x` as a percentage, rounded exactly to three decimals."""
+    q = round(x * 100000)
+    return f"{'-' if q < 0 else '+'}{abs(q) // 1000}.{abs(q) % 1000:03d} %"
+
+
 def pct(x, cap=None):
     if x is None:
         return "-"
-    shown = f"{float(x) * 100:+.3f} %"
-    if cap is not None and x != cap and shown == f"{float(cap) * 100:+.3f} %":
+    shown = fmt3(x)
+    if cap is not None and x != cap and shown == fmt3(cap):
         shown += " (above the cap)" if x > cap else " (below the cap)"
     return shown
 
@@ -228,6 +240,7 @@ def main(argv):
         stream.reconfigure(errors="backslashreplace")
     ap = argparse.ArgumentParser(prog="compile_caps.py", description="The compile-time caps (docs/OPTIMISATIONS.md).")
     ap.add_argument("--p0", nargs=2, metavar=("FILE", "STATUS"), action="append", default=[])
+    ap.add_argument("--p0-levels", metavar="LEVELS", action="append", default=[])
     ap.add_argument("--pr", nargs=3, metavar=("LEVELS", "FILE", "STATUS"), action="append", default=[])
     ap.add_argument("--base", nargs=3, metavar=("LEVELS", "FILE", "STATUS"), action="append", default=[])
     try:
@@ -240,7 +253,10 @@ def main(argv):
         if len(a.p0) != 1:
             raise InputError(f"--p0 given {len(a.p0)} times: it is needed exactly once")
         p0 = read_table(a.p0[0][0], "O0", status(a.p0[0][1]))
-        p0["levels"] = ("O0",)
+        if len(a.p0_levels) > 1:
+            raise InputError("--p0-levels given twice")
+        p0_also = parse_levels("--p0-levels", a.p0_levels[0], LEVELS) if a.p0_levels else ()
+        p0["levels"] = ("O0",) + p0_also
         runs = {}
         for kind, given, allowed in (("--pr", a.pr, LEVELS), ("--base", a.base, BASE_LEVELS)):
             runs[kind] = []
@@ -255,12 +271,18 @@ def main(argv):
                 r["levels"] = lvs
                 runs[kind].append(r)
         pr, base = runs["--pr"], runs["--base"]
-        if not pr:
-            raise InputError("no --pr run: nothing to check")
+        pr_levels = {lv for r in pr for lv in r["levels"]}
+        both = sorted(pr_levels & set(p0_also), key=LEVELS.index)
+        if both:
+            raise InputError(f"{','.join(both)}: in a --pr and in --p0-levels")
+        missing = [lv for lv in LEVELS if lv not in pr_levels and lv not in p0_also]
+        if missing:
+            raise InputError(f"{','.join(missing)}: in no --pr and not in --p0-levels (every pipeline is to be accounted for)")
         if not base:
             raise InputError("no --base run: the per-pass cap needs one, at each level the pass joins")
         pr_at = {lv: r for r in pr for lv in r["levels"]}
-        pr_at["O0"] = p0
+        for lv in p0["levels"]:
+            pr_at[lv] = p0
         # The per-pass checks: one for each distinct pair of runs.
         pairs = []
         for b in base:

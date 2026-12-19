@@ -9,7 +9,8 @@ import VerifiedCC.Proof.Opt.ModelOnly
 
 `Proof/Opt/ModelOnly.lean`. Each case of the genuine list is genuine (its
 C17 clause beside it), and the cases it leaves out are not: the same
-operator on an indeterminate or partly indeterminate operand, a signed
+operator on an indeterminate, partly indeterminate or out-of-range
+operand, a signed
 left shift of a negative value or into the sign bit by an in-range
 count, signed
 `INT_MIN % -1`, and a floating-to-integer conversion of a NaN. On a
@@ -102,6 +103,18 @@ theorem neg_shl_not : ¬ ExprUB X ρ (.shift .shl (i32 (-1)) (i32 1)) := by
   | shiftL ha => cases ha
   | shiftR hb => cases hb
 
+/-- An operand outside its type's range (a hand-built `.cint` temporary
+holding 2147483648) is no witness: `x / 0` on it is not genuine. -/
+theorem out_of_range_not (h : ρ ⟨_, tx⟩ = .int 2147483648) : ¬ ExprUB X ρ (.bin .div (.temp tx) (i32 0)) := by
+  intro hu
+  cases hu with
+  | bin ha _ hx =>
+    simp only [Expr.eval, h, Option.some.injEq, C.Val.int.injEq] at ha
+    subst ha
+    exact absurd hx (by decide)
+  | binL ha => cases ha
+  | binR hb => cases hb
+
 /-- A signed left shift into the sign bit by an in-range count,
 `1 << 31`: undefined in C17 (6.5.7p4), defined by GCC (c17-137), so not
 listed. -/
@@ -159,6 +172,8 @@ example (E : C.EnvSpec) (log : List C.Event) :
 range. -/
 example : Genuine gs (.run [.op (.set tx (.bin .add (i32 2147483647) (i32 1)))] .trap a stk m) :=
   ⟨_, List.mem_singleton_self _, .bin rfl rfl (by decide) (by decide) (.add (by decide))⟩
+example : Genuine gs (.run [.op (.set tx (.bin .sub (i32 (-2147483648)) (i32 1)))] .trap a stk m) :=
+  ⟨_, List.mem_singleton_self _, .bin rfl rfl (by decide) (by decide) (.sub (by decide))⟩
 example : Genuine gs (.run [.op (.set tx (.bin .mul (i32 65536) (i32 65536)))] .trap a stk m) :=
   ⟨_, List.mem_singleton_self _, .bin rfl rfl (by decide) (by decide) (.mul (by decide))⟩
 example : Genuine gs (.run [.op (.set tx (.bin .div (i32 (-2147483648)) (i32 (-1))))] .trap a stk m) :=

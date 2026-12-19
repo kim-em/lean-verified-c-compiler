@@ -35,11 +35,13 @@ then have:
   relation, `Proof/Ssa/Rel.lean`, and `Select.RS`);
 * the final states equal.
 
-Memory never differs, so every observation of it agrees. In `Cfg`, a
+Memory never differs, so every observation of it agrees. A pending
+call's return is a step only if its operations are permitted
+(`Mem.EnvOps`) and its result converts in the resulting memory
+(`OfAbiRet`). In `Cfg`, a
 contract sees memory only through the top-level caller's contract on an
 empty stack, at the shared view (`Cfg.ContractOK`, `Mem.sharedView`);
-with a call pending, `Cfg` checks no contract of the library (any
-`extRet` of the right shape and ABI is a step). The library's clauses
+with a call pending, `Cfg` checks no contract of the library. The library's clauses
 (`C.ExtPreOK`, `C.ContractOK`, at the shared view) and inline assembly's
 precondition (`Mem.envView`) are observations of the C semantics, which
 the chain's other links relate to `Cfg`. Callees and the environment's
@@ -47,7 +49,8 @@ steps read and change the memory itself. A relation that lets unshared
 memory differ must keep the top-level contract's shared view equal and
 match the callees' and the environment's steps on the differing
 memories; a pass that needs one introduces it in its PR. The lemmas here are those every simulation built on `TEq` uses: the
-final, failing and trapped states and the stack checks of the
+`final`, `ub`, `envBad` and `trap` predicates (progress, stuckness
+included, is the simulation proof's) and the stack checks of the
 environment's steps (`ContractOK`, `RetShape`, the pending and internal
 frames on top) agree, and the identity correspondence relates each
 state to itself.
