@@ -495,37 +495,16 @@ lists no exclusion for libc-test's floating-environment tests, so the
 test arrangement (part of D3) must say how they run. A test that only
 reads the rounding mode at its default (`fegetround()` returning
 `FE_TONEAREST`) is an ordinary test. A test that reads the exception
-flags (`fetestexcept`, C17 7.6.2.5) is two different cases: compiled
-by `lean-cc` under `FENV_ACCESS` off, it is undefined (7.6.1p2); and a
-foreign test reading flags as compiled code left them observes what
-the hardware premise makes unobservable (the sticky status flags,
-`docs/TRUST.md`). The premise is about the flags at each transfer from
-compiled to foreign code, whoever raised them: a foreign test whose
-flag reading depends on the flags at such a transfer (it raises a flag,
-calls compiled code, a callback, and tests the flag after it returns)
-is outside the premise too. A foreign flag observation that depends on
-no such transfer (it clears and raises the tested flags in foreign code
-after the callback returns) does not violate the flag premise, so the run
-can still be one the theorems cover (the callback and the foreign
-call's return in its trace), provided the foreign code itself meets
-C17's `FENV_ACCESS` rule (7.6.1p2) and the run meets the other premises
-(the callback entered with the default control bits, below); a test
-that runs no compiled unit is outside `lean-cc`'s theorems altogether. A test that sets another rounding
-mode and then calls compiled code runs outside the theorems' premise
-that compiled code is entered with the default control bits
-(`docs/PROFILE.md`, *Floating point*). A test whose own code needs
-`#pragma STDC FENV_ACCESS ON` (C17 7.6.1p2, 7.6.3.1 and 7.6.3.2) is
-refused by the intake if the pragma is in a function body
-(`slice.pragma`), or, in the default intake, if a floating operation
-the frontend flags with `fenvAccess` is in its scope (`slice.fenv`; an
-implicit floating truth test such as `!x` carries no such flag, though
-its floating type may be refused); the floats-enabled intake refuses a
-file-scope `FENV_ACCESS` pragma in any state (`docs/design/FLOATS.md`).
-In the default intake a file-scope pragma over integer-only code (calls
-of `fetestexcept`, say) passes, and the compiler does not implement
-the environment access it asks for, so a pass there is not evidence
-either. The same holds for a test that writes the default mode
-(`fesetround(FE_TONEAREST)`), which still needs `FENV_ACCESS` on. For the flag tests and the
+flags (`fetestexcept`, C17 7.6.2.5), sets another rounding mode, or
+needs `#pragma STDC FENV_ACCESS ON` (7.6.1p2, 7.6.3) is classified by
+the premises as written, not restated here: the floating-point
+premises of `docs/TRUST.md` (the status flags and control bits at
+transfers between compiled and foreign code), the floating profile of
+`docs/PROFILE.md`, *Floating point* (compiled code entered with the
+default control bits; `FENV_ACCESS` not implemented), and the intake's
+pragma and `slice.fenv` refusals (`docs/design/FLOATS.md`,
+`docs/C-SEMANTICS.md`). A pass of a test whose code asks for
+environment access the compiler does not implement is not evidence. For the flag tests and the
 rounding-mode tests, the arrangement says which compiler builds each, what its result then shows, and records it; any
 exclusion it proposes goes through PLAN.md.
 
@@ -833,16 +812,10 @@ and RC-14, with the owned fn-ptr, aggregates and floats work, are the
 first tranche of its intake list; the rest is under *After these*.
 
 **Trust.** A PR that changes `VerifiedCCSpec` is TRUSTED: the intake
-grows in place (`docs/design/SLICES.md`), so widening it changes what
-the theorems' premises admit (each theorem's own, in
-`VerifiedCCSpec/Correctness.lean`: `TotalIntakeStatement`'s `Intake ∧
-Bounds ∧ Names`, `TotalWTStatement`'s `WellTyped ∧ InSlice ∧ Bounds ∧
-Names`, `NoStuckStatement`'s `Intake`; refinement, `RefinesAt`, has no separate
-intake premise and applies to successful compilations whose linked
-program meets its premises: linked-source well-formedness, the loaded
-image and the environment's footprint), and changing the semantics can change the
-behaviours the refinement theorem compares with no premise changed;
-either is trusted review. That is
+grows in place (`docs/design/SLICES.md`), so widening it or changing
+the semantics changes what the theorem statements of
+`VerifiedCCSpec/Correctness.lean` say, by their own premises
+(`docs/TRUST.md`); either is trusted review. That is
 RC-7 to RC-11 and RC-13 to RC-15, each part of a split PR included.
 RC-1, RC-2 and RC-12 change the driver, which PLAN.md lists in the
 trusted base: RC-1 and RC-2 relax guards that stand in for the
