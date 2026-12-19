@@ -558,6 +558,11 @@ check("unblockers.toml: string-init and const are retired",
                                                            for r_ in rules))
 check("classify: a string literal in an expression is strings",
       gen.classify("slice.expr", "string literals are outside the slice", rules) == "strings")
+check("classify: an old record's refused literal (slice.string) is strings; today's, an assembler-name clash, is names",
+      gen.classify("slice.string", "string literals are outside the slice", rules) == "strings"
+      and gen.classify("slice.string", "a string literal object clashes with a name or another literal of the unit, "
+                       "is empty, has code units the compiler does not emit, is not named `.str.N`, or has "
+                       "`2 ^ 32` code units or more", rules) == "names")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
 check("classify: va_arg and the varargs builtins are varargs-defs",

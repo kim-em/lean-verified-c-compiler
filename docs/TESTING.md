@@ -1143,16 +1143,19 @@ separate links*). The harness runs it again from the records alone
 `-no-pie -Wl,-z,now -Wl,--emit-relocs`, as the driver links them on a
 host whose gcc does not default to PIE.
 
-Two tool defaults need what the slice or the backend does not have yet.
-The defaults are tried first: Autoconf's configure must succeed or fail
-as an expected rejection, and the workaround is used if it failed;
-Meson's setup with its defaults must succeed, its build must succeed or
-fail on exactly the expected refusals, and the workaround tree is always
-set up, built and tested too:
+Autoconf's native configure must succeed: its check "whether we are
+cross compiling" compiles, links and runs a program that calls
+`fopen ("conftest.out", "w")`, whose string literals are in the slice
+since the string-literal expressions PR (if it fails, the failure is
+reported and the rest is checked on a cross build,
+`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`). One tool
+default needs what the backend does not have yet. The default is tried
+first: Meson's setup with its defaults must succeed, its build must
+succeed or fail on exactly the expected refusals, and the workaround
+tree is always set up, built and tested too:
 
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|
-| Autoconf >= 2.70 | "checking whether we are cross compiling" compiles, links and runs a program that calls `fopen ("conftest.out", "w")`: lean-cc refuses it at compilation | string literals are outside the slice (`[slice.string]`, #175) | configure as a cross build (`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`), which neither compiles nor runs that probe | the strings slice |
 | Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information (milestone 11) | `-Ddebug=false` | milestone 11 |
 
 Autoconf 2.69 is skipped (its test program `int main ()` has no

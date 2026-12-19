@@ -250,8 +250,11 @@ def symOfRef (u : Nat) (r : SymRef) : C.Sym := if r.internal then ⟨some u, r.n
 unit's own order (`Unit.syms`, the C semantics' `C.unitSyms`: globals,
 then functions, in source order), deduplicated across units as
 `C.Linked.syms` is, so that `Cfg.syms (us.map linearise) = Lc.syms us`
-(`Linearise.syms_linearise`). -/
-def syms (gs : List Unit) : List C.Sym := C.dedup (gs.zipIdx.flatMap fun (g, u) => g.syms.map (symOfRef u))
+(`Linearise.syms_linearise`); then the units' string literals
+(`Unit.strs`, each of its unit: `C.Linked.statics`). -/
+def syms (gs : List Unit) : List C.Sym :=
+  C.dedup (gs.zipIdx.flatMap (fun (g, u) => g.syms.map (symOfRef u)) ++
+    gs.zipIdx.flatMap fun (g, u) => g.strs.map fun s => ⟨some u, s⟩)
 
 /-- The block of a symbol named by unit `u`. -/
 def resolve (gs : List Unit) (u : Nat) (r : SymRef) : Option BlockId :=

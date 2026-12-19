@@ -87,6 +87,8 @@ def seqRest : ExprNode → List Ast.Expr
 inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
   | localVar {x ty cat loc} : (a.locals x).isSome → GE L a (.mk (.var (.local x)) ty cat loc)
   | globalVar {s ty cat loc} : (L.resolve a.unit s).isSome → GE L a (.mk (.var (.global s)) ty cat loc)
+  /-- A string literal of `a`'s unit (`Red.stringLit`). -/
+  | stringLit {s ty cat loc} : (L.strBlock a.unit s).isSome → GE L a (.mk (.stringLit s) ty cat loc)
   | intConst {v ty cat loc} : GE L a (.mk (.intConst v) ty cat loc)
   /-- A floating constant of a format of the target, whose bits are a
   value of it (`Red.floatConst`). -/

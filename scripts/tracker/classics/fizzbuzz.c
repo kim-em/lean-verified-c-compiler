@@ -4,12 +4,17 @@
  * scripts/tracker/classics/fizzbuzz.c: FizzBuzz, with fputs for the
  * words and putchar for the numbers (software tracker, docs/TRACKER.md).
  *
- * The strings demo: its only construct outside lean-cc's intake is the
- * string literal as an expression (the arguments of fputs).
+ * The strings demo: its only construct outside lean-cc's intake is a
+ * string literal's address in a static initialiser (the table of
+ * words; literals as expressions in function bodies are in the slice).
+ * It calls no variadic function, so it does not also need the
+ * varargs-calls unblocker.
  */
 #include <stdio.h>
 
 #define LIMIT 100
+
+static const char *const words[] = { "FizzBuzz", "Fizz", "Buzz" };
 
 static void print_uint(unsigned v) {
   if (v >= 10)
@@ -21,11 +26,11 @@ int main(void) {
   unsigned i;
   for (i = 1; i <= LIMIT; i++) {
     if (i % 15 == 0)
-      fputs("FizzBuzz", stdout);
+      fputs(words[0], stdout);
     else if (i % 3 == 0)
-      fputs("Fizz", stdout);
+      fputs(words[1], stdout);
     else if (i % 5 == 0)
-      fputs("Buzz", stdout);
+      fputs(words[2], stdout);
     else
       print_uint(i);
     putchar('\n');
