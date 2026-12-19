@@ -733,7 +733,7 @@ order the others land in (whether it then compiles is to be seen, as
 above; `common` is a deliberate refusal, so its demo stays refused). Each is an
 ordinary program that does one thing with the one construct its
 unblocker covers, and avoids the others' constructs: a `printf` call
-is `bounds` only past its limits, so the demos print with, for
+is refused only past the intake's limits, so the demos print with, for
 example, `putchar`, `puts`, `fputs`, or `printf` with a literal format. A demo that needs a compiler
 option for its construct (`-fvisibility=protected` for `pic`,
 `-fno-omit-frame-pointer` for `codegen-settings`, `-g` for
@@ -756,13 +756,18 @@ unblocker that no program, demo or not, is left blocked by alone is
 retired, its rules routed to the unblocker that owns the refusals:
 `varargs-calls`, when calls passed stack arguments (`times.c`, its
 demo, compiles), its one refusal left, a call of more than 22
-arguments, going to `bounds`. A demo that compiles is replaced if its
+arguments, going to `bounds`; and `bounds`, when the intake took
+`records.c`'s conversion (#755 PR 3). A demo that compiles is replaced if its
 unblocker still blocks programs: `rgb.c`, `bounds`' demo until
 definitions took stack parameters, by `words.c`, a byte pointer
 converted back to a word pointer, and `words.c`, once the intake took
 that conversion (#755 PR 2), by `records.c`, a byte pointer converted
 back to a pointer to a structure of a stricter alignment
-(`Slice.checkCompCast`).
+(`Slice.checkCompCast`, removed by #755 PR 3).
+The intake's remaining limits, which no collected program reaches
+(`bounds.*`, a variadic call of more than 22 arguments `slice.call`, and
+a pointer subtraction of an element of 2^63 bytes or more), are mapped to
+`unclassified` by their rules in `unblockers.toml`.
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its

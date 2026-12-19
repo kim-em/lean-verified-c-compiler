@@ -1,7 +1,7 @@
 /* In the slice (original work, Apache-2.0), three conversions:
    - (struct base *)dp: a pointer to a structure converted to a pointer to
      its first member's structure type, whose alignment is not stricter
-     (C17 6.7.2.1p15, 6.3.2.3p7; Slice.checkCompCast admits it);
+     (C17 6.7.2.1p15, 6.3.2.3p7);
    - opaque * -> char * -> opaque *: hide(&d) makes a struct opaque * of
      d's address through void *, bytes_of converts it to char *, and the
      cast back to struct opaque * compares equal to it;
