@@ -80,7 +80,10 @@ cites AAPCS64 2026Q3, for example).
   are x86-64's** (and the flat evaluator's floating results
   are x86-64's, section 2.1).
   - `Lower.unit` takes the frontend's `Target`, but `lower` fixes
-    `Target.x86_64_linux`.
+    `Target.x86_64_linux`; and even at another target, `Lower.func`
+    sizes locals with `C.localAlign`, whose 16-byte minimum for arrays
+    is x86-64's rule (section 2.1), so R3's threading of the target
+    does not finish the lowering's change (S1 does).
   - The intake checks the AST's recorded target name (`Slice.checkAt`),
     and `checkLowered`'s `Typed.check` applies x86-64's typing facts
     without testing the name, so R3's mismatch fixture goes through
@@ -327,16 +330,18 @@ construct must be refused on AArch64:
   both permitted by the C relation and observable by a foreign caller.
   F1 makes the flat evaluator target-parametric (or relational), keeps
   the x86-64 instance exact, and adds a control that observes the NaN
-  bits for arithmetic. For conversion, with `DN = 0` both targets keep
-  the sign, resize the payload and set the quiet bit, so a bit test
-  cannot tell which evaluator ran: F1 uses a direct dispatch control,
-  plus, if it admits `DN = 1`, a signed NaN with a nonzero payload.
+  bits for arithmetic. For a conversion between different formats,
+  with `DN = 0` both targets keep the sign, resize the payload and set
+  the quiet bit, so a bit test cannot tell which evaluator ran: F1 uses
+  a direct dispatch control, plus, if it admits `DN = 1`, a signed NaN
+  with a nonzero payload. A same-format conversion keeps a signalling
+  NaN's bits (`C.FltConv`, C17 6.5.4p5), with a bit-identity control.
 
 ### 2.2 The compiler (`VerifiedCC`)
 
 | Part | Files | Status |
 |---|---|---|
-| Lowering | `Compile/Lower.lean` | fixed: `Lower.unit T` is generic; `lower` applies it at `Target.x86_64_linux`, after `sourceCheck`, which is x86-64's |
+| Lowering | `Compile/Lower.lean` | fixed: `Lower.unit T` is generic in its entry point, but `Lower.func` aligns locals by `C.localAlign`, x86-64's rule whatever `T` is (S1); `lower` applies it at `Target.x86_64_linux`, after `sourceCheck`, which is x86-64's |
 | The pipeline's checks after lowering | `Compile/Pipeline.lean` (`checkLowered`) | fixed: `Typed.check` at `x86_64_linux` |
 | Lowering, progress and well-typedness proofs | `Proof/Lower/*`, `Proof/Progress/*`, `Proof/WellTyped/*`, `Proof/Iface/Lower.lean` | fixed: most theorems are stated at `x86_64_linux` (443 textual occurrences in these four places, excluding `*Tests*` files); a few are generic in `T` |
 | `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Ssa,Lc}/*` | neutral, except the flat evaluator's floating results (`farithBits`, `fconvBits`: x86-64's, section 2.1), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
@@ -355,8 +360,10 @@ construct must be refused on AArch64:
   - it passes `-march=x86-64 -mtune=generic` to GCC;
   - its option tables are those of x86-64 `as` and `ld`
     (`Driver/ToolArgs.lean`).
-- **Freestanding startup.** The driver generates a startup object for
-  `-nostdlib` links (`startupAsm` in `Driver/Build.lean`), in x86-64
+- **Freestanding startup.** The driver generates a startup object for a
+  `-nostdlib` link that contains C compiled in the invocation or
+  discovered unit records (`startupAsm` in `Driver/Build.lean`; an
+  assembly-only link with its own `_start` gets none), in x86-64
   assembly (`call main` and the x86-64 exit sequence). If S4 admits the
   freestanding profile on AArch64, B5b ports the stub and its return
   label.
@@ -506,6 +513,9 @@ gets it wrong, not because the plan prescribes an answer.
   must say which page sizes the loader assumption covers, and how
   mapping, overlap, zero-fill, permissions and RELRO follow from the page
   size `P`. Cases:
+  - a `PT_LOAD` with `p_filesz < p_memsz` whose zero-filled tail starts
+    partway through a page, asserting both the file bytes and the
+    zeroed bytes, for each admitted page size;
   - the existing trailing-partial-page RELRO control
     (`Target/ElfTests.lean`), ported to each admitted page size, with
     the trailing page's permissions asserted;
@@ -535,6 +545,8 @@ gets it wrong, not because the plan prescribes an answer.
     through `__wrap_main`, which tail-branches with `b main`
     (`JUMP26`), so the continuation comes from glibc's call of the
     wrapper and the incoming `x30` is preserved through the branch;
+    the fixture's `main(int argc, char **argv)` checks the count, an
+    argument's value and `argv[argc] == 0` (C17 5.1.2.2.1p2);
   - a non-leaf foreign function that saves `x30` and returns with
     `ret xN`;
   - a normal return from a callback (GCC calls our `f`): it reaches
@@ -588,13 +600,17 @@ gets it wrong, not because the plan prescribes an answer.
   covers, and the verdict for the others: a foreign-only link
   (`lean-cc --target=aarch64-linux -nostdlib start.s` with its own
   `_start`), and a link whose replay is empty (a recorded archive of
-  which no member is taken). On x86-64, a hosted executable link of
-  these gets a note, or is refused under `-fvcc-require-image-check`; a
-  freestanding link is refused when no checked unit has `main`
-  (`CLinkCheck.mainProblem`, as with `-nostdlib foreign-main.o
-  librecorded.a`), whatever the options; and a `-shared` link has its
-  own refusal policy (docs/DRIVER.md, *Shared objects*). S4 records the
-  AArch64 verdict for each of the three separately. The exit criteria, the matrix and
+  which no member is taken). On x86-64: a hosted executable link of
+  these gets a note, or is refused under `-fvcc-require-image-check`;
+  an assembly-only `-nostdlib start.s` link with its own `_start` and
+  no discovered records links unchecked, as a hosted one does; a
+  freestanding link that takes the driver's startup path (C compiled
+  in the invocation, or discovered records, as with `-nostdlib
+  foreign-main.o librecorded.a` where the linker takes no recorded
+  member) is refused when no checked unit has `main`
+  (`CLinkCheck.mainProblem`), whatever the options; and a `-shared`
+  link has its own refusal policy (docs/DRIVER.md, *Shared objects*).
+  S4 records the AArch64 verdict for each of these separately. The exit criteria, the matrix and
   section 6 use the scope S4 settles.
 - **Relocations.** Which kinds are modelled in our compiled pieces, and
   how the reader treats the rest. Cases:
@@ -605,6 +621,9 @@ gets it wrong, not because the plan prescribes an answer.
     `crti.o` and `crtbegin.o` carry `ADR_GOT_PAGE` and
     `LD64_GOT_LO12_NC` even in a non-PIE link; `crti.o` carries `ABS32`
     debug relocations, and `crtbegin.o` `PREL32` CFI relocations;
+    `crti.o`'s GOT slot for the weak `__gmon_start__` resolves to zero
+    in an ordinary link, which the checker must accept, against a
+    neighbour where a definition supplies it;
   - the `.eh_frame` relocations from our CFI;
   - if S4 admits GOT access for a shared library's data, the
     `ADR_GOT_PAGE` and `LD64_GOT_LO12_NC` of a checked unit, with a
@@ -830,7 +849,13 @@ independently of the upper halves, across foreign calls and callbacks.
   selected bank's area is unavailable. An unnamed HFA read from the FP
   save area is reassembled from separate 16-byte register slots, with a
   neighbour that spills the whole HFA when one fewer FP register is
-  free.
+  free. A naturally 16-aligned 16-byte non-HFA read when one GP save
+  slot remains spills past it (the alignment rule first), against the
+  last placement that fits, with the next argument read to check the
+  cursor. A copied list record stored outside the variadic frame but
+  pointing into it outlives that frame: after the frame returns, the
+  owed `va_end` is checked and an argument fetch is refused, even if
+  the stale bytes remain mapped (C17 6.2.4p2, 7.16.1p1).
 - **Incoming variadic calls.** `C.CallInTarget` requires `variadic =
   false`, and the interface carries only the named signature. GCC calling
   our `int f(int tag, ...)` with a trailing `double` therefore needs a
@@ -886,7 +911,9 @@ independently of the upper halves, across foreign calls and callbacks.
   remainder instruction, so `%` is `msub` after the division; B2's tests
   include `-7 / 3`, `-7 % 3`, `INT_MIN / -1`'s neighbours at the
   extrema that are defined, and the unsigned extrema, all with runtime
-  operands.
+  operands, and semantic negatives asserting the source and `Mx`
+  verdicts for `/ 0`, `% 0`, `INT_MIN / -1` and `INT_MIN % -1` (C17
+  6.5.5p5–6), which the hardware would answer with ordinary values.
 - **Every accepted IR instruction has a proved lowering in B2 and B4**
   that uses only Kraken instructions the encoder accepts. It does not
   wait for the asm library's building blocks. A memory copy
@@ -933,6 +960,10 @@ independently of the upper halves, across foreign calls and callbacks.
     a mutant that misaligns `sp` after the last SP-relative access and
     before a foreign call, with the verdict asserted at the foreign
     entry;
+  - AAPCS64's universal stack constraints: no access below the current
+    `sp` through any base register (an address in `x9` below `sp` is
+    mapped and escapes the SP alignment check, but is on the inactive
+    stack), with the guard-fault path witnessed explicitly;
   - the callee-saved registers the placement uses are saved and
     restored, with CFI at each transition;
   - the stack grows in steps of at most the guard size, and each step,
@@ -1001,7 +1032,11 @@ independently of the upper halves, across foreign calls and callbacks.
     forwarded queries such as `-print-file-name=crt1.o`, which the
     AArch64 GCC refuses; the CRT lookup has a second `-m64`. Each
     becomes target-aware, with tests of a matching architecture flag,
-    a mismatched one and a forwarded query.
+    a mismatched one and a forwarded query. The plain-`char` switches
+    too: `classifyF` accepts `-fsigned-char` as a no-op and refuses
+    `-funsigned-char`, which is x86-64's verdict; on AArch64 both
+    spellings and their negations get the target's verdict, tested with
+    `((char)-1 < 0)`.
   - `-dumpmachine` and the `Target:` line of `-v`, both of which print
     `x86_64-pc-linux-gnu` today (`Driver/Build.lean`), report the
     selected target, with a test of each query.
@@ -1103,7 +1138,10 @@ independently of the upper halves, across foreign calls and callbacks.
   - Where the area is required (Q3's gate), missing tools fail the run.
     Elsewhere it reports a skip as a skip, never as a pass.
 - **What is checked:**
-  - **Differential tests** against the AArch64 GCC, over the AArch64
+  - **Differential tests** against the AArch64 GCC (with the AArch64
+    interpreter hook required in the required lane, since `difftest.py`
+    runs without `--interp` and its default is x86-64's; a plain-`char`
+    discriminator checks the hook ran at the selected target), over the AArch64
     accepted set. GCC gets the repository's profile flags
     (docs/PROFILE.md), among them `-ffp-contract=off`. The verdict keeps
     the interpreter's distinction between a unique result and a
@@ -1146,7 +1184,9 @@ independently of the upper halves, across foreign calls and callbacks.
 
     The 22-argument call's 14 stack slots are tested at the window's
     upper endpoint (the callee changes the last passed slot and calls
-    back, while the adjacent caller storage stays protected), and a
+    back, while the adjacent caller storage stays protected, with a
+    model-level attempted write to the first byte beyond the admitted
+    interval and its verdict), and a
     23-argument call is refused while the cap applies.
 
     Fixed incoming stack arguments wait for the intake's
@@ -1398,9 +1438,10 @@ larger domain.
   section 2.1, an unordered-comparison control (runtime quiet NaNs in
   each operand position for every relational and equality operator,
   `<`, `<=`, `>`, `>=`, `==` and `!=`, with ordered neighbours),
-  float-to-integer conversions at the truncated range's edges
-  (`(unsigned int)-0.5` is defined and gives 0; the undefined
-  neighbours get the profile's verdict, C17 6.3.1.4p1), `d8`–`d15` preservation, and the FP
+  float-to-integer conversions at the truncated range's edges, with
+  runtime operands (`(unsigned int)-0.5` is defined and gives 0;
+  `-1.0`, for which `FCVTZU` also gives 0, is undefined and asserted at
+  the source or IR boundary, C17 6.3.1.4p1), `d8`–`d15` preservation, and the FP
   part of `AbiMatch` for scalars.
 - **F2. Aggregates and complex values**, as the target-neutral intake
   and IR admit composite parameters and results: HFAs, composites
@@ -1427,10 +1468,20 @@ larger domain.
   with a fixture of a DSO loaded by a separate caller.
 - TLS (asm 20).
 - BTI/PAC and the stack protector (asm 21).
-- Dynamic stack (asm 21), if the x86-64 intake admits VLAs or `alloca`
-  after B: runtime allocation and probes, with each lifetime stated
-  separately. A VLA's storage ends when its block is left (C17
-  6.2.4p7). `__builtin_alloca`'s storage survives an inner block's exit
+- Dynamic stack (asm 21), once its prerequisites land, if the x86-64
+  intake admits VLAs or `alloca` and B has not taken them (whenever
+  x86-64 first admitted them): runtime allocation and probes, with each
+  lifetime stated separately. A VLA's storage ends when execution
+  leaves the scope of its declaration (C17 6.2.4p7 and its footnote),
+  which a backward `goto` to a label before the declaration does
+  without leaving the block; reaching the declaration again makes a
+  new instance, and the existing backward-jump control carries over.
+  The VLA alignment rule is separate from `C.localAlign`
+  (`Step.vlaAlloc` uses `vlaAlign`, `max al 16`), so it gets its own
+  source-level alignment case. The driver's frontend profile excludes
+  `.vla` today (`frontendProfile`), so admission also updates the
+  profile and its `__STDC_NO_VLA__` policy, tested with ordinary
+  source. `__builtin_alloca`'s storage survives an inner block's exit
   until the function returns (docs/C-SEMANTICS.md), so restoring the
   stack at that block's exit would let a later allocation overwrite it.
   The existing block-exit and return controls carry over, with the
@@ -1565,8 +1616,12 @@ other than the recommended one.
   Under (b) or (c), phase X gains an atomics part after asm milestone
   20, with a baseline CPU rule for `-march=armv8-a`: acquire loads and
   release stores of 1, 2, 4 and 8 bytes are the `LDAR`/`STLR` families;
-  16-byte ones, which have no baseline instruction, are checked helper
-  calls or sequences (the frontend's AArch64 profile lists only 1, 2, 4
+  16-byte ones have no single baseline load or store with the
+  required semantics (the pair-exclusive instructions exist, but an
+  `LDAXP`/`STXP` loop writes back, so it faults on read-only storage,
+  which C17 7.17.7.2's `const volatile A *` admits); they are checked
+  helper calls or sequences against the admitted storage contract, or
+  a named refusal (the frontend's AArch64 profile lists only 1, 2, 4
   and 8 as lock-free); read-modify-write operations are exclusive
   sequences or `libatomic` helper calls; and LSE-dependent forms are
   behind a feature gate. It also has:
