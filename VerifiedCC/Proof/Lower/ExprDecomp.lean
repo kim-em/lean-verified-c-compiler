@@ -146,7 +146,7 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
 whose result goes to the temporary `n₂` after the operands'
 (`CallRes`); the arguments' lowered values are of their types. -/
   | call {fl fn args fty gen ty kf ks n callee n₁ vs n₂ sig dst r n'} : MCalleeAt X G ρ m fl kf n [] callee n₁ →
-      MArgsAt X G ρ m fl ks n₁ [] vs n₂ → sigOf? X.T fty fl = some sig → CallRes sig dst n₂ r n' →
+      MArgsAt X G ρ m fl ks n₁ [] vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → CallRes sig dst n₂ r n' →
       ArgsTy fl args.toList vs →
       OwnAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n [.instr (.call dst callee sig vs)] r n'
   -- The floats slice (`fl = true`; `MRAt`'s floating constructors, their
@@ -1010,7 +1010,7 @@ include hA
 
 -- The match on `LowRAt` at either flag (its floating constructors at `true`)
 -- takes a little over the default heartbeats.
-set_option maxHeartbeats 300000 in
+set_option maxHeartbeats 400000 in
 mutual
 theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code ≠ [] → GE L a e → SrcTAt Y fl e →
     DecompAt L a X G Y ρ m fl (.src e) n code (MRPAt X G fl n r n')
@@ -1138,6 +1138,7 @@ theorem LowLAt.decomp : ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → co
     DecompAt L a X G Y ρ m fl (.src e) n code (MLPAt X G fl n p n')
   | _, _, _, _, _, _, .local _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .global _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, _, .str _ _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .deref h, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_pass (isCtx_one _ _) (Nat.le_refl _) hc
       (fun h1 => LowRAt.decomp h h1 (gr_src (gr_kid gg (by simp))) (tr_src (tr_kid tt (by simp))))

@@ -238,6 +238,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
     Typed.func Target.x86_64_linux p f b = true := by
   have hFW := (hw.functions f hf).body b hb
   have hcf := Lower.SliceCheck.check_function hs hf (by simp [hb])
+  have hcf₀ := hcf
   have hft := funType_parts (funType_of_checkFunction hcf)
   unfold Slice.checkFunction at hcf
   simp only [rej_append, isEmpty_append, hb] at hcf
@@ -274,7 +275,8 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   let X : Typed.Ctx := { T := Target.x86_64_linux, P := p, vars }
   have hS : Setting (Env.ofFunction Target.x86_64_linux p f b) X :=
     ⟨rfl, rfl, rfl, fun_symbols_nodup hw, fun d hd hu => Lower.SliceRefs.used_decl_checked hs hd hu,
-      fun g hg hu => (global_checked hs hg (Bool.or_eq_true_iff.2 (.inr (List.contains_iff_mem.2 hu)))).1⟩
+      fun g hg hu => (global_checked hs hg (Bool.or_eq_true_iff.2 (.inr (List.contains_iff_mem.2 hu)))).1,
+      Slice.InSlice.strings hs⟩
   have hO : Objs X f.type.ret :=
     { target := rfl
       nodup := hFW.namesUnique
@@ -284,7 +286,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
         have := (hok v hv).2.2.1
         cases h : C.objSize Target.x86_64_linux p.composites v.type.ty <;> simp_all
       ret := by
-        have := hft.2.2
+        have := hft.2
         simp only [Typed.sliceSig, Bool.and_eq_true, Bool.or_eq_true] at this
         exact this.2 }
   have hrefs : ∀ x ∈ C.stmtRefs b.body, x ∈ C.usedSyms p := fun x hx =>
@@ -293,7 +295,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   obtain ⟨hlen, hcompat⟩ := hpar.1 hft.1
   have herase : ∀ pa ∈ b.params.toList, pa.incoming.ty.erase = pa.var.type.ty.erase := fun pa h => by
     have := (hpar.2 pa h).2; rw [hknr] at this; exact this.1
-  have hsig := hft.2.2
+  have hsig := hft.2
   simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hsig
   have hmap := params_slice b.params.toList f.type.params (by simpa using hlen) hcompat herase
     (fun pa h => (hok pa.var (List.mem_append_left _ (List.mem_map_of_mem h))).1) hsig.1
@@ -318,7 +320,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
     obtain ⟨q, hq, he⟩ := List.mem_map.1 hm
     rw [← he]; exact hsig.1 q hq
   · simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true]
-    exact ⟨⟨⟨by simp [hft.2.1], hft.1⟩, hsig.1⟩, Bool.or_eq_true_iff.1 hsig.2⟩
+    exact ⟨⟨⟨by simp [notVariadic_of_checkFunction hb hcf₀], hft.1⟩, hsig.1⟩, Bool.or_eq_true_iff.1 hsig.2⟩
   · exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs
   · exact scoped_of b.body hFW.body ⟨fun n h => (by cases h), (by simp [Env.ofFunction, hinl])⟩
       (fun x hx => hx) hst

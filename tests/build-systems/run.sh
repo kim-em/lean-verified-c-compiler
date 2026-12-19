@@ -30,17 +30,15 @@
 #        (`--check-image --c-unit`).
 #    Where a tool's defaults need a setting the slice or the verified
 #    backend does not have yet, the defaults are tried first (below):
-#    Autoconf's configure must succeed or fail as an expected rejection,
-#    and if it failed the workaround is used; Meson's setup with its
+#    Autoconf's native configure must succeed (its check "whether we are
+#    cross compiling" compiles and runs a program with the string
+#    literals "conftest.out" and "w", fopen's arguments, in the slice
+#    since the string-literal expressions PR; if it fails, the failure is
+#    reported and the rest is checked on a cross build, --build/--host,
+#    which neither compiles nor runs that probe). Meson's setup with its
 #    defaults must succeed, and its build must succeed or fail on exactly
 #    the expected refusals, and Meson's workaround tree is always set up,
 #    built and tested too:
-#      - Autoconf >= 2.70: the check "whether we are cross compiling"
-#        compiles and runs a program with the string literals
-#        "conftest.out" and "w" (fopen's arguments; refused at compilation,
-#        outside the slice until the strings slice, #175). Workaround:
-#        configure as a cross build (--build/--host), which neither
-#        compiles nor runs that probe.
 #      - Meson: its default debug builds pass -g (debug information,
 #        milestone 11), which the verified backend refuses. (Its
 #        b_staticpic -fPIC objects are accepted, milestone 6's PIC compile
@@ -243,19 +241,17 @@ else
     if (PATH=$origpath; cd "$d/gcc" && ../src/configure CC=gcc > configure.log 2>&1 && make -j$jobs check > check.log 2>&1); then
       pass "autoconf: the control (gcc) configures, builds and passes make check"
     else fail "autoconf: the control (gcc) fails: $(tail -3 "$d/gcc/"*.log | tr '\n' ' ')"; fi
-    # The native configuration: it succeeds, or stops at the cross
-    # compilation check on its program's string literals.
+    # The native configuration must succeed (its check "whether we are
+    # cross compiling" compiles and runs a program with string literals,
+    # in the slice since the string-literal expressions PR). If it fails,
+    # the failure is reported and the rest is checked on a cross build.
     ldir=$d/lean
     new_invocations "$d" inv-native; inv_native=$LEANCC_INVOCATIONS
     if (cd "$d/native" && timeout 1200 ../src/configure CC="$lcc" LDFLAGS="$imgld --time-report=$d/lean-link-times.jsonl" > configure.log 2>&1); then
       pass "autoconf: lean-cc configures natively"; ldir=$d/native
     else
       decisive_autoconf "$d/native/config.log" > "$d/native/decisive.log"
-      if grep -q "checking whether we are cross compiling" "$d/native/decisive.log" \
-         && grep -qE "lean-cc: conftest\.c: outside the slice" "$d/native/decisive.log" \
-         && grep -q "string literals are outside the slice \[slice\.string\]" "$d/native/decisive.log"; then
-        pass "autoconf: native configure stops at the cross-compilation check, an expected rejection (its program's string literals, [slice.string])"
-      else fail "autoconf: native configure fails, not on the cross-compilation check's slice rejection: $(head -5 "$d/native/decisive.log" | tr '\n' ' ')"; fi
+      fail "autoconf: native configure fails: $(head -5 "$d/native/decisive.log" | tr '\n' ' ')"
       configure_ok "autoconf: native configure" "$inv_native"
       new_invocations "$d" inv-configure
       (cd "$d/lean" && timeout 1200 ../src/configure --build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu \

@@ -125,7 +125,7 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
     cases hy <;> cases hz <;> rfl
   | .fincDec hl _ _ _ _ => (lowL_jf hl).append rfl
 theorem lowL_jf {fl : Bool} {X : ECtx} {e n code a n'} : LowLAt X fl e n code a n' → JFree code
-  | .local _ | .global _ => .nil
+  | .local _ | .global _ | .str _ _ => .nil
   | .deref h => lowR_jf h
   | .member h _ => (lowL_jf h).append (.instr _)
 theorem calleeR_jf {fl : Bool} {X : ECtx} {e n code c n'} : CalleeRAt X fl e n code c n' → JFree code

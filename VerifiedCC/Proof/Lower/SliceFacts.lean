@@ -11,7 +11,8 @@ import VerifiedCC.Proof.Lower.SliceFactsCheck
 `SliceFacts.setting` (`Assemble.lean`): units that lower have the facts
 of the first slice the step lemmas take:
 
-* `DefsOK`: every definition is not variadic (`Slice.checkFunType`),
+* `DefsOK`: every definition is not variadic (`Slice.checkFunction`,
+  and `Typed.func` through `Typed.funTypeOk`),
   its parameters' ABI types (as the caller passes them) lower to the
   lowered parameters' types and are no function pointers, its
   parameters are bound as the lowering binds them (`ParamOK`: the slot of
@@ -468,7 +469,24 @@ theorem objPos_init {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.
     | objUnit hd hsz _ hsize => rw [hsize]; exact objDef_pos ht (by rw [hd]; exact List.mem_singleton_self _) hsz
     | objEnv _ _ _ _ _ _ _ _ hpos _ => exact hpos
   · by_cases hss : b < (srcL ps).syms.length + (srcL ps).strs.length
-    · rw [strs_nil_of_lower hl] at hss; exact absurd hss hs
+    · -- A string literal's block: its code units, at least one, each 1, 2 or
+      -- 4 bytes wide (`Slice.strOk`).
+      obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hs)
+      have hlt : i < (srcL ps).strs.length := Nat.lt_of_add_lt_add_left hss
+      obtain ⟨blk', hb', hsb, -⟩ := hm.strs i _ (List.getElem?_eq_getElem hlt)
+      rw [hb] at hb'; cases hb'
+      rw [hsb.size]
+      obtain ⟨⟨P, u⟩, hu, hx⟩ := List.mem_flatMap.1 (List.getElem_mem hlt : (srcL ps).strs[i] ∈ _)
+      obtain ⟨d, hd, hdx⟩ := List.mem_map.1 hx
+      rw [← hdx]
+      have hP := List.mk_mem_zipIdx_iff_getElem?.1 hu
+      obtain ⟨j, hj⟩ := List.getElem?_of_mem hd
+      have hk := Frontend.Slice.strOk_of_stringsOk (lowerAt_all_strings hl P
+        (List.mem_of_getElem? (by simpa [srcL] using hP))) hj
+      simp only [Frontend.Slice.strOk, Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.or_eq_true, beq_iff_eq] at hk
+      simp only [C.unitSize]
+      apply Nat.mul_pos (Nat.pos_of_ne_zero hk.1.1.2)
+      rcases hk.1.2 with (h | h) | h <;> omega
     by_cases hn : b < m₀.next
     · obtain ⟨blk', hb', hst⟩ := hm.envStatic b (Nat.le_of_not_lt hss) hn
       rw [hb] at hb'; cases hb'

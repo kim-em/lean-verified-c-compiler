@@ -362,7 +362,7 @@ theorem lowR_atoms {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
     cases hy <;> cases hz <;> rfl
   | .fincDec hl _ _ _ _ => (lowL_atoms hl).append rfl
 theorem lowL_atoms {fl : Bool} {X : ECtx} {e n code a n'} : LowLAt X fl e n code a n' → Atoms code
-  | .local _ | .global _ => .nil
+  | .local _ | .global _ | .str _ _ => .nil
   | .deref h => lowR_atoms h
   | .member h _ => (lowL_atoms h).append (.instr _)
 theorem calleeR_atoms {fl : Bool} {X : ECtx} {e n code c n'} : CalleeRAt X fl e n code c n' → Atoms code

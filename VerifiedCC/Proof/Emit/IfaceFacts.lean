@@ -77,7 +77,7 @@ theorem extDirect_of (hld : Open.LinkLoaded L st F s₀ prof) (hI : IfaceMx os m
     ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
       ∃ pc, E.I.base.addr f.name = some pc ∧ ¬ Open.OurCode E.I pc ∧ ∀ ra, Open.ForeignRet E.I ra → pc.toBitVec ≠ ra := by
   intro E u f args ret ⟨un, fn, l, b, k, hu, hfn, hb, hk⟩ hint hfd
-  obtain ⟨d, hd, hdn, -, -⟩ := hI.callDecl u un fn l b k f args ret hu hfn hb hk hint hfd
+  obtain ⟨d, hd, hdn, -, -, -⟩ := hI.callDecl u un fn l b k f args ret hu hfn hb hk hint hfd
   subst hdn
   exact extAt_of hld (hI.extDecl u un d hu hd hint hfd)
 

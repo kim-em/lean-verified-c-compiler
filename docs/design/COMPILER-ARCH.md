@@ -292,8 +292,10 @@ the target of its simulation).
   `Frontend.Bounds` and `Bounds.check`, the definition): the first
   slice's implementation limits, among them at most six parameters of
   the function types it checks (the first slice passes arguments in the
-  six integer argument registers, `Boundary.arity`; the varargs/ABI
-  slice is planned to remove this check), size limits on the globals it checks, and
+  six integer argument registers, where `AbiMatch`'s `ArgsAt` places
+  them; a direct call of a variadic function is bounded to six arguments
+  in all by `Slice.checkVaArgs` and `Typed.callArity` instead; the
+  stack-argument slice is planned to remove both), size limits on the globals it checks, and
   power-of-two global alignments (above).
   Frame sizes and displacements have a general lowering, and symbol
   distances are premises on the link.

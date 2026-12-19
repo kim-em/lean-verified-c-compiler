@@ -143,11 +143,15 @@ open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
 (the first of that symbol), used by the unit's definitions (`S`),
 through a prototyped type `fty` compatible with `d`'s, with the widths
-of `fty`'s signature. No other instruction is a call. -/
+of the signature of its call type (`Slice.callType fty args`: `fty`'s
+for a non-variadic `fty`, else its parameters followed by the trailing
+arguments' types), with at most `Slice.maxCallArgs` arguments if
+variadic (`Typed.callArity`). No other instruction is a call. -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
-  | .call f rs ret => ∃ s ln d fty sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
+  | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      fty.prototyped = true ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux fty = some sig ∧
+      fty.prototyped = true ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
+      Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width
   | .callInd .. => False
   | _ => True
@@ -265,8 +269,8 @@ theorem callGood_renI {P : Ast.Program} {S : List String} (u d : ATemp → Nat) 
     (h : CallGood P S i) : CallGood P S (renI u d i) := by
   cases i with
   | call dst f sig args =>
-    obtain ⟨s, ln, dd, fty, rfl, h1, h2, h3, h4, h5, h6, h7⟩ := h
-    refine ⟨s, ln, dd, fty, rfl, h1, h2, h3, h4, h5, h6, ?_⟩
+    obtain ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+    refine ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, ?_, h8⟩
     rw [← h7]; cases dst <;> rfl
   | _ => trivial
 
@@ -335,7 +339,7 @@ variable {p : Ast.Program} {opt : List Rules.Rule}
 theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
-    obtain ⟨⟨hs, s, ln, d, fty, hf, hl, hu, hd, hc, hpr, hsig, hdst⟩, hok⟩ := h
+    obtain ⟨⟨hs, s, ln, d, fty, cargs, hf, hl, hu, hd, hc, hpr, hsig, hdst, har⟩, hok⟩ := h
     subst hf
     have hpre := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) opt args k hs.2)
     cases hr : sig.ret.all (!·.isFlt)
@@ -346,7 +350,7 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
     · exact hpre x hx
     · rw [List.mem_singleton] at hx; subst hx
       simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
-      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, sig, rfl, hl, hu, hd, hc, hpr, hsig, ?_, ?_⟩
+      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, ?_, ?_⟩
       · rw [selArgs_w, ← hok.1, List.map_map]; rfl
       · rw [← hdst]; cases dst <;> rfl
   | _ =>

@@ -55,15 +55,16 @@ def StartPremises (prof : Link.Profile) (units : List (Opts × Ast.Program)) (lc
 
 /-- **The shape of the startup memory** `m₀` of the linked source `S`
 for the layout `FL` and the loaded flat memory `f₀`, beyond `C.InitMem`:
-* its blocks are the symbols' (no block of the environment's own static
+* its blocks are the static objects' (`C.Linked.statics`: the symbols',
+  then the string literals'; no block of the environment's own static
   storage, `C.EnvStatic`);
-* a revealed address is the symbol's address in the layout;
+* a revealed address is the static object's address in the layout;
 * each byte of an object of the environment (an object the units declare
   and no unit defines) is mapped at the symbol's address, and the block
   holds it as an integer (`C.EnvBytes` allows it). -/
 structure StartShape (S : C.Linked) (FL : Bridge.FlatLayout) (f₀ : X64.Mx.FMem) (m₀ : C.Mem) : Prop where
-  next : m₀.next = S.syms.length
-  revealed : ∀ b s blk a, S.syms[b]? = some s → m₀.blocks b = some blk → blk.addr = some a → FL.symAddr s = some a
+  next : m₀.next = S.statics.length
+  revealed : ∀ b s blk a, S.statics[b]? = some s → m₀.blocks b = some blk → blk.addr = some a → FL.symAddr s = some a
   envBytes : ∀ b s blk, S.syms[b]? = some s → m₀.blocks b = some blk → blk.owner = .env → blk.isObject = true →
     ∀ i, i < blk.size → ∃ a w, FL.symAddr s = some a ∧ f₀ (a + i) = some w ∧ blk.contents i = .int w
 
@@ -146,15 +147,6 @@ theorem symAddr_label {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
   obtain ⟨n, hn, ha⟩ := Option.bind_eq_some_iff.mp h
   exact ⟨n, symName_symLabel hp hn, ha⟩
 
-/-- The labels of the units' static objects are those of their symbols:
-the units lower, so they have no string literals
-(`Proof.Lower.strs_nil_of_lower`). -/
-theorem statics_eq {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
-    (hp : Pipeline units lcs objs) : (srcOf .x86_64_linux units).statics = (srcOf .x86_64_linux units).syms := by
-  have h : (srcOf .x86_64_linux units).strs = [] :=
-    Proof.Lower.strs_nil_of_lower (by rw [List.mapM_map]; exact hp.1)
-  simp [C.Linked.statics, h]
-
 /-- **The image's placement agrees with the layout**: the startup memory
 with the image's placement of its blocks recorded (`pin`) is a
 `Bridge.StartMem` too, since each recorded fact puts a symbol's block at
@@ -176,8 +168,8 @@ theorem startMem_pin {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {
       obtain ⟨l, hl, hc⟩ := Option.bind_eq_some_iff.1 hc
       obtain ⟨a, ha, hc⟩ := Option.bind_eq_some_iff.1 hc
       cases hc
-      have hsb' : (srcOf .x86_64_linux units).syms[b]? = some s := by
-        rw [← statics_eq hp]; exact List.mem_zipIdx_iff_getElem?.1 hsb
+      have hsb' : (srcOf .x86_64_linux units).statics[b]? = some s :=
+        List.mem_zipIdx_iff_getElem?.1 hsb
       have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
       have hat : Bridge.symAt (lcs.map middle) b = some s := by
         unfold Bridge.symAt
@@ -202,7 +194,7 @@ theorem imageMem_of_shape {units : List (Opts × Ast.Program)} {lcs : List Lc.Un
     (hp : Pipeline units lcs objs) {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState} {m₀ : C.Mem}
     (hsh : StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀) :
     ImageMem .x86_64_linux units L s₀ m₀ := by
-  rw [ImageMem, statics_eq hp]
+  rw [ImageMem]
   refine ⟨hsh.next, fun b s blk a hs hb ha => symAddr_label hp (hsh.revealed b s blk a hs hb ha), ?_⟩
   intro b s blk hs hb ho hob i hi
   obtain ⟨a, w, ha, hw, hc⟩ := hsh.envBytes b s blk hs hb ho hob i hi
