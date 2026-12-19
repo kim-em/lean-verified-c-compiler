@@ -1018,10 +1018,8 @@ value with a conversion is `slice.range`'s. A static object's
 initializer is checked as its values (`checkStaticInit`). Through lean-cc, the driver's
 `Driver.BoolInit` refuses a scalar or integer-array static `unsigned
 long t = (unsigned long)&x;` (an object's name) and `long t = (long)(int
-*)0;` (a pointer declarator) before the slice check, while a structure
-or union member reaches it if the aggregate's token check passes and
-the conversion is retained, as `struct { unsigned long n; } s = {
-(unsigned long)&x };` does (issue #807) (docs/C-SEMANTICS.md, *Restrictions
+*)0;` (a pointer declarator) before the slice check, and an integer
+member of a structure or union the same way (RC-1b, issue #807) (docs/C-SEMANTICS.md, *Restrictions
 of the supported domain*). The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b

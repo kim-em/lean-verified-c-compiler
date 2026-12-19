@@ -39,8 +39,9 @@ the `=` after the object's declarator to the end of its initialiser (a
 in a few passes over the unit's tokens (PR #53, review 3: an index by
 position, the typedef and hazard scans, then each initialiser, linear
 for disjoint initialisers; a compound literal's object is scanned from
-its own position, which can overlap the enclosing initialiser's scan),
-with the pragmas
+its own position, which can overlap the enclosing initialiser's scan;
+and for a structure or union a pass over its typed initialiser as the
+frontend expands it, `scalars`), with the pragmas
 the parser lifts out taken out first. A definition with no explicit
 initialiser (zero-initialised, C17 6.7.9p10, a tentative definition
 included, 6.9.2p2) passes, as does a declaration that defines nothing. The
@@ -143,7 +144,20 @@ not a semantic rule (docs/C-SEMANTICS.md, *Restrictions of the
 supported domain*). An overflow in the constants is reported by the fold
 (`const.overflow`), which the driver refuses wherever it is
 (`Driver.Overflow`). A structure or union's initialiser
-(`compInitBad`) may still name objects and form pointers (issue #807).
+(`compInitBad`, milestone 12's RC-1b, issue #807) gets the `_Bool` and
+`typeof` keyword check over all of it, and each of its members of
+integer type, found through the typed initialiser, the integer object's
+scan; its pointer members get no scan of their own, as a pointer
+object's initialiser gets none (the keyword check covers the whole
+aggregate, pointer members included), and in an object holding a
+pointer (or another non-integer) anywhere, neither does an element a
+later designator overrode, whose member is not known. GCC's compound literal as a
+structure's whole initialiser or a member's (`struct S s = (struct
+S){7};`, a GNU extension) is refused, at its `(` or its brace. The
+scans are conservative source restrictions: they refuse defined
+initialisers too (above), and among what they keep out are the forms
+of issue #807, undefined in C17 and given a value by the fold (more
+defined than C17: docs/C-SEMANTICS.md, c17-87 and c17-156).
 -/
 
 namespace Driver.BoolInit
@@ -541,15 +555,25 @@ structure TdSt where
   block : Std.HashSet String := {}
   depth : Nat := 0
   cur : Option (List String × Bool × Nat × Bool) := none
+  /-- Outside a `typedef` declaration: whether a `_Bool` or `typeof`
+  keyword or a name of `bool` came since the last `;`, `{` or `}`, so in
+  the specifiers a later `typedef` keyword follows (`_Bool typedef B;`,
+  C17 6.7.1 allows any order). -/
+  pre : Bool := false
 
 /-- The step of `typedefScan` at token `t`. A `typedef` declaration ends
 at a `;` at its own depth 0, so a `;` inside a structure or union it
-declares (`typedef _Bool P(struct { int k; } *), B;`) does not end it. -/
+declares (`typedef _Bool P(struct { int k; } *), B;`) does not end it.
+Its specifiers before the keyword count too (`pre`: `_Bool typedef B;`,
+Claude stand-in for Codex rounds 7 and 8 on PR #795). -/
 def typedefStep (a : TdSt) (t : Token) : TdSt :=
   match a.cur, t.kind with
-  | none, .kw .typedef => { a with cur := some ([], false, 0, a.depth > 0) }
-  | none, .punct .lbrace => { a with depth := a.depth + 1 }
-  | none, .punct .rbrace => { a with depth := a.depth - 1 }
+  | none, .kw .typedef => { a with cur := some ([], a.pre, 0, a.depth > 0), pre := false }
+  | none, .punct .lbrace => { a with depth := a.depth + 1, pre := false }
+  | none, .punct .rbrace => { a with depth := a.depth - 1, pre := false }
+  | none, .punct .semi => { a with pre := false }
+  | none, .kw .bool | none, .kw .typeof | none, .kw .typeofUnqual => { a with pre := true }
+  | none, .ident n => if a.bool.contains n then { a with pre := true } else a
   | none, _ => a
   | some (ns, b, 0, blk), .punct .semi =>
     { a with bool := if b then ns.foldl (·.insert ·) a.bool else a.bool,
@@ -564,7 +588,8 @@ def typedefStep (a : TdSt) (t : Token) : TdSt :=
 
 /-- The `typedef` declarations of the unit, in one pass over its tokens:
 `bool`, every identifier of a `typedef` declaration (to its `;`) with a
-`_Bool` or `typeof` keyword or such a name in it, in source order (more
+`_Bool` or `typeof` keyword or such a name in it, before its `typedef`
+keyword too, in source order (more
 than the names of `_Bool`: `typedef _Bool B, *PB;` gives `PB` too, and
 a structure's member names, which only refuses more); `block`, every
 identifier of a `typedef` declaration at block scope. -/
@@ -597,7 +622,8 @@ the source, as such a unit is a scope hazard: a statement expression,
 the only way to declare one there, makes it one), any identifier of a `typedef`
 declaration at block scope or of one that may name `_Bool`
 (`typedefScan`, from the `typedef` keyword on: member and parameter
-names included, not a specifier written before the keyword), or a
+names included, not a specifier written before the keyword, though
+one there can make it one that may name `_Bool`), or a
 file-scope typedef name of any other type, so that no declaration in any scope can make an
 admitted name an object or a pointer type where it is used. (A label is
 in a name space of its own and is not excluded: a label's address,
@@ -764,13 +790,155 @@ may convert to `_Bool`: a `_Bool` or `typeof` keyword, or a typedef name
 of `bt` (`boolTypedefs`), anywhere, the operands of `sizeof` included
 (refusing more). A member is not of type `_Bool` (`Slice.memberOk`), so
 an initialiser converts to `_Bool` only by a cast, which names the type
-one of these ways; the initialiser may name objects (`&g`), as an
-integer object's may not. -/
-def compInitBad (bt : Std.HashSet String) (ts : List Token) : Option SrcPos :=
+one of these ways. -/
+def compKwBad (bt : Std.HashSet String) (ts : List Token) : Option SrcPos :=
   (ts.find? fun t => match t.kind with
     | .kw .bool | .kw .typeof | .kw .typeofUnqual => true
     | .ident n => bt.contains n
     | _ => false).map (·.pos)
+
+/-- The index after the `]` closing the designator `[` before index `i`
+of `toks`, at bracket depth `d` (1 just after the `[`). -/
+def skipBracket (toks : Array Token) (i d : Nat) : Nat :=
+  if h : i < toks.size then
+    let k := toks[i].kind
+    if k == .punct .rbracket then (if d ≤ 1 then i + 1 else skipBracket toks (i + 1) (d - 1))
+    else if k == .punct .lbracket then skipBracket toks (i + 1) (d + 1)
+    else if k == .eof then i
+    else skipBracket toks (i + 1) d
+  else i
+termination_by toks.size - i
+
+/-- The elements of the brace-enclosed initialiser list whose `{` is
+before index `i` of `toks` (`lvl` lists open, `st` at the start of an
+element), onto `acc`, in source order: each element that is an
+expression, as the range `[a, b)` of its tokens (`false`), and the
+expression inside each array designator's brackets (`[k]`, `[k ... l]`;
+`true`), the rest of the designators (`.m` and the `=`) left out,
+nested lists entered. `none` if the tokens do not have that shape (the
+scan then refuses). One pass over the list. -/
+def leafRanges (toks : Array Token) (i lvl : Nat) (st : Bool) (acc : Array (Nat × Nat × Bool)) :
+    Option (Array (Nat × Nat × Bool)) :=
+  if lvl == 0 then some acc else
+  if h : i < toks.size then
+    let k := toks[i].kind
+    if st then
+      if k == .punct .lbrace then leafRanges toks (i + 1) (lvl + 1) true acc
+      else if k == .punct .rbrace then leafRanges toks (i + 1) (lvl - 1) false acc
+      else if k == .punct .dot then leafRanges toks (i + 2) lvl true acc
+      else if k == .punct .lbracket then
+        let j := skipBracket toks (i + 1) 1
+        if j ≤ i + 1 then none else leafRanges toks j lvl true (acc.push (i + 1, j - 1, true))
+      else if k == .punct .assign then leafRanges toks (i + 1) lvl true acc
+      else if k == .eof then none
+      else
+        let j := initEnd toks i 0 0
+        if j ≤ i then none else leafRanges toks j lvl false (acc.push (i, j, false))
+    else if k == .punct .comma then leafRanges toks (i + 1) lvl true acc
+    else if k == .punct .rbrace then leafRanges toks (i + 1) (lvl - 1) false acc
+    else none
+  else none
+termination_by toks.size - i
+
+/-- The type of an integer member: an integer or enumerated type
+(`_Bool` included), atomic or not. -/
+def intLeafTy : CType → Bool
+  | .int _ | .enum _ => true
+  | .atomic b _ _ => intLeafTy b
+  | _ => false
+
+/-- The type holds an object of a type `intLeafTy` does not admit (a
+pointer, a floating type, ...), given `s`, the composites known to:
+an array by its element, a composite if `s` has it. -/
+def holdsNonInt (s : Std.HashSet Nat) : CType → Bool
+  | .array (.mk t _ _) _ => holdsNonInt s t
+  | .composite id => s.contains id
+  | t => !intLeafTy t
+
+/-- The composites of `comps` (by index, their `CompositeId`) holding, at
+any depth, an object of a type other than an integer type
+(`holdsNonInt`): the least fixpoint over their members. A round that
+changes the set adds a composite to it, so `comps.size + 1` rounds reach
+the fixpoint: a bound on the rounds needed, not a cut-off. -/
+def nonIntComps (comps : Array Composite) : Std.HashSet Nat :=
+  (List.range (comps.size + 1)).foldl (init := {}) fun s _ =>
+    (comps.foldl (init := (s, 0)) fun (s, i) c =>
+      (if c.members.any (fun m => holdsNonInt s m.type.ty) then s.insert i else s, i + 1)).1
+
+/-- The scalars of the typed initialiser that the source wrote, in order,
+with their types: every `.scalar` but a string literal's code units,
+which the frontend makes constants at no source position (`.a = "ab",
+.a[2] = 'x'` keeps `"ab"`'s at line 0). The fold leaves an integer
+member a constant (`intConst`) or an expression it kept (a pointer
+converted to an integer, `(unsigned long)&x`, stays a `pointerToInt`),
+so the operations that produced a constant are in the source tokens
+only. Its size is that of the expanded typed initialiser (a GNU range
+`[0 ... 999]` gives each element's), not of the source. -/
+def scalars : StaticInit → List Ast.Expr
+  | .scalar e => match e with
+    | .mk (.intConst _) _ _ loc => if loc.line == 0 then [] else [e]
+    | _ => [e]
+  | .array es | .struct es => (es.attach.toList.map fun ⟨x, _⟩ => scalars x).flatten
+  | .union _ v => scalars v
+  | _ => []
+
+/-- The first token of the initialiser of a structure or union object (or
+an array of them) at index `j` of `toks` (its `{`), ending at index `e`,
+that fails its check, the earliest in source order of:
+
+* `compKwBad` over all of it (pointer members included);
+* for each element of the list (`leafRanges`), the integer object's
+  scan (`intInitBad`, with `c`, strict in a unit with a scope hazard,
+  `scopeHazard`; `boolInitBad` for a `_Bool` member) unless the scalar
+  the typed initialiser `si` places in it (`scalars`, by the position
+  the frontend gives it, `idx`) is not of an integer type: a pointer
+  member is not scanned, as a pointer object's initialiser is not
+  (issue #807). An element no scalar is placed in, one a later
+  designator overrode (C17 6.7.9p19) or a string initialising a
+  character array, is scanned as an integer's when the object's type
+  holds only integers (`ni` false), and not scanned otherwise: its
+  member is not known, and may be a pointer (`.buf = buf0, .buf =
+  buf1`, Claude stand-in for Codex round 2 on PR #848), so an overridden
+  integer member of such an object goes unscanned (docs/C-SEMANTICS.md,
+  c17-156);
+* the expression inside each array designator's brackets;
+* an integer scalar whose position falls in no element: its own (a
+  guard: every scalar the source wrote is an element's). -/
+def compInitBad (bt : Std.HashSet String) (c : IntNames)
+    (idx : Std.HashMap SrcPos Nat) (ni : Bool)
+    (toks : Array Token) (j e : Nat) (si : StaticInit) : Option SrcPos :=
+  let posIx (p : SrcPos) : Nat := (idx[p]?).getD toks.size
+  let earliest (a b : Option SrcPos) : Option SrcPos :=
+    match a, b with
+    | some x, some y => if posIx y < posIx x then some y else some x
+    | some x, none => some x
+    | none, y => y
+  let kw := compKwBad bt (toks.extract j e).toList
+  let first := match toks[j]? with | some t => t.pos | none => default
+  if (toks[j]?.map (·.kind)) != some (.punct .lbrace) then earliest kw (some first) else
+  match leafRanges toks (j + 1) 1 true #[] with
+  | none => earliest kw (some first)
+  | some rs =>
+    let owner : Std.HashMap Nat Nat := rs.foldl (init := {}) fun m (a, b, d) =>
+      if d then m else (List.range' a (b - a)).foldl (fun m k => m.insert k a) m
+    -- The type of the first scalar placed in each element (a GNU range
+    -- places one in many members).
+    let sc := scalars si
+    let ty : Std.HashMap Nat QualType := sc.foldl (init := {}) fun m x =>
+      match x with
+      | .mk _ q _ loc => match idx[loc]?.bind (owner[·]?) with
+        | some a => m.insertIfNew a q
+        | none => m
+    let isInt (q : QualType) : Bool := match q with | .mk t _ _ => intLeafTy t
+    let lost : Option SrcPos := sc.findSome? fun x => match x with
+      | .mk _ q _ loc => if isInt q && (idx[loc]?.bind (owner[·]?)).isNone then some loc else none
+    let elems : Option SrcPos := rs.findSome? fun (a, b, d) =>
+      let ts := (toks.extract a b).toList
+      if d then intInitBad c ts else
+      match ty[a]? with
+      | some q => if !isInt q then none else if qHasBool q then boolInitBad ts else intInitBad c ts
+      | none => if ni then none else intInitBad c ts
+    earliest (earliest kw elems) lost
 
 /-- The initialiser is the zero initialisation of an object declared
 without one (C17 6.7.9p10; the frontend gives a block-scope `static int
@@ -786,7 +954,9 @@ declarator position) fails its allowlist: the first failing token's
 position (the object's own if a non-zero initialiser is not found, as
 for a compound literal's object). The tokens are indexed by position
 once, and each declarator and initialiser is scanned once, so the check
-is linear in the size of the unit. -/
+is linear in the size of the unit and of the typed initialisers of its
+structures and unions as the frontend expands them (`scalars`: a GNU
+range `[0 ... 999]` gives each element's). -/
 def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
   let idx : Std.HashMap SrcPos Nat :=
     (toks.foldl (init := (({} : Std.HashMap SrcPos Nat), 0)) fun (m, i) t =>
@@ -794,6 +964,7 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
   let td := typedefScan toks
   let bt := td.bool
   let c : IntNames := if scopeHazard toks p then { bt, strict := true } else intNames p td
+  let nic := nonIntComps p.composites
   p.globals.toList.filterMap fun g =>
     if g.init.isSome && (cHasInt g.type.ty || cHasComp g.type.ty) then
       match idx[g.loc]? with
@@ -805,7 +976,8 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
         | none => if zeroInit g.init then none else some g.loc
         | some j =>
           let it := (toks.extract j (initEnd toks j 0 0)).toList
-          if cHasComp g.type.ty then compInitBad bt it
+          if cHasComp g.type.ty then
+            compInitBad bt c idx (holdsNonInt nic g.type.ty) toks j (initEnd toks j 0 0) ((g.init.map (·.typed)).getD .zero)
           else if qHasBool g.type then boolInitBad it
           else intInitBad c it
     else none
