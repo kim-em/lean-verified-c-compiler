@@ -31,7 +31,8 @@ the lowered units, `ls = lcs.map linearise`, the middle end's units
 `gs = lcs.map middle = ls.map ssa`, `ms = Select.selUnits (rulesOf os) gs`
 (unit `u` selected with the optional rules of its options, `rulesOf`), the
 allocated, destructed units `as = ms.map prepare`, the objects `objs` and the
-layout `FL` emission gives the linked image:
+layout `FL` emission gives the linked image (each `Mx.lts` with today's
+share of the stack for the environment, `Mx.EnvStack.below FL`):
 
 ```
 Open.lts (image L st F)  ⊑  Mx.lts as FL         Emit.correct      (lane E)

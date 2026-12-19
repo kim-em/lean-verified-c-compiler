@@ -86,11 +86,11 @@ theorem rel_good {ta : TA} {t : FState} {s : Cfg.State} (h : StateRel gs FL ta t
     t ≠ .wrong ∧ t ≠ .envWrong ∧ t ≠ .fault := by
   cases t <;> cases s <;> first | exact h.elim | exact ⟨nofun, nofun, nofun⟩
 
-theorem scribble_refl (Pv : Nat → Prop) (lo sp : Nat) (m : FMem) : Scribble Pv lo sp m m :=
+theorem scribble_refl (Pv F : Nat → Prop) (m : FMem) : Scribble Pv F m m :=
   fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩
 
 theorem envResp_nil (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) : EnvResp gs FL stk sp m h [] m :=
-  ⟨m, m, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩
+  ⟨m, m, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
 
 theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
 
