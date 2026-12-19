@@ -7,7 +7,10 @@ For each row of scripts/tracker/theorems.toml that names its proofs
 (`proofs`, one per statement, in the row's `namespace`), this script
 checks with Lean, in a tree where `lake build TrackerTheorems` has run,
 that each statement is a definition of a proposition (of type `Prop`)
-declared in the row's `file`, that each proof is a theorem whose own
+declared in the row's `file`, about the row's program alone (the only
+constant of type `Ast.Program` its definition reaches through the
+library's definitions is `NAMESPACE.program`, declared in the row's
+`ast` module), that each proof is a theorem whose own
 declared type is exactly its statement (the constant itself, not a term
 that elaborates against it), and that the proof depends on the standard
 axioms only (`propext`, `Classical.choice`, `Quot.sound`; `#print
@@ -43,20 +46,23 @@ class InputError(Exception):
 def load_rows(path):
     try:
         with open(path, encoding="utf-8") as f:
-            rows = tomlsubset.loads(f.read()).get("theorem", [])
+            doc = tomlsubset.loads(f.read())
     except (OSError, UnicodeDecodeError, ValueError) as e:
         raise InputError(f"{path}: {e}") from e
+    if set(doc) != {"theorem"}:
+        raise InputError(f"{path}: the table must hold [[theorem]] rows and nothing else, not {sorted(doc)}")
+    rows = doc["theorem"]
     if not isinstance(rows, list):
         raise InputError(f"{path}: `theorem` is not an array of tables")
     for r in rows:
         ns, names, proofs = r.get("namespace"), r.get("statements"), r.get("proofs", [])
-        file = r.get("file")
+        file, ast = r.get("file"), r.get("ast")
         ok = (isinstance(ns, str) and LEAN_NAME.fullmatch(ns) and isinstance(names, list) and names
               and isinstance(proofs, list) and len(proofs) in (0, len(names))
               and all(isinstance(n, str) and LEAN_NAME.fullmatch(n) for n in names + proofs)
-              and isinstance(file, str) and LEAN_FILE.fullmatch(file))
+              and all(isinstance(f, str) and LEAN_FILE.fullmatch(f) for f in (file, ast)))
         if not ok:
-            raise InputError(f"{path}: {r.get('program')!r}: bad namespace, file, statements or proofs")
+            raise InputError(f"{path}: {r.get('program')!r}: bad namespace, file, ast, statements or proofs")
     return rows
 
 
@@ -65,7 +71,7 @@ def module_of(file):
     return file[: -len(".lean")].replace("/", ".")
 
 
-def probe_text(ns, stmt, proof, module):
+def probe_text(ns, stmt, proof, module, ast_module):
     s, p = f"{ns}.{stmt}", f"{ns}.{proof}"
     return f"""import TrackerTheorems
 open Lean Elab Command in
@@ -80,19 +86,42 @@ run_cmd do
   let some idx := env.getModuleIdxFor? s | throwError "PROBE-FAIL the statement has no module"
   let mod := env.header.moduleNames[idx.toNat]!
   unless mod == "{module}".toName do throwError m!"PROBE-FAIL the statement is declared in {{mod}}, not {module}"
+  -- The programs (constants of type `Ast.Program`) the statement is
+  -- about, through the library's definitions: exactly the `ast` module's.
+  let prog := "{ns}.program".toName
+  let some pidx := env.getModuleIdxFor? prog | throwError "PROBE-FAIL there is no {ns}.program"
+  unless env.header.moduleNames[pidx.toNat]! == "{ast_module}".toName do
+    throwError "PROBE-FAIL {ns}.program is not declared in {ast_module}"
+  let progTy := Expr.const `LeanCFrontend.Ast.Program []
+  let mut seen : NameSet := {{}}
+  let mut todo : Array Name := #[s]
+  let mut progs : Array Name := #[]
+  while 0 < todo.size do
+    let n := todo.back!
+    todo := todo.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some ci := env.find? n | continue
+    if ci.type == progTy then progs := progs.push n
+    let some idx := env.getModuleIdxFor? n | continue
+    unless (`TrackerTheorems).isPrefixOf env.header.moduleNames[idx.toNat]! do continue
+    if let some v := ci.value? then
+      for c in v.getUsedConstants do todo := todo.push c
+    for c in ci.type.getUsedConstants do todo := todo.push c
+  unless progs == #[prog] do throwError m!"PROBE-FAIL the statement is about the programs {{progs}}, not {ns}.program alone"
   logInfo "PROBE-OK"
 #print axioms {p}
 """
 
 
-def check(ns, stmt, proof, file):
+def check(ns, stmt, proof, file, ast):
     """None if `ns.proof` is a theorem of type `ns.stmt`, a proposition
     defined in `file`, with the standard axioms only, else the reason it
     is not."""
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         probe = os.path.join(d, "Probe.lean")
         with open(probe, "w", encoding="utf-8") as f:
-            f.write(probe_text(ns, stmt, proof, module_of(file)))
+            f.write(probe_text(ns, stmt, proof, module_of(file), module_of(ast)))
         # `lake lean` finds the imports' build outputs in Lake's artifact
         # cache too; its scratch files go to the private TMPDIR, removed here.
         p = subprocess.run(["lake", "lean", probe], cwd=REPO, stdout=subprocess.PIPE,
@@ -130,7 +159,7 @@ def main(argv):
             print(f"SKIP {prog}: no proofs named yet")
             continue
         for stmt, proof in zip(r["statements"], r["proofs"]):
-            why = check(ns, stmt, proof, r["file"])
+            why = check(ns, stmt, proof, r["file"], r["ast"])
             if why is None:
                 print(f"PASS {prog}: {ns}.{proof} proves {ns}.{stmt}, with the standard axioms only")
             else:

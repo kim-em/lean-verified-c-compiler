@@ -10,7 +10,11 @@ import VerifiedCCLogic
 `μ` extends #241's `W` (which it equals on partly evaluated pure
 expressions, `PE.μ_eq`) to calls and `?:`: a call's source counts its
 designator and arguments, and a conditional counts both branches until
-it picks one.
+it picks one. The call case decreases for pure arguments only: a call
+among the arguments counts 1 in the source (`ew`) and more once unfolded,
+so for an outer call with a call in its arguments (`main`'s
+`print_ulong((unsigned long)fib(i))`) the proofs use `μo`
+(`Fib.MainForms`).
 -/
 
 namespace VerifiedCC.Logic

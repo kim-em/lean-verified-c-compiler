@@ -10,7 +10,10 @@ import TrackerTheorems.Logic.Call
 `exec_calls` with a stop: an expression evaluated by its steps and the
 calls it makes (as `exec_calls`), until it is done or reaches a form
 `S` (`exec_calls_stop`), such as a call ready to be made that is not
-silent, a call of the environment's or one in the open semantics.
+silent, a call of the environment's or one in the open semantics. As in
+`exec_calls`, a call's premise may instead reach `Q` inside the callee,
+so an execution may end at `Q` before the expression is done or `S`
+holds; the steps up to either are silent.
 -/
 
 namespace VerifiedCC.Logic

@@ -1008,17 +1008,69 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
     return page("lean-cc software tracker", "\n".join(out), "", results, repo)
 
 
-def statement_lines(text, name, where):
+def lean_code(text):
+    """`text` with its comments (`--` to the end of the line, and `/- -/`,
+    nested, doc comments among them) blanked out, newlines kept, and string
+    literals skipped, so that a declaration in a comment is not taken for
+    one."""
+    out, i, n, depth = list(text), 0, len(text), 0
+    while i < n:
+        c = text[i]
+        if depth == 0 and c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+        elif text.startswith("/-", i):
+            depth += 1
+            out[i] = out[i + 1] = " "
+            i += 2
+        elif depth > 0 and text.startswith("-/", i):
+            depth -= 1
+            out[i] = out[i + 1] = " "
+            i += 2
+        elif depth == 0 and text.startswith("--", i):
+            while i < n and text[i] != "\n":
+                out[i] = " "
+                i += 1
+        else:
+            if depth > 0 and c != "\n":
+                out[i] = " "
+            i += 1
+    return "".join(out)
+
+
+def statement_lines(text, name, where, ns=None):
     """The 1-based lines (first, last) of the statement `def NAME` in the
     Lean source `text`: from its doc comment (`/--`), if one ends on the
     line above, to the last non-blank line before the next line that
     starts at column 0 (the next top-level item; the body of a statement
-    is indented). A plain comment (`/-`) above it is no doc comment."""
+    is indented). A plain comment (`/-`) above it is no doc comment, and a
+    `def NAME` in a comment does not count. The definition must be the
+    plain form, `def NAME` at the start of a line (no attribute or
+    modifier), and, given `ns`, in the namespace `ns` (by the `namespace`,
+    `section` and `end` lines before it)."""
     lines = text.split("\n")
-    hits = [i for i, l in enumerate(lines) if re.match(r"^def " + re.escape(name) + r"(\s|:|$)", l)]
-    if len(hits) != 1:
-        raise DataError(f"{where}: {len(hits)} definitions of the statement {name}, not one")
+    code = lean_code(text).split("\n")
+    anywhere = [i for i, l in enumerate(code) if re.search(r"(^|[^\w.'])def\s+" + re.escape(name) + r"(?![\w.'])", l)]
+    hits = [i for i in anywhere if re.match(r"^def " + re.escape(name) + r"(\s|:|$)", code[i])]
+    if len(anywhere) != 1 or len(hits) != 1:
+        raise DataError(f"{where}: {len(anywhere)} definitions of the statement {name}, not one of the form `def {name}`")
     i = hits[0]
+    if ns is not None:
+        stack = []
+        for l in code[:i]:
+            m = re.match(r"^namespace\s+(\S+)\s*$", l)
+            if m:
+                stack.append(m.group(1))
+            elif re.match(r"^(noncomputable\s+)?section\b", l):
+                stack.append(None)
+            elif re.match(r"^end\b", l):
+                if stack:
+                    stack.pop()
+        active = ".".join(x for x in stack if x)
+        if active != ns:
+            raise DataError(f"{where}: the statement {name} is in the namespace {active or '(root)'}, not {ns}")
     lo = i
     if i > 0 and lines[i - 1].rstrip().endswith("-/"):
         j = i - 1
@@ -1037,28 +1089,31 @@ def statement_lines(text, name, where):
     return lo + 1, hi + 1
 
 
-def checkout_rev(root, files):
-    """The commit of the checkout at `root`, if `files` are as committed
-    there (so the lines read are that commit's), else None."""
+def checkout_rev(root, file, text):
+    """The commit of the checkout at `root`, if `file` there is `text`
+    (so the lines read are that commit's), else None."""
     try:
         head = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, text=True, check=True).stdout.strip()
-        clean = subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD", "--", *files],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        blob = subprocess.run(["git", "-C", root, "show", f"HEAD:{file}"], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
-    return head if clean and REV.match(head) else None
+    return head if REV.match(head) and blob == text.encode("utf-8") else None
 
 
 def load_theorems(path=THEOREMS, root=REPO):
     """{program: {"file", "ast", "statements": [(name, first, last)],
     "proofs", "rev"}} of theorems.toml (docs/TRACKER.md, Theorems), the
     lines read from the Lean files of the checkout at `root`, whose commit
-    (if the files are as committed) is `rev`. Each file declares the row's
-    namespace once, so its top-level `def NAME` is `NAMESPACE.NAME`, the
+    is `rev` if the file is that commit's. Each statement's `def NAME` is in
+    the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks."""
     with open(path, encoding="utf-8") as f:
-        rows = tomlsubset.loads(f.read()).get("theorem", [])
+        doc = tomlsubset.loads(f.read())
+    if set(doc) != {"theorem"} or not isinstance(doc["theorem"], list):
+        raise DataError(f"{path}: the table must hold [[theorem]] rows and nothing else, not {sorted(doc)}")
+    rows = doc["theorem"]
     out = {}
     for r in rows:
         prog, file, names, ns, ast = r.get("program"), r.get("file"), r.get("statements"), r.get("namespace"), r.get("ast")
@@ -1077,14 +1132,8 @@ def load_theorems(path=THEOREMS, root=REPO):
             raise DataError(f"{path}: {prog}: proofs must be empty or name one theorem per statement")
         with open(os.path.join(root, file), encoding="utf-8") as f:
             text = f.read()
-        spaces = re.findall(r"^namespace (\S+)\s*$", text, re.M)
-        if spaces != [ns]:
-            raise DataError(f"{path}: {prog}: {file} does not declare the namespace {ns} once, and no other")
-        out[prog] = {"file": file, "ast": ast, "proofs": list(proofs),
-                     "statements": [(n, *statement_lines(text, n, f"{file}")) for n in names]}
-    revs = {p: checkout_rev(root, [t["file"]]) for p, t in out.items()}
-    for p, t in out.items():
-        t["rev"] = revs[p]
+        out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": checkout_rev(root, file, text),
+                     "statements": [(n, *statement_lines(text, n, f"{file}", ns)) for n in names]}
     return out
 
 
@@ -1112,7 +1161,7 @@ def theorem_cell(t, results, repo, page=False):
     if page:
         about = (f'<br>About the unit recorded in <code>{esc(t["ast"])}</code> (lean-cc -O1 on the host whose'
                  " headers it lists), not this page's binaries.")
-    return f'<td class="tags">{" ".join(parts)}{mark}{about}</td>'
+    return f'<td class="thm">{" ".join(parts)}{mark}{about}</td>'
 
 
 def program_html(p, results, bench, ubs, rs, repo, thm=None):

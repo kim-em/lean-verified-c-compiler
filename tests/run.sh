@@ -4130,7 +4130,7 @@ for tn in theorem-ast theorem-proofs; do
     fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
 done
 python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-swapped.toml" \
-  "$out/theorems-swapped.expect" <<'PY'
+  "$out/theorems-swapped.expect" "$out/theorems-otherast.toml" "$out/theorems-otherast.expect" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import tomlsubset
@@ -4151,20 +4151,37 @@ with open(sys.argv[3], "w", encoding="utf-8") as f:
     f.write("\n".join(out))
 with open(sys.argv[4], "w", encoding="utf-8") as f:
     f.write("".join(expect))
+# Each row with proofs, its program said to be in its statements' file:
+# each proof is refused, as about another module's program.
+out, expect = [], []
+for r in rows:
+    if not r.get("proofs"):
+        continue
+    r = dict(r, ast=r["file"])
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    ns, mod = r["namespace"], r["file"][: -len(".lean")].replace("/", ".")
+    for st, p in zip(r["statements"], r["proofs"]):
+        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
+                      f"{ns}.program is not declared in {mod}\n")
+with open(sys.argv[5], "w", encoding="utf-8") as f:
+    f.write("\n".join(out))
+with open(sys.argv[6], "w", encoding="utf-8") as f:
+    f.write("".join(expect))
 PY
-if [ ! -s "$out/theorems-swapped.expect" ]; then
-  fail "theorems: no row of theorems.toml names two proofs to swap"
-else
-  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-swapped.toml" \
-    > "$out/theorem-proofs-swapped.log" 2>&1; src=$?
+for neg in swapped:"a proof of another statement is refused" otherast:"a proof about another module's program is refused"; do
+  nn=${neg%%:*}; nd=${neg#*:}; nd=${nd//\"/}
+  if [ ! -s "$out/theorems-$nn.expect" ]; then
+    fail "theorems: no row of theorems.toml for the $nn check"; continue; fi
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
+    > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
   sok=1
-  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-swapped.log" || sok=0; done \
-    < "$out/theorems-swapped.expect"
-  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-swapped.log" \
-      && [ "$(grep -c '^FAIL ' "$out/theorem-proofs-swapped.log")" = "$(wc -l < "$out/theorems-swapped.expect")" ]; then
-    pass "theorems: a proof of another statement is refused"
-  else fail "theorems: a proof of another statement is refused (exit $src: $(tail -2 "$out/theorem-proofs-swapped.log"))"; fi
-fi
+  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-$nn.log" || sok=0; done \
+    < "$out/theorems-$nn.expect"
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-$nn.log" \
+      && [ "$(grep -c '^FAIL ' "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ]; then
+    pass "theorems: $nd"
+  else fail "theorems: $nd (exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
+done
 fi # theorems
 
 if area link-image; then

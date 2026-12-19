@@ -15,8 +15,11 @@ namespace VerifiedCC.Logic
 
 open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
-/-- A call node none of whose operands is a pending store: only a call
-step applies to it. -/
+/-- A call node none of whose operands is a pending store: the syntactic
+shape, at which no ordinary redex reduction applies at the root. Which
+call step applies (into a definition, to the environment, or
+`Step.callUB`, a null designator say) is not said: a caller excludes
+`callUB` by a separate premise, a `CallStep` of the expression. -/
 def CallNode (r : RExpr) : Prop :=
   ∃ fn args fty gen ty kids, r = .op (.call fn args fty gen) ty kids ∧
     ∀ (i : Nat) (st : PendStore) (k : RExpr), kids[i]? ≠ some (RExpr.pend st k)
@@ -238,9 +241,11 @@ theorem exec_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {Q : Stat
 expressions): from every expression state whose expression meets `P`,
 every execution reaches `Q`, if a done expression's state does, every
 redex of an expression not done is inert or a call, a step exists, an
-ordinary step keeps `P` and decreases `μ`, and every call returns, its
-execution reaching an expression state that meets `P` with a smaller
-`μ`. Unsequenced operands that both call are covered: each call is one
+ordinary step keeps `P` and decreases `μ`, and every call either
+returns, its execution reaching an expression state that meets `P` with
+a smaller `μ`, or reaches `Q` itself, inside the callee (so an execution
+may end at `Q` before the expression is done); the steps through either
+are silent. Unsequenced operands that both call are covered: each call is one
 of these steps, in whichever order they come. -/
 theorem exec_calls {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {c : ExprCont} {k : Cont}
     {a : Act} {stk : List Frame} (P : Mem → RExpr → Prop) (μ : RExpr → Nat) (hc : NotAsm c)

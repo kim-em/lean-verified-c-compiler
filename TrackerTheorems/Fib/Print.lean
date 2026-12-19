@@ -14,7 +14,9 @@ import TrackerTheorems.Writes
 
 From a call `print_ulong(v)`, every execution of the body makes the
 calls of `putchar` for the decimal digits of `v` (each answered as the
-contract allows, `Common.Writes`), and returns,
+contract allows, `Common.Writes`), and returns, or the environment, in
+control during a call of `putchar`, idles there for ever or breaks its
+contract; on a return,
 the caller's memory kept (`pu_spec`). It is stated in the open
 semantics (`Reach`), since the body calls the environment: the
 environment, in control during each call of `putchar`, may also idle

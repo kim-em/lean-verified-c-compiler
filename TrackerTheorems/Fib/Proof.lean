@@ -7,8 +7,10 @@ import TrackerTheorems.Fib.Frame
 /-!
 # `fib`'s body
 
-**`fib` returns `fib n`** (`body_spec`): from a call with `n < 63` and
-room for its stack slots, every execution of the body returns `fib n`,
+**`fib` returns `fib n`** (`body_spec`): from a call with `n < 63`, in a
+memory meeting `Pre` (its invariant, live blocks below the slot `X`, and
+a placement of it: a witness of the source semantics' consistency, any
+aligned slot that fits, not room on a machine stack), every execution of the body returns `fib n`,
 keeping the caller's memory (`Keeps`) and a placement of it, by strong
 induction on `n`. Its return expression runs by `exec_calls`, whose
 calls are this theorem for `n - 1` and `n - 2`.

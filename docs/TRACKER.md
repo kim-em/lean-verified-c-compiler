@@ -669,8 +669,9 @@ or its correctness theorems import depends on it
   stack-exhaustion fault after a prefix of one. A run says which
   characters the program passes to `putchar`, not that each was written:
   `putchar` may fail (`EOF`), and what startup and `exit` write is not
-  constrained. The output on descriptor 1 a trace records is the stream
-  `stdout`'s (the contract's reading, so a buffered C library keeps it);
+  constrained. The output on descriptor 1 that `putchar`'s responses
+  record is the stream `stdout`'s (the contract's reading, so a buffered
+  C library keeps it); startup and `exit` list no reads (a premise);
 * **its proofs**: the C theorem by a derivation of `Run.Reach` (every
   execution reaches a final state through states of an invariant, but for
   the environment's waits), composed one function at a time, with the
@@ -683,9 +684,10 @@ or its correctness theorems import depends on it
 
 `tests/run.sh`'s `theorems` area checks that each program module is the
 unit lean-cc compiles now (`theorem-ast.py --check`; SKIP on a host whose
-system headers are not those the module lists, or where lean-cc selects
-others), and that each statement is a definition of a proposition in
-the row's `file` and each proof a theorem whose declared type is that
+system headers are not those the module lists; once they match, any
+other unit fails), and that each statement is a definition of a
+proposition in the row's `file`, whose program is the row's `ast`
+module's `program`, and each proof a theorem whose declared type is that
 statement, with the standard axioms only (`theorem-proofs.py`, which
 also refuses each row's proofs swapped, for that reason); the audit
 (`scripts/audit.sh`) covers the library as it covers every Lean file.

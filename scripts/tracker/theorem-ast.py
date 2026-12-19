@@ -30,9 +30,12 @@ would be written, and the result is one line per row, PASS, FAIL (the
 module is not what lean-cc gives now: regenerate it, then fix the
 proofs; or lean-cc failed, a panic or bug line counting as a failure
 whatever its exit status, as collect.py counts it) or SKIP (this host's
-system headers are not those the module lists, or lean-cc selects
-others, so its program cannot be reproduced here; the reason is
-printed). A module whose list of headers is missing or malformed fails.
+system headers are not those the module lists, so its program cannot
+be reproduced here; the reason is printed). Once the listed headers
+match, any other unit fails, whatever the cause: a change of the source
+or of lean-cc, or of the host's other headers or of which headers it
+selects (a FAIL there is conservative). A module whose list of headers is
+missing, malformed or repeats a header fails.
 Exit status 1 if any row fails, 2 on a usage or input error. Without
 --check, the modules are written (exit status 1 if lean-cc fails).
 """
@@ -78,7 +81,10 @@ def load_rows():
     defines from its bench/run.py workload."""
     try:
         with open(THEOREMS, encoding="utf-8") as f:
-            rows = tomlsubset.loads(f.read()).get("theorem", [])
+            doc = tomlsubset.loads(f.read())
+        if set(doc) != {"theorem"} or not isinstance(doc["theorem"], list):
+            raise ValueError(f"{THEOREMS}: the table must hold [[theorem]] rows and nothing else, not {sorted(doc)}")
+        rows = doc["theorem"]
         with open(PROGRAMS, encoding="utf-8") as f:
             progs = {p.get("name"): p for p in tomlsubset.loads(f.read()).get("program", [])}
     except (OSError, UnicodeDecodeError, ValueError, AttributeError) as e:
@@ -209,7 +215,10 @@ def listed_headers(text):
     got = [HEADER_LINE.match(x) for x in lines[i: i + n]]
     if len(got) != n or not all(got) or (i + n < len(lines) and HEADER_LINE.match(lines[i + n])):
         return None
-    return [(m.group(1), m.group(2)) for m in got]
+    out = [(m.group(1), m.group(2)) for m in got]
+    if len({p for _, p in out}) != n:
+        return None
+    return out
 
 
 def main(argv):
@@ -265,16 +274,13 @@ def main(argv):
             continue
         text = module_text(r, doc, headers, command)
         if a.check:
-            if sorted(headers) != sorted(listed):
-                print(f"SKIP {r['program']}: lean-cc selects other system headers on this host than those"
-                      f" {r['ast']} lists, so its program cannot be reproduced here")
-                continue
             if text == old:
                 print(f"PASS {r['program']}: {r['ast']} is the unit lean-cc compiles")
             else:
                 print(f"FAIL {r['program']}: {r['ast']} is not the unit lean-cc compiles now"
                       f" (regenerate it with scripts/tracker/theorem-ast.py, then fix the proofs; a host"
-                      f" header outside the list, one of macros only, can also cause this)")
+                      f" header outside the list, one of macros only, or another selection of headers, as"
+                      f" of another GCC's, can also cause this)")
                 status = 1
         else:
             os.makedirs(os.path.dirname(path), exist_ok=True)

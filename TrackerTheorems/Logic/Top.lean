@@ -12,7 +12,9 @@ What the proofs of the sample theorems need of the environment's turns
 at the top level, where nothing is pending: its operations that read
 nothing (`Libc.NoReads`, as `Libc.hostedTop` asks) keep the units'
 blocks they may not write (the functions', not writable) and that are
-not on its heap, never fail at placement (`not_envPlaceFail`), and keep the
+not on its heap, never fall back to a placement failure of a read
+(`Mem.EnvPlaceFail`, `not_envPlaceFail`; an allocation over a placed
+block is still the environment's violation, `EnvBadOps.allocBad`), and keep the
 definitions external calls fixed (`envOps_keep`); and of the executions
 of the open semantics, that each step adds its event to the trace
 (`star_log`), so a step back to the same state is silent
@@ -24,8 +26,9 @@ namespace VerifiedCC.Logic
 
 open VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem TrackerTheorems.Run
 
-/-- **The environment's operations that read nothing never fail at
-placement**: only a read can (`Mem.EnvPlaceFail`). -/
+/-- **The environment's operations that read nothing have no placement
+failure of a read** (`Mem.EnvPlaceFail`, which only a read has; an
+allocation's own checks are `EnvBadOps.allocBad`'s). -/
 theorem not_envPlaceFail {A : Nat → Prop} {m : Mem} {ops : List EnvOp} (hr : Libc.NoReads ops) :
     ¬ m.EnvPlaceFail A ops := by
   intro h
