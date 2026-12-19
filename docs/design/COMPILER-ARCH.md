@@ -249,7 +249,8 @@ the target of its simulation).
   depend on the order.
 * **Relation.** `Lower.Rel` (`Proof/Lower/Rel.lean`): see it.
 * **Proof shape.** A `BSim` of `Lc.lts lcs E` against the C semantics
-  (`Lower.bsim`, `Proof/Lower/Assemble.lean`; see its premises), from
+  (`Proof.Lower.bsimAt`, `Proof/Lower/StmtAt.lean`, at the flag `true`
+  in `Proof/Lower/Final.lean`; see its premises), from
   which `Lower.correct` (`Proof/Lower/Final.lean`) proves
   `Lower.CorrectStatement` (`Proof/Lower/Statement.lean`: see it for
   the premises and the `Refines`). Each Lc step is matched as

@@ -720,7 +720,9 @@ AST (a `const double` object or named parameter is `slice.type`), with their
 arithmetic, comparisons, conversions, truth values, compound assignments
 and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
-`Slice.checkVaArgs`). Outside it even so: `long double`, arrays of
+`Slice.checkVaArgs`). Outside it even so: `long double` values and
+standalone objects (a member that only occupies storage, used through
+`sizeof`, stays in), arrays of
 floating types as objects and floating element accesses, pointers to
 floating types, qualified floating types, the run-time floating
 builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
@@ -730,11 +732,15 @@ elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
 any pragma in a function body (`slice.pragma`). Inside it: a structure's
 or a union's floating array member as storage, defined and initialised
 (`struct S { double a[2]; } s = {{1.0, 2.0}};`, whose `s.a[0]` would
-need a pointer to a floating type), and, when the frontend elaborates
-it, a file-scope `#pragma STDC FENV_ROUND` with `FE_TONEAREST` or
-`FE_DYNAMIC`, both leaving the default rounding (the frontend itself
-rejects the other directions, and `FENV_ROUND` after `FENV_ACCESS ON`,
-`unsupported.pragma`). The two pins
+need a pointer to a floating type; an automatic initialisation whose
+path meets an array of arrays is refused, `slice.init`, as for any
+element type, `Slice.rowsOnPath`), and, when the frontend elaborates it,
+a file-scope `#pragma STDC FENV_ROUND` with `FE_TONEAREST` or
+`FE_DYNAMIC`, both leaving the default rounding. The frontend itself
+rejects the other directions, and `FE_TONEAREST` while `FENV_ACCESS ON`
+is in effect, in either order (`unsupported.pragma`); `FE_DYNAMIC` with
+`FENV_ACCESS ON` elaborates, and the slice then refuses the
+`FENV_ACCESS` directive (`slice.fenv`). The two pins
 are not redundant: `Slice.check` alone would admit floating objects that
 no typing fact sees, such as an unused `float g = 1.0f;` (`Typed` checks
 a global's size, not its type, and `Lower.unit` copies its flattened

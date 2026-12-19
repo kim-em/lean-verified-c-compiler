@@ -1946,7 +1946,7 @@ excludes.
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed; gone since decision 50's PR C2c, whose `AbiMatch` uses the classifier itself) | `X86Asm.Call.Properties` |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change, as of S2b2b, through the per-class counts of `Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` (`Slice.intCount`, `Slice.sseCount`), not `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
-| totality | `lower` rejects only by the intake predicates, all of them named and decidable: today `Intake ∧ Bounds ∧ Names` (the shipped checks, F16's included: per-bank arity, landed in S2b2b; single-eightbyte signatures, prototypes, no `__int128` conversions; the pragma check `slice.fenv`), and, once implemented, the proposed `[floats.fenv]` function-reference check; `select` and `emit` total on every unit that passes them (proved for the shipped `lower`, at the floats flag since #692's S3b) | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
+| totality | `lower` rejects only by the intake predicates, all of them named and decidable: today `Intake ∧ Bounds ∧ Names` on the unit, with `Opts.TagOk` on the compile options for emission (the shipped checks, F16's included: per-bank arity, landed in S2b2b; single-eightbyte signatures, prototypes, no `__int128` conversions; the pragma check `slice.fenv`), and, once implemented, the proposed `[floats.fenv]` function-reference check; `select` and `emit` total on every unit that passes them (proved for the shipped `lower`, at the floats flag since #692's S3b) | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
 
 ## 12. Test plan
 
@@ -2679,11 +2679,15 @@ it to be closed.
    INTEGER and 8 SSE, counted apart, `Slice.intCount`, `Slice.sseCount`)
    for a function, a used declaration and a call of a non-variadic type,
    and from `Typed.callArity` for a variadic call
-   (`Proof.Emit.bounds_fun`, `call_facts`). Still refused: `long double`,
+   (`Proof.Emit.bounds_fun`, `call_facts`). Still refused: `long double`
+   values and standalone objects (a member that only occupies storage
+   stays in),
    arrays of floating types as objects and any floating element access
    (a structure's or a union's floating array member is admitted as
    storage, defined and initialised, as `struct S { double a[2]; } s =
-   {{1.0, 2.0}};`, but `s.a[0]` needs a pointer to a floating type),
+   {{1.0, 2.0}};`, but `s.a[0]` needs a pointer to a floating type; an
+   automatic initialisation whose path meets an array of arrays is
+   refused for every element type, `Slice.rowsOnPath`, `slice.init`),
    pointers to floating types, qualified floating types, the run-time
    floating builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; `<math.h>`'s
    `fabs` and `sqrt` are ordinary external calls), floating trailing
@@ -2694,8 +2698,10 @@ it to be closed.
    file-scope `#pragma STDC FENV_ROUND` (the frontend's C23 extension)
    with `FE_TONEAREST` or `FE_DYNAMIC` that the frontend elaborates is
    admitted, both leaving the default rounding (#871); the frontend
-   rejects the other directions, and any `FENV_ROUND` in the scope of
-   `FENV_ACCESS ON` (`unsupported.pragma`).
+   rejects the other directions, and `FE_TONEAREST` while `FENV_ACCESS
+   ON` is in effect, in either order (`unsupported.pragma`), while
+   `FE_DYNAMIC` with `FENV_ACCESS ON` elaborates and the slice refuses
+   the `FENV_ACCESS` directive (`slice.fenv`).
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).

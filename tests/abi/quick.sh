@@ -335,8 +335,8 @@ fi
 # GCC-compiled g22 (sixteen INTEGER arguments on the stack, the double in
 # %xmm0), the variadic v (a named double, 22 INTEGER trailing arguments;
 # its %al from 1 to 8) and g68 (six INTEGER and eight SSE arguments), its
-# own static s22 of g22's type, and defines h22 and h68, which GCC code
-# calls. The same caller built by gcc -O0 is the reference.
+# own static s22 of g22's type and s30 (22 INTEGER and eight SSE
+# arguments), and defines h22 and h68, which GCC code calls. The same caller built by gcc -O0 is the reference.
 so="$out/s3"; mkdir -p "$so"
 abi s3 --cc "gcc -O0" > "$so/gcc.out" 2>&1; rc=$?
 if [ "$rc" -eq 0 ]; then pass "22 INTEGER arguments and a double: gcc -O0 reference"

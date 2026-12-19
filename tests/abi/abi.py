@@ -461,10 +461,11 @@ def cmd_s3(a):
     defines h22, of g22's type, which callee.c's c22 calls (check 3),
     calls its own static s22, of g22's type (check 4), calls g68 (six
     INTEGER and eight SSE arguments; check 5), and defines h68, of g68's
-    type, which callee.c's c68 calls (check 6); check 7 is v's call's %al
-    (from 1 to 8, psABI 3.5.7). Exit 0 if every check passes; 1 if the
-    program ran and reported a mismatch (its status, 1 to 7, names the
-    check); 2 if a part does not build or link, or the program did not
+    type, which callee.c's c68 calls (check 6), and calls its own static
+    s30 (22 INTEGER and eight SSE arguments; check 8); check 7 is v's
+    call's %al (from 1 to 8, psABI 3.5.7). Exit 0 if every check passes;
+    1 if the program ran and reported a mismatch (its status, 1 to 8,
+    names the check); 2 if a part does not build or link, or the program did not
     run to completion."""
     cc = harness.cut_argv(a.cc)
     try:
@@ -497,7 +498,8 @@ def cmd_s3(a):
                 3: "h22's value (22 INTEGER arguments and a double, defined, called from GCC code)",
                 4: "s22's value (22 INTEGER arguments and a double, a same-unit static function)",
                 5: "g68's value (six INTEGER and eight SSE arguments, called)",
-                6: "h68's value (six INTEGER and eight SSE arguments, defined, called from GCC code)"}
+                6: "h68's value (six INTEGER and eight SSE arguments, defined, called from GCC code)",
+                8: "s30's value (22 INTEGER and eight SSE arguments, a same-unit static function)"}
         if st in what:
             print(f"FAIL s3: check {st} of caller.c: {what[st]} differs from its fold")
             return 1

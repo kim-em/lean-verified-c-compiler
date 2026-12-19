@@ -2329,6 +2329,16 @@ private def floatsOnly (src : String) : Bool :=
 -- admitted, the rounding left the default.
 #guard ids? "#pragma STDC FENV_ROUND FE_DYNAMIC\ndouble f(double x) { return x + 1.0; }" == some []
 #guard ids? "#pragma STDC FENV_ROUND FE_TONEAREST\ndouble f(double x) { return x + 1.0; }" == some []
+-- With `FENV_ACCESS ON`: `FE_DYNAMIC` elaborates, and the slice refuses the
+-- access directive (`slice.fenv`); `FE_TONEAREST` with access on, in
+-- either order, is the frontend's own error (`unsupported.pragma`).
+#guard ids? "#pragma STDC FENV_ACCESS ON\n#pragma STDC FENV_ROUND FE_DYNAMIC\nint f(void) { return 0; }" == some ["slice.fenv"]
+#guard ["#pragma STDC FENV_ACCESS ON\n#pragma STDC FENV_ROUND FE_TONEAREST\nint f(void) { return 0; }",
+    "#pragma STDC FENV_ROUND FE_TONEAREST\n#pragma STDC FENV_ACCESS ON\nint f(void) { return 0; }"].all fun src =>
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  let (_, ds') := Elab.elaborate {} sys tu
+  let bad (d : Diagnostic) := d.severity == .error && d.id == "unsupported.pragma"
+  ds.any bad || ds'.any bad
 #guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]

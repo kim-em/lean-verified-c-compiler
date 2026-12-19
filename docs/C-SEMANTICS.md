@@ -305,11 +305,13 @@ unions, bit-field accesses (the semantics has them, *Bit-fields*, but
 for volatile ones),
 floating point beyond the floats slice in the intake (since #692's S3b
 the intake admits unqualified `float` and `double` scalars; `long
-double`, arrays of floating types as objects and floating element
+double` values and standalone objects (not a member that only occupies
+storage), arrays of floating types as objects and floating element
 accesses, pointers to floating types, qualified ones, the floating
 builtins and floating variadic trailing arguments stay refused, a
 structure's or a union's floating array member being admitted as
-storage, defined and initialised, docs/TRUST.md, *The floats slice's flag*), variadic definitions in the intake (the
+storage, defined and initialised (an automatic initialisation through an
+array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), variadic definitions in the intake (the
 semantics has their rules: *Variadic functions*; direct calls of
 variadic functions are in the slice, with at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart, the SSE ones only for named
@@ -3261,7 +3263,7 @@ undefined:
   library's reading; `snan_any`). Where the reference result is a number
   and no operand is a signalling NaN, the result is the correctly
   rounded one (`permitted_det`); a NaN result (as of `0.0 / 0.0`, with
-  no NaN operand) is any quiet NaN. <a id="c17-30"></a>*More defined than C17 (6.5p5, 6.5.5p5): forbids* treating a floating division by zero, an overflow or an invalid operation as unreachable. <a id="c17-159"></a>*More defined than C17 (F.2.1, not adopted, leaves signalling NaNs undefined): forbids* treating an arithmetic operation (`+ - * /`) or a conversion between the floating formats with a signalling-NaN operand as unreachable: its result is unconstrained, any bit pattern, but the execution goes on. The other admitted operations are exact on one: `-x` flips only the sign bit, the comparisons are as for any NaN (`x != x` is true), the truth value is 1, a same-format conversion keeps every bit, and a conversion to an integer type other than `_Bool` is undefined, as for any NaN (*Floating to integer*). (The modelled `__builtin_sqrt`, outside the intake, permits any result on one too, *Floating builtins*.) `%` has no
+  no NaN operand) is any quiet NaN. <a id="c17-30"></a>*More defined than C17 (6.5p5, 6.5.5p5): forbids* treating a floating division by zero, an overflow or an invalid operation as unreachable. <a id="c17-159"></a>*More defined than C17 (F.2.1, not adopted, leaves signalling NaNs undefined): forbids* treating an arithmetic operation (`+ - * /`, `snan_any`) or a conversion between the floating formats (`convert_snan`) with a signalling-NaN operand as unreachable: the operation itself has a result, unconstrained, any bit pattern, and what follows depends on the result chosen (in `i += x` with `int i`, the conversion back of a numeric result steps, and of a NaN is undefined, 6.3.1.4p1, 6.5.16.2p3; `SemTestsFltCompound`). The other admitted operations are exact on one: `-x` flips only the sign bit, the comparisons are as for any NaN (`x != x` is true), the truth value is 1, a same-format conversion keeps every bit, and a conversion to an integer type other than `_Bool` is undefined, as for any NaN (*Floating to integer*). (The modelled `__builtin_sqrt`, outside the intake, permits any result on one too, *Floating builtins*.) `%` has no
   floating form (6.5.5p2: a constraint), so it is no node of the slice
   (`slice_no_fmod`).
 * **Unary minus** (6.5.3.3p3, `fltNeg`): the sign bit flipped, NaNs

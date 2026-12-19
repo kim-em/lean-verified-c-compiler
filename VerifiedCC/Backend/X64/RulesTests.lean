@@ -406,8 +406,8 @@ def agreeConv (a : Nat) : Option (BitVec 64) :=
   agree (.ftoi (w := .b8) (s := true) (.temp (d 9))) && agree (.ftoi (w := .b32) (s := true) (.temp (d 17)))
 -- Undefined, in `Mx` (`.wrong`, not stuck) as in the flat semantics:
 -- the first integral values out of `signed char`'s range, out of
--- `int`'s on both sides, 1e300, a NaN and an infinity (C17 6.3.1.4p1,
--- and 4p2 for the non-finite values).
+-- `int`'s on both sides, 1e300, a NaN and an infinity (C17 6.3.1.4p1:
+-- a NaN or an infinity has no integral part that can be represented).
 #guard wrongBoth (.ftoi (w := .b8) (s := true) (.temp (d 10)))
 #guard wrongBoth (.ftoi (w := .b8) (s := true) (.temp (d 11)))
 #guard wrongBoth (.ftoi (w := .b32) (s := true) (.temp (d 15)))

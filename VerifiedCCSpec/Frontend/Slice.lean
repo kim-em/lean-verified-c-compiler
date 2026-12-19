@@ -29,7 +29,9 @@ first slice of milestone 3 widened by each language slice of milestone 4
 in place, so that the main theorems keep one intake. The slices so far:
 the first slice (milestone 3), *all the integer types* and the first
 step of *structures and unions* (milestone 4: layout and member access,
-docs/design/SLICES.md).
+docs/design/SLICES.md). The bullets up to *Decision 72* describe the
+integer slice, `checkAt false`; the last bullet gives what the floats
+slice adds, and `check`, the shipped intake, is `checkAt true`.
 
 * **Types.** The integer types `_Bool`, `char`, `signed char`, `unsigned char`,
   `short`, `unsigned short`, `int`, `unsigned int`, `long`, `unsigned
@@ -80,7 +82,8 @@ docs/design/SLICES.md).
   slice does not place code at a requested alignment), and its parameters
   and locals have slice types and their natural alignment, and none is an
   explicit register variable. No file-scope `asm`; a file-scope `#pragma`
-  has no effect on the unit's code and is ignored.
+  has no effect on the unit's code and is ignored (with floats, a
+  file-scope `#pragma STDC FENV_ACCESS` is refused, below).
 * **Statements.** Expression statements, initialisations of locals
   (stores, zero initialisation and string steps, an array initialised
   from a literal's code units, `strArrOk`; of the whole object or of a subobject,
@@ -193,10 +196,12 @@ docs/design/SLICES.md).
   from the integer types, to `_Bool` by the truth value, and between the
   formats), assignment, compound assignment and `++`/`--` at a
   floating computation type. Not: arrays of or pointers to them,
-  qualified ones, the floating builtins, `#pragma STDC FENV_ACCESS`
-  (`fenvPragmas`). A structure's array member may be of a floating
-  type: its elements are initialised by stores at their offsets, but no
-  expression reaches them (that takes a pointer to a floating type). `check`, the intake of the
+  qualified ones, the floating builtins, a file-scope `#pragma STDC
+  FENV_ACCESS` (`fenvPragmas`). A structure's or a union's array member
+  may be of a floating type: its elements are initialised by stores at
+  their offsets (an automatic initialisation through an array of arrays
+  is refused for every element type, `rowsOnPath`), but no expression
+  reaches them (that takes a pointer to a floating type). `check`, the intake of the
   language the compiler accepts, is `checkAt true`: floats are in it
   since #692's S3b.
 

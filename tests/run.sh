@@ -5151,8 +5151,9 @@ printf '#include "t.h"\nT f(T x) { return x; }\n#ifdef BAD\n#error BAD is define
 printf '_Static_assert(_Generic((T)0, unsigned long: 1, default: 0), "T is unsigned long");\nint g(void) { return 0; }\n' > "$out/d2.c"
 "$cc" -fsyntax-only -D 'T=unsigned long' -I "$out/inc" "$out/d.c" "$out/d2.c" 2>"$out/s1.err" && pass "intake: a multi-token -D reaches the frontend whole" \
   || fail "intake: -D 'T=unsigned long': $(head -3 "$out/s1.err")"
-"$cc" -fsyntax-only -D 'T=unsigned' "$out/d2.c" 2>/dev/null && fail "intake: the -D probe's type assertion must fail for T=unsigned" \
-  || pass "intake: the -D probe's type assertion sees the expanded type"
+"$cc" -fsyntax-only -D 'T=unsigned' "$out/d2.c" 2>"$out/s1.err" && fail "intake: the -D probe's type assertion must fail for T=unsigned" \
+  || { grep -qE 'd2\.c:1:[0-9]+: error: static assertion failed: "T is unsigned long" \[static-assert\.failed\]' "$out/s1.err" \
+       && pass "intake: the -D probe's type assertion sees the expanded type" || fail "intake: -D 'T=unsigned': $(head -3 "$out/s1.err")"; }
 "$cc" -fsyntax-only -D 'T=long double' -I "$out/inc" "$out/d.c" 2>"$out/s1.err" && fail "intake: -D T=long double must be rejected" \
   || { grep -qE "d\.c:2:[0-9]+: error: the result of 'f' has type 'long double', .*\[slice\.type\]" "$out/s1.err" && pass "intake: a -D that leaves the slice is rejected" \
        || fail "intake: -D 'T=long double': $(head -3 "$out/s1.err")"; }

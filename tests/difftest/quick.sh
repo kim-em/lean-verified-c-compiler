@@ -428,7 +428,8 @@ else fail "reduction: $(tail -3 "$d.log")"; fi
 py -c 'import json,sys; m=json.load(open(sys.argv[1])); m["config"]["cut"]=["false"]; m["result"]["class"]="cut-compile-fail"; json.dump(m, open(sys.argv[2],"w"))' \
   "$case_dir/meta.json" "$out/meta-ccf.json"
 sed 's/^int dt_unit_global = /long double dt_unit_global_d = 1; int dt_unit_global = /' "$case_dir/prog.c" > "$out/outside.c"
-if dt check --meta "$out/meta-ccf.json" "$case_dir/prog.c" && ! dt check --meta "$out/meta-ccf.json" "$out/outside.c"; then
+dt check --verbose --meta "$out/meta-ccf.json" "$out/outside.c" > "$out/outside.check" 2>&1; ost=$?
+if dt check --meta "$out/meta-ccf.json" "$case_dir/prog.c" && [ "$ost" -eq 1 ] && grep -q '"class": "out-of-slice"' "$out/outside.check"; then
   pass "reduction of a compile failure: an out-of-slice candidate is not interesting"
 else fail "reduction of a compile failure can leave the slice"; fi
 
