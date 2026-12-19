@@ -157,6 +157,24 @@ cat > bswap.c <<'C'
 #include <byteswap.h>
 unsigned long long twice(unsigned long long w) { return w * 2; }
 C
+# The stack-clash setting (milestone 9, 7a): a -fstack-clash-protection
+# record names it, its note too, and checks; the Boolean flipped alone
+# (the same assembly) is refused by the note, and so is a record without
+# it or with another type.
+printf 'int scs(int x) { return x + 1; }\n' > scs.c
+if "$cc" -fstack-clash-protection -c scs.c -o lvsc.o -fvcc-ast-record=lvsc.rec > r.log 2>&1 \
+   && py 'import json; r = json.load(open("lvsc.rec")); assert r["config"]["codegen"]["stackClashProtection"] is True' \
+   && "$cc" --check-ast-record=lvsc.rec lvsc.o > k.log 2>&1 && has "matches lvsc.o" < k.log \
+   && py 'import json; r = json.load(open("lvsc.rec")); r["config"]["codegen"]["stackClashProtection"] = False; json.dump(r, open("lvscf.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvscf.rec lvsc.o > k.log 2>&1 && has "stack-clash setting or preprocessing than the record" < k.log \
+   && py 'import json; r = json.load(open("lvsc.rec")); del r["config"]["codegen"]["stackClashProtection"]; json.dump(r, open("lvscd.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvscd.rec lvsc.o > k.log 2>&1 && has "no member 'config.codegen.stackClashProtection'" < k.log \
+   && py 'import json; r = json.load(open("lvsc.rec")); r["config"]["codegen"]["stackClashProtection"] = None; json.dump(r, open("lvscn.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvscn.rec lvsc.o > k.log 2>&1 && has "stack-clash setting is not a boolean" < k.log \
+   && py 'import json; r = json.load(open("lvsc.rec")); r["config"]["codegen"]["stackClashProtection"] = "true"; json.dump(r, open("lvscs.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvscs.rec lvsc.o > k.log 2>&1 && has "stack-clash setting is not a boolean" < k.log; then
+  pass "check: a -fstack-clash-protection record names it and checks; flipped, missing or not a Boolean it is refused"
+else fail "check: stack-clash record ($(tail -2 r.log k.log))"; fi
 if "$cc" -c bswap.c -o bswap.o -fvcc-ast-record=bswap.rec > c6.log 2>&1 \
    && py 'import json, hashlib; r = json.load(open("bswap.rec")); assert r["ast"]["sha256"] != r["unit"]["sha256"]; assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest(); assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest(); open("bswap.ast.json","w").write(r["ast"]["document"]); open("bswap.unit.json","w").write(r["unit"]["document"])' \
    && "$cc" --check-ast-record=bswap.rec bswap.o --ast=bswap.ast.json > k6.log 2>&1 && has "and the AST given" < k6.log \

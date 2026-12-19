@@ -95,6 +95,23 @@ open("sc-off.json","w").write(json.dumps(r,separators=(",",":"))+"\n")'
 "$cc" --check-ast-record=sc-off.json sc.o > sc-off.log 2>&1 && fail "check: a record whose stack-clash setting is not the note's accepted" \
   || { has "stack-clash setting" < sc-off.log && pass "check: a record whose stack-clash setting is not the note's is refused" \
        || fail "check: stack-clash setting: $(tail -1 sc-off.log)"; }
+for v in 'None' '"true"' '1'; do
+  py 'import json,sys; r=json.load(open("sc.o.vcc.json")); r["config"]["codegen"]["stackClashProtection"]=eval(sys.argv[1])
+open("sc-bad.json","w").write(json.dumps(r,separators=(",",":"))+"\n")' "$v"
+  "$cc" --check-ast-record=sc-bad.json sc.o > sc-bad.log 2>&1 && fail "check: a stack-clash setting $v accepted" \
+    || { has "stack-clash setting is not a boolean" < sc-bad.log && pass "check: a stack-clash setting $v (not a Boolean) is refused" \
+         || fail "check: stack-clash setting $v: $(tail -1 sc-bad.log)"; }
+done
+py 'import json; r=json.load(open("sc.o.vcc.json")); del r["config"]["codegen"]["stackClashProtection"]
+open("sc-del.json","w").write(json.dumps(r,separators=(",",":"))+"\n")'
+"$cc" --check-ast-record=sc-del.json sc.o > sc-del.log 2>&1 && fail "check: a record without the stack-clash setting accepted" \
+  || { has "no member 'config.codegen.stackClashProtection'" < sc-del.log && pass "check: a record without the stack-clash setting (an older one) is refused" \
+       || fail "check: no stack-clash setting: $(tail -1 sc-del.log)"; }
+rm -f sc0.o sc0.o.vcc.json
+frozen a fa pkg sc0.o -fPIE -fstack-clash-protection -fno-stack-clash-protection > sc0.log 2>&1 \
+  && [ "$(member sc0.o.vcc.json config.codegen.stackClashProtection)" = False ] \
+  && py 'import sys; b=open("sc0.o","rb").read(); i=b.index(b"vcc-unit-frozen-3\0"); sys.exit(0 if b[i:].split(b"\0")[5]==b"" else 1)' \
+  && pass "compile: the last of -f[no-]stack-clash-protection wins (enable then disable records it off)" || fail "compile: stack-clash last wins: $(tail -1 sc0.log)"
 [ "$(member a.o.vcc.json config.codegen.stackClashProtection)" = False ] \
   && pass "compile: without -fstack-clash-protection the record names it off" || fail "compile: the default stack-clash setting"
 if "$cc" --check-ast-record=a.o.vcc.json a.o --ast=fa.ast.json > k1.log 2>&1 && has "and the AST given" < k1.log; then

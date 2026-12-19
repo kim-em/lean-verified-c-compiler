@@ -168,10 +168,15 @@ record names (`UnitRecord.Record.stackClash`, `FrozenNote.stackClash`):
 (`Frozen.compile`), the replay of a record (`compileRecorded`, for the
 checked link and `--check-image`), the standalone check's compile
 (`compileCSrc`) and the checks of an AST record (`AstRecord`). Vacuous
-today: the driver profile's VLA refusal (`Driver.frontendProfile`), the
-intake's `slice.vla` and the frontend's refusal of `__builtin_alloca`
-(`unsupported.builtin`) keep every dynamic allocation out before it
-runs; milestone 9's admission PR (7b) lifts those and keeps it. -/
+for every compiled body today: the driver profile's VLA refusal
+(`Driver.frontendProfile`), the intake's `slice.vla` and the frontend's
+refusal of `__builtin_alloca` (`unsupported.builtin`) keep every dynamic
+allocation out of the bodies that are compiled. One unit reaches it
+(#880): a frozen unit with a VLA or a registered `alloca` in an inline
+definition of `sharedFunctions`, which the frozen intake does not check
+and which neither the semantics nor the lowering reads, so nothing
+dynamic is compiled; the gate refuses it under the flag all the same.
+Milestone 9's admission PR (7b) lifts those refusals and keeps it. -/
 def dynAllocRefusal (path : String) (stackClash : Bool) (p : LeanCFrontend.Ast.Program) : Option String :=
   if stackClash && VerifiedCC.C.hasDynAlloc p then
     some s!"lean-cc: {path}: a dynamic allocation (a variable length array or __builtin_alloca) is not compiled under -fstack-clash-protection: its guarantee covers static frames only (docs/TRUST.md, The finite stack); compile without -fstack-clash-protection, or without the dynamic allocation"

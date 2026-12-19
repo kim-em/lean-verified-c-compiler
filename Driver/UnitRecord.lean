@@ -208,6 +208,12 @@ the fields the tag is derived from are validated by the replay, which
 compares the whole descriptor with the one its compilation gives
 (`AstRecord.checkFrozen`). -/
 def decodeFrozen (s : String) : Except String FrozenNote := do
+  -- The format word first, whatever the layout after it, so that an
+  -- older lean-cc's frozen note (`vcc-unit-frozen-2`, which has no
+  -- stack-clash field) is named as one, not as a malformed current one.
+  if let v :: _ := s.splitOn "\x00" then
+    if v != frozenVersion && v.startsWith "vcc-unit-frozen-" && s.endsWith "\x00" then
+      throw s!"a frozen unit record of format '{v}', not this lean-cc's '{frozenVersion}' (rebuild the frozen objects an older lean-cc compiled)"
   match s.splitOn "\x00" with
   | [v, tag, hash, pie, level, scp, ns, root, path, ""] =>
     unless v == frozenVersion do throw s!"a unit record of format '{v}', not a frozen unit's '{frozenVersion}'"

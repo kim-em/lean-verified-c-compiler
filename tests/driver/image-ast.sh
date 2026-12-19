@@ -113,6 +113,26 @@ cert c.json a.o.vcc.json b.o.vcc.json
 mkdir -p alone && cp app a.o.vcc.json b.o.vcc.json c.json alone/
 (cd alone && "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json) > ok3.log 2>&1 \
   && pass "check: the replay needs neither the objects nor the sources" || fail "check: alone: $(tail -2 ok3.log)"
+# The stack-clash setting (milestone 9, 7a): the sidecar replay has no
+# object, so the note it rebuilds takes the setting from the record's
+# config.codegen.stackClashProtection, under which it re-runs the
+# dynamic-allocation gate. An image of a unit compiled under the flag is
+# accepted from its record alone; that record with the setting flipped
+# rebuilds another note than the image's and is refused, and one without
+# the member (an older record) is refused by name.
+if unit p b.c pkg bsc.o -fstack-clash-protection && link app-sc a.o bsc.o; then
+  mkdir -p alone-sc && cp app-sc a.o.vcc.json bsc.o.vcc.json alone-sc/
+  (cd alone-sc && "$cc" --check-image=app-sc --ast-record=a.o.vcc.json --ast-record=bsc.o.vcc.json) > sc1.log 2>&1 \
+    && pass "stack-clash: an image of a unit compiled under the flag is replayed from its record alone" || fail "stack-clash: replay: $(tail -2 sc1.log)"
+  py 'import json; r=json.load(open("bsc.o.vcc.json")); r["config"]["codegen"]["stackClashProtection"]=False; json.dump(r,open("bsc-off.json","w"))'
+  refused "stack-clash: the record with the setting flipped rebuilds another note than the image's" \
+    "stack-clash setting on) has no AST record" sc2.log \
+    "$cc" --check-image=app-sc --ast-record=a.o.vcc.json --ast-record=bsc-off.json
+  py 'import json; r=json.load(open("bsc.o.vcc.json")); del r["config"]["codegen"]["stackClashProtection"]; json.dump(r,open("bsc-none.json","w"))'
+  refused "stack-clash: a record without the setting (an older record) is refused" \
+    "config.codegen.stackClashProtection" sc3.log \
+    "$cc" --check-image=app-sc --ast-record=a.o.vcc.json --ast-record=bsc-none.json
+else fail "setup: the -fstack-clash-protection unit: $(cat bsc.o.log 2>/dev/null | tail -2)"; fi
 # The image's order is its link order: b.o linked before a.o puts b's
 # note first, and the certificate in that order is the one accepted.
 link app-ba b.o a.o || fail "setup: app-ba"
@@ -432,6 +452,17 @@ printf 'int g(int x) { return x * 3 + 1; }\n' > gs.c
 "$cc" -nostdlib -Wl,--gc-sections a.o e.o bg.o -o lk6 $(fr a.o.vcc.json e.o.vcc.json bg.o.vcc.json) > lk6.out 2> lk6.err \
   && has "discarded frozen unit src/e.c" < lk6.out && ./lk6 \
   && pass "driver: a frozen unit the link discarded whole is listed on standard output" || fail "driver: discards: $(tail -2 lk6.err)"
+# The checked link binds the frozen note by its stack-clash setting too
+# (milestone 9, 7a): the record of the unit compiled under the flag
+# binds it; the same record with the Boolean flipped (the same assembly)
+# does not, and the link is refused.
+if [ -s bsc.o.vcc.json ] && [ -s bsc-off.json ]; then
+  "$cc" -nostdlib a.o bsc.o -o lk-sc $(fr a.o.vcc.json bsc.o.vcc.json) > lk-sc.log 2>&1 \
+    && pass "driver: a frozen unit compiled under -fstack-clash-protection is bound by its record" || fail "driver: stack-clash record: $(tail -2 lk-sc.log)"
+  refused "driver: the record with the stack-clash setting flipped does not bind the note" \
+    "stack-clash setting on) has no AST record" lk-sc2.log \
+    "$cc" -nostdlib a.o bsc.o -o lk-sc2 $(fr a.o.vcc.json bsc-off.json)
+else fail "setup: the stack-clash records for the checked link"; fi
 # A record of a unit the link did not include (an archive member it took
 # no symbol from, say) is not used.
 "$cc" -nostdlib a.o b.o -o lk7 $(fr a.o.vcc.json b.o.vcc.json x.o.vcc.json) > lk7.log 2>&1 \

@@ -263,7 +263,10 @@ def note : UnitRecord.FrozenNote := { tag := "m_1", hash := "00", pie := 2, ns :
 def noteText (fs : List String) : String := String.join (fs.map (· ++ "\x00"))
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
+-- The previous format's genuine layout is named by its format word.
+#guard match UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"]) with
+  | .error e => e == "a frozen unit record of format 'vcc-unit-frozen-2', not this lean-cc's 'vcc-unit-frozen-3' (rebuild the frozen objects an older lean-cc compiled)"
+  | .ok _ => false
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "02", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
@@ -321,6 +324,23 @@ def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
     Frozen.compile { program := e.program, manifest := m, package := "p",
                      record := { manifest := m.digest, main := "src/m.c", events } } { pie, optLevel }
   | .error _ => .error "not elaborated"
+/-- The frozen gate's reachable case today (Codex round 1 on #879): a
+VLA in an inline definition of `sharedFunctions` (its symbol's external
+definition is another identifier's, `g`), which the intake does not
+check, so the post-intake unit has a dynamic allocation; the gate
+refuses it under `-fstack-clash-protection` and lets it through without. -/
+def sharedVlaSrc : String :=
+  "int g(int n) __asm__(\"f\");\nint g(int n) { return n; }\ninline int f(int n) { int a[n]; return (int)sizeof(a); }\n"
+def compileScp (src : String) (scp : Bool) : Except String Frozen.Output :=
+  match LeanCFrontend.elaborate {} src "src/m.c" with
+  | .ok e => Frozen.compile { program := e.program, manifest := plainManifest, package := "p",
+                              record := { manifest := plainManifest.digest, main := "src/m.c", events := #[] } }
+                            { pie := 2, stackClashProtection := scp }
+  | .error _ => .error "not elaborated"
+#guard (compileScp sharedVlaSrc false).toOption.map (fun o => (VerifiedCC.C.hasDynAlloc o.unit, o.unit.sharedFunctions.size)) == some (true, 1)
+#guard match compileScp sharedVlaSrc true with
+  | .error e => e.startsWith "lean-cc: src/m.c (frozen): a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
+  | .ok _ => false
 -- The PIE levels the library takes, and the code model it returns.
 #guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 0)).toOption.map (·.opts.codeModel)) == some .nonPic
 #guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 1)).toOption.map (·.opts.codeModel)) == some .pie

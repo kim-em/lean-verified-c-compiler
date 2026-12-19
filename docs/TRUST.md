@@ -3896,9 +3896,13 @@ relocations against `.text`. These unwind tables are
   replay by the checked link and `--check-image`, explicit `--c-unit`s,
   an AST record's check; docs/DRIVER.md, *The rule*); a note of an
   earlier format, with no field for it, is refused. The gate is vacuous
-  until milestone 9's admission PR (7b): the driver profile, the intake
-  (`slice.vla`) and the frontend (`unsupported.builtin`) already refuse
-  every dynamic allocation; 7b keeps it and adds the no-dynamic-allocation
+  for every compiled body until milestone 9's admission PR (7b): the
+  driver profile, the intake (`slice.vla`) and the frontend
+  (`unsupported.builtin`) keep every dynamic allocation out of them (a
+  frozen unit can still carry one in an inline definition of
+  `sharedFunctions`, which the frozen intake does not check, #880, and
+  which neither the semantics nor the lowering reads; the gate refuses it
+  under the flag); 7b keeps it and adds the no-dynamic-allocation
   premise (`¬ hasDynAlloc`) to the static theorems. The gate and the
   records are trusted (unproved driver code, regression-tested in
   `tests/lean/DriverTests.lean`, `FrozenTests.lean` and

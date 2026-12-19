@@ -407,17 +407,35 @@ else
 fi
 [ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (-O3's unit note naming its level, -fstack-clash-protection's the setting; one section of each kind; every frame step probed)" \
   || fail "the no-op settings or -O3 change the assembly: $nop_err"
-# The recorded stack-clash setting replays (milestone 9, 7a): an object
-# compiled under -fstack-clash-protection, its note naming it, passes the
-# checked link's replay and the standalone check from its record (each
-# re-running the dynamic-allocation gate under the recorded setting).
+# The recorded stack-clash setting (milestone 9, 7a). These check that
+# the setting is written (field 11, the last flag winning, nothing else
+# in the note changed) and that a note naming it replays: through the
+# checked link, a one-invocation link, --check-image from the records and
+# with explicit --c-unit, and --emit-c-unit, each taking the flags. A
+# static unit passes the gate either way, so these cannot tell a dropped
+# gate call from a kept one: the gate's own tests are DriverTests'
+# (dynAllocGate_*) and FrozenTests' (sharedVlaSrc).
+note_desc() {  # OBJ: the descriptor's fields but field 11, one per line
+  python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+fs = b[b.index(b"vcc-unit-6\0"):].split(b"\0")
+n = 15 + int(fs[14])
+print("\n".join(repr(f) for k, f in enumerate(fs[:n]) if k != 11))' "$1"
+}
 printf 'int main(void) { return 0; }\n' > "$work/scm.c"
-rm -f "$work/scm.o" "$work/scm"
+rm -f "$work/scm.o" "$work/scm" "$work/scm0.o" "$work/scm1.o" "$work/scm2"
 if (cd "$work" && "$cc" -fstack-clash-protection -c scm.c -o scm.o && "$cc" -fvcc-require-image-check scm.o -o scm \
-      && "$cc" --check-image=scm) > "$out/scm.log" 2>&1 \
-   && [ "$(note_field "$work/scm.o" 11 2>/dev/null)" = stack-clash ] && "$work/scm"; then
-  pass "-fstack-clash-protection: the note names it, and the checked link and --check-image replay it"
-else fail "-fstack-clash-protection replay: $(tail -2 "$out/scm.log")"; fi
+      && "$cc" --check-image=scm && "$cc" --check-image=scm -fstack-clash-protection --c-unit=scm.c \
+      && "$cc" -c scm.c -o scm0.o && "$cc" -fno-stack-clash-protection -fstack-clash-protection -fno-stack-clash-protection -c scm.c -o scm1.o \
+      && "$cc" -fstack-clash-protection -fvcc-require-image-check scm.c -o scm2 && "$cc" --check-image=scm2 \
+      && "$cc" --emit-c-unit=scm.c -fstack-clash-protection -o scm-e1.s && "$cc" --emit-c-unit=scm.c -fno-stack-clash-protection -o scm-e0.s \
+      && cmp -s scm-e0.s scm-e1.s) > "$out/scm.log" 2>&1 \
+   && [ "$(note_field "$work/scm.o" 11 2>/dev/null)" = stack-clash ] && [ -z "$(note_field "$work/scm0.o" 11 2>/dev/null)" ] \
+   && [ -z "$(note_field "$work/scm1.o" 11 2>/dev/null)" ] && cmp -s <(note_desc "$work/scm.o") <(note_desc "$work/scm0.o") \
+   && python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); i = b.index(b"vcc-unit-6\0"); sys.exit(0 if b[i:].split(b"\0")[11] == b"stack-clash" else 1)' "$work/scm2" \
+   && "$work/scm" && "$work/scm2"; then
+  pass "-fstack-clash-protection: the note names it (field 11 alone, the last flag winning), and the checked link, a one-invocation link, --check-image (records and --c-unit) and --emit-c-unit take it"
+else fail "-fstack-clash-protection recording and replay: $(tail -2 "$out/scm.log")"; fi
 
 echo "# machine (-m)"
 for f in -m64 -mtune=native -mtune=haswell -march=x86-64 -mfpmath=sse -msse -msse2 -mno-avx \

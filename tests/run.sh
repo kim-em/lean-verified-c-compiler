@@ -4908,7 +4908,7 @@ assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
 # (vcc-unit-6: the PIE level is field 8, the optimisation level field 9,
 # the visibility field 10, the stack-clash setting field 11, the count
-# field 14; Codex round 25 on PR #206, #424, #245, milestone 9's 7a.)
+# field 14; Codex round 25 on PR #206, #424, #245, milestone 9 PR 7a.)
 assert fs[0] == b"vcc-unit-6", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]

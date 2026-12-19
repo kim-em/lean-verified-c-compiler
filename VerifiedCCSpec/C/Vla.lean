@@ -130,7 +130,8 @@ in a unit elaborated with `allocaDecl`), anywhere in the unit: at any
 depth of the statements of every function body (`functions` and the
 inline definitions of `sharedFunctions`), in statement expressions,
 compound literals' and declarations' initialisers, bound expressions,
-`asm` operands, and in the static initialisers of `globals`.
+`asm` operands, and in the static initialisers of `globals` and
+`sharedGlobals` (the frontend's checker gives the latter none).
 
 The driver's gate under `-fstack-clash-protection` (`CUnit.dynAllocGate`,
 docs/DRIVER.md, *The rule*; docs/design/HARDENING.md
@@ -221,9 +222,11 @@ def Stmt.listDynAlloc (P : Program) : List Stmt → Bool
 end
 
 mutual
-/-- A dynamic allocation in a static initialiser (an `alloca` call is
-not a constant expression, C17 6.6p3, so the frontend gives none; the
-case is covered so that the predicate does not depend on that). -/
+/-- A dynamic allocation in a static initialiser. An evaluated `alloca`
+call is not allowed in a constant expression (C17 6.6p3; an unevaluated
+one is, `sizeof(__builtin_alloca(12))`, 6.5.3.4p2, and the frontend folds
+it, keeping no allocation node), so a checked unit has none here; the
+case is covered so that the predicate does not depend on that. -/
 def StaticInit.hasDynAlloc (P : Program) : StaticInit → Bool
   | .scalar e => Expr.hasDynAlloc P e
   | .array ⟨xs⟩ | .struct ⟨xs⟩ => StaticInit.listDynAlloc P xs
@@ -241,13 +244,17 @@ def FunctionDecl.hasDynAlloc (P : Program) (f : FunctionDecl) : Bool :=
   | some b => Stmt.hasDynAlloc P b.body
   | none => false
 
+/-- A dynamic allocation in the object's static initialiser, if it has one. -/
+def GlobalVar.hasDynAlloc (P : Program) (g : GlobalVar) : Bool :=
+  match g.init with
+  | some i => StaticInit.hasDynAlloc P i.typed
+  | none => false
+
 /-- **The unit has a dynamic allocation** (the section's docstring): in
 a body of `functions` or `sharedFunctions`, or a static initialiser of
-`globals`. -/
+`globals` or `sharedGlobals`. -/
 def hasDynAlloc (P : Program) : Bool :=
   P.functions.toList.any (FunctionDecl.hasDynAlloc P) || P.sharedFunctions.toList.any (FunctionDecl.hasDynAlloc P) ||
-    P.globals.toList.any fun g => match g.init with
-      | some i => StaticInit.hasDynAlloc P i.typed
-      | none => false
+    P.globals.toList.any (GlobalVar.hasDynAlloc P) || P.sharedGlobals.toList.any (GlobalVar.hasDynAlloc P)
 
 end VerifiedCC.C

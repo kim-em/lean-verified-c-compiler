@@ -105,12 +105,18 @@ link, `-fvcc-frozen-record=`, and of `--check-image`, `--ast-record=`,
 through `CheckImage.replaySidecar`). A note of an earlier format, which
 has no field for the setting (`vcc-unit-5`, `vcc-unit-frozen-2`), is
 refused by name on every path that reads it, so no unit is replayed
-without the gate's setting. The gate is vacuous today: the driver
-profile's VLA refusal (`Driver.frontendProfile`), the intake's
-`slice.vla` and the frontend's refusal of `__builtin_alloca`
-(`unsupported.builtin`) keep every dynamic allocation out before it
-runs; milestone 9's admission PR (7b) lifts those, keeps the gate and
-adds the no-dynamic-allocation premise (`¬ hasDynAlloc`) to the static
+without the gate's setting. The gate is vacuous for every body compiled
+today: the driver profile's VLA refusal (`Driver.frontendProfile`), the
+intake's `slice.vla` and the frontend's refusal of `__builtin_alloca`
+(`unsupported.builtin`) keep every dynamic allocation out of them. One
+kind of unit reaches it (#880): a frozen unit with a VLA, or a
+`__builtin_alloca` its manifest registers, in an inline definition of
+`sharedFunctions` (an inline definition whose symbol another identifier
+defines), which the frozen intake does not check; neither the semantics
+nor the lowering reads that body, so nothing dynamic is compiled, and
+the gate refuses such a unit under the flag all the same. Milestone 9's
+admission PR (7b) lifts those refusals, keeps the gate and adds the
+no-dynamic-allocation premise (`¬ hasDynAlloc`) to the static
 theorems.
 
 ### The profile
@@ -789,7 +795,9 @@ with the frontend options the units were compiled with (`-D`, `-U`,
 `-I`, `-include`, `-std=`, `-w`, `-pthread`, and the code-model flags
 (`-fpie`, `-fPIE`, `-fpic`, `-fPIC`, `-fno-pie`, ...), for elaboration,
 and `-fvisibility=hidden` or `-fvisibility=default`, for emission: it
-changes no elaborated unit), given to `--check-image`, which replays
+changes no elaborated unit; and `-fstack-clash-protection` or
+`-fno-stack-clash-protection`, the last given, off with neither, the
+setting under which the dynamic-allocation gate runs, *The rule*), given to `--check-image`, which replays
 them for every `--c-unit`, one common set for all of them (a check from
 the unit records takes each unit's own from its note): a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`. Units compiled with different options (one with `-fPIC`,
@@ -821,7 +829,8 @@ for a `float` or `double` result, in `%xmm0`, or `:int`, the default
 (`CheckImage.parseForeign`, `ImageCheck.ForeignFn`). The counts are of
 the fixed parameters the prototype specifies: `printf` is `printf:1`, whatever a call passes.
 `--emit-c-unit=FILE.c [-o OUT]` takes no frontend option but the
-code-model flags, `-fvisibility=hidden` or `-fvisibility=default`, and
+code-model flags, `-fvisibility=hidden` or `-fvisibility=default`,
+`-f[no-]stack-clash-protection` (the gate's setting, the last given), and
 an optimisation level (`-O`, `-O0` … `-Og`, the last of them applying;
 `-O0` with none), so that a unit compiled at another level gives its
 assembly: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-PIE`,

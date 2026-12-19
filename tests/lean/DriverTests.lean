@@ -264,7 +264,8 @@ theorem tag_sanitized : True := by
 
 /-! The dynamic-allocation gate (`CUnit.dynAllocGate`, milestone 9's 7a):
 on hand-built units, since the driver profile, the intake and the
-frontend keep every dynamic allocation out of a compile today. -/
+frontend keep every dynamic allocation out of an ordinary compile today
+(the frozen case that reaches it, #880, is FrozenTests' `sharedVlaSrc`). -/
 
 def gateSize : LeanCFrontend.Ast.Expr := .mk (.intConst 12) (.mk (.int .ulong) {} none) .rvalue default
 def gateUnit (bs : Array LeanCFrontend.Ast.BuiltinDecl) (s : LeanCFrontend.Ast.Stmt) : LeanCFrontend.Ast.Program :=
@@ -292,6 +293,7 @@ theorem dynAllocGate_refuses : True := by
 /-- Without the flag it lets both through, and with it a static unit. -/
 theorem dynAllocGate_accepts : True := by
   run_tac expectEq ([gateVla, gateAlloca].map fun p => (CUnit.dynAllocRefusal "x.c" false p).isNone) [true, true]
+  run_tac expectEq ([gateVla, gateAlloca].map fun p => (CUnit.dynAllocGate "x.c" false p).toOption.isSome) [true, true]
   run_tac expectEq ([true, false].map fun sc => (CUnit.dynAllocGate "s.c" sc gateStatic).toOption.isSome) [true, true]
   trivial
 
