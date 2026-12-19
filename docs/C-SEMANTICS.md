@@ -1047,17 +1047,23 @@ modification (`const_local_init_ok`).
   - a variably modified pointee behind a pointer (`slice.vla`, *Intake
     refusals for VLAs*);
   - an operand whose immediate pointee is a structure or union outside
-    the slice's layouts (`slice.type`, `Slice.checkPtrComp`, as for
-    `p + i`, whose element size the subtraction uses): `compOk`, at
+    the slice's layouts, for operands that meet C17 6.5.6p3's
+    constraint (pointers to qualified or unqualified versions of
+    compatible complete object types; `long *` and `long long *` do
+    not, and the frontend refuses them) (`slice.type`,
+    `Slice.checkPtrComp`, as for `p + i`, whose element size the
+    subtraction uses): `compOk`, at
     every depth by value, refuses an incomplete, empty or packed
     structure or union, a flexible array member, an alignment above 16,
-    and a `const`, `volatile`, `_Bool`, enumerated or misaligned member,
-    a member's alignment and offset being checked only for members that
-    are not bit-fields (`memberOk`), so a bit-field with GCC's `packed`
+    and a `const`, `volatile`, `_Bool` or enumerated member, and a
+    member that is not a bit-field must have exactly its type's
+    alignment at an offset that is a multiple of it (`memberOk`), so
+    `_Alignas(8) int n` is refused as well as an under-aligned member;
+    bit-fields are exempt from that check, so a bit-field with GCC's `packed`
     attribute, `struct S { char c; unsigned n:31
-    __attribute__((packed)); char d; }` of size 6, is admitted. C17
-    6.5.6p3 asks only complete object types, so these are refusals of
-    the slice, not of C (the `packed` attribute is a GNU extension).
+    __attribute__((packed)); char d; }` of size 6, is admitted. These
+    are refusals of the slice, not of C (the `packed` attribute is a
+    GNU extension).
 
   Beside them, the intake's existing operand, initialiser and
   full-expression checks (`slice.union-unseq`, `slice.call-order`,
@@ -1123,8 +1129,13 @@ modification (`const_local_init_ok`).
     then `x`'s lifetime ends: C17 keeps `p`'s representation
     (6.2.6.1p4, 7.24.2.1p2), while the model keeps the copied
     fragment's tie to `x` and `Decode.ptrIndet` loads `p` as `mixed`,
-    which no `Red.ptrDiff` operand matches (Codex round 4 of PR #706;
-    `c17-143`, #514);
+    which no `Red.ptrDiff` operand matches (Codex round 4 of PR #706).
+    The fix of #514 is tracked by `c17-143`, whose criterion excludes a
+    byte that stays in a pointer object until it is copied out, so this
+    pointer-valued load is an obligation of its own, recorded here and
+    on #514 (Codex round 8 of PR #706): a load of a pointer object whose
+    bytes still represent a pointer into a live object must give that
+    pointer, not `mixed`;
   - *an indeterminate C17 value*: an uninitialised pointer object whose
     address is taken, some of whose bytes `__builtin_memcpy` copies
     from a valid address while the rest stay indeterminate, gives
@@ -1159,7 +1170,9 @@ modification (`const_local_init_ok`).
     excludes those hosts).
 
   No new entry is needed: each kind is one of those entries, and a
-  further instance of one belongs to that entry.
+  further instance of one belongs to that entry; the one obligation
+  these entries do not already state, the pointer-valued load above,
+  is recorded with #514.
   Tests: tests/intake/accept/ptrdiff.c (element sizes 1, 2, 4, 8 and 12, signs,
   one past the end, a scalar as one element, an array member, a
   `const` pointee, initialisers), tests/intake/reject/ptrdiff-void.c,
@@ -11998,7 +12011,7 @@ justified*):
    `*p` in our units is undefined in the source the theorems compare
    with (the integer has no provenance, and `x` has no block), and the
    guarantee ends there: foreign pointers in foreign data are outside
-   the slice-1 guarantee (and in a foreign thread-local's initialiser, at startup and at each `spawn`, where reconstruction can lose or change the pointer's provenance, and a later use that needs it (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) can fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2). Preserving them needs the relocations and the
+   the slice-1 guarantee (and a foreign thread-local's initial pointer to or just past a foreign private object, at startup and at each `spawn`, where reconstruction can lose or change the pointer's provenance, and a later use that needs it (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) can fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2; handing a unit a pointer into private thread-local storage is the separate `envBad` rule of TRUST). Preserving them needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
    have (its foreign pieces are opaque).
 8. **Foreign storage that an announcement cannot describe** (restricting
