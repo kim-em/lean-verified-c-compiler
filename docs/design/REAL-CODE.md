@@ -156,7 +156,7 @@ compiled with Lake's
 | 4 | curl 8.24.0, libcurl and the tool | 78/238 | enums-abi 139, aggregates 136, fn-ptr 104, abi-domain 63, bounds 36 | configure (4.3); its threads' coverage (#371) |
 | 5 | Redis 7.2.17 with its bundled dependencies | 9/147 | aggregates 89, fn-ptr 80, provenance 63, enums-abi 52, functions 44, floats 42 | `-g`, `-Werror=…`, atomics, `llroundl`; its threads' coverage (#371) |
 | 6 | musl 1.2.5 | 79/1321 (260 past `hidden`) | pic 1068; past `hidden`: aggregates 555, bounds 491, asm 478, volatile 377 | a libc profile (3.6) |
-| 7 | CPython 3.15.3 | 5/398 | frontend 351 (336 of them the pyatomic `#error`, 3.7) | atomics, configure, `-g` |
+| 7 | CPython 3.15.3 | 5/398 | frontend 351 (336 of them the pyatomic `#error`, 3.7) | atomics, TLS (its thread-state globals), configure, `-g` |
 | 8 | the generated-C bootstrap (a local sample of emitted C) | 0/107 | atomics 107 | milestone 14's prerequisites |
 
 ¹ inih's one unit has 23 fn-ptr diagnostics and one aggregates
@@ -404,8 +404,9 @@ fn-ptr 80, provenance 63, enums-abi 52, functions 44, floats 42, bounds
 background I/O and job threads with direct `pthread_*` calls (18
 imports): built through the sequential entry as curl's are, and needing
 #371 for the concurrent entry's coverage. Its test suite is Tcl
-(`runtest`), which needs a `tclsh` 8.5 or later: the host's, or one
-built from RC-3's Tcl record and checked; Tcl headers and a library are
+(`runtest`), which searches `PATH` for exactly `tclsh8.5`, `tclsh8.6`
+or `tclsh8.7` and exits otherwise: the host's, or the interpreter built
+from RC-3's Tcl 8.6 record, checked and exposed as `tclsh8.6`; Tcl headers and a library are
 not an interpreter.
 
 ### 3.6 musl
@@ -460,8 +461,15 @@ milestone 12 itself (section 5.3, D3), not an intake slice.
 
 ### 3.7 CPython
 
-Two gates. First, `configure` with `CC=lean-cc` fails (section 4.3).
-Second, with gcc's configuration, 336 of 398 units stop before the
+Three gates. First, `configure` with `CC=lean-cc` fails (section 4.3).
+Third, behind the atomics: `Python/pystate.c` defines `_Py_tss_tstate`,
+`_Py_tss_gilstate` and `_Py_tss_interp` with `_Py_thread_local`, GNU
+`__thread` once the driver defines `__STDC_NO_THREADS__` (CPython
+defines `WITH_THREAD` unconditionally), and the sequential intake
+refuses thread-local objects (C17 6.2.4p4), so CPython also needs
+milestone 9's TLS lowering, milestone 10's concurrent admission, and
+the checked TLS link the bootstrap needs (3.8). Second, with gcc's
+configuration, 336 of 398 units stop before the
 intake
 at `#error "no available pyatomic implementation for this
 platform/compiler"`: CPython 3.15 requires C11 atomics or GCC's atomic
@@ -868,7 +876,7 @@ authority.
 | RC-3 | Tracker: a `tests/MANIFEST` record for Tcl 8.6.16, the collector's support for a row reading a second record, and SQLite's testfixture units as a row | none | a day |
 | RC-4 | Tracker: Redis 7.2.17 and curl 8.24.0 records and rows | none | a day |
 | RC-5 | Tracker: musl 1.2.5 and CPython 3.15.3 records and rows | RC-4's pattern | a day |
-| RC-6 | Build systems: the toy Autoconf project gains `AC_C_CONST`, `AC_CHECK_FUNCS` and `AC_CHECK_DECLS`; then curl's and CPython's `configure` under `CC=lean-cc` as nightly checks | none for the toy probes; RC-4's and RC-5's records for the nightly checks; for their finished verdicts, RC-7 (curl's pthread probes) and floats S3 or a recorded setting (CPython's float word order) | a day |
+| RC-6 | Build systems: the toy Autoconf project gains `AC_C_CONST`, `AC_CHECK_FUNCS` and `AC_CHECK_DECLS`; then curl's and CPython's `configure` under `CC=lean-cc` as nightly checks | none for the toy probes; RC-4's and RC-5's records for the nightly checks; for their finished verdicts, RC-7 (curl's pthread probes) and, for CPython's float word order, support for `AX_C_FLOAT_WORDS_BIGENDIAN`'s indexed static `double[]` (beyond floats S3) or a recorded `ax_cv_c_float_words_bigendian` setting | a day |
 | RC-7 | Intake: calls with no arguments through a declaration without a prototype (`char f (); … f ()`; C17 6.5.2.2p6, 6.7.6.3p14), as Autoconf 2.71 writes them | none | a day; may split |
 | RC-8 | Bounds: what #776 (in flight: `Bounds.maxParams` 22 and the incoming stack loads, with its acceptance and refusal tests) leaves, the checked interop tests in both directions with GCC for definitions of up to 22 INTEGER-class parameters (#724), the counterpart of #743's calls out | #776; for the checked foreign call-outs, decision 50's C3 and #552 | a day; may split into intake and ABI |
 | RC-9 | Aggregates D: non-volatile bit-field members of the types C17 6.7.2.1p5 requires, and their expressions, through the intake (`BitField.lean` exists) | #709's PR A | a day |
@@ -928,7 +936,8 @@ Required test cases:
   through `char pthread_create ();`) fail, until RC-7; CPython's stops
   at `Unknown float word ordering` (`AX_C_FLOAT_WORDS_BIGENDIAN`, a
   static `double[]` indexed, which floats S3 still excludes) until that
-  probe compiles or a recorded target setting answers it. Only then do
+  probe compiles and answers, or a recorded
+  `ax_cv_c_float_words_bigendian` setting answers it. Only then do
   they assert the finished configure, its header and the deciding
   probes, the atomics among them (3.4, section 7).
 * **RC-7.** The typed layer, the lowering and the image check's
