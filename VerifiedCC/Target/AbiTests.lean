@@ -456,24 +456,34 @@ def X : Ctx := { addr := fun s => if s = "f" then some 0x2000 else none, volRang
 
 /-- A call out to `f()`, aligned (`%rsp + 8` a multiple of 16), with the
 direction flag clear and `%al = 0`. -/
-theorem abiMatch_callOut : AbiMatch X (.extCall "f" []) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) :=
+theorem abiMatch_callOut : AbiMatch X (.extCall "f" [] (outWitness (md 0 0 0 0x1008) 0x2000)) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) :=
   ⟨rfl, ⟨_, rfl, by decide, fun i _ _ hv => by simp at hv⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
 
+/-- **A call out's layout witness** is the end of its argument window,
+`rsp + 8 + Open.argWindow` (#645, PR B): `0x1008 + 8 + 128`. -/
+theorem outWitness_window : outWitness (md 0 0 0 0x1008) 0x2000 = 0x1090 := by decide
+
+/-- A call out whose witness is the end of its return slot (`rsp + 8`, the
+free stack's bound, `Open.bound`), not of its argument window, does not
+match. -/
+theorem not_abiMatch_callOut_slot : ¬ AbiMatch X (.extCall "f" [] 0x1010) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) := by
+  rintro ⟨-, -, -, -, -, h⟩; revert h; decide
+
 /-- A misaligned call out does not match. -/
-theorem not_abiMatch_misaligned : ¬ AbiMatch X (.extCall "f" []) (.callOut 0x2000 (md 0 0 0 0x1000) 0x2000) := by
+theorem not_abiMatch_misaligned : ¬ AbiMatch X (.extCall "f" [] (outWitness (md 0 0 0 0x1000) 0x2000)) (.callOut 0x2000 (md 0 0 0 0x1000) 0x2000) := by
   rintro ⟨-, -, -, -, h⟩; revert h; decide
 
 /-- A call out with the direction flag set does not match. -/
-theorem not_abiMatch_df : ¬ AbiMatch X (.extCall "f" []) (.callOut 0x2000 { md 0 0 0 0x1008 with df := true } 0x2000) := by
+theorem not_abiMatch_df : ¬ AbiMatch X (.extCall "f" [] (outWitness { md 0 0 0 0x1008 with df := true } 0x2000)) (.callOut 0x2000 { md 0 0 0 0x1008 with df := true } 0x2000) := by
   rintro ⟨-, -, -, h, -⟩; cases h
 
 /-- A call out to another address does not match `f`. -/
-theorem not_abiMatch_callOut_addr : ¬ AbiMatch X (.extCall "f" []) (.callOut 0x2004 (md 0 0 0 0x1008) 0x2000) := by
+theorem not_abiMatch_callOut_addr : ¬ AbiMatch X (.extCall "f" [] (outWitness (md 0 0 0 0x1008) 0x2000)) (.callOut 0x2004 (md 0 0 0 0x1008) 0x2000) := by
   rintro ⟨h, -⟩; cases h
 
 /-- A call out whose arguments are not where the psABI puts them does not
 match. -/
-theorem not_abiMatch_callOut_args : ¬ AbiMatch X (.extCall "f" [.mk 64 5]) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) := by
+theorem not_abiMatch_callOut_args : ¬ AbiMatch X (.extCall "f" [.mk 64 5] (outWitness (md 0 0 0 0x1008) 0x2000)) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) := by
   rintro ⟨-, ⟨tys, htys, -, h⟩, -⟩
   cases htys
   have := (h 0 _ _ rfl rfl).2
@@ -486,7 +496,7 @@ def eightB : List AbiVal := [.mk 64 5, .mk 64 7, .mk 64 3, .mk 64 4, .mk 64 6, .
 
 def callMd : MachineData := { stkMd with regs := { stkMd.regs with rsp := 0x1008 } }
 
-theorem abiMatch_callOut_stack : AbiMatch X (.extCall "f" eightB) (.callOut 0x2000 callMd 0x1028) := by
+theorem abiMatch_callOut_stack : AbiMatch X (.extCall "f" eightB (outWitness callMd 0x1028)) (.callOut 0x2000 callMd 0x1028) := by
   refine ⟨rfl, ⟨_, rfl, by decide, ?_⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
   intro i v a hv ha
   match i, hv, ha with
@@ -502,7 +512,7 @@ theorem abiMatch_callOut_stack : AbiMatch X (.extCall "f" eightB) (.callOut 0x20
 
 /-- ... and not if a spilled argument's byte differs. -/
 theorem not_abiMatch_callOut_stack_byte :
-    ¬ AbiMatch X (.extCall "f" (eightB.set 7 (.mk 64 0x201F1E1D1C1B1A18))) (.callOut 0x2000 callMd 0x1028) := by
+    ¬ AbiMatch X (.extCall "f" (eightB.set 7 (.mk 64 0x201F1E1D1C1B1A18)) (outWitness callMd 0x1028)) (.callOut 0x2000 callMd 0x1028) := by
   rintro ⟨-, ⟨tys, htys, -, h⟩, -⟩
   cases htys
   have := (h 7 _ _ rfl rfl).2
@@ -512,7 +522,7 @@ theorem not_abiMatch_callOut_stack_byte :
 /-- A call out's stack window ends at its own `top`: the seventh `long`,
 mapped correctly at `top`, is not an argument. -/
 theorem not_abiMatch_callOut_top :
-    ¬ AbiMatch X (.extCall "f" ((eightB.take 6) ++ [.mk 64 0x1817161514131211])) (.callOut 0x2000 callMd 0x1010) := by
+    ¬ AbiMatch X (.extCall "f" ((eightB.take 6) ++ [.mk 64 0x1817161514131211]) (outWitness callMd 0x1010)) (.callOut 0x2000 callMd 0x1010) := by
   rintro ⟨-, ⟨tys, htys, -, h⟩, -⟩
   cases htys
   have := (h 6 _ _ rfl rfl).1
@@ -520,7 +530,7 @@ theorem not_abiMatch_callOut_top :
 
 /-- A call out passing a `double` in `%xmm0` with `%al = 1`. -/
 theorem abiMatch_callOut_sse :
-    AbiMatch X (.extCall "f" [.sse 64 0x4000000000000000]) (.callOut 0x2000 (md 0 0 1 0x1008 0x4000000000000000) 0x2000) := by
+    AbiMatch X (.extCall "f" [.sse 64 0x4000000000000000] (outWitness (md 0 0 1 0x1008 0x4000000000000000) 0x2000)) (.callOut 0x2000 (md 0 0 1 0x1008 0x4000000000000000) 0x2000) := by
   refine ⟨rfl, ⟨_, rfl, by decide, ?_⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
   intro i v a hv ha
   match i, hv, ha with
@@ -531,7 +541,7 @@ theorem abiMatch_callOut_sse :
 bytes; the slot's padding is not read) then an `__int128` at the next
 16-byte-aligned address, `0x1020`. -/
 theorem abiMatch_callOut_int_int128 :
-    AbiMatch X (.extCall "f" [.mk 64 5, .mk 64 7, .mk 64 3, .mk 64 4, .mk 64 6, .mk 64 8, .mk 32 0x14131211, .mk 128 i128c]) (.callOut 0x2000 callMd 0x1030) := by
+    AbiMatch X (.extCall "f" [.mk 64 5, .mk 64 7, .mk 64 3, .mk 64 4, .mk 64 6, .mk 64 8, .mk 32 0x14131211, .mk 128 i128c] (outWitness callMd 0x1030)) (.callOut 0x2000 callMd 0x1030) := by
   refine ⟨rfl, ⟨_, rfl, by decide, ?_⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
   intro i v a hv ha
   match i, hv, ha with
@@ -547,13 +557,13 @@ theorem abiMatch_callOut_int_int128 :
 
 /-- A call out passing a `double` with `%al = 0` does not match. -/
 theorem not_abiMatch_callOut_al :
-    ¬ AbiMatch X (.extCall "f" [.sse 64 0]) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) := by
+    ¬ AbiMatch X (.extCall "f" [.sse 64 0] (outWitness (md 0 0 0 0x1008) 0x2000)) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) := by
   rintro ⟨-, -, ⟨tys, htys, h, -⟩, -⟩
   cases htys; revert h; decide
 
 /-- A call in at `fa` with its argument in `%rdi`. -/
-theorem abiMatch_callIn : AbiMatch X (.callIn 0x2000 [.mk 64 5] []) (.callIn 0x2000 (md 5 0 0 0x1000) 0x1008 []) := by
-  refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
+theorem abiMatch_callIn : AbiMatch X (.callIn 0x2000 [.mk 64 5] [] (inWitness (md 5 0 0 0x1000))) (.callIn 0x2000 (md 5 0 0 0x1000) 0x1008 []) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha => cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
@@ -593,8 +603,8 @@ theorem entry9 : memBytes entryMem 0x1018 8 = some (valBytes (.mk 64 0x201F1E1D1
 /-- At such an entry the stack arguments start at `rsp + 8 = 0x1010`:
 two spilled `long`s, at `0x1010` and `0x1018`, below `top = 0x1020`. -/
 theorem abiMatch_callIn_aligned_stack :
-    AbiMatch X (.callIn 0x2000 eightB []) (.callIn 0x2000 entryMd 0x1020 []) := by
-  refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
+    AbiMatch X (.callIn 0x2000 eightB [] (inWitness entryMd)) (.callIn 0x2000 entryMd 0x1020 []) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
@@ -609,18 +619,28 @@ theorem abiMatch_callIn_aligned_stack :
 
 /-- ... and at such an entry. -/
 theorem abiMatch_callIn_aligned :
-    AbiMatch X (.callIn 0x2000 [.mk 64 5] []) (.callIn 0x2000 entryMd 0x1010 []) := by
-  refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
+    AbiMatch X (.callIn 0x2000 [.mk 64 5] [] (inWitness entryMd)) (.callIn 0x2000 entryMd 0x1010 []) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha => cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
   | _ + 1, hv, _ => simp at hv
 
-theorem not_abiMatch_callIn_addr : ¬ AbiMatch X (.callIn 0x2000 [] []) (.callIn 0x2004 (md 0 0 0 0x1000) 0x1008 []) := by
+/-- **A call in's layout witness** is its stack top, the caller's `%rsp`
+before the call: the callee's `rsp + 8` (#645, PR B). -/
+theorem inWitness_top : inWitness (md 5 0 0 0x1000) = 0x1008 := by decide
+
+/-- A call in whose witness is the callee's `rsp` itself (the return
+slot's start), not the caller's `%rsp`, does not match. -/
+theorem not_abiMatch_callIn_witness :
+    ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] [] 0x1000) (.callIn 0x2000 (md 5 0 0 0x1000) 0x1008 []) := by
+  rintro ⟨-, -, -, h⟩; revert h; decide
+
+theorem not_abiMatch_callIn_addr : ¬ AbiMatch X (.callIn 0x2000 [] [] (inWitness (md 0 0 0 0x1000))) (.callIn 0x2004 (md 0 0 0 0x1000) 0x1008 []) := by
   rintro ⟨h, -⟩; cases h
 
-theorem not_abiMatch_callIn_args : ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] []) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 []) := by
-  rintro ⟨-, -, tys, htys, -, h⟩
+theorem not_abiMatch_callIn_args : ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] [] (inWitness (md 0 0 0 0x1000))) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 []) := by
+  rintro ⟨-, -, ⟨tys, htys, -, h⟩, -⟩
   cases htys
   rcases h 0 _ _ rfl rfl with ⟨h, -⟩ | ⟨-, -, h⟩
   · cases h
@@ -722,7 +742,7 @@ theorem not_abiMatch_retOut_void_value :
 
 /-- The environment's operations must be the same. -/
 theorem not_abiMatch_callIn_ops :
-    ¬ AbiMatch X (.callIn 0x2000 [] [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x42]) := by
+    ¬ AbiMatch X (.callIn 0x2000 [] [.output 1 0x41] (inWitness (md 0 0 0 0x1000))) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x42]) := by
   rintro ⟨-, h, -⟩; simp at h
 
 theorem not_abiMatch_extRet_ops : ¬ AbiMatch X (.extRet none [.output 1 0x41]) (.extRet {} []) := by
@@ -742,15 +762,15 @@ theorem not_abiMatch_abort_ops : ¬ AbiMatch X (.abort [.output 1 0x41]) (.abort
 
 /-- ... and equal nonempty operations match. -/
 theorem abiMatch_callIn_ops :
-    AbiMatch X (.callIn 0x2000 [] [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x41]) :=
-  ⟨rfl, rfl, _, rfl, by decide, fun i _ _ hv => by simp at hv⟩
+    AbiMatch X (.callIn 0x2000 [] [.output 1 0x41] (inWitness (md 0 0 0 0x1000))) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x41]) :=
+  ⟨rfl, rfl, ⟨_, rfl, by decide, fun i _ _ hv => by simp at hv⟩, rfl⟩
 
 theorem abiMatch_extRet_ops : AbiMatch X (.extRet none [.output 1 0x41]) (.extRet {} [.output 1 0x41]) := ⟨rfl, trivial⟩
 
 /-- The operations are compared in order: a write then a read of a byte
 is not the read then the write. -/
 theorem not_abiMatch_callIn_ops_order :
-    ¬ AbiMatch X (.callIn 0x2000 [] [.write 0x5000 1, .read 0x5000 1])
+    ¬ AbiMatch X (.callIn 0x2000 [] [.write 0x5000 1, .read 0x5000 1] (inWitness (md 0 0 0 0x1000)))
       (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.read 0x5000 1, .write 0x5000 1]) := by
   rintro ⟨-, h, -⟩; simp at h
 
@@ -776,15 +796,15 @@ theorem argsInAt_stack : ArgsInAt eight stkMd 0x1018 := by
     exact .inr ⟨rfl, ⟨by dsimp only [InWindow]; decide, Option.isSome_iff_exists.mpr ⟨_, stack8⟩⟩, stack8⟩
   | _ + 8, hv, _ => simp [eight] at hv
 
-theorem abiMatch_callIn_stack : AbiMatch X (.callIn 0x2000 eight []) (.callIn 0x2000 stkMd 0x1018 []) :=
-  ⟨rfl, rfl, argsInAt_stack⟩
+theorem abiMatch_callIn_stack : AbiMatch X (.callIn 0x2000 eight [] (inWitness stkMd)) (.callIn 0x2000 stkMd 0x1018 []) :=
+  ⟨rfl, rfl, argsInAt_stack, rfl⟩
 
 /-- A call in with bundled operations still has its arguments checked:
 a write and a readable seventh `long` (a synthetic event pair testing
 the relation alone: `stkMd`'s `rsp` is not an aligned entry) ... -/
 theorem abiMatch_callIn_ops_args :
-    AbiMatch X (.callIn 0x2000 (eight.take 7) [.write 0x5000 1]) (.callIn 0x2000 stkMd 0x1010 [.write 0x5000 1]) := by
-  refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
+    AbiMatch X (.callIn 0x2000 (eight.take 7) [.write 0x5000 1] (inWitness stkMd)) (.callIn 0x2000 stkMd 0x1010 [.write 0x5000 1]) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
@@ -807,14 +827,14 @@ theorem not_argsInAt_stack_byte :
 
 /-- ... including with bundled operations. -/
 theorem not_abiMatch_callIn_ops_args :
-    ¬ AbiMatch X (.callIn 0x2000 (eight.take 6 ++ [.mk 64 0x100F0E0D0C0B0A08]) [.write 0x5000 1])
+    ¬ AbiMatch X (.callIn 0x2000 (eight.take 6 ++ [.mk 64 0x100F0E0D0C0B0A08]) [.write 0x5000 1] (inWitness stkMd))
       (.callIn 0x2000 stkMd 0x1010 [.write 0x5000 1]) := by
-  rintro ⟨-, -, h⟩; exact not_argsInAt_stack_byte h
+  rintro ⟨-, -, h, -⟩; exact not_argsInAt_stack_byte h
 
 /-- ... so the same mapped bytes do not match when the eighth reaches into
 the suspended caller's frame above `top`. -/
-theorem not_abiMatch_callIn_stack_top : ¬ AbiMatch X (.callIn 0x2000 eight []) (.callIn 0x2000 stkMd 0x1014 []) := by
-  rintro ⟨-, -, tys, htys, -, h⟩
+theorem not_abiMatch_callIn_stack_top : ¬ AbiMatch X (.callIn 0x2000 eight [] (inWitness stkMd)) (.callIn 0x2000 stkMd 0x1014 []) := by
+  rintro ⟨-, -, ⟨tys, htys, -, h⟩, -⟩
   cases htys
   rcases h 7 _ _ rfl rfl with ⟨h, -⟩ | ⟨-, ⟨h, -⟩, -⟩
   · cases h
@@ -1188,8 +1208,8 @@ theorem not_argsInAt_unread_short_two :
 /-- A call in's argument must classify: an eight-byte aggregate does not,
 even with `%rdi` holding its bytes. -/
 theorem not_abiMatch_callIn_agg :
-    ¬ AbiMatch X (.callIn 0x2000 [.agg [5, 0, 0, 0, 0, 0, 0, 0]] []) (.callIn 0x2000 (md 5 0 0 0x1000) 0x1008 []) := by
-  rintro ⟨-, -, tys, htys, -⟩; cases htys
+    ¬ AbiMatch X (.callIn 0x2000 [.agg [5, 0, 0, 0, 0, 0, 0, 0]] [] (inWitness (md 5 0 0 0x1000))) (.callIn 0x2000 (md 5 0 0 0x1000) 0x1008 []) := by
+  rintro ⟨-, -, ⟨tys, htys, -⟩, -⟩; cases htys
 
 /-- The arguments after an `unread` one are still checked: seven
 INTEGER arguments, the seventh `unread`, then a `double` in `%xmm0`. -/
@@ -1235,13 +1255,13 @@ theorem not_argsInAt_unread_sse : ¬ ArgsInAt (eight.take 6 ++ [.unread true 64]
   · exact h trivial
   · cases h
 
-theorem abiMatch_callIn_unread : AbiMatch X (.callIn 0x2000 sevenU []) (.callIn 0x2000 stkMd 0x100C []) :=
-  ⟨rfl, rfl, argsInAt_unread_top⟩
+theorem abiMatch_callIn_unread : AbiMatch X (.callIn 0x2000 sevenU [] (inWitness stkMd)) (.callIn 0x2000 stkMd 0x100C []) :=
+  ⟨rfl, rfl, argsInAt_unread_top, rfl⟩
 
 /-- ... and at an aligned entry, the return address mapped at `0x1008`
 and the free stack ending at `0x1010`, where the seventh slot starts. -/
-theorem abiMatch_callIn_unread_aligned : AbiMatch X (.callIn 0x2000 sevenU []) (.callIn 0x2000 entryMd 0x1010 []) := by
-  refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
+theorem abiMatch_callIn_unread_aligned : AbiMatch X (.callIn 0x2000 sevenU [] (inWitness entryMd)) (.callIn 0x2000 entryMd 0x1010 []) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
@@ -1294,13 +1314,26 @@ theorem not_abiMatch_callInUncovered_retOut : ¬ AbiMatch X (.callInUncovered 0x
 theorem not_abiMatch_callInUncovered_callOut :
     ¬ AbiMatch X (.callInUncovered 0x2000 []) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) := id
 
-/-- The closed model's return from `main` is `exit(status)`. -/
-theorem abiMatch_mainExit : AbiMatch X (.extCall "exit" [.mk 32 3]) (.mainExit 3) := ⟨rfl, rfl⟩
+/-- Near the top of the stack the window is cut there (`Open.envBound`):
+the stack-argument call out `abiMatch_callOut_stack`, whose return slot
+ends 24 bytes below the top, has the top as its witness, and the uncut
+window's end does not match. -/
+theorem outWitness_cut : outWitness callMd 0x1028 = 0x1028 := by decide
 
-theorem not_abiMatch_mainExit_status : ¬ AbiMatch X (.extCall "exit" [.mk 32 3]) (.mainExit 4) := by
+theorem not_abiMatch_callOut_uncut : ¬ AbiMatch X (.extCall "f" eightB 0x1090) (.callOut 0x2000 callMd 0x1028) := by
+  rintro ⟨-, -, -, -, -, h⟩; revert h; decide
+
+/-- The closed machine's return from `main` carries no stack pointer: its
+`exit` call matches with any witness. -/
+theorem abiMatch_mainExit_any (w : Nat) : AbiMatch X (.extCall "exit" [.mk 32 3] w) (.mainExit 3) := ⟨rfl, rfl⟩
+
+/-- The closed model's return from `main` is `exit(status)`. -/
+theorem abiMatch_mainExit : AbiMatch X (.extCall "exit" [.mk 32 3] 0) (.mainExit 3) := ⟨rfl, rfl⟩
+
+theorem not_abiMatch_mainExit_status : ¬ AbiMatch X (.extCall "exit" [.mk 32 3] 0) (.mainExit 4) := by
   rintro ⟨-, h⟩; simp at h
 
-theorem not_abiMatch_mainExit_name : ¬ AbiMatch X (.extCall "f" [.mk 32 3]) (.mainExit 3) := by
+theorem not_abiMatch_mainExit_name : ¬ AbiMatch X (.extCall "f" [.mk 32 3] 0) (.mainExit 3) := by
   rintro ⟨h, -⟩; simp at h
 
 /-! ## Volatile accesses -/
@@ -1436,10 +1469,10 @@ theorem not_evMatch_vol_addr :
     | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
 /-- A machine event other than an access is one C event it matches. -/
-theorem evMatch_callOut : EvMatch X (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) [.extCall "f" []] :=
+theorem evMatch_callOut : EvMatch X (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) [.extCall "f" [] (outWitness (md 0 0 0 0x1008) 0x2000)] :=
   .one abiMatch_callOut
 
-theorem not_evMatch_callOut_addr : ¬ EvMatch X (.callOut 0x2004 (md 0 0 0 0x1008) 0x2000) [.extCall "f" []] := by
+theorem not_evMatch_callOut_addr : ¬ EvMatch X (.callOut 0x2004 (md 0 0 0 0x1008) 0x2000) [.extCall "f" [] (outWitness (md 0 0 0 0x1008) 0x2000)] := by
   intro h
   cases h with
   | one h => exact not_abiMatch_callOut_addr h

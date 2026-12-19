@@ -50,14 +50,14 @@ variable (log : List Event)
 def hPtr : AbiVal := .mk 64 4096
 
 /-- `atexit` registered `h` earlier in the execution. -/
-def logReg : List Event := [.extCall "atexit" [hPtr], .extRet (some (.mk 32 0)) []]
+def logReg : List Event := [.extCall "atexit" [hPtr] 0, .extRet (some (.mk 32 0)) []]
 
 /-- `exit` calls the handlers that `atexit` registered before it
 terminates (C11 7.22.4.4p2): it may terminate at once only if none was
 registered. -/
 def atexitSpec : EnvSpec :=
   { contract := fun f => if f = "exit" then
-      { allowed := fun _ log _ hist _ ev => ev = .exit 0 [] ∧ (.extCall "atexit" [hPtr] ∈ log → hist ≠ []) }
+      { allowed := fun _ log _ hist _ ev => ev = .exit 0 [] ∧ (.extCall "atexit" [hPtr] 0 ∈ log → hist ≠ []) }
     else Contract.any }
 
 /-- The contract of `exit` sees the registration made by an earlier,

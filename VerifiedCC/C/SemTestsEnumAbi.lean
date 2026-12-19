@@ -382,8 +382,8 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] h t knr)
     (hr : noAbiTy L2e.target fty.ret.ty = false)
-    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std log [m₂.argView (.int 7)] m₂.sharedView) (hcl : m.ExposeClosure [.int 7] m₂) :
-    CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7]))
+    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog log) [m₂.argView (.int 7)] m₂.sharedView) (hcl : m.ExposeClosure [.int 7] m₂) :
+    CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
       (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre
     (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl
@@ -417,7 +417,7 @@ theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Fram
     (hv : valsOf kids = some (.ptr p :: [.int 7], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
     (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) :
-    CallStep L2e EnvSpec.any log e c k act1 stk m (some (.extCall "take" [.mk 32 7]))
+    CallStep L2e EnvSpec.any log e c k act1 stk m (some (.extCall "take" [.mk 32 7] 0))
       (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₂.bindExt "take" 1 cbTy false)) :=
   extCall_enum_step log EnvSpec.any hargs hp hv hnc hn hb hal hk (by rw [hargs]; exact take_ext_call_ok m hm) rfl
     trivial hcl
@@ -461,7 +461,7 @@ theorem get_call_step {m m₂ : Mem} {fn fnG : Ast.Expr} {args : Array Ast.Expr}
     (hm : m.extDefs "get" = none) (hcl : m.ExposeClosure [] m₂) :
     CallStep L2e EnvSpec.any log
       (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .op (.call fnG #[] getTy false) tyG [.val (.ptr pG) []]]) .discard .stop
-      act1 [] m (some (.extCall "get" []))
+      act1 [] m (some (.extCall "get" [] 0))
       (.wait [.pending "get" [] [] getTy.ret (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1]
         (m₂.bindExt "get" 1 getTy false)) := by
   have hnc : NoConflict [[]] := by
@@ -486,7 +486,7 @@ theorem take_get_trace {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {t
         (some (.extRet (some (.mk 32 7)) []))
         (.expr (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop act1 [] m) ∧
       CallStep L2e EnvSpec.any log (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop
-        act1 [] m (some (.extCall "take" [.mk 32 7]))
+        act1 [] m (some (.extCall "take" [.mk 32 7] 0))
         (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₂.bindExt "take" 1 cbTy false)) := by
   refine ⟨.extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
     (PlugRet.kid (i := 1) rfl .here), ?_⟩
@@ -505,10 +505,10 @@ theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : M
     (hops : m.EnvOps E.imageArea ops m₁)
     (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L2e m' f 1 cbDecl cbBody)
     (huniq : ∀ m', CallInMem E.imageArea m ops m' →
-      ∀ u d body, CallInTarget L2e m' f u d body → u = 1 ∧ body = cbBody) (args : List AbiVal) :
+      ∀ u d body, CallInTarget L2e m' f u d body → u = 1 ∧ body = cbBody) (args : List AbiVal) (top : Nat) :
     EnvViolation L2e E log stk m (.callInUncovered f ops) ∧
-      ¬ EnvViolation L2e E log stk m (.callIn f args ops) ∧
-      ∀ s, ¬ Step L2e E log (.wait stk m) (some (.callIn f args ops)) s := by
+      ¬ EnvViolation L2e E log stk m (.callIn f args ops top) ∧
+      ∀ s, ¬ Step L2e E log (.wait stk m) (some (.callIn f args ops top)) s := by
   have hnc : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L2e m' f u d body →
       DefCovered L2e.target (L2e.comps u) (L2e.enums u) d.type body = false := by
     intro m' hm' u d body h
@@ -519,7 +519,7 @@ theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : M
     rintro m' hm' (hn | ⟨u, d, body, h, hc, -⟩)
     · exact hn ⟨_, _, _, ht m' hm'⟩
     · rw [hnc m' hm' u d body h] at hc; cases hc
-  have hnv : ¬ EnvViolation L2e E log stk m (.callIn f args ops) := by
+  have hnv : ¬ EnvViolation L2e E log stk m (.callIn f args ops top) := by
     rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
     · exact hns m (.inl rfl) h
     · exact hns m' (.inr h') h
@@ -1018,9 +1018,9 @@ theorem unpassable_args (m : Mem) (q : Ptr) (hq : ¬ m.LivePtr (m.norm q)) :
 no step to undefined behaviour: the definition is not covered
 (`DefCovered`, which `Step.callInUB` needs), so it is outside the domain,
 and its call in is `callInUncovered`. -/
-theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops}
+theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops top}
     (hv : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body → EnumParams body) :
-    ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
+    ¬ Step L E log (.wait stk m) (some (.callIn f args ops top)) .wrong := by
   intro h
   have key : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by

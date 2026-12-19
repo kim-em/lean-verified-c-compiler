@@ -114,7 +114,7 @@ theorem plugRed_val {v fp r r' e'} : PlugRed (.val v fp) r r' e' ↔ r = .val v 
 def seven : AbiVal := .mk 32 7
 
 /-- The call of `h` at 64, with no arguments and no operations. -/
-def hCall : Event := .callIn 64 [] []
+def hCall : Event := .callIn 64 [] [] 0
 
 /-- A specification that accepts every returned result, process end and
 trap (a call can still fail `CallInTotal`'s other fields). -/

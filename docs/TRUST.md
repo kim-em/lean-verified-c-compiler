@@ -1242,13 +1242,15 @@ assumes of the other code in the process:
   A call out is control reaching an address outside our code that is not
   the innermost call in's return address (`Open.Step.callOut`), and its
   event carries the address, the whole machine data and the stack's end.
-  Whether it is the source's `extCall f vs` is `Abi.AbiMatch`'s: the
+  Whether it is the source's `extCall f vs sp` is `Abi.AbiMatch`'s: the
   address is the one the link gives `f`; the arguments are where the
   shared classifier places them (counted per class, `%rdi … %r9` for
   INTEGER and `%xmm0 … %xmm7` for SSE, then stack slots above the return
   address, within `[rsp + 8, top)`; psABI §3.2.3); `%al` bounds the
   vector registers used, at most 8 (§3.5.7, on every call out: decision
-  50, Q2); the direction flag is clear; and `rsp + 8` is a multiple of 16.
+  50, Q2); the direction flag is clear; `rsp + 8` is a multiple of 16;
+  and the layout witness `sp` is the end of the argument window
+  (`Abi.outWitness`, *The layout witness* above).
   A return's result is in the registers the classifier's `retLocOf`
   names (`%rax`, then `%rdx` for an `__int128`, or `%xmm0`), at the
   value's width; the other bits are any value. Every `%xmm` register
@@ -1340,6 +1342,35 @@ assumes of the other code in the process:
   declare and use),
   ending its block. The statements use
   the relation since PR C2c.
+- **The layout witness (#645, PR B).** A call out and a call in carry a
+  layout witness, the stack layout of the boundary
+  (docs/design/CODE-MODELS.md, section 10, *The caller's objects on the
+  same stack*): `C.Event.extCall f args sp`, with `sp` the end of the
+  call's argument window, and `C.Event.callIn fa args ops top`, with
+  `top` the call's stack top, the caller's `%rsp` before the call.
+  `Abi.AbiMatch` fixes both to the machine's: `sp = Abi.outWitness d top`,
+  that is `min (rsp + 8 + Open.argWindow) top` at the callee's entry, the
+  bound `Open.envBound` gives the environment's unlisted changes while
+  the call is pending; and `top = Abi.inWitness d`, the callee's
+  `rsp + 8` at its entry. The closed machine's return from `main`
+  (`X64Event.mainExit`) carries no stack pointer, and leaves the witness
+  of its `exit` call free. The source does not know the stack: its call
+  steps admit any witness (`C.CallStep.external`, `C.Step.callIn`,
+  `callInVol` and `callInUB`, `C.EnvViolation`, and `C.CStep.mainRet`),
+  and the refinement fixes it to the machine's, as it fixes other
+  compiler-chosen addresses. No contract sees it: every rule that
+  consults one (`Contract.pre`, `allowed`, the `asm` contracts' clauses,
+  `EnvSpec.topLevel`) gives it the trace, the history and the response
+  with the witnesses erased (`C.Event.erase`, `C.Event.eraseLog`;
+  `C.ContractOK`). `CImplementsFrom` quantifies over the entry's
+  witness, which `CallSpec`'s clauses do not receive. Nothing in the
+  semantics reads the witness yet: the environment's area is still the
+  fixed `EnvSpec.imageArea`, the footprint still reserves the whole
+  stack, and the caller-side premises that a breach is the
+  environment's violation (`envBad`, docs/design/CODE-MODELS.md,
+  section 10) are #645's PR C. `Event.callInUncovered` carries no
+  witness: it is the environment's violation at once, and no later event
+  follows it.
 - **Volatile accesses.** Every instruction of ours that makes data
   accesses is one `.mem xchg accs` event, holding its accesses in order
   with their addresses, widths and, when determined, bytes

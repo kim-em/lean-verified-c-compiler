@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Target.X64.Event
+import VerifiedCCSpec.Target.X64.Open
 import X86Asm.Call.Classify
 
 /-!
@@ -250,13 +251,30 @@ def RetAt : Option AbiVal → MachineData → Prop
     | .regs ps => piecesBytes d ps 0 = some (valBytes v)
     | _ => False
 
+/-- **A call out's layout witness** (`C.Event.extCall`), with `d` the
+machine data at the callee's entry and `top` the top of the stack: the
+end of the call's argument window, `rsp + 8 + Open.argWindow`, cut at
+the top of the stack, the bound up to which the environment may change
+the stack unlisted while the call is pending (`Open.envBound`). -/
+def outWitness (d : MachineData) (top : Nat) : Nat := min (d.regs.rsp.toNat + 8 + Open.argWindow) top
+
+/-- **A call in's layout witness** (`C.Event.callIn`), with `d` the
+machine data at the callee's first instruction: the call's stack top,
+the caller's `%rsp` before the call, `rsp + 8` past the return slot. -/
+def inWitness (d : MachineData) : Nat := d.regs.rsp.toNat + 8
+
 /-- **The C event `c` is the machine event `t`.** A call out reaches the
 address the link gives `f`, with the arguments where the psABI puts
 them, `%al` set, the direction flag clear and the stack aligned (`rsp + 8`
 a multiple of 16 at the callee's entry). A call in is at `fa`, with its
 arguments where the psABI puts them. A return has its result in the
 psABI's registers, and a return to the environment carries the data
-memory at the return, byte by byte (#36's snapshot part). The
+memory at the return, byte by byte (#36's snapshot part). The layout
+witnesses are the machine's (docs/design/CODE-MODELS.md, section 10): a
+call out's is the end of its argument window (`outWitness`), a call
+in's its stack top (`inWitness`). The closed machine's return from
+`main` (`mainExit`) carries no stack pointer, and leaves the witness of
+its `exit` call free. The
 environment's operations and an exit status are
 equal. The closed model's return from `main` is the C call `exit(status)`.
 
@@ -273,16 +291,17 @@ violation, unless a read among its operations disagrees with memory
 before any operation that is a violation, which makes the response
 impossible, as for every response of an admissible shape. -/
 def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
-  | .extCall f vs, .callOut pc d top =>
-    X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0
-  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top
+  | .extCall f vs sp, .callOut pc d top =>
+    X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0 ∧
+      sp = outWitness d top
+  | .callIn fa vs ops w, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ w = inWitness d
   | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops, .extRet d ops' => ops = ops' ∧ RetAt v d
   | .retOut v mem, .retOut d => RetAt v d ∧ mem = X64.byte d.dmem
   | .envStep ops, .envStep ops' => ops = ops'
   | .exit s ops, .exit s' ops' => s = s' ∧ ops = ops'
   | .abort ops, .abort ops' => ops = ops'
-  | .extCall f vs, .mainExit s => f = "exit" ∧ vs = [.mk 32 s]
+  | .extCall f vs _, .mainExit s => f = "exit" ∧ vs = [.mk 32 s]
   | _, _ => False
 
 /-- The access `a` touches a byte of a range of `rs`: both are nonempty

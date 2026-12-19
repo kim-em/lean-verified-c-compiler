@@ -77,8 +77,15 @@ abbrev Snapshot := Nat → Option (BitVec 8)
 /-- Trace events. A `none` result of a successful return (`extRet` of a
 pending call, `retOut`) is that of a `void` function. -/
 inductive Event where
-  /-- A unit calls the external function `f`. -/
-  | extCall (f : String) (args : List AbiVal)
+  /-- A unit calls the external function `f`, with the layout witness
+  `sp`: the end of the call's argument window, the address up to which
+  the environment may change the stack unlisted while the call is pending
+  (on x86-64, `rsp + 8 + Open.argWindow` at the call, cut at the top of
+  the stack as `Open.envBound` is: `Abi.outWitness`). The source does
+  not know it: its call steps admit any `sp` (`CallStep.external`), and
+  the ABI relation fixes it to the machine's (`Abi.AbiMatch`). Contracts
+  never see it (`Event.erase`). -/
+  | extCall (f : String) (args : List AbiVal) (sp : Nat)
   /-- The pending external call at the head of the waiting stack
   returns, after the environment's operations `ops` (with an `asm` block
   at the head, an `extRet` is no return: see `EnvViolation`). -/
@@ -86,8 +93,13 @@ inductive Event where
   /-- The environment calls the units' function at address `fa` (the
   ABI calls an address: a function exported or whose address escaped,
   `CallInTarget`; two units' static functions of one name are different
-  addresses), after `ops`. -/
-  | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp)
+  addresses), after `ops`, with the layout witness `top`: the call's
+  stack top, the caller's `%rsp` before the call (on x86-64, the
+  callee's `rsp + 8` at its entry: `Abi.inWitness`). The environment
+  chooses it: the source's call-in steps admit any `top` (`Step.callIn`),
+  and the ABI relation fixes it to the machine's (`Abi.AbiMatch`).
+  Contracts never see it (`Event.erase`). -/
+  | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (top : Nat)
   /-- A function the environment called returns, with the memory `mem`
   at the return (`Mem.SnapOK`: every byte of a live object shared with
   the environment is mapped in `mem`, and is the object's byte where
@@ -188,6 +200,47 @@ inductive Event where
   event with such an access chop into a block of source events that ends
   there, keeping the prefix of matched accesses before it. -/
   | forbidden
+
+/-- **An event as the contracts see it**: its layout witness erased
+(`extCall`'s `sp` and `callIn`'s `top` set to `0`), every other event
+kept. The witness is the stack layout of the calls between the units
+and the environment (docs/design/CODE-MODELS.md, section 10, *The
+caller's objects on the same stack*): the C semantics does not know it,
+so no contract (`Contract.pre`, `Contract.allowed`, `Contract.diverge`,
+the `AsmContract`'s clauses and `EnvSpec.topLevel`) may depend on it.
+Every rule that consults a contract gives it the erased trace, history
+and response (`ContractOK`), so a contract's answer is the same for two
+witnesses with the same source-visible events. The refinement still
+compares the witness (`Abi.AbiMatch`). -/
+@[simp] def Event.erase : Event → Event
+  | .extCall f args _ => .extCall f args 0
+  | .callIn fa args ops _ => .callIn fa args ops 0
+  | .extRet v ops => .extRet v ops
+  | .retOut v mem => .retOut v mem
+  | .exit status ops => .exit status ops
+  | .abort ops => .abort ops
+  | .envStep ops => .envStep ops
+  | .vol write addr v => .vol write addr v
+  | .volRMW addr old new => .volRMW addr old new
+  | .asm info ins => .asm info ins
+  | .asmRet outs ops label => .asmRet outs ops label
+  | .asmStep ops => .asmStep ops
+  | .callInUncovered fa ops => .callInUncovered fa ops
+  | .forbidden => .forbidden
+
+/-- A trace as the contracts see it (`Event.erase`). -/
+def Event.eraseLog (log : List Event) : List Event := log.map Event.erase
+
+@[simp] theorem Event.erase_erase (ev : Event) : ev.erase.erase = ev.erase := by
+  cases ev <;> rfl
+
+@[simp] theorem Event.eraseLog_nil : Event.eraseLog [] = [] := rfl
+
+@[simp] theorem Event.eraseLog_append (l₁ l₂ : List Event) :
+    Event.eraseLog (l₁ ++ l₂) = Event.eraseLog l₁ ++ Event.eraseLog l₂ := List.map_append ..
+
+@[simp] theorem Event.eraseLog_cons (ev : Event) (l : List Event) :
+    Event.eraseLog (ev :: l) = ev.erase :: Event.eraseLog l := rfl
 
 namespace Mem
 

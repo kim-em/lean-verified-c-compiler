@@ -260,7 +260,7 @@ it was checked against (`CallStep.external`, `Mem.bindExt`), so a later
 call is checked against the same one. -/
 theorem ext_call_records (L : Linked) (log : List Event) (E : EnvSpec) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act)
     (stk : List Frame) (m : Mem) (sym : String) (abis : List AbiVal) (stk' : List Frame) (m' : Mem)
-    (hs : CallStep L E log e c k a stk m (some (.extCall sym abis)) (.wait stk' m')) :
+    (hs : CallStep L E log e c k a stk m (some (.extCall sym abis 0)) (.wait stk' m')) :
     ∃ fty argTys vs h t knr, ExtCallOK L E m a.unit sym fty argTys vs h t knr ∧ m'.extDefs sym = some (h, t, knr) := by
   cases hs with
   | external _ _ _ _ _ _ _ hok => exact ⟨_, _, _, _, _, _, hok, by simp [Mem.bindExt]⟩

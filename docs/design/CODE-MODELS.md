@@ -1240,6 +1240,16 @@ names another, and that PR may refine, merge or replace them.
   behaviour. With matching witnesses, lifetimes and memory permissions
   agree in both directions. This is part of the proposed shape for
   Kim, not settled text.
+  Since #645's PR B the events carry the witness: a call out's is
+  `C.Event.extCall`'s `sp`, a call in's `C.Event.callIn`'s `top`.
+  `Abi.AbiMatch` fixes them to the machine's (`Abi.outWitness`, the
+  argument window's end cut at the top as `Open.envBound` is, and
+  `Abi.inWitness`, the callee's `rsp + 8`), the source's steps admit any
+  witness, and every rule that consults a contract gives it the erased
+  events (`C.Event.erase`, `C.Event.eraseLog`, in `C.ContractOK` and at
+  each `pre`, `allowed` and `trap`). No rule reads the witness yet: the
+  environment's area that depends on the state, the footprint, the
+  caller-side premises and the simulation over them are PR C.
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
