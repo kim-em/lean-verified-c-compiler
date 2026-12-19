@@ -5616,9 +5616,9 @@ their named tests.
 | `s1-init-order-adjacent` | Frontend/Slice | Slice.descentAt?: a position equal to the one before it is out of order | tests/lean/IntakeTests `init_order_rejected` | |
 | `s1-init-order-steps` | Frontend/Slice | Slice.checkInitOrder: a value with a side effect naming the object, with a zero or string step, is in the slice | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `s1-reads-nothing-float` | Frontend/Slice | Slice.ExprNode.readsNothing: a floating constant is taken to read memory | tests/lean/IntakeTests `init_order_float_consts` | the floats-slice guards |
-| `s1-names-local-var` | Frontend/Slice | Slice.ExprNode.namesLocal: a local's name is not taken for the object being initialised | tests/lean/IntakeTests `init_order_names_rejected` | |
-| `s1-names-local-call` | Frontend/Slice | Slice.ExprNode.namesLocal: a call's arguments are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | the `set(&s.a.x)` guard |
-| `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
+| `s1-names-local-var` | Frontend/Slice | Slice.Expr.mentionsLocal (Slice.ExprNode.namesLocal until #749 round 13): a local's name is not taken for the object being initialised | tests/lean/IntakeTests `init_order_names_rejected` | |
+| `s1-names-local-call` | Frontend/Slice | Slice.ExprNode.anyKid (Slice.ExprNode.namesLocal until #749 round 13): a call's arguments are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | the `set(&s.a.x)` guard |
+| `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.anyKid (Slice.ExprNode.namesLocal until #749 round 13): the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
 
 ### The lean-c-frontend 521a0a90 repin
@@ -7646,3 +7646,11 @@ arms, each with a witness of an integer result type (`0.0 == 1.0`,
 |---|---|---|---|---|
 | `s1-range-float-cmp` | Frontend/Slice | Slice.Expr.floatValued: a floating comparison is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
 | `s1-range-float-conv` | Frontend/Slice | Slice.Expr.floatValued: a conversion from a floating value is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+
+Codex round 13 of #749: since round 11 the initialiser checks attribute a
+use of the object to a value by `Expr.mentionsLocal`, so `Expr.namesLocal`
+had no caller left and is deleted. Its three mutations, `s1-names-local-var`,
+`s1-names-local-comma` and `s1-names-local-call`, are retargeted to
+`Expr.mentionsLocal` and the `Expr.anyNode` walk under it (the variable
+test, the binary-operator operands and a call's arguments), with the same
+named test, `init_order_names_rejected`.

@@ -625,13 +625,27 @@ structural comparison of `Ast.Program`).
   2. *A read of a subobject no earlier step stored*, in an array of
      scalars: `{a[1], 1}`, `{1, a[1]}` and a variable index (`{1, a[i]}`,
      which may be `a[1]`) are refused; `int a[2] = {1, a[0]};` is
-     accepted. The read is of an indeterminate value (no prefill for an
+     accepted. The stored paths the check keeps are those of earlier
+     `.store` steps only, and a variable index is not resolved, so the
+     refusal is wider than an indeterminate read: in `{[1] = a[0]}` the
+     pinned frontend's zero step for `a[0]` comes first and the read
+     gives 0 in the steps (C17 6.7.9p19 does not fix when the implicit
+     zero is made relative to the evaluation, 6.7.9p23), and `{1, a[i]}`
+     with `i == 0` reads the stored 1. Where no step has stored the
+     subobject the read is of an indeterminate value (no prefill for an
      array of scalars, `Step.initS`; a structure would read the
      prefill's 0, `Step.initAgg`, where C17 has an indeterminate,
-     possibly unspecified value). Lifting it needs the intake to rely on
-     the indeterminate-value rules (`c17-147`), and for structures a
-     prefill that keeps the indeterminate bytes of the subobjects the
-     initialiser stores. Passing the object's address on (`{1,
+     possibly unspecified value). Lifting it needs three things: the
+     intake relying on the indeterminate-value rules (`c17-147`) for a
+     read before any step, and for structures a prefill that keeps the
+     indeterminate bytes of the subobjects the initialiser stores; the
+     zero and string steps among the stored paths, under the zero-or-string-step refusal of the entry above (their place relative to the value need not
+     be GCC's); and, for a variable index, a proof that it selects a
+     stored element. A value that reads another object and only compares
+     the object's address (`{1, n + (a != 0)}`) is refused too: the
+     whole value is not pure, and `Expr.selfUsesStored` takes no address
+     of the object as a use; lifting it means recognising an address
+     test that publishes nothing inside an otherwise impure value. Passing the object's address on (`{1,
      f(&a[1])}`) is refused too, and needs more than that: the callee may
      write through the pointer, and `int a[12] = {1, put(&a[2]), 0, ...};`
      with `put` storing 9 gives 9 under the pinned GCC (which zeroes the
@@ -691,7 +705,11 @@ structural comparison of `Ast.Program`).
   (`slice.range`, `Slice.checkLocal`, `Slice.checkReplicated`). Since
   lean-c-frontend's decision 56 (lean-c-frontend#318) the frontend holds
   a range's value in a `__range.N` temporary when it reads an object, not
-  only when it has side effects: the first surviving store of each
+  only when it has side effects, both by a syntactic test (an lvalue
+  conversion anywhere in it, an unevaluated operand included:
+  `[0 ... 1] = 1 ? 7 : n, [1] = 2` gets a temporary, refused, though its
+  one surviving store reads nothing, C17 6.5.15p4; lifting that is the
+  frontend's, testing only evaluated operands): the first surviving store of each
   such leaf assigns its temporary and the leaf's later stores read it, so the value is evaluated
   at most once. It does so only for a range of more than one element
   (`[0 ... 0] = n` is one store, accepted), with one temporary for each
@@ -731,7 +749,8 @@ structural comparison of `Ast.Program`).
   refuses it (`initializer element is not constant`), and with both
   elements overridden (`[0] = 1, [1] = 2`) the intake refuses the
   leftover temporary (`slice.range`); `{0 && n, 0 && n}`, `[0 ... 0] = 0
-  && n` and the file-scope range elaborate and pass `Slice.check`. The source driver refuses all of these
+  && n` and the file-scope range elaborate and pass `Slice.check`. The source driver refuses those of
+  these that elaborate (the frontend's error comes first for the others)
   earlier, `driver.bool-init` (an identifier in the static initialiser of
   an integer object, `Driver.BoolInit`), the overridden range before its
   `slice.range` and `unsigned long p[2] = {[0 ... 1] = (unsigned

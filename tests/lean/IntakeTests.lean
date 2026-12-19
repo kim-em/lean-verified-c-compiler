@@ -137,6 +137,15 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
 #guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n}; return a[0]; }" == some []
 #guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n++}; return a[0] + n; }" == some []
+-- Under `sizeof`, whose operand the frontend does not evaluate (C17
+-- 6.5.3.4p2) and erases: the range's temporary is left, and refused
+-- (docs/COMPLETENESS.md); a plain list leaves nothing.
+#guard ids? "int f(int n) { return sizeof((int[2]){[0 ... 1] = n}); }" == some ["slice.range"]
+#guard ids? "int f(int n) { return sizeof((int[2]){n, n}); }" == some []
+-- The frontend's test for a temporary is syntactic: an lvalue conversion
+-- in an unevaluated arm counts (C17 6.5.15p4), so one surviving store
+-- that reads nothing still has its temporary, refused.
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = 1 ? 7 : n, [1] = 2}; return a[0]; }" == some ["slice.range"]
 -- Two ranges with temporaries: one `checkLocal` report per temporary and
 -- one `checkReplicated` report per initialiser.
 #guard ids? "int f(int n, int m) { int a[4] = {[0 ... 1] = n, [2 ... 3] = m}; return a[0]; }" ==
@@ -198,6 +207,8 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { int a[2] = {1, *(a + 0)}; return a[1]; }" == some ["slice.init-order"]
 #guard ids? "int f(void) { int a[2] = {1, (*(a + 0) = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
 #guard ids? "int f(void) { int a[2] = {1, a[1 - 1]}; return a[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(void) { int a[2] = {1, (a[1 - 1] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(void) { int a[2] = {1, a[(int)0]}; return a[1]; }" == some ["slice.init-order"]
 #guard ids? "int f(void) { int a[2] = {1, (a[(int)0] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
 -- A range whose stores the overrides all drop, of a structure value: its
 -- temporary alone is refused, with no advice to initialise it.
@@ -205,6 +216,9 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
   some ["slice.range"]
 -- A variable index may be an unstored element: refused.
 #guard ids? "int f(int i) { int a[2] = {1, a[i]}; return a[1]; }" == some ["slice.init-order"]
+-- An address test of the object inside a value that reads another
+-- object: refused, conservatively (docs/COMPLETENESS.md).
+#guard ids? "int f(int n) { int a[2] = {1, n + (a != 0)}; return a[1]; }" == some ["slice.init-order"]
 -- An array compound literal of the array's type, which the frontend
 -- elaborates as the braced list (GNU, `compoundAsList?`): accepted as
 -- `{1, a[0]}`, though GCC 11.5 refuses a non-constant array expression
@@ -214,8 +228,9 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { static int a[2] = (int[2]){1, 2}; return a[1]; }" == some []
 #guard ids? "int f(void) { int a[2] = {[1] = a[0]}; return a[1]; }" == some ["slice.init-order"]
 /-- Refused: in an array of scalars (`selfReadAt?`), a read of an
-element no earlier step stored (an indeterminate value), a write no store
-of a nonzero constant follows, a read and a write in one value, and any
+element no earlier step stored (an indeterminate value), a write to an
+element no earlier step stored and no later step stores a nonzero
+constant into, a read and a write in one value, and any
 use that may read or modify an object after an address or a write (one
 that reads nothing, `a != 0`, is accepted: `self_read_stored_accepted`); in an object with a structure in it
 (`compSelfUseAt?`, first), every value naming it that may read or modify
@@ -292,6 +307,11 @@ theorem self_use_reasons : True := by
       fun p => (check p).toList.map (·.message)
     unless rs.map (fun ms => !ms.isEmpty && ms.all (fun m => (m.splitOn "__range").length == 1)) == some true do
       throwError m!"internal name: {repr rs}"
+    -- A temporary of a type outside the slice is described, not named.
+    let rt := msgs "int f(double n) { double a[2] = {[0 ... 1] = n}; return 0; }"
+    unless rt.map (fun ms => ms.any (fun m => m.startsWith "the temporary the frontend holds a GNU range designator's value in, in 'f', has type 'double'") &&
+        ms.all (fun m => (m.splitOn "__range").length == 1)) == some true do
+      throwError m!"temporary type: {repr rt}"
     -- A destination computed from the object: another object modified.
     unless has "int f(void) { int out[2]; int a[2] = {1, (out[a[0]] = 2, 1)}; return a[1] + out[1]; }" "an object it designates through an index or pointer computed from it" do
       throwError "computed destination"
@@ -315,6 +335,10 @@ theorem self_use_occurrence : True := by
       "int f(void) { int a[2] = {1, ({ a[1]; 2; })}; return a[1]; }"].map ids?
     unless noOrder.all (fun r => r.map (fun ids => ids.contains "slice.expr" && !ids.contains "slice.init-order") == some true) do
       throwError m!"unrelated literal: got {repr noOrder}"
+    -- The destination of an assignment is looked at for the object too:
+    -- a compound literal's element, with a read of a stored element.
+    let d := ids? "int f(void) { int a[2] = {1, (((int[]){0})[0] = a[0])}; return a[1]; }"
+    unless d == some ["slice.expr"] do throwError m!"literal destination: got {repr d}"
     let c := ids? "int f(void) { int a[2] = {1, ((int[]){a[1]})[0]}; return a[1]; }"
     unless c.map (·.contains "slice.init-order") == some true do throwError m!"control: got {repr c}"
   trivial
@@ -333,15 +357,16 @@ theorem self_read_stored_accepted : True := by
       "enum { last = -1 }; int f(void) { int a[3] = {1, (a[2] = 9, 2), last}; return a[2]; }",
       -- After a write, a value naming the object that reads nothing.
       "int f(void) { int a[3] = {1, (a[0] = 9, 2), a != 0}; return a[2]; }",
-      -- The reversed subscript is a constant path too.
+      -- The reversed subscript is a constant path too, read or written.
       "int f(void) { int a[2] = {1, 0[a]}; return a[1]; }",
+      "int f(void) { int a[2] = {1, (0[a] = 9, 2)}; return a[1]; }",
       -- A write after the subobject's store, which GCC makes too (9).
       "int f(void) { int a[12] = {1, (a[0] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
       "int f(void) { int x = x + 1; return x; }"].map ids?
     unless r.all (· == some []) do throwError m!"got {repr r}"
   trivial
--- Another local's compound literal or statement expression (which
--- `Expr.namesLocal` counts as naming any object).
+-- Another local's compound literal or statement expression: refused
+-- for itself alone.
 #guard ids? "int f(void) { int *x = (int[2]){1, 2}; int y = 0; return y; }" == some ["slice.expr"]
 #guard ids? "int f(void) { int x = ({ int t = 1; t; }); int y = 0; return x + y; }" == some ["slice.expr"]
 -- The first value is evaluated in place, before every store, in both orders.
@@ -2434,6 +2459,9 @@ theorem range_float_op_rejected : True := by
     -- Exactly the replication refusal: no range temporary.
     let r := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 0.0 / 0.0}; return a[1].x; }"
     unless r == some ["slice.range"] do throwError m!"got {repr r}"
+    -- One store left after the override: one evaluation, accepted.
+    let r1 := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 0.0 / 0.0, [1].x = 2.0}; return a[0].x; }"
+    unless r1 == some [] do throwError m!"one store left: got {repr r1}"
     let r2 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (int)(0.0 + 1.0)}; return a[1]; }"
     unless r2 == some ["slice.range"] do throwError m!"under a conversion: got {repr r2}"
     let r3 := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 1.5}; return a[1].x; }"

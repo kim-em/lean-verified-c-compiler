@@ -425,6 +425,8 @@ theorem frontend_lit_range_shared : True := by
           unless e₀ == e₁ && !(e₁ == e₂) do
             throwError m!"the range's stores do not share their value: {repr e₀} / {repr e₁}"
           unless e₀ matches .mk (.intConst 7) .. do throwError m!"the range's value is {repr e₀}"
+          unless e₂ matches .mk (.incDec true true (.mk (.var (.local "i")) ..) ..) .. do
+            throwError m!"the third store's value is {repr e₂}, not ++i"
         | _ => throwError m!"{steps.size} steps, not three stores"
       | ls => throwError m!"{ls.length} literals"
     match bodyOf "int f(void) { int i = 0; int *p = (int[3]){[0 ... 1] = i, [2] = ++i}; return p[0]; }" with
@@ -439,7 +441,8 @@ theorem frontend_lit_range_shared : True := by
           | .mk (.conv .lvalue (.mk (.var (.local t')) ..) ..) .. =>
             unless t' == t do throwError m!"the second store reads {t'}, not {t}"
           | _ => throwError m!"the second store's value is {repr e₁}, not a read of {t}"
-          unless e₂ matches .mk (.incDec ..) .. do throwError m!"the third store's value is {repr e₂}"
+          unless e₂ matches .mk (.incDec true true (.mk (.var (.local "i")) ..) ..) .. do
+            throwError m!"the third store's value is {repr e₂}, not ++i"
         | _ => throwError m!"{steps.size} steps, not a store assigning the temporary and two more"
       | ls => throwError m!"{ls.length} literals"
   trivial
