@@ -1614,13 +1614,19 @@ promises only that its side effects happen once; GCC can recompute a
 side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
 `[0 ... 2] = &x`), or compute it once (`[0 ... 2] = i + 1`). The semantics
 performs an initialiser's steps in the frontend's order (`Step.initStore`:
-the first pending step), each value evaluated at its store, so
-`{[0 ... 1] = i, [2] = ++i}` is treated as the expanded list `{i, i,
-++i}`, whose three values C17 6.7.9p23 leaves indeterminately sequenced:
-an order it permits for that list puts the increment between the two
-reads of `i`, giving the elements values the one evaluation of the
-written `i` cannot give them (found while writing PR #174). C17 itself
-gives no order for the extension's two evaluations of one written value. The slice
+the first pending step), each value evaluated at its store, and the
+frontend's steps follow the list: a range's stores come together, where
+the range is written. So `{[0 ... 1] = i, [2] = ++i}` reads `i` twice
+before the increment, which GCC's single evaluation cannot tell apart.
+What does differ is the repeated evaluation itself: a range's store can
+change what its next evaluation reads. In
+`int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `int *p =
+&z` and `seed(q)` setting `p = q` and `*q = 1`
+(tests/intake/reject/range-seed.c), the store of `a[1]` changes what the
+second evaluation of `*p + 1` reads, so `a[2]` is 3, where one evaluation
+gives 2 (`seed` first, GCC 11.5's order) or 1, in either order C17
+6.7.9p23 allows. C17 itself gives no order for the extension's two
+evaluations of one written value. The slice
 accepts a replicated value only when its evaluations cannot differ: when
 it reads no object and has no side effect (`Expr.readsNothing`, which
 also excludes a conversion between a pointer and an integer, since #440

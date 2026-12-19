@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
@@ -3535,6 +3535,13 @@ python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log"
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
 elif [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
 else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
+# --- The documents' HTML anchors are unique in each file and every
+#     `(#c17-N)` link names one (#721), and the check fails on planted
+#     duplicates and dangling links (scripts/doc_anchors.py --selftest,
+#     which also checks this tree).
+python3 -I "$root/scripts/doc_anchors.py" --selftest > "$out/doc-anchors.log" 2>&1; r=$?
+if [ "$r" -eq 0 ]; then pass "doc-anchors: no duplicated anchor or dangling c17 link in the documents, and the check fails on planted ones"
+else fail "doc-anchors: exit $r: $(grep -m3 '^FAIL' "$out/doc-anchors.log" || tail -n 3 "$out/doc-anchors.log")"; fi
 fi # scripts
 
 if area intake; then

@@ -1381,7 +1381,9 @@ assumes of the other code in the process:
   environment never allocates over, so the environment cannot announce
   it to the units either: a foreign function returning the address of
   such a global (one with a symbol that no unit declares) hands out a
-  pointer with no provenance in the source, and the guarantee ends after
+  pointer without that object's provenance in the source (it takes
+  provenance only from the blocks live and exposed at the return,
+  `C.OfAbi.ptr`, and the object has none), and the guarantee ends after
   that return (PR 21's seventh review; docs/C-SEMANTICS.md,
   *Restrictions*, 8 (d); declaring it in a unit avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
@@ -1516,21 +1518,30 @@ assumes of the other code in the process:
   decision 49:d; a foreign object's bytes the loaded bytes as integers),
   and the safe-program corollary asks safety
   of these only. Excluded from the guarantee: **a pointer that a foreign
-  component stores in its data at startup** (a relocated `int *p = &x;`
-  of a foreign `static int x`) is an integer there, with no provenance,
-  and the foreign private storage it points to has no block, so a
-  dereference of it in our units is undefined in the source and the
-  guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7).
+  component stores in its data at startup to storage with no block**
+  (a relocated `int *p = &x;` of a foreign `static int x`) is an
+  integer there, which a unit's load converts to a pointer with
+  provenance only from the blocks live and exposed at the load
+  (`C.Mem.Decode.ptrInts`); the foreign private storage it points to
+  has no block, so a dereference of it in our units is undefined in the
+  source and the guarantee ends there (docs/C-SEMANTICS.md,
+  *Restrictions*, 7). A foreign startup pointer into a foreign object a
+  unit declares is not excluded: that object's block is live and
+  exposed from startup, so the load recovers it (a foreign `int a[2] =
+  {0, 7}; int *p = a + 1;`, both declared in a unit, gives `*p == 7`).
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
   whether its static initialisers are defined (`C.StartupOK`) is decided
   under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). Foreign
-  pointers in foreign data are outside the slice-1 guarantee. A
+  pointers in foreign data whose provenance that load cannot recover are
+  outside the slice-1 guarantee. A
   foreign function that hands out a pointer to its own storage must
   announce the object in that response (`EnvOp.alloc` and `EnvOp.write`
   of its bytes), and its contract should require it; otherwise the
-  pointer has no provenance and the guarantee ends after that return.
+  pointer takes provenance only from the blocks live and exposed when it
+  is received (`C.OfAbi.ptr`), none of which is the unannounced object,
+  and the guarantee ends after that return.
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment
