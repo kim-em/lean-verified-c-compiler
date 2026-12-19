@@ -35,12 +35,17 @@ then have:
   relation, `Proof/Ssa/Rel.lean`, and `Select.RS`);
 * the final states equal.
 
-Memory never differs, so the relation is equal wherever the environment,
-a callee or a contract can run (contracts see the whole memory,
-`Mem.envView`). A pass that needs another relation introduces it in its
-PR. The lemmas here are those every simulation built on `TEq` uses: the
+Memory never differs, so every observation of it agrees: the top-level
+caller's contract and the C external-call contracts see the shared view
+(`Mem.sharedView`, through `Cfg.ContractOK`), inline assembly's
+precondition sees `Mem.envView`, and callees and the environment's steps
+read and change the memory itself. A relation that lets unshared memory
+differ could keep those views equal, but must then also match the
+callees' and the environment's steps on the differing memories; a pass
+that needs one introduces it in its PR. The lemmas here are those every simulation built on `TEq` uses: the
 final, failing and trapped states and the stack checks of the
-environment's steps agree, and the identity correspondence relates each
+environment's steps (`ContractOK`, `RetShape`, the pending and internal
+frames on top) agree, and the identity correspondence relates each
 state to itself.
 -/
 
@@ -136,6 +141,15 @@ theorem StkRel.notPending {K : Corr} {stk' stk : List Frame} (h : StkRel K stk' 
     cases hf with
     | internal _ => simp
     | pending _ => exact ⟨fun h => (h _ _ _ _ _ _ _ _ _ rfl).elim, fun h => (h _ _ _ _ _ _ _ _ _ rfl).elim⟩
+
+/-- A return's shape rule agrees on related stacks: a pending frame's
+result type is the same on both. -/
+theorem StkRel.retShape {K : Corr} {stk' stk : List Frame} (h : StkRel K stk' stk) (r : Option C.AbiVal) :
+    RetShape stk' r ↔ RetShape stk r := by
+  cases h with
+  | nil => exact Iff.rfl
+  | cons hf _ =>
+    cases hf <;> rcases r with _ | ⟨_, _⟩ | ⟨_, _⟩ | _ | ⟨_, _⟩ <;> exact Iff.rfl
 
 /-- A related stack is empty exactly when the other is. -/
 theorem StkRel.nil_iff {K : Corr} {stk' stk : List Frame} (h : StkRel K stk' stk) : stk' = [] ↔ stk = [] := by

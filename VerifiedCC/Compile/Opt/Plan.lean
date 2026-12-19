@@ -15,67 +15,93 @@ So `prep` computes once, from the input unit, a **witness plan**
 (`planOf`): one designated reference (`Witness`) for each pair of a
 foreign symbol and a reference kind (`Foreign g`), at its first site,
 in the order of the unit's functions, blocks and positions. Each
-function's `run` receives it (`UnitCtx.ofUnit`), and a candidate `f'` for
-`f` is accepted only if it keeps every designated reference that `f`
-holds (`keepsPlan`). The accepted functions then compose into a unit
-that keeps every foreign pair (`Opt.imports_of_keeps`,
-`Proof/Opt/Plan.lean`).
+function's `run` receives it as a set (`UnitCtx.ofUnit`), and a
+candidate `f'` for `f` is accepted only if it keeps every designated
+reference that `f` holds (`keepsPlan`). The accepted functions then
+compose into a unit that keeps every foreign pair
+(`Opt.imports_of_keeps`, `Proof/Opt/Plan.lean`).
 
 A site is a block's label and a position in its body (the body's length
-for its terminator); a witness holds in a function when one of its
-blocks with that label has, at that position, a reference of the
-witness's key: a direct call of the symbol (`call`), or its address
-named (not `call`). `Cfg.Ok` gives each block its own label, so the
-site is the block's.
+for its terminator). A function's references of a symbol, a direct call
+(`call`) or its address named (not `call`), are its witnesses at their
+sites (`funcWitnesses`), and a witness holds in a function when it is
+one of them (`Witness.holds`). `Cfg.Ok` gives each block its own label,
+so the site is the block's.
+
+**Cost.** Each pass over the unit is linear in its size, up to the
+hash sets' expected constant time: `planOf` enumerates every function's
+sites once, with the unit's definitions as a set, and keeps the first
+witness of each key with a set of the keys seen; `keepsPlan` enumerates
+the sites of `f` and of `f'` once each, looking the plan up as a set.
 -/
 
 namespace VerifiedCC.Compile.Opt
 
 open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Proof.Opt
 
-/-- The references at position `i` of block `b` of function `fn`: an
-instruction's, or the terminator's at the body's length. -/
-def siteRefs (fn : SymRef) (b : Block) (i : Nat) : List RefKey :=
-  if h : i < b.body.length then instRefs fn b.body[i] else if i = b.body.length then termRefs fn b.term else []
-
-/-- A reference of the witness's key. -/
-def Witness.isKey (w : Witness) : RefKey → Bool
-  | .call (some r) _ => w.call && r == w.sym
-  | .sym r => !w.call && r == w.sym
-  | _ => false
-
-/-- **The witness holds in `f`**: `f` is the witness's function, and a
-block of `f` with the witness's label has a reference of its key at its
-position. -/
-def Witness.holds (w : Witness) (f : Func) : Bool :=
-  f.name == w.func && f.blocks.any fun lb => lb.1 == w.label && (siteRefs f.name lb.2 w.index).any w.isKey
-
-/-- The witness a reference `k` at a site of `f` would be, if `k` is a
-foreign reference of unit `g`. -/
-def witnessOf (g : Cfg.Unit) (fn : SymRef) (l : Label) (i : Nat) : RefKey → Option Witness
-  | .call (some r) _ => if foreignCallB g r then some ⟨r, true, fn, l, i⟩ else none
-  | .sym r => if decide (Foreign g (r, .addr)) then some ⟨r, false, fn, l, i⟩ else none
+/-- The key a reference witnesses: a direct call of a symbol, or its
+address named. -/
+def keyOf : RefKey → Option (SymRef × Bool)
+  | .call (some r) _ => some (r, true)
+  | .sym r => some (r, false)
   | _ => none
+
+/-- The witnesses of the references `ks` at a site. -/
+def siteWitnesses (fn : SymRef) (l : Label) (i : Nat) (ks : List RefKey) : List Witness :=
+  ks.filterMap fun k => (keyOf k).map fun p => ⟨p.1, p.2, fn, l, i⟩
+
+/-- The witnesses of a body's instructions, from position `i`. -/
+def bodyWitnesses (fn : SymRef) (l : Label) : Nat → List Inst → List Witness
+  | _, [] => []
+  | i, x :: xs => siteWitnesses fn l i (instRefs fn x) ++ bodyWitnesses fn l (i + 1) xs
+
+/-- The witnesses of a block: its body's, then its terminator's at the
+body's length. -/
+def blockWitnesses (fn : SymRef) (l : Label) (b : Block) : List Witness :=
+  bodyWitnesses fn l 0 b.body ++ siteWitnesses fn l b.body.length (termRefs fn b.term)
+
+/-- **A function's witnesses**: each of its references of a symbol, at
+its site, in the order of its blocks and positions. -/
+def funcWitnesses (f : Func) : List Witness :=
+  f.blocks.flatMap fun lb => blockWitnesses f.name lb.1 lb.2
+
+/-- **The witness holds in `f`**: `f` has a reference of the witness's
+key at the witness's site. -/
+def Witness.holds (w : Witness) (f : Func) : Prop := w ∈ funcWitnesses f
+
+instance (w : Witness) (f : Func) : Decidable (w.holds f) := by unfold Witness.holds; infer_instance
+
+/-- The symbols unit `g` defines (`Opt.Defines`). -/
+def definedSet (g : Cfg.Unit) : Std.HashSet SymRef :=
+  .ofList (g.funcs.map (·.name) ++ (g.globals.filter (·.init.isSome)).map (·.name))
 
 /-- Every foreign reference of `g`, as a witness at its site, in order. -/
 def candidates (g : Cfg.Unit) : List Witness :=
-  g.funcs.flatMap fun f => f.blocks.flatMap fun lb => (List.range (lb.2.body.length + 1)).flatMap fun i =>
-    (siteRefs f.name lb.2 i).filterMap (witnessOf g f.name lb.1 i)
+  let d := definedSet g
+  g.funcs.flatMap fun f => (funcWitnesses f).filter fun w => !d.contains w.sym
+
+/-- Keep the first witness of each key `(sym, call)`, with the keys seen
+so far and the kept witnesses in reverse. -/
+def firstOfEach.go : List Witness → Std.HashSet (SymRef × Bool) → List Witness → List Witness
+  | [], _, acc => acc.reverse
+  | w :: ws, seen, acc =>
+    if seen.contains (w.sym, w.call) then go ws seen acc else go ws (seen.insert (w.sym, w.call)) (w :: acc)
 
 /-- Keep the first witness of each key `(sym, call)`. -/
-def firstOfEach (ws : List Witness) : List Witness :=
-  ws.foldl (fun acc w => if acc.any (fun v => v.sym == w.sym && v.call == w.call) then acc else acc ++ [w]) []
+def firstOfEach (ws : List Witness) : List Witness := firstOfEach.go ws ∅ []
 
 /-- **The witness plan** of unit `g`: one designated reference for each
 foreign pair, its first. -/
 def planOf (g : Cfg.Unit) : List Witness := firstOfEach (candidates g)
 
-/-- The context a pass's `prep` gives: the unit and its witness plan. -/
-def UnitCtx.ofUnit (g : Cfg.Unit) : UnitCtx := { unit := g, plan := planOf g }
+/-- The context a pass's `prep` gives: the unit and its witness plan, as
+a set. -/
+def UnitCtx.ofUnit (g : Cfg.Unit) : UnitCtx := { unit := g, plan := .ofList (planOf g) }
 
 /-- **The check of a candidate** `f'` for `f`: it keeps every designated
 reference of the plan that `f` holds. -/
-def keepsPlan (plan : List Witness) (f f' : Func) : Bool :=
-  plan.all fun w => !(w.holds f) || w.holds f'
+def keepsPlan (plan : Std.HashSet Witness) (f f' : Func) : Bool :=
+  let mine := (funcWitnesses f).filter plan.contains
+  mine.isEmpty || (let kept := Std.HashSet.ofList (funcWitnesses f'); mine.all kept.contains)
 
 end VerifiedCC.Compile.Opt

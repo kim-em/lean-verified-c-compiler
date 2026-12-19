@@ -4,26 +4,34 @@
 docs/OPTIMISATIONS.md, *Compile-time caps*).
 
 python3 -I scripts/compile_caps.py --p0 FILE STATUS
-                                  --pr LEVEL FILE STATUS [--pr ...]
-                                  --base LEVEL FILE STATUS [--base ...]
+                                  --pr LEVELS FILE STATUS [--pr ...]
+                                  --base LEVELS FILE STATUS [--base ...]
 
 Each FILE is a table that `scripts/codegen-baseline.sh --out FILE` wrote,
 and STATUS the exit status that run of the script had (the table does not
 record it: a run that exited 1 for a failed file still writes its table).
+LEVELS is a level or a comma-separated list of levels (`O1,O2`): one run
+standing for every level listed, which the caller declares share a
+pipeline in that build.
 
-* `--p0`: the PR build at `--level O0` (`P_0`: no optional pass or
-  selection rule).
-* `--pr L`: the PR build at level L (`P_L`), once for each distinct
-  pipeline of the PR build other than -O0's.
-* `--base L`: the base build at level L (`B_L`), for each level whose
-  pipeline the PR's pass joins (at least one); each needs the `--pr L` of
-  the same level.
+* `--p0` (exactly once): the PR build at `--level O0` (`P_0`: no optional
+  pass or selection rule).
+* `--pr LEVELS` (at least once): the PR build, one run for each distinct
+  pipeline of the PR build other than -O0's (never O0: that is `--p0`).
+  The all-passes cap is checked once for each `--pr`.
+* `--base LEVELS` (at least once): the base build, for the levels whose
+  pipeline the PR's pass joins, O0 included (a baseline change at -O0).
+  The per-pass cap is checked at each level listed, against the PR run
+  standing for that level (`--p0` at O0), once for each distinct pair of
+  runs.
 
-Each table's `TOTAL` row must name the level it is given for (O0 for
-`--p0`). Which levels share a pipeline, so that one run stands for
-several, is the caller's to decide (*Compile-time caps*: levels may
-share a measurement only where their pipelines agree in every build the
-figure uses); the calculator cannot see pipelines.
+Each table's `TOTAL` row must name one of the levels it is given for
+(O0 for `--p0`), and agree with its rows (their count and sums). A level
+may appear in one `--pr` and one `--base` only. Which levels share a
+pipeline, so that one run stands for several, is the caller's to decide
+(*Compile-time caps*: levels may share a measurement only where their
+pipelines agree in every build the figure uses); the calculator cannot
+see pipelines.
 
 The figures, each taken from sums of `wall_ns` over a set's paired
 inputs (the files `ok` in every run the figure uses), separately for the
@@ -31,9 +39,9 @@ two timing sets, the corpus's `tests/` files and the generated programs
 (`gen/`), never on the combined `TOTAL`:
 
 * per pass, at each level L given with `--base`: `(P_L - B_L) / P_0`,
-  with the cap 5 %;
-* all passes, at each level L given with `--pr`: `(P_L - P_0) / P_0`,
-  with the cap 20 %.
+  with the cap 5 % (`P_L` is `P_0` at O0);
+* all passes, for each `--pr` run: `(P_L - P_0) / P_0`, with the cap
+  20 %.
 
 A set's figure decides only if every run it uses exited 0, its paired
 inputs are not empty, every file of the set `ok` in one of those runs is
@@ -44,22 +52,31 @@ set gives); it *holds* if both sets are conclusive and neither figure
 exceeds it; otherwise it is *inconclusive*. A cap holds only if it holds
 at every level it is checked at, and fails if it fails at any. The same
 figures of `compileUnit_ns` are reported beside, and decide nothing.
-Arithmetic is exact (fractions): a figure equal to its cap holds.
+Arithmetic is exact (fractions): a figure equal to its cap holds. A
+figure is printed to three decimals, marked "above the cap" or "below
+the cap" where that rounding would print the cap itself.
 
 Exit status: 0 if every cap holds; 1 if one fails; 3 if none fails and
 one is inconclusive; 2 for a usage or input error (a table that is not
-`codegen-baseline.sh`'s, a level that does not match, a level given
-twice, no `--pr` or no `--base`, a `--base` without its `--pr`).
+`codegen-baseline.sh`'s or whose `TOTAL` row is malformed or disagrees
+with its rows, a level that does not match, a level given twice, `--p0`
+not given exactly once, no `--pr` or no `--base`, `--pr O0`, a `--base`
+level no `--pr` stands for).
 """
 import argparse
+import re
 import sys
 from fractions import Fraction
 
 LEVELS = ("O1", "O2", "O3", "Os", "Og")
+BASE_LEVELS = ("O0",) + LEVELS
 HEADER = ["file", "status", "text_bytes", "compileUnit_ns", "wall_ns"]
 SETS = (("tests", "tests/"), ("gen", "gen/"))
 PER_PASS_CAP = Fraction(5, 100)
 ALL_PASSES_CAP = Fraction(20, 100)
+
+
+TOTAL_RE = re.compile(r"TOTAL\(([0-9]+) ok\)")
 
 
 class InputError(Exception):
@@ -87,11 +104,15 @@ def read_table(path, level, status):
     if len(lines) < 2 or not lines[-1].startswith("TOTAL("):
         raise InputError(f"{path}: no TOTAL row at its end (an incomplete table)")
     total = lines[-1].split("\t")
-    if len(total) != 5:
+    m = TOTAL_RE.fullmatch(total[0])
+    if len(total) != 5 or not m:
         raise InputError(f"{path}: a malformed TOTAL row")
-    if total[1] != level:
-        raise InputError(f"{path}: its TOTAL row names level {total[1]}, but it is given for {level}")
+    levels = level if isinstance(level, tuple) else (level,)
+    if total[1] not in levels:
+        raise InputError(f"{path}: its TOTAL row names level {total[1]}, but it is given for {','.join(levels)}")
+    sums = [nat(x, f"{path}: TOTAL row") for x in total[2:]]
     rows = {}
+    text = [0]
     for n, line in enumerate(lines[1:-1], start=2):
         f = line.split("\t")
         if len(f) != 5:
@@ -102,7 +123,7 @@ def read_table(path, level, status):
         if not any(name.startswith(p) for _, p in SETS):
             raise InputError(f"{path}:{n}: {name} is in neither timing set (tests/ or gen/)")
         if st == "ok":
-            nat(f[2], f"{path}:{n}: text_bytes")
+            text[0] += nat(f[2], f"{path}:{n}: text_bytes")
             rows[name] = ("ok", nat(f[3], f"{path}:{n}: compileUnit_ns"), nat(f[4], f"{path}:{n}: wall_ns"))
         elif st in ("rejected", "failed"):
             if f[2:] != ["-", "-", "-"]:
@@ -110,7 +131,10 @@ def read_table(path, level, status):
             rows[name] = (st, None, None)
         else:
             raise InputError(f"{path}:{n}: unknown status {st!r}")
-    return {"path": path, "level": level, "status": status, "rows": rows}
+    oks = [v for v in rows.values() if v[0] == "ok"]
+    if int(m.group(1)) != len(oks) or sums != [text[0], sum(v[1] for v in oks), sum(v[2] for v in oks)]:
+        raise InputError(f"{path}: its TOTAL row does not agree with its rows (a truncated or edited table)")
+    return {"path": path, "level": total[1], "status": status, "rows": rows}
 
 
 def set_figure(runs, num_plus, num_minus, den, prefix, col):
@@ -141,8 +165,13 @@ def set_figure(runs, num_plus, num_minus, den, prefix, col):
     return fig, (not reasons), reasons, len(paired)
 
 
-def pct(x):
-    return "-" if x is None else f"{float(x) * 100:+.2f} %"
+def pct(x, cap=None):
+    if x is None:
+        return "-"
+    shown = f"{float(x) * 100:+.3f} %"
+    if cap is not None and x != cap and shown == f"{float(cap) * 100:+.3f} %":
+        shown += " (above the cap)" if x > cap else " (below the cap)"
+    return shown
 
 
 def check(name, cap, runs, num_plus, num_minus, den, out):
@@ -153,7 +182,7 @@ def check(name, cap, runs, num_plus, num_minus, den, out):
         fig, ok, reasons, n = set_figure(runs, num_plus, num_minus, den, prefix, 2)
         cu, _, _, _ = set_figure(runs, num_plus, num_minus, den, prefix, 1)
         state = "conclusive" if ok else "inconclusive: " + "; ".join(reasons)
-        out.append(f"{name} {set_name}: wall_ns {pct(fig)} over {n} paired file(s), {state}"
+        out.append(f"{name} {set_name}: wall_ns {pct(fig, cap)} over {n} paired file(s), {state}"
                    f" (compileUnit_ns {pct(cu)}, not deciding)")
         conclusive.append(ok)
         if ok and fig > cap:
@@ -176,11 +205,25 @@ def combine(verdicts):
     return "inconclusive"
 
 
+def parse_levels(kind, spec, allowed):
+    lvs = tuple(spec.split(","))
+    for lv in lvs:
+        if lv not in allowed:
+            raise InputError(f"{kind} {spec}: {lv} is not one of {', '.join(allowed)}")
+    if len(set(lvs)) != len(lvs):
+        raise InputError(f"{kind} {spec}: a level listed twice")
+    return lvs
+
+
+def name_of(lvs):
+    return ",".join(lvs)
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="compile_caps.py", description="The compile-time caps (docs/OPTIMISATIONS.md).")
-    ap.add_argument("--p0", nargs=2, metavar=("FILE", "STATUS"), required=True)
-    ap.add_argument("--pr", nargs=3, metavar=("LEVEL", "FILE", "STATUS"), action="append", default=[])
-    ap.add_argument("--base", nargs=3, metavar=("LEVEL", "FILE", "STATUS"), action="append", default=[])
+    ap.add_argument("--p0", nargs=2, metavar=("FILE", "STATUS"), action="append", default=[])
+    ap.add_argument("--pr", nargs=3, metavar=("LEVELS", "FILE", "STATUS"), action="append", default=[])
+    ap.add_argument("--base", nargs=3, metavar=("LEVELS", "FILE", "STATUS"), action="append", default=[])
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:
@@ -188,30 +231,50 @@ def main(argv):
     try:
         def status(s):
             return nat(s, "STATUS")
-        p0 = read_table(a.p0[0], "O0", status(a.p0[1]))
-        pr, base = {}, {}
-        for kind, given, into in (("--pr", a.pr, pr), ("--base", a.base, base)):
-            for lv, path, st in given:
-                if lv not in LEVELS:
-                    raise InputError(f"{kind} {lv}: not one of {', '.join(LEVELS)}")
-                if lv in into:
-                    raise InputError(f"{kind} {lv}: given twice")
-                into[lv] = read_table(path, lv, status(st))
+        if len(a.p0) != 1:
+            raise InputError(f"--p0 given {len(a.p0)} times: it is needed exactly once")
+        p0 = read_table(a.p0[0][0], "O0", status(a.p0[0][1]))
+        p0["levels"] = ("O0",)
+        runs = {}
+        for kind, given, allowed in (("--pr", a.pr, LEVELS), ("--base", a.base, BASE_LEVELS)):
+            runs[kind] = []
+            seen = set()
+            for spec, path, st in given:
+                lvs = parse_levels(kind, spec, allowed)
+                for lv in lvs:
+                    if lv in seen:
+                        raise InputError(f"{kind} {lv}: given twice")
+                    seen.add(lv)
+                r = read_table(path, lvs, status(st))
+                r["levels"] = lvs
+                runs[kind].append(r)
+        pr, base = runs["--pr"], runs["--base"]
         if not pr:
             raise InputError("no --pr run: nothing to check")
         if not base:
             raise InputError("no --base run: the per-pass cap needs one, at each level the pass joins")
-        for lv in base:
-            if lv not in pr:
-                raise InputError(f"--base {lv}: no --pr {lv} to compare it with")
+        pr_at = {lv: r for r in pr for lv in r["levels"]}
+        pr_at["O0"] = p0
+        # The per-pass checks: one for each distinct pair of runs.
+        pairs = []
+        for b in base:
+            for lv in b["levels"]:
+                if lv not in pr_at:
+                    raise InputError(f"--base {lv}: no --pr stands for {lv}")
+                p = pr_at[lv]
+                for q in pairs:
+                    if q[0] is p and q[1] is b:
+                        q[2].append(lv)
+                        break
+                else:
+                    pairs.append((p, b, [lv]))
     except InputError as e:
         print(f"compile_caps: {e}", file=sys.stderr)
         return 2
     out = []
-    per = [check(f"per pass at {lv}", PER_PASS_CAP, [pr[lv], base[lv], p0], pr[lv], base[lv], p0, out)
-           for lv in sorted(base, key=LEVELS.index)]
-    allp = [check(f"all passes at {lv}", ALL_PASSES_CAP, [pr[lv], p0], pr[lv], p0, p0, out)
-            for lv in sorted(pr, key=LEVELS.index)]
+    per = [check(f"per pass at {name_of(lvs)}", PER_PASS_CAP, [p, b, p0] if p is not p0 else [b, p0], p, b, p0, out)
+           for p, b, lvs in pairs]
+    allp = [check(f"all passes at {name_of(r['levels'])}", ALL_PASSES_CAP, [r, p0], r, p0, p0, out) for r in pr]
     out.append(f"per-pass cap: {combine(per)}")
     out.append(f"all-passes cap: {combine(allp)}")
     overall = combine([combine(per), combine(allp)])

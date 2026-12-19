@@ -18,11 +18,15 @@ list errs on the side of caution: a failure the model has where the
 admitted source profile defines the behaviour must never be in it, and
 a failure left out only makes the contract harder to meet.
 
-**The list.** A `.run` state is `Genuine` when its next instruction or
-terminator evaluates an operand (`instrOps`, `termOps`; for a branch,
-its condition and then the taken edge's arguments) that fails at an
-integer operator's undefined case (`ExprUB`), on operands that are
-determinate integers within their type's range:
+**The list.** A `.run` state is `Genuine` when its next instruction
+evaluates an operand (`instrOps`), or its terminator does (the
+terminator arms of `Genuine`: a jump's arguments, a returned value, and
+for a branch its condition and then the taken edge's arguments only),
+that is in one of the listed undefined cases of an integer operator
+(`ExprUB`, `BinUB`), on operands that are determinate integers within
+their type's range. Each case is stated by its reason, not as "the
+operator has no result", so a change to the C semantics' operators
+cannot widen it:
 
 * signed `+`, `-`, `*` and unary `-` that overflow, and signed `/` of
   the most negative value by -1 (C17 6.5p5);
@@ -31,9 +35,19 @@ determinate integers within their type's range:
   operand's (promoted) type (C17 6.5.7p3).
 
 These are the same in C99, C11 and C17, so they are judged without the
-unit's edition, which `Cfg.Unit` does not carry. The operator's
-undefined case is the C semantics' (`C.intArith`, `C.intUnary`), which
-`Expr.eval` applies unchanged. An operator nested inside an operand
+unit's edition, which `Cfg.Unit` does not carry. Each listed case is
+one the C semantics' operator refuses (`BinUB.intArith_none`,
+`shift_none`, and the `neg` case of `ExprUB.eval_none`), which
+`Expr.eval` applies unchanged. The C clauses are about the operator's
+type after the usual promotions and conversions (6.3.1.1p2, 6.3.1.8p1;
+for a shift, each operand's own promoted type and the left one's width,
+6.5.7p3); a `Cfg` operator's type is that type, since lowering
+(`Compile/Lower.lean`, `arithExpr`) builds each operator at the C
+computation type, its operands converted first. A hand-built `Cfg`
+expression at a narrower type (a `.b8` shift of 1 by 8) is genuine by
+this list though no C expression lowers to it: the list classifies
+`Cfg` transitions, and that one is undefined in the IR as written.
+An operator nested inside an operand
 counts too: every subexpression of a `Cfg` expression is evaluated (it
 has no short-circuit form), as C evaluates every operand of these
 operators.
@@ -43,15 +57,20 @@ operators.
 * signed `%` of the most negative value by -1: undefined in C11 and C17
   (6.5.5p6), but C99's 6.5.5p6 has no such clause, and the edition is
   not known here;
-* a floating-to-integer conversion out of range (`ftoi`): undefined by
-  6.3.1.4p1, but unspecified under Annex F (F.4), which the target
-  provides;
+* a floating-to-integer conversion out of range (`ftoi`): undefined in
+  the shipped profile (6.3.1.4p1; docs/PROFILE.md, *Out-of-range
+  float→integer conversion*), and left out only as a conservative
+  choice of the list, which no pass needs yet; adding it is a widening
+  (below);
 * every failure on an indeterminate operand (`undef`, `mixed`), whatever
   the operator: `c17-147`, the C99-only `c17-127` and the lost
   fragments of `c17-143`, `c17-144` and `c17-146` (docs/C-SEMANTICS.md)
-  are model-only failures of this kind. `c17-127` therefore needs no
-  exit from the premise: it is never in the list, and when the widening
-  defines the C99 uses or excludes them, the list is unchanged;
+  are model-only failures of this kind. A C99 unit that reaches
+  `c17-127`'s failure (`unsigned char x; return x + 1;`, an unspecified
+  value in C99) reaches a model-only failure, so it falsifies
+  `NoModelOnly` and is outside the passes' theorems until the
+  widening defines that transition or excludes those executions from
+  the covered domain; the classification is unchanged either way;
 * passing or returning an indeterminate value or a dangling pointer
   (`Step.callUB`, `retIndetUB`, `retOutUB`: restriction 2 of
   docs/C-SEMANTICS.md, *Restrictions of the supported domain*, less
@@ -60,7 +79,8 @@ operators.
   reason other than an operand above, and slots or parameters that cannot be placed
   (`allocUB`, `callInUB`; restriction 1).
 
-**Widening the list** is a change of this module. Each new entry needs
+**Widening the list** is a change of this module (a new `BinUB` or
+`ExprUB` case, or a new arm of `Genuine`). Each new entry needs
 its own C17 citation (with C99's, as the edition is not known) and a
 test that the case is undefined there, beside those of
 `ModelOnlyTests.lean`. A semantics fix that changes a listed transition
@@ -79,26 +99,58 @@ open VerifiedCC.IR VerifiedCC.IR.Cfg
 
 /-! ## Genuine failures of expressions -/
 
-/-- **An integer operator's undefined case**, at or inside an expression:
-the operator of a node whose operands evaluate to integers within their
-types' ranges has no result, and the case is one C99, C11 and C17 all
-leave undefined (module docstring); or some operand already has one. -/
+/-- **The listed undefined cases of a binary integer operator**, each
+stated by its reason, on operands `x` and `y` of the operator's type
+(signedness `s`, width `w`). This is the list itself: a case the C
+semantics' operator (`C.intArith`) also refuses is not genuine unless
+it is here (`BinUB.intArith_none` checks each entry is refused). -/
+inductive BinUB : IntBin → Bool → Nat → Int → Int → Prop
+  /-- Signed `+` whose exact result is out of range (6.5p5). -/
+  | add {w x y} : ¬ C.FitsSigned w (x + y) → BinUB .add true w x y
+  /-- Signed `-` whose exact result is out of range (6.5p5). -/
+  | sub {w x y} : ¬ C.FitsSigned w (x - y) → BinUB .sub true w x y
+  /-- Signed `*` whose exact result is out of range (6.5p5). -/
+  | mul {w x y} : ¬ C.FitsSigned w (x * y) → BinUB .mul true w x y
+  /-- Signed `/` whose quotient is out of range, `INT_MIN / -1` (6.5p5). -/
+  | divOvf {w x y} : y ≠ 0 → ¬ C.FitsSigned w (x.tdiv y) → BinUB .div true w x y
+  /-- `/` by zero, signed or unsigned (6.5.5p5). -/
+  | divZero {s w x} : BinUB .div s w x 0
+  /-- `%` by zero, signed or unsigned (6.5.5p5). -/
+  | remZero {s w x} : BinUB .rem s w x 0
+
+/-- Each listed case of a binary operator is one the C semantics
+refuses. -/
+theorem BinUB.intArith_none {op : IntBin} {s : Bool} {w : Nat} {x y : Int} (h : BinUB op s w x y) :
+    C.intArith op.op s w x y = none := by
+  cases h <;> simp_all [C.intArith, IntBin.op, C.checkS]
+
+/-- A shift count out of range is one the C semantics refuses. -/
+theorem shift_none {op : Shift} {s : Bool} {w : Nat} {x y : Int} (h : y < 0 ∨ (w : Int) ≤ y) :
+    C.intArith op.op s w x y = none := by
+  cases op <;> simp [C.intArith, Shift.op, h]
+
+/-- **An integer operator's listed undefined case**, at or inside an
+expression: the operator of a node whose operands evaluate to integers
+within their types' ranges is in one of its listed cases (`BinUB`, a
+shift count out of range, a signed negation out of range), each one C99,
+C11 and C17 all leave undefined (module docstring); or some operand
+already has one. -/
 inductive ExprUB (X : Ctx) (ρ : Temps) : {t : Sty} → Expr t → Prop
-  /-- Signed overflow, signed `INT_MIN / -1`, and `/` or `%` by zero
-  (6.5p5, 6.5.5p5): not the signed `%` of `INT_MIN` by -1. -/
+  /-- A listed case of `+ - * / %` (`BinUB`). -/
   | bin {w : Bits} {s : Bool} {op : IntBin} {a b : Expr (.int w s)} {x y : Int} :
       a.eval X ρ = some (.int x) → b.eval X ρ = some (.int y) →
       Sty.IntFits w s x → Sty.IntFits w s y →
-      C.intArith op.op s w.n x y = none → (op = .rem → y = 0) → ExprUB X ρ (.bin op a b)
-  /-- A shift count out of range (6.5.7p3). -/
+      BinUB op s w.n x y → ExprUB X ρ (.bin op a b)
+  /-- A shift count that is negative or at least the width of the left
+  operand's type (6.5.7p3). -/
   | shift {w w' : Bits} {s s' : Bool} {op : Shift} {a : Expr (.int w s)} {n : Expr (.int w' s')} {x y : Int} :
       a.eval X ρ = some (.int x) → n.eval X ρ = some (.int y) →
       Sty.IntFits w s x → Sty.IntFits w' s' y →
-      C.intArith op.op s w.n x y = none → ExprUB X ρ (.shift op a n)
-  /-- Signed negation of the most negative value (6.5p5). -/
-  | neg {w : Bits} {s : Bool} {a : Expr (.int w s)} {x : Int} :
-      a.eval X ρ = some (.int x) → Sty.IntFits w s x →
-      C.intUnary .neg s w.n x = none → ExprUB X ρ (.un .neg a)
+      (y < 0 ∨ (w.n : Int) ≤ y) → ExprUB X ρ (.shift op a n)
+  /-- Signed negation whose result is out of range, `-INT_MIN` (6.5p5). -/
+  | neg {w : Bits} {a : Expr (.int w true)} {x : Int} :
+      a.eval X ρ = some (.int x) → Sty.IntFits w true x →
+      ¬ C.FitsSigned w.n (-x) → ExprUB X ρ (.un .neg a)
   -- An operand's genuine failure.
   | binL {w : Bits} {s : Bool} {op : IntBin} {a b : Expr (.int w s)} : ExprUB X ρ a → ExprUB X ρ (.bin op a b)
   | binR {w : Bits} {s : Bool} {op : IntBin} {a b : Expr (.int w s)} : ExprUB X ρ b → ExprUB X ρ (.bin op a b)
@@ -121,9 +173,9 @@ inductive ExprUB (X : Ctx) (ρ : Temps) : {t : Sty} → Expr t → Prop
 /-- An expression with a genuine failure does not evaluate. -/
 theorem ExprUB.eval_none {X : Ctx} {ρ : Temps} {t : Sty} {e : Expr t} (h : ExprUB X ρ e) : e.eval X ρ = none := by
   induction h with
-  | bin ha hb _ _ hn _ => simp [Expr.eval, ha, hb, asInt, hn]
-  | shift ha hb _ _ hn => simp [Expr.eval, ha, hb, asInt, hn]
-  | neg ha _ hn => simp [Expr.eval, ha, asInt, IntUn.op, hn]
+  | bin ha hb _ _ hn => simp [Expr.eval, ha, hb, asInt, hn.intArith_none]
+  | shift ha hb _ _ hn => simp [Expr.eval, ha, hb, asInt, shift_none hn]
+  | neg ha _ hn => simp [Expr.eval, ha, asInt, IntUn.op, C.intUnary, C.checkS, hn]
   | binL _ ih => simp [Expr.eval, ih, asInt]
   | binR _ ih => simp only [Expr.eval, ih, asInt]; split <;> simp_all
   | shiftL _ ih => simp [Expr.eval, ih, asInt]

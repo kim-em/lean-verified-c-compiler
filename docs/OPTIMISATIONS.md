@@ -78,13 +78,18 @@ shipped before it.
   figure exceeds it; otherwise it is *inconclusive*.
   `compileUnit` is reported beside `wall_ns` by the same rule, and does
   not decide.
-  The calculator takes the tables and their runs' exit statuses
-  (`--p0 FILE STATUS`, `--pr L FILE STATUS` for each distinct
-  pipeline, `--base L FILE STATUS` for each level the pass joins), checks
-  that each table's `TOTAL` row names its level, and exits 0 if every
-  cap holds, 1 if one fails, 3 if none fails and one is inconclusive, and
-  2 on an input error; which levels share a pipeline is the caller's to
-  say.
+  The calculator takes the tables and their runs' exit statuses:
+  `--p0 FILE STATUS` exactly once; `--pr LEVELS FILE STATUS` once for
+  each distinct pipeline of the PR build other than `-O0`'s, the
+  all-passes cap checked once for each; and `--base LEVELS FILE STATUS`
+  for the levels the pass joins, `O0` included (a baseline change, whose
+  `P_L` is `P_0`), the per-pass cap checked at each of them against the
+  PR run standing for its level. `LEVELS` is one level or a
+  comma-separated list of levels one run stands for: which levels share
+  a pipeline is the caller's to say. It checks that each table's `TOTAL`
+  row names one of its levels and agrees with its rows, and exits 0 if
+  every cap holds, 1 if one fails, 3 if none fails and one is
+  inconclusive, and 2 on an input error.
 * **`Mx` passes**: the contract of an `Mx` pass (OPT.md section 2.5,
   `Opt.MxBSim` on `Mx.lts` at the same layout and initial flat memory) is
   deferred to the first `Mx` pass's PR; PR 1b-ii-b provides

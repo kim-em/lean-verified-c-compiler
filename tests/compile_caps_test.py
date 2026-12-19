@@ -33,7 +33,9 @@ n_tab = 0
 
 def table(level, rows, total=True, header="file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns"):
     """A table: rows are (file, wall) for ok files with compileUnit = wall // 2,
-    (file, wall, cu) to set it, or (file, 'rejected'|'failed')."""
+    (file, wall, cu) to set it, or (file, 'rejected'|'failed'). Its TOTAL
+    row sums the ok rows as codegen-baseline.sh's does; `total` a string
+    replaces it, False omits it."""
     global n_tab
     n_tab += 1
     path = os.path.join(work, f"t{n_tab}.tsv")
@@ -46,8 +48,12 @@ def table(level, rows, total=True, header="file\tstatus\ttext_bytes\tcompileUnit
             cu = r[2] if len(r) > 2 else r[1] // 2
             lines.append(f"{r[0]}\tok\t100\t{cu}\t{r[1]}")
             ok += 1
-    if total:
-        lines.append(f"TOTAL({ok} ok)\t{level}\t0\t0\t0")
+    if total is True:
+        oks = [r for r in rows if not isinstance(r[1], str)]
+        cus = sum(r[2] if len(r) > 2 else r[1] // 2 for r in oks)
+        lines.append(f"TOTAL({ok} ok)\t{level}\t{100 * ok}\t{cus}\t{sum(r[1] for r in oks)}")
+    elif total:
+        lines.append(total)
     with open(path, "w") as fh:
         fh.write("\n".join(lines) + "\n")
     return path
@@ -76,7 +82,7 @@ try:
     # Holds: +3 % per pass, +10 % all passes, on both sets.
     rc, out = case(1100, 1100, 1070, 1070)
     check("both caps hold on both sets: exit 0", rc == 0 and "compile_caps: holds" in out
-          and "per pass at O1 tests: wall_ns +3.00 %" in out and "all passes at O1 gen: wall_ns +10.00 %" in out, (rc, out))
+          and "per pass at O1 tests: wall_ns +3.000 %" in out and "all passes at O1 gen: wall_ns +10.000 %" in out, (rc, out))
     # Exactly at the cap holds: 5 % per pass, 20 % all passes.
     rc, out = case(1200, 1200, 1150, 1150)
     check("a figure equal to its cap holds", rc == 0 and "the 5 % cap holds" in out and "the 20 % cap holds" in out, (rc, out))
@@ -125,7 +131,7 @@ try:
     pr = table("O1", [("tests/a.c", 1010, 900), ("gen/x.c", 1010, 900)])
     base = table("O1", [("tests/a.c", 1000, 1), ("gen/x.c", 1000, 1)])
     rc, out = run("--p0", p0, "0", "--pr", "O1", pr, "0", "--base", "O1", base, "0")
-    check("compileUnit is reported and does not decide", rc == 0 and "compileUnit_ns +89900.00 %" in out, (rc, out))
+    check("compileUnit is reported and does not decide", rc == 0 and "compileUnit_ns +89900.000 %" in out, (rc, out))
     # Two levels: holds at O1, fails at Os.
     pr1, b1 = table("O1", rows(1100, 1100)), table("O1", rows(1070, 1070))
     prs, bs = table("Os", rows(1100, 1100)), table("Os", rows(1000, 1000))
@@ -133,18 +139,51 @@ try:
                   "--pr", "Os", prs, "0", "--base", "Os", bs, "0")
     check("per pass at two levels, failing at one: fails", rc == 1 and "per pass at O1: the 5 % cap holds" in out
           and "per pass at Os: the 5 % cap fails" in out, (rc, out))
-    # The sums, not the per-file ratios: one file +100 %, another -50 %.
+    # The sums, not the per-file ratios: one file +100 %, another -5.56 %.
     p0 = table("O0", [("tests/a.c", 100), ("tests/b.c", 900), ("gen/x.c", 1000)])
     pr = table("O1", [("tests/a.c", 200), ("tests/b.c", 850), ("gen/x.c", 1000)])
     base = table("O1", [("tests/a.c", 100), ("tests/b.c", 900), ("gen/x.c", 1000)])
     rc, out = run("--p0", p0, "0", "--pr", "O1", pr, "0", "--base", "O1", base, "0")
-    check("figures are taken from the sums", rc == 0 and "per pass at O1 tests: wall_ns +5.00 %" in out, (rc, out))
+    check("figures are taken from the sums", rc == 0 and "per pass at O1 tests: wall_ns +5.000 %" in out, (rc, out))
+    # The per-pass cap at O0 (a baseline change): P_L is P_0; +6 % at O0
+    # fails though +3 % at O1 holds.
+    b0 = table("O0", rows(940, 940))
+    pr1, b1 = table("O1", rows(1100, 1100)), table("O1", rows(1070, 1070))
+    rc, out = run("--p0", P0, "0", "--base", "O0", b0, "0", "--pr", "O1", pr1, "0", "--base", "O1", b1, "0")
+    check("per pass at O0, P_0 standing for P_L: fails at O0", rc == 1
+          and "per pass at O0 tests: wall_ns +6.000 %" in out and "per pass at O0: the 5 % cap fails" in out
+          and "per pass at O1: the 5 % cap holds" in out and "all passes at O0" not in out, (rc, out))
+    # One PR run standing for O1 and O2, against two base runs: two
+    # per-pass checks, one all-passes check.
+    prx = table("O1", rows(1100, 1100))
+    b1, b2 = table("O1", rows(1070, 1070)), table("O2", rows(1060, 1060))
+    rc, out = run("--p0", P0, "0", "--pr", "O1,O2", prx, "0", "--base", "O1", b1, "0", "--base", "O2", b2, "0")
+    check("a shared PR pipeline: per pass at each level, all passes once", rc == 0
+          and "per pass at O1: the 5 % cap holds" in out and "per pass at O2: the 5 % cap holds" in out
+          and out.count("all passes at O1,O2: the 20 % cap") == 1, (rc, out))
+    # A base run standing for two levels whose PR runs agree: one check.
+    rc, out = run("--p0", P0, "0", "--pr", "O1,O2", prx, "0", "--base", "O1,O2", b1, "0")
+    check("a shared base and PR pipeline: one per-pass check", rc == 0
+          and out.count("per pass at O1,O2: the 5 % cap") == 1, (rc, out))
+    # A figure just above the cap is marked so.
+    big = 1000000
+    p0 = table("O0", rows(big, big))
+    pr = table("O1", rows(big + 100000, big + 100000))
+    base = table("O1", rows(big + 100000 - 50001, big + 100000 - 50000))
+    rc, out = run("--p0", p0, "0", "--pr", "O1", pr, "0", "--base", "O1", base, "0")
+    check("a figure that rounds to its cap is marked", rc == 1
+          and "per pass at O1 tests: wall_ns +5.000 % (above the cap)" in out
+          and "per pass at O1 gen: wall_ns +5.000 % over" in out, (rc, out))
+    # Across caps: the per-pass cap inconclusive, the all-passes cap failing.
+    rc, out = case(1300, 1300, 1270, 1270, base_status="1")
+    check("per pass inconclusive, all passes failing: fails, exit 1", rc == 1
+          and "per-pass cap: inconclusive" in out and "all-passes cap: fails" in out, (rc, out))
     # Input errors.
     good_pr, good_base = table("O1", rows(1100, 1100)), table("O1", rows(1070, 1070))
     rc, out = run("--p0", P0, "0", "--pr", "O1", good_pr, "0", "--base", "Os", good_base, "0")
     check("a --base whose TOTAL names another level: exit 2", rc == 2 and "names level O1" in out, (rc, out))
     rc, out = run("--p0", P0, "0", "--pr", "O1", good_pr, "0", "--base", "O2", table("O2", rows(1, 1)), "0")
-    check("a --base without its --pr: exit 2", rc == 2 and "no --pr O2" in out, (rc, out))
+    check("a --base without its --pr: exit 2", rc == 2 and "no --pr stands for O2" in out, (rc, out))
     rc, out = run("--p0", P0, "0", "--pr", "O1", good_pr, "0")
     check("no --base: exit 2", rc == 2 and "no --base" in out, (rc, out))
     rc, out = run("--p0", P0, "0", "--pr", "O1", good_pr, "0", "--pr", "O1", good_pr, "0", "--base", "O1", good_base, "0")
@@ -163,6 +202,23 @@ try:
     check("a file twice: exit 2", rc == 2 and "appears twice" in out, (rc, out))
     rc, out = run("--p0", P0, "0", "--pr", "O1", table("O1", [("other/a.c", 1)]), "0", "--base", "O1", good_base, "0")
     check("a file in neither set: exit 2", rc == 2 and "neither timing set" in out, (rc, out))
+    rc, out = run("--p0", P0, "0", "--p0", table("O0", rows(1010, 1010)), "0", "--pr", "O1", good_pr, "0",
+                  "--base", "O1", good_base, "0")
+    check("--p0 given twice: exit 2", rc == 2 and "--p0 given 2 times" in out, (rc, out))
+    rc, out = run("--pr", "O1", good_pr, "0", "--base", "O1", good_base, "0")
+    check("no --p0: exit 2", rc == 2 and "--p0 given 0 times" in out, (rc, out))
+    rc, out = run("--p0", P0, "0", "--pr", "O1,O2", good_pr, "0", "--pr", "O2", good_pr, "0",
+                  "--base", "O1", good_base, "0")
+    check("a level in two --pr: exit 2", rc == 2 and "given twice" in out, (rc, out))
+    bad_total = table("O1", rows(1100, 1100), total="TOTAL(4 ok)\tO1\tx\ty\tz")
+    rc, out = run("--p0", P0, "0", "--pr", "O1", bad_total, "0", "--base", "O1", good_base, "0")
+    check("a TOTAL row with figures that are not numbers: exit 2", rc == 2 and "TOTAL row" in out, (rc, out))
+    short_total = table("O1", rows(1100, 1100), total="TOTAL(\tO1\t1\t1\t1")
+    rc, out = run("--p0", P0, "0", "--pr", "O1", short_total, "0", "--base", "O1", good_base, "0")
+    check("a truncated TOTAL row: exit 2", rc == 2 and "malformed TOTAL row" in out, (rc, out))
+    off_total = table("O1", rows(1100, 1100), total="TOTAL(3 ok)\tO1\t300\t1\t1")
+    rc, out = run("--p0", P0, "0", "--pr", "O1", off_total, "0", "--base", "O1", good_base, "0")
+    check("a TOTAL row that disagrees with the rows: exit 2", rc == 2 and "does not agree" in out, (rc, out))
     rc, out = run("--p0", P0, "x", "--pr", "O1", good_pr, "0", "--base", "O1", good_base, "0")
     check("a status that is not a number: exit 2", rc == 2, (rc, out))
     rc, out = run("--p0", P0)

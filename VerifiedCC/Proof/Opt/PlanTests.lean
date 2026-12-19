@@ -11,9 +11,11 @@ import VerifiedCC.Proof.Opt.Plan
 the foreign `puts` twice, names the foreign `errno_obj`'s address, and
 calls its own `helper`: the plan designates the first call of `puts` and
 the address of `errno_obj`, and nothing for `helper`, which the unit
-defines. A candidate that drops the designated call fails the check;
+defines. A candidate that replaces the designated call fails the check;
 one that drops only the other call passes it, and so does one that
-keeps the body.
+keeps the body. Across two functions calling `puts`, the call is
+designated in the first only, and the second's terminator naming its
+address is designated on its own.
 -/
 
 namespace VerifiedCC.Proof.Opt.PlanTests
@@ -41,39 +43,69 @@ def body₀ : List Inst := [callTo "helper", callTo "puts", addrOf "errno_obj", 
 
 def g₀ : Cfg.Unit := unitOf body₀
 
-/-- The plan: the first call of `puts` (position 1) and the address of
+/-- The plan as a set, as `prep` gives it. -/
+def plan₀ : Std.HashSet Witness := (UnitCtx.ofUnit g₀).plan
+
+/-- A neutral instruction, in place of a reference. -/
+def nop : Inst := .op (.set (t := .cint) ⟨1⟩ (.const 0))
+
+/-! The checks run by evaluation (`#guard`): the hash sets do not reduce
+in the kernel. -/
+
+/- The plan: the first call of `puts` (position 1) and the address of
 `errno_obj` (position 2); none for `helper`, defined by the unit. -/
-example : planOf g₀ =
-    [⟨{ name := "puts" }, true, { name := "main" }, 0, 1⟩, ⟨{ name := "errno_obj" }, false, { name := "main" }, 0, 2⟩] := by
-  decide
+#guard planOf g₀ ==
+    [⟨{ name := "puts" }, true, { name := "main" }, 0, 1⟩, ⟨{ name := "errno_obj" }, false, { name := "main" }, 0, 2⟩]
 
-/-- Dropping the designated call of `puts` fails the check. -/
-example : keepsPlan (planOf g₀) (mainF body₀) (mainF [callTo "helper", addrOf "errno_obj", callTo "puts"]) = false := by
-  decide
+/- Replacing the designated call of `puts` by a neutral instruction
+fails the check, the other references staying at their positions. -/
+#guard !keepsPlan plan₀ (mainF body₀) (mainF [callTo "helper", nop, addrOf "errno_obj", callTo "puts"])
 
-/-- Dropping the address use fails it too. -/
-example : keepsPlan (planOf g₀) (mainF body₀) (mainF [callTo "helper", callTo "puts", callTo "puts"]) = false := by
-  decide
+/- Replacing the address use fails it too. -/
+#guard !keepsPlan plan₀ (mainF body₀) (mainF [callTo "helper", callTo "puts", nop, callTo "puts"])
 
-/-- Dropping the other call of `puts` (position 3) passes: the designated
+/- Dropping the other call of `puts` (position 3) passes: the designated
 one is kept. -/
-example : keepsPlan (planOf g₀) (mainF body₀) (mainF [callTo "helper", callTo "puts", addrOf "errno_obj"]) = true := by
-  decide
+#guard keepsPlan plan₀ (mainF body₀) (mainF [callTo "helper", callTo "puts", addrOf "errno_obj"])
 
-/-- Replacing the call of the unit's own `helper` passes, the designated
-references staying at their positions. -/
-example : keepsPlan (planOf g₀) (mainF body₀)
-    (mainF [.op (.set (t := .cint) ⟨1⟩ (.const 0)), callTo "puts", addrOf "errno_obj"]) = true := by
-  decide
+/- Replacing the call of the unit's own `helper` passes. -/
+#guard keepsPlan plan₀ (mainF body₀) (mainF [nop, callTo "puts", addrOf "errno_obj"])
 
 /-- An unchanged body passes, and a function of the unit the plan names
 nothing in passes whatever its candidate. -/
-example : keepsPlan (planOf g₀) (mainF body₀) (mainF body₀) = true := keepsPlan_self _ _
-example : keepsPlan (planOf g₀) helperF (mainF []) = true := by decide
+example : keepsPlan plan₀ (mainF body₀) (mainF body₀) = true := keepsPlan_self _ _
+#guard keepsPlan plan₀ helperF (mainF [])
 
 /-- The plan is complete for each foreign pair (`plan_complete`). -/
-example : ∃ w ∈ planOf g₀, w.sym = { name := "puts" } ∧ w.call = true ∧ ∃ f ∈ g₀.funcs, w.holds f = true :=
+example : ∃ w ∈ planOf g₀, w.sym = { name := "puts" } ∧ w.call = true ∧ ∃ f ∈ g₀.funcs, w.holds f :=
   plan_complete (call := true) ⟨⟨sigV, mainF body₀, by simp [g₀, unitOf], by decide⟩, by decide⟩
+
+/-! ### Across functions
+
+`first` and `second` both call the foreign `puts`, and `second`'s
+terminator returns its address: the call is designated in `first` only,
+and the address in `second`, independently. -/
+
+def fnWith (name : String) (body : List Inst) (term : Term) : Func :=
+  { name := { name }, sig := sigV, slots := [], params := [], entry := 0,
+    blocks := [(0, { params := [], body, term })] }
+
+def retPuts : Term := .ret (some ⟨.ptr, .sym { name := "puts" }⟩)
+
+def g₁ : Cfg.Unit :=
+  { target := "x86_64", globals := [], decls := [],
+    funcs := [fnWith "first" [callTo "puts"] (.ret none), fnWith "second" [callTo "puts"] retPuts] }
+
+def plan₁ : Std.HashSet Witness := (UnitCtx.ofUnit g₁).plan
+
+#guard planOf g₁ ==
+    [⟨{ name := "puts" }, true, { name := "first" }, 0, 0⟩, ⟨{ name := "puts" }, false, { name := "second" }, 0, 1⟩]
+
+/- `second` may drop its call, but not the address in its terminator;
+`first` may not drop its call. -/
+#guard keepsPlan plan₁ (fnWith "second" [callTo "puts"] retPuts) (fnWith "second" [nop] retPuts)
+#guard !keepsPlan plan₁ (fnWith "second" [callTo "puts"] retPuts) (fnWith "second" [callTo "puts"] (.ret none))
+#guard !keepsPlan plan₁ (fnWith "first" [callTo "puts"] (.ret none)) (fnWith "first" [nop] (.ret none))
 
 /-! ## A pass that checks its candidates against the plan
 
@@ -115,8 +147,8 @@ def emptying : Pass where
   levels := [.O1]
 
 theorem emptying_body (g : Cfg.Unit) (f : Func) :
-    emptying.func g f = f ∨ (emptying.func g f = emptied f ∧ keepsPlan (planOf g) f (emptied f) = true) := by
-  simp only [Pass.func, emptying, UnitCtx.ofUnit]
+    emptying.func g f = f ∨ (emptying.func g f = emptied f ∧ keepsPlan (UnitCtx.ofUnit g).plan f (emptied f) = true) := by
+  simp only [Pass.func, emptying]
   split
   · split
     · exact .inr ⟨rfl, by assumption⟩
@@ -133,10 +165,7 @@ theorem emptying_imports : ∀ g k, Opt.Foreign g k → Opt.Foreign (emptying.un
     · rw [h]; exact keepsPlan_self _ _
     · rw [h]; exact hk
 
-/-- On `g₀` it falls back on `main`, and empties nothing there. -/
-example : emptying.func g₀ (mainF body₀) = mainF body₀ := by
-  simp only [Pass.func, emptying, UnitCtx.ofUnit]
-  rw [ite_eq_right (by decide)]
-  rfl
+/- On `g₀` it falls back on `main`, and empties nothing there. -/
+#guard (emptying.func g₀ (mainF body₀)).blocks.map (·.2.body.length) == [4]
 
 end VerifiedCC.Proof.Opt.PlanTests

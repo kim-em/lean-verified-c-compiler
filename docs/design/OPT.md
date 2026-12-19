@@ -181,7 +181,9 @@ violation, holds when no model-only failure is reachable.
 * **F4. Backward simulations throughout** (COMPILER-ARCH.md, D6). Every
   `Cfg` pass is proved by a backward simulation from the output to the
   input (`Opt.BSim`, giving `Opt.Refines`; section 2.1), and every `Mx` pass by
-  an exact backward simulation (`Opt.MxBSim`: every failure matched, no
+  an exact backward simulation (`Opt.MxBSim`: every failure matched, a
+  target resource fault aside, which the refinement permits after any
+  source trace (docs/design/RESOURCE-FAULT.md), no
   `SilentBad` alternative in its step, final, progress or failure
   cases; section 2.5): that
   is the framework's chosen proof form. The generic conversion of a forward simulation into the backward
@@ -399,14 +401,18 @@ rewrites with `middleAt_eq`, below).
 exact, positive list of genuine failures of `Cfg.lts gs E` (`Genuine`):
 a running state whose next instruction or terminator evaluates an
 operand (for a branch, its condition and then the taken edge's
-arguments) that fails at an integer operator's undefined case on
-determinate integer operands within their types' ranges: signed
+arguments) in one of the listed undefined cases of an integer operator,
+each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
+semantics' operators cannot widen it, on determinate integer operands
+within their types' ranges (the operator's type, which lowering makes
+C's computation type after the promotions): signed
 overflow of `+`, `-`, `*`, unary `-` and of `INT_MIN / -1` (C17 6.5p5),
 `/` or `%` by zero (6.5.5p5), and a shift count out of range (6.5.7p3),
 each undefined in C99, C11 and C17 alike, so judged without the
 edition. Every other failure is model-only, deliberately: signed
 `INT_MIN % -1` (no clause in C99's 6.5.5p6), `ftoi` out of range
-(unspecified under Annex F), every failure on an indeterminate operand
+(undefined in the shipped profile, docs/PROFILE.md, and left out only as
+a conservative choice of the list), every failure on an indeterminate operand
 (`c17-147`, the C99-only `c17-127`, and the lost fragments of `c17-143`,
 `c17-144`, `c17-146`), restriction 2's passing or returning of an
 indeterminate value or a dangling pointer, every memory, pointer and
@@ -414,10 +420,11 @@ call failure for another reason, and placement failures (`allocUB`,
 `callInUB`). `genuine_step` checks the list is exact: from a genuine
 state every step enters undefined behaviour. The list is the only place
 a pass may assume the absence of undefined behaviour (an escape through
-any other failure of the source is not permitted). `c17-127` leaves the
-premise by never entering it: an indeterminate operand is never genuine,
-so neither the widening's definition of the C99 uses nor an exclusion
-changes the list. Widening the list is a change of that module, each
+any other failure of the source is not permitted). A C99 unit reaching
+`c17-127`'s failure reaches a model-only failure, so falsifies the
+premise below until #267's widening defines that transition or an
+exclusion takes those executions out of the covered domain; the
+classification is unchanged either way. Widening the list is a change of that module, each
 entry with its C17 (and C99) citation and a test that the case is
 undefined there (`ModelOnlyTests.lean`, which also shows the same
 operators on an indeterminate operand are not genuine); widening it
@@ -532,11 +539,14 @@ with it. *As implemented (PR 1b-ii-b, 2026-12-19;
 first site, in the order of the functions, blocks and positions, of each
 pair of `Opt.Foreign g`; a site is a block's label and a position in its
 body (its length for the terminator), and a witness holds in a function
-when one of its blocks with that label has a reference of the witness's
-key there (`Witness.holds`). `UnitCtx.ofUnit g` is the context with the
-plan, `keepsPlan plan f f'` the check, `plan_complete` the plan's
+when the function has a reference of the witness's key at its site
+(`Witness.holds`, membership in `funcWitnesses`). `UnitCtx.ofUnit g` is
+the context with the plan as a hash set, `keepsPlan plan f f'` the check
+(`keepsPlan_holds` its soundness), `plan_complete` the plan's
 completeness, and `imports_of_keeps` the `imports` field of a pass that
-keeps the headers and commits only bodies that keep the plan.
+keeps the headers and commits only bodies that keep the plan. Both are
+linear in the unit's or the two functions' size, up to the hash sets'
+expected constant time: each enumerates the sites once.
 
 **Back-end facts are separate.** `ShapeExtra` (checked by
 `checkLinearised`) is the x86-64 selection's own premise, so it is not in
@@ -840,9 +850,12 @@ relates suspended frames by requiring their activations related again
 for every value installed in the two destinations; its lemmas are the
 agreement of final, failing and trapped states, the stack checks of the
 environment's steps, and reflexivity under the identity correspondence.
-Any relation that lets memory differ must make it equal in every
-state where the environment, a callee or a contract can run, since
-contracts see the whole memory (`Mem.envView`).
+`TEq` keeps memory equal. A relation that lets unshared memory differ
+must keep every observation of it equal: the top-level and C
+external-call contracts' shared view (`Mem.sharedView`, through
+`Cfg.ContractOK`) and inline assembly's precondition's `Mem.envView`,
+and separately it must match the callees' and the environment's steps on
+the differing memories.
 
 **SSA facts.** Passes that rely on single definitions and dominance use
 SSA of the non-floating temporaries (`Cfg.SsaInt`), which M2 proves of
@@ -901,7 +914,10 @@ changed initialiser would escape the simulation). Its link goes between `Select.
 It is a possible home for later machine-level clean-ups; B8's
 candidates (section 3) each choose their stage when taken up.
 *As implemented (PR 1b-ii-b, 2026-12-19):* `Opt.MxBSim`
-(`Proof/Opt/BSim.lean`) is generic over transition systems; the contract
+(`Proof/Opt/BSim.lean`) is generic over transition systems, and matches
+every target failure but a resource fault (`T.fault`, a stack probe's),
+which `Opt.Refines` and `Sem.Refines` permit after any trace the source
+can produce, so needs no source fault; the contract
 of an `Mx` pass, which states it on `Mx.lts` at the same layout and
 initial flat memory, is the first `Mx` pass's PR's (docs/OPTIMISATIONS.md).
 
@@ -1108,8 +1124,9 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   genuine failure of the source (`Opt.BadAfter`: an environment
   violation, or a step into undefined behaviour from an unmarked state),
   silently before the target's step or after the source's matching step
-  and its event (a failing step may emit one, as `Cfg.Step.callInUB`
-  does), with the target's undefined behaviour also matched exactly by
+  and its event (an environment violation is entered by its event,
+  `Cfg.Step.envBad`; `Cfg.Step.callInUB` also emits one, but from a
+  waiting state, which `ModelOnly gs` always marks), with the target's undefined behaviour also matched exactly by
   the source's (no escape), and `Opt.BSim.refines` gives `Opt.Refines MO`,
   so `Sem.Refines`; `Opt.MxBSim` takes no escape at all and gives
   `Opt.Refines MO` for every `MO` (`MxBSim.refines_all`), so

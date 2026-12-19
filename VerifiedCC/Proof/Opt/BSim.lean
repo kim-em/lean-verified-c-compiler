@@ -14,15 +14,18 @@ docs/design/OPT.md, sections 2.1, 2.3 and 2.5.
   is **genuine** (`Opt.BadAfter`): an environment contract violation, or
   a step into undefined behaviour from a state `MO` does not mark. The
   escape may come before the target's step, silently, or after the
-  source's matching step and its event (a failing step can emit one, as
-  `Cfg.Step.callInUB` does). A target's undefined behaviour may also be
+  source's matching step and its event (an environment violation is
+  entered by its event, `Cfg.Step.envBad`; generically a failing step can
+  emit one too, though `Cfg.Step.callInUB`'s, from a waiting state, is
+  always marked by `ModelOnly gs`, so never an escape there). A target's undefined behaviour may also be
   matched exactly, by the source silently reaching undefined behaviour
   of any kind (`Sem.SilentBad`): that is no escape. `Opt.BSim.refines`
   gives `Opt.Refines MO` from every related pair, and so `Sem.Refines`
   (`Opt.Refines.refines`).
 * `Opt.MxBSim T S`: the simulation of an `Mx` pass (F4): no escape at
   all, every failure of the target matched by the same failure of the
-  source. `MxBSim.toBSim` makes it an `Opt.BSim` for every marking, so it
+  source, except a target resource fault, which the refinement permits
+  after any source trace and so needs no source fault. `MxBSim.toBSim` makes it an `Opt.BSim` for every marking, so it
   gives `Opt.Refines MO` for every `MO` (`MxBSim.refines_all`), the
   marking of every state included, and `Sem.Refines`. The contract of an
   `Mx` pass, which states it on `Mx.lts` for any choice of units at the
@@ -59,9 +62,10 @@ structure BSim (MO : σ → Prop) (T : LTS τ ε) (S : LTS σ ε) where
   /-- A target trap is matched by a source trap. -/
   trap : ∀ {i t s}, R i t s → T.trap t → BadAfter S MO s [] ∨ ∃ s', Star S s [] s' ∧ S.trap s'
   /-- The target gets stuck only if the source genuinely fails, or
-  silently gets stuck too (asked only where the target is neither final
-  nor undefined, which the `ub` clause matches). -/
-  progress : ∀ {i t s}, R i t s → ¬ T.final t → ¬ T.ub t →
+  silently gets stuck too (asked only where the target is neither final,
+  undefined nor an environment violation, which the `ub` and `envBad`
+  clauses match). -/
+  progress : ∀ {i t s}, R i t s → ¬ T.final t → ¬ T.ub t → ¬ T.envBad t →
     BadAfter S MO s [] ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t ∨ T.trap t ∨ ∃ l t', T.step t l t'
   /-- Each target step is matched, or the source genuinely fails before
   it or after the same event. -/
@@ -70,14 +74,17 @@ structure BSim (MO : σ → Prop) (T : LTS τ ε) (S : LTS σ ε) where
       (Plus S s l.toList s' ∨ (Star S s l.toList s' ∧ i' < i))
 
 /-- **A simulation of an `Mx` pass** (F4): every failure matched, none
-exploited. -/
+exploited, except a resource fault of the target (`T.fault`, a stack
+probe's), which needs no source fault: the refinement permits a target
+fault after any trace the source can produce (docs/design/RESOURCE-FAULT.md;
+`Sem.Refines`'s `fault` case), as `Sem.BSim`'s progress does. -/
 structure MxBSim (T : LTS τ ε) (S : LTS σ ε) where
   R : Nat → τ → σ → Prop
   final : ∀ {i t s}, R i t s → T.final t → ∃ s', Star S s [] s' ∧ S.final s'
   ub : ∀ {i t s}, R i t s → T.ub t → ∃ s', Star S s [] s' ∧ S.ub s'
   envBad : ∀ {i t s}, R i t s → T.envBad t → ∃ s', Star S s [] s' ∧ S.envBad s'
   trap : ∀ {i t s}, R i t s → T.trap t → ∃ s', Star S s [] s' ∧ S.trap s'
-  progress : ∀ {i t s}, R i t s → ¬ T.final t → ¬ T.ub t →
+  progress : ∀ {i t s}, R i t s → ¬ T.final t → ¬ T.ub t → ¬ T.envBad t →
     (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t ∨ T.trap t ∨ ∃ l t', T.step t l t'
   step : ∀ {i t s l t'}, R i t s → T.step t l t' →
     ∃ i' s', R i' t' s' ∧ (Plus S s l.toList s' ∨ (Star S s l.toList s' ∧ i' < i))
@@ -236,8 +243,8 @@ theorem refines (sim : BSim MO T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t s
   | @stuck tr t' hst hstk =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
     · exact hub.improves hp
-    obtain ⟨hnf, hnu, hnfa, -, hntp, hns⟩ := hstk
-    rcases sim.progress h' hnf hnu with hu | ⟨s'', hs'', hstk'⟩ | hfa | htp | ⟨l, t'', hstep⟩
+    obtain ⟨hnf, hnu, hnfa, hne, hntp, hns⟩ := hstk
+    rcases sim.progress h' hnf hnu hne with hu | ⟨s'', hs'', hstk'⟩ | hfa | htp | ⟨l, t'', hstep⟩
     · exact endBad hs' hu (List.prefix_refl _)
     · exact ⟨.stuck tr, by simpa using Behaves.stuck (hs'.trans hs'') hstk', .inl rfl⟩
     · exact absurd hfa hnfa
@@ -302,7 +309,7 @@ def toBSim (sim : MxBSim T S) (MO : σ → Prop) : BSim MO T S where
   ub h hu := by obtain ⟨s', hs, hu'⟩ := sim.ub h hu; exact ⟨s', hs, .inl hu'⟩
   envBad h he := .inr (sim.envBad h he)
   trap h ht := .inr (sim.trap h ht)
-  progress h hf hu := .inr (sim.progress h hf hu)
+  progress h hf hu he := .inr (sim.progress h hf hu he)
   step h hs := .inr (.inr (sim.step h hs))
 
 /-- **No escape through the source's undefined behaviour**: an `Mx`

@@ -17,7 +17,10 @@ gives the escape; with it marked, none can (it would give the refinement
 simulation takes no escape. A target undefined at once against the same
 source has an `MxBSim`: an exact match is no escape. `TEq` relates two
 states whose temporaries differ only outside the correspondence's live
-set, and not two with different memories.
+set, and not two with different memories; a pending external call's
+frames are related and agree on its return's shape. An eventful failing
+step is an escape only unmarked, and an environment violation reached
+by an event matches itself exactly.
 -/
 
 namespace VerifiedCC.Proof.Opt.SimTests
@@ -36,7 +39,7 @@ def simGenuine : Opt.BSim (fun _ => False) tgtT srcU where
   ub _ h := h.elim
   envBad _ h := h.elim
   trap _ h := h.elim
-  progress _ h _ := (h trivial).elim
+  progress _ h _ _ := (h trivial).elim
   step _ h := h.elim
 
 theorem genuine_refines : Opt.Refines (fun _ => False) tgtT () srcU false :=
@@ -57,10 +60,81 @@ def simExact : Opt.MxBSim tgtU srcU where
   ub h _ := by subst h; exact ⟨true, .step (l := none) ⟨rfl, rfl, rfl⟩ (.refl _), rfl⟩
   envBad _ h := h.elim
   trap _ h := h.elim
-  progress _ _ hu := (hu trivial).elim
+  progress _ _ hu _ := (hu trivial).elim
   step _ h := h.elim
 
 example : Opt.Refines (fun _ => True) tgtU () srcU false := simExact.refines_all (i := 0) rfl _
+
+/-! ### An eventful failing step, under both markings
+
+`srcW` (`PassTests`) emits `()` and enters undefined behaviour in one
+step; `tgtV` emits `()` and terminates. With the failing step's state
+unmarked, an `Opt.BSim` takes the escape after the event; with it marked
+(as `ModelOnly gs` marks `Cfg.Step.callInUB`'s waiting state), none
+relates the starts. -/
+
+/-- No genuine failure of a system without environment violations when
+every state is marked. -/
+theorem badAfter_marked {σ : Type} {S : LTS σ _root_.Unit} (hS : ∀ s, ¬ S.envBad s) {s : σ} {tr : List _root_.Unit} :
+    ¬ Opt.BadAfter S (fun _ => True) s tr := by
+  rintro (⟨_, _, _, _, _, _, _, _, hm⟩ | ⟨_, _, he⟩)
+  · exact hm trivial
+  · exact hS _ he
+
+/-- The escape after the event, with the step unmarked. -/
+def simEvent : Opt.BSim (fun _ => False) tgtV srcW where
+  R _ t s := t = false ∧ s = false
+  final h hf := by obtain ⟨rfl, -⟩ := h; cases hf
+  ub _ h := h.elim
+  envBad _ h := h.elim
+  trap _ h := h.elim
+  progress h _ _ _ := by
+    obtain ⟨rfl, -⟩ := h
+    exact .inr (.inr (.inr (.inr ⟨some (), true, rfl, rfl, rfl⟩)))
+  step h hs := by
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨-, rfl, rfl⟩ := hs
+    exact .inr (.inl (.inl ⟨[], some (), false, true, .refl _, ⟨rfl, rfl, rfl⟩, rfl, rfl, id⟩))
+
+example : Opt.Refines (fun _ => False) tgtV false srcW false := simEvent.refines (i := 0) ⟨rfl, rfl⟩
+
+/-- **With the step marked, no `Opt.BSim` relates the starts**: the
+target's step needs a genuine failure or a match, and a matched final
+state needs a source that terminates, which `srcW` never does. -/
+theorem no_bsim_event (sim : Opt.BSim (fun _ => True) tgtV srcW) {i : Nat} (h : sim.R i false false) : False := by
+  have hS : ∀ s, ¬ srcW.envBad s := fun _ h => h
+  rcases sim.step h (⟨rfl, rfl, rfl⟩ : tgtV.step false (some ()) true) with hb | hb | ⟨i', s', h', -⟩
+  · exact badAfter_marked hS hb
+  · exact badAfter_marked hS hb
+  · rcases sim.final h' rfl with hb | ⟨_, _, hf⟩
+    · exact badAfter_marked hS hb
+    · exact hf
+
+/-! ### An exact match of an environment violation
+
+`envL` takes an event into an environment violation, a terminal state
+that is neither final nor undefined; the identity relates it to itself
+as an `Opt.MxBSim`, `progress` not being asked there. -/
+
+def envL : LTS Bool _root_.Unit :=
+  { step := fun s l s' => s = false ∧ l = some () ∧ s' = true, final := fun _ => False, ub := fun _ => False,
+    envBad := fun s => s = true }
+
+def simEnvId : Opt.MxBSim envL envL where
+  R _ t s := t = s
+  final _ h := h.elim
+  ub _ h := h.elim
+  envBad h he := by subst h; exact ⟨_, .refl _, he⟩
+  trap _ h := h.elim
+  progress {_ t _} _ _ _ he := by
+    cases t with
+    | false => exact .inr (.inr (.inr ⟨some (), true, rfl, rfl, rfl⟩))
+    | true => exact absurd rfl he
+  step {_ t _ l t'} h hs := by
+    subst h
+    exact ⟨0, t', rfl, .inl (by simpa using Plus.step (L := envL) hs (.refl t'))⟩
+
+example : Opt.Refines (fun _ => True) envL false envL false := simEnvId.refines_all (i := 0) rfl _
 
 /-! ## `TEq` -/
 
@@ -102,5 +176,25 @@ example (dst : ATemp) : Opt.StkRel onlyZero [.internal (some dst) [] .trap (a₁
   subst hx
   simp only [Act.setDst, a₁, Temps.set]
   split <;> simp_all
+
+/-- A suspended external call of result type `int`, whose caller has
+temporary 1 changed: related, and its return's shape rule agrees. -/
+def pend (a : Act) (dst : ATemp) : List Frame := [.pending "f" [] [] (some ⟨.cint, false⟩) (some dst) [] .trap a]
+
+theorem pend_rel (dst : ATemp) : Opt.StkRel onlyZero (pend (a₁ a) dst) (pend a dst) := by
+  refine .cons (.pending fun v => ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl⟩, fun x hx => ?_⟩) .nil
+  subst hx
+  simp only [Act.setDst, a₁, Temps.set]
+  split <;> simp_all
+
+/-- A 32-bit integer result has the shape of `int`, on both stacks. -/
+example (dst : ATemp) : RetShape (pend (a₁ a) dst) (some (.mk 32 0)) :=
+  ((pend_rel a dst).retShape _).mpr rfl
+
+/-- A 64-bit one has not, on either. -/
+example (dst : ATemp) : ¬ RetShape (pend (a₁ a) dst) (some (.mk 64 0)) := by
+  intro h
+  have h' := ((pend_rel a dst).retShape _).mp h
+  simp [pend, RetShape, RetFits, shapeOf, C.AbiVal.shape, Bits.n] at h'
 
 end VerifiedCC.Proof.Opt.SimTests
