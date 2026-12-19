@@ -1416,17 +1416,19 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   (`Backend/X64/Rules/Opt.lean`, at each signedness), selects
   `x := e` at a 32-bit integer type as one 64-bit `Mx` `mov` of the
   register holding `e`'s value (`copy64Code`), where the baseline gave a
-  32-bit `mov`, emitted as `movq %rX, %rax; movl %eax, %eax; movq %rax,
-  %rY`. When colouring gives the source and `x` one register the copy
+  32-bit `mov`, emitted (with both in registers; a spilled home is a
+  memory operand) as `movq %rX, %rax; movl %eax, %eax; movq %rax, %rY`. When colouring gives the source and `x` one register the copy
   is a 64-bit self-move, which destruction drops (`Destruct.dropSelf`),
   so the three instructions go. The pattern is `?r` rather than a
   temporary or a conversion of one, so it also covers the copy of a
   computed value (an ALU result, a `setcc`, a widening `movx`) from its
-  scratch register into its temporary, which is where most of the
-  pattern came from. Its side condition (`setRegSide`, by `regTiled`)
+  scratch register into its temporary (in collatz at `-O1` most of the
+  instances were of this kind; the producers were not counted
+  separately in section 3.1's measurement). Its side condition (`setRegSide`, by `regTiled`)
   leaves to the baseline a value whose tile is an immediate (a constant,
   or a same-width or narrowing conversion of one), which the baseline
-  moves in one instruction. The proof (`set64_sound`,
+  moves in one `Mx` instruction (emitted through `rax` with its
+  zero-extension, as any 32-bit `mov`). The proof (`set64_sound`,
   `Proof/Select/OptSound.lean`) is at 32 bits: the copy leaves the
   source's upper half in `x`'s register, and the selection relation
   (`Select.RegsOn`) ties a temporary to its register's low bits only,
@@ -1444,16 +1446,19 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   to 32 bits (outside the trusted ABI) would not have needed it: emission
   extends each such argument at the call by its type (`Frame.argExt`),
   whatever its register's upper bits. `SelectTests.set64_narrow_types_baseline`
-  pins their baseline code at `-O1`. The same-register `movl %eax, %eax`
-  left at `-O1` is of two kinds. Some are real conversions: a widening
+  pins their baseline code at `-O1`. Some `movl %eax, %eax` is left at
+  `-O1`, sometimes in the full same-register pattern and sometimes as
+  the single zero-extension of emission's 32-bit sequences, from
+  producers B1 does not touch. Examples: real conversions, a widening
   of a 32-bit value to 64 bits (`movx .zero .b32`, as in `return
   (unsigned)a` from a function returning `unsigned long`), which C17
-  6.3.1.3 requires. The rest are emission's redundant zero-extensions
-  after a 32-bit load from memory and of a 32-bit parameter or call
-  result, outside selection (#894). Tests:
+  6.3.1.3 requires; other 32-bit `Mx` moves, a pointer converted to a
+  32-bit integer (`ptrToIntCode`) and an immediate materialised at 32
+  bits; and emission's redundant zero-extensions after a 32-bit load
+  from memory and of a 32-bit parameter or call result (#894). Tests:
   `Backend/X64/Mx/SelectTests.lean` (`set64_copy`, `set64_conv`,
   `set64_computed`, `set64_narrow`, `set64_widen`, `set64_const`,
-  `set64_copy_baseline`, and the `optU` and `incU` fixtures at `-O0`
+  `set64_copy_baseline`, `set64_narrow_types_baseline`, and the `optU`, `incU` and `allU` fixtures at `-O0`
   and `-O1`) and tests/run.sh's `32-bit copies` fixture (the
   pattern at `-O0`; at every other level none, and no kept 64-bit
   self-copy; the same results, upper bits carried through a narrowing

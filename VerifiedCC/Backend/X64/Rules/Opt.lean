@@ -13,7 +13,7 @@ straight-line instruction). It scans the whole list in order for the
 rules that match and accept (`Select.candidates`,
 `Select.icandidates`), then takes the largest, the first in list order
 among equals, and the baseline if none matched. Each matches one instruction (the `ptrAdd`
-rules) or one expression tree (the swap rules), never across
+rules and `set64`) or one expression tree (the swap rules), never across
 instructions.
 
 * `ptrAddImm`: `x := p + c * scale` with a literal constant offset `c`
@@ -41,7 +41,7 @@ instructions.
   colouring gives `x` and the register one colour it is a self-move,
   which destruction drops. Its side condition (`setRegSide`) leaves to
   the baseline an `e` whose tile is an immediate (`regTiled`), which
-  the baseline moves in one instruction. Proved at 32 bits: the upper
+  the baseline moves in one `Mx` instruction. Proved at 32 bits: the upper
   half is the source register's, and `x`'s value depends only on its
   register's low 32 bits (`Select.RegsOn`), though the machine may move
   all 64. `char` and `short` are left to the baseline (the scope of

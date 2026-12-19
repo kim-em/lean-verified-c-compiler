@@ -3622,10 +3622,14 @@ done
 #   result is the same at every level.
 printf 'unsigned f(int a, int b) { unsigned u = (unsigned)(a - b); return u + 1u; }\nint main(void) { return f(5, 3) == 3u && f(0, 1) == 0u ? 0 : 1; }\n' > "$out/b1.c"
 printf 'unsigned long g(unsigned long a) { return (unsigned)a; }\nunsigned h(unsigned long a) { unsigned u = (unsigned)a; return u; }\nint main(void) {\n  unsigned long a = 0x1234567800000001UL;\n  unsigned long w = h(a);\n  return g(a) == 1 && w == 1 && h(a) == 1u ? 0 : 1;\n}\n' > "$out/b1w.c"
-#   b1_count FILE.s KIND: the number of same-register copies through rax,
-#   with the zero-extension between (KIND movl) or without (KIND movq).
+#   b1_count FILE.s KIND [FUNC]: the number of same-register copies
+#   through rax, with the zero-extension between (KIND movl) or without
+#   (KIND movq), in the whole file or in function FUNC's body only.
 b1_count='import re, sys
 L = [l.strip() for l in open(sys.argv[1])]
+if len(sys.argv) > 3:
+    i = L.index(sys.argv[3] + ":")
+    L = L[i:L.index(".cfi_endproc", i)]
 n = 0
 if sys.argv[2] == "movl":
     for i in range(1, len(L) - 1):
@@ -3644,12 +3648,15 @@ for p in b1 b1w; do
   for lvl in -O1 -O2 -O3 -Os -Og; do
     "$cc" $lvl -S "$out/$p.c" -o "$out/$p$lvl.s" && [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movq)" = 0 ] || bok=0
     #   g's widening of its 32-bit result is a real zero-extension
-    #   (`movx`), so only b1.c has no movl pattern left.
-    [ $p = b1w ] || [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movl)" = 0 ] || bok=0
+    #   (`movx`), so in b1w.c only h (the narrowing set by the copy) has
+    #   no movl pattern left.
+    if [ $p = b1w ]; then [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movl h)" = 0 ] || bok=0
+    else [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movl)" = 0 ] || bok=0; fi
     "$cc" $lvl "$out/$p.c" -o "$out/$p$lvl" && timeout --kill-after=10 60 "$out/$p$lvl" || bok=0
   done
 done
 "$cc" -O0 -S "$out/b1.c" -o "$out/b1-O0.s" && [ "$(python3 -I -c "$b1_count" "$out/b1-O0.s" movl)" -gt 0 ] || bok=0
+"$cc" -O0 -S "$out/b1w.c" -o "$out/b1w-O0.s" && [ "$(python3 -I -c "$b1_count" "$out/b1w-O0.s" movl h)" -gt 0 ] || bok=0
 [ $bok = 1 ] && pass "32-bit copies: the same-register movl %eax, %eax copy is emitted at -O0 and gone, with no 64-bit self-copy left, at -O1, -O2, -O3, -Os and -Og, with the same results (upper bits carried through a narrowing included)" \
   || fail "32-bit copies: the -O0 copy pattern, its absence (or a kept self-copy) at the other levels, or a result differs"
 # A checked separate link of two objects recompiles both for the image

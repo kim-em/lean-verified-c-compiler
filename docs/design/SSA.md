@@ -1853,7 +1853,7 @@ optional rules, in list order:
   a conversion of one to the same or a narrower width, or a computed
   value; the side condition `setRegSide`, by `regTiled`, leaves a
   constant, and a same-width or narrowing conversion of one, to the
-  baseline's one `mov` of the immediate): one 64-bit `mov` of that
+  baseline's one `Mx` `mov` of the immediate): one 64-bit `mov` of that
   register (`copy64Code`; the baseline: a 32-bit `mov`, which emission
   writes as a zero-extension, `movl %eax, %eax`, between the moves from
   and to the homes). When colouring gives `x` and the source one

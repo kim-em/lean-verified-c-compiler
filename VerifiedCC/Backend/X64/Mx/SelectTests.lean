@@ -556,7 +556,9 @@ theorem set64_const :
     (selInstr Rules.opt (.set x32 (.conv (.const (5 : BitVec 32) : Expr (.int .b32 false)))) 0).1 =
       [.mov .b32 (tempReg x32) (.imm 5)] ∧
     (selInstr Rules.opt (.set x32 (.conv (.const (5 : BitVec 64) : Expr (.int .b64 true)))) 0).1 =
-      [.mov .b32 (tempReg x32) (.imm 5)] := by decide +kernel
+      [.mov .b32 (tempReg x32) (.imm 5)] ∧
+    (selInstr Rules.opt (.set ux32 (.conv (.const (0x1234567800000005 : BitVec 64) : Expr (.int .b64 false)))) 0).1 =
+      [.mov .b32 (tempReg ux32) (.imm 0x1234567800000005)] := by decide +kernel
 
 /-- `char` and `short` keep the baseline at `-O1`, at both destination
 signednesses, for a copy and for a same-width change of signedness (the
@@ -583,18 +585,26 @@ theorem set64_narrow_types_baseline :
 -- Through the pipeline (`optU` at `-O1`): `5 + a`'s value is set by the
 -- 64-bit copy of the scratch register the add wrote, the next
 -- instruction; at `-O0`, by the 32-bit `mov` of the baseline add's.
-/-- Some add of `ti 0` and 5 at 32 bits is followed at once by a `mov` of
-width `w` from its destination into `ti 1`. -/
-def addThenCopy (w : Bits) : List Mx.Instr → Bool
-  | .alu .add .b32 s _ _ :: .mov w' d (.reg r) :: rest =>
-      (w' == w && d == tempReg (ti 1) && r == s) || addThenCopy w (.mov w' d (.reg r) :: rest)
-  | _ :: rest => addThenCopy w rest
+/-- At `-O1`: the swapped add `ti 0 + 5` (the immediate) is followed at
+once by the 64-bit copy of its destination into `ti 1`. -/
+def swappedAddThenCopy : List Mx.Instr → Bool
+  | .alu .add .b32 s a (.imm 5) :: .mov .b64 d (.reg r) :: rest =>
+      (a == tempReg (ti 0) && d == tempReg (ti 1) && r == s) || swappedAddThenCopy (.mov .b64 d (.reg r) :: rest)
+  | _ :: rest => swappedAddThenCopy rest
   | [] => false
-#guard addThenCopy .b64 optCode
+/-- At `-O0`: 5 into a register, the add of `ti 0` to it, then the 32-bit
+copy of the add's destination into `ti 1`, consecutively. -/
+def baseAddThenCopy : List Mx.Instr → Bool
+  | .mov .b64 c (.imm 5) :: .alu .add .b32 s c' (.reg a) :: .mov .b32 d (.reg r) :: rest =>
+      (c == c' && a == tempReg (ti 0) && d == tempReg (ti 1) && r == s) ||
+        baseAddThenCopy (.alu .add .b32 s c' (.reg a) :: .mov .b32 d (.reg r) :: rest)
+  | _ :: rest => baseAddThenCopy rest
+  | [] => false
+#guard swappedAddThenCopy optCode
 #guard !optCode.any fun
   | .mov .b32 d (.reg _) => d == tempReg (ti 1)
   | _ => false
-#guard addThenCopy .b32 optCode0
+#guard baseAddThenCopy optCode0
 
 /-- A full-width left constant: the swapped 64-bit `setcc` with the
 mirrored condition, the constant as the immediate. -/
