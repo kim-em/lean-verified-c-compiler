@@ -182,7 +182,9 @@ theorem self_read_rejected : True := by
       "int f(void) { int a[2] = {1, a[1]}; return a[0]; }",
       "int g(unsigned char *); struct S { unsigned char a, b; }; int f(void) { struct S s = {1, g(&s.b)}; return s.b; }",
       "int f(void) { unsigned char *q; struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, 1 / *q) }; return s.b; }",
-      "int g(void); unsigned char *q; int f(void) { struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, g()) }; return s.b; }"].map ids?
+      "int g(void); unsigned char *q; int f(void) { struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, g()) }; return s.b; }",
+      "struct S { union U { unsigned i; unsigned char c; } u; unsigned char t; unsigned v; }; int f(void) { struct S s = {{.i = 0u}, s.u.c = 0, 1u / (s.u.i >> 8)}; return s.v; }",
+      "struct S { int a, b; }; int f(void) { struct S s = { &s.a != 0, s.a }; return s.b; }"].map ids?
     unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
   trivial
 
@@ -2204,8 +2206,14 @@ theorem range_float_op_rejected : True := by
     unless r == some true do throwError m!"got {repr r}"
     let r2 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (int)(0.0 + 1.0)}; return a[1]; }"
     unless r2 == some ["slice.range"] do throwError m!"under a conversion: got {repr r2}"
-    let r3 := idsAt? true "double f(void) { double a[3] = {[0 ... 2] = 1.5}; return a[1]; }"
-    unless (r3.map (·.contains "slice.range")) == some false do throwError m!"a constant: got {repr r3}"
+    let r3 := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 1.5}; return a[1].x; }"
+    unless r3 == some [] do throwError m!"a constant: got {repr r3}"
+    let r4 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (int)((double)0 + (double)1)}; return a[1]; }"
+    unless r4 == some ["slice.range"] do throwError m!"no floating constant: got {repr r4}"
+    -- `!` takes its floating operand unconverted: the addition is found
+    -- as an operation.
+    let r5 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !((double)0 + (double)1)}; return a[1]; }"
+    unless r5 == some ["slice.range"] do throwError m!"under '!': got {repr r5}"
   trivial
 -- A `double` global's initialiser of a unique value is in the floats
 -- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,

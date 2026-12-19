@@ -410,7 +410,7 @@ theorem frontend_stmt_expr_jump_into : True := by
 object, `(int[3]){[0 ... 1] = 7, [2] = ++i}`, is a store per element of
 the range, each with the same value expression (here `7`): the semantics
 evaluates it once and holds the value for both stores (`litHold`,
-`SemTestsCompLit.lit_range_once`), as GCC does. A value that reads an
+`SemTestsCompLit.lit_range_once`), the shared value GCC's range gives. A value that reads an
 object, `[0 ... 1] = i`, the frontend holds in a `__range.N` temporary
 since lean-c-frontend's decision 56 (lean-c-frontend#318), assigned by
 the first store, as for a value with side effects (below). -/

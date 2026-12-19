@@ -7542,9 +7542,21 @@ Codex round 3 of #749: an address of the object stored by an earlier
 step can carry a later read past the stored-path check, and a floating
 constant under a conversion escapes a check of the value's own type.
 Two mutations were added, run once and killed by their named tests, with
-the round-2 four rerun (6/6):
+the round-2 four rerun (6/6); `s1-range-float-inner` was retired in round 4:
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `s1-self-read-leak` | Frontend/Slice | Slice.selfReadAt?: after an address of the object is stored, a read of a stored subobject is still accepted | tests/lean/IntakeTests `self_read_rejected` | not measured |
-| `s1-range-float-inner` | Frontend/Slice | Slice.Expr.floatValued: only the value's own type is looked at, not its floating constants | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+| `s1-range-float-inner` | Frontend/Slice | retired in round 4: `Expr.floatValued` looks for floating operations, comparisons and conversions, under one of which every floating constant is, so the constant test it removed is gone | — | — |
+
+Codex round 4 of #749: a write to a narrower union member leaves a wider
+one's bytes unspecified in C17, and a floating operation needs no
+floating constant. `s1-self-write-dirty` and `s1-range-float-op` were
+added and run once, killed by their named tests; the self-read hunks
+follow the `dirty` flag, and the round-2 and round-3 ones were rerun
+(7/7 killed).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-write-dirty` | Frontend/Slice | Slice.selfReadAt?: a value writing the object leaves what earlier stores wrote known | tests/lean/IntakeTests `self_read_rejected` | not measured |
+| `s1-range-float-op` | Frontend/Slice | Slice.Expr.floatValued: a floating operation with no floating constant is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |

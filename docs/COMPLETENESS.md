@@ -594,9 +594,12 @@ structural comparison of `Ast.Program`).
   steps stored, and writes by one: `int a[2] = {1, a[0]};` and `{(a[1]
   = 9, 1), 2}` are accepted, `{a[1], 1}`, `{1, a[1]}`, `struct S s = {
   s.x + 1 }` and a value passing the object's address to a call (`{1,
-  f(&s.b)}`) are refused, as is, after an address of the object is
-  stored, a later value naming it that reads anything (`{&s.b, (q =
-  s.p, 1 / *q)}`), an array of scalars included (no prefill there,
+  f(&s.b)}`) are refused, as is, after a stored value naming the object
+  that reads nothing (an address, `{&s.b, (q = s.p, 1 / *q)}`, or
+  conservatively `{&s.a != 0, s.a}`) or a value writing the object (`{{.i
+  = 0u}, s.u.c = 0, 1u / (s.u.i >> 8)}`, where C17 leaves the bytes of
+  `i` beyond `c` unspecified), a later value naming it that reads
+  anything, an array of scalars included (no prefill there,
   but the read is of an indeterminate value). A whole-object store (a
   scalar's initialiser, `int x = x + 1;`) is not checked: it has no
   prefill. Some of these main accepted (a first value, evaluated in
@@ -626,11 +629,14 @@ structural comparison of `Ast.Program`).
   temporary repeats each leaf of its value at each element (an
   expression as a store, a string as a string step, `{}` as a zero
   step); the intake accepts the repeated expression stores only when
-  every evaluation gives one value (`Slice.checkReplicated`): `[0 ...
-  1] = 7` is accepted, while `[0 ... 1] = (int *)16` (each conversion
-  takes the provenance exposed then) and, with floats, `[0 ... 1].x =
-  1.0 + 1.0` (each floating operation may choose another NaN) are
-  refused with no temporary. Lifting the refusal of the temporary means
+  every evaluation gives one value (`Slice.checkReplicated`, for an
+  automatic object; a static one's initialiser is checked as its
+  flattened values): `[0 ... 1] = 7` is accepted, while `[0 ... 1] =
+  (int *)16` (each conversion takes the provenance exposed then) and,
+  with floats, `[0 ... 1].x = 1.0 + 1.0` (refused conservatively: any
+  floating operation, though this one has one result; `0.0 / 0.0` may
+  give another quiet NaN at each evaluation) are refused with no
+  temporary. Lifting the refusal of the temporary means
   admitting it: its assignment in the first store and its reads in the
   later ones, with the temporary named by nothing else; lifting the
   second needs the replicated value shared, or shown to have one
