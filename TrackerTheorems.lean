@@ -64,3 +64,4 @@ import TrackerTheorems.Hanoi.Theorem
 import TrackerTheorems.Hanoi.Machine
 import TrackerTheorems.Rgb.Program
 import TrackerTheorems.Rgb.Spec
+import TrackerTheorems.Rgb.Output
