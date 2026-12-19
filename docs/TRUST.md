@@ -1355,8 +1355,9 @@ assumes of the other code in the process:
   per address, not per object. The slice refuses `volatile`, so no
   compiled unit has one yet.
 - **Memory.** Unlisted, the environment changes only the free stack, a
-  pending call out's argument window (the `Open.argWindow` = 128 bytes
-  above its return slot, to `Open.envBound`: the callee owns its stack
+  pending call out's argument window (the stack bytes above its return
+  slot up to `Open.envBound`, at most `Open.argWindow` = 128 of them and
+  never past the top of the stack: the callee owns its stack
   arguments, psABI §3.2.3, and the target, which has no signatures,
   gives every call out the same window; a function of ours that may
   call out keeps its outgoing argument area there and nothing else,

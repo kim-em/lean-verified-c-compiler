@@ -104,9 +104,10 @@ trace. Besides its listed operations, while it has control the
 environment may (`Scribble`):
 
 * change any byte of the free stack below the bound (as in `X64.EnvMem`)
-  and, while a call out is pending, of the 128 bytes above its return
-  slot, its argument window (`envBound`, `argWindow`: the callee owns
-  its stack arguments, psABI §3.2.3);
+  and, while a call out is pending, of the stack bytes above its return
+  slot up to `envBound`, its argument window: at most `argWindow` (128)
+  bytes, fewer when the stack's top is nearer (the callee owns its stack
+  arguments, psABI §3.2.3);
 * change, map or unmap any byte that is *private* to it (`Private`): below
   `2 ^ 47` (the canonical lower half, `X64.Canonical`, which is also the
   bound of the C semantics' placements, `C.Mem.addrBound`), outside the code, the guard and the stack, outside the bytes
@@ -409,8 +410,9 @@ def bound (I : Image) : List Ctl → Nat
   | .ext sv _ _ :: _ => sv.rsp.toNat + 8
   | _ => I.base.top
 
-/-- The bytes above a call out's return slot that the environment may
-change, unlisted, while the call is pending: the callee owns its stack
+/-- The capacity of the argument window, the bytes above a call out's
+return slot that the environment may change, unlisted, while the call
+is pending (up to `envBound`, which also stops at the top of the stack): the callee owns its stack
 arguments (psABI §3.2.3: a conforming callee may overwrite its
 stack-argument area `[rsp + 8, rsp + 8 + stackSize)`), and the target,
 which has no signatures, does not know `stackSize`. So it lets the
@@ -420,8 +422,9 @@ the area of every call the compiler makes (at most 16 stack arguments,
 call out (docs/design/ABI-MATCH.md §4). -/
 def argWindow : Nat := 128
 
-/-- The end of the bytes the environment may change, unlisted, while it
-has control (`Scribble`): the pending call out's return slot and its
+/-- The end of the stack bytes the environment may change, unlisted,
+while it has control (`Scribble`'s stack interval; private bytes are
+apart): the pending call out's return slot and its
 argument window (`argWindow`), but never beyond the top of the stack (a
 call whose return slot ends near the top, such as the exit processing
 after `main` returns, `exitCtl`, has a shorter window: the bytes at and
@@ -933,10 +936,11 @@ synthetic call, `rsp - 8` (where a `call exit` would have pushed its
 return address), as the pending frame of every call out records it
 (`Step.callOut`), so the free stack during `exit` (`bound`: `sv.rsp + 8`)
 ends at the startup code's `rsp`, and exit processing can change the
-startup code's stack at and above it only in the argument window, the
-`argWindow` bytes above that `rsp`, as during every call out
-(`envBound`; PR 21's sixth review; the startup code's own stack, which
-holds nothing of our units once `main` has returned). The
+startup code's stack at and above it only in the argument window, up to
+`envBound`: `min (rsp + argWindow) top`, empty when that `rsp` is the
+top, as during every call out (PR 21's sixth review; the startup code's
+own stack, which holds nothing of our units once `main` has returned).
+The
 startup code's `rsp` is at least `stackLo + 8` (`Step.callIn`), so
 `rsp - 8` does not wrap. -/
 def exitCtl (s : MachineState) : Ctl := .ext { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 .noReturn

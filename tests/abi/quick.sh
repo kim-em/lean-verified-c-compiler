@@ -272,7 +272,8 @@ else
 fi
 # lean-cc's checked link of its caller with the GCC objects, whatever the
 # compiler under test: the image check validates the compiled caller's
-# call targets (vmix_al, vput_al, vmix2 in the objects' own .text); the
+# call targets (vmix_al, vput_al, vmix2, vclob and vkeep in the objects'
+# own .text); the
 # shims' jumps into vmix and vput are foreign code, which the executable
 # test's values check.
 lc="$root/.lake/build/bin/lean-cc"

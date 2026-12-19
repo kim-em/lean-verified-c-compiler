@@ -351,7 +351,8 @@ each direct external-linkage call of a function the unit does not define
 (a direct call to a function with internal linkage is
 `Emit.callResolved`'s) against its
 declaration's widths (`Emit.callDeclared`), every call's argument count
-against the registers (`Emit.callArgsOk`; type agreement is
+against `Emit.maxArgs`, 22, six in registers and sixteen in the outgoing
+stack area (`Emit.callArgsOk`; type agreement is
 `Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
 is the set of references a unit's blocks make, in instructions and
 terminators (return values, branch conditions, edge arguments): every call, direct or

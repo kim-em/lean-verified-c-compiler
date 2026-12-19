@@ -2,7 +2,8 @@
    linked with the C library only (tests/run.sh, accept-libc): calls of the
    C library's variadic printf, fprintf and snprintf through <stdio.h>, with
    formats in char arrays (written before string literals as expressions
-   were in the slice; a literal in a static initialiser is still out), and trailing arguments of every integer type of the slice and
+   were in the slice; a static initialiser taking a literal's address is
+   still out, though a char array initialised by one is in), and trailing arguments of every integer type of the slice and
    pointers, after the default argument promotions (C17 6.5.2.2p7: char,
    short and _Bool become int), from none to the most the slice passes
    (22 in all: six in registers, from the seventh on on the stack, in the

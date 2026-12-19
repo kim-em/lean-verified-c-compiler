@@ -535,8 +535,9 @@ def maxArgs : Nat := argRegs.length + outArea / 8
 
 /-- A call passes at most `maxArgs` arguments. The check is on the count
 only: a call of one of the unit's own functions passing more arguments
-than it has parameters (at most six) is undefined in `Mx` (no step), so
-emission's proof needs nothing of it, though such a call in a function
+than it has parameters (at most six) goes wrong in `Mx`
+(`Mx.Step.callBad`), so emission's proof, whose simulation ends at a
+wrong source state, needs nothing of it after the call, though such a call in a function
 with no outgoing area (`Frame.callsOut` is false) would store its stack
 arguments over the frame; a caller of the raw API is to exclude it, as
 lowering does (`Bounds`, `Typed.callArity`). -/

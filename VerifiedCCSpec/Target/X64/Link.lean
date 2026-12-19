@@ -159,13 +159,16 @@ structure SymDef where
   func : Bool := true
   /-- The size the symbol table records (`.size`). -/
   size : Nat := 0
-  /-- For a foreign function our units may call: its arity, the number
-  of its fixed INTEGER-class parameters (pointers among them) under the
-  System V convention (the
-  external-function contract supplies it). Metadata only: the arguments
-  a call passes are related by `Abi.AbiMatch`, and a call of a variadic
-  function may pass more than its fixed parameters (up to 22 in the
-  slice, `Slice.maxCallArgs`). At most six (`LinkError.arity`) until
+  /-- For a foreign function: its arity, the number of its fixed
+  INTEGER-class parameters (pointers among them) under the System V
+  convention (the external-function contract supplies it). For the open
+  semantics, metadata only: the arguments a call passes are related by
+  `Abi.AbiMatch`, and a call of a variadic function may pass more than
+  its fixed parameters (up to 22 in the slice, `Slice.maxCallArgs`); the
+  legacy closed machine (`X64.Step.extCall`) still passes exactly that
+  many argument registers. A winning foreign function with an arity
+  enters `Linked.externs` and has one of at most six (`LinkError.arity`),
+  and one our units mention must have one (`LinkError.noArity`), until
   abi-match PR C3 removes the arity checks. -/
   arity : Option Nat := none
   deriving DecidableEq, Repr
@@ -265,8 +268,9 @@ inductive LinkError where
   /-- The environment's return label is not a label of a foreign `.text`
   piece. -/
   | envRet (name : Label)
-  /-- A foreign function our units may call has an arity (its fixed
-  INTEGER-class parameters, `SymDef.arity`) above six. A check of the link
+  /-- A foreign function that wins resolution, with an arity (its fixed
+  INTEGER-class parameters, `SymDef.arity`; mentioned by our units or
+  not), has an arity above six. A check of the link
   model's own, on metadata (a variadic call may pass more arguments than
   the arity); abi-match PR C3 removes it. -/
   | arity (name : Label)
@@ -334,10 +338,10 @@ address order, after symbol resolution (losing definitions erased), and
 its interface with the environment. -/
 structure Linked where
   pieces : List Piece
-  /-- The foreign functions our units may call, with their arities
-  (their fixed INTEGER-class parameters, `SymDef.arity`; metadata, not the
-  arguments a call passes): the boundary's calls out
-  (`Image.extArity`). -/
+  /-- The foreign functions that win resolution with an arity, and their
+  arities (their fixed INTEGER-class parameters, `SymDef.arity`; for the
+  open semantics metadata, not the arguments a call passes): the
+  boundary's calls out (`Image.extArity`). -/
   externs : List (Label × Nat)
   /-- Our functions the environment may call (`Image.exported`). -/
   exported : List Label
@@ -636,9 +640,10 @@ twice, instructions are only in `.text`, `.bss` holds only labels and zero
 fill, every foreign piece is opaque (labels and `blank` only: no
 instruction, so control enters foreign code only at an intercepted label,
 and every other foreign address fails `X64.Fetch`; PR 10's first review),
-every foreign function our units may call with an arity (`externs`;
-that it has one is `Link.link`'s `noArity`) has one of at most six (its
-fixed INTEGER-class parameters), and no directive uses a relocation modifier (`sym@MOD`: no GOT,
+every foreign function in `externs` (a winner with an arity, mentioned
+by our units or not; that every one they mention has one is
+`Link.link`'s `noArity`) has an arity of at most six (its fixed
+INTEGER-class parameters), and no directive uses a relocation modifier (`sym@MOD`: no GOT,
 PLT or TLS, and `Linked.exe` resolves none; PR 10's third review). -/
 def wfErrors : List LinkError :=
   let order := (L.pieces.zip L.pieces.tail).filterMap fun (p, q) =>

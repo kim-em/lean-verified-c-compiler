@@ -1031,10 +1031,12 @@ linked-image check's foreign functions count their arguments per class
 (`ImageCheck.ForeignFn`: INTEGER, `arity`, the link model's arity, which
 `LinkError.arity` bounds by six; SSE, `sse`, at most eight; and the
 result's class, `sseRet`; `--foreign=NAME:N[+M][:sse|:int]`). Emission's
-argument caps (`Emit.callArgsOk`, `unitChecks`) still count all
-arguments against six, until the compiler passes floating values
-(docs/design/FLOATS.md, section 8); they are about INTEGER-only units
-today, for which the two counts agree.
+caps are about INTEGER-only units today: `unitChecks` counts a defined
+function's or used declaration's parameters against six, and
+`Emit.callArgsOk` a call's arguments against 22 (`Emit.maxArgs`: six in
+registers, sixteen in the outgoing stack area, since call-stack-args),
+until the compiler passes floating values and both count per bank
+(docs/design/FLOATS.md, section 8).
 
 **The floating-point environment at the boundary** (docs/TRUST.md,
 *The floating-point environment*). Kraken has no MXCSR: its SSE
@@ -1125,7 +1127,8 @@ theorems compare the traces (`Sem.RefinesBy`).
   make operations `ops` (as `EnvMem` up to the call's `envBound`, the
   free stack and its argument window, as for `extRet`) and keep control: the event is
   `envStep ops`, the state stays `wait` with the same pending frame, its
-  memory as the operations leave it (as `C.Step.envStep`: a library
+  memory `EnvMem`'s final one (after the operations and the unlisted
+  changes after them) (as `C.Step.envStep`: a library
   function that writes output and then computes for ever has the output
   in its trace).
 - **envIdle.** While an external call is pending, the environment may

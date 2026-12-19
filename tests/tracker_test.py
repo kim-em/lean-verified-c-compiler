@@ -1536,7 +1536,7 @@ try:
                  results={"lean-cc": {"-O1": dict(status="refused", compile_seconds=0.1, units={})},
                           "gcc": {"-O0": dict(status="ok", compile_seconds=0.05, units={}),
                                   "-O1": dict(status="ok", compile_seconds=0.05, units={})}},
-                 diagnostics=[dict(code="slice.call", message="a call of the variadic function " + evil + " passes 7 arguments",
+                 diagnostics=[dict(code="slice.function", message="the function " + evil + " has a variadic definition",
                                    file=evil, line=1, col=2, repeats=3),
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
@@ -4517,8 +4517,11 @@ else:
             got_ = {p_["name"]: (gen.program_status(p_), sorted(lper_.get(p_["name"], {})))
                     for p_ in lres_["programs"]}
             off_ = {n_: got_.get(n_) for n_, (_, w_) in DEMOS.items() if got_.get(n_) != ("refused", [w_])}
-            notok_ = {n_: got_.get(n_) for n_ in LEAN_OK if got_.get(n_, ("missing",))[0] != "ok"}
-            check("demos through lean-cc: the former demos lean-cc now compiles still compile at -O1"
+            runs_ = {p_["name"]: p_.get("results", {}).get("lean-cc", {}).get("-O1", {}).get("run")
+                     for p_ in lres_["programs"]}
+            notok_ = {n_: (got_.get(n_), runs_.get(n_)) for n_ in LEAN_OK
+                      if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) != "same"}
+            check("demos through lean-cc: the former demos lean-cc now compiles still compile at -O1 and run as gcc's"
                   + ("" if not notok_ else f": {notok_}"), not notok_)
             badw_ = {p_["name"]: p_.get("witness") for p_ in lres_["programs"]
                      if p_.get("witness") != DEMOS.get(p_["name"], (None, None))[1]}

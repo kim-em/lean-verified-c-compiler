@@ -3740,7 +3740,7 @@ MUTATIONS += [
                  "    InRanges (image L st _F).visible x\n")],
          test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_footprint")),
     dict(id="r6-exit-frame-rsp",
-         what="exitCtl: the synthetic exit frame records the post-main rsp (exit processing may change 8 bytes of the caller's stack)",
+         what="exitCtl: the synthetic exit frame records the post-main rsp (the free stack, where a call in's return slot may lie, grows by 8 bytes into the caller's stack, and the argument window by up to 8)",
          file=OPEN,
          hunks=[("def exitCtl (s : MachineState) : Ctl := .ext { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 .noReturn",
                  "def exitCtl (s : MachineState) : Ctl := .ext (Saved.of s.data.regs) 0 .noReturn")],

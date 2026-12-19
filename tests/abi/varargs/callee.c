@@ -70,8 +70,10 @@ unsigned long vmix2(short h, const char *kinds, ...) {
 }
 
 /* The addresses of the caller's values passed to vclob, kept so that
-   the caller's compiler must take them as escaped: it reloads the values
-   after any call of an external function, so check 13 reads its memory. */
+   the caller's compiler, which compiles caller.c apart from this file
+   (the harness compiles each unit on its own), must take them as
+   escaped: it reloads the values after any call of an external
+   function, so check 13 reads its memory. */
 signed char *vkeep_sc;
 long *vkeep_l;
 unsigned char *vkeep_uc;
@@ -88,6 +90,10 @@ void vkeep(signed char *sc, long *l, unsigned char *uc, unsigned long *m, short 
   vkeep_x = x;
 }
 
+/* The number of bytes vclob scribbled over (the caller checks it: a
+   vclob that scribbled nothing would make check 13 vacuous). */
+unsigned vclob_scribbled;
+
 /* vmix's fold, then the stack arguments it read are scribbled over. */
 unsigned long vclob(const char *kinds, ...) {
   va_list ap;
@@ -95,7 +101,10 @@ unsigned long vclob(const char *kinds, ...) {
   unsigned char *lo = ap->overflow_arg_area;
   unsigned long acc = vfold(kinds, &ap);
   unsigned char *hi = ap->overflow_arg_area;
-  for (unsigned char *q = lo; q < hi; q++) *q = 0xa5;
+  for (unsigned char *q = lo; q < hi; q++) {
+    *q = 0xa5;
+    vclob_scribbled++;
+  }
   va_end(ap);
   return acc;
 }

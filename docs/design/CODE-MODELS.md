@@ -1257,8 +1257,10 @@ names another, and that PR may refine, merge or replace them.
   stack argument starts at `%rsp + 8`, which is the caller's pre-call
   `%rsp`, and the argument area is the callee's during the call
   (docs/design/ABI-MATCH.md, "The callee owns its stack arguments").
-  The first slice's calls pass every argument in registers (`Bounds`,
-  `stackSize = 0`), so the area is empty. Once stack arguments enter,
+  The calls into our units pass every argument in registers (`Bounds`:
+  six parameters, `stackSize = 0`), so the area is empty; only our
+  calls out, of variadic functions, pass stack arguments (since
+  call-stack-args). Once calls in take stack parameters,
   the area, from the pre-call `%rsp` up by the call's argument size, is
   a second bound kept apart from the first: no live announcement may
   intersect it either, and the window's end is that area's end, not the

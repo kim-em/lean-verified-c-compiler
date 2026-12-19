@@ -516,7 +516,9 @@ Notes:
   overwrites live bytes of our frame, and no source trace matches them.
   So the target lets the environment change a fixed **argument window**
   of `Open.argWindow` = 128 bytes above a pending call out's return slot
-  (`Open.envBound`, `sv.rsp + 8 + argWindow`, the bound of `Scribble` in
+  (`Open.envBound`, `min (sv.rsp + 8 + argWindow) top`, which is
+  `sv.rsp + 8 + argWindow` for every compiled call, whose frame holds the
+  window below the top, `envBound_pend`; the bound of `Scribble` in
   `extRet`, `envStep`, and in `callIn`, `exit` and `abort` while a call
   out is pending). `Open.bound`, the end of the free stack where a call
   in's return slot may lie and the `bound` its event carries, is
