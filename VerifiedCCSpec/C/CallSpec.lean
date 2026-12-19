@@ -63,14 +63,31 @@ a call in's operations are part of the entry
 the arguments as the environment passed them (ABI values), the
 operations of the `callIn`, and the memory of the waiting state before
 them. After a return, the result and the memory of the state the
-`retOut` reaches. Memory is given as `Mem.envView`: the whole source
-memory but the definitions external calls bound, private blocks
-included. The contracts see less: `Contract.pre`, `Contract.allowed`
-and `EnvSpec.topLevel` receive only the shared projection
-(`Mem.sharedView`, #237); a specification over arguments, result and
-that shared memory is #239's `CImplements`. A specification of
-source-only facts (block identity, provenance, definedness, private
-blocks) is about the source execution, not about bytes of an image.
+`retOut` reaches. Memory is given as the contracts see it, the shared
+view (`Mem.sharedView`, #237, as `Contract.allowed` and
+`EnvSpec.topLevel` receive it): the live blocks that are shared and
+have a revealed address (`Mem.shBlock?`), their defined integer bytes
+(each byte with no integer value masked) and the `va_list` records of
+those blocks (`SharedView.vaSlot`, `SharedView.vaLive`), by address,
+with no block identifiers. So a specification relates arguments, result
+and shared memory (#239). These are predicates over the source
+projection: carrying one to an image needs a proved correspondence for
+the observations it uses (a byte the source masks may hold any value in
+the image), which is the image side's (docs/design/IMAGE-CHECK.md,
+section 4). The direct memory views have no private block (no
+descriptor and none of its bytes), but they and the trace can still
+carry facts about private storage, which a specification may use: a
+shared byte that is a fragment of a pointer to a private object with a
+revealed address has a value, one byte of the pointer's numeric
+representation (`Mem.intByte`); each `retOut`'s snapshot, the matching
+return's included, is in the trace, and while the source constrains it
+only at the bytes of live shared objects (`Mem.SnapOK`: at a private
+address a source return admits any byte or none), the boundary relation
+equates it with the target's whole data memory (#699); and an access to
+a private `volatile` object is an event with its value. Facts that need
+the raw memory (the contents of an unobserved private `static` the
+function reads or keeps, one that no view, snapshot or event shows) are
+`CImplementsFrom`'s invariant `Inv`, over the raw memory.
 
 **Admission.** `CImplementsFrom` assumes that the environment's response
 is permitted at some outcome of its operations (`ContractOK`, the check
@@ -89,9 +106,10 @@ outcome `EnvOps` permits), not only
 over reachable ones: reachability enters through `StartupEstablishes`
 and what `KeepsInv` re-establishes. A proof therefore needs the facts
 about memory the function relies on, which may come from the
-precondition (which sees `Mem.envView` of the memory before the call's
-operations: all of it but the definitions external calls bound,
-`extDefs`; the entry's operations take the waiting memory `m` to an
+precondition (which sees the shared view, `Mem.sharedView`, of the
+memory before the call's operations: the live shared revealed blocks,
+their defined integer bytes and their `va_list` records; the entry's
+operations take the waiting memory `m` to an
 outcome `m₁` (`EnvOps`; with no operations, `m₁ = m`), decoding the
 arguments takes `m₁` to `m₂` (`OfAbiList`, which may change it: a null
 object-pointer argument bumps the ambiguity counter; a null function
@@ -163,9 +181,9 @@ def State.IsWait : State → Prop
 
 /-- **A call attempt**: the trace before it (`log`), the arguments
 (`args`) and operations (`ops`) of its `callIn`, and the memory of the
-waiting state before those operations, as the environment sees it
-(`mem`: `Mem.envView` of the waiting memory, without the definitions
-external calls bound). The memory after the operations is not part of
+waiting state before those operations, as the contracts see it
+(`mem`: the shared view, `Mem.sharedView`, of the waiting memory, #237:
+no private block descriptor or byte, no block identifiers). The memory after the operations is not part of
 it: the operations constrain it (`EnvOps` relates the raw waiting
 memory, `extDefs` included, to every permitted outcome; `Inv` and
 `CallAdmits` are about the raw memories) but need not determine it
@@ -179,17 +197,20 @@ structure CallEntry where
   log : List Event
   args : List AbiVal
   ops : List EnvOp
-  mem : Mem
+  mem : SharedView
 
 /-- **A function specification.** -/
 structure CallSpec where
   /-- The precondition on the entry. -/
   pre : CallEntry → Prop
   /-- After a return: the entry, the result, the memory after the
-  matching `retOut` as the environment sees it (`Mem.envView`), and the
-  invocation's trace (the events after the entry `callIn`, through that
-  `retOut`). -/
-  post : CallEntry → Option AbiVal → Mem → List Event → Prop
+  matching `retOut` as the contracts see it (the shared view,
+  `Mem.sharedView`, of the waiting state the return reaches, after it
+  has freed the callee's scopes and shared the live blocks the
+  environment and the result reach, `Step.retOut`), and the
+  invocation's trace (the
+  events after the entry `callIn`, through that `retOut`). -/
+  post : CallEntry → Option AbiVal → SharedView → List Event → Prop
   /-- A permitted process end during the call (`exit`, `abort`): the
   entry and the invocation's trace, which ends with that event. -/
   ends : CallEntry → List Event → Prop
@@ -316,17 +337,17 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   /-- No execution of the call reaches a stuck state. -/
   noStuck : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t) c → InCall t →
     ¬ (openLTS L E).Stuck c
-  /-- A return of the call meets `post`, with the environment's view
-  (`Mem.envView`) of the entry's waiting memory and of the memory of the
-  waiting state the return reaches. -/
+  /-- A return of the call meets `post`, with the shared view
+  (`Mem.sharedView`) of the entry's waiting memory and of the memory of
+  the waiting state the return reaches. -/
   ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t ++ [.retOut r sn]) c →
-    invDepth 0 t = some 0 → c.1 = .wait stk' m' → spec.post ⟨log, args, ops, m.envView⟩ r m'.envView (t ++ [.retOut r sn])
+    invDepth 0 t = some 0 → c.1 = .wait stk' m' → spec.post ⟨log, args, ops, m.sharedView⟩ r m'.sharedView (t ++ [.retOut r sn])
   /-- A process end during the call meets `ends`. -/
   halt : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t) c → InCall t → c.1 = .halted →
-    spec.ends ⟨log, args, ops, m.envView⟩ t
+    spec.ends ⟨log, args, ops, m.sharedView⟩ t
   /-- A trap during the call meets `trap`. -/
   trap : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t) c → InCall t → c.1 = .trapped →
-    spec.trap ⟨log, args, ops, m.envView⟩ t
+    spec.trap ⟨log, args, ops, m.sharedView⟩ t
   /-- **No divergence**, under the environment-progress premise: no
   infinite execution after the entry stays inside the call while the
   environment makes progress (`Sem.InfExec.Progress`). An execution in
@@ -405,7 +426,8 @@ holds as soon as one exists. `Inv` and `CallAdmits` remain obligations
 of every outcome. The configurations are any such, not only reachable ones
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
 (`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return
-frees its scopes and shares its result's closure: if two live shared
+frees its scopes and shares the closure of what the environment and
+the result reach: if two live shared
 objects at one address hold different defined integer bytes there
 (`intByte`), no snapshot exists and `Step.retOut` cannot fire, though
 another return rule still can (a `_Noreturn` function's return steps to
@@ -418,7 +440,7 @@ def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) 
   ∀ stk m log fa args ops top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →
     SymAddr L E m ops sym fa →
     (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁.sharedView stk (.callIn fa args ops top)) →
-    spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
+    spec.pre ⟨log, args, ops, m.sharedView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops top ∧ KeepsInv L E Inv stk m log fa args ops top
 
 /-- **The baseline invariant**: every block the environment can reach
@@ -449,8 +471,9 @@ all, almost no function would be provable: in an arbitrary memory its
 return (`Step.retOut`) may have no `ExposeClosure`, and is then the
 units' own resource fallback (`Step.retOutShareUB`), which `safe` does
 not excuse. `CImplementsFrom`
-is for invariants of the user's (the contents of a `static` the
-function reads, which the precondition may instead describe). -/
+is for invariants of the user's (the contents of an unobserved private `static`
+the function reads, which the precondition cannot read from memory: its
+view has no private bytes, module documentation). -/
 def CImplements (L : Linked) (E : EnvSpec) (sym : Sym) (spec : CallSpec) : Prop :=
   CImplementsFrom L E Mem.EnvClosed sym spec
 
