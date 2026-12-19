@@ -107,9 +107,10 @@ cites AAPCS64 2026Q3, for example).
   - the ELF reader and the linked-image check;
   - the driver's tool invocations and its separate-link replay.
 
-  The `Backend` record (`VerifiedCC/Backend/Target.lean`) is the seam,
-  but the shared `Compile.compileWith` still names
-  `X64.Select.ShapeExtra`. Its preservation through SSA
+  The `Backend` record (`VerifiedCC/Backend/Target.lean`) is the seam.
+  Since R1 (#760, merged), the shared `Compile.compileWith` checks the
+  back end's own selection premise `B.ready`, and x86-64's is
+  `X64.Select.ShapeExtra.check`. Its preservation through SSA
   (`Proof.Ssa.ssa_shapeExtra`, `Proof/Ssa/Preserve.lean`) is proved for
   x86-64's predicate only, and so is the optimisation schedule's
   (`X64Keeps`, `Proof/Opt/X64.lean`), so an AArch64 premise needs its
@@ -283,8 +284,9 @@ construct must be refused on AArch64:
   alignment of the type and of an alignment specifier (6.2.8, 6.7.5).
   S1's question is whether `localAlign` on AArch64 keeps the frontend's
   effective `lv.align` with no minimum; the back end may still place
-  locals more strictly, which refines it, so an execution test cannot
-  tell the rules apart. S1 checks the rule directly at the source level
+  locals more strictly, which refines it, so observing a stricter
+  placement cannot establish the source guarantee (an address that is
+  8 modulo 16 only refutes the stronger one). S1 checks the rule directly at the source level
   (`char a[16]` and `_Alignas(8) char b[16]` on both targets, the
   x86-64 rule as the control, and `char a[15]`, below x86-64's
   16-byte threshold, whose alignment is the type's on both targets, so
@@ -353,7 +355,9 @@ construct must be refused on AArch64:
   the quiet bit, so a bit test cannot tell which evaluator ran: F1 uses
   a direct dispatch control, plus, if it admits `DN = 1`, a signed NaN
   with a nonzero payload. A same-format conversion keeps a signalling
-  NaN's bits (`C.FltConv`, C17 6.5.4p5), with a bit-identity control.
+  NaN's bits (`C.FltConv` and the floating-point profile,
+  docs/PROFILE.md; C17 6.5.4p5 governs the cast and its removal of
+  extra range and precision), with a bit-identity control.
 
 ### 2.2 The compiler (`VerifiedCC`)
 
@@ -362,10 +366,11 @@ construct must be refused on AArch64:
 | Lowering | `Compile/Lower.lean` | fixed: `Lower.unit T` is generic in its entry point, but `Lower.func` aligns locals by `C.localAlign`, x86-64's rule whatever `T` is (S1); `lower` applies it at `Target.x86_64_linux`, after `sourceCheck`, which is x86-64's |
 | The pipeline's checks after lowering | `Compile/Pipeline.lean` (`checkLowered`) | fixed: `Typed.check` at `x86_64_linux` |
 | Lowering, progress and well-typedness proofs | `Proof/Lower/*`, `Proof/Progress/*`, `Proof/WellTyped/*`, `Proof/Iface/Lower.lean` | fixed: most theorems are stated at `x86_64_linux` (443 textual occurrences in these four places, excluding `*Tests*` files); a few are generic in `T` |
-| `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Ssa,Lc}/*` | neutral, except the flat evaluator's floating results (`farithBits`, `fconvBits`: x86-64's, section 2.1), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
+| Selection-premise preservation through SSA | `Proof/Ssa/Preserve.lean` (`ssa_shapeExtra`) | fixed: it preserves `X64.Select.ShapeExtra` only; an AArch64 `ready` needs its own preservation (B2) |
+| `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Lc}/*`, `Proof/Ssa/*` apart from `ssa_shapeExtra` | neutral, except the flat evaluator's floating results (`farithBits`, `fconvBits`: x86-64's, section 2.1) and integer-to-float conversion (flat `itof` calls `IR.intToFltS`, which uses `X86Float.C` for both widths and signednesses; F1 checks agreement with AArch64 under the selected rounding premise), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
 | The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | fixed, by x86-64 facts besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < 2 ^ 47`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols by `C.Mem.addrBound`; `FrameLayout.WF` reserves 8 bytes below the frame base (x86-64's return slot); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + 8`; and the 16 bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Flat.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. R6 makes each of these a parameter. Its tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
-| The pipeline | `Compile/Pipeline.lean` | fixed: `compileWithPasses ps B` (with `compileWith B` running the schedule, #713) lowers, runs SSA and then the optimisation passes of the unit's level, checks `X64.Select.ShapeExtra` itself (`checkLinearised`) whatever `B` is, selects and emits, and attaches the passes' outcomes with `B.report`; `compileUnit` and `compileObj` are x86-64's |
-| The back-end record | `Backend/Target.lean` | neutral (`target`, `Mach`, `Obj`, `select`, `emit`) |
+| The pipeline | `Compile/Pipeline.lean` | fixed: `compileWithPasses ps B` (with `compileWith B` running the schedule, #713) lowers, runs SSA and then the optimisation passes of the unit's level, checks the back end's premise `B.ready` (`checkLinearised`; R1, #760), selects and emits, and attaches the passes' outcomes with `B.report`; `compileUnit` and `compileObj` are x86-64's |
+| The back-end record | `Backend/Target.lean` | neutral (`target`, `Mach`, `Obj`, `ready`, `select`, `emit`) |
 | `Mx`, its semantics and liveness, selection and its rules, the allocator, destruction, placement, frames, emission | `Backend/X64/*`, `Proof/{Select,Alloc,Destruct,Emit}/*` | x86-64. The allocator and destruction are generic algorithms, but run over x86-64's `Mx` and are proved against `Mx.lts` (Q2) |
 | The shared ABI classifier | `Target/AbiClassify.lean` | x86-64 (`X86Asm.Call.classify`) |
 | ELF reader, linked-image model and check, disassembly, PIE transfer | `Target/{Elf,ImageCheck,ImageFast,LinkCheck,Loaded,Disasm,PieTransfer}*` | x86-64: `EM_X86_64`, the `R_X86_64_*` relocations, the x86-64 decoder and `objdump` cross-check, 4 KiB pages for `PT_LOAD` congruence |
@@ -448,6 +453,10 @@ floating row); the `CplxOpOk` cases are F2's tests.
 
 Driver and link options are a separate matrix. Each option row has a
 same-source neighbour: the same unit built with the accepted options.
+Compile and link options are also crossed: `-fno-pie -pie` gives a
+supported non-PIC unit with a PIE link request, and the phase-B
+fixtures assert the link-profile verdict separately from the unit's
+compile verdict.
 The source-profile row has a source-level neighbour instead.
 
 | Option | First AArch64 phase | Reason |
@@ -600,6 +609,11 @@ gets it wrong, not because the plan prescribes an answer.
   decisions*, and milestone 13's "Arm floating-point environment"). Which
   FPCR state is a premise, and where it holds: at loader entry, after
   each return from the environment, and at each call in. Cases:
+  - reserved FPCR bits: the pin's `Env.ofFPCR?` refuses every set bit
+    outside `modelledMask`, and AAPCS64 leaves reserved bits' readback
+    unspecified, so S3 states which readback facts its admitted CPUs
+    guarantee and tests the premise that follows, so that a state whose
+    relevant controls are right is not refused for a reserved bit;
   - a foreign function that changes the rounding mode, calls into
     compiled code, and restores FPCR before returning, with the verdict
     at callback entry, against a neighbour that restores it before the
@@ -699,7 +713,13 @@ gets it wrong, not because the plan prescribes an answer.
   - `ADRP`'s page delta, at both signed endpoints, in 4 KiB steps: the
     last page in range on each side accepted and the next one refused;
   - a low-12 access with the wrong scale or alignment;
-  - a far foreign callee from a small `.text`.
+  - a far foreign callee from a small `.text`;
+  - a branch into the middle of a PLT entry: GNU `ld` resolves `bl f+4`
+    to `f@plt+4` (as the asm pin records), in range and with the right
+    slot binding, while skipping the entry's `adrp`. S4 states a
+    zero-addend condition for the compiler's imported calls, and a
+    link-model or assembly fixture tells an entry address from an
+    interior one.
 - **External calls through the PLT.** A `bl` that reaches `f@plt` fixes
   only the first hop. The PLT instructions, the GOT slot and the
   `JUMP_SLOT` binding decide the rest, so the S4 design must say how the
@@ -808,12 +828,18 @@ defining a local one. Its cases:
 - **Bank exhaustion.** After eight integer arguments the rest go on the
   stack, from the entry `sp`. No return address is on the stack.
 - **The stack window.** Two obligations, tested separately. At a call
-  out, the callee may write its incoming argument area, and no more;
-  at a call in, the stack arguments are read from a window bounded by
-  the caller's reserved area. Cases:
+  out, the argument window authorises the callee to write its incoming
+  argument area and nothing beyond it; writes the program authorises
+  otherwise (through a passed pointer to a caller's local, a
+  by-reference copy or an indirect-result buffer, section 4's F2) are
+  separate (C17 6.5.3.2p4, 6.5.16.1p2). At a call in, the stack
+  arguments are read from a window bounded by the caller's reserved
+  area. Cases:
   - call out: a foreign callee that overwrites its last stack-argument
-    slot and then calls back (section 6's 22-argument test), with the
-    adjacent caller storage protected;
+    slot and then calls back (section 6's 22-argument test), with an
+    adjacent canary that no pointer is passed to, protected; and a
+    control where the callee writes through a passed `&x` for a local
+    `int x`, which the caller reads after the return;
   - call in: a phase-B callback has at most six fixed parameters, so no
     incoming stack argument; a model-level fixture decodes one slot
     ending at the bound (readable) and one extending past it (refused);
@@ -830,7 +856,11 @@ fixture checks eight FP registers, then the first stack slot, with a
 following integer argument still in the general bank), and a scalar result in the matching view of `v0` (`s0` for a
 `float`, `d0` for a `double`), whatever register the value came from;
 multi-register results are F2's. `d8`–`d15` preserved. The tests check the low 64 bits of `v8`–`v15`
-independently of the upper halves, across foreign calls and callbacks.
+independently of the upper halves, across foreign calls and callbacks:
+both halves are seeded, a foreign callee that clobbers only the upper
+half must pass, and one that clobbers the lower half is the violation
+control; the same holds when a foreign FP caller calls a phase-B
+integer function.
 
 **F2: aggregates, HFAs, indirect results and complex values.** Cases:
 - **HFA classification after layout.** A homogeneous aggregate is
@@ -902,7 +932,10 @@ independently of the upper halves, across foreign calls and callbacks.
   started or copied the list (7.16.1p1): a helper that advances the
   caller's list through `&ap` while the caller ends it, against a
   helper that tries to end the caller's list, and a helper-owned
-  `va_copy` that the helper ends itself.
+  `va_copy` that the helper ends itself. An initialised, empty foreign
+  list (a variadic call with no unnamed arguments) that a helper copies
+  and ends without fetching is a positive control, separate from the
+  exhausted-`va_arg` negative (C17 7.16.1p1, 7.16.1.2p2).
 - **Foreign-created lists.** GCC may `va_start` a list and pass `&ap` to
   our non-variadic function. Its areas are GCC's save areas or its
   outgoing stack. A fixture crosses from a register save area to stacked
@@ -935,7 +968,11 @@ independently of the upper halves, across foreign calls and callbacks.
 - **The C checks.** These are `va_start`'s restrictions on its last
   named parameter (7.16.1.4p4: a `short tag` against the `int`
   neighbour, and a `register int tag` and a parameter declared with
-  array or function type), the default argument promotions (C17
+  array or function type; the pinned frontend drops `va_start`'s second
+  operand, records no `register` storage class in `LocalVar`, and has
+  no `Param.outerBound` for `int tag[]`, so F3 adds a source-level
+  check or a frontend metadata prerequisite, each rejection paired
+  with a permitted declaration; C17 7.16.1.4p4, 6.7.6.3p7–8), the default argument promotions (C17
   6.5.2.2p7), and `va_arg`'s type match with its exceptions (7.16.1.1p2:
   signed and unsigned versions of a type for representable values,
   character pointers and `void *`). The machine payload has no C type
@@ -959,11 +996,14 @@ independently of the upper halves, across foreign calls and callbacks.
   checking its value and type (C17 7.16p3, 7.16.1.1p2). Cases: a `va_arg` past the last
   unnamed argument while the cursor's bytes are still readable, and one
   after `va_end`, both undefined (7.16.1.1p2), against a control that
-  reads the last valid argument. Reading the ended list object's bytes
-  through `unsigned char *` is a separate case (C17 7.16.1.3p2,
-  6.2.6.1p4–5), refused today (decision 72; docs/C-SEMANTICS.md); a
-  positive character-read control comes before that refusal is
-  lifted, and so does a read of a live list: its initialised
+  reads the last valid argument. The ended list object's
+  representation has two separate boundaries (C17 7.16.1.3p2,
+  6.2.6.1p4–5): a character read of its bytes, which the C model
+  permits, and the case the intake refuses today (decision 72;
+  docs/C-SEMANTICS.md, `tests/intake/reject/va-end-bytes.c`), which
+  copies the representation and then uses a wider member read. F3
+  carries both cases; a positive character-read control comes before
+  that refusal is lifted, and so does a read of a live list: its initialised
   representation copied to `unsigned char[]` (C17 6.2.6.1p4, 7.24.2.1),
   after which the original is consumed and ended normally
   (ABI-MATCH.md records this as a decision-72 case).
@@ -1031,7 +1071,12 @@ independently of the upper halves, across foreign calls and callbacks.
   across a branch that may leave the unit. Scratch registers for
   sequences come from `x9`–`x15`.
 - **Frames and stack probes** are B4's obligations, met with the asm
-  library's AAPCS64 frame (`FrameDesc`, asm milestone 17):
+  library's AAPCS64 frame (`FrameDesc`, asm milestone 17). x86-64's
+  stack-clash criterion (`VerifiedCC/Target/StackProbed.lean`,
+  milestone 11, #792) is a syntactic rule over x86-64 directives
+  (`sub rsp, k` followed by `cmp [rsp], imm`), so the AArch64
+  counterpart, if `-fstack-clash-protection` is admitted there, is
+  B4's own criterion over AArch64 frames:
   - the frame record (`x29`, `x30`) is saved and `x29` set, with an
     encoding the asm library's encoder accepts for every frame size;
   - `sp` is 16-byte aligned at every instruction that accesses memory
@@ -1077,7 +1122,11 @@ independently of the upper halves, across foreign calls and callbacks.
   - As on x86-64, it also compares them with an independent
     disassembler: the AArch64 `objdump`, with its aliases normalised and
     the `$x`/`$d` mapping symbols (AAELF64, *Mapping symbols*) telling
-    code from data. That way an encoder and a decoder that agree on the
+    code from data. A mixed text section with its mapping symbols is
+    tested against the same layout with them removed, whose verdict
+    S4 and B5a specify (and where the check runs, if stripping is
+    supported), so a checker that treats the whole section as code is
+    caught. That way an encoder and a decoder that agree on the
     same wrong field are still caught (PLAN.md, *Testing*, item 6). A
     test exercises that verdict directly: a case that passes the
     decoder-and-directive comparison and fails only because the
@@ -1250,7 +1299,12 @@ independently of the upper halves, across foreign calls and callbacks.
     runs only for the x86-64 areas (section 2.3's control).
   - The emulator, an argument vector (`${LXA_EXEC:-}` split into
     words), is applied only where an AArch64 program is executed. The
-    Python harnesses (`abi.py`, `difftest.py`) take it as an argument.
+    Python harnesses (`abi.py`, `difftest.py`) take it as an argument,
+    and so do the sanitizer probes (`harness.detect_sanitizers`'s clean
+    and erroneous probes), with the candidates selected for the target,
+    as are the corpus initialisation guard's compiler candidates
+    (`difftest.py`), so discovery neither drops the AArch64 GCC
+    configuration nor picks a host one.
   - Where the area is required (Q3's gate), missing tools fail the run.
     Elsewhere it reports a skip as a skip, never as a pass.
 - **What is checked:**
@@ -1407,7 +1461,7 @@ goldens stay unchanged, apart from moved modules.
   (`Compile/PipelineTests.lean`) take each accepted source AST through
   two test back ends whose `ready` disagree on its lowered unit
   (`refuseAll`, `onlyFor`), and assert the verdicts of both
-  `checkLinearised` and the compiler entry point `compileWith`. Untrusted, small (PR #760).
+  `checkLinearised` and the compiler entry point `compileWith`. Untrusted, small (PR #760, merged).
 - **R2. The lifting leaves `Target/X64/`.** `Target/X64/Lift.lean` moves
   to `VerifiedCCSpec/Target/Lift.lean`, with names unchanged. It imports
   only the target-neutral Kraken modules it uses (effect trees, machine
@@ -1575,7 +1629,10 @@ larger domain.
   float-to-integer conversions at the truncated range's edges, with
   runtime operands (`(unsigned int)-0.5` is defined and gives 0;
   `-1.0`, for which `FCVTZU` also gives 0, is undefined and asserted at
-  the source or IR boundary, C17 6.3.1.4p1), `d8`–`d15` preservation, and the FP
+  the source or IR boundary, C17 6.3.1.4p1), integer-to-float
+  conversion against AArch64 under the rounding premise (a runtime
+  `16777217` to `float`, which tells round-to-nearest-even from round-up;
+  C17 6.3.1.4p2), `d8`–`d15` preservation, and the FP
   part of `AbiMatch` for scalars.
 - **F2. Aggregates and complex values**, as the target-neutral intake
   and IR admit composite parameters and results: HFAs, composites
@@ -1792,7 +1849,9 @@ other than the recommended one.
     16-byte atomic load is tested on a read-only mapping with a
     writable neighbour, since writable memory cannot tell a load from
     an exclusive loop that writes the value back, asserting the load
-    result or the profile's named refusal;
+    result or the profile's named refusal; under (b), a model-level
+    interleaving check with a concurrent writer also catches a torn
+    result from two ordinary 64-bit loads;
   - and, under (b), the Arm memory-model lifting and its theorem.
 
   TLS is unaffected: it waits for asm milestone 20 whatever Q4 says.
@@ -1827,7 +1886,8 @@ other than the recommended one.
   which wait for the shared classifier) and B1–B3 do not wait.
 - **Veneers.** Whether a link needs a range veneer depends on where the
   ends of its `CALL26` and `JUMP26` branches are placed. A large program
-  whose every relevant first hop is in range needs none, and a small unit calling a far
+  whose every relevant first hop is in range needs no range veneer
+  (it may still get the erratum veneer below), and a small unit calling a far
   symbol, or with a far `b` between two executable sections, may need
   one. The
   Cortex-A53 erratum workaround can add one to a program with a
