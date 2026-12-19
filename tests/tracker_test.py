@@ -2207,13 +2207,19 @@ try:
     with open(rpath, "w") as f:
         json.dump(results, f)
     out2 = os.path.join(work, "site2")
-    gen.main(["--results", rpath, "--out", out2, "--bench"] + benchfiles + [fpath])
+    gen.main(["--results", rpath, "--out", out2, "--bench"] + benchfiles + clangfiles + [fpath])
     idx2 = open(os.path.join(out2, "index.html"), encoding="utf-8").read()
     row = re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', idx2).group(0)
     cells = [re.sub(r"<[^>]*>", "", c_) for c_ in re.findall(r'<td class="num">(.*?)</td>', row)]
+    # The lean-cc file is gcc -O1's, so against clang -O1 the ratio is
+    # gcc -O1's median over clang -O1's, from the committed files.
+    with open(os.path.join(ROOT, "bench", "results", "clang-O1.json")) as f:
+        cm_clang_ = json.load(f)["workloads"]["coremark"]["runtime"]["median"]
+    cm_vs_clang_ = f'{fake["workloads"]["coremark"]["runtime"]["median"] / cm_clang_:.2f}×'
     check("generate: with lean-cc benchmark results, the index's runtime ratios against gcc -O1 and clang -O1",
-          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×"
-          and '<td class="num"><a href="p/coremark.html#bench-measured-coremark">1.00×</a></td>' in row)
+          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×" and cells[5] == cm_vs_clang_
+          and '<td class="num"><a href="p/coremark.html#bench-measured-coremark">1.00×</a></td>' in row
+          and f'<td class="num"><a href="p/coremark.html#bench-measured-coremark">{cm_vs_clang_}</a></td>' in row)
     # Settled ruling 12: with benchmark results the index keeps the summary
     # columns only (lean-cc -O1 against gcc -O1 and clang -O1), so the
     # programs table fits the 1165 px of the content column (measured in
@@ -4150,7 +4156,8 @@ try:
     check("collect: records --run-reps and a --programs file outside the repository (null), which the page names "
           "as not linked",
           uej_["run_reps"] == 2 and uej_["programs_file"] is None
-          and "2 timed runs follow" in uep_ and "a programs file outside this repository" in uep_
+          and "up to 2 timed runs follow" in uep_ and "timing stops at the first that does not" in uep_
+          and "the median of all 2" in uep_ and "a programs file outside this repository" in uep_
           and "programs.toml" not in rt_section_(uep_, "host-measured"))
     # The driver quotes the whole argument, spaces and all: still a refusal.
     sp_ = "-fprofile-generate=prof dir"

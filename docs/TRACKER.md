@@ -351,8 +351,9 @@ and the like); the compile and link commands and each compiler's version;
 the run's arguments, standard input file, other data files (`inputs`) and
 the variables it unsets; and what is timed: the whole process, from its
 launch to its exit (wall clock around Python's `subprocess.run`, its
-standard output and error read through pipes), as one checked run (the warm-up), then `run_reps`
-timed runs, each checked again, and their median (with `--run-reps 0`,
+standard output and error read through pipes), as one checked run (the warm-up), then up to `run_reps`
+timed runs, each checked again, and the median of all of them (timing stops at the first that
+fails, and then no time is shown; with `--run-reps 0`,
 that nothing was timed). Commands are shown as a shell would need them:
 each real argument quoted where it has to be, placeholders (`CC`,
 `LEVEL`, `UNIT`, `-IDIR` for each include directory, ...) as they are. A library with no

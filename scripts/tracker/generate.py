@@ -1139,9 +1139,10 @@ def host_measured_html(p, results, ctx):
                    "<code>subprocess.run</code>, with its standard output and error read through pipes). gcc -O1's first run, "
                    "which must exit 0, is the reference; every other build's first run must match its standard "
                    "output and exit status. Each first run is the warm-up, then "
-                   + (f"{esc(n)} timed runs" if isinstance(n, int) else "the timed runs")
-                   + f" follow if that run passed, each matching the first again; the time shown is their median, "
-                   f"on {where}.</li>")
+                   + (f"up to {esc(n)} timed runs" if isinstance(n, int) else "the timed runs")
+                   + " follow if that run passed, each matching the first again; timing stops at the first that "
+                   "does not, and then no time is shown. The time shown is the median of "
+                   + (f"all {esc(n)}" if isinstance(n, int) else "all of them") + f", on {where}.</li>")
     out.append("<li>Defined by the row <code>" + esc(p["name"]) + "</code> of " + programs_file_html(ctx)
                + (" and the workload table of " + source_html({"repo": "bench/run.py"}, ctx) if p.get("bench") else "")
                + "; collected and timed by " + source_html({"repo": "scripts/tracker/collect.py"}, ctx) + ".</li>")
@@ -1479,8 +1480,8 @@ def runtimes_html(results, repo, ctx):
                + " gives it (every unit with <code>-std=gnu17</code> at the level and the row's defines), run "
                "with the row's arguments and standard input, once to check its output and exit status against "
                "gcc <code>-O1</code>'s, then "
-               + (f"{esc(results.get('run_reps'))} times" if isinstance(results.get("run_reps"), int) else "a number of times")
-               + ", each checked again, by " + source_html({"repo": "scripts/tracker/collect.py"}, ctx) + ".</p>")
+               + (f"up to {esc(results.get('run_reps'))} times" if isinstance(results.get("run_reps"), int) else "a number of times")
+               + ", each checked again (timing stops at the first that fails, and no time is shown), by " + source_html({"repo": "scripts/tracker/collect.py"}, ctx) + ".</p>")
     out.append("<p><strong>Runtime</strong> (the benchmark protocol, " + source_html({"repo": "docs/BENCHMARKS.md"}, ctx)
                + "): from the results files of " + source_html({"repo": "bench/run.py"}, ctx)
                + ", each workload built with the sources, defines and libraries its table gives, run with its "
