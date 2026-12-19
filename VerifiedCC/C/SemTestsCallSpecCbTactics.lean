@@ -37,7 +37,8 @@ theorem erase_eq_exit {e : Event} {st ops} (h : e.erase = .exit st ops) : e = .e
 
 set_option hygiene false in
 /-- Inverts an equation `h : ev.erase = e'` the contract gives: `ev` is
-`e'` (at some stack top, for a call in), or `h` is impossible. -/
+`e'` (at some layout witnesses, the stack bottom and top, for a call in),
+or `h` is impossible. -/
 macro "erase_cases " h:ident : tactic => `(tactic| first
   | (obtain ⟨_, _, rfl⟩ := erase_eq_callIn $h)
   | (obtain rfl := erase_eq_asmRet $h)

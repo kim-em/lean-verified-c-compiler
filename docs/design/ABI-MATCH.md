@@ -141,7 +141,7 @@ holds the return address and the second is empty.
 
 ## 3. `Open.lean` after the change
 
-**Steps** (the machine, the guard and fault rules, and `Ops`/`EnvMem`/`Scribble` stay as they are):
+**Steps** (the machine, the guard and fault rules, and `Ops`/`EnvMem`/`Scribble` stay as they were at decision 50's switch; `Scribble` has since kept the live recorded allocations, `Open.FreeStack`, #645 PR C1):
 
 - `exec`: an instruction of ours (`pc` in our `.text`, `ourText I`, from the
   link's pieces). The label is `none` if the step makes no data access, and
@@ -535,7 +535,9 @@ Notes:
   psABI does, which only strengthens the theorem, provided our code keeps
   nothing there across a call. A function that may call out
   (`Frame.callsOut`: an indirect call, or a direct call of an
-  external-linkage symbol other than itself) has its outgoing argument
+  external-linkage symbol other than itself), or that makes a direct call
+  of more than six arguments of any function (since stack parameters,
+  D3), has its outgoing argument
   area, `Frame.outArea` = 128 bytes, at the bottom of its frame,
   `[rsp, rsp + 128)` during the body, below the edge buffer. Those bytes
   are emission's own (`Mx.Act.reserved`), so the simulation relation
@@ -543,8 +545,10 @@ Notes:
   `reserved_of_window`, `Pend.congr_window`; `SimEnv`'s
   `envBound_window`, `Pend.congrRW`). The compiler's bound follows: at
   most 6 INTEGER arguments in registers and 16 on the stack, 22 in all
-  (`Slice.maxCallArgs`, `Typed.callArity`; `Bounds` still bounds
-  declared parameters by 6).
+  (`Slice.maxCallArgs`, `Typed.callArity`; `Bounds` bounds the
+  parameters of definitions, used declarations and called function types
+  by the same 22 since D3, and a foreign callee's fixed parameters stay
+  at most 6, the link's arity gate, until C3).
 - Stack arguments are covered as soon as the classifier places one on the
   stack. More than 6 INTEGER or 8 SSE arguments stop being a boundary
   exclusion and become a compiler limit (`Bounds`) only. For that, PR C also
@@ -1226,7 +1230,8 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | C3 | After C2c: `Link.link`'s `noArity` and `Linked.wfErrors`' arity gates, the placement check's reading of `externs`, and the Theorem 1 fields that mirror them (`ForeignFor.arity`, `hasArity`), with their own statement diff. | yes | **yes** |
 | C2′ | The rest of the emitter's part: the emission-proof migration (`callOut`'s `ArgsAt` and `AlOk` from C2b's lemmas, with its address, alignment and `df` obligations as today's `extCall`'s; `AlOk` is checked on every call out from the switch on, Codex's fifth review of PR #230) and the Compose/Start migration. C2 and C2′ land together (Codex's ninth review of PR #230), as C2c in the coordinator's split. | no | no |
 | D | `printf` calls (§9). Depends on C only. Done (issue #687). | intake text | no |
-| D2 | Stack arguments for calls out (`call-stack-args`): §4's argument window (`Open.argWindow`, `Open.envBound`), the outgoing argument area at the frame's bottom, the stores of arguments 7 to 22, `Slice.maxCallArgs` = 22. A callee's fixed parameters stay at most 6 (`Bounds`, the link's arity gate, `ForeignFor.arity`); more than 6 fixed parameters, and definitions taking stack parameters (#724), are a later PR. | yes | no |
+| D2 | Stack arguments for calls out (`call-stack-args`): §4's argument window (`Open.argWindow`, `Open.envBound`), the outgoing argument area at the frame's bottom, the stores of arguments 7 to 22, `Slice.maxCallArgs` = 22. A callee's fixed parameters stay at most 6 (`Bounds`, the link's arity gate, `ForeignFor.arity`); more than 6 fixed parameters in the intake, definitions taking stack parameters and internal calls passing them (#724) are a later PR (D3); a foreign callee with more than 6 fixed parameters waits for the link's arity gate to be lifted (C3). | yes | no |
+| D3 | Stack parameters (`bounds-params`, issue #755): `Bounds.maxParams` = `Slice.maxCallArgs` = 22. A definition's prologue loads parameter `7 + j` (`0 ≤ j < 16`, so parameters 7 to 22) at its width from `[rsp + 8 + 8 j]` at entry (`Frame.stackParamMove`), and an internal call with more than six arguments passes the rest in the caller's outgoing area (`callsOut`). At a call in the event's stack arguments are `ArgsInAt`'s: a readable slot's value bytes, else `unread`, which the arguments of no definition fit, so such a call in is the environment's violation (`Mx.EnvWrong`). A foreign callee's fixed parameters stay at most 6 (the link's arity gate, `ForeignFor.arity`, C3). | yes (the bound) | no |
 | E | Volatile table out of the spec into `Backend.X64.Obj` and checked by `ImageCheck` (§7). Depends on C. | yes (removal) | no |
 | F | Abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. TRUST.md documents the reads projected out of the environment's operations and the consumption restriction. Depends on C, which switches `Open.lts` to the machine events whose pending `Ctl.ext` frames F's projection reads (Codex's eighth review of PR #230), and on coordination with c17-profile for the Mem field. | yes | no |
 

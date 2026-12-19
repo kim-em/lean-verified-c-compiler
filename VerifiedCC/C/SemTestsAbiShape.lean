@@ -368,4 +368,22 @@ theorem contractOK_asm_hist_witness (L : Linked) (E : EnvSpec) (V : SharedView) 
       ContractOK L E log V (.asm info ins [.callIn 0x40 [] [] lo' top'] rs ds k a :: rest) ev := by
   simp [ContractOK, Event.eraseLog]
 
+/-- ... and the history the contract sees is the erased one, with the
+callback's witnesses zeroed: for a pending call ... -/
+theorem contractOK_hist_erased (L : Linked) (E : EnvSpec) (V : SharedView) (f : String) (args : List AbiVal)
+    (rt : QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (rest : List Frame) (ev : Event)
+    (lo top : Nat) :
+    ContractOK L E log V (.pending f args [.callIn 0x40 [] [] lo top] rt e c k a :: rest) ev ↔
+      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args [.callIn 0x40 [] [] 0 0] V ev.erase := by
+  simp [ContractOK, Event.eraseLog, Event.erase]
+
+/-- ... and for an `asm` block. -/
+theorem contractOK_asm_hist_erased (L : Linked) (E : EnvSpec) (V : SharedView) (info : AsmInfo)
+    (ins : List (Option AbiVal)) (rs : List AsmRegion) (ds : List (Ptr × QualType)) (k : Cont) (a : Act)
+    (rest : List Frame) (ev : Event) (lo top : Nat) :
+    ContractOK L E log V (.asm info ins [.callIn 0x40 [] [] lo top] rs ds k a :: rest) ev ↔
+      (E.asm info).allowed (Event.eraseLog log) ins [.callIn 0x40 [] [] 0 0] ev.erase ∧
+        asmRespOK (asmMemory info) ev := by
+  simp [ContractOK, Event.eraseLog, Event.erase]
+
 end VerifiedCC.C.SemTestsAbiShape

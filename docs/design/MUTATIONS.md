@@ -1958,6 +1958,8 @@ field says.
 | `bounds1-init` | Frontend/Bounds | checkGlobal: initialiser length not bounded | IntakeTests `bounds_init_rejected` | not measured |
 | `bounds1-kept` | Frontend/Bounds | checkGlobal: unused declarations bounded | IntakeTests `bounds_unused_decl_accepted` | not measured |
 | `bounds1-used-decl` | Frontend/Bounds | check: a used declaration never called is not bounded | IntakeTests `bounds_used_decl_rejected` | not measured |
+| `bounds-params-up` | Frontend/Bounds | maxParams: `Slice.maxCallArgs + 1` (23 parameters accepted) | IntakeTests `bounds_used_decl_rejected` | not measured |
+| `bounds-params-down` | Frontend/Bounds | maxParams: `Slice.maxCallArgs - 1` (22 parameters refused) | IntakeTests `bounds_used_decl22_accepted` | not measured |
 | `s1-nolink-bodyless` | Frontend/Slice | checkStaticDecl: only internal linkage, not no linkage (C17 6.2.2) | IntakeTests `nolink_bodyless_rejected` | not measured |
 
 ## PR 21, round 2: idling during an external call is unconditional
@@ -7508,7 +7510,7 @@ each killed by the named test.
 | `decls-extern` | Target/X64/Open | declsFit: a used foreign function may lie in foreign data | Target/OpenTests `decls_extern_not_text` | not measured |
 | `decls-ext` | Target/X64/Open | declsFit: only the externals, not the interface's foreign functions, must lie in foreign code | Target/OpenTests `decls_ext_not_text` | not measured |
 | `ifaceof-objaligns` | Target/X64/Open | Open.ifaceOf: no incomplete declaration's alignment is listed (objAligns := []) | Target/OpenTests `iface_incomplete_align` | not measured |
-| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (the free stack, where a call in's return slot may lie, grows by 8 bytes into the caller's stack, and the writable upper endpoint of the free stack and argument window, `envBound`, advances by up to 8 bytes) | Target/OpenTests `exit_bound` | not measured |
+| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (the geometric window where a call in's return slot may lie grows by 8 bytes into the caller's stack, and the writable upper endpoint of the free stack and argument window, `envBound`, advances by up to 8 bytes) | Target/OpenTests `exit_bound` | not measured |
 | `r6-extcall-no-slot` | Target/X64/Open | Open.Step.callOut: 8 bytes more than the return slot are required above rsp (rsp + 16 ≤ top), so a valid call out with rsp = top - 8, its slot mapped, is refused | Compile/OpenLoadedTests `tc_call_out` | not measured |
 | `r7-cc-iface-ext` | Target/X64/Open | Open.ifaceOf: the units' interface lists no foreign function | Target/OpenTests `iface_two_units` | not measured |
 | `m4-trap-open-step` | Target/X64/Open | Open.Step.trap: the invalid-opcode exception is the permitted fault | Target/OpenTests `ud2_traps` | not measured |

@@ -587,7 +587,8 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
 that passes the intake check (`Intake`: the first slice, `Typed` and
 `Scoped`) and the first slice's implementation limits, `Bounds` (at
-most six parameters per function type; objects and initialisers below
+most 22 parameters per defined function, used declaration and called
+function type; objects and initialisers below
 `2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol, other than a string
 literal's `.str.N` an initialiser takes the address of, an ASCII
 identifier, not reserved, C17 7.1.3, or a block-scope static object's

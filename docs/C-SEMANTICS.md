@@ -256,8 +256,13 @@ this implementation, not of C:
   checked.
 * `Frontend.Bounds` (`VerifiedCCSpec/Frontend/Bounds.lean`): no function
   the unit defines, or declares and uses, and no call's function type,
-  has more than six parameters (all in registers, until the ABI slice;
-  a direct call of a variadic function, which may pass more than its
+  has more than 22 parameters (`Bounds.maxParams`, `Slice.maxCallArgs`:
+  six in registers and the rest in eightbytes on the stack, psABI
+  §3.2.3; a limit of the verified subset, below C17 5.2.4.1p1's minima
+  for its one program, 127 parameters in one function definition and
+  127 arguments in one call; a foreign function with
+  more than six fixed parameters is still refused by the link's arity
+  check, docs/design/ABI-MATCH.md; a direct call of a variadic function, which may pass more than its
   type's parameters, is bounded to 22 arguments in all, six in registers
   and 16 on the stack, by the slice check, `Slice.checkVaArgs`, and
   `Typed.callArity`), and no object the unit defines, or
@@ -8015,8 +8020,10 @@ environment has control (`State.wait`), it may:
   address `fa`, with the stack's low end `lo` and the stack top `top`
   (the caller's `%rsp`). These are layout witnesses of the
   environment's choice that no contract sees (`Event.erase`;
-  docs/TRUST.md, *The layout witness*). The function called is, as the
-  ABI does: an exported function (external
+  docs/TRUST.md, *The layout witness*). The ABI relation matches the
+  machine call by address (`Abi.AbiMatch`); which functions the
+  environment may call is the source's check (`CallInTarget`, a call in
+  elsewhere being the environment's violation): an exported function (external
   linkage), or one whose address has escaped, at the top level or as a
   callback during an external call or an `asm` block, from a block only
   if `asmMemory` holds (`asmRespOK`, *Inline assembly*). The target is

@@ -1042,7 +1042,9 @@ linked-image check's foreign functions count their arguments per class
 `LinkError.arity` bounds by six; SSE, `sse`, at most eight; and the
 result's class, `sseRet`; `--foreign=NAME:N[+M][:sse|:int]`). Emission's
 caps are about INTEGER-only units today: `unitChecks` counts a defined
-function's or used declaration's parameters against six, and
+function's or used declaration's parameters against 22 (`Emit.maxArgs`,
+since stack parameters, #755; a foreign callee's fixed parameters stay
+at most six, `LinkError.arity`), and
 `Emit.callArgsOk` a call's arguments against 22 (`Emit.maxArgs`: six in
 registers, sixteen in the outgoing stack area, since call-stack-args),
 until the compiler passes floating values and both count per bank
@@ -1096,10 +1098,11 @@ theorems compare the traces (`Sem.RefinesBy`).
   `rsp` the call's plus 8, `rbx, rbp, r12–r15` preserved, the direction
   flag clear, every other register, every `%xmm` one included, any
   value), with the memory of `EnvMem` below up to `envBound` (the free
-  stack and the call's argument window), and the event `extRet d'
+  stack and the call's argument window, outside the live recorded
+  allocations, `FreeStack`), and the event `extRet d'
   ops`, the machine data at the return.
 - **callIn, by address.** At any address `pc` of our code: memory as
-  `EnvMem` up to `envBound ctl` (the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`)); an `rsp` of the environment's choice
+  `EnvMem` up to `envBound ctl` (the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`), outside the live recorded allocations, `FreeStack`); an `rsp` of the environment's choice
   with `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤ bound
   ctl` (the end of the pending call's return slot, or `top`: the
   callback's return slot is never in the window); the return slot holding an address `ra` **in foreign code that
@@ -1130,12 +1133,13 @@ theorems compare the traces (`Sem.RefinesBy`).
   made.
 - **exit, abort.** While it has control, the environment may end the
   process, after its operations `ops` (as `EnvMem` up to `envBound ctl`,
-  the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`): the output of flushing the streams, the reads of the
+  the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`), outside the live recorded allocations: the output of flushing the streams, the reads of the
   buffers it flushes): `wait` steps by `exit status ops` or `abort ops`
   to `halted`.
 - **envStep.** While an external call is pending, the environment may
   make operations `ops` (as `EnvMem` up to the call's `envBound`, the
-  free stack and its argument window, as for `extRet`) and keep control: the event is
+  free stack and its argument window outside the live recorded
+  allocations, as for `extRet`) and keep control: the event is
   `envStep ops`, the state stays `wait` with the same pending frame, its
   memory `EnvMem`'s final one (after the operations and the unlisted
   changes after them) (as `C.Step.envStep`: a library
@@ -1490,11 +1494,17 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   result of class SSE (`Emit.callArgsOk`, `unitChecks`) until floats
   S2b2b passes them in `%xmm0`-`%xmm7` (docs/design/FLOATS.md).
 - The compiler's functions and the declarations a unit uses have at
-  most six INTEGER parameters, all in registers (`Bounds`); only a call of a variadic
-  function passes more, up to 22 (`Slice.maxCallArgs`), the seventh and later
-  in the caller's outgoing argument area at the bottom of its frame
-  (`Frame.outArea`, which the environment may change during the call,
-  `Open.argWindow`); `AbiMatch` covers stack arguments, but no aggregate
+  most 22 INTEGER parameters (`Bounds`, since stack parameters, #755),
+  and a call passes up to 22 arguments (`Slice.maxCallArgs`), the seventh
+  and later in the caller's outgoing argument area at the bottom of its
+  frame (`Frame.outArea`, 128 bytes, which a function allocates when it
+  may call out or makes any call passing more than six arguments,
+  `Frame.callsOut`), where a function of the units reads them at its
+  entry; a foreign callee's fixed parameters stay at most six (the link's
+  arity gate, `LinkError.arity`, until abi-match PR C3). Only during a
+  pending call out may the environment change that area
+  (`Open.argWindow`); an internal call creates no pending call and no
+  such permission. `AbiMatch` covers stack arguments, but no aggregate
   arguments or results.
 - Linked programs: the model has no GOT, TLS, common symbols, undefined
   weak references, and no PLT or RELRO as
