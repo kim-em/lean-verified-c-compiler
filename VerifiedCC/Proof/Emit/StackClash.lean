@@ -496,7 +496,7 @@ theorem compileObj_stackProbed {o : Opts} {p : LeanCFrontend.Ast.Program} {obj :
   | error e => rw [hc] at h; cases h
   | ok ob =>
     rw [hc] at h; cases h
-    obtain ⟨_, -, -, -, -, -, -, he⟩ := compileUnit_ok.mp hc
-    exact emit_stackProbed place_regsOk he
+    obtain ⟨_, -, -, -, -, -, -, obj₀, he, rfl⟩ := compileUnit_ok.mp hc
+    exact emit_stackProbed place_regsOk he (obj := obj₀)
 
 end VerifiedCC.Proof.Emit.StackClash
