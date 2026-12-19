@@ -36,19 +36,26 @@ pass() { echo "PASS difftest: $1"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted log would be lost.
 fail() { fails=$((fails+1)); printf 'FAIL difftest: %s\n' "${1//$'\n'/ }"; }
-# log_reasons LOG [DROP]: a failed step's log for its FAIL line: every
-# non-empty line, in order, joined by " | ", but those matching the
-# extended regular expression DROP; past 1400 characters it is cut, and
-# says so and where the whole log is (the daily run keys a failure by
-# its first 1500: scripts/daily_main.py). No line is chosen or dropped
-# by guessing what it means, so no reason is lost or moved to another.
-# A log that is missing, not a regular file or unreadable says so.
+# log_reasons LOG [DROP] [SHOWN]: a failed step's log for its FAIL line:
+# every non-empty line, in order, joined by " | ", but those matching the
+# extended regular expression DROP; past 1400 bytes it is cut at a whole
+# UTF-8 character, and says so and where the whole log is (SHOWN, the
+# log's name for a reader, default LOG). Bytes that are not UTF-8 are
+# left out, so that the line stays text for tests/run.sh's grep. No
+# line is chosen or dropped by guessing what it means, so no reason is
+# lost or moved to another. A log that is missing, not a regular file or
+# cannot be read says so.
 log_reasons() {
-  local f=$1 drop=${2:-'^$'} t
-  if [ ! -f "$f" ] || [ ! -r "$f" ]; then echo "the log $f is missing or cannot be read"; return; fi
-  t=$(grep -vE "$drop" "$f" | grep -v '^[[:space:]]*$' | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
-  if [ "${#t}" -gt 1400 ]; then t="${t:0:1400} ... (cut; the whole log: $f)"; fi
-  printf '%s\n' "${t:-the log $f has no line to report}"
+  local f=$1 drop=${2:-'^$'} shown=${3:-$1} c t
+  if [ ! -f "$f" ] || [ ! -r "$f" ] || ! c=$(cat -- "$f" 2>/dev/null); then
+    echo "the log $shown is missing or cannot be read"; return
+  fi
+  t=$(printf '%s\n' "$c" | grep -vE "$drop" | grep -v '^[[:space:]]*$' | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
+  if [ "$(printf '%s' "$t" | wc -c)" -gt 1400 ]; then
+    t="$(printf '%s' "$t" | head -c 1400 | iconv -f UTF-8 -t UTF-8 -c) ... (cut; the whole log: $shown)"
+  fi
+  t=$(printf '%s' "$t" | iconv -f UTF-8 -t UTF-8 -c)
+  printf '%s\n' "${t:-the log $shown has no line to report}"
 }
 # The informational line every corpus run prints for each exclusion of
 # tests/MANIFEST, which used to fill the FAIL line, is the one dropped.

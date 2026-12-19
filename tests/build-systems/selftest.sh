@@ -390,23 +390,32 @@ level_is "two compiles of one source at different levels have no level" "$I" a.c
 
 # --- A failed step's log for its FAIL line (log_reasons).
 newdir logr
+one() { printf '%s' "${1//$'\n'/\\n}"; }
 printf '%s\n' "Start 1: test-mini" "1/1 Test #1: test-mini ........***Failed    0.01 sec" "" "0% tests passed, 1 tests failed out of 1" \
   "The following tests FAILED:" "	  1 - test-mini (Failed)" "Errors while running CTest" > "$D/ct.log"
 g=$(log_reasons "$D/ct.log")
 [ "$g" = "Start 1: test-mini | 1/1 Test #1: test-mini ........***Failed    0.01 sec | 0% tests passed, 1 tests failed out of 1 | The following tests FAILED: | 	  1 - test-mini (Failed) | Errors while running CTest" ] \
-  && ok "log_reasons: every non-empty line, in order, on one line" || bad "log_reasons: got: $g"
+  && ok "log_reasons: every non-empty line, in order, on one line" || bad "log_reasons: got: $(one "$g")"
 printf '%s\n' "difftest: corpus: excluded by tests/MANIFEST: x.c: no licence" "FAILED: configure" "# build details" "Error: missing toolchain" > "$D/c.log"
 g=$(log_reasons "$D/c.log" '^difftest: corpus: excluded by tests/MANIFEST: ')
 [ "$g" = "FAILED: configure | # build details | Error: missing toolchain" ] \
-  && ok "log_reasons: only the lines DROP matches are left out" || bad "log_reasons: drop: got: $g"
-{ for i in $(seq 1 100); do echo "line $i of a long log, padded to some length"; done; } > "$D/long.log"
-g=$(log_reasons "$D/long.log")
-[[ $g == "line 1 of"* && $g == *" ... (cut; the whole log: $D/long.log)" && ${#g} -lt 1500 ]] \
-  && ok "log_reasons: a long log is cut, and says so and where it is" || bad "log_reasons: long: ${g:0:100}"
+  && ok "log_reasons: only the lines DROP matches are left out" || bad "log_reasons: drop: got: $(one "$g")"
+x=$(printf 'x%.0s' $(seq 1 1400))
+printf '%s\n' "$x" > "$D/l1400.log"; printf '%s\n' "${x}y" > "$D/l1401.log"
+g=$(log_reasons "$D/l1400.log"); [ "$g" = "$x" ] && ok "log_reasons: a log of exactly 1400 bytes is not cut" || bad "log_reasons: 1400: ${#g} bytes"
+g=$(log_reasons "$D/l1401.log" '' shown.log); [ "$g" = "$x ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: a longer one is cut at 1400, and says so and where the whole log is" || bad "log_reasons: 1401: ${g: -60}"
+printf '%s\n' "${x:0:1399}éx" > "$D/utf.log"
+g=$(log_reasons "$D/utf.log" '' shown.log); [ "$g" = "${x:0:1399} ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: the cut does not split a UTF-8 character" || bad "log_reasons: utf8: ${g: -60}"
+: > "$D/empty.log"; g=$(log_reasons "$D/empty.log"); [ "$g" = "the log $D/empty.log has no line to report" ] \
+  && ok "log_reasons: an empty log says so" || bad "log_reasons: empty: $(one "$g")"
+g=$(log_reasons "$D/c.log" '.'); [ "$g" = "the log $D/c.log has no line to report" ] \
+  && ok "log_reasons: a log whose every line DROP matches says so" || bad "log_reasons: all dropped: $(one "$g")"
 g=$(log_reasons "$D/none.log"); [ "$g" = "the log $D/none.log is missing or cannot be read" ] \
-  && ok "log_reasons: a missing log says so" || bad "log_reasons: missing: $g"
+  && ok "log_reasons: a missing log says so" || bad "log_reasons: missing: $(one "$g")"
 g=$(log_reasons "$D"); [ "$g" = "the log $D is missing or cannot be read" ] \
-  && ok "log_reasons: a directory is not read as an empty log" || bad "log_reasons: directory: $g"
+  && ok "log_reasons: a directory is not read as an empty log" || bad "log_reasons: directory: $(one "$g")"
 
 # --- A pinned file changed by the build.
 # The fixture is a new regular file (cat, never a copy of a link), so the
