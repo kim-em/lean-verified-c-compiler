@@ -1030,7 +1030,7 @@ theorem lc_callIn_by_address :
 
 /-- A unit declaring `void h(void)`. -/
 def unitDeclH : Lc.Unit :=
-  { target := "x86_64-linux", syms := [⟨"h", false⟩], globals := [], decls := [⟨⟨"h", false⟩, { params := [], ret := none }⟩], funcs := [] }
+  { target := "x86_64-linux", syms := [⟨"h", false⟩], globals := [], decls := [⟨⟨"h", false⟩, { params := [], ret := none }, false⟩], funcs := [] }
 
 /-- **An external call agrees with the declarations** (`ExtSigOK`, lane
 E6): a call of `h` with another signature than its declaration's is no
@@ -1055,9 +1055,10 @@ theorem lc_trap {us : List Lc.Unit} {E : EnvSpec} {lg : List Event} {k : Cont} {
   ⟨⟨.trap, by simp⟩, trivial, fun h => h⟩
 
 /-- A marked load (`LoadKind.fnPtr`) at the IR type `ptr` reads C's chunk
-of a pointer to a function (`Chunk.fnPtr`), whose bytes that are no whole
-pointer designate the function exposed at the address they spell; an
-unmarked one reads the chunk of its IR type. -/
+of a pointer to a function (`Chunk.fnPtr`), so it decodes as C does,
+the fallbacks included (`Mem.Decode.fnInts`: the function exposed at the
+address the bytes spell if there is one, else the bare address;
+`Mem.Decode.fnIndet`); an unmarked one reads the chunk of its IR type. -/
 theorem lc_load_fnPtr (m : Mem) : LoadAt .fnPtr m (Cfg.chunkOf .ptr) = Mem.Load m .fnPtr ∧
     LoadAt .plain m (Cfg.chunkOf .ptr) = Mem.Load m .ptr := ⟨rfl, rfl⟩
 

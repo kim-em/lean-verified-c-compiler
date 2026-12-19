@@ -523,7 +523,7 @@ theorem U_ok : U.check = true := by
 
 /-- A unit declaring `int h(int)`. -/
 def UH : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, { params := [.cint], ret := some .cint }⟩], funcs := [] }
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, { params := [.cint], ret := some .cint }, false⟩], funcs := [] }
 
 /-- Through a pointer of `h`'s type the call fits, with the result taken
 or discarded; through `long (*)(long)` it does not, so `callIndWrong`
@@ -536,6 +536,37 @@ theorem declFits_cases :
     declFits [UH] "h" [⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false ∧
     declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b64, r 1)) = false ∧
     declFits [UH] "g" [⟨.b64, true, r 0⟩] none = true := by
+  decide
+
+/-- A unit declaring `int h(int, ...)` (issue #687). -/
+def UHV : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, { params := [.cint], ret := some .cint }, true⟩], funcs := [] }
+
+/-- Against a variadic declaration a call fits when its arguments start
+with the declared parameters' widths and its result has the result's
+width; a call missing the fixed argument, with a wrong fixed width or a
+wrong result width does not; and every unit's declaration is checked
+(`UH`, the non-variadic `int h(int)`, refuses the two-argument call). -/
+theorem declFits_variadic :
+    declFits [UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = true ∧
+    declFits [UHV] "h" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
+    declFits [UHV] "h" [] (some (.b32, r 1)) = false ∧
+    declFits [UHV] "h" [⟨.b64, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false ∧
+    declFits [UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b64, r 1)) = false ∧
+    declFits [UHV, UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = true ∧
+    declFits [UHV, UH] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false := by
+  decide
+
+/-- A unit declaring `int h2(int, long, ...)`: both fixed widths are
+checked, the second too. -/
+def UHV2 : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h2" }, { params := [.cint, .int .b64 true], ret := some .cint }, true⟩],
+    funcs := [] }
+
+theorem declFits_variadic_two :
+    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
+    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩, ⟨.b32, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false ∧
+    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false := by
   decide
 
 /-! ### `trap` (milestone 4, `__builtin_trap()`) -/

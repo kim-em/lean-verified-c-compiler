@@ -34,8 +34,8 @@ the rules this file tests, all of them `Cfg`'s own:
   `ToAbiRet.missingFlt`: the bits, a NaN's payload kept, of class SSE),
   `flt_ofAbi_class_width` (`OfAbi`: class and width checked);
 * pointers to functions at the ABI boundary: `fnPtr_ofAbi` (`OfAbi.fnPtr`:
-  a marked pointer is the function exposed at the address, the memory
-  unchanged).
+  a marked pointer is the function exposed at the address if there is
+  one, else the bare address, the memory unchanged).
 -/
 
 namespace VerifiedCC.IR.Cfg.SemTests
@@ -224,7 +224,7 @@ theorem retOut_local_exposed (E : EnvSpec) :
 /-- A unit defining `g` and declaring the external `h`. -/
 def gFn : Func := { name := ⟨"g", false⟩, sig := voidSig, slots := [], params := [], entry := 0, blocks := [(0, blkRet none)] }
 
-def unitG : Unit := { target := "x86_64-linux", syms := [⟨"h", false⟩, ⟨"g", false⟩], globals := [], decls := [⟨⟨"h", false⟩, voidSig⟩], funcs := [gFn] }
+def unitG : Unit := { target := "x86_64-linux", syms := [⟨"h", false⟩, ⟨"g", false⟩], globals := [], decls := [⟨⟨"h", false⟩, voidSig, false⟩], funcs := [gFn] }
 
 /-- The memory with `h` (block 0, the environment's) and `g` (block 1,
 unit 0's), as in the startup state. -/
@@ -354,8 +354,9 @@ theorem flt_ofAbi_class_width (m m' : Mem) (v : Val) (b : BitVec 32) :
 /-! ### Pointers to functions -/
 
 /-- A pointer to a function read from the ABI (marked: `Sig.fnParams`,
-`Sig.fnRet`) is the function exposed at the address
-(`Mem.IntToFunPtr`, as `C.OfAbi.funPtr` reads it), and the read leaves
+`Sig.fnRet`) is the function exposed at the address if there is one,
+else the bare address (`Mem.IntToFunPtr`, as `C.OfAbi.funPtr` reads
+it), and the read leaves
 the memory unchanged; an unmarked pointer is read as by an
 integer-to-pointer conversion (`OfAbi.ptr`, `Mem.IntToPtr`). -/
 theorem fnPtr_ofAbi (m : Mem) (a : BitVec 64) (p : C.Ptr) (h : m.IntToFunPtr a p) :

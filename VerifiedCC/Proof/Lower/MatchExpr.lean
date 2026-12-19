@@ -495,11 +495,11 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   -- Calls: the callee, then the arguments, left to right.
   | callVoid {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
-      sigOf? X.T fty fl = some sig → sig.ret = none → ArgsTy fl args.toList vs →
+      sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = none → ArgsTy fl args.toList vs →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
   | callVal {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig t} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
-      sigOf? X.T fty fl = some sig → sig.ret = some t → ArgsTy fl args.toList vs →
+      sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = some t → ArgsTy fl args.toList vs →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
 

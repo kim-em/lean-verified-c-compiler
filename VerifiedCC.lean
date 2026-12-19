@@ -80,6 +80,7 @@ import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
 import VerifiedCC.Target.PieTransfer
+import VerifiedCC.Target.LibLink
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.ImageTests
 import VerifiedCC.Target.ElfTests
@@ -468,3 +469,4 @@ import VerifiedCC.Proof.Destruct.Names
 import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsEvalOrderSteps
+import VerifiedCC.Frontend.CallTypeFacts

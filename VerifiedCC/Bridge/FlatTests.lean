@@ -184,7 +184,7 @@ def hFun : Func where
 def unit1 : Cfg.Unit where
   target := "x86_64-linux-gnu"
   globals := []
-  decls := [⟨⟨"e", false⟩, eSig⟩]
+  decls := [⟨⟨"e", false⟩, eSig, false⟩]
   funcs := [fFun, gFun, hFun]
 
 def frame16 : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 12 else none }
@@ -288,7 +288,7 @@ def cFun : Func where
 def unitC : Cfg.Unit where
   target := "x86_64-linux-gnu"
   globals := []
-  decls := [⟨⟨"e2", false⟩, e2Sig⟩]
+  decls := [⟨⟨"e2", false⟩, e2Sig, false⟩]
   funcs := [cFun]
 
 def FLC : FlatLayout where

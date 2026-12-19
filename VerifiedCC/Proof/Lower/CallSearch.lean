@@ -172,7 +172,8 @@ theorem argList_abi {fl : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : List 
   | true => exact argList_abi_true h hv
 
 theorem call_argList {fl : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
-    (h : SrcTAt Y fl (.mk (.call fn args fty gen) ty c l)) : Typed.argList Y args.toList fty.params fl = true := by
+    (h : SrcTAt Y fl (.mk (.call fn args fty gen) ty c l)) :
+    Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl = true := by
   cases fl with
   | false =>
     rcases h with h | h | h

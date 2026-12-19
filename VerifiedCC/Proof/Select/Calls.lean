@@ -168,9 +168,10 @@ theorem abi_width (v : FVal) :
   cases t <;> rfl
 
 /-- **The selected external call fits the declarations** (`Mx.declFits`)
-when the flat call's signature is every declaration's (`Lc.ExtSigOK`):
-the arguments have the signature's parameter types, and a destination
-its result type. -/
+when the flat call's signature agrees with every declaration
+(`Lc.ExtSigOK`: it is the declaration's, or, for a variadic one, starts
+with its parameters and has its result): the arguments have the
+signature's parameter types, and a destination its result type. -/
 theorem declFits_select {name : String} {sig : Sig} {rs : List Mx.Arg} {vs : List FVal} {ρs : Regs}
     {dst : Option ATemp} (hx : Lc.ExtSigOK (gs.map (·.decls)) name sig)
     (hab : abiArgs ρs rs = vs.map Cfg.FVal.abi) (htypes : vs.map (·.1) = sig.params) :
@@ -187,9 +188,21 @@ theorem declFits_select {name : String} {sig : Sig} {rs : List Mx.Arg} {vs : Lis
   by_cases hn : d.name = { name := name, internal := false }
   · right
     have hsig := hx _ (List.mem_map_of_mem hg) d (by simpa [selectWith] using hd) hn
-    subst hsig
-    refine ⟨by rw [hw, List.map_congr_left fun t _ => mxWidth_n t], ?_⟩
-    simp [selDst, Option.map_map, Function.comp_def]
+    have hmx : sig.params.map Sty.width = sig.params.map (fun t => (Mx.width t).n) :=
+      List.map_congr_left fun t _ => (mxWidth_n t).symm
+    unfold Lc.DeclSigOK at hsig
+    have hret : d.sig.ret = sig.ret := by
+      split at hsig
+      · exact hsig.2.1
+      · rw [hsig]
+    refine ⟨?_, ?_⟩
+    · split at hsig
+      · rename_i hv
+        simp only [hv, ite_true, hw, hmx]
+        exact List.isPrefixOf_iff_prefix.2 (hsig.1.map _)
+      · rename_i hv
+        simp only [hv, Bool.false_eq_true, ite_false, beq_iff_eq, hw, hmx, hsig]
+    · simp [selDst, Option.map_map, Function.comp_def, hret]
   · exact .inl hn
 
 theorem call_types (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {u : Nat} {fn : Cfg.Func} {sig : Sig}

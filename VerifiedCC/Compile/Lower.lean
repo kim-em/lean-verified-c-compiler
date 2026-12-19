@@ -8,6 +8,7 @@ import VerifiedCC.Compile.Overflow
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Frontend.CallTypeFacts
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Expr.Sem
@@ -748,7 +749,9 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
         pure (Callee.direct (← symRef X f))
       | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
     let vs ← rvalueArgs X args fl
-    let sig ← sigOf X.T fty fl
+    -- A variadic call passes its trailing arguments at their own types
+    -- (`Slice.callType`).
+    let sig ← sigOf X.T (Frontend.Slice.callType fty args) fl
     match sig.ret with
     | none =>
       emitI (.call none callee sig vs)
@@ -1316,7 +1319,8 @@ def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileErr
   -- left out too.
   let decls := P.functions.toList.filterMap fun f =>
     if f.body.isNone && (C.usedSyms P).contains f.symbol then
-      (sigOf? T f.type floats).map fun sig => ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl)
+      (sigOf? T f.type floats).map fun sig =>
+        ({ name := refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl)
     else none
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
     | some b => some <$> func T P f b floats

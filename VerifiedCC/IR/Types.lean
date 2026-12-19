@@ -124,15 +124,16 @@ pointer), not as a pointer to an object or to `void` (`C.OfAbi.ptr`,
 `Mem.IntToPtr`); see `AbiTy`.
 
 Signatures are compared literally (`Lc.ExtSigOK`, the internal calls'
-checks), so two signatures that differ only in marks that mean nothing
+checks; for a variadic declaration, its parameters and their marks as a
+prefix of the call's, `Lc.DeclSigOK`), so two signatures that differ only in marks that mean nothing
 (a `false` past the end of `fnParams`, a mark on a type other than
 `ptr`, `fnRet` with no pointer result) are different signatures, and a
 call between them is undefined in the IR. The IR is stricter there than
 C, never laxer. Lowering emits one canonical form (`Lower.sigOf?`): a
 mark for every parameter, `true` exactly at the pointers to functions,
-and `fnRet` exactly for such a result. Compatible C types get equal
-marks (`Proof.Common.map_isFnPtr_compatIn`), so the calls it emits
-match. -/
+and `fnRet` exactly for such a result. Compatible prototyped C types
+get equal marks (`Proof.Common.map_isFnPtr_compatIn`), so the calls it
+emits through them match. -/
 structure Sig where
   params : List Sty
   ret : Option Sty

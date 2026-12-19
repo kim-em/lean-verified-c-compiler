@@ -241,8 +241,11 @@ this implementation, not of C:
   nothing. Unused declarations are not symbols of the unit and are not
   checked.
 * `Frontend.Bounds` (`VerifiedCCSpec/Frontend/Bounds.lean`): no function
-  the unit defines, or declares and uses, and no call, has more than six parameters (all in
-  registers, until the ABI slice), and no object the unit defines, or
+  the unit defines, or declares and uses, and no call's function type,
+  has more than six parameters (all in registers, until the ABI slice;
+  a direct call of a variadic function, which may pass more than its
+  type's parameters, is bounded to six arguments in all by the slice
+  check, `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space
@@ -256,8 +259,10 @@ TODO (later slices): copies, arguments and results of structures and
 unions, bit-field accesses (the semantics has them, *Bit-fields*, but
 for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
-point*; the intake refuses it), variadic functions in the intake (the
-semantics has their rules: *Variadic functions*), volatile objects in the intake
+point*; the intake refuses it), variadic definitions in the intake (the
+semantics has their rules: *Variadic functions*; direct calls of
+variadic functions are in the slice, with at most six integer or
+pointer arguments in all, `slice.call`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
 those with a floating computation type have none yet), string literals as
@@ -421,11 +426,10 @@ rule*), apart from the character read below:
   struct-union-uninit.c, `comp_init`). Lifting it needs a whole-object versus
   member read distinction in `Mem.LoadChar` (docs/design/CHOICE-ORACLE.md,
   section 10). The test is static and over-approximates: an assignment
-  anywhere in the function, even after the read, or an initialiser a
+  the body keeps, anywhere in the function, even after the read, or an initialiser a
   jump skips (6.8p3), takes the object out of the case, the more defined
   side. What the frontend folds away or discards before the body is
-  built is not seen, whatever the construct (`c17-140` covers every such
-  use); examples reproduced are the operand of `sizeof`
+  built the walk does not see; examples reproduced are the operand of `sizeof`
   (`(void)sizeof &c`, and `sizeof` in an integer constant expression
   such as an array bound), of `__alignof__`, `__typeof__` and
   `__builtin_constant_p` (an enumerator's included); an array bound in a
@@ -444,26 +448,29 @@ rule*), apart from the character read below:
   initialiser's expression (`int a[1] = { [0] = (&c != 0), [0] = 1 };`,
   and a union's `{ .x = (&c != 0), .y = 1 }`, 6.7.9p19); a `_Generic`
   selection's controlling expression and unselected associations; and
-  `_Alignas(0)` (which the frontend records as no alignment). An object whose only
-  address use or alignment the frontend erases is taken as `register`-like
-  (`SemTestsIndet.frontend_regLike_erased`,
-  `frontend_regLike_erased2`), so a use of
-  its indeterminate character value goes `wrong` where C17 gives it an
-  unspecified value. <a id="c17-140"></a>*Less defined than C17
-  (6.3.2.1p2, 6.5.3.2p1, 6.7.5p2): blocking* a frontend change that
-  keeps, for each local, whether the source takes its address or gives
-  it an alignment specifier anywhere, every erased use included, the listed forms among them
-  (lean-c-frontend#285, merged 92db4912; in the pin, `LocalVar.notRegisterable` not yet used). Some examples never reach the slice: the
-  driver refuses a variably modified bound (`int g(int x[(&c, 1)]);`,
-  `_Alignas(int (*)[(&c, 1)])`, `profile.vla`) and the atomic builtins
-  (`profile.atomics`), and the tests elaborate them with permissive
-  frontend options. For an input the driver elaborates, no check over the
-  elaborated program alone can keep the programs out: it has no
-  trace of an unselected `_Generic` association, of `_Alignas(0)`, of a
-  folded operand, of an overridden initialiser or of a discarded bound or
-  argument (a check over the syntax tree, which the driver still holds
-  after elaboration and already checks, Driver/Frontend.lean, could see
-  them). Of a byte whose current
+  `_Alignas(0)` (which the frontend records as no alignment). For those
+  the frontend's own record decides: it marks a local
+  `LocalVar.notRegisterable` when the source takes its address (`&`, or
+  an array's decay) anywhere in its scope, evaluated or not, or declares
+  it with an alignment specifier (lean-c-frontend#285), and `C.regLikeIn`
+  takes a marked local out of the case
+  (`SemTestsIndet.frontend_regLike_erased`, `frontend_regLike_erased2`).
+  Some examples never reach the slice: the driver refuses a variably
+  modified bound (`int g(int x[(&c, 1)]);`, `_Alignas(int (*)[(&c,
+  1)])`, `profile.vla`) and the atomic builtins (`profile.atomics`), and
+  the tests elaborate them with permissive frontend options. For GNU
+  `asm` (J.5.10): an operand whose constraint needs memory (`"m"`) sets
+  no mark of its own (an explicit `&` or decay in it does), and one in a
+  statement expression that is not evaluated (`(void)sizeof ({ __asm__
+  ("" : "=m" (c)); 0; })`, or in an unselected `_Generic` association)
+  leaves no trace in the body, so its object is taken as `register`-like
+  (`SemTestsIndet.frontend_regLike_erased_asm`) and a use of its
+  indeterminate character value that needs a determinate value (`c + 1`)
+  goes `wrong`, though GCC requires a memory operand's object to have an
+  address (a `register` one is refused). <a id="c17-148"></a>*Less
+  defined than GNU C: blocking* a frontend change that marks the object
+  of an erased `asm` operand whose constraint needs memory
+  (lean-c-frontend#312). Of a byte whose current
   contents are indeterminate (`.undef`: never written, or since made so
   by a copy of an indeterminate byte, by `va_end`, by an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or by reaching the object's declaration again, `Step.initIndet`,
   6.8p3, 6.7.9p10: in `int n = 0; again:; unsigned char c; if (n++)
@@ -650,7 +657,7 @@ object's byte stored as `.undef` picks one, above), which may be copied or
 discarded, when no read or write in the operation needs a determinate
 value (a volatile one does, for its event: `(void)c` of a `volatile
 unsigned char c` in the case goes `wrong`, `Step.volUB`). This is more defined than C, so it
-only restricts the compiler, which must not exploit 6.3.2.1p2. <a id="c17-2"></a>*More defined than C17 (6.3.2.1p2): forbids* treating the read of an uninitialised automatic object that could have been declared `register` (C17's condition: never addressed, not declared with an initializer, no assignment performed before the use, and no alignment specifier, 6.7.5p2) as undefined (deleting the path that makes it, even when the value read is discarded or only copied) where no read or write in the operation needs a determinate value (a volatile one does, for its event: `(void)c` of such a `volatile unsigned char c`, or a copy of its value into a volatile object, goes `wrong`, `Step.volUB`, 5.1.2.3p6). The model's condition is `C.regLikeIn`, a static over-approximation of the objects C17 excludes (an assignment anywhere, even after the read, excludes the object, whose read then picks; `_Alignas(1)` excludes it too), apart from the frontend-erased uses of `c17-140`. <a id="c17-127"></a>*Less defined than C99 (N1256 6.7.8p10, 6.2.6.1p3), a C99-only departure:* in a C99 unit (`Profile.std = .c99`: a `-std=c99`, `-std=gnu99` or `-std=iso9899:1999` input; *The edition and the C99 citations*), a use that needs a determinate value (`x + 1`; a copy or a discarded value stays defined when no read or write in the operation needs a determinate value, as a volatile source or destination does for its event) of an uninitialised automatic `unsigned char` object in the `register`-like case (`C.regLikeIn`: never addressed, assigned or declared with an initialiser, and declared with no alignment, `_Alignas` or GNU `aligned`) goes `wrong`, as in C11/17 units (the departure is that rejection; a use undefined in C99 whatever the value, such as `1 / (0 * x)`, is not part of it), although C99 has no 6.3.2.1p2 rule and gives the object an unspecified value. It is deliberate. The pre-PR-3 indeterminate-read fix keeps it (its 6.3.2.1p2 case is edition-independent), and the widening milestone decides it: either an lvcc-side C99 rule that defines these uses, or an explicit exclusion from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, sections 4 and 9). The widening's strict 6.3.2.1p2 rule is C11/C17-only.
+only restricts the compiler, which must not exploit 6.3.2.1p2. <a id="c17-2"></a>*More defined than C17 (6.3.2.1p2): forbids* treating the read of an uninitialised automatic object that could have been declared `register` (C17's condition: never addressed, not declared with an initializer, no assignment performed before the use, and no alignment specifier, 6.7.5p2) as undefined (deleting the path that makes it, even when the value read is discarded or only copied) where no read or write in the operation needs a determinate value (a volatile one does, for its event: `(void)c` of such a `volatile unsigned char c`, or a copy of its value into a volatile object, goes `wrong`, `Step.volUB`, 5.1.2.3p6). The model's condition is `C.regLikeIn`, a static over-approximation of the objects C17 excludes (an assignment the body keeps, anywhere, even after the read, excludes the object, whose read then picks; `_Alignas(1)` excludes it too; for GNU `asm`, see `c17-148`). <a id="c17-127"></a>*Less defined than C99 (N1256 6.7.8p10, 6.2.6.1p3), a C99-only departure:* in a C99 unit (`Profile.std = .c99`: a `-std=c99`, `-std=gnu99` or `-std=iso9899:1999` input; *The edition and the C99 citations*), a use that needs a determinate value (`x + 1`; a copy or a discarded value stays defined when no read or write in the operation needs a determinate value, as a volatile source or destination does for its event) of an uninitialised automatic `unsigned char` object in the `register`-like case (`C.regLikeIn`: never addressed, assigned or declared with an initialiser, and declared with no alignment, `_Alignas` or GNU `aligned`) goes `wrong`, as in C11/17 units (the departure is that rejection; a use undefined in C99 whatever the value, such as `1 / (0 * x)`, is not part of it), although C99 has no 6.3.2.1p2 rule and gives the object an unspecified value. It is deliberate. The pre-PR-3 indeterminate-read fix keeps it (its 6.3.2.1p2 case is edition-independent), and the widening milestone decides it: either an lvcc-side C99 rule that defines these uses, or an explicit exclusion from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, sections 4 and 9). The widening's strict 6.3.2.1p2 rule is C11/C17-only.
 
 `_Bool` (`Chunk.bool`): a byte other than 0 or 1 read as `_Bool` is a
 non-value representation (6.2.6.1p5, 6.2.5p2), and the read is undefined
@@ -1414,10 +1421,13 @@ without a rule the varargs builtins, `__builtin_va_arg_pack` and
 `__builtin_alloca` declared exactly as `allocaDecl` (`IsAlloca`;
 `Red.allocaUnfold`, `Step.alloca`)
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
-*Complex types*). The intake still refuses all of these (`Frontend/Slice`:
-`slice.builtin` for the object sizes and the overflow predicates,
-`slice.expr` for `fabs` and `sqrt`), so no compiled program reaches the
-new rules yet. Semantics tests:
+*Complex types*). The intake still refuses these builtin nodes
+(`Frontend/Slice`: `slice.builtin` for the object sizes and the overflow
+predicates, `slice.expr` for `fabs` and `sqrt`), so no compiled program
+reaches their rules yet. A checking function itself
+(`__builtin___printf_chk`, which the frontend makes a call of the
+external `__printf_chk`) is an ordinary external call, in the slice
+since the varargs calls slice when its arguments are (issue #687). Semantics tests:
 `VerifiedCC/C/SemTestsBuiltins2.lean`.
 
 **`__builtin_object_size(p, type)` and `__builtin_dynamic_object_size(p,
@@ -5609,9 +5619,11 @@ A call node whose operands are all evaluated is either:
   `int f(int (*)[]) { ... }` declared as `int f(int (*)[2]);` may be
   called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`).
   Since every declaration is checked against `t` with or without a
-  contract, a call whose lowered signature differs from a prototyped
-  declaration's (an indirect call through a pointer type of other
-  widths, say) is undefined (`Step.callUB`): compatible prototyped types
+  contract, a prototyped call (the lowering's domain) whose lowered signature disagrees with a prototyped
+  declaration's (differs from it for a non-variadic declaration; for a
+  variadic one, does not start with its parameters or has another
+  result, while `int v(int, ...); v(1, 2)` agrees; an indirect call
+  through a pointer type of other widths, say) is undefined (`Step.callUB`): compatible prototyped types
   lower to one signature (`Proof.Common.sigOf?_compat`), which the
   intermediate languages check as `Lc.ExtSigOK`
   (`Proof.Common.extSigOK_of_extCallOK`; lane E6, no new rule). Without
@@ -5951,7 +5963,7 @@ activation has none.
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
-  while its bytes stay poisoned (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. <a id="va-end-reads"></a>After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one, outside the 6.3.2.1p2 case (a `va_list` object's address is taken by `va_start`, as an array's decay; a copy's by `__builtin_memcpy`), picks an unspecified byte and keeps it (`Mem.LoadChar.pick`, 6.2.6.1p4–5), so the value read is determinate and a use of it is checked as any determinate value's use is, while a wider load of bytes still poisoned (no character read has picked them) gives a partly indeterminate value, whose use (a branch on it, arithmetic) is undefined as a use of an indeterminate value. (In C17 such a wider load is defined only where the layout and effective type allow it; the fixture reads the member lvalue `copy[0].gp_offset`, an `unsigned int` first field in the System V x86-64 layout, psABI §3.5.7, defined in C17 on this target, whose `unsigned int` has no trap representation: 3.19.2, 3.19.3, 6.2.6.1p5, 6.5p7.) Picks can also make an ended list read as a `va_list` again (*Bytes and the uninitialised-read rule*), a refinement: character reads of each of `gp_offset`'s four distinct bytes make it determinate (rereading one byte leaves the other three poisoned), after which `va_copy` steps (`VaListGet` takes a still-poisoned pointer field as `VaPtrField.none`, and `Red.vaCopy` asks neither pointer for provenance); `va_arg` reads again only when the picks of each byte of the fields it needs rebuild a usable list: a valid cursor, a pointer whose integer bytes decode with provenance (the area it addresses exposed before, otherwise the decoded address has none and `va_arg` has no step) and, for the units' argument area, a valid cursor and a slot it may read (7.16.1.1p2; a rebuilt `reg_save_area` into an environment-owned area takes the `VaEnvArea` arm, which asks for neither, as above). C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (no variadic definition, so no `va_start`: tests/intake/reject/va-end-bytes.c, the definition with no caller; variadic.c, a call) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
+  while its bytes stay poisoned (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. <a id="va-end-reads"></a>After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one, outside the 6.3.2.1p2 case (a `va_list` object's address is taken by `va_start`, as an array's decay; a copy's by `__builtin_memcpy`), picks an unspecified byte and keeps it (`Mem.LoadChar.pick`, 6.2.6.1p4–5), so the value read is determinate and a use of it is checked as any determinate value's use is, while a wider load of bytes still poisoned (no character read has picked them) gives a partly indeterminate value, whose use (a branch on it, arithmetic) is undefined as a use of an indeterminate value. (In C17 such a wider load is defined only where the layout and effective type allow it; the fixture reads the member lvalue `copy[0].gp_offset`, an `unsigned int` first field in the System V x86-64 layout, psABI §3.5.7, defined in C17 on this target, whose `unsigned int` has no trap representation: 3.19.2, 3.19.3, 6.2.6.1p5, 6.5p7.) Picks can also make an ended list read as a `va_list` again (*Bytes and the uninitialised-read rule*), a refinement: character reads of each of `gp_offset`'s four distinct bytes make it determinate (rereading one byte leaves the other three poisoned), after which `va_copy` steps (`VaListGet` takes a still-poisoned pointer field as `VaPtrField.none`, and `Red.vaCopy` asks neither pointer for provenance); `va_arg` reads again only when the picks of each byte of the fields it needs rebuild a usable list: a valid cursor, a pointer whose integer bytes decode with provenance (the area it addresses exposed before, otherwise the decoded address has none and `va_arg` has no step) and, for the units' argument area, a valid cursor and a slot it may read (7.16.1.1p2; a rebuilt `reg_save_area` into an environment-owned area takes the `VaEnvArea` arm, which asks for neither, as above). C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (no variadic definition, so no `va_start`: tests/intake/reject/va-end-bytes.c, the definition with no caller; variadic.c, another definition) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
   that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
   indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
@@ -6091,12 +6103,18 @@ the case as unreachable, and some forbid more, as said:
   environment's own reads of the list and the areas, the ABI's, are of
   the bytes only.
 
-**The compiler** does not cover variadic functions yet: the intake
-refuses variadic definitions (`Slice.checkFunType`, `slice.function`;
-`intake_refuses_variadic`), and `Typed.funTypeOk` asks a non-variadic
-function type, so the progress proofs dismiss `internalVa`
-(`Progress.def_noVariadic`). The compiler's varargs work removes that
-conjunct.
+**The compiler** covers calls of variadic functions, not variadic
+definitions: the intake refuses a variadic definition
+(`Slice.checkFunction`, `slice.function`, "has a variadic definition";
+`intake_refuses_variadic`), so the progress proofs dismiss `internalVa`
+(`Progress.def_noVariadic`). A direct call of a variadic function (`printf`,
+or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
+signature, `Slice.callType` (the fixed parameters, then the promoted
+trailing arguments' types; `Typed.funTypeOk` asks that type, which is
+not variadic), with at most six integer or pointer arguments in all
+(`Slice.checkVaArgs`, `slice.call` and `slice.type`; `Typed.callArity`),
+and is an ordinary external call (`CallStep.external`) of those
+arguments (docs/design/SLICES.md, *Calls of variadic functions*).
 
 ## Volatile accesses (`Step.lean`, `VolStep`, milestone 4)
 
@@ -9673,13 +9691,19 @@ unannotated external definitions only, which changes neither the
 admission of a link (`visDef` reads attributes) nor its steps.
 `Linked.WF` does not look at `GlobalVar.common`; a common symbol is
 refused by resolution (`ResolveOK.noCommon`) and by the intake
-(`Slice.checkGlobal`). The link is an executable, PIE or not, and its
-units may be compiled under any code model (`nonPic`, `pie`, or `pic`
-for `-fpic` and `-fPIC` objects); a definition in the executable binds
-every reference from the executable:
-no other component can interpose it. TODO (code-model slices): shared
-libraries, where a default-visibility definition can be interposed, so a
-call to it is not known to be internal.
+(`Slice.checkGlobal`). The link is an executable, PIE or not, or a
+shared object (the profile `lib`; docs/design/CODE-MODELS.md, section
+10), and its units may be compiled under any code model (`nonPic`,
+`pie`, or `pic` for `-fpic` and `-fPIC` objects; a shared object the
+driver's `-shared` links has `pic` units alone, a requirement of the
+driver's, not of the `lib` profile or the standalone check); a definition in the executable binds every reference from
+the executable: no other component can interpose it. In a shared object
+the driver links (`-shared`, with `-Bsymbolic-functions`), a call of a
+function the library defines binds to that definition whatever another
+object defines (D1), so the source's one binding of each external
+identifier (6.2.2, 6.9p5) holds for its calls; an address reference
+of a function with external linkage (`&f`) is refused in a PIC compile
+(D1; function pointers are outside the intake today).
 
 ## Linkage attributes and inline definitions (`LinkAttrs.lean`)
 
@@ -11641,7 +11665,8 @@ may have no row (those kept out by `slice.range`, `slice.fenv`,
 `slice.conv`, `slice.function`, `slice.attribute` or `profile.vla`,
 among others); the in-place sentences (*Less defined than ...*) are the
 list, as far as the audit has tagged it (*Conventions*). One row, `c17-127`, is
-less defined than C99, not C17: a C99-only departure. The other entries in
+less defined than C99, not C17: a C99-only departure; one, `c17-148`, is
+less defined than GNU C, for an `asm` operand (J.5.10). The other entries in
 that direction are under *Restrictions of the supported domain* and
 *Known imprecisions*.
 
@@ -11673,7 +11698,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
-| [Bytes and the uninitialised-read rule](#c17-140) (a local whose only address use or alignment specifier the frontend erases, any such use; examples: `sizeof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` operands, type names' array bounds (`sizeof`, `_Alignof`, `_Alignas`, `__builtin_types_compatible_p`), a prototype parameter's bound, `__builtin_expect`'s second argument, the atomic lock-free queries' pointer operand, a folded `__builtin_add_overflow_p`'s (`_sub_`, `_mul_`) third argument, a block-scope `_Static_assert`'s expression, a `case` label's constant expression, an overridden designated initialiser, `_Generic`'s controlling expression and unselected associations, `_Alignas(0)`) | 6.3.2.1p2, 6.5.3.2p1, 6.7.5p2 | blocking: lean-c-frontend#285 (merged 92db4912; in the pin, `LocalVar.notRegisterable` not yet used), a frontend change that keeps a per-local "address taken or alignment specified anywhere in the source" fact (`SemTestsIndet.frontend_regLike_erased` and `frontend_regLike_erased2` pin today's behaviour) |
+| [Bytes and the uninitialised-read rule](#c17-148) (GNU C: a local whose only address use is a memory `asm` operand the frontend erases, in a statement expression that is not evaluated) | J.5.10 (GCC's memory operands), 6.3.2.1p2 | blocking: lean-c-frontend#312, a frontend change that marks the object of an erased `asm` operand whose constraint needs memory (`SemTestsIndet.frontend_regLike_erased_asm` pins today's behaviour) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |

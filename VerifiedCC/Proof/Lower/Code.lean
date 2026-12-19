@@ -318,12 +318,12 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
         (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)
   /-- A call of a function with no result. -/
   | callVoid {fl fn args fty gen ty c l n cc callee n₁ ca vs n₂ sig} :
-      CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → sigOf? X.T fty fl = some sig →
+      CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig →
       sig.ret = none →
       LowRAt X fl (.mk (.call fn args fty gen) ty c l) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
   /-- A call of a function with a result of type `t`. -/
   | callVal {fl fn args fty gen ty c l n cc callee n₁ ca vs n₂ sig t} :
-      CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → sigOf? X.T fty fl = some sig →
+      CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig →
       sig.ret = some t →
       LowRAt X fl (.mk (.call fn args fty gen) ty c l) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)

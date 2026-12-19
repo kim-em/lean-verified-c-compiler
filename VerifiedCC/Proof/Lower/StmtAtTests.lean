@@ -183,12 +183,12 @@ example {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E :
       e c k a stk m}
     (h : CallReadyAt true EM ps us E log dst f sig args K a' m' e c k a stk m)
     (hb : ¬ SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log)) :
-    ∃ (tys : List CType) (fty : FunType),
+    ∃ (tys : List CType) (fty : FunType) (cargs : Array Ast.Expr),
       Pw (AbiTyRAt true Target.x86_64_linux) tys (args.map (·.1)) ∧
-      sigOf? Target.x86_64_linux fty true = some sig := by
+      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) true = some sig := by
   rcases h with h | ⟨-, -, -, cargs, fty, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpw, -, hsig, -⟩
   · exact absurd h hb
-  · exact ⟨_, fty, hpw, hsig⟩
+  · exact ⟨_, fty, cargs, hpw, hsig⟩
 
 /-- A `double` argument is related at `true` only. -/
 example : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) ∧
@@ -463,8 +463,9 @@ example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CTyp
     {t : FunType} {knr : Bool} (h : C.ExtCallOK L E m u "h" mixFn argTys vs h' t knr)
     (decls : List (List Lc.FuncDecl))
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := "h", internal := false } →
-      ∃ x ∈ L.funDecls ⟨none, "h"⟩, x.2.type.prototyped = true ∧ sigOf? Target.x86_64_linux x.2.type true = some d.sig) :
+      ∃ x ∈ L.funDecls ⟨none, "h"⟩, x.2.type.prototyped = true ∧ sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧
+        d.variadic = x.2.type.variadic) :
     Lc.ExtSigOK decls "h" { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } :=
-  Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h rfl (by decide) decls hd
+  Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h rfl (args := #[]) (by decide) decls hd
 
 end VerifiedCC.Proof.Lower.StmtAtTests

@@ -107,9 +107,10 @@ def unit1 : Mx.Unit where
       init := some #[.addr "counter" 0, .addr "sumto" 0, .int 8 0x1122334455667788] },
     { name := { name := "zeros" }, size := 64, align := 16, readOnly := false, init := some #[.zeros 64] }]
   -- Of the calls' widths (`callDeclared`).
-  decls := [{ name := { name := "ext_check" }, sig := { params := List.replicate 6 (.int .b64 true), ret := none } },
+  decls := [{ name := { name := "ext_check" }, sig := { params := List.replicate 6 (.int .b64 true), ret := none }, variadic := false },
             { name := { name := "ext_small" },
-              sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none } }]
+              sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none },
+              variadic := false }]
   funcs := [add3, twice, sumto, ops]
 
 def opts1 : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
@@ -207,7 +208,7 @@ def unit2 (fname : String) : Mx.Unit where
   globals := [{ name := { name := "p" }, size := 16, align := 8, readOnly := false,
                 init := some #[.addr "q" (-4), .addr "q" 12] },
               { name := { name := "q" }, size := 8, align := 8, readOnly := false, init := none }]
-  decls := [{ name := { name := fname }, sig := { params := [], ret := none } }]
+  decls := [{ name := { name := fname }, sig := { params := [], ret := none }, variadic := false }]
   funcs := [{ name := { name := "f" }, sig := { params := [], ret := none }, slots := [], params := [],
               entry := 0, blocks := [(0, callBlock fname)] }]
 
@@ -298,7 +299,7 @@ def badUnit (retW : VerifiedCC.IR.Bits) (body : List Mx.Instr) (decls : List Ver
 -- define (C17 6.9p3 forbids it; the link could not resolve its
 -- unit-qualified label) is refused; of an external one, accepted.
 def nothere (internal : Bool) : VerifiedCC.IR.SymRef := { name := "nothere", internal }
-def nothereDecl (internal : Bool) : VerifiedCC.IR.Lc.FuncDecl := { name := nothere internal, sig := { params := [], ret := none } }
+def nothereDecl (internal : Bool) : VerifiedCC.IR.Lc.FuncDecl := { name := nothere internal, sig := { params := [], ret := none }, variadic := false }
 #guard (emitUnit opts1 (badUnit .b32 [.call (nothere true) [] none] [nothereDecl true]) spillAll).asm.check.isEmpty
 #guard (emit opts1 (badUnit .b32 [.call (nothere true) [] none] [nothereDecl true]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [.call (nothere false) [] none] [nothereDecl false]) spillAll).toOption.isSome
@@ -418,7 +419,7 @@ most six parameters (`callArgsOk`, lane E6): seven are refused, directly
 or indirectly, although the asm library's checker accepts the program. -/
 def argsN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b32, true, v 0⟩
 def declN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
-  { name := { name := "ext7" }, sig := { params := List.replicate n .cint, ret := none } }
+  { name := { name := "ext7" }, sig := { params := List.replicate n .cint, ret := none }, variadic := false }
 
 #guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) spillAll).toOption.isSome
 #guard (emitUnit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 7]) spillAll).asm.check.isEmpty
@@ -438,6 +439,69 @@ theorem seven_args_unchecked :
       unitChecks (badUnit .b32 [] [declN 7]) [] = false ∧
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) [] = true := by
   decide
+
+/-- **A variadic declaration's calls** (issue #687, `callDeclared`): a
+call of `int vext(int, ...)` may pass more arguments than its one named
+parameter, and must pass that one at its width, with the declaration's
+result width; a non-variadic `int vext(int)` takes exactly its one. -/
+def vaDecl (variadic : Bool) : VerifiedCC.IR.Lc.FuncDecl :=
+  { name := { name := "vext" }, sig := { params := [.cint], ret := some .cint }, variadic }
+theorem variadic_call_declared :
+    let ok := fun (args : List Mx.Arg) (ret : Option (VerifiedCC.IR.Bits × Option Mx.VReg)) (va : Bool) =>
+      unitChecks (badUnit .b32 [.call { name := "vext" } args ret] [vaDecl va]) []
+    (ok (argsN 3) (some (.b32, some (v 1))) true, ok (argsN 1) (some (.b32, some (v 1))) true,
+      ok [] (some (.b32, some (v 1))) true, ok [⟨.b64, true, v 0⟩, ⟨.b32, true, v 0⟩] (some (.b32, some (v 1))) true,
+      ok (argsN 3) (some (.b64, some (v 1))) true, ok (argsN 3) (some (.b32, some (v 1))) false) =
+    (true, true, false, false, false, false) := by
+  decide +kernel
+
+/-- `int vext2(int, long, ...)`: the second fixed width is checked too. -/
+def vaDecl2 : VerifiedCC.IR.Lc.FuncDecl :=
+  { name := { name := "vext2" }, sig := { params := [.cint, .int .b64 true], ret := some .cint }, variadic := true }
+theorem variadic_call_declared_two :
+    (unitChecks (badUnit .b32 [.call { name := "vext2" } [⟨.b32, true, v 0⟩, ⟨.b64, true, v 0⟩, ⟨.b32, true, v 0⟩]
+        (some (.b32, some (v 1)))] [vaDecl2]) [],
+      unitChecks (badUnit .b32 [.call { name := "vext2" } (argsN 3) (some (.b32, some (v 1)))] [vaDecl2]) []) =
+    (true, false) := by
+  decide +kernel
+
+/-- `int vext2(int, int, ...)` at the type level: a same-width but other
+second fixed type does not agree. -/
+theorem variadic_declSigOK_two :
+    let d : VerifiedCC.IR.Lc.FuncDecl :=
+      { name := { name := "vext2" }, sig := { params := [.cint, .cint], ret := some .cint }, variadic := true }
+    VerifiedCC.IR.Lc.DeclSigOK d { params := [.cint, .cint, .cint], ret := some .cint } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d { params := [.cint, .int .b32 false, .cint], ret := some .cint } := by
+  intro d; unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
+
+/-- `Lc.DeclSigOK`: a variadic declaration agrees with a call's
+signature that starts with its parameters and has its result; a
+non-variadic one only with its own signature. -/
+theorem variadic_declSigOK :
+    VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [.cint, .cint], ret := some .cint } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [], ret := some .cint } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [.cint, .cint], ret := none } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [.int .b32 false, .cint], ret := some .cint } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint, .cint], ret := some .cint } ∧
+      VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint], ret := some .cint } := by
+  unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
+
+/-- `Lc.DeclSigOK` compares a variadic declaration's marks of pointers to
+functions too (`Sig.fnParams`, `Sig.fnRet`): `FP pick(FP, ...)` agrees
+with a call that has its marks and trailing arguments, not with one of
+`int *pick(int *, ...)` (C17 6.7.6.3p15), at either the result or the
+named parameter. -/
+theorem variadic_declSigOK_marks :
+    let d : VerifiedCC.IR.Lc.FuncDecl :=
+      { name := { name := "pick" }, variadic := true,
+        sig := { params := [.ptr], ret := some .ptr, fnParams := [true], fnRet := true } }
+    VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true, false], fnRet := true } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true, false], fnRet := false } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [false, false], fnRet := true } := by
+  intro d; unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
 
 /-! `Emit.symName` (5fc22a0): a symbol of internal linkage has a name only
 if its unit defines the label `tag.name`; an internal object the unit
@@ -489,8 +553,9 @@ a unit that does not exist names nothing; the external `ghost` is
   | _, _ => false
 
 /-! A direct call of an external function the unit does not define has a
-declaration of its widths (`callDeclared`, lane A22: `IfaceMx.callDecl`,
-the environment intercepts it at the declaration's widths): a call with
+declaration of its widths (`callDeclared`, lane A22: `IfaceMx.callDecl`;
+for a variadic declaration, of a prefix of them; the call's actual
+arguments are `AbiMatch`'s): a call with
 no declaration, or one of other argument or result widths, fails
 emission's checks; a call of the unit's own function, or of an internal
 one, needs none. -/
@@ -591,7 +656,7 @@ def regsSwap : Mx.Func where
 def regsUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := []
-  decls := [{ name := { name := "regs_cb" }, sig := { params := [.int .b64 true], ret := some (.int .b64 true) } }]
+  decls := [{ name := { name := "regs_cb" }, sig := { params := [.int .b64 true], ret := some (.int .b64 true) }, variadic := false }]
   funcs := [regsInner, regsOuter, regsSix, regsViaCb, regsSwap]
 
 /-- `inner`: the parameter spilled, `3x` in `rbx`, the result in `r12`. -/

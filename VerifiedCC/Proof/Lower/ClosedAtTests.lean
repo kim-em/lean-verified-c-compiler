@@ -242,7 +242,7 @@ example : callSigsOf cLcs "f" =
   intro c hs r hr
   rw [List.mem_singleton] at hs; subst hs
   cases hr
-  unfold Lc.ExtSigOK; decide +kernel
+  unfold Lc.ExtSigOK Lc.DeclSigOK; decide +kernel
 
 /-! ### A floating object at startup -/
 

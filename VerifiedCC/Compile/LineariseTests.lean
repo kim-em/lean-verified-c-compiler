@@ -106,7 +106,7 @@ functions, defined functions. -/
 def unitSym : Lc.Unit :=
   { target := "x86_64-linux", syms := [⟨"g", false⟩, ⟨"f", false⟩, ⟨"h", false⟩],
     globals := [{ name := ⟨"g", false⟩, size := 4, align := 4, readOnly := false, init := none }],
-    decls := [⟨⟨"h", false⟩, { params := [], ret := none }⟩], funcs := [fnOf .skip] }
+    decls := [⟨⟨"h", false⟩, { params := [], ret := none }, false⟩], funcs := [fnOf .skip] }
 
 theorem lin_syms_order : Cfg.syms [linearise unitSym] = [⟨none, "g"⟩, ⟨none, "f"⟩, ⟨none, "h"⟩] := by decide
 

@@ -276,23 +276,38 @@ structure Global where
   deriving Repr
 
 /-- A function the unit declares but does not define, with its
-signature (an external function, or another unit's). -/
+signature (an external function, or another unit's), and whether it is
+variadic (its signature then has the named parameters only; a call passes
+them and any number of others, `ExtSigOK`). -/
 structure FuncDecl where
   name : SymRef
   sig : Sig
+  variadic : Bool
   deriving Repr
 
+/-- A call's signature `sig` agrees with the declaration `d`: it is
+`d`'s, or, for a variadic `d`, it has `d`'s result and starts with `d`'s
+parameters (the named ones; the call's others are the trailing
+arguments, C17 6.5.2.2p7), its marks of pointers to functions included
+(`Sig.fnParams`, `Sig.fnRet`), so that a variadic `FP pick(int, ...)` is
+not called as an `int *pick(int, ...)` (6.7.6.3p15). -/
+def DeclSigOK (d : FuncDecl) (sig : Sig) : Prop :=
+  if d.variadic then
+    d.sig.params <+: sig.params ∧ d.sig.ret = sig.ret ∧ d.sig.fnParams <+: sig.fnParams ∧ d.sig.fnRet = sig.fnRet
+  else d.sig = sig
+
 /-- **An external call agrees with the declarations.** A call of the
-environment's function `sym` with signature `sig` has the signature of
-every declaration of `sym` with external linkage in the units (`decls`,
-one list per unit). In C an external call is checked against the
+environment's function `sym` with signature `sig` agrees with every
+declaration of `sym` with external linkage in the units (`decls`, one
+list per unit; `DeclSigOK`: it has the declaration's signature, or, for
+a variadic declaration, its result and its parameters as a prefix). In C an external call is checked against the
 environment's definition type `t` (`C.ExtCallOK`): every declaration is
 compatible with `t` (C17 6.2.7p2), and so is the call's type (6.5.2.2p9);
 slice 1's function types are prototyped, and compatible prototyped types
 lower to the same signature (`Proof.Common.sigOf?_compat`), so a call
 that breaks this is undefined in C too (`Proof.Common.extSigOK_of_extCallOK`). -/
 def ExtSigOK (decls : List (List FuncDecl)) (sym : String) (sig : Sig) : Prop :=
-  ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } → d.sig = sig
+  ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } → DeclSigOK d sig
 
 /-- A translation unit. -/
 structure Unit where
