@@ -19,7 +19,10 @@ rebuilt pointer compares unequal to null (`rebuilt_ne_null_live`). Once
 in C17 the original pointer is still one past a live object, and
 `p != 0` is defined and true (6.2.4p2, 6.5.6p8, 6.5.9p6):
 docs/C-SEMANTICS.md, *Restrictions*, 7, and `docs/TRUST.md`'s
-foreign-TLS premise.
+foreign-TLS premise. The load itself goes through `Mem.Decode.ptrInts`
+(`load_live_into_neighbour`); a fresh load after the death rebuilds empty
+provenance, whose test is defined (`load_dead_empty`,
+`fresh_ne_null_dead`).
 -/
 
 namespace VerifiedCC.C.SemTestsRebuiltNull
@@ -73,5 +76,34 @@ theorem rebuilt_null_after_death_stuck (r : Bool) : ¬ (nm false).PtrEq (.blk 0 
 /-- The rebuilt pointer is a block pointer, which `Mem.norm` leaves as it
 is, so `Red.ptrEq` asks exactly the `Mem.PtrEq` above. -/
 theorem rebuilt_norm (alive : Bool) : (nm alive).norm (.blk 0 0) = .blk 0 0 := rfl
+
+/-- The foreign startup bytes of the pointer: the address `0x2000` as
+eight little-endian integer bytes, with no provenance. -/
+def pBytes : List AByte := [.int 0x00, .int 0x20, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0]
+
+theorem pBytes_reveal (m : Mem) : Mem.RevealFrags m pBytes m := by
+  unfold pBytes
+  repeat (first | exact .nil | refine .other (fun p i h => by cases h) ?_)
+
+/-- **The load path**: a unit's pointer load of the bytes while `n`
+lives (`Mem.Decode.ptrInts`) gives `n`'s start, the value
+`rebuilt_null_after_death_stuck` tests once `n` has died (a copy of it,
+held in a variable, keeps it: `Mem.Decode.ptrWhole`). -/
+theorem load_live_into_neighbour : Mem.Decode (nm true) .ptr pBytes (nm true).bumpAmb (.ptr (.blk 0 0)) :=
+  .ptrInts rfl (pBytes_reveal _) rfl rebuilt_into_neighbour
+
+/-- The control: a fresh load after `n` has died finds no candidate and
+rebuilds empty provenance, whose test against null is defined (false). -/
+theorem load_dead_empty : Mem.Decode (nm false) .ptr pBytes (nm false).bumpAmb (.ptr (.addr (BitVec.ofNat 64 0x2000))) :=
+  .ptrInts rfl (pBytes_reveal _) rfl (.none (fun b blk a h => by
+    obtain ⟨hb, ha, -⟩ := h
+    by_cases h0 : b = 0
+    · subst h0; simp [nm] at hb; subst hb; simp [nBlk] at ha
+    · simp [nm, h0] at hb))
+
+theorem fresh_ne_null_dead : (nm false).PtrEq (.addr (BitVec.ofNat 64 0x2000)) (.addr 0) false := by
+  have h := Mem.PtrEq.known (m := nm false) (p := .addr (BitVec.ofNat 64 0x2000)) (q := .addr 0)
+    (a₁ := 0x2000) (a₂ := 0) trivial trivial (fun b o₁ o₂ h => by cases h.1) rfl rfl
+  simpa using h
 
 end VerifiedCC.C.SemTestsRebuiltNull
