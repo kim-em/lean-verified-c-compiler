@@ -124,11 +124,14 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   C semantics' events carry ABI-width values and the environment's
   allocations, frees, `exit` and `abort` (`C.Event`). Lane G adds
   `Target/X64/Open.lean`: the same `X64.Step` for the unit's instructions,
-  with boundary steps labelled by `C.Event` (argument widths from the
-  external functions' signatures; `exit`, `abort`, the environment's
-  silent step; `EnvOp.alloc`/`free` annotations checked against the
-  mapping). The spike's lifting and theorems stay as milestone-2
-  evidence. This is a trusted-base change (`needs-human-review`).
+  with boundary steps labelled by a target event type of its own,
+  `Abi.X64Event` (calls in and out with their register and stack
+  arguments, returns, the environment's operations, `exit`, `abort`, and
+  one `mem` event per instruction's data accesses), which the statements
+  relate to `C.Event` blocks through the ABI relation (`Abi.EvMatch`,
+  `RefinesBy`) rather than by equality. The spike's lifting and theorems
+  stay as milestone-2 evidence. This is a trusted-base change
+  (`needs-human-review`).
 * **D8. The target is a parameter below `Cfg`** (`Backend.Backend`,
   `VerifiedCC/Backend/Target.lean`): a machine language, the premise
   its selection takes of the middle end's output (`ready`, decided;
@@ -679,8 +682,11 @@ the target of its simulation).
   failure an internal error (see `emit` and decision D5;
   `checkCodeModel .nonPic` is not run: see *Open points*). The frame and call sequences move to the asm
   library's proved frames and calls when they are on its `main`
-  (kim-em/lean-verified-asm#5); until then they are this lane's, behind
-  `Backend/X64/Frame.lean`, so the switch is local.
+  (kim-em/lean-verified-asm#5); until then they are this lane's, in
+  `Backend/X64/Frame.lean`, and `Emit.funcItems` (`Backend/X64/Emit.lean`)
+  also knows their shape: it splits the emitted code at the prologue and
+  at each epilogue to interleave the CFI (`prologueCfi`, `epilogueCfi`,
+  `withEpilogues`), so the switch touches both files.
 * **Relation** (generalising `Spike/CodegenProof/Sim.lean`): at each
   `Mx` instruction boundary `rsp` is the flat stack pointer, each
   virtual register's value is at its location (`Assignment.loc`), the
@@ -699,8 +705,9 @@ the target of its simulation).
   drops a section with no base), the foreign components are foreign,
   the placed objects link with them into `L`, `Open.LinkLoaded L st F
   s₀`, and the interface matches the units (`IfaceMx`), then
-  `Refines (Open.lts (Open.image L st F)) (Open.init s₀) (Mx.lts ms FL)
-  (Mx.init FL (flatOf s₀))` with `FL := Emit.layout L objs st`; the
+  `RefinesBy (Abi.EvMatch ⟨Open.addrNat L, []⟩) (Open.lts (Open.image L
+  st F)) (Open.init s₀) (Mx.lts ms FL …) (Mx.init FL (flatOf s₀))` with
+  `FL := Emit.layout L objs st`, for the link's profile `prof`; the
   layout's well-formedness is not part of it. `Emit.data` (our data bytes are the `DataItem`s'
   encodings at `L`'s addresses); `Assignment.Valid (spillAll f)` and
   `Assignment.Valid (place f)` (`place_valid`).
@@ -710,8 +717,9 @@ the target of its simulation).
   true → ∃ o', emit o m al = .ok o'`, for every assignment `al` (the
   pipeline uses `place` on the allocated unit). `Mx.Ok` alone is not
   enough: `unitChecks` refuses, whatever the assignment, a unit that
-  emission's call sequences cannot carry, such as a function with seven
-  parameters. `Main.total_intake` discharges these premises for the
+  emission's call sequences cannot carry, such as a function or call
+  with more than 22 INTEGER or 8 SSE arguments (`Emit.regsFit`; 7 and
+  22 INTEGER parameters emit, 23 are refused). `Main.total_intake` discharges these premises for the
   compiler's own pipeline.
 
 ### 3.6 Output, linking and the linked-image check (lane F)
@@ -742,11 +750,16 @@ default or the user asks (`-Wl,-z,now -Wl,--emit-relocs` and no `-pie`
 or `-no-pie` of the driver's, `Driver.hostLinkArgs`,
 `CheckImage.dynLinkFlags`; docs/design/CODE-MODELS.md)
 and checked by the dynamic reader (lane D; the dynamic loader's
-assumptions are in `docs/TRUST.md`). Only the user's `-static` or
-`-z lazy` puts a link outside the check: the driver notes on standard
-error that the check was not run, or refuses the link under
+assumptions are in `docs/TRUST.md`). The user's `-static` or `-z lazy`
+puts a link outside the check (`Driver.uncheckedReason`), and a final
+link checks nothing when it has no lean-cc unit to check: no C compiled
+in the invocation and no unit record in its inputs
+(`Driver.uncheckedFinalNote`), or records none of whose units the link
+kept or whose units have no code or data. In each case the driver notes
+on standard error that the check was not run, or refuses the link under
 `-fvcc-require-image-check` (a temporary deviation from PLAN.md,
-*Testing* item 6, recorded in `docs/TRUST.md`). The placeholder backend
+*Testing* item 6, recorded in `docs/TRUST.md`, *The linked-image check
+in the driver*, which lists the cases). The placeholder backend
 (`Skeleton/Backend.lean`) and the hand-built fixture ASTs
 (`Skeleton/Fixture.lean`, `Skeleton/Ast.lean`, `--fixture=`) are removed:
 the fixtures compile from their `.c` sources.
@@ -764,8 +777,11 @@ conjunct from `Links.total_of_compiles`, combined in `Main/Total.lean`
 (`Main.total_intake`), and the `WellTyped` instance in
 `Main/Theorems.lean`; the proved theorems are in `Main/Theorems.lean` (`scripts/main-proved.txt`). They differ from the sketch below in these points:
 the units are a `List (Opts × Ast.Program)` (each unit with its options,
-so no unit can be left out of the compilation by a short `opts`); the
-link premise is `LinkedFrom compile units bases foreign envRet L`, for
+so no unit can be left out of the compilation by a short `opts`); each
+statement quantifies the link's profile `prof : Link.Profile` (an
+executable or a shared object, CODE-MODELS.md section 10) and passes it
+to the link and load premises; the
+link premise is `LinkedFrom compile units bases foreign envRet L prof`, for
 the compiler `compile : Compiler` the statement is applied to (`bases`
 one per object, foreign components marked foreign), and the proved
 instance is `LinkedFrom compileObj …` (`compileObj` is `compileUnit`
@@ -775,8 +791,10 @@ is `Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))`
 from `Open.init s₀` (`ifaceOf T units` in the target-parametric
 `RefinesAt` and `SafeAt`, of which the statements are the instances at
 `Target.x86_64_linux`)
-under `Open.LinkLoaded` (`Link.LinkLoaded` and the boundary's
-addresses); `ArityAgrees` is gone, since the open semantics takes the
+under `Open.LinkLoaded … prof` (`Link.LinkLoaded` and the boundary's
+addresses); the conclusion is `RefinesBy (abiRel T units L st)`, a
+refinement through the boundary relation (`Abi.EvMatch`), not a plain
+`Refines` on equal traces; `ArityAgrees` is gone, since the open semantics takes the
 widths of every boundary function from the source declarations
 (`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
 parameter of `TotalStatement`, proved at two instances:
@@ -843,8 +861,8 @@ target `T` (not the `srcOf` of plain programs above):
     (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
       (d.func = true ↔ n ∈ definedFuns units)) ∧
     (∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units) ∧
-    ∀ bases foreign envRet, Placed objs bases foreign → ForeignFor units foreign envRet →
-      ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
+    ∀ prof bases foreign envRet, Placed objs bases foreign → ForeignFor units foreign envRet prof →
+      ∃ L, Link.link (placedComps objs bases ++ foreign) envRet prof = .ok L ∧
         ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units
 ```
 
@@ -852,15 +870,19 @@ The second conjunct, *the objects link*, is described below with its
 premises (`ForeignFor`: what each check of `Link.link` asks of foreign
 code; `Placed`: the layout).
 
+The link's profile `prof` (an executable or a shared object) is
+quantified, not fixed: the objects link at either.
+
 The artifact is an `X64.Object` (`compileObj`; `compileUnit` returns
 the `X64.Obj` wrapper with the compiler's own fields), whose `checked`
 field is `asm.check.isEmpty = true`: the asm library's checker accepts
 the in-memory program. The host assembler may still reject it (an
-out-of-range displacement, docs/TRUST.md): that is outside Theorem 1.
+out-of-range displacement, docs/TRUST.md): that is outside Theorem 1,
+one of the boundaries listed below.
 When assembly succeeds, that the printer and the assembler encode the
 program faithfully is trusted (docs/TRUST.md).
-The other toolchain failures are at their own boundaries (PLAN.md):
-driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
+The toolchain failures are at their own boundaries (PLAN.md): the
+assembler rejecting the printed program, driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
 which the second conjunct excludes under `ForeignFor.defines`),
 final placement (relocation ranges, checked by `LinkCheck`), host
 limits.
@@ -937,10 +959,12 @@ permitted fault after a source prefix.
 
 **Corollary (whole program).** With the foreign components the C
 library and the startup files, the closed target (`Open.closedLTS`, the
-startup's one `callIn main`; the open event `.retOut (some r) sn`,
-with the memory snapshot `sn`, becomes the closed event
-`.extCall "exit" [r]`, the wrapper consuming `sn` with the open return's
-premise; lane G) refines
+startup's one `callIn main`; the return of `main` is the event
+`X64Event.mainExit n`, `Open.CStep.mainRet`, with the status from
+`%eax`, after which the environment has control with exit processing
+pending; on the source side the return becomes a call of `exit`,
+`.extCall "exit" [r] sp`, `C.Closed`'s `mainRet`, and the ABI relation
+matches the two, leaving `sp` free; lane G) refines
 `C.closedLTS (srcOf units) E` from `.start m₀ args`, where `args` are
 the arguments the target was started with (`ProgArgs.OK`), placed in
 the source memory as the startup placed them on the target (`ArgsMem`:
@@ -1289,11 +1313,13 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   (not a definition) of an object of type `double` or `int[]` gets no
   startup block and is not lowered, so it does not stop compilation;
   PR 21's first review, `tests/intake/accept/unused-*.c`.)
-* The closed corollary must assume that the units define `int main(void)`
-  with external linkage, as the closed target boots only that form
-  (`Open.CStep.boot`, `Open.mainEntry`, at the label `main`). The closed C
-  semantics also boots `int main(int argc, char *argv[])` (`C.MainDef`),
-  whose corollary needs a target start with the System V entry stack
+* The closed corollary is planned to assume that the units define
+  `int main(void)` with external linkage. That is the proposed theorem's
+  own restriction, not the target's: `Open.CStep.boot` boots whatever
+  function the label `main` names (a `main` that takes parameters passes
+  it too), and C17 5.1.2.2.1p1 also allows `int main(int argc, char
+  *argv[])`, which the closed C semantics boots (`C.MainDef`) and whose
+  corollary needs a target start with the System V entry stack
   (docs/C-SEMANTICS.md, *The program's arguments*).
 * **Premises of the composition** (`Main/Compose.lean`; all discharged
   now: `Main/Theorems.lean` proves the statements' instances at
@@ -1382,11 +1408,13 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Mx.Ok` of the allocated units, then `Proof.Alloc.correct`) then
     refines the prepared units' `Mx.lts` to the selected units'. `LinkGaps.symsCovered` is
     `symsCovered_of` (the symbols' classification `symClass_of`), and
-    `EmitGaps` is `emitGaps_of` (`entry_of_iface`, `extDirect_of_iface`,
+    `EmitGaps` is `emitGaps_of` (`Proof/Emit/Gaps.lean`: its fields
+    `extDirect` and `extIndirect`, from `extDirect_of` and
+    `extIndirect_of`; earlier `entry_of_iface`, `extDirect_of_iface` and
     `extDecl_of_iface`). Lane E's
-    `emitCorrect_of_hyps` gives it from `EmitHyps`; `RetNotExt` is now
-    `Open.ForeignRet`'s second half and the guard size is
-    `Open.Boundary.guard`. The `FlatLayout.WF` conjunct is a separate field
+    `emitCorrect_of_hyps` gives it from `EmitHyps`; `RetNotExt` became
+    `Open.ForeignRet`'s second half (and is gone since PR C2c, above) and
+    the guard size is `Open.Boundary.guard`. The `FlatLayout.WF` conjunct is a separate field
     (`layout_wf`). Lane E's obligations need `RetW` at each call in: every
     return of the function the environment calls has the width
     `entriesOf` gives the entry (as first stated). Proved: see `RetW`
@@ -1435,10 +1463,11 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     wrong on it: `Lc.ExtSigOK` is a premise of `Lc`'s and `Cfg`'s
     (block and flat) external call (`extSigOK_of_extCallOK` gives it
     from C's check, for lane A), `Mx.callIndExt` asks `Mx.declFits`.
-    `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
+    `ExtIntercepted.indirect` then followed from `ExtDecl` (the units'
     declared foreign functions of at most six parameters are `F`'s at
-    their declared widths). Proved: see `emitGaps_of`, from `IfaceMx`,
-    which the composition gets from `Main.iface_lower`. `ExtDecl` ranges over the unit's
+    their declared widths; now `EmitGaps.extIndirect`, `extIndirect_of`).
+    Proved: see `emitGaps_of`, from `IfaceMx`,
+    which the composition gets from `Main.iface_lower`. `ExtDecl` ranged over the unit's
     declarations (see it), and lowering keeps only the used ones (`C.usedSyms`, as `C.unitSyms`;
     an unused declaration has no block, so no pointer to it is called),
     and `Open.extOf` filters likewise and to at most six arguments, so an

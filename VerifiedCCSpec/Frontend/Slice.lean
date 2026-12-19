@@ -2807,7 +2807,7 @@ def reachAll (cs : Array Composite) (p : Composite → Bool) (roots : List Nat) 
 
 /-- No member of the entry names an enumerated type (`CType.hasEnum`)
 or holds a complex or atomic type (`CType.unmodelled`). A restriction
-of the slice, which has no values of these types in structures and
+of the slice, which admits no members of these types in structures and
 unions; their compatibility across units the link check establishes as
 C17 6.2.7p1 does (`C.tyCompatIn`), so it is not what this keeps out. -/
 def linkFree (d : Composite) : Bool :=
@@ -2827,9 +2827,10 @@ rather than modelling at the granularity of members); not `volatile`
 (neither are the slice's scalars, `QualType.slice?`: a structure with a
 `volatile` member would otherwise be zeroed, initialised and copied by
 accesses that are not the member's volatile ones); of a type naming
-no enumerated type (`CType.hasEnum`: the semantics has no values of an
-enumerated type, so the slice keeps them out of structures and unions,
-as it does elsewhere);
+no enumerated type (`CType.hasEnum`: an intake restriction, not a gap
+in the semantics, which represents an enumerated type's values through
+its compatible integer type, C17 6.7.2.2p4; the slice keeps them out of
+structures and unions, as it does elsewhere);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
@@ -4006,10 +4007,14 @@ definition when nothing the unit keeps refers to it (`prune`), and then
 checks the rest (`check`): a use of a helper, through a macro or
 directly, keeps it, and it is checked whole like any other definition.
 
-The provenance is the frontend's: the files that the preprocessor's line
-markers flag as system headers (flag 3, `LeanCFrontend.FrontendResult.systemFiles`).
-These are the host's headers and the frontend's own, which it puts on the
-`-isystem` path; a user file is one only with `#pragma GCC system_header`.
+On the ordinary source path the provenance is the frontend's: the files
+that the preprocessor's line markers flag as system headers (flag 3,
+`LeanCFrontend.FrontendResult.systemFiles`). These are the host's
+headers and the frontend's own, which it puts on the `-isystem` path; a
+user file is one only with `#pragma GCC system_header`. A frozen unit's
+system files are not these: they are classified from its pinned record's
+recorded inclusion searches, where a linemarker's flag is no evidence
+(docs/LVCC-COMPILE.md, *Frozen units*, *The classification*).
 The pruned unit, not the elaborated one, is the unit of the slice predicate
 and the one compiled (`intake`), so the two cannot differ. Removing a
 definition with internal linkage that nothing kept refers to does not

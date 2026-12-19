@@ -119,7 +119,7 @@ LC_ALL=C readelf -x .note.vcc.unit a.o 2>/dev/null | has "vcc-unit-frozen" \
 
 # Deterministic; and the same package in another checkout gives the same
 # AST, record and object (the tag and the classification are of logical
-# names only): the records' intake inputs, of which the classification is
+# names and the manifest's digest only): the records' intake inputs, of which the classification is
 # a function, are byte for byte the original's, and so is the pruned unit.
 frozen a fa pkg a2.o -fPIE > c2.log 2>&1 && cmp -s a.o a2.o && cmp -s a.o.vcc.json a2.o.vcc.json && pass "compile: deterministic" \
   || fail "compile: two compiles differ, or the second failed ($(tail -1 c2.log))"

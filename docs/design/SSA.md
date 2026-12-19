@@ -2008,12 +2008,15 @@ definition.
 ### 8.3 The pipeline and totality
 
 ```lean
-def compileWith (B : Backend) (o : Opts) (p : Ast.Program) : Except CompileError B.Obj := do
+def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : Ast.Program) :
+    Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let g := ssa (linearise lc)
-  checkLinearised B g            -- B.ready, then progExtra (milestone 13's R1)
-  B.emit o (B.select o g)        -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o (milestone 8)
+  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (linearise lc))  -- the level's passes
+  checkLinearised B r.1          -- B.ready, then progExtra (milestone 13's R1), after the passes
+  let obj ← B.emit o (B.select o r.1)  -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o
+  pure (B.report obj r.2)
+-- compileWith B o p := compileWithPasses Opt.schedule B o p
 ```
 
 The allocator and destruction live inside `Backend.x64.emit`, as
@@ -2021,17 +2024,21 @@ COMPILER-ARCH.md 6 planned, so `Backend` keeps its fields. Each pass is
 total and has no error branch, so `Main.compile_total` needs only the
 preservation lemmas: `Cfg.Ok`, `ShapeExtra` (the proposition x86-64's
 `ready` decides: `ShapeExtra.check_iff`, and `checkLinearised_ok` for
-the whole check) and `progExtra` through `ssa` (for `checkLinearised x64`,
-whose rows 8 and 9 in `docs/COMPLETENESS.md` stay, now after
-construction), and `Mx.Ok`, `NamesOk'`, `unitChecks` through
+the whole check) and `progExtra` through `ssa` and the level's passes
+(for `checkLinearised x64`, whose rows 8 and 9 in `docs/COMPLETENESS.md`
+stay, now after construction and the passes; `Proof.Opt.middleAt_x64`),
+and `Mx.Ok`, `NamesOk'`, `unitChecks` through
 `Alloc.unit` and `Destruct.unit`.
 
 Each pass enters the pipeline in the PR that proves it, replacing the
 previous behaviour (in milestone 7 there was no option: an option would
 need both branches proved, and the unproved branch would be the one in
 use). Since milestone 8's PR 1a the optimisation level is such an
-option, for selection's optional rules only, and both branches are
-proved (`Select.correct_units` over each unit's `rulesFor`). The main
+option, first for selection's optional rules (`Select.correct_units`
+over each unit's `rulesFor`), and since the pass framework (PR 1b) also
+for the middle end: the level's passes (`Opt.passesAt`) run before
+`checkLinearised`, which checks their output (`middleAt`), and each
+branch is proved. The main
 theorems stay proved at every merge.
 
 ## 9. The baseline

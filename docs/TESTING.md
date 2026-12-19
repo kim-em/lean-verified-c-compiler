@@ -102,7 +102,7 @@ the constant-overflow, folded-remainder, static-initialiser
 whole sequence is `Driver/Frontend.lean`'s `frontendSliceFull`). The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
-reject an out-of-slice one (a `long` function) with a `[slice.*]`
+reject an out-of-slice one (a `double` function) with a `[slice.*]`
 diagnostic. `--slice auto` (the default) uses it when it is available and
 otherwise falls back to `check_slice.py`, a lexical approximation
 (keywords, literals, punctuators, casts, function-pointer declarators);
@@ -623,10 +623,12 @@ result keeps it: a compile-only file, which is not run, has none, and a case cla
 process's exit status, `-N` for its
 death by signal N, `"timeout"`, or `"launch-error"` when it could not be
 started.
-Nothing exported quotes a corpus file: the summary, a failing case's
-`meta.json` and the log record the file by path and checksum, its class,
-the reason without the diagnostics or output it quoted, and the exit
-statuses. Compiler diagnostics quote source lines and observations are
+Nothing exported quotes a corpus file. The summary lists each selected
+file by path and checksum, with its origin, its class and its exit
+statuses, and no reason; a failing case's `meta.json` records the same
+and the reason, without the diagnostics or output it quoted (the text up
+to its first `: `, `difftest.redact`); and the log prints each failing or
+noted file's path, class and that reason, without the statuses. Compiler diagnostics quote source lines and observations are
 the program's output, so the raw results of failing and inconclusive
 files are written only with `--raw-out DIR`, a local directory that CI
 never sets or uploads. So nothing third-party is redistributed. At the

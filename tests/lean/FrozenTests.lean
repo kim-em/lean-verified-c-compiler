@@ -92,8 +92,10 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
     { manifest := manifest.digest, main := "src/m.c",
       events := #[.read "src/m.c" (some "aa"), find "m.h" false none "sys/m.h",
                   .read "sys/m.h" (some "aa"), .identity "sys/m.h" "sys/m.h"] } == #[]
--- With both identities known and distinct, equal bytes are two files:
--- the header is system.
+-- With both recorded identities known and distinct, equal bytes are
+-- taken as two files: the header is system. (A recorded identity is the
+-- canonical path, not the physical file: two hard links have distinct
+-- recorded identities.)
 #guard sys #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "aa"),
              .identity "sys/m.h" "sys/m.h"] == #["sys/m.h"]
 

@@ -36,7 +36,9 @@ the printed assembly's digest, and the object's own unit record
 of the replayed compilation, and whose visibility (a source note's) must
 be the record's `config.codegen.visibility`. The intake is replayed from the record's
 pre-intake AST and intake inputs: a C source's system files, or a frozen
-unit's manifest and pinned record (`FrozenIntake.intake`), never from
+unit's manifest and pinned record (`checkFrozen`: `FrozenIntake.pruned`,
+and only when its unit differs from the record's,
+`FrozenIntake.checkPruned` for the intake's diagnostic), never from
 source.
 -/
 

@@ -12,9 +12,11 @@ Milestone 3 (`docs/design/COMPILER-ARCH.md`, *Assignment and emission*).
 The frame layout of a function under an assignment, the prologue, the
 epilogue and the System V call sequence, as Kraken directives. They move
 to the asm library's proved frames and calls (kim-em/lean-verified-asm
-milestone 5, `Frame.enter`/`Frame.leave`) once those are on its `main`;
-everything that knows the frame's shape is in this file, so the switch is
-local.
+milestone 5, `Frame.enter`/`Frame.leave`) once those are on its `main`.
+The frame's shape is defined in this file; `Emit.funcItems` also relies
+on it, splitting the emitted code at the prologue and the epilogues to
+interleave the CFI (`prologueCfi`, `epilogueCfi`), so the switch touches
+both.
 
 ## The frame
 
@@ -78,9 +80,13 @@ into it with P2b1 (the mode itself comes with P1).
   registers are written, so the callee-saved ones survive the callee
   (psABI §3.2.1); the result's store after it may write any home.
 
-Every displacement and immediate has a general lowering: a frame offset
+Every frame offset and immediate has a general lowering: a frame offset
 that does not fit a signed 32-bit displacement goes through a scratch
-register (`ldHome`, `stHome`, `leaRsp`), so no frame is too large.
+register (`ldRsp`, `stRsp`, `leaRsp`), so no frame is too large. A
+label's RIP-relative displacement has none: a direct call or branch
+(`relTo`) and `leaLabel` keep a fixed 32-bit field, which the assembler
+refuses when the label is out of its range (docs/COMPLETENESS.md,
+*Failures at their own boundaries*).
 -/
 
 namespace VerifiedCC.Backend.X64

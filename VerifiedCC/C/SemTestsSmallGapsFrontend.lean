@@ -190,8 +190,9 @@ theorem frontend_noreturn : True := by
 constructs*): one unit has an unused `_Noreturn` prototype of `f`, and
 another defines `f` without the specifier. Both pass the intake's slice
 check (`Slice.check`), and in their link `f`'s definition is a
-`_Noreturn` function (`Linked.NoreturnFn`), so falling off its end, the
-`return;` the frontend appends, is undefined (`Step.retNoreturnUB`). -/
+`_Noreturn` function (`Linked.NoreturnFn`), so falling off its end (the
+body's end reached, a return with no value, `Step.nullStop`) is
+undefined (`Step.retNoreturnUB`). -/
 theorem frontend_noreturn_cross_unit : True := by
   run_tac do
     let r : Except String (Bool × Bool × Bool × Bool) := do

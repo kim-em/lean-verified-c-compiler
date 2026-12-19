@@ -179,7 +179,9 @@ type's and ignores it, which the frontend could give to the entity, is
 refused, with some GCC honours, docs/COMPLETENESS.md).
 
 **The link-model rule: hidden symbols are not preemptible.** In the
-executables checked (non-PIE and PIE; `-shared` is refused) no name of
+executables checked (non-PIE and PIE; a shared object, which the
+driver's `-shared` links and checks, has its own rules, docs/DRIVER.md,
+*Shared objects*, and docs/design/CODE-MODELS.md, section 10) no name of
 our units is preemptible at all: `Linked.model` has `pre = false`
 (*Symbol resolution and preemption*). Visibility does not change the static
 binding of an admitted link (a hidden definition is still the one
@@ -723,8 +725,9 @@ the same invocation (or replayed from their records), with those of them
 the link kept (`CUnit.unitOfObj`; docs/DRIVER.md, *Units the link
 discarded*) and the foreign functions their prototyped declarations name with their
 contracts (`CUnit.foreignOf`, through `ImageCheck.protosOf` since decision
-50's PR C2c removed `Open.extOf`; the arity-dependent checks stay until
-PR C3 removes them), and fails the build listing
+50's PR C2c removed `Open.extOf`; PR C3 removes the link model's arity
+gates, `LinkError.arity` and `noArity`, but not these inputs, which the
+prototype comparison `ImageCheck.arityProblems` still reads), and fails the build listing
 every problem. It runs on **freestanding links** (`-nostdlib`): the
 driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
 startup object first (`Driver.startupAsm`: `_start` calls `main`, the
