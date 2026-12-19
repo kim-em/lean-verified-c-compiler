@@ -8,14 +8,17 @@ import VerifiedCC.Proof.Emit.FrameGolden
 # An unprotected frame is byte-identical to today's (milestone 11, P2a)
 
 Each `#guard` compares a unit's printed assembly with a golden copy
-taken from `main` before the canary slot existed (at 93eff4f7). A change
-to the frame emission gives of an unprotected function (its size, its
-slots' offsets, the prologue or epilogue) changes the text and fails
-the comparison. The goldens are the printer's output, verbatim.
+taken from `main` before the canary slot existed (at 93eff4f7): a
+change to an unprotected function's frame that shows in the printed
+instructions or directives (its size, the offsets the code addresses,
+the prologue or epilogue) fails the comparison. The goldens are the
+printer's output, verbatim. The flat semantics' projection of the frame
+(`frameOf`, the unprotected frame's size and slot offsets) is not
+printed, so it is checked directly, on `slotsFn`.
 
-The protected frame differs (its slots and saves move below the canary),
-so emission built on it would print differently; its layout is checked
-at the end.
+A protected frame can differ (`slotsFn`'s slots and `regsOuter`'s saves
+move below the canary; `bigFn`'s padding absorbs it), so emission built
+on it can print differently; its layout is checked at the end.
 -/
 
 namespace VerifiedCC.Proof.Emit.FrameGoldenTests
@@ -794,46 +797,70 @@ many:
 
 #guard printed opts1 (manyParams 8) spillAll == golden_many
 
-/-- The golden of `frameUnit`: slots of every alignment, and a frame of three probed steps. -/
+/-- The golden of `frameUnit`: slots of every alignment, a frame of three probed steps, and the smallest frame. -/
 def golden_frame : String := r#"	.globl slots
 	.type slots, @function
 	.globl big
 	.type big, @function
+	.globl leaf
+	.type leaf, @function
 	.section .text,"ax",@progbits
 __vcc_text.Lvu1:
 slots:
 	.cfi_startproc
-	subq $72, %rsp
-	.cfi_def_cfa_offset 80
+	subq $136, %rsp
+	.cfi_def_cfa_offset 144
 	cmpb $0, (%rsp)
 	movq %rdi, %rax
 	movl %eax, %eax
-	movq %rax, 8(%rsp)
+	movq %rax, 56(%rsp)
 	lea .Lvu1_0_0(%rip), %r11
 	jmp *%r11
 .Lvu1_0_0:
-	movq 8(%rsp), %rax
-	lea 71(%rsp), %rcx
+	movq 56(%rsp), %rax
+	lea 135(%rsp), %rcx
 	movb %al, (%rcx)
-	movq 8(%rsp), %rax
-	lea 56(%rsp), %rcx
+	movq 56(%rsp), %rax
+	lea 130(%rsp), %rcx
+	movl %eax, (%rcx)
+	movq 56(%rsp), %rax
+	lea 120(%rsp), %rcx
 	movq %rax, (%rcx)
-	movq 8(%rsp), %rax
-	lea 32(%rsp), %rcx
+	movq 56(%rsp), %rax
+	lea 96(%rsp), %rcx
 	movl %eax, (%rcx)
-	movq 8(%rsp), %rax
-	lea 28(%rsp), %rcx
+	movq 56(%rsp), %rax
+	lea 92(%rsp), %rcx
 	movl %eax, (%rcx)
-	movq 8(%rsp), %rax
-	lea 16(%rsp), %rcx
+	movq 56(%rsp), %rax
+	lea 64(%rsp), %rcx
 	movb %al, (%rcx)
-	lea 28(%rsp), %rcx
+	lea 135(%rsp), %rcx
+	movzbl (%rcx), %eax
+	movzx %al, %eax
+	movq %rax, 48(%rsp)
+	lea 130(%rsp), %rcx
 	movl (%rcx), %eax
 	movl %eax, %eax
-	movq %rax, (%rsp)
-	movq (%rsp), %rax
+	movq %rax, 40(%rsp)
+	lea 120(%rsp), %rcx
+	movq (%rcx), %rax
+	movq %rax, 32(%rsp)
+	lea 96(%rsp), %rcx
+	movl (%rcx), %eax
+	movl %eax, %eax
+	movq %rax, 24(%rsp)
+	lea 92(%rsp), %rcx
+	movl (%rcx), %eax
+	movl %eax, %eax
+	movq %rax, 16(%rsp)
+	lea 64(%rsp), %rcx
+	movzbl (%rcx), %eax
+	movzx %al, %eax
+	movq %rax, 8(%rsp)
+	movq 16(%rsp), %rax
 	.cfi_remember_state
-	addq $72, %rsp
+	addq $136, %rsp
 	.cfi_def_cfa_offset 8
 	ret
 	.cfi_restore_state
@@ -871,8 +898,24 @@ big:
 	.cfi_restore_state
 .Lvu1_1_end:
 	.cfi_endproc
+leaf:
+	.cfi_startproc
+	subq $8, %rsp
+	.cfi_def_cfa_offset 16
+	cmpb $0, (%rsp)
+	lea .Lvu1_2_0(%rip), %r11
+	jmp *%r11
+.Lvu1_2_0:
+	.cfi_remember_state
+	addq $8, %rsp
+	.cfi_def_cfa_offset 8
+	ret
+	.cfi_restore_state
+.Lvu1_2_end:
+	.cfi_endproc
 	.size slots, .Lvu1_0_end-slots
 	.size big, .Lvu1_1_end-big
+	.size leaf, .Lvu1_2_end-leaf
 	.size __vcc_text.Lvu1, 0
 	.section .note.GNU-stack,"",@progbits
 "#
@@ -886,24 +929,57 @@ Its canary is at offset 16, `[B - 16, B - 8)`, and every slot, save,
 spill and edge entry lies below it; the unprotected frame of the same
 function is the one above, unchanged. -/
 
-/-- Every slot of `fr` lies at offset 16 or more past its size: below the
-canary. -/
+/-- Every declared slot of `f` is laid out in `fr`, at an offset `o`
+with `16 + size ≤ o ≤ size`: below the canary and inside the frame. -/
 def slotsBelowCanary (f : Mx.Func) (fr : Frame) : Bool :=
-  fr.slots.all fun (x, o) => match f.slots.find? (·.id == x) with
-    | some s => decide (16 + s.size ≤ o)
+  f.slots.all fun s => match fr.slots.lookup s.id with
+    | some o => decide (16 + s.size ≤ o ∧ o ≤ fr.size)
     | none => false
 
--- `slotsFn`: the 1-byte slot moves from offset 9 to 17 and the 8-byte one
--- from 24 to 32; the 16-aligned ones keep their offsets, as does the size.
-#guard (Frame.ofFunc slotsFn (spillAll slotsFn)).slots = [(0, 9), (1, 24), (2, 48), (3, 52), (4, 64)]
-#guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).slots = [(0, 17), (1, 32), (2, 48), (3, 52), (4, 64)]
-#guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).size = 80
-#guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).canary = some 16
+/-- The rest of a protected frame below the canary: the canary at 16,
+each save's 8 bytes at offsets 16 or more, the spills and the edge
+buffer after them, and the outgoing area at the bottom, inside the
+frame. -/
+def restBelowCanary (f : Mx.Func) (fr : Frame) : Bool :=
+  fr.canary == some 16 && 16 ≤ fr.size &&
+  fr.saves.all (fun (_, o) => 16 + 8 ≤ o) && 16 ≤ fr.spillBase &&
+  fr.spillBase + 8 * fr.spills ≤ fr.edgeBase &&
+  fr.edgeBase + 8 * edgeCount f + outAreaOf f ≤ fr.size
+
+-- The flat semantics' projection of the unprotected frame: its size and
+-- slot offsets.
+#guard (frameOf slotsFn (spillAll slotsFn)).size = 144
+#guard [0, 5, 1, 2, 3, 4].map (frameOf slotsFn (spillAll slotsFn)).slotOff =
+  [some 9, some 14, some 24, some 48, some 52, some 80]
+
+-- `slotsFn`: the 1-byte slot moves from offset 9 to 17, the 2-aligned one
+-- from 14 to 22 and the 8-byte one from 24 to 32; the 16-aligned ones keep
+-- their offsets, as does the size.
+#guard (Frame.ofFunc slotsFn (spillAll slotsFn)).slots = [(0, 9), (5, 14), (1, 24), (2, 48), (3, 52), (4, 80)]
+#guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).slots = [(0, 17), (5, 22), (1, 32), (2, 48), (3, 52), (4, 80)]
+#guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).size = 144
 #guard (Frame.ofFunc slotsFn (spillAll slotsFn)).canary = none
 #guard slotsBelowCanary slotsFn (Frame.ofFunc slotsFn (spillAll slotsFn) true)
 #guard !slotsBelowCanary slotsFn (Frame.ofFunc slotsFn (spillAll slotsFn))
 #guard slotsBelowCanary bigFn (Frame.ofFunc bigFn (spillAll bigFn) true)
+#guard (Frame.ofFunc bigFn (spillAll bigFn) true).canary = some 16
 #guard slotsBelowCanary sumto (Frame.ofFunc sumto (spillAll sumto) true)
+
+-- The rest of the frame, on every function of the units above, protected.
+#guard (unit1.funcs ++ frameUnit.funcs ++ mixUnit.funcs ++ unit3.funcs).all fun f =>
+  slotsBelowCanary f (Frame.ofFunc f (spillAll f) true) && restBelowCanary f (Frame.ofFunc f (spillAll f) true)
+#guard regsUnit.funcs.all fun f =>
+  slotsBelowCanary f (Frame.ofFunc f (regsAl f) true) && restBelowCanary f (Frame.ofFunc f (regsAl f) true)
+-- `ops` calls out, so its frame has the outgoing area.
+#guard outAreaOf ops = 128
+
+-- `sumto`'s spills and edge entries, protected: spill 0 at `rsp + 112`
+-- and spill 11 at `rsp + 24`; edge entries 0 and 1 at `rsp + 16` and
+-- `rsp + 8`, the last 8 bytes above the bottom.
+#guard (Frame.ofFunc sumto (spillAll sumto) true).spillOff 0 = 112
+#guard (Frame.ofFunc sumto (spillAll sumto) true).spillOff 11 = 24
+#guard (Frame.ofFunc sumto (spillAll sumto) true).edgeOff 0 = 16
+#guard (Frame.ofFunc sumto (spillAll sumto) true).edgeOff 1 = 8
 
 -- With no slots, the saves move down past the canary: `regsOuter`'s three
 -- saves at offsets 16, 24, 32 become 24, 32, 40 (the first occupying
@@ -911,6 +987,11 @@ def slotsBelowCanary (f : Mx.Func) (fr : Frame) : Bool :=
 #guard ((Frame.ofFunc regsOuter (regsAl regsOuter)).saves.map (·.2)) = [16, 24, 32]
 #guard ((Frame.ofFunc regsOuter (regsAl regsOuter) true).saves.map (·.2)) = [24, 32, 40]
 #guard (Frame.ofFunc regsOuter (regsAl regsOuter) true).size = 176
-#guard (Frame.ofFunc add3 (spillAll add3) true).spillBase = 16
+
+-- The smallest frame, exactly filled: `leafFn`'s protected frame is 16
+-- bytes, the return address and the canary, which sits at `rsp + 0`.
+#guard (Frame.ofFunc leafFn (spillAll leafFn) true).size = 16
+#guard (Frame.ofFunc leafFn (spillAll leafFn) true).rspOff 16 = 0
+#guard (Frame.ofFunc leafFn (spillAll leafFn)).size = 16
 
 end VerifiedCC.Proof.Emit.FrameGoldenTests

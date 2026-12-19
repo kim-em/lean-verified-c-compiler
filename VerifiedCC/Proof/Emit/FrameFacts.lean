@@ -14,22 +14,26 @@ below the frame base `B`. An object at offset `o` of `n` bytes occupies
 
 ```
 [0, 8)                                    the return address
-[o - s.size, o), 8 ≤ o - s.size, o ≤ saveBase   slot s (at offset o)
+[8, 16)                                   the canary, in a protected frame (p = true)
+[o - s.size, o), slotStart p ≤ o - s.size, o ≤ saveBase   slot s (at offset o)
 [saveBase + 8 i, saveBase + 8 (i + 1))     save i, i < (usedSaved f a).length
 [spillBase + 8 k, spillBase + 8 (k + 1))   spill k, k < spills
 [edgeBase + 8 j, edgeBase + 8 (j + 1))     edge entry j, j < edgeCount f
 edgeBase + 8 edgeCount f ≤ size, size % 16 = 0
 ```
 
-with `saveBase = Frame.saveBase f`, `spillBase = saveBase + 8 · #saves`
+with `saveBase = Frame.saveBase f p`, `slotStart p` 8, or 16 when
+`p = true`, `spillBase = saveBase + 8 · #saves`
 and `edgeBase = spillBase + 8 · spills` (`ofFunc_layout`). Disjointness
 of any two kinds of object follows by arithmetic from these; the common
 ones are stated (`slot_disjoint`, `spill_disjoint_*`, …).
 
 Each fact holds of the protected frame `Frame.ofFunc f a p` for either
-`p` (milestone 11, P2a): with `p = true` the slots start at offset 16
-(`slotStart`), after the canary's `[8, 16)`, and every object of the
-frame lies below the canary (*The canary*, below).
+`p` (milestone 11, P2a; most state the weaker bound `8 ≤ o - s.size`,
+which holds of both): with `p = true` the slots start at offset 16
+(`slotStart`), after the canary's `[8, 16)`, and the slots, saves,
+spills, edge buffer and outgoing area all lie below the canary (*The
+canary*, below); the return address is above it.
 -/
 
 namespace VerifiedCC.Proof.Emit
@@ -311,8 +315,8 @@ theorem edge_below_ret (j : Nat) (p : Bool := false) : 8 ≤ (Frame.ofFunc f a p
 
 A protected frame (`Frame.ofFunc f a true`) has the canary at offset
 16, `[B - 16, B - 8)`, directly below the return address: every slot
-lies below it (`slot_below_canary`), and so does everything else the
-frame holds (the saves, spills and edge entries are past `saveBase`,
+lies below it (`slot_below_canary`), and so do the saves, spills, edge
+entries and the outgoing area below them (all past `saveBase`,
 `saveBase_ge_slotStart`). So a write that proceeds upward from inside a
 slot past its end reaches the canary before the return address; nothing
 more is claimed (an out-of-bounds write may skip it, C17 6.5.6p8). An
