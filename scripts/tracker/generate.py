@@ -876,6 +876,9 @@ def record_link(recs, rec, path):
     m = re.fullmatch(r"https://github\.com/([^/]+)/([^/]+)/archive/(?:refs/tags/)?([^/]+?)\.(?:tar\.gz|zip)", url)
     if m and inner:
         return "https://github.com/{}/{}/blob/{}/".format(*m.groups()) + urllib.parse.quote(inner), None
+    if m:
+        # The archive's top directory: the repository at its ref.
+        return "https://github.com/{}/{}/tree/{}".format(*m.groups()), None
     return url, rest
 
 
@@ -946,12 +949,17 @@ def source_html(s, ctx, tree=False, quote=False):
             # A directory: the headers the record fetches into it, each
             # linked; else a GitHub archive's directory as its tree page.
             r = (ctx["recs"] or {}).get(s["record"]) or {}
-            hs = sorted(d for d in r.get("fetch", {}) if d.endswith(".h") and os.path.dirname(d) == p)
+            hs = sorted(d for d in r.get("fetch", {}) if d.endswith(".h") and (not p or d.startswith(p + "/")))
             if hs:
-                return label + " (" + ", ".join(source_html(dict(record=s["record"], path=h), ctx) for h in hs) + ")"
+                return label + " (its fetched headers: " + ", ".join(
+                    source_html(dict(record=s["record"], path=h), ctx) for h in hs) + ")"
             lk = record_link(ctx["recs"], s["record"], p)
-            return a_href(lk[0].replace("/blob/", "/tree/", 1), label) if lk and lk[1] is None and "/blob/" in lk[0] \
-                else label
+            if lk and lk[1] is None and "github.com" in lk[0]:
+                return a_href(lk[0].replace("/blob/", "/tree/", 1), label)
+            if lk and lk[1] is not None:
+                return (label + f" (<code>{esc(lk[1])}</code> in <a href=\"{esc(lk[0])}\">"
+                        f"{esc(lk[0].rsplit('/', 1)[-1])}</a>; its headers are that archive's, not listed here)")
+            return label
         lk = record_link(ctx["recs"], s["record"], p)
         if lk is None:
             return label
@@ -1087,11 +1095,15 @@ def host_measured_html(p, results, ctx):
         reads = [source_html(s, ctx) for s in b.get("gen_inputs", [])]
         out.append("<li>Generation step, run once before the builds, from the repository's top directory with "
                    f"<code>CC</code> set to the collection's gcc ({esc(gcc.get('version'))}): <code>bash</code> "
-                   + source_html(g[0], ctx, quote=True) + " " + cmd_html([Ph("ROOT"), Ph("GENDIR")] + g[1:])
+                   + (source_html(g[0], ctx, quote=True) if "repo" in g[0] else
+                      "<code>SCRIPT</code>") + " " + cmd_html([Ph("ROOT"), Ph("GENDIR")] + g[1:])
+                   + ("" if "repo" in g[0] else " (SCRIPT: the external script " + source_html(g[0], ctx)
+                      + ", outside the repository, by its absolute path)")
                    + (" (ROOT: " + source_html(b["gen_root"], ctx, tree=True) + ")" if b.get("gen_root") else "")
                    + (", reading " + ", ".join(reads) if reads else "")
-                   + "; it writes the generated units and headers into <code>generated/</code> (GENDIR), "
-                   "which is searched where the include directories above place it.</li>")
+                   + "; it writes into <code>generated/</code> (GENDIR) the generated units listed among the "
+                   "sources, if any, and what the builds include from there (headers, or links to them; see the "
+                   "script), searched where the include directories above place it.</li>")
     defs = list(b.get("defs", [])) + ([Ph("'-DFLAGS_STR=\"LEVEL\"'")] if b.get("flags_str") else [])
     flags = {c: comps.get(c, {}).get("flags") or [] for c in COMPILERS}
     cc_list = "; ".join(f"{esc(c)}: {esc(comps[c].get('version'))}"

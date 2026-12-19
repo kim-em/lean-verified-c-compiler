@@ -2416,7 +2416,12 @@ try:
           and rt_blob_("scripts/tracker/packages/linux/driver.c") in lnx_sec_
           and rt_blob_("scripts/tracker/packages/linux/inflate-data.h") in lnx_sec_
           and f"https://github.com/torvalds/linux/blob/{rt_rev_['linux-lib']}/lib/gen_crc32table.c" in lnx_sec_
-          and rt_blob_("scripts/tracker/packages/linux/gen-crc32table.sh") in lnx_sec_)
+          and rt_blob_("scripts/tracker/packages/linux/gen-crc32table.sh") in lnx_sec_
+          # Include directories: a record's fetched headers under it, a GitHub
+          # archive's root as its tree, another archive's as its member path.
+          and f"https://github.com/torvalds/linux/blob/{rt_rev_['linux-lib']}/include/linux/zlib.h" in lnx_sec_
+          and f'href="https://github.com/B-Con/crypto-algorithms/tree/{rt_rev_["b-con-crypto"]}"' in sha_sec_
+          and "its headers are that archive" in rt_section_(rt_pages_["sqlite3-shell"], "host-measured"))
     lbt_sec_ = rt_section_(rt_pages_["lean-binarytrees"], "host-measured")
     check("generate: a generated unit names its generation step and the record file it is generated from",
           "<code>generated/binarytrees.c</code>" in lbt_sec_ and rt_blob_("scripts/tracker/packages/lean/emit.sh") in lbt_sec_
@@ -3361,7 +3366,10 @@ try:
           and [s_.get("generated") or s_.get("other") for s_ in clb_["sources"]] == ["gen-main.c", "gen.c"]
           and clsrc_ and "<code>gen-main.c</code>" in clsrc_.group(1) and "<code>generated/gen.c</code>" in clsrc_.group(1)
           and "/blob/" not in clsrc_.group(1)
-          and "generated/libgx.a -lm" in rt_section_(pclp_, "host-measured"))
+          and "generated/libgx.a -lm" in rt_section_(pclp_, "host-measured")
+          # Its external script: a placeholder in the command, named beside it.
+          and "<code>bash</code> <code>SCRIPT</code> <code>ROOT GENDIR arg1</code>" in rt_section_(pclp_, "host-measured")
+          and "SCRIPT: the external script <code>gen-test.sh</code>" in rt_section_(pclp_, "host-measured"))
     # Through collection and generation: wc.c refused with a coded reason,
     # a helper unit (no main of its own, so gcc links the two) with none
     # (a summary line only). The program is unclassified too, so vla is
