@@ -338,12 +338,13 @@ def recordEv : List Frame → Event → List Frame
 
 /-- The response `ev` is allowed, after the trace `log`, by the
 top-level caller's contract when no call is pending, seeing the shared
-view of `m` and the trace projected by `m`'s masks and erased (as
+view of `m`, the view at the last handoff (`C.Mem.lastView`, #699, kept
+as in C and `Lc`) and the trace projected by `m`'s masks and erased (as
 `Lc.ContractOK`:
 the library clauses of the external functions' contracts, which the C
 semantics reads at the calling unit's edition, are not checked). -/
 def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Event → Prop
-  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.sharedView ev.erase
+  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.lastView m.sharedView ev.erase
   | _, _ => True
 
 /-! ### Allocation -/
@@ -413,7 +414,7 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
       ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log a dst f sig args body term stk m (some (.extCall sym abis w))
-        (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₂)
+        (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₂.pushView)
 
 /-- The function at address `fa` the environment may call: a live
 function block of the units revealed at `fa`, shared with the
@@ -562,7 +563,7 @@ inductive Step : State → Option Event → State → Prop
   | extRet {f args hist rt dst body term a stk m r ops m₁ m₂ v} :
       m.EnvOps E.imageArea ops m₁ → OfAbiRet m₁ rt r m₂ v →
       Step (.wait (.pending f args hist rt dst body term a :: stk) m) (some (.extRet r ops))
-        (.run body term (a.setDst dst v) stk m₂)
+        (.run body term (a.setDst dst v) stk m₂.popView)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log m₁ stk (.callIn f args ops lo w) →

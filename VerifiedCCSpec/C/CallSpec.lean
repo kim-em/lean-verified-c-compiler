@@ -206,7 +206,10 @@ erased, `Event.eraseLog`), the arguments
 (`args`) and operations (`ops`) of its `callIn`, and the memory of the
 waiting state before those operations, as the contracts see it
 (`mem`: the shared view, `Mem.sharedView`, of the waiting memory, #237:
-no private block descriptor or byte, no block identifiers). The memory after the operations is not part of
+no private block descriptor or byte, no block identifiers), and the
+shared view when control last passed to the environment before the
+call (`last`: `Mem.lastView` of the waiting memory, #699, as the
+contracts receive it). The memory after the operations is not part of
 it: the operations constrain it (`EnvOps` relates the raw waiting
 memory, `extDefs` included, to every permitted outcome; `Inv` and
 `CallAdmits` are about the raw memories) but need not determine it
@@ -221,6 +224,7 @@ structure CallEntry where
   args : List AbiVal
   ops : List EnvOp
   mem : SharedView
+  last : SharedView
 
 /-- **A function specification.** -/
 structure CallSpec where
@@ -366,19 +370,19 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   the waiting state the return reaches. -/
   ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' →
-    spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ r m'.sharedView
+    spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ r m'.sharedView
       (invView m'.retMasks log (.callIn fa args ops lo top) (t ++ [.retOut r sn]))
   /-- A process end during the call meets `ends`: the step `l` from `c₀`
   to it is the last, so the trace's projection takes the masks of `c₀`'s
   memory (a terminated state has none). -/
   halt : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c₀ → (openLTS L E).step c₀ l c →
     InCall (t ++ l.toList) → c.1 = .halted →
-    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
+    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
   /-- A trap during the call meets `trap`, as `halt` with the masks of the
   state before it. -/
   trap : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c₀ → (openLTS L E).step c₀ l c →
     InCall (t ++ l.toList) → c.1 = .trapped →
-    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
+    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
   /-- **No divergence**, under the environment-progress premise: no
   infinite execution after the entry stays inside the call while the
   environment makes progress (`Sem.InfExec.Progress`). An execution in
@@ -472,7 +476,7 @@ def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) 
   ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →
     SymAddr L E m ops sym fa →
     (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
-    spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ → CallAdmits L E m fa args ops →
+    spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops lo top ∧ KeepsInv L E Inv stk m log fa args ops lo top
 
 /-- **The baseline invariant**: every block the environment can reach

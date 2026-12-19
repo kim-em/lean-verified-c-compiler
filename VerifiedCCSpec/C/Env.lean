@@ -394,23 +394,9 @@ A precondition's arguments are given in the same form (`ArgView`): a
 pointer is its address together with the shared blocks its provenance
 may designate, so the precondition keeps provenance (a pointer one past
 one object is not the start of the next one at the same address)
-without block identifiers. -/
-
-/-- What a live shared block is: an object, writable or not, owned by the
-units, by the environment's static storage, or by its allocations
-(`Owner`); or a function designator. -/
-inductive ShKind where
-  | object (writable : Bool) (owner : Owner)
-  | function
-  deriving DecidableEq, Repr
-
-/-- A live block shared with the environment, as a contract sees it: its
-address, size and kind. -/
-structure ShBlock where
-  base : Nat
-  size : Nat
-  kind : ShKind
-  deriving DecidableEq, Repr
+without block identifiers. The view's types (`ShKind`, `ShBlock`,
+`VaSlotView`, `SharedView`) are in `VerifiedCCSpec/C/Mem.lean`, since
+the memory records past views (`Mem.handoffViews`). -/
 
 /-- A pointer as a contract sees it: its address, and the live shared
 blocks its provenance may designate. The address is there for a pointer
@@ -455,36 +441,6 @@ inductive ArgView where
   | agg (bytes : List ByteView)
   deriving DecidableEq, Repr
 
-/-- A variadic argument slot of a shared `va_list` area (`Mem.vaSlots`),
-by address: the slot holds an argument that the call from unit `unit`
-passed with the promoted type `ty`, and it is the next argument when the
-`va_list`'s `gp_offset` is `gp` and its `overflow_arg_area` is the
-address `overflow`: none unless that area is in a live shared block with
-a revealed address, so a private overflow area's placement is not in
-the view. -/
-structure VaSlotView where
-  unit : Nat
-  ty : LeanCFrontend.Ast.CType
-  gp : Nat
-  overflow : Option Nat
-
-/-- **The shared view** (`Mem.sharedView`): the memory the environment
-shares with the units, by address. -/
-structure SharedView where
-  /-- The live shared blocks. -/
-  blocks : ShBlock → Prop
-  /-- `byte a v`: the address `a` is in a live shared object whose byte
-  there has the integer value `v`. A masked byte (indeterminate, or a
-  fragment of a pointer with no revealed address) has no value. -/
-  byte : Nat → BitVec 8 → Prop
-  /-- `vaSlot a s`: the variadic argument slot at address `a`, inside a
-  live shared object, is `s` (`Mem.vaSlots`). -/
-  vaSlot : Nat → VaSlotView → Prop
-  /-- `vaLive a`: a `va_list` structure at address `a`, its 24 bytes
-  (`vaListSize`) inside a live shared object, was initialised by
-  `va_start` or `va_copy` and not ended by `va_end` since
-  (`Mem.vaLive`). -/
-  vaLive : Nat → Prop
 
 /-- What the block is, as a contract sees it (`ShKind`). -/
 def Block.shKind (blk : Block) : ShKind :=
@@ -576,8 +532,11 @@ bytes a return's snapshot is constrained at (`SnapOK`). -/
 def sharedMask (m : Mem) : Nat → Prop := fun a => ∃ b blk base, m.SharedAt a b blk base
 
 /-- `m` after a return to the environment: its mask recorded
-(`Step.retOut`). -/
-def recordRet (m : Mem) : Mem := { m with retMasks := m.retMasks ++ [m.sharedMask] }
+(`Step.retOut`), and the view at the current context's last handoff
+replaced by its own (`handoffViews`, #699): control passes to the
+environment again. -/
+def recordRet (m : Mem) : Mem :=
+  { m with retMasks := m.retMasks ++ [m.sharedMask], handoffViews := m.sharedView :: m.handoffViews.tail }
 
 @[simp] theorem recordRet_blocks (m : Mem) : m.recordRet.blocks = m.blocks := rfl
 @[simp] theorem recordRet_next (m : Mem) : m.recordRet.next = m.next := rfl
@@ -590,8 +549,66 @@ def recordRet (m : Mem) : Mem := { m with retMasks := m.retMasks ++ [m.sharedMas
 @[simp] theorem recordRet_vaSlots (m : Mem) : m.recordRet.vaSlots = m.vaSlots := rfl
 @[simp] theorem recordRet_vaLive (m : Mem) : m.recordRet.vaLive = m.vaLive := rfl
 @[simp] theorem recordRet_retMasks (m : Mem) : m.recordRet.retMasks = m.retMasks ++ [m.sharedMask] := rfl
+@[simp] theorem recordRet_handoffViews (m : Mem) :
+    m.recordRet.handoffViews = m.sharedView :: m.handoffViews.tail := rfl
 /-- Recording a mask does not change the shared view. -/
 @[simp] theorem sharedView_recordRet (m : Mem) : m.recordRet.sharedView = m.sharedView := rfl
+
+/-! ### The view at the last handoff (#699, the second view)
+
+A response of the environment may depend on how memory has changed
+since control last passed to it: a decrement of a shared count, a
+callee that must fill a buffer. So the semantics keeps, for each
+context that waits for the environment, the shared view taken when
+control last passed to the environment in it (`handoffViews`): a call
+out and an `asm` block push it as they hand over (`pushView`), their
+response pops it (`popView`), and a return to the environment replaces
+the innermost (`recordRet`). The contracts receive the innermost
+(`lastView`). -/
+
+/-- The view at the current context's last handoff to the environment:
+the innermost of `handoffViews`, or the empty view if there is none (no
+reachable state: startup records the startup view, and the stack of
+views follows the stack of waiting contexts). -/
+def lastView (m : Mem) : SharedView := m.handoffViews.headD SharedView.empty
+
+/-- `m` as a call out or an `asm` block hands control to the
+environment: its view pushed as the new context's. -/
+def pushView (m : Mem) : Mem := { m with handoffViews := m.sharedView :: m.handoffViews }
+
+/-- `m` as the environment's response ends a call out or an `asm`
+block: the ended context's view popped, so the enclosing context's
+is innermost again. -/
+def popView (m : Mem) : Mem := { m with handoffViews := m.handoffViews.tail }
+
+@[simp] theorem pushView_handoffViews (m : Mem) : m.pushView.handoffViews = m.sharedView :: m.handoffViews := rfl
+@[simp] theorem popView_handoffViews (m : Mem) : m.popView.handoffViews = m.handoffViews.tail := rfl
+@[simp] theorem sharedView_pushView (m : Mem) : m.pushView.sharedView = m.sharedView := rfl
+@[simp] theorem sharedView_popView (m : Mem) : m.popView.sharedView = m.sharedView := rfl
+@[simp] theorem lastView_pushView (m : Mem) : m.pushView.lastView = m.sharedView := rfl
+@[simp] theorem lastView_recordRet (m : Mem) : m.recordRet.lastView = m.sharedView := rfl
+@[simp] theorem pushView_blocks (m : Mem) : m.pushView.blocks = m.blocks := rfl
+@[simp] theorem pushView_next (m : Mem) : m.pushView.next = m.next := rfl
+@[simp] theorem pushView_clock (m : Mem) : m.pushView.clock = m.clock := rfl
+@[simp] theorem pushView_ambChoice (m : Mem) : m.pushView.ambChoice = m.ambChoice := rfl
+@[simp] theorem pushView_ambRep (m : Mem) : m.pushView.ambRep = m.ambRep := rfl
+@[simp] theorem pushView_ambNext (m : Mem) : m.pushView.ambNext = m.ambNext := rfl
+@[simp] theorem pushView_constraints (m : Mem) : m.pushView.constraints = m.constraints := rfl
+@[simp] theorem pushView_extDefs (m : Mem) : m.pushView.extDefs = m.extDefs := rfl
+@[simp] theorem pushView_vaSlots (m : Mem) : m.pushView.vaSlots = m.vaSlots := rfl
+@[simp] theorem pushView_vaLive (m : Mem) : m.pushView.vaLive = m.vaLive := rfl
+@[simp] theorem pushView_retMasks (m : Mem) : m.pushView.retMasks = m.retMasks := rfl
+@[simp] theorem popView_blocks (m : Mem) : m.popView.blocks = m.blocks := rfl
+@[simp] theorem popView_next (m : Mem) : m.popView.next = m.next := rfl
+@[simp] theorem popView_clock (m : Mem) : m.popView.clock = m.clock := rfl
+@[simp] theorem popView_ambChoice (m : Mem) : m.popView.ambChoice = m.ambChoice := rfl
+@[simp] theorem popView_ambRep (m : Mem) : m.popView.ambRep = m.ambRep := rfl
+@[simp] theorem popView_ambNext (m : Mem) : m.popView.ambNext = m.ambNext := rfl
+@[simp] theorem popView_constraints (m : Mem) : m.popView.constraints = m.constraints := rfl
+@[simp] theorem popView_extDefs (m : Mem) : m.popView.extDefs = m.extDefs := rfl
+@[simp] theorem popView_vaSlots (m : Mem) : m.popView.vaSlots = m.vaSlots := rfl
+@[simp] theorem popView_vaLive (m : Mem) : m.popView.vaLive = m.vaLive := rfl
+@[simp] theorem popView_retMasks (m : Mem) : m.popView.retMasks = m.retMasks := rfl
 
 end Mem
 
@@ -726,13 +743,19 @@ structure Contract where
   undefined for each placement that exposure may choose at which `pre`
   fails (`Step.callPreUB`), not only when every placement fails. -/
   pre : Std → List Event → List ArgView → SharedView → Prop := fun _ _ _ _ => True
-  /-- The environment's permitted responses: `allowed std log args hist V e`,
+  /-- The environment's permitted responses: `allowed std log args hist V₀ V e`,
   where `V` is the shared view (`Mem.sharedView`) of the memory just
   before the response `e` (the waiting state's: after the operations of
   the call's earlier `envStep` responses), or, for a `callIn`, of the
   memory after the operations the event carries, where its arguments
-  are decoded (`ContractOK`). -/
-  allowed : Std → List Event → List AbiVal → List Event → SharedView → Event → Prop := fun _ _ _ _ _ _ => True
+  are decoded (`ContractOK`), and `V₀` the shared view when control
+  last passed to the environment during the call (`Mem.lastView`, #699):
+  at the call itself, after its arguments were shared, or at the last
+  return of a callback into the units since. So a response can be
+  judged by how the environment has changed shared memory (a decrement
+  that must lower a shared count by one). -/
+  allowed : Std → List Event → List AbiVal → List Event → SharedView → SharedView → Event → Prop :=
+    fun _ _ _ _ _ _ _ => True
   /-- Whether the environment may, after `log` and `hist`, compute
   silently for ever instead of responding (`diverge std log args hist`): an
   obligation of the environment, part of the contract format shared with
@@ -823,7 +846,7 @@ structure EnvSpec where
   /-- **The top-level caller's contract** (PR 21's third review): which
   responses the environment may make while nothing is pending (no
   external call and no `asm` block: `ContractOK`'s case of the empty
-  stack; `topLevel log V ev`, after the trace `log`, with `V` the shared view): its calls into the units
+  stack; `topLevel log V₀ V ev`, after the trace `log`, with `V` the shared view): its calls into the units
   (`callIn`, with their arguments and operations), and `exit` and
   `abort`. As `Contract.allowed` for the responses during an external
   call and `AsmContract.allowed` for those during an `asm` block, a
@@ -833,12 +856,14 @@ structure EnvSpec where
   so an exported
   `int f(int x) { return 1 / x; }` is safe in an environment whose
   top-level caller never passes `0` (`C.ContractOK`). It sees memory as
-  `Contract.allowed` does (`topLevel log V ev`, with `V` the shared
+  `Contract.allowed` does (`topLevel log V₀ V ev`, with `V` the shared
   view, `Mem.sharedView`): for a `callIn`, after the operations the
   event carries, so that it can require a valid object behind a pointer
-  argument; for `exit` and `abort`, before theirs. Any response, by
-  default. -/
-  topLevel : List Event → SharedView → Event → Prop := fun _ _ _ => True
+  argument; for `exit` and `abort`, before theirs. `V₀` is the shared
+  view when control last passed to the environment with nothing pending
+  (`Mem.lastView`, #699): at the last return to the top level, or at
+  startup. Any response, by default. -/
+  topLevel : List Event → SharedView → SharedView → Event → Prop := fun _ _ _ _ => True
 
 /-- The most general environment: no contract restricts it, and no
 address is set aside for the program. -/
