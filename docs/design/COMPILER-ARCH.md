@@ -42,7 +42,7 @@ left so marked.
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)
    ▼
- Cfg.Unit  (flat memory, layout FL)   ── target-neutral above this line ──
+ Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8) ──
    │  B.select   (B = x64)  ────────  Backend/X64/Select.lean     (lane D)
    ▼
  Mx.Unit                              x86-64 operations over virtual registers, flags fused
@@ -131,9 +131,14 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   evidence. This is a trusted-base change (`needs-human-review`).
 * **D8. The target is a parameter below `Cfg`** (`Backend.Backend`,
   `VerifiedCC/Backend/Target.lean`): a machine language, a total
-  selection, an emission, an artifact. Above `Cfg` the target enters only
-  through the frontend's data layout (`LeanCFrontend.Target`) and the
-  flat layout's stack convention.
+  selection, an emission, an artifact. Above `Cfg` the passes are not
+  parameterised by the target, but they are not target-independent
+  either: the intake checks the unit's target name (`Slice.targetName`,
+  `x86_64-linux`) and the slice's sizes are that target's, `lower`
+  lowers at `Target.x86_64_linux` (`Lower.unit Target.x86_64_linux`), and
+  the target enters through the frontend's data layout
+  (`LeanCFrontend.Target`) and the flat layout's stack convention. A
+  second target needs those made parameters too.
 
 ## 2. Intermediate languages (skeleton in this commit)
 
