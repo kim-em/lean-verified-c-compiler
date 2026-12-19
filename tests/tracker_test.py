@@ -57,7 +57,7 @@ DEMOS = {
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
         ("revcast", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("heapsort", "aggregates"),
-        ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("qsort", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
         ("digits", "d72-sequencing"), ("rgb", "bounds"), ("ptrdiff", "ptr-diff"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
@@ -67,8 +67,9 @@ DEMOS = {
         ("defaults", "frontend"), ("packet", "flexible-init"))},
 }
 # Former demos lean-cc now compiles, collected with the demos so that a
-# regression that refuses one again is seen (times: stack arguments).
-LEAN_OK = ["times"]
+# regression that refuses one again is seen (times: stack arguments; rpn:
+# function pointers, fn-ptr F3a).
+LEAN_OK = ["times", "rpn"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
