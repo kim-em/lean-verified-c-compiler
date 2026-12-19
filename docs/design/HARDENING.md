@@ -106,7 +106,12 @@ memory in the modelled shape, `%rsp` inside the modelled stack and the
 guard unmapped and at least 4096 bytes wide, a frame that does not fit
 faults in the guard by a stack access (docs/TRUST.md, *The finite
 stack*). There is no dynamic stack allocation yet: VLAs and `alloca` are
-milestone 9, and the intake refuses them. The driver accepts
+milestone 9. A VLA reaches the intake and is refused there
+(`slice.vla`); glibc's `alloca` macro expands to `__builtin_alloca`,
+which the frontend refuses in elaboration (`unsupported.builtin`) before
+the intake (whose `slice.builtin` refusal applies only when an embedder
+supplies the declaration), so milestone 9's handoff includes the
+frontend's registration of the builtin. The driver accepts
 `-fstack-clash-protection` under the dated exception (decision 62:b) and
 records it in `Codegen.stackClashProtection`, which nothing reads.
 
@@ -282,11 +287,14 @@ driver docs/TRUST.md describes (the linked-image check, the unit and AST
 records and their replay).
 
 Every theorem below is about the model `emit` produces (the program and
-its `ObjSection`s), as the main theorems are; the printed assembly and
-the host assembler are bound to that model by the existing serialization
-premise (docs/TRUST.md: the companion's printer and the host `as`). A
-read-back of the assembled object, where one is listed, checks the
-metadata that premise does not cover.
+its `ObjSection`s), as the main theorems are, and ends there: no
+printer or assembler premise appears in its statement. `Object.Models`
+relates the model to the structured assembly, and the existing trust
+assumption on the companion's printer and the host `as` (docs/TRUST.md)
+relates that assembly to the bytes, outside the theorem; the
+linked-image check separately checks the bytes of the links it covers.
+A read-back of the assembled object, where one is listed, checks the
+metadata that assumption does not cover.
 
 - **Stack clash** (pending Q7). Two layers:
   - *A sufficient syntactic criterion, untrusted:* `StackProbed`, over a
@@ -428,8 +436,11 @@ metadata that premise does not cover.
   - `ShstkOk`, over covered entries and activations: a legal entry is a
     call by our code of one of our functions, or a call in (`callIn`) at
     the entry of one of our functions (an entry elsewhere is outside the
-    guarantee); the activation's slot is the 8 bytes at `%rsp` just
-    after the call's push, owned by the activation from its entry until
+    guarantee); the activation's slot is the 8 bytes at `%rsp` at the
+    activation's entry (for a call by our code, the bytes its push
+    wrote; for a `callIn`, the slot the environment supplies, which
+    `Open.Step.callIn` checks holds an admissible return address),
+    owned by the activation from its entry until
     its `ret`. The obligations: no instruction of ours writes the slot of
     a live activation, its own or a suspended caller's; each activation's
     `ret` executes with `%rsp` at its own slot; our code makes no other
@@ -487,7 +498,13 @@ metadata that premise does not cover.
     larger than the known size from a stream holding less,
     7.21.8.1p2–3; `%n` through a format glibc judges writable, at level
     2, 7.21.6.1p8): each is less defined than C17, so decision 72
-    applies (Q12), and none is admitted before the ruling;
+    applies (Q12), and none is admitted under the new exact contracts
+    before the ruling. Today's forced route is separate: with
+    `-D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2`, a `printf` call can expand to
+    `__printf_chk`, an ordinary external call with no object-size node
+    (section 6), so a writable `%n` format can already reach glibc's
+    abort; F2c's gate (a `__*_chk` call without an installed exact
+    contract refused) closes that route;
   - the `%n` verdict depends on glibc's own classification of the
     format's mapping (it asks the loader, `_dl_readonly_area`, and may
     fall back to `/proc/self/maps`), not on `Image.perms`, so the
@@ -657,7 +674,8 @@ and mixed units (section 2).
   accesses (no signed-32-bit assumption), and on a match falls through.
   Proofs: `Emit.correct` with the slot invariant of section 3, for the
   matching path; `Emit.total` for the whole emitted function.
-- **P2b2. The failure block.** Needs P2b1. The mismatch branch in the
+- **P2b2. The failure block.** Needs P2b1 and S1a (whose `StackProbed`
+  it checks the block against). The mismatch branch in the
   backend's own form (`lea`, `cmov`, `jmp r11`) to a failure block placed
   in the function after its trampolines. Its `lea`'s RIP-relative
   displacement is bounded by the function's code size: P2b2 proves that
@@ -741,10 +759,15 @@ and mixed units (section 2).
   failure blocks are padded) lands with whichever of C1a and P2b2 lands
   second.
 - **C1b. The companion's CET check, proved to pass.** Needs C1a. Emission
-  runs the companion's checker with `Target.cet`, and `Emit.total` is
-  extended to that `X86Asm.check` path: its landing-pad check, and its
-  range, link and architecture checks beyond `Program.check`, proved to
-  pass on the admitted domain (or a rejection decided upstream, in the
+  runs the companion's CET-specific checks (`Target.cet`'s landing-pad
+  check) on the existing emitter's output, and `Emit.total` is extended
+  to them, proved to pass on the admitted domain. Not the full
+  `X86Asm.check`: its `checkLink` treats a default-visible undefined
+  symbol as preemptible and rejects the bare `call g` and the
+  RIP-relative data references the backend emits for admitted C (and
+  the bare call of `__stack_chk_fail`); using it would first need those
+  relocation forms reconciled, a separate prerequisite. The acceptance
+  fixture covers external calls and external data (or a rejection decided upstream, in the
   admission domain, with totality proved on that domain: any such
   rejection of a source the intake admits today is a TRUSTED change of
   the intake with `Main.total_intake` re-established, as for P2b2's
@@ -874,7 +897,13 @@ sketched:
   table and the compilation unit version 5 even under `--gdwarf-4`, so
   DWARF 4 and older omit it and take the directory from the rule
   alone); when the working directory maps to itself, the rule is
-  omitted. `as` takes the directory from `PWD` (with `as` 2.41,
+  omitted. The single-mapping rule applies to every path `as` remaps,
+  the `.file 0` directory included (with `as` 2.41, mapping
+  `/var/tmp/x` to `/var/tmp/x/logical` gives
+  `/var/tmp/x/logical/logical` in line-table directory 0, so a relative
+  presumed file would have a wrong directory): a map whose result would
+  be remapped is refused, and the fixture asserts both decoded
+  directories (directory 0 and `DW_AT_comp_dir`). `as` takes the directory from `PWD` (with `as` 2.41,
   `PWD=$cwd/.` gives `/logical/.` and `PWD=/proc/self/cwd` an unmapped
   name), so the driver runs `as` with `PWD` set to the physical working
   directory the rule names, and docs/DRIVER.md's `-S` reproduction
@@ -882,7 +911,9 @@ sketched:
   symlink, `$cwd/.`). It refuses, with a stated reason, a map under which the
   rule would change an already-mapped file name (one that still starts
   with the physical working directory), and a working directory
-  containing `=` (which `as` splits the rule at). No assembler-generated
+  containing `=` when it must appear on the left of the synthetic rule
+  (which `as` splits at the first `=`; with no rule, as for a plain `-g`
+  or an identity map, there is nothing to refuse). No assembler-generated
   fallback path reaches the output: when every row of a unit is
   dropped, `as` would name the private scratch assembly file in the
   compilation unit, so D1b3 prevents that (the debug sections of two
@@ -951,8 +982,9 @@ sketched:
   that contains its expansion, so the mtimes of the sources and headers
   that expand it and the time zone are inputs: a test fixes them, with
   an included header that expands the macro, giving the header and the
-  primary source different mtimes and asserting the header's, and
-  compares; the
+  primary source different mtimes and a fixed non-UTC zone, with
+  `SOURCE_DATE_EPOCH` also set, asserting the header's mtime in local
+  time, and compares; the
   identical-inputs rule in docs/DRIVER.md lists them. Without
   `SOURCE_DATE_EPOCH`, `__DATE__` and `__TIME__` are the wall clock and
   no output that uses them is claimed reproducible. Expected differences
@@ -983,7 +1015,7 @@ sketched:
 | S2a | milestone 9's VLA semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice) |
 | S2b | S2a, S1b2 |
 | P2b1 | P1, P2a |
-| P2b2 | P2b1 |
+| P2b2 | P2b1, S1a |
 | P2b3 | P2b2 |
 | P3 | P2b3 |
 | P4 | P3, milestone 9's VLA slice |
@@ -1043,8 +1075,10 @@ table in docs/DRIVER.md updated in the same PR. Each PR that accepts a
 setting states, for each compile entry point, whether it accepts it and
 how its formats encode it:
 
-- an ordinary source compile: the unit note's record, replayed by the
-  checked link;
+- an ordinary source compile: the unit note's record, replayed by a
+  later checked link of the object; and the same-invocation link
+  (`lean-cc a.c -o app`), which hands the in-memory compiled unit to the
+  image check; each with its own fixture;
 - a compile with `-fvcc-ast-record=`: the AST record as well, which must
   name the same settings as the note;
 - `-fsyntax-only`, `--emit-c-unit` (which prints the verified
@@ -1058,8 +1092,11 @@ how its formats encode it:
 - a frozen compile, which starts from a preprocessed AST. A setting has
   two parts, kept apart: its preprocessing identity (the macros it
   defines: `__CET__`, `__SSP*__`, `__OPTIMIZE__` and the other
-  optimisation macros, the prefix maps) and its code generation (the
-  protector, IBT, SHSTK, `-g`). Every protector and CET option has both
+  optimisation macros; `-fmacro-prefix-map=` and the macro half of
+  `-ffile-prefix-map=`) and its code generation and emission (the
+  protector, IBT, SHSTK, `-g`, and `-fdebug-prefix-map=`, which changes
+  no preprocessing and no `__FILE__`, as `macroPrefixMaps` already
+  distinguishes, so needs no frontend attestation). Every protector and CET option has both
   parts. A frozen compile accepts a setting only if the frozen record
   shows the AST was preprocessed with the same preprocessing identity,
   and records the code-generation part as the note does; if the frozen
@@ -1248,8 +1285,10 @@ scheduled; the repin is that PR's predecessor (section 5,
   Recommendation: (a): the criterion is not itself the guarantee, and
   the classifier it relies on is checked against Kraken only in S1b1.
 - **Q8 (Kim): known object sizes.** (a) A trusted rule giving the known
-  size where the object is known (F0), which changes the results of
-  admitted programs from "unknown" to GCC's where GCC folds; (b) keep
+  size where the object is known (F0), which changes the source model's
+  result from "unknown" to GCC's where GCC folds; no admitted program
+  changes, since a source call of the builtin is refused today
+  (`slice.builtin`) until F1 admits it; (b) keep
   "unknown" everywhere, so `_FORTIFY_SOURCE` compiles but its size-based
   capacity comparisons do not fire (except the wide-output bound of
   section 3; the level-2 format checks still
@@ -1302,11 +1341,13 @@ scheduled; the repin is that PR's predecessor (section 5,
   unit is refused when it calls one under `_FORTIFY_SOURCE`); (c) leave
   fortify off. Recommendation: (a), since a user who asks for
   `_FORTIFY_SOURCE` asks for glibc's checks, with each case listed.
-- **Q13 (Kim): `_FORTIFY_SOURCE=3`.** Level 3 needs glibc's gate to see
-  GCC 12 or later, which changes the header constructs the frontend
-  receives, and its dynamic object sizes need run-time size information
+- **Q13 (Kim): `_FORTIFY_SOURCE=3`.** Once glibc's outer fortification
+  gate is open (`__OPTIMIZE__` above 0; at `-O0` level 3 gives level 0),
+  level 3 needs its version check to see GCC 12 or later (or Clang 9);
+  on the pinned frontend's route that means advertising GCC 12, which
+  changes the header constructs the frontend receives, and its dynamic object sizes need run-time size information
   F0 does not give. (a) F4: raise the advertised version and give the
   dynamic form run-time sizes, with their own TRUSTED changes; (b)
-  document level 3 as giving level 2 under the pinned frontend, with a
-  diagnostic, and close the milestone on levels 1 and 2. Recommendation:
+  document level 3 as giving level 2 under the pinned frontend when the
+  outer gate is open (and level 0 when it is not), with a diagnostic, and close the milestone on levels 1 and 2. Recommendation:
   (b) for this milestone, with (a) tracked.
