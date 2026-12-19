@@ -26,8 +26,11 @@ earlier `SemTests*.lean`, though this file also imports
   allowed (`strlen_allowed`) and the contract refuses every other result,
   whatever the operations (`strlen_wrong_refused`); a well-shaped return
   of 3 with no operations is the environment's violation
-  (`strlen_wrong_envBad`; a return of the wrong ABI shape, or whose
-  operations cannot happen, has no step at all); a string in a private block is not in the view,
+  (`strlen_wrong_envBad`). Not every refused return steps there: one of
+  the wrong ABI shape, or one claiming a read that disagrees with memory
+  (`.read 0x1000 0`, where the byte is `0x61`), has no step; one with an
+  operation the environment may not perform (`.free 0x1000` of the
+  units' block, `EnvBadOps.freeBad`) is a violation too; a string in a private block is not in the view,
   so the contract admits no return there (`strlen_private_refused`);
 * `strlen`'s precondition sees the memory after the call shares its
   argument's block (`pre_sees_shared_buffer`): a local buffer, private
@@ -362,7 +365,10 @@ theorem strlen_write_refused :
 /-- **A wrong, well-shaped return is the environment's violation**: a
 return of 3 (a 64-bit `size_t`) with no operations steps to `envWrong`,
 and only there. Not every refused return has that step: one of the wrong
-ABI shape (`RetShape`), or whose operations have no outcome, has none. -/
+ABI shape (`RetShape`), or one claiming a read that disagrees with memory
+(`.read 0x1000 0`: the byte is `0x61`), has none; one with an operation
+the environment may not perform (`.free 0x1000`, `EnvBadOps.freeBad`)
+steps to `envWrong` as well. -/
 theorem strlen_wrong_envBad :
     Step L2 strlenE log (.wait [strFrame 0x1000] memS) (some (.extRet (some (a64 3)) [])) .envWrong ∧
       ∀ s', Step L2 strlenE log (.wait [strFrame 0x1000] memS) (some (.extRet (some (a64 3)) [])) s' →
