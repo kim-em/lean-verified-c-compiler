@@ -24,7 +24,7 @@ open VerifiedCC.C VerifiedCC.Sem TrackerTheorems.Run LeanCFrontend LeanCFrontend
 of the trace. -/
 def PutW (c : State × List Event) : Prop :=
   (∃ cv hist rt e c' k a stk m, c.1 = .wait (.pending "putchar" [.mk 32 cv] hist rt e c' k a :: stk) m) ∧
-    ∃ p cv, c.2 = p ++ [.extCall "putchar" [.mk 32 cv]]
+    ∃ p cv sp, c.2 = p ++ [.extCall "putchar" [.mk 32 cv] sp]
 
 /-- Integer arguments reach nothing. -/
 theorem reachable_ints {m : Mem} {v : Int} {b : BlockId} (h : m.Reachable [.int v] b) : m.Reachable [] b := by
@@ -49,12 +49,12 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
     (hrt : fty.ret.ty.nonAtomic = .int .int) (hna : noAbiTy L.target fty.ret.ty = false)
     (hok : ∃ h t' knr, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr)
     (hcl : m.EnvClosed)
-    (hP : P log) (hP₁ : P (log ++ [.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)]]))
-    (hk : ∀ h t' knr rv ops, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr →
+    (hP : P log) (hP₁ : ∀ sp, P (log ++ [.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] sp]))
+    (hk : ∀ sp h t' knr rv ops, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr →
       PutcharRet (BitVec.ofInt 32 v) rv ops →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.expr (.val (.int rv.toInt) fpa.settleCall) c kk a stk (m.bindExt "putchar" h t' knr),
-          log ++ [.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)], .extRet (some (.mk 32 rv)) ops])) :
+          log ++ [.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] sp, .extRet (some (.mk 32 rv)) ops])) :
     Reach (openLTS L E) (fun c => P c.2) W Q (.expr (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m, log) := by
   obtain ⟨blk, hb, hal, hkd⟩ := hblk
   have hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m
@@ -65,18 +65,18 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
   -- The call steps.
   have hcs : ∀ h t' knr, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr →
       CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m
-        (some (.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)]))
+        (some (.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] 0))
         (.wait (.pending "putchar" [.mk 32 (BitVec.ofInt 32 v)] [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
           (m.bindExt "putchar" h t' knr)) := by
     intro h t' knr hx
     refine .external .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) (by simp [Mem.norm]) hb hal hkd
-      hx hna ?_ (by rw [hE]; trivial) hta rfl hxc
+      hx hna ?_ (by rw [hE]; trivial) hta rfl hxc (sp := 0)
     rintro ⟨t', ht', cc, rfl⟩
     have := List.mem_of_mem_drop ht'
     simp [hety] at this
   obtain ⟨h₀, t₀, knr₀, hx₀⟩ := hok
   have hinv : ∀ l s, CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m l s →
-      l = some (.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)]) ∧ ∃ h t' knr,
+      (∃ sp, l = some (.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] sp)) ∧ ∃ h t' knr,
         ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr ∧
         s = .wait (.pending "putchar" [.mk 32 (BitVec.ofInt 32 v)] [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
           (m.bindExt "putchar" h t' knr) := by
@@ -108,16 +108,16 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
         | cons ha hn' =>
           cases hn'
           cases ha with
-          | int hs' => rw [hsz] at hs'; cases hs'; exact ⟨rfl, _, _, _, hx, rfl⟩
+          | int hs' => rw [hsz] at hs'; cases hs'; exact ⟨⟨_, rfl⟩, _, _, _, hx, rfl⟩
       · cases he
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
     (by simp [openLTS]) ⟨_, (_, _), step_of_ready1 hfa (hcs _ _ _ hx₀), rfl⟩ fun l s hs => ?_
   obtain ⟨hs, hlog⟩ := hs
-  obtain ⟨rfl, h, t', knr, hx, hs1⟩ := hinv _ _ (step_ready1 hc hfa ⟨_, _, hcs _ _ _ hx₀⟩ hs)
+  obtain ⟨⟨sp, rfl⟩, h, t', knr, hx, hs1⟩ := hinv _ _ (step_ready1 hc hfa ⟨_, _, hcs _ _ _ hx₀⟩ hs)
   rcases s with ⟨s, lg⟩
   simp only at hs1 hlog; subst hs1; subst hlog
   simp only [Option.toList_some]
-  refine .wait (hW _ ⟨⟨_, _, _, _, _, _, _, _, _, rfl⟩, _, _, rfl⟩) hP₁ (by simp [openLTS])
+  refine .wait (hW _ ⟨⟨_, _, _, _, _, _, _, _, _, rfl⟩, _, _, _, rfl⟩) (hP₁ sp) (by simp [openLTS])
     fun l s' hs' hn he => ?_
   obtain ⟨hs', hlog'⟩ := hs'
   rcases s' with ⟨s', lg'⟩
@@ -129,7 +129,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
     cases he'
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
-    simpa using hk h t' knr rv ops hx hr
+    simpa using hk sp h t' knr rv ops hx hr
 end
 
 /-! ### The definition of `putchar` the calls fix -/
