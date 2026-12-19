@@ -172,7 +172,7 @@ theorem recordEv_rel {ev : Event} {stk stk'} (h : StackR stk stk') :
     | internal h1 h2 h3 => exact .cons (.internal h1 h2 h3) ih
     | pending h1 h2 h3 => exact .cons (.pending h1 h2 h3) hs
 
-theorem contractOK_iff {lg : List Event} {V : C.SharedView} {ev : Event} {stk stk'} (h : StackR stk stk') :
+theorem contractOK_iff {lg : List Event} {V : C.Mem} {ev : Event} {stk stk'} (h : StackR stk stk') :
     (Cfg.ContractOK E lg V stk ev ↔ Lc.ContractOK E lg V stk' ev) := by
   cases h with
   | nil => exact Iff.rfl

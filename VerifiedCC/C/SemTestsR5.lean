@@ -70,7 +70,7 @@ on that event goes there (not to `wrong`, through `callInUB`, nor into
 theorem toplevel_zero_envBad :
     Step LD divSpec log (.wait [] mD) (some call0) .envWrong ∧
       ∀ s', Step LD divSpec log (.wait [] mD) (some call0) s' → s' = .envWrong := by
-  have hc : ¬ ContractOK LD divSpec log mD.sharedView [] call0 := fun h => h 64 _ [] _ _ rfl rfl
+  have hc : ¬ ContractOK LD divSpec log mD [] call0 := fun h => h 64 _ [] _ _ rfl rfl
   refine ⟨.envBad (.inr ⟨mD, .nil, .inr ⟨0, _, _, callIn_f, by decide, rfl⟩, .inl hc⟩), fun s' h => ?_⟩
   cases h with
   | callIn h => exact absurd h hc
@@ -83,11 +83,11 @@ theorem toplevel_zero_envBad :
 /-- **In the most general environment the call is permitted**, into `f`,
 whose body divides by `0`: the safe-program corollary needs the
 top-level contract for this `f`. -/
-theorem toplevel_zero_any : ContractOK LD EnvSpec.any log mD.sharedView [] call0 ∧ CallInTarget LD mD 64 0 fDecl divBody :=
+theorem toplevel_zero_any : ContractOK LD EnvSpec.any log mD [] call0 ∧ CallInTarget LD mD 64 0 fDecl divBody :=
   ⟨trivial, callIn_f⟩
 
 /-- **The restricted caller may still call `f(1)`.** -/
-theorem toplevel_nonzero_ok : ContractOK LD divSpec log mD.sharedView [] (.callIn 64 [.mk 32 1] [] 0 0) := by
+theorem toplevel_nonzero_ok : ContractOK LD divSpec log mD [] (.callIn 64 [.mk 32 1] [] 0 0) := by
   intro fa args ops lo top h
   cases h
   decide

@@ -55,7 +55,7 @@ def mem (xAlive : Bool := true) (xKind : BlockKind := .object true) : Mem :=
   { blocks := fun b => if b = 0 then some (blkAt 16 (intBytes 7) false xAlive xKind)
       else if b = 1 then some (blkAt 32 (intBytes 5))
       else if b = 2 then some (blkAt 48 (intBytes 0) true) else none,
-    next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Revealing addresses keeps every block's volatile bytes. -/
 theorem revealMore_vol {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
@@ -563,6 +563,35 @@ theorem asm_s0_pre_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame)
     Step L neverSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a stk mem) none .wrong :=
   .asmS0UB rfl .refl (mem_placed _ _) fun ⟨_, _, h⟩ => h
 
+/-- `mem` with one recorded mask, the address 96 (`Mem.retMasks`, #699).
+A fixture of the projection, not a memory a return of `mem` reaches:
+that return's mask would be `mem`'s shared bytes, 48 to 51. -/
+def memM : Mem := { mem with retMasks := [fun a => a = 96] }
+
+theorem memM_placed : memM.AllPlaced := by
+  intro b blk hb _
+  rcases b with _ | _ | _ | b <;> simp [memM, mem] at hb <;> (subst hb; rfl)
+
+/-- A trace whose past return's snapshot holds 0 at the shared address 96
+and 5 at the private address 32. -/
+def logPriv : List Event := [.callIn 64 [] [] 0 0, .retOut none fun a => if a = 96 then some 0 else if a = 32 then some 5 else none]
+
+/-- A block whose precondition asks for a past return that showed 5 at 32. -/
+def peekSpec : EnvSpec := { asm := fun _ => { pre := fun log _ _ => ∃ r s, Event.retOut r s ∈ log ∧ s 32 = some 5 } }
+
+/-- **The precondition sees the projected history** (`Mem.histView`,
+#699): the past return's private byte at 32 is masked, so the
+precondition that asks for it fails, and the block is undefined. -/
+theorem asm_pre_past_private_unseen (k : Cont) (a : Act) (stk : List Frame) :
+    Step L peekSpec logPriv (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a stk memM) none .wrong := by
+  refine .asmS0UB rfl .refl memM_placed ?_
+  rintro ⟨m₂, hs, r, sn, hm, h32⟩
+  have hs' : AsmShare false [] memM m₂ := hs
+  cases hs'
+  simp [Mem.histView, memM, logPriv, histViewOf, Event.eraseLog] at hm
+  obtain ⟨-, rfl⟩ := hm
+  simp [Snapshot.restrict] at h32
+
 /-- `asm ("" : "=m"(x))`. -/
 def memOutInfo : AsmInfo := mkInfo #[oM] #[]
 
@@ -730,7 +759,7 @@ theorem asm_contract_exit (log : List Event) (k : Cont) (a : Act) :
     Step L noExitSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.exit 0 [])) .envWrong ∧
     ∀ s', Step L noExitSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.exit 0 [])) s' →
       s' = .envWrong := by
-  have hc : ¬ ContractOK L noExitSpec log mem.sharedView [.asm addInfo [] [] [] [] k a] (.exit 0 []) := fun h => h.1 0 [] rfl
+  have hc : ¬ ContractOK L noExitSpec log mem [.asm addInfo [] [] [] [] k a] (.exit 0 []) := fun h => h.1 0 [] rfl
   refine ⟨.envBad (.inr ⟨mem, .nil, hc⟩), fun s' h => ?_⟩
   cases h with
   | envPlaceUB _ h => exact absurd h hc
@@ -746,7 +775,7 @@ theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (
     Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [] 0 0)) .envWrong ∧
     ∀ s', Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [] 0 0)) s' →
       s' = .envWrong := by
-  have hc : ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm addInfo [] [] [] [] k a] (.callIn f [] [] 0 0) := fun h =>
+  have hc : ¬ ContractOK L EnvSpec.any log mem [.asm addInfo [] [] [] [] k a] (.callIn f [] [] 0 0) := fun h =>
     absurd h.2.1 (by simp [asmMemory, addInfo, mkInfo])
   refine ⟨.envBad (.inr ⟨mem, .nil, hs, .inl hc⟩), fun s' h => ?_⟩
   cases h with
@@ -763,10 +792,10 @@ and does not start; the block makes the write in an `asmStep` first.
 The shape rule is judged after the write (issue #487). -/
 theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat)
     (hs : ∀ m₁, mem.EnvOps EnvSpec.any.imageArea [.write 48 1] m₁ → CallInShape L m₁ f []) :
-    ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1] 0 0) ∧
+    ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1] 0 0) ∧
     Step L EnvSpec.any log (.wait [.asm addMemInfo [] [] [] [] k a] mem) (some (.callIn f [] [.write 48 1] 0 0))
       .envWrong := by
-  have hc : ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1] 0 0) :=
+  have hc : ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1] 0 0) :=
     fun h => absurd (h.2.2 _ (List.mem_singleton_self _)) (by decide)
   exact ⟨hc, .envBad (.inr ⟨_, .write sharedG rfl .nil, hs _ (.write sharedG rfl .nil), .inl hc⟩)⟩
 
@@ -775,10 +804,10 @@ only** (`asmRespOK`): under `EnvSpec.any`, even with `"memory"`, an
 `exit` or `abort` that writes the shared `g` is not allowed, and one
 with only output is. -/
 theorem asm_exit_abort_io_only (log : List Event) (k : Cont) (a : Act) :
-    ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.exit 0 [.write 48 1]) ∧
-    ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.abort [.write 48 1]) ∧
-    ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.exit 0 [.output 1 65]) ∧
-    ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.abort [.output 1 65]) :=
+    ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.exit 0 [.write 48 1]) ∧
+    ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.abort [.write 48 1]) ∧
+    ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.exit 0 [.output 1 65]) ∧
+    ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.abort [.output 1 65]) :=
   ⟨fun h => absurd (h.2 _ (List.mem_singleton_self _)) (by decide),
     fun h => absurd (h.2 _ (List.mem_singleton_self _)) (by decide),
     ⟨trivial, by simp [asmRespOK, EnvOp.isIO]⟩, ⟨trivial, by simp [asmRespOK, EnvOp.isIO]⟩⟩
@@ -786,7 +815,7 @@ theorem asm_exit_abort_io_only (log : List Event) (k : Cont) (a : Act) :
 /-- **With `"memory"`, a callback with input and output only is
 allowed**. -/
 theorem asm_memory_callIn_ok (log : List Event) (k : Cont) (a : Act) (f : Nat) :
-    ContractOK L EnvSpec.any log mem.sharedView [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.output 1 65] 0 0) :=
+    ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.output 1 65] 0 0) :=
   ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], by simp [EnvOp.isIO]⟩
 
 /-- **A basic `asm` may access shared memory** (GCC manual, *Basic Asm*):
@@ -803,7 +832,7 @@ and a callback from it is too. -/
 theorem asm_basic_empty_no_memory (log : List Event) (k : Cont) (a : Act) (f : Nat) :
     Mem.AsmBadOps (fun _ => False) (asmMemory { template := "", basic := true, volatile := true }) [] mem
       [.write 48 1] ∧
-    ¬ ContractOK L EnvSpec.any log mem.sharedView [.asm { template := "", basic := true, volatile := true } [] [] [] [] k a]
+    ¬ ContractOK L EnvSpec.any log mem [.asm { template := "", basic := true, volatile := true } [] [] [] [] k a]
       (.callIn f [] [] 0 0) :=
   ⟨(show asmMemory { template := "", basic := true, volatile := true } = false by simp [asmMemory]) ▸
       asm_nomem_write_shared_bad,
@@ -1229,7 +1258,7 @@ theorem asm_kill_spares_inputs :
 
 /-- A memory of one private 4-byte object, `z` (block 0), not placed yet. -/
 def pmem : Mem :=
-  { blocks := fun b => if b = 0 then some { blkAt 0 (intBytes 0) with addr := none } else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some { blkAt 0 (intBytes 0) with addr := none } else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem pmem_valid : pmem.ValidAddr 0 { blkAt 0 (intBytes 0) with addr := none } 0x1008 := by
   refine ⟨by decide, by decide, by simp [blkAt, Mem.addrBound], fun b' _ _ hne hb' _ _ => ?_, fun _ => 0x1008, ?_, rfl⟩
@@ -1375,7 +1404,7 @@ not exposed). -/
 def fmem : Mem :=
   { blocks := fun b => if b = 0 then some (blkAt 16 fun i => if i = 0 then .frag (.blk 1 0) 0 else .undef)
       else if b = 1 then some (blkAt 32 (intBytes 5)) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **Reading a pointer's byte exposes without sharing**: a block
 without `"memory"` that reads, through the memory input `x`, a byte of
@@ -1542,10 +1571,12 @@ theorem asm_callback_frames {E : EnvSpec} {log : List Event} {ins rs ds k a stk 
   | asmBad => exact .inr (.inr rfl)
 
 /-- **The callback's return goes back to the block**: the environment has
-control again with the block pending, the return in its history. -/
+control again with the block pending, the return in its history, its
+snapshot restricted to the addresses then shared (`Mem.sharedMask`). -/
 theorem asm_callback_return {E : EnvSpec} {log : List Event} {v k' a' ins hist rs ds k a stk m r sn s'}
     (h : Step L E log (.ret v k' a' (.asm addMemInfo ins hist rs ds k a :: stk) m) (some (.retOut r sn)) s') :
-    ∃ m', s' = .wait (.asm addMemInfo ins (hist ++ [.retOut r sn]) rs ds k a :: stk) m' := by
+    ∃ m' : Mem, s' = .wait (.asm addMemInfo ins (hist ++ [.retOut r (Snapshot.restrict sn m'.sharedMask)]) rs ds k a :: stk)
+      m'.recordRet := by
   cases h with
   | retOut => exact ⟨_, rfl⟩
 
@@ -1582,7 +1613,7 @@ theorem asm_trap_forbidden (log : List Event) (ins : List (Option AbiVal)) (hist
 /-- `h` (block 0, at 64), an `int` the environment allocated, shared. -/
 def hmem : Mem :=
   { blocks := fun b => if b = 0 then some { blkAt 64 (intBytes 3) true with owner := .envHeap } else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **An output freed during the block**: a `"memory"` block whose
 register output is the live heap object `h` frees it (`Mem.AsmOps.free`)
@@ -1608,7 +1639,7 @@ theorem asm_free_output_ub (log : List Event) (ins : List (Option AbiVal)) (k : 
 def amem : Mem :=
   { blocks := fun b => if b = 0 then some (blkAt 16 (intBytes 7)) else if b = 1 then some (blkAt 20 (intBytes 5))
       else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem amem_placed : amem.AllPlaced := by
   intro b blk hb _
@@ -1681,7 +1712,7 @@ def kmem : Mem :=
   { blocks := fun b => if b = 0 then some { blkAt 16 (fun i => if i < 8 then .frag (.blk 1 0) i else .undef) with
         size := 8, align := 8 }
       else if b = 1 then some (blkAt 32 (intBytes 5)) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem kmem_placed : kmem.AllPlaced := by
   intro b blk hb _
@@ -1835,7 +1866,7 @@ def pTy : QualType := .mk (.composite 0) {} none
 def smem : Mem :=
   { blocks := fun b => if b = 0 then some { blkAt 16 (intBytes 7) with size := 8 }
       else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem smem_placed : smem.AllPlaced := by
   intro b blk hb _

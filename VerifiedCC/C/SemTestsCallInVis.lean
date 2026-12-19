@@ -51,7 +51,7 @@ still enters its callee**, under `MInv` and when no block at the address
 has owner `.envHeap` (`callInTarget_envOps`). -/
 theorem callIn_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
-    (hc : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
+    (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps (E.area log) ops m₁)
     (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
     (hvol : hasVolParam body = false) (hb : BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs)
@@ -63,7 +63,7 @@ theorem callIn_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d
 /-- **The same for `Step.callInVol`.** -/
 theorem callInVol_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
-    (hc : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
+    (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps (E.area log) ops m₁)
     (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
     (hvol : hasVolParam body = true) (hb : BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs)
@@ -75,7 +75,7 @@ theorem callInVol_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top 
 /-- **The same for `Step.callInUB`**: the step to `.wrong` is kept. -/
 theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
-    (hc : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
+    (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps (E.area log) ops m₁)
     (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs)
@@ -93,7 +93,7 @@ premises on the target and the operations hold together
 as in `SemTestsAtomics.callInVol_atomic_param`. -/
 theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
-    (hc : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
+    (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps (E.area log) ops m₁)
     (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
     (hvol : hasVolParam body = true) (hb : BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs)
@@ -110,7 +110,7 @@ is a premise here, as in `Step.callInUB`. No test yet gives a concrete
 one; #350 tracks it. -/
 theorem callInUB_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
-    (hc : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
+    (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps (E.area log) ops m₁)
     (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs)
@@ -147,7 +147,7 @@ def bufBlk : Block :=
     alive := true, addr := some 128, exposed := true, born := 0, died := none, shared := true,
     kind := .object true, owner := .unit, volatile := [] }
 def mem (f : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk else none, next := 2, clock := 1,
+  { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 /-- Before the call in. -/
 def m₀ : Mem := mem fBlk

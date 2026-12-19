@@ -930,7 +930,7 @@ theorem bindParams_knr_float (L : Linked) (hT : L.target = T) {a m q a' m' bs} (
 the promoted `double` argument is read from SSE and bound rounded
 (`BindParams.consFlt`), as for a call from the units. -/
 theorem callIn_knr_float (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK L E log m₁.sharedView stk (.callIn f [.sse 64 x] ops 0 0))
+    {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK L E log m₁ stk (.callIn f [.sse 64 x] ops 0 0))
     (ht : CallInTarget L m₁ f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hops : m.EnvOps (E.area log) ops m₁)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (hvol : hasVolParam body = false)
@@ -947,7 +947,7 @@ with the promoted `double` read from SSE, no binding exists. The
 conversion adds no premise to the rule; `SemTestsVolatile.knr_float_callIn_linked_no_ub`
 is the other side, a placeable callback with no such step. -/
 theorem callIn_knr_float_unplaceable_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m f ops u d body m₁} (x : BitVec 64) (hc : ContractOK L E log m₁.sharedView stk (.callIn f [.sse 64 x] ops 0 0))
+    {stk m f ops u d body m₁} (x : BitVec 64) (hc : ContractOK L E log m₁ stk (.callIn f [.sse 64 x] ops 0 0))
     (ht : CallInTarget L m₁ f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hops : m.EnvOps (E.area log) ops m₁)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double])
@@ -1011,7 +1011,7 @@ theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0)
     (hb : m.blocks b = some blk) (ha : blk.alive) (hkd : blk.kind = .function none sym)
     (hx : ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr) (hr : noAbiTy L.target fty.ret.ty = false)
-    (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty))) (hpre : (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog log) (vs.map m₂.argView) m₂.sharedView)
+    (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty))) (hpre : (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView)
     (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis) (hl : abis.length = vs.length)
     (hcl : m₁.ExposeClosure vs m₂) :
     CallStep L E log e c k a stk m (some (.extCall sym abis 0))
@@ -1123,7 +1123,7 @@ theorem external_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List 
     (hb : m.blocks b = some blk) (ha : blk.alive) (hkd : blk.kind = .function none sym)
     (hargs : args.toList.map (·.ty.ty) = [.float .double]) (hr : fty.ret.ty = .float .double)
     (hx : ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) [.f64 x] h t knr)
-    (hpre : (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog log) [.f64 x] m₂.sharedView) (hcl : m.ExposeClosure [.f64 x] m₂) :
+    (hpre : (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) [.f64 x] m₂.sharedView) (hcl : m.ExposeClosure [.f64 x] m₂) :
     CallStep L E log e c k a stk m (some (.extCall sym [.sse 64 x] 0))
       (.wait (.pending sym [.sse 64 x] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) := by
   refine .external hp hv hnc hn hb ha hkd hx (by rw [hr, hT]; decide)
@@ -1138,7 +1138,7 @@ theorem retOut_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
     (hr : a.fn.type.ret.ty = .float .double) (hcl : (m.freeAll k.scopes).ExposeClosure [.f64 x] m₃)
     (hsn : m₃.SnapOK sn) :
     Step L E log (.ret (.f64 x) k a stk m) (some (.retOut (some (.sse 64 x)) sn))
-      (.wait (recordEv stk (.retOut (some (.sse 64 x)) sn)) m₃) := by
+      (.wait (recordEv stk (.retOut (some (.sse 64 x)) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) := by
   refine .retOut hs ?_ hcl hsn
   rw [hr]
   exact .val (.f64 (by rw [hT]; rfl))
@@ -1147,7 +1147,7 @@ theorem retOut_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
 exactly the returned bits (`Step.extRet`). -/
 theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {f args hist rt e c k a stk m ops m₁ fp e'} (x : BitVec 64)
-    (hal : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet (some (.sse 64 x)) ops))
+    (hal : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.sse 64 x)) ops))
     (hops : m.EnvOps (E.area log) ops m₁) (hr : rt.ty = .float .double)
     (hp : PlugRet e (.hole fp) (.val (.f64 x) fp.settleCall) e') (hbr : ¬ RetBreach log m₁) :
     Step L E log (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet (some (.sse 64 x)) ops))
@@ -1159,7 +1159,7 @@ theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
 /-- **A callback into `int g(double)` with an SSE argument is made**
 (`Step.callIn`): the parameter is bound to the argument's bits. -/
 theorem callIn_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK L E log m₁.sharedView stk (.callIn f [.sse 64 x] ops 0 0))
+    {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK L E log m₁ stk (.callIn f [.sse 64 x] ops 0 0))
     (ht : CallInTarget L m₁ f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hops : m.EnvOps (E.area log) ops m₁)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (hvol : hasVolParam body = false)

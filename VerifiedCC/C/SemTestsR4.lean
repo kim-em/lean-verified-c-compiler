@@ -86,7 +86,7 @@ def pBlk : Block :=
 def fBlk : Block := blk0 1 1 (.function (some 0) "f") .unit none false
 
 def mFP : Mem :=
-  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment's `p` may hold `f`'s address as a whole pointer, with
 its provenance: a load of `p` then gives a pointer to `f`'s block, which
@@ -194,7 +194,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
       simp only [fMem, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
       cases hk
-      simp [onceSpec] at hpre
+      simp [onceSpec, Mem.histView, histViewOf] at hpre
     | kid hi hp' =>
       rename_i i _ _
       match i, hi with
@@ -215,8 +215,8 @@ theorem main_ret_pre_ub :
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb) (by simp [noZeroExit, Mem.argView])
 
 /-- ... and it does not terminate normally through that `exit`. -/
-theorem main_ret_pre_checked (s' : CState) :
-    ¬ CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0)) s' := by
+theorem main_ret_pre_checked (sp : Nat) (s' : CState) :
+    ¬ CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] sp)) s' := by
   intro h
   cases h with
   | step hs => cases hs
@@ -530,7 +530,7 @@ def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 def mS : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A call-in at 128 is unit 1's `f`, not unit 0's. -/
 theorem callIn_by_address (u : Nat) (d : FunctionDecl) (body : FunctionBody) (h : CallInTarget LS mS 128 u d body) :

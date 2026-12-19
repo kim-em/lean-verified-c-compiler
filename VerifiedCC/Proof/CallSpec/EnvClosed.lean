@@ -299,7 +299,7 @@ def Good : State → Prop
 `Admissible`: under an `asm` block without `asmMemory`,
 `asmRespOK` refuses one. The converse is not claimed: the contract may
 refuse a particular callback at an `Admissible` stack. -/
-theorem admissible_of_contractOK {L : Linked} {E : EnvSpec} {log : List Event} {V : SharedView} {stk : List Frame}
+theorem admissible_of_contractOK {L : Linked} {E : EnvSpec} {log : List Event} {V : Mem} {stk : List Frame}
     {f : Nat} {args : List AbiVal} {ops : List EnvOp} {lo top : Nat} (hs : CallerStack stk)
     (h : ContractOK L E log V stk (.callIn f args ops lo top)) :
     Admissible stk := by
@@ -332,7 +332,7 @@ theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step
     Good s' := by
   cases h <;> simp only [Good, NoWait] at hg ⊢
   case call => exact good_callStep (by assumption)
-  case retOut => exact fun _ => envClosed_of_exposeClosure (by assumption)
+  case retOut => exact fun _ => (envClosed_of_exposeClosure (by assumption)).recordRet
   case envIdle => exact hg
   case envStep => exact fun _ => envClosed_envOps (by assumption) (hg trivial)
   case asmEnter => exact fun hm => envClosed_asmShare hm (by assumption)
@@ -380,7 +380,7 @@ theorem retOut_envClosed {log : List Event} {s : State} {r : Option AbiVal} {sn 
     {m : Mem} (h : Step L E log s (some (.retOut r sn)) (.wait stk m)) : m.EnvClosed := by
   cases h
   case call h' => cases h'
-  case retOut => exact envClosed_of_exposeClosure (by assumption)
+  case retOut => exact (envClosed_of_exposeClosure (by assumption)).recordRet
 
 /-! ### Executions -/
 
@@ -527,8 +527,8 @@ is the semantics' own (`keepsInv_envClosed`). -/
 theorem cImplements_of_total {sym : Sym} {spec : CallSpec}
     (h : ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps (E.area log) ops m₁ → m₁.EnvClosed) →
       SymAddr L E m ops sym fa →
-      (∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁.sharedView stk (.callIn fa args ops lo top)) →
-      spec.pre ⟨log, args, ops, m.sharedView⟩ →
+      (∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
+      spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ →
       CallAdmits L E m fa args ops → CallInTotal L E spec stk m log fa args ops lo top) :
     CImplements L E sym spec :=
   fun stk m log fa args ops lo top hs hw hi ha hc hp hd =>

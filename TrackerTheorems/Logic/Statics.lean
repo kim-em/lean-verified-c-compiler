@@ -292,11 +292,11 @@ theorem Keeps.callN {m m' m₂ : Mem} {k : Nat} (hf : Mem.Fresh m) (hp : Pushed 
     intro hr
     cases m; cases m'; cases m₂; cases F
     simp only [Mem.mk.injEq] at e₁ e₂ hr ⊢
-    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e₁
-    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7⟩ := e₂
-    obtain ⟨-, f0, -, f1, f2, f3, f4, f5, f6, f7⟩ := hr
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7, h8⟩ := e₁
+    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7, g8⟩ := e₂
+    obtain ⟨-, f0, -, f1, f2, f3, f4, f5, f6, f7, f8⟩ := hr
     exact ⟨trivial, trivial, trivial, f1.trans (g1.trans h1), f2.trans (g2.trans h2), f3.trans (g3.trans h3),
-      f4.trans (g4.trans h4), trivial, f6.trans (g6.trans h6), f7.trans (g7.trans h7)⟩
+      f4.trans (g4.trans h4), trivial, f6.trans (g6.trans h6), f7.trans (g7.trans h7), f8.trans (g8.trans h8)⟩
   · rw [← hp.ext, ← h.ext]
     have := congrArg Mem.extDefs hr
     exact this

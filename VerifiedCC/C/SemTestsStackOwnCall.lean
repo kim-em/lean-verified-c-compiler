@@ -35,7 +35,7 @@ def hcBlk : Block := SemTests.blk0 1 1 (.function (some 0) "h") .unit (some 64) 
 
 def hcMem : Mem :=
   { blocks := fun b => if b = 0 then some hcBlk else if b = 1 then some bufBlk else none, next := 2,
-    clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [] }
 
 theorem hcMem_block {b : BlockId} {blk : Block} (h : hcMem.blocks b = some blk) :
     (b = 0 ∧ blk = hcBlk) ∨ (b = 1 ∧ blk = bufBlk) := by

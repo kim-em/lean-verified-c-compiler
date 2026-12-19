@@ -51,7 +51,7 @@ def bufBlk (a : Nat) : Block :=
 /-- A memory holding only the announced buffer at `a` (block 0). -/
 def bufMem (a : Nat) : Mem :=
   { blocks := fun b => if b = 0 then some (bufBlk a) else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, retMasks := [] }
 
 /-- The trace of one call in, its stack `[0x7000, 0x8000)`. -/
 def inLog : List Event := [.callIn 64 [] [] 0x7000 0x8000]
@@ -109,7 +109,7 @@ theorem empty_range_ok : ¬ (bufMem 0x6ff8).EnvMeets 0x7000 0x7000 := by
 /-- A memory holding only `blk` (block 0). -/
 def oneMem (blk : Block) : Mem :=
   { blocks := fun b => if b = 0 then some blk else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, retMasks := [] }
 
 /-- Only the environment's announcements count: a unit's shared object
 in the call's stack, and an empty announcement inside it, meet nothing. -/

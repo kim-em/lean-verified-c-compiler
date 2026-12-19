@@ -870,4 +870,8 @@ theorem envBadOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m : Mem
   | threadStart => exact .threadStart
   | threadExit => exact .threadExit
 
+/-- Recording a return's mask (`Mem.recordRet`, #699) keeps `MInv`: it
+changes only `retMasks`. -/
+theorem _root_.VerifiedCC.C.MInv.recordRet {m : Mem} (h : MInv m) : MInv m.recordRet := ⟨h.1, h.2, h.3⟩
+
 end VerifiedCC.Proof.CStep

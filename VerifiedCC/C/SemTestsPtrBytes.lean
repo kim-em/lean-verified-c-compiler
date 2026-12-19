@@ -128,7 +128,7 @@ def pInts : Nat → AByte := fun j => .int ((bytesOfInt 8 0x1000).getD j 0)
 /-- `x` and `p`. -/
 def pm (x : Block) (c : Nat → AByte) : Mem :=
   { blocks := fun b => if b = 0 then some x else if b = 1 then some (pBlk c) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `int y[4]`, block 2, exposed at `0x0ff0`, just below `x`. -/
 def yBlk : Block :=
@@ -140,7 +140,7 @@ def yBlk : Block :=
 def qm (ex : Bool) (n : Nat) (c : Nat → AByte) : Mem :=
   { blocks := fun b => if b = 0 then some (xBlk ex) else if b = 1 then some (pBlk c)
       else if b = 2 then some yBlk else none,
-    next := 3, clock := 3, ambNext := n, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 3, retMasks := [], ambNext := n, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The memory before: `x` not exposed, `p` holding `&x`. -/
 def m₀ : Mem := pm (xBlk false) pFrags

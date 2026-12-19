@@ -204,7 +204,7 @@ theorem callIn_uncovered_no_step (L : Linked) (E : EnvSpec) {stk m fa args ops l
 is the environment's violation. -/
 theorem extRet_void_violation (L : Linked) (E : EnvSpec) {f args hist rt e c k a stk m m₁ ops}
     (hrt : rt.ty = .void) (hops : m.EnvOps (E.area log) ops m₁)
-    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet none ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet none ops)) :
     EnvViolation L E log (.pending f args hist rt e c k a :: stk) m (.extRet none ops) := by
   obtain ⟨t, qs, w⟩ := rt
   cases hrt
@@ -235,7 +235,7 @@ from an `_Atomic int` call that the contract forbids is the environment's
 violation. -/
 theorem extRet_atomic_result (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m m₁ ops}
     (hops : m.EnvOps (E.area log) ops m₁)
-    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet (some (.mk 32 0)) ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.mk 32 0)) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.atomic (.int .int) 4 4) {} none) e c k a :: stk) m
       (.extRet (some (.mk 32 0)) ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
@@ -247,7 +247,7 @@ theorem extRet_atomic_result (L : Linked) (hT : L.target = T) (E : EnvSpec) {f a
 bytes that the contract forbids is the environment's violation. -/
 theorem extRet_agg_violation (L : Linked) (E : EnvSpec) {f args hist e c k a stk m m₁ ops} (cid : Nat)
     (hsz : objSize L.target (L.comps a.unit) (.composite cid) = some 4) (hops : m.EnvOps (E.area log) ops m₁)
-    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg [0, 0, 0, 0])) ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg [0, 0, 0, 0])) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.composite cid) {} none) e c k a :: stk) m
       (.extRet (some (.agg [0, 0, 0, 0])) ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
@@ -273,7 +273,7 @@ violation. -/
 theorem extRet_packed_enum (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m m₁ ops}
     (en : Nat) (info : EnumInfo) (hes : (L.enums a.unit)[en]? = some info) (hco : info.complete = true)
     (hk : info.compatible = .uchar) (hops : m.EnvOps (E.area log) ops m₁)
-    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet (some (.mk 8 7)) ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.mk 8 7)) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.enum en) {} none) e c k a :: stk) m
       (.extRet (some (.mk 8 7)) ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
@@ -286,7 +286,7 @@ a `_Bool` call that the environment answers with 8 bits holding 2, with
 no operations and a contract that allows it, goes to `.envWrong`; with 32
 bits the answer does not have the result's shape, and is impossible. -/
 theorem extRet_bool_invalid (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m}
-    (hc : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet (some (.mk 8 2)) [])) :
+    (hc : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.mk 8 2)) [])) :
     Step L E log (.wait (.pending f args hist (.mk (.int .bool) {} none) e c k a :: stk) m)
       (some (.extRet (some (.mk 8 2)) [])) .envWrong ∧
     ¬ EnvViolation L E log (.pending f args hist (.mk (.int .bool) {} none) e c k a :: stk) m
@@ -330,13 +330,23 @@ theorem asmRet_unread_impossible (L : Linked) (E : EnvSpec) {stk m ops l} (isSse
 
 /-! ### The layout witness is not the contracts' (#645, PR B) -/
 
+/-- Erasing the witnesses commutes with the projection of the history
+(`histViewOf` changes only `retOut`s, `Event.erase` keeps them). -/
+theorem eraseLog_histViewOf (ms : List (Nat → Prop)) (log : List Event) :
+    Event.eraseLog (histViewOf ms log) = histViewOf ms (Event.eraseLog log) := by
+  induction log generalizing ms with
+  | nil => cases ms <;> rfl
+  | cons e t ih => cases e <;> cases ms <;> simp only [histViewOf, Event.eraseLog_cons, Event.erase, ih]
+
 /-- **A contract judges a call in the same whatever its layout witness**,
 and whatever the witnesses of the trace before it: `ContractOK` gives
 the contracts the erased events (`Event.erase`, `Event.eraseLog`). -/
-theorem contractOK_callIn_witness (L : Linked) (E : EnvSpec) (log' : List Event) (V : SharedView)
+theorem contractOK_callIn_witness (L : Linked) (E : EnvSpec) (log' : List Event) (V : Mem)
     (stk : List Frame) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo lo' w w' : Nat)
-    (hl : Event.eraseLog log = Event.eraseLog log') :
+    (hl' : Event.eraseLog log = Event.eraseLog log') :
     ContractOK L E log V stk (.callIn fa args ops lo w) ↔ ContractOK L E log' V stk (.callIn fa args ops lo' w') := by
+  have hl : Event.eraseLog (V.histView log) = Event.eraseLog (V.histView log') := by
+    simp only [Mem.histView, eraseLog_histViewOf, hl']
   match stk with
   | [] => simp [ContractOK, hl]
   | .pending .. :: _ => simp [ContractOK, hl]
@@ -353,7 +363,7 @@ theorem eraseLog_extCall_witness :
 two histories that differ only in witnesses, a callback's stack bottom
 and top, each pair arbitrary, give the same verdict (`ContractOK`'s
 `Event.eraseLog hist`). -/
-theorem contractOK_hist_witness (L : Linked) (E : EnvSpec) (V : SharedView) (f : String) (args : List AbiVal)
+theorem contractOK_hist_witness (L : Linked) (E : EnvSpec) (V : Mem) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (rest : List Frame) (ev : Event)
     (lo top lo' top' : Nat) :
     ContractOK L E log V (.pending f args [.callIn 0x40 [] [] lo top, .retOut none fun _ => none] rt e c k a :: rest) ev ↔
@@ -361,7 +371,7 @@ theorem contractOK_hist_witness (L : Linked) (E : EnvSpec) (V : SharedView) (f :
   simp [ContractOK, Event.eraseLog]
 
 /-- The same for an `asm` block. -/
-theorem contractOK_asm_hist_witness (L : Linked) (E : EnvSpec) (V : SharedView) (info : AsmInfo)
+theorem contractOK_asm_hist_witness (L : Linked) (E : EnvSpec) (V : Mem) (info : AsmInfo)
     (ins : List (Option AbiVal)) (rs : List AsmRegion) (ds : List (Ptr × QualType)) (k : Cont) (a : Act)
     (rest : List Frame) (ev : Event) (lo top lo' top' : Nat) :
     ContractOK L E log V (.asm info ins [.callIn 0x40 [] [] lo top] rs ds k a :: rest) ev ↔
@@ -370,19 +380,19 @@ theorem contractOK_asm_hist_witness (L : Linked) (E : EnvSpec) (V : SharedView) 
 
 /-- ... and the history the contract sees is the erased one, with the
 callback's witnesses zeroed: for a pending call ... -/
-theorem contractOK_hist_erased (L : Linked) (E : EnvSpec) (V : SharedView) (f : String) (args : List AbiVal)
+theorem contractOK_hist_erased (L : Linked) (E : EnvSpec) (V : Mem) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (rest : List Frame) (ev : Event)
     (lo top : Nat) :
     ContractOK L E log V (.pending f args [.callIn 0x40 [] [] lo top] rt e c k a :: rest) ev ↔
-      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args [.callIn 0x40 [] [] 0 0] V ev.erase := by
+      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (V.histView log)) args [.callIn 0x40 [] [] 0 0] V.sharedView ev.erase := by
   simp [ContractOK, Event.eraseLog, Event.erase]
 
 /-- ... and for an `asm` block. -/
-theorem contractOK_asm_hist_erased (L : Linked) (E : EnvSpec) (V : SharedView) (info : AsmInfo)
+theorem contractOK_asm_hist_erased (L : Linked) (E : EnvSpec) (V : Mem) (info : AsmInfo)
     (ins : List (Option AbiVal)) (rs : List AsmRegion) (ds : List (Ptr × QualType)) (k : Cont) (a : Act)
     (rest : List Frame) (ev : Event) (lo top : Nat) :
     ContractOK L E log V (.asm info ins [.callIn 0x40 [] [] lo top] rs ds k a :: rest) ev ↔
-      (E.asm info).allowed (Event.eraseLog log) ins [.callIn 0x40 [] [] 0 0] ev.erase ∧
+      (E.asm info).allowed (Event.eraseLog (V.histView log)) ins [.callIn 0x40 [] [] 0 0] ev.erase ∧
         asmRespOK (asmMemory info) ev := by
   simp [ContractOK, Event.eraseLog, Event.erase]
 
