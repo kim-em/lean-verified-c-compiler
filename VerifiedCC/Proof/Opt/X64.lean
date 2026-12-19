@@ -13,16 +13,19 @@ docs/design/OPT.md, section 2.1, *Back-end facts are separate*.
 x86-64 frame's slot alignments) are the checks after the middle end
 (`checkLinearised`), not part of `Opt.Pre`: each back end adds its own
 preservation obligation for its pass list. `X64Keeps P` is x86-64's;
-`schedule_x64Keeps` proves it of every pass of the schedule, and
-`runOn_x64` carries the checks through the passes of a level.
+`schedule_x64Keeps` proves it of every pass of the schedule (constant
+folding's is `fold_x64Keeps`: a rewrite in place keeps every check that
+reads only the code's shape, types, slots and the temporaries of branch
+arguments, and folding keeps the slots an expression names and its
+temporaries), and `runOn_x64` carries the checks through the passes of
+a level.
 -/
 
 namespace VerifiedCC.Proof.Opt
 
 open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Opt
 open VerifiedCC.Backend.X64.Select (ShapeExtra FuncExtra exprSlots argsSlots instrSlots instSlots termSlots blockSlots
-  instExtra termExtra scaleOkB isTempArg paramOkB exprFltFree aexprFltFree calleeFltFree instrFltFree instFltFree
-  edgeFltFree termFltFree funcFltFree)
+  instExtra termExtra scaleOkB isTempArg paramOkB)
 
 /-- **x86-64's obligation**: the pass keeps the checks after the middle
 end. -/
@@ -91,62 +94,6 @@ theorem exprSlots_foldE : ∀ {t : Sty} (e : Expr t), exprSlots (foldE t e) = ex
   | ftoi a iha => simp [foldE, exprSlots, iha]
   | _ => rfl
 
-/-- Folding keeps an expression free of floating operations, or not. -/
-theorem exprFltFree_foldE : ∀ {t : Sty} (e : Expr t), exprFltFree (foldE t e) = exprFltFree e := by
-  intro t e
-  have hc : ∀ {w s} {a : Expr (.int w s)} {x}, lit (foldE _ a) = some x → exprFltFree (foldE _ a) = true := by
-    intro w s a x h; obtain ⟨v, hv⟩ := lit_eq_some h; rw [hv]; rfl
-  induction e with
-  | bin op a b iha ihb =>
-    simp only [foldE]
-    split
-    · next x y hx hy =>
-      have ha := hc hx; have hb := hc hy
-      split
-      · rcases mkConst_cases .. with h | h <;> rw [h] <;> simp_all [exprFltFree]
-      · simp only [exprFltFree, iha, ihb]
-    · simp only [exprFltFree, iha, ihb]
-  | shift op a b iha ihb =>
-    simp only [foldE]
-    split
-    · next x y hx hy =>
-      have ha := hc hx; have hb := hc hy
-      split
-      · rcases mkConst_cases .. with h | h <;> rw [h] <;> simp_all [exprFltFree]
-      · simp only [exprFltFree, iha, ihb]
-    · simp only [exprFltFree, iha, ihb]
-  | un op a iha =>
-    simp only [foldE]
-    split
-    · next x hx =>
-      have ha := hc hx
-      split
-      · rcases mkConst_cases .. with h | h <;> rw [h] <;> simp_all [exprFltFree]
-      · simp only [exprFltFree, iha]
-    · simp only [exprFltFree, iha]
-  | cmp op a b iha ihb =>
-    simp only [foldE]
-    split
-    · next x y hx hy =>
-      have ha := hc hx; have hb := hc hy
-      rcases mkConst_cases .. with h | h <;> rw [h] <;> simp_all [exprFltFree]
-    · simp only [exprFltFree, iha, ihb]
-  | lnot a iha =>
-    simp only [foldE]
-    split
-    · next x hx =>
-      have ha := hc hx
-      rcases mkConst_cases .. with h | h <;> rw [h] <;> simp_all [exprFltFree]
-    · simp only [exprFltFree, iha]
-  | conv a iha =>
-    simp only [foldE]
-    split
-    · next x hx =>
-      have ha := hc hx
-      rcases mkConst_cases .. with h | h <;> rw [h] <;> simp_all [exprFltFree]
-    · simp only [exprFltFree, iha]
-  | _ => rfl
-
 /-! ### A rewrite in place and x86-64's checks -/
 
 section
@@ -204,39 +151,11 @@ theorem termExtra_map (hT : ∀ t (x : Temp t), k t (.temp x) = .temp x) {t : Cf
     exact ⟨ha _ h.1, ha _ h.2⟩
   | _ => rfl
 
-theorem funcFltFree_map (hF : ∀ t (e : Expr t), exprFltFree (k t e) = exprFltFree e) (f : Cfg.Func) :
-    funcFltFree (mapFunc k f) = funcFltFree f := by
-  have ha : ∀ args : List AExpr, (mapArgs k args).all aexprFltFree = args.all aexprFltFree := by
-    intro args; simp only [mapArgs, List.all_map]; congr 1; funext a; simp [aexprFltFree, hF]
-  have hi : ∀ i : Cfg.Inst, instFltFree (mapInst k i) = instFltFree i := by
-    intro i
-    rcases i with i | _ | _
-    · cases i with
-      | call dst f sig args =>
-        cases f <;> simp [mapInst, mapInstr, mapCallee, mapArgs, instFltFree, instrFltFree, calleeFltFree, hF,
-          List.all_map, Function.comp_def]
-      | _ => simp [mapInst, mapInstr, instFltFree, instrFltFree, hF]
-    · rfl
-    · rfl
-  have ht : ∀ t : Cfg.Term, termFltFree (mapTerm k t) = termFltFree t := by
-    intro t
-    rcases t with _ | _ | v | _
-    · simp [mapTerm, mapEdge, termFltFree, edgeFltFree, ha]
-    · simp [mapTerm, mapEdge, termFltFree, edgeFltFree, ha, hF]
-    · rcases v with _ | ⟨_, _⟩ <;> simp [mapTerm, termFltFree, aexprFltFree, hF]
-    · rfl
-  simp only [funcFltFree, mapFunc, List.all_map, Function.comp_def, mapBlock, List.all_map, hi, ht]
-
 end
 
 theorem exprSlots_foldRw (f : Cfg.Func) (t : Sty) (e : Expr t) : exprSlots (foldRw f t e) = exprSlots e := by
   unfold foldRw; split
   · exact exprSlots_foldE e
-  · rfl
-
-theorem exprFltFree_foldRw (f : Cfg.Func) (t : Sty) (e : Expr t) : exprFltFree (foldRw f t e) = exprFltFree e := by
-  unfold foldRw; split
-  · exact exprFltFree_foldE e
   · rfl
 
 theorem foldRw_temp (f : Cfg.Func) (t : Sty) (x : Temp t) : foldRw f t (.temp x) = .temp x := by
@@ -262,7 +181,7 @@ theorem fold_x64Keeps : X64Keeps fold := by
   · intro f' hf'
     obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
     have hx := h₁.funcs f hf
-    refine ⟨?_, ?_, hx.params, by rw [funcFltFree_map (exprFltFree_foldRw f)]; exact hx.fltFree⟩
+    refine ⟨?_, ?_, hx.params⟩
     · intro lb hlb i' hi'
       obtain ⟨l, blk'⟩ := lb
       obtain ⟨blk, hm, rfl⟩ := (mem_mapFunc_blocks _).mp hlb
