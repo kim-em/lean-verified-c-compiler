@@ -58,17 +58,27 @@ transmission to the host file, which the stream's buffering may delay
 to a later call, to a flush, or to `exit` (7.21.3p3, 7.22.4.4p4). So a
 buffered C library, glibc's with `stdout` a pipe or a file, keeps this
 contract with the byte listed at the call that wrote it to the stream,
-not at the `write` system call that later transmits it, and what the
-output operations of `putchar`'s responses record is the stream's
-contents, in order. That the environment's listed operations are its
+not at the `write` system call that later transmits it. So the output
+operations of `putchar`'s responses record, call by call, the bytes each
+call wrote to the stream: not what reaches the file, which a later write
+error may lose with the stream's buffer (glibc's `putchar('\n')` failing
+with `EPIPE` drops an `A` an earlier call wrote and returned).
+That the environment's listed operations are its
 real ones is assumed (docs/TRUST.md, the environment's operations); this
 reading is of `putchar`'s responses only. An output to descriptor 1 in
 another response (the startup's, or `exit`'s) is the environment's own
 write, and says nothing of the stream.
 
-*Premises on `stdout`.* The precondition is `True`: every `int`
-argument is valid, with `stdout` open and of byte or no orientation, as
-at program startup (7.21.3p7, 7.21.2p4). A program that closes `stdout`
+*Premises on `stdout` and the process.* The precondition is `True`:
+every `int` argument is valid, with `stdout` open and of byte or no
+orientation, as at program startup (7.21.3p7, 7.21.2p4), and its buffer
+the library's own storage, not memory the program shares with the
+environment (as `setvbuf` with a buffer the startup announced would
+make it, 7.21.5.6p2: the call's writes to it would be operations on that
+memory, which the contract does not allow). And the call returns: a
+signal that ends the process during the call (`SIGPIPE`, at its default
+action, writing to a pipe whose reader has closed; 7.14) is outside the
+contract, and the guarantee ends there. A program that closes `stdout`
 or makes it wide-oriented first (`fclose`, `fwide`, through calls to the
 environment this contract does not cover) is outside it; the programs
 it is used with call no other function of the library.
