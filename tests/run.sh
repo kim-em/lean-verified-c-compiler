@@ -4370,8 +4370,9 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # the frontend folds pointer arithmetic, its overflow and references to
 # undefined names without a check. Each form is refused at its token;
 # real code's forms pass (tests/intake/accept/static-int-idents.c).
-# ri-nested-td covers the integer path (p.typedefs gives B as _Bool), not
-# the typedef scan's depth fix, which ri-struct-td and ri-block-td test.
+# ri-nested-td and ri-proto are scope-hazard units (a tag body in
+# parentheses), refused by the strict scan; the typedef scan's depth fix
+# is ri-struct-td's and ri-block-td's.
 for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
          'ri-ovf|enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);|2:21' \
          'ri-and|extern int missing;\nint x = 0 && &missing;|2:15' \
@@ -4390,7 +4391,7 @@ for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
          'ri-pragma|enum { I = 5 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
          'ri-hazard|enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}|4:18'; do
   n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
-  printf "$body\\nint main(void) { return 0; }\\n" > "$out/$n.c"
+  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
   if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.bool-init)"
   else grep -q "^lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer.* \\[driver\\.bool-init\\]$" "$out/s1.err" \
     && pass "intake: $n.c refused at $at (driver.bool-init)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi

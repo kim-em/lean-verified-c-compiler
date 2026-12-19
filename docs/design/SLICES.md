@@ -542,7 +542,9 @@ integer object it is refused by lean-cc's token scan of the initialiser
 typedef names of integer types other than `_Bool` or an enumerated
 type, tags and `offsetof` members, outside the operand of `sizeof` or an
 alignof, which it skips; a `_Generic` controlling expression is not
-skipped; in a unit with a scope hazard (a tag defined inside parentheses, issue #837's constructs, an attribute argument before a tag body, or a GNU enumeration whose constants have its type: `BoolInit.scopeHazard`) no identifier at all, in those operands too), before the intake. An operand that is not
+skipped; in a unit with a scope hazard, `BoolInit.scopeHazard`, whose
+conditions docs/C-SEMANTICS.md lists, no identifier at all, in those
+operands too), before the intake. An operand that is not
 evaluated (of `sizeof`, or a `_Generic` controlling expression) is
 accepted (`sizeof(__builtin_clz(0))`, tests/intake/accept/builtins.c),
 unless it contains a `%`: the driver refuses a `%` or `%=` whose node

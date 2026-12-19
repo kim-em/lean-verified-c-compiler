@@ -13420,12 +13420,17 @@ enumeration whose constants have the enumerated type (GNU). The pinned
 frontend rolls back, reorders or binds out of source order the
 declarations of these constructs (issue #837; array bounds right to
 left, an initialiser's length before its own declarations, a GNU
-compound literal's `__typeof__` type name, an attribute's argument after
-the tag it precedes), or types such constants as the enumerated type
+compound literal's `__typeof__` type name, a GNU attribute's argument
+after the tag it precedes; `_Alignas` it takes in source order, and the
+check includes it only conservatively), or types such constants as the enumerated type
 where GCC gives `int`, so a later identifier, tag or member can take a
 value or layout other than C17's (6.2.1p4 and p7; Codex rounds 4 and 5
-on PR #795). The same defects reach automatic code, which this check
-does not cover. These refuse defined initialisers too:
+on PR #795). The same defects reach automatic code and the
+identifier-free static initialisers this check admits as before RC-1
+(`sizeof` operands; issue #844), which it does not cover. In an integer
+initialiser of any unit, a declarator's name (after a type keyword, a
+typedef name, a tag or a declarator's `*`: a prototype's parameter) is
+refused, as its scope begins inside the initialiser. These refuse defined initialisers too:
 `_Bool f = a;`, `_Bool b = (_Bool)1;`, `_Bool c = E;` with an
 enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
 *)0` and `(unsigned char)(void *)1`;

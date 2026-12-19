@@ -124,8 +124,10 @@ refusals of units that lean-c-frontend accepted (`frontendSlice`), and
 the driver does not print them as diagnostics:
 - an overflowing constant, or an overflow check that could not be
   completed, located at the input's path;
-- a folded `%`, or a pointer that may be converted to `_Bool` in a
-  static initialiser, located at `FILE:L` or `FILE:L:C`.
+- a folded `%`, or a static initialiser's token that
+  `Driver.BoolInit` refuses (one that may form a pointer or convert one
+  to `_Bool`, or an identifier in a unit with a scope hazard), located
+  at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any
 `file:line:col: error:` line with exit 1 is a rejection, whoever printed

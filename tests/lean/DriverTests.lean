@@ -1396,8 +1396,9 @@ theorem overflow_fail_closed : True := by
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
 without checking its arithmetic (`Driver.BoolInit`). -/
 
-/-- The positions (line, column) of the static `_Bool` initialisers of
-`src` that could form a pointer (`BoolInit.boolInitPtrsIn`). -/
+/-- The positions (line, column) of the tokens of `src`'s static
+initialisers (of `_Bool`, integer, structure and union objects) that
+`BoolInit.boolInitPtrsIn` refuses. -/
 def boolInitCols (src : String) : Option (List (Nat × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
   | .ok p => some ((BoolInit.boolInitPtrsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map
@@ -1462,9 +1463,9 @@ enumeration constant or a typedef name of an integer type other than
 `_Bool` or an enumerated type that the unit declares nothing else as
 (`BoolInit.intNames`), a
 tag, or a member designator of `__builtin_offsetof` with no index; and
-no pointer is formed outside an unevaluated operand (no pointer
-declarator, string literal but as a whole element, compound literal,
-`nullptr` or `->`). The accepted forms are real code's: a cast to an
+no pointer value is formed outside an unevaluated operand (no abstract
+pointer declarator, string literal but as a whole element or a comma
+operand, compound literal, `nullptr`, `->` or unary `&&`). The accepted forms are real code's: a cast to an
 integer typedef (CoreMark, Lua, `sqlite3.c`, musl), an enumeration
 constant (curl, musl, Lua) and an `offsetof` member (musl). -/
 theorem bool_init_idents : True := by
@@ -1489,8 +1490,9 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "extern int missing;\nint x = 0 && &missing;") (some [(2, 15)])
   run_tac expectEq (boolInitCols "extern int missing;\nint x = 1 ? 7 : !&missing;") (some [(2, 19)])
   run_tac expectEq (boolInitCols "extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);") (some [(2, 19)])
-  -- The integer path (`p.typedefs` gives `B` as `_Bool`), not the typedef
-  -- scan's depth fix, which the structure and block cases below test.
+  -- The structure in the prototype makes this a scope-hazard unit, so
+  -- the strict scan refuses `B` (the typedef scan's depth fix is tested
+  -- by the structure and block cases below).
   run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);") (some [(3, 10)])
   -- The literal forms main admitted too (issue #807): a pointer
   -- declarator, a string literal's pointer, a compound literal.
@@ -1503,9 +1505,11 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(int A) { return A; }\nint x = A;") (some [(3, 9)])
   run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(void) { static int A[2]; return A[0]; }\nint x = A;") (some [(3, 9)])
   run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(void) { static int A[2]; static int y = 0 && A; return A[0] + y; }") (some [(2, 52)])
-  -- An enumeration constant declared in a block, in a prototype or in a
-  -- `sizeof` operand does not admit the name where it is a file-scope
-  -- pointer typedef (Claude stand-in for Codex round 2 on PR #795).
+  -- An enumeration constant declared in a block does not admit the name
+  -- where it is a file-scope pointer typedef (Claude stand-in for Codex
+  -- round 2 on PR #795; the first two cases). In a prototype or a
+  -- `sizeof` operand the enumeration is inside parentheses, a scope
+  -- hazard, so the strict scan refuses it there (the last two).
   run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);") (some [(3, 16)])
   run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)(P)(2147483647 + 1);") (some [(3, 15)])
   run_tac expectEq (boolInitCols "typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);") (some [(3, 16)])
@@ -1585,8 +1589,25 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  L: ;\n  static long x = 0 && (long)&&L;\n  return x;\n}") (some [(4, 30)])
   run_tac expectEq (boolInitCols "typedef int T;\nint f(void) {\n  enum { L };\n  L: ;\n  static long x = 1 ? 7 : (T)&&L;\n  return x;\n}") (some [(5, 30)])
   run_tac expectEq (boolInitCols "enum { A = 1, B = 2 };\nint x = (A) && B;\nint y = (A + 1) && (B);") (some [])
-  -- The first failing token is reported (`_Bool`, not the later `N`).
-  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) { return _Generic(N, int: 1); }\nint x = (_Bool)0 + N;\nunsigned long y = sizeof N;") (some [(3, 10)])
+  -- The first failing token is reported (`_Bool`, not the later object
+  -- `g`).
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint g;\nint f(void) { return _Generic(N, int: 1); }\nint x = (_Bool)0 + (1 ? N : g);\nunsigned long y = sizeof N;") (some [(4, 10)])
+  -- The fallback is unit-wide: a use before the hazard is refused too; a
+  -- unit naming `N` in `_Generic` and `__builtin_constant_p` but defining
+  -- no tag there admits it.
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint x = N;\nint f(void) { return sizeof(enum { M = 2 }); }") (some [(2, 9)])
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) { return _Generic(N, int: 1) + __builtin_constant_p(N); }\nint x = N;") (some [])
+  -- A string as a comma operand passes.
+  run_tac expectEq (boolInitCols "enum { A = 3 };\nint x = 0 ? 2, \"ab\", 3 : A;") (some [])
+  -- Codex round 6 on PR #795: unary `&&` after an attributed cast and
+  -- after a tag's cast; a prototype's parameter; a parenthesised
+  -- declarator after `*`; the strict scan's first token, `offsetof`, in
+  -- a `sizeof` operand.
+  run_tac expectEq (boolInitCols "enum { L };\nint f(void) {\n  L: ;\n  static int x = _Generic(0, int: 7, default: (long __attribute__(()))&&L);\n  return x;\n}") (some [(4, 71)])
+  run_tac expectEq (boolInitCols "enum E { L };\nint f(void) {\n  L: ;\n  static int x = 1 ? 7 : (enum E)&&L;\n  return x;\n}") (some [(4, 34)])
+  run_tac expectEq (boolInitCols "enum { A, B };\nint f(void) {\n  static int x = __builtin_types_compatible_p(int(int *A, int B[_Generic(A, default: 1)]), int(int *A, int B[1]));\n  return x;\n}") (some [(3, 56)])
+  run_tac expectEq (boolInitCols "enum { I = 5 };\nint x = (int)((char *(__attribute__(())))0 + I);") (some [(2, 22)])
+  run_tac expectEq (boolInitCols "struct S { int m; }; int f(void) { (void)sizeof(enum { N=2 }); static int x = sizeof(__builtin_offsetof(struct S,m)); return x; }") (some [(1, 86)])
   -- Thread storage duration is checked the same way.
   run_tac expectEq (boolInitCols "enum { A = 2 };\nint a[2];\n_Thread_local int t = A;\n_Thread_local int u = (_Bool)(a - 1);") (some [(4, 24)])
   run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  L: ;\n  static int x = 0 && &&L;\n  return x;\n}") (some [(4, 23)])
@@ -1686,6 +1707,10 @@ theorem bool_init_linear : True := by
     for kw in ["sizeof(int)", "_Alignof(int)", "__alignof__(int)", "_Generic(0, int: 1)", "__builtin_offsetof(struct T, a)"] do
       if ((BoolInit.intInitBad {} (lexToks s!"__builtin_offsetof(struct S[{kw}], m)")).map fun q => (q.line, q.col)) != some (1, 29) then
         throwError s!"the scan admits {kw} in an offsetof type name"
+    -- The `offsetof` type name's depth counts brackets: a `,` inside
+    -- them is not the separator (Codex round 6 on PR #795).
+    if (BoolInit.intInitBad { ok := {"A", "B"} } (lexToks "__builtin_offsetof(struct S[A, B], m)")).isSome then
+      throwError "the scan takes a comma inside brackets as offsetof's separator"
     -- A unit with a scope hazard: no identifier, in a `sizeof` operand
     -- too (Codex round 5 on PR #795).
     if ((BoolInit.intInitBad { strict := true } (lexToks "1 + sizeof x")).map fun q => (q.line, q.col)) != some (1, 12) then
@@ -1696,7 +1721,11 @@ theorem bool_init_linear : True := by
         ("[[gnu::aligned(N)]] enum { N = 16 } x;", true), ("[[gnu::aligned(8)]] enum { N = 16 } x;", false),
         ("struct S { _Alignas(N) struct { char c; } m; };", true), ("struct S { int a, b; } s = { 1, 2 };", false),
         ("__attribute__((format(printf, 1, 2))) int f(const char *, ...);\nstruct S { int a; };", false),
-        ("struct S { int a; };\nint g(void) { return ((struct S){1}).a; }", false), ("int a[sizeof(enum { N = 2 })];", true)] do
+        ("struct S { int a; };\nint g(void) { return ((struct S){1}).a; }", false), ("int a[sizeof(enum { N = 2 })];", true),
+        -- Codex round 6 on PR #795: a comma in an attribute between the
+        -- tag keyword and its body; a brace in a later `_Alignas` operand.
+        ("int n = sizeof(enum __attribute__((packed, unused)) { N = 2 });", true),
+        ("__attribute__((aligned(N))) _Alignas(sizeof((long){0})) struct S { int m; } *p;", true)] do
       if ((lexToks src).toArray.foldl BoolInit.hazardStep {}).hz != hz then
         throwError s!"scopeHazard is wrong on {src}"
     -- `->` outside an unevaluated operand is refused (Claude stand-in for

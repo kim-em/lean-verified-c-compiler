@@ -58,7 +58,8 @@ allowlists:
   enumeration constant or a typedef name of an integer type other than
   `_Bool` or an enumerated type that the unit declares as nothing else,
   in any scope, and that no `typedef` declaration at block scope or that
-  may name `_Bool` declares or mentions (`intNames`), a tag, or a
+  may name `_Bool` declares or mentions from its `typedef` keyword on
+  (`intNames`), a tag, or a
   member designator of `__builtin_offsetof` with no index, whose type
   name has no `sizeof`, alignof, generic selection or nested
   `__builtin_offsetof`; and no pointer declarator, string literal but
@@ -265,14 +266,35 @@ def valueTok (tn : Std.HashSet String) : Option TokKind → Bool
   | some (.punct .rparen) | some (.punct .rbracket) | some (.punct .inc) | some (.punct .dec) => true
   | _ => false
 
+/-- The token before a `)` ends a value that the `)` closes: a constant,
+a string, or an admitted name of `ok` that is not a typedef name. -/
+def valueBeforeClose (c_ok tn : Std.HashSet String) : Option TokKind → Bool
+  | some (.ident n) => c_ok.contains n && !tn.contains n
+  | some (.int _) | some (.char _) | some (.float _) | some (.str _) => true
+  | _ => false
+
 /-- The previous token `pk` (and `ppk`, the one before it) ends an
 operand, so a `&&` after it is binary: `valueTok`, and for a `)` the
-token before it is one too, so that the `)` of a cast (`(long)&&L`,
-`(T)&&L`, after a keyword or a typedef name) makes the `&&` unary (Codex
-round 5 on PR #795). A `)` whose previous token is not known (`none`,
-after a skipped operand) makes it unary too, refusing more. -/
-def valueEnd (tn : Std.HashSet String) (pk ppk : Option TokKind) : Bool :=
-  valueTok tn pk && (pk != some (.punct .rparen) || valueTok tn ppk)
+token before it is a constant, a string or an admitted name that is not
+a typedef name (`valueBeforeClose`), so that the `)` of a cast makes the
+`&&` unary: after a keyword or a typedef name (`(long)&&L`, `(T)&&L`),
+a tag (`(enum E)&&L`) or another `)` (`(long __attribute__(()))&&L`;
+Codex rounds 5 and 6 on PR #795). So a `)` after a `)` or `]` makes it
+unary too (`((A)) && B` is refused), and so does one whose previous
+token is not known (`none`, after a skipped operand): both refuse more. -/
+def valueEnd (c_ok tn : Std.HashSet String) (pk ppk : Option TokKind) : Bool :=
+  valueTok tn pk && (pk != some (.punct .rparen) || valueBeforeClose c_ok tn ppk)
+
+/-- The token is a type specifier or qualifier keyword, or a typedef name
+of `tn`: an identifier after one (or after a `*` after one) is a
+declarator's name. -/
+def typeTok (tn : Std.HashSet String) : Option TokKind → Bool
+  | some (.kw .char) | some (.kw .short) | some (.kw .int) | some (.kw .long)
+  | some (.kw .signed) | some (.kw .unsigned) | some (.kw .float) | some (.kw .double)
+  | some (.kw .void) | some (.kw .complex) | some (.kw .const) | some (.kw .volatile)
+  | some (.kw .restrict) | some (.kw .atomic) | some (.kw .int128) => true
+  | some (.ident n) => tn.contains n
+  | _ => false
 
 /-- The previous token is `struct`, `union` or `enum`: an identifier
 after it is a tag. -/
@@ -315,10 +337,23 @@ def ordStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
     | _ => false
   if s.str && !strAfter then .inl t.pos
   else if s.pk == some (.punct .star) && afterStarDecl k then .inl t.pos
+  -- A `(` after a declarator's `*` (`(char *(__attribute__(())))0`, a
+  -- parenthesised declarator: Codex round 6 on PR #795).
+  else if s.pk == some (.punct .star) && k == .punct .lparen &&
+      (typeTok c.tn s.ppk || s.ppk == some (.punct .star)) then .inl t.pos
   else match k with
     | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => .inr { next with m := 1 }
     | .ident n =>
       if c.bt.contains n then .inl t.pos
+      -- A declarator's name (a prototype's parameter, `int(int *A, int
+      -- B[_Generic(A, default: 1)])`), whose scope begins inside the
+      -- initialiser, where it can name a pointer the fold erases (Codex
+      -- round 6 on PR #795): after a type keyword or typedef name, after
+      -- a tag, or after a `*` that follows one or another `*`.
+      else if !c.tn.contains n &&
+          (typeTok c.tn s.pk ||
+           (s.pk matches some (.ident _)) && tagKw s.ppk ||
+           s.pk == some (.punct .star) && (typeTok c.tn s.ppk || s.ppk == some (.punct .star))) then .inl t.pos
       else if (tagKw s.pk && !c.strict) || c.ok.contains n then .inr next
       else .inl t.pos
     | .kw .bool | .kw .typeof | .kw .typeofUnqual | .kw .nullptr | .punct .arrow => .inl t.pos
@@ -326,7 +361,7 @@ def ordStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
     -- reference (Codex round 4 on PR #795). `&&` after no operand of its
     -- own (at the start, after an operator or a skipped `sizeof`
     -- operand) is taken as unary, refusing more.
-    | .punct .ampamp => if valueEnd c.tn s.pk s.ppk then .inr next else .inl t.pos
+    | .punct .ampamp => if valueEnd c.ok c.tn s.pk s.ppk then .inr next else .inl t.pos
     | .str _ => if strBefore then .inr next else .inl t.pos
     | .punct .lbrace =>
       if s.pk == some (.punct .lparen) || s.pk == some (.punct .rparen) then .inl t.pos else .inr next
@@ -348,7 +383,7 @@ def initStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
   -- In a unit with a scope hazard, no identifier anywhere, the operands
   -- of `sizeof` and alignof included: their value can depend on the
   -- declarations the frontend misbinds (`scopeHazard`).
-  if c.strict && (k matches .ident _) then .inl t.pos
+  if c.strict && (k matches .ident _ || k matches .kw .builtinOffsetof) then .inl t.pos
   else if s.off == 1 then
     if k == .punct .lparen then .inr { s with off := 2, od := 1, pk := some k, ppk := s.pk, str := false } else .inl t.pos
   else if s.off == 2 then
@@ -548,7 +583,7 @@ keyword until its `(`; `tag`, the depth of a pending `struct`, `union` or
 which an identifier is the attribute's own name (2 for
 `__attribute__((name(...)))` and `[[name(...)]]`, 0 for `_Alignas`); `argId`, set when an
 attribute or `_Alignas` argument has named an identifier since the
-last `;`, `{` or `}`; `prevL`, the previous token was `[`; `hz`, the
+last `;`, or `{` or `}` outside parentheses and brackets; `prevL`, the previous token was `[`; `hz`, the
 hazard found. -/
 structure HzSt where
   d : Nat := 0
@@ -581,15 +616,17 @@ def hazardStep (a : HzSt) (t : Token) : HzSt :=
   -- A tag body: a `{` after a pending tag keyword.
   let body := k == .punct .lbrace && a.tag.isSome
   let hz := a.hz || (tagKwHere && a.gd > 0) || (body && (a.d > 0 || a.argId))
-  -- The pending tag keyword ends at a `;`, `,`, `=`, `*`, brace, or a
-  -- `)` closing below its own depth.
+  -- The pending tag keyword ends at a `;`, `,`, `=`, `*` or brace at its
+  -- own depth (not one inside an attribute's parentheses between the
+  -- keyword and the body, `enum __attribute__((packed, unused)) {`:
+  -- Codex round 6 on PR #795), or at a `)` or `]` closing below it.
   let tag := if tagKwHere then some a.d
     else match a.tag with
       | none => none
       | some td =>
         match k with
         | .punct .semi | .punct .comma | .punct .assign | .punct .star
-        | .punct .lbrace | .punct .rbrace => none
+        | .punct .lbrace | .punct .rbrace => if a.d == td then none else some td
         | .punct .rparen | .punct .rbracket => if a.d ≤ td then none else some td
         | _ => some td
   -- Attributes and `_Alignas`.
@@ -604,7 +641,10 @@ def hazardStep (a : HzSt) (t : Token) : HzSt :=
   let attr := match a.attr with
     | some (ad, nm) => if pc && d' ≤ ad then none else some (ad, nm)
     | none => startAttr
-  let argId := if k == .punct .semi || k == .punct .lbrace || k == .punct .rbrace then false
+  -- The dependency lasts to the end of the declaration's specifiers: a
+  -- `;`, or a brace outside parentheses and brackets (not a compound
+  -- literal's in a later `_Alignas`: Codex round 6 on PR #795).
+  let argId := if k == .punct .semi || (a.d == 0 && (k == .punct .lbrace || k == .punct .rbrace)) then false
     else a.argId || inArg
   { d := d', gd, garm, tag, attr, argId, prevL := k == .punct .lbracket, hz }
 
@@ -626,9 +666,10 @@ other than C17's (C17 6.2.1p4 and p7; Codex rounds 4 and 5 on PR #795):
 * a `struct`, `union` or `enum` keyword inside a generic selection or
   `__builtin_constant_p` (a tag declared there is rolled back too);
 * a tag body after an attribute (`__attribute__`, `[[...]]`) or
-  `_Alignas` argument naming an identifier in the same declaration,
-  which the frontend resolves after the body (`aligned(N)` before
-  `enum { N = 16 }`);
+  `_Alignas` argument naming an identifier in the same declaration: the
+  frontend resolves a GNU attribute's arguments after the body
+  (`aligned(N)` before `enum { N = 16 }`); it takes `_Alignas` in
+  source order, and `_Alignas` is included only conservatively;
 * an enumeration whose constants have the enumerated type (a GNU value
   outside `int`), whose constants the frontend types so even when GCC
   gives `int`.
