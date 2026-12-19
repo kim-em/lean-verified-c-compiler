@@ -242,6 +242,21 @@ own check); those remain the obligations above. It covers the checked
 units' linked code and data, not the C library's, and record contents
 stay untrusted.
 
+**The middle end's outcome counts.** `X64.Obj.passes` holds, for each
+middle-end pass a unit's level ran, how many of its functions the pass
+changed, left unchanged and refused (docs/design/OPT.md, section 2.3,
+*Reporting*), and `--time-report` prints them under `outcomes`. They are
+test instrumentation, trusted and not proved: no theorem says they tally
+the outcomes of the runs that produced the bodies (`Opt.Pass.apply`
+computes both from one run), and `Obj.toObject` forgets them, so no
+statement reads them. The audit equations tie them to the object
+`compileProgram` returns, not to the report: that the driver writes each
+unit's counts next to that unit (`Driver.Main`, `Timing.outcomes`) is
+trusted driver behaviour, like writing the assembly. `opt-timer` (`lake
+exe opt-timer`), which times the pipeline's stages one by one, is a
+measurement tool outside the driver; it checks that its assembly is
+`compileUnit`'s.
+
 **The external dependencies of the statements.** The statements, and
 the definitions they depend on (`tests/statement-deps/`), use these
 pinned packages (lakefile.toml, lake-manifest.json), which are trusted
