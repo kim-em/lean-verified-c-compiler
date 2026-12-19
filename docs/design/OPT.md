@@ -1,8 +1,9 @@
 # Optimisations (milestone 8): the pass framework, the repertoire and the measurements
 
 Status: **design for milestone 8**. PR 1a (the optimisation level,
-section 8) is in Lean, with the measurements of section 7; the rest is
-not yet. It fixes
+section 8) is in Lean, with the measurements of section 7, and so is PR
+1b-i (the pass framework with an empty schedule; section 2.1, *As
+implemented*); the rest is not yet. It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -124,7 +125,9 @@ violation, holds when no model-only failure is reachable.
 ### Decisions
 
 * **F1. Passes go between SSA construction and the checks after the
-  middle end.** `Compile.middle o lc = Opt.run o (ssa (linearise lc))`.
+  middle end.** `Compile.middleAt o lc = (Opt.run o (ssa (linearise lc))).1`
+  (`middle lc` stays the level-independent `ssa (linearise lc)`, the unit
+  the bridge's and SSA construction's lemmas are stated over).
   `checkLinearised` stays where it is, after the last pass, so its two
   rows in `docs/COMPLETENESS.md` (8 and 9) stay, and totality owes their
   checks through every pass (section 2.4). PR 1 updates those rows'
@@ -296,9 +299,12 @@ structure Opt.Pass where
     Opt.Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 ```
 
-`Opt.Refines` *(PR 1)* is `Sem.Refines` with, under a premise, every
-`SilentBad` escape genuine undefined behaviour of the admitted source
-semantics (`Opt.GenuineBad`) or an environment contract violation. The
+`Opt.Refines` *(PR 1)* is `Sem.Refines` with every escape (a source
+failure at a prefix of the target's trace, which the failing step's own
+event may end; `SilentBad` is the simulation rule's form of it) genuine
+undefined behaviour of the admitted source semantics (`GenuineUbAfter`,
+section 2.1, *As implemented*) or an environment contract violation;
+its composition takes a premise. The
 premise is that no model-only failure, one the model has where the
 admitted source profile (an accepted edition, with the profile's
 specified extensions) defines the behaviour, is reachable in
@@ -314,9 +320,100 @@ sources are the "Less defined than C17" table of docs/C-SEMANTICS.md, the
 indeterminate-read fix and widening. Without the premise, passes still
 give `Sem.Refines`. It implies `Sem.Refines`
 and composes by its own `trans`: `Opt.run_refines` keeps `Opt.Refines`
-through the whole schedule, and `Main/Compose.lean` converts it to
-`Sem.Refines` where the chain consumes it. The validated route's
-generic lifting concludes the same relation.
+through the whole schedule under the premise, and concludes
+`Sem.Refines` without it. `Main/Compose.lean` (from PR 1b-ii) consumes
+that unconditional `Sem.Refines` conjunct, never the `Opt.Refines` one,
+whose premise the main theorems do not take (with today's conservative
+`ModelOnly`, a reachable integer division by zero, C17 6.5.5p5, already falsifies it). The
+validated route's generic lifting concludes the same relations.
+
+*As implemented (PR 1b-i, 2026-12-19).* The code and the contract are
+separate: `Opt.Pass` (`Compile/Opt/Pass.lean`) is the pass's data
+(`name`, `prep`, `run`, `needsSsa`, `levels`), and `Opt.Pass.Correct`
+(`Proof/Opt/Pass.lean`) its obligations, the fields above with these
+exact forms:
+
+* `header : ∀ g f, Header (P.func g f) = Header f`, where `Header f` is
+  `(f.name, f.sig, f.slots, f.params)` (F7);
+* `pre`, `refs` (`∀ g k, Refs (P.unit g) k → Refs g k`) and `imports`
+  (`∀ g k, Foreign g k → Foreign (P.unit g) k`). `Refs g` is the set of
+  `RefKey`s of its blocks: `call (some f) sig` and `call none sig` for
+  direct and indirect calls, `sym r` for each symbol named, `slot fn s`
+  for each slot named (in an expression, an `alloc` or a `free`) with
+  the function naming it. `Foreign g` is the pairs `(r, call)` and
+  `(r, addr)` of symbols `r` that `g` does not define (no function and
+  no object definition with that reference, linkage included; an object
+  declaration is not a definition) with a direct call (`call` key) or a
+  named address (`sym` key) in `Refs g`: on the supported PLT path, a
+  direct call's relocation is what gives a shared-library function its
+  PLT entry, which an address use need not (a direct call beside a
+  foreign GOT use of the same function, which gives `.plt.got`, is the
+  linker restriction of LINKING.md, not this path).
+  `foreignCallB` decides the `call` kind (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
+  key it witnesses and its site;
+* `noSsa : P.needsSsa = false`: `Cfg.SsaInt` is M2's, and until M2 adds
+  it to `Some`, no pass may set `needsSsa`;
+* `correct`, for every link's units `gs` with `Pre` of each, `Start gs m₀`
+  and `Some gs gs'` (an inductive with `keep` and `apply` for each unit),
+  with the conclusion
+  `Opt.Refines ModelOnly (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])`.
+
+`Opt.Pre` has `ok`, `nodup` and `prog` (`ProgCommon`: `ProgOk`'s slot
+sizes, calls and returns, per unit); its `slots` field, the slot
+discipline, comes with section 2.2 in PR 1b-ii. `Opt.Start` states its
+facts of the units' headers (`unitHead`: each function's blocks
+dropped and its entry label set to 0), so that every pass's input has them (`Start.of_some`):
+`sym` (each symbol's block has an entry in the block table, below
+`m₀.next`; an entry, not a live block), `noOther`,
+and `funs` (`Bridge.FunKindOK` for every function block).
+
+`Opt.Refines MO T t S s` (`Proof/Opt/Refines.lean`) is: every behaviour
+`bt` of `T` from `t` has a behaviour `bs` of `S` from `s` with `bt = bs`,
+or a fault of `bt` after a prefix of `bs`'s trace, as in
+`Sem.Beh.Improves`, or an escape at a trace `tr` that `bt` extends where
+`bs` is `envBad tr`, or `ub tr` with `GenuineUbAfter S MO s tr`: an
+execution of `S` from `s` with trace `tr` whose last step enters an
+undefined-behaviour state from a state `MO` does not mark. Where
+undefined-behaviour states are terminal, as `Cfg.lts`'s are, that last
+step is the execution's first entry into one, so the first failure is
+the one judged; in a system that steps on from one into another, the
+later step could serve as the witness instead (today's all-state
+`ModelOnly` rules that out as well). The premise
+is `NoModelOnly S MO s`: `s` is not an undefined-behaviour state, and no
+step into one from a state reachable from `s` is taken from a state `MO`
+marks. `Opt.Refines.refines` gives `Sem.Refines`, `Opt.Refines.refl`
+holds, and `Opt.Refines.trans` composes two links under the premise on
+the last source only. `Opt.run_refines` (and `runOn_refines`, for any
+list of passes meeting the contract) takes `Pre` of every input unit and
+`Start` of the input units, and concludes, for units each at its own
+level, `Pre` of every output unit, `Sem.Refines` unconditionally,
+and `Opt.Refines ModelOnly` under `NoModelOnly` of the input. The main
+theorems take neither the premise nor `Opt.Refines`: from PR 1b-ii,
+`Main/Compose.lean` consumes the `Sem.Refines` conjunct (today it
+rewrites with `middleAt_eq`, below). `ModelOnly` (`Proof/Opt/Pass.lean`) marks every
+state for now, so `Opt.Refines ModelOnly` permits no escape through the
+source's undefined behaviour, only through an environment contract
+violation: a pass may not yet use the source's undefined behaviour as an
+escape, matching a target behaviour that differs from the source's after
+a prefix of its trace by the source reaching undefined behaviour there.
+A target behaviour `ub tr` matched by the source's own `ub tr`, an
+exact match, is not such an escape and stays allowed (an identity pass's
+case). (It may still
+drop a source behaviour that ends in undefined behaviour when each
+target behaviour has another permitted source behaviour, as a
+refinement of a nondeterministic source does.) The classification of
+the model's failures against the admitted source profile, with the
+exact transitions it lists (section 3.3), replaces it in PR 1b-ii,
+before the first pass whose proof escapes through a source failure;
+narrowing it only weakens what `correct` must show.
+
+The x86-64 obligation is `Opt.X64Keeps P` over `P.unit`
+(`Proof/Opt/X64.lean`; `P.x64` is section 2.3's, with the first
+validated pass), with `middleAt_x64` carrying `checkLinearised`'s checks
+from `middle lc` to `middleAt o lc`. With today's empty schedule
+`middleAt o lc = middle lc` by definition (`middleAt_eq`), and
+`Main/Compose.lean` uses that: the link of the chain over
+`Opt.run_refines`, generic in the schedule, is PR 1b-ii's.
 
 **Mixed levels.** The statements take an `Opts` for each unit
 (`RefinesAt`'s `units : List (Opts × Ast.Program)`), so in one link some
@@ -325,17 +422,20 @@ is therefore stated for **any** choice of the units to transform
 (`Some`), not for all of them. A pass's simulation is per activation, and
 an activation of an untransformed unit is related to itself, so this is
 no harder than the uniform case. `Opt.run o` runs, in one global order,
-the passes of `o.optLevel` (`[]` at `O0`). A unit at a level that skips a
-pass is one that `Some` leaves as it is. `Opt.run_refines` *(to prove,
-PR 1)* composes the links over the global order by `Opt.Refines.trans`,
-for the units' own levels, and so covers every mixture. A later PR adds
+the passes of `o.optLevel` (`[]` at `O0`, `Opt.passesAt_schedule_O0`). A
+unit at a level that skips a pass is one that `Some` leaves as it is.
+`Opt.run_refines` *(proved, PR 1b-i)* composes the links over the global
+order, for the units' own levels, and so covers every mixture: its
+unconditional `Sem.Refines` conjunct, which `Main/Compose.lean` consumes
+from PR 1b-ii, by `Sem.Refines`' transitivity, and its stronger `Opt.Refines` conjunct,
+under `NoModelOnly`, by `Opt.Refines.trans`. A later PR adds
 a pass that keeps the header and startup contracts by adding it to the
 order and to the levels' lists, with no change to `Main/Compose.lean`
 (M9: F7).
 
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
-startup memory that `Main/Compose.lean` already derives from
-`C.InitMem`: each symbol's block is the one symbol resolution gives; a
+startup memory that `Main/Compose.lean` will derive from `C.InitMem`
+when it links the chain over `Opt.run_refines` (PR 1b-ii): each symbol's block is the one symbol resolution gives; a
 function block's kind names its unit and function (`some u`), or no
 unit for a foreign function (`none`); every symbol's block is below
 `m₀.next`, and no block exists at or above it (`C.InitMem.noOther`), so
@@ -351,8 +451,10 @@ each direct external-linkage call of a function the unit does not define
 (a direct call to a function with internal linkage is
 `Emit.callResolved`'s) against its
 declaration's widths (`Emit.callDeclared`), every call's argument count
-against the registers (`Emit.callArgsOk`; type agreement is
-`Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
+against `Emit.maxArgs`, 22, six in registers and sixteen in the outgoing
+stack area, and every call's arguments and result against class SSE,
+which emission refuses until floats S2b2b (`Emit.callArgsOk`; type
+agreement is `Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
 is the set of references a unit's blocks make, in instructions and
 terminators (return values, branch conditions, edge arguments): every call, direct or
 indirect, with its ABI signature, each symbol named, and each slot named
@@ -645,8 +747,9 @@ The checker verifies, in **one pass over the blocks**, that these facts
 are a post-fixpoint of the transfer functions and that each rewritten
 instruction is justified by the fact at its point. It never iterates.
 The analysis, which iterates, is native unverified code. Once its
-certificates are well formed (F6; the reachability proof is PR 1's,
-section 3.3), only its completeness is at stake, and that is observed and measured, not proved (section 6).
+certificates are well formed (F6: where a certificate's type leaves a
+residual shape check, the unreachability proof of its internal error is
+the PR of the first pass that needs one, section 3.3), only its completeness is at stake, and that is observed and measured, not proved (section 6).
 
 **Reporting.** `X64.Obj` gains a compiler-side field with each pass's
 counts of the three outcomes (F6), which `Obj.toObject` forgets as it
@@ -663,7 +766,7 @@ or an allowed check). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs, following the compiler's pass schedule for
 the selected options: lowering, `checkLowered`, linearisation, SSA
-construction, each middle-end pass, `checkLinearised`, selection, each `Mx` pass, allocation, destruction
+construction, each middle-end pass, `checkLinearised`, selection, each `Mx` pass, allocation with destruction (`prepare`), placement
 and emission, each timed, each pass with its checks. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
 which keeps `--time-report`'s aggregate stages (docs/BENCHMARKS.md).
@@ -934,7 +1037,7 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   (`bench/micro/measure.py`) landed in 1a. The compile-time cap
   calculator, which takes the per-file `scripts/codegen-baseline.sh`
   reports of the base, PR and `P_0` builds and decides each timing set
-  (section 5; docs/OPTIMISATIONS.md, *Compile-time caps*), lands in 1b,
+  (section 5; docs/OPTIMISATIONS.md, *Compile-time caps*), lands in 1b (in 1b-ii),
   before 1c's M1, the first pass a cap governs. 1a enables no pass, so no
   cap is decided in it, and until 1b the calculation is the prose of
   *Compile-time caps*.
@@ -944,10 +1047,15 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **PR 1, its trust record** (ruling 19): that the audit equations do
   not cover the level a record writer stores; and the image check's
   scope, the checked units' linked code and data, not the C library's.
-* **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad`,
+* **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad` (as implemented, `GenuineUbAfter`),
   of the premise, of `Opt.BSim` and `Opt.MxBSim`; the proofs that
   `Opt.BSim` gives `Opt.Refines`, that it implies `Sem.Refines`, and that
-  it is transitive. When a semantics fix changes a transition (#267's
+  it is transitive. *(1b-i, 2026-12-19: `Opt.Refines`, `GenuineUbAfter`
+  and the premise `NoModelOnly` are defined, generic in the model-only
+  marking, with the proofs that `Opt.Refines` implies `Sem.Refines` and
+  composes (section 2.1, *As implemented*). 1b-ii: the marking's exact
+  transitions, `Opt.BSim` and `Opt.MxBSim`, and the proof that
+  `Opt.BSim` gives `Opt.Refines`.)* When a semantics fix changes a transition (#267's
   first indeterminate-read fix and its widening), the passes whose
   proofs depend on that transition are re-proved then: on its failure,
   on reachability derived from it, or on its successful results and
@@ -1017,7 +1125,8 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   pass runs on such a function), its `-Wl,-E` dynamic exports, and its
   `_setjmp`/`_longjmp` coroutines (outside the theorem, documented; no
   pass in a function that calls a returns-twice function);
-  `bg-fannkuchredux`'s strings and variadic calls. How the exit builds'
+  `bg-fannkuchredux`'s VLA (refused as `profile.vla`, the `vla`
+  unblocker). How the exit builds'
   outcome reports are collected without changing the benchmark's
   recorded flags is deferred to the exit work's PR.
 
@@ -1027,7 +1136,7 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 
 `lean-cc` compiles none of the thirteen protocol workloads today. The
 software tracker lists their blockers: string literals, `void *`
-conversions, calls of variadic functions, floats, aggregates as values,
+conversions, variadic definitions, floats, aggregates as values,
 function pointers, further function forms, VLAs (the two Benchmarks Game
 programs that need them, milestone 9), atomics (SQLite), `volatile` and
 attributes (Lua), and the intake's name and bound restrictions. So each
@@ -1171,7 +1280,7 @@ recomputed when `sqlite3.c` compiles:
   docs/OPTIMISATIONS.md, *Compile-time caps*, says (since PR 1a), from
   the per-file timings `scripts/codegen-baseline.sh` gives; the script
   does not judge them, and its exit status says nothing about a cap (PR
-  1b adds the calculator that does, section 3.3).
+  1b-ii adds the calculator that does, section 3.3).
   That its validator take no longer
   than the transformation it checks is a design preference, not a gate,
   since validators are not timed separately.
@@ -1289,7 +1398,7 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    `docs/SOURCES.md`). No compiler change.
 1. **The framework and constant folding (M1).** `OptLevel` and
    `Opts.optLevel` (VerifiedCCSpec, no statement text), with the driver
-   setting it from `Codegen.optLevel`. `Compile.middle o`, `Opt.Pass`
+   setting it from `Codegen.optLevel`. `Compile.middleAt o`, `Opt.Pass`
    with mixed-level application, `Opt.run` and its composition lemmas,
    `Opt.Refs`, `Opt.Start`, `Opt.TEq`, and the slot discipline with its
    checker and `SlotDisc → FreshAllocs'`. The new link in
@@ -1303,7 +1412,16 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    three parts (2026-12-17; first planned as two, the framework and M1):
    1a the level, with selection per unit, the records, the audit
    equations and the micro suite; 1b the framework, with an empty pass
-   list; 1c M1. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
+   list; 1c M1. 1b lands in two parts (2026-12-19, the split its plan
+   allowed): 1b-i the pass type and the empty schedule in the pipeline,
+   the outcome counts and `--time-report`'s `outcomes`, `Opt.Refines` and
+   its composition, the contract (`Opt.Pass.Correct`, with `Pre` without
+   its slot discipline), `Opt.run_refines`, `X64Keeps`, `opt-timer` and
+   the tests of the counts; 1b-ii the slot discipline (section 2.2) and
+   `Pre.slots`, the link of `Main/Compose.lean` over `Opt.run_refines`
+   for any schedule, the model-only classification, `Opt.BSim` and
+   `Opt.MxBSim`, `Opt.TEq`, the witness plan's computation and check, and
+   the compile-time cap calculator. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predated

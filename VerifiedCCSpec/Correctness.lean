@@ -517,14 +517,19 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
     ∃ p ∈ c.pieces, p.kind = .text ∧ envRet ∈ (Link.erase foreign j p c).labels
   /-- `arity` (`Link.Linked.wfErrors`): a foreign function that wins
   resolution of a name the units do not define (an external of the link)
-  takes at most six integer arguments. A check of the link model's own;
-  it goes when the boundary compares calls through `AbiMatch` (decision
-  50, abi-match PR C), and this field with it. -/
+  has, if it has arity metadata (`Link.SymDef.arity`; that it has some is
+  `hasArity`'s), an arity of at most six: the count of its fixed
+  INTEGER-class parameters, pointers among them, metadata that bounds no
+  call (a call of a
+  variadic function may pass more arguments, related by `AbiMatch`). A
+  check of the link model's own; abi-match PR C3 removes it (decision
+  50), and this field with it. -/
   arity : ∀ n (j : Nat) (d : Link.SymDef), n ∉ definedNames units → Link.winner foreign n = some (j, d) →
     d.func = true → ∀ k, d.arity = some k → k ≤ 6
   /-- `noArity`: a foreign function that wins resolution of a symbol the
-  units refer to and do not define gives its arity. A check of the link
-  model's own; it goes with `arity` in abi-match PR C (decision 50). -/
+  units refer to and do not define gives its arity (the count of its
+  fixed INTEGER-class parameters). A check of the link model's own; it goes with `arity` in
+  abi-match PR C3 (decision 50). -/
   hasArity : ∀ n ∈ foreignSyms units, ∀ (j : Nat) (d : Link.SymDef), Link.winner foreign n = some (j, d) →
     d.func = true → d.arity.isSome
   /-- `notOpaque` (and so `content` and `modifier`): every foreign piece
@@ -583,9 +588,11 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
 that passes the intake check (`Intake`: the first slice, `Typed` and
 `Scoped`) and the first slice's implementation limits, `Bounds` (at
 most six parameters per function type; objects and initialisers below
-`2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol an ASCII identifier, not
-reserved, C17 7.1.3, or a block-scope static object's `name.N`; distinct
-symbols), compiles, for every unit tag
+`2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol, other than a string
+literal's `.str.N` an initialiser takes the address of, an ASCII
+identifier, not reserved, C17 7.1.3, or a block-scope static object's
+`name.N` (`Names.blockStatic`: `name` taken by `Names.nameOk`, not `str`);
+distinct symbols), compiles, for every unit tag
 the asm library accepts, to the asm library's checked program; and the
 objects of such units, with distinct tags, that link as C units, link
 with any foreign components fit for them (`TotalStatement`). -/

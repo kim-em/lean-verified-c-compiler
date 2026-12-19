@@ -30,7 +30,9 @@
 #    the next one first. If the report step itself fails, one issue says so.
 #
 # Run by cron, from the installed copy in $DAILY_MAIN_BIN (outside
-# /var/tmp, whose idle entries are cleaned). When main's version of this
+# /var/tmp, whose idle entries are cleaned); each run works from a snapshot of
+# its own, made as it starts (Snapshots, below), so installing another
+# version while a run goes on does not affect it. When main's version of this
 # script and scripts/daily_main.py differ, it runs them instead, and
 # installs them once they report a run of their own in which the suite
 # got as far as the tests; if they do not (or take over 22 hours), it
@@ -38,7 +40,7 @@
 # finds another still going exits, and the next run reports that. Exit
 # status: 0 no failures, 1 failures, 2 a usage error or no report.
 set -uo pipefail
-self=$(readlink -f "$0"); here=$(dirname "$self"); helper=$here/daily_main.py
+self=$(readlink -f "$0"); helper=$(dirname "$self")/daily_main.py
 
 # opendirs DIR [FIND-ARGS]: give the owner rwx on every directory under
 # DIR that lacks it (a test killed while it had one at mode 0000), each
@@ -118,6 +120,46 @@ for t in git python3 timeout flock setsid sha256sum; do
 done
 mkdir -p "$state/runs" "$bin" || exit 2
 bin=$(readlink -e "$bin") && [ -n "$bin" ] || exit 2  # compared with readlink -f paths below
+: >> "$bin/.lock" || exit 2  # (the lock file of Snapshots, below)
+# Snapshots: a run works from a copy of this script and its helper of its
+# own, in a fresh directory $state/.self.PID.XXXXXX (PID: the process that
+# removes it at its exit), and never from a version directory in $bin: that
+# may go while the run goes on (a version installed by another state's run,
+# or by hand), and the helper is opened by path at each step that uses it;
+# a report step once found it gone (#675).
+# - A run started by cron or by hand makes its snapshot as it starts, before
+#   it takes the state's lock, from the pair it was started from, or, if
+#   that has gone already, from the pair its entry point ($0) names now.
+#   The copy is made under a shared lock on $bin/.lock, which installing a
+#   version (staging it, switching the link, removing older versions) takes
+#   exclusively, so no version goes while it is resolved and copied.
+# - A candidate (main's version, below) runs from a snapshot its launcher
+#   makes from the worktree, under the state's lock; one run by an older
+#   launcher, from $bin, makes its own snapshot as it starts, under that
+#   lock too.
+# A snapshot whose process is gone (a run that was killed) is removed by the
+# next run, under the state's lock.
+# snapshot DIR: copy the pair into DIR (see above).
+snapshot() {
+  local src srch
+  { flock -s -w 600 3 || return 1
+    src=$self; srch=$helper
+    if [ ! -f "$src" ] || [ ! -f "$srch" ]; then src=$(readlink -f "$0"); srch=$(dirname "$src")/daily_main.py; fi
+    cp -- "$src" "$1/daily-main.sh" && cp -- "$srch" "$1/daily_main.py" && chmod +x "$1/daily-main.sh" || return 1
+    [ "$src" = "$self" ] || echo "daily-main: $self went before it was copied; running $src (what $0 names now)"
+  } 3< "$bin/.lock"
+}
+# insnap: whether this script runs from a snapshot in this state.
+insnap() { [[ "$self" == "$state"/.self.*/daily-main.sh ]] && [ "$(dirname "$(dirname "$self")")" = "$state" ]; }
+# own_snapshot: copy this script and its helper into a fresh snapshot,
+# made the running version (copy=its directory, which the caller's EXIT
+# trap removes).
+own_snapshot() {
+  copy=$(mktemp -d "$state/.self.$$.XXXXXX") || { copy=; echo "daily-main: cannot make a directory in $state" >&2; exit 2; }
+  snapshot "$copy" || { echo "daily-main: cannot copy $self and $helper into $copy" >&2; exit 2; }
+  self=$copy/daily-main.sh; helper=$copy/daily_main.py
+}
+
 # One run at a time: the rest of this script runs under flock(1), which
 # holds the lock itself (-o: the run's processes do not inherit it, so none
 # left behind can keep it).
@@ -126,6 +168,9 @@ bin=$(readlink -e "$bin") && [ -n "$bin" ] || exit 2  # compared with readlink -
 # processes), whose traps stop the suite; nothing else in the caller's
 # group is touched.
 if [ -z "${DAILY_MAIN_LOCKED:-}" ]; then
+  copy=
+  trap 'rm -rf ${copy:+"$copy"}' EXIT
+  own_snapshot
   DAILY_MAIN_LOCKED=1 setsid -w flock -n -o -E 75 "$state/lock" bash "$self" "$@" &
   lpid=$!
   trap 'trap - INT TERM HUP; kill -TERM -- "-$lpid"; wait "$lpid"; exit 2' INT TERM HUP
@@ -142,6 +187,18 @@ if [ -z "${DAILY_MAIN_LOCKED:-}" ]; then
   fi
   exit "$rc"
 fi
+
+# Under the lock. Snapshots whose process is gone go. A run not started
+# from a snapshot in this state (a candidate of an older launcher, which
+# runs it from $bin) makes one now.
+copy=; ccopy=
+trap 'rm -rf ${copy:+"$copy"} ${ccopy:+"$ccopy"}' EXIT
+for d in "$state"/.self.*; do
+  p=${d#"$state"/.self.}; p=${p%%.*}
+  { [[ "$p" =~ ^[0-9]+$ ]] && ! kill -0 "$p" 2> /dev/null; } || continue
+  rm -rf "$d"
+done
+insnap || own_snapshot
 
 # err MESSAGE: a setup error, kept in the run's setup.txt as soon as there
 # is a run directory (so that an interrupted run still has it).
@@ -282,41 +339,54 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && { [ -f "$wt/scripts/d
 elif [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/daily-main.sh" ] && [ -f "$wt/scripts/daily_main.py" ] \
    && ! { cmp -s "$wt/scripts/daily-main.sh" "$self" && cmp -s "$wt/scripts/daily_main.py" "$helper"; }; then
   if bash -n "$wt/scripts/daily-main.sh" && python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$wt/scripts/daily_main.py"; then
-    # Each version lives in its own directory; $bin/daily-main.sh is a
-    # symbolic link to the installed one, switched in one rename.
-    ver=v-$(cat "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" | sha256sum | cut -c1-16)
+    # Each version lives in its own directory $bin/v-HASH; $bin/daily-main.sh
+    # is a symbolic link to the installed one, switched in one rename. The
+    # candidate runs from a snapshot of main's pair in this state (as every
+    # run does), staged in $bin only when it is installed.
+    # (Each file hashed by itself, then the pair: no two pairs share a name
+    # by moving bytes from one file to the other.)
+    ver=v-$( { sha256sum < "$wt/scripts/daily-main.sh"; sha256sum < "$wt/scripts/daily_main.py"; } | sha256sum | cut -c1-16)
     cand=$bin/$ver; proof=$bin/proof.$$; crunf=$bin/run.$$; crc=staging; pr=; crun=
     before=$(ls -1 "$state/runs")  # the runs before the candidate's
-    # The installed version's directory (it may be main's, when another
-    # version runs by hand) is never removed or rewritten.
-    active=$(dirname "$(readlink -f "$bin/daily-main.sh" 2> /dev/null || echo /nonexistent/x)")
-    keep() { [ "$1" = "$active" ] || [ "$1" = "$here" ]; }
-    if { if keep "$cand"; then cmp -s "$wt/scripts/daily-main.sh" "$cand/daily-main.sh" && cmp -s "$wt/scripts/daily_main.py" "$cand/daily_main.py"
-         else rm -rf "$cand" && mkdir -p "$cand" && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$cand/" \
-           && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py"; fi; } && rm -f "$proof" "$crunf"; then
+    if ccopy=$(mktemp -d "$state/.self.$$.XXXXXX") && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$ccopy/" \
+       && chmod +x "$ccopy/daily-main.sh" && rm -f "$proof" "$crunf"; then
       echo "daily-main: running main's version of this script"
       DAILY_MAIN_FROM_MAIN=1 DAILY_MAIN_REV=$rev DAILY_MAIN_PROOF=$proof DAILY_MAIN_RUNFILE=$crunf \
-        DAILY_MAIN_ERRS="$(printf '%s\n' "${errs[@]}")" timeout --foreground -k 10m 22h bash "$cand/daily-main.sh" "$@"; crc=$?
+        DAILY_MAIN_ERRS="$(printf '%s\n' "${errs[@]}")" timeout --foreground -k 10m 22h bash "$ccopy/daily-main.sh" "$@"; crc=$?
       pr=$(cat "$proof" 2> /dev/null); crun=$(cat "$crunf" 2> /dev/null); rm -f "$proof" "$crunf"
     fi
     # Installed only on proof of a report of a suite that ran: the
     # candidate names its run, which has report.json and the tests' row.
     # (Its own run: the one it announced on starting it, at this revision.)
     if { [ "$crc" = 0 ] || [ "$crc" = 1 ]; } && [ "$pr" = "$crun" ] && cand_run "$pr" && [ -f "$pr/report.json" ]; then
-      # Older versions go only once the switch is made.
-      if ln -sfn "$ver/daily-main.sh" "$bin/daily-main.sh.new" && mv -fT "$bin/daily-main.sh.new" "$bin/daily-main.sh"; then
-        active=$(dirname "$(readlink -f "$bin/daily-main.sh" 2> /dev/null || echo /nonexistent/x)")
-        for d in "$bin"/v-*; do [ "$d" = "$cand" ] || keep "$d" || rm -rf "$d"; done
-      else echo "daily-main: could not install main's version" >&2; exit 2; fi
+      # Under $bin/.lock, exclusively (no run copies a version meanwhile,
+      # and no other state installs one): the exact pair the candidate ran,
+      # as $ver if that is already it, else staged at a fresh path and
+      # renamed into place ($ver, or $ver.PID if a differing $ver exists:
+      # the installed version is never removed before the switch); the
+      # link switched through a name of this process's own; then every
+      # other version removed (no run uses one: each runs from its
+      # snapshot). A version that cannot be removed is reported, after
+      # the switch.
+      tgt=$cand; stage=$bin/.stage.$$; left=
+      if { flock -x -w 600 3 \
+             && if cmp -s "$ccopy/daily-main.sh" "$cand/daily-main.sh" && cmp -s "$ccopy/daily_main.py" "$cand/daily_main.py"; then :
+                else { [ ! -e "$cand" ] || tgt=$cand.$$; } && rm -rf "$stage" "$tgt" && mkdir "$stage" \
+                       && cp "$ccopy/daily-main.sh" "$ccopy/daily_main.py" "$stage/" && chmod +x "$stage/daily-main.sh" "$stage/daily_main.py" \
+                       && mv -T "$stage" "$tgt"; fi \
+             && ln -sfn "$(basename "$tgt")/daily-main.sh" "$bin/daily-main.sh.new.$$" && mv -fT "$bin/daily-main.sh.new.$$" "$bin/daily-main.sh" \
+             && { for d in "$bin"/v-*; do [ "$d" = "$tgt" ] || rm -rf "$d" || left="$left $d"; done; :; }; } 3< "$bin/.lock"; then
+        [ -z "$left" ] || echo "daily-main: installed $(basename "$tgt"), but could not remove:$left" >&2
+      else rm -rf "$stage" "$bin/daily-main.sh.new.$$"; echo "daily-main: could not install main's version" >&2; exit 2; fi
       exit "$crc"
     fi
-    if [ "$crc" = staging ]; then err "could not stage main's version of scripts/daily-main.sh in $bin; the installed version ran instead"
+    if [ "$crc" = staging ]; then err "could not stage main's version of scripts/daily-main.sh in $state; the installed version ran instead"
     elif [ "$crc" = 124 ]; then err "main's version of scripts/daily-main.sh did not finish within 22 hours; the installed version ran instead"
     else err "main's version of scripts/daily-main.sh exited $crc without a report of a run that reached the tests; the installed version ran instead"; fi
     # Whatever it left running is stopped before this version goes on;
     # then its staging goes.
     clear_scopes
-    if [ "$clear" = 1 ]; then keep "$cand" || rm -rf "$cand"; rm -f "$proof" "$crunf"; fi
+    if [ "$clear" = 1 ]; then [ -z "$ccopy" ] || rm -rf "$ccopy"; ccopy=; rm -f "$proof" "$crunf"; fi
     # A candidate that ran the whole suite (reported or not) is not
     # followed by another: its run is reported as it is (below, if it was
     # not), and this version's run reports only why (a setup failure).

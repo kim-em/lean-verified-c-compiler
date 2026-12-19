@@ -97,6 +97,11 @@ import VerifiedCC.Compile.Linearise
 import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
 import VerifiedCC.Compile.Ssa
+import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Proof.Opt.Refines
+import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.X64
+import VerifiedCC.Proof.Opt.PassTests
 import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Backend.X64.Rules
@@ -214,6 +219,7 @@ import VerifiedCC.Proof.Select.Refs
 import VerifiedCC.Proof.Emit.OpenRun
 import VerifiedCC.Proof.Emit.Placement
 import VerifiedCC.Proof.Emit.SimInstr
+import VerifiedCC.Proof.Emit.ArgWindow
 import VerifiedCC.Proof.Emit.SimFlt
 import VerifiedCC.Proof.Emit.SeqDiv
 import VerifiedCC.Proof.Emit.SimTerm

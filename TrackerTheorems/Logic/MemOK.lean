@@ -1,0 +1,293 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Logic.Stack
+import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.Proof.CallSpec.EnvClosed
+import VerifiedCCSpec.C.Libc
+
+/-!
+# The memory of a whole program between its calls
+
+`MemOK m`: the invariant of the memory (`MInv`), every block that died
+did so before the clock, every recorded comparison naming only blocks
+already allocated (`ConsBelow`: the placement facts of the startup
+blocks that `Main.pin` records), every exposed block shared, and every
+pointer stored whole in a shared block naming a shared block. It gives
+`Mem.EnvClosed` (`MemOK.envClosed`), so a call to the environment with
+integer arguments shares nothing, and it is kept by the units'
+allocations of private blocks, their stores to them, their frees, a call
+that keeps its caller's memory (`Keeps`), and the environment's
+operations that read nothing (`MemOK.envOps`). A program's proof shows
+it of its startup memories (for fib, `Fib.memOK_start`).
+-/
+
+namespace VerifiedCC.Logic
+
+open VerifiedCC.C VerifiedCC.C.Mem
+
+/-- Every exposed block is shared. -/
+def ExposedShared (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → blk.exposed = true → blk.shared = true
+
+/-- Every pointer stored whole in a shared block names shared blocks. -/
+def WordsShared (m : Mem) : Prop :=
+  ∀ b blk i p, m.blocks b = some blk → blk.shared = true → i + 8 ≤ blk.size →
+    Mem.wholePtr (Mem.getBytes blk i 8) = some p → ∀ b₀, PtrBlock p b₀ → ∃ blk₀, m.blocks b₀ = some blk₀ ∧ blk₀.shared = true
+
+/-- **The memory between the calls of a whole program** (module
+documentation). -/
+structure MemOK (m : Mem) : Prop where
+  minv : MInv m
+  clocked : Clocked m
+  cons : ConsBelow m m.next
+  exposed : ExposedShared m
+  words : WordsShared m
+
+theorem ptrBlock_of_norm {m : Mem} {p : Ptr} {b : BlockId} (h : PtrBlock (m.norm p) b) : PtrBlock p b := by
+  cases p with
+  | amb b₁ b₂ i =>
+    refine .inr ⟨b₁, b₂, i, rfl, ?_⟩
+    simp only [Mem.norm] at h
+    split at h
+    · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
+    · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
+    · split at h
+      · split at h
+        · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, hb⟩ <;> cases ho; exact hb
+        · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inr rfl
+      · rcases h with ⟨o, ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho; exact .inl rfl
+  | _ => simpa [Mem.norm] using h
+
+namespace MemOK
+
+variable {m m' : Mem}
+
+theorem fresh (h : MemOK m) : Mem.Fresh m := h.minv.bounded
+
+/-- **Everything the environment can reach is shared.** -/
+theorem envClosed (h : MemOK m) : m.EnvClosed := by
+  intro b blk hr hb
+  obtain ⟨-, ⟨blk₁, hb₁, he⟩ | ⟨w, hw, -⟩ | ⟨b', blk', i, hb', -, hs', hi, p, hp, hpb⟩⟩ := hr
+  · rw [hb] at hb₁; cases hb₁; exact h.exposed _ _ hb he
+  · simp at hw
+  · obtain ⟨blk₀, hb₀, hs₀⟩ := h.words b' blk' i p hb' hs' hi hp b (ptrBlock_of_norm hpb)
+    rw [hb] at hb₀; cases hb₀; exact hs₀
+
+/-- A change of the blocks that keeps every block's flags and size, and
+the contents of the shared ones. -/
+theorem of_flags (h : MemOK m) (hw : MInv m') (hcl : Clocked m') (hcons : ConsBelow m' m'.next)
+    (hfl : ∀ b blk', m'.blocks b = some blk' → (blk'.shared = false ∧ blk'.exposed = false) ∨
+      ∃ blk, m.blocks b = some blk ∧ blk'.shared = blk.shared ∧
+        blk'.exposed = blk.exposed ∧ blk'.size = blk.size ∧ (blk.shared = true → blk'.contents = blk.contents))
+    (hback : ∀ b blk, m.blocks b = some blk → blk.shared = true → ∃ blk', m'.blocks b = some blk' ∧ blk'.shared = true) :
+    MemOK m' where
+  minv := hw
+  clocked := hcl
+  cons := hcons
+  exposed b blk' hb he := by
+    rcases hfl b blk' hb with ⟨-, hx⟩ | ⟨blk, hb₀, hs, hx, -⟩
+    · rw [hx] at he; cases he
+    rw [hs]; exact h.exposed b blk hb₀ (hx ▸ he)
+  words b blk' i p hb hs hi hp b₀ hpb := by
+    rcases hfl b blk' hb with ⟨hx, -⟩ | ⟨blk, hb₀, hs', -, hsz, hc⟩
+    · rw [hx] at hs; cases hs
+    have hsb : blk.shared = true := hs' ▸ hs
+    have hg : Mem.getBytes blk' i 8 = Mem.getBytes blk i 8 := by simp [Mem.getBytes, hc hsb]
+    obtain ⟨blk₀, hb₀', hs₀⟩ := h.words b blk i p hb₀ hsb (hsz ▸ hi) (hg ▸ hp) b₀ hpb
+    exact hback b₀ blk₀ hb₀' hs₀
+
+/-- **A store of an integer to a block not shared.** -/
+theorem storeMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some blk → blk.shared = false) (n : Nat)
+    (v : Int) : MemOK (VerifiedCC.Logic.storeMem m b n v) := by
+  unfold VerifiedCC.Logic.storeMem
+  split
+  · next blk hblk =>
+    have hsh := hb blk hblk
+    refine h.of_flags ((VerifiedCC.Proof.CStep.pres_update (blk' := Mem.setBytes blk 0 _) hblk
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl) h.minv).1
+      ?_ (fun c hc => h.cons c (by simpa [Mem.update] using hc)) (fun b' blk' hb' => ?_) (fun b' blk₀ hb' hs => ?_)
+    · have := clocked_storeMem h.clocked b n v
+      simpa [VerifiedCC.Logic.storeMem, hblk] using this
+    · by_cases e : b' = b
+      · subst e; simp [Mem.update] at hb'; subst hb'
+        exact .inr ⟨blk, hblk, rfl, rfl, rfl, fun hs => by rw [hsh] at hs; cases hs⟩
+      · simp [Mem.update, e] at hb'; exact .inr ⟨blk', hb', rfl, rfl, rfl, fun _ => rfl⟩
+    · by_cases e : b' = b
+      · subst e; rw [hblk] at hb'; cases hb'; rw [hsh] at hs; cases hs
+      · exact ⟨blk₀, by simp [Mem.update, e, hb'], hs⟩
+  · exact h
+
+/-- **An allocation of a block not shared** (as the units' are). -/
+theorem alloc (h : MemOK m) {size align : Nat} {vr : List (Nat × Nat)} {kd : BlockKind} {o : Owner} {rl : Bool}
+    (hal : 0 < align) (hfit : align + size ≤ addrBound) : MemOK (m.alloc size align vr kd o rl).1 := by
+  obtain ⟨pl, hc⟩ := h.minv.consistent
+  obtain ⟨pl', hc', -⟩ := VerifiedCC.Proof.CStep.alloc_consistent (vr := vr) (k := kd) (o := o) (rl := rl) hc
+    h.fresh hal hfit (fun c hc _ => ⟨locOf_upd (h.cons c hc).1 (Nat.le_refl _), locOf_upd (h.cons c hc).2 (Nat.le_refl _)⟩)
+  refine h.of_flags ((VerifiedCC.Proof.CStep.alloc_pres ⟨pl', hc'⟩) h.minv).1 (clocked_alloc h.clocked)
+    ((consBelow_alloc h.cons).mono (by simp [Mem.alloc])) (fun b blk' hb => ?_) (fun b blk hb hs => ?_)
+  · simp only [Mem.alloc, Mem.update] at hb
+    split at hb
+    · cases hb; exact .inl ⟨rfl, rfl⟩
+    · exact .inr ⟨blk', hb, rfl, rfl, rfl, fun _ => rfl⟩
+  · refine ⟨blk, ?_, hs⟩
+    have hne : b ≠ m.next := fun e => by rw [e, h.fresh _ (Nat.le_refl _)] at hb; cases hb
+    simp [Mem.alloc, Mem.update, hne, hb]
+
+/-- **A free of a live block.** -/
+theorem free (h : MemOK m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (hal : blk.alive = true) :
+    MemOK (m.free b blk) := by
+  refine h.of_flags (VerifiedCC.Proof.CStep.free_pres h.minv hb hal).1 (clocked_free h.clocked)
+    (consBelow_free h.cons) (fun b' blk' hb' => ?_) (fun b' blk₀ hb' hs => ?_)
+  · simp only [Mem.free, Mem.update] at hb'
+    split at hb'
+    · next e => subst e; cases hb'; exact .inr ⟨blk, hb, rfl, rfl, rfl, fun _ => rfl⟩
+    · exact .inr ⟨blk', hb', rfl, rfl, rfl, fun _ => rfl⟩
+  · by_cases e : b' = b
+    · subst e; rw [hb] at hb'; cases hb'
+      exact ⟨{ blk with alive := false, died := some m.clock }, by simp [Mem.free, Mem.update], hs⟩
+    · exact ⟨blk₀, by simp [Mem.free, Mem.update, e, hb'], hs⟩
+
+/-- The end of a scope of one live block. -/
+theorem freeAll_one (h : MemOK m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (hal : blk.alive = true) :
+    MemOK (m.freeAll [b]) := by
+  simp only [Mem.freeAll, hb]; exact h.free hb hal
+
+/-- The end of a scope with no block. -/
+theorem freeAll_nil (h : MemOK m) : MemOK (m.freeAll []) := h
+
+/-- **A call that keeps its caller's memory**, and leaves a placement. -/
+theorem keeps (h : MemOK m) {m₂ : Mem} (hk : Keeps m m₂) (hpl : ∃ pl, Consistent m₂ pl) : MemOK m₂ := by
+  refine h.of_flags ⟨hk.fresh, fun b blk hb hal => ?_, hpl⟩ (hk.clocked h.clocked) ((hk.consBelow h.cons).mono hk.next_le)
+    (fun b blk' hb => ?_) (fun b blk hb hs => ?_)
+  · by_cases hlt : b < m.next
+    · rw [hk.old b hlt] at hb; exact h.minv.died b blk hb hal
+    · rw [(hk.dead b blk (Nat.le_of_not_lt hlt) hb).1] at hal; cases hal
+  · by_cases hlt : b < m.next
+    · rw [hk.old b hlt] at hb; exact .inr ⟨blk', hb, rfl, rfl, rfl, fun _ => rfl⟩
+    · exact .inl (hk.priv b blk' (Nat.le_of_not_lt hlt) hb)
+  · have hlt : b < m.next := Nat.lt_of_not_le fun hle => by rw [h.fresh b hle] at hb; cases hb
+    exact ⟨blk, by rw [hk.old b hlt]; exact hb, hs⟩
+
+/-- A definition bound by an external call. -/
+theorem bindExt (h : MemOK m) (sym : String) (hh : Nat) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
+    MemOK (m.bindExt sym hh t knr) :=
+  ⟨(VerifiedCC.Proof.CStep.bindExt_pres m sym hh t knr h.minv).1, h.clocked, h.cons, h.exposed, h.words⟩
+
+/-- The environment's operations that read nothing keep the invariant's
+other parts. -/
+theorem envOps_aux {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m ops m') (hr : Libc.NoReads ops) :
+    Mem.Fresh m → Clocked m → ConsBelow m m.next → ExposedShared m → WordsShared m →
+      Mem.Fresh m' ∧ Clocked m' ∧ ConsBelow m' m'.next ∧ ExposedShared m' ∧ WordsShared m' := by
+  induction he with
+  | nil => exact fun a b c d e => ⟨a, b, c, d, e⟩
+  | read => exact absurd rfl (hr _ List.mem_cons_self _ _)
+  | @write m₀ _ a v ops b blk base hs hwr _ ih =>
+    intro hfr hcl hcons hex hwd
+    have hb := hs.1
+    refine ih (fun op hop => hr op (by simp [hop])) ?_ ?_ (fun c hc => hcons c (by simpa [Mem.update] using hc)) ?_ ?_
+    · intro b' hle
+      have hne : b' ≠ b := fun e => by subst e; rw [hfr _ hle] at hb; cases hb
+      simp [Mem.update, hne, hfr b' hle]
+    · intro b' blk' d hb' hd
+      simp only [Mem.update] at hb' ⊢
+      split at hb'
+      · next e => subst e; cases hb'; exact hcl b' blk d hb hd
+      · exact hcl b' blk' d hb' hd
+    · intro b' blk' hb' he'
+      simp only [Mem.update] at hb'
+      split at hb'
+      · next e => subst e; cases hb'; exact hex b' blk hb he'
+      · exact hex b' blk' hb' he'
+    · intro b' blk' i p hb' hsh hi hp b₀ hpb
+      have hback : ∀ blk₀, m₀.blocks b₀ = some blk₀ → blk₀.shared = true →
+          ∃ blk₁, (m₀.update b (Mem.setBytes blk (a - base) [.int v])).blocks b₀ = some blk₁ ∧ blk₁.shared = true := by
+        intro blk₀ hb₀ hs₀
+        by_cases e : b₀ = b
+        · subst e; rw [hb] at hb₀; obtain rfl := Option.some.inj hb₀
+          exact ⟨Mem.setBytes blk (a - base) [.int v], by simp [Mem.update], hs₀⟩
+        · exact ⟨blk₀, by simp [Mem.update, e, hb₀], hs₀⟩
+      simp only [Mem.update] at hb'
+      split at hb'
+      · next e =>
+        subst e; cases hb'
+        obtain ⟨blk₀, hb₀, hs₀⟩ := hwd b' blk i p hb hsh hi
+          (by rw [← VerifiedCC.Proof.CallSpec.getBytes_setInt hp]; exact hp) b₀ hpb
+        exact hback blk₀ hb₀ hs₀
+      · obtain ⟨blk₀, hb₀, hs₀⟩ := hwd b' blk' i p hb' hsh hi hp b₀ hpb
+        exact hback blk₀ hb₀ hs₀
+  | @alloc m₀ _ a n ops blk _ _ hb _ _ _ ih =>
+    intro hfr hcl hcons hex hwd
+    have hcont : blk.contents = fun _ => .undef := by simp [Mem.alloc, Mem.update] at hb; rw [← hb]
+    have hdied : blk.died = none := by simp [Mem.alloc, Mem.update] at hb; rw [← hb]
+    have hold : ∀ b', b' ≠ m₀.next → ((m₀.alloc n 1 [] (.object true) .envHeap).1.update m₀.next
+        { blk with addr := some a, exposed := true, shared := true }).blocks b' = m₀.blocks b' := by
+      intro b' hne; simp [Mem.alloc, Mem.update, hne]
+    have hnew : ((m₀.alloc n 1 [] (.object true) .envHeap).1.update m₀.next
+        { blk with addr := some a, exposed := true, shared := true }).blocks m₀.next =
+        some { blk with addr := some a, exposed := true, shared := true } := by simp [Mem.update]
+    have hlt : ∀ b' blk', m₀.blocks b' = some blk' → b' ≠ m₀.next := fun b' blk' h e => by
+      subst e; rw [hfr _ (Nat.le_refl _)] at h; cases h
+    refine ih (fun op hop => hr op (by simp [hop])) ?_ ?_
+      (fun c hc => (hcons c (by simpa [Mem.alloc, Mem.update] using hc)).imp (·.mono (by simp [Mem.alloc, Mem.update]))
+        (·.mono (by simp [Mem.alloc, Mem.update]))) ?_ ?_
+    · intro b' hle
+      have hle' : m₀.next + 1 ≤ b' := hle
+      have hne : b' ≠ m₀.next := by bomega
+      rw [hold b' hne]; exact hfr b' (by bomega)
+    · intro b' blk' d hb' hd
+      by_cases e : b' = m₀.next
+      · subst e; rw [hnew] at hb'; cases hb'; simp [hdied] at hd
+      · rw [hold b' e] at hb'
+        have := hcl b' blk' d hb' hd
+        simp [Mem.alloc, Mem.update]; omega
+    · intro b' blk' hb' _
+      by_cases e : b' = m₀.next
+      · subst e; rw [hnew] at hb'; cases hb'; rfl
+      · rw [hold b' e] at hb'; exact hex b' blk' hb' ‹_›
+    · intro b' blk' i p hb' hsh hi hp b₀ hpb
+      by_cases e : b' = m₀.next
+      · subst e; rw [hnew] at hb'; cases hb'
+        simp [Mem.getBytes, hcont, List.range_succ, Mem.wholePtr] at hp
+      · rw [hold b' e] at hb'
+        obtain ⟨blk₀, hb₀, hs₀⟩ := hwd b' blk' i p hb' hsh hi hp b₀ hpb
+        exact ⟨blk₀, by rw [hold b₀ (hlt _ _ hb₀)]; exact hb₀, hs₀⟩
+  | @free m₀ _ a ops b blk hb hal hown ha _ ih =>
+    intro hfr hcl hcons hex hwd
+    refine ih (fun op hop => hr op (by simp [hop])) ?_ (clocked_free hcl) (consBelow_free hcons) ?_ ?_
+    · intro b' hle
+      have hne : b' ≠ b := fun e => by subst e; rw [hfr _ hle] at hb; cases hb
+      simp [Mem.free, Mem.update, hne, hfr b' hle]
+    · intro b' blk' hb' he'
+      simp only [Mem.free, Mem.update] at hb'
+      split at hb'
+      · next e => subst e; cases hb'; exact hex b' blk hb he'
+      · exact hex b' blk' hb' he'
+    · intro b' blk' i p hb' hsh hi hp b₀ hpb
+      have hback : ∀ blk₀, m₀.blocks b₀ = some blk₀ → blk₀.shared = true →
+          ∃ blk₁, (m₀.free b blk).blocks b₀ = some blk₁ ∧ blk₁.shared = true := by
+        intro blk₀ hb₀ hs₀
+        by_cases e : b₀ = b
+        · subst e; rw [hb] at hb₀; obtain rfl := Option.some.inj hb₀
+          exact ⟨{ blk with alive := false, died := some m₀.clock }, by simp [Mem.free, Mem.update], hs₀⟩
+        · exact ⟨blk₀, by simp [Mem.free, Mem.update, e, hb₀], hs₀⟩
+      simp only [Mem.free, Mem.update] at hb'
+      split at hb'
+      · next e =>
+        subst e; cases hb'
+        obtain ⟨blk₀, hb₀, hs₀⟩ := hwd b' blk i p hb hsh hi hp b₀ hpb
+        exact hback blk₀ hb₀ hs₀
+      · obtain ⟨blk₀, hb₀, hs₀⟩ := hwd b' blk' i p hb' hsh hi hp b₀ hpb
+        exact hback blk₀ hb₀ hs₀
+  | output _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+  | input _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+
+/-- **The environment's operations that read nothing.** -/
+theorem envOps (h : MemOK m) {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m ops m')
+    (hr : Libc.NoReads ops) : MemOK m' := by
+  obtain ⟨-, hcl, hcons, hex, hwd⟩ := envOps_aux he hr h.fresh h.clocked h.cons h.exposed h.words
+  exact ⟨(VerifiedCC.Proof.CStep.envOps_pres he h.minv).1, hcl, hcons, hex, hwd⟩
+
+end MemOK
+
+end VerifiedCC.Logic

@@ -155,9 +155,14 @@ jobs:
       - name: Hand the restored downloads to ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: chown -R ci:ci "$GITHUB_WORKSPACE"
-      - name: Benchmark inputs and output checks
+      # The token is the fetch's alone: the benchmark run (its compilers
+      # and workloads) does not get it.
+      - name: Benchmark inputs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # bench/fetch.sh: raw.githubusercontent.com files through the API
+        run: bench/fetch.sh
+      - name: Benchmark output checks
         run: |
-          bench/fetch.sh
           bench/run.sh --cc gcc -O1 --mode smoke --cpu -1 --out /tmp/bench-gcc-O1.json
 
   # Cerberus differential witness (docs/design/CERBERUS-WITNESS.md): check
@@ -194,6 +199,8 @@ jobs:
       # the witness script; fetch.sh fetches the licence files at that
       # commit and verifies their checksums.
       - name: Check the Cerberus manifest record
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # bench/fetch.sh: raw.githubusercontent.com files through the API
         run: |
           rev=$(awk '/^\[cerberus\][[:space:]]*$/ { r = 1; next } /^\[/ { r = 0 }
                      r && $1 == "revision:" && $2 == "git" { print $3 }' tests/MANIFEST)
@@ -402,6 +409,8 @@ jobs:
           ref: main
           persist-credentials: false
       - name: Benchmark inputs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # bench/fetch.sh: raw.githubusercontent.com files through the API
         run: BENCH_CACHE="$HOME/bench-cache" bench/fetch.sh
       # The baseline GCC is GCC 14, gcc14-gcc (protocol 5); the machine's
       # plain gcc is its system GCC 11.5, which is not a baseline.

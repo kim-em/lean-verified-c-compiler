@@ -77,7 +77,8 @@ def run_exe(exe, timeout, meta):
 
 # Every generated pair passes arguments on the stack (more than six
 # parameters), which the first slice's parameter bound excludes (Bounds,
-# `[bounds.params]`): stack arguments come with the ABI slice. A pair is
+# `[bounds.params]`): incoming stack parameters are deferred to the bounds
+# unblocker (a call out passes up to 22 since call-stack-args). A pair is
 # valid for this harness when it is in the first slice but for that bound
 # (`harness.slice_check`'s `exempt`), and lean-cc's compile of it fails
 # with that rejection alone (`expected_rejection`), which `run` reports
@@ -409,10 +410,20 @@ def cmd_varargs(a):
     the compiler under test (--cc, split as a command line, with the
     harness's non-PIE code model), linked by gcc with callee.c (gcc -O0, its
     variadic vmix reading the trailing arguments with va_arg) and al.S
-    (-no-pie), and run. Exit 0 if every check passes; 1 if the program ran
-    and reported a mismatch (the caller's status names the failing call n: n (1 to 9)
-    a wrong value, 100 + n a %al above 8, 200 + n a call that missed its
-    shim or entered the other); 2 if a part does not
+    (-no-pie), and run. Calls 10 to 12 and 14 pass more than six
+    arguments, the seventh on the stack, and vclob (call 12) overwrites
+    its stack arguments after reading them; the caller then checks that
+    it scribbled their 48 bytes and rereads the values it passed, whose
+    addresses escaped, to another unit, before the call. Call 16 passes
+    six named parameters, so that every trailing one is on the stack.
+    Calls 9, 12 and 16 are direct, so they have no shim or %al check (call 12 has checks 13
+    and 15). Exit 0 if every check passes; 1 if the
+    program ran and reported a mismatch (the caller's status names the
+    failing call n: n (1 to 12, 14, 16) a wrong value; for a call through a
+    shim (1 to 8, 10, 11 and 14), 100 + n a %al above 8 and 200 + n a
+    call that missed its shim or entered the other; 13 a value the caller
+    passed to vclob changed; 15 vclob scribbled other than 48 bytes); 2
+    if a part does not
     build or link, or the program did not run to completion (a crash, a
     timeout or another status), which is never taken for a mismatch. With
     --link-cc, the objects are linked by that command instead (split as a
@@ -445,14 +456,22 @@ def cmd_varargs(a):
         if st == 0:
             print("varargs abi ok")
             return 0
-        if isinstance(st, int) and 1 <= st <= 9:
-            got = {8: "vput_seen, the void vput's record,", 9: "vmix2's value (a named short)"}.get(st, "vmix's value")
+        if st == 13:
+            print("FAIL varargs: check 13 of caller.c: a value the caller passed to vclob changed after vclob "
+                  "overwrote its stack arguments")
+            return 1
+        if st == 15:
+            print("FAIL varargs: check 15 of caller.c: vclob did not scribble the 48 bytes of its stack arguments")
+            return 1
+        if isinstance(st, int) and (1 <= st <= 12 or st in (14, 16)):
+            got = {8: "vput_seen, the void vput's record,", 9: "vmix2's value (a named short)",
+                   12: "vclob's value", 16: "vmix6's value (six named parameters)"}.get(st, "vmix's value")
             print(f"FAIL varargs: call {st} of caller.c: {got} differs from its fold")
             return 1
-        if isinstance(st, int) and 101 <= st <= 108:
+        if isinstance(st, int) and (101 <= st <= 111 and st != 109 or st == 114):
             print(f"FAIL varargs: call {st - 100} of caller.c: %al above 8 (psABI 3.5.7)")
             return 1
-        if isinstance(st, int) and 201 <= st <= 208:
+        if isinstance(st, int) and (201 <= st <= 211 and st != 209 or st == 214):
             print(f"FAIL varargs: call {st - 200} of caller.c: did not enter its own shim exactly once, "
                   "or entered the other one")
             return 1

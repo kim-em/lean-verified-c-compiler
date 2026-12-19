@@ -16,7 +16,8 @@ that is not reserved, or a block-scope static object's `name.N`
 * **identifiers.** Every symbol the unit defines or uses (an object it
   defines, or declares and uses; a function it defines, or declares and
   uses), and every symbol an initialiser of an object it defines takes the
-  address of, is an ASCII identifier: a letter or `_`, then letters,
+  address of other than the unit's string literals' (`.str.N`, which
+  `Slice.stringsOk` checks; `isLit`), is an ASCII identifier: a letter or `_`, then letters,
   digits and `_`. A symbol is its C identifier (C17 6.4.2.1) unless an
   `__asm__` label renames it, a GNU extension outside C17. So the rule
   restricts only those labels and identifiers outside the basic character
@@ -130,9 +131,17 @@ def initSyms (g : GlobalVar) : List String :=
       | _ => none
     | none => []
 
-/-- Every symbol name `Names` checks, with its position. -/
+/-- Whether `s` is the symbol of one of the unit's string literals, whose
+names (`.str.N`) the strings slice checks instead (`Slice.stringsOk`). -/
+def isLit (p : Program) (s : String) : Bool :=
+  p.strings.any (·.symbol == s)
+
+/-- Every symbol name `Names` checks, with its position: the unit's
+objects and functions, and the symbols their initialisers take the address
+of, other than the unit's string literals. -/
 def names (p : Program) : List (String × SrcPos) :=
-  (keptGlobals p).flatMap (fun g => (g.symbol, g.loc) :: (initSyms g).map (·, g.loc)) ++
+  (keptGlobals p).flatMap (fun g =>
+    (g.symbol, g.loc) :: ((initSyms g).filter (!isLit p ·)).map (·, g.loc)) ++
     (keptFunctions p).map fun f => (f.symbol, f.loc)
 
 /-- Every symbol of the unit's objects and functions. -/
@@ -154,8 +163,10 @@ end VerifiedCC.Frontend.Names
 namespace VerifiedCC.Frontend
 
 /-- **`Names`**, the first slice's symbol names as a source predicate:
-every symbol of the unit is an ASCII identifier that is not reserved, or
-a block-scope static object's `name.N` (`Names.blockStatic`), and the
+every symbol of the unit (its objects and functions, and the symbols its
+initialisers take the address of other than its string literals',
+`Names.isLit`) is an ASCII identifier that is not reserved, or a
+block-scope static object's `name.N` (`Names.blockStatic`), and the
 unit's objects and functions have distinct symbols. -/
 def Names (p : LeanCFrontend.Ast.Program) : Prop := (Names.check p).isEmpty = true
 

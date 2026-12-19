@@ -42,7 +42,7 @@ left so marked.
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)
    ▼
- Cfg.Unit  (flat memory, layout FL)   ── target-neutral above this line ──
+ Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8) ──
    │  B.select   (B = x64)  ────────  Backend/X64/Select.lean     (lane D)
    ▼
  Mx.Unit                              x86-64 operations over virtual registers, flags fused
@@ -131,9 +131,22 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   evidence. This is a trusted-base change (`needs-human-review`).
 * **D8. The target is a parameter below `Cfg`** (`Backend.Backend`,
   `VerifiedCC/Backend/Target.lean`): a machine language, a total
-  selection, an emission, an artifact. Above `Cfg` the target enters only
-  through the frontend's data layout (`LeanCFrontend.Target`) and the
-  flat layout's stack convention.
+  selection, an emission, an artifact. Above `Cfg` the passes are not
+  parameterised by the target, but they are not target-independent
+  either: the intake checks the unit's target name (`Slice.targetName`,
+  `x86_64-linux`), the slice hard-codes x86-64 Linux for its
+  target-dependent calculations and takes the layouts recorded in the
+  AST as they are (docs/TRUST.md: a unit's recorded `sizeof` and layouts are not checked against the profile), `lower`
+  lowers at `Target.x86_64_linux` (`Lower.unit Target.x86_64_linux`), and
+  the target enters through the frontend's data layout
+  (`LeanCFrontend.Target`) and the flat layout's stack convention. The
+  checks between the passes are fixed too: `compileWith B` runs the
+  x86-64 selector's `ShapeExtra.check` and `progExtra`'s slot alignment
+  (positive and dividing 16) before `B.select`, whatever `B` is (`Compile/Pipeline.lean`),
+  so a backend could not receive a unit those refuse. What `Backend`
+  supplies today is the selection, the emission and the artifact below
+  `Cfg`; a second target needs the intake's target check, the lowering's
+  target and those checks made parameters too.
 
 ## 2. Intermediate languages (skeleton in this commit)
 
@@ -293,9 +306,10 @@ the target of its simulation).
   slice's implementation limits, among them at most six parameters of
   the function types it checks (the first slice passes arguments in the
   six integer argument registers, where `AbiMatch`'s `ArgsAt` places
-  them; a direct call of a variadic function is bounded to six arguments
-  in all by `Slice.checkVaArgs` and `Typed.callArity` instead; the
-  stack-argument slice is planned to remove both), size limits on the globals it checks, and
+  them; a direct call of a variadic function is bounded to 22 arguments
+  in all, the seventh on in the stack, by `Slice.checkVaArgs` and
+  `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; definitions
+  with stack parameters are planned to remove the bound on parameters), size limits on the globals it checks, and
   power-of-two global alignments (above).
   Frame sizes and displacements have a general lowering, and symbol
   distances are premises on the link.
@@ -689,7 +703,9 @@ placement of each of our sections is read from its start label
 (`ObjSection.start`, a local symbol kept in the symbol table); the
 foreign components are the image's other sections and symbols, opaque
 (`Link.opaquePiece`), with the arity of each foreign function our units
-call taken from our declarations; `Link.link` gives `L`, and
+call taken from our declarations (its count of INTEGER-class
+parameters, all of them in the current slice; for a variadic prototype,
+of its fixed parameters, not a call's arguments); `Link.link` gives `L`, and
 `LinkCheck.check L R` must pass, or `lean-cc` fails (PLAN.md, *Testing*,
 item 6). An independent disassembler (`objdump`) is compared with the
 asm library's decoder on our code. `check_initMem` and the code checks
@@ -1005,9 +1021,11 @@ first PR and agreed with lane G before its proof starts.
   operations, calls and returns, and the pipeline's
   check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
-  with the shared classifier, varargs and stack arguments (planned to
-  remove `Bounds`'s six-parameter limits, see `Bounds.check`; its other
-  checks stay).
+  with the shared classifier, variadic definitions and incoming stack
+  parameters (planned to remove `Bounds`'s six-parameter limits, see
+  `Bounds.check`; its other checks stay; calls of variadic functions,
+  with outgoing stack arguments up to 22 in all, are in the slice since
+  call-stack-args).
 
 ## 7. Work breakdown
 
@@ -1348,7 +1366,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     type `t` whether or not a contract gives `t` (6.2.7p2), and
     `ExtTypeOK` the call's type against `t` (6.5.2.2p9); compatible
     prototyped types lower to one signature
-    (`Proof.Common.sigOf?_compat`). The intermediate languages now go
+    (`Proof.Common.sigOf?_compat`; since issue #687 a variadic
+    declaration's signature need only be a prefix of a call's, its result
+    the call's, `Lc.DeclSigOK`). The intermediate languages now go
     wrong on it: `Lc.ExtSigOK` is a premise of `Lc`'s and `Cfg`'s
     (block and flat) external call (`extSigOK_of_extCallOK` gives it
     from C's check, for lane A), `Mx.callIndExt` asks `Mx.declFits`.
@@ -1360,8 +1380,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     an unused declaration has no block, so no pointer to it is called),
     and `Open.extOf` filters likewise and to at most six arguments, so an
     unused or uncalled seven-parameter prototype does not falsify
-    `Boundary.arity`. The call's own bound is emission's `callArgsOk`
-    (at most six arguments per call), and `unitChecks` also bounds every
+    `Boundary.arity` (historical: `extOf` went with PR C2c, and an
+    arity is a prototype's count of fixed INTEGER-class parameters, #707). The call's own bound is emission's `callArgsOk`
+    (at most six arguments per call then; 22 since stack arguments), and `unitChecks` also bounds every
     declaration to six parameters; both are premises of `Emit.total'`,
     discharged in `Main.total_intake` (`unitChecks_of_lower`, see it:
     from `Bounds`, which checks every declaration the unit keeps, and the

@@ -41,5 +41,10 @@ structure Backend where
   /-- Register assignment and emission; fails only with internal errors
   proved unreachable. -/
   emit : Opts → Mach → Except CompileError Obj
+  /-- The artifact with the middle end's outcome counts attached, one
+  `(pass, changed, noChange, fallback)` per pass the unit's level ran, in
+  order (docs/design/OPT.md, section 2.3, *Reporting*): compiler-side
+  instrumentation, forgotten with the rest of the artifact's extension. -/
+  report : Obj → List (String × Nat × Nat × Nat) → Obj
 
 end VerifiedCC.Backend

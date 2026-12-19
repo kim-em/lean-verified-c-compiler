@@ -209,6 +209,9 @@ theorem argExt_ok (a : Mx.Arg) (A : Reg64) : ICode R (argExt a A) := by
 theorem argMoves_ok {c : FCtx} (args : List Mx.Arg) : ICode R (argMoves c args) :=
   ICode_flatMap fun _ _ => ICode_append.mpr ⟨ldV_ok _ _, argExt_ok _ _⟩
 
+theorem stackArgs_ok {c : FCtx} (args : List Mx.Arg) : ICode R (stackArgs c args) :=
+  ICode_flatMap fun _ _ => ICode_append.mpr ⟨ICode_append.mpr ⟨ldV_ok _ _, argExt_ok _ _⟩, stRsp_ok⟩
+
 theorem callRet_ok {c : FCtx} (r : Option (Bits × Mx.VReg)) : ICode R (callRet c r) := by
   unfold callRet
   split
@@ -218,12 +221,12 @@ theorem callRet_ok {c : FCtx} (r : Option (Bits × Mx.VReg)) : ICode R (callRet 
 theorem callIndSeq_ok {c : FCtx} (f : Mx.VReg) (args : List Mx.Arg)
     (r : Option (Bits × Mx.VReg)) : ICode R (callIndSeq c f args r) := by
   simp only [callIndSeq, ICode_append, ICode_cons, ICode_nil, and_true]
-  exact ⟨⟨⟨argMoves_ok _, ldV_ok _ _⟩, by unfold alZero; dir_ok, by dir_ok⟩, callRet_ok _⟩
+  exact ⟨⟨⟨⟨stackArgs_ok _, argMoves_ok _⟩, ldV_ok _ _⟩, by unfold alZero; dir_ok, by dir_ok⟩, callRet_ok _⟩
 
 theorem callSeq_ok {c : FCtx} {l : String} (hl : R l) (args : List Mx.Arg)
     (r : Option (Bits × Mx.VReg)) : ICode R (callSeq c l args r) := by
   simp only [callSeq, ICode_append, ICode_cons, ICode_nil, and_true]
-  exact ⟨⟨argMoves_ok _, by unfold alZero; dir_ok, by dir_ok; exact hl⟩, callRet_ok _⟩
+  exact ⟨⟨⟨stackArgs_ok _, argMoves_ok _⟩, by unfold alZero; dir_ok, by dir_ok; exact hl⟩, callRet_ok _⟩
 
 theorem addr_ok {c : SCtx} {a : Mx.Addr}
     (hs : ∀ g ∈ addrSyms a, R (symLabel c.o g)) : ICode R (c.addr a) := by
@@ -1856,15 +1859,17 @@ variable {o : Opts} {m : Mx.Unit} {a : Mx.Func → Assignment}
 
 /-- **The names clause `NamesOk` lacks**: every name a defined object's
 initialiser refers to is as `NamesOk.plain` asks of the unit's own symbol
-names, with the linkage it resolves to (`refInternal`): a plain name, or
-an internal block-scope static's (`StaticName`). Such a name that is not
-one of the unit's symbols becomes an undefined symbol of the emitted
-program, so it must be a valid, non-local name that is not a section's;
-`NamesOk.dataRefs` only excludes the reserved name. -/
+names (`RefOk`), with the linkage emission gives it (`refInternal`): a
+plain name, or an internal symbol spelt as a string literal's (`LitName`)
+or a block-scope static's (`StaticName`). Such a name that is not one of
+the unit's symbols becomes an undefined symbol of the emitted program, so
+it must be a valid, non-local name that is not a section's; for a
+lowered unit of the intake, a literal's spelling resolves to its object
+of the literal (`TotalUnit.refInternal_lit`). `NamesOk.dataRefs` only
+excludes the reserved name. -/
 structure NamesOk' (o : Opts) (m : Mx.Unit) : Prop extends NamesOk o m where
   dataNames : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
-    LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList →
-      NameOk s ∨ (refInternal m s = true ∧ StaticName s)
+    LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → RefOk ⟨s, refInternal m s⟩
 
 theorem mem_labelsOf_of {p : Program x86_64} {s : Section x86_64} (hs : s ∈ p.sections) {l : String}
     (hi : (.kraken (.label l) : Item x86_64) ∈ s.items) : (l, s.name) ∈ labelsOf p := by
@@ -1901,9 +1906,7 @@ theorem refName_facts (hn : NamesOk' o m) {n : String} (h : n ∈ uRefNames o m)
     | addr s off =>
       simp only [Option.some.injEq] at he
       subst he
-      rcases hn.dataNames _ hg _ hi s off hd with h | ⟨h1, h2⟩
-      · exact symLabel_facts' hn.tag h
-      · exact symLabel_facts_int hn.tag h1 (staticName_chars h2)
+      exact symLabel_facts'' hn.tag (hn.dataNames _ hg _ hi s off hd)
     | _ => cases he
 
 theorem emitUnit_symbolsNodup (hn : NamesOk o m) : ((emitUnit o m a).asm.symbols.map (·.name)).Nodup := by
