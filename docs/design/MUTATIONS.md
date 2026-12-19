@@ -5572,8 +5572,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 
 Every `Step.init*` rule of a declared object that writes a pending
 initialisation step makes the first pending step's write only
-(`Step.initAgg`'s zeroing of a structure's other bytes comes before the
-steps; a later value may be evaluated first, below), so the
+(`Step.initAgg`'s whole-object prefill comes before the steps; a later value may be evaluated first, below), so the
 order mutations make a rule take the last step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
 `m4v-zero-split`,
 `str-init-drop-siblings` and `bf-init-store` got new hunks. A compound
@@ -5609,7 +5608,7 @@ their named tests.
 A declared object's values are evaluated in any order (issue #688): any
 store's value, the first's included, may be evaluated before the steps
 ahead of it (one with the implicit conversion as if by assignment,
-`convAtWrite`, only as the first remaining store's; none while a GNU
+`convAtWrite`, only as the head step's; none while a GNU
 range temporary's assignment is pending) (`Step.initEarly`, `Step.initSlotsEarly`) and held
 (`Step.initHoldV`); the slots are then taken in list order, a pending
 step as `initRest`'s first (`Step.initSlotsStep`), a held value written
@@ -5619,7 +5618,7 @@ left the initialisation is done (`Step.initSlotsNil`). The `io-early-*`,
 `io-slots-*`, `io-hold-drop`, `io-held-void` and `io-heldbf-float`
 mutations were added, one or more per rule. A value whose outermost node is the frontend's
 implicit conversion as if by assignment (`convAtWrite`) is evaluated
-early only as the first remaining store, in a declaration
+early only as the head step, in a declaration
 (`io-early-conv`, `io-slots-early-conv`) and in a compound literal
 (`cl-pick-conv`, `cl-bf-pick-conv`).
 

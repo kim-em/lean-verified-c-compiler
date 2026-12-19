@@ -1616,7 +1616,7 @@ side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
 makes an initialiser's writes in the frontend's order (`Step.initStore`:
 the first pending step) and evaluates its values in any order
 (`Step.initEarly`: C17 6.7.9p23 leaves them indeterminately sequenced;
-a value with the implicit conversion as if by assignment, `convAtWrite`, only as the first remaining store),
+a value with the implicit conversion as if by assignment, `convAtWrite`, only as the head step),
 so `int a[3] = {[0 ... 1] = i, [2] = ++i}` with `int i` is treated as the expanded list `{i, i,
 ++i}`: an execution evaluates the increment between the two reads of
 `i`, giving the elements values the one evaluation of the written `i`
@@ -1840,7 +1840,7 @@ and the frontend gives a local's initialisation steps in that order
 (lean-c-frontend#166, since lean-c-frontend 63fa194), which the semantics
 follows for the writes (`Step.initStore`: the first pending step; the
 values' evaluations are in any order, `Step.initEarly`, a converted
-value only as the first remaining store's). GCC 11 (`-O0`)
+value only as the head step's). GCC 11 (`-O0`)
 can use another order: in `int a[2] = {[1] = (a[0] = 9, 2), [0] =
 1};` list order gives `a[0] == 1` and GCC 9, and in `struct P p = {.y =
 g(), .x = h()};` GCC calls `h` first. C17 6.7.9p19 fixes the order of

@@ -782,9 +782,9 @@ for `struct S x = {.s = "ab", .a = f()};`, every step from that
 state is the string step's, which exists, or the evaluation of the
 store's value before it (6.7.9p23 and its footnote: the evaluation order
 need not be that of the initialisation; `Step.initEarly`), whose store
-then waits for the string step (`Step.initSlotsStep`). (The frontend
-evaluates such a value, which names the object, into a temporary before
-every store, `hoistSelfReads`.) -/
+then waits for the string step (`Step.initSlotsStep`). (A value that
+names the object, as `f(&x)`, the frontend would instead evaluate into a
+temporary before every store, `hoistSelfReads`.) -/
 theorem init_string_before_store (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0)
     (e : Ast.Expr) :
     (∃ m', Step LC E log

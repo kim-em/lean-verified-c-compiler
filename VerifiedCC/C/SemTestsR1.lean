@@ -587,8 +587,8 @@ theorem init_held_write_waits (E : EnvSpec) (b : BlockId) (k k' : Cont) (a a' : 
   | _ => cases hs
 
 /-- **Then the second value, before the first write**: with the first
-value held, the second is evaluated (`Step.initSlotsEarly`), and both
-writes follow in list order (`Step.initSlotsHeld`). -/
+value held, a step starts evaluating the second (`Step.initSlotsEarly`);
+the writes are later, in list order (`Step.initSlotsHeld`). -/
 theorem init_second_after_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (v : Val) (fp : Footprint) :
     Step L2 E log (.stmt .null (.initSlots b tableTy [.held #[.element 0] (ex (.intConst 0)) v fp, .step st1] k)
@@ -619,8 +619,9 @@ theorem init_held_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
     · unfold st0 at h; cases h; exact .inr rfl
     · cases h
 
-/-- **The first slot's value may be held too** (`Step.initSlotsEarly`),
-so that another value may follow before its write. -/
+/-- **The first slot's value may be evaluated early too**
+(`Step.initSlotsEarly`), ahead of an already held later value: a step
+starts its evaluation, its write to wait for it to be held. -/
 theorem init_slots_head_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (v : Val) (fp : Footprint) :
     Step L2 E log (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp] k) a stk m) none
@@ -662,7 +663,7 @@ theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) 
 /-! The order of the values' evaluations (C17 6.7.9p23, issue #688):
 any store's value may be evaluated before the steps ahead of it, and is
 then held until its store's turn; a value with the implicit conversion
-as if by assignment (`convAtWrite`) only as the first remaining store's
+as if by assignment (`convAtWrite`) only as the head step's
 (`init_conv_waits`). -/
 
 def e2 : Ast.Expr := ex (.intConst 2)
@@ -790,7 +791,7 @@ theorem init_conv_float_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (
   init_conv_waits (E := E) (b := b) (k := k) (a := a) (stk := stk) (m := m) (x := big) (l := l) (s := s) (h := h)
 
 /-- **A converted value at the head is still evaluated early**: it is
-the first remaining store, so its write may follow at once and its
+the head step, so its write may follow at once and its
 conversion is where the C17 order that writes it at once makes it;
 holding it lets the later values be evaluated before its write. -/
 theorem init_conv_head_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
@@ -814,6 +815,39 @@ theorem init_slots_conv_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (
   intro h
   cases h with
   | initSlotsEarly _ _ _ hc => exact nomatch hc rfl
+
+/-- **Behind an implicit zero step too**: in `int a[2] = {[1] = x}`, with
+`x` of another arithmetic type, the zero step of `a[0]` comes first, so
+the converted value is not evaluated before it (`convAtWrite`: the head
+step is the zero's). -/
+theorem init_conv_waits_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (x : Ast.Expr) :
+    ¬ Step L2 E log (.stmt .null (.initRest b tableTy [.zero #[.element 0], stc x] k) a stk m) none
+      (.expr (.src (cv x)) (.initHold b tableTy [.step (.zero #[.element 0])] #[.element 1] (cv x) []) k a stk m) := by
+  intro h
+  generalize hs : State.expr (.src (cv x)) _ k a stk m = s at h
+  cases h with
+  | initEarly heq _ _ hc =>
+    rcases InitOrderFacts.split_two heq with ⟨-, h, -⟩ | ⟨rfl, h, -⟩
+    · cases h
+    · unfold stc at h; cases h; exact nomatch hc rfl
+  | _ => cases hs
+
+/-- An explicit conversion, `(int *)n`, written as a cast. -/
+def castE (x : Ast.Expr) : Ast.Expr := .mk (.conv .intToPointer x true false) intTy .rvalue default
+
+/-- **An explicit cast is the value's own** (6.5.4, not the
+initialisation's conversion): a later value that is a cast is still
+evaluated early, behind an earlier pending write (`convAtWrite` is false
+for a conversion from a cast). -/
+theorem init_cast_early (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (x : Ast.Expr) :
+    Step L2 E log (.stmt .null (.initRest b tableTy [st0, .store #[.element 1] (castE x)] k) a stk m) none
+      (.expr (.src (castE x)) (.initHold b tableTy [.step st0] #[.element 1] (castE x) []) k a stk m) :=
+  .initEarly (pre := [st0]) (post := []) rfl (.inl ⟨4, intTy, rfl⟩)
+    (by
+      rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+      rcases i with _ | _ | i <;> simp [st0, castE, ex] at hi) (by simp [convAtWrite, castE])
 
 /-! ### Returning from `main` -/
 

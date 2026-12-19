@@ -170,7 +170,7 @@ initialisation converts nothing. That conversion
 belongs to the initialisation, the write, and it can fail (the missing
 value of a call, 6.9.1p12; a floating value out of the integer type's
 range, 6.3.1.4p1), so a value with it is evaluated early only as the
-first remaining store, whose write may follow at once: evaluated behind
+head step, whose write may follow at once: evaluated behind
 an earlier pending write, its conversion would fail at a point where no
 C17 order converts it (`Step.initEarly`, `Red.litPick`; issue #812 splits
 the conversion off). -/

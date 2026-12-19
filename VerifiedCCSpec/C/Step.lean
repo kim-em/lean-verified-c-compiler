@@ -1448,7 +1448,7 @@ inductive Step : State → Option Event → State → Prop
   evaluations of the initialisers, which 6.7.9p23 leaves indeterminately
   sequenced, are made in any order: each just before its store (list
   order, `initStore`), or earlier, its value then held until its store's
-  turn (`initEarly` to `initSlotsNil`; a value with the implicit conversion as if by assignment, `convAtWrite`, only as the first remaining store, and none
+  turn (`initEarly` to `initSlotsNil`; a value with the implicit conversion as if by assignment, `convAtWrite`, only as the head step, and none
   while a GNU range temporary's assignment is pending).
 
   A declaration without an initialiser is an `init` with no steps
@@ -1641,7 +1641,7 @@ inductive Step : State → Option Event → State → Prop
   temporary, so they come after it, as for a compound literal,
   `Red.litStart`). A value whose outermost node is the frontend's implicit
   conversion as if by assignment (`convAtWrite`) is evaluated
-  early only as the first remaining store: the conversion belongs to its
+  early only as the head step: the conversion belongs to its
   write, and evaluated behind an earlier pending write it could fail
   where no C17 order converts it (issue #812). -/
   | initEarly {b ty s₀ s₁ rest pre path e post k a stk m} : s₀ :: s₁ :: rest = pre ++ .store path e :: post →

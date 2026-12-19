@@ -4559,8 +4559,9 @@ object.
   (lean-c-frontend's `docs/AST.md`, `init.override`), so `Step.initStore`
   never sees `f()` in `int a[1] = { [0] = f(), [0] = 0 };`; C17 permits
   but does not require skipping that evaluation (6.7.9p19 and its
-  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* an earlier element's write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`, evaluated early only as the first remaining store) (#812). Since #688 the list-order restriction on the values' evaluations is lifted: the evaluations are in any order, each value just before its store or earlier, held until its store's turn (`Step.initEarly`, *The order of an initialiser's writes*), so every permutation of the retained values' evaluations is the semantics', except that a value with an implicit conversion as if by assignment (`convAtWrite`) is evaluated after every earlier step's write (*The order of an initialiser's writes*), each write between two whole evaluations (a write between two sequence points of a sibling's evaluation is missing, #812; the writes' own places, an implicit zero's included, stay fixed, [c17-57](#c17-57)), except for the fixed-order values listed there (a hoisted value, refused by `Slice.checkHoisted` unless it is a `hoistSafe` address; a GNU range temporary; an overridden value, [c17-38](#c17-38)). The writes stay in the frontend's step order, which is list order (6.7.9p19) since lean-c-frontend 63fa194. An initialiser whose value cannot be stored is
-  undefined (`Step.initUB`).
+  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* an earlier element's write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`, evaluated early only as the head step) (#812). Since #688 the list-order restriction on the values' evaluations is lifted: the evaluations are in any order, each value just before its store or earlier, held until its store's turn (`Step.initEarly`, *The order of an initialiser's writes*), so every permutation of the retained values' evaluations, those with a destination (`InitStoreOK`), is the semantics', except that a value with an implicit conversion as if by assignment (`convAtWrite`) is evaluated after every earlier step's write (*The order of an initialiser's writes*), each write between two whole evaluations (a write between two sequence points of a sibling's evaluation is missing, #812; the writes' own places, an implicit zero's included, stay fixed, [c17-57](#c17-57)), except for the fixed-order values listed there (a hoisted value, refused by `Slice.checkHoisted` unless it is a `hoistSafe` address; a GNU range temporary; an overridden value, [c17-38](#c17-38)). The writes stay in the frontend's step order, which is list order (6.7.9p19) since lean-c-frontend 63fa194. A scalar initialiser whose value cannot be stored is
+  undefined (`Step.initUB`; a bit-field's, `Step.initBFUB`; an aggregate
+  value's store is the aggregate rules', `Step.initAggV`, and may be stuck).
 * **Selection and iteration** (6.8.4, 6.8.5): the controlling expression
   is a full expression compared with 0 (`truth`); branching on an
   indeterminate value or a dead pointer is undefined (`Step.condUB`). An
@@ -4730,7 +4731,7 @@ integers.
   so the volatile writes, explicit and implicit, happen in that order
   (issue #113); the values' evaluations are in any order, 6.7.9p23
   (`Step.initEarly`; a value with the implicit conversion as if by
-  assignment only as the first remaining store's, `convAtWrite`). What
+  assignment only as the head step's, `convAtWrite`). What
   the compilers do: the
   order lean-cc runs is its lowering's, the same, while gcc may zero
   those members at another point,
@@ -6457,7 +6458,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   The semantics evaluates the initialisers in any order, each just
   before its store or earlier, held for it (`Step.initEarly`, issue
   #688), as 6.7.9p23 leaves the order of the evaluations unspecified;
-  the writes stay in list order. <a id="c17-58"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* a write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`), for volatile and other objects alike (#812); since #688 the evaluations are in any order, for volatile and other objects alike (a converted value, `convAtWrite`, only as the first remaining store's), each write between whole evaluations ([c17-39](#c17-39), #812); the frontend's hoisting of a value that names the object (`int a[2] = {1, a[0]};` reads `a[0]` before every store, `hoistSelfReads`, so indeterminate) is less defined, and the intake refuses it (`Slice.checkHoisted`). A zero step over
+  the writes stay in list order. <a id="c17-58"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* a write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`), for volatile and other objects alike (#812); since #688 the evaluations are in any order, for volatile and other objects alike (a converted value, `convAtWrite`, only as the head step's), each write between whole evaluations ([c17-39](#c17-39), #812); the frontend's hoisting of a value that names the object (`int a[2] = {1, a[0]};` reads `a[0]` before every store, `hoistSelfReads`, so indeterminate) is less defined, and the intake refuses it (`Slice.checkHoisted`). A zero step over
   a structure or union with volatile parts has no rule (the slice has no
   volatile member), and the zeroing of a whole structure or union by
   `Step.initAgg` makes no event: the events of a volatile structure or
@@ -9463,8 +9464,10 @@ store's write, though that store's value may be evaluated first
 overwrites the write, as list order (6.7.9p19) has it. The frontend
 orders a string step by its initialiser's key, in list order, like a
 store; where an initialiser names the object and a string step is
-present, GCC's order can differ, and the intake refuses the initialiser
-(`Slice.checkInitOrder`; *Known imprecisions*).
+present, GCC's order can differ, and the intake refuses a retained
+value that may read or modify an object and names it
+(`Slice.checkInitOrder`; a `hoistSafe` address such as `.p = &x` is
+accepted; *Known imprecisions*).
 `count` is `min N units.size`: all the units, null included
 (`init_string_full`, `char s[4] = "abc"`), or exactly `N` when the
 literal without its null fills the array, in which case the null is
@@ -13953,15 +13956,15 @@ refusal.
   The values' evaluations, which 6.7.9p23 leaves indeterminately
   sequenced, are made in any order (issue #688): a value is evaluated
   just before its store (`Step.initStore`, list order), or before the
-  steps ahead of it, the first remaining store's value included
+  steps ahead of it, the head step's value included
   (`Step.initEarly`, `Step.initSlotsEarly`; each value is a full
   expression, 6.8p4, so two evaluations do not interleave), and is then
   held (`Cont.initSlots`, `InitSlot.held`, `Step.initHoldV`) until its
   store's turn (`Step.initSlotsHeld`, `Step.initSlotsHeldBF`), so that
   any number of values may be evaluated before any of the steps' writes
-  (`Step.initAgg`'s zeroing of a structure's other bytes comes before
-  them all; a converted value only as the first remaining store's,
-  below). A zero step
+  (`Step.initAgg`'s whole-object prefill comes before them all,
+  [c17-11](#c17-11); a converted value's evaluation starts only at the
+  head step, below). A zero step
   over an array with volatile parts splits in its place among the slots
   (`Step.initSlotsSplit`), so a value may also be evaluated between the
   elements' writes. The writes stay in list order, volatile ones
@@ -14005,7 +14008,7 @@ refusal.
   in its evaluation, and it can fail (the missing value of a call,
   6.9.1p12; `1e30` for an `int`, 6.3.1.4p1; a pointer misaligned for its
   new type, 6.3.2.3p7). So such a value is evaluated early only as the
-  first remaining store, whose write may follow at once
+  head step, whose write may follow at once
   (`Step.initEarly`, `Step.initSlotsEarly`, `Red.litPick`,
   `Red.litPickBF`; `SemTestsR1.init_conv_waits`, `init_conv_float_waits`,
   `init_slots_conv_waits`, `init_conv_head_held`,
@@ -14020,11 +14023,12 @@ refusal.
   order the semantics takes, before its write and outside the writes
   ahead of it, so what fails there fails in that C17 order too. What is
   held is the result of the whole elaborated expression, a conversion
-  already evaluated included (a first value `1.5` for an `int`, picked
-  as the first remaining store, is held as `1`). A converted value is
-  held only as the first remaining store's, so no conversion is held
-  ahead of an earlier write. No other part of an
-  initialisation is made before its write: a bit-field's conversion to
+  already evaluated included (a head value `1.5` for an `int` is held
+  as `1`). The guard is on starting an evaluation (`Step.initEarly`,
+  `Red.litPick`, `convAtWrite`), not on holding: a GNU range's stores
+  share the one result (`Red.litHold`). Apart from `Step.initAgg`'s
+  prefill ([c17-11](#c17-11)), no other part of a pending store is made
+  before its write: a bit-field's conversion to
   its width, a structure value's copy and the store's own restrictions
   are the write's (`Step.initSlotsHeld`, `Step.initSlotsHeldBF`). The
   writes' places are the
@@ -14040,15 +14044,18 @@ refusal.
   nothing against it; compound literals are the same (`Red.litPick`,
   `Red.litStore`), a fidelity gap tracked by
   [#812](https://github.com/kim-em/lean-verified-c-compiler/issues/812).
-  It is not less defined than C17: every schedule the semantics has is
-  one C17 allows, followed as C17 does, so where every modelled schedule
+  This placement of the writes is not less defined than C17: every
+  placement the semantics has is one C17 allows (the prefill's own
+  departure on re-entry, [c17-11](#c17-11), is apart, and kept out by
+  `slice.goto-reinit`), so where every modelled schedule
   goes wrong (`int a[2] = {seed(a), (first(), second())};`, with `seed`
   pointing a pointer at `a` and setting `a[0]`, `first` recording what
   it sees and `second` combining that with a second look, gives `a[1]`
   0, 11 or 22, never C17's mid-evaluation 12, so `1 / (a[1] == 12)`
   divides by zero), C17 has that undefined execution too and permits an
   implementation to take it. The semantics has fewer of C17's defined
-  results, each one it has being C17's (`SemTestsR1.init_held_write_waits`
+  results, each one it has being C17's but for that re-entry case
+  (`SemTestsR1.init_held_write_waits`
   shows that no step starts a held write mid-evaluation).
   Three cases keep a fixed order of evaluation:
   - a value that names the object in a store after the first elaborated
@@ -14255,7 +14262,7 @@ refusal.
   just before its store or earlier, held for it (`Step.initEarly`; *The
   order of an initialiser's writes*), as 6.7.9p23 allows (a value with
   the implicit conversion as if by assignment, `convAtWrite`, only as
-  the first remaining store's). A value in a store
+  the head step's). A value in a store
   after the first elaborated step that names the object is the exception
   (the first step may be an implicit zero, so `int a[2] = { [1] = a[0]
   };` hoists its only explicit initialiser, and a GNU range's one written

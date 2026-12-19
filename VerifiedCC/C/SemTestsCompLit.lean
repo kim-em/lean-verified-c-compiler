@@ -25,7 +25,8 @@ Compound literals:
   `lit_incr_defined` (`++(int){1}` is defined),
   `lit_ptr_runs` (the frontend's `(T **){&*q}`, a pointer stored);
 * `lit_any_order`, `lit_both_picks` (the stores' values evaluated in any
-  order, 6.7.9p23), `lit_write_waits`, `lit_write_first` (the writes in
+  order, 6.7.9p23; a converted value only at the head step,
+  `lit_conv_waits`), `lit_write_waits`, `lit_write_first` (the writes in
   list order, 6.7.9p19, each once its value is held),
   `lit_separate_not_shared` (two `i++` written separately: each evaluated),
   `lit_hold_keeps_held` (a value held before stays),
