@@ -4,8 +4,8 @@ Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
 (section 10), its PRs 2 (#304), 3, 4a, 4b (PIC PRs 4a and 4b read and
 check a shared object, section 10) and 6a (the compile side: `-fpic` and
 `-fPIC` objects for executables), 5 (the library statement) and 6b
-(lean-cc's own checked `-shared` link) implemented; a checked consumer
-of a checked library (6c) is next.** PLAN.md, milestone 6, asks for the
+(lean-cc's own checked `-shared` link) and 6c (a checked consumer of a
+checked library) implemented.** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -2105,14 +2105,13 @@ Each PR is reported before it starts.
    `-z nodlopen`, which the image check refuses after the link, leaving
    an earlier output as it was), with `-nodefaultlibs`, `-nolibc` and
    `--gc-sections` links checked.
-   **6c**, the consumer relaxations below: a checked link against a
-   checked library.
+   **6c**, the consumer relaxations below (#722), is implemented: a
+   checked link against a checked library.
    
    A checked library also carries its units' records (`.note.vcc.unit`,
-   which GNU ld keeps in a shared object). Today a link that loads a
-   shared library with records is refused, both when it is named
-   (`Driver/UnitRecord.lean`, the refusal of a shared library with
-   lean-cc's units) and when it is loaded through a linker script
+   which GNU ld keeps in a shared object). Before 6c a link that loaded
+   a shared library with records was refused, both when it was named
+   (`UnitRecord.prescan`) and when it was loaded through a linker script
    (`Driver/Main.lean`, after the map). A consumer link against such a
    library treats it as foreign, as any shared library is: part of the
    consumer's environment. Its records are ignored, neither replayed
@@ -2124,8 +2123,10 @@ Each PR is reported before it starts.
    need the recorded sources at their recorded paths
    (`CUnit.compileRecorded`), which an installed library does not ship.
    The library's own guarantee comes from the check of its `-shared`
-   link, which has the link map. The refusals above are therefore
-   relaxed for a shared library in a consumer link. Fixtures link a
+   link, which has the link map. 6c therefore removes both refusals: the
+   pre-scan skips a shared library's records, and the map's loaded
+   files are not read for them. Fixtures (`tests/run.sh`, the driver
+   area's *Shared objects* block and *Separate links*) link a
    checked consumer against a checked library, directly and through a
    linker script, and against a library linked by plain `gcc -shared`
    from recorded objects: the consumer is checked the same way in each
