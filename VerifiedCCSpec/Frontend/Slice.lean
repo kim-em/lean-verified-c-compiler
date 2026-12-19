@@ -3934,7 +3934,7 @@ theorem InSliceAt.strings {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty 
   · rfl
 
 /-- `InSliceAt.strings` for the first slice. -/
-theorem InSlice.strings {p : Program} (h : InSlice p) : stringsOk p = true := InSliceAt.strings (fl := true) h
+theorem InSlice.strings {p : Program} (h : InSlice p) : stringsOk p = true := InSliceAt.strings h
 
 /-! ## Unused header definitions
 
