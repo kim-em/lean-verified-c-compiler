@@ -109,8 +109,10 @@ theorem fn_ptr_slice_erase : ∀ (f : FunType) (q : Quals) (w : Option String),
 theorem params_slice_erase : ∀ ps : List QualType,
     Slice.QualType.sliceParams? (QualType.eraseList ps) = Slice.QualType.sliceParams? ps
   | [] => rfl
-  | q :: qs => by
-    simp only [QualType.eraseList, Slice.QualType.sliceParams?, qual_slice_erase q, params_slice_erase qs]
+  | .mk t q w :: qs => by
+    have h := qual_slice_erase (.mk t q w)
+    simp only [QualType.eraseList, Slice.QualType.sliceParams?, h, params_slice_erase qs]
+    rfl
 end
 
 /-- **Slice types up to typedef names**: two types with the slice's

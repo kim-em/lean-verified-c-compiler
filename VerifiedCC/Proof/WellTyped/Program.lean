@@ -200,17 +200,12 @@ theorem global_pos {cs : Array Composite} {g : GlobalVar} (h1 : (checkGlobal g).
 /-! ### Declarations the unit uses -/
 
 /-- A checked parameter or result type is one of `Typed.sigTyOk`. -/
-theorem checkSigTy_ok {loc : SrcPos} {w : String} {q : QualType}
-    (h : (checkSigTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q = true := by
-  unfold checkSigTy at h
-  cases hf : Slice.CType.fnPtrHeld q.ty
-  · rw [hf] at h
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
-    unfold checkTy at h
-    split at h
-    · rename_i t ht; simp [Typed.sigTyOk, ht, hf]
-    · simp [hf, reject_ne] at h
-  · rw [hf] at h; simp [reject_ne] at h
+theorem checkTy_sig {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q = true := by
+  unfold checkTy at h
+  split at h
+  · rename_i t ht; simp [Typed.sigTyOk, ht]
+  · split at h <;> simp [reject_ne] at h
 
 /-- A checked function type has a signature of the slice. -/
 theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
@@ -222,11 +217,11 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
   constructor
   · rw [← List.foldl_toArray] at hps
     intro q hq
-    exact checkSigTy_ok ((foldl_empty _ (fun q => (checkSigTy loc s!"a parameter of '{name}'" q).rejections)
+    exact checkTy_sig ((foldl_empty _ (fun q => (checkTy loc s!"a parameter of '{name}'" q).rejections)
       (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq)
   · split at hr
     · rename_i hv; exact Or.inr hv
-    · exact Or.inl (checkSigTy_ok hr)
+    · exact Or.inl (checkTy_sig hr)
 
 /-- **Every function the unit uses and does not define has a signature of
 the slice** (`Typed.usedDeclsOk`). -/

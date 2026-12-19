@@ -673,8 +673,13 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
   | fl, ty, _, _, .conv .pointerToPointer e _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨ptr_ty (isPtr_q h₁.1.2), ptrConv_ty h₁.2⟩)) rfl
-      (ge_expr hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
+    have hpp : (∃ q, e.ty.ty = .pointer q) ∧ ∃ q', ty.ty = .pointer q' := by
+      rcases Bool.or_eq_true_iff.1 h₁.2 with h | h <;> simp only [Bool.and_eq_true] at h
+      · exact ⟨ptr_ty (isPtr_q h.1), ptrConv_ty h.2⟩
+      · -- Between two pointers to functions (fn-ptr F3b-i).
+        exact ⟨fnPtr_ty (q := e.ty) h.1, fnPtr_ty h.2⟩
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using hpp)) rfl
+      (ge_expr hc fl e h₁.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, ty, _, _, .conv .intPromotion e _ _, h₁, h₂, h₃ => ge_convInt (ge_expr hc fl e) rfl h₁ h₂ h₃
   | fl, ty, _, _, .conv .usualArith e _ _, h₁, h₂, h₃ => ge_convInt (ge_expr hc fl e) rfl h₁ h₂ h₃
   | fl, ty, _, _, .conv .defaultArgPromotion e _ _, h₁, h₂, h₃ => ge_convInt (ge_expr hc fl e) rfl h₁ h₂ h₃

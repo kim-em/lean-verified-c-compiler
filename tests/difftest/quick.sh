@@ -130,7 +130,7 @@ if py "$here/check_slice.py" "$out"/slice/*.c > "$out/slice.log"; then pass "120
 else fail "generated programs leave the first slice: $(head -3 "$out/slice.log")"; fi
 py "$here/gen_slice.py" --seed 3 --features +fnptr > "$out/fnptr.c"
 if ! py "$here/check_slice.py" "$out/fnptr.c" >/dev/null && py "$here/check_slice.py" --allow fnptr "$out/fnptr.c" >/dev/null
-then pass "slice checker rejects function pointers (opt-in feature fnptr, outside the slice)"; else fail "slice checker on function pointers"; fi
+then pass "slice checker admits function pointers only with --allow fnptr (opt-in feature fnptr)"; else fail "slice checker on function pointers"; fi
 py "$here/gen_slice.py" --seed 3 --features +bits --size large > "$out/bits.c"
 if grep -q '__builtin_' "$out/bits.c" && ! py "$here/check_slice.py" "$out/bits.c" >/dev/null \
    && py "$here/check_slice.py" --allow bits "$out/bits.c" >/dev/null
@@ -273,12 +273,10 @@ if [ "$real_slice" -eq 1 ]; then
   dt slice --seeds 0:120 --size large --features +strinit,+loops,+switch > "$out/real-slice-strinit.log" 2>&1 || ok=0
   if [ "$ok" -eq 1 ]; then pass "1320 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops, with +bits,+loops,+switch, with +memcpy,+loops,+switch, with +voidptr,+loops,+switch, with +const,+loops,+switch and with +strinit,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
-  # A rejection, not any failure: exit 1, and the program counted as
-  # outside the slice with no checker error.
-  dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; rc=$?
-  if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log"
-  then pass "the real slice check rejects the opt-in function pointers"
-  else fail "the real slice check on function pointers (exit $rc): $(tail -1 "$out/real-slice-fnptr.log")"; fi
+  # Function pointers, parameters included, are in the slice since fn-ptr F3b-i.
+  if dt slice --seeds 0:120 --size large --features +fnptr,+loops,+switch > "$out/real-slice-fnptr.log" 2>&1
+  then pass "120 generated programs with function pointers (+fnptr,+loops,+switch, large) pass the real slice check"
+  else fail "the real slice check on function pointers: $(tail -1 "$out/real-slice-fnptr.log")"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 
 # --- Self-tests against gcc. The first run also validates every program
@@ -652,6 +650,10 @@ print(f"{a} agree, {n} inconclusive")
 sys.exit(0 if a > 0 else 1)' "$d/summary.json")
   then pass "$cut vs gcc -O0, char arrays initialised from string literals (+strinit,+loops,+switch): $nseeds seeds, zero disagreements ($agr)"
   else fail "$cut vs gcc -O0 (+strinit,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-fnptr"
+  if dtc run --seeds "$SEEDS" --features +fnptr,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
+  then pass "$cut vs gcc -O0, function pointers, parameters included (+fnptr,+loops,+switch): $nseeds seeds, zero disagreements"
+  else fail "$cut vs gcc -O0 (+fnptr,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-voidptr"
   if dtc run --seeds "$SEEDS" --features +voidptr,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, void * round trips (+voidptr,+loops,+switch): $nseeds seeds, zero disagreements"

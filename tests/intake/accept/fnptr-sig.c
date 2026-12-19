@@ -1,0 +1,61 @@
+/* In the slice since fn-ptr F3b-i (original work, Apache-2.0): pointers
+   to functions as parameters and results (C17 6.7.6.3), also nested in a
+   function type (`sel`, `hof`), as structure members, static and local,
+   and arrays of them (6.7.2.1), `&f` and `&*fp` (6.5.3.2p3, the same
+   pointer as the decay's, 6.5.9p6), and conversions between two pointer
+   to function types and back (6.3.2.3p8: the result compares equal to
+   the original pointer, and a call through it at the function's own type
+   is defined). */
+int putchar(int c);
+
+typedef int (*unop)(int);
+static int inc(int x) { return x + 1; }
+static int dbl(int x) { return 2 * x; }
+static long linc(long x) { return x + 1; }
+int neg(int x) { return -x; }
+
+static int apply(unop f, int x) { return f(x); }
+static unop pick(int i) { return i ? dbl : inc; }
+static unop pick2(int i) { if (i) return &neg; return &inc; }
+static int twice(int (*f)(int), int x) { return f(f(x)); }
+static int (*sel(int i, int (*a)(int), int (*b)(int)))(int) { return i ? a : b; }
+static int hof(int (*g)(int (*)(int), int), int x) { return g(dbl, x); }
+
+struct ops { int (*f)(int); unop g; int (*tab[2])(int); int n; };
+static struct ops o = { inc, &dbl, { neg, inc }, 3 };
+struct ops2 { struct ops in; unop h; };
+
+static void put(int v) {
+  char b[12];
+  int i = 0;
+  if (v < 0) { putchar('-'); v = -v; }
+  do { b[i++] = (char)('0' + v % 10); v /= 10; } while (v);
+  while (i) putchar(b[--i]);
+  putchar('\n');
+}
+
+int main(void) {
+  struct ops l = { dbl, inc, { inc, dbl }, 1 };
+  struct ops2 w = { { inc, inc, { inc, inc }, 0 }, inc };
+  unop p;
+  int (*q)(int);
+  long (*lq)(long);
+  put(apply(inc, 1) + apply(&dbl, 3));
+  put(pick(1)(5) + pick(0)(5) + pick2(1)(2) + pick2(0)(2));
+  put(twice(inc, 0) + twice(&*dbl, 1));
+  put(sel(1, inc, dbl)(7) + sel(0, inc, dbl)(7));
+  put(hof(twice, 3) + hof(apply, 4));
+  put(o.f(1) + o.g(1) + o.tab[0](1) + o.tab[1](1) + l.f(2) + l.tab[1](3));
+  w.in.f = o.f; w.in.g = o.g; w.h = l.g;
+  put(w.in.g(10) + w.h(10) + w.in.f(10));
+  o.f = neg;
+  put(o.f(5));
+  p = (unop)linc;
+  lq = (long (*)(long))p;
+  put((int)lq(41));
+  q = (int (*)(int))(void (*)(void))inc;
+  put(q(1));
+  put((&inc == inc) + (o.g == dbl) + (p != (unop)linc) + (&*q == inc));
+  put(apply(pick(0), 100));
+  return 0;
+}

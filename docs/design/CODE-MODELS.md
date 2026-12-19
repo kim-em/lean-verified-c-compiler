@@ -1482,13 +1482,12 @@ exception or keeps the old interception rule alive.
   and a function only declared in the unit are each refused under
   `-fPIC -c`, and under `-fpic -shared`, while a direct call and a
   `static` function's address are accepted, and a default-PIE build of
-  `int (*f)(int) = inc;` is linked and run. `&f` and `return f;` the
-  slice refuses whatever the code model until fn-ptr F3b, which adds
-  function-pointer parameters and results; the default-PIE test then
-  also passes a real callback, `&f` to an `int apply(int (*g)(int), int
-  x)` of the same program. Not `qsort`, whose `void *` and `const void
-  *` parameters the slice refuses (`Slice.checkFunType`) independently
-  of function pointers. The `-shared` link also
+  `int (*f)(int) = inc;` is linked and run. Since fn-ptr F3b-i, which
+  adds `&f` and function-pointer parameters and results, `&f`, `return
+  f;` and `f` as an argument are refused under `-fPIC` too, and the
+  default-PIE test also passes a real callback, `&f` to an `int
+  apply(int (*g)(int), int x)` of the same program (`qsort` with a
+  `static` comparison is tests/intake/accept-libc/qsort.c). The `-shared` link also
   requires every included recorded unit to be a PIC one, by its record's
   code-model kind. A non-PIC or PIE unit could carry a RIP-relative
   address of an export into the library, which `-Bsymbolic-functions`
@@ -1693,12 +1692,13 @@ exception or keeps the old interception rule alive.
   address, so it does not recover our `f` from that pointer. Calling it
   enters the PLT stub, environment code, which jumps to `f` keeping our
   return address: the tail-jump case, outside the guarantee by its
-  premise. The slice has no function-pointer parameters until fn-ptr F3b, so
-  the case does not arise through one (through a function pointer the
-  consumer stores in an object the library shares, it can: that call has
-  no block and is `c17-151` in docs/C-SEMANTICS.md, not yet kept out). The slice that admits them, or the GOT slice,
-  must account for incoming canonical addresses, not only addresses
-  formed in the library.
+  premise. Since fn-ptr F3b-i the slice has function-pointer parameters,
+  so the case arises through one, as it already did through a function
+  pointer the consumer stores in an object the library shares: that call
+  has no block and is `c17-151` in docs/C-SEMANTICS.md (decision-72
+  case 1), not yet kept out. Milestone 14's callback registration (#236),
+  or the GOT slice, must account for incoming canonical addresses, not
+  only addresses formed in the library.
 
 ### The PR series
 

@@ -680,6 +680,29 @@ theorem valOk_ptrFn {ty : QualType} (h : (Typed.qIsPtr ty || Typed.qIsFnPtr ty) 
     ValOk ty (some ⟨.ptr, e⟩) :=
   (Bool.or_eq_true_iff.1 h).elim (fun h => valOk_ptr h e) (fun h => valOk_fnPtr h e)
 
+/-- The result type of a pointer conversion `Typed` accepts: to an object
+pointer or `void *` from an object pointer, or between two pointers to
+functions (fn-ptr F3b-i). -/
+theorem ptrConvTy_of {e : Ast.Expr} {ty : QualType}
+    (h : (Typed.isPtr e && (Typed.qIsPtr ty || Typed.qIsVoidPtr ty) || Typed.isFnPtrE e && Typed.qIsFnPtr ty) = true) :
+    Typed.qIsPtr ty = true ∨ Typed.qIsVoidPtr ty = true ∨ Typed.qIsFnPtr ty = true := by
+  simp only [Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with ⟨-, h | h⟩ | ⟨-, h⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr h)
+
+/-- The result type of an address `Typed` accepts: an object pointer, or a
+pointer to a function (`&f`, fn-ptr F3b-i). -/
+theorem addrOf_ty {e : Ast.Expr} {ty : QualType}
+    (h : (Typed.qIsPtr ty || Typed.fnDesignator e && Typed.qIsFnPtr ty &&
+      Slice.QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)) = true) :
+    (Typed.qIsPtr ty || Typed.qIsFnPtr ty) = true := by
+  simp only [Bool.or_eq_true, Bool.and_eq_true] at h ⊢
+  rcases h with h | ⟨⟨-, h⟩, -⟩
+  · exact .inl h
+  · exact .inr h
+
 theorem valOk_sty {ty : QualType} {τ : Ty} (hτ : Slice.QualType.slice? ty = some τ) (e : Expr (sty τ)) :
     ValOk ty (some ⟨sty τ, e⟩) :=
   valOk_some fun τ' h' => by rw [hτ] at h'; cases h'; rfl

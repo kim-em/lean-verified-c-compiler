@@ -418,9 +418,8 @@ theorem voidptr_outside : True := by
   run_tac expectEq (reasons "struct __attribute__((aligned(16))) s { int a; }; const struct s *f(void **v) { return (const struct s *)v; }") ["slice.conv/align"]
   run_tac expectEq (rejections "struct s { long a; }; struct s *f(void **v) { return (struct s *)v; }") []
   -- A function pointee has no object alignment: no alignment refusal (the
-  -- conversion stays refused, `slice.conv`, and the parameter is fn-ptr
-  -- F3b's, `slice.type`).
-  run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.conv"]
+  -- conversion stays refused, `slice.conv`: no C17 conversion).
+  run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.conv"]
   -- A conversion to a pointer type of a stricter alignment from a pointer
   -- other than `void *` is refused (`Slice.checkBackCast`, decision 72):
   -- the semantics checks the destination's alignment at the value, which

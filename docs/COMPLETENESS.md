@@ -551,17 +551,28 @@ compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 
-**Newly refused: a function pointer as a variadic argument or a
-`__builtin_memcpy` operand** (fn-ptr F3a, #752). Before F3a the slice
-had no function pointer at all; F3a admits them, but not these two
-forms: `printf("%p", f)` or a trailing argument holding a function
-pointer (`Slice.checkVaArgs`, by `checkSigTy`, `slice.type`), and
-`__builtin_memcpy(b, fp, 8)`, a function pointer converted to `void *`
-or `const void *` as an operand (`Slice.checkMemcpyPtr`, `slice.conv`).
-`Typed` refuses both (a call type's parameters are `sigTyOk`; the
-operand's conversion needs an object pointer), so the intake refuses
-them first, with messages naming F3b. Lifted by fn-ptr F3b, which
-admits function-pointer parameters and conversions from them.
+**Newly refused: a function pointer as a `__builtin_memcpy` operand**
+(fn-ptr F3a, #752). Before F3a the slice had no function pointer at
+all; F3a admits them, but not `__builtin_memcpy(b, fp, 8)`, a function
+pointer converted to `void *` or `const void *` as an operand
+(`Slice.checkMemcpyPtr`, `slice.conv`): that conversion is no C17
+conversion (6.3.2.3p8), so it stays refused, as every conversion
+between a function pointer and an object pointer is (`fnptr-memcpy.c`;
+a copy of a function pointer object's bytes through `unsigned char`
+storage is another matter, docs/C-SEMANTICS.md, `c17-151`). `Typed`
+refuses it too (the operand's conversion needs an object pointer), so
+the intake refuses it first. F3a also refused a function pointer as a
+variadic argument (`printf("%p", f)`, `Slice.checkVaArgs`); fn-ptr F3b-i
+admits that, with function-pointer parameters and results.
+
+**Refused while fn-ptr F3b-ii is open: function types mentioning a
+structure or union** (fn-ptr F3b-i). A function-pointer type whose
+parameters or result hold a pointer to a structure or union, at any
+depth (`int (*)(struct S *)`), is `slice.type` (`Slice.Ty.fnSigOk`), and a
+member of that type keeps its structure out (`slice.member`,
+`Slice.fnPtrMemberOk`), as before F3b-i every function-pointer member
+did. Not new: F3a refused them as well. F3b-ii admits them with the
+twin-structure refusal (decision-72 case 2, `slice.fnptr-twin`).
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`

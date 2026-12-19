@@ -1242,15 +1242,18 @@ that overwrites them). Missing: calls passing more than 22 arguments
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
 
-## Function pointers (fn-ptr F3a)
+## Function pointers (fn-ptr F3a, F3b-i)
 
 The intake accepts pointers to function types (`Slice.Ty.fn`, with its
 parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
 prototyped, non-variadic function type with plain qualifiers whose
-result is `void` or a slice type and whose parameters are slice types,
-none of them a structure, a union or a function pointer
-(`Slice.Ty.fnSigOk`), with at most `Slice.maxCallArgs` parameters for a
-call through one. Admitted:
+result is `void` or a slice type and whose parameters are unqualified
+slice types (`Slice.plainQuals`; the frontend removes a parameter's
+qualifiers from its function type, C17 6.7.6.3p15), a pointer to such a
+function type included (since F3b-i), none of them holding a pointer to
+a structure or union at any depth (`Slice.Ty.fnSigOk`; fn-ptr F3b-ii's),
+with at most `Slice.maxCallArgs` parameters for a call through one.
+Admitted:
 
 * a function designator decaying to its address, as a value (C17
   6.3.2.1p4): `int (*f)(int) = inc;`, `g = inc;`, `ops[i] = add;`, and a
@@ -1263,16 +1266,32 @@ call through one. Admitted:
   pointee's (`Typed.calleeCompat`, `Typed.fnPtrTo`);
 * `==` and `!=` between function pointers (6.5.9p6), a null pointer
   constant converted to a function pointer (6.3.2.3p3), a function
-  pointer as a condition (`toBool`) and as an operand of `?:`.
+  pointer as a condition (`toBool`) and as an operand of `?:`;
+* since F3b-i: a function-pointer parameter or result of a function
+  (`Slice.checkFunType`, `Typed.sigTyOk`; qsort's comparator, `void
+  (*signal(int, void (*)(int)))(int)`), passed and returned across the
+  ABI boundary marked (`Sig.fnParams`, `Sig.fnRet`); a variadic
+  argument holding one (`Slice.checkVaArgs`, passed as any pointer); a
+  structure or union member holding one (`Slice.fnPtrMemberOk`: an
+  object type of the slice, so a table of callbacks is a structure); a
+  conversion between two function pointer types (6.3.2.3p8,
+  `Slice.ptrToPtrConv`; a call through the result at a type incompatible
+  with the function's is undefined, 6.5.2.2p9, as `C.CallStep` has it);
+  and `&f` and `&*fp`, at a pointer to the designator's own type (6.5.3.2p3,
+  the value its decay has; `Slice.checkNode`, `Typed.node'`).
 
-Refused until fn-ptr F3b (`slice.type`, `slice.member`, `slice.conv`,
-`slice.expr`, each message naming F3b): a function-pointer parameter or
-result (`Slice.checkSigTy`, `CType.fnPtrHeld`; qsort's comparator), a
-variadic argument holding one (`Slice.checkVaArgs`), a structure or
-union member holding one (`Slice.memberOk`), every pointer conversion
-from or to a function pointer (`Slice.ptrToPtrConv`; a
-`__builtin_memcpy` operand converted from one, `Slice.checkMemcpyPtr`),
-and `&f` (a designator decays without it). Refused for good or until
+Refused: a function type with a pointer to a structure or union among
+its parameters or result, at any depth, and a member holding a pointer
+to such a function type (`slice.type`, `slice.member`): fn-ptr F3b-ii,
+which keeps out the units whose twin structure types a call through a
+converted pointer could confuse (decision-72 case 2, `slice.fnptr-twin`).
+For good, a conversion between a function pointer and an object pointer
+or `void *` (`slice.conv`: no C17 conversion, 6.3.2.3p8), and so a
+`__builtin_memcpy` operand converted from one (`Slice.checkMemcpyPtr`).
+A comparison of a function pointer with `(void *)0`, and `(F)(void *)0`,
+wait for the frontend (it types them as a conversion between pointers,
+`pointerToPointer`, not as a null pointer constant, lean-c-frontend#327;
+`slice.conv`). Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
 conversions between function pointers and integers (`slice.conv`). A
@@ -1290,6 +1309,12 @@ undefined, `c17-151` in docs/C-SEMANTICS.md (not yet kept out,
 `SemTestsFnPtr.anon_call_ub`).
 
 Tests: `tests/intake/accept/funptr.c` (an rpn-like table, globals, `==`,
-`!=`, `?:`, a local array, `(*fp)(6)`), `indirectcall.c`, the reject
-fixtures `tests/intake/reject/fnptr-*.c` and `funaddr.c`, and the
-driver's PIC refusal tests (tests/run.sh, *shared*).
+`!=`, `?:`, a local array, `(*fp)(6)`), `indirectcall.c`, `fnptr-sig.c`
+(F3b-i: parameters, results, members, variadic arguments, conversions,
+`&f`, `&*fp`), `fnptr-env.c` (a callback passed to and from the
+environment, also as a variadic argument), `tests/intake/accept-libc/qsort.c`, the reject fixtures
+`tests/intake/reject/fnptr-*.c`, the IntakeTests theorems
+`fnptr_slice_types`, `fnptr_conv`, `fnptr_sig`, `fnptr_addr_type` and
+`fnptr_member_ok`, LowerTests `typed_fnptr_conv_addr`, the driver's PIC
+refusal tests and the default-PIE `apply(&inc)` (tests/run.sh,
+*shared*), and the difftest's `+fnptr` (TESTING.md).

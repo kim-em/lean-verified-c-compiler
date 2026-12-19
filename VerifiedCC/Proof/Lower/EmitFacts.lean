@@ -354,7 +354,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
   case ptrPtr =>
     intro _ e ty c l n code p n₁ _ _ hR ih ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
-    exact ih ht.1.1 hr
+    exact ih ht.1 hr
   case ptrToInt =>
     intro _ e ty c l n code p n₁ w s _ _ hR hs ih ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht

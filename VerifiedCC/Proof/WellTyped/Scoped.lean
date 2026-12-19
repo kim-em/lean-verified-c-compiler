@@ -197,10 +197,31 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     simp only [checkNode] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc
-  | .addrOf e, _, _, _, _, hl, hc => by
-    simp only [checkNode, rej_append, isEmpty_append] at hc
+  | .addrOf e, _, _, _, B, hl, hc => by
     simp only [Typed.nodeLocals] at hl
-    simp only [scN]; exact scE_of e hl hc.2
+    simp only [scN]
+    have hD := scDerefIn e (B := B)
+    simp only [checkNode] at hc
+    split at hc
+    · -- `&f`, `&*fp` (fn-ptr F3b-i): a function designator, as for its decay.
+      rename_i hfun; clear hfun
+      simp only [rej_append, isEmpty_append] at hc
+      obtain ⟨en, et, ec, el⟩ := e
+      have hd := hc.2
+      simp only [scE]
+      cases en
+      case var v =>
+        rcases v with x | ⟨f, _ | n⟩
+        · simp [Slice.checkFnDesignator, reject_ne] at hd
+        · simp [scN]
+        · simp [Slice.checkFnDesignator, reject_ne] at hd
+      case deref p sb =>
+        simp only [Slice.checkFnDesignator] at hd
+        simp only [Typed.exprLocals, Typed.nodeLocals] at hl
+        simp only [scN]
+        exact hD p sb rfl hl hd
+      all_goals simp [Slice.checkFnDesignator, reject_ne] at hd
+    · exact scE_of e hl hc
   | .incDec _ _ e _ _ _, _, _, _, _, hl, hc | .ptrIncDec _ _ e _, _, _, _, _, hl, hc
   | .deref e _, _, _, _, _, hl, hc | .member e _ _, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc

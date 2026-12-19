@@ -127,14 +127,15 @@ class Config:
         return [o]
 
     def lexical_allow(self):
-        """The lexical fallback checks the first slice, as the real check
-        does: an opt-in future-slice feature (fnptr) is generated but never
-        allowed into it; the integer types (ints), the byte swaps and
-        bit counts (bits), __builtin_memcpy (memcpy), the qualifiers
-        const and restrict (const), void * (voidptr) and char and
-        unsigned char arrays initialised from string literals, with
-        sizeof of a literal (strinit), are in it."""
-        return tuple(f for f in ("ints", "bits", "memcpy", "const", "voidptr", "strinit") if f in self.features)
+        """The lexical fallback checks the slice, as the real check does:
+        the integer types (ints), the byte swaps and bit counts (bits),
+        __builtin_memcpy (memcpy), the qualifiers const and restrict
+        (const), void * (voidptr), char and unsigned char arrays
+        initialised from string literals, with sizeof of a literal
+        (strinit), and function pointers, parameters included (fnptr,
+        since fn-ptr F3b-i), are in it."""
+        return tuple(f for f in ("ints", "bits", "memcpy", "const", "voidptr", "strinit", "fnptr")
+                     if f in self.features)
 
     def lexical_unreducible(self):
         """Why a case of this run cannot be reduced under the lexical

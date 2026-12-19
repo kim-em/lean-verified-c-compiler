@@ -9866,8 +9866,8 @@ object defines (D1), so the source's one binding of each external
 identifier (6.2.2, 6.9p5) holds for its calls; an address reference
 of a function with external linkage (`&f`) is refused in a PIC compile
 (D1; since fn-ptr F3a, by the driver, `Driver.FnAddr`, `[driver.fn-addr-pic]`:
-`= f`, an assignment and a static initialiser naming `f`, and `&f` and
-`return f;`, which the slice refuses until F3b whatever the code model).
+`= f`, an assignment and a static initialiser naming `f`, and, since
+fn-ptr F3b-i, `&f`, `return f;` and `f` as an argument).
 
 ## Linkage attributes and inline definitions (`LinkAttrs.lean`)
 
@@ -11972,7 +11972,7 @@ justified*):
    function by its symbol (`Event.extCall`), so a call to an anonymous
    function of the environment cannot be an event yet. Integer-to-pointer
    conversions to a function pointer type, and function pointers from
-   the environment, do find exposed function blocks (`Mem.IntToFunPtr`). <a id="c17-151"></a>*Less defined than C17 (6.5.2.2p9): not yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): since fn-ptr F3a the slice has function pointers, so a pointer the environment hands over (stored in an object it shares with the units; since F3b also a parameter or an external call's result) to a function the units neither declare nor were given is admitted, and a call through it has no step (`callUB`). The C17 witness is a foreign helper returning a pointer to its own private function, called through a compatible type (6.5.2.2p9; 6.3.2.3p8 covers only conversions between function pointer types). A conversion of a function pointer to an object pointer type and back is a GNU/POSIX extension, not C17; a conversion to an integer and back is implementation-defined (6.3.2.3p5–6), with no round-trip guarantee; each is classified with its own premises (the exposure `Mem.IntToFunPtr` finds). A copy of a function pointer object's bytes into `unsigned char` storage and back is a representation copy C17 defines (6.2.6.1p4, 7.24.2.1), not an extension.
+   the environment, do find exposed function blocks (`Mem.IntToFunPtr`). <a id="c17-151"></a>*Less defined than C17 (6.5.2.2p9): not yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): since fn-ptr F3a the slice has function pointers, so a pointer the environment hands over (stored in an object it shares with the units; since F3b-i also a parameter or an external call's result) to a function the units neither declare nor were given is admitted, and a call through it has no step (`callUB`). The C17 witness is a foreign helper returning a pointer to its own private function, called through a compatible type (6.5.2.2p9; 6.3.2.3p8 covers only conversions between function pointer types). A conversion of a function pointer to an object pointer type and back is a GNU/POSIX extension, not C17; a conversion to an integer and back is implementation-defined (6.3.2.3p5–6), with no round-trip guarantee; each is classified with its own premises (the exposure `Mem.IntToFunPtr` finds). A copy of a function pointer object's bytes into `unsigned char` storage and back is a representation copy C17 defines (6.2.6.1p4, 7.24.2.1), not an extension.
 5. (Lifted: a call to a variadic definition of the units passes its
    variadic arguments, *Variadic functions*.)
 6. **An object of the environment on the stack** (restricting the
@@ -12986,7 +12986,7 @@ profile refusal):
   is compatible with the function's (6.5.2.2p9). An example is `int
   (*hook)(int); int run(int x) { return hook(x); }`, which the units
   export, when foreign code stores in `hook` a pointer to its own `static`
-  function; since fn-ptr F3b, also `int apply(int (*f)(int), int x) {
+  function; since fn-ptr F3b-i, also `int apply(int (*f)(int), int x) {
   return f(x); }` called by foreign code with such a pointer. A
   `-shared` library export calling a consumer's canonical PLT address is
   another (CODE-MODELS.md section 10, *Function pointers passed into the

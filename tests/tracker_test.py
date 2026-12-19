@@ -56,7 +56,7 @@ DEMOS = {
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
         ("revcast", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("heapsort", "aggregates"),
-        ("qsort", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("visit", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
         ("digits", "d72-sequencing"), ("rgb", "bounds"), ("ptrdiff", "ptr-diff"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
@@ -67,8 +67,9 @@ DEMOS = {
 }
 # Former demos lean-cc now compiles, collected with the demos so that a
 # regression that refuses one again is seen (times: stack arguments; rpn:
-# function pointers, fn-ptr F3a).
-LEAN_OK = ["times", "rpn"]
+# function pointers, fn-ptr F3a; qsort: a function-pointer parameter,
+# fn-ptr F3b-i).
+LEAN_OK = ["times", "rpn", "qsort"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -568,6 +569,10 @@ check("classify: an object named as a literal ('.str.0', names.symbol) is names"
       gen.classify("names.symbol", "the symbol '.str.0' is not an identifier the slice takes", rules) == "names")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
+check("classify: a structure kept out by a function-pointer member outside the slice is fn-ptr (fn-ptr F3b-ii)",
+      gen.classify("slice.member", "a member of a structure or union with a member holding a pointer to a function type"
+                   " outside the slice (a variadic or unprototyped one, or one taking or returning a pointer to a structure"
+                   " or union, which is fn-ptr F3b-ii's) is outside the slice", rules) == "fn-ptr")
 check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")

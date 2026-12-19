@@ -212,7 +212,7 @@ theorem param_slice {T : Target} {P : Program} {a : CType} {q v : QualType} (hc 
     split at hvs
     · exact hvs
     · cases hvs
-  have e := compat_erase a ⟨by rw [fnPtrHeld_compat hc]; exact hqs.1, .inr (.inl hva)⟩ hqs hc
+  have e := compat_erase (.inr (.inl hva)) hqs hc
   rw [he] at e
   exact slice_eq_of_erase (slice_quals' hvs) hqq e
 

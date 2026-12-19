@@ -148,14 +148,21 @@ theorem node_convNull {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e fl)
 theorem node_convPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.conv .pointerToPointer e cf fe) fl = true) :
     Succ (rvalueNode X ty (.conv .pointerToPointer e cf fe) fl) (ValOk ty) := by
-  simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
-  obtain ⟨he, hp, hty⟩ := h
-  obtain ⟨τ, hτ⟩ := ptr_of hp
+  simp only [Typed.node', Bool.and_eq_true] at h
+  obtain ⟨he, h⟩ := h
   rw [rvalueNode]
-  refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure ?_
-  rcases Bool.or_eq_true_iff.1 hty with hty | hty
-  · exact valOk_ptr hty _
-  · exact valOk_voidPtr hty _
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · simp only [Bool.and_eq_true] at h
+    obtain ⟨τ, hτ⟩ := ptr_of h.1
+    refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure ?_
+    rcases Bool.or_eq_true_iff.1 h.2 with hty | hty
+    · exact valOk_ptr hty _
+    · exact valOk_voidPtr hty _
+  · -- Between two pointers to functions (fn-ptr F3b-i).
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨τ, hτ⟩ := fnPtr_of h.1
+    exact Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ =>
+      Succ.pure (valOk_fnPtr h.2 _)
 
 theorem node_convPtrInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.conv .pointerToInt e cf fe) fl = true) :
@@ -549,7 +556,12 @@ theorem node_addrOf {ty : QualType} {e} (ih : IHL X Y e fl)
     (h : Typed.node' Y ty (.addrOf e) fl = true) : Succ (rvalueNode X ty (.addrOf e) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
-  exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOk_ptr h.2 _)
+  refine Succ.bind (ih h.1) fun _ _ => Succ.pure ?_
+  rcases Bool.or_eq_true_iff.1 h.2 with h | h
+  · exact valOk_ptr h _
+  · -- Of a function designator (fn-ptr F3b-i).
+    simp only [Bool.and_eq_true] at h
+    exact valOk_fnPtr h.1.2 _
 
 theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l fl) (ihr : IH X Y r fl)
     (h : Typed.node' Y ty (.assign l r) fl = true) : Succ (rvalueNode X ty (.assign l r) fl) (ValOk ty) := by

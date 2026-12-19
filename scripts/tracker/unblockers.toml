@@ -418,14 +418,14 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 
 # --- Rules ------------------------------------------------------------------
 
-# fn-ptr F3b's refusals name it ("... outside the slice until fn-ptr
-# F3b"): function-pointer parameters and results, variadic arguments and
-# memcpy operands holding one, conversions between function pointers,
-# '&f', and structures or unions whose only reason is a member holding
-# one (Slice.compFnPtrHeld).
+# A structure or union whose only reason is a member holding a pointer to
+# a function type outside the slice (Slice.compFnPtrHeld; one taking or
+# returning a pointer to a structure or union is fn-ptr F3b-ii's). The
+# refusals of such a function type itself name 'a function type' (the
+# type rules below).
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
-match = "until fn-ptr F3b"
+match = "with a member holding a pointer to a function type outside the slice"
 unblocker = "fn-ptr"
 
 # A call through a pointer to a function with more than six parameters:

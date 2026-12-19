@@ -387,6 +387,16 @@ root = "scripts/tracker/classics"
 srcs = ["qsort.c"]
 link = true
 run = true
+
+[[program]]
+name = "visit"
+title = "A callback over an array of structures"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["visit.c"]
+link = true
+run = true
 witness = "fn-ptr"
 
 [[program]]

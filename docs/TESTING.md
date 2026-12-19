@@ -199,9 +199,9 @@ with up to eight arguments, some on the stack, which are outside the first
 slice's parameter bound (`Bounds`, `[bounds.params]`): it was on by
 default until generator version 3, when lean-cc began compiling C. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
-`dt_apply`), whose function-pointer parameters are outside the slice
-until fn-ptr F3b; it is kept for that slice, and both slice checks reject its output (the lexical fallback
-checks the first slice whatever features were generated). The opt-in
+`dt_apply`), whose function-pointer parameters are in the slice since
+fn-ptr F3b-i: both slice checks admit its output, and quick.sh compares
+lean-cc with gcc on it (`+fnptr,+loops,+switch`). The opt-in
 feature `+loops` adds `do`-`while` and `for` loops (with and without a
 step, and `for (;;)` left by `break`) and guarded `break` and `continue`
 inside loop bodies, all in the first slice since milestone 4; every loop
@@ -725,9 +725,10 @@ only if it was derived from a third-party program.
   - writes through its value pointers;
   - calls back into the other unit: it calls each of its callbacks,
     named functions `cb_K_I` with up to 9 `int` parameters defined in
-    `caller.c`, with known arguments, and checks the result. The
-    slice has no function-pointer parameters until fn-ptr F3b, so these
-    are direct calls of external functions, across the two units.
+    `caller.c`, with known arguments, and checks the result. These
+    are direct calls of external functions, across the two units (the
+    generator predates the slice's function-pointer parameters, fn-ptr
+    F3b-i).
 
   `callee_0` always has stack arguments, a value pointer on the stack,
   and a callback that itself takes stack arguments.

@@ -156,7 +156,17 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .assign a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .cond a b d, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.app (expr_rc a) (expr_rc b)) (expr_rc d)
   | .deref e _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
-  | .addrOf e, _, _, _, _ => rc_mk (by simp) fun _ => by simp only [checkNode]; exact RC.skip (expr_rc e)
+  | .addrOf (.mk n t c' l'), _, _, _, _ => rc_mk (by simp) fun _ => by
+    simp only [checkNode]
+    split
+    · -- Of a function designator (fn-ptr F3b-i), as a decay's operand.
+      refine RC.skip ?_
+      cases n
+      case deref q sb _ _ =>
+        simp only [checkFnDesignator]
+        exact RC.sub (expr_rc q) (by simp [C.nodeRefs, C.exprRefs])
+      all_goals exact RC.sub (fnDesig_rc _ _ _ (fun _ _ _ _ _ h => by cases h)) (by simp [C.nodeRefs])
+    · exact RC.sub (expr_rc _) (by simp [C.nodeRefs])
   | .member e _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
   | .bitField _ _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundAssign _ k a b _ _ _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)

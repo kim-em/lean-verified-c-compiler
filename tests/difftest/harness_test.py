@@ -590,8 +590,10 @@ def run(d):
       harness.probe_slice([chk], d)[0] == "broken")
     cfgf = difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d)
     fp = wfile("fp.c", gen_slice.generate(3, gen_slice.parse_features("+fnptr"), "small"))
-    t("lexical slice check: function pointers are outside the slice even with +fnptr",
-      re.search(r"\(\*\w+\)\(", open(fp).read()) and difftest.membership(fp, cfgf)[0] == "out")
+    cfgn = difftest.Config(["gcc"], gen_slice.parse_features(""), "small", 10, [], None, d)
+    t("lexical slice check: function pointers are in the slice with +fnptr (fn-ptr F3b-i), not without",
+      re.search(r"\(\*\w+\)\(", open(fp).read()) and difftest.membership(fp, cfgf)[0] == "in"
+      and difftest.membership(fp, cfgn)[0] == "out")
 
     # --- A slice-check error is not reduced.
     cd = os.path.join(d, "case-sce")

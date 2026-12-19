@@ -21,14 +21,7 @@ variable {p : Program}
 
 /-- A parameter or result type `Typed.sigTyOk` accepts is a slice type. -/
 theorem Typed.sigTyOk_slice {q : QualType} (h : Typed.sigTyOk q = true) :
-    (Slice.QualType.slice? q).isSome = true := by
-  simp only [Typed.sigTyOk, Bool.and_eq_true] at h; exact h.1
-
-/-- A parameter or result type `Typed.sigTyOk` accepts holds no pointer
-to a function (fn-ptr F3b's). -/
-theorem Typed.sigTyOk_noFn {q : QualType} (h : Typed.sigTyOk q = true) :
-    Slice.CType.fnPtrHeld q.ty = false := by
-  simp only [Typed.sigTyOk, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.2
+    (Slice.QualType.slice? q).isSome = true := h
 
 /-- `Typed.sigTyOk`, or a floating type. -/
 theorem Typed.sigTyOk_or_slice {q : QualType}

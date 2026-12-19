@@ -106,9 +106,10 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptrFn ht.2 _
     | ptrPtr _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
-      rcases Bool.or_eq_true_iff.1 ht.2 with h' | h'
+      rcases ptrConvTy_of ht.2 with h' | h' | h'
       · exact valOk_ptr h' _
       · exact valOk_voidPtr h' _
+      · exact valOk_fnPtr h' _
     | memcpyLen hv => exact valOk_sty (τ := .int .ulong) (memcpyLen_spec hv).1 _
     | memcpy _ _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
@@ -174,7 +175,7 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       · exact fun τ hτ => by rw [slice_void hv.1] at hτ; cases hτ
       · exact valOk_congr hs.symm (lowR_valOk hT b hb ht.1.2)
     | addrOf _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptrFn (addrOf_ty ht.2) _
     | @assign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       exact valOk_congr ht.2 (valOk_styOf (hT ▸ hs) _)
@@ -447,9 +448,10 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        rcases Bool.or_eq_true_iff.1 ht.2 with h' | h'
+        rcases ptrConvTy_of ht.2 with h' | h' | h'
         · exact ⟨valOk_ptr h' _, fltOk_none (qIsPtr_flt? h')⟩
         · exact ⟨valOk_voidPtr h' _, fltOk_none (voidPtr_flt? h')⟩
+        · exact ⟨valOk_fnPtr h' _, fltOk_none (qIsFnPtr_flt? h')⟩
     | memcpyLen hv =>
       exact ⟨valOk_sty (τ := .int .ulong) (memcpyLen_spec hv).1 _, fltOk_none (slice_flt? (memcpyLen_spec hv).1)⟩
     | memcpy _ _ =>
@@ -572,7 +574,7 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
         · exact valOk_congr hs.symm (lowR_valOkT hT _ hb ht.1.2).1
     | addrOf _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact ⟨valOk_ptr ht.2 _, fltOk_none (qIsPtr_flt? ht.2)⟩
+      exact ⟨valOk_ptrFn (addrOf_ty ht.2) _, fltOk_none (qIsPtrFn_flt? (addrOf_ty ht.2))⟩
     | assign _ hs _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, fltKind_beq, Typed.isFlt, Typed.fltOf] at ht

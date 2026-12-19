@@ -202,9 +202,10 @@ def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
   (toCompute == .usualArith || toCompute == .intPromotion) && fromCompute == .assign
 
 /-- A parameter or result type of a function the slice has: a slice
-type holding no pointer to a function (`Slice.checkSigTy`; those are
-fn-ptr F3b's). -/
-def sigTyOk (q : QualType) : Bool := (QualType.slice? q).isSome && !Slice.CType.fnPtrHeld q.ty
+type (`Slice.checkTy`; a pointer to a function included, since fn-ptr
+F3b-i, whose value crosses the ABI boundary marked, `Sig.fnParams`,
+`Sig.fnRet`). -/
+def sigTyOk (q : QualType) : Bool := (QualType.slice? q).isSome
 
 /-- A function type of `Typed`: not variadic and prototyped, its
 parameters and result slice types (or `void`; floating ones too with
@@ -454,7 +455,9 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- To a pointer of the slice (`void *` and `const void *` included,
   -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
   -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
-  | .conv .pointerToPointer e _ _, fl => expr X e fl && isPtr e && (qIsPtr ty || qIsVoidPtr ty)
+  -- Or between two pointers to functions (C17 6.3.2.3p8, fn-ptr F3b-i).
+  | .conv .pointerToPointer e _ _, fl => expr X e fl &&
+      (isPtr e && (qIsPtr ty || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _, fl => expr X e fl && isScalar e && qIsBool ty
   -- A pointer to an object type of the slice to an integer type other
@@ -489,7 +492,10 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- comma has a `void` right operand and no value.
   | .comma a b, fl => expr X a fl && expr X b fl &&
       (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
-  | .addrOf e, fl => lvalue X e fl && qIsPtr ty
+  -- Or of a function designator (`&f`, `&*fp`; C17 6.5.3.2p3, fn-ptr
+  -- F3b-i), to a pointer to its type, as its decay is.
+  | .addrOf e, fl => lvalue X e fl &&
+      (qIsPtr ty || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty))
   | .assign l r, fl => lvalue X l fl && isScalar l && expr X r fl && tyOf r == tyOf l && QualType.slice? ty == tyOf l
   | .compoundAssign op k l r ct c₁ c₂ _, fl => arithOk k (QualType.slice? ct) && lvalue X l fl && isIntTy l &&
       expr X r fl && rightOkC op r ct && qIsIntTy ct && QualType.slice? ty == tyOf l &&

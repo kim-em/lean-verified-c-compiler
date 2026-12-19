@@ -1407,6 +1407,21 @@ theorem typed_fnptr_callee :
       (true, false, false, false, false, true) := by
   decide +kernel
 
+/-- The pointer to `int (void)` that `g` decays to. -/
+def fnPtrTyV : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none
+def convG (dst : Ast.QualType) : Ast.Expr := .mk (.conv .pointerToPointer calleeG false false) dst .rvalue pos0
+def addrG (ty : Ast.QualType) : Ast.Expr :=
+  .mk (.addrOf (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none) .lvalue pos0)) ty .rvalue pos0
+
+/-- A conversion between two pointers to functions is `Typed` (fn-ptr
+F3b-i, C17 6.3.2.3p8), one to `void *` is not; `&g` is, at a pointer to
+`g`'s type only (as `g`'s decay). -/
+theorem typed_fnptr_conv_addr :
+    (Frontend.Typed.expr ctxG (convG fnPtrTyI), Frontend.Typed.expr ctxG (convG (.mk (.pointer (.mk .void {} none)) {} none)),
+      Frontend.Typed.expr ctxG (addrG fnPtrTyV), Frontend.Typed.expr ctxG (addrG fnPtrTyI)) =
+      (true, false, true, false) := by
+  decide +kernel
+
 /-- The declarations of a unit with every parameter made `int *`. -/
 def ptrParamDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then

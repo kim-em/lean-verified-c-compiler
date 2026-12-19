@@ -1745,7 +1745,7 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int x; union U { unsigned long n; } u = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "static int x; static struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "int x; int a[3] = { [1] = 4, [0] = 3, [2] = 1 }; int f(void) { int b[3] = { [1] = 4, [0] = 3, [2] = ((long)&x != 0) }; return b[0]; }" == some ["slice.init-order"]
-#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.expr", "slice.type"]
+#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv"]
 #guard ids? "unsigned char n = (unsigned char)(void *)256;" == some []
 -- Where a conversion between a pointer and an integer is evaluated
 -- matters (exposure), so it is not pure (`Expr.readsNothing`): in the
@@ -1799,11 +1799,11 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some ["slice.conv"]
 -- A conversion to `_Bool` stays `toBool`'s, and function pointers stay
 -- out, both ways (`slice.conv`, fn-ptr F5; the parameter and the result
--- are fn-ptr F3b's, `slice.type`).
+-- are in the slice since fn-ptr F3b-i).
 #guard ids? "_Bool f(int *p) { return (_Bool)p; }" == some []
 #guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv"]
-#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.conv"]
-#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.conv"]
+#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.conv"]
+#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.conv"]
 -- A member access through an inline integer-to-pointer conversion is
 -- refused (`slice.pun`, `Slice.tcIn`), as one through a type-changing
 -- pointer conversion is: the semantics classifies it as a possible
@@ -2550,30 +2550,44 @@ private def fnPtrQ (f : FunType) : QualType := .mk (.pointer (.mk (.function f) 
 private def fnPtrE (f : FunType) : Expr :=
   .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrQ f) .lvalue (at_ "t.c")) false false) (fnPtrQ f) .rvalue (at_ "t.c")
 
+private def sPtrQ : QualType := .mk (.pointer (.mk (.composite 0) {} none)) {} none
+
 /-- A pointer to a prototyped, non-variadic function of the slice's
-parameters and result is a slice type (`Ty.fn`); a variadic, an
-unprototyped one, and one taking a function pointer are not. -/
+parameters and result is a slice type (`Ty.fn`), also one taking or
+returning a pointer to such a function (fn-ptr F3b-i); a variadic, an
+unprototyped one, one taking a pointer to a structure (fn-ptr F3b-ii's)
+and one with a qualified parameter (`Slice.plainQuals`: the frontend
+removes those, C17 6.7.6.3p15) are not. -/
 theorem fnptr_slice_types :
     QualType.slice? (fnPtrQ (fnTy [intQ])) = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) ∧
       QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) = none ∧
       QualType.slice? (fnPtrQ (.mk intQ [] false false)) = none ∧
-      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) = none := by
+      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) =
+        some (.ptr (.fn (.int .int) (.cons (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) .nil))) ∧
+      QualType.slice? (fnPtrQ (.mk (fnPtrQ (fnTy [])) [] false true)) =
+        some (.ptr (.fn (.ptr (.fn (.int .int) .nil)) .nil)) ∧
+      QualType.slice? (fnPtrQ (fnTy [sPtrQ])) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [sPtrQ])])) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [.mk (.int .int) { const := true } none])) = none := by
   decide +kernel
 
-/-- Every pointer conversion from or to a function pointer is refused
-(fn-ptr F3b's, `ptrToPtrConv`): between two function types, and with
-`void *`. -/
-theorem fnptr_conv_refused :
-    ptrToPtrConv (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = false ∧
+/-- A conversion between two pointers to functions of the slice is
+admitted (C17 6.3.2.3p8, fn-ptr F3b-i, `ptrToPtrConv`); one between a
+function pointer and `void *` is not (no C17 conversion). -/
+theorem fnptr_conv :
+    ptrToPtrConv (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = true ∧
       ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk .void {} none)) {} none) = false ∧
-      ptrToPtrConv (.mk (.pointer (.mk .void {} none)) {} none) (fnPtrQ (fnTy [intQ])) = false := by
+      ptrToPtrConv (.mk (.pointer (.mk .void {} none)) {} none) (fnPtrQ (fnTy [intQ])) = false ∧
+      ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = false := by
   decide +kernel
 
-/-- A parameter or result holding a function pointer is refused
-(`checkSigTy`, fn-ptr F3b), an `int` one is not. -/
-theorem fnptr_sig_refused :
-    (idsOf (checkSigTy (at_ "t.c") "p" (fnPtrQ (fnTy [intQ]))).rejections,
-      idsOf (checkSigTy (at_ "t.c") "p" intQ).rejections) = (["slice.type"], []) := by
+/-- A function type taking and returning a function pointer is admitted
+(`checkFunType`, fn-ptr F3b-i); one taking a pointer to a function
+taking a pointer to a structure is not (fn-ptr F3b-ii's). -/
+theorem fnptr_sig :
+    (idsOf (checkFunType (at_ "t.c") "f" (.mk (fnPtrQ (fnTy [intQ])) [fnPtrQ (fnTy [intQ])] false true)).rejections,
+      idsOf (checkFunType (at_ "t.c") "f" (.mk intQ [fnPtrQ (fnTy [sPtrQ])] false true)).rejections) =
+    ([], ["slice.type"]) := by
   decide +kernel
 
 /-- A call through a function pointer of the slice is accepted, at most
@@ -2597,4 +2611,31 @@ theorem fnptr_call_bounds :
       idsOf (VerifiedCC.Frontend.Bounds.tooMany (at_ "t.c") "a call" (fnTy (List.replicate 6 intQ))),
       idsOf (VerifiedCC.Frontend.Bounds.tooMany (at_ "t.c") "a call" (fnTy (List.replicate 23 intQ)))) =
     ([], ["bounds.params"], [], ["bounds.params"]) := by
+  decide +kernel
+-- fn-ptr F3b-i: `&f` (also in a static initialiser, and of a member),
+-- `&*fp`, a function-pointer member, and a conversion between two
+-- function pointer types; a member of a function pointer type outside
+-- the slice keeps its structure out (`Slice.fnPtrMemberOk`).
+#guard ids? "static int f(int x) { return x; } int (*p)(int) = &f;" == some []
+#guard ids? "struct S { int (*f)(int); }; static int g(int x) { return x; } struct S s = { &g }; int h(void) { return s.f(1); }" == some []
+#guard ids? "struct S { int (*f)(const char *, ...); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard ids? "struct T { int a; }; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard ids? "int (*g(int (*f)(int)))(int) { return &*f; }" == some []
+#guard ids? "int f(int); int (*g(void))(int) { return (int (*)(int))(long (*)(long))f; }" == some []
+
+/-- `&f` is checked at the pointer to the function's type (C17 6.5.3.2p3):
+at another, it is refused (`Slice.checkNode`, fn-ptr F3b-i). -/
+theorem fnptr_addr_type :
+    (idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy [intQ]))
+        (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections,
+      idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy []))
+        (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections) =
+    ([], ["slice.expr"]) := by
+  decide +kernel
+
+/-- A member holding a pointer to a function of the slice is admitted;
+one of a pointer to a variadic function is not (`Slice.fnPtrMemberOk`). -/
+theorem fnptr_member_ok :
+    (fnPtrMemberOk (fnPtrQ (fnTy [intQ])), fnPtrMemberOk (fnPtrQ (.mk intQ [intQ] true true)), fnPtrMemberOk intQ) =
+      (true, false, true) := by
   decide +kernel
