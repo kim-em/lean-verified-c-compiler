@@ -276,9 +276,9 @@ theorem callDecl_of {ms : List Mx.Unit}
       (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)),
       ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
       f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
-      ∃ d ∈ un.decls, d.name = f ∧ (d.sig.params.map (fun t => (Mx.width t).n) <+: args.map (·.w.n)) ∧
-      (d.variadic = false → d.sig.params.map (fun t => (Mx.width t).n) = args.map (·.w.n)) ∧
-        d.sig.ret.map (fun t => (Mx.width t).n) = ret.map (·.1.n) := by
+      ∃ d ∈ un.decls, d.name = f ∧ (d.sig.params.map Mx.styKey <+: args.map Mx.argKey) ∧
+      (d.variadic = false → d.sig.params.map Mx.styKey = args.map Mx.argKey) ∧
+        d.sig.ret.map Mx.styKey = ret.map Mx.retKey := by
   intro u un fn l b k f args ret hu hfn hb hk hint hfd
   have h := unitChecks_callDeclared (unitChecks_of he hlen hu) fn hfn (l, b) (block_mem hb) _
     (List.mem_of_getElem? hk)

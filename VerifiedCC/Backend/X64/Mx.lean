@@ -194,6 +194,9 @@ inductive Instr where
 def Instr.retReg (ret : Option (Bits × Bool × Option VReg)) : Option (Bits × VReg) :=
   ret.bind fun p => p.2.2.map fun r => (p.1, r)
 
+/-- Whether a call's result is of class SSE (returned in `%xmm0`). -/
+def Instr.retFlt (ret : Option (Bits × Bool × Option VReg)) : Bool := ret.any (·.2.1)
+
 structure Edge where
   target : Label
   args : List VReg
@@ -252,6 +255,17 @@ def width : Sty → Bits
   | .ptr => .b64
   | .flt .f32 => .b32
   | .flt .f64 => .b64
+
+/-- A signature type's width and register class (`true`: SSE), as a
+call of it passes or returns it (`Emit.callDeclared`; `declFits` spells
+out the same pairs). -/
+def styKey (t : Sty) : Nat × Bool := ((width t).n, t.isFlt)
+
+/-- An argument's width and register class. -/
+def argKey (a : Arg) : Nat × Bool := (a.w.n, a.flt)
+
+/-- A call result's width and register class. -/
+def retKey (r : Bits × Bool × Option VReg) : Nat × Bool := (r.1.n, r.2.1)
 
 /-- The ABI classes of a function's parameters, in order (`true`: SSE, a
 floating parameter; otherwise INTEGER), from its signature. -/

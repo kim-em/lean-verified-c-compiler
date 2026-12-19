@@ -726,28 +726,23 @@ decreasing_by unfold guardSize at *; omega
 
 theorem allI_movReg (R S : Reg64) : AllI [movReg R S] := AllI.one _
 
-theorem allI_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) : AllI (prologue c ps) := by
+theorem allI_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) (fl : List Bool) : AllI (prologue c ps fl) := by
   unfold prologue
   refine (((allI_grow _).append (allI_flatMap fun _ _ => allI_stRsp _ _)).append (allI_flatMap fun x _ => ?_)).append
     (allI_flatMap fun _ _ => ((allI_leaRsp _ _).append (allI_loadAt _ _)).append (allI_stV _ _ _))
   exact fun d hd => by
     rcases List.mem_cons.mp hd with rfl | hd
-    · exact ⟨_, rfl⟩
+    · unfold srcMove; split <;> exact ⟨_, rfl⟩
     · exact ((allI_zext _ _).append (allI_stV _ _ _)) d hd
-
-theorem allI_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : AllI (callRet c r) := by
-  unfold callRet; split
-  · exact (allI_zext _ _).append (allI_stV _ _ _)
-  · exact AllI.nil
 
 theorem allI_instrAll (c : SCtx) (i : Mx.Instr) : AllI (c.instr i) := by
   cases i with
   | call f args ret =>
-    exact ((((allI_stackArgs _ _).append (allI_argMoves _ _)).append ((AllI.one _).append (AllI.one _)))).append
-      (allI_callRet _ _)
+    exact (((((allI_stackArgs _ _).append (allI_argMoves _ _)).append (allI_sseMoves _ _)).append
+      ((allI_alSet _).append (AllI.one _)))).append (allI_callRet _ _ _)
   | callInd g args ret =>
-    exact ((((allI_stackArgs _ _).append (allI_argMoves _ _)).append (allI_ldV _ _ _)).append
-      ((AllI.one _).append (AllI.one _))).append (allI_callRet _ _)
+    exact (((((allI_stackArgs _ _).append (allI_argMoves _ _)).append (allI_ldV _ _ _)).append
+      (allI_sseMoves _ _)).append ((allI_alSet _).append (AllI.one _))).append (allI_callRet _ _ _)
   | div sg w q r x y =>
     rw [div_code]
     exact ((((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (allI_divCore _ _)).append
@@ -781,10 +776,7 @@ theorem ilCode_term (c : SCtx) (n : Nat) (t : Mx.Term) : ILCode (c.term n t).1 �
   | ret v =>
     refine ⟨.ofAllI ?_, fun _ h => absurd h List.not_mem_nil⟩
     simp only [SCtx.term]
-    refine AllI.append ?_ (allI_epilogue _)
-    split
-    · exact allI_ldV _ _ _
-    · exact AllI.nil
+    exact (allI_retLd _ _ _).append (allI_epilogue _)
   | trap => exact ⟨.ofAllI (AllI.one _), fun _ h => absurd h List.not_mem_nil⟩
 
 theorem ilCode_blocksCode (c : SCtx) : ∀ (n : Nat) (bs : List (IR.Label × Mx.Block)),
@@ -807,7 +799,7 @@ theorem ilCode_emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) 
     split
     · exact ILCode.label _
     · exact fun _ h => nomatch h
-  exact ((((he.append (.ofAllI (allI_prologue _ _))).append (.ofAllI (allI_jumpTo _))).append
+  exact ((((he.append (.ofAllI (allI_prologue _ _ _))).append (.ofAllI (allI_jumpTo _))).append
     hb.1).append hb.2).append (ILCode.label _)
 
 /-! ## Our instructions in the image -/
@@ -1108,21 +1100,16 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   topLe := Nat.le_of_lt hld.link.loaded.top
   sym := sym_of (s₀ := s₀) he hl
   valid u un f hu hf := hal un (List.mem_of_getElem? hu) f hf
-  intSig u un f hu hf := by
+  callsOk u un f hu hf lb hlb i hi := by
     obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
     have h := emit_unitChecks heo
     simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-    have h' := h.2 f hf
-    refine ⟨?_, ?_⟩
-    · simpa [Mx.Func.pflt] using h'.1
-    · cases hr : f.sig.ret with
-      | none => simp [Mx.Func.rflt, hr]
-      | some t => simpa [Mx.Func.rflt, hr] using h'.2
-  intCalls u un f hu hf lb hlb i hi := by
+    exact h.1.1.1.2 f hf lb hlb i hi
+  retsOk u un f hu hf lb hlb := by
     obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
     have h := emit_unitChecks heo
     simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-    exact h.1.1.1.1.2 f hf lb hlb i hi
+    exact ((h.1.1.1.1.1 f hf).2 lb hlb).2
 
 /-! ## `EnvAgree` -/
 
@@ -1198,11 +1185,11 @@ theorem emitFunc_tramp (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (
   simp only [SCtx.term]
   rcases hie with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · simp only [hne, Bool.false_eq_true, ite_false, Nat.add_zero]
-    exact ⟨entryLabels o fi f ++ prologue (sctxOf o fns fi f a).toFCtx f.params ++
+    exact ⟨entryLabels o fi f ++ prologue (sctxOf o fns fi f a).toFCtx f.params f.pflt ++
       jumpTo (blockLabel o fi f.entry) ++ blocksCode (sctxOf o fns fi f a) 0 f.blocks ++
       trampsCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks), _, by simp only [List.append_assoc, List.cons_append]; rfl⟩
   · simp only [hne, Bool.false_eq_true, ite_false]
-    exact ⟨entryLabels o fi f ++ prologue (sctxOf o fns fi f a).toFCtx f.params ++
+    exact ⟨entryLabels o fi f ++ prologue (sctxOf o fns fi f a).toFCtx f.params f.pflt ++
       jumpTo (blockLabel o fi f.entry) ++ blocksCode (sctxOf o fns fi f a) 0 f.blocks ++
       trampsCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks) ++
       (if t.args.isEmpty then [] else .label (trampLabel o fi n) :: (sctxOf o fns fi f a).edge t), _,
