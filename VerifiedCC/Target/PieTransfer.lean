@@ -36,9 +36,9 @@ shared object's is not a startup address), the pieces above 0,
 the alignment of our sections, and the fit of the foreign definitions.
 Not restated at the bias are the checker's own results at the link
 addresses (`check L R = []`, `imageProblems … = []` and the like, which
-`checkFile_nil` turns into the facts above) and the foreign contracts'
-arities agreeing with the declarations, which does not depend on the
-placement and is `checkFile_nil`'s (#169's seventh review).
+`checkFile_nil` turns into the facts above) and the foreign contracts
+agreeing with the supplied prototypes (both argument counts and the
+result's class), which does not depend on the placement and is `checkFile_nil`'s (#169's seventh review).
 An `ET_EXEC` file is loaded at its link addresses: `checkFile_nil`.
 
 The four rules of a PIE (`ImageCheck.pieProblems`) carry it: our code's
@@ -180,7 +180,7 @@ the image view at `β` (`Elf.dataByteAt`, `Elf.codeByteAt`) in the state
 after relocation. -/
 theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    {protos : List (Label × Nat)} (h : checkFile b listing units foreign envRet start iface protos = []) :
+    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :
     ∃ f R L ours fc, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
       link (ours ++ [fc]) envRet = .ok L ∧
