@@ -437,9 +437,10 @@ def EnvRespBad (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) (ops : List 
 
 /-- A call instruction whose operands are evaluated: into a function the
 units define (its frame below the aligned stack pointer), a fault if
-that frame would reach the guard, or an external call (whose signature is
-that of every declaration of the callee, `Lc.ExtSigOK`, as in the block
-semantics). -/
+that frame would reach the guard, or an external call (whose signature
+agrees with every declaration of the callee, `Lc.ExtSigOK`: equal, or,
+for a variadic declaration, it starts with the declaration's parameters
+and has its result, as in the block semantics). -/
 inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr → List Inst → Term → List FFrame → FMem →
     Option C.Event → FState → Prop
   | internal {a dst f sig args rest term stk m s u fn fl vs m' blk} :

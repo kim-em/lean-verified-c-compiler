@@ -2168,11 +2168,6 @@ MUTATIONS += [
 # (docs/design/MUTATIONS.md, *The floats slice: the ABI at the target*).
 OPEN_FLT_TESTS = "VerifiedCC/Target/OpenFloatTests.lean"
 MUTATIONS += [
-    dict(id="fabi-typed-variadic",
-         what="Typed.check: a used declaration may be variadic",
-         file="VerifiedCCSpec/Frontend/Typed.lean",
-         hunks=[("f.symbol || (f.type.prototyped && !f.type.variadic)) &&", "f.symbol || (f.type.prototyped && true)) &&")],
-         test=("VerifiedCC/IR/Lc/LowerTests.lean", "typed_decl_variadic")),
     dict(id="fabi-slot-ldbl64",
          what="abiFmt: a binary64 long double has an ABI format (an SSE slot)",
          file="VerifiedCCSpec/C/Float.lean",
@@ -2881,8 +2876,8 @@ MUTATIONS += [
          what="Typed.check: a used declaration need not be prototyped (the lowered declaration of an int g(); "
               "has no arguments, whatever the call's signature: Lc's ExtSigOK does not follow from C's check)",
          file=TYPED,
-         hunks=[("    | none => !(C.usedSyms p).contains f.symbol || (f.type.prototyped && !f.type.variadic)",
-                 "    | none => !(C.usedSyms p).contains f.symbol || (true && !f.type.variadic)")],
+         hunks=[("    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped)",
+                 "    | none => !(C.usedSyms p).contains f.symbol || true)")],
          test=(LOWER_TESTS, "typed_decl_proto")),
     dict(id="typed1-funtype-proto",
          what="Typed.funTypeOk: a function type need not be prototyped",
@@ -2890,6 +2885,38 @@ MUTATIONS += [
          hunks=[('  | false => !f.variadic && f.prototyped && f.params.all (fun q => (QualType.slice? q).isSome) &&',
                  '  | false => !f.variadic && true && f.params.all (fun q => (QualType.slice? q).isSome) &&')],
          test=(LOWER_TESTS, "typed_funType_proto")),
+]
+
+# --- Calls of variadic functions (issue #687; docs/design/SLICES.md, *Calls of variadic functions*) ---
+MUTATIONS += [
+    dict(id="va-call-bound",
+         what="Slice.checkVaArgs: a variadic call may pass seven arguments",
+         file=SLICE,
+         hunks=[("    (if args.size ≤ maxCallArgs then ok else", "    (if args.size ≤ maxCallArgs + 1 then ok else")],
+         test=(INTAKE_TESTS, "variadic_call_checked")),
+    dict(id="va-call-trailing",
+         what="Slice.checkVaArgs: the trailing arguments' types are not checked",
+         file=SLICE,
+         hunks=[("    (args.toList.drop fty.params.length).foldl", "    ([] : List Expr).foldl")],
+         test=(INTAKE_TESTS, "variadic_call_checked")),
+    dict(id="va-def-accepted",
+         what="Slice.checkFunction: a variadic definition is not refused as one",
+         file=SLICE,
+         hunks=[("  (if f.type.variadic && (f.body.isSome || f.definition != .none) then",
+                 "  (if false && (f.body.isSome || f.definition != .none) then")],
+         test=(INTAKE_TESTS, "variadic_definition_refused")),
+    dict(id="va-calltype-drop",
+         what="Slice.callType: the first trailing argument is dropped from the call's signature",
+         file=SLICE,
+         hunks=[("(fty.params ++ (args.toList.drop fty.params.length).map (·.ty))",
+                 "(fty.params ++ (args.toList.drop (fty.params.length + 1)).map (·.ty))")],
+         test=(INTAKE_TESTS, "variadic_callType")),
+    dict(id="va-callarity-bound",
+         what="Typed.callArity: a variadic call may pass seven arguments",
+         file=TYPED,
+         hunks=[("(!fty.variadic || decide ((callType fty args).params.length ≤ Slice.maxCallArgs))",
+                 "(!fty.variadic || decide ((callType fty args).params.length ≤ Slice.maxCallArgs + 1))")],
+         test=(LOWER_TESTS, "typed_callArity")),
 ]
 
 

@@ -23,6 +23,9 @@ Usage: python3 -I abi.py run --seeds A:B [--cc CC] [-j N] [--out DIR]
        python3 -I abi.py narrow [--cc CC] [--values]
          the narrow-integer test (tests/abi/narrow/); exit 0 pass,
          1 an observed mismatch, 2 a build failure or no completed run
+       python3 -I abi.py varargs [--cc CC] [--link-cc CMD]
+         the varargs calls test (tests/abi/varargs/); exit statuses as
+         narrow's
 The compiler under test is --cc, else $CC_UNDER_TEST, else lean-cc.
 """
 
@@ -350,6 +353,7 @@ def cmd_one(a):
 
 
 NARROW = os.path.join(HERE, "narrow")
+VARARGS = os.path.join(HERE, "varargs")
 
 
 def cmd_narrow(a):
@@ -364,7 +368,11 @@ def cmd_narrow(a):
     argument are skipped (probe.c), so that a callee relying on extended
     arguments shows as a wrong value rather than a crash."""
     cc = harness.cut_argv(a.cc)
-    scratch = tempfile.mkdtemp(prefix="abi-narrow-", dir=os.environ.get("TMPDIR"))
+    try:
+        scratch = tempfile.mkdtemp(prefix="abi-narrow-", dir=os.environ.get("TMPDIR"))
+    except OSError as e:
+        print(f"abi: narrow: cannot create a scratch directory: {e}", file=sys.stderr)
+        return 2
     try:
         objs = []
         parts = [(["gcc", "-O2"], os.path.join(NARROW, "probe.c")), (["gcc"], ABI_ASM),
@@ -396,6 +404,63 @@ def cmd_narrow(a):
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def cmd_varargs(a):
+    """The varargs calls ABI test (tests/abi/varargs/): caller.c compiled by
+    the compiler under test (--cc, split as a command line, with the
+    harness's non-PIE code model), linked by gcc with callee.c (gcc -O0, its
+    variadic vmix reading the trailing arguments with va_arg) and al.S
+    (-no-pie), and run. Exit 0 if every check passes; 1 if the program ran
+    and reported a mismatch (the caller's status names the failing call n: n (1 to 9)
+    a wrong value, 100 + n a %al above 8, 200 + n a call that missed its
+    shim or entered the other); 2 if a part does not
+    build or link, or the program did not run to completion (a crash, a
+    timeout or another status), which is never taken for a mismatch. With
+    --link-cc, the objects are linked by that command instead (split as a
+    command line, with the harness's non-PIE link flag, as gcc is: lean-cc with -fvcc-require-image-check, so that its
+    checked link resolves the GCC objects' own definitions)."""
+    cc = harness.cut_argv(a.cc)
+    try:
+        scratch = tempfile.mkdtemp(prefix="abi-varargs-", dir=os.environ.get("TMPDIR"))
+    except OSError as e:
+        print(f"abi: varargs: cannot create a scratch directory: {e}", file=sys.stderr)
+        return 2
+    try:
+        objs = []
+        for argv, src in [(["gcc", "-O0"], os.path.join(VARARGS, "callee.c")), (["gcc"], os.path.join(VARARGS, "al.S")),
+                          (cc, os.path.join(VARARGS, "caller.c"))]:
+            o = os.path.join(scratch, os.path.basename(src) + ".o")
+            st, _, err = harness.run(argv + harness.CODE_MODEL_CC + ["-c", src, "-o", o], timeout=300)
+            if st != 0 or not os.path.exists(o):
+                print(f"abi: varargs: {os.path.basename(src)} does not compile with {' '.join(argv)}: "
+                      + harness.decode(err), file=sys.stderr)
+                return 2
+            objs.append(o)
+        exe = os.path.join(scratch, "varargs")
+        link = (harness.shlex.split(a.link_cc) if a.link_cc else ["gcc"]) + harness.CODE_MODEL_LD
+        st, _, err = harness.run(link + objs + ["-o", exe], timeout=300)
+        if st != 0:
+            print("abi: varargs: link failure: " + harness.decode(err), file=sys.stderr)
+            return 2
+        st, _, _ = harness.run([exe], timeout=60)
+        if st == 0:
+            print("varargs abi ok")
+            return 0
+        if isinstance(st, int) and 1 <= st <= 9:
+            got = {8: "vput_seen, the void vput's record,", 9: "vmix2's value (a named short)"}.get(st, "vmix's value")
+            print(f"FAIL varargs: call {st} of caller.c: {got} differs from its fold")
+            return 1
+        if isinstance(st, int) and 101 <= st <= 108:
+            print(f"FAIL varargs: call {st - 100} of caller.c: %al above 8 (psABI 3.5.7)")
+            return 1
+        if isinstance(st, int) and 201 <= st <= 208:
+            print(f"FAIL varargs: call {st - 200} of caller.c: did not enter its own shim exactly once, "
+                  "or entered the other one")
+            return 1
+        print(f"abi: varargs: the test did not run to completion (status {st})", file=sys.stderr)
+        return 2
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -417,12 +482,16 @@ def main(argv):
     o.add_argument("--caller", required=True)
     o.add_argument("--callee", required=True)
     o.add_argument("--skip-probes", action="store_true", help="skip abi_probes (abi_run is still probed)")
+    v = sub.add_parser("varargs")
+    v.add_argument("--cc", help="compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)")
+    v.add_argument("--link-cc", help="link command (default gcc -no-pie)")
     n = sub.add_parser("narrow")
     n.add_argument("--cc", help="compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)")
     n.add_argument("--values", action="store_true", help="skip the probes that index with an argument")
     a = ap.parse_args(argv)
     try:
-        return {"run": cmd_run, "slice": cmd_slice, "one": cmd_one, "narrow": cmd_narrow}[a.cmd](a)
+        return {"run": cmd_run, "slice": cmd_slice, "one": cmd_one, "narrow": cmd_narrow,
+                "varargs": cmd_varargs}[a.cmd](a)
     except ValueError as e:
         print(f"abi: {e}", file=sys.stderr)
         return 2

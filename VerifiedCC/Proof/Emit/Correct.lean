@@ -819,14 +819,19 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
     d.name.internal = false → Mx.findDef ms (Cfg.symOfRef u d.name) = none →
     d.name.name ∈ F.extNames
   /-- A direct call of an external function no unit defines has a
-  declaration of the function in its unit, of the call's widths (emission
+  declaration of the function in its unit, of the call's widths, or, for
+  a variadic declaration, whose parameters' widths start the call's, with
+  the call's result width (emission
   checks it, `callDeclared`; `Lower` emits a direct call with `sigOf?` of
-  a type compatible with its declaration's, `Typed.calleeCompat`). -/
+  a type compatible with its declaration's, `Typed.calleeCompat`, or for a
+  variadic declaration, of that type extended by the trailing arguments,
+  `Slice.callType`). -/
   callDecl : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
     (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Option Mx.VReg)),
     ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
     f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
-    ∃ d ∈ un.decls, d.name = f ∧ d.sig.params.map (fun t => (Mx.width t).n) = args.map (·.w.n) ∧
+    ∃ d ∈ un.decls, d.name = f ∧ (d.sig.params.map (fun t => (Mx.width t).n) <+: args.map (·.w.n)) ∧
+      (d.variadic = false → d.sig.params.map (fun t => (Mx.width t).n) = args.map (·.w.n)) ∧
       d.sig.ret.map (fun t => (Mx.width t).n) = ret.map (·.1.n)
   /-- Every function a unit declares without defining it has external
   linkage (intake rejects a `static` function the unit does not define,

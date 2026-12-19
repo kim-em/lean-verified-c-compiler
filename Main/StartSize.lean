@@ -107,7 +107,7 @@ theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
     exact this
   obtain ⟨sig, hsig⟩ := Option.isSome_iff_exists.1 (sigOf?_of_sliceSig hft)
-  have hd : ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl) ∈ U.decls := by
+  have hd : ({ name := refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl) ∈ U.decls := by
     rw [unit_decls hunit, List.mem_filterMap]
     exact ⟨f, hf, by simp [hb, List.contains_iff_mem.1 hu, hsig]⟩
   unfold Bridge.symsOf
