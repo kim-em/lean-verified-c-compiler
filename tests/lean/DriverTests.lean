@@ -59,7 +59,13 @@ private def msg (args : List String) : String :=
 
 -- Semantics-changing or unsupported flags are rejected, not ignored.
 #guard rejected ["-ffast-math", "x.c"]
+-- The floating-point reason names the dialect's profile and does
+-- not claim Annex F conformance (docs/design/FLOATS.md, *Annex F is not
+-- claimed*).
+#guard msg ["-ffast-math", "x.c"] == "lean-cc: '-ffast-math' is not supported: it changes the floating-point profile (docs/design/FLOATS.md: the dialect's IEEE 754 arithmetic with the default MXCSR control bits, and the C library's math_errhandling; Annex F conformance is not claimed)"
 #guard rejected ["-fwrapv", "x.c"]
+-- A component of -ffast-math that changes no meaning stays accepted (docs/DRIVER.md).
+#guard !rejected ["-fexcess-precision=fast", "x.c"]
 #guard rejected ["-funsigned-char", "x.c"]
 -- `-fpic`, `-fPIC` and `-shared` are accepted (milestone 6's PIC compile
 -- side, PIC PR 6a, and its checked `-shared` link, PIC PR 6b).
