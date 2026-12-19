@@ -590,8 +590,10 @@ rule*), apart from the character read below:
   * a character member of an aggregate value (`f().c`, `(0, s).c`):
     the member is a value (6.5.2.3p3), of a temporary object only when
     the aggregate has an array member (6.2.4p8); `Red.memberVal` decodes the member's bytes from the aggregate value
-    (`Mem.Decode`), with no scalar load from a block, and a
-    whole-aggregate value is outside the compiler's slice; and a
+    (`Mem.Decode`), with no scalar load from a block, and a member of
+    an aggregate value is outside the compiler's slice (its one
+    aggregate value, a structure assignment's right operand, is only
+    stored); and a
     character bit-field (`unsigned char c:8`), a bit-field object (C17
     6.2.6.1p2, 6.7.2.1p5) read through `BFRead`, outside the byte-chunk
     load rule: an indeterminate byte read so stays indeterminate (their
@@ -749,8 +751,9 @@ byte (`Chunk.bool`, *Bytes and the uninitialised-read rule*), so C17
 leaves an execution of the program undefined too (coordinator ruling on
 #718, round 4). It lifts with
 #719, which picks each
-`.undef` byte at the copy (in `Red.memcpy`, and for scalar copies and
-foreign reads alike) so that the source and its copies agree, or with
+`.undef` byte at the copy (in `Red.memcpy`, in a structure assignment's
+`Red.loadAgg` and `Red.assignAgg`, and for scalar copies and foreign
+reads alike) so that the source and its copies agree, or with
 docs/design/CHOICE-ORACLE.md's C2 or #574 widened to `.undef` copies
 (their written scopes, dead pointer fragments and scalar reads, do not
 include them).
@@ -2184,8 +2187,8 @@ the aggregates unblocker's PR B admits (`Slice.checkAggAssign`,
 with both operands lvalues of one structure type, neither `volatile`,
 its value unused (an expression statement, a `for` step, a left operand
 of a comma, or under a cast to `void`) and in its place (the whole full
-expression, an operand of a comma there, or under a cast to `void`
-there, its operands with no side effect: `Slice.aggPlaced`), of a
+expression, the left operand of a comma there, or under a cast to
+`void` there, its operands holding no store, call (whatever its body does), builtin (even a pure one) or `volatile` read: `Slice.aggPlaced`), of a
 structure of the slice (`Slice.compOk`) of 1 to 4096 bytes with no
 padding byte whose members, at any depth, are only of integer, pointer,
 array (of a nonzero length) or such structure types, none a bit-field or
@@ -2888,7 +2891,7 @@ above every byte offset, `bfTouchBase`; bit `n` of the object is at
   unions*). So, a model limitation, is `f(u.s, u.a = 1)` with `struct {
   unsigned char c; } s` a member of the union, as a whole access to a
   structure overlapping an ordinary member is (*Known imprecisions*: a
-  whole access to an aggregate member of a union). *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c) and `slice.union-unseq`: the slice's only whole access to a structure or union is a structure assignment whose value is unused (since the aggregates unblocker's PR B; it has no other lvalue conversion, argument or result of one), and it is refused unless it is the whole of its full expression, a comma operand there or under a cast to `void` there, with operands that have no side effect (`slice.expr`, `Slice.checkAggPlaced`, `agg_assign_placed`), so no access to the union's other members, by name or through a pointer, is unsequenced with its store, and no write to them with its whole read (`(g.s = src, 0) + g.a`, `g.s = arr[(g.a = 1, 0)]` and `*p = arr[(*q = 1) - 1]` are refused; an unsequenced read, `out[p->b.i & 1u] = p->a`, conflicts with neither).
+  whole access to an aggregate member of a union). *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c) and `slice.expr` (`Slice.checkAggPlaced`; `slice.union-unseq` also refuses the spellings through union members): the slice's only whole access to a structure or union is a structure assignment whose value is unused (since the aggregates unblocker's PR B; it has no other lvalue conversion, argument or result of one), and it is refused unless it is the whole of its full expression, a comma operand there or under a cast to `void` there, with operands that have no side effect (`slice.expr`, `Slice.checkAggPlaced`, `agg_assign_placed`), so no access to the union's other members, by name or through a pointer, is unsequenced with its store, and no write to them with its whole read (`(g.s = src, 0) + g.a`, `g.s = arr[(g.a = 1, 0)]` and `*p = arr[(*q = 1) - 1]` are refused; an unsequenced read, `out[p->b.i & 1u] = p->a`, conflicts with neither).
 
 It is related to nothing else:
 * another bit-field of a structure, even in the same byte or memory
@@ -12668,8 +12671,9 @@ over-approximation, and refuses more than the programs it is for:
 * `[slice.expr]` (`Slice.checkAggPlaced`, since the aggregates
   unblocker's PR B): a structure assignment other than the whole of its
   full expression, an operand of a comma there or under a cast to
-  `void` there, or with an operand that has a side effect (a store, a
-  call, a builtin or a `volatile` read). Its whole store and read cover
+  `void` there, or with an operand holding a store, a call or a builtin
+  (by its form, whatever it does: `a[zero()] = a[0]` is refused too) or
+  a `volatile` read (`Slice.ExprNode.noEffect`). Its whole store and read cover
   every byte of the structure; the semantics finds the store in
   conflict with an unsequenced access to any of them and the read with
   an unsequenced write to any of them, also through a pointer to

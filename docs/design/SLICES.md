@@ -409,8 +409,8 @@ operands are lvalues of one structure type, `y` under its lvalue
 conversion (`Slice.aggAssignShape`), and the value is discarded (an
 expression statement, a `for` loop's third clause, the left operand of
 a comma, or under a cast to `void`), in its place (the whole full
-expression, an operand of a comma there, or under a cast to `void`
-there, with operands that have no side effect: `Slice.checkAggPlaced`,
+expression, the left operand of a comma there, or under a cast to
+`void` there, with operands holding no store, call (whatever its body does), builtin (even a pure one) or `volatile` read: `Slice.checkAggPlaced`,
 so that no access is unsequenced with its whole store and no write with
 its whole read; other reads of its operands may be unsequenced with that
 read, as in C17 without conflict), of a
@@ -443,9 +443,10 @@ Each refusal (`tests/intake/reject/struct-assign.c`,
 * a used value (`(x = y).a`, `slice.expr`; `x = y = z`, whose right
   operand is no lvalue, `slice.type`, and whose inner assignment is out
   of place, `slice.expr`);
-* an assignment out of place or with an operand that has a side effect
-  (`(x = y, 0) + x.a`, `i = (x = y, 1)`, `a[g()] = a[0]`, `*p = a[(*q =
-  1) - 1]`: `slice.expr`, `Slice.checkAggPlaced`; docs/C-SEMANTICS.md,
+* an assignment out of place or with an operand holding a store, a
+  call or builtin (whatever it does) or a `volatile` read (`(x = y, 0) +
+  x.a`, `i = (x = y, 1)`, `a[g()] = a[0]`, `a[__builtin_popcount(0u)] =
+  a[0]`, `*p = a[(*q = 1) - 1]`: `slice.expr`, `Slice.checkAggPlaced`; docs/C-SEMANTICS.md,
   *The decision-72 refusals*);
 * a right operand that is not an lvalue: a comma or conditional of
   structure type, or a call's result (`slice.type`), a compound literal
@@ -758,7 +759,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   running, and `CopyHeadAt` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
   `copy_headsAt`, at either flag): C catches up on the operands, and the `copy`'s step is
   C's `Red.memcpy` or `Red.memcpyZero` (`copyLen_eq`: the lowered size is
-  the C one). Operands that are not two pointers, or whose accesses
+  the C one), or, for a positive length on an exact overlap, which the
+  `copy` steps on since the aggregates unblocker's PR B, C going wrong
+  (C17 7.24.2.1p2; `copy_vals`). Operands that are not two pointers, or whose accesses
   conflict, and a `copy` with no step, make C go wrong. `Bridge/Instr.lean`
   shows the flat pieces (`Cfg.copyPieces`) are the copy.
 * Tests: `IR/Lc/LowerTests.lean` (the forms accepted and refused, and

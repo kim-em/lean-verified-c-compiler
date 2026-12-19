@@ -1,7 +1,8 @@
 /* In the slice "structures and unions": structure assignment, where its
    value is discarded (an expression statement, a for loop's third clause,
    the left operand of a comma, a cast to void, all at the full
-   expression's root, its operands without side effects), of structures of no
+   expression's root, its operands with no store, call, builtin or
+   volatile read), of structures of no
    padding byte whose members are integers, pointers, arrays and such
    structures: between globals, locals, members, array elements and
    objects through pointers, a structure assigned to itself, copies
@@ -70,6 +71,7 @@ int main(void) {
   for (i = 0; i < 5; i++) putchar(c.c[i]);
   putchar('\n');
   bump(&g1), (void)(g2 = g1);
+  g1.key = 9;
   g1 = g2, bump(&g1);
   put((unsigned)g2.key); putchar(' '); put((unsigned)g1.key); putchar('\n');
   for (i = 0; i < 3; heap[i] = heap[i + 1], i++) ;

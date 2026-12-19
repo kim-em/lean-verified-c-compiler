@@ -1181,6 +1181,7 @@ theorem agg_assign_source : True := by
   run_tac expectEq (ids? "union u { int a; char c; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "struct s { int a : 3; int b; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq ((ids? "struct s { volatile int a; } x, y; void f(void) { x = y; }").map (·.contains "slice.type")) (some true)
+  run_tac expectEq ((elab? "struct s { volatile int a; } x, y; void f(void) { x = y; }").map (fun p => Slice.copyOk p.composites 0)) (some false)
   run_tac expectEq (ids? "struct s { int a; } x; volatile struct s y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.expr"])
   run_tac expectEq (ids? "struct s { int a; } y; volatile struct s x; void f(void) { x = y; }") (some ["slice.type", "slice.type"])
   run_tac expectEq (ids? "struct __attribute__((packed)) s { char c; int a; } x, y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.type"])
@@ -1194,19 +1195,23 @@ theorem agg_assign_source : True := by
   run_tac expectEq (ids? "struct s { int a; } x, y; void f(void) { x = (x, y); }") (some ["slice.type"])
   run_tac expectEq ((ids? "struct s { int a; } x; struct s g(void); void f(void) { x = g(); }").map (·.contains "slice.type")) (some true)
   run_tac expectEq ((ids? "struct s { int a; } x; void f(void) { x = (struct s){1}; }").map (·.contains "slice.expr")) (some true)
+  run_tac expectEq ((elab? "struct s { int a; } x; void f(void) { x = (struct s){1}; }").map (fun p => (Slice.check p).toList.any (·.message == "compound literals are outside the slice"))) (some true)
   run_tac expectEq (ids? "struct s { int a; } x, y; void f(void) { x = (struct s)y; }") (some ["slice.type"])
   trivial
 
 /-- The place of a structure assignment (`Slice.aggPlaced`, Codex
-round 1 on PR #771): admitted as the whole full expression, a comma
-operand or a cast to `void` there, with operands that have no side
-effect; refused inside a larger expression (the whole write and read
-then meet a member access a call orders, or another union member through
-a pointer), inside a scalar assignment, and with a store, call or
-volatile read in an operand. -/
+round 1 on PR #771): admitted as the whole full expression, the left
+operand of a comma or a cast to `void` there, with operands of the node
+forms `ExprNode.noEffect` allows, an unsequenced read of another union
+member included; refused inside a larger expression (the whole write and
+read then meet a member access a call orders, or another union member
+through a pointer), inside a scalar assignment, and with a store, a call
+or builtin (even one with no side effect) or a volatile read in an
+operand. -/
 theorem agg_assign_placed : True := by
   run_tac expectEq (accepted "struct s { int a; } x, y; void f(int i) { x = y, i++; for (; i < 2; x = y) i++; (void)(y = x); }") true
   run_tac expectEq (accepted "struct s { int a; } a[4]; void f(int i, int *p) { a[i + *p] = a[*p ? i : 0]; }") true
+  run_tac expectEq (accepted "struct S { unsigned i; }; union U { struct S a, b; }; struct S out[2]; void f(union U *p) { out[p->b.i & 1u] = p->a; }") true
   run_tac expectEq (ids? "struct s { int a; } x, y; int f(void) { return (x = y, 0) + x.a; }") (some ["slice.expr"])
   run_tac expectEq (ids? "int flag; int set(void) { flag = 1; return 0; } int f(void) { struct S { int m; } x = {0}, y = {1}; flag = 0; return (x = y, set()) + (flag && x.m); }") (some ["slice.expr"])
   run_tac expectEq (ids? "int flag; int set(void) { flag = 1; return 0; } int get(void) { return flag; } int f(void) { struct S { int m; } x = {0}, y = {0}; flag = 0; return (x.m = 1, set()) + (get() && (y = x, 1)); }") (some ["slice.expr"])
@@ -1216,6 +1221,7 @@ theorem agg_assign_placed : True := by
   run_tac expectEq (ids? "struct s { int a; } a[2]; int g(void); void f(void) { a[g()] = a[0]; }") (some ["slice.expr"])
   run_tac expectEq ((ids? "struct s { int a; } a[2]; volatile int k; void f(void) { a[0] = a[k]; }").map (·.contains "slice.expr")) (some true)
   run_tac expectEq (ids? "struct s { int a; } a[2]; void f(void) { a[__builtin_popcount(0u)] = a[0]; }") (some ["slice.expr"])
+  run_tac expectEq (ids? "struct s { int a; } a[2]; static int zero(void) { return 0; } void f(void) { a[zero()] = a[0]; }") (some ["slice.expr"])
   trivial
 
 /-- A structure of entry `c`, as a local designator `x`, optionally volatile. -/
