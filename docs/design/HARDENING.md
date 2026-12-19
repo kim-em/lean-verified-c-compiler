@@ -587,7 +587,12 @@ metadata that assumption does not cover.
     by `sizeof(wchar_t)` on the checked arm; `__poll_chk` and
     `__ppoll_chk`, which receive the byte sentinel from `bits/poll2.h`
     and divide it by eight in the library, so an `nfds_t` above that
-    bound aborts; and `fgetws` and `fgetws_unlocked`, whose wrappers
+    bound aborts where the unchecked functions would fail with `EINVAL`
+    (POSIX XSH `poll()` for a count above `{OPEN_MAX}`, and Linux's
+    `RLIMIT_NOFILE` limit for both), a specified error outcome replaced
+    by an abort, so these too are on Q12's list if the wrappers are
+    admitted, or their count is restricted in the admitted extension
+    domain; and `fgetws` and `fgetws_unlocked`, whose wrappers
     divide it but whose `int` count cannot exceed the result on this
     target, so no exception arises, C17 7.29.3.2p2), and a requested
     bound above the derived one aborts: at level 2 `swprintf` and `vswprintf`
@@ -658,8 +663,11 @@ metadata that assumption does not cover.
     Q12's list: refused under Q12's other options, or admitted under
     Q12(a) as an explicit exception whose contract states glibc's exact
     abort;
-  - the main theorems cover only programs with `C.Linked.WF`, whose
-    `noInlineOnly` excludes live inline-only bodies, and the inline
+  - linked totality and refinement cover only programs with
+    `C.Linked.WF`, whose `noInlineOnly` excludes live inline-only
+    bodies (single-unit totality, `TotalStatement`'s first conjunct, has
+    no `WF` premise, so F2c still owes it for every AST it newly
+    admits), and the inline
     resolution model asks a used inline-only body's external definition
     to be in the C units, which a glibc wrapper's (`fread`'s) is not.
     The wrapper is inline-only by GNU inline semantics (`extern inline`
@@ -943,11 +951,13 @@ and mixed units (section 2).
   `-fstack-protector-strong` protects every function with an array (or
   an object containing one at any depth of members) or an address-taken
   object, or a call of a function named `alloca` (an ordinary external
-  declaration: GCC 11.5 in GNU17 protects such a function by the name
-  whether or not it treats the call as its builtin, with a canary even
-  under `-fno-builtin-alloca` or `-fno-builtin`, where it emits an
-  external `call alloca`; the pinned frontend treats it as a normal
-  call, C17 6.5.2.2, and this rule selects by the name alone), or a call of a function returning a structure or union in
+  declaration: GCC 11.5 in GNU17 protects such a function when the
+  call survives optimisation, as the builtin or, under
+  `-fno-builtin-alloca` or `-fno-builtin`, as an external `call
+  alloca`; a builtin call whose result is unused is eliminated at `-O2`
+  and gets no canary, so the GCC fixtures pass the allocation to an
+  opaque consumer; the pinned frontend treats it as a normal call, C17
+  6.5.2.2, and this rule selects at source level, by the name alone), or a call of a function returning a structure or union in
   memory (the psABI's MEMORY class: GCC 11.5 protects
   `struct S { int a, b, c, d, e; }; struct S g(void); int f(void) {
   return g().a; }` at `-O0` and `-O2`, the aggregate return's lowering
@@ -957,9 +967,18 @@ and mixed units (section 2).
   and neither does this rule). This list is *the `-strong` selection*
   that Q3 and the plain flag refer to. It is stated as these cases, not
   proved a superset of GCC's `-strong` (GCC selects on its own lowered
-  form); each case is tested against GCC 11.5's choice on the same
-  source, and a case GCC protects that the list misses is a finding
-  against P3. The aggregate-return case's end-to-end fixture needs the
+  form, after inlining: with `static int h(void) { char a[8] = {0};
+  return use(a); } int f(void) { return h(); }`, GCC 11.5 at `-O2`
+  inlines `h` and protects `f`, whose source body has none of the
+  listed triggers, under `-fstack-protector-strong` and plain
+  `-fstack-protector` alike, C17 6.3.2.1p3, 6.5.2.2). The selection is
+  made per function on the function as compiled: lean-cc does not
+  inline today, so the comparison with GCC is made with inlining off
+  (`-fno-inline`, or `-O0`), and when milestone 8's inliner lands, a
+  function into which a selected body is inlined is itself selected
+  (that fixture added then). Each case is tested against GCC 11.5's
+  choice on the same source under those settings, and a case GCC
+  protects there that the list misses is a finding against P3. The aggregate-return case's end-to-end fixture needs the
   intake to admit by-value structure returns (today `Slice.checkFunType`
   refuses them, through `checkTy`; milestone 4's ABI slice), so it lands
   with that slice, and until then the case is tested on the selection
@@ -1604,9 +1623,10 @@ scheduled; the repin is that PR's predecessor (section 5,
   with its zero-argument ABI and provider contract (section 3); (c) references no helper and adds neither. (a) An external call of
   `__stack_chk_fail`, whose contract says the environment ends the process
   as `abort` does (abnormal termination), after an attempt to write its
-  message whose delivered bytes may be none (standard error closed),
-  which the existing `abort`
-  event records; the contract assumes the supported C library and that
+  message whose delivered bytes may be none (standard error closed);
+  the attempt is a fact about the pinned glibc path, and the existing
+  `abort` event records the abnormal termination and any output
+  delivered (C17 7.22.4.1p2 gives `abort` no diagnostic-write event); the contract assumes the supported C library and that
   no signal handler runs during `__stack_chk_fail`: `SIGABRT` has its
   default disposition, and the diagnostic write delivers no caught
   signal (with standard error a pipe whose reader has closed, the
@@ -1644,7 +1664,10 @@ scheduled; the repin is that PR's predecessor (section 5,
 - **Q3: plain `-fstack-protector`.** (a) Protect the `-strong`
   selection, as P3 defines it (section 5; the one definition, its
   memory-class aggregate-return case included), which covers GCC's
-  plain selection on the frontend's source domain. GCC 11.5's selection, at
+  plain selection on the frontend's source domain when GCC is compared
+  with inlining off, as P3 makes the comparison (with inlining, GCC also
+  protects a caller into which it inlines a selected body, which P3
+  selects once milestone 8's inliner exists). GCC 11.5's selection, at
   its default `ssp-buffer-size` of 8, protects functions with character
   arrays of at least 8 bytes, `alloca`, or a stack-allocated VLA of any
   element type (`int f(int n) { volatile int a[n]; ... }` gets a canary
@@ -1739,7 +1762,8 @@ scheduled; the repin is that PR's predecessor (section 5,
   `SIZE_MAX / sizeof(wchar_t)` into an unknown-size object, `mbsrtowcs`,
   `mbstowcs` (C17) and `mbsnrtowcs` (POSIX, XSH `mbsnrtowcs`, under its POSIX contract)
   with a request above the bound their checked arm derives the same
-  way, and `%n`
+  way, `poll` and `ppoll` with a count whose specified outcome is
+  `EINVAL`, and `%n`
   through a format glibc judges writable, at level 2); F2a lists them all, per wrapper, and the question is put with
   that list. (a) Admit them as decision-72 exceptions, each with its row
   in docs/C-SEMANTICS.md and the exact abort condition in its contract; (b) keep fortification
