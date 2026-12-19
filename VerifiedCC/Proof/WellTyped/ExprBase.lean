@@ -68,8 +68,7 @@ its node has none (`Slice.compExpr`). -/
 theorem compNode_of {cs : Array Composite} {n : ExprNode} {ty : QualType} {c : ValueCat}
     {loc : SrcPos} (h : (compExpr cs (.mk n ty c loc)).rejections.isEmpty = true) :
     (compNode cs loc n).rejections.isEmpty = true := by
-  simp only [compExpr, rej_append] at h
-  exact (isEmpty_append.mp h).1
+  simpa only [compExpr] using h
 
 /-- An object type of the slice: a scalar, structure or union, or an
 array of either (`Slice.checkObjTy`). -/

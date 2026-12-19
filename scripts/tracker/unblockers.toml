@@ -9,7 +9,8 @@
 # driver's own coded refusals (driver.overflow and the like), the
 # synthesized driver.option refusal of an unsupported option and
 # driver.refusal (collect.py's fallback for an uncoded rejection), and
-# "unclassified" for a refusal no rule matches or one without a code.
+# "unclassified" for a refusal no rule matches, one without a code, or an
+# intake limit whose rule maps it there (bounds.*, slice.call).
 #   id         unique key, referenced by the rules below
 #   title      what the work is
 #   order      rough order in which we will get to it (lower is sooner);
@@ -236,15 +237,6 @@ prs = []
 issues = [319]
 note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case; slice.call-order has no issue yet"
 
-[[unblocker]]
-id = "bounds"
-title = "Size, alignment, parameter and argument-count bounds of the intake"
-order = 31
-plan = "the-compiler"
-milestone = ""
-prs = [776, 843]
-issues = [361]
-
 # --- Code models and later language slices ----------------------------------
 
 [[unblocker]]
@@ -399,13 +391,13 @@ note = "Report to lean-c-frontend if the program is valid C17 for the target."
 
 [[unblocker]]
 id = "unclassified"
-title = "Unclassified (no rule matches the reason, or the refusal has no diagnostic code to match)"
+title = "Unclassified (no rule matches the reason, the refusal has no diagnostic code to match, or it is an intake limit with no unblocker of its own)"
 order = 99
 plan = ""
 milestone = ""
 prs = []
 issues = []
-no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct"
+no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct; or an intake limit (bounds.*, slice.call, the pointer-subtraction bound) mapped here once no collected program reached it"
 
 # --- Rules ------------------------------------------------------------------
 
@@ -481,12 +473,15 @@ code = "slice.function"
 match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
 
-# A call of a variadic function passing more than 22 arguments
-# (Slice.maxCallArgs): an implementation limit of the intake, as the
-# parameter bounds are.
+# A call of a variadic function passing more than 22 arguments counted as
+# INTEGER (Slice.maxCallArgs; Slice.intCount counts every argument but a
+# floating scalar, an argument of a type outside the slice included) or
+# eight SSE ones (Slice.maxSseArgs): implementation limits of the intake, as the
+# parameter bounds are. Unclassified since the bounds unblocker was
+# finished (#755): no collected program is refused for a limit.
 [[rule]]
 code = "slice.call"
-unblocker = "bounds"
+unblocker = "unclassified"
 
 [[rule]]
 code = "slice.function"
@@ -577,19 +572,13 @@ unblocker = "d72-sequencing"
 code = "slice.pun"
 unblocker = "provenance"
 
-# A conversion the intake refuses for a reason it names (provenance, a
-# stricter alignment), whatever its operand types: these
-# come first, as a separate diagnostic from the conversion's own.
+# A conversion the intake refuses for a reason it names (provenance),
+# whatever its operand types: this
+# comes first, as a separate diagnostic from the conversion's own.
 [[rule]]
 code = "slice.conv"
 match = "until subobject provenance"
 unblocker = "provenance"
-alone = true
-
-[[rule]]
-code = "slice.conv"
-match = "to a structure or union of a stricter alignment"
-unblocker = "bounds"
 alone = true
 
 [[rule]]
@@ -730,11 +719,12 @@ unblocker = "gnu-ext"
 # (Slice.ptrDiffScaleOk): a size bound, as the bounds.* refusals are, not
 # an aggregate. The frontend's declarators refuse such types, so no
 # source is expected to reach it. Pointer subtraction itself is in the
-# slice since #706; its variably modified form is slice.vla.
+# slice since #706; its variably modified form is slice.vla. Unclassified
+# since the bounds unblocker was finished (#755).
 [[rule]]
 code = "slice.expr"
 match = "^a pointer subtraction whose element size is 2\\^63 bytes or more"
-unblocker = "bounds"
+unblocker = "unclassified"
 
 [[rule]]
 code = "slice.expr"
@@ -1055,9 +1045,12 @@ unblocker = "names"
 code = "bounds.volatile"
 unblocker = "volatile"
 
+# The intake's remaining limits (bounds.params, bounds.size,
+# bounds.align): unclassified since the bounds unblocker was finished
+# (#755), no collected program being refused for one.
 [[rule]]
 code = "bounds.*"
-unblocker = "bounds"
+unblocker = "unclassified"
 
 # lean-c-frontend's elaboration profile (LeanCFrontend/Profile.lean: the
 # classes the verified compiler asks the frontend to reject).
