@@ -1154,18 +1154,19 @@ names another, and that PR may refine, merge or replace them.
   caller's `const` automatic object can sit on a writable stack page,
   which the page-permission premise does not exclude. If it were
   announced, an export that casts away `const` and stores through the
-  pointer would make a store that C17 6.7.3p6 leaves undefined, and the
+  pointer would make a store that C17 6.7.3p7 (N1570's p6) leaves undefined, and the
   model would allow it. So a caller that announces a `const`-defined
   object is outside the guarantee's premise, and so is one that
   announces a `volatile`-defined object in the first slice. If a caller passes
   `(int *)&x` for a `volatile int x`, the export gets an unqualified
-  writable block, and the access that C17 6.7.3p6 leaves undefined (a
+  writable block, and the access that C17 6.7.3p7 leaves undefined (a
   volatile object through a non-volatile lvalue) would pass unseen,
   defeating the qualifier checks that docs/design/C17-PROFILE.md plans.
   The restriction covers the whole announced range, not only the
   object the announcement names: while the announcement is live, no
-  byte in its range has a qualified effective type, however that type
-  is established (declaration, store, copy, or any other route in C17
+  byte in its range has a `const`- or `volatile`-qualified effective
+  type (not `restrict` or `_Atomic`), a byte holding any bit of a
+  bit-field belonging to it, however that type is established (declaration, store, copy, or any other route in C17
   6.5p6; these are examples, not the definition), counting a byte of a
   qualified scalar (a `const int` copied into allocated storage, say) as
   much as one of a qualified subobject; docs/TRUST.md states it the

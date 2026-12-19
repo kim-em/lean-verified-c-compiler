@@ -1784,13 +1784,17 @@ assumes of the other code in the process:
   hull of its pieces rather than as the pages the loader maps.
 - **The environment announces no qualified object** (#645 PR C2; ruling
   R3(a)): while an announcement (`EnvOp.alloc`) is live, no byte in its
-  range has a qualified effective type, however that type is
+  range has a `const`- or `volatile`-qualified effective type (the
+  qualifiers R3 concerns; `restrict` and `_Atomic` are not among
+  them), however that type is
   established (declaration, store, copy, an access through an lvalue
   that gives the type for that access, or any other route in C17
   6.5p6). A byte has a qualified effective type when an object or
   subobject it belongs to has a `const`- or `volatile`-qualified
   effective type (for an object with a declared type, the declared
-  type). For example, all of the following are excluded: a `const int x`
+  type); a byte holding any bit of a bit-field belongs to it, as for
+  volatile accesses (docs/C-SEMANTICS.md, *Volatile accesses*,
+  `volRanges_bitfield`). For example, all of the following are excluded: a `const int x`
   or `volatile int x` defined in a caller (an automatic object on the
   stack, which a shared object's caller may pass to an export, or a
   static one); allocated storage into which `memcpy` copied a
@@ -1809,8 +1813,9 @@ assumes of the other code in the process:
   apart. Were an object defined with a qualified type announced, an export
   that stores through a pointer with the `const` cast away, or reads a
   `volatile` object through a non-volatile lvalue, would perform an
-  access that C17 6.7.3p6 leaves undefined, and the model would admit
-  it. For allocated storage, which has no declared type, 6.7.3p6 does
+  access that C17 6.7.3p7 (N1570's p6) leaves undefined, and the model
+  would admit it. For allocated storage, which has no declared type,
+  that paragraph does
   not speak; R3 excludes those cases as well (an access to an object of
   a qualified effective type through an lvalue of another type is
   governed by 6.5p6-7 instead). Allocated storage none of whose bytes
