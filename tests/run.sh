@@ -734,6 +734,39 @@ shref "-Wl,-r" "a partial link (-r)" -shared -Wl,-r "$shd/d1g.o"
 shref "-Xlinker --relocatable" "a partial link (-r)" -shared -Xlinker --relocatable "$shd/d1g.o"
 shref "a foreign link alone" "no lean-cc unit record" -shared "$shd/foreign.o"
 shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shared "$shd/d1g.c"
+# The address of a function with external linkage (CODE-MODELS section 10,
+# Driver.FnAddr): refused in a PIC compile, each implicit form of it
+# separately (an initialiser '= f', an assignment, a static initialiser
+# naming it, and a function only declared in the unit, defined in
+# another); a direct call, and a static function's address, are not.
+# '&f' and 'return f;' the slice refuses whatever the code model until
+# fn-ptr F3b (tests/intake/reject/fnptr-addr.c, funaddr.c).
+printf 'int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-init.c"
+printf 'int inc(int x) { return x + 1; }\nint (*g)(int);\nint main(void) { g = inc; return g(0) - 1; }\n' > "$shd/fa-assign.c"
+printf 'int inc(int x) { return x + 1; }\nint (*const tab[1])(int) = {inc};\nint main(void) { return tab[0](0) - 1; }\n' > "$shd/fa-static.c"
+printf 'int inc(int x);\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-cross.c"
+printf 'int inc(int x) { return x + 1; }\nint main(void) { return inc(0) - 1; }\n' > "$shd/fa-call.c"
+printf 'static int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-local.c"
+for t in init:2 assign:3 static:2 cross:2; do
+  n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.o"
+  if ! scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ ! -e "$shd/fa.o" ] \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "the address of 'inc', a function with external linkage, taken in a PIC compile" < "$shd/err" \
+     && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+    pass "shared: -fPIC -c refuses the address of an external function: fa-$n.c"
+  else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
+shref "the address of an external function in a -shared compile" "[driver.fn-addr-pic]" -fpic -shared "$shd/fa-init.c"
+for n in call local; do
+  rm -f "$shd/fa.o"
+  if scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ]; then
+    pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address)"
+  else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
+# The default PIE build takes an external function's address (#187).
+rm -f "$shd/fa-pie"
+if scc "$shd/fa-init.c" -o "$shd/fa-pie" 2>"$shd/err" && "$shd/fa-pie"; then
+  pass "shared: a default-PIE build takes the address of an external function, linked and run"
+else fail "shared: default-PIE fa-init.c: $(head -3 "$shd/err")"; fi
 # D1's provenance: what a file with records places in the image's
 # allocated sections is its units' pieces alone, but for call frame
 # information the loader maps read-only (opaque foreign bytes), and the

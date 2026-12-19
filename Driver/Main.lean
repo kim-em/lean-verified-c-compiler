@@ -10,6 +10,7 @@ import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
 import Driver.Frozen
+import Driver.FnAddr
 
 /-!
 # `lean-cc`, the compiler driver
@@ -147,6 +148,12 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
       | .error e => die e
     let ik ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
     let p := ik.unit
+    -- In a PIC compile, the address of a function with external linkage
+    -- is refused (`Driver.FnAddr`, docs/design/CODE-MODELS.md §10).
+    if CUnit.codeModelOf o.pieLevel o.picLevel == .pic then
+      if let some (f, pos) := FnAddr.firstExternalAddr p then
+        let (before, after) := FnAddr.refusalText f
+        die (subsetRefusal .fnAddrPic (toString pos) before after)
     -- The profile with the edition of the dialect the unit was elaborated
     -- under (`Options.cProfile`), whatever `settings` says of it.
     let profile := { settings.profile with std := o.cProfile.std }
