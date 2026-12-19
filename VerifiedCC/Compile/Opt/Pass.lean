@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg
+import VerifiedCC.Compile.Opt.Fold
 import VerifiedCCSpec.Compile.Error
 import Std.Data.HashSet
 
@@ -19,16 +20,17 @@ function, and one that differs from the input, so "no change" and
 
 This module is the passes' code. What a pass must prove to join the
 schedule (its contract, `Opt.Pass.Correct`) is in
-`VerifiedCC/Proof/Opt/Pass.lean`, and `Opt.schedule_correct` there proves
-it of every pass of `schedule`.
+`VerifiedCC/Proof/Opt/Pass.lean`, and `Opt.schedule_correct`
+(`VerifiedCC/Proof/Opt/Schedule.lean`) proves it of every pass of
+`schedule`.
 
 **The schedule.** `schedule` is the one global order the passes run in
 (section 8: landing order is not run order), each pass naming the levels
 that run it (`Pass.levels`). `run o` runs, in that order, the passes of
 the unit's level `o.optLevel`, and returns each one's outcome counts
-(section 2.3, *Reporting*). The schedule is empty until milestone 8's
-first pass (PR 1c, M1), so `run` returns its input unchanged at every
-level (`run_nil`).
+(section 2.3, *Reporting*). Since PR 1c it is constant folding (M1,
+`fold`) at every level but `-O0`, which runs no pass
+(`passesAt_schedule_O0`).
 -/
 
 namespace VerifiedCC.Compile.Opt
@@ -115,9 +117,24 @@ theorem Pass.apply_fst (P : Pass) (g : Cfg.Unit) : (P.apply g).1 = P.unit g := b
   simp only [Pass.apply, Pass.unit, List.map_map]
   rfl
 
+/-- **Constant folding (M1)** (`Compile/Opt/Fold.lean`): each function
+folded, counted as changed when folding made it smaller (`funcSize`),
+which it does exactly when something folded. It needs no unit-wide input
+and no SSA, and runs at every level but `-O0` (F3). -/
+def fold : Pass where
+  name := "fold"
+  prep g := { unit := g }
+  run _ f :=
+    if h : funcSize (foldFunc f) < funcSize f then
+      .changed (foldFunc f) fun e => by rw [e] at h; exact Nat.lt_irrefl _ h
+    else .noChange
+  needsSsa := false
+  levels := [.O1, .O2, .O3, .Os, .Og]
+
 /-- **The schedule**: every middle-end pass, in the one global order
-they run in. Empty until PR 1c (M1). -/
-def schedule : List Pass := []
+they run in. Constant folding first: it needs nothing of the others, and
+the passes after it see its constants. -/
+def schedule : List Pass := [fold]
 
 /-- The passes of the schedule that level `l` runs, in order. -/
 def passesAt (ps : List Pass) (l : OptLevel) : List Pass :=
@@ -147,8 +164,5 @@ theorem runPasses_fst (ps : List Pass) (g : Cfg.Unit) :
   induction ps generalizing g with
   | nil => rfl
   | cons P ps ih => simp only [runPasses, List.foldl_cons]; rw [ih, Pass.apply_fst]
-
-/-- With today's empty schedule, `run` keeps its input at every level. -/
-theorem run_nil (o : Opts) (g : Cfg.Unit) : (run o g).1 = g := rfl
 
 end VerifiedCC.Compile.Opt
