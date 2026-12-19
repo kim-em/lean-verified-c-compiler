@@ -14,7 +14,9 @@ the `g`-th INTEGER argument register or the `k`-th SSE one, `g` and `k`
 the numbers of INTEGER and SSE arguments before it (`argSrcs_getElem?`).
 The emitted code moves the arguments bank by bank (`intArgs`,
 `sseArgs`), whose `g`-th and `k`-th entries are that argument
-(`intArgs_getElem?`, `sseArgs_getElem?`).
+(`intArgs_getElem?`, `sseArgs_getElem?`). An INTEGER parameter past
+the sixth has no register (`argSrcs_split`); it is the `k`-th stack
+parameter (`stackParams_getElem?`), `k` its INTEGER position less six.
 -/
 
 namespace VerifiedCC.Proof.Emit

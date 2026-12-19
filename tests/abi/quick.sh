@@ -174,10 +174,25 @@ exec gcc "$@"
 ' "$id" "$what" > "$out/rejcc/$kind"
   chmod +x "$out/rejcc/$kind"
 done
+# Exit 1, all three seeds failing with valid gcc-gcc controls (nfailing
+# is -1 on any invalid case), and each failing case records the compiler
+# under test's rejection, with its reason, for both units: a harness that
+# fails before testing the wrapper does not pass.
 for kind in bounds other bounds1 oldsum; do
-  if abi run --seeds 0:3 --cc "$out/rejcc/$kind" --out "$out/rej-$kind" $SL > "$out/rej-$kind.log" 2>&1; then
-    fail "a compiler rejecting the pairs ([$(grep -o '\[[a-z0-9.]*\]' "$out/rejcc/$kind" | head -1)]) must fail"
-  else pass "a compiler rejecting the pairs ($kind) fails"; fi
+  case $kind in
+    bounds|oldsum) id=bounds.params ;;
+    bounds1) id=bounds1.params ;;
+    *) id=slice.type ;;
+  esac
+  abi run --seeds 0:3 --cc "$out/rejcc/$kind" --out "$out/rej-$kind" $SL > "$out/rej-$kind.log" 2>&1; rc=$?
+  if [ "$rc" -eq 1 ] && [ "$(nfailing "$out/rej-$kind")" -eq 3 ] \
+     && py -c 'import json,sys,glob
+ms = [json.load(open(p))["result"] for p in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
+ok = len(ms) == 3 and all(all("[" + sys.argv[2] + "]" in m.get("compile_failures", {}).get(u + "-cut", "") for u in ("caller", "callee"))
+                          and not any(k.endswith("-gcc") for k in m.get("compile_failures", {})) for m in ms)
+sys.exit(0 if ok else 1)' "$out/rej-$kind" "$id"
+  then pass "a compiler rejecting the pairs ($kind, [$id]) fails on every seed, for that reason"
+  else fail "a compiler rejecting the pairs ($kind, [$id]) must fail on every seed for that reason (exit $rc)"; fi
 done
 
 # --- The compiler under test.

@@ -571,7 +571,9 @@ def callArgsOk : Mx.Instr → Bool
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
 (`Proof/Emit/EmitChecks.lean`): every function has at most 22 INTEGER parameters (six in the argument
 registers, the rest on the stack) and eight SSE ones, in registers
-(`regsFit`; the source's `Bounds`), every function returns values of its result
+(`regsFit`; the source's `Bounds`; an acceptance check, which
+`Emit.total` discharges, not a premise of the simulation, whose entry
+handles a parameter list of any length), every function returns values of its result
 width and calls only internal functions it defines, every directive of
 the model is placeable (`dirPlaceable`), every call passes at most
 `maxArgs` (22) INTEGER and `maxSse` (8) SSE arguments (`callArgsOk`;
@@ -1148,6 +1150,20 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most 22 INTEGER and eight SSE parameters, return widths, internal calls, encodable instructions, at most 22 INTEGER and eight SSE arguments, declarations of at most 22 INTEGER and eight SSE parameters, object alignments, declared calls)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
+
+/-- Emission leaves the outcome counts empty: the pipeline attaches them
+(`Backend.report`). -/
+theorem emit_passes {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) : obj.passes = [] := by
+  unfold emit at h
+  simp only at h
+  split at h
+  · split at h
+    · split at h
+      · cases h; rfl
+      · cases h
+    · cases h
+  · cases h
 
 /-- The labels an emitted unit's sections define. -/
 def Obj.labels (o : Obj) : List String :=

@@ -7220,8 +7220,11 @@ a read of a fragment of a pointer to an unrevealed block reveals it at
 either of two addresses with the same low byte. `cs-symaddr-some` is
 killed by `fu_not_symAddr` (`p`'s block at 64 or 320),
 `cs-admits-some` by `o5_not_admits` (an object at 68, where `n` must
-be, or at 324) and `cs-cimpl-inv-some` by `o_inv_used` (the invariant
-holds after the reveal at 68, not at 324). `cs-symaddr-onedef-inside`
+be, or at 324) and `cs-cimpl-inv-some` by `o_inv_used`, an application
+check: it applies `CImplementsFrom` through its every-outcome invariant
+premise, which no longer elaborates once the premise is an existential
+(the invariant holds after the reveal at 68, `o_read68`, and fails after
+the one at 324, `o_inv_not_every`). `cs-symaddr-onedef-inside`
 asks the one-definition clause only of the outcomes, so that operations
 with none make it vacuous; `hh_not_symAddr_noOutcome` kills it.
 `cs-admits-none` makes
@@ -7536,7 +7539,8 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 
 `Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` count a
 signature's parameters and a variadic call's arguments per register
-class (`Slice.sseTy`: `float` and `double` are SSE): six INTEGER and
+class (`Slice.sseTy`: `float` and `double` are SSE): 22 INTEGER (six in
+registers, the rest on the stack) and
 eight SSE parameters, 22 INTEGER and eight SSE arguments. `va-call-bound`'s
 and `va-callarity-bound`'s hunks follow the INTEGER count. Run of
 2026-12-19 (`scripts/mutation_check.py -j 4` on these eight, without
@@ -7546,7 +7550,7 @@ the artifact cache): see the PR.
 |---|---|---|---|---|
 | `f16-sse-ty` | Frontend/Slice | sseTy: no type is of class SSE | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
 | `f16-bounds-total` | Frontend/Bounds | tooMany: every parameter counts as INTEGER | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
-| `f16-bounds-int` | Frontend/Bounds | tooMany: a seventh INTEGER parameter passes | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
+| `f16-bounds-int` | Frontend/Bounds | tooMany: a 23rd INTEGER parameter passes | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
 | `f16-bounds-sse` | Frontend/Bounds | tooMany: a ninth SSE parameter passes | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
 | `f16-va-total` | Frontend/Slice | checkVaArgs: every argument counts as INTEGER | tests/lean/IntakeTests `variadic_per_class` | not measured |
 | `f16-va-sse` | Frontend/Slice | checkVaArgs: a ninth SSE argument passes | tests/lean/IntakeTests `variadic_per_class` | not measured |

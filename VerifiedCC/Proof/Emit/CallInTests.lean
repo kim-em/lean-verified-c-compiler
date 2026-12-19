@@ -88,4 +88,46 @@ theorem mixed_slots :
   refine ⟨by decide, by decide, by decide, ?_⟩
   rw [inVal_stack (k := 0) (by decide) (by decide)]; exact stackIn_at_top
 
+/-! ### A nonzero payload
+
+`pay` maps the same seven bytes with the values 1 to 7, so the slot's
+first four bytes read as the little-endian `0x04030201`: the decoded
+value is the slot's, not a constant. -/
+
+/-- Bytes 1 to 7 at `[0x1008, 0x100F)`, nothing else mapped. -/
+def pay : DataMem := fill (fun b => BitVec.ofNat 8 (b - 0x1007)) ∅ 0x1008 7
+
+def payEntry : MachineData := { regs := { rsp := 0x1000 }, dmem := pay }
+
+theorem byte_pay (a : Nat) :
+    X64.byte pay a = if 0x1008 ≤ a ∧ a < 0x1008 + 7 then some (BitVec.ofNat 8 (a - 0x1007)) else none := by
+  unfold pay; rw [byte_fill _ _ _ _ (by omega)]
+  have : X64.byte (∅ : DataMem) a = none := by unfold X64.byte; split <;> simp
+  rw [this]
+
+theorem memBytes_pay4 : Abi.memBytes pay 0x1008 4 = some [1, 2, 3, 4] := by
+  rw [Abi.memBytes, show List.range 4 = [0, 1, 2, 3] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_pay]
+  decide
+
+theorem ofBytes_pay4 : Mx.ofBytes [1, 2, 3, 4] = 0x04030201 := by decide
+
+/-- A readable 32-bit slot decodes to its little-endian value. -/
+theorem stackIn_pay : stackIn payEntry 0x100C .b32 0 = some 0x04030201 := by
+  show (if 0x1008 + 4 ≤ 0x100C then (Abi.memBytes pay 0x1008 4).map Mx.ofBytes else none) = _
+  rw [memBytes_pay4, ← ofBytes_pay4]; rfl
+
+/-- The seventh parameter carries that value. -/
+theorem inArgs_pay :
+    (inArgs seven sevenFl payEntry 0x100C)[6]? =
+      some (.mk Bits.b32.n ((0x04030201 : BitVec 64).setWidth Bits.b32.n)) := by
+  have h : inVal sevenFl payEntry 0x100C 6 .b32 = some 0x04030201 := by
+    rw [inVal_stack (k := 0) (by decide) (by decide)]; exact stackIn_pay
+  rw [inArgs_getElem?, show seven[6]? = some (.b32, ⟨6⟩) from rfl, show sevenFl[6]? = some false from rfl]
+  simp only [Option.bind_some, Option.map_some, h]; rfl
+
+theorem inArgs_pay_val :
+    (inArgs seven sevenFl payEntry 0x100C)[6]? = some (.mk 32 0x04030201) := by
+  rw [inArgs_pay]; rfl
+
 end VerifiedCC.Proof.Emit.CallInTests

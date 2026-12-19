@@ -69,7 +69,7 @@ The proved theorems are about `Compile.compileObj`
 (`compile_refines : RefinesStatement Compile.compileObj`, and so on;
 `scripts/main-compiler.txt`), which is `Compile.compileUnit`, the driver's
 entry point, with the compiler-side fields of its output (`Obj.frames`,
-`Obj.tag`) forgotten (`Obj.toObject`).
+`Obj.tag`, `Obj.passes`) forgotten (`Obj.toObject`).
 `scripts/check-axioms.sh` checks the link from the theorems to the
 executable (`scripts/CheckStatementType.lean`, self-tested, PR #96's
 first review):
@@ -252,6 +252,25 @@ driver that chooses and records the same unintended level passes its
 own check); those remain the obligations above. It covers the checked
 units' linked code and data, not the C library's, and record contents
 stay untrusted.
+
+**The middle end's outcome counts.** `X64.Obj.passes` holds, for each
+middle-end pass a unit's level ran, how many of its functions the pass
+changed, left unchanged and refused (docs/design/OPT.md, section 2.3,
+*Reporting*), and `--time-report` prints them under `outcomes`. They are
+test instrumentation, trusted and not proved: no theorem says they tally
+the outcomes of the runs that produced the bodies (`Opt.Pass.apply`
+computes both from one run), and `Obj.toObject` forgets them, so no
+statement reads them. The audit equations tie them to the object
+`compileProgram` returns, not to the report: that the driver writes each
+unit's counts, compiled or replayed (a frozen replay even when its
+record is refused after the compilation, `CheckImage.replaySidecar`),
+with that unit's source, tag and compilation ordinal, and counts the
+compilations (`Driver.recordOutcomes`, `Timing.outcomes`,
+`Timing.compilations`), is
+trusted driver behaviour, like writing the assembly. `opt-timer` (`lake
+exe opt-timer`), which times the pipeline's stages one by one, is a
+measurement tool outside the driver; it resolves `lean-cc`'s options as
+`lean-cc` does and checks that its assembly is `compileUnit`'s.
 
 **The external dependencies of the statements.** The statements, and
 the definitions they depend on (`tests/statement-deps/`), use these
@@ -1027,19 +1046,39 @@ are written to be read.
     `Step.callIn` starts one when its entry premises hold; its entry
     checks and their precedence are `Step.callIn`'s and
     `EnvViolation`'s);
-  - the specification sees memory as a contract's precondition does
-    (`Mem.envView`): the whole source memory but the definitions
-    external calls bound (`extDefs`), private blocks included,
-    until the shared projection of memory-aware contracts (#237)
-    replaces it for both (the response checks, `Contract.allowed`,
-    receive no `Mem` argument, though they may see a `retOut`'s
-    snapshot in the trace);
+  - the specification sees memory as the shared view
+    (`Mem.sharedView`, #237, #239): the live shared blocks with a
+    revealed address, their defined integer bytes and their `va_list`
+    records, by address, with no private block,
+    of the waiting memory before the entry's operations (`CallEntry.mem`)
+    and of the waiting memory the matching `retOut` reaches (`post`).
+    It is the view the response checks (`Contract.allowed`,
+    `EnvSpec.topLevel`) receive; an external precondition
+    (`Contract.pre`) also receives it, but taken after the call shares
+    its arguments' blocks, with the arguments presented with their
+    provenance (`Mem.argView`), where a specification has the ABI
+    arguments of the `callIn`. The views have no private block
+    descriptor or byte, but they and the trace can still carry facts
+    about private storage, which a specification may use: a shared
+    pointer fragment to a private pointee with a revealed address has a
+    value, one byte of the pointer's numeric representation; each
+    `retOut`'s snapshot (the matching return's included) is in the
+    trace, constrained by the source only at the bytes of live shared
+    objects (`Mem.SnapOK`) and equated by the boundary relation with the
+    target's whole data memory (#699); and an access to a private
+    `volatile` object is an event with its value. Facts that need the
+    raw memory (an unobserved private `static`'s contents) are the
+    invariant `Inv`'s. A specification is a
+    predicate over the source projection: carrying it to an image needs
+    a proved correspondence for what it observes (a byte the source
+    masks may hold any value in the image;
+    docs/design/IMAGE-CHECK.md, section 4);
   - the configurations are any waiting ones whose top frame is no
     internal one (`CallerStack`), whose memory is well formed (`MInv`:
     blocks below `next`, live blocks not dead, a consistent placement;
     a uniform premise under which a return's snapshot always exists, `Mem.SnapOK`, checked of
-    the memory after the return frees its scopes and shares its
-    result's closure: with two live shared objects at one address
+    the memory after the return frees its scopes and shares the
+    closure of what the environment and the result reach: with two live shared objects at one address
     holding different defined integer bytes there (`intByte`) none
     exists and `Step.retOut` cannot fire, though another return rule,
     such as `Step.retNoreturnUB`, still can; every `MInv` memory has one,
@@ -1074,8 +1113,9 @@ are written to be read.
     admissible, so it costs a user nothing (proved:
     `Proof.CallSpec.keepsInv_envClosed`, `good_star`,
     `startupEstablishes_envClosed`); `CImplementsFrom` is for
-    invariants of the user's (the contents of a `static` the function
-    reads, which the precondition may instead describe);
+    invariants of the user's (the contents of an unobserved private
+    `static` the function reads, which the precondition cannot read from
+    memory, since its view has no private bytes);
   - the call's response is permitted by the environment's contract at
     some outcome of its operations (`ContractOK` on the shared view of
     that outcome, the same check the `callIn` steps make on the outcome

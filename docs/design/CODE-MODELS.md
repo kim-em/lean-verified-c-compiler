@@ -1258,12 +1258,19 @@ names another, and that PR may refine, merge or replace them.
   `%rsp`, and the argument area is the callee's during the call
   (docs/design/ABI-MATCH.md, "The callee owns its stack arguments").
   Calls into our units take stack parameters since #755 (`Bounds`: up
-  to 22 parameters, the seventh on in the area), and our calls out pass
-  stack arguments since call-stack-args, so the area is not empty in
-  general. The area, from the pre-call `%rsp` up by the call's argument
-  size, is a second bound kept apart from the first: no live announcement may
-  intersect it either, and the window's end is that area's end, not the
-  pre-call `%rsp`. The premise is about the stack range
+  to 22 parameters, the seventh on in the area), so a call in's
+  incoming argument area is not empty in general: it runs from the
+  pre-call `%rsp` up by the call's stack-argument size (eight bytes per
+  INTEGER parameter past the sixth; one eightbyte for a callback with
+  seven), and ends there. That incoming footprint, the one this premise
+  concerns, is a second bound kept apart from the first: no live
+  announcement may intersect it either, and its end is that area's end,
+  not the pre-call `%rsp`. The other direction is a different extent:
+  a pending call out from our code (stack arguments since
+  call-stack-args) gives the environment the fixed 128-byte outgoing
+  window `Open.argWindow` from the caller's body `%rsp` (its
+  `Frame.outArea`), whatever the number of stack arguments the call
+  passes, even none. The premise is about the stack range
   only: a buffer elsewhere, on the heap or in static data, at a lower
   address is unaffected. As the psABI has it, nothing below the
   caller's `%rsp` survives a call: the red zone is for a function's own

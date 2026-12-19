@@ -1480,12 +1480,14 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   and eight SSE ones, in registers (since floats S2b2b), and a call
   passes up to 22 INTEGER arguments (`Slice.maxCallArgs`), the seventh
   and later in the caller's outgoing argument area at the bottom of its
-  frame, where a function of the units reads them at its entry, and up
-  to eight SSE ones, in registers; a foreign
-  callee's fixed parameters stay at most six (the link's arity gate,
-  `LinkError.arity`, until abi-match PR C3)
-  (`Frame.outArea`, which the environment may change during the call,
-  `Open.argWindow`); `AbiMatch` covers stack arguments, but no aggregate
+  frame (`Frame.outArea`, 128 bytes, which a function allocates when it
+  may call out or makes any call passing more than six arguments,
+  `Frame.callsOut`), where a function of the units reads them at its
+  entry, and up to eight SSE ones, in registers; a foreign callee's fixed parameters stay at most six (the link's
+  arity gate, `LinkError.arity`, until abi-match PR C3). Only during a
+  pending call out may the environment change that area
+  (`Open.argWindow`); an internal call creates no pending call and no
+  such permission. `AbiMatch` covers stack arguments, but no aggregate
   arguments or results.
 - Linked programs: the model has no GOT, TLS, common symbols, undefined
   weak references, and no PLT or RELRO as

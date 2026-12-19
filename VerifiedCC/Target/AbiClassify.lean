@@ -35,7 +35,10 @@ parts from register and stack facts:
   `scalarLoc`), `argsAt_of_scalars` and `argsInAt_of_scalars` (an SSE
   argument in the low bits of its `%xmm` register, `xmmVal`),
   `alOk_of_al` (`%al` the number of SSE arguments, as the emitter's
-  `alSet` leaves it) and `retAt_of_xmm0`.
+  `alSet` leaves it) and `retAt_of_xmm0`; `argsInAt_of_scalarSlots`, for
+  a call in of any number of INTEGER and at most eight SSE arguments
+  (`ScalarArgIn`), the INTEGER ones past the sixth in the stack slot of
+  their INTEGER position, passed or not.
 
 Not part of the trusted base.
 -/

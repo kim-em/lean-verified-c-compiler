@@ -28,7 +28,7 @@ slots                      each at a multiple of its alignment (at most 16), in 
 saved registers            8 bytes each: the callee-saved registers the assignment uses
 spill slots                8 bytes each, spill slot k at spillBase + 8 (k + 1)
 edge buffer                8 bytes each: the parallel moves of block arguments
-outgoing argument area     `outAreaOf f` bytes (`outArea`, 128, if the function may call out)
+outgoing argument area     `outAreaOf f` bytes (`outArea`, 128, if `callsOut f`: a call out, or any call passing more than six arguments)
 B - size                   rsp during the body; size is a multiple of 16
 ```
 
@@ -44,7 +44,11 @@ semantics treats it as reserved).
   spike does; then the saves; then the parameters from their registers
   (`paramSrcs`: the INTEGER ones from `rdi`, `rsi`, `rdx`, `rcx`, `r8`,
   `r9`, the SSE ones from `%xmm0`-`%xmm7`) into their virtual registers'
-  homes, the low bits of their widths zero-extended.
+  homes, the low bits of their widths zero-extended; then the INTEGER
+  parameters past the sixth (`stackParams`, `stackParamMove`), each
+  loaded at its width from its eightbyte at entry `rsp + 8 + 8 j`, which
+  is `rsp + size + 8 j` after the prologue's `sub`, through `rcx` and
+  `rax` into its home.
 * Epilogue: the restores, `add rsp, size - 8` in steps below `2^31`,
   `ret`; before it the result into `rax`, and an SSE one also into
   `%xmm0` (`retLd`).
@@ -178,8 +182,9 @@ def callsOut (f : Mx.Func) : Bool :=
     | .callInd _ _ _ => true
     | _ => false
 
-/-- The function's outgoing argument area: `outArea` bytes if it may
-call out (`callsOut`), else none. -/
+/-- The function's outgoing argument area: `outArea` bytes if
+`callsOut` (a call that may leave the units, or any call passing more
+than six arguments), else none. -/
 def outAreaOf (f : Mx.Func) : Nat := if callsOut f then outArea else 0
 
 /-- Lay the slots out below `cur`: each slot's offset, and the new extent. -/
