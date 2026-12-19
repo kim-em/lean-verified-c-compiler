@@ -3264,6 +3264,113 @@ rm -f "$out/time.jsonl"
 python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n), n' \
   "$out/time.jsonl" && pass "time report covers delegated stages" || fail "time report: delegated stages"
 
+# --- The middle end's outcome counts (docs/design/OPT.md, section 2.3,
+# *Reporting*): one entry per pass per compiled unit, at the level the
+# unit ran. The schedule is empty until M1, so every level reports none;
+# each pass's PR adds its counts here.
+for lvl in -O0 -O1 -O2 -O3 -Os -Og; do
+  rm -f "$out/time.jsonl"
+  "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
+    "$out/time.jsonl" && pass "time report: outcome counts at $lvl (two units recorded, none scheduled)" || fail "time report: outcome counts at $lvl"
+done
+# A checked separate link of the two objects recompiles both for the image
+# check: each replay is recorded too.
+"$cc" -O1 -c "$fx/a.c" -o "$out/oa.o" && "$cc" -c "$fx/b.c" -o "$out/ob.o" && rm -f "$out/time.jsonl" && \
+  "$cc" "$out/oa.o" "$out/ob.o" -o "$out/tlr" --time-report="$out/time.jsonl" 2>/dev/null && \
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert r["compilations"] == 2 and r["outcomes"] == [] and sum(x.startswith("replay:") for x in n) == 2, r' \
+    "$out/time.jsonl" && pass "time report: replayed units recorded" || fail "time report: replayed units recorded"
+# A replay whose source changed since its object was compiled is refused,
+# and recorded before the refusal.
+cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
+  printf '%s\n' 'int bump2(int x) { return x + 1; }' >> "$out/stale.c" && rm -f "$out/time.jsonl" && \
+  ! "$cc" "$out/oa.o" "$out/ostale.o" -o "$out/tls" --time-report="$out/time.jsonl" 2>"$out/tls.err" && \
+  has -F "recompiles to other assembly than its object's" < "$out/tls.err" && \
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["compilations"] == 2, r' "$out/time.jsonl" \
+  && pass "time report: a stale replay recorded before its refusal" || fail "time report: stale replay: $(tail -1 "$out/tls.err")"
+rm -f "$out/time.jsonl"
+# The stage-by-stage timer runs the compiler's stages: its assembly is
+# `compileUnit`'s, at each level, with the schedule's counts.
+opt_timer="$root/.lake/build/bin/opt-timer"
+if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
+  for lvl in -O0 -O1; do
+    "$opt_timer" --runs=2 $lvl "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
+    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","prepare","place","emit"] and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
+      "$out/opt-timer.jsonl" "${lvl#-}" && pass "opt-timer $lvl: the compiler's stages, timed" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
+  done
+  # It resolves lean-cc's options as lean-cc does (the host's PIE default,
+  # the code-model flags, the unit's tag): its assembly is `lean-cc -S`'s
+  # before the unit note, for a source whose code depends on `__PIE__`.
+  printf '#ifdef __PIE__\nint datum = 2;\n#else\nint datum = 1;\n#endif\nint get(void) { return datum; }\n' > "$out/opt-pie.c"
+  for f in "" -fno-pie -fPIE -fPIC "-O0 -fPIE"; do
+    "$opt_timer" --asm="$out/opt-pie-t.s" -O1 $f "$out/opt-pie.c" > /dev/null 2>"$out/opt-timer.err" && \
+      "$cc" -O1 $f -S "$out/opt-pie.c" -o "$out/opt-pie-d.s" && \
+      python3 -I -c 'import sys; d=open(sys.argv[1]).read(); t=open(sys.argv[2]).read(); k=d.rfind("\n\t.section .note.vcc.unit,"); assert t and k > 0 and d[:k] == t' \
+        "$out/opt-pie-d.s" "$out/opt-pie-t.s" && \
+      pass "opt-timer ${f:-(default)}: lean-cc's assembly" || fail "opt-timer ${f:-(default)}: not lean-cc's assembly $(head -c 300 "$out/opt-timer.err")"
+  done
+  # The last of repeated levels wins, as lean-cc's (the JSON's level).
+  "$opt_timer" -O1 -O0 -fPIE "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
+    python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["level"] == "O0", r' "$out/opt-timer.jsonl" \
+    && pass "opt-timer: the last -O wins" || fail "opt-timer: repeated -O: $(head -c 300 "$out/opt-timer.err")"
+  # It refuses every option it does not take (another mode, a dependency
+  # file, a host side pass, an output, a timer option after a compiler
+  # word), what lean-cc -S refuses before compiling (an unhonoured
+  # setting) and after (a hidden library name), two inputs, its input or
+  # its standard output as --asm (by path or by a hard link), and a full
+  # device for either output: each with exit 1 and the diagnostic named.
+  # The words are passed one by one (`"$@"`), so that no path is split.
+  cp "$fx/b.c" "$out/opt-src.c"; rm -f "$out/opt-hl.s"; ln "$out/opt-src.c" "$out/opt-hl.s"
+  printf '%s\n' "int fwrite_unlocked(void) { return 0; }" > "$out/opt-ul.c"
+  timer_refuses() { local why=$1; shift
+    "$opt_timer" "$@" > /dev/null 2>"$out/opt-timer.err"; local r=$?
+    [ $r -eq 1 ] && has -F -- "$why" < "$out/opt-timer.err" && pass "opt-timer refuses: $*" \
+      || fail "opt-timer: $* (exit $r): $(head -c 300 "$out/opt-timer.err")"; }
+  timer_refuses "not an option opt-timer takes" -fno-plt "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" -E "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" -fsyntax-only "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" -MD -MF "$out/opt.d" "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" -H "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" "-fvcc-frozen-record=$out/x.json" "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" -o "$out/opt-o.s" "$fx/b.c"
+  timer_refuses "--runs=2: not an option opt-timer takes" -O1 --runs=2 "$fx/b.c"
+  timer_refuses "a.c: not an option opt-timer takes" "$fx/a.c" "$fx/b.c"
+  timer_refuses "the verified backend that compiles" -fvisibility=protected "$fx/b.c"
+  timer_refuses "fwrite_unlocked would be hidden" -fvisibility=hidden "$out/opt-ul.c"
+  timer_refuses "is the same file" "--asm=$out/opt-src.c" "$out/opt-src.c"
+  timer_refuses "is the same file" "--asm=$out/opt-hl.s" "$out/opt-src.c"
+  timer_refuses "standard output, where the timings go, is the same file" --asm=/dev/stdout "$fx/b.c"
+  # In lean-cc's order: with the PIE probe needed, the frontend's option
+  # mapping before the backend's refusal; with an explicit code model, a
+  # missing input before the frontend's.
+  timer_refuses "__STDC_NO_THREADS__" -fvisibility=protected -D__STDC_NO_THREADS__=1 "$fx/b.c"
+  timer_refuses "No such file or directory" -fno-pie -D__STDC_NO_THREADS__=1 "$out/opt-missing.c"
+  # The streams as the timer resolves them: standard input and standard
+  # error naming the input or the file.
+  : > "$out/opt-io.txt"
+  "$opt_timer" --asm=/dev/stdin "$fx/b.c" < "$out/opt-io.txt" > "$out/opt-io.txt" 2>"$out/opt-timer.err"; r=$?
+  [ $r -eq 1 ] && has -F "is the same file" < "$out/opt-timer.err" \
+    && pass "opt-timer refuses --asm=/dev/stdin naming its standard output's file" || fail "opt-timer: --asm=/dev/stdin (exit $r)"
+  cp "$fx/b.c" "$out/opt-src2.c"; rm -f "$out/opt-al.c"; ln "$out/opt-src2.c" "$out/opt-al.c"
+  "$opt_timer" --asm=/dev/stderr "$out/opt-src2.c" > /dev/null 2>>"$out/opt-al.c"; r=$?
+  [ $r -eq 1 ] && cmp -s "$fx/b.c" <(head -c "$(wc -c < "$fx/b.c")" "$out/opt-src2.c") \
+    && has -F "is the same file" < "$out/opt-al.c" \
+    && pass "opt-timer refuses --asm=/dev/stderr linked to its input" || fail "opt-timer: --asm=/dev/stderr (exit $r)"
+  : > "$out/opt-so.txt"
+  "$opt_timer" "--asm=$out/opt-so.txt" "$fx/b.c" > "$out/opt-so.txt" 2>"$out/opt-timer.err"; r=$?
+  [ $r -eq 1 ] && has -F "standard output, where the timings go" < "$out/opt-timer.err" \
+    && pass "opt-timer refuses --asm naming the file standard output goes to" || fail "opt-timer: --asm = stdout's file (exit $r)"
+  timer_refuses "no space left on device" --asm=/dev/full "$fx/b.c"
+  "$opt_timer" "$fx/b.c" > /dev/full 2>"$out/opt-timer.err"; r=$?
+  [ $r -eq 1 ] && [ -s "$out/opt-timer.err" ] && pass "opt-timer: standard output on a full device is an error" \
+    || fail "opt-timer: stdout on /dev/full (exit $r)"
+  cmp -s "$fx/b.c" "$out/opt-src.c" && pass "opt-timer leaves its input" || fail "opt-timer overwrote its input"
+  "$opt_timer" -Ox "$fx/b.c" > /dev/null 2>"$out/opt-timer.err"; r=$?
+  [ $r -eq 1 ] && [ -s "$out/opt-timer.err" ] && pass "opt-timer refuses an option lean-cc refuses" || fail "opt-timer: unknown level (exit $r)"
+else
+  fail "lake build opt-timer failed: $(tail -3 "$out/opt-timer-build.log")"
+fi
+
 # --- Driver behaviour.
 "$cc" --version | has "^lean-cc " && pass "driver: --version" || fail "driver: --version"
 [ "$("$cc" -dumpmachine)" == "x86_64-pc-linux-gnu" ] && pass "driver: -dumpmachine" || fail "driver: -dumpmachine"

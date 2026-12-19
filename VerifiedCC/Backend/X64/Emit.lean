@@ -1137,6 +1137,20 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 
+/-- Emission leaves the outcome counts empty: the pipeline attaches them
+(`Backend.report`). -/
+theorem emit_passes {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) : obj.passes = [] := by
+  unfold emit at h
+  simp only at h
+  split at h
+  · split at h
+    · split at h
+      · cases h; rfl
+      · cases h
+    · cases h
+  · cases h
+
 /-- The labels an emitted unit's sections define. -/
 def Obj.labels (o : Obj) : List String :=
   o.sections.flatMap fun s => s.dirs.filterMap fun d => match d.directive with
