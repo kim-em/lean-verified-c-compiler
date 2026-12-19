@@ -484,9 +484,9 @@ well-formed initial memory (`Mem.WF`, implied by `InitRel`) the source
 semantics never gets stuck. Nothing new is trusted: the statement is about
 the same semantics.
 
-**Totality's domain.** (Totality is proved only for a schedule where
-`middleAt_eq` holds, today's empty one: docs/design/OPT.md, section
-2.4, issue #770.) `TotalStatement compile Accepted`
+**Totality's domain.** (Totality is proved for any schedule whose
+passes meet the contract and x86-64's `Opt.X64Keeps`:
+docs/design/OPT.md, section 2.4.) `TotalStatement compile Accepted`
 (`VerifiedCCSpec/Correctness.lean`) says that `compile` succeeds on every
 unit satisfying `Accepted`, under options satisfying `Opts.TagOk`, and
 that the objects of linked such units link (*Totality's link conjunct*,
@@ -747,9 +747,9 @@ correctness proofs read `DefCovered` from `InSlice`. Mutants
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
 for the pinned frontend's judgement (`LeanCFrontend.Check.WellTyped`), and
-`Main.compile_total_wt` proves it (issue #28; as all of totality, only
-for a schedule where `middleAt_eq` holds, docs/design/OPT.md, section
-2.4, issue #770): it follows from
+`Main.compile_total_wt` proves it (issue #28; as all of totality, for
+any schedule whose passes meet the contract and `Opt.X64Keeps`,
+docs/design/OPT.md, section 2.4): it follows from
 `TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
 (`Proof.WellTyped.typed_of`, `scoped_of_wt`, below), which needs
 neither `Bounds` nor `Names`. The one conjunct of `Typed` the judgement
