@@ -146,11 +146,16 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   case). The memory `m` is the one before the return's mask is recorded
   (`Mem.recordRet`): the call of `exit` replaces the `retOut` in the
   trace, so the mask is dropped with it, and the masks stay in step with
-  the trace's returns (`Mem.histView`). -/
+  the trace's returns (`Mem.histView`). The views at the last handoffs
+  (`Mem.handoffViews`, #699) are as after the return and the call: the
+  return replaces the top-level caller's view with the memory's (as
+  `Mem.recordRet` does), and the call of `exit` pushes the memory's view
+  as its own (as `Mem.pushView` does for a call out). -/
   | mainRet {v k a m₀ log r sn sp} {m : Mem} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m.recordRet) →
       (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView →
       CStep L E (.run (.ret v k a [] m₀) log) (some (.extCall "exit" [r] sp))
-        (.run (.wait [exitFrame r a] m) (log ++ [.extCall "exit" [r] sp]))
+        (.run (.wait [exitFrame r a] { m with handoffViews := m.sharedView :: m.sharedView :: m.handoffViews.tail })
+          (log ++ [.extCall "exit" [r] sp]))
   /-- The call of `exit` that returning from `main` is violates the
   precondition of `exit`'s contract: undefined, as the explicit call
   would be (`Step.callPreUB`). -/

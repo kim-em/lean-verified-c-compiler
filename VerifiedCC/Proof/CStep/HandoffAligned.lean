@@ -35,6 +35,7 @@ stack (`waitDepth`), plus one for the top-level caller.
   (`handoffAligned_init`, from `InitMem.handoffViews`: the one view is
   the startup memory's), so every state reachable from startup is
   (`handoffAligned_reachable`);
+* the same for the closed semantics (`cHandoffAligned_reachable`).
 
 So in every reachable state the views are never empty
 (`handoffViews_ne_nil`), and the view a contract receives is the
@@ -361,5 +362,46 @@ theorem lastView_eq_head {m : Mem} {stk : List Frame} (h : m.handoffViews.length
   cases hv : m.handoffViews with
   | nil => exact absurd hv (handoffViews_ne_nil h)
   | cons v vs => exact ⟨vs, rfl⟩
+
+/-! ### The closed semantics -/
+
+theorem hv_argStrs {m m' : Mem} {args bs} (h : ArgStrs m args m' bs) : m'.handoffViews = m.handoffViews := by
+  induction h <;> hv_sat <;> hv_close
+theorem hv_argsMem {m m' : Mem} {args argv} (h : ArgsMem m args m' argv) : m'.handoffViews = m.handoffViews := by
+  cases h <;> hv_sat <;> hv_close
+
+/-- The alignment of a state of the closed semantics: before startup,
+the top-level caller's view only. -/
+def CHandoffAligned : CState → Prop
+  | .start m _ => m.handoffViews.length = 1
+  | .run s _ => HandoffAligned s
+
+theorem cHandoffAligned_step {L : Linked} {E : EnvSpec} {c l c'} (h : CStep L E c l c') (ha : CHandoffAligned c) :
+    CHandoffAligned c' := by
+  cases h with
+  | boot hA _ _ hB =>
+    simp only [CHandoffAligned] at ha ⊢
+    simp [HandoffAligned, hv_bindParams hB, hv_argsMem hA, ha]
+  | bootParamsUB | bootUB => trivial
+  | step hs => exact handoffAligned_step hs ha
+  | mainRet hs _ =>
+    have := handoffAligned_step hs ha
+    simp only [CHandoffAligned, HandoffAligned, exitFrame, waitDepth_pending, waitDepth_nil, hvf_recordRet,
+      List.length_cons, List.length_tail] at this ⊢
+    omega
+  | mainRetUB => trivial
+
+theorem cHandoffAligned_star {L : Linked} {E : EnvSpec} {c c' : CState} {t : List Event}
+    (h : Star (closedLTS L E) c t c') (ha : CHandoffAligned c) : CHandoffAligned c' := by
+  induction h with
+  | refl => exact ha
+  | step hs _ ih => exact ih (cHandoffAligned_step hs ha)
+
+/-- **Every state reachable from startup in the closed semantics is
+aligned.** -/
+theorem cHandoffAligned_reachable {L : Linked} {E : EnvSpec} {c₀ c : CState} {t : List Event}
+    (h₀ : closedInit L c₀) (h : Star (closedLTS L E) c₀ t c) : CHandoffAligned c := by
+  obtain ⟨-, m, args, hm, -, -, rfl⟩ := h₀
+  exact cHandoffAligned_star h (by simp [CHandoffAligned, hm.handoffViews])
 
 end VerifiedCC.Proof.CStep
