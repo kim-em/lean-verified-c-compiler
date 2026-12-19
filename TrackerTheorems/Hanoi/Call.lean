@@ -15,10 +15,11 @@ moves modulo `2 ^ 64`, `check` folded over them; a placement agreeing
 with the caller's. `BodySpec n` says every execution of the body, for a
 call in any memory meeting `Pre`, with pegs below 3 and readable cells
 of `moves` and `check` holding values below `2 ^ 64`, returns leaving
-that. A call statement of `hanoi` with pure arguments
+that (`body_spec` proves it for `n < 2 ^ 31`, an `int` argument). A
+call statement of `hanoi` with pure arguments
 (`exec_hanoiCall`), whose values are `int`s, runs, given `BodySpec` for
-its first argument and those cells, to the caller's next statement in
-such a memory.
+its first argument and those cells, to the caller's continuation after
+the call (`.stmt .null K`) in such a memory.
 -/
 
 namespace TrackerTheorems.Hanoi
@@ -63,8 +64,8 @@ theorem args_range {n s d v : Nat} (hn : n < 2 ^ 31) (hs : s < 3) (hd : d < 3) (
 /-- **A call statement of `hanoi`** with pure arguments `es` of the
 values `n, s, d, v` (`int`s), in a memory meeting `Pre` whose cells of
 `moves` and `check` are readable: given `BodySpec n`, every execution
-goes on to the caller's next statement, in a memory the call `Ends`
-in. -/
+goes on to the caller's continuation after the call (`.stmt .null K`),
+in a memory the call `Ends` in. -/
 theorem exec_hanoiCall (hL : Link L u bh bm bk N) [E.PreTrue] {Q : State → Prop} {n s d v A C : Nat}
     (ih : BodySpec L E log u bh bm bk N n) (hn : n < 2 ^ 31) (hs : s < 3) (hd : d < 3) (hv : v < 3)
     (hA : A < 2 ^ 64) (hC : C < 2 ^ 64) {a : Act} (ha : a.unit = u) {m : Mem} {pl : BlockId → Nat} {Y : Nat}

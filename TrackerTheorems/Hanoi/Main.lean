@@ -130,7 +130,8 @@ variable {L : Linked} {E : EnvSpec} {u bh bm bk bp bc N : Nat} {P : List Event �
 
 /-- **`print_ull(s);`** of a static `s` holding `v`: the calls of
 `putchar` for `v` in decimal, then, once each has returned as the
-contract allows, the next statement (`hk`); a state waiting in one of
+contract allows, the caller's continuation after the call (`.stmt .null
+K`, `hk`); a state waiting in one of
 the calls is allowed (`W`), from which the environment may idle or
 break its contract. -/
 theorem reach_print (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {s : String}
@@ -159,7 +160,8 @@ theorem reach_print (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : �
     (hk evs m₂ hw hk₂ hok₂ hext₂)
 
 /-- **`putchar(c);`**: the call, then, once it has returned as the
-contract allows, the next statement (`hk`); the state waiting in it is
+contract allows, the caller's continuation after the call (`.stmt .null
+K`, `hk`); the state waiting in it is
 allowed (`W`), from which the environment may idle or break its
 contract. -/
 theorem reach_putc (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {ch : Char} {x : Int}

@@ -16,13 +16,15 @@ contract, call `main` in (with no arguments: `main` is the only
 definition with none, `funDefIn_main`), or, once `main` has returned,
 respond with `.exit` carrying `main`'s value (the modeled response, not
 a promise that the process ended). The environment's operations before
-the call keep the function blocks and the statics, private and zero
-(`fnBlock_after`, `static_after`). So every execution from the start
+the call, which read no modeled memory (`Libc.NoReads`), keep the
+function blocks and the statics, private and zero (`fnBlock_after`,
+`static_after`). So every execution from the start
 calls `main` (`main_spec`, which makes the calls of `hanoi` and of
 `putchar` for `output`, each answered as the contract allows), returns 0
 to the environment, and ends with the `.exit 0` response (`reach_init`,
 a derivation of `Run.Reach`), unless the environment breaks its
-contract, stops while in control, or idles in a call of `putchar`; the
+contract, stops at the top level (before the call in, or at the
+return), or idles in a call of `putchar`; the
 behaviours are then classified by the states the derivation passes
 (`outcome_of_reach`): that is `c_run`.
 -/
@@ -225,7 +227,9 @@ makes the calls of `putchar` for `output` and returns 0, and the trace
 ends with the `.exit 0` response (module documentation), unless the environment stops
 it first as `Outcome` allows: before the call in, at the return (the
 behaviour then ends there, with no `exit`: the end of a modeled
-behaviour, not of the process), in a breach, or idling in a call. -/
+behaviour, not of the process), in a breach, or idling in a call. The
+startup memory's recorded comparisons are `cs`, which name only the
+symbols' blocks (`PtrBelow 6`) and leave a placement (`hpl`). -/
 theorem reach_init {m : Mem} (hm : InitMem (linked o) m) {cs : List PlaceCon}
     (hcs : ∀ c ∈ cs, PtrBelow 6 c.p ∧ PtrBelow 6 c.q) (hpl : ∃ pl, Consistent { m with constraints := cs } pl) :
     Reach (openLTS (linked o) (env A)) (fun c => RunPrefix output c.2) WaitS Done

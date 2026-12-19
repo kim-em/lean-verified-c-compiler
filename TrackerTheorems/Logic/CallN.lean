@@ -341,8 +341,9 @@ theorem CallN.progress {k : RExpr} (h : CallN X m r t lv pT lf es fty gen ty cat
       · exact .inr ⟨kas, hav, rfl⟩
 end
 
-/-- **Up to the call**: from the call's state in any form (`CallN`),
-whose arguments have the pure integer values `vs` (`pureVals`), every
+/-- **Up to the call**: from the call's state in any form (`CallN`), in
+a continuation not in an `asm` (`NotAsm`), its designator resolving to
+`bf`, whose arguments have the pure integer values `vs` (`pureVals`), every
 execution reaches the call ready to be made, its arguments' values
 `vs`, the memory unchanged. -/
 theorem exec_callN {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {m : Mem} {r : VarRef}
@@ -423,8 +424,10 @@ theorem readyN_reads (hav : ArgVals kas vs) : Reads (readyN r t lv pT lf es fty 
 theorem readyN_rmwOpen (hav : ArgVals kas vs) : (readyN r t lv pT lf es fty gen ty bf kas).rmwOpen = false := by
   simp [RExpr.rmwOpen, heldRead_call, rmwOpenList, hav.rmwOpen]
 
-/-- **The steps of a call ready to be made**, given a call step from it
-(`hcs`), are its call steps. -/
+/-- **The steps of a call ready to be made** are its call steps, given
+that every precondition holds (`E.PreTrue`, so no `Step.callPreUB`), a
+continuation not in an `asm` (`NotAsm`), values for the arguments
+(`ArgVals`) and a call step from it (`hcs`, so no `Step.callUB`). -/
 theorem step_readyN [E.PreTrue] (hc : NotAsm c) (hav : ArgVals kas vs)
     (hcs : ∃ l s, CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m l s)
     {l : Option Event} {s : State} (hs : Step L E log (.expr (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m) l s) :

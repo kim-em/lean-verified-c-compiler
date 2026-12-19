@@ -9,7 +9,9 @@ import TrackerTheorems.Logic.Call
 
 `BindParams` binds a function's parameters one at a time, each to a
 fresh block holding its argument converted to the parameter's type
-(`BindParams.cons`). For an integer parameter `bindParams_cons_int`
+(`BindParams.cons`). For an integer parameter whose block is a
+writable, non-volatile cell (`CellAt`: not `const`, not `volatile`)
+`bindParams_cons_int`
 gives the first binding exactly and the rest of the binding from there,
 and `bindParams_cons_int_exists` builds one; by induction on the list,
 `BindParams` of `n` integer parameters is `n` such steps (`bindParams_one`
@@ -24,8 +26,9 @@ section
 variable {L : Linked} {a : Act} {m : Mem} {p : Param} {ps : List Param} {v x : Int} {vs : List Val} {a' : Act}
   {m' : Mem} {bs : List BlockId} {sz n : Nat} {sg : Bool} {al : Nat}
 
-/-- **The first of several integer parameters**: a fresh block holding
-the argument converted to the parameter's type, then the rest. -/
+/-- **The first of several integer parameters**, its block a writable,
+non-volatile cell: a fresh block holding the argument converted to the
+parameter's type, then the rest. -/
 theorem bindParams_cons_int (h : BindParams L a m (p :: ps) (.int v :: vs) a' m' bs)
     (hsz : sizeOf L.target p.var.type.ty = some sz) (hacc : accessOf L.target p.var.type = some (.int n sg, al))
     (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
@@ -42,7 +45,8 @@ theorem bindParams_cons_int (h : BindParams L a m (p :: ps) (.int v :: vs) a' m'
   | consFlt => cases ‹FltConv _ _ _ _›
 
 /-- The binding of `bindParams_cons_int` exists, given a placement of
-the first block and a binding of the rest. -/
+the first block, a writable, non-volatile cell, and a binding of the
+rest. -/
 theorem bindParams_cons_int_exists (hsz : sizeOf L.target p.var.type.ty = some sz)
     (hacc : accessOf L.target p.var.type = some (.int n sg, al))
     (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)

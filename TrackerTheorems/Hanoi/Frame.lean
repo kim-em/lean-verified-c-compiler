@@ -123,7 +123,7 @@ theorem hEntry_cellVal_lt {m : Mem} {b : BlockId} (hb : b < m.next) (x₀ x₁ x
     (al : Nat) : cellVal (hEntry m x₀ x₁ x₂ x₃) b n s al = cellVal m b n s al := by
   simp only [cellVal, hEntry_blocks_lt hb]
 
-/-- The entry memory is `m` with four fresh blocks. -/
+/-- The entry memory is `m` with four blocks pushed at `m.next` on (`Pushed`; that they are fresh is the caller's invariant, `Pre.fresh`). -/
 theorem hEntry_pushed (m : Mem) (x₀ x₁ x₂ x₃ : Int) : Pushed m (hEntry m x₀ x₁ x₂ x₃) 4 :=
   ((((Pushed.refl m).push 4 4 [] (.object true) 4 x₀).push 4 4 [] (.object true) 4 x₁).push 4 4 [] (.object true) 4
     x₂).push 4 4 [] (.object true) 4 x₃

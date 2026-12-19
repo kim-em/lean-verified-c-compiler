@@ -69,7 +69,7 @@ abbrev hanoiFty : FunType := .mk tVoid [tInt, tInt, tInt, tInt] false true
 abbrev lvS (s : String) (l₁ l₂ : SrcPos) : Expr :=
   .mk (.conv .lvalue (.mk (.var (.global s none)) tULL .lvalue l₁) false false) tULL .rvalue l₂
 
-/-- An `int` constant. -/
+/-- An `int`-typed constant node (the program's are representable `int`s). -/
 abbrev cI (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tInt .rvalue l
 
 /-- The arguments of the call `hanoi(27, 0, 2, 1)`. -/

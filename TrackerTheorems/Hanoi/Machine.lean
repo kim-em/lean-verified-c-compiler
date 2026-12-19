@@ -12,8 +12,9 @@ import Main.PinConsistent
 machine code, `machine_run`, and the first number of `output` (`output_first`).
 `machine_run` is from `Main.compile_safe` and the C theorem's proof
 (`reach_init`, not `c_run` itself: the image's start
-has placement facts recorded that `C.openInit`'s does not). `compile_safe` asks that the unit links
-(`linked_wf`) and that the source is safe from every initial state
+has placement facts recorded that `C.openInit`'s does not). Besides the object link (`LinkedFrom`) and the loaded state
+(`Open.LinkLoaded`), its premises, `compile_safe` asks that the source
+link is well formed (`C.Linked.WF`, `linked_wf`) and that the source is safe from every initial state
 matching the loaded image (`Main.ImageStart`). Those states start from a
 startup memory with the image's placement of its symbols' blocks recorded
 (`Main.pin`): placement facts that name only those blocks

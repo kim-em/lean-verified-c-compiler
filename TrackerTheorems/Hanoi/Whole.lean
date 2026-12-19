@@ -17,7 +17,7 @@ assume (`Link`, `PLink`), computed: its symbols are `moves` and `check`
 literals, and `main` is its only definition with no parameters, the only
 one the environment can call in with none (`funDefIn_main`). The unit
 links (`linked_wf`), its startup is defined (`startupOK`: the statics
-have no initialisers), and the image's placement facts name only the
+have no explicit initialisers, so start at zero), and the image's placement facts name only the
 symbols' blocks (`pins_below`).
 -/
 
@@ -197,7 +197,7 @@ theorem objDecls_cases {s : Sym} (hs : s ∈ (linked o).syms) {d : Nat × Global
   · rw [objDecls_pu] at hd; cases hd
   · rw [objDecls_main] at hd; cases hd
 
-/-- The startup is defined: the statics have no initialisers. -/
+/-- The startup is defined: the statics have no explicit initialisers (they start at zero). -/
 theorem startupOK (m : Mem) : StartupOK (linked o) m := by
   refine ⟨fun s hs d hd i hi => ?_, fun s hs d hd i hi => ?_⟩ <;>
   · obtain ⟨name, hn, -, rfl, -⟩ := objDefs_cases o hs hd

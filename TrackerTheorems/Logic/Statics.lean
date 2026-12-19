@@ -17,8 +17,9 @@ memory with those stores made. Stores into one cell overwrite each other
 (`storeMem_comm`), also with an allocation (`storeMem_alloc`).
 
 `Pushed m m' k`: `m'` is `m` with the block counter and clock advanced
-by `k`, its blocks below `m.next` unchanged, and live, private blocks at
-`m.next` to `m.next + k - 1` (their contents unconstrained), as the
+by `k`, its blocks below `m.next` unchanged, and blocks at `m.next` to
+`m.next + k - 1` that are private and have not died (their contents and
+`alive` flags unconstrained; blocks from `m'.next` on unconstrained), as the
 binding of `k` parameters makes it (`Pushed.push`, which allocates and
 initialises each). A call whose body keeps `m'`
 (`Keeps m' m₂`) keeps `m` once its `k` blocks die (`Keeps.callN`;

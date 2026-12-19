@@ -16,7 +16,8 @@ calls of `putchar` for the decimal digits of `v` (each answered as the
 contract allows, `Common.Writes`), and returns, or the environment, in
 control during a call of `putchar`, idles there for ever or breaks its
 contract; on a return,
-the caller's memory kept (`pu_spec`). It is stated in the open
+the caller's memory kept but for the definitions the first external call
+binds (`KeepsE`: `Keeps` but `extDefs`, `pu_spec`). It is stated in the open
 semantics (`Reach`), since the body calls the environment: the
 environment, in control during each call of `putchar`, may also idle
 there, or break its contract.
@@ -89,8 +90,9 @@ end
 
 /-- What the proof of `print_ull` assumes of the link and the
 environment: unit `u` defines `print_ull`, whose block is `bp`, and
-declares `putchar`, the environment's, whose block is `bc`, with its
-contract; and some definition of `putchar` agrees with the calls. -/
+`putchar` resolves to `bc`, with its contract; and some definition of
+`putchar` agrees with the calls. That `bc` is the environment's live
+block is `PBlocks`'s. -/
 structure PLink (L : Linked) (E : EnvSpec) (u bp bc : Nat) : Prop where
   target : L.target = Target.x86_64_linux
   defn : L.funDefIn u "print_ull" = some (puDecl, puBody)
@@ -222,7 +224,8 @@ decimal** (module documentation): from its entry for a call in `m`, with
 the traces of those calls in progress allowed (`P`), and every state
 waiting in a call of `putchar` allowed (`W`), a derivation of `Reach`
 from its entry to the return, the calls made (`Writes (digits v)`, each
-having returned as the contract allows) and `m` kept, from which the
+having returned as the contract allows) and `m` kept but for the
+definitions an external call binds (`KeepsE`), from which the
 continuation `hk` goes on; the states waiting in a call (where the
 environment may idle, or break its contract) are its allowed waits. -/
 theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State × List Event → Prop}
