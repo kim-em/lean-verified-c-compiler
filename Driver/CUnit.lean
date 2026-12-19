@@ -565,8 +565,11 @@ def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.O
   Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
 
 /-- The prototypes of the foreign functions the C units `srcs` call
-(`ImageCheck.protosOf`), for the arity check (`ImageCheck.arityProblems`).
-C3: kept until PR C3 removes the arity-dependent checks. -/
+(`ImageCheck.protosOf`), for the prototype comparison
+(`ImageCheck.arityProblems`). PR C3 removes the link model's arity gates
+(`LinkError.arity`, `noArity`), not this comparison or its inputs: after
+C3 `--foreign=get:1` against the units' `int get(void);` is still
+refused. -/
 def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List Target.ImageCheck.ForeignFn :=
   Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
 
@@ -603,8 +606,10 @@ included, and of SSE-class ones, `float` and `double`, and its result's
 class; of a variadic one, its fixed parameters' (those the prototype specifies)). The compiler refuses
 floating signatures until PR S2b2 (#692), so for the units the driver
 compiles today every contract derived here is INTEGER-only (an AST given
-directly may give others). C3: kept until PR C3 removes the
-arity-dependent checks. -/
+directly may give others). The contracts stay after PR C3, which
+removes the link model's arity gates (`LinkError.arity`, `noArity`) but
+not the prototype comparison that reads them (`ImageCheck.arityProblems`)
+or the contract rule. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
   (Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).eraseDups
 

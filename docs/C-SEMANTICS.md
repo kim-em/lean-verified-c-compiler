@@ -220,7 +220,14 @@ The intake also rejects a function declared with internal linkage
 (`static`), never defined in its unit and used by it (`C.usedSyms`;
 `slice.static`, `Slice.checkStaticDecl`). C17 6.9p3 makes a used one a
 constraint violation; the back end's symbol placement has no case for an
-internal symbol without a definition. An unused one (`static int
+internal symbol without a definition. "Used" here is the elaborated
+unit's retained reference (`C.usedSyms`), not C17's source use: C17
+6.9p3 counts every use in an expression except as part of the operand of
+`sizeof` or `_Alignof` whose result is an integer constant, while the
+elaborated unit has lost the references that constant folding dropped,
+so `static int f(void); int x = 1 ? 0 : f();` uses `f` in C17 but has
+no retained reference, and the intake accepts it (docs/TRUST.md, the
+units' own linking conditions). An unused one (`static int
 unused(void);`) is accepted (PR 21's third review): the lowering keeps a
 body-less declaration only when `C.usedSyms` has it (`Lower.unit`), so it
 takes no part in the program (`tests/intake/accept/static-unused.c`). The check runs on the unit the intake keeps, after an
@@ -2312,9 +2319,13 @@ so a packed bit-field member of an unpacked structure is accepted,
 (of objects, and of members: `Member.align` must be the member type's
 alignment), alignment specifiers and `aligned` attributes on members
 even of the type's own alignment (C17 6.2.7p1 compares the specifiers
-across units, which the frontend does not keep: the driver's source path refuses them
-on the syntax tree (a frozen AST keeps only their effect), `Driver.alignedMemberAt`, in system headers too,
-but for GCC's `max_align_t`)
+across units. The elaborated AST records them: a member's resulting
+alignment is `Member.align`, and apart from it `Member.alignas` (its
+`_Alignas` specifiers) and `Member.gnuAligned` (its `aligned`
+attributes). No check compares them across units yet, so the driver's
+source path refuses them on the syntax tree, `Driver.alignedMemberAt`,
+in system headers too, but for GCC's `max_align_t`; the intake's own
+check reads only `Member.align`)
 and alignments above 16, `const` and `volatile` members
 (and arrays of such elements; a structure with a `volatile` member is
 outside the slice whatever its objects' initialisers store), members of
@@ -5731,11 +5742,15 @@ the intake and the semantics. Strict C17 rejects it at file scope
   kim-em/lean-c-frontend#166), and the writes follow them (*Known
   imprecisions*). A GNU range designator whose value has no side
   effects is a store per element, each with the same value expression
-  (`frontend_lit_range_shared`). GCC evaluates the value once, so the
-  value evaluated for one of them is held for all (`litHold`;
-  `lit_range_once`): a sibling initialiser with a side effect cannot
+  (`frontend_lit_range_shared`). The model evaluates the value once and
+  holds it for all of them (`litHold`; `lit_range_once`), its sharing
+  rule: a sibling initialiser with a side effect cannot
   fall between two reads (`(int[3]){[0 ... 1] = i, [2] = ++i}` has
-  `p[0] == p[1]`). Two expressions written separately differ in their
+  `p[0] == p[1]`). This is the model's rule, not a description of GCC's
+  code: GCC's documentation promises only that a range value's side
+  effects happen once, and GCC can compute a value with none again for
+  each element (GCC 11.5 at `-O0 -fPIE` computes `&x` four times for
+  `(int *[4]){[0 ... 3] = &x}`). Two expressions written separately differ in their
   source positions (`Expr.loc`: its byte offset in the preprocessed
   text tells apart two expansions of one macro), so only a range's
   stores share a value. The shared expression is compared as a term
@@ -6688,8 +6703,14 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   character read of an indeterminate (`.undef`) byte of an object that
   is not `register`-like writes back the byte it picks (`Mem.LoadChar.pick`,
   *Bytes and the uninitialised-read rule*). The block's
-  address is revealed (`Mem.Reveal`: it is in the trace), but the block
-  is not exposed or shared: the event lets no one else reach the object.
+  address is revealed (`Mem.Reveal`: it is in the trace), but the event
+  does not expose or share the block: it lets no one else reach the
+  object. The decoding can expose, as for any load, before the event's
+  reveal: a non-pointer read of bytes holding a live pointer fragment
+  exposes that pointer's block (`ExposeFrags.fragLive`, *Bytes and the
+  uninitialised-read rule*), so a volatile character read of a byte of
+  an object that holds a pointer to itself exposes the object's own
+  block.
   The event's value is the value read as an ABI value (`VolAbi`): an
   integer's bits as `ToAbi` has them; a floating value's bit pattern; a
   pointer's address, revealed but
@@ -9152,8 +9173,15 @@ review). A foreign function that hands the units the address of storage
 of its own that the units do not declare (GCC's `int *get(void) {
 static int x = 7; return &x; }`) exposes an object the source has no
 block for: the startup memory has only the symbols' blocks
-(`Main.ImageMem`), and the private static is no symbol of the link
-model (a local symbol), so not in the image's area either. The contract
+(`Main.ImageMem`), and the private static is, in the case this
+paragraph describes, no symbol of the link model, so not in the image's
+area either. That depends on the ELF reader: in a shared object or a
+dynamically linked executable it can keep a local function or object
+of nonzero size in an allocated section as a localised definition
+(`Elf.File.localCandidate`, `Elf.File.rawSymbols`), and where it keeps `x`'s local `STT_OBJECT`
+(GCC's `x.0`, of size 4) that extent is in the loaded image's footprint,
+so the announcement below is a bad operation (`EnvBadOps.allocBad`;
+restriction 8 (d)). The contract
 describes it as an *announcement*: the response that first hands out
 the address allocates the object (`EnvOp.alloc a n`) and writes its
 current bytes (`EnvOp.write`), in its operations. `Step.extRet` applies
@@ -9162,7 +9190,10 @@ after them), so the returned address designates the new block, shared,
 exposed and writable, holding the bytes written, and `*get()` is
 defined. At the target the same operations are listed operations of the
 environment over the mapped, writable bytes of `x`, which they leave as
-they were (`Open.Ops`), recording the allocation: the real execution,
+they were (`Open.Ops`), recording the allocation (`announce_target`
+shows this of the operations alone, for loaded bytes outside the
+read-only data; it does not establish that `x` lies outside the
+footprint): the real execution,
 read with these operations in its trace, is a target behaviour. A
 contract for `get` should require the announcement in its first return
 and none in later ones (the object is live, and a second allocation over
@@ -13740,9 +13771,14 @@ profile refusal):
     pointer from the stored address, with its provenance from the
     candidates, `Mem.IntToPtr`, so a null test of the
     loaded `p` can succeed while a later use that needs the lost
-    provenance, as `*p`, is undefined in the source), restriction 8 (storage an
-    announcement cannot describe), and restriction 15's pointer to a
-    private object named only in a template;
+    provenance, as `*p`, is undefined in the source), restriction 8's
+    storage that is never announced (a pointer to it is rebuilt from the
+    candidates, and (a) and (c), read-only data and the provenance of
+    announced bytes), and restriction 15's pointer to a
+    private object named only in a template; restriction 8 also has a
+    contract-violation case: an announcement the allocation's guards
+    refuse (in the image's area, (b) and (d): `EnvBadOps.allocBad`) is
+    a bad operation, which ends the guarantee at its event (`envBad`);
   - operations the target model lacks: restriction 16's thread start
     and main-thread exit are not in `Open.Ops`, so the `envBad`
     exception does not cover the real execution, and the theorems say
@@ -15240,9 +15276,12 @@ refusal.
   reaches flagged operations without it. The intake refuses every
   flagged operation (`slice.fenv`), so no compiled program meets it; a
   model of the floating-point environment (docs/PROFILE.md) lifts it. *Less defined than C17 (7.6.1): kept out by* `slice.fenv` for a flagged operation (tests/lean/IntakeTests.lean, the source guard `#pragma STDC FENV_ACCESS ON` with `x > 1.0`; `fenv_rejected` checks a hand-built flagged node) and, with floats, for the file-scope pragma itself, in any state (`fenvPragmas`; the `!x` guards, since the frontend does not flag an implicit truth test); a floating builtin such as `__builtin_sqrt` in its scope is refused by the builtin's own gate (`slice.expr`, which `Slice.checkExpr` returns before checking the builtin's type or operand; a `double` declaration or enclosing expression can add its own `slice.type` outside the floats slice), not by `slice.fenv`.
-* The decidable slice predicate of the theorems (`InSlice`) lives with
-  the compiler; the semantics does not depend on it. It holds of the
-  unit the intake returns (`Slice.intake`): the elaborated unit without
+* The decidable slice predicate of the theorems (`InSlice`) is defined
+  in the trusted specification beside the intake
+  (`VerifiedCCSpec.Frontend.Slice`); the semantics does not depend on
+  it. It holds of the unit the intake returns (`Slice.intake`) when the
+  intake's rejection array is empty: a pruned unit with rejections, which
+  the driver refuses, need not satisfy it. That unit is the elaborated unit without
   the definitions of system headers with internal linkage that nothing
   else in the unit refers to and that have no symbol attribute (a `used`
   one, which GCC emits all the same, or one in a `section`, which may be
@@ -15253,15 +15292,19 @@ refusal.
 * **GNU range designators whose value has no side effects**
   (`[lo ... hi] = x`): a store per element, each with the same value
   expression. A compound literal evaluates it once and holds the value
-  for each element (`Red.litHold`), as GCC does. A declared object's
+  for each element (`Red.litHold`), the model's sharing rule (GCC's
+  documentation promises only that the value's side effects happen
+  once, and GCC can compute a value with none again for each element:
+  GCC 11.5 at `-O0 -fPIE` computes `&x` four times for
+  `(int *[4]){[0 ... 3] = &x}`). A declared object's
   stores each evaluate it again: the writes are made in step order, and
   the evaluations in any order 6.7.9p23 allows for the expanded list
   (`Step.initStore`, `Step.initEarly`; for values with no implicit
   conversion, `convAtWrite`), so another value of the list
   (`struct P a[2] = {[0 ... 1].x = i, [0].y = ++i};`, whose steps store
   `a[0].x` and `a[1].x` before `a[0].y`) can be evaluated between the
-  two reads, a result GCC's single evaluation excludes, which can lead to
-  undefined behaviour the program does not have under GCC (`1 / (a[0].x
+  two reads, a result a single evaluation excludes, which can lead to
+  undefined behaviour a single evaluation does not have (`1 / (a[0].x
   == a[1].x)`). The intake refuses such a declaration (`slice.range`,
   `Slice.checkReplicated`): two stores of one initialiser whose values
   have the same byte offset in the preprocessed text (the frontend's
@@ -15277,8 +15320,9 @@ refusal.
   change (the value evaluated once and held for the range's stores, as
   for a compound literal). *Less defined than GNU C (C17 6.7.9p23 makes
   the initializer expressions' evaluations indeterminately sequenced,
-  and 6.7.9p19 orders the initialisation in list order; the
-  evaluate-once rule of `[lo ... hi]` is GNU's range designators'): kept out by* `slice.range` (tests/intake/reject/range-seed.c, a witness the current steps still tell apart: `int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `int *p = &z` initially and `seed(q)` setting `p = q` and `*q = 1`, where the first range store changes what the second evaluation reads (`a[2] == 3`), and a single evaluation gives `a[2] == 2` (seed first, GCC 11.5's order) or 1, in either order C17 6.7.9p23 allows; range-read.c and range-read-member.c, refusal tests of the replicated reads with no temporary, whose example `++i` can be evaluated between the reads (`Step.initEarly`); range.c, the generated range temporary).
+  and 6.7.9p19 orders the initialisation in list order; GNU's range
+  designators promise that the side effects of a `[lo ... hi]` value
+  happen once): kept out by* `slice.range` (tests/intake/reject/range-seed.c, a witness the current steps still tell apart: `int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `int *p = &z` initially and `seed(q)` setting `p = q` and `*q = 1`, where the first range store changes what the second evaluation reads (`a[2] == 3`), and a single evaluation gives `a[2] == 2` (seed first, GCC 11.5's order) or 1, in either order C17 6.7.9p23 allows; range-read.c and range-read-member.c, refusal tests of the replicated reads with no temporary, whose example `++i` can be evaluated between the reads (`Step.initEarly`); range.c, the generated range temporary).
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
@@ -15651,8 +15695,13 @@ refusal.
   the operation defined. Milestone 10 will replace the negative rule with
   positive undefined cases, one per access and kind, each labelled like
   `AtomicAcc` with no default (concurrency design, R12).
-* No proofs about the semantics yet (progress, the interpreter soundness
-  and adequacy results of PLAN.md).
+* Progress is proved for the compiler's slice: no linked units of the
+  slice get stuck from the statements' startup memory
+  (`C.progress`, VerifiedCC/Proof/Progress/Main.lean), which gives
+  `Main.progressUnits` and, through it, `Main.compile_no_stuck`. The
+  interpreter soundness and adequacy results of PLAN.md, relating the
+  frontend's reference interpreter to this semantics, are not proved
+  yet.
 
 ## Validation
 

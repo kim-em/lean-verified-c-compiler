@@ -119,14 +119,17 @@ environment may (`Scribble`):
   also the bound that `C.Mem.Bounded` puts on a placement,
   `C.Mem.addrBound`; not every C placement is bounded), outside the code, the guard and the stack, outside the bytes
   the units' objects may occupy (`Image.visible`: our units' pieces, and
-  the extent of every object symbol the units declare), and outside every
+  the extent of every object symbol the units declare and some unit
+  uses), and outside every
   live recorded allocation. This is the C library's own state (its static
-  data, its heap's bookkeeping, its other mappings) and every foreign
-  object no unit declares (a GCC unit's `count`, which its `next()`
+  data, its heap's bookkeeping, its other mappings) and the bytes, outside
+  those ranges, of every foreign object that no unit declares and uses (a
+  GCC unit's `count`, which its `next()`
   increments: an unlisted change, PR 21's sixth review), which no C
   object of the source semantics occupies, so the C semantics never sees
   it. The ranges reserved against the environment's allocations
-  (`footprint`) are wider: every object symbol's extent.
+  (`footprint`) are wider: the extent of every object symbol the linked
+  symbol table keeps (none for a symbol of size 0).
 
 `Image.visible`, from the interface's objects, is the one input from the
 source to the open steps (`Step`), and it is not about the ABI: it is the
@@ -296,12 +299,17 @@ image `L.toImage st`; our code is our `.text` pieces, the foreign code
 the foreign `.text` pieces; the units' objects may lie in our units'
 pieces and in the extent of every object symbol of the symbol table that
 the interface declares (its address and `.size`: a foreign object our
-units declare without defining it, `F.objs`, `F.objAligns`). A foreign
-object no unit declares (a GCC unit's own `static int count;`, or a
-global only foreign code names) is not among them: its bytes are private
-to the environment (`Private`), so the environment may change them
-unlisted (PR 21's sixth review). It is still part of the loaded image's
-footprint (`footprint`), which the environment never allocates over. -/
+units declare without defining it and some unit uses, `F.objs`,
+`F.objAligns`). A foreign object that no unit declares and uses (a GCC
+unit's own `static int count;`, a global only foreign code names, or one
+our units declare but never use) is not among them: its bytes are
+private to the environment (`Private`) where they are also outside our
+pieces, the other visible extents, the code, the guard, the stack and
+every live recorded allocation, so the environment may change them
+unlisted (PR 21's sixth review). Its symbol's extent is still part of
+the loaded image's footprint (`footprint`), which the environment never
+allocates over, when the linked symbol table keeps the symbol with a
+nonzero size. -/
 def image (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : Image where
   base := L.toImage st
   ourText := ourTextOf L
@@ -724,19 +732,28 @@ its size is the symbol table's. The check asks:
   missing-address strengthening makes the driver accept no fewer images.
   (The image check's object-kind rule is a refusal of its own: a
   contract does not make a foreign `STT_OBJECT` a function.)
-* (d) every object of `F.objAligns` (a declaration without a size, of an
-  object `F.objs` lists from its other declarations, with alignment
-  `al`) has an address that is a multiple of `al > 0`.
+* (d) every entry of `F.objAligns` (a declaration without a size, an
+  array of unknown length or an object of a structure type incomplete in
+  its unit, of a symbol no unit defines and some unit uses; the
+  declaration itself used or not, and whether or not `F.objs` lists the
+  symbol from another declaration; with alignment `al`) has an address
+  that is a multiple of `al > 0`.
 * (e) every label our pieces mention has an address (`ourMentionsOf`),
   as a link resolving every reference of the sections it keeps gives.
 
-An image failing it is rejected, which is sound: a foreign definition
-incompatible with the units' declarations (of the other kind, smaller,
-less aligned, or overlapping another declared object) makes the program
-undefined (C17 6.2.7p2: all declarations of an object or function shall
-have compatible types; 6.7.5p7: declarations of an object in different
-units with different alignment specifiers). Decidable, so a link check
-can establish it. -/
+An image failing it is rejected, which is sound, since the theorems
+assume it. The check is the loader model's restriction, on symbol kinds,
+sizes and addresses rather than C types, so a failure is not by itself
+undefined C. Some failures are (a definition of the other kind, or
+incompatible with a declaration, C17 6.2.7p2: all declarations of an
+object or function shall have compatible types; declarations of an
+object in different units with different alignment specifiers, C17
+6.7.5p8), but the section rules, an object in a foreign piece that is
+not `.text`, (a), and a function's label in a foreign `.text` piece,
+(c), are the model's alone (C17 prescribes no ELF section), and a
+misaligned address does not show which alignment specifiers the
+definition was written with. Decidable, so a link check can establish
+it. -/
 def declsFit (L : Link.Linked) (F : Iface) : Bool :=
   (F.objs.all fun (l, n, al) => decide (0 < al) &&
     match addrNat L l with
@@ -848,16 +865,22 @@ units' stack, which the environment may not allocate over while the
 units run on it), the `.text` hull (`Image.codeLo`,
 `codeHi`: our functions and the foreign functions our units call), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
-of every object of the symbol table (`objRanges`: a foreign object our
-units declare lies there, `objsFit`, and so does every foreign object no
-unit declares, which is not in `Image.visible`, so the environment may
-change it unlisted, but not allocate over it). The statements take an environment
+of every object symbol the symbol table keeps (`objRanges`, the
+symbol's address and size: a foreign object our units declare and use
+lies there, `objsFit`, and so does a foreign object no unit declares and
+uses whose symbol the link keeps, which is not in `Image.visible`, so the
+environment may change it unlisted, but not allocate over it; a symbol
+of size 0 reserves no byte, and an object with no symbol in the linked
+table none). The statements take an environment
 that never allocates here (`C.EnvSpec.imageArea` covers the footprint,
 docs/C-SEMANTICS.md, *The environment*). So a foreign function cannot
-announce such an undeclared global (`EnvOp.alloc`) when it returns its
-address: the pointer has no provenance in the source, and the guarantee
-ends there (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
-8 (d)). -/
+announce a span meeting such a global's reserved extent
+(`EnvOp.alloc`) when it returns its address. Where no unit declares and
+uses the global, the source has no block for it (and none from an
+announcement), and the returned pointer, rebuilt from
+the candidate blocks (`C.OfAbi.ptr`), can lose the original's
+provenance; the guarantee ends where a use needs it (PR 21's seventh
+review; docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
   (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
     InRanges (ourRanges L ++ objRanges L fun _ => true) x

@@ -381,7 +381,8 @@ Steps:
   operand addressing the stack slot it names (`StackAddr`): the address
   Kraken accesses for it, at the instruction's address size, is
   `rsp + disp` at the 64-bit address size (the address of the operand
-  without its index, untruncated). For `btc [m], r` Kraken accesses the
+  without its index, untruncated). For a bit test with a register bit
+  index (`bt`, `bts`, `btr` or `btc [m], r`) Kraken accesses the
   word holding bit `r` counted from `m`: it adds to the operand's address
   the word offset `Operation.wordOffset` (`r`, signed, divided by the
   operand width in bits rounded down, times its width in bytes), modulo
@@ -394,7 +395,13 @@ Steps:
   the registers Kraken uses (`Operation.accessRegs`: `pop` addresses its
   destination after incrementing `rsp`, every other operation before it
   changes a register). The condition is on the address, not the syntax:
-  neither the index, nor the word offset, nor the truncation may move it.
+  it is an equality of the final address with the index-free, untruncated
+  64-bit baseline `rsp + disp`, so the index, the word offset and the
+  truncation may cancel (with `rcx = 1` and `rdx = -1`,
+  `btc qword [rsp + rcx*8 - 8], rdx` adds `8` for the index and `-8` for
+  the word offset, and accesses `rsp - 8`). `StackAddr` alone does not
+  look at the base (`[rbx + 8]` with no index satisfies it); the base
+  `rsp` comes from `OnStack`.
   At the 64-bit address size, for an operand without an index and an
   operation without a word-offset register (`Operation.offsetReg`), it
   always holds, and `StackInstrAt` is `StackInstr` (`StackInstr.at`). So
@@ -412,15 +419,16 @@ Steps:
   access, whatever its address, since no stack access of the unit
   witnesses it. This holds whatever the operation:
   `mov`, `movzx`, `movsx`, `add`, `sub`, `and`, `cmp`, `test`, `xchg`,
-  `inc`, the shifts, `btc`, `push [m]`, `pop [m]`, `call [m]` and
+  `inc`, the shifts, the bit tests, `push [m]`, `pop [m]`, `call [m]` and
   `jmp [m]` (the target is loaded from the stack), the AVX moves, and so
   on.
   `Operation.memOperands` lists each of Kraken's operations' memory
   operands, read off Kraken's `Operation.interp`; an operation that also
   accesses memory away from its operands is never a stack access this way:
-  `movs` and `stos` (through `rsi` and `rdi`). `btc [m], r` accesses its
-  operand displaced by the word offset; Kraken has no other bit-test
-  operation (`bt`, `bts`, `btr`). `lea` and `prefetch` access no memory. A memory
+  `movs` and `stos` (through `rsi` and `rdi`), and `leave` (which reads
+  at `rbp`). The bit tests `bt`, `bts`, `btr` and `btc` with a register
+  bit index access their operand displaced by the word offset. `lea` and
+  `prefetch` access no memory. A memory
   operand is on the stack when its base is `rsp` (any index and
   displacement; `StackAddr` then checks the address); or the fault is that of the instruction's
   implicit stack access (`ImplicitStackFault`), at any address size and
@@ -434,8 +442,10 @@ Steps:
     eight-byte return address from all of `rsp` whatever the address size);
 
   these are all of Kraken's instructions with an implicit stack access
-  (Kraken models no `enter` or `leave`; `movs` and `stos` address through
-  `rsi`/`rdi`, not the stack);
+  (Kraken models no `enter`; it models `leave`, whose load is at `rbp`,
+  not `rsp`, and which `Operation.memOperands` excludes, so its fault is
+  never a stack access; `movs` and `stos` address through `rsi`/`rdi`,
+  not the stack);
 
   where `rsp` is its value before the instruction. The fault's kind (read
   or write) and the start of its span identify the access, so for `call [rax]` a
@@ -726,8 +736,10 @@ and `(hi ≤ guardLo ∨ top ≤ lo)` is `X64.Loaded.readOnly`'s, part of the
 loader premise); no label is defined twice
 (local labels and static symbols of different units have distinct names);
 instructions only in `.text`; `.bss` only labels and zero fill; foreign
-pieces opaque (`notOpaque`); externals take at most six integer
-arguments; no directive uses a relocation modifier (`modifier`: a
+pieces opaque (`notOpaque`); every external has at most six fixed
+INTEGER-class parameters (its arity, `SymDef.arity`). The bound is on the
+fixed parameters, not on the arguments of a call: a variadic call can pass
+more (`sink(0, 1, …, 8)` to `void sink(int, ...)` passes nine); no directive uses a relocation modifier (`modifier`: a
 `sym@MOD` such as `call helper@PLT` or a `counter@tpoff` word; PR 10's
 third review). Kraken's `usedLabels` omits modified symbols, so
 `Loaded.labels` does not catch them, and since `Linked.exe` resolves no
@@ -931,10 +943,15 @@ a relocation modifier, and data words), `extNames`, and the
 bytes the units' objects may occupy (`visible`: our units' pieces,
 `ourRanges`, and the extent `[addr, addr + size)` of every object symbol
 of the symbol table that the interface declares, `objRanges L
-F.declares`: the foreign objects our units declare, `F.objs` and
-`F.objAligns`). A foreign object no unit declares is not visible, so its
-bytes are the environment's private memory, which it changes unlisted
-(PR 21's sixth review; test `Target/ForeignPrivateTests.lean`).
+F.declares`: the foreign objects our units declare and some unit uses,
+`F.objs` and `F.objAligns`). A foreign object that no unit declares and
+uses (the fixture's `count`, which no unit declares; or one only
+declared) is not visible, so its bytes, outside our pieces and the other
+visible extents, are the environment's private memory, which it changes
+unlisted (PR 21's sixth review; test `Target/ForeignPrivateTests.lean`).
+Its symbol's extent is still reserved against the environment's
+allocations (`Open.footprint`) when the linked symbol table keeps it with
+a nonzero size.
 
 **Labels** (`Abi.X64Event`). An instruction of ours that makes no data
 access is silent. One that makes data accesses is labelled `.mem xchg
@@ -1262,7 +1279,10 @@ our units refer to that has no arity, and `externs` holds every winning
 foreign function with one. Rejecting an image that fails it is sound,
 since the theorems assume it, but it can refuse a defined program:
 an image failing it need not show incompatible declarations (C17
-6.2.7p2, 6.7.5p7). The section rules, an object in a foreign piece
+6.2.7p2, 6.7.5p8): the checks are on symbol kinds, sizes and addresses,
+not C types, so, for example, an address less aligned than a
+declaration's alignment does not show which alignment specifiers the
+definition was written with. The section rules, an object in a foreign piece
 that is not `.text` (clause (a)) and a function's label in a foreign
 `.text` piece (clause (c)), are the model's restriction: C17 prescribes no ELF section, so a correctly
 declared and aligned foreign `const int` of `F.objs` that a custom linker script

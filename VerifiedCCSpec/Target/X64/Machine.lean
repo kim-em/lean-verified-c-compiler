@@ -67,7 +67,8 @@ operands addresses the stack slot it names (`StackInstrAt`, `StackAddr`:
 the address Kraken computes, at the instruction's address size, is
 `rsp + disp` at the 64-bit address size; so `[esp - 8]` is the stack slot
 `[rsp - 8]` exactly when the truncation does not move it, and
-`[rsp + rcx*8 - 8]` exactly when the index contributes nothing); or
+`[rsp + rcx*8 - 8]` exactly when the index and any bit-test word offset
+together contribute nothing); or
 when the fault is
 that of the instruction's implicit stack access (`ImplicitStackFault`): a
 write at `rsp - n` by `push` of `n` bytes or at `rsp - 8` by `call`, a
@@ -598,8 +599,11 @@ def Operation.memOperands {w : Width} : Operation w → Option (List AddrExpr)
   | .bswap _ | .cld | .std | .ret | .nop _ | .nopalign _ _ | .jcc _ _ | .jrcxz _
   | .cbw | .cwd | .ud2 | .hlt | .endbr64 | .mfence => some []
 
-/-- The operations with an implicit stack access: `push`, `pop`, `call`
-and `ret` (see `ImplicitStackFault`). -/
+/-- The operations with an implicit stack access that this file covers:
+`push`, `pop`, `call` and `ret` (see `ImplicitStackFault`). Kraken's
+`leave` also reads memory implicitly, at `rbp`; it is not listed here
+(`Operation.memOperands` gives it `none`), so it is never a stack
+access. -/
 def Operation.ImplicitStack {w : Width} : Operation w → Prop
   | .push _ | .pop _ | .call _ _ | .ret => True
   | _ => False
@@ -610,7 +614,7 @@ through at least one memory operand), and every memory operand it
 accesses is based on `rsp` (`OnStack`; `StackInstrAt` checks the
 addresses, displaced by `Operation.wordOffset`). So, whatever the
 operation (`mov`, `movzx`, `add`, `cmp`, `xchg`, `call [m]`, `jmp [m]`,
-`btc [m], r`, ...), a refused access is a stack access exactly when every
+`bt`/`bts`/`btr`/`btc [m], r`, ...), a refused access is a stack access exactly when every
 explicit memory operand addresses its stack slot; `movs` and `stos`,
 which access memory away from their operands, never are. -/
 def StackOp {w : Width} (op : Operation w) : Prop :=
@@ -661,7 +665,8 @@ def AvxOperation.addrs {w : AvxWidth} : AvxOperation w → List AddrExpr
   | _ => none
 
 /-- The displacement, in bytes, that Kraken adds to the address of the
-memory operand of `op` (eighteenth review): for `btc [m], r` of width `w`
+memory operand of `op` (eighteenth review): for a bit test `bt`, `bts`,
+`btr` or `btc [m], r` of width `w` with a register bit index
 (`Operation.offsetReg`), the bit index `r` (signed) divided by `w` bits,
 rounded down, times `w` bytes, so the word holding bit `r` counted from
 `m` (Kraken's `Operation.interp`, `wordOff`); `0` for every other
@@ -676,8 +681,9 @@ def Operation.wordOffset {w : Width} (r : Reg64s) (op : Operation w) : Int :=
 address size (so that the base is all of `rsp`) none of whose memory
 operands has an index, and with no word offset (`Operation.offsetReg`);
 for AVX, an operation with at least one memory operand, every one on the
-stack with no index. (An indexed operand, or `btc [m], r`, is a stack
-access only for some register values, `StackInstrAt`.) -/
+stack with no index. (An indexed operand, or a bit test `bt`, `bts`,
+`btr` or `btc [m], r` with a register bit index, is a stack access only
+for some register values, `StackInstrAt`.) -/
 def StackInstr : Instr → Prop
   | .regular .W64 _ op _ => StackOp op ∧ Operation.offsetReg op = none ∧
       ∀ a ∈ (Operation.memOperands op).getD [], a.idx = none
@@ -699,7 +705,8 @@ def opAddr (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p : Std.Rco Int
 /-- The address Kraken accesses for the memory operand `a` displaced by
 `off` bytes (`Operation.wordOffset`): the displacement is added to
 `AddrExpr.interp` at the address size, modulo `2 ^ aw.bits`, before the
-zero extension, as for `btc [m], r` (Kraken's `effAddr`; eighteenth
+zero extension, as for the bit tests `bt`, `bts`, `btr` and `btc [m], r`
+(Kraken's `effAddr`; eighteenth
 review). With `off = 0` it is `opAddr` (`opAddrOff_zero`). -/
 def opAddrOff (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p : Std.Rco Int64) (off : Int) :
     BitVec 64 :=
@@ -714,15 +721,18 @@ theorem opAddrOff_zero (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p :
 /-- The memory operand `a`, displaced by `off` bytes
 (`Operation.wordOffset`), addresses, at address size `aw` (registers `r`,
 span `p`), the stack slot it names: the address Kraken accesses
-(`opAddrOff`) equals `rsp + disp` at the 64-bit address size, that is, the
-address of `a` without its index (`{a with idx := none}`; its
-displacement `disp` kept), without the word offset `off` and without
-truncation. So neither the index
-(`index * scale` contributes `0` modulo `2 ^ 64`, as Kraken computes it),
-nor the word offset of `btc [m], r` (it contributes `0` modulo
-`2 ^ aw.bits`), nor the truncation to a narrower address size moves the
-address. With base `rsp` (`OnStack`) this is the semantic, address-based
-condition for an access to the stack slot `rsp + disp` (seventeenth review;
+(`opAddrOff`) equals the address of `a` at the 64-bit address size
+without its index (`{a with idx := none}`; its displacement `disp`
+kept), without the word offset `off` and without truncation. It is an
+equality of the final addresses only: the index, the word offset and the
+truncation need not each contribute nothing, and they may cancel (with
+`rcx = 1` and `rdx = -1`, `btc qword [rsp + rcx*8 - 8], rdx` adds `8`
+for the index and `-8` for the word offset, and satisfies it). The
+relation itself does not look at the base: `[rbx + 8]` with no index,
+or an `fs:` operand, satisfies it too. Specialised to a base of `rsp`
+with no segment (`OnStack`, as `StackInstrAt` requires), the baseline is
+`rsp + disp`, and this is the semantic, address-based condition for an
+access to the stack slot `rsp + disp` (seventeenth review;
 eighteenth: the displacement; the sixteenth review's `FullAddr` compared
 with the 64-bit address of `a` itself and required no index
 syntactically). -/

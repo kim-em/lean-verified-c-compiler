@@ -57,9 +57,11 @@ components `foreign` (GCC output, the C library, the startup files) into
 surviving resolution are distinct, `duplicateLabel`: it sees only labels,
 not unit tags); the source units link (`C.Linked.WF`);
 and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
-the boundary's addresses and a guard of at least a page, and every object
+the boundary's addresses and a guard of at least a page, every object
 our units declare and the foreign components define at least as large as
-their declarations, `Open.objsFit`); and the environment `E` keeps its
+their declarations, `Open.objsFit`, the foreign definitions of the units'
+declarations placed as the declarations require, `Open.declsFit`, and the
+extents of the volatile objects, `Open.volsFit`); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
 our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
@@ -284,11 +286,15 @@ memory model's (`C.Mem.Consistent`), so the read-only storage that C17
 lets identical string literals share (6.4.5p7) needs no change here.
 
 So a pointer that a foreign component stores in its data at startup (a
-relocated `int *p = &x;`, `x` its private static object) is an integer
-here, of no provenance, and the foreign component's private storage has
-no block: dereferencing such a pointer in our units is undefined in the
-source, and outside the slice-1 guarantee (docs/TRUST.md;
-docs/C-SEMANTICS.md, known restrictions). -/
+relocated `int *p = &x;`) is an integer here, of no provenance. When `x`
+is the component's private static object, one that no linked unit
+declares and uses, that storage has no block: dereferencing such a
+pointer in our units is undefined in the source, and outside the slice-1
+guarantee (docs/TRUST.md; docs/C-SEMANTICS.md, known restrictions). When
+a unit declares and uses `x` (a foreign `int a[2]; int *p = a + 1;`, `a`
+declared and used in our units), `x` has its block from startup
+(`C.InitBlock.objEnv`), and a use of the pointer can recover that block
+(docs/TRUST.md, *The source's initial state*). -/
 def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
   m.next = (srcOf T units).statics.length ∧
   (∀ b s blk a, (srcOf T units).statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →

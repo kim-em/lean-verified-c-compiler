@@ -756,7 +756,7 @@ is docs/DRIVER.md's default-output rule). The user's `-pie` or `-no-pie` selects
    lowering is a later slice of its own (section 10, *The PR series*).
 3. **Read-only objects holding addresses go in `.data`** for every code
    model (section 1). A machine store our code emitted into such an
-   object (a write through a cast, undefined under C17 6.7.3p6) is to a
+   object (a write through a cast, undefined under C17 6.7.3p7 (N1570's p6)) is to a
    page that is writable at startup in the checked layout, where the
    same store into GCC's `.data.rel.ro` would fault once the loader has
    protected its `PT_GNU_RELRO` pages (GCC may also remove the store). Emitting our own objects into `.data.rel.ro`, which adds a
@@ -1154,12 +1154,12 @@ names another, and that PR may refine, merge or replace them.
   caller's `const` automatic object can sit on a writable stack page,
   which the page-permission premise does not exclude. If it were
   announced, an export that casts away `const` and stores through the
-  pointer would make a store that C17 6.7.3p6 leaves undefined, and the
+  pointer would make a store that C17 6.7.3p7 (N1570's p6) leaves undefined, and the
   model would allow it. So a caller that announces a `const`-defined
   object is outside the guarantee's premise, and so is one that
   announces a `volatile`-defined object in the first slice. If a caller passes
   `(int *)&x` for a `volatile int x`, the export gets an unqualified
-  writable block, and the access that C17 6.7.3p6 leaves undefined (a
+  writable block, and the access that C17 6.7.3p7 (N1570's p6) leaves undefined (a
   volatile object through a non-volatile lvalue) would pass unseen,
   defeating the qualifier checks that docs/design/C17-PROFILE.md plans.
   The restriction covers the whole announced range, not only the
@@ -1168,7 +1168,7 @@ names another, and that PR may refine, merge or replace them.
   caller, in docs/TRUST.md, not a source-level `envBad` case. (Superseded
   by #645's Q2: a breach of a caller-side premise is the environment's
   violation, `envBad`, including a qualified subobject in the range under
-  C17 6.7.3p6; PR C records how. The rest of this paragraph is the
+  C17 6.7.3p7 (N1570's p6); PR C records how. The rest of this paragraph is the
   earlier reasoning.)
   `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
   writable block for an `int` and a `volatile int` with the same

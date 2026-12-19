@@ -1651,7 +1651,10 @@ format has no rule). -/
   time, the first pending step's first (`Red.litStore`, `Red.litZero`,
   ...), each once its value is held. A GNU range designator's stores,
   which share one value expression, hold the value of one evaluation
-  (`litHold`), as GCC evaluates a range's value once.
+  (`litHold`): the model's sharing rule. GCC's documentation promises
+  only that a range value's side effects happen once, and GCC can compute
+  a value with none again for each element (GCC 11.5 at `-O0 -fPIE`
+  computes `&x` four times for `(int *[4]){[0 ... 3] = &x}`).
 
   `.op (.compoundLit x pending) ty (k :: hs)` holds the steps not yet
   written, in order, one slot `hs[i]` for each (`litOpen` while the value
@@ -1740,8 +1743,9 @@ format has no rule). -/
         (.op (.compoundLit x ⟨[.store path e]⟩) ty [.val v (fp ++ fp')]) m
   /-- Hold the value just evaluated for its store, and for every pending
   store with the same value expression (`litHold`: a GNU range
-  designator's, whose value GCC evaluates once; two expressions written
-  separately differ in their source positions). No evaluation is then in
+  designator's, whose stores share one evaluation, the model's rule,
+  where GCC promises only that the value's side effects happen once; two
+  expressions written separately differ in their source positions). No evaluation is then in
   progress. -/
   | litHold {x steps ty path e v fp hs m} :
       LitSlots x ty hs →
