@@ -123,7 +123,7 @@ def qBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 0 0) j else .und
 def lfMem0 : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else if b = 1 then some savedBlk
       else if b = 2 then some localBlk0 else if b = 3 then some qBlk else none,
-    next := 4, clock := 4, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 4, clock := 4, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The memory after the `q[0]` read of `before = q[0]` (`local` exposed). -/
 def lfMem : Mem := lfMem0.update 2 localBlk

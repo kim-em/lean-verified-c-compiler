@@ -606,7 +606,7 @@ address where the units define no function, after permitted operations (as `Cfg.
 def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet v ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ resultFits r v = true ∧
       EnvRespBad P FL O stk sp m h ops
-  | .callIn fa args ops _ => CallInShape P FL fa args ∧ (
+  | .callIn fa args ops _ _ => CallInShape P FL fa args ∧ (
       EnvRespBad P FL O stk sp m h ops ∨ (∃ m', EnvResp P FL O stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨
         ∃ u fn m', findByAddr P FL fa = some (u, fn) ∧ EnvResp P FL O stk sp m h ops m' ∧
           argsFit fn.params fn.pflt args = false)
@@ -719,19 +719,19 @@ inductive Step : State → Option C.Event → State → Prop
   /-- The environment calls a function of the units, with a 16-byte
   aligned stack pointer `sp'` of its choice, above the guard with room for
   a return address, where `O` lets it call in (`EnvSP`). -/
-  | callIn {stk m sp h f args ops wit m' u fn fr sp' b ρ} :
+  | callIn {stk m sp h f args ops lo wit m' u fn fr sp' b ρ} :
       EnvResp P FL O stk sp m h ops m' →
       findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL O stk sp (heapAfter h ops) sp' → FL.stackLo + fr.size ≤ sp' →
       fn.block fn.entry = some b → ArgsIn fn.params args ρ →
-      Step (.wait stk m sp h) (some (.callIn f args ops wit))
+      Step (.wait stk m sp h) (some (.callIn f args ops lo wit))
         (.run (enter u fn fr sp' sp ρ (heapAfter h ops)) b.body b.term stk m')
   /-- A call in with too little stack for the callee's frame. -/
-  | callInFault {stk m sp h f args ops wit m' u fn fr sp'} :
+  | callInFault {stk m sp h f args ops lo wit m' u fn fr sp'} :
       EnvResp P FL O stk sp m h ops m' →
       findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL O stk sp (heapAfter h ops) sp' → sp' < FL.stackLo + fr.size →
-      Step (.wait stk m sp h) (some (.callIn f args ops wit)) .fault
+      Step (.wait stk m sp h) (some (.callIn f args ops lo wit)) .fault
   /-- The environment terminates the process, after its operations. -/
   | exit {stk m sp h s ops m'} : EnvResp P FL O stk sp m h ops m' →
       Step (.wait stk m sp h) (some (.exit s ops)) .halted

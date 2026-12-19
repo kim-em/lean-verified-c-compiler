@@ -30,18 +30,24 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   may not add to (emission's totality reads them), and the foreign
   symbols among them, which a pass keeps (the link's imports).
 * `Start`: the startup memory's facts a pass may use.
-* `ModelOnly gs`: the steps into undefined behaviour `Opt.Refines`'
-  escapes may not use (`Proof/Opt/Refines.lean`): every one but the
-  exact list of genuine failures (`Proof/Opt/ModelOnly.lean`), integer operators' undefined
-  cases on determinate operands. An exact match, a target `ub tr`
+* `ModelOnly gs`: the states from which a step into undefined behaviour
+  is one `Opt.Refines`' escapes may not use (`Proof/Opt/Refines.lean`):
+  every state but the genuine ones (`Proof/Opt/ModelOnly.lean`), those
+  with an operand in a listed case among the operands a successful step
+  of their next instruction or terminator needs (for a branch, its
+  condition, or the taken edge's arguments once it has a truth value),
+  whatever else fails in the step,
+  selected integer operators' undefined cases on determinate operands
+  within their types' ranges (signed `INT_MIN % -1`, among others, is
+  left out). An exact match, a target `ub tr`
   matched by the source's own `ub tr`, is no escape and is always
   allowed.
 * `Some`: a pass applied to some of the units of a link (mixed levels).
 * `Pass.Correct`: the contract. `schedule_correct`: every pass of the
   schedule meets it. `run_refines`: the schedule, each unit at its own
   level, refines its input: `Sem.Refines` unconditionally (the conjunct
-  `Main/Compose.lean` consumes), and `Opt.Refines ModelOnly` under
-  `NoModelOnly` of the input.
+  `Main/Compose.lean` consumes), and `Opt.Refines (ModelOnly gs)` under
+  `NoModelOnly` of the input, for `gs` the input units.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -294,6 +300,39 @@ theorem runOn_refines (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (us : Lis
     split
     · exact hP.pre _ (hpre' p hp)
     · exact hpre' p hp
+
+/-- Passes that meet the contract keep `Pre`. -/
+theorem foldl_pre : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g, Pre g → Pre (ps.foldl (fun g P => P.unit g) g)
+  | [], _, _, h => h
+  | P :: ps, hps, g, h =>
+    foldl_pre ps (fun Q hQ => hps Q (List.mem_cons_of_mem _ hQ)) _ ((hps P List.mem_cons_self).pre g h)
+
+/-- Passes that meet the contract add no reference (`Pass.Correct.refs`). -/
+theorem foldl_refs : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g k,
+    Refs (ps.foldl (fun g P => P.unit g) g) k → Refs g k
+  | [], _, _, _, h => h
+  | P :: ps, hps, g, k, h =>
+    (hps P List.mem_cons_self).refs g k (foldl_refs ps (fun Q hQ => hps Q (List.mem_cons_of_mem _ hQ)) _ k h)
+
+theorem runOn_pre (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g : Cfg.Unit} (h : Pre g) :
+    Pre (runOn ps o g) :=
+  foldl_pre _ (fun P hP => hps P (List.mem_filter.mp hP).1) g h
+
+theorem runOn_refs (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g : Cfg.Unit} {k : RefKey}
+    (h : Refs (runOn ps o g) k) : Refs g k :=
+  foldl_refs _ (fun P hP => hps P (List.mem_filter.mp hP).1) g k h
+
+/-- **`Opt.run_pre`**: the schedule, at the level of options `o`, keeps
+`Pre` (`run_refines`' first conjunct, for one unit). -/
+theorem run_pre (o : Opts) {g : Cfg.Unit} (h : Pre g) : Pre (Opt.run o g).1 := by
+  rw [run_eq_runOn]; exact runOn_pre schedule schedule_correct o h
+
+/-- **`Opt.run_refs`**: the schedule, at the level of options `o`, adds no
+reference: every reference of its output is one of its input's, so
+every fact of emission's that holds of each reference of the input
+(`Proof/Emit/TotalSource.lean`, `KeyGood`) holds of the output's. -/
+theorem run_refs (o : Opts) {g : Cfg.Unit} {k : RefKey} (h : Refs (Opt.run o g).1 k) : Refs g k := by
+  rw [run_eq_runOn] at h; exact runOn_refs schedule schedule_correct o h
 
 /-- **`Opt.run_refines`**: the schedule, each unit at its own level
 (`Opt.run`), refines its input. -/

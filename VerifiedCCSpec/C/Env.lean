@@ -96,13 +96,22 @@ inductive Event where
   /-- The environment calls the units' function at address `fa` (the
   ABI calls an address: a function exported or whose address escaped,
   `CallInTarget`; two units' static functions of one name are different
-  addresses), after `ops`, with the layout witness `top`: the call's
-  stack top, the caller's `%rsp` before the call (on x86-64, the
-  callee's `rsp + 8` at its entry: `Abi.inWitness`). The environment
-  chooses it: the source's call-in steps admit any `top` (`Step.callIn`),
-  and the ABI relation fixes it to the machine's (`Abi.AbiMatch`).
-  Contracts never see it (`Event.erase`). -/
-  | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (top : Nat)
+  addresses), after `ops`, with the layout witness `lo` and `top`: the
+  low end of the stack the call runs on (on x86-64, the modelled stack's
+  `stackLo`), and the call's stack top, the caller's `%rsp` before the
+  call (the callee's `rsp + 8` at its entry: `Abi.inWitness`). The
+  environment chooses them: the source's call-in steps admit any `lo`
+  and `top` (`Step.callIn`), and the ABI relation fixes them to the
+  machine's (`Abi.AbiMatch`). Besides that relation, no rule reads `lo`
+  yet (no source step or ownership check): it is recorded for
+  the caller-owned stack buffers of docs/design/CODE-MODELS.md, section
+  10, *The caller's objects on the same stack* (#645 PR C2), where
+  `[lo, top)` is the range the call's frames may use. Until then a
+  caller may announce no stack byte: the linked environment's
+  `EnvSpec.imageArea` covers the whole modelled stack (`Open.footprint`),
+  so an `EnvOp.alloc` there is refused (`EnvOps.alloc`). Contracts never
+  see the witness (`Event.erase`). -/
+  | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
   /-- A function the environment called returns, with the memory `mem`
   at the return (`Mem.SnapOK`: every byte of a live object shared with
   the environment is mapped in `mem`, and is the object's byte where
@@ -205,7 +214,7 @@ inductive Event where
   | forbidden
 
 /-- **An event as the contracts see it**: its layout witness erased
-(`extCall`'s `sp` and `callIn`'s `top` set to `0`), every other event
+(`extCall`'s `sp` and `callIn`'s `lo` and `top` set to `0`), every other event
 kept. The witness is the stack layout of the calls between the units
 and the environment (docs/design/CODE-MODELS.md, section 10, *The
 caller's objects on the same stack*): the C semantics does not know it,
@@ -218,7 +227,7 @@ compares the witness against the machine's call outs and calls in
 (`Abi.AbiMatch`; a `mainExit` leaves it free). -/
 @[simp] def Event.erase : Event → Event
   | .extCall f args _ => .extCall f args 0
-  | .callIn fa args ops _ => .callIn fa args ops 0
+  | .callIn fa args ops _ _ => .callIn fa args ops 0 0
   | .extRet v ops => .extRet v ops
   | .retOut v mem => .retOut v mem
   | .exit status ops => .exit status ops
@@ -232,7 +241,9 @@ compares the witness against the machine's call outs and calls in
   | .callInUncovered fa ops => .callInUncovered fa ops
   | .forbidden => .forbidden
 
-/-- A trace as the contracts see it (`Event.erase`). -/
+/-- A trace with its layout witnesses erased (`Event.erase`). The
+contracts receive the history erased and projected (`Mem.histView`):
+`Event.eraseLog (m.histView log)`, `ContractOK`. -/
 def Event.eraseLog (log : List Event) : List Event := log.map Event.erase
 
 @[simp] theorem Event.erase_erase (ev : Event) : ev.erase.erase = ev.erase := by
@@ -341,7 +352,8 @@ the execution's external calls fixed (`Mem.extDefs`) erased. They are
 the semantics' bookkeeping of which definition each call found
 (`ExtDefAgrees`), not state of the program: no operation of the units or
 of the environment reads them, and the compiled IRs do not keep them.
-So a contract is given this view (`Contract.pre`), and cannot tell two
+So an `asm` block's contract is given this view (`AsmContract.pre`;
+an external contract gets the shared view, `Mem.sharedView`), and cannot tell two
 executions apart by the definitions they bound
 (docs/C-SEMANTICS.md, *External contracts*). -/
 def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
@@ -545,7 +557,67 @@ def sharedView (m : Mem) : SharedView where
     argView { m with extDefs := d } = argView m := by
   funext v; cases v <;> rfl
 
+/-! ### The projected history (#699)
+
+Each return to the environment (`Event.retOut`) carries a snapshot of
+memory (`Snapshot`), which the boundary relation relates to the target's
+data memory, so at an address that is private in the source it holds
+the target's byte where the target maps one. The source constrains only the bytes of live
+shared objects (`Mem.SnapOK`). A contract or a function specification
+that read a past snapshot whole would therefore see bytes that were
+private at that return. So the semantics records, at each return, the
+addresses it shares (`sharedMask`, in `Mem.retMasks`, `recordRet`), and
+the contracts and specifications receive the history with each
+snapshot restricted to its mask (`histView`): a masked address reads as
+`none`, as an unmapped one. The full snapshot stays in the trace. -/
+
+/-- The addresses inside live objects shared with the environment: the
+bytes a return's snapshot is constrained at (`SnapOK`). -/
+def sharedMask (m : Mem) : Nat → Prop := fun a => ∃ b blk base, m.SharedAt a b blk base
+
+/-- `m` after a return to the environment: its mask recorded
+(`Step.retOut`). -/
+def recordRet (m : Mem) : Mem := { m with retMasks := m.retMasks ++ [m.sharedMask] }
+
+@[simp] theorem recordRet_blocks (m : Mem) : m.recordRet.blocks = m.blocks := rfl
+@[simp] theorem recordRet_next (m : Mem) : m.recordRet.next = m.next := rfl
+@[simp] theorem recordRet_clock (m : Mem) : m.recordRet.clock = m.clock := rfl
+@[simp] theorem recordRet_ambChoice (m : Mem) : m.recordRet.ambChoice = m.ambChoice := rfl
+@[simp] theorem recordRet_ambRep (m : Mem) : m.recordRet.ambRep = m.ambRep := rfl
+@[simp] theorem recordRet_ambNext (m : Mem) : m.recordRet.ambNext = m.ambNext := rfl
+@[simp] theorem recordRet_constraints (m : Mem) : m.recordRet.constraints = m.constraints := rfl
+@[simp] theorem recordRet_extDefs (m : Mem) : m.recordRet.extDefs = m.extDefs := rfl
+@[simp] theorem recordRet_vaSlots (m : Mem) : m.recordRet.vaSlots = m.vaSlots := rfl
+@[simp] theorem recordRet_vaLive (m : Mem) : m.recordRet.vaLive = m.vaLive := rfl
+@[simp] theorem recordRet_retMasks (m : Mem) : m.recordRet.retMasks = m.retMasks ++ [m.sharedMask] := rfl
+/-- Recording a mask does not change the shared view. -/
+@[simp] theorem sharedView_recordRet (m : Mem) : m.recordRet.sharedView = m.sharedView := rfl
+
 end Mem
+
+open Classical in
+/-- A snapshot restricted to the addresses of a mask: `none` elsewhere. -/
+noncomputable def Snapshot.restrict (s : Snapshot) (M : Nat → Prop) : Snapshot :=
+  fun a => if M a then s a else none
+
+/-- A trace with the snapshot of its `k`-th `retOut` restricted to the
+`k`-th mask; a `retOut` with no mask left shows nothing (`none` at every
+address). Every other event is unchanged, and so is the length. -/
+noncomputable def histViewOf : List (Nat → Prop) → List Event → List Event
+  | _, [] => []
+  | M :: ms, .retOut v s :: t => .retOut v (Snapshot.restrict s M) :: histViewOf ms t
+  | [], .retOut v _ :: t => .retOut v (fun _ => none) :: histViewOf [] t
+  | ms, e :: t => e :: histViewOf ms t
+
+/-- **The projected history**: the trace `log` with each `retOut`'s
+snapshot restricted to the mask `m` recorded at that return
+(`Mem.retMasks`). The contracts and specifications receive it with the
+layout witnesses erased as well, `Event.eraseLog (m.histView log)`. -/
+noncomputable def Mem.histView (m : Mem) (log : List Event) : List Event := histViewOf m.retMasks log
+
+/-- The projected history does not depend on `extDefs`. -/
+@[simp] theorem Mem.histView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
+    Mem.histView { m with extDefs := d } = Mem.histView m := rfl
 
 /-! ### External contracts
 
