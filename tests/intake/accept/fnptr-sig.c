@@ -38,6 +38,10 @@ static void put(int v) {
   putchar('\n');
 }
 
+/* `&*cpick()` evaluates the call once (6.5.3.2p3). */
+static int npick;
+static unop cpick(void) { npick = npick + 1; return dbl; }
+
 int main(void) {
   struct ops l = { dbl, inc, { inc, dbl }, 1 };
   struct ops2 w = { { inc, inc, { inc, inc }, 0 }, inc };
@@ -67,5 +71,6 @@ int main(void) {
   put(u.f(4));
   u.f = &neg;
   put(u.f(4) + apply(u.f, 1));
+  put((&*cpick() == dbl) + 10 * npick);
   return 0;
 }

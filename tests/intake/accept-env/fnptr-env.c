@@ -4,8 +4,12 @@
    back a function of the unit with one. */
 #include <stdarg.h>
 typedef int (*callback)(int);
-int fapply(int (*f)(int), int x) { return f(x); }
-int fvia(int (*g)(int (*)(int), int), int (*f)(int), int x) { return g(f, x); }
+/* A store after each callback's call keeps gcc from making it a
+   sibling call (a tail jump, outside the ordinary call-in boundary,
+   docs/design/CODE-MODELS.md): the callback returns here. */
+volatile int fenv_seen;
+int fapply(int (*f)(int), int x) { int r = f(x); fenv_seen = r; return r; }
+int fvia(int (*g)(int (*)(int), int), int (*f)(int), int x) { int r = g(f, x); fenv_seen = r; return r; }
 int fsumv(int n, ...) {
   va_list ap;
   int s = 0;
@@ -19,4 +23,4 @@ int fsumv(int n, ...) {
 }
 int (*fkeep(int (*f)(int)))(int) { return f; }
 int fdec(int x) { return x - 1; }
-int fpick(int (*(*pick)(int))(int), int k, int x) { return pick(k)(x); }
+int fpick(int (*(*pick)(int))(int), int k, int x) { int r = pick(k)(x); fenv_seen = r; return r; }

@@ -1490,7 +1490,12 @@ exception or keeps the old interception rule alive.
   The refusal does not apply to `-fpie`, `-fPIE` or the default PIE
   build (#187). Those builds use no `-Bsymbolic-functions`, and taking
   the address of an external function there (`= f`, `&f`, and a
-  callback argument, which fn-ptr F3b-i admits) stays accepted. The refusal and
+  callback argument, which fn-ptr F3b-i admits) stays accepted by the
+  driver's refusal. That is admission; whether the link passes is §2's
+  matter: the tested `apply(&inc)` links because `inc` is defined in the
+  executable, while the address of a function imported from a shared
+  library (`&putchar`) is a PC-relative reference a PIE link refuses
+  (§2). The refusal and
   its tests landed with function pointers in the intake (fn-ptr F3a;
   `Driver.FnAddr`, `[driver.fn-addr-pic]`; tests/run.sh, *shared*): `=
   f` in an initialiser, an assignment, a static initialiser naming `f`
@@ -1704,15 +1709,17 @@ exception or keeps the old interception rule alive.
   retained relocations do not show.
 * **Function pointers passed into the library.** The intake admits
   function-pointer parameters (fn-ptr F3b-i), so a non-PIE C consumer
-  can pass `f` to an export that calls it. A consumer compiled as
-  non-PIC code and linked non-PIE (`-fno-pie -no-pie`) passes the
-  executable's canonical PLT address (GCC and GNU ld); a `-fPIC
-  -no-pie` one goes through the GOT and passes the address `dlsym`
-  returns, as in D1, and is not this case. `Mem.IntToFunPtr` looks for an exact function-block
+  can pass `f` to an export that calls it. When the link gives `f` a
+  canonical PLT entry, as a non-PIC consumer's body reference does under
+  `-fno-pie -no-pie` (GCC and GNU ld, §2), and the consumer passes that
+  entry's address, the pointer is the stub's. A `-fPIC -no-pie` consumer
+  goes through the GOT and passes the address `dlsym` returns, as in D1,
+  and a consumer naming `f` only in a static initialiser can get a
+  loader-resolved word (`fa-dso-data`, §2): neither is this case. `Mem.IntToFunPtr` looks for an exact function-block
   address, so it does not recover our `f` from that pointer. Calling it
   enters the PLT stub, environment code, which jumps to `f` keeping our
   return address: the tail-jump case, outside the guarantee by its
-  premise, when the consumer passes the canonical PLT address. Since fn-ptr F3b-i the slice has function-pointer parameters,
+  premise. Since fn-ptr F3b-i the slice has function-pointer parameters,
   so the case arises through one, as it already did through a function
   pointer the consumer stores in an object the library shares. The
   library defines `f`, but the pointer is the stub's address, not `f`'s

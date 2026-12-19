@@ -2742,6 +2742,17 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "struct S; int (*(*p)(void))(struct S *); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true
 #guard anyMsg? "int (*p)(int (*)()); int h(void) { return 0; }" "points to a function type without a prototype" == some true
 #guard anyMsg? "int (*p)(int (*)(float)); int h(void) { return 0; }" "has type 'float'" == some true
+-- Every parameter outside the slice is named, in either order.
+#guard anyMsg? "struct S; int (*p)(int (*)(), struct S *); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true
+#guard anyMsg? "struct S; int (*p)(int (*)(), struct S *); int h(void) { return 0; }" "without a prototype" == some true
+#guard anyMsg? "struct S; int (*p)(struct S *, int (*)()); int h(void) { return 0; }" "without a prototype" == some true
+-- A structure's message names its member's reason (`Slice.compFnWhy`).
+#guard anyMsg? "struct S { int (*f)(); int n; }; int h(struct S *s) { return s->n; }" "without a prototype" == some true
+#guard anyMsg? "struct S { int (*f)(); int n; }; struct S s;" "without a prototype" == some true
+-- A type holding a pointer to a function of the slice, refused for
+-- another reason, says its function type is the slice's.
+#guard anyMsg? "int (*p[2][2])(int); int h(void) { return 0; }" "though its function type is the slice's" == some true
+#guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "though its function type is the slice's" == some true
 
 /-- The messages of `check`, or `none` if elaboration failed. -/
 private def msgs? (src : String) : Option (List String) :=

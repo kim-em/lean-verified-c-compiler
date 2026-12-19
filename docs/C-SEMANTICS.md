@@ -13222,10 +13222,13 @@ profile refusal):
   function's block). Keeping it out means refusing every call through a function
   pointer that the units did not form themselves: a load from memory the
   environment can write, a parameter, or an external call's result. That
-  is every callback interface. The fix is milestone 14's callback
+  is every callback interface. The fixes differ by witness. For an
+  anonymous function of the environment, it is milestone 14's callback
   registration (#236): a call through such a pointer becomes an external
   call under the contract library's declared callback contract (AbiMatch's
-  callback case). A pointer whose address is that of an exposed function block
+  callback case). For a canonical PLT address of the units' own function,
+  it is resolving that address to the known definition, whose call C17
+  6.5.2.2p9 makes a call of the library's `f`, not a callback contract. A pointer whose address is that of an exposed function block
   of the linked model finds that block (`Mem.IntToFunPtr`, `OfAbi.funPtr`:
   an exact address) and is not this entry: a function of the environment
   has a block only when a unit's definitions refer to it

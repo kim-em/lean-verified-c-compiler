@@ -624,6 +624,30 @@ check("classify: a conversion between two function pointer types, one outside th
 check("classify: an identity cast of a function pointer is void-ptr's, as every identity pointer cast (#808), not fn-ptr's",
       ca_("slice.conv", "a cast of 'pointer to a function type' to its own type (an identity cast of a pointer to a "
           "function, refused as every identity pointer cast is, #808) is outside the slice") == ["void-ptr"])
+# Codex round 4 on #782, from the checker's own diagnostics: a pointer to
+# a function of the slice refused for a qualifier or an array of arrays is
+# not fn-ptr's; independent signature blockers are all credited; an
+# unprototyped member is functions' alone, as a free-standing one is.
+_onlyty = ("outside the slice (only the integer types other than __int128, pointers to slice types and to "
+           "structures and unions, structures and unions, and one-dimensional arrays of them, const or not, not "
+           "volatile), though its function type is the slice's")
+_unp = ("it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped "
+        "function types are the functions entry's)")
+check("classify: a function pointer refused for a qualifier or an array of arrays, its function type the slice's, "
+      "is not fn-ptr's; independent signature blockers each count; an unprototyped member is functions'",
+      ca_("slice.type", "the global '…' has type 'volatile pointer to a function type', " + _onlyty) == ["volatile"]
+      and ca_("slice.type", "the global '…' has type 'array of array of pointer to a function type', " + _onlyty)
+      == ["aggregates"]
+      and ca_("slice.type", "the global '…' has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the "
+              "slice, where " + _unp + "; and its parameter 2 has type 'pointer to a structure or union type', which "
+              "holds a pointer to a structure or union: outside the slice until fn-ptr F3b-ii") == ["fn-ptr", "functions"]
+      and ca_("slice.member", "a member of a structure or union with a member holding a pointer to a function type "
+              "outside the slice (that member has type 'pointer to a function type', a pointer to a function type: "
+              + _unp + ") is outside the slice") == ["functions"]
+      and ca_("slice.type", "the global '…' has the type 'a structure or union type' of a structure or union with a "
+              "member holding a pointer to a function type outside the slice (that member has type 'pointer to a "
+              "function type', a pointer to a function type: " + _unp + ")") == ["functions"])
 check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")

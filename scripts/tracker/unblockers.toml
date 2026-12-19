@@ -409,6 +409,24 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 
 # --- Rules ------------------------------------------------------------------
 
+# A pointer to a function type without a prototype, as the only reason
+# (Slice.fnSigWhy names every parameter or result outside the slice, and
+# Slice.compFnWhy a structure's member's): the functions entry's alone,
+# in a type, a member or an object of a structure holding one, ahead of
+# fn-ptr's rules. With another reason (F3b-ii's, a second blocker), the
+# rules below credit it first and functions is added as well.
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
+match = "^(?!.*until fn-ptr F3b-ii)(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*the function's signature holds a type outside the slice).*points to a function type without a prototype"
+unblocker = "functions"
+alone = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
+match = "points to a function type without a prototype"
+unblocker = "functions"
+also = true
+
 # A structure or union whose only reason is a member holding a pointer to
 # a function type outside the slice (Slice.compFnPtrHeld; one taking or
 # returning a pointer to a structure or union is fn-ptr F3b-ii's). The
@@ -448,8 +466,9 @@ match = "between two pointers to function types, one of them a function type out
 unblocker = "fn-ptr"
 
 # An identity cast of a pointer to a function: refused as every identity
-# pointer cast is (C.Conv has no identity pointer-cast case, #808), with
-# the other pointer conversions, not for its function type.
+# pointer cast is (C.Conv.castPtr defines it; the intake, Typed and the
+# lowering do not take it yet, #808), with the other pointer
+# conversions, not for its function type.
 [[rule]]
 code = "slice.conv"
 match = "refused as every identity pointer cast is, #808"
@@ -457,15 +476,10 @@ unblocker = "void-ptr"
 alone = true
 
 # A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
-# signature): an unprototyped one is functions'; a variadic one, and one
-# whose signature holds a type outside the slice, fn-ptr's (that type's
-# own unblocker, a float say, is added by its quoted-type rule).
-[[rule]]
-code = "slice.type"
-match = "points to a function type without a prototype"
-unblocker = "functions"
-alone = true
-
+# signature): a variadic one, and one whose signature holds a type
+# outside the slice, are fn-ptr's (that type's own unblocker, a float
+# say, is added by its quoted-type rule); an unprototyped one is
+# functions' (the rules at the top of this table).
 [[rule]]
 code = "slice.type"
 match = "points to a variadic function type|the function's signature holds a type outside the slice|outside the slice until fn-ptr F3b-ii|which holds a pointer to a function type outside the slice"
@@ -627,9 +641,11 @@ code = "slice.type"
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
+# (Not where the function type is the slice's, as the also rule above.)
 [[rule]]
 code = "slice.type"
 type = "function type"
+match = "^(?!.*though its function type is the slice's)"
 unblocker = "fn-ptr"
 
 # long double (PLAN.md, Language scope: not supported) and __int128 (the

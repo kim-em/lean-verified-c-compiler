@@ -1434,6 +1434,18 @@ theorem typed_fnptr_conv_addr :
       (true, false, true, false) := by
   decide +kernel
 
+/-- A `void *` value, the null pointer constant converted, is `Typed`;
+its conversion to a pointer to a function is not (C17 6.3.2.3p1, p8:
+`Typed.node'` needs both ends to be pointers to functions). -/
+def nullV : Ast.Expr :=
+  .mk (.conv .nullToPointer (.mk (.intConst 0) intTy .rvalue pos0) false false)
+    (.mk (.pointer (.mk .void {} none)) {} none) .rvalue pos0
+theorem typed_voidptr_to_fnptr :
+    (Frontend.Typed.expr ctxG nullV,
+      Frontend.Typed.expr ctxG (.mk (.conv .pointerToPointer nullV false false) fnPtrTyV .rvalue pos0)) =
+      (true, false) := by
+  decide +kernel
+
 /-- The declarations of a unit with every parameter made `int *`. -/
 def ptrParamDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then

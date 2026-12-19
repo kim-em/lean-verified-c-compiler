@@ -1295,7 +1295,8 @@ which keeps out the units whose twin structure types a call through a
 converted pointer could confuse (decision-72 case 2, `slice.fnptr-twin`).
 In the strict C17 slice, a conversion between a function pointer and an
 object pointer or `void *` (`slice.conv`: no C17 conversion, 6.3.2.3p1,
-p8, but J.5.7's common extension, which GCC and POSIX give; the tracker
+p8, but J.5.7's common extension, which GCC gives, and POSIX
+guarantees for `void *`, as `dlsym` needs; the tracker
 routes it to gnu-ext, and PLAN.md's milestone 14 needs `(void *)fn` for
 Lean's emitted C, a later slice's), and so a `__builtin_memcpy` operand
 converted from one (`Slice.checkMemcpyPtr`, whose message suggests
@@ -1303,9 +1304,10 @@ converted from one (`Slice.checkMemcpyPtr`, whose message suggests
 The null pointer constant `(void *)0` compared with a function pointer,
 in either order, or cast to one (`p == (void *)0`, `(void *)0 == p`, so
 `p == NULL` with glibc's `NULL`, and `(F)(void *)0`; C17 6.3.2.3p3) waits
-for the frontend, which converts it by `pointerToPointer` between `void
-*` and the function pointer type rather than as a null pointer constant
-(`nullToPointer`; lean-c-frontend#327, `slice.conv`;
+for the frontend, which converts by `pointerToPointer` rather than as a
+null pointer constant (`nullToPointer`): the constant, to the function
+pointer type, in `p == (void *)0` and the cast, and the function pointer
+`p`, to `void *`, in `(void *)0 == p` (lean-c-frontend#327, `slice.conv`;
 tests/intake/reject/fnptr-null-eq.c, fnptr-null-eq-rev.c,
 fnptr-null-cast.c). `F q = (void *)0;`, `q = 0` and `q == 0` are
 admitted. Refused for good or until

@@ -575,8 +575,11 @@ while keeping the unit well typed (#368).
 
 **Refused until lean-c-frontend#327: `(void *)0` against a function pointer**
 (fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 == p` (so `p == NULL`
-with glibc's `NULL`) and `(F)(void *)0` are refused (`slice.conv`, the
-message naming lean-c-frontend#327): the frontend converts the null pointer constant,
+with glibc's `NULL`) and `(F)(void *)0` are refused (`slice.conv`; the
+first and third messages name lean-c-frontend#327, while the second, whose
+converted operand is the function pointer, not a null pointer constant,
+gets the J.5.7 message and the tracker's gnu-ext, an accepted routing
+exception until the pin bump): the frontend converts the null pointer constant,
 or in the second the function pointer, by `pointerToPointer` between
 `void *` and the function pointer type, where C17 6.3.2.3p3 makes it a
 null pointer constant's conversion (`nullToPointer`). `F q = (void *)0;`
