@@ -7,6 +7,8 @@ import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsEnvMem
+import VerifiedCC.C.SemTestsStackOwn
+import VerifiedCC.C.SemTestsStackOwnCall
 import VerifiedCC.C.SemTestsCallSpec
 import VerifiedCC.C.SemTestsCallSpecBase
 import VerifiedCC.C.SemTestsCallSpecCb
@@ -98,6 +100,7 @@ import VerifiedCC.Compile.Linearise
 import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
 import VerifiedCC.Compile.Ssa
+import VerifiedCC.Compile.Opt.Fold
 import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Compile.Opt.Plan
 import VerifiedCC.Compile.Opt.Refs
@@ -109,6 +112,9 @@ import VerifiedCC.Proof.Opt.BSim
 import VerifiedCC.Proof.Opt.TEq
 import VerifiedCC.Proof.Opt.Plan
 import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.ExprMap
+import VerifiedCC.Proof.Opt.Fold
+import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.Proof.Opt.Slots
 import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.SlotsLinearise
@@ -116,6 +122,7 @@ import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.X64
 import VerifiedCC.Proof.Opt.PassTests
+import VerifiedCC.Proof.Opt.FoldTests
 import VerifiedCC.Proof.Opt.ModelOnlyTests
 import VerifiedCC.Proof.Opt.PlanTests
 import VerifiedCC.Proof.Opt.SimTests

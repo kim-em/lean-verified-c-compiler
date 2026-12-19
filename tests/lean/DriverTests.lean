@@ -3987,7 +3987,8 @@ them a replay of another source and tag, whose rows must carry its own;
 with different nonempty counts and a fallback among them. The first's counts are attached by hand (`Backend.report`,
 `X64.Obj.withPasses`); the second's come from a test-only pass list run
 through the pipeline's own attachment (`compileWithPasses`; the
-shipped schedule is empty). Both are recorded as the driver records
+shipped schedule, constant folding, reports nothing at the default
+`-O0` and its own counts at `-O1`). Both are recorded as the driver records
 them (`recordOutcomes`) and written by `writeTiming`. Each record
 carries its unit's source, tag, origin and compilation, in order. -/
 def timingOutcomes : IO Bool := do
@@ -3999,9 +4000,12 @@ def timingOutcomes : IO Bool := do
   let viaPasses (lvl : VerifiedCC.Compile.OptLevel) :=
     VerifiedCC.Compile.compileWithPasses [refusing] VerifiedCC.Backend.x64 { o with optLevel := lvl, unitTag := "r" } p
   let (.ok a, .ok b, .ok b0) := (VerifiedCC.Compile.compileUnit o p, viaPasses .O1, viaPasses .O0) | return false
-  -- The shipped schedule reports nothing; the test list reports its one
-  -- function's fallback at `-O1` and is not run at `-O0`.
-  unless a.passes.isEmpty && b0.passes.isEmpty && b.passes == [{ name := "refusing", fallback := 1 }] do return false
+  -- The shipped schedule reports nothing at `-O0`, and at `-O1` constant
+  -- folding's one function, with nothing to fold; the test list reports
+  -- its one function's fallback at `-O1` and is not run at `-O0`.
+  let .ok a1 := VerifiedCC.Compile.compileUnit { o with optLevel := .O1 } p | return false
+  unless a.passes.isEmpty && a1.passes == [{ name := "fold", noChange := 1 }] && b0.passes.isEmpty &&
+    b.passes == [{ name := "refusing", fallback := 1 }] do return false
   -- The passes' output is what is checked and selected: a pass adding an
   -- unreachable block that returns 7 changes the emitted assembly, and
   -- passes whose output fails one of the checks after the middle end

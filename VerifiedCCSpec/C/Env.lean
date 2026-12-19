@@ -101,16 +101,18 @@ inductive Event where
   `stackLo`), and the call's stack top, the caller's `%rsp` before the
   call (the callee's `rsp + 8` at its entry: `Abi.inWitness`). The
   environment chooses them: the source's call-in steps admit any `lo`
-  and `top` (`Step.callIn`), and the ABI relation fixes them to the
-  machine's (`Abi.AbiMatch`). Besides that relation, no rule reads `lo`
-  yet (no source step or ownership check): it is recorded for
-  the caller-owned stack buffers of docs/design/CODE-MODELS.md, section
-  10, *The caller's objects on the same stack* (#645 PR C2), where
-  `[lo, top)` is the range the call's frames may use. Until then a
-  caller may announce no stack byte: the linked environment's
-  `EnvSpec.imageArea` covers the whole modelled stack (`Open.footprint`),
-  so an `EnvOp.alloc` there is refused (`EnvOps.alloc`). Contracts never
-  see the witness (`Event.erase`). -/
+  and `top` that no live announcement meets (`Step.callIn`), and the ABI
+  relation fixes them to the machine's (`Abi.AbiMatch`). `[lo, top)` is the range the call's
+  frames may use (docs/design/CODE-MODELS.md, section 10, *The caller's
+  objects on the same stack*; #645 PR C2): no live announcement may meet
+  it after the operations (`Mem.EnvMeets`, `EnvViolation`), and while
+  the call is in progress the environment may announce nothing in the
+  part of it the call holds (`activeCalls`, `EnvSpec.area`). The linked
+  environment's `EnvSpec.imageArea` still covers the whole modelled
+  stack (`Open.footprint`), so a caller may announce no stack byte yet
+  (an `EnvOp.alloc` there is refused, `EnvOps.alloc`), and these rules
+  refuse nothing more for an execution the ABI relation matches.
+  Contracts never see the witness (`Event.erase`). -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
   /-- A function the environment called returns, with the memory `mem`
   at the return (`Mem.SnapOK`: every byte of a live object shared with
@@ -259,11 +261,15 @@ def Event.eraseLog (log : List Event) : List Event := log.map Event.erase
 
 namespace Mem
 
-/-- The environment's permitted operations, for the image's area `A`
-(`EnvSpec.imageArea`): see the constructors. An
-allocated object is not volatile: allocated storage has no declared
-type, so it is no object defined with a volatile type (C17 6.7.3p7,
-6.5p6). -/
+/-- The environment's permitted operations, for an area `A` it may not
+allocate in (in the step rules, `EnvSpec.area log`: the image's fixed
+area and the stack the calls in progress hold): see the constructors.
+The block `EnvOps.alloc` creates has no volatile ranges, because the
+event carries no type and the constructor supplies none. The block may
+stand for allocated storage or for a declared object of the host's (an
+`int` array, say); that no announced object is a `const` or `volatile`
+one is the R3 premise on the concrete environment (docs/TRUST.md, *The
+environment announces no qualified object*). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
@@ -840,8 +846,106 @@ structure EnvSpec where
   default. -/
   topLevel : List Event → SharedView → Event → Prop := fun _ _ _ => True
 
-/-- The most general environment: no contract restricts it, and no
-address is set aside for the program. -/
+/-- The most general environment: no contract restricts it, and its
+image's area (`imageArea`) is empty. Its area after a trace
+(`EnvSpec.area log`) still holds the stack the trace's calls in progress
+hold. -/
 def EnvSpec.any : EnvSpec := {}
+
+/-! ### The units' calls in progress and the stack they hold
+
+#645 PR C2 (docs/design/CODE-MODELS.md, section 10, *The caller's
+objects on the same stack*). The stack the units' calls in progress
+hold is read off the trace from the layout witnesses the events carry
+(`Event.callIn`'s `lo` and `top`, `Event.extCall`'s `sp`): the
+environment may not announce storage there (`EnvSpec.area`), and two of
+its responses that would leave an announcement where the units' frames
+go are violations (`Mem.EnvMeets`, `C.EnvViolation`, judged after the
+response's operations, for a response of an admissible shape whose
+operations have an outcome). The linked
+environment's `EnvSpec.imageArea` still covers the whole modelled stack
+(`Target.Open.footprint`, of either profile), so no caller may announce
+storage of its stack yet, and these rules refuse nothing more for an
+execution the ABI relation matches; a `lib` link's footprint leaving
+the stack out, which lets a shared object's caller announce storage of
+its own stack, is #645 PR C2b. -/
+
+/-- **A call of the units in progress**, read off the trace: its call
+in's witness (`lo`, the stack's bottom, and `top`, the caller's stack
+pointer before the call) and, while it waits for one, the witness of its
+pending call out (`out`: the end of that call's argument window,
+`Event.extCall`'s `sp`). -/
+structure ActiveCall where
+  lo : Nat
+  top : Nat
+  out : Option Nat
+  deriving DecidableEq, Repr
+
+/-- The calls in progress after one more event, innermost first: a call
+in starts one, a call out of the innermost makes it wait, the return
+from that call out (`.extRet`) ends the wait, and a return out ends the
+innermost. Every other event leaves them, an `.envStep` turn during the
+wait included. -/
+def ActiveCall.next (cs : List ActiveCall) : Event → List ActiveCall
+  | .callIn _ _ _ lo top => ⟨lo, top, none⟩ :: cs
+  | .extCall _ _ sp => match cs with
+    | c :: cs => { c with out := some sp } :: cs
+    | [] => []
+  | .extRet _ _ => match cs with
+    | c :: cs => { c with out := none } :: cs
+    | [] => []
+  | .retOut _ _ => cs.tail
+  | _ => cs
+
+/-- **The units' calls in progress after the trace `log`**, innermost
+first (`ActiveCall.next`, from none): the calls entered through a
+`callIn` of `log`. A closed program's `main`, which starts with no
+`callIn`, is none of them, and its calls out are not read. -/
+def activeCalls (log : List Event) : List ActiveCall := log.foldl ActiveCall.next []
+
+/-- **The stack a call in progress holds**: from its pending call out's
+witness up to its top while it waits for one (the frames of the
+suspended activations and their outgoing arguments' area above the
+window), from the stack's bottom up to its top while it runs (an `asm`
+block's responses). -/
+def ActiveCall.Holds (c : ActiveCall) (x : Nat) : Prop :=
+  match c.out with
+  | some sp => sp ≤ x ∧ x < c.top
+  | none => c.lo ≤ x ∧ x < c.top
+
+/-- **The environment's forbidden area after the trace `log`**: the
+image's area and the stack every call in progress holds
+(`ActiveCall.Holds`). An allocation meeting it is a contract violation
+(`Mem.EnvBadOps.allocBad`). -/
+def EnvSpec.area (E : EnvSpec) (log : List Event) (x : Nat) : Prop :=
+  E.imageArea x ∨ ∃ c ∈ activeCalls log, c.Holds x
+
+/-- **A live announcement meets `[lo, hi)`**: some live block the
+environment announced (`Owner.envHeap`) has a byte there, `[lo, hi)`
+and the block both nonempty. -/
+def Mem.EnvMeets (m : Mem) (lo hi : Nat) : Prop :=
+  ∃ b blk a, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .envHeap ∧ blk.addr = some a ∧
+    lo < hi ∧ 0 < blk.size ∧
+    a < hi ∧ lo < a + blk.size
+
+/-- **A return from a call out leaves an announcement in the stack
+below it** (#645 PR C2, ruling Q4): after the trace `log`, whose
+innermost call in progress waits for a call out with witness `sp`, a
+live announcement meets `[lo, sp)`, from that call's `lo`, after the
+return's operations, whenever it was announced. The units' frames grow
+there once the call resumes. An announcement at or above `sp` (an older
+host frame's buffer, say) may stay live. -/
+def RetBreach (log : List Event) (m : Mem) : Prop :=
+  match activeCalls log with
+  | ⟨lo, _, some sp⟩ :: _ => m.EnvMeets lo sp
+  | _ => False
+
+/-- No announcement meets an empty range ending at `0`. -/
+theorem Mem.not_envMeets_zero (m : Mem) (lo : Nat) : ¬ m.EnvMeets lo 0 := by
+  rintro ⟨_, _, _, _, _, _, _, h₁, -, h₂, -⟩; omega
+
+/-- With no call in progress, a return breaks nothing. -/
+theorem RetBreach.nil (m : Mem) : ¬ RetBreach [] m := by
+  simp [RetBreach, activeCalls]
 
 end VerifiedCC.C
