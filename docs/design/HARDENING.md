@@ -840,9 +840,13 @@ design note before its first PR*.
   semantics' witnesses), which the companion's fitting-reservation theorem does
   not give. The intake refuses the mixed case (`slice.vla-alloca`,
   docs/design/VLA.md section 3.2: no `alloca` runs while a VLA of the
-  same activation is live), and the compiler's checker `Cfg.DynOk`
-  (VLA.md section 4.3) states it on the IR, so S2a proves from it that
-  a VLA's release frees no `alloca` block; for the compiler the mixed
+  same activation is live). S2a's emission theorem covers hand-built
+  `Mx` too, so the rule that a VLA's release frees no `alloca` block
+  comes from `Mx`'s own semantics, in which a release crossing a live
+  `alloca` entry is undefined (VLA.md section 4.5); the compiler's
+  checker `Cfg.DynOk` (VLA.md section 4.3), which states the refusal on
+  the IR, is what lets selection prove the stronger fact that each
+  compiled release names exactly the intended VLA segment. For the compiler the mixed
   case is a rejection fixture, and the positive witness is an `alloca`
   allocated before a VLA that survives the VLA's release (VLA.md
   section 7). S2a keeps to emission and proofs, and keeps its dynamic
@@ -891,8 +895,15 @@ design note before its first PR*.
   S2b lifts the refusal 7a installed), and covers every dynamic form,
   the `alloca` ones included, so it does not wait for the `alloca`
   admission (7c).
-  `StackProbed` gains the allocation form and the restoration form
-  (with the same exactness and their own negative witnesses; the
+  `StackProbed` gains the allocation form, the restoration form, and
+  the dynamic frame's anchor, `push %rbp` (an implicit store at the new
+  `%rsp`, which must be probed like any other step) and `pop %rbp`
+  (an upward move), both outside today's `RspSafe`, with `pop %rsp`
+  staying outside the accepted shape; the shape tests cover both, a
+  push reaching the guard on a legal entry (a callback with `B =
+  stackLo + 8` is excluded by the 16-byte alignment invariant, so the
+  test builds a legal entry or checks the state-local shape alone). All
+  four have the same exactness and their own negative witnesses (the
   restoration form keeps S2a's two lifetime rules), and `StackFrontier`'s domain is
   extended to dynamic frames, over related reachable states (section
   3's saved-mark and probe-loop invariant as the single-step premise;
