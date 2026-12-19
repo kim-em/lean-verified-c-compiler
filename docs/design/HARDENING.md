@@ -117,7 +117,8 @@ the intake (whose `slice.builtin` refusal applies only when an embedder
 supplies the declaration), so milestone 9's handoff includes the
 frontend's registration of the builtin. The driver accepts
 `-fstack-clash-protection` under the dated exception (decision 62:b) and
-records it in `Codegen.stackClashProtection`, which nothing reads.
+records it in `Codegen.stackClashProtection`, to which compilation and
+replay give no effect (only the driver-plan tests read it).
 
 **Branches.** Every jump between blocks is register-indirect:
 `jumpTo l` is `lea r11, [rip + l]; jmp r11`, and a conditional
@@ -581,8 +582,16 @@ metadata that assumption does not cover.
     `__builtin_constant_p` elaboration (below) selects at level 1 as
     well as 2 (a request above the derived bound with an empty source
     and room for the terminator aborts, though C17 7.29.6.4.1p2 and
-    7.22.8.1p2 define the call); all on Q12's list if those wrappers
-    are admitted; the level-2 format checks (`%n` in
+    7.22.8.1p2 define the call for `mbsrtowcs` and `mbstowcs`; the same
+    call of `mbsnrtowcs` is defined by POSIX, not C17, so it is an
+    inventory entry under its POSIX contract, approved by the same Q12
+    rule as an extension the profile admits); these are the cases that
+    matter for defined source behaviour, not the whole list: the
+    `__glibc_fortify_n` wide-memory and bounded-copy wrappers (`wmemcpy`,
+    `wmemmove`, `wmempcpy`, `wmemset`, `wcsncpy`, `wcpncpy`) divide the
+    sentinel too, but a count above the derived bound is already outside
+    their defined behaviour (C17 7.29.4.2.1p2); all on Q12's list if
+    those wrappers are admitted; the level-2 format checks (`%n` in
     a writable format) do not depend on it, and an arithmetic guard
     that does not use the size (`__fread_chk`'s overflow check of
     `size * nmemb`) applies only where the wrapper reaches the checked
@@ -774,10 +783,19 @@ design note before its first PR*.
   allocation (lifting the driver profile's VLA refusal and the intake's
   `slice.vla`, or the frontend's `__builtin_alloca` refusal) changes
   the trusted intake, so it is milestone 9's separately marked TRUSTED
-  PR, after S2a and S1b2; that PR also installs, in the trusted intake,
-  the refusal of a unit with a dynamic allocation under
-  `-fstack-clash-protection`, which is what establishes the static
-  premise below for every unit the flag covers. The flag lives only in
+  PR, after S2a and S1b2; that PR also installs the refusal of a unit
+  with a dynamic allocation under `-fstack-clash-protection`, which is
+  what establishes the static premise below for every unit the flag
+  covers. The refusal is a driver gate (trusted driver code, re-run on
+  replay from the recorded setting), not a refusal inside `compileObj`:
+  both totality formulations use the AST-only `Accepted` predicate, and
+  `TotalStatement` asks for compilation under every valid `Opts` once it
+  holds, so an option-dependent refusal in the compiler would falsify
+  them (as P1's helper-name refusal would, section 3), whereas the gate
+  leaves them and `Correctness.lean`'s text unchanged. The stack
+  guarantee is connected to the gate through its no-dynamic-allocation
+  premise, which the gate establishes for every unit it lets through
+  under the flag. The flag lives only in
   `Codegen` today: neither the ordinary nor the frozen unit note has a
   field for it, and `replayDriverOptions` reconstructs no such setting.
   So the same PR records the effective setting in both notes and
@@ -943,8 +961,9 @@ and mixed units (section 2).
   untrusted PR); the admission change, lifting the refusal of a unit
   with a dynamic allocation under a protector option, is TRUSTED (the
   intake and replay boundary of section 3). Until P4, such a unit is
-  refused, in either merge order: P3 installs that refusal in the
-  trusted intake over the dynamic-allocation forms whether or not
+  refused, in either merge order: P3 installs that refusal, as a driver
+  gate like S2a's (not a refusal inside `compileObj`, so the totality
+  statements are unchanged), over the dynamic-allocation forms whether or not
   milestone 9 has admitted them yet (vacuous until then), recorded and
   replayed with the protector setting (section 6), and milestone 9's
   admission PR keeps it.
@@ -966,8 +985,9 @@ and mixed units (section 2).
   failure blocks are padded) lands with whichever of C1a and P2b2 lands
   second.
 - **C1b. The companion's CET check, proved to pass.** Needs C1a. Emission
-  runs the companion's CET-specific checks (`Target.cet`'s landing-pad
-  check) on the existing emitter's output, and `Emit.total` is extended
+  runs the companion's CET-specific checks (`Target.cet`'s two checks,
+  `checkLandingPads` and `unnamedCodeAddresses`, the latter refusing a
+  code-label address with an addend) on the existing emitter's output, and `Emit.total` is extended
   to them, proved to pass on the admitted domain. Not the full
   `X86Asm.check`: its `checkLink` treats a default-visible undefined
   symbol as preemptible and rejects the bare `call g` and the
@@ -1036,7 +1056,7 @@ sketched:
 | F0 | known object sizes for `__builtin_object_size` and `__builtin_dynamic_object_size`, keeping the operand unevaluated | TRUSTED | nothing (Q8) |
 | F1 | the object-size builtins through the intake (milestone 4's builtins slice) | TRUSTED | F0 |
 | F2a | the wrapper inventory against glibc 2.34, per configuration Q9 allows (including `-fno-inline`, which defines `__NO_INLINE__`) and per call form, with the calls C17 defines that each check aborts (Q12's list) | not trusted (a document) | nothing |
-| F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction as Q12 rules (section 3: a format glibc accepts never given an abort-permitting contract; a writable `%n` format glibc aborts on refused, or under Q12(a) admitted with that exact abort in its contract) and the provider premise | TRUSTED | F2a (Q12) |
+| F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction as Q12 rules (section 3: a format glibc accepts never given an abort-permitting contract by the writable-format check, the other checks, such as `__snprintf_chk`'s bound against the object size, which aborts `snprintf(buf, 8, "%n", &n)` into `char buf[4]` before the format is read, deciding the outcome in their actual order, subject to Q12; a writable `%n` format glibc aborts on refused, or under Q12(a) admitted with that exact abort in its contract) and the provider premise | TRUSTED | F2a (Q12) |
 | F2c | the wrappers through the intake; its first slice is the source-side change for inline-only bodies whose external definition is foreign (section 3), and a gate refusing any `__*_chk` call without an installed exact contract | TRUSTED; may change `Correctness.lean`'s text (Kim) | F1, F2b |
 | F3 | activation (Q9's predefined macros, recorded and replayed, with the accepted flags that change them, such as `-fno-inline` giving `__NO_INLINE__`, in the preprocessing identity) and the end-to-end matrix tests, for `_FORTIFY_SOURCE=1` and `=2` only. One rule for level 3 from F3 until Q13 is ruled and F4 lands, checked on the macro state where `<features.h>` is processed (not the command line's: a source may `#undef` and redefine `_FORTIFY_SOURCE` or `__OPTIMIZE__` before including it, C17 6.10.3.5): the effective level glibc selects (`__USE_FORTIFY_LEVEL` as `<features.h>` computes it) must be in F3's domain, 0 to 2, so a level 3 selected directly is refused (as with `-U__GNUC__ -D__GNUC__=12 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`, where the pinned headers select level 3 with no warning; with `__GNUC__` at 12, `sys/cdefs.h` defines `__va_arg_pack`, so `bits/stdio2.h` selects its inline `printf` body, not the macro form of the frontend's usual GCC 4.2.1 advertisement, and the fixture asserts the level gate's refusal independently of the wrapper form a call takes); and, separately, glibc's downgrade of a request above 2 to level 2 is refused, however the gate was opened (F3's macros, or an explicit `-D__OPTIMIZE__=1`, as at `-O0 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`): glibc signals exactly that downgrade with its own `#warning _FORTIFY_SOURCE > 2 is treated like 2 on this platform` (which `-w` suppresses), so F3 makes that diagnostic from a system header an error whatever `-w` says. Source-note replay re-runs the preprocessing and so re-derives both verdicts; the AST-based paths (`--check-ast-record`, frozen compiles) start after preprocessing, so the record carries the effective level and the downgrade verdict as part of the preprocessing identity, and an AST-based check without them refuses a `_FORTIFY_SOURCE` setting | TRUSTED | F2c (Q9) |
 | F4 | level 3, or level 3 documented as giving level 2 where glibc selects level 2 (F4's own diagnostic, distinct from glibc's `#warning`, and docs/DRIVER.md stating the gate as glibc's `__OPTIMIZE__ > 0` test with its separate GCC/Clang version check); under (b), a macro state in which glibc selects level 3 directly (F3's `-D__GNUC__=12` example) stays refused by F3's effective-level rule | TRUSTED either way: (a) changes the advertised version and the contracts; (b) lifts F3's refusal of the downgrade only, so that the invocation succeeds with F4's diagnostic, which changes acceptance on the replayed path (docs/TRUST.md) | F3 (Q13) |
@@ -1067,9 +1087,10 @@ sketched:
   tested by asserting the decoded range at the start of a second
   function. The file table
   and the rows are built together so the companion's checker accepts
-  both: a presumed name or line it refuses (C17 6.10.4p3–4 allows names
-  and lines it does not, such as `#line 1 ""`) keeps the name out of
-  the table, never refusing the program, and ends the previous row's
+  both: a presumed name it refuses (C17 6.10.4p3–4 allows names it
+  does not, such as `#line 1 ""`) is kept out of the table, and a line
+  it refuses affects only that row, never the file's entry; neither
+  refuses the program, and a refused row ends the previous row's
   range there, so the instructions are not attributed to the preceding
   location. On the pinned path a line-0 row cannot do this (the
   companion's checker refuses line 0, and `as` 2.41 drops a `.loc` with
@@ -1176,10 +1197,13 @@ sketched:
   or `.file 1 "a.c"`) and no usable row gets no compilation unit, nor
   does a declaration-only or data-only input. D1b3 writes the file
   table for every unit with instructions, so the first case does not
-  arise, and its checks tell the others apart: a unit whose every row is
-  dropped has no compilation unit (missing line information), never one
-  naming a scratch path (the debug sections of two independent
-  invocations compared, and the `-S` round trip). Tested with a
+  arise. Those observations are assembler controls, on raw assembler
+  input. On the C path no row is dropped without replacement: a unit
+  whose every original position is refused gets D1b2's placeholder
+  rows, so `as` writes a compilation unit naming the placeholder file
+  and never the scratch path; the checks assert exactly that (the debug
+  sections of two independent invocations compared, and the `-S` round
+  trip), with the raw-assembler controls kept as their own fixtures. Tested with a
   destination absent from the host, in the two-root and the `-S`
   fixtures, with both sections' versions asserted under each
   `-gdwarf-N`, and with the refused cases. Under `-S`, the `.s` carries the
@@ -1195,7 +1219,13 @@ sketched:
   still saying 4), so D1b3 also reads back the version of each C
   unit's `.debug_line` and `.debug_info` at the checked link and at
   `--check-image` and refuses one that differs from the recorded
-  version. On this path the host `as` writes its own
+  version. The checked link reads the versions in its relocatable C
+  inputs, so a link that strips debug sections (`-Wl,--strip-debug`,
+  which the driver allows on checked links and under which GNU ld 2.41
+  removes `.debug_line` and `.debug_info`) is still checked there and
+  reported as delivering no debug information; standalone
+  `--check-image` on an image without those sections reports "no debug
+  information" and gives no version verdict, rather than refusing. On this path the host `as` writes its own
   assembler-language compilation unit; D2e1 replaces it. Tests: `gdb`
   sets a breakpoint by line and `bt` names file and line through
   compiled frames, with and without `-O`; a `backtrace()` fixture through
@@ -1269,7 +1299,7 @@ sketched:
 | S1a (landed, #792), P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED admission PR needs S2a and S1b2, makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements, records the flag in the notes and installs the refusal under `-fstack-clash-protection` in the trusted intake |
+| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED admission PR needs S2a and S1b2, makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements, records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged) |
 | S2b | S2a, S1b2, milestone 9's admission PR |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
@@ -1310,8 +1340,8 @@ exception).
 
 | Flag | Today | Then |
 |---|---|---|
-| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b2: accepted, the guarantee; still no code change. From milestone 9's TRUSTED admission of a dynamic allocation (after S2a and S1b2; it records the setting in both unit notes, reconstructs it on replay and installs the refusal in the trusted intake, so every path re-checks it) to S2b: a dynamic allocation refused under it, and the static theorems carry a no-dynamic-allocation premise |
-| `-fstack-protector`, `-strong`, `-all` | refused | P3; a dynamic allocation refused under them until P4 |
+| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b2: accepted, the guarantee; still no code change. From milestone 9's TRUSTED admission of a dynamic allocation (after S2a and S1b2; it records the setting in both unit notes, reconstructs it on replay and installs the refusal as a driver gate, so every path re-checks it and totality is unchanged) to S2b: a dynamic allocation refused under it, and the static theorems carry a no-dynamic-allocation premise |
+| `-fstack-protector`, `-strong`, `-all` | refused | P3; a dynamic allocation refused under them until P4 (a driver gate P3 installs, re-run on replay) |
 | `-fno-stack-protector` | accepted, changes nothing | P3: turns protection off, last wins |
 | `-fstack-protector-explicit` | refused | refused (no `stack_protect` attribute in the frontend) |
 | `-fcf-protection=branch` | refused | C1c |
@@ -1645,8 +1675,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   fits, `fread` with a request larger than the known size though the
   stream holds less, `swprintf` with a bound above
   `SIZE_MAX / sizeof(wchar_t)` into an unknown-size object, `mbsrtowcs`,
-  `mbstowcs` and `mbsnrtowcs` with a request above the bound their
-  checked arm derives the same way, and `%n`
+  `mbstowcs` (C17) and `mbsnrtowcs` (POSIX, under its POSIX contract)
+  with a request above the bound their checked arm derives the same
+  way, and `%n`
   through a format glibc judges writable, at level 2); F2a lists them all, per wrapper, and the question is put with
   that list. (a) Admit them as decision-72 exceptions, each with its row
   in docs/C-SEMANTICS.md and the exact abort condition in its contract; (b) keep fortification
