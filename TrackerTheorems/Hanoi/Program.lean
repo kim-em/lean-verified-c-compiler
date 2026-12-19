@@ -11,14 +11,22 @@ Written by `scripts/tracker/theorem-ast.py` (docs/TRACKER.md, *Theorems*),
 and checked by the `theorems` area of `tests/run.sh`. `program` is the
 post-intake unit that
 
-    lean-cc -O1 -std=gnu17 -DDISCS=27 -c scripts/tracker/classics/hanoi.c
+    lean-cc -O1 -std=gnu17 -DDISCS=27 -c -x c scripts/tracker/classics/hanoi.c
 
-compiles, run from the repository's root: the unit document of its AST
+compiles, run from the repository's root, from the source
+
+Source: 7e95531800a286db709cdfcf52861819e70f62422bdec5ae41629df3668e244d  scripts/tracker/classics/hanoi.c
+Document: c755cdb077284d8b2ecc7636d8b9958e64c4512f4a6f6c66deccb03a0e7c576a
+
+the unit document of its AST
 record (`-fvcc-ast-record`), the program `Compile.compileObj` is given.
 Until milestone 14's frozen-AST compile is what the tracker uses, it is
 the program at the pinned frontend revision on a host with these system
-headers (the record's system files), which the document depends on:
+headers (the record's system files, those the unit's declarations come
+from), which the document depends on, as it does on headers of macros
+only, which the record does not name:
 
+System headers: 11
     fc3d99a8e2469c0a83a888092f7ea3539150020ef7ee85fd4896a7b81e8d564b  /usr/include/bits/floatn-common.h
     536ec41325b1e96b17c4b897d148495d19387334460179f84446896a3fb5e47c  /usr/include/bits/types.h
     37515f78be386f2edad4746f2947c928f480728c56d9a94e25302ebbdaef3c96  /usr/include/bits/types/FILE.h

@@ -3,36 +3,51 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Hanoi.Program
-import TrackerTheorems.Common
-import Main.Theorems
+import TrackerTheorems.Statements
 
 /-!
-# hanoi: what the program does, and what its machine code does
+# hanoi: the first number it passes to `putchar`, in C and in machine code
 
 The tracker's `hanoi` (`scripts/tracker/classics/hanoi.c`, built with
 `-DDISCS=27` as its bench workload is, docs/TRACKER.md, *Theorems*)
 moves `discs` discs from peg 0 to peg 2 by the recursive solution of the
 towers of Hanoi, counting the moves and folding each move `(from, to)`
 into a checksum, `check * 31 + (from * 3 + to)` modulo `2 ^ 64`; it then
-prints the number of moves and the checksum in decimal, separated by a
-space and followed by a newline, with `putchar`, and returns 0.
-`program` is the unit lean-cc compiles for it
-(`TrackerTheorems/Hanoi/Program.lean`).
+attempts to print, with `putchar`, the number of moves and the checksum
+in decimal, separated by a space and followed by a newline, and returns
+0. Its sample theorems state one fact about the characters it passes to
+`putchar` (attempts, which a call may fail with `EOF`): **the first
+number, the text before the first space, is `134217727`**, which is
+`2 ^ 27 - 1`, the number of moves for 27 discs. (The checksum after it,
+and the newline, are in the full description below, not the
+statements.) Getting it means running every call of the recursive
+`hanoi`, and of `print_ull` up to the number's last digit, as the C
+semantics says; the full description (`c_run`) covers the whole run.
 
-* **The C theorem** (`CSpec`): in the open semantics of the unit, in
-  an environment with `putchar`'s contract and a hosted program's
-  top-level caller (`env`, `TrackerTheorems.Common`), from every initial
-  state, no execution has undefined behaviour (`Safe`), and every
-  behaviour is the run (`call in`, then exactly the `putchar` calls
-  writing `output`, then `main` returning 0 and `exit 0`) or one in
-  which the environment broke its contract, stopped while in control, or
-  idled for ever in a `putchar`, after a prefix of the run (`Outcome`).
-* **The machine-code corollary** (`MachineSpec`): for every link of
-  the object `Compile.compileObj` makes of the unit, loaded with the
-  environment's allocations outside the image, every behaviour of the
-  machine is, through the boundary relation, a source behaviour with
-  that outcome, or extends a prefix after which the environment broke
-  its contract, or is a stack-exhaustion fault after a prefix of one.
+* **The C theorem** (`CSpec`, proved by `c_spec`): in the open semantics
+  of the unit (`program`, `TrackerTheorems/Hanoi/Program.lean`), in an
+  environment with `putchar`'s contract and a hosted program's top-level
+  caller (`Common.env`), from every initial state, no execution has
+  undefined behaviour, and every behaviour `Says` that the text before
+  the first space is `134217727` (`Common.Piece`): what the program
+  passes to `putchar` has that field; or the environment stopped before
+  calling the program in (the empty trace); or, where the environment
+  broke its contract, or idled for ever in a call of `putchar`, what the
+  program passed before is a prefix of a text that has it.
+* **The machine-code corollary** (`MachineSpec`, proved by
+  `machine_spec`): for every link of the object `Compile.compileObj`
+  makes of the unit under the C17 profile, from every loaded state
+  (`Open.LinkLoaded`), with an image area covering its footprint, every
+  behaviour of the machine is, through the boundary relation, a source
+  behaviour with that property, or extends a prefix after which the
+  environment broke its contract, or is a stack-exhaustion fault after a
+  prefix of one.
+
+Each statement is `Common.CSpecOf` or `Common.MachineSpecOf`
+(`TrackerTheorems/Statements.lean`) of `program` and the fact, which
+`scripts/tracker/theorem-proofs.py` checks. The proofs derive the fact
+from the full description of the program's behaviours (`Common.Outcome
+output`).
 -/
 
 namespace TrackerTheorems.Hanoi
@@ -55,45 +70,32 @@ def discs : Nat := 27
 /-- The moves the program makes: `discs` discs from peg 0 to peg 2. -/
 def run : List (Nat × Nat) := moves discs 0 2 1
 
-/-- What the program writes: the number of moves and the checksum of
-the moves, from 0, in decimal, separated by a space, then a newline. -/
+/-- The output the program is meant to write, the characters it passes
+to `putchar`: the number of moves and the checksum of the moves, from 0,
+in decimal, separated by a space, then a newline. The proofs' full
+description (`c_run`) is of this output; the statements state its first
+number. -/
 def output : String := toString run.length ++ " " ++ toString (run.foldl step 0) ++ "\n"
 
 /-- The linked program of the unit, compiled with options `o`. -/
 abbrev linked (o : Compile.Opts) : C.Linked := srcOf Target.x86_64_linux [(o, program)]
 
-/-- **The C theorem's statement.** For options `o` of the C17 profile
-(lean-cc's, `-std=gnu17`) and every image area `A`: from every initial
-state of the open semantics, no execution has undefined behaviour, and
-every behaviour has the outcome `Common.Outcome output`. -/
-def CSpec : Prop :=
-  ∀ (o : Compile.Opts) (A : Nat → Prop) (c₀ : C.State × List C.Event), o.profile = C.Profile.ofStd .c17 →
-    C.openInit (linked o) c₀ →
-      Safe (C.openLTS (linked o) (Common.env A)) c₀ ∧
-        ∀ b, Behaves (C.openLTS (linked o) (Common.env A)) c₀ b → Common.Outcome output b
+/-- **The C theorem's statement**: the program has no undefined
+behaviour, and the first number of the characters it passes to
+`putchar`, the text before the first space, is `134217727` (as far as
+it gets, where the environment cuts it short: `Common.Says`). -/
+def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece ' ' 0 "134217727"))
 
-/-- **The machine-code corollary's statement.** For options `o` of the
-C17 profile, every link `L` of the unit's compiled object
-(`Main.LinkedFrom` with `Compile.compileObj`) loaded at `s₀`, and every
-image area `A` that covers the image's footprint: some initial state
-`c₀` of the source matches the loaded image (`Main.ImageStart`), and
-every behaviour of the machine is matched, through the boundary relation
-(`Main.abiRel`), by a source behaviour from `c₀` with the outcome
-`Common.Outcome output`: the same behaviour, or one after a prefix of
-which the environment broke its contract, or a stack-exhaustion fault
-after a prefix of it. -/
-def MachineSpec : Prop :=
-  ∀ (o : Compile.Opts) (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label)
-    (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState) (A : Nat → Prop),
-    o.profile = C.Profile.ofStd .c17 →
-    LinkedFrom Compile.compileObj [(o, program)] bases foreign envRet L →
-    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux [(o, program)]) s₀ →
-    (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux [(o, program)]) x → A x) →
-    ∃ c₀, ImageStart Target.x86_64_linux [(o, program)] L s₀ c₀ ∧
-      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux [(o, program)]))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (linked o) (Common.env A)) c₀ bs ∧ Common.Outcome output bs ∧
-          (bt.SameBy (abiRel Target.x86_64_linux [(o, program)] L st) bs ∨
-            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel Target.x86_64_linux [(o, program)] L st) tr) ∨
-            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel Target.x86_64_linux [(o, program)] L st) tt tr ∧ bs.HasPrefix tr)
+/-- **The machine-code corollary's statement**: every behaviour of every
+link of the program compiled under the C17 profile, from a loaded state
+(`Open.LinkLoaded`) and with an image area covering its footprint, is,
+through the boundary relation, a source behaviour that `Common.Says` the
+text before the first space of the characters passed to `putchar` is
+`134217727` (that field, or, where the environment stopped before the
+call in, breached its contract or idled in a call of `putchar`, a prefix
+of a text with it), or extends a prefix of one after which the
+environment broke its contract, or is a stack-exhaustion fault after a
+prefix of one (`Common.MachineSpecOf`). -/
+def MachineSpec : Prop := Common.MachineSpecOf program (Common.Says (Common.Piece ' ' 0 "134217727"))
 
 end TrackerTheorems.Hanoi
