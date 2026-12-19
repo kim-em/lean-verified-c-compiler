@@ -511,6 +511,15 @@ def selPosBlocks (opt : List Rule) (t : PosTable) : List (IR.Label × Cfg.Block)
   | (l, b) :: bs, k =>
     (l, selPosBlock opt b (t.bodyOf l b.body.length) (t.termOf l) k) :: selPosBlocks opt t bs (selBlock opt b k).2
 
+/-- **The table has the selected blocks' shape**: one entry per block, in
+order, with as many body positions as the block has instructions. -/
+theorem selPosBlocks_shape (opt : List Rule) (t : PosTable) : ∀ (bs : List (IR.Label × Cfg.Block)) (k : Nat),
+    (selPosBlocks opt t bs k).map (fun lb => (lb.1, lb.2.body.length)) =
+      (selBlocks opt bs k).map (fun lb => (lb.1, lb.2.body.length))
+  | [], _ => rfl
+  | (l, b) :: bs, k => by
+    simp only [selPosBlocks, selBlocks, List.map_cons, selPosBlock_length, selPosBlocks_shape opt t bs]
+
 def selFunc (opt : List Rule) (f : Cfg.Func) : Mx.Func :=
   { name := f.name, sig := f.sig, slots := f.slots,
     params := f.params.zipIdx.map fun p => (Mx.width p.1.2, paramReg p.2),

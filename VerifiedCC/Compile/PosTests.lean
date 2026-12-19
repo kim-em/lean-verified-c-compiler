@@ -17,7 +17,8 @@ C sources with known lines, through the frontend, then each pass:
   `return`) the line of the nearest enclosing statement with one, or the
   definition's;
 * the same lines are on the same code after linearisation, SSA
-  construction, the middle-end passes at `-O1`, selection, register
+  construction, the middle-end passes at `-O1` (fixture 1 has a constant
+  operation, `1 + 1`, which folding changes), selection, register
   assignment and SSA destruction (the prepared unit emission reads): a
   call's tile has the call's line, a branch the condition's, a `break`'s
   jump the enclosing statement's, a return the returned expression's;
@@ -147,7 +148,7 @@ int f(int x)
   if (y > 3)
     return g(y);
   while (y < 10) {
-    y = y * 2;
+    y = y * (1 + 1);
     if (y == 8) {
       y = 0;
       break;

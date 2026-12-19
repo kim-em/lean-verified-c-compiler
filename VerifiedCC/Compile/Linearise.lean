@@ -412,6 +412,59 @@ def bodyPos (b : Lc.Stmt) (ps : List LinePos) : PosTable :=
   let t := goP b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩
   (emitP t.2.st.next t.1 (freshP t.2).2).pos
 
+/-- The table has the blocks' shape: an entry per block, in order, with
+as many body positions as the block has instructions. -/
+def StP.Shaped (s : StP) : Prop :=
+  s.pos.map (fun lb => (lb.1, lb.2.body.length)) = s.st.blocks.map (fun lb => (lb.1, lb.2.body.length))
+
+theorem emitP_shaped {s : StP} (h : s.Shaped) (l : Label) (t : TailP) : (emitP l t s).Shaped := by
+  simp only [StP.Shaped, emitP, emit, TailP.erase, List.map_append, List.map_cons, List.map_nil, List.length_map] at *
+  rw [h]
+
+theorem freshP_shaped {s : StP} (h : s.Shaped) : (freshP s).2.Shaped := h
+
+theorem matP_shaped {s : StP} (h : s.Shaped) (t : TailP) : (matP t s).2.Shaped := by
+  unfold matP; split
+  · exact h
+  · exact emitP_shaped (freshP_shaped h) _ _
+
+theorem chainP_shaped (p : Option LinePos) : ∀ (cs : List (Expr .cint × TailP)) (fb : TailP) {s : StP},
+    s.Shaped → (chainP p cs fb s).2.Shaped
+  | [], _, _, h => h
+  | (_, _) :: cs, fb, _, h => matP_shaped (matP_shaped (chainP_shaped p cs fb h) _) _
+
+theorem goP_shaped : ∀ (b : Lc.Stmt) (ps : List LinePos) (env : List Ctl) (k : TailP) {s : StP},
+    s.Shaped → (goP b ps env k s).2.Shaped
+  | .skip, _, _, _, _, h => h
+  | .instr _, _, _, _, _, h => h
+  | .seq a b, _, _, _, _, h => goP_shaped a _ _ _ (goP_shaped b _ _ _ h)
+  | .ite _ a b, _, _, _, _, h =>
+    matP_shaped (goP_shaped b _ _ _ (matP_shaped (goP_shaped a _ _ _ (matP_shaped h _)) _)) _
+  | .block body, _, _, _, _, h => goP_shaped body _ _ _ (matP_shaped h _)
+  | .loop body, _, _, _, _, h => emitP_shaped (goP_shaped body _ _ _ (freshP_shaped (matP_shaped h _))) _ _
+  | .exit _, _, _, _, _, h => h
+  | .scope _ body, _, _, _, _, h => goP_shaped body _ _ _ h
+  | .ret _, _, _, _, _, h => h
+  | .trap, _, _, _, _, h => h
+  | .label _ b, _, _, _, _, h => emitP_shaped (goP_shaped b _ _ _ h) _ _
+  | .case _ _ _ b, _, _, _, _, h => emitP_shaped (goP_shaped b _ _ _ h) _ _
+  | .dflt _ b, _, _, _, _, h => emitP_shaped (goP_shaped b _ _ _ h) _ _
+  | .goto _ _, _, _, _, _, h => h
+  | .switch _ body, _, _, _, _, h => chainP_shaped _ _ _ (goP_shaped body _ _ _ (matP_shaped h _))
+
+/-- **`bodyPos` has the shape of `body`'s blocks.** -/
+theorem bodyPos_shape (b : Lc.Stmt) (ps : List LinePos) :
+    (bodyPos b ps).map (fun lb => (lb.1, lb.2.body.length)) =
+      (body b).2.blocks.map (fun lb => (lb.1, lb.2.body.length)) := by
+  have hs : StP.Shaped ⟨⟨firstLabel b, []⟩, []⟩ := rfl
+  have h := emitP_shaped (freshP_shaped (goP_shaped b ps [] ([], (.ret none, none)) hs))
+    (goP b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩).2.st.next
+    (goP b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩).1
+  obtain ⟨h1, h2⟩ := goP_erase b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩
+  simp only [StP.Shaped, emitP_st, freshP_st, h1, h2] at h
+  simp only [bodyPos, body, h2]
+  exact h
+
 end Linearise
 
 open Linearise in

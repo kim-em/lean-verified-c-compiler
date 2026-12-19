@@ -186,6 +186,13 @@ def funcAt (f : Func) : Func :=
   { f with blocks := f.blocks.map (fun lb => (lb.1, dBlock blk t base lb.1 lb.2)) ++ f.blocks.flatMap (splits blk t base),
            pos := f.blocks.map (fun lb => (lb.1, dBlockPos blk t f.pos lb.1 lb.2)) ++ f.blocks.flatMap (splitsPos blk t base) }
 
+/-- **The table has the blocks' shape**: one entry per block, in order,
+with as many body positions as the block has instructions. -/
+theorem funcAt_posShape (f : Func) :
+    (funcAt blk t base f).pos.map (fun lb => (lb.1, lb.2.body.length)) =
+      (funcAt blk t base f).blocks.map (fun lb => (lb.1, lb.2.body.length)) := by
+  simp [funcAt, dBlockPos, dBlock, splitsPos, dropSelfPos_length, List.map_flatMap, Function.comp_def]
+
 end
 
 /-- **SSA destruction of a function.** -/
