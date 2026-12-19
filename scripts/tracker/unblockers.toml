@@ -959,7 +959,8 @@ unblocker = "driver"
 # is rejected (driver.overflow-check, with no overflowing expression
 # needed: sizeof (void) in a system header under -std=c17); a '%' or
 # '%=' the program does not evaluate (folded, or in a discarded operand
-# of sizeof); a static initialiser that could convert a pointer to _Bool: the
+# of sizeof); a static initialiser that could form a pointer, convert one
+# to _Bool or name an identifier Driver.BoolInit does not admit: the
 # driver's own checks, issue #54.
 [[rule]]
 code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init"]
