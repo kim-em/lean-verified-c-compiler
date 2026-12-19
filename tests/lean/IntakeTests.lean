@@ -2002,8 +2002,6 @@ theorem vm_ptr_diff_fixed_rejected :
       (["slice.vla"], []) := by
   decide +kernel
 
-private def longQ : QualType := .mk (.int .long) {} none
-
 /-- `Slice.check` of pointer subtraction (C17 6.5.6p9, `C.Red.ptrDiff`):
 `p - p` for `int *p`, of type `ptrdiff_t` (`long`), is in the slice. Not
 of `void *` operands (6.5.6p3; GNU's element size 1), refused at each
