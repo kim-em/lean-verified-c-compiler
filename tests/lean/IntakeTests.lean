@@ -81,9 +81,9 @@ private def initialised : String :=
 
 -- A GNU range initialiser with a side effect goes through a `__range.N`
 -- temporary of the enclosing block (an `int` local, assigned by the first
--- store and read by the others). The semantics may perform the stores in
--- any order, so a read could precede the assignment: outside the slice
--- (Codex review of PR 15, round 1).
+-- store and read by the others). The semantics evaluates no value early
+-- while the assignment is pending (`RangeTemp`), so no read precedes it;
+-- the temporary is still outside the slice (Codex review of PR 15, round 1).
 private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] = g()}; return a[0]; }"
 -- Refused for the temporary, and for the replicated read of it
 -- (`checkReplicated`).
@@ -2652,12 +2652,17 @@ private def fnPtrE (f : FunType) : Expr :=
 
 /-- A pointer to a prototyped, non-variadic function of the slice's
 parameters and result is a slice type (`Ty.fn`); a variadic, an
-unprototyped one, and one taking a function pointer are not. -/
+unprototyped one, and one taking a function pointer (or a pointer to an
+array of them) are not; one taking a pointer to an array of `int` is. -/
 theorem fnptr_slice_types :
     QualType.slice? (fnPtrQ (fnTy [intQ])) = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) ∧
       QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) = none ∧
       QualType.slice? (fnPtrQ (.mk intQ [] false false)) = none ∧
-      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) = none := by
+      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 3)) {} none)) {} none])) =
+        some (.ptr (.fn (.int .int) (.cons (.ptr (.arr (.int .int) 3)) .nil))) ∧
+      QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 3)) {} none)) {} none])) =
+        none := by
   decide +kernel
 
 /-- Every pointer conversion from or to a function pointer is refused

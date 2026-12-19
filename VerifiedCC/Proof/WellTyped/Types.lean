@@ -83,7 +83,7 @@ theorem ctype_slice_erase : ∀ t : CType, Slice.CType.slice? t.erase = Slice.CT
   | .float _ => rfl
   | .complex _ => rfl
   | .pointer (.mk t q w) => by
-    have ih := qual_slice_erase (.mk t q w)
+    have ih := qual_elem_erase (.mk t q w)
     cases t
     case function f => exact fn_ptr_slice_erase f q w
     all_goals simp_all [CType.erase, QualType.erase, Slice.CType.slice?]
@@ -111,6 +111,19 @@ theorem params_slice_erase : ∀ ps : List QualType,
   | [] => rfl
   | q :: qs => by
     simp only [QualType.eraseList, Slice.QualType.sliceParams?, qual_slice_erase q, params_slice_erase qs]
+
+theorem qual_elem_erase : ∀ q : QualType, Slice.QualType.elem? q.erase = Slice.QualType.elem? q
+  | .mk (.array e n) q w => by
+    have ih := qual_elem_erase e
+    cases n <;> simp [QualType.erase, CType.erase, Slice.QualType.elem?, Slice.CType.slice?, ih]
+  | .mk (.pointer p) q w => by
+    have ih := ctype_slice_erase (.pointer p)
+    simp only [QualType.erase, CType.erase, Slice.QualType.elem?] at ih ⊢; rw [ih]
+  | .mk (.function f) q w => by simp [QualType.erase, CType.erase, Slice.QualType.elem?, Slice.CType.slice?]
+  | .mk (.atomic b sz al) q w => by simp [QualType.erase, CType.erase, Slice.QualType.elem?, Slice.CType.slice?]
+  | .mk .void q w | .mk (.int _) q w | .mk (.enum _) q w | .mk (.float _) q w | .mk (.complex _) q w
+  | .mk (.composite _) q w | .mk .nullptr q w => by
+    simp [QualType.erase, CType.erase, Slice.QualType.elem?]
 end
 
 /-- **Slice types up to typedef names**: two types with the slice's

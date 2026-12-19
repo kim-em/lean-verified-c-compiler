@@ -327,6 +327,10 @@ linked `-no-pie` is refused at the link, by the delivery link's check
 and by `--check-image` of a dynamically linked `ET_EXEC`, for the
 address of a function no C unit of the link defines. The address of a
 function a unit of the link defines, and a direct call, are accepted.
+Compiling as a PIE is no workaround for a shared library's function
+(`putchar`): a PIE takes that address through the GOT too, and `ld`
+refuses our `lea putchar(%rip)` (CODE-MODELS §2), so the refusal's PIE
+advice names a function a unit of the executable defines.
 The compile cannot tell a declared function another unit defines from a
 shared library's, so a `-fno-pie` unit taking the address of a function
 another unit defines is refused too; compiled `-fPIE`, it links
