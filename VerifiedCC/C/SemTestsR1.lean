@@ -512,7 +512,7 @@ theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
 def dangMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 4 4 (.object true) .unit none false with alive := false, died := some 1 }
       else if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 3, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy false
 
@@ -602,7 +602,7 @@ theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) 
 /-- Returning 0 from `main` is the call `exit(0)` (C11 5.1.2.2.3): the
 environment then has control during `exit`, so `atexit` handlers can
 run and call back, and the process has not terminated yet. -/
-theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std (Event.eraseLog log) [Mem.empty.argView (.int 0)] Mem.empty.sharedView)
+theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std (Event.eraseLog (Mem.empty.histView log)) [Mem.empty.argView (.int 0)] Mem.empty.sharedView)
     (sp : Nat) :
     CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] sp))
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] sp])) ∧
@@ -671,7 +671,7 @@ theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off 
 /-- The function `add` of unit 1, as block 2. -/
 def addFn : Block := blk0 1 1 (.function (some 1) "add") .unit none false
 
-def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mC_small : Small mC := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -756,7 +756,7 @@ def mE : Mem :=
       | 1 => some bm
       | 2 => some bx
       | _ => none,
-    next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mE_cases (b : BlockId) (blk : Block) (h : mE.blocks b = some blk) :
     (b = 0 ∧ blk = bp) ∨ (b = 1 ∧ blk = bm) ∨ (b = 2 ∧ blk = bx) := by
@@ -780,7 +780,7 @@ theorem env_static_startup : InitMem LE mE := by
   have hd : LE.objDecls ⟨none, "p"⟩ = [(0, gEP)] := rfl
   have hst : LE.strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
     ⟨plE, ?_, ?_, by simp [mE]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mE]; intro hb; repeat' split at hb
