@@ -483,11 +483,11 @@ end
 /-! ### `unitChecks`, clause by clause -/
 
 theorem unitChecks_intro {m : Mx.Unit} {secs : List ObjSection}
-    (hp : ∀ f ∈ m.funcs, f.params.length ≤ argRegs.length)
+    (hp : ∀ f ∈ m.funcs, f.params.length ≤ maxArgs)
     (hr : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, (∀ i ∈ lb.2.body, callResolved m i = true) ∧ retWidthOk f lb.2.term = true)
     (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true)
     (ha : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true)
-    (hdc : ∀ d ∈ m.decls, d.sig.params.length ≤ argRegs.length)
+    (hdc : ∀ d ∈ m.decls, d.sig.params.length ≤ maxArgs)
     (hdf : ∀ d ∈ m.decls, (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt)) = true)
     (hg : ∀ g ∈ m.globals, globalAlignOk g = true)
     (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true)
