@@ -26,8 +26,9 @@ addresses `ta` of the blocks:
   revealed are in the memory the units own (`Covered`), so the
   environment's allocations avoid them.
 
-`op_sim` is the simulation of an instruction other than a call, at the
-state level: a flat step of `.op i` is matched by the source's step, or
+`op_sim` is the simulation of an instruction other than a call or a
+volatile access (a volatile access is `StepSlot`'s `opSim`'s, by
+`vol_instr_sim`; a call is `StepCall`'s `callSim`'s), at the state level: a flat step of `.op i` is matched by the source's step, or
 the source silently goes wrong.
 
 `Correct` is the statement of `Bridge.correct` (COMPILER-ARCH.md 3.3),
@@ -188,7 +189,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) kindWritable)
     (hWs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
-    (hi : isCall i = false) (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
+    (hi : isCall i = false) (hv : isVol i = false) (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
       (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧
         StateRel gs FL ta fs' s') := by
@@ -198,7 +199,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
   have hρ : TempsRel ta m a.temps fa.temps := ha.temps
   have bad : (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
       Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
-    fun hex => ⟨(.wrong, log ++ []), Sem.Star.single (l := none) ⟨Step.opUB (R := instrSem) hi hex, rfl⟩,
+    fun hex => ⟨(.wrong, log ++ []), Sem.Star.single (l := none) ⟨Step.opUB (R := instrSem) hi hv hex, rfl⟩,
       Or.inl trivial⟩
   cases hstep with
   | instr hf =>
@@ -208,10 +209,10 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
       obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hs₁
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
-      refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hs, rfl, rfl, hI', hsr.ext hext,
+      refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
         ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩, hst.keeps hext hk, hfi.keeps hk⟩
     · exact .inl (bad hex)
-  | instrWrong _ hf =>
+  | instrWrong _ _ hf =>
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
       obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hs₁
@@ -219,6 +220,8 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     · exact .inl (bad hex)
   | call => simp [isCall] at hi
   | callWrong => simp [isCall] at hi
+  | vol hv' => rw [hv] at hv'; cases hv'
+  | volWrong hv' => rw [hv] at hv'; cases hv'
 
 /-! ### The initial states -/
 

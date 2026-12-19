@@ -104,7 +104,7 @@ with an instruction that is not a call. -/
 theorem MidMAt.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
     (h : MidMAt fl us X e c k m mL code B a') : ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false := by
   obtain ⟨_, _, _, _, tail, hm, rfl, -⟩ := h
-  obtain ⟨i, rest, rfl, hi⟩ := hm.head
+  obtain ⟨i, rest, rfl, hi, -⟩ := hm.head
   exact ⟨i, rest ++ tail, rfl, hi⟩
 
 theorem MidM.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
