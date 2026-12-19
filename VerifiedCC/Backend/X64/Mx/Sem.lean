@@ -60,9 +60,10 @@ are dead, its spill slots and return address are the code generator's).
 **The environment** behaves as in the flat `Cfg` semantics
 (`IR/Cfg/Flat.lean`), with the same definitions (`Bridge.Flat.Scribble`,
 `FlatLayout.Private`, `Bridge.Flat.EnvOps`, `Bridge.Flat.heapAfter`):
-while it has control it may use (clobber) the free stack, the part of the
-stack nobody else owns (`EnvStack`, a parameter of the semantics: today
-the bytes below the wait state's bound, `EnvStack.below`), and change,
+while it has control it may use (clobber) the free stack, the bytes its
+share of the stack lets it change unlisted (`EnvStack`, a parameter of
+the semantics: today the bytes below the wait state's bound,
+`EnvStack.below`; what they may overlap is the instance's), and change,
 map or unmap the bytes private to it (outside the
 stack, the units' symbols and its live allocations, which the state
 records: `Act.heap`, the heap of a wait state; as `Target.Open`), its
@@ -170,17 +171,20 @@ def envTop : List Frame → Nat → Nat
   | _, sp => sp
 
 /-- **The stack nobody owns**, a parameter of the semantics: the part of
-the stack that is the environment's while it has control, at a wait
+the stack that the environment may use while it has control, at a wait
 state with call stack `stk`, bound `sp` and live allocations `h`.
 `free stk sp h` holds the bytes it may change unlisted (`EnvResp` reads
 it with the allocations before its operations, then with those after
-them), which a snapshot leaves unconstrained (`SnapAt`, with the
+them; `EnvRespBad`, which has only the first unlisted change, with those
+before), which a snapshot leaves unconstrained (`SnapAt`, with the
 returning activation's allocations); `top stk sp h` the stack tops it may
 call in with (`EnvSP`, which adds the alignment and the room above the
 guard), which `Step.callIn` and `Step.callInFault` read with the
-allocations after the call in's operations. The live allocations are an argument so that an instance can
-leave out the stack buffers the environment announces. Today's instance
-is `EnvStack.below`. -/
+allocations after the call in's operations. The live allocations are an
+argument so that an instance can leave out the stack buffers the
+environment announces; any disjointness from reserved bytes or
+allocations is the instance's (`EnvStack.below`, today's, has none of
+its own). -/
 structure EnvStack where
   free : List Frame → Nat → Heap → Nat → Prop
   top : List Frame → Nat → Heap → Nat → Prop

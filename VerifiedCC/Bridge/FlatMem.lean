@@ -111,7 +111,8 @@ environment's while it has control in today's semantics (as
 instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidable (_ ∧ _))
 
 /-- What the environment may do to memory unlisted while it has control
-(`Target.Open.Scribble`): the free stack `F`, the stack nobody else owns,
+(`Target.Open.Scribble`): the free stack `F`, the bytes the semantics
+lets the environment change unlisted (any disjointness is its own),
 may hold anything, with the mapping unchanged; the bytes private to it
 (`Pv`) outside `F` may hold anything and be mapped or unmapped; every
 other byte is as before. Each semantics says which bytes `F` holds (today the fixed

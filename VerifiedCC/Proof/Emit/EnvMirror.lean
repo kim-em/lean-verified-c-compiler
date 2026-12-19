@@ -15,12 +15,14 @@ or counts the operations as a contract violation (`Mx.EnvRespBad`) when
 one touches a byte the units reserve or writes one of their read-only
 objects. `envMirror` builds the source's response from the target's.
 
-The free stack, the stack nobody else owns, is a parameter on both sides:
-the target's response is stated over any free stack (`TEnvMem`, of which
-`Open.EnvMem` is the instance below `Open.bound`, `envMem_below`) and the
-source's over any share of the stack (`Mx.EnvStack`). `envMirror` needs
-the two to agree outside the reserved bytes; `envMirror_below` is
-today's instance, the same bound on both sides.
+The free stack, the bytes the environment may change unlisted, is a
+parameter on both sides: the target's response is stated over any free
+stack (`TEnvMem`, of which `Open.EnvMem` at a bound `b` is the instance
+`[stackLo, b)`, `envMem_below`; the open process's rules supply
+`Open.bound`) and the source's over any share of the stack
+(`Mx.EnvStack`). `envMirror` needs the two to agree outside the reserved
+bytes; `envMirror_below` is today's instance, the same bound on both
+sides.
 
 What it assumes (`EnvAgree`):
 
@@ -214,7 +216,7 @@ theorem ops_mirror {I : Open.Image} (R W : Nat → Bool) :
     · exact .inr (.input hb)
 
 /-- The open process's unlisted changes while the environment has
-control, over a free stack `F` (the stack nobody else owns): `F`'s bytes
+control, over a free stack `F` (the bytes it may change unlisted): `F`'s bytes
 may hold anything, with the mapping unchanged; the environment's private
 bytes (`Open.Private`) outside `F` anything, and may be mapped or
 unmapped; every other byte is unchanged.
@@ -242,7 +244,7 @@ theorem envMem_below {I : Open.Image} {b : Nat} {M : DataMem} {h : Open.Heap} {o
 
 /-- **The unlisted changes**: the target's, over its free stack `Ft`,
 mirrored on the source's memory outside the reserved bytes `R` (which lie
-outside `Ft` and in the stack, so the target keeps them), over the
+outside `Ft` and in `[guardLo, top)`, so the target keeps them), over the
 source's free stack `Fm`, which is `Ft` outside `R`. -/
 theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Open.Heap} {Ft Fm : Nat → Prop}
     {M M₁ : DataMem} {m : Mx.FMem}
@@ -306,9 +308,10 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Hea
     · simp only [hy, ↓reduceIte]; exact hmap2 y hy
   · exact .inr ⟨m₁, hm1, hb⟩
 
-/-- **`envMirror` at today's free stacks**: the open process's below
-`Open.bound` (`Open.EnvMem`) and the source's below the wait state's
-bound (`ECtx.O`, `Mx.EnvStack.below`), the same bound `sp`. -/
+/-- **`envMirror` at today's free stacks**: the open process's below a
+bound `sp` (`Open.EnvMem`; its rules supply `Open.bound`) and the
+source's below the same wait state's bound (`ECtx.O`,
+`Mx.EnvStack.below`). -/
 theorem envMirror_below {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FMem} {sp : Nat}
     {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp} {M' : DataMem} {h' : Open.Heap}
     (hres : ∀ y, Mx.stkReserved stk y = true → sp ≤ y ∧ E.I.base.guardLo ≤ y ∧ y < E.I.base.top)
