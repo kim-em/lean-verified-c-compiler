@@ -1191,8 +1191,9 @@ modification (`const_local_init_ok`).
   slice's layouts),
   tests/intake/reject/ptrdiff-range-read-{left,right}.c (an operand
   that reads an object, under a range designator),
-  tests/intake/reject/ptrdiff-init-hoisted.c (a later self-naming
-  initialiser, #710), tests/intake/reject/ptrdiff-union-unseq.c (two
+  tests/intake/accept/ptrdiff-init-self.c (a later self-naming
+  initialiser, evaluated in place since lean-c-frontend's decision 56;
+  #710), tests/intake/reject/ptrdiff-union-unseq.c (two
   union members stored in the two operands), tests/lean/IntakeTests.lean
   (`ptr_diff_intake`, `ptr_diff_typed`),
   VerifiedCC/Proof/Progress/ScopeTests.lean (`scN_ptrDiff`), and
