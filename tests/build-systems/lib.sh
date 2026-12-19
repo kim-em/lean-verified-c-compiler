@@ -330,12 +330,18 @@ compile_level() {
   CL_LEVEL=$seen
 }
 
+# as_text: standard input as valid UTF-8, each byte that is not shown as
+# \xNN, so that a FAIL line stays text for tests/run.sh's grep (which
+# drops a line it takes for binary) and a name keeps its identity.
+as_text() { python3 -I -c 'import sys; sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "backslashreplace"))'; }
+
 # log_reasons LOG [DROP] [SHOWN]: a failed step's log for its FAIL line:
 # every non-empty line, in order, joined by " | ", but those matching the
-# extended regular expression DROP; past 1400 bytes it is cut at a whole
-# UTF-8 character, and says so and where the whole log is (SHOWN, the
-# log's name for a reader, default LOG). Bytes that are not UTF-8 are
-# left out, so that the line stays text for tests/run.sh's grep. No
+# extended regular expression DROP; past 1400 bytes (not characters) it
+# is cut at a whole UTF-8 character, and says so and where the whole log
+# is (SHOWN, the log's name for a reader, default LOG). A byte that is
+# not UTF-8 is shown as \xNN before any line is read (as_text), so that
+# grep reads every line as text and the line stays text. No
 # line is chosen or dropped by guessing what it means, so no reason is
 # lost or moved to another. A log that is missing, not a regular file or
 # cannot be read says so.
@@ -344,11 +350,10 @@ log_reasons() {
   if [ ! -f "$f" ] || [ ! -r "$f" ] || ! c=$(cat -- "$f" 2>/dev/null); then
     echo "the log $shown is missing or cannot be read"; return
   fi
-  t=$(printf '%s\n' "$c" | grep -vE "$drop" | grep -v '^[[:space:]]*$' | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
+  t=$(printf '%s\n' "$c" | as_text | grep -avE "$drop" | grep -av '^[[:space:]]*$' | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
   if [ "$(printf '%s' "$t" | wc -c)" -gt 1400 ]; then
     t="$(printf '%s' "$t" | head -c 1400 | iconv -f UTF-8 -t UTF-8 -c) ... (cut; the whole log: $shown)"
   fi
-  t=$(printf '%s' "$t" | iconv -f UTF-8 -t UTF-8 -c)
   printf '%s\n' "${t:-the log $shown has no line to report}"
 }
 

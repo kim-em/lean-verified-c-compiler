@@ -402,6 +402,11 @@ g=$(log_reasons "$D/c.log" '^difftest: corpus: excluded by tests/MANIFEST: ')
   && ok "log_reasons: only the lines DROP matches are left out" || bad "log_reasons: drop: got: $(one "$g")"
 x=$(printf 'x%.0s' $(seq 1 1400))
 printf '%s\n' "$x" > "$D/l1400.log"; printf '%s\n' "${x}y" > "$D/l1401.log"
+printf 'case a.c\nreason caf\351\nexit 1\n' > "$D/latin1.log"
+g=$(log_reasons "$D/latin1.log"); [ "$g" = 'case a.c | reason caf\xe9 | exit 1' ] \
+  && ok "log_reasons: a byte that is not UTF-8 is shown as \\xNN, and its line kept" || bad "log_reasons: latin1: $(one "$g")"
+g=$(printf 'FAIL x case caf\351.c\n' | as_text); [ "$g" = 'FAIL x case caf\xe9.c' ] \
+  && ok "as_text: a FAIL line with a byte that is not UTF-8 becomes text, the byte shown" || bad "as_text: got: $(one "$g")"
 g=$(log_reasons "$D/l1400.log"); [ "$g" = "$x" ] && ok "log_reasons: a log of exactly 1400 bytes is not cut" || bad "log_reasons: 1400: ${#g} bytes"
 g=$(log_reasons "$D/l1401.log" '' shown.log); [ "$g" = "$x ... (cut; the whole log: shown.log)" ] \
   && ok "log_reasons: a longer one is cut at 1400, and says so and where the whole log is" || bad "log_reasons: 1401: ${g: -60}"

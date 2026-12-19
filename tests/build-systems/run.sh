@@ -96,7 +96,8 @@ pass() { passes=$((passes+1)); echo "PASS $1"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted diagnostic would
 # be lost.
-fail() { fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+# (as_text: lib.sh.)
+fail() { fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }" | as_text; }
 note() { echo "# $1"; }
 # shellcheck source=tests/build-systems/lib.sh
 . "$here/lib.sh"
