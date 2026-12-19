@@ -563,6 +563,33 @@ theorem asm_s0_pre_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame)
     Step L neverSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a stk mem) none .wrong :=
   .asmS0UB rfl .refl (mem_placed _ _) fun ⟨_, _, h⟩ => h
 
+/-- `mem` after one return to the environment that shared only 96 (its
+mask, `Mem.retMasks`, #699). -/
+def memM : Mem := { mem with retMasks := [fun a => a = 96] }
+
+theorem memM_placed : memM.AllPlaced := by
+  intro b blk hb _
+  rcases b with _ | _ | _ | b <;> simp [memM, mem] at hb <;> (subst hb; rfl)
+
+/-- A trace whose past return's snapshot holds 5 at the private address 32. -/
+def logPriv : List Event := [.callIn 64 [] [] 0, .retOut none fun a => if a = 32 then some 5 else none]
+
+/-- A block whose precondition asks for a past return that showed 5 at 32. -/
+def peekSpec : EnvSpec := { asm := fun _ => { pre := fun log _ _ => ∃ r s, Event.retOut r s ∈ log ∧ s 32 = some 5 } }
+
+/-- **The precondition sees the projected history** (`Mem.histView`,
+#699): the past return's private byte at 32 is masked, so the
+precondition that asks for it fails, and the block is undefined. -/
+theorem asm_pre_past_private_unseen (k : Cont) (a : Act) (stk : List Frame) :
+    Step L peekSpec logPriv (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a stk memM) none .wrong := by
+  refine .asmS0UB rfl .refl memM_placed ?_
+  rintro ⟨m₂, hs, r, sn, hm, h32⟩
+  have hs' : AsmShare false [] memM m₂ := hs
+  cases hs'
+  simp [Mem.histView, memM, logPriv, histViewOf, Event.eraseLog] at hm
+  obtain ⟨-, rfl⟩ := hm
+  simp [Snapshot.restrict] at h32
+
 /-- `asm ("" : "=m"(x))`. -/
 def memOutInfo : AsmInfo := mkInfo #[oM] #[]
 

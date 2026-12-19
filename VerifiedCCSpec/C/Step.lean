@@ -2017,7 +2017,11 @@ inductive Step : State → Option Event → State → Prop
   environment can reach is shared (the spike's `retTop` and `retOut`).
   The event carries the memory at the return, as bytes (`Mem.SnapOK`:
   every byte of a live shared object is mapped, to its value wherever
-  `intByte` defines one; #36's snapshot part). -/
+  `intByte` defines one; #36's snapshot part). The memory records the
+  addresses this return shares, its mask (`Mem.recordRet`, #699), and
+  the innermost pending frame's history receives the event with its snapshot
+  restricted to them (`Snapshot.restrict`), as the contracts see the
+  trace (`Mem.histView`); the trace keeps the full snapshot. -/
   | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       m₃.SnapOK s →
