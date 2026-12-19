@@ -2445,9 +2445,13 @@ void *__real_malloc(size_t n);
 void __real_free(void *p);
 void *__real_memset(void *d, int c, size_t n);
 void *__real_memcpy(void *d, const void *s, size_t n);
-/* The record goes to its own descriptor, 3 (not the program's stderr,
-   which fprintf may write), through vdprintf, which is not wrapped. */
-static void trace(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vdprintf(3, fmt, ap); va_end(ap); }
+/* The record goes to its own file, $VCC_LIBC_TRACE (not the program's
+   stderr, which fprintf may write), through vfprintf, which is not
+   wrapped, flushed at each record. */
+static void trace(const char *fmt, ...) {
+  static FILE *t;
+  if (!t) t = fopen(getenv("VCC_LIBC_TRACE"), "a");
+  va_list ap; va_start(ap, fmt); vfprintf(t, fmt, ap); va_end(ap); fflush(t); }
 void *__wrap_malloc(size_t n) { trace("malloc %zu\n", n); return __real_malloc(n); }
 void __wrap_free(void *p) { trace("free %s\n", p ? "ptr" : "null"); __real_free(p); }
 void *__wrap_memset(void *d, int c, size_t n) { trace("memset %zu %d\n", n, c); return __real_memset(d, c, n); }
@@ -2492,8 +2496,8 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   # memcpy, printf, fprintf and snprintf, one line per call in order with
   # its byte count (and free's null arguments, printf's format length,
   # fprintf's stream and snprintf's size; each line is the name, a space
-  # and its details, written to descriptor 3, apart from the program's
-  # stderr, which must also be gcc's), and forward them to the C library (the variadic ones
+  # and its details, written to the file $VCC_LIBC_TRACE names, apart
+  # from the program's stderr, which must also be gcc's), and forward them to the C library (the variadic ones
   # through vprintf, vfprintf and vsnprintf), must both exit 0
   # printing NAME.stdout and record the same calls, every wrapped call
   # (also of a function the `calls:` line does not name), each function
@@ -2506,7 +2510,8 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
     trc=0
     for w in gcc lean; do
-      "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" 3> "$o/$w-trace.txt" || trc=1
+      : > "$o/$w-trace.txt"
+      VCC_LIBC_TRACE="$o/$w-trace.txt" "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" || trc=1
       cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || trc=1
     done
     cmp -s "$o/gcc-traced.stderr" "$o/lean-traced.stderr" || trc=1
