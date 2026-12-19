@@ -233,7 +233,7 @@ note: The corpus mode verifies this record (bench/fetch.sh --verify-only --kind=
 [lean-c-frontend-corpus]
 kind: tool
 upstream: https://github.com/kim-em/lean-c-frontend
-revision: git 14f507a321c5b77718490b21f949d89c6c419f59 (the lean-c-frontend pin of lake-manifest.json, its Lake package LeanCFrontend, on its main)
+revision: git cd0ea7c50ae810d1d628fed0591df9a5288b8e44 (the lean-c-frontend pin of lake-manifest.json, its Lake package LeanCFrontend, on its main)
 licence: Apache-2.0
 licence-evidence: LICENSE (the Apache License 2.0 text) and NOTICE ("LeanCFrontend / Copyright 2026 Lean FRO, LLC / This product is licensed under the Apache License, Version 2.0; see the file LICENSE.") at the revision, read by hand (checksums: LICENSE cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30, NOTICE bcddeaaffef7c5cea08ebb5bc7ce46661fcd602e2b25ec94fd0c224f7f74857f). The selected files are that repository's own test fixtures; its tests/THIRD_PARTY.md states that no third-party material is committed there.
 redistributed: nothing; the files come from the Lake dependency checkout (.lake/packages/LeanCFrontend), and the difftest corpus mode records each selected file's path, sha256, class and exit statuses in its summary and never copies a file, or diagnostics or output that could quote one, into its output or log (raw results only in a local --raw-out directory, which CI never sets or uploads)
