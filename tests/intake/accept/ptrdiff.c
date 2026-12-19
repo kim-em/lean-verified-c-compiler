@@ -6,7 +6,8 @@
    pointers into an array member of a structure; a const pointee against
    an unqualified one; the result converted to int, compared, used in a
    condition (as a truth value, zero and nonzero) and in further
-   arithmetic; operands that are calls. Its
+   arithmetic; operands that are calls; initialisers out of order, by a
+   range designator, and naming the array initialised. Its
    output is fixed (ptrdiff.stdout, exit 0). */
 int putchar(int c);
 
@@ -72,6 +73,18 @@ int main(void) {
     if (&is[1] - is) putchar('y'); else putchar('n');
     if (&is[1] - &is[1]) putchar('y'); else putchar('n');
     putchar('\n');
+  }
+  /* Initialisers whose values are subtractions that read nothing: a GNU
+     range designator storing one value twice, designators out of
+     order, and a subtraction naming the array being initialised, with
+     an implicit zero after it. */
+  {
+    long r[2] = {[0 ... 1] = &is[3] - is};
+    long o[2] = {[1] = (is + 3) - (is + 1), [0] = (is + 2) - is};
+    long z[2] = {z + 1 - z};
+    line(r[0] + r[1]);
+    line(o[0] * 10 + o[1]);
+    line(z[0] * 10 + z[1]);
   }
   /* A scan: the distance to each value's first occurrence (5: not found). */
   for (i = 0; i < 6; i++) line(find(is, is + 5, 10 * i + (i == 5)));

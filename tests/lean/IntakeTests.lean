@@ -1422,7 +1422,8 @@ theorem nolink_defined_accepted :
 
 Each new node, statement and flag of the frontend's AST is rejected with
 a named reason, except `sizeof` and `_Alignof` of a type, which the
-frontend folds to a constant (`C.Red.sizeofType`, `C.Red.alignofType`). -/
+frontend folds to a constant (`C.Red.sizeofType`, `C.Red.alignofType`),
+and pointer subtraction, in the slice since #706 (`ptr_diff_intake`). -/
 
 /-- The `slice.type` messages of `check`, or `none` if elaboration failed. -/
 private def sig? (src : String) : Option (List String) :=
@@ -1610,8 +1611,7 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int g = 0.5 + 0.25 > 0; int f(void) { return g; }" == some []
 
 /-! Kernel-checked forms of some of these refusals, the regression tests
-of their mutation checks, with the admitted cases beside them that each
-refusal must leave alone. -/
+of their mutation checks. -/
 
 private def ulQ : QualType := .mk (.int .ulong) {} none
 private def ex (n : ExprNode) (q : QualType) : Expr := .mk n q .rvalue (at_ "t.c")

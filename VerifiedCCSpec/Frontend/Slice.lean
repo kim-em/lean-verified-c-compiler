@@ -708,8 +708,8 @@ def ExprNode.readsNothing : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
   | .conv k e _ _ => k != .lvalue && Expr.readsNothing e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
-  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
-    Expr.readsNothing a && Expr.readsNothing b
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b => Expr.readsNothing a && Expr.readsNothing b
   | .cond c a b => Expr.readsNothing c && Expr.readsNothing a && Expr.readsNothing b
   -- The byte swap and the bit counts compute on their operand alone.
   | .builtin (.bswap _) args _ _ | .builtin (.clz _) args _ _ | .builtin (.ctz _) args _ _
