@@ -35,9 +35,14 @@ selector.
   leaves the memory the flat semantics' `Cfg.copyBytes` does;
 * `aliased_inc`: `i := i + 1` twice, in a hand-built `Cfg` function,
   selected and run, adds 2 (the destination is also an operand);
-* `call_flt_selected`, `ret_flt_selected`: a call with floating
-  arguments and result, and the return of a floating value, are
-  selected with the SSE class (`Mx.Arg.flt`, the call's result class);
+* `call_flt_selected`, `call_flt_discarded`: a call with floating
+  arguments and result, direct or indirect, with its result taken or
+  discarded, is selected with the SSE class (`Mx.Arg.flt`, the call's
+  result class); `ret_flt_selected`: the return of a floating value is
+  selected to its register and width (the return carries no class);
+  `flt_func_selected`: a selected function keeps its floating signature,
+  so its classes (`Mx.Func.pflt`, `Mx.Func.rflt`) are SSE where the
+  source's are, in order, and its return is the value's register;
 * floating point (`agree`, `agreeArith`, `agreeConv`): floating code,
   selected and run in `Mx` on signed zeros, NaNs, infinities and the
   conversions' boundaries, computes the flat semantics' value, and an
@@ -105,8 +110,9 @@ recorded types: `exprFltFree`, `instrFltFree` and `termFltFree` hold
 exactly when no node has a floating operation's signature
 (`OpSig.fltFree`) and no floating type occurs in a call's signature, an
 edge's argument types or a returned value (`fltFree_expr`,
-`fltFree_instr`, `fltFree_term`). `funcFltFree` adds the function's and
-its blocks' parameter types. -/
+`fltFree_instr`, `fltFree_term`). `funcFltFree` adds the function's signature (its
+parameter and result types), its parameters' types and its blocks'
+parameter types. -/
 
 /-- A floating operation's table signature. -/
 def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isFltOp : OpSig → Bool
@@ -604,6 +610,31 @@ theorem call_flt_selected :
 class is the function's result type's, `Mx.Func.rflt`). -/
 theorem ret_flt_selected :
     selTerm [] (.ret (some ⟨.flt .f64, .temp (fd 1)⟩)) 0 = ([], .ret (some (.b64, tempReg (fd 1)))) := by
+  decide +kernel
+
+/-- A discarded floating result keeps its class, directly and through
+a pointer (`f(x, n)` and `(*p)(x, n)` with `double f(float, int)`). -/
+theorem call_flt_discarded :
+    selInstr [] (.call none (.direct g) ⟨[.flt .f32, .cint], some (.flt .f64)⟩
+        [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
+      ([.call g [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
+        (some (.b64, true, none))], 0) ∧
+    selInstr [] (.call none (.indirect (.temp ⟨4⟩)) ⟨[.flt .f32, .cint], some (.flt .f64)⟩
+        [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
+      ([.callInd (tempReg (⟨4⟩ : Temp .ptr)) [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
+        (some (.b64, true, none))], 0) := by
+  decide +kernel
+
+/-- `double h(float x, int n) { return d; }`, selected whole. -/
+def fltB : Cfg.Block := { params := [], body := [], term := .ret (some ⟨.flt .f64, .temp (fd 1)⟩) }
+
+def fltF : Cfg.Func :=
+  { name := { name := "h" }, sig := { params := [.flt .f32, .cint], ret := some (.flt .f64) }, slots := [],
+    params := [(0, .flt .f32), (1, .cint)], entry := 0, blocks := [(0, fltB)] }
+
+theorem flt_func_selected :
+    (selFunc [] fltF).sig = fltF.sig ∧ (selFunc [] fltF).pflt = [true, false] ∧ (selFunc [] fltF).rflt = true ∧
+      ((selFunc [] fltF).block 0).map (·.term) = some (.ret (some (.b64, tempReg (fd 1)))) := by
   decide +kernel
 
 /-! ### Optional rules: maximal munch

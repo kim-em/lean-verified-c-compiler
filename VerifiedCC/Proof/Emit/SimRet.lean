@@ -164,9 +164,11 @@ def retRegs (ρ : Mx.Regs) (rax : BitVec 64) : Option (Bits × Mx.VReg) → Mx.R
   | some (w, r) => ρ.set r (Val.zext w rax)
   | none => ρ
 
-/-- The result a source return passes, as the code leaves it in `rax`,
-of either class `fl`: a caller's result of the other class does not
-match it (`Mx.ResultIn` constrains only a value of the call's class). -/
+/-- The caller's result from a given 64-bit value `rax` that holds the
+returned register's bits (`hrax`), for a call result of either class
+`fl`: the lemma does not say where the value comes from. Today's
+INTEGER callers read it from `%rax`; an SSE result would be read from
+`%xmm0`. -/
 theorem resultIn_ret (ρ : Mx.Regs) (aregs : Mx.Regs) (fl : Bool) (v : Option (Bits × Mx.VReg)) (rax : BitVec 64)
     (hrax : ∀ w r, v = some (w, r) → rax = aregs r) :
     ∀ ret : Option (Bits × Bool × Option Mx.VReg), Mx.ResultIn ρ (retRegs ρ rax (Mx.Instr.retReg ret)) ret

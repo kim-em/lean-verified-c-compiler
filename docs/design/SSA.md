@@ -1607,7 +1607,7 @@ same checked link that `baselineFor` gives the table. A call, a
 terminator or a lifetime erasure is therefore lowered by the very
 proved entry that `fixed_coverage` counts, not by a separate
 function. With `Sigs.all
-= Sigs.table ++ Sigs.fixed`, the two theorems give every IR operation
+= Sigs.table.map .table ++ Sigs.fixed.map .fixed`, the two theorems give every IR operation
 at every type that selection lowers a baseline rule, of one kind or the other, which is
 PLAN.md's *Coverage* requirement as written. A missing rule or case
 fails the build
@@ -1652,7 +1652,8 @@ what that check refuses: `fltFree_expr`, `fltFree_instr` and
 `fltFree_term` in the tests state `exprFltFree`, `instrFltFree` and
 `termFltFree` as "no node has a floating operation's signature" and no
 floating type in a call's signature, an edge's argument types or a
-returned value; `funcFltFree` adds the function's and its blocks'
+returned value; `funcFltFree` adds the function's signature (its
+parameter and result types), its parameters' types and its blocks'
 parameter types. A floating temporary, `set`, `load`, `store`
 or `init` is a table signature: `fltFree` admits it, and its baseline
 tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and

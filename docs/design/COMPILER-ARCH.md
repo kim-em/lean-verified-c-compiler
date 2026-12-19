@@ -562,8 +562,11 @@ the target of its simulation).
   argument or result is recorded as SSE (`Mx.Arg.flt`, the call's
   result class), and a return's class is the function's result type's.
   The pipeline refuses all of them before selection
-  (`FuncExtra.fltFree`), and emission refuses a floating argument or
-  result (`callArgsOk`) until S2b2b of #692 passes them in `%xmm0`-`%xmm7`.
+  (`FuncExtra.fltFree`). Until S2b2b of #692, emission refuses them
+  too: a call with a floating argument or result (`callArgsOk`), and a
+  function whose own signature has a floating parameter or result
+  (`unitChecks`' signature check). S2b2b passes floating arguments in
+  `%xmm0`-`%xmm7` and a floating result in `%xmm0`.
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
   holding 64-bit values, the same events and environment rules

@@ -103,8 +103,9 @@ signedness, and its ABI class (`flt`: SSE, a `float` or `double`;
 otherwise INTEGER). The semantics passes the low `w` bits as an ABI value
 of that class (`abiOf`: `C.AbiVal.sse` or `C.AbiVal.mk`); the
 signedness is for emission, which sign- or zero-extends 8- and 16-bit
-INTEGER arguments to 32 bits, as System V callees compiled by other
-compilers expect. -/
+INTEGER arguments to 32 bits: the psABI leaves the upper bits
+unspecified, and the extension is for callees that rely on it, as code
+from Clang does (docs/PROFILE.md). -/
 structure Arg where
   w : Bits
   signed : Bool

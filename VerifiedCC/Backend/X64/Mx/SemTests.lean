@@ -335,6 +335,27 @@ theorem extRet_discarded_shape (s : State) :
     obtain ⟨_, _, _, _, _, hstk, hf, _⟩ := hw
     cases hstk; cases hf
 
+/-- The state during an external call of `double` result whose result
+the caller discards (`some (.b64, true, none)`). -/
+def pendSse : State := .wait [.pending (act0 (regs2 0 0)) (some (.b64, true, none)) [] (.ret none)] mem0 0x3E8 []
+
+/-- An SSE result of the call's width returns ... -/
+theorem extRet_sse :
+    L.step pendSse (some (.extRet (some (.sse 64 7)) []))
+      (.run { act0 (regs2 0 0) with regs := regs2 0 0, heap := Bridge.Flat.heapAfter [] [] } [] (.ret none) [] mem0) :=
+  Step.extRet rfl ⟨mem0, mem0, scr, .nil, scr⟩ rfl
+
+/-- ... while an INTEGER one of the same width is no response at all,
+even with operations that break the contract (`resultFits`). -/
+theorem extRet_sse_shape (s : State) :
+    ¬ L.step pendSse (some (.extRet (some (.mk 64 7)) [])) s ∧
+      ¬ L.step pendSse (some (.extRet (some (.mk 64 7)) [.write 0x3F8 0])) s := by
+  constructor <;> intro h <;> cases h with
+  | extRet hf _ _ => cases hf
+  | envBad hw =>
+    obtain ⟨_, _, _, _, _, hstk, hf, _⟩ := hw
+    cases hstk; cases hf
+
 /-- `exit` carries the environment's operations: one that writes the
 return address of `inc` breaks the contract, one with permitted
 operations halts. -/
@@ -536,6 +557,25 @@ theorem declFits_cases :
     declFits [UH] "h" [⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = false ∧
     declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b64, false, r 1)) = false ∧
     declFits [UH] "g" [⟨.b64, true, r 0, false⟩] none = true := by
+  decide
+
+/-- A unit declaring `double hd(double)`. -/
+def UHD : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hd" }, ⟨[.flt .f64], some (.flt .f64)⟩, false⟩],
+    funcs := [] }
+
+/-- Classes are compared as well as widths: against `double hd(double)`
+an SSE argument and result fit, taken or discarded; a 64-bit INTEGER
+argument, or a 64-bit INTEGER result, taken or discarded, does not; and
+against `int h(int)` a 32-bit SSE argument or result does not. -/
+theorem declFits_classes :
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, true, r 1)) = true ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, true, none)) = true ∧
+    declFits [UHD] "hd" [⟨.b64, true, r 0, false⟩] (some (.b64, true, r 1)) = false ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, false, r 1)) = false ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, false, none)) = false ∧
+    declFits [UH] "h" [⟨.b32, false, r 0, true⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b32, true, none)) = false := by
   decide
 
 /-- A unit declaring `int h(int, ...)` (issue #687). -/

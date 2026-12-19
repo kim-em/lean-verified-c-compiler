@@ -113,6 +113,30 @@ theorem mx_flt_call_refused :
       unitChecks (callUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) [] = false ∧
       unitChecks (callUnit [⟨.b64, true, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false := by decide
 
+/-- `mxId L L` with an indirect call through register 0, in a second
+block reached from the entry block. -/
+def callIndUnit (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx.VReg)) : Mx.Unit :=
+  { target := "x86_64-linux", globals := [], decls := [],
+    funcs := [{ mxId L L with
+      blocks := [(0, { params := [], body := [], term := .jmp ⟨1, []⟩ }),
+        (1, { params := [], body := [.callInd ⟨0⟩ args ret], term := .ret (some (.b64, ⟨0⟩)) })] }] }
+
+/-- An indirect call in a later block is refused for an SSE argument, an
+SSE result taken, or an SSE result discarded, each alone; the INTEGER
+call passes. -/
+theorem mx_flt_callInd_refused :
+    unitChecks (callIndUnit [⟨.b64, true, ⟨0⟩, false⟩] (some (.b64, false, none))) [] = true ∧
+      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) [] = false ∧
+      unitChecks (callIndUnit [⟨.b64, true, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false ∧
+      unitChecks (callIndUnit [⟨.b64, true, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false := by decide
+
+/-- A function's classes are its signature's, in order (`double h(float,
+int)` gives `[true, false]` and an SSE result). -/
+theorem mx_flt_classes :
+    ({ mxId L L with sig := { params := [.flt .f32, .cint], ret := some (.flt .f64) } } : Mx.Func).pflt = [true, false] ∧
+      ({ mxId L L with sig := { params := [.flt .f32, .cint], ret := some (.flt .f64) } } : Mx.Func).rflt = true ∧
+      (mxId L L).pflt = [false] ∧ (mxId L L).rflt = false := by decide
+
 /-- A unit defining `mxId p r`. -/
 def defUnit (p r : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [mxId p r] }
 

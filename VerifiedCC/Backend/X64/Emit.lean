@@ -531,7 +531,8 @@ def callDeclared (u : Mx.Unit) : Mx.Instr → Bool
 /-- A call passes at most six arguments (the argument registers), none
 of them and not its result of class SSE (`Mx.Arg.flt`, the result's
 class: emission passes everything in the INTEGER registers until #692's
-S2b2b passes the SSE ones in `%xmm0`-`%xmm7`). -/
+S2b2b passes SSE arguments in `%xmm0`-`%xmm7` and an SSE result in
+`%xmm0`). -/
 def callArgsOk : Mx.Instr → Bool
   | .call _ args ret | .callInd _ args ret =>
       decide (args.length ≤ argRegs.length) && args.all (!·.flt) && ret.all (!·.2.1)
