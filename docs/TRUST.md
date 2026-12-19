@@ -1492,6 +1492,50 @@ assumes of the other code in the process:
   - **`AsmContract.pre`** now receives the projected history as its
     `allowed` and `trap` do; with the raw log, a block's precondition
     could read past private bytes its own `allowed` cannot.
+- **The view at the last handoff (#699, the second view).**
+  `Contract.allowed` and `EnvSpec.topLevel` receive two shared views:
+  `V₀`, the view at the last handoff of control between the program and
+  the environment in the context they judge (`Mem.lastView`, the head of
+  the ghost field `Mem.handoffViews`), and `V`, the view now. `C.ContractOK`
+  passes `m.lastView m.sharedView`. `C.CallStep.external`,
+  `C.Step.asmEnter` and `C.Step.asmS0` push the memory's view
+  (`Mem.pushView`); `C.Step.extRet` and `C.Step.asmRet` pop it
+  (`Mem.popView`); `C.Step.retOut` replaces the innermost one with the
+  memory's (`Mem.recordRet`). `Contract.pre` and the `asm` contracts are
+  unchanged. `C.CallEntry` gains the field `last`, the entry memory's
+  `lastView`, which `C.CallInTotal` and the other specification
+  judgments fill. `Lc` and `Cfg` push and pop as C does (their
+  `ContractOK` checks only `topLevel`); the backend has none. What a
+  reader must check:
+  - **The premise `C.InitMem.handoffViews`**
+    (`VerifiedCCSpec/C/Program.lean`): `m.handoffViews = [m.sharedView]`,
+    the one top-level context, whose last handoff is the start. It holds
+    of every startup memory the driver builds (each sets the field from
+    its own view), and it is what lines the views up with the waiting
+    contexts from the start.
+  - **`C.CStep.mainRet`** (`VerifiedCCSpec/C/Closed.lean`) continues from
+    `{ m with handoffViews := m.sharedView :: m.sharedView ::
+    m.handoffViews.tail }`: the views as after `main`'s return
+    (`Mem.recordRet`'s replacement of the top-level view) and the call
+    of `exit` (`Mem.pushView`), so `exit`'s pending call has its own
+    view. Without it, the call of `exit` would judge its responses
+    against an unconstrained view.
+  - **One view per waiting context** (`HandoffAligned`,
+    `VerifiedCC/Proof/CStep/HandoffAligned.lean`): in every state
+    reachable from startup that has a memory, `handoffViews` has one
+    more entry than the stack has pending calls and `asm` blocks
+    (`handoffAligned_reachable` for the open semantics,
+    `cHandoffAligned_reachable` for the closed one). So `lastView` is
+    never the fallback `SharedView.empty` there (`handoffViews_ne_nil`,
+    `lastView_eq_head`). As with the masks, `C.CallInTotal` and
+    `C.CImplementsFrom` quantify over arbitrary waiting configurations,
+    including unreachable ones whose views and stack disagree.
+  - **What a contract can now state.** A response may be judged against
+    the memory at the call (a call that lowers a count by exactly one),
+    and a top-level call in against the memory at the units' last
+    return. A stronger contract is a stronger assumption on the
+    environment, so a reader must check each contract the theorem is
+    instantiated with, as before.
 - **Volatile accesses.** Every instruction of ours that makes data
   accesses is one `.mem xchg accs` event, holding its accesses in order
   with their addresses, widths and, when determined, bytes
