@@ -344,12 +344,14 @@ results' `commit`), where the collection checked them (see below).
 On a program page, *What the host runtimes measure* (for a row that runs)
 gives the sources, each linked at the revision measured (see below); the include
 directories; the generation step, if any, with the record files it reads
-(`gen_inputs`), its working directory (the repository's) and its `CC`
-(the collection's gcc); the defines (`fib`'s `-DFIB_MAX=...`, from `bench/run.py`,
+(`gen_inputs`), its working directory (the repository's), its `ROOT`
+argument (the row's `root`, `gen_root`) and its `CC` (the collection's
+gcc); the defines (`fib`'s `-DFIB_MAX=...`, from `bench/run.py`,
 and the like); the compile and link commands and each compiler's version;
 the run's arguments, standard input file, other data files (`inputs`) and
 the variables it unsets; and what is timed: the whole process, from its
-launch to its exit, as one checked run (the warm-up), then `run_reps`
+launch to its exit (wall clock around Python's `subprocess.run`, its
+standard output read through a pipe), as one checked run (the warm-up), then `run_reps`
 timed runs, each checked again, and their median (with `--run-reps 0`,
 that nothing was timed). Commands are shown as a shell would need them:
 each real argument quoted where it has to be, placeholders (`CC`,
@@ -365,9 +367,11 @@ the generation step's link arguments included, redacted as a refused
 option's are, a toolchain file by its base name), the timed runs per row
 (`run_reps`), the programs file's path in the repository
 (`programs_file`; null for a `--programs` file elsewhere, which is not
-linked), whether `bench/fetch.sh` checked the cached inputs
-(`inputs_checked`, false with `--no-verify`), `bench/run.py`'s input
-fingerprints (null for a file that could not be read), workload table and
+linked), whether `bench/fetch.sh` checked the rows' cached inputs
+(`inputs_checked`: false with `--no-verify` or when no row has a record's
+files), `bench/run.py`'s input fingerprints (null for a file that could
+not be read; the collection stops if the manifest changed while the
+cache was checked against it), workload table and
 repository inputs at the revision (`inputs`, `workloads`, `repo_inputs`),
 and the repository paths the collection checked its checkout had as at
 the revision (`verified`): each is in the commit and `git status` shows
@@ -375,10 +379,14 @@ nothing under it (modified, staged, untracked or ignored), with `HEAD`
 still the commit. A row's own paths (its build's `verified`: its files,
 `collect.py`, the programs file, and `bench/run.py` for a workload's
 build) are checked before its generation step and builds and again after
-them; the paths every page links (`collect.py`, the programs file,
+them, and the programs file, `collect.py` and `bench/run.py` also before
+they are read; the paths every page links (`collect.py`, the programs file,
 `bench/run.py`, `docs/BENCHMARKS.md`, `bench/expected.tsv`, the workload
 table's repository files and directories) at the start and the end of the
-collection. Only a checked path is linked at the revision; any other
+collection. Arguments, defines and link arguments are published as
+given, except an absolute path operand (a generated archive in a
+generation step's link arguments, or a host path given in a row), shown
+as its `generated/`, record or repository path, or its base name. Only a checked path is linked at the revision; any other
 repository path is named, with why it is not linked. Third-party files
 are linked by the manifest instead (below). A row with host
 runtimes but no `build`, or results with host runtimes but no `run_reps`
@@ -387,14 +395,16 @@ or `inputs`, is a data error. The program page's own runtime numbers
 sections too.
 
 For a benchmark workload, *What the protocol runtimes measure* gives
-the collection revision's `bench/run.py` recipe for it (from
-`workloads`), in the modes of the results files shown (both modes for a
+the `bench/run.py` recipe the collection loaded for it (from
+`workloads`; attributed to the revision only when the collection checked
+`bench/run.py`), in the modes of the results files shown (both modes for a
 file whose mode is not recorded; a mode's build and run once, or once
 per mode where the modes differ): the build (sources, include
 directories and the repository files in them, defines, libraries) and
 the run (arguments, files given as arguments, such as the Lua scripts,
 the untimed reference run and its reference file, and the validation run,
-whose defines the results files do not record); and, for each results
+whose defines the results files do not record); what a harness of ours
+that is the workload's `main` calls (`bench/embench/harness.c`); and, for each results
 file shown, the compiler, `CFLAGS` and `LDFLAGS`, the metric, the median
 of how many timed runs after how many warm-ups, the mode, the protocol
 version and the pinned CPU (or that it was not pinned, or that the file
@@ -404,10 +414,13 @@ the collection's: when every file's `build_id` (which covers the
 sources, include directories, defines and libraries, but not whether
 CoreMark's `FLAGS_STR` is given), arguments, untimed runs' arguments and
 reference files, and SHA-256 fingerprints of the workload's repository
-inputs are those of its mode's recipe at the collection's revision, and
-the collection checked those inputs (`verified`), it says that the
-repository files linked are the ones measured, and otherwise names each
-discrepancy (a file of unrecorded mode is checked against no recipe). `bench/expected.tsv`, which the runs' outputs are checked
+inputs (its mode's own) are those of its mode's recipe, and the
+collection checked those inputs and `bench/run.py` (`verified`), it says
+so, and that those fingerprinted repository files (named; none for a
+workload with only third-party sources) are the ones measured, and
+otherwise names each discrepancy, with what the file recorded (a file
+of unrecorded mode is checked against no recipe). The protocol times
+from a run's launch to its `wait4`, its standard output going to a file. `bench/expected.tsv`, which the runs' outputs are checked
 against, is not fingerprinted, so the page links the collection
 revision's and says so. The third-party files are pinned by
 `tests/MANIFEST`, which the results files fingerprint whole: the page

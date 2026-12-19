@@ -992,17 +992,23 @@ class Program:
     def describe(self):
         """The build and run as published (results.json `build`), with no
         host path: files as source() gives them, every other argument
-        as a refused option's is published (redact_arg, strip_paths).
+        as given but for an absolute path operand (redact_arg).
         libs are the link arguments as given, the generation step's
         link-args included (a toolchain path by its base name)."""
         def pub(a):
-            return strip_paths(redact_arg(a, self.roots), self.roots)
+            # An absolute path operand (the archive a generation step's
+            # link-args names, or a host path given in the row) is shown as
+            # display_path shows it, so no host path is published; every
+            # other argument as given (redact_arg, not strip_paths, which
+            # would take `https://h/a` for a path).
+            return redact_arg(a, self.roots)
         def repo(path):
             return self.source(os.path.join(REPO, path))
         return dict(sources=[dict(self.source(s), unit=display_path(s, self.roots)) for s in self.srcs],
                     incs=[self.source(i) for i in self.incs], defs=[pub(d) for d in self.defs],
                     flags_str=self.flags_str, libs=[pub(x) for x in self.libs],
                     gen=[repo(self.gen[0])] + [pub(x) for x in self.gen[1:]] if self.gen else [],
+                    gen_root=self.source(self.root) if self.gen else None,
                     gen_inputs=[self.source(s) for s in self.gen_inputs]
                     + [repo(x) for x in self.gen_repo_inputs],
                     link=self.link, run=self.run, args=[pub(x) for x in self.args],
@@ -1310,6 +1316,23 @@ def _collect(argv):
                     help="testing only: do not run bench/fetch.sh --verify-only")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    if a.run_reps < 0:
+        ap.error("--run-reps must be 0 or more")
+    # The configuration and the protocol's runner, checked before they are
+    # read (clean_at); a path that fails here is not linked even if it is
+    # clean by the end. An empty BENCH_MANIFEST is the default, as
+    # bench/fetch.sh takes it.
+    if os.environ.get("BENCH_MANIFEST") == "":
+        del os.environ["BENCH_MANIFEST"]
+    git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
+    commit = git.stdout.strip() if git.returncode == 0 else None
+    # The configuration's path in this repository, or None (a --programs
+    # file elsewhere, which the pages cannot link).
+    pf = os.path.realpath(a.programs)
+    programs_file = (os.path.relpath(pf, os.path.realpath(REPO))
+                     if pf.startswith(os.path.realpath(REPO) + os.sep) else None)
+    config = {"scripts/tracker/collect.py", "bench/run.py"} | ({programs_file} if programs_file else set())
+    unchecked = config - clean_at(commit, config)
     levels = [x for x in a.levels.split(",") if x]
     for lv in levels:
         if lv not in LEVELS:
@@ -1345,7 +1368,11 @@ def _collect(argv):
     progs = [Program(s, br, cache) for s in specs]
     manifest = parse_manifest(os.path.join(REPO, "tests", "MANIFEST"))
     records = sorted({p.record for p in progs if p.record != "repo"})
-    if records and not a.no_verify:
+    verifying = bool(records) and not a.no_verify
+    # The manifest's bytes as verified: the fingerprint published must be
+    # theirs (checked against input_fingerprints below).
+    manifest_sha = input_fingerprints(br)["manifest_sha256"]
+    if verifying:
         v = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records)
         if v.returncode != 0:
             print("collect: the cached inputs do not verify; run bench/fetch.sh " + " ".join(records),
@@ -1387,27 +1414,25 @@ def _collect(argv):
         else:
             compilers["clang"]["flags"] = flags
 
-    git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
-    commit = git.stdout.strip() if git.returncode == 0 else None
-    # The configuration's path in this repository, or None (a --programs
-    # file elsewhere, which the pages cannot link).
-    pf = os.path.realpath(a.programs)
-    programs_file = (os.path.relpath(pf, os.path.realpath(REPO))
-                     if pf.startswith(os.path.realpath(REPO) + os.sep) else None)
     methods = method_paths(br, programs_file)
-    verified = clean_at(commit, methods)
+    verified = clean_at(commit, methods) - unchecked
+    fingerprints = input_fingerprints(br)
+    if verifying and fingerprints["manifest_sha256"] != manifest_sha:
+        print("collect: the manifest changed while the cached inputs were verified against it", file=sys.stderr)
+        return 1
     out = dict(schema=SCHEMA,
                date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                commit=commit,
                levels=levels, diag_level=DIAG_LEVEL, reps=a.reps, run_reps=a.run_reps,
                programs_file=programs_file,
-               # Whether bench/fetch.sh checked the cached inputs against
-               # the manifest's checksums before the builds.
-               inputs_checked=not a.no_verify,
+               # Whether bench/fetch.sh checked the rows' cached inputs
+               # against the manifest's checksums before the builds (false
+               # with --no-verify, or with no record row to check).
+               inputs_checked=verifying,
                # The benchmark protocol's input fingerprints at this
                # revision: a results file with the same ones measured the
                # files this revision has (generate.py links them).
-               inputs=input_fingerprints(br),
+               inputs=fingerprints,
                # Of the paths the pages link for every row, those the
                # checkout had as at `commit` at the start and the end of
                # the collection (clean_at); each row's build has its own.
@@ -1442,7 +1467,7 @@ def _collect(argv):
             # generation step and builds and still after them (clean_at).
             row_paths = repo_paths(prog.describe()) + ["scripts/tracker/collect.py"] \
                 + ([programs_file] if programs_file else []) + (["bench/run.py"] if prog.spec.get("bench") else [])
-            before = clean_at(commit, row_paths)
+            before = clean_at(commit, row_paths) - unchecked
             why = prog.generate(tmp, gcc)
             if why:
                 entry["missing"] = [f"generated inputs ({why})"]

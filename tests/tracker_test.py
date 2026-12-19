@@ -29,6 +29,7 @@ import sys
 import tempfile
 import threading
 import types
+import urllib.parse
 import time
 from html.parser import HTMLParser
 
@@ -2323,7 +2324,7 @@ try:
         # revision lacks; an upstream GitHub link not at its record's commit.
         bad_ = []
         for rev_, path_ in REPO_LINK_.findall(sec_):
-            path_ = html.unescape(path_)
+            path_ = urllib.parse.unquote(html.unescape(path_))
             ok_ = rev_ == rt_commit_ and subprocess.run(["git", "-C", ROOT, "cat-file", "-e", f"{rev_}:{path_}"],
                                                        capture_output=True).returncode == 0
             if not ok_:
@@ -2409,6 +2410,13 @@ try:
           fibw_["defs"] and all(d_ in rt_section_(rt_pages_["fib"], "host-measured") for d_ in fibw_["defs"])
           and rt_blob_("scripts/tracker/classics/fib.c") in rt_section_(rt_pages_["fib"], "host-measured")
           and "./PROGRAM -noinit :memory:" in rt_section_(rt_pages_["sqlite3-shell"], "host-measured")
+          # The amalgamation's members, by their paths in its zip (its top
+          # directory is the zip's name).
+          and all(re.search(re.escape(f'<a href="{u_}">{u_.rsplit("/", 1)[-1]}</a>: ') + r"[^<]*(<code>[^<]*</code>, )*"
+                            + re.escape(f"<code>{u_.rsplit('/', 1)[-1][:-4]}/{m_}</code>"),
+                            rt_section_(rt_pages_["sqlite3-shell"], "host-measured"))
+                  for u_ in [next(u_ for u_ in rt_man_["sqlite"]["fetch"].values() if "amalgamation" in u_)]
+                  for m_ in ("shell.c", "sqlite3.c"))
           and rt_blob_("scripts/tracker/packages/sqlite3-shell.sql") in rt_pages_["sqlite3-shell"])
     check("generate: a library run through a driver links the driver and the library's upstream file at its "
           "record's commit, and says what the driver calls",
@@ -2430,7 +2438,7 @@ try:
     check("generate: a program page's protocol runtimes link docs/BENCHMARKS.md, bench/run.py and the workload's "
           "sources and inputs in bench/ at the measured revision, which the results files' fingerprints match",
           all(rt_blob_("docs/BENCHMARKS.md") in s_ and rt_blob_("bench/run.py") in s_
-              and "so the repository files linked are the ones measured" in s_ and not rt_bad_links_(s_)
+              and "so those linked files are the ones measured" in s_ and not rt_bad_links_(s_)
               for s_ in rt_bsec_.values())
           # The third-party files: claimed as measured only with the same manifest.
           and all(("the manifest the results were measured with" in rt_bsec_[n_])
@@ -2438,7 +2446,14 @@ try:
                   and ("measured with another tests/MANIFEST" in rt_bsec_[n_])
                   != (g1_["protocol"]["inputs"]["manifest_sha256"] == rt_res_["inputs"]["manifest_sha256"])
                   for n_ in ("lua", "embench-md5sum"))
-          and "tests/MANIFEST" not in rt_bsec_["fib"].split("so the repository files linked")[1].split("</li>")[0]
+          and "tests/MANIFEST" not in rt_bsec_["fib"].split("so those linked files")[1].split("</li>")[0]
+          # Only the fingerprinted inputs are claimed: fib's source, Lua's two scripts.
+          and "(<code>scripts/tracker/classics/fib.c</code>) are the collection revision" in rt_bsec_["fib"]
+          and all(f"(<code>bench/lua/{w_}.lua</code>) are" in rt_section_(rt_pages_["lua"], f"bench-measured-lua-{w_}")
+                  for w_ in ("tables", "objects"))
+          # Embench's harness: what it calls.
+          and "<code>warm_caches(1)</code>" in rt_bsec_["embench-md5sum"]
+          and "<code>verify_benchmark</code>" in rt_bsec_["embench-md5sum"]
           and rt_blob_("bench/lua/tables.lua") in rt_bsec_["lua"] and rt_blob_("bench/lua/objects.lua") in rt_bsec_["lua"]
           and rt_blob_("bench/embench/harness.c") in rt_bsec_["embench-md5sum"]
           and rt_blob_("bench/embench/support.h") in rt_bsec_["embench-md5sum"]
@@ -2490,6 +2505,13 @@ try:
     # The link and command helpers: paths URL-encoded, the manifest read as
     # bench/fetch.sh reads it, arguments quoted unless placeholders.
     rt_hash_ctx_ = dict(gen.link_context(rt_res_, gen.REPO_URL), verified={"a#b c.c"})
+    # The link checker decodes the path: a correct encoded link to a file
+    # the revision has passes, one to a file it lacks does not.
+    rt_enc_ = gen.source_html({"repo": "scripts/tracker/classics/fib.c"},
+                              dict(rt_hash_ctx_, verified={"scripts/tracker/classics/fib.c"}))
+    check("tracker_test: the link checker decodes URL paths",
+          not rt_bad_links_(rt_enc_.replace("fib.c", "f%69b.c"))
+          and rt_bad_links_(rt_enc_.replace("fib.c", "f%23b.c")))
     rt_mrec_ = gen.manifest_records("[r1]  \nupstream: https://x/y\nfetch: " + "0" * 64 + "  a.c   https://x/a.c\n"
                                     "  # c\n[r2]\nrevision: v1\n")
     check("generate: a linked path is URL-encoded; a manifest header with trailing spaces starts its record; "
@@ -2625,11 +2647,16 @@ try:
     rt_fibargs_ = rt_wlsec_(rt_res_["programs"][0], "fib", lambda w_: w_.update(args=["1"]))
     check("generate: a recorded reference file other than the recipe's, or other arguments, is named, and an "
           "argument mismatch is not said to be a file one",
-          "are the ones measured" in rt_nbok_ and "nbody-output.txt" in rt_nbok_
-          and gen.esc("gcc -O1: its untimed reference run is not the recipe's") in rt_nbref_
+          "the workload has no repository input to fingerprint" in rt_nbok_ and "are the ones measured" not in rt_nbok_
+          and "are those of the recipe above" in rt_nbok_ and "nbody-output.txt" in rt_nbok_
+          and gen.esc("gcc -O1: its untimed reference run is not the recipe's: it ran 1000, against "
+                      "benchmarksgame/fasta-output.txt") in rt_nbref_
+          and "are those of the recipe above" not in rt_nbref_
           and "are the ones measured" not in rt_nbref_
           and gen.esc("gcc -O1: it ran 1, not the recipe's arguments") in rt_fibargs_
-          and "is not this revision" not in rt_fibargs_ and "are the ones measured" not in rt_fibargs_)
+          and "is not this revision" not in rt_fibargs_ and "are the ones measured" not in rt_fibargs_
+          and gen.esc("gcc -O1: it records no untimed reference run, which the recipe has")
+          in rt_wlsec_(rt_nb_, "bg-nbody", lambda w_: w_.pop("reference_check")))
     rt_nobpath_ = os.path.join(work, "rt-nob.json")
     with open(rt_nobpath_, "w") as f:
         json.dump(rt_nob_, f)
@@ -2649,6 +2676,32 @@ try:
         rt_rej_.append((tag_, rc_, os.path.exists(os.path.join(work, f"site-rt-{tag_}", "index.html"))))
     check(f"generate: timed results without run_reps or inputs, or of schema version 2, are refused (exit 1, no page): {rt_rej_}",
           [(r_[1], r_[2]) for r_ in rt_rej_] == [(1, False)] * 3)
+    # The index's section is there whenever a program page links to it:
+    # here gcc's host median only, lean-cc refusing, no protocol files.
+    rt_gonly_ = rt_row_("bcon-sha256", "software")
+    rt_gonly_["results"] = {"gcc": rt_gonly_["results"]["gcc"],
+                            "lean-cc": {"-O1": dict(status="refused", compile_seconds=0.1, units={})}}
+    rt_gp_ = os.path.join(work, "rt-gonly.json")
+    with open(rt_gp_, "w") as f:
+        json.dump(dict(rt_res_, programs=[rt_gonly_]), f)
+    gen.main(["--results", rt_gp_, "--out", os.path.join(work, "site-rt-gonly")])
+    rt_gidx_ = open(os.path.join(work, "site-rt-gonly", "index.html"), encoding="utf-8").read()
+    rt_gpage_ = open(os.path.join(work, "site-rt-gonly", "p", "bcon-sha256.html"), encoding="utf-8").read()
+    check("generate: the index has the section a program page links to, with no lean-cc host median",
+          '../index.html#runtimes' in rt_gpage_ and '<h2 id="runtimes">' in rt_gidx_)
+    # A row's literal arguments are published as given; only a host path
+    # the collection made is redacted; a generation step's ROOT is its row's.
+    rt_lit_ = collect.Program(dict(toml_rows_["wc"], args=["https://example.org/a", "-DX=/opt/y"],
+                                   defs=["-DURL=\"http://h/p\""]), br, rt_cache_).describe()
+    rt_lnx_ = rt_res_["programs"][3]["build"]
+    check("collect: literal arguments and defines are published as given, an absolute path operand by its "
+          "display path; a generation step's ROOT is recorded",
+          rt_lit_["args"] == ["https://example.org/a", "-DX=y"] and rt_lit_["defs"] == ['-DURL="http://h/p"']
+          and rt_lnx_.get("gen_root") == {"record": "linux-lib", "path": ""}
+          and "(ROOT: " in lnx_sec_)
+    check("collect: a negative --run-reps is refused",
+          raises(lambda: collect.main(["--lean-cc", "x", "--run-reps", "-1", "--out", os.path.join(work, "neg.json")]),
+                 SystemExit))
     # With --run-reps 0, nothing timed: the checked run is described alone.
     rt_r0_ = gen.program_html(rt_res_["programs"][0], dict(rt_res_, run_reps=0), {}, ubs, {}, gen.REPO_URL)
     check("generate: a collection with no timed runs says so, not a median of 0 runs",
@@ -2862,7 +2915,7 @@ try:
     check("collect: records the timed runs, the input fingerprints, the checked paths, the workload table and "
           "each collected row's build",
           cj.get("run_reps") == 5 and cj.get("inputs") == br.input_fingerprints()
-          and cj.get("programs_file") == "scripts/tracker/programs.toml" and cj.get("inputs_checked") is True
+          and cj.get("programs_file") == "scripts/tracker/programs.toml" and cj.get("inputs_checked") is False
           and set(cj.get("verified")) == collect.clean_at(cj["commit"], collect.method_paths(br, cj["programs_file"]))
           and set(wc["build"]["verified"]) <= {"scripts/tracker/classics/wc.c", "scripts/tracker/classics/wc.input",
                                               "scripts/tracker/collect.py", "scripts/tracker/programs.toml"}

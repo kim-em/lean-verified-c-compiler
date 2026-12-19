@@ -253,7 +253,7 @@ repo_srcs = ["scripts/tracker/packages/glibc-libm/driver.c"]
 defs = []
 link = true
 run = true
-driver_calls = "__floor, __ceil, __trunc, __round, __rint and __fabs 44 times each (22 values, 14 special and 8 plain, each with both signs) and __copysign 176 times (each of the 44 with the sign donors +0, -0, +1 and -1)"
+driver_calls = "__floor, __ceil, __trunc, __round, __rint and __fabs 44 times each (22 entries, 14 special and 8 plain, one value in both lists, each with both signs) and __copysign 176 times (each of the 44 with the sign donors +0, -0, +1 and -1)"
 
 [[program]]
 name = "sqlite3-shell"
@@ -1019,7 +1019,7 @@ repo_srcs = ["scripts/tracker/packages/zlib-adler32/driver.c"]
 defs = ["-DHAVE_UNISTD_H", "-D_LARGEFILE64_SOURCE=1"]
 link = true
 run = true
-driver_calls = "adler32 136,434 times (12 of them for the initial value) and adler32_combine once: \"Wikipedia\" (9 bytes); a 100,000-byte input whole, then in pieces of 1, 4, 13, 40, 121, 364, 1093 and 3280 bytes (136,418 calls); and its two halves, combined"
+driver_calls = "adler32 136,434 times (12 of them for the initial value) and adler32_combine once: \"Wikipedia\" (9 bytes); a 100,000-byte input whole, then in pieces of at most 1, 4, 13, 40, 121, 364, 1093 and 3280 bytes (the last piece of a pass can be shorter; 136,418 calls); and its two halves, combined"
 
 # The backlog: compiled only.
 
