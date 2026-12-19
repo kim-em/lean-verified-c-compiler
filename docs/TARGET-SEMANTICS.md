@@ -1083,13 +1083,14 @@ theorems compare the traces (`Sem.RefinesBy`).
 - **extRet.** As `X64.Step.extRet` (resume at the saved return address,
   `rsp` the call's plus 8, `rbx, rbp, r12–r15` preserved, the direction
   flag clear, every other register, every `%xmm` one included, any
-  value), with the memory of `EnvMem` below, and the event `extRet d'
+  value), with the memory of `EnvMem` below up to `envBound` (the free
+  stack and the call's argument window), and the event `extRet d'
   ops`, the machine data at the return.
 - **callIn, by address.** At any address `pc` of our code: memory as
-  `EnvMem` with the free stack below `bound ctl` (the end of the pending
-  call's return slot, or `top`); an `rsp` of the environment's choice
+  `EnvMem` up to `envBound ctl` (the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`)); an `rsp` of the environment's choice
   with `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤ bound
-  ctl`; the return slot holding an address `ra` **in foreign code that
+  ctl` (the end of the pending call's return slot, or `top`: the
+  callback's return slot is never in the window); the return slot holding an address `ra` **in foreign code that
   is no foreign function's address** (`ForeignRet`; foreign code is the
   image's foreign `.text`, outside the foreign function symbols and the
   targets of our relocations, or, in a dynamically linked program, the
@@ -1116,13 +1117,13 @@ theorems compare the traces (`Sem.RefinesBy`).
   that address no instruction of ours executes, and no call out is
   made.
 - **exit, abort.** While it has control, the environment may end the
-  process, after its operations `ops` (as `EnvMem` with the free stack
-  below `bound ctl`: the output of flushing the streams, the reads of the
+  process, after its operations `ops` (as `EnvMem` up to `envBound ctl`,
+  the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`): the output of flushing the streams, the reads of the
   buffers it flushes): `wait` steps by `exit status ops` or `abort ops`
   to `halted`.
 - **envStep.** While an external call is pending, the environment may
-  make operations `ops` (as `EnvMem` with the free stack below the call's
-  return slot, as for `extRet`) and keep control: the event is
+  make operations `ops` (as `EnvMem` up to the call's `envBound`, the
+  free stack and its argument window, as for `extRet`) and keep control: the event is
   `envStep ops`, the state stays `wait` with the same pending frame, its
   memory as the operations leave it (as `C.Step.envStep`: a library
   function that writes output and then computes for ever has the output
@@ -1139,8 +1140,9 @@ theorems compare the traces (`Sem.RefinesBy`).
 **The environment's memory** (`EnvMem`). Unlisted changes, then the
 listed operations in order, then unlisted changes again:
 
-- *unlisted* (`Scribble`): a byte of the free stack `[stackLo, bound)`
-  may hold anything and keeps its mapping; a *private* byte (`Private`:
+- *unlisted* (`Scribble`): a byte of `[stackLo, envBound)`, the free
+  stack and the pending call out's argument window (`Open.envBound`;
+  psABI §3.2.3: the callee owns its stack arguments), may hold anything and keeps its mapping; a *private* byte (`Private`:
   below `2 ^ 47`, the canonical lower half (`X64.Canonical`), which is
   also the C semantics' bound (`C.Mem.addrBound`, issue #309; the same
   number: test `addrBound_canonical`), outside the code, the guard and the stack, outside
@@ -1275,9 +1277,11 @@ the source model allows), so such events may lie between `mainExit` and
 `exit`. The frame records
 the stack pointer at the synthetic call's entry, `rsp - 8` (`rsp` after
 `main` returned), as every call out's frame does, so the free stack
-during exit processing ends at `rsp` and the startup code's live stack
-at and above it is unchanged (PR 21's sixth review; tests `exit_bound`,
-`exit_keeps_caller_stack`).
+during exit processing ends at `rsp`, and the startup code's live stack
+at and above `rsp` is unchanged but for the argument window, the 128
+bytes above `rsp` cut at `top` (`envBound`, as for every call out; PR
+21's sixth review; tests `exit_bound`, `exit_keeps_caller_stack`,
+`envBound_le_top`).
 Final: `halted`; the permitted fault is `fault`.
 
 Tests: `Target/OpenTests.lean` (definitions only), with mutations in
@@ -1464,8 +1468,8 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   moves): `AccsMatch.vol` takes one access of the value's width.
 - No scalar SSE in Kraken, so no floating point at the target yet
   (decision 4 in the ledger; `lean-verified-asm` milestone 3).
-- The compiler's functions and declarations have at most six INTEGER
-  parameters, all in registers (`Bounds`); only a call of a variadic
+- The compiler's functions and the declarations a unit uses have at
+  most six INTEGER parameters, all in registers (`Bounds`); only a call of a variadic
   function passes more, up to 22 (`Slice.maxCallArgs`), the seventh on
   in the caller's outgoing argument area at the bottom of its frame
   (`Frame.outArea`, which the environment may change during the call,
@@ -1506,8 +1510,8 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   return address equal to a function's entry needs the environment's call
   to be the last instruction before that function, which compilers emit
   only for calls that do not return). The environment's changes to
-  memory that is not private to it, outside the free stack, are listed
-  operations (so its writes to its own objects our units can see, and to
+  memory that is not private to it, outside the free stack and the
+  pending call's argument window, are listed operations (so its writes to its own objects our units can see, and to
   the frames of its functions above the free stack, are in the trace).
   With nothing pending the environment has no `envStep` and the state
   is final: its operations then are in the trace only as those of its

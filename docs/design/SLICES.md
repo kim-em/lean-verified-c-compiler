@@ -1230,6 +1230,6 @@ definition), `variadic-many.c` (23 arguments), `variadic-double.c` and
 `variadic-struct.c`, and the ABI test's varargs calls
 (`tests/abi/varargs/`, TESTING.md, with stack arguments and a callee
 that overwrites them). Missing: calls passing more than 22 arguments
-(the tracker's `varargs-calls`), floating
+(the tracker's `bounds`), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).

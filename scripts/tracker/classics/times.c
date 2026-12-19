@@ -5,8 +5,9 @@
  * seven products per printf call (software tracker, docs/TRACKER.md).
  *
  * Each call passes nine arguments (the format, the row's number and
- * seven products), the last three on the stack. It was the varargs-calls
- * demo until lean-cc passed stack arguments (call-stack-args). Its format
+ * seven products), the last three on the stack. It was the demo of the
+ * varargs-calls unblocker, retired when lean-cc passed stack arguments
+ * (call-stack-args). Its format
  * is a char array initialised by a string literal, which the intake
  * accepts.
  */

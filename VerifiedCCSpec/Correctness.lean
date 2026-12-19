@@ -517,16 +517,18 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
     ∃ p ∈ c.pieces, p.kind = .text ∧ envRet ∈ (Link.erase foreign j p c).labels
   /-- `arity` (`Link.Linked.wfErrors`): a foreign function that wins
   resolution of a name the units do not define (an external of the link)
-  has an arity of at most six: its fixed integer parameters
-  (`Link.SymDef.arity`), metadata that bounds no call (a call of a
+  has, if it has arity metadata (`Link.SymDef.arity`; that it has some is
+  `hasArity`'s), an arity of at most six: the count of its fixed
+  INTEGER-class parameters, pointers among them, metadata that bounds no
+  call (a call of a
   variadic function may pass more arguments, related by `AbiMatch`). A
   check of the link model's own; abi-match PR C3 removes it (decision
   50), and this field with it. -/
   arity : ∀ n (j : Nat) (d : Link.SymDef), n ∉ definedNames units → Link.winner foreign n = some (j, d) →
     d.func = true → ∀ k, d.arity = some k → k ≤ 6
   /-- `noArity`: a foreign function that wins resolution of a symbol the
-  units refer to and do not define gives its arity (its fixed integer
-  parameters). A check of the link model's own; it goes with `arity` in
+  units refer to and do not define gives its arity (the count of its
+  fixed INTEGER-class parameters). A check of the link model's own; it goes with `arity` in
   abi-match PR C3 (decision 50). -/
   hasArity : ∀ n ∈ foreignSyms units, ∀ (j : Nat) (d : Link.SymDef), Link.winner foreign n = some (j, d) →
     d.func = true → d.arity.isSome

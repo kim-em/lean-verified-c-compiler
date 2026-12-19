@@ -66,6 +66,9 @@ DEMOS = {
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
         ("defaults", "frontend"), ("packet", "flexible-init"))},
 }
+# Former demos lean-cc now compiles, collected with the demos so that a
+# regression that refuses one again is seen (times: stack arguments).
+LEAN_OK = ["times"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -256,10 +259,10 @@ ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblo
 check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
-check("classify: a variadic call passing more than 22 arguments is varargs-calls, a variadic definition "
+check("classify: a variadic call passing more than 22 arguments is bounds, a variadic definition "
       "varargs-defs",
       gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments; the slice passes "
-                   "at most 22", rules) == "varargs-calls"
+                   "at most 22", rules) == "bounds"
       and gen.classify("slice.function", "the function 'f' has a variadic definition; variadic definitions are a "
                        "later slice", rules) == "varargs-defs")
 check("classify: other slice.function falls to its catch-all",
@@ -361,7 +364,7 @@ check("classify: unsupported types nested or qualified, reasoned conversions, al
       and gen.classify("slice.function", "function 'not_variadic' has no prototype; the slice needs prototypes",
                        rules) == "functions"
       and gen.classify("slice.call", "a call of the variadic function 'f' passes 23 arguments; the slice passes "
-                       "at most 22", rules) == "varargs-calls")
+                       "at most 22", rules) == "bounds")
 # Codex #642 round 2: a diagnostic whose quoted type names two restricted
 # features counts under both (`also` rules), so neither is the only
 # blocker; the first match is unchanged.
@@ -384,7 +387,7 @@ check("classify_all: a quoted type naming two restricted features needs both unb
               "'pointer to char' is outside the slice") == ["attributes"]
       and ca_("slice.type", ty_.format("pointer to __int128")) == ["unsupported"]
       and ca_("slice.call", "a call of the variadic function 'volatile_x' passes 23 arguments; the slice passes at "
-              "most 22") == ["varargs-calls"]
+              "most 22") == ["bounds"]
       and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
       and ca_(None, "x") == ["unclassified"])
 # Codex #642 round 3, the messages lean-cc gives (checked by hand at the
@@ -414,7 +417,7 @@ check("classify_all: array shapes, floating and function types beside another fe
               "_Atomic enum\")') is outside the slice") == [gen.classify("slice.pragma", "x", rules)]
       and ca_("slice.type", ty_.format("int").replace("'x'", "'my_Complex_volatile_Atomic'")) == ["aggregates"]
       and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments; the slice "
-              "passes at most 22") == ["varargs-calls"]
+              "passes at most 22") == ["bounds"]
       and ca_("slice.function", "the function 'my_Complex_log' has a variadic definition; variadic definitions "
               "are a later slice") == ["varargs-defs"]
       and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
@@ -473,12 +476,12 @@ check("reasons: a variadic definition's slice.function and slice.abi refusals ar
 # Codex #690 round 4: a call passing 23 arguments with a trailing
 # double has both refusals at the call, at the same position (the Lean test
 # variadic_call_both_refusals), so neither is the program's only blocker.
-check("reasons: a 23-argument call with a trailing double is varargs-calls and floats",
+check("reasons: a 23-argument call with a trailing double is bounds and floats",
       vrs_(("slice.call", "a call of the variadic function 'g' passes 23 arguments; the slice passes at most 22",
             "a.c", 4, 10),
            ("slice.type", "a variadic argument of 'g' has type 'double', outside the slice (only the integer types "
             "other than __int128, and pointers to slice types, const or not, not volatile)", "a.c", 4, 10))
-      == ["floats", "varargs-calls"])
+      == ["bounds", "floats"])
 check("classify: a floating trailing argument of a variadic call is floats, a structure one aggregates",
       gen.classify("slice.type", "a variadic argument of 'printf' has type 'a structure or union type', outside "
                    "the slice (only the integer types other than __int128, and pointers to slice types, const or "
@@ -2110,8 +2113,8 @@ try:
           all(os.path.isfile(os.path.join(outdir, "static", f)) for f in gen.STATIC)
           and os.path.isfile(os.path.join(outdir, ".nojekyll")))
     check("generate: clang columns explained when clang is missing", "clang: unavailable during collection" in text["index.html"])
-    check("generate: the varargs unblocker is listed with its plan link",
-          'id="u-varargs-calls"' in text["index.html"] and "PLAN.md#milestones" in text["index.html"])
+    check("generate: the varargs-defs unblocker is listed with its plan link",
+          'id="u-varargs-defs"' in text["index.html"] and "PLAN.md#milestones" in text["index.html"])
     check("generate: an unmapped frontend code goes to the frontend unblocker", 'id="u-frontend"' in text["index.html"])
     check("generate: repeats count in the diagnostics", re.search(r'<td class="num">3</td>', text["p/evil.html"]))
     check("generate: a compiled program shows a compile time ratio",
@@ -4497,7 +4500,7 @@ else:
             os.makedirs(ltmp_)
             lr_ = procgroup.run_group([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
                                        "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none", "--levels=-O1",
-                                       "--run-reps", "1", "--only", ",".join(DEMOS), "--out", lout_],
+                                       "--run-reps", "1", "--only", ",".join(list(DEMOS) + LEAN_OK), "--out", lout_],
                                       3600, input=None, text=True, tmpdir=ltmp_,
                                       taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT},
                                       env=dict(os.environ, TMPDIR=ltmp_))
@@ -4514,12 +4517,15 @@ else:
             got_ = {p_["name"]: (gen.program_status(p_), sorted(lper_.get(p_["name"], {})))
                     for p_ in lres_["programs"]}
             off_ = {n_: got_.get(n_) for n_, (_, w_) in DEMOS.items() if got_.get(n_) != ("refused", [w_])}
+            notok_ = {n_: got_.get(n_) for n_ in LEAN_OK if got_.get(n_, ("missing",))[0] != "ok"}
+            check("demos through lean-cc: the former demos lean-cc now compiles still compile at -O1"
+                  + ("" if not notok_ else f": {notok_}"), not notok_)
             badw_ = {p_["name"]: p_.get("witness") for p_ in lres_["programs"]
                      if p_.get("witness") != DEMOS.get(p_["name"], (None, None))[1]}
             check("demos through lean-cc: each collected row carries its declared witness"
                   + ("" if not badw_ else f": {badw_}"), not badw_)
             check("demos through lean-cc: each is refused at -O1 for its witness alone"
-                  + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(DEMOS))
+                  + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(list(DEMOS) + LEAN_OK))
             nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])
             check("demos through lean-cc: every unblocker but those with no_demo is some program's only blocker"
                   + ("" if not nowit_ else f" (none for: {nowit_})"), not nowit_)

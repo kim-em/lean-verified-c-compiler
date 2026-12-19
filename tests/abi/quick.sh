@@ -254,9 +254,11 @@ fi
 # compiler under test, calls the GCC-compiled variadic vmix, which reads its
 # trailing arguments with va_arg (tests/abi/varargs, `abi.py varargs`).
 # Each call's value is compared with the fold of the values it passes,
-# and each call's %al must be at most 8 (psABI 3.5.7). Calls of up to 22
+# and the %al of each call through a shim (all but the direct calls of
+# vmix2 and vclob) must be at most 8 (psABI 3.5.7). Calls of up to 22
 # arguments put the seventh on on the stack, and vclob overwrites its
-# stack arguments, after which the caller's values must be intact. The
+# stack arguments, after which the caller's values (their addresses
+# escaped) must be intact. The
 # same caller built by gcc -O0 is the reference.
 vo="$out/varargs"; mkdir -p "$vo"
 abi varargs --cc "gcc -O0" > "$vo/gcc.out" 2>&1; rc=$?

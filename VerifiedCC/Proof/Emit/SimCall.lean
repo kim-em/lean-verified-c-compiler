@@ -1036,8 +1036,9 @@ theorem callLabel_foreign {E : ECtx} {u : Nat} {f : SymRef} (h : Mx.findDirect E
 
 /-- **An import call's effect** (`ev_call_direct`'s foreign case), under
 its premises (see the statement): the call's label
-is `f.name`; `ExtIntercepted.direct` gives `f.name` the source call's ABI
-signature and an address `pc`; and the
+is `f.name`; `ExtIntercepted.direct` gives `f.name` an address `pc`
+outside our code that is no foreign return address (the call's argument
+placement is `CallState.argsAt`'s); and the
 call's `JumpWp` pushes the return address and jumps to `pc`. -/
 theorem importCall_wp {E : ECtx} (hX : ExtIntercepted E) {t : MachineState} {ctl : List Open.Ctl}
     {u : Nat} {f : SymRef} {args : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)} {jc : Nat}

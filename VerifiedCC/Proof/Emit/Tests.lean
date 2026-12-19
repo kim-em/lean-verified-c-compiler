@@ -414,11 +414,12 @@ theorem global_align_cases :
       unitChecks { alignUnit with globals := [{ name := { name := "x" }, size := 12, align := 12, readOnly := false, init := some #[] }] } [] = false := by
   decide +kernel
 
-/-! Every call passes at most 22 arguments (`maxArgs`: six in registers,
-sixteen on the stack) and every declaration has at most six parameters
-(`callArgsOk`, lane E6): 23 arguments, or a declaration of seven
-parameters, are refused, directly or indirectly, although the asm
-library's checker accepts the program. -/
+/-! Every call passes at most 22 arguments (`callArgsOk`, `maxArgs`: six
+in registers, sixteen on the stack) and every declaration has at most
+six parameters (`unitChecks`'s declaration check; lane E6): 23
+arguments, or a declaration of seven parameters, are refused, directly
+or indirectly, although the asm library's checker accepts the
+program. -/
 def argsN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b32, true, v 0⟩
 def declN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
   { name := { name := "ext7" }, sig := { params := List.replicate n .cint, ret := none }, variadic := false }
@@ -437,8 +438,7 @@ def vdeclN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl := { declN n with variadic := t
 #guard (emit opts1 (badUnit .b32 [] [declN 6]) spillAll).toOption.isSome
 
 /-- 23 arguments to a call, direct or indirect, or a declaration of
-seven parameters fail emission's checks; 22 pass, as do six (named, for
-the mutation check). -/
+seven parameters fail emission's checks; 22 pass, as do six. -/
 theorem seven_args_unchecked :
     unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 23) none] [vdeclN 1]) [] = false ∧
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 22) none] [vdeclN 1]) [] = true ∧

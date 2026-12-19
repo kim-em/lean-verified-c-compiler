@@ -351,7 +351,9 @@ def Private (I : Image) (heap : Heap) (a : Nat) : Prop :=
     ¬ InRanges I.visible a ∧ ¬ InRanges heap a
 
 /-- What the environment may do to memory unlisted while it has control:
-bytes of the free stack `[stackLo, bound)` may hold anything (staying
+bytes of the stack below `bound` (`[stackLo, bound)`: the steps pass
+`envBound`, the free stack and a pending call out's argument window) may
+hold anything (staying
 mapped or unmapped as they were); private bytes may hold anything, and be
 mapped or unmapped; every other byte is unchanged. -/
 def Scribble (I : Image) (heap : Heap) (bound : Nat) (m m' : DataMem) : Prop :=
@@ -390,8 +392,9 @@ inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap
   | output {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.output fd v :: ops) m' h'
   | input {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.input fd v :: ops) m' h'
 
-/-- Memory after the environment had control, with free stack below
-`bound`: its unlisted changes (`Scribble`), its listed operations in order
+/-- Memory after the environment had control, changing the stack below
+`bound` (the steps pass `envBound`: the free stack and a pending call
+out's argument window): its unlisted changes (`Scribble`), its listed operations in order
 (`Ops`), and its unlisted changes again, private to it as the operations
 left its allocations. -/
 def EnvMem (I : Image) (bound : Nat) (m : DataMem) (h : Heap) (ops : List EnvOp) (m' : DataMem) (h' : Heap) :
@@ -419,11 +422,15 @@ def argWindow : Nat := 128
 
 /-- The end of the bytes the environment may change, unlisted, while it
 has control (`Scribble`): the pending call out's return slot and its
-argument window (`argWindow`), or the top of the stack. `bound`, the end
-of the free stack where the environment may place a call in's return
-slot, stays at the return slot's end. -/
+argument window (`argWindow`), but never beyond the top of the stack (a
+call whose return slot ends near the top, such as the exit processing
+after `main` returns, `exitCtl`, has a shorter window: the bytes at and
+above the top are not the stack's, and may be objects the units see); or
+the top of the stack. `bound`, the end of the free stack where the
+environment may place a call in's return slot, stays at the return
+slot's end. -/
 def envBound (I : Image) : List Ctl → Nat
-  | .ext sv _ _ :: _ => sv.rsp.toNat + 8 + argWindow
+  | .ext sv _ _ :: _ => min (sv.rsp.toNat + 8 + argWindow) I.base.top
   | _ => I.base.top
 
 /-- The address `a` is the environment's code outside the image

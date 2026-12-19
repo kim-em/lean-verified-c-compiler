@@ -111,8 +111,15 @@ theorem envBound_window {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : Li
   cases h with
   | nil => exact ⟨Nat.le_refl _, fun y _ h1 h2 => absurd h2 (Nat.not_lt.mpr h1)⟩
   | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
-    rw [bound_ext, envBound_ext, hsp]
+    rw [bound_ext, envBound_pend hok hco hsp, hsp]
     exact ⟨Nat.le_add_right _ _, fun y _ h1 h2 => stkReserved_window hok hco h1 h2⟩
+
+/-- A compiled pending call's window is whole (`envBound_pend`). -/
+theorem Pend.envBound_eq {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {sv : Saved} {ra : BitVec 64}
+    {dest : Open.Dest} {ctl : List Open.Ctl} (h : Pend E M stk (.ext sv ra dest :: ctl)) :
+    Open.envBound E.I (.ext sv ra dest :: ctl) = sv.rsp.toNat + 8 + Open.argWindow := by
+  cases h with
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr => exact envBound_pend hok hco hsp
 
 /-- The spill homes are reserved bytes above the outgoing area. -/
 theorem actHomes_congrRW {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a) {ρ ρ' : Reg64 → BitVec 64}
@@ -169,7 +176,7 @@ theorem Pend.congrRW {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : Dat
   cases h with
   | nil => exact .nil
   | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
-    rw [envBound_ext, hsp] at hM
+    rw [envBound_pend hok hco hsp, hsp] at hM
     have hco' := outAreaOf_of_callsOut hco
     have hle := hok.out_le
     have L := ofFunc_layout c.fn (E.al c.fn)
@@ -212,10 +219,10 @@ theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : En
   have hwf := hWF _ _ _ _ _ _ _ hm
   obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
   have hwin := envBound_window hpend
-  rw [bound_ext, envBound_ext] at hwin
+  rw [bound_ext, Pend.envBound_eq hpend] at hwin
   cases hst with
   | @extRet _ _ _ _ _ _ _ M' h' _ henv hd1 hholds hrsp hdf =>
-  rw [envBound_ext] at henv
+  rw [Pend.envBound_eq hpend] at henv
   cases hpend with
   | @pending c ret is t stk' _ l k _ _ _ hok hcs hra hsp' hco hh hr =>
   have hsp2 : sp = sv.rsp.toNat + 8 := by rw [hsp]; rfl
@@ -307,10 +314,10 @@ theorem emitSim_envStep {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : E
   obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
   obtain ⟨c, ret, is, t, stk', rfl⟩ := pend_ext hpend
   have hwin := envBound_window hpend
-  rw [bound_ext, envBound_ext] at hwin
+  rw [bound_ext, Pend.envBound_eq hpend] at hwin
   cases hst with
   | @envStep _ _ _ _ _ _ _ M' h' henv =>
-  rw [envBound_ext] at henv
+  rw [Pend.envBound_eq hpend] at henv
   rw [bound_ext] at hsp
   subst hsp
   obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
@@ -320,7 +327,7 @@ theorem emitSim_envStep {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : E
       plus_one (L := E.src) (l := some _) (Mx.Step.envBad (ev := .envStep ops) ⟨c, ret, is, t, stk', rfl, hbad⟩), trivial⟩
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   refine ⟨_, _, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envStep hresp), ?_⟩
-  exact ⟨Pend.congrRW hV hN hpend (fun y hy hy2 => hkeep y hy (by rw [envBound_ext] at hy2; exact hy2)),
+  exact ⟨Pend.congrRW hV hN hpend (fun y hy hy2 => hkeep y hy (by rw [Pend.envBound_eq hpend] at hy2; exact hy2)),
     hMA'.wait _, (bound_ext _ _ _ _ _).symm, hheap.symm⟩
 
 /-- **The `envEnd` field**: `exit` and `abort`, after the environment's

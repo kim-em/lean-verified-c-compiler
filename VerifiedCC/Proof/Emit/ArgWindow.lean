@@ -34,7 +34,8 @@ theorem outAreaOf_of_callsOut {f : Mx.Func} (h : callsOut f = true) : outAreaOf 
   simp [outAreaOf, h, outArea_eq]
 
 theorem envBound_ext (I : Open.Image) (sv : Saved) (ra : BitVec 64) (dest : Open.Dest)
-    (ctl : List Open.Ctl) : Open.envBound I (.ext sv ra dest :: ctl) = sv.rsp.toNat + 8 + Open.argWindow := rfl
+    (ctl : List Open.Ctl) :
+    Open.envBound I (.ext sv ra dest :: ctl) = min (sv.rsp.toNat + 8 + Open.argWindow) I.base.top := rfl
 
 /-- The outgoing area lies below the edge buffer, and so below the spill
 slots, the saves and the slots: `sp + outAreaOf` is at most the edge
@@ -46,6 +47,19 @@ theorem FrameOK.out_le {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) :
   have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
   have hin := hok.2.2.2.2.1
   unfold Mx.Act.sp; omega
+
+/-- **A compiled call out's window lies in the stack**: the caller's
+frame holds its outgoing area, below the top, so the window is not cut
+short (`Open.envBound`'s `min`). -/
+theorem envBound_pend {E : ECtx} {c : Mx.Act} {sv : Saved} {ra : BitVec 64} {dest : Open.Dest}
+    {ctl : List Open.Ctl} (hok : FrameOK E c) (hco : callsOut c.fn = true) (hsp : sv.rsp.toNat + 8 = c.sp) :
+    Open.envBound E.I (.ext sv ra dest :: ctl) = sv.rsp.toNat + 8 + Open.argWindow := by
+  have hle := hok.out_le
+  have hco' := outAreaOf_of_callsOut hco
+  have hin := hok.2.2.2.2.1
+  have htop := hok.2.2.2.2.2.1
+  rw [envBound_ext, hsp, ← hco']
+  exact Nat.min_eq_left (by omega)
 
 /-- **The outgoing area is reserved**: no slot lies in
 `[sp, sp + outAreaOf)`, so its bytes are the activation's own
@@ -111,7 +125,7 @@ theorem Pend.congr_window {E : ECtx} (hV : AlValid E) {M M' : DataMem} {stk : Li
     have hle := hok.out_le
     have L := ofFunc_layout c.fn (E.al c.fn)
     have := L.slotEnd; have := L.spillBase; have := L.edgeBase
-    rw [envBound_ext] at hM
+    rw [envBound_pend hok hco hsp] at hM
     refine .pending hok hcs hra hsp hco
       (actHomes_congr_window hV hok (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
     exact Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr

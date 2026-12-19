@@ -274,8 +274,9 @@ theorem mapM_range_some {β : Type} {f : Nat → Option β} {g : Nat → β} :
 first six the low bits of its argument register (`argGpr`), and each
 further one the low bits of a 64-bit number `X` whose little-endian bytes
 are its eightbyte stack slot (`8 (i - 6)` above the caller's `%rsp`, which
-is the callee's `%rsp + 8`), within the window, are where the psABI puts
-them. -/
+is the callee's `%rsp + 8`), below `top`, are where the psABI puts
+them. Any number of arguments: the 22-argument bound of the compiler's
+calls is emission's (`Emit.maxArgs`), not this lemma's. -/
 theorem argsAt_of_regs {vs : List AbiVal} {d : MachineData} {top : Nat}
     (hint : ∀ v ∈ vs, IntArg v)
     (hreg : ∀ (i : Nat) (w : Nat) (x : BitVec w), vs[i]? = some (.mk w x) → i < 6 → argGpr d i % 2 ^ w = x.toNat)

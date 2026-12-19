@@ -571,9 +571,10 @@ alignment specifiers across units). The premises:
   INTEGER count, `ImageCheck.ForeignFn`, of a variadic prototype its
   fixed parameters', those the prototype specifies) and
   `noArity` (one that wins resolution of a name the units refer to gives
-  its arity). A function's arity is metadata: its prototype's count of
-  parameters, for a variadic one (`printf`) its fixed parameters, not the
-  arguments a call passes (since issue #687, `Abi.AbiMatch` relates those;
+  its arity). A function's arity is metadata: the count of its
+  prototype's INTEGER-class parameters (pointers among them; SSE ones are
+  counted apart), for a variadic one (`printf`) of its fixed parameters
+  only, not the arguments a call passes (since issue #687, `Abi.AbiMatch` relates those;
   a call of `printf` may pass 22). The open boundary (`Open.Boundary`) no longer reads
   arities since PR C2c (decision 50: calls are matched through
   `Abi.AbiMatch`). The loader assumption still does, through

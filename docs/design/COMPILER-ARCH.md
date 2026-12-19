@@ -682,8 +682,9 @@ placement of each of our sections is read from its start label
 (`ObjSection.start`, a local symbol kept in the symbol table); the
 foreign components are the image's other sections and symbols, opaque
 (`Link.opaquePiece`), with the arity of each foreign function our units
-call taken from our declarations (for a variadic prototype, its count of
-fixed parameters, not a call's arguments); `Link.link` gives `L`, and
+call taken from our declarations (its count of INTEGER-class
+parameters, all of them in the current slice; for a variadic prototype,
+of its fixed parameters, not a call's arguments); `Link.link` gives `L`, and
 `LinkCheck.check L R` must pass, or `lean-cc` fails (PLAN.md, *Testing*,
 item 6). An independent disassembler (`objdump`) is compared with the
 asm library's decoder on our code. `check_initMem` and the code checks
@@ -1000,9 +1001,11 @@ first PR and agreed with lane G before its proof starts.
   value and floating returns, `Rules.Sigs.refused`, and the pipeline's
   check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
-  with the shared classifier, varargs and stack arguments (planned to
-  remove `Bounds`'s six-parameter limits, see `Bounds.check`; its other
-  checks stay).
+  with the shared classifier, variadic definitions and incoming stack
+  parameters (planned to remove `Bounds`'s six-parameter limits, see
+  `Bounds.check`; its other checks stay; calls of variadic functions,
+  with outgoing stack arguments up to 22 in all, are in the slice since
+  call-stack-args).
 
 ## 7. Work breakdown
 
@@ -1358,7 +1361,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     and `Open.extOf` filters likewise and to at most six arguments, so an
     unused or uncalled seven-parameter prototype does not falsify
     `Boundary.arity` (historical: `extOf` went with PR C2c, and an
-    arity is a prototype's fixed-parameter count, #707). The call's own bound is emission's `callArgsOk`
+    arity is a prototype's count of fixed INTEGER-class parameters, #707). The call's own bound is emission's `callArgsOk`
     (at most six arguments per call then; 22 since stack arguments), and `unitChecks` also bounds every
     declaration to six parameters; both are premises of `Emit.total'`,
     discharged in `Main.total_intake` (`unitChecks_of_lower`, see it:

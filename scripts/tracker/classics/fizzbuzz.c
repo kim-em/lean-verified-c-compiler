@@ -7,8 +7,7 @@
  * The strings demo: its only construct outside lean-cc's intake is a
  * string literal's address in a static initialiser (the table of
  * words; literals as expressions in function bodies are in the slice).
- * It calls no variadic function, so it does not also need the
- * varargs-calls unblocker.
+ * It calls printf with no more arguments than the slice passes.
  */
 #include <stdio.h>
 

@@ -533,7 +533,13 @@ registers and sixteen in the outgoing argument area (`stackArgs`,
 `outArea`). -/
 def maxArgs : Nat := argRegs.length + outArea / 8
 
-/-- A call passes at most `maxArgs` arguments. -/
+/-- A call passes at most `maxArgs` arguments. The check is on the count
+only: a call of one of the unit's own functions passing more arguments
+than it has parameters (at most six) is undefined in `Mx` (no step), so
+emission's proof needs nothing of it, though such a call in a function
+with no outgoing area (`Frame.callsOut` is false) would store its stack
+arguments over the frame; a caller of the raw API is to exclude it, as
+lowering does (`Bounds`, `Typed.callArity`). -/
 def callArgsOk : Mx.Instr → Bool
   | .call _ args _ | .callInd _ args _ => decide (args.length ≤ maxArgs)
   | _ => true
@@ -551,7 +557,8 @@ its parameters' widths and has its result's (`callDeclared`), and every entry of
 `u.decls` has at most six parameters (for a compiled unit, `Lower.unit`
 keeps the declarations the unit uses, and `Bounds.check` bounds each)
 and no
-floating type (emission passes everything in the INTEGER registers, so
+floating type (emission passes everything in the INTEGER registers and
+the outgoing stack slots, so
 a call of a floating external function would break the ABI; `Mx.Func.Ok`'s
 `sigNoFlt` is the same for a defined function), every
 defined object's alignment is a power of two (`globalAlignOk`), and no defined function has a

@@ -860,13 +860,15 @@ and 11 pass 22 and 8 arguments in all through `vmix_al`, the seventh on
 on the stack (narrow ones and pointers among them), and call 12, of
 `vclob`, passes 12, which the callee folds and then overwrites in its
 stack argument area (through GCC's `va_list`); the caller then rereads
-the values it passed (check 13): the area is the callee's (psABI
+the values it passed (check 13; their addresses escape to `vkeep`
+before the call, so that any compiler reloads them): the area is the callee's (psABI
 3.2.3), and the caller's frame is above it. The caller
 checks each value (the fold is a polynomial in unsigned arithmetic, so
 a wrong register or wrong bits almost surely change it; a pointer is
-observed by its target, or by whether it is null), that `%al` is at
-most 8 (psABI 3.5.7), and that each call entered its own shim once and
-the other not at all, exiting for the failing call `n` with `n` for a
+observed by its target, or by whether it is null), and, for each call
+through a shim (all but the direct calls 9 and 12, of `vmix2` and
+`vclob`), that `%al` is at most 8 (psABI 3.5.7) and that the call
+entered its own shim once and the other not at all, exiting for the failing call `n` with `n` for a
 wrong value, `100 + n` for a `%al` above 8 and `200 + n` for a call
 that missed its shim (and 13 if a value passed to `vclob` changed).
 That the frontend promotes a narrow trailing

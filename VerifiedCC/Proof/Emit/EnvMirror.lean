@@ -203,12 +203,14 @@ theorem ops_mirror {I : Open.Image} (R W : Nat → Bool) :
     · exact .inl ⟨m₂, .input h1, h2, h3, h4⟩
     · exact .inr (.input hb)
 
-/-- **The unlisted changes**: the target's, below `B`, mirrored on the
-source's memory outside the reserved bytes `R` below the free stack's
-end `sp` (`R` lies above the free stack and in the stack; the bytes of
-the stack in `[sp, B)`, the environment's argument window, are reserved,
-so the source keeps them and the relation asks nothing of them). The
-target keeps the reserved bytes at `B` and above. -/
+/-- **The unlisted changes**: the target's mirrored on the source's
+memory, in three cases: the free stack below `sp` (changed on both
+sides); the stack bytes in `[sp, B)`, the environment's argument window,
+which are reserved (`R`, which lies above the free stack and in the
+stack), so the source keeps them and the relation asks nothing of them;
+and every other byte not in `R`, private ones (which the environment
+may change at any address) among them. The target keeps the reserved
+bytes at `B` and above. -/
 theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Open.Heap} {sp B : Nat}
     {M M₁ : DataMem} {m : Mx.FMem}
     (hres : ∀ y, R y = true → sp ≤ y ∧ E.I.base.guardLo ≤ y ∧ y < E.I.base.top)

@@ -27,15 +27,20 @@
    bytes of its eightbyte). Call 12, of vclob, passes 12, which the
    callee folds and then overwrites in place; check 13 then rereads the
    values the caller passed, which must be intact (the area is the
-   callee's, psABI 3.2.3; the caller's own frame is above it). It exits
-   0 on success, and for the failing call n (1 to 12): n for a wrong
-   value, 100 + n for a %al above 8, 200 + n for a call that did not
-   enter its own shim exactly once, or entered the other one; and 13 if
-   a value the caller passed to vclob changed. */
+   callee's, psABI 3.2.3; the caller's own frame is above it); their
+   addresses escape to vkeep before the call, so that any compiler
+   reloads them from memory after it. Calls 9 and 12 are direct, through
+   no shim, so only their values are checked. It exits 0 on success, and
+   for the failing call n (1 to 12): n for a wrong value; for a call
+   through a shim (1 to 8, 10 and 11), 100 + n for a %al above 8 and
+   200 + n for a call that did not enter its own shim exactly once, or
+   entered the other one; and 13 if a value the caller passed to vclob
+   changed. */
 unsigned long vmix_al(const char *kinds, ...);
 void vput_al(const char *kinds, ...);
 unsigned long vmix2(short h, const char *kinds, ...);
 unsigned long vclob(const char *kinds, ...);
+void vkeep(signed char *sc, long *l, unsigned char *uc, unsigned long *m, short *sh, int *x);
 extern unsigned char vmix_al_seen;
 extern unsigned char vput_al_seen;
 extern unsigned vmix_al_entries;
@@ -156,6 +161,7 @@ int main(void) {
   w = fold(w, m);
   w = fold(w, 0 - 30000UL);
   w = fold(w, 123456);
+  vkeep(&sc, &l, &uc, &m, &sh, &x);
   if (vclob(k11, 1, 2, 3, 4, 5, sc, l, uc, m, sh, &x) != w) return 12;
   if (sc != -7 || l != -5000000000L || uc != 200 || m != 18000000000000000000UL || sh != -30000 || x != 123456)
     return 13;

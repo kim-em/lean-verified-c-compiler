@@ -411,11 +411,14 @@ def cmd_varargs(a):
     variadic vmix reading the trailing arguments with va_arg) and al.S
     (-no-pie), and run. Calls 10 to 12 pass more than six arguments, the
     seventh on on the stack, and vclob (call 12) overwrites its stack
-    arguments after reading them. Exit 0 if every check passes; 1 if the
+    arguments after reading them; the caller then rereads the values it
+    passed, whose addresses escaped before the call. Calls 9 and 12 are
+    direct, so only their values are checked. Exit 0 if every check passes; 1 if the
     program ran and reported a mismatch (the caller's status names the
-    failing call n: n (1 to 12) a wrong value, 100 + n a %al above 8,
-    200 + n a call that missed its shim or entered the other; 13 a value
-    the caller passed to vclob changed); 2 if a part does not
+    failing call n: n (1 to 12) a wrong value; for a call through a shim
+    (1 to 8, 10 and 11), 100 + n a %al above 8 and 200 + n a call that
+    missed its shim or entered the other; 13 a value the caller passed to
+    vclob changed); 2 if a part does not
     build or link, or the program did not run to completion (a crash, a
     timeout or another status), which is never taken for a mismatch. With
     --link-cc, the objects are linked by that command instead (split as a
