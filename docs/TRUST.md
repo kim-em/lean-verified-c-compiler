@@ -493,7 +493,8 @@ that are implementation limits, stated without the compiler
 the unit uses and per call's function type, a variadic call's arguments in all being bounded by the trusted
 slice check instead, `Slice.checkVaArgs`, at most 22, six in
 registers and 16 on the stack, `Slice.maxCallArgs`; objects below
-`2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols are ASCII identifiers,
+`2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols, other than the unit's string
+literals' `.str.N`, which `Slice.stringsOk` checks, are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3, or a
 block-scope static object's `name.N`, its identifier taken by
 `Names.nameOk` and not `str`; no two

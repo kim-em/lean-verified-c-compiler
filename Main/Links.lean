@@ -1094,19 +1094,42 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     cases hr : (srcL (units.map (·.2))).resolve i s with
     | none => rw [hr] at hz; cases hz
     | some blk => exact ⟨blk, rfl⟩
-  have hnl := DataImageProof.lit_ne_of_addr hA.low (y := y.1) hy1 hyi hs
   unfold C.Linked.resolve at hblk
   have hPu : (srcL (units.map (·.2))).units[i]? = some P := hP
   rw [hPu] at hblk
-  obtain ⟨l, hl, hsl⟩ : ∃ l, C.declLinkage P s = some l ∧ C.symOf i s l ∈ (srcL (units.map (fun u : Opts × Ast.Program => u.2))).syms := by
-    cases hdl : C.declLinkage P s with
-    | none => simp [hdl, DataImageProof.strBlock_none hP hnl] at hblk
-    | some l =>
-      simp only [hdl] at hblk
-      unfold C.Linked.blockOf at hblk
-      split at hblk
-      · exact ⟨l, rfl, by assumption⟩
-      · cases hblk
+  cases hdl : C.declLinkage P s with
+  | none =>
+    -- A string literal of the unit (`Linked.strBlock`): its object is the
+    -- unit's internal global of the literal, `Lower.strGlobal`.
+    simp only [hdl] at hblk
+    unfold C.Linked.strBlock at hblk
+    obtain ⟨j, hj, -⟩ := Option.map_eq_some_iff.1 hblk
+    obtain ⟨hjlt, hjx, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hj
+    simp only [Bool.and_eq_true, beq_iff_eq] at hjx
+    obtain ⟨P', hP', hd⟩ := Proof.Lower.strs_mem (List.getElem_mem hjlt)
+    rw [hjx.1, hPu] at hP'
+    cases hP'
+    refine .inl ?_
+    have hri := DataImageProof.refInternal_lit (opt := rulesFor o) hA.low hd
+    rw [hjx.2] at hri
+    have hlab : refLabel o (mOf o U) s =
+        symLabel o (Lower.strGlobal LeanCFrontend.Target.x86_64_linux ((srcL (units.map (·.2))).strs[j]).2).name := by
+      rw [Proof.Lower.strGlobal_name, hjx.2]; simp only [refLabel, mOf, selectFor, hri]
+    rw [hlab]
+    obtain ⟨gs, -, hgs⟩ := unit_globals (lower_ok hA.low).2.2
+    obtain ⟨items, hyi⟩ := Option.isSome_iff_exists.1
+      (Proof.Lower.strGlobal_init LeanCFrontend.Target.x86_64_linux ((srcL (units.map (·.2))).strs[j]).2)
+    have hy : Lower.strGlobal LeanCFrontend.Target.x86_64_linux ((srcL (units.map (·.2))).strs[j]).2 ∈ (mOf o U).globals := by
+      show _ ∈ (selectWith (rulesFor o) (middle U)).globals
+      rw [(select_linearise U).1, hgs]; exact List.mem_append_right _ (List.mem_map.2 ⟨_, hd, rfl⟩)
+    exact defIn_uLabels (.inr ⟨_, hy, items, hyi, rfl⟩)
+  | some l =>
+  simp only [hdl] at hblk
+  obtain ⟨hl, hsl⟩ : C.declLinkage P s = some l ∧ C.symOf i s l ∈ (srcL (units.map (fun u : Opts × Ast.Program => u.2))).syms := by
+    unfold C.Linked.blockOf at hblk
+    split at hblk
+    · exact ⟨hdl, by assumption⟩
+    · cases hblk
   have hri : refInternal (mOf o U) s = _ := DataImageProof.refInternal_eq (opt := rulesFor o) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
   have hlab : refLabel o (mOf o U) s = symLabel o (Lower.refOf s l) := by simp only [refLabel, hri]; rfl
   by_cases hext : l = .external

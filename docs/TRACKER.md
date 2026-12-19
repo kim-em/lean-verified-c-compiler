@@ -545,9 +545,17 @@ expression, other operations on one in a static initialiser) and
 `unsupported.computed-goto` (a computed `goto` in a function with a
 variably modified declaration or type name) still go there too.
 
-The unblocker definitions and the classification rules stay configured.
-The page shows an unblocker's row only while a collected program has that
-blocker.
+The unblocker definitions and the classification rules stay configured
+while their construct is refused, and the page shows an unblocker's row
+only while a collected program has that blocker. An unblocker whose
+construct the intake now takes is retired: its definition and its rules
+go, and any demo's witness of it (`strings`, once literals' addresses in
+static initialisers were admitted; `string-init` and `const` before it).
+`generate.py` refuses a saved results file only if one of its rows
+carries a retired witness (a pre-retirement `fizzbuzz` row's `strings`):
+collect it again, or render it with its revision's table
+(`--unblockers`). Any other saved file renders, its diagnostics under the
+current rules, so an old diagnostic may land in another unblocker.
 
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
@@ -578,10 +586,8 @@ order the others land in (whether it then compiles is to be seen, as
 above; `common` is a deliberate refusal, so its demo stays refused). Each is an
 ordinary program that does one thing with the one construct its
 unblocker covers, and avoids the others' constructs: a `printf` call
-is `bounds` only past its limits, and a static table of string
-literals (`static const char *const w[] = {"hi"};`) is `strings`, so the
-demos print with, for example, `putchar`, `puts`, `fputs`, or `printf`
-with a literal format. A demo that needs a compiler
+is `bounds` only past its limits, so the demos print with, for
+example, `putchar`, `puts`, `fputs`, or `printf` with a literal format. A demo that needs a compiler
 option for its construct (`-fvisibility=protected` for `pic`,
 `-fno-omit-frame-pointer` for `codegen-settings`, `-g` for
 `hardening-debug`, `-fcommon` for `common`, `-std=c17` for

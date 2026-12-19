@@ -3840,8 +3840,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- definitions designate, so it removes those the frontend recorded
   -- unreferenced, of a folded `sizeof "abc"` or of brace elision. For a
   -- literal as an expression see `checkExpr` and `InSlice.strings`; one
-  -- whose address a static initialiser takes is refused by
-  -- `Names.check` (`names.symbol`). An array
+  -- whose address a static initialiser takes is checked here too, its
+  -- symbol left out of `Names.check` (`Names.isLit`). An array
   -- initialised from one references no literal object (`prune` removes
   -- any entry left unreferenced): automatic, it is a
   -- string step (`InitStep.string`); static, a `StaticInit.string` with
