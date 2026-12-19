@@ -34,7 +34,7 @@ theorem abiTyRAt_cases {fl : Bool} {T : Target} {c : CType} {t : Sty} (h : AbiTy
   cases fl with
   | false => exact .inl h
   | true =>
-    obtain ⟨hs, hf, hn⟩ := h
+    obtain ⟨hs, hn⟩ := h
     by_cases hc : ∃ k, c = .float k
     · obtain ⟨k, rfl⟩ := hc
       simp only [styOf?, Option.map_eq_some_iff] at hs
@@ -43,11 +43,11 @@ theorem abiTyRAt_cases {fl : Bool} {T : Target} {c : CType} {t : Sty} (h : AbiTy
       cases k with
       | longDouble => simp [C.noAbiTy, C.abiFmt] at hn
       | _ => simpa [C.abiFmt] using hff
-    · exact .inl ⟨by rw [← styOf?_true (fun k hk => hc ⟨k, hk⟩)]; exact hs, hf, hn⟩
+    · exact .inl ⟨by rw [← styOf?_true (fun k hk => hc ⟨k, hk⟩)]; exact hs, hn⟩
 
 /-- `ofAbi_lc` at the flag. -/
 theorem ofAbiAt_lc {fl : Bool} {T : Target} {c : CType} {t : Sty} (ht : AbiTyRAt fl T c t) {m m' : C.Mem} {a v}
-    (h : Cfg.OfAbi m t a m' v) : C.OfAbi T tb te m c a m' v ∨ NoRead c a := by
+    (h : Cfg.OfAbi m (abiOf c t) a m' v) : C.OfAbi T tb te m c a m' v ∨ NoRead c a := by
   rcases abiTyRAt_cases ht with ht | ⟨k, f, rfl, rfl, hk⟩
   · exact ofAbi_lc ht h
   · cases h with
@@ -56,7 +56,7 @@ theorem ofAbiAt_lc {fl : Bool} {T : Target} {c : CType} {t : Sty} (ht : AbiTyRAt
 
 /-- `ofAbi_c` at the flag. -/
 theorem ofAbiAt_c {fl : Bool} {T : Target} {c : CType} {t : Sty} (ht : AbiTyRAt fl T c t) {m m' : C.Mem} {a v}
-    (h : C.OfAbi T tb te m c a m' v) : Cfg.OfAbi m t a m' v := by
+    (h : C.OfAbi T tb te m c a m' v) : Cfg.OfAbi m (abiOf c t) a m' v := by
   rcases abiTyRAt_cases ht with ht | ⟨k, f, rfl, rfl, hk⟩
   · exact ofAbi_c ht h
   · cases h with
@@ -65,7 +65,7 @@ theorem ofAbiAt_c {fl : Bool} {T : Target} {c : CType} {t : Sty} (ht : AbiTyRAt 
 
 theorem ofAbiListAt_lc {fl : Bool} {T : Target} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt fl T) cs ts → ∀ {m m' : C.Mem} {as vs},
-      Cfg.OfAbiList m ts as m' vs → C.OfAbiList T tb te m cs as m' vs ∨ NoReadList cs as
+      Cfg.OfAbiList m (abiOfs cs ts) as m' vs → C.OfAbiList T tb te m cs as m' vs ∨ NoReadList cs as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .inl .nil
   | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
     cases h with
@@ -78,7 +78,7 @@ theorem ofAbiListAt_lc {fl : Bool} {T : Target} :
 
 theorem ofAbiListAt_c {fl : Bool} {T : Target} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt fl T) cs ts → ∀ {m m' : C.Mem} {as vs},
-      C.OfAbiList T tb te m cs as m' vs → Cfg.OfAbiList m ts as m' vs
+      C.OfAbiList T tb te m cs as m' vs → Cfg.OfAbiList m (abiOfs cs ts) as m' vs
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
     cases h with
@@ -86,7 +86,7 @@ theorem ofAbiListAt_c {fl : Bool} {T : Target} :
 
 /-- `ofAbiRet_lc` at the flag. -/
 theorem ofAbiRetAt_lc {fl : Bool} {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {rt' : Option Sty}
-    (ht : RetTyRAt fl T rt rt') {m m' : C.Mem} {r v} (h : Cfg.OfAbiRet m rt' r m' v) :
+    (ht : RetTyRAt fl T rt rt') {m m' : C.Mem} {r v} (h : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v) :
     C.OfAbiRet ⟨T, ps, pf⟩ tb te m rt.ty r m' v ∨ ∀ m₀ m'' v', ¬ C.OfAbiRet ⟨T, ps, pf⟩ tb te m₀ rt.ty r m'' v' := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -102,7 +102,7 @@ theorem ofAbiRetAt_lc {fl : Bool} {T : Target} {ps} {pf : Nat → C.Profile} {rt
 /-- `ofAbiRet_c` at the flag. -/
 theorem ofAbiRetAt_c {fl : Bool} {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {rt' : Option Sty}
     (ht : RetTyRAt fl T rt rt') {m m' : C.Mem} {r v}
-    (h : C.OfAbiRet ⟨T, ps, pf⟩ tb te m rt.ty r m' v) : Cfg.OfAbiRet m rt' r m' v := by
+    (h : C.OfAbiRet ⟨T, ps, pf⟩ tb te m rt.ty r m' v) : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
   · simp only [QualType.ty] at h1 h; subst h1

@@ -231,11 +231,11 @@ binary64`, and every lowered declaration of the symbol it calls has
 that signature (`Lc.ExtSigOK`, which `Lc.CallStep.external` asks), and
 there is one; all decided by the kernel on the lowered unit. -/
 example : callSigsOf cLcs "f" =
-      [(some { name := "g", internal := false }, ⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩)] ∧
+      [(some { name := "g", internal := false }, { params := [.flt .f64, .flt .f32], ret := some (.flt .f64), fnParams := [false, false] })] ∧
     (∀ c ∈ callSigsOf cLcs "f", ∀ r, c.1 = some r → Lc.ExtSigOK (cLcs.map (·.decls)) r.name c.2) ∧
     ∃ ds ∈ cLcs.map (·.decls), ∃ d ∈ ds, d.name = { name := "g", internal := false } := by
   have hc : callSigsOf cLcs "f" =
-      [(some { name := "g", internal := false }, ⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩)] := by
+      [(some { name := "g", internal := false }, { params := [.flt .f64, .flt .f32], ret := some (.flt .f64), fnParams := [false, false] })] := by
     decide +kernel
   refine ⟨hc, ?_, by decide +kernel⟩
   rw [hc]

@@ -257,6 +257,13 @@ structure Func where
   body : Stmt
   deriving Repr
 
+/-- The parameters at the ABI boundary: their types, marked as the
+signature marks pointers to functions (`Sig.fnParams`), which a call in
+reads its arguments at. -/
+def Func.abiParams (f : Func) : List AbiTy := abiTys (f.params.map (·.2)) f.sig.fnParams
+
+@[simp] theorem Func.abiParams_ty (f : Func) : f.abiParams.map (·.ty) = f.params.map (·.2) := abiTys_ty _ _
+
 /-- A global object: the frontend's flattened initialiser (zero runs,
 integers, symbol addresses) is kept as the frontend gives it. -/
 structure Global where
@@ -281,15 +288,23 @@ structure FuncDecl where
 /-- A call's signature `sig` agrees with the declaration `d`: it is
 `d`'s, or, for a variadic `d`, it has `d`'s result and starts with `d`'s
 parameters (the named ones; the call's others are the trailing
-arguments, C17 6.5.2.2p7). -/
+arguments, C17 6.5.2.2p7), its marks of pointers to functions included
+(`Sig.fnParams`, `Sig.fnRet`; the declaration's marks are literally the
+call's at its parameters), so that a variadic `FP pick(int, ...)` is not
+called as an `int *pick(int, ...)` (6.7.6.3p15). -/
 def DeclSigOK (d : FuncDecl) (sig : Sig) : Prop :=
-  if d.variadic then d.sig.params <+: sig.params ∧ d.sig.ret = sig.ret else d.sig = sig
+  if d.variadic then
+    d.sig.params <+: sig.params ∧ d.sig.ret = sig.ret ∧
+      d.sig.fnParams = sig.fnParams.take d.sig.params.length ∧ d.sig.fnRet = sig.fnRet
+  else d.sig = sig
 
 /-- **An external call agrees with the declarations.** A call of the
 environment's function `sym` with signature `sig` agrees with every
 declaration of `sym` with external linkage in the units (`decls`, one
 list per unit; `DeclSigOK`: it has the declaration's signature, or, for
-a variadic declaration, its result and its parameters as a prefix). In C an external call is checked against the
+a variadic declaration, its result and result mark, its parameters as a
+prefix, and its parameters' marks equal to the call's at those
+parameters). In C an external call is checked against the
 environment's definition type `t` (`C.ExtCallOK`): every declaration is
 compatible with `t` (C17 6.2.7p2), and so is the call's type (6.5.2.2p9);
 slice 1's function types are prototyped, and compatible prototyped types

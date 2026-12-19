@@ -873,7 +873,7 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
   rw [declLinkage_fun hn hd] at hl
   cases hl
   have hdp := Proof.Lower.SliceRefs.used_decl_prototyped hs hdm hu
-  obtain ⟨s₀, hs₀, hpre, hret⟩ := Proof.Common.sigOf?_callType hsig
+  obtain ⟨s₀, hs₀, hpre, hret, -⟩ := Proof.Common.sigOf?_callType hsig
   have hvar : d.type.variadic = fty.variadic := Proof.Common.funCompat_variadic hc hdp hpr
   refine ⟨d, hdm, s₀, sig, rfl, hu, ?_, hpre, hret, fun hv => ?_, fun hv => ?_, hw, hr⟩
   · rw [Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hs₀
