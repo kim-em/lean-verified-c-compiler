@@ -66,7 +66,7 @@ theorem Exec.reach {P : List Event → Prop} {W Q : State × List Event → Prop
 theorem Only.reach {P : List Event → Prop} {W Q : State × List Event → Prop} {log : List Event} {s s' : State}
     (h : Only L E log s s') (hP : P log) (hk : Reach (openLTS L E) (fun c => P c.2) W Q (s', log)) :
     Reach (openLTS L E) (fun c => P c.2) W Q (s, log) :=
-  Exec.reach (R := (· = s')) (Exec.det h.1 h.2 (.done rfl)) hP fun t ht => ht ▸ hk
+  Exec.reach (R := (· = s')) (Exec.det h.1 h.2 (.done rfl)) hP fun _ ht => ht ▸ hk
 
 /-- **A rule of `Exec`** used to a given successor: a rule that proves
 `Exec Q s` from `Exec Q s'` for every `Q`, as most of #241's do. -/
@@ -74,6 +74,6 @@ theorem reach_of_rule {P : List Event → Prop} {W Q : State × List Event → P
     (rule : Exec L E log (· = s') s' → Exec L E log (· = s') s) (hP : P log)
     (hk : Reach (openLTS L E) (fun c => P c.2) W Q (s', log)) :
     Reach (openLTS L E) (fun c => P c.2) W Q (s, log) :=
-  Exec.reach (rule (.done rfl)) hP fun t ht => ht ▸ hk
+  Exec.reach (rule (.done rfl)) hP fun _ ht => ht ▸ hk
 
 end VerifiedCC.Logic

@@ -1,0 +1,74 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Common
+import TrackerTheorems.Logic.Putchar
+
+/-!
+# Writing with `putchar`
+
+The events of writes (`Common.Writes`) compose (`Writes.append`), each
+answer `putchar`'s contract allows is a write (`Writes.single`), and
+every string has a write (`Writes.exists_`). The traces of a write in
+progress (`WritesPre`): a write of a prefix, and perhaps the call of the
+next character, unanswered.
+-/
+
+namespace TrackerTheorems.Common
+
+open VerifiedCC VerifiedCC.C VerifiedCC.Logic
+
+theorem Writes.append {cs₁ cs₂ : List Char} {e₁ e₂ : List Event} (h₁ : Writes cs₁ e₁) (h₂ : Writes cs₂ e₂) :
+    Writes (cs₁ ++ cs₂) (e₁ ++ e₂) := by
+  induction h₁ with
+  | nil => exact h₂
+  | cons ha _ ih => exact .cons ha ih
+
+theorem putcharRet_allowed {c r : BitVec 32} {ops : List EnvOp} (h : PutcharRet c r ops) :
+    Libc.putchar.allowed .c17 [] [.mk 32 c] [] (.extRet (some (.mk 32 r)) ops) :=
+  ⟨c, rfl, r, ops, rfl, h⟩
+
+theorem Writes.single {ch : Char} {r : BitVec 32} {ops : List EnvOp} (h : PutcharRet (charArg ch) r ops) :
+    Writes [ch] [.extCall "putchar" [.mk 32 (charArg ch)], .extRet (some (.mk 32 r)) ops] :=
+  .cons (putcharRet_allowed h) .nil
+
+theorem Writes.exists_ : ∀ cs : List Char, ∃ evs, Writes cs evs
+  | [] => ⟨[], .nil⟩
+  | ch :: cs => by
+    obtain ⟨evs, h⟩ := Writes.exists_ cs
+    exact ⟨_, .cons (putcharRet_allowed (c := charArg ch) (.inl ⟨rfl, rfl⟩)) h⟩
+
+/-- **A write of `cs` in progress**: a write of a prefix of `cs`, and
+perhaps the call writing the next character, not yet answered. -/
+def WritesPre (cs : List Char) (p : List Event) : Prop :=
+  ∃ cs₁ cs₂ evs, cs = cs₁ ++ cs₂ ∧ Writes cs₁ evs ∧
+    (p = evs ∨ ∃ ch rest, cs₂ = ch :: rest ∧ p = evs ++ [.extCall "putchar" [.mk 32 (charArg ch)]])
+
+theorem WritesPre.append {cs : List Char} {p : List Event} (h : WritesPre cs p) (ds : List Char) :
+    WritesPre (cs ++ ds) p := by
+  obtain ⟨cs₁, cs₂, evs, rfl, hw, hp⟩ := h
+  refine ⟨cs₁, cs₂ ++ ds, evs, by simp, hw, ?_⟩
+  rcases hp with rfl | ⟨ch, rest, rfl, rfl⟩
+  · exact .inl rfl
+  · exact .inr ⟨ch, rest ++ ds, rfl, rfl⟩
+
+theorem WritesPre.done {cs : List Char} {evs : List Event} (h : Writes cs evs) : WritesPre cs evs :=
+  ⟨cs, [], evs, by simp, h, .inl rfl⟩
+
+theorem WritesPre.call {cs : List Char} {ch : Char} {evs : List Event} (h : Writes cs evs) :
+    WritesPre (cs ++ [ch]) (evs ++ [.extCall "putchar" [.mk 32 (charArg ch)]]) :=
+  ⟨cs, [ch], evs, rfl, h, .inr ⟨ch, [], rfl, rfl⟩⟩
+
+/-- A write in progress extends to a whole write. -/
+theorem WritesPre.extend {cs : List Char} {p : List Event} (h : WritesPre cs p) : ∃ evs, Writes cs evs ∧ p <+: evs := by
+  obtain ⟨cs₁, cs₂, evs, rfl, hw, hp⟩ := h
+  rcases hp with rfl | ⟨ch, rest, rfl, rfl⟩
+  · obtain ⟨e₂, h₂⟩ := Writes.exists_ cs₂
+    exact ⟨_, hw.append h₂, List.prefix_append _ _⟩
+  · obtain ⟨e₂, h₂⟩ := Writes.exists_ rest
+    have h₃ : Writes (ch :: rest) _ := .cons (putcharRet_allowed (c := charArg ch) (.inl ⟨rfl, rfl⟩)) h₂
+    refine ⟨_, hw.append h₃, ?_⟩
+    simp
+
+end TrackerTheorems.Common
