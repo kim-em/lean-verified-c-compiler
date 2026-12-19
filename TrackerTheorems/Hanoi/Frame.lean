@@ -271,6 +271,8 @@ structure Link (L : Linked) (u : Nat) (bh bm bk N : Nat) : Prop where
   rMoves : L.resolve u "moves" = some bm
   rCheck : L.resolve u "check" = some bk
   mk_ne : bm ≠ bk
+  hm_ne : bh ≠ bm
+  hk_ne : bh ≠ bk
   globals : ∀ s b, L.resolve u s = some b → b < N
 
 /-- **The memory at a call of `hanoi`**, placed by `pl` with the live
