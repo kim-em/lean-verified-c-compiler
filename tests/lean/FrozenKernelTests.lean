@@ -137,8 +137,8 @@ def classifierDefs (env : Lean.Environment) : List Lean.Name :=
   | none => []
 
 /-- Whether the constant `n` has another executable implementation than its
-kernel body (`@[implemented_by]`, `@[extern]`), or no body the kernel can
-unfold (an `opaque` or an axiom). -/
+kernel body (`@[implemented_by]`, or a foreign binding, `Lean.isExtern`),
+or no body the kernel can unfold (an `opaque` or an axiom). -/
 def overridden (env : Lean.Environment) (n : Lean.Name) : Bool :=
   (Lean.Compiler.getImplementedBy? env n).isSome || Lean.isExtern env n ||
     match env.find? n with
