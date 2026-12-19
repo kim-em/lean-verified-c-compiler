@@ -93,7 +93,10 @@ case $out in /*) ;; *) out="$PWD/$out" ;; esac
 [ -x "$cc" ] && [ -f "$cc" ] || { echo "build-systems: $cc is not an executable lean-cc" >&2; exit 2; }
 passes=0; fails=0
 pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# A failure's text on one line: tests/run.sh keeps only the result lines
+# of this script's output, so a later line of a quoted diagnostic would
+# be lost.
+fail() { fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
 note() { echo "# $1"; }
 # shellcheck source=tests/build-systems/lib.sh
 . "$here/lib.sh"
@@ -145,6 +148,12 @@ setup() {
 # linked), since the units' code depends on it (Autoconf's default CFLAGS
 # has -O2 for lean-cc; CMake's and Meson's builds here are at -O0).
 # lean-cc runs directly, so with the original PATH (its host gcc).
+# image_diag LOG: the first lines of a linked-image check's diagnostics,
+# with the hash in each unit-tagged symbol (__vcc_text.Lvseq_5f_HASH: a
+# hash of the source's absolute path, under this run's fresh workspace)
+# shown as <tag>, so that an unchanged failure keeps its text, which is
+# its key in the daily run's issues (scripts/daily_main.py).
+image_diag() { head -3 "$1" | sed -E 's/(__vcc_[A-Za-z0-9_.]*_)[0-9a-f]{16}\b/\1<tag>/g'; }
 image_checks() {
   local name=$1 b=$2 s=$3 times=$6 inv=$7
   local p u lv_arith lv_seq lv_demo lv_test_mini
@@ -157,7 +166,7 @@ image_checks() {
     else fail "$name: the build's own link of $(basename "$p") ran no linked-image check (no check-image pass in $times)"; fi
     if ctl "$cc" --check-image="$p" > "$b/check-records.log" 2>&1; then
       pass "$name: $(basename "$p") passes the linked-image check from its unit records"
-    else fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(head -3 "$b/check-records.log")"; fi
+    else fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(image_diag "$b/check-records.log")"; fi
   done
   # Each source as --c-unit, after the level the build compiled it at
   # (lv_UNIT, empty when it is unknown: the programs that link the unit
@@ -171,13 +180,13 @@ image_checks() {
     if ctl "$cc" --check-image="$4" -I"$b" -I"$s" "$lv_arith" --c-unit="$s/arith.c" "$lv_seq" --c-unit="$s/seq.c" \
          "$lv_demo" --c-unit="$s/demo.c" --foreign=putchar:1 > "$b/check-demo.log" 2>&1; then
       pass "$name: demo passes the linked-image check"
-    else fail "$name: demo fails the linked-image check: $(head -3 "$b/check-demo.log")"; fi
+    else fail "$name: demo fails the linked-image check: $(image_diag "$b/check-demo.log")"; fi
   fi
   if [ -n "$lv_arith" ] && [ -n "$lv_seq" ] && [ -n "$lv_test_mini" ]; then
     if ctl "$cc" --check-image="$5" -I"$b" -I"$s" "$lv_arith" --c-unit="$s/arith.c" "$lv_seq" --c-unit="$s/seq.c" \
          "$lv_test_mini" --c-unit="$s/test-mini.c" > "$b/check-test.log" 2>&1; then
       pass "$name: test-mini passes the linked-image check"
-    else fail "$name: test-mini fails the linked-image check: $(head -3 "$b/check-test.log")"; fi
+    else fail "$name: test-mini fails the linked-image check: $(image_diag "$b/check-test.log")"; fi
   fi
 }
 
@@ -335,7 +344,7 @@ else
   if (cd "$d" && timeout 1800 cmake --build lean -j $jobs > lean-build.log 2>&1); then
     if (cd "$d/lean" && timeout 600 ctest > ctest.log 2>&1) && grep -qE "100% tests passed(, 0 tests failed)? out of 1$" "$d/lean/ctest.log"; then
       pass "cmake: lean-cc builds the project and ctest passes (1 test)"
-    else fail "cmake: ctest with lean-cc: $(tail -3 "$d/lean/ctest.log")"; fi
+    else fail "cmake: ctest with lean-cc: $(grep -v '^Total Test time' "$d/lean/ctest.log" | grep . | sed -E 's/ +[0-9]+\.[0-9]+ sec$//' | tail -3)"; fi
   else fail "cmake: the build with lean-cc fails: $(grep -E 'lean-cc|Error' "$d/lean-build.log" | head -3)"; fi
   build_ok "cmake: the build" "$inv_build"
   objects_by_lean cmake "$d/lean" 4 "$inv_cfg" "$inv_build"

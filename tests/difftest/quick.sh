@@ -33,7 +33,44 @@ rm -rf "$out"; mkdir -p "$out"
 export TMPDIR=${TMPDIR:-/tmp}
 fails=0
 pass() { echo "PASS difftest: $1"; }
-fail() { fails=$((fails+1)); echo "FAIL difftest: $1"; }
+# A failure's text on one line: tests/run.sh keeps only the result lines
+# of this script's output, so a later line of a quoted log would be lost.
+# A difftest summary's elapsed time (its closing ") in 3.8s", at the end
+# of a line or before the " (cases in ...)" a caller adds) is left out,
+# so that an unchanged failure keeps its text, which is its key in the
+# daily run's issues (scripts/daily_main.py).
+fail() {
+  fails=$((fails+1))
+  local m; m=$(printf '%s\n' "$1" | sed -E '/difftest: ([0-9]+ seeds|corpus: .* tested, [0-9]+ failing)/ s/\) in [0-9]+(\.[0-9]+)?s( \(|$)/)\2/')
+  printf 'FAIL difftest: %s\n' "${m//$'\n'/ }"
+}
+# corpus_reasons LOG: why a corpus run failed, from its log: the first
+# three failing cases (FAIL file ...) and harness errors (difftest: ...,
+# each with the lines that continue it: a verifier's or a compiler's
+# diagnostics), the number of further ones, and the run's summary, kept
+# whatever the count; without the informational lines every run prints
+# (the exclusions of tests/MANIFEST, the slice check used, the candidate
+# count, the uninitialised-read guard's absence). The last Python
+# exception line is kept too, wherever it falls (stdout is buffered, so
+# a traceback can come before the case lines). A log with none of these
+# gives its last line, or says it has none.
+corpus_reasons() {
+  awk '
+    /^difftest: (corpus: excluded by tests\/MANIFEST: |slice check: |corpus: [0-9]+ candidate files; |corpus: no compiler with -ftrivial-auto-var-init here)/ { cont = 0; next }
+    /^difftest: corpus: .* tested, [0-9]+ failing/ { summ = $0; cont = 0; next }
+    /^(FAIL|difftest: )/ { n++; cont = (n <= 3); extra = 0; if (cont) out = out (out == "" ? "" : "\n") $0; next }
+    /^([A-Za-z_][A-Za-z0-9_.]*)?(Error|Exception|Interrupt|Exit|StopIteration)(: |$)/ { exc = $0; cont = 0; next }
+    /^(PASS|SKIP|NOTE|#) / { cont = 0; next }
+    cont && extra < 4 && NF { out = out " " $0; extra++; next }
+    NF { last = $0 }
+    END {
+      if (n > 3) out = out "\n(and " n - 3 " more)"
+      if (summ != "") out = out (out == "" ? "" : "\n") summ
+      if (exc != "") out = out (out == "" ? "" : "\n") exc
+      if (out == "") out = (last == "" ? "the log has only informational lines, or none" : "no failure or summary line; the log ends: " last)
+      print out
+    }' "$1"
+}
 skip() { echo "SKIP difftest: $1"; }
 py() { python3 -I "$@"; }
 # The self-tests assume a two-way comparison (or bring their own stand-in
@@ -538,7 +575,7 @@ elif [ "$cts" = ok ]; then
   corpora+=(--c-testsuite)
   d="$out/c-testsuite-gcc"
   if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'c-testsuite: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
-  else fail "c-testsuite with gcc: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi
+  else fail "c-testsuite with gcc: $(corpus_reasons "$d.log")"; fi
 else skip "c-testsuite corpus not fetched (bench/fetch.sh c-testsuite)"; fi
 if [ -d "$root/.lake/packages/LeanCFrontend/tests" ]; then
   corpora+=(--frontend)
@@ -549,7 +586,7 @@ if [ -d "$root/.lake/packages/LeanCFrontend/tests" ]; then
   else fail "corpus --frontend with a wrong checksum: $(tail -1 "$out/fe-bad.log")"; fi
   d="$out/frontend-gcc"
   if dt corpus --frontend --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'frontend: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
-  else fail "frontend corpus with gcc: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi
+  else fail "frontend corpus with gcc: $(corpus_reasons "$d.log")"; fi
 else skip "frontend corpus (lean-c-frontend is not a dependency of this checkout)"; fi
 
 # --- The compiler under test.
@@ -607,6 +644,6 @@ sys.exit(0 if a > 0 else 1)' "$d/summary.json")
   else fail "$cut vs gcc -O0 (+voidptr,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
-  else fail "$cut on the corpora: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi
+  else fail "$cut on the corpora: $(corpus_reasons "$d.log")"; fi
 fi
 [ "$fails" -eq 0 ]
