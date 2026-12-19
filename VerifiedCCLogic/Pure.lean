@@ -17,15 +17,22 @@ by.
   cell, `cellVal`, of a variable declared without `volatile`), or an
   integer arithmetic operation, comparison or conversion between
   integer types other than `_Bool` (`intConvKind`, `intTy`) of such, whose operands have integer
-  types; `none` if `e` is of no such form or an operation
-  in it is undefined (`intArith`).
+  types, or the read of an integer through a pointer, `*p` (the
+  frontend's `a[k]` is `*(a + k)`), at any offset of a live object,
+  read-only ones included (`cellValAt`); `none` if `e` is of no such
+  form or an operation in it is undefined (`intArith`).
+* `ptrVal X m e`: the pointer a pure pointer expression `e` evaluates
+  to: the decay of a named array of fixed length (`decayPtr`), and
+  pointer arithmetic within its block, one past the end included
+  (`addPtr`). `pureVal` and `ptrVal` are mutually recursive (an index is
+  an integer expression).
 * `PE X m e r`: an invariant of the runtime expressions `r` that the
   evaluation of `e` reaches, in any order: each subexpression not yet
-  started (`.src`), evaluated (`.val` of its value, with some footprint
-  of reads only; `PE` keeps only that property of the footprint, not
-  which reads it has), a variable designated (`.loc` of its cell), or a
-  node with its operands so. It may also hold of trees no evaluation
-  reaches.
+  started (`.src`), evaluated (`.val` of its value, an integer or a
+  pointer, with some footprint of reads only; `PE` keeps only that
+  property of the footprint, not which reads it has), a variable or a
+  `*p` designated (`.loc` of its cell), or a node with its operands so.
+  It may also hold of trees no evaluation reaches.
 * `W r`: the work left, which every step decreases.
 -/
 
@@ -758,7 +765,7 @@ theorem red_ptrAdd {X : Ctx} {m : Mem} {a i : Ast.Expr} {sz : Nat} {sub : Bool} 
 
 /-- The steps of `*p`. -/
 theorem red_deref {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : QualType} {l : SrcPos} {k : RExpr}
-    (hv : (ptrVal X m p).isSome) (hk : PE X m p k) {r' : RExpr} {m' : Mem}
+    (hk : PE X m p k) {r' : RExpr} {m' : Mem}
     (hr : Red X (.op (.deref p sb) t [k]) m r' m') :
     m' = m ∧ PE X m (.mk (.deref p sb) t .lvalue l) r' ∧ W r' < W (.op (.deref p sb) t [k]) := by
   cases hr
@@ -783,9 +790,9 @@ theorem red_dload {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : QualType} 
       ⟨p', sb', t', l', cst', fe', ty', cat', loc', b, off, n, s, al, h, hit, hvf, hp, ha, hc⟩ <;> cases h <;> try (simp [intConvKind] at hk₁; done)
   obtain ⟨ik, htk, -, htv⟩ := intTy_ty hit
   rcases hk.deref_cases with rfl | ⟨kp, rfl, hkp⟩ | ⟨q, fp, hq, hf, rfl⟩
-  · cases hr <;> simp_all [storeLhs, liftThrough]
+  · cases hr <;> simp_all [liftThrough]
     all_goals (rename_i h; cases (getElem_singleton_pend h))
-  · cases hr <;> simp_all [storeLhs, liftThrough]
+  · cases hr <;> simp_all [liftThrough]
     all_goals (rename_i h; cases (getElem_singleton_pend h))
   · rw [hp] at hq; cases hq
     cases hr
@@ -885,7 +892,7 @@ theorem red_op {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType}
       | (cases hk <;> simp_all [pureVal]; done)
   | decay hv hk => exact red_decay hv hk hr
   | ptrAdd hv ha hi => exact red_ptrAdd hv ha hi hr
-  | deref hv hk => exact red_deref hv hk hr
+  | deref _ hk => exact red_deref hk hr
   | dload hv hk => exact red_dload hv hk hr
 
 /-- **The steps of a partly evaluated subexpression**: each leaves the

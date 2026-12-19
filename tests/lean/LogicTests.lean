@@ -387,6 +387,77 @@ theorem digit_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : 
   exec_ret (digit_val hT hr h0 h1) (.done rfl)
 
 
+/-! ### A read through a pointer
+
+`int a[3] = {1, 2, 3}; int f(void) { return a[2]; }`, as the frontend
+gives it: `a[2]` is `*(a + 2)`, the decay of the global `a` (`decayPtr`),
+pointer arithmetic within it (`addPtr`), and an integer read at byte
+offset 8 of its block (`cellValAt`). -/
+
+def posA (c : Nat) : SrcPos := { file := "a.c", line := 1, col := c, offset := c - 1 }
+def tArr3 : QualType := .mk (.array tInt (.fixed 3)) {} none
+def tPInt : QualType := .mk (.pointer tInt) {} none
+/-- The global `a`, as an lvalue. -/
+def aV : Expr := .mk (.var (.global "a" none)) tArr3 .lvalue (posA 44)
+def a2E : Expr :=
+  .mk (.conv .lvalue
+    (.mk (.deref
+      (.mk (.ptrAdd
+        (.mk (.conv .arrayDecay aV false false) tPInt .rvalue
+          (posA 44))
+        (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45))
+    false false) tInt .rvalue (posA 45)
+
+def a2Body? : Option Stmt :=
+  match parse' "a.c" "int a[3] = {1, 2, 3}; int f(void) { return a[2]; }" with
+  | .ok p => ((p.functions.toList.find? (·.name == "f")).bind (·.body)).map (·.body)
+  | .error _ => none
+
+#guard a2Body? == some (.block #[] #[.ret (some a2E)])
+
+/-- `a[2]` reads the integer at offset 8 of `a`'s block: the hypotheses
+are the unit's declaration of `a` (for `volFree`), its block, which
+decays (`DecayOK`, at `int[3]`'s 12 bytes and alignment 4), and the
+integer there. -/
+theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {P : Program}
+    {g : GlobalVar} {b : BlockId} {blk : Block} (hu : L.units[a.unit]? = some P)
+    (hg : P.globals.toList.find? (·.symbol == "a") = some g) (hgt : g.type = tArr3)
+    (hres : L.resolve a.unit "a" = some b) (hb : m.blocks b = some blk) (hok : DecayOK blk 12 4)
+    {v : Int} (hc : cellValAt m b 8 4 true 4 = some v) :
+    pureVal ⟨L, a⟩ m a2E = some v := by
+  have hx : decayExtent L a m aV = (12, 4) := by
+    simp [decayExtent, aV, derefAddr, tArr3, tInt, QualType.ty, QualType.quals, Ast.Expr.ty, Ast.Expr.node,
+      runtimeArray, lenRuntime, arrayExtent, rowSize, objSize, scalarSize, rowAlign, hT]
+    exact ⟨rfl, rfl⟩
+  simp only [aV] at hx
+  have hd : ptrVal ⟨L, a⟩ m (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44)) = some (.blk b 0) := by
+    simp [ptrVal, decayPtr, aV, refBlock, hres, hx, hb, hok]
+    rfl
+  have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
+      (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
+    have := hok.2.2.1
+    simp [ptrVal.eq_2, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
+    omega
+  have hv : volFree ⟨L, a⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
+      (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45)) = true := by
+    simp [volFree, namedObj, ptrObj, constOff, aV, hu, hg, hgt, pendAcc, constVal, subscriptObj, natIdx, tArr3,
+      QualType.quals]
+    rfl
+  rw [a2E, pureVal.eq_3]
+  have ha : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+  simp [hv, hp, ha, hc]
+  rfl
+
+/-- `return a[2];` returns the integer at offset 8 of `a`'s block. -/
+theorem a2_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    (hT : L.target = Target.x86_64_linux) {P : Program} {g : GlobalVar} {b : BlockId} {blk : Block}
+    (hu : L.units[a.unit]? = some P) (hg : P.globals.toList.find? (·.symbol == "a") = some g) (hgt : g.type = tArr3)
+    (hres : L.resolve a.unit "a" = some b) (hb : m.blocks b = some blk) (hok : DecayOK blk 12 4)
+    {v : Int} (hc : cellValAt m b 8 4 true 4 = some v) :
+    Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some a2E)) k a stk m) :=
+  exec_ret (a2_val hT hu hg hgt hres hb hok hc) (.done rfl)
+
+
 /-! ### A `for` loop
 
 `int tf(int n) { int s = 0; for (; n > 0; n = n - 1) s = s + 2; return s; }`,

@@ -17,6 +17,13 @@ read has exactly one outcome, which leaves the memory as it is
 one outcome, which changes only that block (`store_cell`,
 `store_cell_inv`). Revealing addresses changes no `cellVal`
 (`cellVal_revealMore`).
+
+`cellValAt m b off n s al`: the same for a read at offset `off`, of a
+block that may be read-only (`ReadOK`): what a read through a pointer
+into an array sees (`load_cellAt`, `load_cellAt_inv`). Both depend only
+on the block's shape (`shapeOf`: size, alignment, liveness, kind,
+volatile bytes and contents), which revealing addresses keeps
+(`shapeOf_revealMore`).
 -/
 
 namespace VerifiedCC.Logic
