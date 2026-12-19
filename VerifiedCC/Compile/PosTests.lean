@@ -317,6 +317,32 @@ def checkFixture4 : IO Unit := do
   check (9 ∈ cfgLines g) s!"fixture 4: lines {cfgLines g}"
   check ((cfgLines g).all (· ∈ [1, 3, 6, 9])) s!"fixture 4: lines {cfgLines g}"
 
+/-! ### Fixture 5: a terminator's tile with code
+
+`return 7;` selects as a move of 7 into a register, then `ret`: the
+move is the return's tile, so it has the return's line (5), not the
+call's before it (4) nor none. -/
+
+def src5 : String := "void g(int);
+int k(int a)
+{
+  g(a);
+  return 7;
+}
+"
+
+/-- The body positions of the blocks ending in a return. -/
+def mxRetBodies (f : X64.Mx.Func) : List (List (Option Nat)) :=
+  (mxBlocks f).filterMap fun b => match b.2.1 with | .ret _ => some b.1 | _ => none
+
+def checkFixture5 (l : OptLevel) : IO Unit := do
+  let p ← get "fixture 5" (parse src5)
+  let s ← get "fixture 5" (stages (optsAt l) p)
+  for (what, k) in [("select", ← mxFn s.sel "k"), ("regalloc", ← mxFn s.ra "k"), ("prepare", ← mxFn s.prep "k")] do
+    check k.posAligned s!"fixture 5, {what} at {reprStr l}: not aligned"
+    check (!(mxRetBodies k).isEmpty && (mxRetBodies k).all fun b => b.getLast? == some (some 5))
+      s!"fixture 5, {what} at {reprStr l}: the return block's body lines {mxRetBodies k}"
+
 /-! ### The definition's position (`defPos`) -/
 
 def posAt (l : Nat) : LeanCFrontend.SrcPos := { file := "d.c", line := l, col := 1 }
@@ -334,6 +360,9 @@ def checkDefPos : IO Unit := do
   -- A GNU `extern inline` body at 3 replaced by the definition at 7: the last.
   check ((LowerPos.defPos { f with declLocs := #[declAt 3 .definition, declAt 7 .definition] }).line == 7)
     "defPos: the last of two definitions"
+  -- A redeclaration at 9 after the definition at 5: still the definition's.
+  check ((LowerPos.defPos { f with declLocs := #[declAt 5 .definition, declAt 9 .declaration] }).line == 5)
+    "defPos: a declaration after the definition"
 
 /-! ### The alignment check (`PosTable.misaligned`) -/
 
@@ -421,6 +450,7 @@ def main : IO Unit := do
   for l in [OptLevel.O0, .O1] do
     checkFixture1 l
     checkFixture2 l
+    checkFixture5 l
   checkFixture3
   checkFixture4
   checkDefPos
