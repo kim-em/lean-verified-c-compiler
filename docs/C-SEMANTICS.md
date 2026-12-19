@@ -9275,6 +9275,14 @@ as GCC's flags are; `Linked.link` keeps each unit's. The main theorems
 take each unit's profile from its options (`Opts.profile`, `Main.srcOf`),
 which the driver sets from the flags and the edition from `-std=`
 (docs/DRIVER.md, *The profile*, *Dialect*).
+The options also carry the unit's optimisation level (`Opts.optLevel`,
+an `OptLevel`, from `-O0` … `-Og`), which can change the code the
+compiler emits (a unit whose selection no optional rule matches emits
+the same code at every level) but not the source semantics (the C
+semantics `Main.srcOf` gives the unit is the same at every level; the
+emitted instructions are what differ): the theorems hold at every level, and for
+a link of units compiled at different levels, each unit's source semantics
+being the one its profile gives.
 
 **How calls become internal.** A call through a pointer to a function
 block that one of the units defines runs that definition

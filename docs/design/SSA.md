@@ -81,7 +81,7 @@ name the PR that proved it (*proved, PR n*).
    │  (memory bridge: same program, blocks → flat bytes)
    ▼
  Cfg.Unit, flat memory
-   │  select      (rules, section 6)               Backend/X64/Select*.lean
+   │  selectFor o (rules, section 6; per unit)     Backend/X64/Select*.lean
    ▼
  Mx.Unit: machine SSA (block parameters = Cfg's, one vreg per temporary)
    │  alloc       (section 5)                      Backend/X64/Alloc*.lean
@@ -1744,9 +1744,18 @@ settled details:
   quantify over the matches that have the pattern's holes and metadata
   in order (`Pat.Binds`), which every match does.
 * `Select.correct_with` is `Select.correct` for any list of sound
-  optional rules (every `Rule` carries its proofs), and `correct` is its
-  instance at the pipeline's rules: `[]` until PR 6c, `Rules.opt` since
-  (below). The simulation's relations take `opt`.
+  optional rules (every `Rule` carries its proofs). Until milestone 8's
+  PR 1a, `correct` was the pipeline's instance: `[]` until PR 6c,
+  `Rules.opt` from PR 6c (below). Since PR 1a the pipeline selects each
+  unit with its own options' rules (`selectFor o` = `selectWith (rulesFor
+  o)`: `[]` at `-O0`, `Rules.opt` otherwise), and its theorem is
+  `Select.correct_units O`, with `correct_with` and `correct` its
+  constant-rule corollaries. The activation relations (`ARel`, `Bnd`)
+  take a rule list `opt` witnessing the selection of the activation's own
+  function (not necessarily the unit's assigned list, where both select
+  alike); the state relation (`R`, `RS`) takes the unit-indexed
+  assignment `O` for new calls and call-ins, and each suspended frame
+  (`StkRel`) carries its own saved witness, which the return uses.
 * The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
   come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
   than tile by tile; a straight-line instruction's symbols are
@@ -1798,8 +1807,11 @@ settled details:
   and `compound-seq-builtin.c`, with the same instructions otherwise).
 
 **As implemented** (PR 6c; `Backend/X64/Rules/Opt.lean`,
-`Proof/Select/OptSound.lean`). The pipeline's `select` is `selectWith
-Rules.opt`, and `Select.correct` is `correct_with Rules.opt`. The
+`Proof/Select/OptSound.lean`). In PR 6c the pipeline's `select` was
+`selectWith Rules.opt` at every level, and `Select.correct` its
+theorem, `correct_with Rules.opt`. Since milestone 8's PR 1a the
+pipeline runs `selectFor o`, `Rules.opt` at every level but `-O0` and
+`[]` at `-O0`, with `Select.correct_units`. The
 optional rules, in list order:
 
 * `ptrAddImm`, `x := p + c * scale` with a literal constant offset `c`
@@ -1848,7 +1860,9 @@ the `.text` saving comes from the virtual register and its moves to and
 from its home, not from an x86 immediate encoding. On the corpus
 (BENCHMARKS.md), `.text` shrinks by 4.0 %: 124 files smaller, none
 larger; `compileUnit` time is 3.9 % higher, not separable from the
-host's noise. The tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
+host's noise. With `Rules.opt` (every level but `-O0`, where
+`X64.rulesFor` gives no optional rule, since milestone 8's PR 1a), the
+tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
 `binSwap` and `cmpSwap` at each integer type) at every node the tiler
 visits: each straight-line instruction (`Select.ipick`), and each
 expression it tiles (`Select.pick`), the operands of calls and
@@ -1914,7 +1928,10 @@ same theorem.
 
 ### 8.1 The chain
 
-With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = gs'.map select`,
+With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = selUnits (rulesOf os) gs'`
+(`os = units.map (·.1)`, the input units' options in link order; each
+unit selected with its own options' rules, `rulesFor` of its `os[u]`;
+before milestone 8's PR 1a, `ms = gs'.map select`),
 `ms₁ = ms.map Alloc.unit`, `ms₂ = ms₁.map Destruct.unit`, emitted with
 `place`:
 
@@ -1922,7 +1939,7 @@ With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = gs'.map select`,
 Open.lts (L.toImage st)     ⊑  Mx.lts ms₂ FL          Emit.correct  (any valid assignment, place: PR 3)
 Mx.lts ms₂ FL               ⊑  Mx.lts ms₁ FL          Destruct.correct                  (PR 4)
 Mx.lts ms₁ FL               ⊑  Mx.lts ms FL           Alloc.correct                     (PR 2)
-Mx.lts ms FL                ⊑  Cfg.flatLTS gs' FL     Select.correct, over rules        (PR 6)
+Mx.lts ms FL                ⊑  Cfg.flatLTS gs' FL     Select.correct_units (PR 6; PR 1a)
 Cfg.flatLTS gs' FL          ⊑  Cfg.lts gs' E          Bridge.correct, on gs'
 Cfg.lts gs' E               ⊑  Cfg.lts gs E           Ssa.correct                       (PR 5)
 Cfg.lts gs E                ⊑  Lc.lts lcs E           Linearise.correct
@@ -1969,9 +1986,11 @@ definition.
   and `Destruct.func`. Emission's `layout_wf` and `bridge_init` are about
   the emitted objects and the link, and are restated for `ms₂`.
 * **The interface and the data image** (`Main/Compose.lean`
-  `iface_lower`, `Main/DataImage.lean`) mention `select (linearise q)`
-  today; they become statements about the final units through the same
-  skeleton lemmas.
+  `iface_lower`, `Main/DataImage.lean`) are about the prepared units of
+  8.1's chain, the units emission takes: `(selUnits … (lcs.map
+  middle)).map prepare` (selection with each unit's rules, `selectWith`,
+  after `middle`, then allocation and destruction; before milestone 8's
+  PR 1a, `prepare (select (middle q))`).
 
 ### 8.3 The pipeline and totality
 
@@ -1981,7 +2000,7 @@ def compileWith (B : Backend) (o : Opts) (p : Ast.Program) : Except CompileError
   checkLowered p lc
   let g := ssa (linearise lc)
   checkLinearised g
-  B.emit o (B.select g)          -- x64.emit = emit o (destruct (alloc m)) place
+  B.emit o (B.select o g)        -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o (milestone 8)
 ```
 
 The allocator and destruction live inside `Backend.x64.emit`, as
@@ -1993,9 +2012,12 @@ now after construction), and `Mx.Ok`, `NamesOk'`, `unitChecks` through
 `Alloc.unit` and `Destruct.unit`.
 
 Each pass enters the pipeline in the PR that proves it, replacing the
-previous behaviour (there is no option: an option would need both
-branches proved, and the unproved branch would be the one in use). The
-main theorems stay proved at every merge.
+previous behaviour (in milestone 7 there was no option: an option would
+need both branches proved, and the unproved branch would be the one in
+use). Since milestone 8's PR 1a the optimisation level is such an
+option, for selection's optional rules only, and both branches are
+proved (`Select.correct_units` over each unit's `rulesFor`). The main
+theorems stay proved at every merge.
 
 ## 9. The baseline
 

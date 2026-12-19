@@ -29,8 +29,19 @@ A source unit's record is its `--c-unit` data (`Record`; a frozen unit's,
 path, directory or preprocessor arguments): the source path
 as given, its canonical path, the working directory of the compile, the
 frontend options (`-std=`, `-w` and the preprocessor arguments the
-frontend takes, `Driver.frontendOptions`), the unit tag its anchors carry,
-and a hash of its printed assembly (`fnv1a64`). The hash is a mandatory
+frontend takes, `Driver.frontendOptions`), the code model (the PIE and
+PIC levels), the optimisation level, whether the compile was under
+`-fvisibility=hidden`, the include-path variables (`CPATH`,
+`C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
+printed assembly (`fnv1a64`). The descriptor's wire order is
+`Record.encode`'s, not `Record`'s: the format word, the source path,
+canonical path, directory, tag, hash, the `-std=` value (`c17`, say, or
+empty when none is given), `w` (or empty without `-w`), the code-model
+word (`codeModelWord`: `0`, `1`, `2`, `pic1` or `pic2`), the
+optimisation level (`O0`, `O1`, …) and the visibility (`hidden`, or
+empty for the default), then `CPATH` and `C_INCLUDE_PATH`, then the count
+of the preprocessor arguments (a decimal) and the arguments, each field
+NUL-terminated. The hash is a mandatory
 check that the record is not stale, not a cryptographic one: a unit
 whose recompiled assembly hashes otherwise is refused, by a link and by
 `--check-image`, before the image is compared (PR 61's third and fourth
@@ -55,7 +66,7 @@ def owner : String := "VCC"
 def noteType : Nat := 1
 
 /-- The first field of a record: its format. -/
-def version : String := "vcc-unit-4"
+def version : String := "vcc-unit-5"
 
 /-- How a unit was compiled (the `--c-unit` data of the unit). -/
 structure Record where
@@ -84,6 +95,11 @@ structure Record where
   the macros), replayed with it: the code-model kind beside the
   level (docs/design/CODE-MODELS.md, section 10, PR 6). -/
   pic : Nat := 0
+  /-- The optimisation level the unit was compiled at
+  (`Codegen.optLevel`), which the replay compiles at again: a unit
+  replayed at another level can emit other code (docs/design/OPT.md,
+  *Separate links replay the level*). -/
+  level : OptLevel := .O0
   /-- The compile was under `-fvisibility=hidden` (`Codegen.hidden`),
   which the replay compiles under again: it changes the unit's symbol
   table (`Compile.Opts.hiddenDefault`). -/
@@ -126,13 +142,14 @@ def codeModelOfWord : String → Option (Nat × Nat)
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
-    codeModelWord r.pie r.pic, if r.hidden then "hidden" else "", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++
-    r.cppArgs).map (· ++ "\x00"))
+    codeModelWord r.pie r.pic, optLevelName r.level, if r.hidden then "hidden" else "", r.cpath, r.cIncludePath,
+    toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
 
 /-- The first field of the record of a frozen unit (`lean-cc
 --compile-frozen`, docs/LVCC-COMPILE.md, *Frozen units*), compiled from an
-AST without its source. -/
-def frozenVersion : String := "vcc-unit-frozen-1"
+AST without its source: `-2` since the record names the optimisation
+level. -/
+def frozenVersion : String := "vcc-unit-frozen-2"
 
 /-- Why a frozen unit's record is not a source unit's (`decode`'s
 refusal of one): a source unit is replayed from its source
@@ -143,13 +160,15 @@ def frozenRefusal : String :=
   s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source, so it is not replayed from one: lean-cc's checked link replays it from its AST record (-fvcc-frozen-record=), lean-cc --check-image too (--ast-record=), and lean-cc --check-ast-record checks a frozen unit's object against its AST record"
 
 /-- The record of a frozen unit (`frozenVersion`): the unit tag, the hash
-of the printed assembly (as `Record`'s), the PIE level, and what the tag
+of the printed assembly (as `Record`'s), the PIE level, the optimisation
+level it was compiled at, and what the tag
 is derived from (`Frozen.tagOf`: the namespace, the logical root and the
 path in it). -/
 structure FrozenNote where
   tag : String
   hash : String
   pie : Nat
+  level : OptLevel := .O0
   ns : String
   root : String
   path : String
@@ -159,25 +178,28 @@ structure FrozenNote where
 (none contains one: `Frozen.compile` refuses a namespace, root or path
 with one). -/
 def FrozenNote.encode (r : FrozenNote) : String :=
-  String.join ([frozenVersion, r.tag, r.hash, toString r.pie, r.ns, r.root, r.path].map (· ++ "\x00"))
+  String.join ([frozenVersion, r.tag, r.hash, toString r.pie, optLevelName r.level, r.ns, r.root, r.path].map (· ++ "\x00"))
 
 /-- A frozen unit's descriptor read back (`FrozenNote.encode`), or why it
-is not one: a structural parse (its format word, seven terminated fields,
-a PIE level of 0, 1 or 2, and a nonempty tag, namespace, root and path),
+is not one: a structural parse (its format word, eight terminated fields,
+a PIE level of 0, 1 or 2, an optimisation level's spelling, and a
+nonempty tag, namespace, root and path),
 not a validation of its values. The hash and
 the fields the tag is derived from are validated by the replay, which
 compares the whole descriptor with the one its compilation gives
 (`AstRecord.checkFrozen`). -/
 def decodeFrozen (s : String) : Except String FrozenNote := do
   match s.splitOn "\x00" with
-  | [v, tag, hash, pie, ns, root, path, ""] =>
+  | [v, tag, hash, pie, level, ns, root, path, ""] =>
     unless v == frozenVersion do throw s!"a unit record of format '{v}', not a frozen unit's '{frozenVersion}'"
     let some pie := (if pie == "0" || pie == "1" || pie == "2" then pie.toNat? else none)
       | throw "a frozen unit record whose PIE level is not 0, 1 or 2"
+    let some level := optLevelOfName? level
+      | throw "a frozen unit record whose optimisation level is not one this lean-cc knows"
     if tag.isEmpty || ns.isEmpty || root.isEmpty || path.isEmpty then
       throw "a frozen unit record with an empty tag, namespace, root or path"
-    pure { tag, hash, pie, ns, root, path }
-  | _ => throw "a frozen unit record without exactly its seven NUL-terminated fields"
+    pure { tag, hash, pie, level, ns, root, path }
+  | _ => throw "a frozen unit record without exactly its eight NUL-terminated fields"
 
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
@@ -194,13 +216,15 @@ def decode (s : String) : Except String Record := do
     if v != version then
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives an older lean-cc compiled)"
   match fs with
-  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: vis :: cpath :: cIncludePath :: n :: args =>
+  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: cpath :: cIncludePath :: n :: args =>
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"
     if k != args.length then throw "a unit record whose argument count does not match"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
     if vis != "" && vis != "hidden" then throw "a unit record with an unknown visibility field"
     let some (pie, pic) := codeModelOfWord pie
       | throw "a unit record whose code model is not 0, 1, 2, pic1 or pic2"
+    let some level := optLevelOfName? level
+      | throw "a unit record whose optimisation level is not one lean-cc accepts"
     if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
       throw "a unit record with an empty path, directory or tag"
     -- `CUnit.recordOf` records an absolute directory (the process's, or
@@ -208,8 +232,8 @@ def decode (s : String) : Except String Record := do
     -- relative one would be read against the caller's directory, not
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
-    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, hidden := vis == "hidden", cppArgs := args,
-           cpath, cIncludePath }
+    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, level, hidden := vis == "hidden",
+           cppArgs := args, cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"
 
 

@@ -10,9 +10,15 @@ import VerifiedCC.Proof.Select.FltCode
 /-!
 # Emission's premises, from the source
 
-`Emit.total'` takes, of the selected unit `m = select (middle q)` of a
-lowered unit `q`, `NamesOk'` and emission's checks `unitChecks`. This
-file proves the instruction-level parts from the lowering's facts
+This file proves, of the selected unit `m = selectWith opt (middle q)`
+(any optional rules `opt`) of a lowered unit `q`, the facts behind
+`NamesOk'` and emission's checks `unitChecks`. `Emit.total'` takes
+those premises of the *prepared* unit `prepare m` (preparation, which
+destroys SSA block parameters, can change the code and so the sections
+`unitChecks` reads), and `Main/Total.lean` supplies them by the
+transport lemmas `Proof.Destruct.prepare_ok`,
+`Proof.Destruct.namesOk'_prepare` and `Proof.Destruct.unitChecks_prepare`
+from the facts on `m`. This file proves the instruction-level parts from the lowering's facts
 (`EmitFacts.lean`, `LinChecks.lean`): SSA construction keeps them
 (`BlockGood.rw`), and selection keeps the symbols of the `Cfg` code
 (`selInstr_syms`) and its calls' callees, widths and argument counts
@@ -431,12 +437,13 @@ theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b)
 
 /-- **The blocks of the selected unit of a lowered unit**: their
 instructions are `MGood`, their terminators name the unit's symbols, and
-return values of their function's result width. -/
-theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X64.select (Compile.middle q)).funcs) :
+return values of their function's result width, for any optional rules
+`opt`. -/
+theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X64.selectWith opt (Compile.middle q)).funcs) :
     ∀ lb ∈ f.blocks, (∀ x ∈ lb.2.body, MGood p (C.usedSyms p) x) ∧
       (∀ g ∈ termSyms lb.2.term, SymGood p (C.usedSyms p) g) ∧ Backend.X64.retWidthOk f lb.2.term = true := by
   have hok := lower_lcOk hq
-  simp only [Backend.X64.select, Backend.X64.selectWith, Compile.middle_eq, List.map_map, List.mem_map, Function.comp_def] at hf
+  simp only [Backend.X64.selectWith, Compile.middle_eq, List.map_map, List.mem_map, Function.comp_def] at hf
   obtain ⟨fn, hfn, rfl⟩ := hf
   have hb := middle_good hq hok hfn
   intro lb hlb
@@ -444,10 +451,10 @@ theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X6
   rcases hlb with rfl | hlb
   · exact ⟨entryBlock_good _, by simp [entryBlock, termSyms], by simp [entryBlock, Backend.X64.retWidthOk]⟩
   · obtain ⟨l, mb⟩ := lb
-    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks Rules.opt hlb
-    have := selBlock_good (opt := Rules.opt) (hb _ hlb') k
+    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks opt hlb
+    have := selBlock_good (opt := opt) (hb _ hlb') k
     refine ⟨this.1, this.2.1, ?_⟩
-    cases hterm : (selBlock Rules.opt b k).1.term with
+    cases hterm : (selBlock opt b k).1.term with
     | ret v =>
       cases v with
       | some v =>
