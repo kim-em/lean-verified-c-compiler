@@ -202,7 +202,7 @@ theorem fnBlock_after {m m₁ : Mem} {cs : List PlaceCon} {ops : List EnvOp} (hm
       ((∃ u f body, (linked o).funDefs s = [(u, f, body)] ∧ blk.kind = .function (some u) s.name) ∨
         ((linked o).funDefs s = [] ∧ blk.kind = .function none s.name)) := by
   obtain ⟨blk, hb, hal, -, -, hw, ho, hk⟩ := init_sym hm hs
-  exact ⟨blk, (envOps_keep he hr hok.minv).1 b blk hb hw ho, hal, hk⟩
+  exact ⟨blk, (envOps_keep he hr hok.minv).1 b blk hb (.inl hw) ho, hal, hk⟩
 
 /-- **From a startup memory**, every execution calls `main` in, which
 makes the calls of `putchar` for `output` and returns 0, and the trace

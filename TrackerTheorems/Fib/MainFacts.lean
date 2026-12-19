@@ -192,12 +192,4 @@ theorem outL_prefix {j n : Nat} (h : j ≤ n) : ∃ rest, outL n = outL j ++ res
 
 theorem charArg_nl : Common.charArg '\n' = BitVec.ofInt 32 10 := by decide
 
-theorem _root_.TrackerTheorems.Common.WritesPre.prepend {cs ds : List Char} {evs p : List Event} (hw : Common.Writes cs evs)
-    (h : Common.WritesPre ds p) : Common.WritesPre (cs ++ ds) (evs ++ p) := by
-  obtain ⟨ds₁, ds₂, e₂, rfl, hw₂, hp⟩ := h
-  refine ⟨cs ++ ds₁, ds₂, evs ++ e₂, by simp, hw.append hw₂, ?_⟩
-  rcases hp with rfl | ⟨ch, rest, sp, rfl, rfl⟩
-  · exact .inl rfl
-  · exact .inr ⟨ch, rest, sp, rfl, by simp⟩
-
 end TrackerTheorems.Fib
