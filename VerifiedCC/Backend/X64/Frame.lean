@@ -284,7 +284,7 @@ def argExt (a : Mx.Arg) (R : Reg64) : Code :=
 
 /-- The arguments into `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, each
 extended (`argExt`); at most six (further arguments are not passed:
-`Bounds` excludes them). -/
+`Bounds` excludes them, and `Slice.checkVaArgs` for a variadic call). -/
 def argMoves (c : FCtx) (args : List Mx.Arg) : Code :=
   (args.zip argRegs).flatMap (fun (a, r) => c.ldV r a.reg ++ argExt a r)
 

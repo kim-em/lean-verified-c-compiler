@@ -107,7 +107,7 @@ rejected() {
     -Wa,*|-Xassembler) ctl=(-c f.s -o ctl.o) ;;
     -Wl,*|-Xlinker) ctl=(-nostartfiles f.s -o ctl.o) ;;
     # A link without the C library (the host may have no static one).
-    -shared|-static-pie) ctl=(-nostdlib f.s -Wl,-e,f -o ctl.o) ;;
+    -static-pie) ctl=(-nostdlib f.s -Wl,-e,f -o ctl.o) ;;
     *) ctl=(-E -x c /dev/null -o /dev/null) ;;
   esac
   if (cd "$work" && "$cc" "$@" -c f.s -o rej.o 2>"$out/rej.err"); then
@@ -252,7 +252,7 @@ done
 # kind; -fstack-clash-protection and -fno-stack-clash-protection (the
 # dated exception of decision 62:b: no further stack probes before
 # milestone 11), on a frame that grows in several probed steps, which
-# both keep; and -O3 alone, which means -O2 alone, on a unit with a loop
+# both keep; and -O3 alone, whose code is -O2's (both select the optional rules; the unit note names the level), on a unit with a loop
 # and calls.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 cat > "$work/lay.c" <<'EOF'
@@ -354,28 +354,49 @@ code_of() {
     && awk '/^Relocation section/ {print $3; next} NF >= 5 && $1 ~ /^[0-9a-f]+$/ {print $1, $3, $5, $6, $7}' "$2.rel" >> "$2" \
     && has '^.\.rela\.data.$' < "$2"
 }
+# note_level OBJ: the optimisation level (field 9) of OBJ's one vcc-unit-5
+# descriptor, the NUL-terminated fields of Record.encode.
+note_level() {
+  python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+assert b.count(b"vcc-unit-5\0") == 1
+fs = b[b.index(b"vcc-unit-5\0"):].split(b"\0")
+print(fs[9].decode())' "$1"
+}
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
 elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
 elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(head -1 "$out/cg.err")"
 elif ! sections_ok "$work/base.o" 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(tail -1 "$out/cg.err")"
 elif ! code_of "$work/base.o" "$work/base.code"; then nop_ok=0; nop_err="cannot dump the baseline object (objdump, readelf), or it has no .rela.data"
+elif [ "$(note_level "$work/base.o" 2>/dev/null)" != O2 ]; then nop_ok=0; nop_err="the baseline object's unit note does not name O2 (field 9)"
+elif ! as -o "$work/base-s.o" "$work/base.s" 2>"$out/cg.err" || [ "$(note_level "$work/base-s.o" 2>/dev/null)" != O2 ]; then nop_ok=0; nop_err="the baseline -S text's unit note (assembled) does not name O2 (field 9)"
 else
   for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
            "-O2 -fstack-clash-protection" "-O2 -fno-stack-clash-protection" "-O3"; do
-    rm -f "$work/v.s" "$work/v.o" "$work/v.code"
+    rm -f "$work/v.s" "$work/v.o" "$work/v-s.o" "$work/v.code"
     # shellcheck disable=SC2086
     why=
     if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err"; then why="a compile failed: $(head -1 "$out/cg.err")"
     elif [ ! -s "$work/v.s" ] || [ ! -s "$work/v.o" ]; then why="no assembly or no object"
-    elif ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
+    # -O3's unit record (the -S text's final .note.vcc.unit section) names
+    # its own level, O3 (docs/DRIVER.md, *Checking separate links*), so
+    # for it only the text before the note is compared, and the note must
+    # name O3 (field 9 of the descriptor, in the -c object and in the
+    # assembled -S text, the baseline's naming O2 in both); every other
+    # variant is the same level, note and all.
+    elif [ "$v" = -O3 ] && ! { cmp -s <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/base.s") <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/v.s") \
+           && grep -qF '.section .note.vcc.unit' "$work/v.s" && ! cmp -s "$work/base.s" "$work/v.s" \
+           && [ "$(note_level "$work/v.o" 2>/dev/null)" = O3 ] \
+           && as -o "$work/v-s.o" "$work/v.s" 2>/dev/null && [ "$(note_level "$work/v-s.o" 2>/dev/null)" = O3 ]; }; then why="other assembly before the unit note (or no note, or the object's or the assembled -S text's note does not name O3)"
+    elif [ "$v" != -O3 ] && ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
     elif ! sections_ok "$work/v.o" 2>"$out/cg.err"; then why="the section check: $(tail -1 "$out/cg.err")"
     elif ! code_of "$work/v.o" "$work/v.code"; then why="cannot dump its object, or it has no .rela.data"
     elif ! cmp -s "$work/base.code" "$work/v.code"; then why="other code, data, section headers or relocations"; fi
     [ -z "$why" ] || { nop_ok=0; nop_err="$nop_err [$v: $why]"; }
   done
 fi
-[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (one section of each kind; every frame step probed)" \
+[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (-O3's unit note naming its level; one section of each kind; every frame step probed)" \
   || fail "the no-op settings or -O3 change the assembly: $nop_err"
 
 echo "# machine (-m)"
@@ -1129,7 +1150,8 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" main.S f.s -Wl,-omagic -o prog 2>"$out/om.err") && fail "-Wl,-omagic accepted" \
   || { grep -q "unsupported linker option '-omagic'" "$out/om.err" && pass "-Wl,-omagic (-o magic) refused" || fail "-Wl,-omagic: $(head -1 "$out/om.err")"; }
 same_as_gcc "-Wl,--omagic" main.S f.s -Wl,--omagic -o prog
-# Options this host's linker refuses in every link lean-cc allows, or, for
+# Options this host's linker refuses in every executable link lean-cc
+# allows (some are shared-link options, outside lean-cc's -shared profile), or, for
 # -EB (big-endian objects, a change of target), ignores with a warning
 # (binutils 2.42); lean-cc refuses them all. -format is --format for ld
 # 2.41 but -f ormat for 2.42, so it is refused too (--format is accepted).
@@ -1166,7 +1188,7 @@ rm -f "$work/-shared"
 (cd "$work" && "$cc" main.S f.s -Wl,-Map,-shared -o prog) && [ -s "$work/-shared" ] && [ -x "$work/prog" ] \
   && pass "-Wl,-Map,-shared: -shared is the map's file name, as in gcc" || fail "-Wl,-Map,-shared"
 # Each is controlled by a link with gcc that gives what it asks for.
-KIND="shared object" rejected -shared
+# -shared itself is the driver's checked shared link (PIC PR 6b; tests/run.sh).
 KIND="pie executable" NOKIND="interpreter" rejected -static-pie
 for f in -Wl,-shared -Wl,--shared "-Xlinker -shared" -Wl,-G "-Xlinker -G" \
          -Wl,-Map,m.map,-shared -Wl,-Bshareable -Wl,--share -Wl,-sh -Wl,-Bsh "-Xlinker --sha"; do
@@ -1395,7 +1417,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(x.o)\n' > "$work/8"
 # A separate signed size is no size to ld: -G +8 is a shared request and
 # an input +8; joined, -G+8 is a size (Codex round 16 on PR #155).
 printf 'INPUT(x.o)\n' > "$tmpl/+8"
-refused_with "-Wl,-G,+8 (a shared request, +8 an input)" "lean-cc's own shared-library link waits for milestone 6's checked -shared link" -nostdlib -Wl,-e,f f.s -Wl,-G,+8 -o g1
+refused_with "-Wl,-G,+8 (a shared request, +8 an input)" "a shared object is linked by the driver's -shared" -nostdlib -Wl,-e,f f.s -Wl,-G,+8 -o g1
 rm -f "$tmpl/+8"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null) \
@@ -1446,7 +1468,7 @@ refused_with "-Wl,-entr,-shared (the entry -shared, not a shared request)" "is a
 refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: '-entr' is a prefix of a long option" -nostdlib f.s -Wl,-entr=main -o f
 # Read as ld reads it: after -entry, -entr is its operand, and the
 # -shared after it is the shared request.
-refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "lean-cc's own shared-library link waits for milestone 6's checked -shared link" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
+refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "a shared object is linked by the driver's -shared" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
 for w in aux,--version:auxiliary auxiliary,--version:auxiliary fil,x:filter; do
   refused_with "-### -Wl,-${w%%:*} (ld's -${w#*:}, which the table leaves out, not a short option joined)" "ld reads '-${w%%,*}' as its option --${w#*:}, which lean-cc does not support" -### -nostdlib f.s -Wl,-${w%%:*} -o f
 done

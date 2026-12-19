@@ -6,10 +6,10 @@
  * 1 itself takes none), then the overall longest, printed with printf
  * (software tracker, docs/TRACKER.md).
  *
- * The varargs-calls demo: its only construct outside lean-cc's intake is
- * the call of a variadic function (printf). Its format strings are char
- * arrays with brace-enclosed initialisers, not string literals, so it does
- * not also need the strings unblocker.
+ * It was the varargs-calls demo (calls of a variadic function, printf)
+ * until the varargs calls slice let lean-cc compile them; lean-cc now
+ * compiles it. Its format strings are char arrays with brace-enclosed
+ * initialisers, not string literals.
  */
 #include <stdio.h>
 

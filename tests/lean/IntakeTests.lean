@@ -237,11 +237,12 @@ private def intake? (src : String) : Option (List String × List String) :=
 -- Brace elision through a nested structure: the frontend records an
 -- unreferenced literal while probing the enclosing structure, which
 -- `prune` removes (docs/design/SLICES.md), automatic and static: the
--- raw unit is refused (`slice.string`), the pruned one accepted.
+-- raw unit's literal is as the compiler emits it (`Slice.strOk`), so
+-- neither is refused, and the pruned one has no literal left.
 #guard (intake? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.1) == some []
-#guard (ids? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.contains "slice.string") == some true
+#guard (ids? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.contains "slice.string") == some false
 #guard (intake? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.1) == some []
-#guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some true
+#guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some false
 
 /-- A header with a helper outside the slice (a `double` parameter), one
 calling it, and a static object outside the slice. -/
@@ -375,7 +376,7 @@ frontend's `checkWellTyped`, which the driver runs on it). -/
 theorem prune_shared_names : True := by
   run_tac do
     let r := [intakeWT? sharedObjSrc, intakeWT? sharedStrSrc, intakeWT? sharedCallSrc]
-    unless r == [some ([], true), some (["slice.string"], true), some ([], true)] do
+    unless r == [some ([], true), some ([], true), some ([], true)] do
       throwError m!"got {repr r}"
     -- The other names themselves: removed with an unused object, kept
     -- with a used one and with a kept function.
@@ -606,30 +607,67 @@ private def ids23? (src : String) : Option (List String) :=
   some ["slice.expr"]
 #guard ids? "enum count { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" = some []
 
-/-! String literals (the strings slice) are outside the slice: a unit
-with any is refused (`slice.string`), since the semantics gives each its
-startup block (`C.InitMem.strs`) and the compiler emits none yet. `check`
-refuses a literal no definition evaluates too (the literal of `sizeof
-"abc"` is still an object of the elaborated unit, `Program.strings`);
-`prune` removes the literals no kept definition designates, so the
-intake accepts that unit, and one whose only literal is in an unused
-header helper. -/
+/-! String literals (the strings slice) are in the slice as expressions: a
+literal designates its array object, which the compiler emits as a
+read-only global of the unit (`Compile.Lower.strGlobal`), so `check`
+asks only that each literal be as it emits them (`slice.string`,
+`Slice.stringsOk`: by `Slice.strOk`, a code unit, of a width of 1, 2 or
+4 bytes, in range, its symbol no name of the unit nor an earlier
+literal's; by `Slice.litOk`, named `.str.N` with `N` decimal, fewer than
+`2 ^ 32` code units). `prune` still
+removes the literals no kept definition designates (the literal of
+`sizeof "abc"`, an object of the elaborated unit, `Program.strings`). A
+literal whose address a static initialiser takes is refused by
+`Names.check`: its relocation names `.str.N`, no identifier. -/
 
-theorem string_unit_rejected :
+theorem string_unit_checked :
     (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }),
-      idsOf (check (inBody #[]))) = (["slice.string"], []) := by
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[256] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] },
+        { symbol := ".str.0", elem := .char, units := #[0] }] })) =
+      ([], ["slice.string"], ["slice.string"], ["slice.string"]) := by
   decide +kernel
 
-#guard ids? "int f(void) { return sizeof \"abc\"; }" == some ["slice.string"]
-#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some true
+/-- The literals' names and element types: `.str.N` with `N` decimal
+(`Slice.litName`), and 1, 2 or 4 bytes wide with every code unit in
+range. -/
+theorem string_unit_names :
+    (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.17", elem := .ushort, units := #[65535, 0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.x", elem := .char, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.", elem := .char, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := "s", elem := .char, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .long, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .ushort, units := #[65536] }] })) =
+      ([], ["slice.string"], ["slice.string"], ["slice.string"], ["slice.string"], ["slice.string"]) := by
+  decide +kernel
+
+/-- A literal's symbol is no name the unit declares (here a function
+`.str.0`, as an `__asm__` label could name one). -/
+theorem string_unit_decl :
+    idsOf (check { unit #[mkFn ".str.0" "t.c" .external [] #[] (.block #[] #[.ret (some i0)])] with
+      strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }) = ["slice.string"] := by
+  decide +kernel
+
+-- On source, a declaration whose assembler name is a literal's makes the
+-- frontend rename the literal (`.str.0.1`), which `litName` refuses.
+#guard (ids? "int x __asm__(\".str.0\"); int f(void) { return \"hi\"[0]; }").map
+  (·.contains "slice.string") == some true
+-- A literal reads nothing (`ExprNode.readsNothing`): a designated or a
+-- GNU range initialiser of literals is in the slice.
+#guard ids? "int f(void) { struct S { char *p; int n; } s = {.n = 1, .p = \"hi\"}; return s.p[0] + s.n; }" == some []
+#guard ids? "int f(void) { char *p[2] = {[0 ... 1] = \"hi\"}; return p[0][0] + p[1][0]; }" == some []
+
+#guard ids? "int f(void) { return sizeof \"abc\"; }" == some []
+#guard ids? "int f(void) { const char *p = \"hi\"; return p[0]; }" == some []
+#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some false
+#guard (elab? "const char *s = \"hi\";").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) ==
+  some ["names.symbol"]
 #guard (intake? "int f(void) { return sizeof \"abc\"; }").map (·.1) == some []
-#guard (intake? "const char *s = \"hi\";").map (·.1.contains "slice.string") == some true
-#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic const char *h_p = \"ab\";\n" ++
-  "# 2 \"t.c\" 2\nint f(void) { return h_p != 0; }\n")).map (·.1.contains "slice.string") == some true
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
   "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
-  "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some true
+  "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some false
 
 /-! Arrays initialised from string literals (the strings slice, C17
 6.7.9p14, p15) are in: a string step of an automatic array
@@ -721,8 +759,8 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
   (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
 #guard (ids? "struct S { char s[3]; }; volatile struct S x = {\"ab\"};").map
   (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
--- A retained pointer initialiser from a literal stays outside.
-#guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some ["slice.expr", "slice.string"]
+-- A pointer initialised from a literal designates the literal's object.
+#guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some []
 
 private def chQ : QualType := .mk (.int .char) {} none
 private def arrOf (e : QualType) (n : Nat) (q : Quals := {}) : QualType := .mk (.array e (.fixed n)) q none
@@ -1226,7 +1264,7 @@ theorem unused_helper_string_pruned :
 theorem used_helper_string_kept :
     ((intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).1.strings.size,
       (idsOf (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).2).contains
-        "slice.string") = (1, true) := by
+        "slice.string") = (1, false) := by
   decide +kernel
 
 theorem used_helper_kept :
@@ -1598,6 +1636,139 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(void) { return __builtin_object_size(0, 0); }" == some ["slice.builtin"]
 -- A cast of a pointer to its own type (an identity `cast`).
 #guard ids? "int f(int *p) { return *(int *)p; }" == some ["slice.conv"]
+-- Conversions between object pointers and integer types, both ways, are
+-- in the slice since #440 PR 3b (C17 6.3.2.3p5, p6): to and from every
+-- integer type of the slice, signed or not, and `void *`; in a static
+-- initializer an integer-to-pointer one (a retained pointer-to-integer one
+-- is refused, below).
+#guard ids? "long f(int *p) { return (long)p; }" == some []
+#guard ids? "unsigned char f(int *p) { return (unsigned char)p; }" == some []
+#guard ids? "int *f(unsigned long n) { return (int *)n; }" == some []
+#guard ids? "int *f(short n) { return (int *)n; }" == some []
+#guard ids? "struct S { int x; }; struct S *f(unsigned long n) { return (struct S *)n; }" == some []
+#guard ids? "int *p = (int *)16;" == some []
+#guard ids? "int *f(void) { _Bool b = 1; return (int *)b; }" == some []
+-- A pointer-to-integer conversion the frontend retains in a static
+-- initializer (C17 6.6p10, an extension GCC takes) is refused, also
+-- inside an aggregate and of a null pointer, conservatively: the
+-- semantics' startup memory does not keep the exposure it makes
+-- (`Slice.checkStaticInit`). Not where the value is already refused, and
+-- not a numeric value the frontend folds to a constant; an
+-- integer-to-pointer conversion is admitted (`int *p = (int *)16;` above).
+#guard ids? "int x; struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
+#guard ids? "long t = (long)(int *)0;" == some ["slice.init"]
+#guard ids? "int x; unsigned long a[1] = { (unsigned long)&x };" == some ["slice.init"]
+#guard ids? "int x; union U { unsigned long n; } u = { (unsigned long)&x };" == some ["slice.init"]
+#guard ids? "static int x; static struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
+#guard ids? "int x; int a[3] = { [1] = 4, [0] = 3, [2] = 1 }; int f(void) { int b[3] = { [1] = 4, [0] = 3, [2] = ((long)&x != 0) }; return b[0]; }" == some ["slice.init-order"]
+#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.type"]
+#guard ids? "unsigned char n = (unsigned char)(void *)256;" == some []
+-- Where a conversion between a pointer and an integer is evaluated
+-- matters (exposure), so it is not pure (`Expr.readsNothing`): in the
+-- retained values of an automatic initialiser's steps, one out of layout
+-- order with one, a GNU range replicating one, and an integer-to-pointer
+-- one with another value that may read or have a side effect, in layout
+-- order too, are refused (`intToPtrSiblingAt?`: in the sibling guards
+-- further down, the second of which is Codex round 7's witness,
+-- evaluating the second value first exposes `b` before the first is
+-- converted); with pure siblings the sibling guard admits one in layout
+-- order (the self-reference rule still refuses one naming the object
+-- beside a zero step), and so is one an override drops.
+#guard ids? "static int a[1] = {3}, b[1] = {7}; int f(void) { int *p = a + 1, *q = b; if (p != q) return 0; int *v[2] = { [1] = (int *)((unsigned long)a + sizeof a), [0] = (int *)(unsigned long)b }; return *v[1]; }" == some ["slice.init-order"]
+#guard ids? "int a[3]; int f(void) { int *v[2] = { [0 ... 1] = (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.range"]
+-- Each direction alone, in an automatic object's initialiser; a static
+-- one is checked as its values.
+#guard ids? "int x; int f(void) { unsigned long v[2] = { [1] = (unsigned long)&x, [0] = 1 }; return v[0] == 1; }" == some ["slice.init-order"]
+#guard ids? "int f(void) { int *v[2] = { [1] = (int *)16, [0] = 0 }; return v[0] == 0; }" == some ["slice.init-order"]
+#guard ids? "int x; int f(void) { unsigned long v[2] = { [0 ... 1] = (unsigned long)&x }; return v[0] == v[1]; }" == some ["slice.range"]
+#guard ids? "int f(void) { int *v[2] = { [0 ... 1] = (int *)16 }; return v[0] == v[1]; }" == some ["slice.range"]
+#guard ids? "int *p[2] = { [0 ... 1] = (int *)16 };" == some []
+#guard ids? "int *p[2] = { [1] = (int *)16, [0] = 0 };" == some []
+#guard ids? "int a[3]; int f(unsigned long n) { int *v[2] = { (int *)n, (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.init-order"]
+#guard ids? "static int a[2] = {3, 4}, b[2] = {7, 9}; int f(void) { int *end = a + 2, *start = b; if (end != start) return 0; int *v[2] = { (int *)((unsigned long)a + 3 * sizeof(int)), (int *)(unsigned long)b }; return *v[0]; }" == some ["slice.init-order"]
+#guard ids? "int *g(void); int f(unsigned long n) { int *v[2] = { (int *)n, g() }; return v[0] == v[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(unsigned long n, int *p) { int *v[2] = { (int *)n, p }; return v[0] == v[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(unsigned long n) { int *v[3] = { (int *)n, 0, (int *)0 }; return v[0] == v[1]; }" == some []
+#guard ids? "int f(unsigned long n) { int *v[2] = { [0] = (int *)n, [1] = 0 }; return !v[1]; }" == some []
+#guard ids? "int f(unsigned long n) { int *v[2] = { [1] = (int *)n, [1] = 0, [0] = 0 }; return !v[0]; }" == some []
+-- Element-access spellings outside `goodPun`'s forms stay refused.
+#guard ids? "int f(unsigned long n) { return *((int *)n + 1 + 1); }" == some ["slice.pun"]
+#guard ids? "int f(int k, int *p, unsigned long n) { return *(k ? p : (int *)n); }" == some ["slice.pun"]
+#guard ids? "int f(unsigned long n) { return *&*(int *)n; }" == some ["slice.pun"]
+-- The integer spellings of the recorded byte-value gaps are admitted
+-- (docs/C-SEMANTICS.md, `c17-143`, `c17-144`, `c17-147`).
+#guard ids? "unsigned char f(void) { int x = 1; int *p = &x; unsigned char c; __builtin_memcpy(&c, (unsigned char *)(unsigned long)&p, 1); return c; }" == some []
+#guard ids? "unsigned char f(void) { int *p; { int x = 1; p = &x; } return ((unsigned char *)(unsigned long)&p)[0]; }" == some []
+#guard ids? "unsigned f(void) { unsigned x; unsigned *q = &x; (void)q; return *(unsigned *)(unsigned long)&x + 1u; }" == some []
+-- `punBase` through a pointer conversion of equal alignment.
+#guard ids? "unsigned f(unsigned long n) { return *(unsigned *)(int *)n; }" == some []
+-- One outer pointer offset either way (C17 6.5.6p8).
+#guard ids? "int f(unsigned long n) { return *((int *)n - 1); }" == some []
+#guard ids? "static int x = 7; static unsigned long t = (unsigned long)&x; int f(void) { return t != 0; }" == some ["slice.init"]
+#guard ids? "int f(void) { static int x = 7; static unsigned long t = (unsigned long)&x; return t != 0; }" == some ["slice.init"]
+-- A slice-level control (through lean-cc the frontend's `x.0` name of a
+-- block-scope static is refused, `names.symbol`); the file-scope form:
+#guard ids? "int f(void) { static int x = 7; unsigned long t = (unsigned long)&x; return t != 0; }" == some []
+#guard ids? "static int x = 7; int f(void) { unsigned long t = (unsigned long)&x; return t != 0; }" == some []
+-- A conversion to a structure pointer of a conversion from an integer
+-- stays `checkBackCast`'s refusal (`directBase` is not widened).
+#guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some ["slice.conv"]
+-- A conversion to `_Bool` stays `toBool`'s, and function pointers stay
+-- out, both ways.
+#guard ids? "_Bool f(int *p) { return (_Bool)p; }" == some []
+#guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv", "slice.type"]
+#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.type", "slice.conv", "slice.type"]
+#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.type"]
+-- A member access through an inline integer-to-pointer conversion is
+-- refused (`slice.pun`, `Slice.tcIn`), as one through a type-changing
+-- pointer conversion is: the semantics classifies it as a possible
+-- representation access (`C.ptrCast`), unlike one through a pointer
+-- loaded from a variable, so a one-byte member store through it would
+-- conflict with an unsequenced store to the overlapping bytes of another
+-- union member reached through another structure pointer, where C17
+-- 6.5p2 does not make the expression undefined. The conditional form is
+-- refused too; an element access through the conversion is admitted
+-- (`C.elemRepr` classifies it as `*p`), and so is the same expression
+-- through the pointer variables (#440 PR 3b).
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return (((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun"]
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(int k) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return ((k ? p : (struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; return (p->c = 1) + (q->i = 2); }" == some []
+#guard ids? "struct S { int a; } s; int f(unsigned long n) { return ((struct S *)n)->a; }" == some ["slice.pun"]
+#guard ids? "struct S { int a; } s; int f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some ["slice.pun", "slice.pun"]
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct B *q = v; unsigned long n = (unsigned long)v; return (*&((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
+#guard ids? "int f(unsigned long n) { return *(int *)n + ((unsigned char *)n)[1] + *((int *)n + 1); }" == some []
+-- Where the conditional's arms are classified differently and a
+-- qualifier conversion is above them, the refusal is `slice.expr`'s
+-- (`mixedConv`, checked first).
+#guard ids? "struct S { int a; } s; int f(int k, unsigned long n) { return ((const struct S *)(k ? &s : (struct S *)n))->a; }" == some ["slice.expr", "slice.expr"]
+-- An element access through the conversion to a declared member of
+-- another union member's structure, against an unsequenced store to an
+-- overlapping member reached through another structure pointer, is
+-- admitted, as the same access through a pointer held in a variable is:
+-- the recorded gap of a member reached through a converted pointer
+-- (#455; docs/C-SEMANTICS.md, *A byte member reached through a pointer*,
+-- *Union members of the same size at the same offset*).
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)&p->c; return (*(unsigned char *)n = 1) + (q->i = 2); }" == some []
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned char *r = &p->c; return (*r = 1) + (q->i = 2); }" == some []
+#guard ids? "struct A { long x; }; struct B { long long y; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)&p->x; return (*(long *)n = 1) + (q->y = 2); }" == some []
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.pun", "slice.union-unseq"]
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return *(int *)(unsigned long)&g + (g.u = 1); }" == some ["slice.union-unseq"]
+#guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some ["slice.pun"]
+-- A one-byte member of a visible union against an overlapping store, and
+-- a disjoint byte-member control (the byte is a declared member, not a
+-- representation access, 6.2.5p20).
+#guard ids? "union U { unsigned char c; unsigned i; } g; int f(void) { return (g.c = 1) + (g.i = 2); }" == some ["slice.union-unseq"]
+#guard ids? "struct S { unsigned char c; unsigned i; } g; int f(void) { return (g.c = 1) + (g.i = 2); }" == some []
+/-- The two conversion predicates of #440 PR 3b at their edges: a
+pointer-to-integer conversion to `_Bool` is not one (`toBool` is), an
+integer-to-pointer conversion needs an integer operand, and each admits
+its ordinary case. -/
+theorem conv_ptr_int_edges :
+    ptrToIntConv (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.int .bool) {} none) = false ∧
+      intToPtrConv (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = false ∧
+      ptrToIntConv (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.int .long) {} none) = true ∧
+      intToPtrConv (.mk (.int .long) {} none) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = true := by
+  decide
 -- An aligned typedef (`Quals.align`).
 #guard onlyType "typedef int a16 __attribute__((aligned(16))); a16 g; int f(void) { return g; }"
 -- A common symbol, and a thread-local object.
@@ -1640,7 +1811,7 @@ theorem asm_shared_rejected :
       (ExprNode.forbidden? (.var (.global "s" none))).map (·.1),
       idsOf (checkNode (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
       idsOf (checkCallee (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
-        (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true)).rejections) =
+        (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true) #[]).rejections) =
     (some "slice.asm-shared", none, ["slice.asm-shared"], ["slice.asm-shared"]) := by
   decide +kernel
 private def ipQ : QualType := .mk (.pointer intQ) {} none
@@ -1670,6 +1841,56 @@ theorem identity_cast_rejected :
     (idsOf (check (withP #[.expr (ex (.conv .cast pV false false) ipQ)])),
       idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)]))) =
       (["slice.conv"], []) := by
+  decide +kernel
+
+/-- An integer-to-pointer conversion is a type-changing conversion for
+`slice.pun` (`tcIn`) and a base of an element access it admits
+(`punBase`), but not one of `checkBackCast`'s recognised forms
+(`directBase`): `((struct s *)n)->a` and `(struct s *)(int *)n` are
+refused, `*(int *)n` is not (#440 PR 3b). -/
+theorem intToPtr_pun :
+    (tcIn (ex (.conv .intToPointer i0 false false) ipQ), punBase (ex (.conv .intToPointer i0 false false) ipQ),
+      directBase (ex (.conv .intToPointer i0 false false) ipQ)) = (true, true, false) := by
+  decide
+
+private def longQ : QualType := .mk (.int .long) {} none
+
+/-- A pointer-to-integer conversion retained in a static initializer is
+refused (`slice.init`), conservatively, here of a null pointer, which
+exposes nothing (the guards above cover an address, whose exposure
+startup memory does not keep). An integer-to-pointer one is admitted
+(#440 PR 3b). -/
+private def ptrToIntE : Expr :=
+  ex (.conv .pointerToInt (ex (.conv .nullToPointer i0 false false) ipQ) false false) longQ
+private def intToPtrE : Expr := ex (.conv .intToPointer i0 false false) ipQ
+/-- `ptrToIntE` at another position. -/
+private def ptrToIntAt9 : Expr :=
+  match ptrToIntE with | .mk n q k _ => .mk n q k { at_ "t.c" with offset := 9 }
+
+/-- Neither conversion between a pointer and an integer is pure for the
+initialiser checks (`Expr.readsNothing`): where it is evaluated matters
+(#440 PR 3b). -/
+theorem ptr_int_conv_impure :
+    (Expr.readsNothing ptrToIntE, Expr.readsNothing intToPtrE, Expr.readsNothing i0) = (false, false, true) := by
+  decide
+
+/-- An integer-to-pointer conversion in one value of an initialiser and
+a value that may read or have a side effect in another is refused, in
+layout order too; with pure siblings, or alone, it is admitted. -/
+theorem intToPtr_sibling :
+    ((intToPtrSiblingAt? [.store #[] intToPtrE, .store #[] ptrToIntAt9]).isSome,
+      (intToPtrSiblingAt? [.store #[] intToPtrE, .store #[] i0, .zero #[]]).isSome,
+      (intToPtrSiblingAt? [.store #[] ptrToIntE, .store #[] ptrToIntAt9]).isSome,
+      (intToPtrSiblingAt? [.store #[] intToPtrE, .store #[] intToPtrE]).isSome) =
+      (true, false, false, false) := by
+  decide
+
+theorem static_ptrToInt_rejected :
+    (idsOf (check (unitG #[{ mkGlob "t" longQ .definition
+        (some { typed := .scalar ptrToIntE, flat := #[.zeros 8] }) with align := 8 }] #[])),
+      idsOf (check (unitG #[{ mkGlob "t" ipQ .definition
+        (some { typed := .scalar intToPtrE, flat := #[.zeros 8] }) with align := 8 }] #[]))) =
+      (["slice.init"], []) := by
   decide +kernel
 
 theorem common_rejected :
@@ -2038,12 +2259,14 @@ private def gotoMsg : String := "a computed goto ('goto *', a GNU extension) is 
      labelMsg])]
 
 -- A computed goto's operand is walked: its string literal survives
--- `prune` (`stmtStrs`), so the unit gets `slice.string` too, and
--- `Stmt.anyNode` sees it; a system header's static object named only
--- there is kept with the function (`C.stmtRefs`), so the kept unit
--- passes the frontend's checker.
+-- `prune` (`stmtStrs`; the literal is as the compiler emits it, so no
+-- `slice.string`), and `Stmt.anyNode` sees it; a system header's static
+-- object named only there is kept with the function (`C.stmtRefs`), so
+-- the kept unit passes the frontend's checker.
 #guard (intake? "void f(int n) { goto *(\"ab\" + n % 2); }").map (fun r =>
-  (r.1.contains "slice.string", r.1.contains "slice.computed-goto")) == some (true, true)
+  (r.1.contains "slice.string", r.1.contains "slice.computed-goto")) == some (false, true)
+#guard (elab? "void f(int n) { goto *(\"ab\" + n % 2); }").map (fun p =>
+  (prune (fun _ => false) p).strings.size) == some 1
 #guard Stmt.anyNode (fun | .stringLit _ => true | _ => false)
   (.computedGoto (.mk (.stringLit "s") (.mk (.pointer intQ) {} none) .rvalue (at_ "t.c")))
 #guard (intakeWT? ("# 1 \"/usr/include/h.h\" 1 3\nstatic void *hp;\n# 2 \"t.c\" 2\nvoid f(void) { goto *hp; }\n")).map
@@ -2147,3 +2370,77 @@ theorem visibility_attrs : True := by
         some ["slice.attribute"]] do
       throwError m!"got {repr r}"
   trivial
+
+/-! Calls of variadic functions (issue #687): a call is typed at its own
+signature, `callType` (the fixed parameters, then the promoted trailing
+arguments' types), with at most `maxCallArgs` arguments in all, each
+trailing one of the slice's integer or pointer types; a variadic
+definition is refused with its own message (#335). -/
+
+/-- `int g(int, ...)`, the callee of the tests below. -/
+private def vaTy : FunType := .mk intQ [intQ] true true
+private def vaFn : Expr :=
+  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
+private def lQ : QualType := .mk (.int .long) {} none
+private def l0 : Expr := .mk (.intConst 0) lQ .rvalue (at_ "t.c")
+
+/-- Six arguments in all are accepted, seven are `slice.call`; a
+trailing `double` is `slice.type`, with floats on too, and so is a
+trailing structure (its type only is read); the same seven
+through a non-variadic type are not `checkVaArgs`' to refuse. -/
+theorem variadic_call_checked :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0] true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")]).rejections,
+      idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) #[i0, i0, i0, i0, i0, i0, i0]).rejections) =
+    ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
+  decide +kernel
+
+/-- Six fixed parameters and six arguments (none trailing) are accepted;
+a seventh, trailing, is `slice.call`. -/
+theorem variadic_six_fixed :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        #[i0, i0, i0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        #[i0, i0, i0, i0, i0, i0, i0]).rejections) = ([], ["slice.call"]) := by
+  decide +kernel
+
+/-- With floats on, a floating *named* argument of a variadic call is not
+`checkVaArgs`' to refuse (its type is `checkFunType`'s, at the flag); a
+trailing one is. -/
+theorem variadic_named_double :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, i0] true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, d0] true).rejections) =
+    ([], ["slice.type"]) := by
+  decide +kernel
+
+/-- Seven arguments with a trailing `double` (floats on) get both
+refusals, the count's first, so neither hides the other. -/
+theorem variadic_call_both_refusals :
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, d0] true).rejections =
+      ["slice.call", "slice.type"] := by
+  decide +kernel
+
+/-- `callType` appends the trailing arguments' types and is not
+variadic; a non-variadic type is its own (`Typed.callArity`'s tests are
+`IR/Lc/LowerTests`' `typed_callArity`). -/
+theorem variadic_callType :
+    (callType vaTy #[i0, l0, i0] == .mk intQ [intQ, lQ, intQ] false true,
+      callType (.mk intQ [intQ] false true) #[i0, l0] == .mk intQ [intQ] false true) = (true, true) := by
+  decide +kernel
+
+/-- `int f(int n, ...) { return 0; }` is refused as a variadic
+definition (`slice.function`, with its own message; also `slice.abi`,
+since `C.DefCovered` excludes it), and a declaration `int g(int, ...);`
+called as `g(0, 0L)` is not refused. -/
+theorem variadic_definition_refused :
+    (idsOf (check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])),
+      idsOf (check (unit #[{ mkFn "g" "t.c" .external [intQ] #[] ret0 with
+          type := vaTy, body := none, definition := .none },
+        mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (.mk (.call vaFn #[i0, l0] vaTy false) intQ .rvalue (at_ "t.c")))])])),
+      ((check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])).toList.map (·.message)).contains
+        "the function 'f' has a variadic definition; variadic definitions are a later slice") =
+    (["slice.function", "slice.abi"], [], true) := by
+  decide +kernel

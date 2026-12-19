@@ -37,14 +37,17 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [--unit=NAME... | --c-unit=FILE.c... | --loader-only | --ast-record=REC... [--certificate=CERT]]
-        [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
+        [--foreign=NAME:N[+M][:sse|:int]]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
         [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]... [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
 lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]...
-        [-fvisibility=hidden | -fvisibility=default]
+        [-fvisibility=hidden | -fvisibility=default] [-O<level>]
 ```
+
+The `--foreign` contracts (`parseForeign`) are read by the full model
+check only: `--loader-only` parses them and checks none.
 
 `--emit-c-unit` prints the verified pipeline's output on a C file
 (`Driver/CUnit.lean`: `compileUnit` on the frontend's unit), or fails
@@ -58,6 +61,13 @@ gcc's default; without a visibility flag, the default visibility; each
 applies to every `--c-unit`, while a check from the unit records takes
 each unit's own from its note) replay the units' compilation: every `--c-unit` is elaborated with the frontend options, and emitted with the visibility flag, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
+An optimisation level (`levelArgs`: `-O`, `-O0`, `-O1`, `-O2`, `-O3`,
+`-Os`, `-Og`) applies to every `--c-unit` after it, up to the next level
+(the units of one image may be compiled at different levels, and each is
+recompiled at its own); of consecutive levels the last applies (`-O1
+-O0 --c-unit=a.c` checks `a.c` at `-O0`); without one, a unit is compiled
+at `-O0`, the driver's default. Only a level after the last `--c-unit`,
+or a level with no `--c-unit` at all, is refused.
 
 Without `--unit`, `--c-unit` or `--loader-only`, the units are those
 whose records the image carries (`UnitRecord`: every object lean-cc
@@ -222,7 +232,7 @@ listing the independent comparison cannot run, and that is a problem.
 Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
     (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
-    (protos : List (String × Nat) := []) (snapshot : Option (ByteArray × IO String) := none) : IO (List String) := do
+    (protos : List ForeignFn := []) (snapshot : Option (ByteArray × IO String) := none) : IO (List String) := do
   let b ← match snapshot with
     | some (b, _) => pure b
     | none => IO.FS.readBinFile path
@@ -300,15 +310,157 @@ the verified backend compiled for it (and, given their source interface
 `ImageCheck.ifaceProblems`), and fail if it does not match. With
 no verified units there is no model to check, and nothing is done (the
 driver calls it only with units). `display` names the output in the
-diagnostic (the driver checks its staged file, `Driver.build`). -/
+diagnostic (the driver checks its staged file, `Driver.build`). The
+startup symbol is `start`, `none` for a shared object, which has none
+(`ImageCheck.sharedStartProblems`; the driver's `-shared` link, milestone
+6, PIC PR 6b). -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (iface : Option VerifiedCC.Target.Open.Iface := none) (protos : List (String × Nat) := [])
-    (envRet : Option String := none) (start : String := defaultStart) (display : String := out) : IO Unit := do
+    (iface : Option VerifiedCC.Target.Open.Iface := none) (protos : List ForeignFn := [])
+    (envRet : Option String := none) (start : Option String := some defaultStart) (display : String := out) : IO Unit := do
   if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet (some (some start)) (← defaultObjdump) iface protos
+  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface protos
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
+
+/-- The targets of a shared object's initialisers and finalisers, as
+`ImageCheck.initFiniProblems` reads them: `DT_INIT`, `DT_FINI`, and each
+entry of `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (the addend of the one
+`R_X86_64_RELATIVE` at it), each with its name. An entry without exactly
+one such relocation has no target here; that check refuses it. -/
+def initFiniTargets (f : VerifiedCC.Target.Elf.File) : List (String × Nat) :=
+  let rels : Std.HashMap Nat (List Int) :=
+    f.biasRelocs.foldr (fun x m => m.insert x.1 (x.2 :: m.getD x.1 [])) {}
+  let single (t : Nat) (nm : String) := match f.tag t with
+    | some a => [(nm, a)]
+    | none => []
+  let table (t tsz : Nat) (nm : String) := match f.tag t, f.tag tsz with
+    | some a, some n => (List.range (n / 8)).filterMap fun k =>
+        match rels.getD (a + 8 * k) [] with
+        | [v] => if v < 0 then none else some (s!"{nm} entry {k}", v.toNat)
+        | _ => none
+    | _, _ => []
+  single 12 "DT_INIT" ++ table 25 27 "DT_INIT_ARRAY" ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"
+
+/-- **What a checked shared object is made of** (`link.shared.foreign`,
+milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md, section 10, D1), of
+the image `f` the check passed, the sections `raw` its reader keeps
+(`Elf.File.rawSections`), its model `L` with our units, and the
+rows of its link map (`UnitRecord.mapRows`), where `recorded` holds of
+the files with unit records and `crt` of GCC's authenticated CRT objects
+(every other file the driver has refused already). The problems:
+* the image is not a shared object (`ET_DYN` without `PT_INTERP`): a
+  forwarded option made an executable;
+* a file with records gave a nonempty input section that the link
+  placed in an allocated output section and that our pieces do not tile
+  exactly, piece after piece from its first byte to its last: the file
+  holds more than its recorded units (a partial link with a foreign
+  object, a common symbol), or a partial link of our units with padding
+  between them; but for call frame information (`.eh_frame`,
+  `.eh_frame_hdr`) in a kept section of its name mapped neither writable
+  nor executable, which the image check reads as opaque foreign bytes;
+* an initialiser's or finaliser's target (`initFiniTargets`) is not in a
+  nonempty input section of a CRT object placed in an executable output
+  section;
+* the output `.init` or `.fini` is not `crti.o`'s part then `crtn.o`'s
+  right after it, alone, with `DT_INIT` or `DT_FINI` at its start. -/
+def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (raw : List VerifiedCC.Target.LinkCheck.RawSection)
+    (L : VerifiedCC.Target.Link.Linked) (rows : Array UnitRecord.MapRow) (recorded : String → Bool) (crt : String → Option String) : List String :=
+  if !f.isShared then ["the output is not a shared object (ET_DYN without PT_INTERP): an option made the link an executable"] else
+  -- The allocated output section of a kept row. The map's name of a
+  -- short output section is its column, trimmed, so a name ending in a
+  -- space (`".pdata "`) reads as another (Codex round 6 on PR #667): the
+  -- row's section is an allocated one whose name trims to the same,
+  -- the one holding the row's bytes if there is one.
+  let outSec (r : UnitRecord.MapRow) := r.out.bind fun o =>
+    let cands := f.sections.filter fun s => s.alloc && s.name.trimAscii.toString == o.trimAscii.toString
+    (cands.find? fun s => s.addr ≤ r.addr && r.addr + r.size ≤ s.addr + s.size) <|> cands.head?
+  -- The map gives an output section's name by columns, so a name with
+  -- a space or a control character (a leading space reads as an input
+  -- row; Codex round 7 on PR #667) cannot be read with confidence: an
+  -- image with one is refused.
+  let oddNames := f.sections.filterMap fun s =>
+    if s.name.toList.any (fun (c : Char) => c.toNat ≤ 0x20 || c.toNat == 0x7f) then
+      some s!"link.shared.foreign: the output section {repr s.name} has a space or a control character in its name, for which the link map cannot be read with confidence"
+    else none
+  -- A kept, nonempty row of a file with records whose output section
+  -- is neither an allocated section holding it nor a section of the
+  -- image by name is one the map cannot be matched with: refused.
+  let unmatched := rows.toList.filterMap fun r =>
+    match r.out with
+    | some o =>
+      if r.size > 0 && recorded r.owner && (outSec r).isNone &&
+          !(f.sections.any fun s => s.name.trimAscii.toString == o.trimAscii.toString) then
+        some s!"link.shared.foreign: the input section {r.name} of '{r.owner}', at {VerifiedCC.Target.Elf.hex r.addr} of {r.size} bytes, is in an output section ({repr o}) the image does not have, so where its bytes are cannot be told"
+      else none
+    | none => none
+  let ours := (L.pieces.filter fun p => !p.foreign && p.base < p.hi).map fun p => (p.base, p.hi)
+  -- Our nonempty pieces are disjoint, so one starts at each base at most.
+  let ends : Std.HashMap Nat Nat := ours.foldl (fun m (b, h) => m.insert b h) {}
+  let rec tiles (fuel cur hi : Nat) : Bool := match fuel with
+    | 0 => false
+    | fuel + 1 => cur == hi || match ends[cur]? with
+      | some h => h ≤ hi && tiles fuel h hi
+      | none => false
+  -- A unit's call frame information (`.eh_frame`, which GNU `as` builds
+  -- from the CFI directives the backend emits, and the linker's
+  -- `.eh_frame_hdr`) is not one of its pieces: the image check reads it
+  -- as opaque foreign bytes (docs/TRUST.md, *Call frame information*),
+  -- here too, when the row lies in a section the image reader keeps
+  -- (`raw`), of the row's name, that the loader maps neither writable
+  -- nor executable. The reader takes the permissions from the segment,
+  -- not the section's flags (with `-z noseparate-code` a read-only
+  -- `.eh_frame` is mapped with the code), and drops a read-only note
+  -- (Codex round 10 on PR #667).
+  let unwind (r : UnitRecord.MapRow) : Bool :=
+    (r.name == ".eh_frame" || r.name == ".eh_frame_hdr") &&
+      (match outSec r with
+       | some s => s.name == r.name
+       | none => false) &&
+      raw.any fun s => s.name == r.name && !s.write && !s.exec && !s.nobits &&
+        s.addr ≤ r.addr && r.addr + r.size ≤ s.addr + s.size
+  let cover := rows.toList.filterMap fun r =>
+    if r.size > 0 && recorded r.owner && (outSec r).isSome && !unwind r && !tiles (ours.length + 1) r.addr (r.addr + r.size) then
+      some s!"link.shared.foreign: the input section {r.name} of '{r.owner}', at {VerifiedCC.Target.Elf.hex r.addr} of {r.size} bytes, is not exactly the pieces of the lean-cc units the file records: the file holds more than its units (a partial link with another object, a common symbol), which a checked shared object may not"
+    else none
+  let crtCode (a : Nat) := rows.any fun r =>
+    r.size > 0 && (crt r.owner).isSome && r.addr ≤ a && a < r.addr + r.size &&
+      match outSec r with
+      | some s => s.exec
+      | none => false
+  let targets := (initFiniTargets f).filterMap fun (nm, a) =>
+    if crtCode a then none
+    else some s!"link.shared.foreign: the target {VerifiedCC.Target.Elf.hex a} of {nm} is not in the code of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o), the only initialiser and finaliser code a checked shared object may have"
+  -- The CRT routines `_init` and `_fini` (`crti.o`'s prologue, then
+  -- `crtn.o`'s epilogue): the output `.init` and `.fini` are those two
+  -- nonempty input sections alone, `crti.o`'s first and `crtn.o`'s
+  -- right after it, filling the output section, and `DT_INIT` and
+  -- `DT_FINI` name their start.
+  let routine (sec : String) (tag : Nat) (nm : String) : List String :=
+    let rs := rows.toList.filter fun r => r.size > 0 && r.out == some sec
+    match rs.filter (fun r => crt r.owner == some "crti.o"), rs.filter (fun r => crt r.owner == some "crtn.o") with
+    | [i], [n] =>
+      if rs.length != 2 then [s!"link.shared.foreign: the output {sec} has input sections other than crti.o's and crtn.o's"]
+      else if n.addr != i.addr + i.size then [s!"link.shared.foreign: in the output {sec}, crtn.o's part does not follow crti.o's"]
+      else if f.tag tag != some i.addr then [s!"link.shared.foreign: {nm} is not the start of crti.o's {sec}"]
+      -- Nor bytes the map names no owner of (a script's data statement).
+      else if !(f.sections.any fun s => s.name == sec && s.addr == i.addr && s.size == i.size + n.size) then
+        [s!"link.shared.foreign: the output {sec} has bytes other than crti.o's and crtn.o's parts"]
+      else []
+    | _, _ => [s!"link.shared.foreign: the output {sec} does not have exactly one nonempty input section of crti.o and one of crtn.o"]
+  oddNames ++ unmatched ++ cover ++ targets ++ routine ".init" 12 "DT_INIT" ++ routine ".fini" 13 "DT_FINI"
+
+/-- `sharedProvenanceProblems` of the linked file `path` with our
+`units`, or why the image cannot be read. -/
+def sharedProvenance (path : String) (units : List CompiledUnit) (foreign : List ForeignFn)
+    (rows : Array UnitRecord.MapRow) (recorded : String → Bool) (crt : String → Option String) : IO (List String) := do
+  let b ← IO.FS.readBinFile path
+  match VerifiedCC.Target.Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+  | .error e => return [s!"the image cannot be read: {e}"]
+  | .ok (f, R) =>
+    match modelFast f R units foreign sharedEnvRet with
+    | .error _ => return ["the image has no model of our units"]
+    | .ok (_, L) => return sharedProvenanceProblems f R.sections L rows recorded crt
 
 /-- **The units the link discarded** (`--gc-sections`;
 `ImageCheck.discards`) of the linked file's bytes `b`, one flag per unit,
@@ -380,7 +532,8 @@ def sidecarOf (version file text : String) : Except String Sidecar := do
   let name := note.root ++ "/" ++ note.path
   let cm := CUnit.codeModelOf note.pie 0
   let replay : ImageCert.Replay :=
-    { name := name, tag := note.tag, codeModel := cm, doc := r.unitDoc, unit := r.unit, profile := prof }
+    { name := name, tag := note.tag, codeModel := cm, doc := r.unitDoc, unit := r.unit, profile := prof,
+      optLevel := note.level }
   return { file := file, note := note, ob := ob, replay := replay }
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
@@ -388,13 +541,27 @@ def lookupUnit (n : String) : Except String CompiledUnit :=
   | some u => .ok u
   | none => .error s!"lean-cc: unknown unit '{n}' (known: {VerifiedCC.Target.ImageUnits.registry.map (·.1)})"
 
-/-- `NAME:ARITY`. -/
-def parseForeign (s : String) : Except String ForeignFn :=
-  match s.splitOn ":" with
-  | [n, a] => match a.toNat? with
-    | some k => if n.isEmpty then .error s!"lean-cc: --foreign={s}: empty name" else .ok { name := n, arity := k }
-    | none => .error s!"lean-cc: --foreign={s}: the arity is not a number"
-  | _ => .error s!"lean-cc: --foreign={s}: expected NAME:ARITY"
+/-- `NAME:SIG`, the contract `ForeignFn.sig` spells: `NAME:N`, with `N`
+INTEGER arguments and an INTEGER or `void` result (the form of a
+contract without floating point, unchanged since it had only this one);
+`NAME:N+M`, with `M` SSE arguments (`float`, `double`) besides; and
+either followed by `:sse`, for a result in `%xmm0` (a `float` or
+`double`), or `:int`, the default. The counts are of the fixed
+parameters the prototype specifies, so `printf` is `printf:1`. -/
+def parseForeign (s : String) : Except String ForeignFn := do
+  let (n, a, r) ← match s.splitOn ":" with
+    | [n, a] => pure (n, a, false)
+    | [n, a, "sse"] => pure (n, a, true)
+    | [n, a, "int"] => pure (n, a, false)
+    | _ => .error s!"lean-cc: --foreign={s}: expected NAME:N, NAME:N+M, or either followed by :sse or :int"
+  if n.isEmpty then throw s!"lean-cc: --foreign={s}: empty name"
+  let (k, m) ← match a.splitOn "+" with
+    | [k] => pure (k, "0")
+    | [k, m] => pure (k, m)
+    | _ => .error s!"lean-cc: --foreign={s}: expected N or N+M arguments"
+  match k.toNat?, m.toNat? with
+  | some k, some m => pure { name := n, arity := k, sse := m, sseRet := r }
+  | _, _ => .error s!"lean-cc: --foreign={s}: the argument counts are not numbers"
 
 /-- The frontend options that `--check-image` takes for its `--c-unit`s,
 with their operand in the next argument. -/
@@ -406,6 +573,18 @@ they set the code-model macros the unit is elaborated with (#187's first
 review) and its code model (`CUnit.codeModelOf`). -/
 def pieArgs : List String := ["-fpie", "-fPIE", "-fpic", "-fPIC", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
 
+/-- The optimisation levels `--check-image` and `--emit-c-unit` take, as
+the driver spells them (`Flags`: `-O` is `-O1`). A level applies to the
+`--c-unit`s after it, up to the next level (`-O0` before the first), so
+that an image linked from units compiled at different levels is checked
+against each unit at its own level (docs/design/OPT.md, *Separate links
+replay the level*). -/
+def levelArgs : List String := ["-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-Og"]
+
+/-- The level `a` (one of `levelArgs`) selects. -/
+def levelOf (a : String) : OptLevel :=
+  match a with
+  | "-O" | "-O1" => .O1 | "-O2" => .O2 | "-O3" => .O3 | "-Os" => .Os | "-Og" => .Og | _ => .O0
 /-- The visibility flags `--check-image` and `--emit-c-unit` take for
 their C units: the default visibility of the units' definitions
 (`Compile.Opts.hiddenDefault`), which changes their symbol tables. -/
@@ -435,9 +614,35 @@ def wants (args : List String) : Bool :=
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default]` (`pieArgs`, `visArgs`): the
-verified pipeline's assembly
-for a C file (`CUnit.compileC`), its code-model macros (PIE or PIC) the host gcc's default's
+/-- The `--c-unit`s of `--check-image`'s arguments `args`, in order, each
+with the level it is compiled at (`levelOf` of the last level before it,
+`-O0` when none is), and whether a level is followed by no `--c-unit`.
+It walks `args` as `main` does: the operand of a separate frontend
+option (`frontendSeparate`) or of `-o` is not an option. `main`
+compiles exactly these units at exactly these levels. -/
+def cUnitLevels (args : List String) : Array (String × OptLevel) × Bool := Id.run do
+  let mut cUnits : Array (String × OptLevel) := #[]
+  let mut level : OptLevel := .O0
+  let mut pending := false
+  let mut rest := args
+  while !rest.isEmpty do
+    let a := rest.head!
+    rest := rest.tail
+    if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push (v, level); pending := false
+    else if levelArgs.contains a then level := levelOf a; pending := true
+    else if (frontendSeparate.contains a || a == "-o") && !rest.isEmpty then rest := rest.tail
+  return (cUnits, pending)
+
+/-- The options each explicit `--c-unit` is compiled with (`main`, by
+`CUnit.compileCSrc`, in order): the invocation's frontend and code-model
+options `o`, at that unit's own level (`cUnitLevels`). -/
+def cUnitOptions (o : Options) (cUnits : Array (String × OptLevel)) : Array (String × Options) :=
+  cUnits.map fun (v, lvl) => (v, { o with codegen := { o.codegen with optLevel := lvl } })
+
+/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default] [-O<level>]`
+(`pieArgs`, `visArgs`): the verified pipeline's assembly
+for a C file (`CUnit.compileC`) at the level given (`levelArgs`; `-O0`
+when none is), its code-model macros (PIE or PIC) the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
 once, whatever the unit's other options; #187's first review and #324),
 unless a code-model flag (`pieArgs`) gives the level (#187's third
@@ -452,8 +657,8 @@ def emitC (hostPieLevel : Options → IO Nat)
     match rest with
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
-      if pieArgs.contains a || visArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), and -fvisibility=hidden or -fvisibility=default"
+      if pieArgs.contains a || visArgs.contains a || levelArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), -fvisibility=hidden or -fvisibility=default, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
@@ -473,14 +678,15 @@ def emitC (hostPieLevel : Options → IO Nat)
 
 /-- The foreign functions a `--check-image` run declares: the explicit
 ones (`--foreign`), and those the C units `ps` call with their
-prototypes' arities, `derived`, as the driver's post-link check derives
+prototypes' contracts, `derived`, as the driver's post-link check derives
 them (`CUnit.foreignOf`; PR 21's eleventh review: an image the driver checked
 is checked again with no `--foreign`). A derived function given
-explicitly too is declared as given, so that an arity that disagrees
-with the prototype is refused by the interface check
-(`ImageCheck.arityProblems`). In record mode (the image's own records)
+explicitly too is declared as given, so that a contract that disagrees
+with the prototype is refused by the prototype comparison
+(`ImageCheck.arityProblems`, with the units' prototypes, `protos`,
+whether or not the interface is given). In record mode (the image's own records)
 the derived ones are in `foreign` already, appended after the replay, so
-a disagreeing explicit arity arrives beside the derived one and may be
+a disagreeing explicit contract arrives beside the derived one and may be
 refused first as conflicting declarations; either way it is refused.
 With registry units (`mixed`) nothing is
 derived, only the explicit ones are declared (PR #43's first review: the
@@ -516,8 +722,10 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
-  -- options given (`frontendArg`), which replay the unit's compilation.
-  let mut cUnits : Array String := #[]
+  -- options given (`frontendArg`), which replay the unit's compilation,
+  -- each at its level (`cUnitLevels`); a level not followed by a
+  -- `--c-unit` is refused at the end.
+  let (cUnits, levelPending) := cUnitLevels args
   let mut cOpts : Array String := #[]
   -- The image's bytes, once read for the discards, so that the check
   -- compares the same bytes.
@@ -537,7 +745,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
       match lookupUnit v with
       | .ok u => units := units.push u; registryUnits := true
       | .error e => return ← fail e
-    else if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push v
+    else if (valueOf "--c-unit=" a).isSome || levelArgs.contains a then pure ()  -- `cUnitLevels`
     else if frontendSeparate.contains a && !rest.isEmpty then
       cOpts := cOpts ++ #[a, rest.head!]; rest := rest.tail
     else if frontendArg a then cOpts := cOpts.push a
@@ -566,6 +774,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
     return ← fail "lean-cc: --ast-record= and --certificate= check an image's own frozen units (--check-image=FILE alone): not with --unit, --c-unit, --loader-only or --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
     return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags and -fvisibility=) apply to --c-unit only"
+  if levelPending then
+    return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o
@@ -579,8 +789,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).
     let mut used : List String := []
-    for v in cUnits do
-      match ← CUnit.compileCSrc v o used with
+    for (v, ov) in cUnitOptions o cUnits do
+      match ← CUnit.compileCSrc v ov used with
       | .ok (p, ob) =>
         units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
       | .error e => return ← fail e
@@ -637,7 +847,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
       let mut recs : Array (String × Nat) := #[]
       for (r, n) in recordCounts notes do
         -- A frozen unit's note: bound to the AST record whose replay gives
-        -- exactly it (its tag, assembly hash, PIE level and tag inputs).
+        -- exactly it (its tag, assembly hash, PIE level, optimisation level and tag inputs).
         -- Told apart by the format word, so that a malformed frozen note
         -- is refused for what is wrong with it.
         if r == UnitRecord.frozenVersion || r.startsWith (UnitRecord.frozenVersion ++ "\x00") then
@@ -648,9 +858,9 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
             | -- A record of the same tag and hash differs in another field
               -- (its PIE level, say): named, as the likeliest mix-up.
               let near := match sidecars.find? (fun s => s.note.tag == fz.tag && s.note.hash == fz.hash) with
-                | some o => s!"; {o.file} has its tag and hash, with PIE level {o.note.pie}, namespace {o.note.ns}, root {o.note.root} and path {o.note.path}"
+                | some o => s!"; {o.file} has its tag and hash, with PIE level {o.note.pie}, optimisation level {optLevelName o.note.level}, namespace {o.note.ns}, root {o.note.root} and path {o.note.path}"
                 | none => ""
-              return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level){near}"
+              return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level){near}"
           usedSidecars := usedSidecars.set! i true
           frozenOrder := frozenOrder.push s
           units := units.push (CUnit.unitOfObj s.replay.name s.ob); srcs := srcs.push (s.replay.unit, s.note.tag)

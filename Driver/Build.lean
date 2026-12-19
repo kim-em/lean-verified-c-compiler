@@ -1556,9 +1556,14 @@ under a `visibility("hidden")` attribute or, without a `visibility`
 attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden (an external definition: an internal one stays local and default),
 contains no debug information and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
-non-allocated note with its source path, `UnitRecord.noteAsm`, which
-records the effective code model and visibility the unit was compiled
-under). It always emits CFI, from which the
+non-allocated note, `UnitRecord.noteAsm`, with its source path, its
+code-model word (`UnitRecord.codeModelWord`: the PIE level, or `pic1` or
+`pic2` for a PIC-only compile), its optimisation level and its
+visibility: a replay preprocesses the unit with that word's macros, none
+of the four for `0`, the PIE level's four for `1` and `2`, and `__pic__`
+and `__PIC__` alone for `pic1` and `pic2`, then the recorded
+preprocessing options after them, compiles it under its code model and
+visibility, and at the optimisation level). It always emits CFI, from which the
 assembler writes asynchronous unwind tables (`.eh_frame`, precise at
 every instruction; `Backend/X64/Emit.lean`, *Call frame information*), so
 it honours `-funwind-tables`, `-fasynchronous-unwind-tables` and
@@ -1574,7 +1579,9 @@ keeps its layout, at most one section of each kind per unit
 (`Codegen.functionSections`); `-fstack-clash-protection`, under its
 dated exception (`Codegen.stackClashProtection`); and
 `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, under which the
-tables are emitted all the same, as unwinders expect of most code. -/
+tables are emitted all the same, as unwinders expect of most code. The
+tuning settings (`Codegen.tuning`, `-funroll-loops` say) are recorded
+only: no backend has to act on them (docs/DRIVER.md). -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
@@ -1642,11 +1649,19 @@ review). A user's `-pie` or `-no-pie` selects the kind; a `-static` or
 `-z lazy` is outside the check's scope (`uncheckedReason`). -/
 def hostLinkArgs : Array String := CheckImage.dynLinkFlags.toArray
 
+/-- The driver's own flags of a `-shared` link (milestone 6, PIC PR 6b;
+docs/design/CODE-MODELS.md, section 10), after `hostLinkArgs`: a shared
+object, its `PT_GNU_RELRO` protection (the check asks every import slot
+on it, `ImageCheck.sharedLoadProblems`), and D1's local binding of the
+library's calls to the functions it defines
+(`-Bsymbolic-functions`), with `hostLinkArgs`' eager binding. -/
+def sharedLinkArgs : Array String := #["-shared", "-Wl,-z,relro", "-Wl,-Bsymbolic-functions"]
+
 /-- The options of a link of C compiled here with the host C library:
 `hostLinkArgs` before the user's link items (as link arguments, not
 inputs). -/
 def hostLink (o : Options) : Options :=
-  { o with items := hostLinkArgs.map LinkItem.arg ++ o.items }
+  { o with items := (hostLinkArgs ++ (if o.shared then sharedLinkArgs else #[])).map LinkItem.arg ++ o.items }
 
 /-- The `-z` keywords of the user's link items: the operands of the
 driver's `-z KEYWORD` (`driverLinkArgs`), then those the linker reads
@@ -1747,6 +1762,103 @@ def uncheckedFinalLink (o : Options) : Bool :=
     | .ok p => p.linksExecutable o && p.compiledUnits == 0
     | .error _ => false
 
+/-- The linker options a `-shared` link takes (by the name the operand
+parser recognised, `Driver/ToolArgs.lean`, compared without its leading
+dashes), beside those it refuses with
+their own reason (`sharedRefusal`): a checked shared object's link is
+GCC's default one with these alone (D1). An option outside the list
+(`--remap-inputs`, `--defsym`, `--allow-multiple-definition`, …) can
+change which inputs or which definitions the link uses, so it is
+refused. -/
+def sharedLdOptions : List String :=
+  ["soname", "h", "rpath", "rpath-link", "as-needed", "no-as-needed", "gc-sections", "no-gc-sections",
+   "build-id", "hash-style", "O", "no-undefined", "version-script", "emit-relocs", "z", "Map",
+   "push-state", "pop-state", "start-group", "end-group", "(", ")", "whole-archive", "no-whole-archive",
+   "Bstatic", "Bdynamic", "dn", "dy", "call_shared", "non_shared", "l", "library", "L", "library-path",
+   "Bsymbolic-functions", "eh-frame-hdr", "no-eh-frame-hdr", "fatal-warnings", "no-fatal-warnings",
+   "no-copy-dt-needed-entries", "compress-debug-sections", "S", "strip-debug"]
+
+/-- The `-z` keywords a `-shared` link takes (the part before any `=`),
+beside `lazy` and `norelro`, which it refuses with their own reason. -/
+def sharedZKeywords : List String :=
+  ["now", "relro", "defs", "text", "noexecstack", "separate-code", "noseparate-code", "max-page-size",
+   "common-page-size", "nodlopen", "nodelete", "origin"]
+
+/-- GNU ld's options that give the link a script of the user's (beside
+`-T` and `--script`, `UnitRecord.linkScripts`): a default script, an MRI
+script (`-c`, `--mri-script`), a section-ordering script (D1). A
+`-shared` link refuses them. -/
+def sharedScriptOptions : List String :=
+  ["-dT", "--dT", "-default-script", "--default-script", "-c", "--mri-script",
+   "-section-ordering-file", "--section-ordering-file"]
+
+/-- GNU ld's options that change which functions the library's
+initialiser and finaliser entries name, or the binding
+`-Bsymbolic-functions` gives the library's functions (D1): a `-shared`
+link refuses them (beside every `-Bsymbolic` variant but
+`-Bsymbolic-functions`). -/
+def sharedBindingOptions : List String :=
+  ["-init", "--init", "-fini", "--fini", "-Bno-symbolic", "--Bno-symbolic",
+   "-dynamic-list", "--dynamic-list", "-dynamic-list-data", "--dynamic-list-data",
+   "-dynamic-list-cpp-new", "--dynamic-list-cpp-new", "-dynamic-list-cpp-typeinfo", "--dynamic-list-cpp-typeinfo"]
+
+/-- Why a `-shared` link (`Options.shared`) cannot go ahead, decided
+before anything runs (milestone 6, PIC PR 6b): a shared object is always
+checked, so each option that would put it outside the check's scope is
+refused, not noted: a partial link (`-r`), a freestanding one
+(`-nostdlib`: no CRT, `crti.o` and the rest, which the check
+authenticates), `-static`, any `-z lazy` (even one a later `-z now`
+overrides, unlike an executable's `effectiveLazy`), `-z norelro`
+(the import slots must be protected), an executable kind (`-pie`,
+`-no-pie`), `-Bsymbolic` (it also binds data references locally, which
+D1 does not model; `-Bsymbolic-functions` is the driver's own), and a
+link with no lean-cc unit (neither C compiled here nor `records`), which
+the driver has nothing to check with. With `-shared` the units must
+also all be PIC, which `Driver/Main.lean` checks once it knows them. -/
+def sharedRefusal (o : Options) (records : Bool) : Option String :=
+  if !o.shared || o.mode != .link then none
+  else
+    let items := (hostLink o).items
+    let ld := (ldArgs o.items).filterMap (·.name?)
+    if isPartialLink o then some (rejectMsg "-shared" "a partial link (-r) is an object, not a shared object")
+    else if isFreestanding o then some (rejectMsg "-shared" "a freestanding link (-nostdlib) has none of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o), the only foreign objects a checked shared object may hold")
+    else if hasDriverFlag items "-nostartfiles" then some (rejectMsg "-nostartfiles" "a checked shared object's CRT objects are the ones gcc links by default (crti.o, crtbeginS.o, crtendS.o, crtn.o), compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
+    else if let some w := o.tools.flatten.find? (fun w => w.startsWith "-B" || w.startsWith "--sysroot") <|>
+        -- GNU ld takes a `--sysroot=` word wherever it is among its
+        -- arguments, an option's operand too (`-u --sysroot=DIR`,
+        -- `-Wl,-soname,--sysroot=DIR`).
+        -- (`-Xlinker`'s operand is one word, a `-Wl,` list one per comma.)
+        ((o.items.toList.zip (LinkItem.arg "" :: o.items.toList)).findSome? fun
+          | (.arg a, prev) =>
+            (if a.startsWith "-Wl," && prev != .arg "-Xlinker" then a.splitOn "," else [a]).find? (·.startsWith "--sysroot=")
+          | _ => none) then
+      some (rejectMsg w "it changes which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links, and a checked shared object's are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
+    else if let some w := o.tools.flatten.find? (fun w => (w.startsWith "-fuse-ld=" || w.startsWith "--fuse-ld=") && w != "-fuse-ld=bfd" && w != "--fuse-ld=bfd") then
+      some (rejectMsg w "a checked shared object is linked by GNU ld (bfd), whose link map the driver reads")
+    else if !(UnitRecord.linkScripts o.items).isEmpty || ld.any (fun n => sharedScriptOptions.contains n) then
+      some (rejectMsg ((ld.find? fun n => sharedScriptOptions.contains n).getD "-T") "a linker script of the link's own can place, add or move the bytes of a checked shared object's CRT objects, which the driver compares with GCC's default link (D1, docs/design/CODE-MODELS.md section 10)")
+    else if ld.any (fun n => ["-pie", "--pie", "-pic-executable", "--pic-executable", "-no-pie", "--no-pie"].contains n) then
+      some (rejectMsg "-shared" "the linker's -pie, --pic-executable and -no-pie select an executable's kind, which a shared object is not")
+    else if hasDriverFlag items "-static" then some (rejectMsg "-static" "a static link is outside the checked shared profile, which links a shared object's dependencies dynamically (with or without the C library)")
+    else if hasDriverFlag items "-s" then some (rejectMsg "-s" "a checked shared object keeps its symbol table, which the image check reads, as the linker's -s, refused here, would remove")
+    else if (zKeywords items).contains "lazy" then some (rejectMsg "-z lazy" "a checked shared object binds eagerly (-z now): its import slots must be filled before the RELRO protection the check relies on")
+    else if (zKeywords items).contains "norelro" then some (rejectMsg "-z norelro" "a checked shared object's import slots must lie in its PT_GNU_RELRO range")
+    else if (effectivePie o.items).isSome then some (rejectMsg "-shared" "-pie and -no-pie select an executable's kind, which a shared object is not")
+    else if ld.contains "-Bsymbolic" || ld.contains "--Bsymbolic" then some (rejectMsg "-Bsymbolic" "it also binds the library's data references locally, which the model does not cover (D1, docs/design/CODE-MODELS.md section 10); the driver's own -Bsymbolic-functions binds its calls")
+    else if let some n := ld.find? (fun n => sharedBindingOptions.contains n ||
+        ((n.startsWith "-Bsymbolic" || n.startsWith "--Bsymbolic") && n != "-Bsymbolic-functions" && n != "--Bsymbolic-functions")) then
+      some (rejectMsg n "it changes the binding the driver's -Bsymbolic-functions gives the library's functions, or which functions the library's own calls of them reach (D1, docs/design/CODE-MODELS.md section 10)")
+    else if let some n := (ldArgs o.items).findSome? (fun a => a.name?.filter fun n => !sharedLdOptions.contains (n.dropWhile (· == '-')).toString) then
+      some (rejectMsg n "a checked shared object is linked by GCC's default link with only the linker options the driver lists (Driver.sharedLdOptions; D1, docs/design/CODE-MODELS.md section 10): others can change which inputs or definitions the link uses")
+    else if (ldArgs o.items).any (fun a => match a with
+        | .operand w => !w.startsWith "-l" && !o.inputs.any (·.path == w)
+        | _ => false) then
+      some (rejectMsg "-shared" "an input given to the linker itself (-Wl, or -Xlinker) is not one the driver sees: give it to lean-cc directly")
+    else if let some k := (zKeywords items).find? (fun k => !sharedZKeywords.contains ((k.splitOn "=").headD k)) then
+      some (rejectMsg s!"-z {k}" "a checked shared object is linked with only the -z keywords the driver lists (Driver.sharedZKeywords; D1, docs/design/CODE-MODELS.md section 10)")
+    else if !(o.inputs.any (·.lang == .c) || records) then some "lean-cc: -shared: a link with no C compiled in this invocation and no lean-cc unit record in its inputs: the driver checks the shared objects it links, and has no unit to check this one with; link it with gcc"
+    else none
+
 /-- Why a link cannot go ahead, decided before anything runs: under
 `-fvcc-require-image-check`, a final link for which the plan compiles no
 unit here (`uncheckedFinalLink`, which the driver cannot check; PR 21's
@@ -1764,7 +1876,8 @@ compiled here (but for a pure linker query, refused only with C compiled
 here: with records alone it writes no output, which the driver then
 says, `Driver/Main.lean`). -/
 def linkRefusal (o : Options) (records : Bool := false) : Option String :=
-  if o.requireImageCheck && uncheckedFinalLink o && !records then
+  if let some e := sharedRefusal o records then some e
+  else if o.requireImageCheck && uncheckedFinalLink o && !records then
     some "lean-cc: -fvcc-require-image-check: a link of an executable with no C compiled in this invocation and no lean-cc unit record in its inputs: the linked-image check has no unit to check (docs/DRIVER.md); link objects lean-cc compiled, or the .c sources"
   else if o.mode != .link || !(o.inputs.any (·.lang == .c) || records) || isPartialLink o then none
   -- A pure linker query writes no image, so a link of C compiled here
@@ -1817,6 +1930,38 @@ def hostOutput (args : Array String) : IO String := do
     IO.print out.stdout
     die s!"lean-cc: the host gcc failed to answer '{" ".intercalate args.toList}' (exit status {out.exitCode})"
   return out.stdout
+
+/-- The search variables of GCC 11 a `-shared` link refuses
+(docs/design/CODE-MODELS.md, section 10, D1), and the reference lookup
+clears: `GCC_EXEC_PREFIX` and `LIBRARY_PATH` change both the CRT objects a
+link selects and the answer of `-print-file-name`; `COMPILER_PATH` changes
+which programs gcc runs (`collect2`, the linker). -/
+def crtSearchVars : List String := ["GCC_EXEC_PREFIX", "COMPILER_PATH", "LIBRARY_PATH"]
+
+/-- GCC's CRT objects of a shared object (`gcc -shared`'s startfiles and
+endfiles on GNU/Linux: `crti.o`, `crtbeginS.o`, `crtendS.o`, `crtn.o`),
+the reference a checked shared object's foreign objects are compared with
+(`link.shared.foreign`, `Driver/Main.lean`; milestone 6, PIC PR 6b): each
+as the host gcc finds it with no option of the invocation and with
+`crtSearchVars` cleared (`-print-file-name`), by its real path. gcc uses
+`-B` both to choose the `crti.o` it links and to answer the query, so a
+query with the user's options would compare a replacement with itself
+(D1); `sharedRefusal` refuses those options. Each is given with its name;
+one gcc does not find (a bare name, not a path) is a refusal. -/
+def sharedCrtObjects : IO (List (String × String)) := do
+  let mut out := []
+  for n in ["crti.o", "crtbeginS.o", "crtendS.o", "crtn.o"] do
+    let env : Array (String × Option String) := (crtSearchVars.map fun v => (v, none)).toArray
+    let r ← IO.Process.output { cmd := "gcc", args := #["-m64", "-print-file-name=" ++ n], env }
+    if r.exitCode != 0 then
+      IO.eprint r.stderr
+      die s!"lean-cc: the host gcc failed to answer '-print-file-name={n}' (exit status {r.exitCode})"
+    let p := r.stdout.trimAscii.toString
+    let rp ← if p.startsWith "/" then (try pure (some (← IO.FS.realPath p).toString) catch _ => pure none) else pure none
+    let some rp := rp
+      | die s!"lean-cc: -shared: the host gcc does not find its {n} ('-print-file-name={n}' gives '{p}'), one of the CRT objects a checked shared object is compared with"
+    out := out ++ [(n, rp)]
+  return out
 
 def usage : String :=
   "Usage: lean-cc [options] file...\n" ++

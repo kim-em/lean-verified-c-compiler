@@ -124,9 +124,12 @@ def roundTrip (what : String) (p : Ast.Program) : Except String String :=
 
 /-- The settings a frozen unit is compiled with: exactly those the
 frozen interface takes (docs/design/IMAGE-CHECK.md section 5, *Accepted
-configurations*): the PIE level, required, and the optimisation level and
-the section flags, which the driver takes as provenance (they select
-nothing in the backend, docs/DRIVER.md, *Code-generation settings*). The
+configurations*): the PIE level, required; the optimisation level, which
+the unit is compiled at (`Compile.Opts.optLevel`: at `-O0` no optional
+selection rule, `X64.rulesFor`) and which its record and note name, so
+that the check replays it; and the section flags, which the driver takes
+as provenance (they select nothing in the backend, docs/DRIVER.md,
+*Code-generation settings*). The
 visibility is the default one, the only one a frozen unit is compiled
 with (`Compile.Opts.hiddenDefault` false: a frozen compile has no
 visibility setting, where `-c` has `-fvisibility=hidden`, #245);
@@ -256,10 +259,10 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   let prof := VerifiedCC.C.Profile.ofStd (← editionOf m)
   -- The driver's one emission function (`CUnit.emitText`, pinned by
   -- `emitText_eq`), as `-c`'s `compileToAsm` uses.
-  let (obj, asm) ← CUnit.emitText what tag prof (CUnit.codeModelOf s.pie 0) false unit
+  let (obj, asm) ← CUnit.emitText what tag prof (CUnit.codeModelOf s.pie 0) false s.optLevel unit
   return { input := i, settings := s, unit, astDocument, unitDocument,
            astSha256 := Sha256.hashString astDocument, obj, asm,
-           opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie 0 },
-           note := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie := s.pie, ns, root, path } }
+           opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie 0, optLevel := s.optLevel },
+           note := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie := s.pie, level := s.optLevel, ns, root, path } }
 
 end Driver.Frozen

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Frontend.TypedFacts
+import VerifiedCC.Frontend.CallTypeFacts
 
 /-!
 # From the source predicates to the expression invariant
@@ -388,6 +389,8 @@ structure SCtx (L : Linked) (a : Act) (P : Program) (B : List String) : Prop whe
   target : L.target = Target.x86_64_linux
   bound : ∀ x ∈ B, (a.locals x).isSome
   resolve : ∀ s, (declLinkage P s).isSome → s ∈ usedSyms P → (L.resolve a.unit s).isSome
+  /-- A string literal of the unit has its block. -/
+  str : ∀ s, P.strings.any (·.symbol == s) = true → (L.strBlock a.unit s).isSome
 
 abbrev IHE (L : Linked) (a : Act) (P : Program) (B : List String) (fl : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr (ctxOf P a) e fl = true → scE B e = true → (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
@@ -789,11 +792,12 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨hf, hft⟩, hrm⟩, -⟩, hargs⟩, -⟩ := h₁
     refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_noAbiAt hargs x hx).1,
-      fun x hx => (argList_noAbiAt hargs x hx).2, hc.target ▸ (funType_noAbiAt hft).1⟩)) (fun e he => ?_)
+      fun x hx => (argList_noAbiAt hargs x hx).2,
+      hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).1)⟩)) (fun e he => ?_)
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact ge_callee hc hf (refs_sub h₃).1
-    · exact ge_args hc fl args fty.params hargs h₂.2 (refs_sub h₃).2 e he
+    · exact ge_args hc fl args _ hargs h₂.2 (refs_sub h₃).2 e he
   | fl, _, _, _, .var _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .floatConst _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .stringLit _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
@@ -856,8 +860,16 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [scN, Bool.and_eq_true] at h₂
     exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using Or.inl (slice_isScalar (T := L.target) h₁.1.2))) rfl
       (ge_expr hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, _, _, _, .conv .pointerToInt _ _ _, h, _, _ => by cases fl <;> simp [Typed.node', Typed.intConv] at h
-  | fl, _, _, _, .conv .intToPointer _ _ _, h, _, _ => by cases fl <;> simp [Typed.node', Typed.intConv] at h
+  | fl, ty, _, _, .conv .pointerToInt e _ _, h₁, h₂, h₃ => by
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨ptr_ty (isPtr_q h₁.1.2), intTy_ty h₁.2.1⟩)) rfl
+      (ge_expr hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, ty, _, _, .conv .intToPointer e _ _, h₁, h₂, h₃ => by
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨intTy_ty h₁.1.2, ptr_ty h₁.2⟩)) rfl
+      (ge_expr hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, _, _, _, .conv .toTransparentUnion _ _ _, h, _, _ => by cases fl <;> simp [Typed.node', Typed.intConv] at h
   | fl, _, _, _, .complexConst .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .vlaSizeof .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
@@ -887,7 +899,9 @@ theorem ge_lvalue (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHL L a 
       (ge_lvalue hc fl e h₁.1.1 (by simpa [scE, scN] using h₂) (by simpa [exprRefs, nodeRefs] using h₃))
   | fl, .mk (.intConst _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.floatConst _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, .mk (.stringLit _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
+  | fl, .mk (.stringLit s) _ _ _, h₁, _, _ => by
+    simp only [Typed.lvalue, Bool.and_eq_true, ctxOf] at h₁
+    exact .stringLit (hc.str s h₁.2)
   | fl, .mk (.conv _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.unary _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.logNot _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h

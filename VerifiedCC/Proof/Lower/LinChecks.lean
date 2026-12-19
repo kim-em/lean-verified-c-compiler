@@ -560,8 +560,12 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
   | _, _, _, _, _, .ptrPtr h, ht => by
     have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     simp_all
-  | _, _, _, _, _, .ptrToInt h _, ht => by simp [Typed.expr, Typed.node', Typed.intConv] at ht
-  | _, _, _, _, _, .intToPtr h, ht => by simp [Typed.expr, Typed.node', Typed.intConv] at ht
+  | _, _, _, _, _, .ptrToInt h _, ht => by
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
+    simp_all
+  | _, _, _, _, _, .intToPtr h, ht => by
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
+    simp_all
   | _, _, _, _, _, .convInt hk h _, ht => by
     have := lowR_ok h (node_conv hk ht)
     simp_all
@@ -706,6 +710,7 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
 theorem lowL_ok : ∀ {e n code p n'}, LowL X e n code p n' → Typed.lvalue Y e = true → CodeOk N code ∧ SlotsLt N p
   | _, _, _, _, _, .local hs, _ => by simpa using hN _ _ hs
   | _, _, _, _, _, .global _, _ => by simp
+  | _, _, _, _, _, .str _ _, _ => by simp
   | _, _, _, _, _, .deref h, ht => by
     have := lowR_ok h (by simp_all [Typed.lvalue])
     simp_all

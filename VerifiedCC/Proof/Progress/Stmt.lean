@@ -99,10 +99,20 @@ theorem GoodKAt.continueAt : ∀ {B : List String} {k k' : Cont} {bs : List Bloc
     exact ⟨B, hk, by simp⟩
   | _, .endSwitch k, _, _, hk, h => GoodKAt.continueAt (k := k) hk h
 
+/-- A string literal of unit `u` has its block (`Linked.strBlock`). -/
+theorem strBlock_isSome {u : Nat} (hP : L.units[u]? = some P) {s : String}
+    (hs : P.strings.any (·.symbol == s) = true) : (L.strBlock u s).isSome := by
+  obtain ⟨d, hd, hds⟩ := List.any_eq_true.1 (Array.any_toList ▸ hs)
+  unfold Linked.strBlock
+  rw [Option.isSome_map, List.findIdx?_isSome, List.any_eq_true]
+  refine ⟨(u, d), ?_, by simpa using hds⟩
+  unfold Linked.strs
+  exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, List.mem_map.2 ⟨d, hd, rfl⟩⟩
+
 /-- The context of the expression induction, at a continuation. -/
 theorem sctx (hU : UnitsAt fl L) (hP : L.units[a.unit]? = some P) {k : Cont} (hk : GoodKAt fl P a B k) : SCtx L a P B :=
   ⟨hU.target, fun x hx => by obtain ⟨b, -, he⟩ := hk.bound x hx; simp [he],
-    fun _ hd hu => resolve_of_used hP hd hu⟩
+    fun _ hd hu => resolve_of_used hP hd hu, fun _ hs => strBlock_isSome hP hs⟩
 
 /-! ### Lists of statements -/
 
