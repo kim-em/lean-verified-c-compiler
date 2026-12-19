@@ -45,11 +45,8 @@ open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
 within the first slice's bounds and names compiles, under options satisfying `Opts.TagOk`, and the objects of
 such units, of distinct tags, that link as C units, link with any
-foreign components fit for them (`ForeignFor`) at any placement satisfying `Placed` (one base per object and per section; every two pieces
-`Apart`: of the two, ordered by base with ties in link order, the earlier
-ends at or before the later's base and has no greater section rank,
-`.text` and `.rodata` before `.data`, before `.bss`; every piece ending
-at most at `2 ^ 47`). Proved only for a
+foreign components fit for them (`ForeignFor`) at any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
+section, every two pieces `Apart`, each ending at most at `2 ^ 47`). Proved only for a
 schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
 section 2.4). -/
 theorem total_intake : TotalIntakeStatement compileObj :=
