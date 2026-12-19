@@ -361,6 +361,7 @@ theorem comp_init :
       (Slice.checkCompInit cs fb0 [] "f" uLv).rejections.isEmpty = false ∧
       (Slice.checkCompInit cs fb0 [] "f" u11Lv).rejections.isEmpty = false ∧
       (Slice.checkCompInit cs fb0 [] "f" u12ArrLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs fb0 ["a"] "f" u12ArrLv).rejections.isEmpty = true ∧
       (Slice.checkCompInit cs fb0 [] "f" sLv).rejections.isEmpty = true ∧
       (Slice.checkCompInit cs fb0 [] "f" s13Lv).rejections.isEmpty = true ∧
       (Slice.checkCompInit cs fb0 [] "f" sArrLv).rejections.isEmpty = true ∧

@@ -3062,9 +3062,11 @@ them, declared without an initialiser (`.init x #[]`). Reaching the
 declaration either zeroes it (`C.Step.initAgg`, which the compiler
 takes) or makes every byte indeterminate (`C.Step.initIndet`, C17
 6.7.9p10). On the second path, its bytes hold `.undef` until a store
-writes them or a character read picks them (`C.Mem.LoadChar.pick`
-installs the byte it picks). While a byte still holds `.undef`:
-* a character read of it picks an unspecified one, as C17 has it (a
+writes them or a scalar character lvalue load picks them
+(`C.Mem.LoadChar.pick` installs the byte it picks; a member of a
+structure value, `C.Red.memberVal`, and a bit-field read take no pick).
+While a byte still holds `.undef`:
+* a scalar character lvalue load of it picks an unspecified one, as C17 has it (a
   member never stored: 6.7.9p10, 3.19.2, 3.19.3, 6.2.6.1p4, p5; padding
   after a store: 6.2.6.1p6), except in a `register`-like object (`C.regLikeIn`, of the
   enclosing object's block), whose character member read loads

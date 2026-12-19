@@ -4659,7 +4659,7 @@ MUTATIONS += [
                  "  | some c => if inits.contains v.name then ok else if c == 0 then reject \"slice.init\" v.loc \"\" else")],
          test=(STRUCTS_TESTS, "comp_init")),
     dict(id="agg-a-union-unchecked",
-         what="Slice.checkCompInit: a union, or a structure holding one, needs no initialiser",
+         what="Slice.checkCompInit: a union, or a structure holding one, needs no initialiser unless register-like (the regLikeIn check survives)",
          file=SLICE,
          hunks=[("      if !deepAll cs (fun d => !d.isUnion) c then",
                  "      if false then")],

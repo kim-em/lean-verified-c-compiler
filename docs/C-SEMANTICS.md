@@ -679,8 +679,9 @@ dedicated follow-up.
 
 <a id="c17-149"></a>*Less defined than C17 (6.2.6.1p4, p6, 7.24.2.1p2): not yet kept out* (coordinator ruling on #718, round 1, option a; [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719)).
 A copy of a byte stored as `.undef` copies the marker, not a value, and
-the first C character read at each location still holding `.undef`, in
-a block whose `regLike` is false, picks a byte and installs it there
+the first scalar character lvalue load (`Mem.LoadV`, `Mem.LoadChar`) at
+each location still holding `.undef`, in a block whose `regLike` is
+false, picks a byte and installs it there
 (`Mem.LoadChar.pick`; later reads of that location, and copies made from
 it after the pick, agree with it; in a `register`-like block the read
 loads `.undef`, `c17-146`).
@@ -1894,7 +1895,8 @@ union the intake admits (declared with an initialiser, `u = {0}`) can
 have its other member read `.undef` bytes (`c17-147`'s general
 integer case). So does a scalar store of an indeterminate value through
 a character view (`p[1] = x` with `p` viewing an initialised structure
-and `x` an uninitialised `unsigned char`: `Red.assign` stores the
+and `x` an uninitialised `unsigned char` that the model takes as
+`register`-like, so its read loads `.undef` rather than picking: `Red.assign` stores the
 `.undef` it reads). A byte copy of a pointer's fragment into the padding
 makes it read as `undef` once the pointee dies (`c17-143`), without
 holding `.undef`. These are examples, not a complete list: any admitted
@@ -2047,13 +2049,15 @@ as members: `CType.boolHeld`; for now, as a restriction: a `_Bool`
 member's byte can be written through a union's other members or left by
 the zeroing and padding rules, and those paths have not been checked
 against `_Bool`'s two values; a pointer to `_Bool` as a member is in),
-automatic unions without an initialiser, and automatic structures
-without one that hold a union by value or are `register`-like
-(`Slice.checkCompInit`; since the aggregates unblocker's PR A, the
-others are admitted, `c17-13`), compound literals. Each restriction covers
+compound literals. Each of these type and layout restrictions covers
 the structures and unions held by value at any depth (`Slice.compOk`),
 and applies wherever such a type is used: objects, member accesses, and
-pointer arithmetic on pointers to it (`Slice.checkPtrComp`). The
+pointer arithmetic on pointers to it (`Slice.checkPtrComp`). Separately,
+a check of automatic declarations refuses unions without an initialiser,
+and structures without one that hold a union by value or are
+`register`-like (`Slice.checkCompInit`; since the aggregates unblocker's
+PR A, the others are admitted, `c17-13`); it does not apply to member
+accesses or pointer arithmetic. The
 enumerated members, and members holding a complex or atomic type
 (`Slice.linkFree`), are refused more widely, over every structure or
 union reachable from the type of any global or function the unit
@@ -13916,8 +13920,10 @@ refusal.
   (`Step.initIndet` is an alternative for the same `init s #[]`: it
   makes every byte indeterminate, on entry and when a backward `goto`
   reaches the declaration again (C17 6.8p3; *Small constructs*). On
-  that path a character read of a byte still holding `.undef`, in a
-  block whose `regLike` is false, picks a byte (`c17-145`), as C17 gives
+  that path a scalar character lvalue load (`Mem.LoadChar`) of a byte
+  still holding `.undef`, in a block whose `regLike` is false, picks a
+  byte (`c17-145`; a member of a structure value, `Red.memberVal`, and a
+  bit-field read, `BFRead`, take no pick), as C17 gives
   an unspecified value; a plain multi-byte integer read of a member with
   such a byte gives `mixed`, whose use is undefined
   (`c17-147`, less defined than C17); and a structure whose enclosing
