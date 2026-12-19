@@ -1784,10 +1784,26 @@ enable its optimisation (section 7).
 ## 10. Left out, deliberately
 
 * Removing unused slots and splitting aggregate slots above the bridge
-  (M8's former items). Contracts see the block table (`Mem.envView`), so
-  these change what a precondition can observe. They need a pass below
-  the bridge, or a C-semantics change to what contracts may see, which
-  would be a trusted change and is not proposed.
+  (M8's former items). Removing or splitting a slot changes the block
+  table, so a pass above the bridge would have to keep what the `Cfg`
+  semantics observes (section 2.3, *The relations*): the top-level
+  caller's contract on the shared view (`Cfg.ContractOK`, with each
+  shared block's extent and bytes, `Mem.sharedView`, `ShBlock`), the
+  environment's operations and the returns' snapshots, and the
+  observable outcomes that depend on placement, private objects'
+  included: every outcome that a changed layout introduces needs an
+  input witness (a comparison such as `s.a + 1 == s.b` of a private `struct { int
+  a[1], b[1]; } s`, whose members a split places apart, and whether an
+  allocation can be placed at all). The shared view's observations
+  arise, for example, for a slot that is shared, and for a private slot
+  whose pointer fragments reach shared bytes (a fragment copied into a
+  shared byte, whose definedness and value `Mem.sharedView` shows, *The
+  shared view* in docs/C-SEMANTICS.md).
+  The source contracts are not checked at the `Cfg` level, so they are
+  no obligation of such a pass. The work is deferred; a pass below the
+  bridge has the flat trace and snapshot obligations instead
+  (`Cfg.Flat.SnapAt`), and a C-semantics change to what contracts may
+  see would be a trusted change and is not proposed.
 * Profile-guided decisions: there is no profiling run in the build.
 * Optimisations needing whole-program knowledge across translation units
   (link-time optimisation). Compilation is per unit and refinement is of
