@@ -15,7 +15,8 @@ went out. Writes compose (`Writes.append`), a call answered as the
 contract allows is a write of its character (`Writes.single`), and
 every string has a write (`Writes.exists_`). The traces of a write in
 progress (`WritesPre`): a write of a prefix, and perhaps the call of the
-next character, unanswered.
+next character, unanswered; a write before one in progress is one in
+progress (`WritesPre.prepend`).
 -/
 
 namespace TrackerTheorems.Common
@@ -62,6 +63,14 @@ theorem WritesPre.done {cs : List Char} {evs : List Event} (h : Writes cs evs) :
 theorem WritesPre.call {cs : List Char} {ch : Char} {evs : List Event} (h : Writes cs evs) :
     WritesPre (cs ++ [ch]) (evs ++ [.extCall "putchar" [.mk 32 (charArg ch)]]) :=
   ⟨cs, [ch], evs, rfl, h, .inr ⟨ch, [], rfl, rfl⟩⟩
+
+theorem WritesPre.prepend {cs ds : List Char} {evs p : List Event} (hw : Writes cs evs) (h : WritesPre ds p) :
+    WritesPre (cs ++ ds) (evs ++ p) := by
+  obtain ⟨ds₁, ds₂, e₂, rfl, hw₂, hp⟩ := h
+  refine ⟨cs ++ ds₁, ds₂, evs ++ e₂, by simp, hw.append hw₂, ?_⟩
+  rcases hp with rfl | ⟨ch, rest, rfl, rfl⟩
+  · exact .inl rfl
+  · exact .inr ⟨ch, rest, rfl, by simp⟩
 
 /-- A write in progress extends to a whole write. -/
 theorem WritesPre.extend {cs : List Char} {p : List Event} (h : WritesPre cs p) : ∃ evs, Writes cs evs ∧ p <+: evs := by
