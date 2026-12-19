@@ -75,9 +75,10 @@ cites AAPCS64 2026Q3, for example).
   file, the scalar FP instructions, `d8`–`d15` in the `AAPCS64`
   contract, and the atomics; in the asm library, frames, calls, FP,
   TLS, hardening and direct ELF output (its milestones 17–22).
-- **Above `Cfg` the shared passes are target-neutral in their code, but
-  their entry points fix x86-64 (`lower`) and their proofs and checks
-  are x86-64's** (and the flat evaluator's floating results
+- **Above `Cfg` most of the shared passes' code is target-neutral, but
+  their entry points fix x86-64 (`lower`), the lowering's alignment of
+  locals is x86-64's (`C.localAlign`), and their proofs and checks are
+  x86-64's** (and the flat evaluator's floating results
   are x86-64's, section 2.1).
   - `Lower.unit` takes the frontend's `Target`, but `lower` fixes
     `Target.x86_64_linux`; and even at another target, `Lower.func`
@@ -393,7 +394,9 @@ construct must be refused on AArch64:
   sample's AST record through `lean-cc -c`, the x86-64 driver, so on an
   AArch64 host it needs the x86-64 compiler or an AArch64 sample) (the
   names `tests/run.sh --list`
-  prints). The others (`scripts`, `pipefail`, `tracker`, `workflows`
+  prints). `tracker` is target-dependent too: its final integration
+  test runs the real `lean-cc` and GCC through `collect.py` and runs
+  the compiled demos. The others (`scripts`, `pipefail`, `workflows`
   and the like) need no target of their own, but `tests/run.sh` builds
   its x86-64 foreign components (`gcc` and `as` on
   `tests/link-image/start.s`) before any area guard, so today every
@@ -573,6 +576,10 @@ gets it wrong, not because the plan prescribes an answer.
   decisions*, and milestone 13's "Arm floating-point environment"). Which
   FPCR state is a premise, and where it holds: at loader entry, after
   each return from the environment, and at each call in. Cases:
+  - a foreign function that changes the rounding mode, calls into
+    compiled code, and restores FPCR before returning, with the verdict
+    at callback entry, against a neighbour that restores it before the
+    call;
   - the rounding mode, traps, `FZ` and `DN`;
   - where FEAT_AFP is implemented, `AH`, `FIZ` and `NEP`: with `NEP`
     set, the scalar arithmetic and conversion instructions that NEP
@@ -682,7 +689,10 @@ gets it wrong, not because the plan prescribes an answer.
   function, whose onward binding is checked separately), which the
   image check decides, for every branch relocation of a checked unit
   that admits a veneer (`CALL26` and `JUMP26`); S4 decides whether
-  foreign branch paths are checked too. The negative cases are a far `bl` first hop
+  foreign branch paths are checked too. The negatives must reach the
+  image checker: GNU `ld` produces the ELF, the checked branch is shown
+  to go through a veneer, and the checker's rejection is asserted. They
+  are a far `bl` first hop
   and a far `b` (`JUMP26`), for example between two executable
   sections each within the size cap; the positive is a far DSO
   function with a reachable PLT entry. This profile stays through
@@ -737,9 +747,9 @@ AAPCS64's parameter-passing stages and from the reviews of this plan.
 **S5b: integer scalars** (the phase-B domain: integer and pointer
 arguments and results, outgoing calls with stack arguments, and calls of
 foreign variadic functions). It needs the shared AArch64 classifier
-(section 3.1), or a local classifier for the integer scalar case,
-checked against the asm library's AAPCS64 layout rules and GCC probe
-tables, and replaced when the shared one lands. Its cases:
+(section 3.1, asm milestone 17). PLAN.md allows only two stand-ins for
+another repository's deliverable, so S5b waits for it rather than
+defining a local one. Its cases:
 - **Types.** Argument and result types come from the C side: at a call
   out, the effective call-site types (`Slice.callType`), which for a
   variadic callee such as `void sink(int tag, ...)` include the unnamed
@@ -829,7 +839,9 @@ independently of the upper halves, across foreign calls and callbacks.
   reference, and must start or copy a new list (`va_start`, `va_copy`)
   before another `va_arg` (7.16p3, 7.16.1.1p2). `advance(&ap)` passes the
   caller's own record, which the caller may use afterwards (7.16p3's
-  footnote). A list made by `va_copy` is a third case. Lifecycle
+  footnote). A by-value helper that leaves the list untouched
+  (`peek(ap); va_arg(ap, int)`) is a positive case against one that
+  consumes an argument. A list made by `va_copy` is a third case. Lifecycle
   controls: `va_start` twice on a live list and `va_copy` onto a live
   destination (both undefined, C17 7.16.1p1, 7.16.1.2p2, 7.16.1.4p2–3),
   against `va_end` then reinitialisation and two live copies that
@@ -853,9 +865,15 @@ independently of the upper halves, across foreign calls and callbacks.
   slot remains spills past it (the alignment rule first), against the
   last placement that fits, with the next argument read to check the
   cursor. A copied list record stored outside the variadic frame but
-  pointing into it outlives that frame: after the frame returns, the
-  owed `va_end` is checked and an argument fetch is refused, even if
-  the stale bytes remain mapped (C17 6.2.4p2, 7.16.1p1).
+  pointing into it outlives that frame, with two verdicts: a
+  `va_copy(saved, ap); return;` that omits the owed `va_end` fails at
+  the return (7.16.1p1, 7.16.1.3p2); and one that ends it before
+  returning, then fetches through the surviving record, is refused even
+  if the stale bytes remain mapped (C17 6.2.4p2, 7.16.1.1p2). An
+  unnamed 24-byte non-HFA is passed as a pointer to a copy (stage B.4,
+  which the `va_arg` appendix's pseudocode leaves out), so it consumes
+  one GP slot: a GCC interop case fetches it and a following scalar,
+  with the pointer in a GP register and on the stack.
 - **Incoming variadic calls.** `C.CallInTarget` requires `variadic =
   false`, and the interface carries only the named signature. GCC calling
   our `int f(int tag, ...)` with a trailing `double` therefore needs a
@@ -994,7 +1012,10 @@ independently of the upper halves, across foreign calls and callbacks.
     disassembler: the AArch64 `objdump`, with its aliases normalised and
     the `$x`/`$d` mapping symbols (AAELF64, *Mapping symbols*) telling
     code from data. That way an encoder and a decoder that agree on the
-    same wrong field are still caught (PLAN.md, *Testing*, item 6).
+    same wrong field are still caught (PLAN.md, *Testing*, item 6). A
+    test exercises that verdict directly: a case that passes the
+    decoder-and-directive comparison and fails only because the
+    independent description disagrees, with an agreeing neighbour.
   - It decides the placement premises S4 states.
   - Two obligations, owned separately. B4 owes the acceptance of the
     emitted program by the asm library's complete checker API (success
@@ -1003,7 +1024,10 @@ independently of the upper halves, across foreign calls and callbacks.
     upstream declarative specification (section 3.1) if it has landed,
     or proves acceptance for its own output directly. The checker's
     size limits (an executable section above 127 MiB, any section
-    reaching `2 ^ 64` bytes) are not implied by the source's `Bounds`,
+    reaching `2 ^ 64` bytes, and the frame feasibility bound
+    `N + 32 + e < 2 ^ 64` of the asm pin's `Feasibility/Frame.lean`, which
+    several representable slots can exceed, so a wrapped size could skip
+    probes; tested on the arithmetic or a bounded prefix) are not implied by the source's `Bounds`,
     which caps neither the total code nor the sum of the globals: a
     large accepted unit in one `.text`, or eight tentative `2 ^ 61`-byte
     arrays in one `.bss`, fails before any link. B4 settles this, by a
@@ -1128,7 +1152,10 @@ independently of the upper halves, across foreign calls and callbacks.
   fixtures below (PLAN.md's ABI item).
 - **The test area** *(pending Q3)*. A new `tests/run.sh` area,
   `aarch64`, holds the AArch64 counterparts of the target-dependent
-  areas of section 2.3 that the phase reaches.
+  areas of section 2.3 that the phase reaches. The compile-only corpus
+  check (`difftest.py`'s `object_problem`, for a file with no `main`)
+  hard-codes ELF machine 62, so it becomes target-indexed, with an
+  AArch64 compile-only positive and a wrong-machine negative.
   - The area sets up its own `PATH`. The x86-64 prelude (assembling
     `start.s` and the like), which today runs before any area guard,
     runs only for the x86-64 areas (section 2.3's control).
@@ -1139,9 +1166,11 @@ independently of the upper halves, across foreign calls and callbacks.
     Elsewhere it reports a skip as a skip, never as a pass.
 - **What is checked:**
   - **Differential tests** against the AArch64 GCC (with the AArch64
-    interpreter hook required in the required lane, since `difftest.py`
-    runs without `--interp` and its default is x86-64's; a plain-`char`
-    discriminator checks the hook ran at the selected target), over the AArch64
+    interpreter hook required in the required lane: `difftest.py` takes
+    it from `--interp` or `INTERP_UNDER_TEST`, and with neither it runs
+    two-way without any interpreter, so the gate checks that the hook
+    produced a verdict at `aarch64_linux`, with a plain-`char`
+    discriminator), over the AArch64
     accepted set. GCC gets the repository's profile flags
     (docs/PROFILE.md), among them `-ffp-contract=off`. The verdict keeps
     the interpreter's distinction between a unique result and a
@@ -1268,8 +1297,10 @@ goldens stay unchanged, apart from moved modules.
   beyond `Cfg.Ok`. `Compile.checkLinearised` and `compileWith` read
   `B.ready` instead of naming `X64.Select.ShapeExtra.check`, and
   `Backend.x64.ready` is `ShapeExtra.check`. This moves only the
-  selection premise. The lowering and its checks stay x86-64's until R3
-  and S2, so the shared pipeline is target-neutral only after those.
+  selection premise. R3 threads the target and S2 makes the intake's
+  checks per target; target-correct lowering also needs S1
+  (`C.localAlign`), and the flat semantics R6 (the bridge's layout) and
+  F1 (floating results).
   `Proof.Ssa.ssa_shapeExtra` stays x86-64's: an AArch64 `ready` needs
   its own preservation through SSA (B2) and through every pass of the
   admitted schedule, the counterpart of `Proof/Opt/X64.lean`'s
@@ -1378,10 +1409,8 @@ reviews it, and each new TRUST premise goes to Kim's ledger.
   classifier.
 - **S5b. `Target/AArch64/Abi.lean`**: the integer part of `AbiMatch`
   (section 4, *S5b: integer scalars*). It needs the shared AArch64 classifier (asm
-  milestone 17 and a repin). Until then, a classifier for the integer
-  scalar case can be defined here, with a checked agreement test against
-  the asm library's AAPCS64 layout rules and GCC probe tables. It is
-  replaced by the shared one when that lands.
+  milestone 17 and a repin), and waits for it: PLAN.md allows no local
+  stand-in for it.
 - **S6. The AArch64 statements**, all four (section 1), in the form Kim
   chooses *(pending Q1)*.
 
@@ -1455,8 +1484,13 @@ larger domain.
   apart. The pinned frontend's AArch64 interpreter also fuses the
   multiply-adds (`divDoubleM`, whose regression vector already tells
   the two results apart), so a non-fused rule also needs an interpreter
-  hook or configuration for its permitted set. The section 6 verdict
-  follows the rule F2 selects, justified by C17 5.2.4.2.2p6, 6.5p8,
+  hook or configuration for its permitted set. The harness today also
+  requires GCC's observation to be in the interpreter's set, so under a
+  non-fused rule a quotient on which the fused and non-fused results
+  differ (the frontend pin's one-bit vector) would be
+  `interp-disagree` for a correct compiler: those cases get an explicit
+  interpreter-only verdict, tested with a permitted compiler result and
+  an incorrect one. The section 6 verdict follows the rule F2 selects, justified by C17 5.2.4.2.2p6, 6.5p8,
   6.5.5 and the floating-point profile.
 - **F3. AAPCS64 varargs**: section 2.1's rules, a variadic definition
   called in both directions, and the `va_list` case of `AbiMatch`.
@@ -1484,6 +1518,9 @@ larger domain.
   source. `__builtin_alloca`'s storage survives an inner block's exit
   until the function returns (docs/C-SEMANTICS.md), so restoring the
   stack at that block's exit would let a later allocation overwrite it.
+  The mixed case of docs/PROFILE.md's lifetime rule carries over: an
+  `alloca` after a VLA's stack mark, the VLA's scope left, another
+  allocation, then a read of the first `alloca` object.
   The existing block-exit and return controls carry over, with the
   matrix row, proofs and gates.
 - Direct ELF output (asm 22).
@@ -1501,7 +1538,7 @@ larger domain.
   keeps C17 6.5.6p8's one-past case; R4's work on those files follows
   S1.
 - S3 follows R2 and S1. Then S4, S5a and S5b follow in that order, and S5b
-  also needs the classifier, upstream or local. S6 follows S2, S5b and Q1, and checks
+  also needs the shared classifier (asm 17). S6 follows S2, S5b and Q1, and checks
   that a concrete accepted AArch64 unit satisfies each source-premise
   variant of its statements; B6 also uses the hosted non-PIE hello
   image to exhibit the checked link and loader premises.
@@ -1543,8 +1580,10 @@ other than the recommended one.
     audited configuration) is staged: S6 adds the statement declarations
     and their equivalence checks; B5b wires the dispatch and its
     wrong-dispatch control; B6 gates the theorem-to-driver binding when
-    it registers the proved statements. This holds under every option. The existing theorem-to-compiler check
-    (`scripts/CheckStatementType.lean`) stays, extended as below.
+    it registers the proved statements. This staging of the
+    theorem-to-driver check applies under every option; the frozen-copy
+    equivalence checks apply only to the statements (a) or (c)
+    generalises.
   - (b) A second trusted file, `CorrectnessAArch64.lean`, with parallel
     statements for all four theorems. The x86-64 text is untouched.
   - (c) (a) for `RefinesAt` and `SafeAt` now. `NoStuckStatement` and
@@ -1662,11 +1701,11 @@ other than the recommended one.
   need new reasoning for an unsigned plain `char`. The mechanical part is a `variable (T) (hT :
   Target.Supported T)` plus restatements.
 - **Upstream timing.** B4 waits for asm milestone 17, and phase F waits
-  for Kraken's FP model. Phases R and S (apart from S5b's shared
-  classifier) and B1–B3 do not wait.
+  for Kraken's FP model. Phases R and S (apart from S5b and S6,
+  which wait for the shared classifier) and B1–B3 do not wait.
 - **Veneers.** Whether a link needs a range veneer depends on where the
   ends of its `CALL26` and `JUMP26` branches are placed. A large program
-  whose branches stay local needs none, and a small unit calling a far
+  whose every relevant first hop is in range needs none, and a small unit calling a far
   symbol, or with a far `b` between two executable sections, may need
   one. The
   Cortex-A53 erratum workaround can add one to a program with a
