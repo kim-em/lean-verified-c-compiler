@@ -920,9 +920,10 @@ def checkDiscarded (e : Expr) : Result :=
 /-- The element size of a pointer subtraction is below `2 ^ 63`: the
 condition selection's correctness asks of every `ptrDiff` instruction
 (`Select.scaleOkB`, a scale that is positive and below `2 ^ 63`). The frontend's `WellTyped` gives only a positive size, and
-`Bounds` bounds objects, not pointee types; no array object of a larger
-element type fits on the target, so such a subtraction is undefined in
-C17 (6.5.6p9), and the frontend's declarators already refuse such types.
+`Bounds` bounds objects, not pointee types. No object of a larger
+element type fits in the x86-64 Linux address space, and the frontend's
+declarators already refuse such types (C17 6.5.6p9 itself bounds only
+the result, not the element size).
 The bound is a stated intake fact all the same (`Typed.node'`). -/
 def ptrDiffScaleOk (sz : Nat) : Bool := decide (sz < 2 ^ 63)
 

@@ -1013,8 +1013,9 @@ modification (`const_local_init_ok`).
   find a common storage block, at the model's block granularity: like
   two block pointers, they do not check C17's typed same-object or
   same-array condition (6.5.8p4–5), a deliberate *more defined than C17*
-  choice ([Structures and unions](#c17-14)), never less defined, which the
-  flat-address lowering implements. For a
+  choice ([Structures and unions](#c17-14)), never less defined for the
+  objects the model lays out (the host's `argv` strings are restriction
+  13), which the flat-address lowering implements. For a
   difference, the byte delta must be a multiple of the element size and
   the quotient representable in `ptrdiff_t`, the element size positive
   (6.5.6p9), else undefined.
@@ -1026,8 +1027,10 @@ modification (`const_local_init_ok`).
   `2 ^ 63` or more (`slice.expr`, `Slice.ptrDiffScaleOk`: selection's
   correctness asks a scale below `2 ^ 63` of every `ptrDiff`,
   `Select.scaleOkB`; no array
-  object of such an element type fits on the target, so the subtraction
-  is undefined in C17, and the frontend's declarators refuse such types;
+  object of such an element type fits in the x86-64 Linux address space,
+  and the frontend's declarators refuse such types; C17 itself puts no
+  bound on the element size, 6.5.6p9 asking only that the result be
+  representable;
   `ptr_diff_intake` in tests/lean/IntakeTests.lean), and a variably modified pointee behind
   a pointer (`slice.vla`, *Intake refusals for VLAs*). Against C17
   6.5.6p9, each guard of `Red.ptrDiff` is as defined as C17 or more:
@@ -1046,25 +1049,37 @@ modification (`const_local_init_ok`).
     storage no announcement describes: restrictions 7 and 8), the
     *Restrictions on the environment* entry of *Not yet kept out*,
     which pointer arithmetic and relational comparison reach;
-  - unsequenced stores to two coinciding members of one union, which
-    `NoConflict` counts as a conflict (`Touch.Same`) where C17 6.5p2
-    sees two objects (*Union members of the same size at the same
-    offset*), which every binary operator reaches. Through pointers the
-    environment hands over this is the entry *Pointers the environment
-    hands over*. Within the units it is a member reached through a
-    converted pointer, whose member-aware accesses are #455 (Codex
-    round 2 of PR #706: `void *base = &u; int *p = base; unsigned *q =
-    base; ((*p = 1), a + 1) - ((*q = 2U), a)`);
+  - unsequenced stores to two members of one union, which `NoConflict`
+    counts as a conflict (`Touch.Same`) where C17 6.5p2 sees two
+    objects, reached by every operator whose operands are unsequenced
+    (6.5p3; not `&&`, `||`, `,` or `?:`, which sequence theirs). Both
+    arms of `Touch.Same` apply: members of the same size at the same
+    offset (*Union members of the same size at the same offset*), and a
+    selector-free character store overlapping a wider member's bytes
+    (*A byte member reached through a pointer*: `long f(unsigned *p,
+    unsigned char *q) { return ((*p = 1), a + 1) - ((*q = 2), a); }`
+    with `&u.i` and `&u.c`, Codex round 3 of PR #706). Through pointers
+    the environment hands over this is the entry *Pointers the
+    environment hands over*. Within the units it is a member reached
+    through a converted pointer, whose member-aware accesses are #455
+    (Codex rounds 2 and 3 of PR #706: with `union { long l; long long
+    ll; } u`, `void *base = &u; long *p = base; long long *q = base;
+    ((*p = 1), a + 1) - ((*q = 2), a)`, distinct types of one size; an
+    `int` and an `unsigned` member are one scalar object under the
+    agreed reading in *Byte, member and union views through converted
+    pointers*);
   - two argument strings of `main` in one host array: `ArgStrs` gives
     each its own block, so `argv[2] - argv[1]` is undefined where such
     a host makes it defined (restriction 13, whose guarantee excludes
     those hosts). So one block is more defined than one array object
     only for the objects the model itself lays out;
-  - an operand that is an indeterminate pointer value, such as a
-    pointer object whose bytes were partly copied from a valid address
-    by `__builtin_memcpy`: `Decode.ptrIndet` gives `mixed`, which no
+  - an operand that is an indeterminate pointer value, such as an
+    uninitialised pointer object whose address is taken, some of whose
+    bytes `__builtin_memcpy` copies from a valid address while the rest
+    stay indeterminate: `Decode.ptrIndet` gives `mixed`, which no
     `Red.ptrDiff` operand matches, where C17 gives an unspecified value
-    for a representation that is not a trap (*Using an indeterminate
+    for a representation that is not a trap (6.2.6.1p5, 6.3.2.1p2),
+    which must then still satisfy 6.5.6p9 (*Using an indeterminate
     value*, an operand limitation of every pointer operator).
 
   No other entry is added. The node's own refusals above sit beside the
@@ -1074,7 +1089,8 @@ modification (`const_local_init_ok`).
   Tests: tests/intake/accept/ptrdiff.c (element sizes 1 to 12, signs,
   one past the end, an array member, a `const` pointee, initialisers),
   tests/intake/reject/ptrdiff-range-read-{left,right}.c (an operand that
-  reads an object, under a range designator), and
+  reads an object, under a range designator), tests/intake/reject/ptrdiff-init-hoisted.c
+  (a later self-naming initialiser, #710), and
   VerifiedCC/IR/Lc/LowerTests.lean (one `ptrDiff`, scaled).
 * **Truth values** (`truth`): a pointer is true unless null (6.3.2.3p3,
   6.8.4.1p2); a pointer to a dead object has no truth value (6.2.4p2).
@@ -12367,9 +12383,12 @@ the first, from the environment, has no such refusal.
   *Not less defined than TS 6010's user disambiguation, at the model's
   block granularity,* since #440 PR 2 (C17 6.3.2.3p5–6 leaves the
   integer-to-pointer mapping implementation-defined). Subtraction of two pointers, the restriction's other operation, is
-  in the intake since #706 and takes the same `Mem.SameObj` rules over
-  `Mem.norm`, so two such loads subtract as they compare (6.5.6p9;
-  *Subtraction in the intake*).
+  in the intake since #706 and shares comparison's `Mem.norm` and
+  `Mem.SameObj` block resolution, so two such loads resolve to a block
+  as they do for a comparison; subtraction's own guards (whole
+  elements, `ptrdiff_t` range) then apply, and C17's domain for it is
+  one array object, narrower than comparison's (6.5.6p9; *Subtraction
+  in the intake*).
 * *A copy past a subobject through a pointer read from an object or
   returned by a call*: `unsigned long *t = &s.tag; __builtin_memcpy(t,
   words, sizeof s)` (or `tagp()` returning `&s.tag`) with `struct S {
@@ -12414,9 +12433,10 @@ the first, from the environment, has no such refusal.
   as both must still point to the same object (a scalar counting as a
   one-element array, so `&x` and `&x + 1` included), into, or one
   past, one array object, or to members of one structure, later-declared members comparing greater,
-  or of one union, comparing equal; a subtraction of them, under
-  6.5.6p3's complete object types and 6.5.6p9's
-  same-array requirement, is defined the same way, and since #706 the
+  or of one union, comparing equal; a subtraction of them, whose C17
+  domain is narrower (6.5.6p3's complete object types and 6.5.6p9's one
+  array object, so not two members of one structure or union), shares
+  the model's block resolution, and since #706 the
   intake admits it: the node's own checks refuse `void *` operands,
   element sizes of `2 ^ 63` or more and variably modified pointees, and
   the intake's operand, initialiser and full-expression checks still

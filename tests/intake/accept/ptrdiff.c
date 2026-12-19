@@ -1,7 +1,7 @@
 /* In the slice since the ptr-diff PR (original work, Apache-2.0): pointer
    subtraction (C17 6.5.6p9), of type ptrdiff_t: two pointers into, or
-   one past, the same array object, giving the difference of their
-   subscripts. Element sizes 1, 2, 4, 8 and 12 (a structure); positive,
+   one past, the same array object (a scalar counting as one element),
+   giving the difference of their subscripts. Element sizes 1, 2, 4, 8 and 12 (a structure); positive,
    negative and zero differences; one past the end minus the start; two
    pointers into an array member of a structure; a const pointee against
    an unqualified one; the result converted to int, compared, used in a
@@ -48,14 +48,18 @@ int main(void) {
   line(&ss[5] - ss);
   line(ss - &ss[5]);
   line(&is[4] - &is[1]);
+  line(&is[1] - &is[4]);
   line(&ls[3] - &ls[0]);
   line(&ls[0] - &ls[3]);
   line(&ts[2] - &ts[0]);
   line(&ts[0] - &ts[2]);
-  /* Zero, and one past the end minus the start. */
+  /* Zero, one past the end minus the start, one past the end minus
+     itself, and a scalar as a one-element array (6.5.6p7). */
   line(&is[3] - &is[3]);
   line((is + 5) - is);
   line((ts + 3) - ts);
+  line((is + 5) - (is + 5));
+  line((&h.tail + 1) - &h.tail);
   /* An array member of a structure. */
   line(&h.vals[4] - &h.vals[0]);
   line(h.vals - (h.vals + 5));
