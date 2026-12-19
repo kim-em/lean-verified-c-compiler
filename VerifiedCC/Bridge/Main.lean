@@ -37,9 +37,11 @@ calls in at an address, which the layout gives one function
 matched: the flat machine returns any bits there, as the source's
 `.void`.)
 
-`Correct`'s own premise `FreshAllocs'` holds of linearised units
-(`Linearise.freshAllocs`, `Proof/Linearise/Fresh.lean`); it is discharged
-where the passes are composed.
+`Correct`'s own premise `FreshAllocs'` is discharged where the passes
+are composed, for the units after the passes (`middles`), from the slot
+discipline: `freshAllocs_of_slotDisc` (`Proof/Opt/Slots.lean`) from
+`Pre.slots` (`Main/Compose.lean`). (`Linearise.freshAllocs`,
+`Proof/Linearise/Fresh.lean`, is the earlier route, for linearised units.)
 
 Owner: lane C.
 -/

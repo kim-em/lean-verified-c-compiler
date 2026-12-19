@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Slots
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.IR.Cfg.Lts
 import VerifiedCC.IR.Cfg.Check
@@ -17,9 +18,10 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 (`run_refines`).
 
 * `Pre`: what every pass may assume of each unit and must keep: `Cfg.Ok`,
-  the blocks' parameters without duplicates, and `ProgCommon`, the
-  target-independent part of `Bridge.ProgOk`. (The slot discipline,
-  section 2.2, joins it in PR 1b-ii.)
+  the blocks' parameters without duplicates, `ProgCommon`, the
+  target-independent part of `Bridge.ProgOk`, and the slot discipline
+  (`SlotDisc`, section 2.2, `Compile/Opt/Slots.lean`), which gives
+  `Bridge.FreshAllocs'` (`Proof/Opt/Slots.lean`).
 * `Header`: a function's name, signature, slots and parameters (F7),
   which a pass keeps.
 * `Refs` and `Foreign`: the references a unit's blocks make, which a pass
@@ -39,7 +41,7 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 * `Pass.Correct`: the contract. `schedule_correct`: every pass of the
   schedule meets it. `run_refines`: the schedule, each unit at its own
   level, refines its input: `Sem.Refines` unconditionally (the conjunct
-  `Main/Compose.lean` consumes from PR 1b-ii), and `Opt.Refines ModelOnly` under
+  `Main/Compose.lean` consumes), and `Opt.Refines ModelOnly` under
   `NoModelOnly` of the input.
 -/
 
@@ -71,6 +73,9 @@ structure Pre (g : Cfg.Unit) : Prop where
   ok : Cfg.Ok g
   nodup : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup
   prog : ProgCommon g
+  /-- The slot discipline (section 2.2): no `alloc` finds one of its
+  slots live (`freshAllocs_of_slotDisc`). -/
+  slots : SlotDisc g
 
 /-! ## References -/
 
@@ -210,9 +215,9 @@ theorem funcHead_eq {f f' : Func} (h : Header f = Header f') : funcHead f = func
   obtain ⟨rfl, rfl, rfl, rfl⟩ := h
   rfl
 
-/-- **The startup facts** a pass may use, which `Main/Compose.lean` is
-to derive from `C.InitMem` when it links the chain over `run_refines`
-(PR 1b-ii): each symbol's block has an entry in the block
+/-- **The startup facts** a pass may use, which `Main/Compose.lean`
+derives from the bridge's initial relation and `C.InitMem` when it links
+the chain over `run_refines` (`Main.start_of_initRel`): each symbol's block has an entry in the block
 table, below `m₀.next` (an entry, not a live block: `Mem.free` keeps it), no block exists at or above it (so no `alloc` reuses a
 symbol's block), and a function block's kind names its unit and
 function, or no unit for a foreign function (`Bridge.FunKindOK`). They
