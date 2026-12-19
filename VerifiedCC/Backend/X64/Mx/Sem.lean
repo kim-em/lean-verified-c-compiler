@@ -149,9 +149,9 @@ def Act.reserved (a : Act) (x : Nat) : Bool :=
 /-- A suspended activation. -/
 inductive Frame where
   /-- At an internal call: the result goes to `ret`, then `rest` and `term`. -/
-  | internal (a : Act) (ret : Option (Bits × Option VReg)) (rest : List Instr) (term : Term)
+  | internal (a : Act) (ret : Option (Bits × Bool × Option VReg)) (rest : List Instr) (term : Term)
   /-- At an external call. -/
-  | pending (a : Act) (ret : Option (Bits × Option VReg)) (rest : List Instr) (term : Term)
+  | pending (a : Act) (ret : Option (Bits × Bool × Option VReg)) (rest : List Instr) (term : Term)
 
 /-- The reserved bytes of the suspended activations: each frame's own
 bytes, and a pending external call's alignment pad
@@ -292,58 +292,76 @@ shifts, modulo 32 otherwise (Intel SDM, SAL/SAR/SHL/SHR). -/
 def shiftMask (w : Bits) (c : BitVec 64) : Nat :=
   (c.setWidth 8).toNat % (if w = .b64 then 64 else 32)
 
-/-- The arguments of a call as ABI values. -/
-def abiArgs (ρ : Regs) (args : List Arg) : List C.AbiVal :=
-  args.map fun x => .mk x.w.n (low x.w (ρ x.reg))
+/-- The ABI value of `w` bits `x` of class SSE (`flt`, a floating value)
+or INTEGER. -/
+def abiOf (flt : Bool) (w : Bits) (x : BitVec w.n) : C.AbiVal := if flt then .sse w.n x else .mk w.n x
 
-/-- ABI values fit parameters: same number, same widths. -/
-def argsFit : List (Bits × VReg) → List C.AbiVal → Bool
-  | [], [] => true
-  | (w, _) :: ps, .mk n _ :: vs => n == w.n && argsFit ps vs
-  | _, _ => false
+/-- The arguments of a call as ABI values, each of its class. -/
+def abiArgs (ρ : Regs) (args : List Arg) : List C.AbiVal :=
+  args.map fun x => abiOf x.flt x.w (low x.w (ρ x.reg))
+
+/-- ABI values fit parameters of classes `fl` (`Func.pflt`): same number,
+same widths, same classes. -/
+def argsFit : List (Bits × VReg) → List Bool → List C.AbiVal → Bool
+  | [], [], [] => true
+  | (w, _) :: ps, false :: fl, .mk n _ :: vs => n == w.n && argsFit ps fl vs
+  | (w, _) :: ps, true :: fl, .sse n _ :: vs => n == w.n && argsFit ps fl vs
+  | _, _, _ => false
 
 /-- Registers holding ABI values in their low bits (the bits above are
-any bits). -/
+any bits), of either class. -/
 def ArgsIn : List (Bits × VReg) → List C.AbiVal → Regs → Prop
   | [], [], _ => True
   | (w, r) :: ps, .mk n x :: vs, ρ => ∃ h : n = w.n, low w (ρ r) = h ▸ x ∧ ArgsIn ps vs ρ
+  | (w, r) :: ps, .sse n x :: vs, ρ => ∃ h : n = w.n, low w (ρ r) = h ▸ x ∧ ArgsIn ps vs ρ
   | _, _, _ => False
 
-/-- A result in register `r` at width `w`, when `v` is a value of that
-width; otherwise (no value, or another width: an internal callee that
-returns nothing or a narrower value) any value. -/
-def ResultIn (ρ ρ' : Regs) : Option (Bits × Option VReg) → Option C.AbiVal → Prop
-  | some (w, some r), v => ∃ y, ρ' = ρ.set r y ∧ ∀ x : BitVec w.n, v = some (.mk w.n x) → low w y = x
+/-- A result in register `r` at width `w` and class `fl`, when `v` is a
+value of that width and class (`abiOf`); otherwise (no value, or
+another shape: an internal callee that returns nothing or a narrower
+value) any value. -/
+def ResultIn (ρ ρ' : Regs) : Option (Bits × Bool × Option VReg) → Option C.AbiVal → Prop
+  | some (w, fl, some r), v => ∃ y, ρ' = ρ.set r y ∧ ∀ x : BitVec w.n, v = some (abiOf fl w x) → low w y = x
   | _, _ => ρ' = ρ
 
 /-- **The shape rule for a return** (as `Cfg.RetFits`): the result of an
-external call has the call's result width (`none` for `void`), whether
-or not it is used. Any other response is no response at all, neither a
-step nor a violation (`EnvWrong`); Mx has no SSE or aggregate values. -/
-def resultFits : Option (Bits × Option VReg) → Option C.AbiVal → Bool
+external call has the call's result width and class (`none` for
+`void`), whether or not it is used. Any other response is no response
+at all, neither a step nor a violation (`EnvWrong`); Mx has no
+aggregate values. -/
+def resultFits : Option (Bits × Bool × Option VReg) → Option C.AbiVal → Bool
   | none, none => true
-  | some (w, _), some (.mk n _) => n == w.n
+  | some (w, false, _), some (.mk n _) => n == w.n
+  | some (w, true, _), some (.sse n _) => n == w.n
   | _, _ => false
 
+/-- The shape of a value of width `w` and class `fl` (`true`: SSE). -/
+def shapeOf (fl : Bool) (w : Bits) : C.AbiShape := if fl then .sse w.n else .int w.n
+
 /-- **The shape rule for a call in's arguments** (as `Cfg.ArgsFit`): one
-INTEGER value per parameter, of its width. -/
-def ArgsShape (ps : List (Bits × VReg)) (args : List C.AbiVal) : Prop :=
-  ps.map (fun p => C.AbiShape.int p.1.n) = args.map C.AbiVal.shape
+value per parameter, of its width and class (`fl`, `Func.pflt`). The
+class list has one entry per parameter for a function of `Func.Ok` (both
+come from its signature); for lists of other lengths `zipWith` keeps the
+shorter. -/
+def ArgsShape (ps : List (Bits × VReg)) (fl : List Bool) (args : List C.AbiVal) : Prop :=
+  List.zipWith (fun p f => shapeOf f p.1) ps fl = args.map C.AbiVal.shape
 
 /-- Arguments that fit (`argsFit`) have the parameters' shapes. -/
-theorem argsShape_of_argsFit : ∀ {ps : List (Bits × VReg)} {args : List C.AbiVal},
-    argsFit ps args = true → ArgsShape ps args
-  | [], [], _ => rfl
-  | (w, _) :: ps, v :: vs, h => by
-    cases v with
-    | mk n x =>
-      simp only [argsFit, Bool.and_eq_true, beq_iff_eq] at h
-      obtain ⟨rfl, h⟩ := h
-      have := argsShape_of_argsFit h
-      simp only [ArgsShape, List.map_cons, List.cons.injEq] at this ⊢
-      exact ⟨rfl, this⟩
-    | _ => simp [argsFit] at h
-  | [], _ :: _, h | _ :: _, [], h => by simp [argsFit] at h
+theorem argsShape_of_argsFit : ∀ {ps : List (Bits × VReg)} {fl : List Bool} {args : List C.AbiVal},
+    argsFit ps fl args = true → ArgsShape ps fl args
+  | [], [], [], _ => rfl
+  | (w, _) :: ps, f :: fl, v :: vs, h => by
+    have key : ∀ (b : Bool), f = b → shapeOf f w = v.shape ∧ argsFit ps fl vs = true := by
+      intro b hb
+      subst hb
+      cases f <;> cases v <;> simp only [argsFit, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h <;>
+        first | exact absurd h id | (obtain ⟨rfl, h⟩ := h; exact ⟨rfl, h⟩)
+    obtain ⟨h1, h2⟩ := key f rfl
+    have := argsShape_of_argsFit h2
+    simp only [ArgsShape, List.zipWith_cons_cons, List.map_cons, List.cons.injEq] at this ⊢
+    exact ⟨h1, this⟩
+  | [], [], _ :: _, h | [], _ :: _, _, h | _ :: _, [], _, h | _ :: _, _ :: _, [], h => by
+    simp [argsFit] at h
 
 /-- The stack pointers the environment may call in with: 16-byte
 aligned, above the guard with room for a return address, and where the
@@ -528,16 +546,18 @@ def findDirect (u : Nat) (f : SymRef) : Option (Nat × Func) := findDef P (Cfg.s
 
 /-- An external call of `name` with arguments `args` and result `ret`
 fits every declaration of `name` with external linkage in the units: the
-arguments have the widths of its parameters (for a variadic declaration,
-they start with them: `Lc.DeclSigOK`), and a result taken has the
-width of its result (`Lc.ExtSigOK` of the call's signature, after
-selection; a call whose result is discarded may call a non-`void`
-function). -/
-def declFits (name : String) (args : List Arg) (ret : Option (Bits × Option VReg)) : Bool :=
+arguments have the widths and classes of its parameters (for a variadic
+declaration, they start with them: `Lc.DeclSigOK`), and the call's
+result has the width and class of its result (`Lc.ExtSigOK` of the
+call's signature, after selection). A call's result records the
+signature's result type whether its value is taken or discarded: a
+discarded `double` result is `some (.b64, true, none)`, and `ret = none`
+is a `void` result, which fits only a `void` declaration. -/
+def declFits (name : String) (args : List Arg) (ret : Option (Bits × Bool × Option VReg)) : Bool :=
   P.all fun u => u.decls.all fun d => d.name != { name, internal := false } ||
-    ((if d.variadic then (d.sig.params.map (fun t => (width t).n)).isPrefixOf (args.map (·.w.n))
-      else d.sig.params.map (fun t => (width t).n) == args.map (·.w.n)) &&
-      d.sig.ret.map (fun t => (width t).n) == ret.map (·.1.n))
+    ((if d.variadic then (d.sig.params.map (fun t => ((width t).n, t.isFlt))).isPrefixOf (args.map fun a => (a.w.n, a.flt))
+      else d.sig.params.map (fun t => ((width t).n, t.isFlt)) == args.map fun a => (a.w.n, a.flt)) &&
+      d.sig.ret.map (fun t => ((width t).n, t.isFlt)) == ret.map fun r => (r.1.n, r.2.1))
 
 /-- The function symbol at address `x`, for an indirect call. -/
 def symAt (x : Nat) : Option C.Sym :=
@@ -574,7 +594,7 @@ units define no function, any arguments; at a function, its parameters'
 shapes. -/
 def CallInShape (fa : Nat) (args : List C.AbiVal) : Prop :=
   findByAddr P FL fa = none ∨
-    ∃ u fn, findByAddr P FL fa = some (u, fn) ∧ ArgsShape fn.params args
+    ∃ u fn, findByAddr P FL fa = some (u, fn) ∧ ArgsShape fn.params fn.pflt args
 
 /-- The environment broke its contract with event `ev`, at a wait state
 with call stack `stk`, memory `m` and stack pointer `sp`: a return to a
@@ -589,7 +609,7 @@ def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → P
   | .callIn fa args ops => CallInShape P FL fa args ∧ (
       EnvRespBad P FL O stk sp m h ops ∨ (∃ m', EnvResp P FL O stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨
         ∃ u fn m', findByAddr P FL fa = some (u, fn) ∧ EnvResp P FL O stk sp m h ops m' ∧
-          argsFit fn.params args = false)
+          argsFit fn.params fn.pflt args = false)
   | .exit _ ops | .abort ops => EnvRespBad P FL O stk sp m h ops
   | .envStep ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ EnvRespBad P FL O stk sp m h ops
   | _ => False
@@ -606,18 +626,18 @@ inductive Step : State → Option C.Event → State → Prop
   other registers anything. -/
   | callInt {a f args ret is t stk m u fn fr b ρ} :
       findDirect P a.unit f = some (u, fn) → FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
+      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
       fn.block fn.entry = some b → ArgsIn fn.params (abiArgs a.regs args) ρ →
       Step (.run a (.call f args ret :: is) t stk m) none
         (.run (enter u fn fr (frameBase a.sp) 0 ρ a.heap) b.body b.term (.internal a ret is t :: stk) m)
   /-- The callee's frame would reach the guard: its probe faults. -/
   | callFault {a f args ret is t stk m u fn fr} :
       findDirect P a.unit f = some (u, fn) → FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
+      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
       Step (.run a (.call f args ret :: is) t stk m) none .fault
   /-- A call with arguments of other widths than the callee's parameters. -/
   | callBad {a f args ret is t stk m u fn} :
-      findDirect P a.unit f = some (u, fn) → argsFit fn.params (abiArgs a.regs args) = false →
+      findDirect P a.unit f = some (u, fn) → argsFit fn.params fn.pflt (abiArgs a.regs args) = false →
       Step (.run a (.call f args ret :: is) t stk m) none .wrong
   /-- A call to a function no unit defines: an external call. -/
   | callExt {a f args ret is t stk m} : f.internal = false → findDirect P a.unit f = none →
@@ -627,18 +647,18 @@ inductive Step : State → Option C.Event → State → Prop
   | callIndInt {a g args ret is t stk m sym u fn fr b ρ} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
       FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
+      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
       fn.block fn.entry = some b → ArgsIn fn.params (abiArgs a.regs args) ρ →
       Step (.run a (.callInd g args ret :: is) t stk m) none
         (.run (enter u fn fr (frameBase a.sp) 0 ρ a.heap) b.body b.term (.internal a ret is t :: stk) m)
   | callIndFault {a g args ret is t stk m sym u fn fr} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
       FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
+      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
       Step (.run a (.callInd g args ret :: is) t stk m) none .fault
   | callIndBad {a g args ret is t stk m sym u fn} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
-      argsFit fn.params (abiArgs a.regs args) = false →
+      argsFit fn.params fn.pflt (abiArgs a.regs args) = false →
       Step (.run a (.callInd g args ret :: is) t stk m) none .wrong
   /-- An indirect call to an external function: a function symbol with
   external linkage that no unit defines. -/
@@ -669,14 +689,14 @@ inductive Step : State → Option C.Event → State → Prop
   /-- Return into the caller of the units; the frame holds anything
   afterwards. -/
   | retInt {a v stk m c ret is t m' ρ} : FrameMem a.sp a.base m m' →
-      ResultIn c.regs ρ ret (v.map fun (w, r) => .mk w.n (low w (a.regs r))) →
+      ResultIn c.regs ρ ret (v.map fun (w, r) => abiOf a.fn.rflt w (low w (a.regs r))) →
       Step (.run a [] (.ret v) (.internal c ret is t :: stk) m) none
         (.run { c with regs := ρ, heap := a.heap } is t stk m')
   /-- Return to the environment, with the value of the register, if
   any, ... -/
   | retOut {a v stk m m' s} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
       (v = none → a.fn.sig.ret = none) → FrameMem a.sp a.base m m' → SnapAt O stk a.outSP a.heap m' s →
-      Step (.run a [] (.ret v) stk m) (some (.retOut (v.map fun (w, r) => .mk w.n (low w (a.regs r))) s))
+      Step (.run a [] (.ret v) stk m) (some (.retOut (v.map fun (w, r) => abiOf a.fn.rflt w (low w (a.regs r))) s))
         (.wait stk m' a.outSP a.heap)
   /-- ... or, for a `ret none` of a non-`void` function (it reached the
   end of its body, or ran `return;`), with bits of the function's type
@@ -686,7 +706,7 @@ inductive Step : State → Option C.Event → State → Prop
   destination register likewise receives any bits. -/
   | retOutMissing {a t y stk m m' s} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
       a.fn.sig.ret = some t → FrameMem a.sp a.base m m' → SnapAt O stk a.outSP a.heap m' s →
-      Step (.run a [] (.ret none) stk m) (some (.retOut (some (.mk (width t).n y)) s)) (.wait stk m' a.outSP a.heap)
+      Step (.run a [] (.ret none) stk m) (some (.retOut (some (abiOf t.isFlt (width t) y)) s)) (.wait stk m' a.outSP a.heap)
   /-- A trap (`Cfg.FStep.trap`). -/
   | trap {a stk m} : Step (.run a [] .trap stk m) none .trapped
   -- The environment.
@@ -701,7 +721,7 @@ inductive Step : State → Option C.Event → State → Prop
   a return address, where `O` lets it call in (`EnvSP`). -/
   | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
       EnvResp P FL O stk sp m h ops m' →
-      findByAddr P FL f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
+      findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL O stk sp (heapAfter h ops) sp' → FL.stackLo + fr.size ≤ sp' →
       fn.block fn.entry = some b → ArgsIn fn.params args ρ →
       Step (.wait stk m sp h) (some (.callIn f args ops))
@@ -709,7 +729,7 @@ inductive Step : State → Option C.Event → State → Prop
   /-- A call in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h f args ops m' u fn fr sp'} :
       EnvResp P FL O stk sp m h ops m' →
-      findByAddr P FL f = some (u, fn) → argsFit fn.params args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
+      findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL O stk sp (heapAfter h ops) sp' → sp' < FL.stackLo + fr.size →
       Step (.wait stk m sp h) (some (.callIn f args ops)) .fault
   /-- The environment terminates the process, after its operations. -/

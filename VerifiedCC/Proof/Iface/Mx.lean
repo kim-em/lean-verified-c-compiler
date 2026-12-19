@@ -270,7 +270,7 @@ theorem extDecl_of (hl : ps.mapM lower = .ok lcs) :
 theorem callDecl_of {ms : List Mx.Unit}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 place) = .ok objs) (hlen : os.length = ms.length) :
     ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
-      (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Option Mx.VReg)),
+      (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)),
       ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
       f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
       ∃ d ∈ un.decls, d.name = f ∧ (d.sig.params.map (fun t => (Mx.width t).n) <+: args.map (·.w.n)) ∧

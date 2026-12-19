@@ -21,10 +21,11 @@ namespace VerifiedCC.Backend.X64.Select
 
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 
-/-- Argument registers holding flat values, at their types' widths. -/
+/-- Argument registers holding flat values, at their types' widths and
+of their types' classes (INTEGER only: `funcFltFree`). -/
 def ArgsHold (ρ : Regs) : List Mx.Arg → List FVal → Prop
   | [], [] => True
-  | r :: rs, v :: vs => r.w = width v.1 ∧ v.1.isFlt = false ∧ low (width v.1) (ρ r.reg) = toW v.2 ∧
+  | r :: rs, v :: vs => r.w = width v.1 ∧ (r.flt = v.1.isFlt ∧ v.1.isFlt = false) ∧ low (width v.1) (ρ r.reg) = toW v.2 ∧
       ArgsHold ρ rs vs
   | _, _ => False
 
@@ -38,6 +39,15 @@ theorem ArgsHold.stable {ρ ρ' : Regs} {k k' : Nat} (hf : Frame k k' ρ ρ') :
       rw [this]; exact h2
   | [], _ :: _, _, h | _ :: _, [], _, h => h.elim
 
+/-- The widths and classes of argument registers holding flat values are
+their types'. -/
+theorem ArgsHold.classes {ρ : Regs} : ∀ {rs : List Mx.Arg} {vs : List FVal}, ArgsHold ρ rs vs →
+    rs.map (fun a => (a.w.n, a.flt)) = vs.map (fun v => ((width v.1).n, v.1.isFlt))
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, ⟨h1, ⟨hfl, _⟩, _, h3⟩ => by
+      simp only [List.map_cons, h1, hfl, ArgsHold.classes h3]
+  | [], _ :: _, h | _ :: _, [], h => h.elim
+
 theorem abi_eq {t : Sty} (hf : t.isFlt = false) (y : BitVec 64) (x : BitVec t.width)
     (h : low (width t) y = toW x) : (C.AbiVal.mk (width t).n (low (width t) y)) = Cfg.FVal.abi ⟨t, x⟩ := by
   cases t with
@@ -47,9 +57,9 @@ theorem abi_eq {t : Sty} (hf : t.isFlt = false) (y : BitVec 64) (x : BitVec t.wi
 theorem abiArgs_eq {ρ : Regs} : ∀ {rs : List Mx.Arg} {vs : List FVal}, ArgsHold ρ rs vs →
     abiArgs ρ rs = vs.map Cfg.FVal.abi
   | [], [], _ => rfl
-  | ⟨w, sg, reg⟩ :: rs, ⟨t, x⟩ :: vs, ⟨h1, h0, h2, h3⟩ => by
-      simp only at h1; subst h1
-      simp only [abiArgs, List.map_cons] at abiArgs_eq ⊢
+  | ⟨w, sg, reg, fl⟩ :: rs, ⟨t, x⟩ :: vs, ⟨h1, ⟨hfl, h0⟩, h2, h3⟩ => by
+      simp only at h1 hfl; subst h1 hfl
+      simp only [abiArgs, List.map_cons, abiOf, h0, Bool.false_eq_true, ↓reduceIte] at abiArgs_eq ⊢
       rw [abi_eq h0 _ _ h2]
       exact congrArg _ (abiArgs_eq h3)
   | [], _ :: _, h | _ :: _, [], h => h.elim
@@ -88,7 +98,7 @@ theorem selArgs_ok {fa : Cfg.FAct} :
       rw [hs] at he₂ hf₂ hk₂ hh₂ hr₂
       simp only at he₁ hval hf₁ hr₁ hk₁ he₂ hf₂ hk₂ hh₂ hr₂
       simp only [selArgs, ht, hs]
-      refine ⟨ρ₂, by rw [execs_append he₁]; exact he₂, hf₁.trans hf₂ hk₁ hk₂, by omega, ⟨rfl, hF.1.1, ?_, hh₂⟩, ?_⟩
+      refine ⟨ρ₂, by rw [execs_append he₁]; exact he₂, hf₁.trans hf₂ hk₁ hk₂, by omega, ⟨rfl, ⟨rfl, hF.1.1⟩, ?_, hh₂⟩, ?_⟩
       · have := hr₁.stable hf₂
         simp only [opVal] at this hval
         rw [this]; exact hval
