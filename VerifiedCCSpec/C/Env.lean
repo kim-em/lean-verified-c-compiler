@@ -102,7 +102,8 @@ inductive Event where
   call (the callee's `rsp + 8` at its entry: `Abi.inWitness`). The
   environment chooses them: the source's call-in steps admit any `lo`
   and `top` (`Step.callIn`), and the ABI relation fixes them to the
-  machine's (`Abi.AbiMatch`). No rule reads `lo` yet: it is recorded for
+  machine's (`Abi.AbiMatch`). Besides that relation, no rule reads `lo`
+  yet (no source step or ownership check): it is recorded for
   the caller-owned stack buffers of docs/design/CODE-MODELS.md, section
   10, *The caller's objects on the same stack* (#645 PR C2), where
   `[lo, top)` is the range the call's frames may use. Until then a

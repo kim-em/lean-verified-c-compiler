@@ -444,9 +444,10 @@ argument window (`argWindow`), but never beyond the top of the stack (a
 call whose return slot ends near the top, such as the exit processing
 after `main` returns, `exitCtl`, has a shorter window: the bytes at and
 above the top are not the stack's, and may be objects the units see); or
-the top of the stack. `bound`, the end of the free stack where the
-environment may place a call in's return slot, stays at the return
-slot's end. -/
+the top of the stack. `bound`, the end of the geometric stack window
+where the environment may place a call in's return slot (not checked
+against the live recorded allocations), stays at the return slot's
+end. -/
 def envBound (I : Image) : List Ctl â†’ Nat
   | .ext sv _ _ :: _ => min (sv.rsp.toNat + 8 + argWindow) I.base.top
   | _ => I.base.top
@@ -824,9 +825,9 @@ structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (sâ‚
 
 /-- **The loaded image's footprint**: the addresses the loaded linked
 program occupies, from the link and the loader alone. The stack with the
-16 bytes below it (`[stackLo - 16, top)`: the System V red zone of the
-environment's frame below the units' stack is not the environment's to
-allocate over while the units run on it), the `.text` hull (`Image.codeLo`,
+16 bytes below it (`[stackLo - 16, top)`: a modelled margin below the
+units' stack, which the environment may not allocate over while the
+units run on it), the `.text` hull (`Image.codeLo`,
 `codeHi`: our functions and the foreign functions our units call), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
 of every object of the symbol table (`objRanges`: a foreign object our

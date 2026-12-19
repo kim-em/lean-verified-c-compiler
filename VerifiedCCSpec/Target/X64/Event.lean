@@ -152,8 +152,12 @@ inductive X64Event where
   | extRet (d : MachineData) (ops : List EnvOp)
   /-- The environment transferred control to `pc` in our code, with
   machine data `d` (its operations `ops` done). `lo` is the bottom of
-  the stack (`X64.Image.stackLo`), and `top` the end of the stack the
-  environment may use: our pending frames, if any, lie above it. -/
+  the stack (`X64.Image.stackLo`), and `top` the geometric bound
+  `Open.bound` that the incoming return slot and stack arguments lie
+  below: the end of a pending call out's return slot, or the stack's
+  top. What the environment may change unlisted is another bound's
+  (`Open.envBound`, which adds a pending call out's argument window, and
+  `Open.FreeStack`). -/
   | callIn (pc : Nat) (d : MachineData) (lo top : Nat) (ops : List EnvOp)
   /-- Control reached the return address of the innermost call in, with
   machine data `d`. -/
