@@ -933,7 +933,8 @@ theorem lc_extRet_unchecked (m : Mem) (a : Act) :
       (.stmt .skip .stop a [] m) ∧
     Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
       (some (.extRet none [])) (.stmt .skip .stop a [] m) :=
-  ⟨.extRet .nil .void, .extRet .nil .void⟩
+  ⟨.extRet .nil .void (C.RetBreach.nil _),
+    .extRet .nil .void (by simp [C.RetBreach, C.activeCalls, C.ActiveCall.next])⟩
 
 /-! ### Pointer-to-integer conversion -/
 
