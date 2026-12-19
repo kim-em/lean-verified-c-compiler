@@ -1174,7 +1174,8 @@ structure CallState (E : ECtx) (h : Open.Heap) (a : Mx.Act) (stk : List Mx.Frame
   `rsp`, the outgoing argument area (`stackArgs`). -/
   stack : ∀ j x, ((intArgs args).drop Backend.X64.argRegs.length)[j]? = some x →
     SlotHolds d.dmem (a.sp + 8 * j) x.w (a.regs x.reg)
-  /-- `rax` is the number of SSE arguments: `alSet` runs last, so `%al`
+  /-- `rax` is the number of SSE arguments modulo 256 (the exact count
+  under `callArgsOk`, at most eight): `alSet` runs last, so `%al`
   is that number at the call instruction and at the linked call target,
   after the push (`hst.al_pushed`). -/
   al : d.regs.get64 .rax = BitVec.ofNat 64 ((sseArgs args).length % 256)
@@ -1643,7 +1644,8 @@ theorem seq_stackArgs_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx
 
 /-- **The SSE argument moves and `%al`**, from a state `d` the code
 before them reached (`he`): each SSE argument's vector register holds
-its value, `rax` the number of SSE arguments; `rax` the only
+its value, `rax` the number of SSE arguments modulo 256 (the exact
+count under `callArgsOk`); `rax` the only
 general-purpose register written, memory kept. -/
 theorem seq_sseAl {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
     {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) {args : List Mx.Arg}

@@ -1205,12 +1205,13 @@ before the call); the emitted code sets `%al` to 0 before every call
 (no vector registers, psABI 3.5.7).
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
-  arguments in all (`slice.call`: with integer and pointer arguments
-  only, six go in registers and the rest on the stack, in the 128-byte
-  outgoing argument area, which is the target's argument window,
-  ABI-MATCH.md 4, so at most 16 there; the count is a total, also with
-  the internal floats flag, under which a floating fixed parameter would
-  take a vector register instead), and a trailing argument whose type is not
+  INTEGER or more than eight SSE arguments (`slice.call`, counted per
+  class since floats S2b2b: six INTEGER ones go in registers and the
+  rest on the stack, in the 128-byte outgoing argument area, which is
+  the target's argument window, ABI-MATCH.md 4, so at most 16 there;
+  with the internal floats flag a floating named parameter takes a
+  vector register and counts against the eight SSE ones; with the
+  shipped flag off there is none), and a trailing argument whose type is not
   an integer or pointer type of the slice (`slice.type`; a `double`
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
@@ -1226,7 +1227,7 @@ before the call); the emitted code sets `%al` to 0 before every call
 * The declarations (`Lc.FuncDecl.variadic`) of variadic functions match
   a call whose parameters extend theirs and whose result is theirs
   (`Lc.DeclSigOK` by types; `Mx.declFits` and `Emit.callDeclared` by
-  widths), and the linked-image check gives a variadic
+  widths and register classes), and the linked-image check gives a variadic
   prototype the arity of its fixed parameters (`ImageCheck.protosOf`,
   `CUnit.foreignOf`).
 

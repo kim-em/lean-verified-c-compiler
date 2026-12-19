@@ -296,8 +296,9 @@ theorem call_kept_moves (c : SCtx) (f : SymRef) (args : List Mx.Arg) (v : Mx.VRe
     c.instr (.call f args (some (.b32, false, some v))) ≠ c.instr (.call f args none) := by
   simp [SCtx.instr, callSeq, callRet, Mx.Instr.retReg, zext]
 
-/-- Every call sets `%al` to the number of its SSE arguments (`alSet`;
-`xor eax, eax` when there are none) just before the `call` (psABI
+/-- Every call sets `rax` to the number of its SSE arguments modulo 256
+(`alSet`; `xor eax, eax` when there are none; the exact count for a call
+that passes `callArgsOk`, at most eight) just before the `call` (psABI
 §3.5.7; decision 50), direct or indirect, after the stack arguments'
 stores, the INTEGER argument moves, for an indirect call the target's
 load into `r10`, and the SSE argument moves, so setting `%al` cannot

@@ -510,6 +510,50 @@ def mixArgs : List Mx.Arg := (List.range 10).map fun i => ⟨if i = 6 ∨ i = 8 
 #guard ((sseArgs mixArgs).zip xmmRegs).map (fun (a, r) => (a.reg, r)) == [(v 6, .mm0), (v 8, .mm1)]
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) mixArgs none]) spillAll).toOption.isSome
 
+/-- A function of the mixed signature returning a `float`: it calls
+`v 0` with the mixed arguments, keeping a `float` result, then with no
+arguments, discarding a `double` result, and returns the kept one. -/
+def mixUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "f" },
+              sig := { params := mixFl.map (fun b => if b then .flt .f64 else .cint), ret := some (.flt .f32) },
+              slots := [], params := mixPs, entry := 0,
+              blocks := [(0, { params := [],
+                               body := [.callInd (v 0) mixArgs (some (.b32, true, some (v 10))),
+                                        .callInd (v 0) [] (some (.b64, true, none))],
+                               term := .ret (some (.b32, v 10)) })] }]
+
+/-- The printed lines of a unit's emitted code (empty if emission fails). -/
+def asmLines (u : Mx.Unit) : List String :=
+  match emit opts1 u spillAll with
+  | .ok o => o.asm.print.splitOn "\n"
+  | .error _ => []
+
+/-- `xs` occurs in `ys` as consecutive lines. -/
+def hasRun (xs ys : List String) : Bool :=
+  (List.range (ys.length + 1)).any fun i => (ys.drop i).take xs.length == xs
+
+/-! The emitted moves of `mixUnit` (frame of 216 bytes, so the entry
+`rsp + 8` is `224(%rsp)`): the prologue reads `%xmm0` and `%xmm1` into
+the two `double`s' homes and the two stack `int`s from the entry
+eightbytes 0 and 1, `224` and `232`; the call stores the stack `int`s
+at the outgoing eightbytes 0 and 8, moves the `double`s into `%xmm0`
+and `%xmm1`, sets `%al` to 2, and reads the kept `float` from `%xmm0`,
+zero-extended from 32 bits; the call discarding its result moves
+nothing out of `%xmm0` after it; the return moves the `float` into
+`%xmm0`. -/
+#guard hasRun ["\tmovq %xmm0, %rax", "\tmovq %rax, 160(%rsp)", "\tmovq %xmm1, %rax", "\tmovq %rax, 144(%rsp)",
+  "\tlea 224(%rsp), %rcx", "\tmovl (%rcx), %eax", "\tmovq %rax, 152(%rsp)",
+  "\tlea 232(%rsp), %rcx", "\tmovl (%rcx), %eax", "\tmovq %rax, 136(%rsp)"] (asmLines mixUnit)
+#guard hasRun ["\tmovq 152(%rsp), %rax", "\tmovq %rax, (%rsp)", "\tmovq 136(%rsp), %rax", "\tmovq %rax, 8(%rsp)"]
+  (asmLines mixUnit)
+#guard hasRun ["\tmovq 160(%rsp), %rax", "\tmovq %rax, %xmm0", "\tmovq 144(%rsp), %rax", "\tmovq %rax, %xmm1",
+  "\tmovq $2, %rax", "\tcall *%r10", "\tmovq %xmm0, %rax", "\tmovl %eax, %eax", "\tmovq %rax, 128(%rsp)"]
+  (asmLines mixUnit)
+#guard hasRun ["\txorl %eax, %eax", "\tcall *%r10", "\tmovq 128(%rsp), %rax", "\tmovq %rax, %xmm0"] (asmLines mixUnit)
+
 /-- 23 arguments to a call, direct or indirect, or a declaration of
 23 parameters fail emission's checks; 22 pass, as do six. -/
 theorem seven_args_unchecked :

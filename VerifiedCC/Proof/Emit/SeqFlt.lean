@@ -148,8 +148,9 @@ macro "fregs" : tactic => `(tactic|
     AvxWidth.bits, Width.bits, take64_zext128, take32_zext128, take64_replaceLow, take32_replaceLow, r64, r32,
     Reg64s.set, get_low', get64_set64_same, get64_set64, reduceCtorEq, ↓reduceIte, BitVec.setWidth_eq] at *)
 
-/-- After a sequence: `rax` is `v`, no other general register changed, and memory and
-the direction flag are kept (the vector registers and the status flags are any). -/
+/-- After a sequence: `rax` is `v`, no other general register changed, memory and
+the direction flag are kept, and the SSE argument bank `%xmm0`-`%xmm7` is kept
+(`hz`, `ZKeep`); the other vector registers and the status flags are any. -/
 theorem regEffect_rax {s : MachineData} {v : BitVec 64} {z : RegZmms} {st : StatusFlags}
     (hz : ∀ r ∈ xmmRegs, z.get512 r = s.zmms.get512 r := by zkeep) :
     RegEffect s { s with regs := s.regs.set64 .rax v, zmms := z, status := st } [.rax] :=

@@ -858,8 +858,8 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   /-- A direct call of an external function no unit defines has a
   declaration of the function in its unit, of the call's widths and
   register classes (`Mx.styKey`, `Mx.argKey`), or, for a variadic
-  declaration, whose parameters' start the call's, with the call's
-  result width and class (emission
+  declaration, whose parameters' keys (width and class) are a prefix of
+  the call's arguments' keys, with the call's result width and class (emission
   checks it, `callDeclared`; `Lower` emits a direct call with `sigOf?` of
   a type compatible with its declaration's, `Typed.calleeCompat`, or for a
   variadic declaration, of that type extended by the trailing arguments,

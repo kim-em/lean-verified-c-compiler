@@ -584,9 +584,10 @@ the model is placeable (`dirPlaceable`), every call passes at most
 `maxArgs` (22) INTEGER and `maxSse` (8) SSE arguments (`callArgsOk`;
 `Bounds` bounds every non-variadic call, `Slice.checkVaArgs` and
 `Typed.callArity` the variadic ones), every direct call of an external
-function the unit does not define has its declaration's widths, or, for
-a variadic declaration, starts with its parameters' widths and has its
-result's (`callDeclared`), every entry of `u.decls` has parameters that
+function the unit does not define has its declaration's widths and
+register classes, or, for a variadic declaration, starts with its
+parameters' widths and classes and has its result's width and class
+(`callDeclared`, by `Mx.argKey`, `Mx.styKey`, `Mx.retKey`), every entry of `u.decls` has parameters that
 fit (`regsFit`) (for a compiled unit, `Lower.unit` keeps the
 declarations the unit uses, and `Bounds.check` bounds each), and every
 defined object's alignment is a power of two (`globalAlignOk`). Each

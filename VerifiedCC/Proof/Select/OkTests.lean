@@ -125,6 +125,23 @@ theorem mx_flt_call_checks :
       unitChecks (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false ∧
       unitChecks (callUnit D L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = false := by decide
 
+/-- A unit defining `mxId L L` whose body calls the variadic `L g(D, ...)`
+with arguments `args` and an INTEGER result. -/
+def vaCallUnit (args : List Mx.Arg) : Mx.Unit :=
+  { target := "x86_64-linux", globals := [],
+    decls := [{ name := ⟨"g", false⟩, sig := { params := [D], ret := some L }, variadic := true }],
+    funcs := [{ mxId L L with
+      blocks := [(0, { params := [], body := [.call ⟨"g", false⟩ args (some (.b64, false, some ⟨0⟩))],
+                       term := .ret (some (.b64, ⟨0⟩)) })] }] }
+
+/-- A variadic declaration's named parameters are compared by width and
+class too (`callDeclared`'s prefix check): an SSE argument for the named
+`double` followed by an INTEGER tail passes, a same-width INTEGER
+argument in the named position is refused. -/
+theorem mx_flt_va_call_checks :
+    unitChecks (vaCallUnit [⟨.b64, false, ⟨0⟩, true⟩, ⟨.b64, false, ⟨0⟩, false⟩]) [] = true ∧
+      unitChecks (vaCallUnit [⟨.b64, false, ⟨0⟩, false⟩, ⟨.b64, false, ⟨0⟩, false⟩]) [] = false := by decide
+
 /-- An SSE argument or result of a width no SSE type has (16 bits) is
 refused by the call check itself (`callArgsOk`, `sseWidthOk`), whatever
 the declaration. -/

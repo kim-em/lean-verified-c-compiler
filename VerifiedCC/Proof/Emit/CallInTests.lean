@@ -104,6 +104,14 @@ theorem mixed_sse_payloads :
       (inArgs mixedPs mixedFl xmmEntry 0x100C)[7]? = some (.sse 64 0x0102030405060708) := by
   constructor <;> decide +kernel
 
+/-- Past the top (`0x100B`), the mixed signature's stack `int` (index
+14) is unread, of class INTEGER, while the SSE payloads stay. -/
+theorem mixed_past_top :
+    (inArgs mixedPs mixedFl xmmEntry 0x100B)[14]? = some (.unread false 64) ∧
+      (inArgs mixedPs mixedFl xmmEntry 0x100B)[0]? = some (.sse 32 0x11223344) ∧
+      (inArgs mixedPs mixedFl xmmEntry 0x100B)[7]? = some (.sse 64 0x0102030405060708) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
 /-! ### A nonzero payload
 
 `pay` maps the same seven bytes with the values 1 to 7, so the slot's

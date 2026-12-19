@@ -740,8 +740,10 @@ structure EntryIface (E : ECtx) : Prop where
   entryBlock : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → ∃ b, fn.block fn.entry = some b
   /-- A function's parameters are distinct registers (`Mx.Ok`). -/
   paramsNodup : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → (fn.params.map (·.2)).Nodup
-  /-- A function's parameters fit the argument registers, at most 22
-  INTEGER and eight SSE ones (the emitter's check, `regsFit_of`). -/
+  /-- A function's parameters fit the supported System V layout: at most
+  22 INTEGER ones, six in registers and up to 16 in stack eightbytes,
+  and eight SSE ones, in `%xmm0`-`%xmm7` (the emitter's check,
+  `regsFit_of`). -/
   regsFit : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
     regsFit fn.pflt = true
   /-- A function's parameters have the widths of its signature (`Mx.Ok`). -/

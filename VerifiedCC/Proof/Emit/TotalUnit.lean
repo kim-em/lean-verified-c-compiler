@@ -884,7 +884,9 @@ theorem regsFit_of_fltFree {l : List Sty} (h1 : l.length ≤ maxArgs) (h2 : l.al
   exact ⟨by simpa using h1, by simp⟩
 
 /-- **`unitChecks`: every function has at most `maxArgs` parameters**
-(`Bounds.maxParams`, the same 22). -/
+(`Bounds.maxParams`, the same 22), for the output of lowering with the
+floats flag off, where every parameter is INTEGER (emission's own check,
+`regsFit`, counts per class: 22 INTEGER and eight SSE). -/
 theorem sigParams_of (hq : lower p = .ok q) :
     ∀ f ∈ (selectWith opt (middle q)).funcs, f.sig.params.length ≤ maxArgs := by
   obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq

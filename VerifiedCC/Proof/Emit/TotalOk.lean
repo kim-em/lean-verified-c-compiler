@@ -1131,7 +1131,8 @@ theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} 
 specification on emission's fragment (`CheckSpec`, requested from the asm
 library) and the clauses of `EmitResidual` (owed), emission succeeds on
 every `Mx.Ok` unit satisfying `NamesOk` and emission's checks
-(`unitChecks`, owed: at most 22 parameters from the source's `Bounds`,
+(`unitChecks`, owed: at most 22 INTEGER and eight SSE parameters from
+the source's `Bounds`, all INTEGER for flags-off lowering,
 the return widths from the pipeline's `progExtra`, the internal calls from
 the lowering, the declared external calls (`callDeclared`) from the
 lowering, which gives a direct call `sigOf?` of its type, compatible with
