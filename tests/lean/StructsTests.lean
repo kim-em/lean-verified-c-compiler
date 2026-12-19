@@ -391,6 +391,9 @@ theorem comp_init :
 -- `Step.initIndet` path and while the byte still holds `.undef`, a read
 -- that picks, `c17-13`).
 #guard ids? "struct s { char c; int i; }; void g(struct s *); int f(void) { struct s v; g(&v); unsigned char *p = (unsigned char *)&v; return p[1]; }" == some []
+-- Intake only: the same view through a union of pointers (the source of
+-- the former reject fixture struct-uninit-padding.c).
+#guard ids? "struct s { char c; int i; }; union view { struct s *s; unsigned char *b; }; int f(void) { struct s v; v.c = 1; v.i = 2; union view w = { &v }; return w.b[1] == 0; }" == some []
 -- A jump past the declaration is admitted; one back to before it, which
 -- would reach it again (C17 6.8p3), is `slice.goto-back`.
 #guard ids? "struct s { int a; }; int f(void) { goto set; struct s v; set: v.a = 7; return v.a; }" == some []
