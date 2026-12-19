@@ -486,7 +486,7 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
     obtain ⟨-, -, -, -, -, he, -⟩ := hsi
     exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
   | atomicUB | atomicVolUB | atomicUBSome => trivial
-  | exprUB | exprUBSome | exprConflictUB | callUB => trivial
+  | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB => trivial
   | call _ hc =>
     cases hc with
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [tinv_noVolParam hT hdef] at hv; cases hv

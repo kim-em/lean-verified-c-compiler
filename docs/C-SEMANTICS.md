@@ -8276,11 +8276,13 @@ Each external function is specified by a `Contract`:
   prototype of its promoted parameter types. A type without a prototype
   makes every call undefined.
 
-* `pre : Std → List Event → List Val → Mem → Prop`, the units'
+* `pre : Std → List Event → List ArgView → SharedView → Prop`, the units'
   obligation, at the calling unit's edition (*Edition-indexed library
   clauses*, below), on the trace of the execution before the call (as
   for `allowed`), the
-  arguments with their provenance and the memory at the call. A call
+  arguments with their provenance and the shared view of memory, both
+  taken after the call has shared its arguments' blocks (*The shared
+  view*, below). A call
   violating it is undefined behaviour of the units; each contract cites
   the library clause that makes it so (for example 7.22.3.3p2 for `free`
   of a pointer not from an allocation function, and 7.22.4.4p2 for a
@@ -8290,8 +8292,8 @@ Each external function is specified by a `Contract`:
   (`CStep.mainRet`, `CStep.mainRetUB`: `main_ret_pre_checked`,
   `main_ret_pre_ub`).
 
-  The memory `pre` receives is the environment's view of it,
-  `Mem.envView`: the memory with `Mem.extDefs` erased. `extDefs` records
+  The memory `pre` receives is the shared view (`Mem.sharedView`),
+  which has no private block, and no `Mem.extDefs` either. `extDefs` records
   which definition of each external function the execution's calls
   found (`ExtDefAgrees`); it is the semantics' bookkeeping of a fact
   about the environment, not state of the program. Nothing the units do
@@ -8299,10 +8301,10 @@ Each external function is specified by a `Contract`:
   it either: the definitions are its own, fixed before the execution, so
   a contract that wanted to depend on them can state them in `type` and
   `knr`. Letting `pre` read it would also let a contract tell two C
-  executions apart by bookkeeping the program does not observe. With the
-  view, a precondition that reads `extDefs` sees none bound, at every
-  call (`env_view_ignores_extDefs`, `ext_pre_blind`,
-  `main_ret_pre_blind`). The compiled IRs (`Lc`, `Cfg`) check no library
+  executions apart by bookkeeping the program does not observe. A
+  precondition cannot read `extDefs` at any call, because the view has
+  none (`Mem.sharedView_extDefs`; `env_view_ignores_extDefs`,
+  `ext_pre_blind`, `main_ret_pre_blind`). The compiled IRs (`Lc`, `Cfg`) check no library
   clause of a contract: they do not know the units' editions, and where
   C's check fails, C is undefined or its environment has broken its
   contract, which every behaviour of theirs that extends C's trace to
@@ -8312,10 +8314,12 @@ Each external function is specified by a `Contract`:
 * `knr : Bool`, with `type`: the definition is old-style, and `type` is
   the prototype of its promoted parameter types (the exceptions of
   6.5.2.2p6 apply to a call without a prototype, `ExtTypeOK`).
-* `allowed : Std → List Event → List AbiVal → List Event → Event → Prop`,
+* `allowed : Std → List Event → List AbiVal → List Event → SharedView → Event → Prop`,
   the environment's obligation, at the edition of the unit that made the
   pending call: which response (`extRet`, `callIn`, `exit`,
-  `abort`, `envStep`) it may give, given the trace of the whole
+  `abort`, `envStep`) it may give, given the shared view of memory
+  just before the response (for a `callIn`, after the operations it
+  carries: *The shared view*, below), the trace of the whole
   execution so far (`log`: the earlier calls and their responses, so
   the environment's state: the handlers `atexit` registered, and in
   which order), the arguments and the call's history (`hist`: the
@@ -8411,7 +8415,11 @@ has `Contract.any`, which allows any response and divergence.
 review). While nothing is pending (no external call and no `asm`
 block), the environment's responses
 (its calls into the units, `exit`, `abort`) are checked against
-`EnvSpec.topLevel log ev` (`ContractOK`'s case of the empty stack), as
+`EnvSpec.topLevel log V ev` (`ContractOK`'s case of the empty stack),
+where `V` is the shared view of memory, taken as for `allowed`: after
+a `callIn`'s operations, so that the top-level caller's contract can
+require a valid object behind a pointer argument, and before an
+`exit`'s or `abort`'s (*The shared view*, below), as
 the responses during a call are against the call's `allowed` and those
 during a block against the block's: a response
 it forbids is the environment's contract violation (`Step.envBad`, or
@@ -8427,6 +8435,124 @@ whose division is undefined), as PLAN.md (*The correctness theorems*,
 *Safety*) asks: safety *in an environment*, the top-level caller
 included. `Lc` and `Cfg` check their top-level responses the same way
 (`Lc.ContractOK`, `Cfg.ContractOK`).
+
+**The shared view** (`Mem.sharedView`, `SharedView`, #237; the
+milestone 14 plan, #236, *Memory-aware contracts*). The contracts of external calls
+(`pre`, `allowed`) and of the top-level caller (`topLevel`) see memory
+only through a projection onto the live blocks the units share with the
+environment. `Mem.envView`, which erases only `extDefs` and still shows
+every private block, is not this projection. `AsmContract.pre` keeps
+`Mem.envView`, and `AsmContract.allowed` sees no memory, as before
+(*Inline assembly*). The view:
+
+* has a block (`ShBlock`: base address, size, and kind) for each live
+  block that is shared and has a revealed address (`Mem.shBlock?`). The
+  kind is an object, writable or not, owned by the units, by the
+  environment's static storage, or by an environment allocation
+  (`Owner`), or a function designator;
+* has the bytes of those blocks' objects (`SharedView.byte a v`), by
+  address, masked where the source byte has no integer value
+  (`intByte`). That covers an indeterminate byte and a fragment of a
+  pointer whose pointee has no revealed address. Masking is by the
+  source's definedness, not by layout: zeroed or stored padding is
+  visible. Capturing the view is not a read. It reveals nothing, unlike
+  the environment's own `EnvOp.read` (`Mem.ReadOK`, which reveals a
+  fragment's pointee);
+* keeps the `va_list` records of those blocks, by address, for a record
+  inside a shared object (a slot starting in it, a `va_list`'s 24 bytes
+  within it): the
+  variadic argument slots (`SharedView.vaSlot`, from `Mem.vaSlots`: the
+  passing unit, the promoted type, the cursor position at which the
+  slot is next, and the overflow area's address if that area is itself
+  shared) and the live `va_list` structures (`SharedView.vaLive`,
+  from `Mem.vaLive`). The type of each remaining argument is not in the
+  bytes, and a `vprintf` contract needs it. When a unit passes a
+  `va_list`, `ExposeClosure` shares the register save and overflow areas
+  its pointers reach, so these records are in the view;
+* has no block identifiers, `extDefs`, `next`, `clock` or placement
+  constraints. Renaming blocks leaves it unchanged. Removing a private
+  allocation leaves it unchanged only where the shared bytes keep their
+  values and definedness: a shared byte that is a fragment of a pointer
+  to a private object whose address was revealed has a value
+  (`intByte`), which removing the object would mask. So a proof that
+  removes a private slot needs that hypothesis as well as renaming
+  invariance.
+
+A precondition's arguments are presented the same way (`Mem.argView`,
+`ArgView`). Each pointer, including each pointer fragment in the bytes
+of a partly indeterminate value or of a structure or union
+(`ByteView`), is its address together with the shared blocks its
+provenance may designate (`PtrView`). The address is there for empty
+provenance (an integer converted to a pointer, including the null
+pointer) and for a pointer into a live shared block, and is none for a
+pointer into a dead or private block: a fragment in a structure's
+padding, which the call need not pass (`PadStore`), does not disclose a
+private object's placement. There are no blocks for empty provenance and
+none for a dead or private block, one for a pointer into a live shared
+block, and two for an unresolved TS 6010 pointer between two live shared
+objects, so provenance survives: a
+pointer one past one object is not the start of the next object at the
+same address. `allowed` and `topLevel` receive the ABI values of the
+events (raw addresses).
+
+When each check sees memory:
+
+* `pre` sees the memory after the call converts its arguments
+  (`ToAbiList`, which exposes their blocks) and shares what they reach
+  (`ExposeClosure`), so a local buffer passed to `strlen` is in the
+  view at the first call. Sharing chooses placements, and `pre` can
+  accept some and reject others (a contract requiring an aligned
+  address). So the call is undefined at each chosen placement at which
+  `pre` fails (`Step.callPreUB`), not only when every placement fails,
+  because placements are not angelic (*Lazy addresses, exposure,
+  placements*). The calls that `CallStep.external` cannot make but that
+  are outside the domain rather than undefined (`FltCallOut`,
+  `CallReady`) ask for `pre` at every outcome of exposing the pointer
+  fragments in the aggregate arguments' bytes (`argFrags`, as `ToAbi.agg`
+  does, here padding included, which the conversion may discard) and then
+  sharing (`ExtPreOK`); where exposure has no outcome, that holds
+  vacuously. The `exit` call that returning from `main` is sees the
+  memory of the waiting state its `retOut` reaches;
+* `allowed`, for an `extRet` or `envStep`, and the contract that judges
+  an `exit` or `abort` (`allowed` during a call, `topLevel` with nothing
+  pending), see the memory just before the response: the waiting state's
+  memory, which includes the effects of the call's earlier `envStep`
+  responses. A decrement contract that judges a `free` on its `extRet`
+  therefore sees the count after the decrement;
+* for a `callIn`, the check sees the memory after the operations the
+  event carries, where its arguments are decoded, so that operations
+  that allocate and initialise an object and then pass its address make
+  the object visible to the check (`Step.callIn`, `Step.callInVol`,
+  `Step.callInUB`, `EnvViolation`). `Step.envPlaceUB` applies when those
+  operations have no outcome, so there it sees the memory before them,
+  where `EnvRespOK` also judges the call.
+
+`Lc` and `Cfg` take the same view of their memories, which agree with
+C's on every shared byte at the boundary (from C to `Lc` they are equal
+up to `extDefs`, which the view omits; from `Lc` to `Cfg` they are
+equal). The views are therefore equal, and the lowering proofs carry the
+top-level caller's verdict across by rewriting (`MemEq.sharedView`,
+`StkRAt.contractOK`, which goes from C to `Lc` only, since `Lc` accepts
+every pending call's response; `Linearise.contractOK_iff`). Where a
+library clause fails in C, the simulation matches the `Lc` step with C's
+undefined call (`Step.callPreUB`, `Step.callUB`) or with the
+environment's violation (`Step.envBad`). Tests, each in C,
+`Lc` and `Cfg` (`SemTestsEnvMem`, `Lc.SemTestsEnvMem`,
+`Cfg.SemTestsEnvMem`): a `strlen` contract whose result is the length in
+memory; a decrement contract that frees at zero; and a top-level contract
+that requires a valid object behind a pointer argument. `Lc` and `Cfg`
+check only the last of these. For the first two, their tests show that
+the IR takes the response without checking it, and that the contract's
+verdict on the IR state's own view is C's.
+
+The milestone 14 plan (#236) asks for more than this slice gives (follow-up
+#699): a second view, taken when control last passed to the
+environment and kept per pending call; allocator identity in each
+pointer's presentation (which needs an origin on `EnvOp.alloc`); the
+typed `va_list` cursor projection (AbiMatch PR F) in place of the raw
+slot records; AbiMatch's proof that it preserves the view at the target;
+and the move of function specifications (`CallSpec`) to the view, which
+is #239.
 
 **Foreign static storage exposed through a call** (PR 21's third
 review). A foreign function that hands the units the address of storage
@@ -10985,8 +11111,10 @@ are about the open semantics `openLTS` in an environment `E`.
   reachable from startup in a program whose units meet `UnitsAt`,
   `SInvAt.star`), every
   outcome of whose call operations
-  satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
-  check it), satisfying `pre` and the scalar admission condition
+  satisfies `Inv`, whose response the contract permits at some outcome
+  (`ContractOK` on that outcome's shared view, as the `callIn` steps
+  check it; the executions through the outcomes at which `ContractOK`
+  fails are the environment's violation), satisfying `pre` and the scalar admission condition
   `CallAdmits` (for a covered definition that is a target after the
   call operations, as the `callIn` steps judge it, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the

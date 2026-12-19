@@ -306,10 +306,11 @@ memory: no live object is in either. -/
 theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame} {fstk : List FFrame} {sp : Nat}
     {H : Heap} (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk) (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk)
     (hown : StackOwn FL ta m (stkLive stk)) (hH : HeapInv gs FL ta m H)
-    (hm : Scribble (FL.Private (symsOf gs) H) FL.stackLo sp f f') : MemInv ta m f' := by
+    (hm : Scribble (FL.Private (symsOf gs) H) (below FL.stackLo sp) f f') : MemInv ta m f' := by
   apply hI.fmem
   intro b blk a i hb hal ho hta hi
   refine (hm (a + i)).2 ?_ (hH.notPrivate hb hal ho hta hi)
+  simp only [below]
   have htop := stkSp_le_top hg.2
   rcases hown b blk a hb hal hta with h | h
   · unfold OutStack at h; omega
@@ -318,7 +319,7 @@ theorem memInv_scribble {ta : TA} {m : Mem} {f f' : FMem} {stk : List Cfg.Frame}
 /-- The environment's unlisted changes keep the mapping of the stack and
 the 16 bytes below it. -/
 theorem scribble_stack {H : Heap} {sp : Nat} {f f' : FMem}
-    (hm : Scribble (FL.Private (symsOf gs) H) FL.stackLo sp f f') {j : Nat} (h1 : FL.stackLo - 16 ≤ j)
+    (hm : Scribble (FL.Private (symsOf gs) H) (below FL.stackLo sp) f f') {j : Nat} (h1 : FL.stackLo - 16 ≤ j)
     (h2 : j < FL.top) : (f' j).isSome = (f j).isSome := by
   by_cases hj : FL.stackLo ≤ j ∧ j < sp
   · exact (hm j).1 hj
@@ -1054,7 +1055,7 @@ theorem exit_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv 
     rcases hev with ⟨s, rfl⟩ | rfl
     · exact .inl hb
     · exact .inl hb
-  · by_cases hc : ContractOK E log stk ev
+  · by_cases hc : ContractOK E log m.sharedView stk ev
     · rcases hev with ⟨s, rfl⟩ | rfl
       · have hs : Step instrSem gs E log (.wait stk m) (some (.exit s ops)) .halted := .exit hc hops
         exact .inr ⟨_, .inr (.inr ⟨ta, halted_inv hhalt ta (reach_step hI.reach hs)⟩), plus1 hs⟩
@@ -1225,7 +1226,7 @@ theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : Live
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hmi₁, -, -, -, -, hfn₁, -⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
   have hsh := callInShape_found hwf hn hmi₁ hfn₁ hfind hfit
-  have hc : ContractOK E log stk (.callIn fname args ops) :=
+  have hc : ContractOK E log m₁.sharedView stk (.callIn fname args ops) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
   obtain ⟨u, fn, hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)
@@ -1269,7 +1270,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
   have hsh := callInShape_found hwf hn hI₁ hfn₁ hfind hfit
-  have hc : ContractOK E log stk (.callIn fname args ops) :=
+  have hc : ContractOK E log m₁.sharedView stk (.callIn fname args ops) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
   obtain ⟨u', fn', hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)

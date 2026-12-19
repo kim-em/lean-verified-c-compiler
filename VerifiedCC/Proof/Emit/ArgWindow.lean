@@ -148,8 +148,8 @@ theorem callsOut_callInd {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {
   exact List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, rfl⟩⟩
 
 /-- `WaitAgree` asks nothing of reserved bytes. -/
-theorem WaitAgree.congr_reserved {E : ECtx} {R : Nat → Bool} {sp : Nat} {M M' : DataMem} {m : Mx.FMem}
-    (hA : WaitAgree E R sp M m) (hM : ∀ x, R x = false → byte M' x = byte M x) : WaitAgree E R sp M' m :=
+theorem WaitAgree.congr_reserved {E : ECtx} {R : Nat → Bool} {F : Nat → Prop} {M M' : DataMem} {m : Mx.FMem}
+    (hA : WaitAgree E R F M m) (hM : ∀ x, R x = false → byte M' x = byte M x) : WaitAgree E R F M' m :=
   ⟨fun x hx => by rw [hM x hx]; exact hA x hx, hA.mapped⟩
 
 /-- **The environment's changes to the argument window leave the wait

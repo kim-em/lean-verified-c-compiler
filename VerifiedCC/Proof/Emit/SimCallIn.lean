@@ -445,6 +445,16 @@ theorem pend_envTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List O
     show Bridge.Flat.frameBase _ = _
     rw [bound_ext, hsp]; exact sp_aligned hok
 
+/-- **A call in's stack top meets the source's share of the stack**: a
+top at or below the open process's bound (`Open.Step.callIn`) meets
+`ECtx.O.top` at the wait state of the same bound, whatever the live
+allocations (the `top` part of `Mx.EnvSP`; its alignment and room above
+the guard are separate). -/
+theorem pend_callTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) (hp : Bridge.Flat.Heap) {r : Nat} (hr : r ≤ Open.bound E.I ctl) :
+    E.O.top stk (Open.bound E.I ctl) hp r := by
+  simp only [ECtx.O, Mx.EnvStack.below_top]; rw [pend_envTop h]; exact hr
+
 theorem pend_bound_le {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) : Open.bound E.I ctl ≤ E.I.base.top := by
   cases h with
@@ -479,7 +489,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   subst hsp
   cases hst with
   | @callIn _ _ _ pc _ M' h' _ ra hours henv h16 hlo hbnd hfr hra hdm hdf =>
-  have hmir := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hwin.2 hwin.1 hMA henv
+  have hmir := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hwin.2 hwin.1 hMA henv
   cases hfind : Mx.findByAddr E.P E.FL pc.toBitVec.toNat with
   | none =>
     have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
@@ -517,8 +527,8 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     · have : (byte M' (2 ^ 64 - 1)).isSome := hsh'.2.1 _ (by omega) (by omega)
       rw [hsh'.2.2] at this; cases this
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
-  have henvsp : Mx.EnvSP E.FL stk (Open.bound E.I ctl) (r + 8) :=
-    ⟨by omega, by omega, by rw [pend_envTop hpend]; exact hbnd⟩
+  have henvsp : Mx.EnvSP E.FL E.O stk (Open.bound E.I ctl) (Bridge.Flat.heapAfter hp ops) (r + 8) :=
+    ⟨by omega, by omega, pend_callTop hpend _ hbnd⟩
   have hsz : (frameOf fn (E.al fn)).size = (Frame.ofFunc fn (E.al fn)).size := rfl
   have h16f := size_ge16 fn (E.al fn)
   by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ r + 8

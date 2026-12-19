@@ -233,7 +233,7 @@ theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : En
     cases ret with
     | none => rfl
     | some p => simp [extRetVal, Mx.resultFits]
-  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
+  obtain ⟨hheap, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
     hwin.2 hwin.1 hMA henv
   case inr =>
     exact ⟨_, .envWrong, hlbl,
@@ -320,7 +320,7 @@ theorem emitSim_envStep {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : E
   rw [Pend.envBound_eq hpend] at henv
   rw [bound_ext] at hsp
   subst hsp
-  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
+  obtain ⟨hheap, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
     hwin.2 hwin.1 hMA henv
   case inr =>
     exact ⟨_, .envWrong, hlbl,
@@ -344,14 +344,14 @@ theorem emitSim_envEnd {E : ECtx} (hEA : EnvAgree E) (hWF : WaitFrames E) :
   cases hst with
   | @exit _ _ _ st ops _ _ henv =>
     have hlbl : LblBy E.EM (some (.exit st ops)) [.exit st ops] := Abi.EvMatch.one ⟨rfl, rfl⟩
-    obtain ⟨-, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
+    obtain ⟨-, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
       hwin.2 hwin.1 hMA henv
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .halted, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.exit hresp), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
   | @abort _ _ _ ops _ _ henv =>
     have hlbl : LblBy E.EM (some (.abort ops)) [.abort ops] := Abi.EvMatch.one rfl
-    obtain ⟨-, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
+    obtain ⟨-, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
       hwin.2 hwin.1 hMA henv
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .halted, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.abort hresp), trivial⟩
