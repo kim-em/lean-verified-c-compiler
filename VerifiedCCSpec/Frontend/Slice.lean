@@ -128,7 +128,9 @@ docs/design/SLICES.md).
   copy), floating, string or compound literals, bit-fields, pointer–integer conversions,
   arithmetic on `void *` and subtraction of `void *` operands
   (`checkNoVoidArith`, a GNU extension), pointer subtraction of an
-  element size of `2 ^ 63` or more (`ptrDiffScaleOk`),
+  element size of `2 ^ 63` or more (`ptrDiffScaleOk`), pointer
+  arithmetic or subtraction on a pointer whose immediate pointee is a
+  structure or union outside the slice's layouts (`checkPtrComp`),
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), the other
   builtins, `va_arg`, statement expressions, complex constants,

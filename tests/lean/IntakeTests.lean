@@ -1797,12 +1797,18 @@ theorem ptr_diff_intake :
   decide +kernel
 
 /-- `Typed` takes the admitted subtraction, and only at `ptrdiff_t`
-(`long`), with a positive element size below `2 ^ 63`. -/
+(`long`), with a positive element size below `2 ^ 63` (`2 ^ 63 - 1`
+taken), and only of two pointer operands (an `int` on either side
+refused). -/
 theorem ptr_diff_typed :
     (VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 4) longQ)]),
       VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 4) intQ)]),
       VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 0) longQ)]),
-      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63)) longQ)])) = (true, false, false, false) := by
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63)) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63 - 1)) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) intQ) pV 4) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV (ex (.intConst 0) intQ) 4) longQ)])) =
+      (true, false, false, false, true, false, false) := by
   decide +kernel
 
 /-- An lvalue whose value is discarded without its lvalue conversion (an
