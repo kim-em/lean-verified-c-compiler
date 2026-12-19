@@ -1176,9 +1176,9 @@ Csmith seeds with zero disagreements.
    RELRO pages (`docs/design/CODE-MODELS.md`) are part of the PIC slice
    and prerequisites of its exit; the reader and the RELRO pages have
    landed (PIC PRs 2, 4a and 4b), and so has the library statement's
-   start (PIC PR 5, #647: `Link.Profile.lib`); the part after the start
-   (caller-owned stack buffers and the simulation, #645) and the
-   checked `-shared` link (PIC PR 6b) remain.
+   start (PIC PR 5, #647: `Link.Profile.lib`), and so has the checked
+   `-shared` link (PIC PR 6b, #667); the part after the start
+   (caller-owned stack buffers and the simulation, #645) remains.
 7. **SSA and the proved allocator:** SSA construction and destruction, the
    proved SSA-based register allocator, and rule-based instruction
    selection with the coverage check.
@@ -1280,7 +1280,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       `C.CImplements`, #241's `VerifiedCCLogic` and `c_exec`; requested
       in #261; `C.CallInTotal`, `C.CImplementsFrom`, `C.CImplements` and
       `StartupEstablishes` have landed in `VerifiedCCSpec/C/CallSpec.lean`,
-      #495, #496 and #519, and #241's part has not). These are statements
+      #495, #496 and #519; #241's internal-steps part has landed in #704,
+      `VerifiedCCLogic` with a minimal `c_exec`, function specifications
+      and the scalar-loop witness, while its call and return rules,
+      boundary steps against contracts, the checked admission tool and
+      the memory-aware fixture have not). These are statements
       and proof tools about C units in
       the C semantics, and nothing in them mentions an image, so this
       exit depends on none of the image work: not `toImage`, the
@@ -1481,17 +1485,18 @@ frontend, report it to `lean-c-frontend` as an issue.
       source configuration: the per-unit profile is part of `Linked`,
       and `srcOf` takes none (`VerifiedCCSpec/C/CallSpec.lean`).
       Visibility is not an input of `srcOf` or of source startup's
-      shared symbols: in the executables supported today (non-PIE and
-      PIE; `-shared` is refused) it changes no source behaviour, since
+      shared symbols: in executables (non-PIE and PIE) it changes no
+      source behaviour, since
       nothing can be interposed and `ExportReach` already lets the
       environment reach a hidden definition by name, which
       over-approximates. #469 admits default and hidden visibility
       attributes in `C.Linked.WF` (with `visDef`) and adds
       `Compile.Opts.hiddenDefault`, which `srcOf` ignores. Making each
       unit's effective default visibility and its attribute overrides
-      inputs of `srcOf` and source startup is part of the `-shared`
-      slice, where interposition first matters (*Lean-toolchain
-      interop*).
+      inputs of `srcOf` and source startup is part of the shared-object
+      work, where interposition first matters (*Lean-toolchain
+      interop*); the driver's checked `-shared` link (#667) has landed
+      without it, and this exit's statements are about executables.
       Startup needs nothing new here: the source `C.StartupOK` statement
       is already in `VerifiedCCSpec`, and consumers at the `clang` level
       prove it for their units. Exit: `C.CallInTotal`,
@@ -2042,23 +2047,24 @@ frontend, report it to `lean-c-frontend` as an issue.
         contains `clang_rt.crtbegin.o` and `clang_rt.crtend.o`, which
         the standalone check already handles as foreign code through its
         ordinary initialiser and finaliser checks (`ImageCheck.lean`);
-        authenticating the bundled CRT is a prerequisite of the planned
-        driver-managed `-shared` link (#266's first PIC slice
-        authenticates only the host GCC CRT objects), and any
-        authentication the Lake wrapper or the library theorem needs is
-        stated with them. Milestone 6's PIC slice
+        the driver-managed `-shared` link (#667) links with host GCC and
+        authenticates only GCC's CRT objects, so any authentication of
+        the bundled CRT that the Lake guarantee needs belongs on the Lake
+        wrapper's path. Milestone 6's PIC slice
         has landed its reader side: PIC PRs 4a and 4b read and check a
         shared object linked elsewhere (an `ET_DYN` without a program
         interpreter takes the shared-object path, with no executable
         startup symbol, and `ImageCheck.sharedExportProblems` accepts a
         compiled default-visibility function exported at its checked
         address), #304 models the RELRO pages, and #647 (PIC PR 5) states
-        the library profile's start (`Link.Profile.lib`). What PIC still
-        owes is the library statement after the start (#645) and
-        `lean-cc`'s own checked `-shared` link (PIC PR 6b), and the
-        standalone check of a `.so` still builds an executable-style link
-        (with `_fini` as its placeholder), so a passing check does not by
-        itself supply the library profile's handoff; they are prerequisites of both PIC's exit and this
+        the library profile's start (`Link.Profile.lib`), and #667 (PIC
+        PR 6b) adds `lean-cc`'s own checked `-shared` link and
+        `LibLink.link_lib_of_ok`, which turns the checker's successful
+        executable-style link (with `_fini` as its placeholder) into a
+        `.lib` link of the same pieces. What PIC still owes is the
+        library statement after the start (#645), so a passing check does
+        not by itself supply the library profile's post-start guarantee;
+        it and the Lake handoff are prerequisites of both PIC's exit and this
         milestone's `.so` exits, and PIC cannot close waiting on this
         milestone. This milestone adds only the Lake-specific
         integration and compatibility. The executable exit needs no
@@ -2155,9 +2161,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       library, the `lvcc` check treats the clang-built objects as foreign;
       the standalone check already accepts an externally linked `.so`
       with foreign objects (`tests/link-image.sh`'s `-nostartfiles`
-      case), while the planned driver-managed `-shared` profile (#266's
-      first PIC slice) refuses every foreign input object but the
-      authenticated CRT, so the follow-up binding profile above, tied to
+      case), while the driver-managed `-shared` link (#667) refuses
+      every foreign input object but the authenticated CRT
+      (`link.shared.foreign`), so the follow-up binding profile above, tied to
       the guarantees the mixed exit claims, is a further prerequisite
       of the mixed `.so` exit, separate from the
       audit hook and the load-scope handoff. A module library's
@@ -2330,10 +2336,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         reject today;
       - milestone 6's PIC slice, for the `.so` exits: the library
         statement after the start (#645; its start, PIC PR 5, landed in
-        #647) and the checked `-shared` link (PIC PR 6b); PIE (#150, #169, #187), the
-        shared-object reader (PIC PRs 4a, 4b), the RELRO pages (#304,
-        #550) and `-fPIC` objects for executables (PIC PR 6a), which the
-        Lake PIE link needs, have landed;
+        #647); PIE (#150, #169, #187), the shared-object reader (PIC PRs
+        4a, 4b), the RELRO pages (#304, #550), `-fPIC` objects for
+        executables (PIC PR 6a), which the Lake PIE link needs, and the
+        checked `-shared` link (PIC PR 6b, #667) have landed;
       - #36 (restriction 10), lifted with AbiMatch's memory snapshots
         at boundary events (decision 61), with no separate statement
         conjunct. The memory at `retOut` is part of the matched events,
