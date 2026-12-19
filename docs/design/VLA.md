@@ -49,7 +49,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | V5 | Volatile VLAs | **Refused at first admission** (ruling ⑤): `slice.vla-volatile` refuses a VLA object whose element type, at any depth, is `volatile`-qualified (its volatile ranges depend on the run-time size, `Step.vlaAllocV`'s `volRanges ... s.toNat`) |
 | V6 | IR form of a VLA | a **dynamic slot**, declared apart from the static slots (`Func.dyns`), created by an instruction with a run-time byte count and freed by `free`, as the C semantics binds the local at `vlaAllocV` and frees it at `vlaFreeS`/`vlaExitS` (section 4) |
 | V7 | IR form of `alloca` | a statement of `Lc` and an instruction of `Cfg` with their own steps (not a shared `InstrSem` instruction: the step adds the block to the activation's cleanup, `Cont.addBase`), defining a pointer temporary; the return frees the block, in the C semantics' order |
-| V8 | Where the dynamic discipline is checked | a proved checker on `Cfg`, `Cfg.DynOk` (section 4.3), run by `Compile.checkLinearised` after unreachable blocks are pruned: one allocation site per dynamic slot, uses only while the slot is live, frees last-in first-out, the function entered with none live, and an `alloca` only where none is live. Lowering of accepted units passes it (totality): the intake checks the source facts it rests on (`Scoped`'s VLA structure check, section 3.1), since the totality domain has no frontend `WellTyped` premise. `Mx`'s semantics tracks the same dynamic stack, and a `release` whose operand is not a live mark, or that would cross a live `alloca` block, is undefined there |
+| V8 | Where the dynamic discipline is checked | a proved checker on `Cfg`, `Cfg.DynOk` (section 4.3), run by `Compile.checkLinearised` after unreachable blocks are pruned: one allocation site per dynamic slot, uses only while the slot is live, frees last-in first-out, the function entered with none live, and an `alloca` only where none is live. Lowering of accepted units passes it (totality): the intake checks the source facts it rests on (the slice's VLA structure check, section 3.1), since the totality domain has no frontend `WellTyped` premise. `Mx`'s semantics tracks the same dynamic stack, and a `release` whose operand is not a live mark, or that would cross a live `alloca` block, is undefined there |
 | V9 | Allocation sequence | lvcc's own, in the shape of its prologue's `grow`: the request rounded up, the outgoing-argument area added, then steps of at most 4096 bytes, **each followed by a probe at the new `%rsp`**, the last one included; no wrapping test and no `ud2` (section 5.3). The block is **above** the outgoing-argument area at the new `%rsp`. The companion's `Frame.dynAlloc` is not used: its last partial step is not probed and its wrapping test traps where the source may be defined (section 5.3) |
 | V10 | Alignment | 16 for every admitted dynamic block: `vlaAlign al = max al 16`, and the intake's alignment check for a VLA is `checkAlign`'s `align ≤ 16` branch (`QualType.object?` does not recognise a VLA type), so `al ≤ 16`; `allocaAlign` is 16. With `%rsp` 16-aligned and every step a multiple of 16, the sequence needs no mask. An alignment above 16 needs a masking step and its proof, outside this slice |
 | V11 | Zero bytes | the block of a request of `n` bytes has `vlaBytes n = max n 1` bytes (`vla_alloc_empty_ok`, `alloca_zero_unique`); the object reservation is that rounded up to 16 (16 bytes for `alloca(0)`), and the stack pointer moves by that plus `O` (144 bytes in a function with `O = 128`), so the block's base is distinct from every other live dynamic block's |
@@ -182,8 +182,13 @@ removing the refusals (pre-7b, section 10):
 * **The VLA structure check.** The main theorems' totality domain
   (`TotalIntakeStatement`, `Accepted`) has no frontend `WellTyped`
   premise, so `Cfg.DynOk` of the lowering (section 4.3) cannot rest on
-  the frontend's own rejections. `Scoped` gains a decided check of the
-  facts it needs, on the AST: each VLA's `vlaAlloc` occurs once and
+  the frontend's own rejections; and `TotalWTStatement` assumes
+  `WellTyped ∧ InSlice ∧ Bounds ∧ Names`, not `Scoped`, and the
+  frontend's `WellTyped` does not imply these facts (it allows an
+  ordinary assignment to a bound object between its `vlaBound` and its
+  `vlaAlloc`). So the check is part of `Slice`'s own check (in
+  `InSlice`, which both totality statements assume; `Scoped` keeps only
+  its lexical facts), and it is decided on the AST: each VLA's `vlaAlloc` occurs once and
   binds a distinct local, as a direct statement of its owning block's
   list (as the frontend emits it; not an `if` arm or a loop body
   alone, so that `if (c) vlaAlloc a; ... vlaFree [a]` is refused: its
@@ -208,14 +213,19 @@ removing the refusals (pre-7b, section 10):
   a[n];`, which the slice refuses); each hidden
   bound object is set by its `vlaBound` on every path to each read of it
   (the canonical size, a stride, a bound carried in a type), switch
-  dispatch and back edges included, and nothing else writes it (the
+  dispatch and back edges included, and nothing else writes it: the
+  object is named only by its setters and its readers in those
+  positions (no ordinary assignment, no `&b`, no other use), which
+  makes the check syntactic and decidable (the
   setter is a `vlaBound` statement or, inside an expression, a
   `vlaBoundExpr` node, as in `((int (*)[n])p) + 1`, whose stride reads
   the bound its operand saved; the check follows the expression's
   evaluation paths, a conditional's arms and repeated evaluation
   included, with a test that the stride reads the operand's bound); and a
   VLA's binder is not in its block's ordinary local list (which
-  `AllocLocals` would size on block entry, before the `vlaAlloc`). PR 3
+  `AllocLocals` would size on block entry, before the `vlaAlloc`).
+  Tests through both totality entry points, including an ordinary
+  assignment to a bound object and its `&b`, refused. PR 3
   proves that these facts imply `Cfg.DynOk` of the lowering and
   `VlaSizeKnown` of each allocation. Hand-built AST tests: a `vlaAlloc`
   as an `if` arm with the free after the `if`, a mismatched
@@ -233,6 +243,15 @@ removing the refusals (pre-7b, section 10):
   before any read or keeps it set (its target after the `vlaBound`,
   inside the scope it holds), keeping the guard for ordinary
   uninitialised locals; tests assert acceptance of both back edges.
+* **The ordinary traversal.** `Slice.checkStmt` and `checkNode` run
+  `checkExpr` on every expression the VLA statements and nodes newly
+  reach (bounds, canonical sizes, strides, a `vlaExit`'s wrapped
+  return), with their symbol references kept in `Result.refs` for the
+  used-declaration checks; so `extern long double g(void); int f(void)
+  { int a[(g(), 1)]; return sizeof a; }`, whose bound is an integer,
+  still meets the normal expression and ABI checks of the call (C17
+  6.7.6.2p5). A fixture has an unsupported call or type reachable only
+  through each such operand.
 * **The composite walkers.** `compStmt` and `compNode` are extended to
   the VLA statements (`vlaBound`, `vlaAlloc`, `vlaExit`) and nodes
   (`vlaBoundExpr`, `vlaSizeof`, the four `vmPtr*` nodes), so the packed,
@@ -242,10 +261,15 @@ removing the refusals (pre-7b, section 10):
   fixture for each.
 * **The decision-72 passes.** `d72Stmt`, `Stmt.addrLocals` and
   `ExprNode.facts` (`slice.builtin-rmw`, `slice.call-order`,
-  `slice.union-addr`, `slice.union-unseq`) are taught the VLA
-  statements' expressions (`vlaBound`, `vlaAlloc`, the `ret` of a
-  `vlaExit`; the `Slice.lean` lifting comment) and the VLA updates' own
-  read and write facts, so that, for example, `int a[(i++ +
+  `slice.union-addr`, `slice.union-unseq`) have two separate gaps.
+  `ExprNode.facts` already visits several VLA expression operands (a
+  `vlaBoundExpr`'s size and remainder, a `vmPtrCompoundAssign`'s
+  operands and stride), but omits the updates' own read and write
+  facts; and the statement-level entry points skip the VLA statements
+  (`vlaBound`, `vlaAlloc`, the `ret` of a `vlaExit`; the `Slice.lean`
+  lifting comment). Both are filled, and the tests exercise each
+  (a forbidden operand only inside a VLA expression in an ordinary
+  expression statement passes today, so it is not the gap's oracle), so that, for example, `int a[(i++ +
   __builtin_add_overflow(5, 0, &i), 2)];` reaches the same checks as
   the full expression would elsewhere (C17 6.5p2, 6.5.2.2p10, 6.5.2.4p2,
   6.5.16.2p3). 7c adds the `alloca` node's call sequencing to them.
@@ -316,7 +340,10 @@ AST-only fixture, and the driver's `-fpermissive` refusal is named
   either setting, unless the frontend gains a setting that keeps the
   ordinary call, which the driver then passes. The refusal is a driver
   gate re-checked on replay from the effective setting (`noBuiltinAlloca`,
-  true under `-fno-builtin` or `-fno-builtin-alloca`), which 7c adds to
+  computed from the parsed `Codegen.noBuiltin` and `noBuiltinFns`, so
+  `-ffreestanding` sets it in GNU17 without a literal `-fno-builtin`,
+  `-fno-builtin -fhosted` clears it, and `-fno-builtin-alloca -fhosted`
+  keeps it; tests of those three through compile and replay), which 7c adds to
   the ordinary and frozen unit notes and the AST record's configuration
   (written by their producers, read by `replayDriverOptions`, the frozen
   replay and `CheckImage.replaySidecar`, which has no object note); a
@@ -347,7 +374,7 @@ activation* is live is refused. A jump into the scope of an identifier
 of variably modified type is a constraint violation (6.8.6.1p1,
 6.8.4.2p2), which the frontend rejects (lean-c-frontend#150, fixed in
 the pin by #169) and, for an AST that did not come through the
-frontend's checker, `Scoped`'s VLA structure check refuses (section
+frontend's checker, the slice's VLA structure check refuses (section
 3.1), so a point of an activation at which one of its VLAs
 is live is lexically after the declaration inside its scope. Some
 refused programs never run the call (`int a[n]; if (0)
@@ -373,7 +400,9 @@ array); an `IntakeTests` declaration asserting the code for each
 nesting the rule lists, for the inner-bound case above, for a `for`
 declaration's increment, condition and body, and for a `case` of a
 `switch` wholly inside the scope; an accept fixture for a call in the
-first VLA's own bound; and a pinned diagnostic for an `alloca` inside
+first VLA's own bound; accept fixtures for an `alloca` after the
+VLA's scope has ended by fallthrough (`{ int a[n]; use(a); }
+use(__builtin_alloca(1));`) and by a loop exit; and a pinned diagnostic for an `alloca` inside
 an already refused statement expression, so that the mutant's oracle
 is `slice.vla-alloca` itself and not a generic `slice.expr`; one
 mutant.
@@ -419,7 +448,7 @@ the decision-72 table) lists the cases that only `slice.vla` keeps out.
 | a conversion to a pointer to a VLA type from a less aligned pointee (`char a[8]; (int (*)[n])a`: defined where the placement aligns `a`, C17 6.3.2.3p7; `Conv.ptrToPtr` asks the alignment over every permitted placement) | the VLA spellings of the alignment entry (`c17-129`, blocking: #433). No syntactic refusal covers them: comparing the cast's pointee alignments misses `char a[8]; void *v = a; int *p = v; int (*q)[n] = (int (*)[n])p;` (equal nominal alignments, while `Mem.Aligned` asks every placement) and the conversion from `void *` (`int (*q)[n] = v;`, unchecked). The evaluated `int (*q)[n] = v; (void)sizeof *q;` (#219's evaluated operand decays, which asks the same question) is refused by the non-name designator refusal below. The casts are admitted by 7b (coordinator ruling): the entry's C-SEMANTICS.md reachability text names the VLA route, with a pinning test; the fix issue carries a comment that the fix must cover VLAs and `alloca` too; listed in section 8 for the merge digest | #433 (open) |
 | bound order that changes definedness: the pinned frontend evaluates a declarator's bounds innermost first, so in `int a[set()][get()];` (`set` sets a zero flag and returns 1, `get` returns the flag) the model checks a zero bound and is undefined, while C17 allows `set()` first and a valid `int[1][1]` (6.8p4, 6.5.2.2p10, 6.7.6.2p5); likewise a typedef declarator, `sizeof(int[set()][get()])`, a parameter declarator's bounds evaluated on entry (6.9.1p10), and a cast whose operand sets what its type name's bound reads | a refusal in 7b (a dedicated case of `slice.vla`). The AST can erase the declarator boundaries (an unused `typedef int Row[set()][get()];` leaves two `vlaBound` statements and no typedef marker, as two successive one-bound typedefs can), so the rule is conservative on the AST: a run of two or more bound setters with nothing else between them (consecutive `vlaBound` statements; the `vlaBoundExpr` nodes of one expression, with a cast's or compound literal's operand; all of a function's parameter bounds evaluated on entry) is refused when any setter of the run has a side effect (a call, an assignment, an increment or decrement, a volatile access); and, independently of the count, a cast or compound literal whose type name has a bound setter is refused when either its bound or its operand has a side effect, since the frontend's bound-first order can change definedness in both directions (`int n = 0; (void)(int (*)[n])(set(&n), (void *)0);`: the operand's call sets the bound read as zero; `int (*r)[1] = (int (*)[set()])*p;` with `set` clearing `p`: the bound's call makes the operand's read a null indirection, 6.5.3.2p4, where C17 allows the read first; 6.8p4, 6.5.4, 6.5.2.2p10). Tests: both one-setter cases refused; the `set`/`get` pair in each form refused, the two-typedef run refused, and lean-c-frontend's positive-result interleaving fixture (`vla_bound_interleave.c`) refused or accepted as the rule decides, listed | 7b's text |
 | an evaluated `sizeof` operand over shorter live storage: `char a[2]; char (*p)[n] = (void *)&a; return sizeof *p;` with `n = 3` (C17 6.3.2.1p3 exempts the operand of `sizeof` from decay, and 6.5.3.4p2, p4 compute the size from the type, reading no byte); after #219 the frontend evaluates the designator through `.arrayDecay`, and `Red.arrayDecay` asks `Mem.Resolve` for the full three-byte extent and reaches `.wrong` | a refusal in 7b (a dedicated case of `slice.vla`): an evaluated `sizeof` whose operand is a VLA-typed designator other than a named VLA object (whose full extent is live by construction), until the frontend or the semantics represents the evaluated designator without the decay's extent check. Tests: the short-backing case refused, a named VLA's `sizeof` accepted; the pre-7b-3 C-step matrix gains the live short-backing case | 7b's text |
-| an optional `sizeof` bound (`c17-119`'s less-defined arm): `sizeof(int (*[n])[m])` with `n = 1`, `m = 0` is one pointer's size, independent of `m`, and C17 6.7.6.2p5 allows skipping `m`; the pinned lowering evaluates `m` and the model rejects zero | a refusal in 7b (a dedicated case of `slice.vla`): a variable bound below a pointer derivation in the type name or operand type of `sizeof` or `_Alignof`, where it cannot affect the result; and, in an evaluated `sizeof` operand, any bound setter other than those of the operand's own type (`int a[n]; return sizeof *((void)(int (*)[m])0, &a);` with `n = 1`, `m = 0`: the operand has type `int[n]`, the cast's bound cannot affect the result, C17 6.5.3.4p2, 6.5.17p2, 6.7.6.2p5). Tests: both, each with a bound whose evaluation changes definedness. The evaluated VLA *expression operand* stays #219's (case 3) | 7b's text |
+| an optional `sizeof` bound (`c17-119`'s less-defined arm): `sizeof(int (*[n])[m])` with `n = 1`, `m = 0` is one pointer's size, independent of `m`, and C17 6.7.6.2p5 allows skipping `m`; the pinned lowering evaluates `m` and the model rejects zero | a refusal in 7b (a dedicated case of `slice.vla`): a variable bound below a pointer derivation in the type name or operand type of `sizeof`, where it cannot affect the result; and, in an evaluated `sizeof` operand, any bound setter other than those of the operand's own type (`int a[n]; return sizeof *((void)(int (*)[m])0, &a);` with `n = 1`, `m = 0`: the operand has type `int[n]`, the cast's bound cannot affect the result, C17 6.5.3.4p2, 6.5.17p2, 6.7.6.2p5). Tests: both, each with a bound whose evaluation changes definedness. This refusal and the non-name designator refusal below both use `slice.vla`, so each has its own message, both are evaluated on the retained AST without short-circuit, and the tests assert the message (and test the optional-bound classifier directly), pinning the lowered shape (the frontend lowers an evaluated operand to a comma with a discarded decay before `vlaSizeof`). `_Alignof` is not covered: its operand is unevaluated (6.5.3.4p3) and the frontend discards its bound statements; a control asserts `_Alignof(int (*)[m++])` leaves `m` unchanged. The evaluated VLA *expression operand* stays #219's (case 3) | 7b's text |
 | a foreign row pointer into an empty flexible member (`int rows[][3]` at the end of an announced block): a foreign function returns its first row's pointer through `void *`, the unit takes it as `int (*p)[n]` with `n = 3` and evaluates `*p != 0`; C17 6.7.2.1p18 allows forming it without accessing an element, while `decayExtent` asks the runtime row's bytes | a new spelling of the flexible-member entry (#783), independent of #433; no syntactic refusal sees the foreign provenance. admitted by 7b (coordinator ruling): the entry's C-SEMANTICS.md reachability text names the VLA route, with a pinning test; the fix issue carries a comment that the fix must cover VLAs and `alloca` too; listed in section 8 for the merge digest. #783's fix (in progress) makes a non-VLA decay ask for no bytes, but VLA decay keeps `vlaExact`, so this route stays less defined after it: 7b records it under `c17-153`'s successor text (or a new row if `c17-153` has been retired by then; the anchor is the one #783's fix gives the VLA p18 note), and drops the entry if a fix landing before 7b covers the VLA case; pinning tests: a foreign result and a callback argument with the enclosing block's provenance | #783 (open) |
 | pointer bytes that outlive a new dynamic object: `unsigned char bytes[8]; int *p = 0; { int a[n]; p = a; __builtin_memcpy(bytes, &p, 8); } return bytes[0] + 1;` (C17 6.2.6.1p4, 7.24.1p3 keep the copied byte; the model can make it undefined once `a` dies), the related read of the pointer object's own representation (`c17-144`, 6.2.4p2, 6.2.6.1p4–p5), and `alloca`'s spelling (the allocating function copies the representation into caller-owned storage and returns) | new spellings of #514's entries; admitted by 7b (coordinator ruling): the entry's C-SEMANTICS.md reachability text names the VLA route (and 7c the `alloca` route), with a pinning test; the fix issue carries a comment that the fix must cover VLAs and `alloca` too; listed in section 8 for the merge digest; pinning tests: the VLA's exit and the allocating function's return, separately | #514 (open) |
 | two copies of one indeterminate byte: `__builtin_memcpy` of one byte of `unsigned char a[n]` (7b) or of an `alloca` block (7c) into two one-byte arrays, then `1u / (left[0] == right[0])`: C17 gives 1 (6.2.6.1p4, p6, 7.24.2.1p2), the model can choose different bytes | the VLA and `alloca` routes of the indeterminate-copy entry (`c17-149`, #719); the plan admits them on the conditions of the four entries above, pending the coordinator's confirmation (section 11); pinning tests: the VLA and the `alloca` route | #719 (open) |
@@ -513,8 +542,11 @@ PR owning the update.
   the return rule with the blocks still on the continuation, while
   falling off the end of a `void` function runs `nullEnd` on the
   parameter and `alloca` frame before `nullStop` makes the `.ret .void`
-  state, so the memory-equality proof and its test allow those silent
-  steps, C17 6.2.4p2, 6.9.1p12); `allocaUB` without a placement, and undefined too where
+  state, and falling off the end of a non-`void` function (`int f(void)
+  { use(__builtin_alloca(1)); }`, defined when the caller discards the
+  result) runs the same cleanup before the missing-value return, so
+  the memory-equality proof and its tests (in PR 1's return matrix)
+  allow those silent steps, C17 6.2.4p2, 6.9.1p12); `allocaUB` without a placement, and undefined too where
   `n` does not evaluate to an integer (`allocaUB`'s case of a completed
   operand with no integer value). As in C, it is a call for
   sequencing: the lowering evaluates the operand first and settles its
@@ -529,7 +561,7 @@ PR owning the update.
   6.5.17p2).
 * `Lc.Ok` states that a `dynExit`'s `j` is a jump (`exit`, `goto` or
   `ret` of an atom) and not another `dynExit`, so the cleanup order
-  needs no accumulation. The lowering's totality gets it from `Scoped`'s
+  needs no accumulation. The lowering's totality gets it from the slice's
   VLA structure check (section 3.1), not from the frontend's
   `WellTyped`.
 * `Lc.DynScoped`, a structural predicate on `Lc` and a new premise of
@@ -548,7 +580,7 @@ PR owning the update.
   cleanup: in `Lc` the block would survive, while `Cfg`'s return frees
   everything in `live`; and a `dynExit` naming a dead instance would
   differ from the linearised `free`, which skips dead instances. PR 3
-  proves `Lc.DynScoped` of the lowering from `Scoped`'s check, and the
+  proves `Lc.DynScoped` of the lowering from the slice's VLA structure check, and the
   composition discharges the premise; PR 1's tests include both
   hand-built counterexamples, outside the premise.
 
@@ -637,11 +669,11 @@ block's stack when first reached and compares it at every other edge
 into the block (joins and back edges), with the site and use checks
 over all blocks (all reachable after pruning). Since the entry's stack
 is `[]` and each reachable edge determines its target's stack, it
-decides the predicate: PR 1 proves both directions for a function, under `Cfg.FuncOk f` (lifted to the unit with `Cfg.Ok`)
+decides the predicate: PR 1 proves both directions for a function that is the output of `Cfg.prune` (all blocks reachable), under `Cfg.FuncOk f` (lifted to the unit with `Cfg.Ok`); on an unpruned function, a direct caller gets a rejection whenever some block is unreached
 (it accepts exactly when `Cfg.DynOk f` holds). Tests: the dead declaration and the retained
 dead label above. It is run by `Compile.checkLinearised` (after SSA
 construction too, which keeps it). Lowering an accepted unit yields
-functions that pass it (PR 3's totality part), from the facts `Scoped`'s
+functions that pass it (PR 3's totality part), from the facts the slice's
 VLA structure check establishes on the AST (section 3.1: one binding
 allocation per VLA, no jump into a VLA's scope, the cleanup lists
 exact and ordered, uses after the allocation), and from
@@ -740,9 +772,13 @@ The steps:
   reaches the window, a live block or a home. The proof states both for
   every suspended activation too. The geometric bound covers the
   callback's frame reservation and return slot only: its incoming
-  stack arguments follow the ABI relation (a seventh INTEGER argument is
-  read from `[p, p + 8)`), and an explicit pointer argument may let it
-  read a live VLA; the callback fixture exercises both.
+  stack arguments follow the ABI relation (the `j`-th stack argument is
+  read from `[B + 8j, B + 8j + 8)`, which is `[p, p + 8)` for the first
+  only at the boundary `B = p`; the proof shows `B + stackArgBytes ≤ p +
+  O`), and an explicit pointer argument may let it read a live VLA.
+  Fixtures: a callback entered at `B = p` with an explicit stack
+  argument, and a deeper entry (`B = p - 32`) with distinct words at
+  `B` and `p`, asserting the actual seventh argument.
 * `FrameLayout.WF` (`Bridge/Layout.lean`) gains the outgoing area: at
   the static floor `base - frame.size` the area `[base - frame.size,
   base - frame.size + O)` lies inside the frame, below the header (the
@@ -768,8 +804,12 @@ The steps:
 The bridge (`Bridge/*`) has three cases for an allocation:
 
 * **the flat allocation fits** (`sp - N - O ≥ FL.stackLo`): its extent
-  is fresh stack, disjoint from every live block's, so the revealed
-  placement extends to one that `Mem.Consistent` admits, which is the
+  is fresh stack, disjoint from every live block's and from every
+  environment footprint (on today's boundary an environment `alloc`
+  announcement over a released stack address is rejected, although
+  unlisted scribble there is allowed; the planned caller-owned stack
+  model would revisit the reservation checks for dynamic growth and
+  reuse), so the revealed placement extends to one that `Mem.Consistent` admits, which is the
   block side's `∃ pl` premise of `vlaAllocV` or `alloca`, and the two
   sides step together;
 * **the block side can place the block but the flat stack cannot hold
@@ -892,11 +932,12 @@ epilogue has passed. Each epilogue is bracketed by
 after an earlier epilogue in address order has the body's rows back. A
 static slot's alignment is at most 16, so no realignment is needed.
 
-CFI is emitted under today's eligibility check (`cfiFitsN`, Emit.lean):
-a stable `%rbp + 16` CFA keeps the CFA rule small but not the save
-offsets, so a dynamic function gets CFI only when the frame size and
-every emitted offset fit the signed 32-bit range (and the FDE's range
-fits), as a static one does; otherwise it gets none, as a large static
+CFI is emitted under today's eligibility check (`cfiFitsN`, Emit.lean:
+the frame size strictly below 2^31 and `15 * len < 2^31` for the
+function's code length, a conservative estimate of the FDE's range): a
+stable `%rbp + 16` CFA keeps the CFA rule small but not the save
+offsets, which the frame-size bound covers, so a dynamic function gets
+CFI exactly when those two checks hold, as a static one does; otherwise it gets none, as a large static
 frame does today. Tests: the `char big[1UL << 31]` frame with a VLA
 compiles, with the intended CFI outcome; a multi-return function that
 saves `%r12`, whose rows are inspected at each epilogue's PCs.
@@ -1009,7 +1050,7 @@ call, and why 7b adds the no-dynamic-allocation premise to
   `vlaFreeS`, `vlaExitS` and `alloca`, the memories equal, frees in
   C's order; the return prelude under the pending `vlaExit`; totality
   on the admitted units, including `Cfg.DynOk` of their lowering (from
-  `Scoped`'s VLA structure check) and `VlaSizeKnown` of every admitted
+  the slice's VLA structure check) and `VlaSizeKnown` of every admitted
   `vlaAlloc`. Until 7b the intake refuses these programs, so the proofs
   are stated for `Lower.unit` (the lowering after `sourceCheck`) under
   the existing intake facts the current `unit_ok` theorem carries (for
@@ -1092,8 +1133,10 @@ after a backward `goto` and a loop exit).
 ## 8. Decision 72
 
 Nothing this slice admits is less defined than C17, except the new
-routes into existing general entries, which 7b (7c for `alloca`)
-admits by coordinator ruling, each named in its entry's reachability
+routes into existing general entries: four (#574, #433, #783, #514)
+admitted by 7b (7c for `alloca`) by coordinator ruling, and a fifth,
+#719, on the same conditions subject to the coordinator's
+confirmation before 7b; each each named in its entry's reachability
 text with a pinning test (section 3.4). The lines for the merge digest:
 
 * #574 (`c17-147`, indeterminate values): an indeterminate value in a
@@ -1148,8 +1191,8 @@ The rest:
   in decision 72's form (coordinator ruling);
 * the cases of section 3.4 that are less defined are 7b's
   prerequisites, each fixed or refused before the lift (the bound-order
-  and optional-`sizeof`-bound refusals among them), apart from the four
-  general entries' routes above; the
+  and optional-`sizeof`-bound refusals among them), apart from the
+  general entries' routes above (four ruled, #719 pending); the
   `register` VLA and the `[static n]` contract are more defined, costs
   recorded in 7b;
 * `alloca` is GNU: its baseline is GCC's manual, not C17. The model is
@@ -1198,9 +1241,9 @@ blanket refusal, each to its disposition in section 3.4:
   refusal; case 3: the #219 repin), and the paragraph says the lift
   happened;
 * (in pre-7b-3, with the pin) the `sizeof *p` elision paragraph and
-  every other #219 pin-dependent sentence (the *Excluded, wrong until the frontend is
-  fixed* list, the `register` VLA moved out of it, section 3.4): the
-  repinned behaviour;
+  every other #219 pin-dependent sentence about `sizeof`: the repinned
+  behaviour (the `register` VLA's move out of *Excluded, wrong until the
+  frontend is fixed* is 7b's, section 3.4);
 * the intake-refusals paragraph (`Frontend/Slice`: `slice.vla`, and
   `slice.builtin` for an embedder `alloca`) and the references in the
   pointer-type and early-read sections: the dedicated refusals that
@@ -1246,7 +1289,7 @@ so the repins are TRUSTED too.
 | 7a | **TRUSTED.** The `-fstack-clash-protection` setting in the ordinary and frozen unit notes and in the AST record's configuration (the frozen replay, `CheckImage.replaySidecar`, receives a record without an object), written by the producers and read on every replay path (`replayDriverOptions`, the frozen replay), compared with the note where both exist; the AST predicate "has a dynamic allocation" in `VerifiedCCSpec`; the driver gate refusing one under the flag, on every path (vacuous) | `VerifiedCCSpec/C/Vla.lean` (the predicate), the driver gate and its callers, `Driver/AstRecord.lean`, `Driver/UnitRecord.lean`, the frozen compile path | the predicate decidable; each replay path reconstructs the setting | the gate in isolation on hand-built ASTs (refused with the flag, passing without), since the intake still refuses every dynamic allocation before it on the full paths; each path's propagation of the setting (note and record round trips, a frozen sidecar replay with no object); a genuine legacy record (its actual outcome, which may be an earlier format check), a current-format record with only the setting omitted (not read as `false`), and a record and note that disagree with every other check satisfied; one mutant. The end-to-end accepted and refused pairs come with 7b and 7c: an interim refusal under `-fstack-clash-protection` while the gate exists, and the protected acceptance once S2b has lifted it, whichever order 7c and S2b land in | nothing; in parallel with 0 |
 | 1 | IR forms and their semantics (sections 4.1, 4.2: `Func.dyns`, `dynAlloc`, `dynFree`, `dynExit`, `ptrAddDyn`, `ptrDiffDyn`, `alloca`, `Term.ret`'s `first`), `Cfg.prune`, `Cfg.DynOk` and its checker's soundness, linearisation, SSA; selection refuses the forms (`internal`) | none | `Term.ret`'s new `first` threaded through every existing consumer (`Cfg.Flat`'s normal, missing-value and wrong-return rules, selection and their proofs, with `first = []` everywhere until the dynamic forms reach them), and the new forms given an interim treatment downstream (the flat semantics and selection refuse them until 4a and 5); `Linearise.correct`, `Ssa.correct`, `Cfg.Ok` (with its declaration facts) kept; the checker sound and complete; `SlotDisc` and `FreshAllocs'` for the new instructions | `IR/Lc/SemTests`, `IR/Cfg/SemTests`, `LineariseTests`, `SsaTests`; the death order of `int a[n]; { int x = 1; return x; }`; checker tests (a non-LIFO free, an `alloca` under a live slot, two allocation sites of one slot, a use before the allocation, the entry block `free [s]; dynAlloc s; jump entry`, a back edge with another stack, a `dynAlloc` of a slot not in `dyns`, a free of two live slots in the wrong order, a size operand using its own slot) | 0 |
 | 2 | lowering of the storage-free forms (on `Lower.unit`, under pre-7b-4's `Typed` and `Scoped` facts) | none | section 6, lowering | `LowerTests` on frontend-produced ASTs, a successful lowering of each form | 1, pre-7b-4 |
-| 3 | lowering of the VLA objects (the return prelude before `dynExit`); `Lc.DynScoped` of the lowering. `alloca`'s lowering waits for #365's node (7c-2) | none | section 6, lowering; `Cfg.DynOk` of the lowering from `Scoped`'s structure check | `LowerTests`, including `return a[0]` and a return expression that calls out | 1, 2 (the canonical size reads the saved bounds), pre-7b-4 |
+| 3 | lowering of the VLA objects (the return prelude before `dynExit`); `Lc.DynScoped` of the lowering. `alloca`'s lowering waits for #365's node (7c-2) | none | section 6, lowering; `Cfg.DynOk` of the lowering from the slice's VLA structure check | `LowerTests`, including `return a[0]` and a return expression that calls out | 1, 2 (the canonical size reads the saved bounds), pre-7b-4 |
 | 4a | the flat rules of `ptrAddDyn` and `ptrDiffDyn` (an admitted VM-only function reaches them with no allocation; tests: promoted signed and unsigned indices, both directions, a zero wrapped stride for addition, the signed byte difference divided by a positive unsigned stride, C17 6.5.6p8–p9, `c17-120`); the flat semantics' dynamic state (section 4.4: `sp`, extents, marks, the outgoing area, the size domain), and the `Mx` forms `dynAlloc`, `alloca` and `release` with their semantics (section 4.5: the dynamic stack, numeric release validity, a release across an `alloca` undefined) | none | the existing flat and `Mx` proofs through `sp`; the new constructors' cases in every exhaustive `Mx` consumer (`Instr.vregs`, `uses`, `defs`, `rename`) with their preservation proofs | `Bridge/FlatTests`, `Mx/SemTests` (a release of a non-mark value, a hand-built release across an `alloca`, both undefined; a stale register equal to a newer live mark; the size-domain boundaries) | 1 |
 | 4b | the bridge for the dynamic area | none | section 6, bridge | bridge tests, including the call-out window, a callback reading a live block, a callback entered with base `p`, a call out after a release whose callback reuses the released space while an older block stays live (the callback's base and allocation size pinned so that the reuse happens; the older live block shared explicitly before the callback so that its bytes are in the return snapshot; the released instance's death checked through the block relation, since a snapshot at a reused address cannot tell the instances apart), a listed foreign read of a live shared block, a listed foreign write to a `const` VLA rejected by the source environment rule, a hand-built layout whose frame is small before the outgoing area is added, with a VLA and a call out, holding the whole window after a release (the emitted-layout version is 6a's), and an internal call with seven INTEGER arguments while a VLA is live | 4a |
 | 5 | selection of the new forms, `Live`, `Regalloc`, `Destruct`, `allocatableFor`, `place` (section 5.2); `emit` still refuses dynamic functions | none | selection's refinement, including `ptrAddDyn` and `ptrDiffDyn`'s correspondence with their flat rules; its releases naming the intended instance; `place_valid` | `SelectTests`, `RegallocTests` (a size sharing a register with the mark) | 4b |
@@ -1255,8 +1298,8 @@ so the repins are TRUSTED too.
 | pre-7b-1 | **TRUSTED.** #320's fix (C semantics) | `VerifiedCCSpec/C` | per its issue | per its issue | independent of 1–6 |
 | pre-7b-2 | #319's fix, or the refusal that counts the VLA updates (**TRUSTED** either way) | `VerifiedCCSpec/C` or `Frontend/Slice.lean` | per its issue | per its issue | independent |
 | pre-7b-3 | **TRUSTED.** #219's fix (`sizeof *p` evaluated, lean-c-frontend 95117f83) present in the effective pin, with its AST and C-step checks; the queued bump that brings #365 (0a61b58d, which has 95117f83 as an ancestor) satisfies it if it runs these checks, else a separate repin | the frontend pin (`lake-manifest.json`) | the pin checks; the pin-sensitive C-SEMANTICS.md text updated in the same PR (the `sizeof *p` elision paragraph and the #219 pin-dependent sentences of section 9, with the changed C-step outcome of a discarded `sizeof *p` with a null `p`), leaving the admission wording to 7b | the repinned AST shows the evaluated operand; C-step tests (`SemTestsVla`) on a discarded `sizeof *p`: a live `p` gives a successful result; a null, one-past or dangling `p` gives none, and its C-step path reaches `.wrong` (`Red.arrayDecay` cannot resolve the decay, and `Step.exprUB` gives the undefined transition, array decay being in `NodeInSlice`; C17 gives those executions no required result). The repin's inventory records the retained, more defined elision of `sizeof *(0 ? p : 0)` (a null designator, C17 6.5.3.4p2, 6.5.3.2p4) | independent |
-| pre-7b-4 | **TRUSTED.** `Slice`'s variably modified types (with the fixed-row and lifted views), `Typed` and `Scoped` for the VLA statements (with the VLA structure check), `slice.goto-back`'s treatment of hidden bound objects, the composite walkers and the decision-72 passes over them (section 3.1), while `slice.vla` still refuses the nodes | `VerifiedCCSpec/Frontend/Slice.lean`, `VerifiedCCSpec/Frontend/Typed.lean`, `VerifiedCCSpec/Frontend/Scoped.lean` | the existing intake proofs kept | `IntakeTests` (each new type form; each walker and pass reaching an operand only through a bound, a type name, a `vmPtr*` node or a `vlaExit` return; the structure check's rejections on hand-built ASTs: a jump into a VLA's scope, a missing or misordered `vlaExit` list, a duplicate binder, a use before the allocation) | before 2 |
-| 7b | **TRUSTED: VLA admission** (sections 3.1, 3.3, 3.4, 7): `profile.vla`, `__STDC_NO_VLA__` and `slice.vla` lifted for V2's nodes; `slice.vla-volatile`, the `__int128` bound, bound-order and optional-`sizeof`-bound refusals; the VM-only holdback of pre-7b-4 removed; `emit` reaches 6; the premise on `emit_stackProbed`, `compileObj_stackProbed`, `StackFrontierStatement`; `emit` composed with `emitDyn`; the decision-72 and `register` sentences of sections 3.4 and 8; `vla_nodes_forbidden` and its mutants replaced; DRIVER.md's `-fomit-frame-pointer` row notes that a dynamic function keeps its `%rbp` anchor (a fixture under the flag); `DriverPlanTests`' assembly-path check, which uses the absence of `-D__STDC_NO_VLA__=1`, asserts instead the absence of every C profile argument from `-E x.S`; docs (C-SEMANTICS.md, SLICES.md, COMPLETENESS.md, TRUST.md, DRIVER.md) | `VerifiedCCSpec/Frontend/Slice.lean`, `Typed.lean`, `Scoped.lean`, `VerifiedCCSpec/Hardening.lean`, `Driver/Frontend.lean`, `Driver/Args.lean`, `docs/C-SEMANTICS.md`, `docs/TRUST.md` | totality and no-stuck on the widened intake | accept and reject fixtures; lean-c-frontend's VLA programs (`tests/interp/progs/vla_*.c`; milestone 9's exit tests) end to end, each listed with its expected outcome. Those that need what the slice still refuses get a derived fixture that keeps their bound effects and call-order observations: `vla_scopes.c` (a statement expression; and `sizeof(*p)` and `sizeof vv[k++]`, evaluated non-name VLA designators that 7b's refusal refuses: kept as refusal and C-step tests, the derivative taking `sizeof` of a named VLA or a saved row typedef, with the index side effect exercised separately), `vla_basic.c` (`double b[n][m]`, floating arithmetic and variadic floating calls: floating arrays are outside the integer intake; and its `Row` pointer over a five-`int` array, where `rp[1][0]` decays a three-element row past the block's end, so the derived fixture gives it whole rows of the retained bound; and `sizeof b[0]`, an evaluated row designator, computed in the derivative through the saved row type, the original kept as a refusal test, while the scalar `sizeof b[1][2]`, not evaluated, stays), `vla_params.c` (`sizeof *a` in `sum` and `sizeof a[0]` in `fill` and `side`, evaluated row designators, replaced in the derivative by the saved bound through a named VLA type, the fixed inner `sizeof a[0][0]` kept as its own case; `int x[6][2] = {{0}}`, an automatic initialiser through a row, which `rowsOnPath` still refuses after #778; and `side(int n, int a[f(n)][f(n + 1)])`, which the bound-order refusal refuses on entry: the original is kept as a refusal fixture, and an admitted derivative has one effectful entry bound, `side(int n, int a[][f(n)])`, whose effect is observed through its result, after entry and before the result is read, with no evaluated row `sizeof`, with a separate single-bound case for the adjusted-away outer bound, C17 6.9.1p10, 6.7.6.3p7); `vla_ptr_rhs_call.c` and `vla_ptr_single_eval.c` as they are, since #778 admits their fixed two-dimensional globals, unless a remaining independent diagnostic is found when 7b lists them, then derived likewise; `vla_bound_interleave.c` and `vla_call_interleave.c` as they are, if the slice admits them, else derived likewise; mutants for each new or changed intake rule; tests/run.sh's intake and driver areas | 6b, 7a, pre-7b-1 to 4 |
+| pre-7b-4 | **TRUSTED.** `Slice`'s variably modified types (with the fixed-row and lifted views), `Typed` and `Scoped` for the VLA statements, the slice's VLA structure check and ordinary traversal, `slice.goto-back`'s treatment of hidden bound objects, the composite walkers and the decision-72 passes over them (section 3.1), while `slice.vla` still refuses the nodes | `VerifiedCCSpec/Frontend/Slice.lean`, `VerifiedCCSpec/Frontend/Typed.lean`, `VerifiedCCSpec/Frontend/Scoped.lean` | the existing intake proofs kept | `IntakeTests` (each new type form; each walker and pass reaching an operand only through a bound, a type name, a `vmPtr*` node or a `vlaExit` return; the structure check's rejections on hand-built ASTs: a jump into a VLA's scope, a missing or misordered `vlaExit` list, a duplicate binder, a use before the allocation) | before 2 |
+| 7b | **TRUSTED: VLA admission** (sections 3.1, 3.3, 3.4, 7): `profile.vla`, `__STDC_NO_VLA__` and `slice.vla` lifted for V2's nodes; `slice.vla-volatile`, the `__int128` bound, bound-order and optional-`sizeof`-bound refusals; the VM-only holdback of pre-7b-4 removed; `emit` reaches 6; the premise on `emit_stackProbed`, `compileObj_stackProbed`, `StackFrontierStatement`; `emit` composed with `emitDyn`; the decision-72 and `register` sentences of sections 3.4 and 8; `vla_nodes_forbidden` and its mutants replaced; DRIVER.md's `-fomit-frame-pointer` row notes that a dynamic function keeps its `%rbp` anchor (a fixture under the flag); `DriverPlanTests`' assembly-path check, which uses the absence of `-D__STDC_NO_VLA__=1`, asserts instead the absence of every C profile argument from `-E x.S`; docs (C-SEMANTICS.md, SLICES.md, COMPLETENESS.md, TRUST.md, DRIVER.md) | `VerifiedCCSpec/Frontend/Slice.lean`, `Typed.lean`, `Scoped.lean`, `VerifiedCCSpec/Hardening.lean`, `Driver/Frontend.lean`, `Driver/Args.lean`, `docs/C-SEMANTICS.md`, `docs/TRUST.md` | totality and no-stuck on the widened intake | accept and reject fixtures; lean-c-frontend's VLA programs (`tests/interp/progs/vla_*.c`; milestone 9's exit tests) end to end, each listed with its expected outcome. Those that need what the slice still refuses get a derived fixture that keeps their bound effects and call-order observations: `vla_scopes.c` (a statement expression; and `sizeof(*p)` and `sizeof vv[k++]`, evaluated non-name VLA designators that 7b's refusal refuses: kept as refusal and C-step tests, the derivative taking `sizeof` of a named VLA or a saved row typedef, with the index side effect exercised separately), `vla_basic.c` (`double b[n][m]`, floating arithmetic and variadic floating calls: floating arrays are outside the integer intake; and its `Row` pointer over a five-`int` array, where `rp[1][0]` decays a three-element row past the block's end, so the derived fixture gives it whole rows of the retained bound; and `sizeof b[0]`, an evaluated row designator, computed in the derivative through the saved row type, the original kept as a refusal test, while the scalar `sizeof b[1][2]`, not evaluated, stays), `vla_params.c` (`sizeof *a` in `sum` and `sizeof a[0]` in `fill` and `side`, evaluated row designators, replaced in the derivative by the saved bound through a named VLA type, the fixed inner `sizeof a[0][0]` kept as its own case; `int x[6][2] = {{0}}`, an automatic initialiser through a row, which `rowsOnPath` still refuses after #778; and `side(int n, int a[f(n)][f(n + 1)])`, which the bound-order refusal refuses on entry: the original is kept as a refusal fixture, and an admitted derivative has one effectful entry bound, `side(int n, int a[][f(n + 1)])`, keeping the original row widths 3 and 2 at `side(2, a)` and `side(1, x)` (C17 6.7.6.2p6), whose effect is observed through its result, after entry and before the result is read, separately from the element read, with no evaluated row `sizeof`, with a separate single-bound case for the adjusted-away outer bound, C17 6.9.1p10, 6.7.6.3p7); `vla_ptr_rhs_call.c` and `vla_ptr_single_eval.c` as they are, since #778 admits their fixed two-dimensional globals, unless a remaining independent diagnostic is found when 7b lists them, then derived likewise; `vla_bound_interleave.c` and `vla_call_interleave.c` as they are, if the slice admits them, else derived likewise; mutants for each new or changed intake rule; tests/run.sh's intake and driver areas | 6b, 7a, pre-7b-1 to 4 |
 | 7c-0 | **TRUSTED.** Not a PR of its own: part of whichever queued frontend pin bump first includes 0a61b58d (after #749's four-pin bump; /var/tmp/frontend-pin-queue.md). That bump adds `--reject=alloca` to the driver's frontend profile (`Driver/Frontend.lean`), so the elaborator refuses the builtin and a bare GNU `alloca`, and `__has_builtin(__builtin_alloca)` is 0; the compatibility handling for `Builtin.alloca` in every exhaustive consumer (`Bounds`, `Typed`, `Scoped`, the slice walkers); and an explicit intake refusal of the node (a `slice.builtin` case for `.alloca`, which today's arm for `.embedder` would not match), for ASTs that do not come through the driver's profile (records, frozen replay) | the frontend pin, `Driver/Frontend.lean`, the changed trusted consumers | the pin checks; the existing proofs over the changed consumers | C-SEMANTICS.md, PROFILE.md and DRIVER.md updated for the pin and profile facts (the frontend recognises the builtin; the driver's profile refuses it); driver fixtures: `__builtin_alloca`, its two variants and a bare GNU `alloca` refused with the profile diagnostic; `__has_builtin` of the three answering 0 on the verified preprocessing path and 1 on the host `.i` pass (`-save-temps` runs host `gcc -E`), stated and tested, a guarded source taking different branches on the two paths at this stage; a hand-built AST with the node refused by the intake with the located diagnostic and normal refusal status | the bump |
 | 7c-1 | **TRUSTED.** the C semantics re-specified to #365's node, behind the intake's interim refusal: `Red.allocaUnfold`, `Step.alloca`, `Step.allocaUB` and `IsAlloca` matching `Builtin.alloca none none`, their semantics tests moved (`int f(void) { return __builtin_alloca(8) != 0; }` steps); C-SEMANTICS.md's main `alloca` paragraph (which says the frontend rejects the builtin and the embedder declaration gives its meaning) rewritten for the node; the node in `Typed` (`size_t → void *`) and `Scoped`; the C expression-order helpers treating it as a call (`CallReadyIn`, today `.call` only; `PlugRet`; a held read-modify-write read; an untaken operand) and the decision-72 passes' sequencing of it (C17 6.5.2.2p10, 6.5.16.2p3) | `VerifiedCCSpec/C/Expr.lean`, `VerifiedCCSpec/C/EvalOrder.lean` (`nodeEarlyOk`, to which `RExpr.earlyOk` delegates `.src e`, where a new builtin falls through to `false`), `VerifiedCCSpec/C/Step.lean`, `VerifiedCCSpec/C/Vla.lean`, `VerifiedCCSpec/Frontend/Typed.lean`, `Scoped.lean`, `Slice.lean` (the passes), `docs/C-SEMANTICS.md` (the trusted `alloca` semantics paragraph) | the existing semantics and intake proofs kept | `SemTestsVla`'s `alloca` tests on the node: `alloca_allocates` with a nonempty argument footprint, `alloca_settles_comma`, `n = (__builtin_alloca(n++) != 0)`; the held-read case with a plain `alloca` in an untaken arm, in source and unfolded forms; `alloca_needs_decl` and `alloca_first_decl` (about `Program.builtins` entries, which the plain node does not look up) retired with their mutants, and guards added for the constructor boundary (a legacy embedder node, both aligned variants) | the bump with 7c-0 |
 | 7c-2 | lowering of the node to `Stmt.alloca` (on `Lower.unit`, still behind the interim refusal), against 7c-1's rules, with the mixed-lifetime exclusion stated as a premise of the behind-intake theorem | none | section 6, lowering, for `alloca`; `Cfg.DynOk` and `Lc.DynScoped` of the lowering under the exclusion | `LowerTests` with a side-effecting size, in an untaken operand, after `PlugRet` settling | 3, 7c-1 |
@@ -1274,6 +1317,11 @@ milestone 11 closes.
   #433, #783 and #514 (coordinator ruling): no fix is a prerequisite of
   7b; 7b admits each route on the three conditions of section 3.4, and
   section 8 lists them.
+* **The indeterminate-bound inventory** (section 3.4, #574): the list
+  of VLA spellings (a declarator, parameter or type-name bound, a value
+  read from a VLA element) stays for the coordinator's inventory check
+  at 7b; ruling 13 settles their admission conditions, not the
+  inventory.
 * **#719** (`c17-149`, indeterminate copies; section 3.4): open. The
   plan treats it as the four above (its fix-issue comment is posted);
   the coordinator confirms or rules otherwise before 7b.

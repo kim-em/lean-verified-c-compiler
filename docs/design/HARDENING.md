@@ -918,7 +918,7 @@ design note before its first PR*.
   extended to dynamic frames, over related reachable states (section
   3's saved-mark and probe-loop invariant as the single-step premise;
   the static forms keep the state-local lemma), the no-dynamic-allocation premise is
-  removed, and the admission PR's refusal is lifted. Until S2b, the guarantee's
+  removed, and 7a's refusal (which 7b keeps) is lifted. Until S2b, the guarantee's
   domain is static frames, and a unit with a dynamic allocation compiled
   with `-fstack-clash-protection` is refused, from the first PR that
   admits one.
@@ -1641,7 +1641,7 @@ close while one fails or while a ruling it depends on is pending:
   (`Driver/`, outside the harness's allowlist, docs/design/MUTATIONS.md)
   covered by named regression tests instead.
 
-## 8. Cross-repository requests (filed, landed or not yet filed, each marked)
+## 8. Cross-repository requests (not yet filed unless marked filed or landed)
 
 PLAN.md requires producer changes first and a separate repin. The
 coordinator files and tracks each before the PR that needs it is
