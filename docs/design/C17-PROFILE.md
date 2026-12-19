@@ -237,7 +237,7 @@ predicate or transition they use reads `profile` yet (with an
 abstract `units`, `srcOf`'s lookup does not reduce to `fun _ =>
 Profile.base`). The PR that adds the first reader of a field, whether
 or not it adds a second value, makes `srcL` take the profile (as
-`strs_nil_of_lower`, `lower_syms`, `resolve_refOf`, `ofAbiRet_lc` and
+`lower_syms`, `resolve_refOf`, `ofAbiRet_lc` and
 `ofAbiRet_c` already do). The edition was that first reader:
 CHOICE-ORACLE.md section 10's PR 2 made `srcL` take the profiles
 (`srcL ps`, with the class `Profiles ps`), and the Lower proof uses the

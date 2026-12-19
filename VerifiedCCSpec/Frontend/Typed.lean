@@ -492,6 +492,9 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
 def lvalue (X : Ctx) : Expr → (floats : Bool := false) → Bool
   | .mk (.var (.local x)) _ _ _, _ => (X.varTy x).isSome
   | .mk (.var (.global s none)) _ _ _, _ => (C.declLinkage X.P s).isSome
+  -- A string literal of the unit (`C.Red.stringLit`), whose symbol no
+  -- declaration of the unit takes (`C.Linked.resolve`).
+  | .mk (.stringLit s) _ _ _, _ => (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s)
   | .mk (.deref e _) _ _ _, fl => expr X e fl && isPtr e
   | .mk (.member e c i) _ _ _, fl => lvalue X e fl && decide (e.cat = .lvalue) && memberOk X c i
   | _, _ => false

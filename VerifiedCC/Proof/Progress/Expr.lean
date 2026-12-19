@@ -55,6 +55,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       cases he with
       | localVar => simp [kidsOf] at hk
       | globalVar => simp [kidsOf] at hk
+      | stringLit => simp [kidsOf] at hk
       | intConst => simp [kidsOf] at hk
       | floatConst => simp [kidsOf] at hk
       | sizeofType => simp [kidsOf] at hk
@@ -613,6 +614,7 @@ theorem ge_red {m : Mem} {e : Ast.Expr} (h : GE L a e) : ∃ r'' m', Red ⟨L, a
   cases h with
   | localVar hx => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hx; exact ⟨_, _, .localVar hb⟩
   | globalVar hs => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hs; exact ⟨_, _, .globalVar hb⟩
+  | stringLit hs => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hs; exact ⟨_, _, .stringLit hb⟩
   | intConst => exact ⟨_, _, .intConst⟩
   | floatConst ht hf hv => exact ⟨_, _, .floatConst ht hf hv⟩
   | sizeofType => exact ⟨_, _, .sizeofType⟩

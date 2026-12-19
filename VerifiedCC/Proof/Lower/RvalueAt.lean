@@ -771,7 +771,7 @@ theorem lvalue_succ (hc : Compat X Y) : ∀ (e : Ast.Expr) (fl : Bool), IHL X Y 
   | .mk (.member e _ _) _ _ _, fl, h => lvalue_member hc (lvalue_succ hc e fl) h
   | .mk (.intConst _) _ _ _, _, h => by simp [Typed.lvalue] at h
   | .mk (.floatConst _) _ _ _, _, h => by simp [Typed.lvalue] at h
-  | .mk (.stringLit _) _ _ _, _, h => by simp [Typed.lvalue] at h
+  | .mk (.stringLit _) _ _ _, _, h => lvalue_str hc h
   | .mk (.conv _ _ _ _) _ _ _, _, h => by simp [Typed.lvalue] at h
   | .mk (.unary _ _ _) _ _ _, _, h => by simp [Typed.lvalue] at h
   | .mk (.logNot _) _ _ _, _, h => by simp [Typed.lvalue] at h
