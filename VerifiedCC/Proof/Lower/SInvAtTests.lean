@@ -171,12 +171,14 @@ example : ∃ fm, C.fltFmt Target.x86_64_linux .double = some fm ∧
 parameter, whose argument C converts at entry (`C.BindParams.consFlt`):
 a static one for that parameter alone (passed as a `double`), an
 external one for its missing prototype too; and admits a prototyped
-`float` parameter. -/
+`float` parameter, and a static K&R definition with a `double` one,
+which comes in as itself. -/
 #guard StepAtTests.lowersAt "int f(x) float x; { return 0; }" = some (false, false)
 #guard StepAtTests.rejectsAt "int f(x) float x; { return 0; }" = some #["slice.function", "slice.function"]
 #guard StepAtTests.lowersAt "static int f(x) float x; { return 0; }" = some (false, false)
 #guard StepAtTests.rejectsAt "static int f(x) float x; { return 0; }" = some #["slice.function"]
 #guard StepAtTests.lowersAt "int f(float x) { return 0; }" = some (true, false)
+#guard StepAtTests.lowersAt "static int f(x) double x; { return 0; }" = some (true, false)
 
 /-! ### The definitions' facts at the flag -/
 

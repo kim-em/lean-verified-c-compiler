@@ -2898,8 +2898,9 @@ lowered at the definition's signature. A call C17 makes undefined
 (another number of arguments, or a promoted type incompatible with its
 parameter's) or defines by an exception of 6.5.2.2p6 (a signed argument
 for the corresponding unsigned parameter, or the reverse, its value
-representable in both; a pointer to a character type for a pointer to
-`void`, or the reverse) is refused, and so is such a call that is not
+representable in both; two pointers, each to a character type or to
+`void`, qualified or not, as `char *` for `unsigned char *` or for
+`void *`) is refused, and so is such a call that is not
 direct (`Typed.calleeCompat` asks every call of the slice to be). The
 call's type is also compatible with the callee's declared type
 (`C.funCompat`, as `Typed.calleeCompat` asks), and, without a prototype,
@@ -3925,7 +3926,8 @@ environment's violation (`C.Event.callInUncovered`), whatever the
 compiled code does, so the compiler keeps such a definition out. The
 rest of the slice already rejects most of what `DefCovered` excludes
 (structures, unions, enumerated, floating and atomic parameters and
-results, K&R and variadic definitions); this rejects the rest, a
+results, external K&R definitions and variadic definitions); this
+rejects the rest, a
 `va_list` parameter (`C.isVaListParam`). -/
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
   match f.body with

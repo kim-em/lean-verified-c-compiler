@@ -695,15 +695,16 @@ registers used, between 1 and 8. `X86Asm.Call.classify` fills
 `CallLayout.al` only when `sig.variadic` is true. The core sets `%al`
 before every call to the number of its SSE arguments (`Frame.alSet`,
 since S2b2b; decision 50's PR C2b cleared it), an exact and so valid
-bound for a prototyped call, but unprototyped calls are not admitted. So
-`Slice`'s existing rejection of unprototyped function types ("the
-slice needs prototypes") is kept for every function type, float-free
-ones and K&R definitions included. Admitting unprototyped calls belongs
-with the varargs slice. Computing `%al` from the SSE count of the
+bound for a prototyped call, and for a call without a prototype too.
+`Slice`'s rejection of function types without a prototype ("the slice
+needs prototypes") was kept here for every function type; the
+`functions` unblocker's PR B lifted it for a static definition of the
+unit, called directly at its parameters' types (docs/design/SLICES.md,
+*Functions without a prototype*), and keeps it
+for every other function. Computing `%al` from the SSE count of the
 actual arguments, an exact and therefore valid upper bound, is done:
-emission sets it on every call (`alSet`, since S2b2b). What stays pending
-is the compiler's intake and lowering of unprototyped calls; the C
-semantics already has them (`C.CallStep.internal` through `ArgsOK` and
+emission sets it on every call (`alSet`, since S2b2b). The C semantics has
+calls without a prototype (`C.CallStep.internal` through `ArgsOK` and
 `BindParams`, which apply the default argument promotions and the
 exceptions of C17 6.5.2.2p6 for a K&R definition, C-SEMANTICS.md).
 
@@ -1318,7 +1319,8 @@ landed; the pin flip is open:
   takes no flag: a floating parameter has the floating kind the caller
   passes, so not a K&R `float` passed as a `double`, which C converts at
   entry (`C.BindParams.consFlt`); the intake at the flag refuses a K&R
-  definition with a floating parameter (`slice.function`), so this
+  definition with a `float` parameter, passed as a `double`
+  (`slice.function`; one with a `double` parameter, static, is in), so this
   refuses no unit it admits. `DefsOKAt true` stays a hypothesis of
   `SettingAt true`, satisfiable (`SInvAtTests.dblUnit_defsOKAt`, of
   `double f(void) { return 1.0; }` and its lowering at `true`). When

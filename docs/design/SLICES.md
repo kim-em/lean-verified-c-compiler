@@ -89,7 +89,8 @@ model*).
   (`Slice.intToIntConv`; see *`_Bool`* below). The intake also accepts the tag
   `defaultArgPromotion` between integer types (`Slice.checkConv`, with
   the same meaning, `convInt`), which the frontend makes for the
-  arguments of a call without a prototype (outside the slice) and the
+  arguments of a call without a prototype (in the slice for a static
+  definition: *Functions without a prototype*, below) and the
   trailing arguments of a variadic call (6.5.2.2p6, p7; in the slice
   since *Calls of variadic functions*, below).
 * Arithmetic, comparisons, compound assignment and `++`/`--` are in the
@@ -1256,3 +1257,62 @@ eight SSE arguments (`unclassified` on the tracker since `bounds` was
 retired, #755), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
+
+## Functions without a prototype (the `functions` unblocker, PR B)
+
+The intake admits a function without a prototype (C17 6.7.6.3p14: a K&R
+definition with an identifier list, or a definition `T f() { ... }`,
+6.9.1p7: neither gives a prototype) when it is a static function the unit
+defines, and a call through a type without a prototype when it is a
+direct call of such a definition (`Slice.checkFunction`,
+`Slice.unprotoCallOk`, `slice.call`). The call must pass as many
+arguments as the definition has parameters, each of a type (after the
+default argument promotions, which the frontend applies) compatible with
+its parameter's declared type (`C.funCompat` of the call's type,
+`Slice.callType`, with the type the definition is entered at,
+`Slice.defType`: its result and its parameters' declared types), so the
+call is one 6.5.2.2p6 defines without its exceptions. The definition's
+parameters must have types the promotions leave unchanged (a parameter
+"passed with another type" is refused as before: `char`, `short`,
+`float`). The call is typed at the arguments' types (`Typed.node'`,
+`Typed.calleeCompat`) and lowered at the definition's signature
+(`Lower.func`, `Lower.sigOf?`). `scripts/tracker/classics/gcdkr.c`
+compiles.
+
+Refused, with their C17 status:
+
+* an external function without a prototype, declared or defined (another
+  unit or the environment can call or define it, and the slice lowers
+  such a call by a prototype): defined by C17, a slice restriction
+  (`tests/intake/reject/knr.c`, `unproto.c`);
+* a K&R definition of a function declared with a prototype (`static int
+  f(int); static int f(a) int a; { ... }`): defined by C17 (6.9.1p7, the
+  composite type, 6.2.7p3), a slice restriction (`knr-proto.c`);
+* a call with another number of arguments, including one with arguments
+  of a function defined with `()`: undefined (6.5.2.2p6;
+  `knr-arity.c`, `knr-empty-args.c`);
+* a call passing a promoted type incompatible with its parameter's:
+  undefined (6.5.2.2p6), except for its two exceptions, which C17
+  defines and the slice refuses (a restriction: the C semantics has them,
+  `C.ArgsOK`, but the proof does not cover them yet): a signed integer
+  type for the corresponding unsigned one or the reverse, the value
+  representable in both (`knr-sign.c`), and two pointers each to a
+  character type or `void`, qualified or not, `char *` for `unsigned char
+  *` (`knr-char-ptr.c`) or for `void *` (`knr-void-ptr.c`);
+* a call through a pointer to a function type without a prototype, which
+  is not a direct call (`knr-indirect.c`; the slice's calls are direct,
+  `Typed.calleeCompat`).
+
+The proof needs no change to a trusted definition of the C semantics or
+of Lc. A direct call's callee is found by symbol in the unit
+(`Typed.calleeCompat`), and the block the call reaches at run time is a
+function block of that symbol: `Proof/Lower/FunBlocks.lean` states, of
+every function symbol, that its block is the link's definition of it or
+the environment's (`FunBlocks`, an invariant of `InvAt`, `InvAt.funs`, for
+every function symbol so that other callers can use it), and
+`Proof/Lower/CallTarget.lean` shows that for a static definition the
+definition the call reaches is the unit's own (`callTarget`), at the
+type the intake checked. Tests: `tests/intake/accept/knr-static.c` (K&R
+and `()` definitions, an `int`, a `long`, a pointer and no parameter,
+run against gcc), the reject fixtures above, and
+`VerifiedCC/Proof/Lower/SInvAtTests.lean`'s K&R `float` case.
