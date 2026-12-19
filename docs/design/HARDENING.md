@@ -742,7 +742,7 @@ metadata that assumption does not cover.
 
 | Dependency | Needed by | State |
 |---|---|---|
-| milestone 9, VLAs and `alloca`: their C semantics and the IR and lowering of the allocation | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after that slice) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice not started |
+| milestone 9, VLAs and `alloca`: their C semantics and the IR and lowering of the allocation | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after that slice) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10), not started |
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
@@ -837,7 +837,11 @@ design note before its first PR*.
   choice), so restoring a VLA's saved stack mark must not release a
   live `alloca` allocation; `alloca_survives_break` and the mixed
   VLA/`alloca` case are its witnesses), which the companion's fitting-reservation theorem does
-  not give. S2a keeps to emission and proofs, and keeps its dynamic
+  not give. The intake refuses the mixed case (`slice.vla-alloca`,
+  docs/design/VLA.md section 3.2: no `alloca` runs while a VLA is
+  live), and the compiler's checker `Cfg.DynOk` (VLA.md section 4.3)
+  states it on the IR, so S2a proves from it that a VLA's release frees
+  no `alloca` block. S2a keeps to emission and proofs, and keeps its dynamic
   sequences behind an entry point `emit` does not call: S1a's landed
   `emit_stackProbed` quantifies over every successful `emit` on an
   `Mx.Unit`, below the C intake, so a dynamic restore reachable from
