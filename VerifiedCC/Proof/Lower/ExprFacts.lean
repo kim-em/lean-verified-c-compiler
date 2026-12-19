@@ -162,6 +162,7 @@ def kMeas : C.Cont → Nat
   | .loopWhile c body k => 2 * sizeOf (Stmt.while c body) + kMeas k + 1
   | .loopDo _ _ k | .loopFor _ _ _ _ k | .endSwitch k => kMeas k + 1
   | .initRest _ _ steps k => 4 * steps.length + kMeas k + 1
+  | .initSlots _ _ slots k => 4 * slots.length + kMeas k + 1
   | .stmtExpr _ _ _ _ _ k => kMeas k + 1
 
 /-- The measure of what C does with a full expression's value, for

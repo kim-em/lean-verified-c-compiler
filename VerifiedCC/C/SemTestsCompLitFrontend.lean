@@ -427,14 +427,14 @@ theorem frontend_lit_range_shared : True := by
 /-- A GNU range designator with side effects in a compound literal,
 `(int[2]){[0 ... 1] = ++i}`: the frontend evaluates `++i` once into an
 unnamed temporary `__range.N`, assigned by the first store and read by
-the second. The semantics evaluates a literal's stores in any order
-(`Red.litPick`; a declared object's are taken in list order,
-`Step.initStore`), so a store could read the
-temporary before it is assigned: the intake refuses the
-temporary (`Slice.isRangeTemp`, `slice.range`) for literals as for
-declarations, and the semantics refuses a literal whose store assigns it
-(`RangeTemp`, `SemTestsCompLit.lit_range_temp_stuck`), the shape checked
-here. -/
+the second. The semantics evaluates a literal's values in any order
+(`Red.litPick`; a declared object's too, `Step.initEarly`; a converted
+value, `convAtWrite`, only as the first pending one), so without a
+guard a store could read the temporary before it is assigned. The
+semantics refuses a literal whose store assigns it (`RangeTemp`,
+`SemTestsCompLit.lit_range_temp_stuck`), the shape checked here, and the
+intake refuses the temporary (`Slice.isRangeTemp`, `slice.range`) for
+literals as for declarations. -/
 theorem frontend_lit_range_temp : True := by
   run_tac do
     match parse "int f(void) { int i = 0; int *p = (int[2]){[0 ... 1] = ++i}; return p[1]; }" with
