@@ -1961,7 +1961,7 @@ def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitS
         | .vmPtrCompoundAssign l .. | .incDec _ _ l .. | .ptrIncDec _ _ l .. | .vmPtrIncDec _ _ l .. =>
           Expr.namesLocal x l
         | _ => false) v then
-      some (v.loc, "an initialiser modifies the object it initialises other than by a simple assignment, without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a nonzero integer constant into: an increment or compound assignment is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
+      some (v.loc, "an initialiser modifies the object it initialises, or an object it designates through an index or pointer computed from it, other than by a simple assignment, by a constant path and without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a bare nonzero integer constant (no conversion) into: an increment, a compound assignment or a computed destination is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
     else some (v.loc, "an initialiser names the object it initialises in a way the slice cannot show reads only subobjects earlier initialisers stored: a subobject read before its store has no value C17 fixes, which the semantics need not give")
   | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
 
@@ -1973,9 +1973,14 @@ as the braced list it holds, as GCC does, so in `struct S s = (struct
 S){1, (s.a = 9, 2)};` the write of 9 lands after the store of 1, where
 C17 gives the literal its own object (6.5.2.5p4-p6), whose value is then
 `s`'s (6.7.9p13): `s.a` is 1 there. The steps do not tell that from
-`{1, (s.a = 9, 2)}`, so every such value is refused, conservatively; an
-array of scalars cannot be initialised from a literal in C17, and the
-GNU extension's meaning there is the braced list's. -/
+`{1, (s.a = 9, 2)}`, so every such value is refused, conservatively.
+The test is on the steps (a member step), not the type: an array of
+structures initialised by whole values has none, and is refused for its
+type anyway (`slice.type`). An array of scalars cannot be initialised
+from a literal in C17; the frontend gives `int a[2] = (int[2]){1, a[0]};`
+the braced list's meaning, where GCC 11.5 refuses a non-constant array
+expression for an automatic array: a program GCC rejects, accepted as
+the list (lvcc #829). -/
 def compSelfUseAt? (x : String) (steps : List InitStep) : Option SrcPos :=
   let inComp := steps.any fun
     | .store p _ | .zero p | .string p .. => p.any (· matches .member ..)
