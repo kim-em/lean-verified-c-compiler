@@ -786,15 +786,18 @@ def EnvSpec.any : EnvSpec := {}
 /-! ### The units' calls in progress and the stack they hold
 
 #645 PR C2 (docs/design/CODE-MODELS.md, section 10, *The caller's
-objects on the same stack*). A shared object's caller may announce
-storage of its own stack (`EnvOp.alloc`). The image's area then leaves
-the stack out (`Target.Open.footprint` of a `lib` link), and the
-stack the units' calls in progress hold is read off the trace from the
-layout witnesses the events carry (`Event.callIn`'s `lo` and `top`,
-`Event.extCall`'s `sp`): the environment may not announce storage
-there, and two of its responses that would leave an announcement where
-the units' frames go are violations (`Mem.EnvMeets`,
-`C.EnvViolation`). -/
+objects on the same stack*). The stack the units' calls in progress
+hold is read off the trace from the layout witnesses the events carry
+(`Event.callIn`'s `lo` and `top`, `Event.extCall`'s `sp`): the
+environment may not announce storage there (`EnvSpec.area`), and two of
+its responses that would leave an announcement where the units' frames
+go are violations (`Mem.EnvMeets`, `C.EnvViolation`). The linked
+environment's `EnvSpec.imageArea` still covers the whole modelled stack
+(`Target.Open.footprint`, of either profile), so no caller may announce
+storage of its stack yet, and these rules refuse nothing more for an
+execution the ABI relation matches; a `lib` link's footprint leaving
+the stack out, which lets a shared object's caller announce storage of
+its own stack, is #645 PR C2b. -/
 
 /-- **A call of the units in progress**, read off the trace: its call
 in's witness (`lo`, the stack's bottom, and `top`, the caller's stack
@@ -844,9 +847,11 @@ def EnvSpec.area (E : EnvSpec) (log : List Event) (x : Nat) : Prop :=
   E.imageArea x ∨ ∃ c ∈ activeCalls log, c.Holds x
 
 /-- **A live announcement meets `[lo, hi)`**: some live block the
-environment announced (`Owner.envHeap`) has a byte there. -/
+environment announced (`Owner.envHeap`) has a byte there, `[lo, hi)`
+and the block both nonempty. -/
 def Mem.EnvMeets (m : Mem) (lo hi : Nat) : Prop :=
   ∃ b blk a, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .envHeap ∧ blk.addr = some a ∧
+    lo < hi ∧ 0 < blk.size ∧
     a < hi ∧ lo < a + blk.size
 
 /-- **A return from a call out leaves an announcement in the stack
@@ -862,7 +867,7 @@ def RetBreach (log : List Event) (m : Mem) : Prop :=
 
 /-- No announcement meets an empty range ending at `0`. -/
 theorem Mem.not_envMeets_zero (m : Mem) (lo : Nat) : ¬ m.EnvMeets lo 0 := by
-  rintro ⟨_, _, _, _, _, _, _, h, _⟩; exact Nat.not_lt_zero _ h
+  rintro ⟨_, _, _, _, _, _, _, h₁, -, h₂, -⟩; omega
 
 /-- With no call in progress, a return breaks nothing. -/
 theorem RetBreach.nil (m : Mem) : ¬ RetBreach [] m := by

@@ -63,7 +63,7 @@ def nestLog : List Event := outLog ++ [.callIn 64 [] [] 0x7000 0x7a00, .extCall 
 
 /-- A buffer at `0x7f00` lies in a call's stack `[0x7000, 0x8000)`. -/
 theorem callIn_meets_below : (bufMem 0x7f00).EnvMeets 0x7000 0x8000 :=
-  ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide⟩
+  ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
 
 /-- So the call in is the environment's violation. -/
 theorem callIn_meets_envBad :
@@ -77,7 +77,7 @@ theorem callIn_meets_envBad :
 /-- The caller's own buffer at `0x8000`, above the call's top, does not
 meet it. -/
 theorem callIn_above_ok : ¬ (bufMem 0x8000).EnvMeets 0x7000 0x8000 := by
-  rintro ⟨b, blk, a, hb, -, -, ha, h, -⟩
+  rintro ⟨b, blk, a, hb, -, -, ha, -, -, h, -⟩
   by_cases h0 : b = 0
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
   · simp [bufMem, h0] at hb
@@ -85,10 +85,16 @@ theorem callIn_above_ok : ¬ (bufMem 0x8000).EnvMeets 0x7000 0x8000 := by
 /-- A buffer ending at the call's low end, `[0x6ff0, 0x7000)`, does not
 meet it either. -/
 theorem callIn_below_lo_ok : ¬ (bufMem 0x6ff0).EnvMeets 0x7000 0x8000 := by
-  rintro ⟨b, blk, a, hb, -, -, ha, -, h⟩
+  rintro ⟨b, blk, a, hb, -, -, ha, -, -, -, h⟩
   by_cases h0 : b = 0
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha h; omega
   · simp [bufMem, h0] at hb
+
+/-- An empty range meets nothing, not even a buffer around its address
+(a call in with `lo = top`, or a call out with its witness at `lo`). -/
+theorem empty_range_ok : ¬ (bufMem 0x6ff8).EnvMeets 0x7000 0x7000 := by
+  rintro ⟨-, -, -, -, -, -, -, h, -⟩
+  exact absurd h (by decide)
 
 /-- A buffer that died does not meet the stack either. -/
 theorem callIn_dead_ok : ¬ (Mem.free (bufMem 0x7f00) 0 (bufBlk 0x7f00)).EnvMeets 0x7000 0x8000 := by
@@ -106,12 +112,12 @@ theorem active_out : activeCalls outLog = [⟨0x7000, 0x8000, some 0x7c00⟩] :=
 /-- A buffer at `0x7b00`, below the witness, breaks the return. -/
 theorem ret_breach_below : RetBreach outLog (bufMem 0x7b00) := by
   show (bufMem 0x7b00).EnvMeets 0x7000 0x7c00
-  exact ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide⟩
+  exact ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
 
 /-- One at `0x7c00`, in the window's end and above, does not. -/
 theorem ret_breach_above_witness : ¬ RetBreach outLog (bufMem 0x7c00) := by
   show ¬ (bufMem 0x7c00).EnvMeets 0x7000 0x7c00
-  rintro ⟨b, blk, a, hb, -, -, ha, h, -⟩
+  rintro ⟨b, blk, a, hb, -, -, ha, -, -, h, -⟩
   by_cases h0 : b = 0
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
   · simp [bufMem, h0] at hb
@@ -120,9 +126,9 @@ theorem ret_breach_above_witness : ¬ RetBreach outLog (bufMem 0x7c00) := by
 return judges the stack below its witness `0x7800`, so the host's buffer
 at `0x7b00`, above the callback's top, is no breach there. -/
 theorem ret_breach_nested : RetBreach nestLog (bufMem 0x7700) ∧ ¬ RetBreach nestLog (bufMem 0x7b00) := by
-  refine ⟨⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
+  refine ⟨⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩, ?_⟩
   show ¬ (bufMem 0x7b00).EnvMeets 0x7000 0x7800
-  rintro ⟨b, blk, a, hb, -, -, ha, h, -⟩
+  rintro ⟨b, blk, a, hb, -, -, ha, -, -, h, -⟩
   by_cases h0 : b = 0
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
   · simp [bufMem, h0] at hb
@@ -150,6 +156,10 @@ theorem ret_above_no_violation :
 /-- After the call returns, nothing is in progress: no return can break. -/
 theorem active_returned : activeCalls (outLog ++ [.extRet none [], .retOut none fun _ => none]) = [] := rfl
 
+/-- The callback's response ends its wait and keeps the outer call's. -/
+theorem active_after_ret :
+    activeCalls (nestLog ++ [.extRet none []]) = [⟨0x7000, 0x7a00, none⟩, ⟨0x7000, 0x8000, some 0x7c00⟩] := rfl
+
 /-! ### (c) An announcement over the frames of a call in progress -/
 
 /-- During the call out, the call holds `[0x7c00, 0x8000)`. -/
@@ -168,6 +178,18 @@ theorem area_frames_nested : EnvSpec.any.area nestLog 0x7d00 ∧ EnvSpec.any.are
   refine ⟨.inr ⟨⟨0x7000, 0x8000, some 0x7c00⟩, by simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next], by decide,
     by decide⟩, .inr ⟨⟨0x7000, 0x7a00, some 0x7800⟩, by simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next],
     by decide, by decide⟩⟩
+
+/-- A running call holds its stack from its low end: `0x7100` is held
+before the call out, free during it, and held again after its response. -/
+theorem area_running :
+    EnvSpec.any.area inLog 0x7100 ∧ ¬ EnvSpec.any.area outLog 0x7100 ∧
+      EnvSpec.any.area (outLog ++ [.extRet none []]) 0x7100 := by
+  refine ⟨.inr ⟨_, List.mem_singleton.2 rfl, by decide, by decide⟩, ?_,
+    .inr ⟨⟨0x7000, 0x8000, none⟩, by simp [outLog, inLog, activeCalls, ActiveCall.next], by decide, by decide⟩⟩
+  rintro (h | ⟨c, hc, hh⟩)
+  · exact h
+  · simp [outLog, inLog, activeCalls, ActiveCall.next] at hc
+    subst hc; simp [ActiveCall.Holds] at hh
 
 /-- The host's stack between the callback's top and the outer call's
 witness, and the caller's frame above the call, are not held. -/

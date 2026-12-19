@@ -1412,13 +1412,18 @@ assumes of the other code in the process:
   witness. `CallEntry` does not carry it, but its `log` is the raw
   trace before the entry, with the witnesses of earlier events, and the
   invocation's trace that `CallSpec`'s `post`, `ends` and `trap` receive
-  keeps the witnesses of its events. Apart from `Abi.AbiMatch`, no source step or
-  memory-ownership check reads the witness yet: the environment's area is still the
-  fixed `EnvSpec.imageArea`, the footprint still reserves the whole
-  stack, and the caller-side premises, which read `lo` to tell a stack
-  buffer from one elsewhere, that a breach is the
-  environment's violation (`envBad`, docs/design/CODE-MODELS.md,
-  section 10) are #645's PR C. `Event.callInUncovered` carries no
+  keeps the witnesses of its events. Since #645's PR C2a the source reads
+  the witnesses too: the environment's area is `EnvSpec.imageArea` and
+  the stack the calls in progress hold (`C.activeCalls`,
+  `C.EnvSpec.area`), and a call in while a live announcement meets its
+  `[lo, top)` (`C.Mem.EnvMeets`), or a call out's return leaving one below
+  the call out's witness (`C.RetBreach`), is the environment's violation
+  (`envBad`, docs/design/CODE-MODELS.md, section 10). So in a source
+  execution of its own, say under `EnvSpec.any`, a different witness can
+  change whether a response is a violation; the contracts still see the
+  erased events. The linked footprint still reserves the whole stack,
+  so on the executions the ABI relation matches these rules refuse
+  nothing more; a `lib` footprint without the stack is #645's PR C2b. `Event.callInUncovered` carries no
   witness: a step that admits it ends in `envWrong` (the environment's
   violation, when its operations are admissible), and no later event
   follows it.
@@ -1732,8 +1737,10 @@ assumes of the other code in the process:
   host of the stack-buffer run fixtures (#645 PR D, #806; tests/run.sh,
   the shared-objects block, `stkhost.c`) passes only unqualified `int`
   arrays to the library's exports (its automatic `hb` buffers and its
-  `main`'s), and none of its `const` objects; a caller that passes a
-  qualified object is outside the guarantee.
+  `main`'s), and announces none of its `const` objects; a caller whose
+  announcement covers a byte of a qualified object is outside the
+  guarantee. Passing the address of a qualified object the units already
+  share, with no announcement of it, is not affected.
 - **The top-level caller** (`C.EnvSpec.topLevel`, PR 21's third review):
   the environment's calls into the units with nothing pending, and its
   `exit` and `abort` then, are checked against the top-level caller's

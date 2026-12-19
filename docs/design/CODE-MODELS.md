@@ -1257,10 +1257,10 @@ names another, and that PR may refine, merge or replace them.
   `Abi.inWitness`, the callee's `rsp + 8`), the source's steps admit any
   witness, and every rule that consults a contract gives it the erased
   events (`C.Event.erase`, `C.Event.eraseLog`, in `C.ContractOK` and at
-  each `pre`, `allowed` and `trap`). Apart from `Abi.AbiMatch`, no
-  source step or memory-ownership check reads the witness yet: the
-  environment's area that depends on the state, the footprint, the
-  caller-side premises and the simulation over them are PR C.
+  each `pre`, `allowed` and `trap`). Until PR C2a, no source step or
+  memory-ownership check read the witness apart from `Abi.AbiMatch`;
+  PR C2a's reads are below, and the footprint and the simulation over
+  them are PR C2b.
   Besides the `lo` field above, PR C1's only change on the machine
   side is to what the environment may do to memory unlisted: `Open.Scribble` changes the stack below `Open.envBound` only
   outside the live recorded allocations (`Open.FreeStack`), so an
@@ -1270,8 +1270,9 @@ names another, and that PR may refine, merge or replace them.
   caller-owned ranges, under the state-dependent check (a suspended
   frame of ours stays the units' and cannot be announced).
   PR C2a gives the source that check. `C.activeCalls` reads the calls in
-  progress off the trace's witnesses (a call in's `[lo, top)`, narrowed
-  to `[sp, top)` while it waits for a call out with witness `sp`), and
+  progress off the trace's witnesses (a call in's `[lo, top)`; while it
+  waits for a call out with witness `sp`, `[sp, top)`, a narrowing on the
+  ABI-matched witnesses, where `lo ≤ sp`), and
   the environment's area is the image's and the stack they hold
   (`C.EnvSpec.area`, which every `EnvOps` and `EnvBadOps` of a step now
   takes). Two more caller-side breaches are `envBad` (`C.EnvViolation`):
