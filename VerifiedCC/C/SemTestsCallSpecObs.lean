@@ -18,8 +18,14 @@ the contracts see it, `Mem.histView`: the entry's memory `flagMemR`
 records the earlier return's mask, which keeps that return's snapshot,
 `flagMemR_histView`), the call's operations (a write of 1 to the shared byte at 128), that byte
 (`Mem.sharedView`) before
-them (0) and after the return (1), and the invocation's trace (only the
-matching `retOut`). (The entry and trace that `ends` and `trap` receive
+them (0) and after the return (1), the view at the last handoff before
+the call (`CallEntry.last`: the earlier return's, where the byte is 0,
+not the view after the return, where it is 1), and the invocation's
+trace (only the matching `retOut`). `priv_post_after_return` checks that
+`post` receives the memory after the return, not after the operations:
+`h`'s return shares a private block, whose byte is then in the view
+`post` sees, and a specification that asks for it to be out is
+refused. (The entry and trace that `ends` and `trap` receive
 are checked by `SemTestsCallSpecCb.pq_nested`.)
 
 It uses `SemTestsCallSpec`'s proof of `h` (`h_total`), which no
@@ -66,7 +72,7 @@ def opsF : List EnvOp := [.write 128 1]
 def flagObs : CallSpec where
   pre _ := True
   post e r m tr := e.log = logF ∧ e.ops = opsF ∧
-    e.mem.byte 128 0 ∧ m.byte 128 1 ∧
+    e.mem.byte 128 0 ∧ e.last.byte 128 0 ∧ m.byte 128 1 ∧
     (∃ sn, tr = [.retOut r sn]) ∧ r = some seven
   ends _ _ := True
   trap _ _ := True
@@ -105,11 +111,42 @@ theorem flag_observed : CallInTotal LH EnvSpec.any flagObs [] flagMemR logF 64 [
       rcases wait_silent hrest rfl hc₂ with h' | h'
       · rw [hc] at h'; cases h'
         exact ⟨flagMemR_histView, rfl, ⟨1, flagBlk, 128, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, rfl⟩,
+          ⟨1, flagBlk, 128, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, rfl⟩,
           ⟨1, Mem.setBytes flagBlk 0 [.int 1], 128,
             ⟨by simp [flagSetR, Mem.update], rfl, rfl, rfl, rfl, by decide, by decide⟩, by simp [Mem.setBytes, Mem.intByte]⟩,
           ⟨Snapshot.restrict sn flagSetR.sharedMask,
             by simp [invView, logF, histViewOf, hCall, flagSetR, flagMemR, Mem.update, Mem.recordRet, hMem2]⟩, rfl⟩
       · rw [hc] at h'; cases h'
     | cons x t => obtain ⟨rfl, -⟩ := List.cons.inj ht; simp [invDepth] at hd
+
+/-! ### `post` sees the memory after the return
+
+`h` called from `hMem2 privBlk` with no operations: block 1 (at 128) is
+private before the call, so its byte is not in the view after the
+operations, and `h`'s return shares it (`expose_priv`), so the byte is in
+the view after the return. -/
+
+/-- `post` asks for the byte at 128 to be out of the view. -/
+def privObs : CallSpec where
+  pre _ := True
+  post _ _ V _ := ∀ v, ¬ V.byte 128 v
+  ends _ _ := True
+  trap _ _ := True
+
+/-- Before the return, the byte at 128 is not in the view. -/
+theorem priv_entry_unseen (v : BitVec 8) : ¬ (hMem2 privBlk).sharedView.byte 128 v := by
+  rintro ⟨b, blk, base, ⟨hb, -, -, hsh, ha, -, h2⟩, -⟩
+  rcases hMem2_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · simp only [hBlk, blk0, Option.some.injEq] at ha h2; omega
+  · simp [privBlk, blk0] at hsh
+
+/-- **`post` receives the view after the return**, in which the byte is
+0: `privObs`, which the view after the operations meets
+(`priv_entry_unseen`), is refused. -/
+theorem priv_post_after_return : ¬ CallInTotal LH EnvSpec.any privObs [] (hMem2 privBlk) [] 64 [] [] 0 0 := by
+  intro hT
+  have := hT.ret [] (some seven) _ _ [] _ (h_runs_from [] (hMem2_target _) .nil privMem_minv expose_priv) rfl rfl
+  exact this 0 ⟨1, { privBlk with exposed := true, shared := true }, 128,
+    ⟨by simp [Mem.recordRet, Mem.update], rfl, rfl, rfl, rfl, by decide, by decide⟩, by simp [Mem.intByte, privBlk, blk0]⟩
 
 end VerifiedCC.C.SemTestsCallSpecObs

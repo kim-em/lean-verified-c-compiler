@@ -34,6 +34,10 @@ with callbacks and environment turns:
   `KeepsInv.yield`'s `InCall` premise);
 * undefined behaviour inside a callback: `pqN_unsafe` (`q` is
   `_Noreturn`);
+* the entry that `ends` and `trap` receive has the memory before the
+  call's operations: `pqW_ends_before_ops`, `pqW_trap_before_ops` (a
+  later call of `p` writes `dBlk`'s byte in its entry operations, and
+  its block's `exit` and trap see the byte as before the write);
 * the environment's placement failure during an external call:
   `ep_nested` (a call in while `g` is pending, whose read cannot place
   the object a shared pointer fragment points to, `ep_step`, is excused
@@ -1732,5 +1736,79 @@ theorem p_cb_excused : ¬ pCb.Progress (·.1.depth) (·.1.IsWait) := fun hp => b
     match k, hk with
     | k + 4, _ => simp [pCb, pCbSt, State.depth]
   exact hn (n + 4) (by omega) ⟨by simp [pCb, pCbSt, State.IsWait], by simp [pCb, pCbSt, State.depth]⟩
+
+/-! ### The entry's memory is the memory before its operations
+
+`p` called again after its first call has returned (as in
+`pq_later_breaks`), with entry operations that write 1 to `dBlk`'s
+byte at 96. The block's `exit` and its trap at the first turn happen
+in that call, and `ends` and `trap` receive the entry: its memory is
+the one before the write, whose byte at 96 is 0. A specification
+whose `ends` (`wEndsSpec`) or `trap` (`wTrapSpec`) asks for the byte
+the write leaves, 1, is refused (`pqW_ends_before_ops`,
+`pqW_trap_before_ops`). -/
+
+/-- The memory the second call starts from: `pqMem` after the first
+call's callback and return. -/
+abbrev mR : Mem := pqMem.pushView.recordRet.popView.recordRet
+
+/-- The trace before the second call. -/
+def logR : List Event := pqLog ++ pqRun
+
+/-- The byte at 96 in `mR`'s view is 0. -/
+theorem mR_byte96 {v : BitVec 8} (h : mR.sharedView.byte 96 v) : v = 0 := by
+  obtain ⟨b, blk, base, ⟨hb, -, -, -, ha, h1, h2⟩, hv⟩ := h
+  rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · cases ha; simp [blk0] at h2
+  · cases ha; simp [blk0] at h2
+  · cases ha
+    simp [Mem.intByte, dBlk, blk0] at hv
+    exact hv.symm
+
+/-- The second call's steps to its block, from any trace. -/
+theorem pqW_to_block {lg} :
+    Star SPQ (.wait [] mR, lg) [.callIn 64 [] [.write 96 1] 0 0, aEv]
+      (.wait [pFr []] dSet.pushView, lg ++ [.callIn 64 [] [.write 96 1] 0 0, aEv]) := by
+  have h1 : ∀ lg, Step LPQ cbE lg (.wait [] mR) (some (.callIn 64 [] [.write 96 1] 0 0))
+      (.stmt pBody.body K0 pAct [] dSet) :=
+    fun _ => Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) d_write .nil
+      rfl .nil
+  have h2 : ∀ lg, Step LPQ cbE lg (.stmt pBody.body K0 pAct [] dSet) none
+      (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] dSet) := fun _ => Step.block .nil
+  have h3 : ∀ lg, Step LPQ cbE lg (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] dSet) none
+      (.stmt (.asm nopInfo #[] #[]) KA pAct [] dSet) := fun _ => Step.nullSeq
+  have h4 : ∀ lg, Step LPQ cbE lg (.stmt (.asm nopInfo #[] #[]) KA pAct [] dSet) (some aEv) (.wait [pFr []] dSet.pushView) :=
+    fun _ => Step.asmS0 rfl .refl dSet_placed (asmMemory_nop ▸ .memory (expose_ints_done (by simp) dSet_closed)) trivial
+  simpa using Star.step (spq_step (h1 lg)) (Star.step (spq_step (h2 _)) (Star.step (spq_step (h3 _))
+    (Star.step (spq_step (h4 _)) (.refl _))))
+
+/-- `ends` asks for the byte the write leaves. -/
+def wEndsSpec : CallSpec where
+  pre _ := True
+  post _ _ _ _ := True
+  ends e _ := e.mem.byte 96 1
+  trap _ _ := True
+
+/-- `trap` asks for the byte the write leaves. -/
+def wTrapSpec : CallSpec where
+  pre _ := True
+  post _ _ _ _ := True
+  ends _ _ := True
+  trap e _ := e.mem.byte 96 1
+
+/-- **`ends` receives the memory before the write**: the block's `exit`
+happens, and the entry's byte at 96 is 0. -/
+theorem pqW_ends_before_ops : ¬ CallInTotal LPQ cbE wEndsSpec [] mR logR 64 [] [.write 96 1] 0 0 := fun hT => by
+  have hx : ∀ lg, Step LPQ cbE lg (.wait [pFr []] dSet.pushView) (some (.exit 0 [])) .halted :=
+    fun _ => Step.exit ⟨.inr (.inr ⟨rfl, rfl⟩), by simp [asmRespOK]⟩ .nil
+  have := hT.halt [aEv] _ _ _ (pqW_to_block (lg := logR)) (spq_step (hx _)) (by simp [InCall, invDepth, aEv]) rfl
+  exact absurd (mR_byte96 this) (by decide)
+
+/-- **`trap` receives the memory before the write**: the block traps at
+its first turn, and the entry's byte at 96 is 0. -/
+theorem pqW_trap_before_ops : ¬ CallInTotal LPQ cbE wTrapSpec [] mR logR 64 [] [.write 96 1] 0 0 := fun hT => by
+  have ht : ∀ lg, Step LPQ cbE lg (.wait [pFr []] dSet.pushView) none .trapped := fun _ => Step.asmTrap trivial
+  have := hT.trap [aEv] _ _ _ (pqW_to_block (lg := logR)) (spq_step (ht _)) (by simp [InCall, invDepth, aEv]) rfl
+  exact absurd (mR_byte96 this) (by decide)
 
 end VerifiedCC.C.SemTestsCallSpecCb

@@ -21,11 +21,12 @@ definitions; this file also imports the proof module
   `asmS0_pushes`); the external call's return pops it
   (`extRet_pops`), as does the block's end (`asmRet_pops`); a return to
   the environment replaces the top context's view with the memory's
-  (`retOut_records`);
+  (`retOut_records`); the startup memory's one view is its own
+  (`initMem_last`);
 * a call that must decrement a count by exactly one: the count at the
   call (`V₀`) and at the return (`V`) are both seen. After the call
   (`memH_call`) and a write of the count less one (`delta_step`), the
-  return is allowed (`delta_allowed`); without the write it is refused
+  return is allowed (`delta_allowed`) and steps (`delta_returns`); without the write it is refused
   (`delta_unchanged_refused`), and is the environment's violation
   (`delta_unchanged_envBad`). The view compared is the one pushed at the
   call, not the current one: on the same memory with the current view as
@@ -115,6 +116,11 @@ theorem retOut_records {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act}
   cases h with
   | retOut _ hta hcl _ => exact ⟨rfl, by simp [hv_exposeClosure hcl, hv_toAbiRet hta]⟩
 
+/-- **The startup memory holds the one top-level view**, the memory's
+own (`InitMem.handoffViews`). -/
+theorem initMem_last {L : Linked} {m : Mem} (h : InitMem L m) : m.lastView = m.sharedView := by
+  simp [Mem.lastView, h.handoffViews]
+
 /-! ### A call that must decrement by exactly one -/
 
 /-- `void dec1(obj *p)`: the environment may write the count; the return
@@ -158,6 +164,12 @@ theorem delta_allowed :
     ContractOK L2 deltaE log memH₁ [decFrame [.envStep [.write 0x3000 1]]] (.extRet none []) := by
   rw [memH₁_eq]
   exact ⟨rfl, rfl, 0x3000#64, 2, rfl, memC_byte_at 2, memC_byte_at 1⟩
+
+/-- ... and the return steps, judged on both views (`Step.extRet`). -/
+theorem delta_returns :
+    ∃ e', Step L2 deltaE log (.wait [decFrame [.envStep [.write 0x3000 1]]] memH₁) (some (.extRet none []))
+      (.expr e' .discard .stop actA [] memH₁.popView) :=
+  ⟨_, .extRet (delta_allowed log) .nil .void .here⟩
 
 /-- **Without the write, the return is refused**: the count is still 2. -/
 theorem delta_unchanged_refused :
