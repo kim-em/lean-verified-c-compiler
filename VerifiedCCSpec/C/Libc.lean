@@ -117,7 +117,10 @@ premise on the environment: startup and `exit` list no read at all, not
 even of the C library's own storage (an `atexit` handler of the library
 reading its own state, C17 7.22.4.2p2, 7.22.4.4p2, is outside the
 contract, so the guarantee ends there). What startup and `exit` write to
-files is not said. -/
+files is not said. And, as for `putchar`, no signal ends the process
+during startup or `exit` (`SIGPIPE` when `exit` flushes `stdout` to a
+pipe whose reader has closed, at its default action): that too is
+outside the contract. -/
 def hostedTop (log : List Event) : Event → Prop
   | .callIn _ args ops => log = [] ∧ args = [] ∧ NoReads ops
   | .exit s ops => (∃ pre sn, log = pre ++ [.retOut (some (.mk 32 s)) sn]) ∧ NoReads ops
