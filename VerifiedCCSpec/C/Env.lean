@@ -101,8 +101,8 @@ inductive Event where
   `stackLo`), and the call's stack top, the caller's `%rsp` before the
   call (the callee's `rsp + 8` at its entry: `Abi.inWitness`). The
   environment chooses them: the source's call-in steps admit any `lo`
-  and `top` (`Step.callIn`), and the ABI relation fixes them to the
-  machine's (`Abi.AbiMatch`). `[lo, top)` is the range the call's
+  and `top` that no live announcement meets (`Step.callIn`), and the ABI
+  relation fixes them to the machine's (`Abi.AbiMatch`). `[lo, top)` is the range the call's
   frames may use (docs/design/CODE-MODELS.md, section 10, *The caller's
   objects on the same stack*; #645 PR C2): no live announcement may meet
   it after the operations (`Mem.EnvMeets`, `EnvViolation`), and while
