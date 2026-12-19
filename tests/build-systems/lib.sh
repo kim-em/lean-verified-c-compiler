@@ -281,6 +281,55 @@ probe_reached_linker() {
     || fail "$1: no probe for $3 reached the linker"
 }
 
+# compile_level DIR SRC: the optimisation level the successful compiles
+# (-c, exit status 0) recorded in DIR gave the C file named SRC (an input
+# operand whose basename is SRC): the last -O word of each, -O0 when it
+# has none and -O1 for -O, as lean-cc reads it (docs/DRIVER.md,
+# *Code-generation settings*). The operand of a separate-argument option
+# (-o, -MT, -Xassembler and the others lean-cc-wrap.sh skips) is neither
+# a level nor an input. Sets CL_LEVEL to it; returns 1, with the reason
+# in CL_WHY, when no such compile is recorded, two of them have
+# different levels, or one has a response file (@FILE, which lean-cc
+# expands and this does not). A build's own default flags can carry a
+# level (with CFLAGS unset, Autoconf's has -O2 whenever the compiler defines
+# __GNUC__, as lean-cc does, with -g too when the compiler accepts it,
+# which lean-cc does not), and the linked-image check of the sources
+# must elaborate each unit at the level it was compiled at.
+compile_level() {
+  local dir=$1 src=$2 r a c hit rsp lvl prev seen=""
+  CL_LEVEL=""; CL_WHY=""
+  for r in "$dir"/inv.*.args; do
+    [ -e "$r" ] || continue
+    [ "$(cat "${r%.args}.rc" 2>/dev/null)" = 0 ] || continue
+    c=""; hit=""; rsp=""; lvl=-O0; prev=""
+    while IFS= read -r -d '' a; do
+      case $prev in
+        -o|-I|-D|-U|-include|-imacros|-isystem|-iquote|-idirafter|-MF|-MT|-MQ|-x|-L|-l|-u|-T|-Xlinker|-Xassembler|-Xpreprocessor|-z) prev=""; continue ;;
+      esac
+      case $a in
+        -c) c=1 ;;
+        -O) lvl=-O1 ;;
+        -O*) lvl=$a ;;
+        @*) rsp=1 ;;
+        -*) ;;
+        *) [ "$(basename -- "$a")" = "$src" ] && hit=1 ;;
+      esac
+      prev=$a
+    done < "$r"
+    [ -n "$c" ] && [ -n "$hit" ] || continue
+    if [ -n "$rsp" ]; then CL_WHY="a compile of $src in $dir has a response file, whose level is not read here"; return 1; fi
+    if [ -z "$seen" ]; then seen=$lvl
+    elif [ "$seen" != "$lvl" ]; then
+      # In sorted order, so that the text does not depend on the records' names.
+      if [[ $seen < $lvl ]]; then CL_WHY="$src was compiled at $seen and at $lvl in $dir"
+      else CL_WHY="$src was compiled at $lvl and at $seen in $dir"; fi
+      return 1
+    fi
+  done
+  [ -n "$seen" ] || { CL_WHY="no successful compile of $src is recorded in $dir"; return 1; }
+  CL_LEVEL=$seen
+}
+
 # clean_failure NAME DIR BUILD-RC [ALLOW]: a failed build is clean: the
 # build tool was not stopped by a timeout or a signal (BUILD-RC 124, or
 # above 128), and every lean-cc invocation recorded in DIR succeeded or
