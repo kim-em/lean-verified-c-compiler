@@ -1877,68 +1877,27 @@ declaration is reached, so a loop body entered again (`while`, `do`,
 members than the initialised one take unspecified values (6.2.6.1p6,
 p7), not indeterminate ones, and zero is the value chosen, so a read of
 another member of an initialised union (`union u v = { .c = 1 }; v.i`)
-is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x`. <a id="c17-11"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. On main, that covers a first entry only. A backward `goto` within the block that reaches the declaration again does not end the object's lifetime (6.2.4p6), so C17 reads the previous value there (`struct S s = { again ? s.x + 1 : 41 };` reads 41 and stores 42), where the prefill would read 0 and store 1: a mismatch on defined input, not a refinement. The same holds for a first run after a jump past the declaration and a store into the object (`goto set; init: ; struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto init;` returns 42 in C17, 6.8p3, and 0 here). *Less defined than C17 (6.2.4p6, 6.8p3): kept out by* `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c). The PR 3 prefill change of docs/design/C17-PROFILE.md removes it, keeping determinate bytes on re-entry; it still zeroes bytes C17 leaves indeterminate there (6.2.4p6, 6.7.9p10), which this entry then also covers. <a id="c17-12"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost). An automatic object
-of structure or union type (or an array of them) without an initialiser
-is admitted by the intake, when its type meets the slice's other checks,
-unless it holds a union by value, at any depth, or is `register`-like
-(`Slice.checkCompInit`, since the aggregates unblocker's PR A). In the semantics,
-reaching its declaration runs the frontend's initialisation with no
-steps (`struct S s;` is `.init x #[]`), which has two alternatives:
-`Step.initIndet` makes every byte indeterminate, as C17 6.7.9p10 has it,
-and `Step.initAgg` zeroes the object, more defined than C (*Known
-imprecisions*). <a id="c17-13"></a>*More defined than C17 (6.7.9p10): forbids no optimisation* (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours). Through the first, and after a jump past the declaration
-(the bytes as allocated), its bytes are indeterminate, and member stores
-write only the member's bytes (`Mem.Store`), so its padding stays
-indeterminate: a character-typed load of it (`((unsigned char *)&s)[1]`,
-say) picks an unspecified byte and keeps it (`Mem.LoadChar.pick`; the
-object's address is taken, so it is not `register`-like), as C17
-6.2.6.1p6 makes the value unspecified, and so does one of a union's
-bytes beyond the member stored (6.2.6.1p7); a non-character read of such
-bytes still reads them as indeterminate: a union's other, longer member
-decodes them, with any stored bytes, to `mixed` (`Mem.Decode.indet`: a
-chunk wider than a byte gives `mixed` even when every byte is `.undef`),
-and a
-one-byte `_Bool` read (`Chunk.bool`, not a character chunk) of an unstored
-byte to `undef`, and a use that needs its value is undefined, until
-C3 (*Bytes and the uninitialised-read rule*). The intake refuses the
-union cases at automatic declarations (an object holding a union by
-value, `slice.init`; an explicit member selection is not checked for
-them) and `_Bool` members
-(`slice.type` for a declared object that holds one, `slice.member` for
-an ordinary member selection of a structure or union with one, such as
-`p->b` through a pointer, and `slice.expr` for a bit-field access, a
-`_Bool` bit-field included); a plain multi-byte integer read (`c17-147`'s chunk,
-`Chunk.int n s` with `n > 1`: not a character, `_Bool` or enumerated
-type) of a structure's member any of
-whose bytes still holds `.undef`, in a structure whose type meets the
-slice's other checks, is admitted and is `c17-147`'s, less defined, not yet kept out, and a
-pointer member's is under *Using an indeterminate value* (*Not yet kept
-out*). A byte copy (`__builtin_memcpy`, `Red.memcpy`) carries such
-bytes, `.undef`, into its destination, even one whose padding an
-initialiser zeroed (also during the initialiser, from one of its own
-expressions), and copies of one such byte can read differently
-(`c17-149`, less defined, not yet kept out); through such a copy a
-union the intake admits (declared with an initialiser, `u = {0}`) can
-have its other member read `.undef` bytes (`c17-147`'s general
-integer case). So does a scalar store of an indeterminate value through
-a character view (`p[1] = x` with `p` viewing an initialised structure
-and `x` an uninitialised `unsigned char` that the model takes as
-`register`-like, so its read loads `.undef` rather than picking: `Red.assign` stores the
-`.undef` it reads). A byte copy of a pointer's fragment into the padding
-makes it read as `undef` once the pointee dies (`c17-143`), without
-holding `.undef`. These are examples, not a complete list: any admitted
-store or copy of indeterminate bytes can put `.undef` into padding (a
-scalar store of a `mixed` value through an overlapping union member
-writes its `.undef` bytes over another member's padding, for example),
-and so can allocated storage, which starts `.undef` (`EnvOps.alloc`).
-What the declarations themselves give is fixed: the padding of static
-objects that units elaborated by the pinned frontend define starts zero
-(a foreign definition's bytes are the environment's, `InitBlock.objEnv`), an automatic object initialised by a list is zeroed first,
-whole-object assignment, arguments and results are outside the step, and
-the intake refuses a jump past an initialiser (`slice.jump-init`, which
-C17 permits, leaving the object indeterminate, 6.2.4p6, 6.8p3; 6.8.4.2
-and 6.8.6.1 constrain only jumps into a variably modified object's
-scope; a block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`, for an object holding a union by value declared without an initialiser, whether or not a jump skips the declaration; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c, for a jump past a declaration with an initialiser, which on the first bypass of a freshly allocated object would leave it as allocated; a later bypass in the same lifetime keeps the bytes already stored, 6.2.4p6, 6.8p3), for the two declaration routes to a union whose bytes hold `.undef` (one declared without an initialiser, and a jump past a union's initialiser); a union declared with an initialiser that receives `.undef` bytes by any admitted store or copy, its initialiser's own stores included, from a structure or a scalar, is admitted, and its reads are the entries' (`c17-147` for a plain multi-byte integer read, `Chunk.int n s` with `n > 1`, `c17-149` for copied bytes; a character member's read picks; a pointer member's read of such bytes gives `mixed`, `Mem.Decode.ptrIndet`, under *Using an indeterminate value*); a structure's plain multi-byte integer reads are `c17-147`'s, its pointer reads under *Using an indeterminate value*. These refusals do not cover allocated storage or a converted pointer: a union in `malloc`'s storage (`EnvOps.alloc` starts it indeterminate) whose wider member is read after a one-byte store is admitted and is `c17-147`'s, and a scalar dereference of a pointer converted to a member's type (6.7.2.1p15, a `_Bool *` to a stored initial `_Bool` member) bypasses the member-selection check. An uninitialised scalar
+is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x`. <a id="c17-11"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. On main, that covers a first entry only. A backward `goto` within the block that reaches the declaration again does not end the object's lifetime (6.2.4p6), so C17 reads the previous value there (`struct S s = { again ? s.x + 1 : 41 };` reads 41 and stores 42), where the prefill would read 0 and store 1: a mismatch on defined input, not a refinement. The same holds for a first run after a jump past the declaration and a store into the object (`goto set; init: ; struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto init;` returns 42 in C17, 6.8p3, and 0 here). *Less defined than C17 (6.2.4p6, 6.8p3): kept out by* `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c). The PR 3 prefill change of docs/design/C17-PROFILE.md removes it, keeping determinate bytes on re-entry; it still zeroes bytes C17 leaves indeterminate there (6.2.4p6, 6.7.9p10), which this entry then also covers. <a id="c17-12"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost). This entry is a summary; the cited Lean definitions give the exact
+conditions. *Admitted:* an automatic structure, or array of them,
+declared without an initialiser, when it meets the slice's other checks
+(since the aggregates unblocker's PR A). *Refused* by `slice.init`
+(`Slice.checkCompInit`): a union, or such an object that holds one by
+value, and one that the intake classes `register`-like (`C.regLikeIn`, `c17-146`).
+In the semantics `struct S s;` is `.init x #[]`, with two alternatives:
+`Step.initAgg` zeroes the object (more defined than C, *Known
+imprecisions*) and `Step.initIndet` makes every byte `.undef`, as C17
+6.7.9p10 has it. <a id="c17-13"></a>*More defined than C17 (6.7.9p10): forbids no optimisation* (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours). *Consequence:* on the `Step.initIndet`
+path a byte holds `.undef` until something stores to it, and member
+stores write only their member's bytes (`Mem.Store`), so padding and
+unstored members stay `.undef`. A load of such bytes is the load rule's
+(`Mem.LoadChar`, `Mem.Decode`): a character load can pick and install
+a byte (`Mem.LoadChar.pick`, whose premises are the conditions), as
+C17 6.2.6.1p6 makes the value unspecified; a plain multi-byte integer
+load gives `mixed` (`Mem.Decode.indet`; `c17-147`, less defined, not yet kept out); a pointer load
+gives `mixed` (*Using an indeterminate value*). Admitted copies and
+stores, and allocated storage, can also put `.undef` bytes into an
+object (`c17-149`, `c17-143`, `EnvOps.alloc`), so these reads are not
+specific to declarations. *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`) and `slice.jump-init` (`Slice.gotoProblems` and the `switch` case check; tests/intake/reject/goto.c), for a union declared without an initialiser or reached past one, whose other member would read `.undef` bytes; `_Bool` members are refused by `slice.type` and `slice.member` (`Slice.memberOk`, `Slice.checkMember`). A union that gets `.undef` bytes another way (a copy, a store, allocated storage) is admitted, and its reads follow the load rule (`c17-147`, `c17-149`). An uninitialised scalar
 is still indeterminate, and a use of
 its value that needs a determinate value undefined (a copy into a
 non-volatile object of the same type, or a discard, is not), the
@@ -11976,7 +11935,7 @@ that direction are under *Restrictions of the supported domain* and
 | Section | C17 | Kept out by (refusal and test), or blocking follow-up |
 |---|---|---|
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
-| Structures and unions (a non-character read, a `_Bool` one included, of a union's other-member bytes that still hold `.undef`; a scalar character lvalue load of a byte still holding `.undef` picks, outside a `register`-like object, `c17-146`, and one of a concrete byte reads it, such as the zero `Step.initAgg` wrote; a structure's plain multi-byte integer reads (`Chunk.int n s`, `n > 1`) of members with a byte holding `.undef` are `c17-147`'s, its pointer reads under *Using an indeterminate value*) | 6.2.6.1p6, p7 | `slice.init` checks automatic declarations and `slice.member` ordinary member selections (allocated storage and converted-pointer accesses reach the same bytes; a union in `malloc`'s storage read at a wider member after a one-byte store is `c17-147`'s): `slice.init` (`Slice.checkCompInit`, for an object declared without an initialiser that holds a union by value, a jump past the declaration included; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.type` for a declared object that holds a `_Bool` member and `slice.member` for an ordinary member selection of a structure or union with one (`checkMember`, for instance `p->b` through a pointer), `slice.expr` for a bit-field access (a `_Bool` bit-field included), and `slice.jump-init` for a jump past a declaration with an initialiser (tests/intake/reject/goto.c); a union declared with an initialiser that receives `.undef` bytes by any admitted store or copy, its initialiser's own stores included, from a structure or a scalar, is admitted (`c17-147`, `c17-149`; its pointer reads under *Using an indeterminate value*) |
+| Structures and unions (summary; the cited definitions give the exact conditions: on the `Step.initIndet` path a union's other member, or a structure's unstored member or padding, holds `.undef`, and a load of it follows the load rule, `Mem.LoadChar`, `Mem.Decode`: a character load can pick, a plain multi-byte integer load gives `mixed`, `c17-147`) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`: a union, or an object holding one by value, declared without an initialiser; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.jump-init` (a jump past a declaration with an initialiser; tests/intake/reject/goto.c), and `slice.type`/`slice.member` for `_Bool` members (`Slice.memberOk`, `Slice.checkMember`); a union that gets `.undef` bytes another way (a copy, a store, allocated storage) is admitted (`c17-147`, `c17-149`) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted-read.c; against GCC's order, decision 43, the lost side effect, init-hoisted.c, and the trapping call first, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
