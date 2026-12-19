@@ -896,8 +896,9 @@ The trusted guarantee is in `AccsMatch`:
   addresses of revealed blocks only, so the source could reveal one
   unshared `static volatile int` at another's linked address, and a
   target reading the wrong object still matched. *Ruled during PR C2's
-  planning (option a): the remedy is #29's*, which pins every static
-  object's block, revealed or not, to its link address with recorded
+  planning (option a): the remedy is #29's*, which pins the block of
+  every static object whose label the link places, revealed or not, to
+  that address with recorded
   placement facts (`Main.pins`). #29 is done (ledger decision 49:d):
   `ImageStart`'s memory carries the pins (`Main.pin`). The set of
   volatile objects is the one `volRangesOf` already takes from the

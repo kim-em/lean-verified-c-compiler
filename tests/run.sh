@@ -3541,7 +3541,7 @@ else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftes
 #     which also checks this tree).
 python3 -I "$root/scripts/doc_anchors.py" --selftest > "$out/doc-anchors.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "doc-anchors: no duplicated anchor or dangling c17 link in the documents, and the check fails on planted ones"
-else fail "doc-anchors: exit $r: $(grep -m3 '^FAIL' "$out/doc-anchors.log" || tail -n 3 "$out/doc-anchors.log")"; fi
+else fail "doc-anchors: exit $r (log $out/doc-anchors.log): $(grep -m3 -A3 '^FAIL' "$out/doc-anchors.log" || tail -n 3 "$out/doc-anchors.log")"; fi
 fi # scripts
 
 if area intake; then

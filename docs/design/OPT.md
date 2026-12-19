@@ -699,12 +699,15 @@ temporaries agreeing on every temporary live at the current point, as
 `Select.RS` already does on flat memory (SSA.md 5.4). A pass that needs
 another relation (facts at points, bytes deferred in memory, hoisted
 values) introduces it in its PR, once, for the passes after it to
-reuse. Any relation that lets memory differ must make it equal in every
-state where the environment, a callee or a contract can run: an `asm`
-block's precondition sees the whole memory (`AsmContract.pre` takes
-`Mem.envView`), and an external contract the blocks shared with the
+reuse. Any relation that lets memory differ must, in every state where
+the environment, a callee or a contract can run, preserve what each of
+them observes and the transitions that follow: an `asm` block's
+precondition sees the whole memory (`AsmContract.pre` takes
+`Mem.envView`), an external contract the blocks shared with the
 environment, by address, with their bytes (`Mem.sharedView`, after the
-call has shared what its arguments reach).
+call has shared what its arguments reach), and a callee or later unit
+code whatever its own steps read. Equality of the whole memory at those
+states, as `Opt.TEq` above has, is the simplest way to meet this.
 
 **SSA facts.** Passes that rely on single definitions and dominance use
 SSA of the non-floating temporaries (`Cfg.SsaInt`), which M2 proves of
@@ -1389,11 +1392,16 @@ enable its optimisation (section 7).
   contract each shared block's extent and bytes (`Mem.sharedView`,
   `ShBlock`), so these can change what a precondition observes: a pass
   above the bridge would have to keep those observations (and the
-  placement-dependent outcomes and snapshots) wherever they apply, a
-  slot that is shared or a function with an `asm` block. The work is
-  deferred; a pass below the bridge avoids the obligation, and a
-  C-semantics change to what contracts may see would be a trusted
-  change and is not proposed.
+  placement-dependent outcomes and snapshots) wherever they apply: a
+  slot that is shared, a function with an `asm` block, and a private
+  slot whose pointer fragments reach shared bytes (a fragment copied
+  into a shared byte, whose definedness and value `Mem.sharedView`
+  shows, *The shared view* in docs/C-SEMANTICS.md). The work is
+  deferred; a pass below the bridge need not preserve the source
+  contracts' inputs directly, but still has the flat trace and
+  snapshot obligations (`Cfg.Flat.SnapAt`), and a C-semantics change
+  to what contracts may see would be a trusted change and is not
+  proposed.
 * Profile-guided decisions: there is no profiling run in the build.
 * Optimisations needing whole-program knowledge across translation units
   (link-time optimisation). Compilation is per unit and refinement is of

@@ -1414,8 +1414,8 @@ So, on the matched part of a trace, every access a unit's instruction
 makes to the bytes of the volatile ranges performs a source volatile
 access, in order, and none is missing; an unmatched one ends the matched
 part. The ranges are addresses; since #29 the initial states pin each
-static object's block to its link address, revealed or not
-(`Main.pins`), so the source cannot place an unshared static volatile
+static object whose label the link places to that address, revealed
+or not (`Main.pins`), so the source cannot place an unshared static volatile
 object at another's linked address, and the guarantee is per object,
 over its range (for an object of no C size, the symbol's extent, which
 need not be the block's size; docs/TRUST.md, *Volatile accesses*). For an automatic volatile

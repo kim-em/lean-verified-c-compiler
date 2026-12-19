@@ -1390,10 +1390,11 @@ assumes of the other code in the process:
   such a global (one with a symbol that no unit declares) hands out a
   pointer without that object's provenance in the source (it takes
   provenance only from the blocks live and exposed at the return,
-  `C.OfAbi.ptr`, and the object has none), and the guarantee ends at the
-  first use that needs that provenance (a dereference, say; a test
-  against null stays defined), or at the return itself where the
-  function's contract requires the announcement (`envBad`) (PR 21's
+  `C.OfAbi.ptr`, and the object has none), so a later use that needs
+  that provenance can fail, undefined in the source, where the
+  guarantee ends (a dereference, say; a test against null stays
+  defined), and a contract that requires the announcement fails at the
+  return itself (`envBad`) (PR 21's
   seventh review; docs/C-SEMANTICS.md, *Restrictions*, 8 (d); declaring
   and using it in a unit avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
@@ -1455,11 +1456,14 @@ assumes of the other code in the process:
   non-`.text` piece, disjoint from the other declared objects; an object
   our units declare only as an array of unknown length (`extern int
   a[];` with no complete declaration, in `F.objAligns` alone) is checked
-  only for an address that is a multiple of its declarations' alignment
-  (`declsFit` (d)), so its block's size (`C.InitBlock.objEnv`) is not
-  tied to the symbol's extent (for one with a volatile part, `volsFit`,
-  below, checks the symbol's extent, which is then its volatile range,
-  not the block's size); every
+  by `declsFit` and `objsFit` only for an address that is a multiple of
+  its declarations' alignment (`declsFit` (d)), so its block's size
+  (`C.InitBlock.objEnv`) is not tied to the symbol's extent; whenever
+  volatile ranges are selected, `volsFit`, below, also checks such a
+  symbol's extent (nonzero, a multiple of the alignment, and apart
+  from the selected volatile ranges, whether or not the object is
+  volatile; for one with a volatile part that extent is its volatile
+  range), still not the block's size; every
   declared foreign function (`F.extNames`) and every external has an
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`
@@ -1542,13 +1546,17 @@ assumes of the other code in the process:
   provenance only from the blocks live and exposed at the load
   (`C.Mem.Decode.ptrInts`); the foreign private storage it points to
   has no block, so a dereference of it in our units is undefined in the
-  source and the guarantee ends there, at the first use that needs its
-  provenance (docs/C-SEMANTICS.md, *Restrictions*, 7). A foreign startup
-  pointer into a foreign object a unit declares and uses is not
-  excluded: that object is a linked symbol (`C.Linked.syms` keeps a
-  declaration that some unit uses, `C.usedSyms`) whose block is live
-  and exposed from startup, so the load recovers it (a foreign `int
-  a[2] = {0, 7}; int *p = a + 1;`, both declared and used in a unit,
+  source and the guarantee ends there; in general a later use that
+  needs the original provenance can fail, where the guarantee ends
+  (docs/C-SEMANTICS.md, *Restrictions*, 7). A foreign startup pointer
+  into a foreign object that the linked units declare and one of them
+  uses is not excluded, when the compiler admits the declaration (a
+  complete type; a used global of no size is refused) and the loaded
+  symbol's extent covers the access: that object is a linked symbol
+  (`C.Linked.syms` keeps a declaration that some unit uses,
+  `C.usedSyms`) whose block is live and exposed from startup, so the
+  load recovers it (a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
+  declared `extern int a[2]; extern int *p;` and used in our units,
   gives `*p == 7`).
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
@@ -1556,15 +1564,21 @@ assumes of the other code in the process:
   whether its static initialisers are defined (`C.StartupOK`) is decided
   under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). Foreign
   pointers in foreign data whose provenance that load cannot recover are
-  outside the slice-1 guarantee. A
-  foreign function that hands out a pointer to its own storage must
-  announce the object in that response (`EnvOp.alloc` and `EnvOp.write`
-  of its bytes), and its contract should require it; otherwise the
-  pointer takes provenance only from the blocks live and exposed when it
-  is received (`C.OfAbi.ptr`), none of which is the unannounced object,
-  and the guarantee ends at the first use that needs the object's
-  provenance (or at the return, `envBad`, where the contract requires
-  the announcement).
+  not covered at their uses that need it. A foreign function that
+  hands out a pointer to its own storage must have announced the
+  object (`EnvOp.alloc` and `EnvOp.write` of its bytes, in that
+  response or an earlier one), and its contract should require that:
+  the returned pointer takes provenance only from the blocks live and
+  exposed when the result decodes, after the response's operations
+  (`C.Step.extRet`, `C.OfAbi.ptr`), so it recovers an object announced
+  by this response or an earlier one, and otherwise has none of the
+  object's provenance, and a later use that needs it can fail, where
+  the guarantee ends. Whether a return without the announcement is
+  allowed is the contract's own requirement, separate from this
+  decoding (`second_get_unannounced` in
+  VerifiedCC/Target/ForeignStaticTests.lean: a contract that allows
+  the first `get` only with its announcement and a later one without);
+  where the contract requires it, the return itself fails (`envBad`).
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment
