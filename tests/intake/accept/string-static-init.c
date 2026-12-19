@@ -1,9 +1,11 @@
 /* In the slice since literal addresses in static initialisers (original
    work, Apache-2.0): a string literal in the initialiser of an object of
-   static storage duration is an address constant (C17 6.6p9): the
-   literal's array object (6.4.5p6) converted to a pointer to its first
-   element (6.3.2.1p3), plus an integer constant (6.6p7, within the array
-   or one past it, 6.5.6p8). The semantics
+   static storage duration that initialises a pointer is converted to a
+   pointer to the first element of its array object (C17 6.4.5p6,
+   6.3.2.1p3), an address constant (6.6p9); one plus an integer constant
+   expression (6.6p7) is too, within the array or one past it (6.5.6p8).
+   (A literal initialising a char array, 6.7.9p14, gives no address.) The
+   semantics
    resolves by the literal's symbol `.str.N` (`C.Linked.resolve`,
    `Linked.strBlock`) and the compiler emits as a relocation against the
    unit's read-only object `tag..str.N` (`Emit.refLabel`): a pointer, an
@@ -26,7 +28,8 @@ static const struct entry table[2] = {{"a\n", 1}, {"bc\n", 2}};
 
 int main(void) {
   print(s);
-  for (const char *const *w = words; *w; w++) print(*w);
+  if (words[2] != 0) return 3;
+  for (int i = 0; i < 2; i++) print(words[i]);
   print(tail);
   for (int i = 0; i < 2; i++) print(table[i].name);
   if (s[0] != 'h' || tail[0] != 'y') return 1;

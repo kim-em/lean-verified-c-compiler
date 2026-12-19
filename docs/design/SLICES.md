@@ -1106,8 +1106,8 @@ proof's `NamesOk'.dataNames` takes such a name as a literal's
 (`RefOk`), and `refLabel_addr` identifies the literal's block as the one
 the semantics resolves the name to and equates its address with the
 relocation label's (that the label has an address is the loaded image's,
-`addr_items_sym`). The pointer is to an element of the literal: one to the
-whole array (`char (*p)[2] = &"x";`) stays outside the slice's types.
+`addr_items_sym`). A pointer-to-array type (`char (*p)[2] = &"x";`, of type
+`char (*)[2]`) stays outside the slice's types.
 
 * The intake: for a static array's typed `StaticInit.string` see
   `Slice.checkStaticInit` and `Slice.checkGlobal`; for an automatic

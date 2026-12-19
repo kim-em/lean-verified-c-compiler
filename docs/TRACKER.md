@@ -548,12 +548,14 @@ variably modified declaration or type name) still go there too.
 The unblocker definitions and the classification rules stay configured
 while their construct is refused, and the page shows an unblocker's row
 only while a collected program has that blocker. An unblocker whose
-construct the intake now takes is retired: its definition, its rules and
-its demo's witness go (`strings`, once literals' addresses in static
-initialisers were admitted; `string-init` and `const` before it). A
-results file collected before such a retirement names the retired
-witness, which `generate.py` refuses: collect it again, or render it with
-its revision's table (`--unblockers`).
+construct the intake now takes is retired: its definition and its rules
+go, and any demo's witness of it (`strings`, once literals' addresses in
+static initialisers were admitted; `string-init` and `const` before it).
+`generate.py` refuses a saved results file only if one of its rows
+carries a retired witness (a pre-retirement `fizzbuzz` row's `strings`):
+collect it again, or render it with its revision's table
+(`--unblockers`). Any other saved file renders, its diagnostics under the
+current rules, so an old diagnostic may land in another unblocker.
 
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend

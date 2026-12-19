@@ -507,9 +507,10 @@ code = "slice.function"
 unblocker = "functions"
 
 # String literals are in the slice, as expressions and as addresses in
-# static initialisers: a literal's object is refused only when a
-# declaration has its name as an assembler name (`__asm__(".str.0")`), a
-# naming clash.
+# static initialisers: in ordinary source a literal's object is refused
+# only when a declaration has its name as an assembler name
+# (`__asm__(".str.0")`), a naming clash; the catch-all also takes the
+# other slice.string reasons (a literal of 2 ^ 32 code units or more).
 [[rule]]
 code = "slice.string"
 unblocker = "names"
