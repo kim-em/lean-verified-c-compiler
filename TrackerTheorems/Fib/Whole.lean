@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Fib.Main
 import TrackerTheorems.Fib.Spec
 import TrackerTheorems.Logic.Top
+import TrackerTheorems.Says
 
 /-!
 # fib: the link and its startup memory

@@ -14,15 +14,19 @@ hosted program's startup (docs/TRACKER.md, *Theorems*). Their theorems
 are stated in the environment `env A` (`putchar`'s contract,
 `Libc.putchar`, and the top-level caller `Libc.hostedTop`; the image
 area `A` is a parameter, which the machine-code corollaries instantiate
-with the loaded image's footprint), and say that every behaviour has the
-outcome `Outcome out`, where `out` is the output the program is meant
-to write: the characters it passes to `putchar`, in order. A run says
-that the program makes exactly those calls, each answered as `putchar`'s
-contract allows: the character written to `stdout`, or `EOF` (a write
-error, after which the program goes on). So it does not say that every
-character was written, and what the startup and `exit` write is not
-constrained. `Outcome` is meant with `Behaves`: alone, a list of events
-that no execution has can satisfy it.
+with the loaded image's footprint), and state one fact about what the
+program writes: every behaviour `Says P`, for a property `P` of the
+characters the program passes to `putchar`, in order (`text`), such as
+the value of one line (`Piece`). The proofs show more, the full
+description `Outcome out`, where `out` is the whole output the program is
+meant to write, and derive the fact from it (`TrackerTheorems/Says.lean`).
+A run says that the program makes exactly the calls for `out`, each
+answered as `putchar`'s contract allows: the character written to
+`stdout`, or `EOF` (a write error, after which the program goes on). So
+neither says that every character was written, and what the startup and
+`exit` write is not constrained. `Says` and `Outcome` are meant with
+`Behaves`: alone, a list of events that no execution has can satisfy
+them.
 
 In the open semantics the environment has control at the top level and
 during each external call, and it may stop there (`.wait []` is final),
@@ -94,6 +98,51 @@ def Outcome (out : String) : Beh Event → Prop
   | .term tr => Run out tr ∨ tr = [] ∨ Returned out tr
   | .envBad tr => ∃ p e, tr = p ++ [e] ∧ RunPrefix out p
   | .diverge tr => (∃ p c, tr = p ++ [.extCall "putchar" [.mk 32 c]]) ∧ RunPrefix out tr
+  | _ => False
+
+/-! ### The facts the sample theorems state
+
+A sample theorem states one fact about what the program writes (a line,
+a field), not the whole output: `Says P` for a property `P` of the
+characters the program passes to `putchar` (`text`), such as `Piece`'s.
+Each proof derives it from the program's full description, `Outcome`
+(`says_of_outcome`, `TrackerTheorems/Says.lean`).
+-/
+
+/-- The character an event passes to `putchar`: the argument of a call
+`putchar(c)`, as a character (`charArg`'s inverse); other events pass
+none. -/
+def evText : Event → List Char
+  | .extCall "putchar" [.mk 32 c] => [Char.ofNat c.toNat]
+  | _ => []
+
+/-- **The characters a trace passes to `putchar`**, in order. -/
+def text (tr : List Event) : List Char := tr.flatMap evText
+
+/-- **Piece `k` of the characters `T`, cut at `sep`, is `s`**, counting
+from 0: for `sep = '\n'`, line `k` is `s` (the text after the `k`-th
+newline, up to the next newline or the end). -/
+def Piece (sep : Char) (k : Nat) (s : String) (T : List Char) : Prop :=
+  (T.splitOn sep)[k]? = some s.toList
+
+/-- **A behaviour whose writing has the property `P`** (read with
+`Behaves`): the characters the program passes to `putchar` are some
+`T` with `P T`, or a prefix of one, as far as it got:
+* `Beh.term`: the environment stopped while in control (at the top
+  level: before calling the program in, with an empty trace, or after it
+  returned), or the process ended; unless the trace is empty, what the
+  program passed has the property;
+* `Beh.envBad`: before the environment's last event, which broke its
+  contract, a prefix of `T`;
+* `Beh.diverge`: the environment idles for ever in a call, after a
+  prefix of `T`.
+
+Nothing else: no undefined behaviour, no stuck state, no trap, no
+infinite trace, and no divergence of the program's own. -/
+def Says (P : List Char → Prop) : Beh Event → Prop
+  | .term tr => tr = [] ∨ P (text tr)
+  | .envBad tr => ∃ p e T, tr = p ++ [e] ∧ P T ∧ text p <+: T
+  | .diverge tr => ∃ T, P T ∧ text tr <+: T
   | _ => False
 
 end TrackerTheorems.Common

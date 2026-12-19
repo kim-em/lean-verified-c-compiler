@@ -132,7 +132,11 @@ def sha256_file(path):
 
 
 def elaborate(row, lean_cc):
-    """(document, [(sha256, header)], command) of the row's program."""
+    """(document, [(sha256, header)], command, source sha256) of the row's
+    program. The source is hashed before and after the compile, and a
+    change between the two is refused: the digest is of the bytes the
+    compile read."""
+    src_sha = sha256_file(os.path.join(REPO, row["src"]))
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         rec = os.path.join(d, "unit.rec.json")
         cmd = [lean_cc, LEVEL, STD, *row["defs"], "-c", row["src"], "-o", os.path.join(d, "unit.o"),
@@ -161,12 +165,13 @@ def elaborate(row, lean_cc):
         if not (os.path.isabs(h) and os.path.isfile(h)):
             raise RuntimeError(f"the record names a system file {h!r} that is no existing absolute path")
     headers = [(sha256_file(h), h) for h in sorted(inputs["systemFiles"])]
-    return doc, headers, command_of(row)
+    if sha256_file(os.path.join(REPO, row["src"])) != src_sha:
+        raise RuntimeError(f"{row['src']} changed while lean-cc compiled it; run again")
+    return doc, headers, command_of(row), src_sha
 
 
-def module_text(row, doc, headers, command):
+def module_text(row, doc, headers, command, src_sha):
     title = row["program"]
-    src_sha = sha256_file(os.path.join(REPO, row["src"]))
     hl = "\n".join(f"    {h}  {p}" for h, p in headers)
     return f"""/-
 Copyright (c) 2026 Lean FRO, LLC.
@@ -216,7 +221,8 @@ end {row["namespace"]}
 def listed_headers(text):
     """The headers the module lists, or None if its list is missing or
     malformed: one `System headers: N` line, then exactly N header lines,
-    each well formed and naming a distinct path, then a blank line."""
+    each well formed and naming a distinct absolute path, then a blank
+    line."""
     lines = text.splitlines()
     counts = [i for i, x in enumerate(lines) if x.startswith("System headers:")]
     if len(counts) != 1 or not HEADER_COUNT.match(lines[counts[0]]):
@@ -231,7 +237,7 @@ def listed_headers(text):
     if len(got) != n or not all(got):
         return None
     out = [(m.group(1), m.group(2)) for m in got]
-    if len({p for _, p in out}) != n:
+    if len({p for _, p in out}) != n or not all(os.path.isabs(p) for _, p in out):
         return None
     return out
 
@@ -287,7 +293,8 @@ def main(argv):
                 continue
             # The module is this row's (its program, command and namespace),
             # whatever the host: checked before the headers can make it SKIP.
-            if skeleton(old) != skeleton(module_text(r, "", listed, command_of(r))):
+            if skeleton(old) != skeleton(module_text(r, "", listed, command_of(r),
+                                                       sha256_file(os.path.join(REPO, r["src"])))):
                 print(f"FAIL {r['program']}: {r['ast']} is not the module of this row's program, command"
                       f" ({command_of(r)}) and namespace (regenerate it with scripts/tracker/theorem-ast.py)")
                 status = 1
@@ -304,12 +311,12 @@ def main(argv):
                       f" ({', '.join(diff)}), so its program cannot be reproduced here")
                 continue
         try:
-            doc, headers, command = elaborate(r, a.lean_cc)
+            doc, headers, command, src_sha = elaborate(r, a.lean_cc)
         except (RuntimeError, OSError, KeyError, ValueError) as e:
             print(f"FAIL {r['program']}: {e}")
             status = 1
             continue
-        text = module_text(r, doc, headers, command)
+        text = module_text(r, doc, headers, command, src_sha)
         if a.check:
             if text == old:
                 print(f"PASS {r['program']}: {r['ast']} is the unit lean-cc compiles")

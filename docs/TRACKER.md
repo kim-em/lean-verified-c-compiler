@@ -634,13 +634,20 @@ tests, not just the page's annotation.
 
 ## Theorems
 
-Some programs have a sample theorem (ledger 156, issue #698): what the
-program does, proved in Lean of the C semantics of the unit lean-cc
-compiles for it, and carried to its machine code by the compiler's
-safe-program corollary. The page's Theorem column (and a row of the
-program's own page) links each statement to its lines at the revision
-published, and names the proofs `theorems.toml` lists for it, or says
-"no proof named yet"; a program with no row shows nothing. The page does
+Some programs have a sample theorem (ledger 156, issue #698): one
+interesting fact about what the program prints, such as the value of a
+line (fib's line 38 is `39088169`), not an exhaustive description of its
+output, proved in Lean of the C semantics of the unit lean-cc compiles
+for it, and carried to its machine code by the compiler's safe-program
+corollary. The fact is short to state and hard to get without the whole
+package: the C semantics of every statement the program runs, and the
+compiler's correctness (Kim's preference, relayed by the coordinator,
+2026-12-19). The page's Theorem column (and a row of the program's own
+page) shows the C statement's text, links each statement to its lines at
+the revision published (or, when the table was read at another revision
+than the published one, says so), and names the proofs `theorems.toml`
+lists for it, or says "no proof named yet"; a program with no row shows
+nothing. The page does
 not check the proofs: the `theorems` area of `tests/run.sh` does (below).
 
 *What a theorem is about.* Its subject is the unit recorded in the
@@ -673,29 +680,37 @@ or its correctness theorems import depends on it
   semantics of the unit (`C.openLTS`), from every initial state, in the
   environment `Common.env` (`putchar`'s contract and a hosted program's
   top-level caller, `VerifiedCCSpec/C/Libc.lean`, trusted), no execution
-  has undefined behaviour and every behaviour has the outcome
-  `Common.Outcome` of the program's output: the run (the call in, then
-  exactly the calls of `putchar` with the output's characters, in order,
-  each returning as its contract allows, the character written to
-  `stdout` or `EOF`, then the return of 0 and `exit 0`), or the
-  environment breaking its contract, stopping while in control, or idling
-  for ever in a `putchar`, after a prefix of it; and the machine-code
-  corollary, that every behaviour of the linked, loaded machine code is,
-  through the boundary relation, such a source behaviour, or extends a
-  prefix after which the environment broke its contract, or is a
-  stack-exhaustion fault after a prefix of one. A run says which
+  has undefined behaviour and every behaviour `Common.Says` the fact: the
+  characters the program passes to `putchar` (`Common.text`) have the
+  property (for fib, `Common.Piece '\n' 38 "39088169"`: line 38, counting
+  from 0, is `39088169`), or, where the environment broke its contract or
+  idled for ever in a call first, are a prefix of characters that have
+  it, or the environment stopped before calling the program in; and the
+  machine-code corollary, that every behaviour of the linked, loaded
+  machine code is, through the boundary relation, a source behaviour that
+  says the fact, or extends a prefix after which the environment broke
+  its contract, or is a stack-exhaustion fault after a prefix of one.
+  Each is `Common.CSpecOf program FACT` or `Common.MachineSpecOf program
+  FACT` (`TrackerTheorems/Statements.lean`). The fact is about the
   characters the program passes to `putchar`, not that each was written:
   `putchar` may fail (`EOF`), and what startup and `exit` write is not
   constrained. The output on descriptor 1 that `putchar`'s responses
   record is the stream `stdout`'s (the contract's reading, so a buffered
   C library keeps it: call by call, the bytes each call wrote to the
   stream, not what reaches the file, which a later write error may
-  lose); startup and `exit` list no reads, `stdout`'s buffer is the
-  library's own, and no signal ends the process during a call, at
-  startup or in `exit`'s flush (premises of the contracts); the run's
-  entry is a function the startup can call with no arguments, which for
-  each program its proof shows is `main` (fib's `callIn_main`);
-* **its proofs**: the C theorem by a derivation of `Run.Reach` (every
+  lose); startup and `exit` list no reads of modeled memory, `stdout` is
+  open and of byte or no orientation, as at startup, its buffer is the
+  library's own, and no signal ends the process during a call, at startup
+  or in `exit`'s flush (premises of the contracts); the program is called
+  in as a function the startup can call with no arguments, which for each
+  program its proof shows is `main` (fib's `callIn_main`);
+* **its proofs**: the full description first, `Common.Outcome` of the
+  program's whole output (fib's `c_run` and `machine_run`: the run, the
+  call in, exactly the calls of `putchar` with the output's characters,
+  in order, each returning as its contract allows, then the return of 0
+  and `exit 0`, or a prefix of it), from which the fact follows
+  (`Common.says_of_outcome`, `TrackerTheorems/Says.lean`); the full
+  description by a derivation of `Run.Reach` (every
   execution reaches a final state through states of an invariant, but for
   the environment's waits), composed one function at a time, with the
   program logic (`VerifiedCCLogic`) and the library's own lemmas
@@ -709,11 +724,12 @@ or its correctness theorems import depends on it
 unit lean-cc compiles now (`theorem-ast.py --check`; SKIP on a host whose
 system headers are not those the module lists; once they match, any
 other unit fails), and that each statement is a definition of a
-proposition in the row's `file` that is, definitionally, the generic
-statement of its place applied to the row's program and output
-(`Common.CSpecOf program output`, then `Common.MachineSpecOf`,
-`TrackerTheorems/Statements.lean`: those, `Common` and the contracts are
-what a reader trusts), with `program` the row's `ast` module's (checked
+proposition in the row's `file` whose value is, as written, the generic
+statement of its place applied to the row's program and a fact, the
+same for both (`Common.CSpecOf program FACT`, then
+`Common.MachineSpecOf program FACT`, `TrackerTheorems/Statements.lean`:
+those, `Common`, the contracts and the fact are what a reader trusts),
+with `program` the row's `ast` module's (checked
 for a row with no proofs named too), and each proof a theorem whose declared type is that
 statement, with the standard axioms only (`theorem-proofs.py`, which
 also refuses each row's proofs swapped, for that reason); the audit

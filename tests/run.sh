@@ -4913,16 +4913,23 @@ with open(sys.argv[3], "w", encoding="utf-8") as f:
     f.write("\n".join(out))
 with open(sys.argv[4], "w", encoding="utf-8") as f:
     f.write("".join(expect))
-# Each row with proofs, its program said to be in another module (the
-# library's Common): each proof is refused, as about another module's
+# Each row with proofs, its program said to be in another module (one of
+# the library's shared modules, a different one for each row, so the
+# rows stay distinct): each proof is refused, as about another module's
 # program.
+taken = {r.get(k) for r in rows for k in ("ast", "file")}
+others = [m for m in ("Common", "Statements", "Run", "Writes", "Says", "Embed", "Place")
+          if f"TrackerTheorems/{m}.lean" not in taken]
 out, expect = [], []
 for r in rows:
     if not r.get("proofs"):
         continue
-    r = dict(r, ast="TrackerTheorems/Common.lean")
+    if not others:
+        sys.exit("theorems: more proved rows than shared modules to misname as their ast")
+    m = others.pop(0)
+    r = dict(r, ast=f"TrackerTheorems/{m}.lean")
     out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
-    ns, mod = r["namespace"], "TrackerTheorems.Common"
+    ns, mod = r["namespace"], f"TrackerTheorems.{m}"
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
                       f"{ns}.program is not declared in {mod}\n")
@@ -4942,7 +4949,7 @@ for r in rows:
     ns = r["namespace"]
     for st, p, t in zip(r["statements"], r["proofs"], templates):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
-                      f"the statement is not {t} {ns}.program {ns}.output\n")
+                      f"the statement is not {t} {ns}.program FACT\n")
 with open(sys.argv[7], "w", encoding="utf-8") as f:
     f.write("\n".join(out))
 with open(sys.argv[8], "w", encoding="utf-8") as f:
@@ -4974,6 +4981,22 @@ for neg in swapped:"a proof of another statement is refused" otherast:"a proof a
     pass "theorems: $nd"
   else fail "theorems: $nd (exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
 done
+# theorem-ast.py's header list takes absolute paths only: a header line
+# whose path has lost its leading slash makes the list malformed (a FAIL),
+# not a header this host lacks (a SKIP).
+if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
+ta = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(ta)
+h = "0" * 64
+good = f"System headers: 1\n    {h}  /usr/include/stdio.h\n\n"
+bad = f"System headers: 1\n    {h}  usr/include/stdio.h\n\n"
+sys.exit(0 if ta.listed_headers(good) == [(h, "/usr/include/stdio.h")] and ta.listed_headers(bad) is None else 1)
+PY
+then pass "theorems: a relative header path makes the header list malformed"
+else fail "theorems: a relative header path makes the header list malformed"; fi
 fi # theorems
 
 if area link-image; then

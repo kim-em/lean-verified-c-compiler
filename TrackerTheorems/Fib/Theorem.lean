@@ -7,7 +7,10 @@ import TrackerTheorems.Fib.Whole
 /-!
 # fib: the C theorem
 
-`c_spec : CSpec`. From a startup memory, with the environment in
+`c_spec : CSpec`, from the full description `c_run` (every behaviour
+has the outcome `Common.Outcome output`) and line 38 of `output`
+(`output_line38`, computed with `fib` two at a time, `fibPair`). From a
+startup memory, with the environment in
 control and nothing pending, its only steps (`step_top`) break its
 contract, call `main` in (with no arguments: `main` is the only
 definition with none, `funDefIn_main`), or, once `main` has returned,
@@ -17,7 +20,8 @@ calls `main` (`main_spec`, which makes the calls of `putchar` for
 environment, and ends with `exit 0` (`reach_init`, a derivation of
 `Run.Reach`), unless the environment breaks its contract, stops while in
 control, or idles in a call of `putchar`; the behaviours are then
-classified by the states the derivation passes (`outcome_of_reach`).
+classified by the states the derivation passes (`outcome_of_reach`):
+that is `c_run`.
 -/
 
 namespace TrackerTheorems.Fib
@@ -381,8 +385,10 @@ end
 
 /-! ### The theorem -/
 
-/-- **The C theorem** (`Spec.lean`, `CSpec`). -/
-theorem c_spec : CSpec := by
+/-- **The full description**: no undefined behaviour, and every
+behaviour is the run writing `output`, or one of the environment's
+stops, breaches and idles after a prefix of it (`Common.Outcome`). -/
+theorem c_run : Common.CSpecOf program (Common.Outcome output) := by
   intro o A c₀ _ ⟨_, hlog, m, hm, hst⟩
   rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
   · rcases c₀ with ⟨s, lg⟩
@@ -390,5 +396,23 @@ theorem c_spec : CSpec := by
     exact outcome_of_reach rfl (reach_init hm (cs := m.constraints) (fun c hc => by rw [hm.constraints] at hc; cases hc)
       hm.placed)
   · exact absurd (startupOK o m) hno
+
+/-- `fib`, two at a time: `fibPair n = (fib n, fib (n + 1))`. -/
+def fibPair : Nat → Nat × Nat
+  | 0 => (0, 1)
+  | n + 1 => ((fibPair n).2, (fibPair n).1 + (fibPair n).2)
+
+theorem fibPair_eq : ∀ n, fibPair n = (fib n, fib (n + 1))
+  | 0 => rfl
+  | n + 1 => by rw [fibPair, fibPair_eq n]; simp only [fib, Nat.add_comm]
+
+/-- **Line 38 of `output` is `fib 38`, `39088169`.** -/
+theorem output_line38 : Common.Piece '\n' 38 "39088169" output.toList := by
+  have : fib = fun n => (fibPair n).1 := funext fun n => by rw [fibPair_eq]
+  simp only [Common.Piece, output, fibMax, this]
+  decide +kernel
+
+/-- **The C theorem** (`Spec.lean`, `CSpec`), from the full description. -/
+theorem c_spec : CSpec := c_run.mono (Common.says_of_outcome output_line38)
 
 end TrackerTheorems.Fib

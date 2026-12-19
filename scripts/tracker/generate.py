@@ -1110,11 +1110,24 @@ def checkout_rev(root, file, text):
     return head if REV.match(head) and blob == text.encode("utf-8") else None
 
 
+def statement_body(text, name, first, last):
+    """The body of the statement `def NAME` on lines `first`..`last` of
+    `text` (statement_lines), after its `:=`, on one line."""
+    lines = text.split("\n")[first - 1:last]
+    k = next(i for i, l in enumerate(lines) if re.match(r"^def " + re.escape(name) + r"(\s|:|$)", l))
+    body = " ".join(" ".join(lines[k:]).split())
+    _, sep, after = body.partition(":=")
+    if not sep or not after.strip():
+        raise DataError(f"the statement {name} has no body after `:=` on its lines")
+    return after.strip()
+
+
 def load_theorems(path=THEOREMS, root=REPO):
     """{program: {"file", "ast", "statements": [(name, first, last)],
-    "proofs", "rev"}} of theorems.toml (docs/TRACKER.md, Theorems), the
+    "fact", "proofs", "rev"}} of theorems.toml (docs/TRACKER.md, Theorems), the
     lines read from the Lean files of the checkout at `root`, whose commit
-    is `rev` if the file is that commit's. Each statement's `def NAME` is in
+    is `rev` if the file is that commit's, and `fact` the C statement's
+body (statement_body), which the page shows. Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks."""
     try:
@@ -1127,15 +1140,18 @@ def load_theorems(path=THEOREMS, root=REPO):
                                               r["proofs"])
         with open(os.path.join(root, file), encoding="utf-8") as f:
             text = f.read()
+        stmts = [(n, *statement_lines(text, n, f"{file}", ns)) for n in names]
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": checkout_rev(root, file, text),
-                     "statements": [(n, *statement_lines(text, n, f"{file}", ns)) for n in names]}
+                     "statements": stmts, "fact": statement_body(text, *stmts[0])}
     return out
 
 
 def theorem_cell(t, results, repo, page=False):
-    """The Theorem column's cell: each statement linked to its lines at the
-    revision published, if the lines were read at that revision (no link
-    otherwise), then the proofs theorems.toml names, or that it names none
+    """The Theorem column's cell: the C statement's body (the fact it
+    states), each statement linked to its lines at the revision published,
+    if the lines were read at that revision (no link otherwise, and a note
+    that the table is the generating checkout's, not the published
+    revision's), then the proofs theorems.toml names, or that it names none
     yet (the page does not check them; tests/run.sh's theorems area does).
     On a program's page, also what the theorem is about."""
     if t is None:
@@ -1148,6 +1164,12 @@ def theorem_cell(t, results, repo, page=False):
             parts.append(f'<a href="{esc(repo)}/blob/{esc(rev)}/{esc(t["file"])}#L{lo}-L{hi}"><code>{esc(n)}</code></a>')
         else:
             parts.append(f"<code>{esc(n)}</code>")
+    fact = f'<code class="fact">{esc(t["fact"])}</code><br>' if t.get("fact") else ""
+    other = ""
+    if not link:
+        at = f'commit {esc(t["rev"][:12])}' if t.get("rev") else "an uncommitted file"
+        other = (f' <span class="tag">read from {at} in the checkout that generated this page, not at the'
+                 " published revision</span>")
     if t["proofs"]:
         mark = ' <span class="tag">proofs named: ' + ", ".join(esc(n) for n in t["proofs"]) + "</span>"
     else:
@@ -1156,7 +1178,7 @@ def theorem_cell(t, results, repo, page=False):
     if page:
         about = (f'<br>About the unit recorded in <code>{esc(t["ast"])}</code> (lean-cc -O1 on the host whose'
                  " headers it lists), not this page's binaries.")
-    return f'<td class="thm">{" ".join(parts)}{mark}{about}</td>'
+    return f'<td class="thm">{fact}{" ".join(parts)}{other}{mark}{about}</td>'
 
 
 def program_html(p, results, bench, ubs, rs, repo, thm=None):

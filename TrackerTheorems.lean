@@ -7,6 +7,7 @@ import TrackerTheorems.Statements
 import TrackerTheorems.Embed
 import TrackerTheorems.Run
 import TrackerTheorems.Writes
+import TrackerTheorems.Says
 import TrackerTheorems.Place
 import TrackerTheorems.Logic.Call
 import TrackerTheorems.Logic.Call1

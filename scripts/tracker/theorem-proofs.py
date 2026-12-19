@@ -7,9 +7,10 @@ For each row of scripts/tracker/theorems.toml that names its proofs
 (`proofs`, one per statement, in the row's `namespace`), this script
 checks with Lean, in a tree where `lake build TrackerTheorems` has run,
 that each statement is a definition of a proposition (of type `Prop`)
-declared in the row's `file`, definitionally the row's instance of the generic statement
-(`Common.CSpecOf NAMESPACE.program NAMESPACE.output`, then
-`Common.MachineSpecOf ...`, TrackerTheorems/Statements.lean), with
+declared in the row's `file`, whose value is the generic statement
+applied to the row's program and a fact (`Common.CSpecOf
+NAMESPACE.program FACT`, then `Common.MachineSpecOf NAMESPACE.program
+FACT` with the same `FACT`, TrackerTheorems/Statements.lean), with
 `NAMESPACE.program` declared in the row's `ast` module (checked for a
 row with no proofs named too), that each proof is a theorem whose own
 declared type is exactly its statement (the constant itself, not a term
@@ -58,14 +59,15 @@ def module_of(file):
 
 
 # Each row's statements, in order, are these, applied to the row's
-# `program` and `output` (TrackerTheorems/Statements.lean).
+# `program` and one fact, the same for both (TrackerTheorems/Statements.lean).
 TEMPLATES = ["TrackerTheorems.Common.CSpecOf", "TrackerTheorems.Common.MachineSpecOf"]
 
 
-def probe_text(ns, stmt, proof, module, ast_module, template):
+def probe_text(ns, stmt, proof, module, ast_module, template, first=None):
     """A Lean file that checks the statement `ns.stmt` (and, if `proof` is
     given, the proof `ns.proof`), printing PROBE-OK, or PROBE-FAIL and
-    the reason."""
+    the reason. `first`, for the machine-code statement, is the row's C
+    statement, whose fact it must state too."""
     s, p = f"{ns}.{stmt}", f"{ns}.{proof}" if proof else None
     proof_part = ""
     if p:
@@ -73,6 +75,12 @@ def probe_text(ns, stmt, proof, module, ast_module, template):
   unless t.type == .const s [] do throwError "PROBE-FAIL the proof's declared type is not the statement"
 """
     axioms = f"#print axioms {p}\n" if p else ""
+    first_part = ""
+    if first:
+        first_part = f"""  let some (.defnInfo dc) := env.find? "{ns}.{first}".toName | throwError "PROBE-FAIL there is no {ns}.{first}"
+  unless dc.value.consumeMData.getAppNumArgs == 2 && dc.value.consumeMData.appArg! == v.appArg! do
+    throwError "PROBE-FAIL the statement's fact is not {ns}.{first}'s"
+"""
     return f"""import TrackerTheorems
 open Lean Elab Command Meta in
 run_cmd do
@@ -87,24 +95,23 @@ run_cmd do
   let some pidx := env.getModuleIdxFor? prog | throwError "PROBE-FAIL there is no {ns}.program"
   unless env.header.moduleNames[pidx.toNat]! == "{ast_module}".toName do
     throwError "PROBE-FAIL {ns}.program is not declared in {ast_module}"
-  unless (env.find? "{ns}.output".toName).isSome do throwError "PROBE-FAIL there is no {ns}.output"
-  -- The statement is the template applied to the row's program and output.
-  let want := mkApp2 (.const "{template}".toName []) (.const prog []) (.const "{ns}.output".toName [])
-  let ok ← liftTermElabM (isDefEq (.const s []) want)
-  unless ok do throwError "PROBE-FAIL the statement is not {template} {ns}.program {ns}.output"
-{proof_part}  logInfo "PROBE-OK"
+  -- The statement is, as written, the template applied to the row's program and a fact.
+  let v := d.value.consumeMData
+  unless v.getAppFn == .const "{template}".toName [] && v.getAppNumArgs == 2 && v.appFn!.appArg! == .const prog [] do
+    throwError "PROBE-FAIL the statement is not {template} {ns}.program FACT"
+{first_part}{proof_part}  logInfo "PROBE-OK"
 {axioms}"""
 
 
-def check(ns, stmt, proof, file, ast, template):
+def check(ns, stmt, proof, file, ast, template, first=None):
     """None if the statement `ns.stmt` is a proposition defined in `file`
-    that is `template ns.program ns.output`, with `ns.program` declared in
-    `ast`, and (given `proof`) `ns.proof` is a theorem of exactly that
+    that is `template ns.program FACT` (with `ns.first`'s `FACT`, given
+    `first`), with `ns.program` declared in `ast`, and (given `proof`) `ns.proof` is a theorem of exactly that
     type with the standard axioms only; else the reason it is not."""
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         probe = os.path.join(d, "Probe.lean")
         with open(probe, "w", encoding="utf-8") as f:
-            f.write(probe_text(ns, stmt, proof, module_of(file), module_of(ast), template))
+            f.write(probe_text(ns, stmt, proof, module_of(file), module_of(ast), template, first))
         # `lake lean` finds the imports' build outputs in Lake's artifact
         # cache too; its scratch files go to the private TMPDIR, removed here.
         p = subprocess.run(["lake", "lean", probe], cwd=REPO, stdout=subprocess.PIPE,
@@ -141,8 +148,8 @@ def main(argv):
     for r in rows:
         prog, ns = r.get("program"), r["namespace"]
         proofs = r.get("proofs") or [None] * len(r["statements"])
-        for stmt, proof, tmpl in zip(r["statements"], proofs, TEMPLATES):
-            why = check(ns, stmt, proof, r["file"], r["ast"], tmpl)
+        for i, (stmt, proof, tmpl) in enumerate(zip(r["statements"], proofs, TEMPLATES)):
+            why = check(ns, stmt, proof, r["file"], r["ast"], tmpl, r["statements"][0] if i else None)
             if why is not None:
                 what = f"{ns}.{proof} as a proof of {ns}.{stmt}" if proof else f"the statement {ns}.{stmt}"
                 print(f"FAIL {prog}: {what}: {why}")
