@@ -4278,7 +4278,8 @@ every data access goes through `MachineData.load`/`store`, which issue
 touching `dmem`; the `lock` flag is on `Instr.regular`; `xchg` and
 `mfence` are separate operations. So **the model is defined in this
 repository, over the unchanged fork** (D5):
-`VerifiedCCSpec/Target/X64/Tso.lean`, beside `Lift.lean` and `Open.lean`,
+`VerifiedCCSpec/Target/X64/Tso.lean`, beside `Open.lean`, over the
+target-neutral lifting `VerifiedCCSpec/Target/Lift.lean`,
 documented in `docs/TARGET-SEMANTICS.md`. This fits `lean-verified-asm`'s
 PLAN ("a concurrency model such as x86-TSO is out of scope" there), and
 PLAN.md's "built on the Kraken fork" is reworded to "built on the Kraken
