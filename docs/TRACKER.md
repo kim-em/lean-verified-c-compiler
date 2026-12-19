@@ -830,9 +830,9 @@ statement's lines at the revision published (or, when the table was read at
 another revision than the published one, unlinked, and says so), and says
 "no proof named yet" when `theorems.toml` names no proofs; a program with
 no row shows a dash. The summary is required, one line of at most 120
-characters, and must claim no more than the C statement: for fib, "No
-undefined behaviour; line 38 (from 0) of what it passes to putchar is
-39088169, as far as it gets". The Theorem row of the program's own page
+characters, and Kim approves each (ledger 167): for fib, "Line 38 is
+39088169" (counting from 0, as `Common.Piece` does), and for hanoi, "27
+discs take 134217727 moves". The Theorem row of the program's own page
 also shows the C statement's text, links each statement, and names the
 proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
 program module records: the program's workloads, its one source path,

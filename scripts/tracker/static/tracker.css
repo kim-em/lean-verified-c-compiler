@@ -11,7 +11,7 @@ p.intro { max-width: 60em; margin-left: auto; margin-right: auto; }
    the sticky-table box scrolls only on a narrower screen. */
 td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 12em; max-width: 50em; }
 td.tags { white-space: normal; min-width: 15em; max-width: 36em; }
-td.thm { white-space: normal; min-width: 16em; max-width: 22em; overflow-wrap: anywhere; font-size: 0.9em; }
+td.thm { white-space: normal; min-width: 10em; max-width: 22em; overflow-wrap: anywhere; font-size: 0.9em; }
 td.thm .tag { margin: 0.1rem 0; display: inline; white-space: normal; }
 td.thm code.fact { white-space: pre-wrap; display: block; }
 td.name { white-space: normal; overflow-wrap: anywhere; min-width: 14em; max-width: 20em; }
