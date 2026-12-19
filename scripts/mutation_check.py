@@ -2034,6 +2034,14 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("  if !inComp then none else\n", "  if true then none else\n")],
          test=(INTAKE_TESTS, "self_read_rejected")),
+    # Codex round 7 of PR #749: a stored value naming the object that
+    # reads nothing (an address) sets `dirty` on its own.
+    dict(id="s1-self-read-pure",
+         what="Slice.selfReadAt?: a stored value naming the object that reads nothing leaves what earlier stores wrote known",
+         file=SLICE,
+         hunks=[("    if Expr.initPure v then selfReadAt? x (dirty || Expr.namesLocal x v) (path.toList :: stored) rest\n",
+                 "    if Expr.initPure v then selfReadAt? x dirty (path.toList :: stored) rest\n")],
+         test=(INTAKE_TESTS, "self_read_rejected")),
     dict(id="s1-self-write-zero",
          what="Slice.nonzeroStored: a later store of 0 counts as one GCC makes after the write",
          file=SLICE,

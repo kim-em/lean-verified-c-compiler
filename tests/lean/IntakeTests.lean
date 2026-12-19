@@ -187,10 +187,12 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
 #guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some []
 #guard ids? "int f(void) { int a[2] = {[1] = a[0]}; return a[1]; }" == some ["slice.init-order"]
-/-- A read of a subobject no earlier step stored would see the
-semantics' zero prefill, where C17 gives an indeterminate value
-(`selfReadAt?`): refused, as is passing an address of the object to a
-call. -/
+/-- Refused: in an array of scalars (`selfReadAt?`), a read of an
+element no earlier step stored (an indeterminate value), a write no store
+of a nonzero constant follows, a read and a write in one value, and any
+use after an address or a write; in an object with a structure in it
+(`compSelfUseAt?`, first), every value naming it that may read or modify
+an object, the structure, union and call witnesses here. -/
 theorem self_read_rejected : True := by
   run_tac do
     let r := ["struct S { unsigned char a, b; }; int f(void) { struct S s = {1, 1 / *(&s.b)}; return s.b; }",
@@ -209,6 +211,10 @@ theorem self_read_rejected : True := by
       -- returns 9, list order 0; in the first value too.
       "int f(void) { int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
       "int f(void) { int a[12] = {(a[2] = 9, 1), 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
+      -- A constant that converts to 0 (`nonzeroStored` takes no conversion).
+      "int f(void) { int a[12] = {1, (a[2] = 9, 2), 4294967296LL, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
+      -- An address stored, then a read of a stored element.
+      "int f(void) { void *a[2] = {a, a[0]}; return a[1] != 0; }",
       "int f(void) { int a[12] = {1, (a[2] = 9, 2), [2 ... 11] = 0}; return a[2]; }",
       -- After a write, a second value writing only is refused too.
       "int f(void) { int a[3] = {1, (a[0] = 9, 2), (a[1] = 5, 3)}; return a[1]; }",
@@ -223,6 +229,25 @@ theorem self_read_rejected : True := by
       "struct S { int a, b; }; int f(void) { struct S s = {1, (s.a = 9, 2)}; return s.a; }",
       "struct S { int a, b; }; int f(void) { struct S s = {1, s.a ? 2 : 3}; return s.b; }"].map ids?
     unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
+  trivial
+
+/-- The self-use refusals give their own reasons: after a stored value
+naming the object (a comparison of its address too), and for an
+increment or compound assignment of a stored element. -/
+theorem self_use_reasons : True := by
+  run_tac do
+    let msgs (src : String) : Option (List String) :=
+      (elab? src).map fun p => (check p).toList.map (·.message)
+    let has (src frag : String) : Bool :=
+      (msgs src).map (fun ms => ms.length == 1 && ms.all (fun m => (m.splitOn frag).length > 1)) == some true
+    unless has "int f(void) { int a[2] = {a != 0, a[0]}; return a[1]; }" "while reading nothing" do
+      throwError m!"comparison: {repr (msgs "int f(void) { int a[2] = {a != 0, a[0]}; return a[1]; }")}"
+    unless has "int f(void) { void *a[2] = {a, a[0]}; return a[1] != 0; }" "while reading nothing" do
+      throwError "stored address"
+    unless has "int f(void) { int a[2] = {1, ++a[0]}; return a[1]; }" "increment or compound assignment" do
+      throwError "increment"
+    unless has "int f(void) { int a[2] = {1, a[0] += 2}; return a[1]; }" "increment or compound assignment" do
+      throwError "compound assignment"
   trivial
 
 /-- In an array of scalars, a read of a stored subobject, a write to a stored
@@ -273,8 +298,9 @@ theorem self_read_stored_accepted : True := by
 -- place, in list order, the side effect's write of `p[1].x` would come
 -- after the range's store and survive, where GCC's order
 -- overwrites it. The pinned frontend evaluates it in place (decision
--- 56), so list order keeps the 9: refused (`checkInitOrder`, the stores
--- out of layout order with a side effect).
+-- 56), so list order keeps the 9: refused (`checkInitOrder`, first as a
+-- value naming a structure, `compSelfUseAt?`; the stores are out of
+-- layout order with a side effect besides).
 #guard ids? "struct P { int x, y; }; int f(void) { struct P p[2] = {[0 ... 1].x = 1, [0].y = (p[1].x = 9, 2)}; return p[1].x; }" ==
   some ["slice.init-order"]
 -- A range of a structure's members repeats their positions: refused, as
@@ -1236,8 +1262,8 @@ theorem init_order_names_rejected :
 
 /-- In an array of scalars, a value writing a stored element beside a
 zero step (an element left out) is refused by the zero and string check
-alone (`selfReadAt?` accepts the write); with none it is accepted. The
-string case is `init_order_names_rejected`'s second. -/
+alone (`selfReadAt?` accepts the write), and a stored read beside a
+string step by the same check; with neither it is accepted. -/
 theorem init_order_steps_rejected : True := by
   run_tac do
     let r := ["int f(void) { int a[3] = {1, (a[0] = 9, 2)}; return a[0]; }",
@@ -1245,6 +1271,12 @@ theorem init_order_steps_rejected : True := by
     unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
     let c := ids? "int f(void) { int a[2] = {1, (a[0] = 9, 2)}; return a[0]; }"
     unless c == some [] do throwError m!"control: got {repr c}"
+    -- A string step, with element paths only (the array of arrays is
+    -- refused for its type too): the zero-or-string diagnostic.
+    let ms := (elab? "int f(void) { char m[2][2] = {{1, m[0][0]}, \"x\"}; return m[0][1]; }").map fun p =>
+      (check p).toList.filter (·.id == "slice.init-order") |>.map (·.message)
+    unless ms.map (fun l => l.length == 1 && l.all (fun m => (m.splitOn "zero or string step").length > 1)) == some true do
+      throwError m!"string step: got {repr ms}"
   trivial
 
 /-- An address in the object that may be undefined (an addition, or `&`
@@ -2333,6 +2365,9 @@ theorem range_float_op_rejected : True := by
     -- `!` of a floating constant: an integer result, accepted.
     let r8 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !1.5}; return a[1]; }"
     unless r8 == some [] do throwError m!"'!' of a constant: got {repr r8}"
+    -- A floating negation under `!`.
+    let r9 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !-1.5}; return a[1]; }"
+    unless r9 == some ["slice.range"] do throwError m!"'!' of a negation: got {repr r9}"
   trivial
 -- A `double` global's initialiser of a unique value is in the floats
 -- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,

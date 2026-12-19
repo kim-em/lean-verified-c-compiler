@@ -7617,3 +7617,11 @@ check, and the round-2 to round-5 mutations were rerun (11/11 killed).
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `s1-self-comp` | Frontend/Slice | Slice.compSelfUseAt?: a value naming an object with a structure in it is checked as for an array of scalars | tests/lean/IntakeTests `self_read_rejected` | not measured |
+
+Codex round 7 of #749: the stored-address witnesses had moved under the
+structure check, so a mutation of the pure-value update is added with
+an array-of-pointers witness, `void *a[2] = {a, a[0]};`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-read-pure` | Frontend/Slice | Slice.selfReadAt?: a stored value naming the object that reads nothing leaves what earlier stores wrote known | tests/lean/IntakeTests `self_read_rejected` | not measured |
