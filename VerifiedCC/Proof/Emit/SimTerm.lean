@@ -281,6 +281,27 @@ theorem allI_argMoves (c : FCtx) (args : List Mx.Arg) : AllI (argMoves c args) :
 theorem allI_stackArgs (c : FCtx) (args : List Mx.Arg) : AllI (stackArgs c args) :=
   allI_flatMap fun _ _ => ((allI_ldV _ _ _).append (allI_argExt _ _)).append (allI_stRsp _ _)
 
+/-- The SSE argument moves are instructions only. -/
+theorem allI_sseMoves (c : FCtx) (args : List Mx.Arg) : AllI (sseMoves c args) :=
+  allI_flatMap fun _ _ => (allI_ldV _ _ _).append (AllI.sse _)
+
+theorem allI_alSet (n : Nat) : AllI [alSet n] := by
+  unfold alSet; split
+  · exact AllI.one _
+  · exact AllI.one _
+
+/-- A call's result code is instructions only. -/
+theorem allI_callRet (c : FCtx) (fl : Bool) (r : Option (Bits × Mx.VReg)) : AllI (callRet c fl r) := by
+  unfold callRet; split
+  · exact ((AllI.ite fl _).append (allI_zext _ _)).append (allI_stV _ _ _)
+  · exact AllI.nil
+
+/-- A `ret`'s value code is instructions only. -/
+theorem allI_retLd (c : FCtx) (fl : Bool) (v : Option (Bits × Mx.VReg)) : AllI (retLd c fl v) := by
+  unfold retLd; split
+  · exact (allI_ldV _ _ _).append (AllI.ite fl _)
+  · exact AllI.nil
+
 theorem allI_edgeMoves (c : SCtx) (e : Mx.Edge) : AllI (c.edgeMoves e) := by
   unfold SCtx.edgeMoves
   exact (allI_flatMap fun _ _ => (allI_ldV _ _ _).append (allI_stRsp _ _)).append

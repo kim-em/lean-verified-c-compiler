@@ -244,7 +244,7 @@ theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
   obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj
   let c := sctxOf (optsOf os u) (funcNames un) fi fn (al fn)
-  let G := sized (prologue c.toFCtx fn.params ++ jumpTo (blockLabel (optsOf os u) fi fn.entry))
+  let G := sized (prologue c.toFCtx fn.params fn.pflt ++ jumpTo (blockLabel (optsOf os u) fi fn.entry))
   let C := sized (blocksCode c 0 fn.blocks ++ trampsCode c 0 fn.blocks ++ [.label (endLabel (optsOf os u) fi)]) ++ post
   have hdirs : o.sections[j].dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++
       sized (aliasCode (optsOf os u) fi fn)) ++ ⟨.label (symLabel (optsOf os u) fn.name), 0⟩ :: (G ++ C) := by
@@ -253,7 +253,7 @@ theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     rfl
   have hp : ({ foreign := false, kind := o.sections[j].kind, base, dirs := o.sections[j].dirs } : Link.Piece) ∈ L.pieces :=
     hmem
-  have hG : ∀ d ∈ G, NoLabel d := sized_noLabel ((allI_prologue _ _).append (allI_jumpTo _))
+  have hG : ∀ d ∈ G, NoLabel d := sized_noLabel ((allI_prologue _ _ _).append (allI_jumpTo _))
   have hjmp : (⟨jmpR .r11, dirSize (jmpR .r11)⟩ : Link.SDir) ∈ G := by
     simp only [G, sized_append, List.mem_append]
     right; rw [jumpTo_eq]; simp [sized]
