@@ -4741,7 +4741,11 @@ such as a PIE's `&payload` depends on the load bias): those bytes,
 captured once from the loaded image (not `L.tlsTemplate`'s file bytes),
 are an immutable input of both machines' startup and `spawn` checks
 (as the sequential `TlsInstance` rule takes the startup memory `m₀`),
-so a parent's overwrite of its own instance does not reach a child, and
+so a parent's overwrite of its own instance does not reach a child; in
+the statement sketches, `L.tlsTemplate` is to be read as that captured
+template wherever its bytes are compared (`Tso.image`, `Tso.MainTls`,
+`ConcImageStart` and both machines' `spawn` checks; the offset map is
+the same either way), and
 both
 machines bind a child's TLS objects to one link-specific layout, and
 2.3's wrong-offset regression tests that shared binding. Tests: deferred

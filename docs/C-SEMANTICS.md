@@ -12184,15 +12184,16 @@ justified*):
    the loaded image (`Main.ImageStart`, `Main.ImageMem`): no block but
    the static objects' (the symbols' and the string literals',
    `Linked.statics`), and every byte of a foreign object the loaded byte as
-   an integer. A unit's load of such a pointer is
-   an integer-to-pointer conversion of its bytes (`Mem.Decode.ptrInts`),
+   an integer. A unit's load of such a pointer (an object or `void *`
+   pointer) is an integer-to-pointer conversion of its bytes (`Mem.Decode.ptrInts`),
    which takes provenance only from the candidate blocks live and
    exposed at the load (`Mem.Cand`, `Mem.IntToPtr`: none gives empty
    provenance, one gives that block's, two give restriction 3's
    ambiguity), and a candidate can be a block other than the original
    object: a neighbour (one past a lower object that ends at the
    address, which supports no access there, or the start of an upper
-   object that begins there, which does), an earlier announcement of
+   object that begins there, which can where the access fits that
+   object's size and alignment, `Mem.Resolve`), an earlier announcement of
    part of the storage, or the block of another name for it, such as an
    alias. So the
    guarantee covers a foreign startup pointer's uses only as far as the
@@ -12213,18 +12214,21 @@ justified*):
    GCC PIE whose unit reads the foreign `relro_tab`), so it is among the
    candidates: with a foreign `int a[2] = {0, 7}; int *p = a + 1;` and
    units declaring and using `extern int a[2]; extern int *p;`, `*p`
-   reads `a[1]`'s current value in the source, as in the image (7
-   until something writes it; the environment can write it before the
-   first load, `Step.callIn`), while at an address shared
+   reads `a[1]`'s current value in the source, as in the image, where
+   the load of `p` still reads the startup address `a + 1` (the
+   environment can write either before the first load, `Step.callIn`),
+   while at an address shared
    with a neighbour a use still depends on the ambiguity's resolution
    and on any contract's check. A typed copy of a loaded pointer stores
-   the rebuilt pointer whole (`Mem.Decode.ptrWhole`), and a byte copy
-   of that copy carries it on; a byte copy of the foreign `p`'s own
-   bytes keeps the integer bytes, which a later load decodes afresh. Also outside the
+   the rebuilt pointer whole (`Mem.encode`, reloaded by
+   `Mem.Decode.ptrWhole`), and a `__builtin_memcpy` of that copy, an
+   abstract-byte copy, carries it on; a character load-and-store loop
+   writes integer bytes instead, as does any byte copy of the foreign
+   `p`'s own bytes, which a later load rebuilds afresh. Also outside the
    guarantee are the uses of a foreign thread-local's initial pointer
    to or just past a foreign private object, at startup and at each
    `spawn`, that TRUST's premise for them excludes (CONCURRENCY.md
-   6.2); handing a unit a pointer into private thread-local storage is
+   6.2); handing a unit a pointer into or just past private thread-local storage is
    the separate `envBad` rule of the planned concurrency model (TRUST,
    CONCURRENCY.md 2.3). Preserving the excluded pointers needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
@@ -12268,12 +12272,11 @@ justified*):
    review; for `&count` the checked image runs normally, and the source
    is undefined at a dereference that no candidate supports). Where the
    contract requires the announcement, a return without it can be a
-   violation. A response's verdict is `C.EnvViolation` (for a return of
-   the call's ABI shape, `C.RetShape`: operations with an outcome,
-   `C.Mem.EnvOps`, that the contract does not allow, or operations that
-   reach a bad one, `C.Mem.EnvBadOps`; an `envBad` step), `wrong` by
-   `C.Step.envPlaceUB` under `C.EnvPlaceFail`'s guards
-   (`env_ret_place_ub`), or else an impossible return. TODO: a read-only
+   violation. A permitted return that decodes continues (`C.Step.extRet`,
+   `announce_step`); among the other responses, `C.EnvViolation` gives
+   an `envBad` step (`C.Mem.EnvBadOps` is one of its premises) and
+   `C.Step.envPlaceUB` a `wrong` one under `C.Mem.EnvPlaceFail`'s
+   guards (`env_ret_place_ub`); the exact cases are those definitions'. TODO: a read-only
    allocation operation (`EnvOp.alloc` with a writability flag, a
    `.object false` block at the source, read-only bytes allowed at the
    target), and an announcement of existing foreign storage distinct

@@ -1451,9 +1451,10 @@ assumes of the other code in the process:
   our units' pieces, the extent of every object symbol our units declare,
   and its live allocations); it may map and unmap private bytes. A
   foreign object no unit declares under any of its names (a GCC unit's
-  own `count`, which its `next()` increments) has private bytes while
-  no live allocation of the environment covers them (`Private`), so the
-  environment changes them unlisted (PR 21's sixth review). Where the
+  own `count`, which its `next()` increments) has private bytes where
+  they satisfy `Private` (outside the `.text` hull and the other
+  ranges above, and no live allocation of the environment covers
+  them), so the environment changes them unlisted (PR 21's sixth review). Where the
   linked model keeps its symbol, its modelled extent is in the loaded
   image's footprint (`Open.footprint`, `Open.objRanges`: half-open, so
   a symbol of modelled size 0 reserves no byte; the kept symbols and
@@ -1466,9 +1467,11 @@ assumes of the other code in the process:
   out a pointer rebuilt from the candidate blocks at the return
   (`C.OfAbi.ptr`, `C.Mem.IntToPtr`), which can lack the object's
   provenance, so a later use that needs it can fail, where the
-  guarantee ends; a response's verdict is `C.EnvViolation` (of which
+  guarantee ends (a return with no announcement can continue, its
+  pointer with empty provenance, where the contract allows it); a
+  response that fails is classified by `C.EnvViolation` (of which
   `C.Mem.EnvBadOps` is one premise) or `C.Step.envPlaceUB` under
-  `C.EnvPlaceFail`'s guards (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
+  `C.Mem.EnvPlaceFail`'s guards (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
   8 (d); declaring and using it, or another name for it, in a unit
   avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
@@ -1606,7 +1609,8 @@ assumes of the other code in the process:
   that a foreign component stores in its data at startup that need
   provenance its load does not rebuild** (a relocated `int *p = &x;` of a foreign
   `static int x`). Such a pointer is integer bytes in the initial
-  memory, and a unit's load rebuilds it from the candidate blocks live
+  memory, and a unit's load of it (an object or `void *` pointer)
+  rebuilds it from the candidate blocks live
   and exposed at the load (`C.Mem.Decode.ptrInts`, `C.Mem.IntToPtr`;
   docs/C-SEMANTICS.md, *Restrictions*, 7, gives the cases), which need
   not include the original object, so a later use that needs its
@@ -1616,7 +1620,7 @@ assumes of the other code in the process:
   `C.InitBlock.objEnv`, under the conditions given there), so it is
   among the candidates: a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
   declared and used in our units, gives `*p` the current value of
-  `a[1]` (7 until something writes it).
+  `a[1]` where the load of `p` still reads the startup address.
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
@@ -1639,10 +1643,11 @@ assumes of the other code in the process:
   contract's own choice (in VerifiedCC/Target/ForeignStaticTests.lean,
   `unannounced_envBad`, `announce_allowed` and `second_get_unannounced`:
   a first `get` without the announcement is not allowed, one with it
-  is, and a later one is without it); a response's verdict is
-  `C.EnvViolation` (of which `C.Mem.EnvBadOps` is one premise) or
-  `C.Step.envPlaceUB` under `C.EnvPlaceFail`'s guards
-  (`env_ret_place_ub`).
+  is, and a later one is without it). A permitted return that decodes continues (`C.Step.extRet`,
+  `announce_step`); among the other responses, `C.EnvViolation` gives
+  an `envBad` step (`C.Mem.EnvBadOps` is one of its premises) and
+  `C.Step.envPlaceUB` a `wrong` one under `C.Mem.EnvPlaceFail`'s
+  guards (`env_ret_place_ub`); the exact cases are those definitions'.
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment
