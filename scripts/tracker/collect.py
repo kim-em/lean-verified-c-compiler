@@ -966,8 +966,10 @@ class Program:
         return cmd + ["-c", "-x", "c", src, "-o", obj]
 
 
-def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
-    """Compile (and link) PROG with CC at LEVEL in BDIR."""
+def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), around=lambda: None):
+    """Compile (and link) PROG with CC at LEVEL in BDIR, calling AROUND
+    immediately before and after each compiler invocation (each compile
+    attempt and the link)."""
     res = dict(units={}, compile_seconds=0.0)
     objs, diags, other, ok = [], [], [], True
     for k, src in enumerate(prog.srcs):
@@ -997,7 +999,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
             return join_refusals(ls, src), opt
 
         for _ in range(max(1, reps)):
+            around()
             rc, sec, _, err = run_timed(cmd, bdir)
+            around()
             best = sec if best is None else min(best, sec)
             if lean and failure_in(split(err)[0]):
                 failed = True
@@ -1059,7 +1063,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
     exe = None
     if ok and prog.link:
         exe = os.path.join(bdir, prog.name)
+        around()
         rc, sec, _, err = run_timed([cc, *cc_flags, level, STD] + objs + ["-o", exe] + prog.libs, bdir)
+        around()
         # A link that exits 0 but writes no executable has not linked, and
         # nor has a lean-cc link that reports a failure (a panic) on the way.
         written = rc == 0 and os.path.isfile(exe)
@@ -1301,14 +1307,17 @@ def _collect(argv):
                     bdir = os.path.join(tmp, prog.name, cname, lv.lstrip("-"))
                     os.makedirs(bdir)
                     keep = cname == "lean-cc" and lv == DIAG_LEVEL
+                    def around(prog=prog, entry=entry):
+                        # Each compiler invocation is bracketed by digests:
+                        # a source that differs, before or after any of
+                        # them, from its first digest has none recorded (an
+                        # edit made and reverted inside a single compiler
+                        # run is not seen).
+                        entry["unit_sha256"] = [h if h is not None and file_sha256(s) == h else None
+                                                for s, h in zip(prog.srcs, entry["unit_sha256"])]
                     res, exe, diags, other = build(prog, c["path"], lv, bdir, a.reps, keep,
-                                                   lean=cname == "lean-cc", cc_flags=c.get("flags", ()))
-                    # Each build is bracketed by its own digests: a source
-                    # that differs after any build from its first digest has
-                    # none recorded (an edit made and reverted inside a
-                    # single compiler run is not seen).
-                    entry["unit_sha256"] = [h if h is not None and file_sha256(s) == h else None
-                                            for s, h in zip(prog.srcs, entry["unit_sha256"])]
+                                                   lean=cname == "lean-cc", cc_flags=c.get("flags", ()),
+                                                   around=around)
                     if keep:
                         entry["diagnostics"] = dedupe(diags)
                         entry["diagnostics_total"] = sum(x["repeats"] for x in entry["diagnostics"])
