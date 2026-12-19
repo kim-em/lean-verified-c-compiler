@@ -50,9 +50,7 @@ theorem retW_selFunc {opt : List Rules.Rule} {f : Cfg.Func} (hr : ∀ l blk, (l,
       | none => simp [hterm, Select.selTerm_retNone] at ht
       | some e =>
         obtain ⟨t, e⟩ := e
-        cases hfl : t.isFlt
-        case true => simp [hterm, Select.selTerm_ret_flt _ _ hfl] at ht
-        simp only [hterm, Select.selTerm_ret _ _ hfl, Mx.Term.ret.injEq, Option.some.injEq,
+        simp only [hterm, Select.selTerm_ret, Mx.Term.ret.injEq, Option.some.injEq,
           Prod.mk.injEq] at ht
         rw [hterm] at hty
         simp only [Bridge.RetTyped] at hty

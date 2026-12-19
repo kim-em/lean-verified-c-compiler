@@ -70,8 +70,8 @@ def Instr.vregs : Instr → List VReg
   | .div _ _ q r a b => q.toList ++ r.toList ++ [a, b]
   | .fbin _ _ d a b | .fsetcc _ _ d a b => [d, a, b]
   | .fneg _ d a | .fcvt _ _ d a | .itof _ _ _ d a | .ftoi _ _ _ d a | .ftest _ d a => [d, a]
-  | .call _ args ret => args.map (·.reg) ++ (ret.bind (·.2)).toList
-  | .callInd f args ret => f :: args.map (·.reg) ++ (ret.bind (·.2)).toList
+  | .call _ args ret => args.map (·.reg) ++ (ret.bind (·.2.2)).toList
+  | .callInd f args ret => f :: args.map (·.reg) ++ (ret.bind (·.2.2)).toList
 
 def Edge.vregs (e : Edge) : List VReg := e.args
 

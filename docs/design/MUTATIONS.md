@@ -1453,19 +1453,32 @@ the new argument of `Mem.EnvOps` and `Mem.EnvBadOps`.
 | `c-c4-area-envops` | C/Env | EnvOps.alloc: the environment may allocate over the image's area | C/SemTestsR4 `env_alloc_over_stack_bad` | not measured |
 | `c-c4-area-step` | C/Step | EnvViolation: the environment's operations are checked without the image's area | C/SemTestsR4 `env_alloc_area_violation` | not measured |
 
-### Milestone 3, lane A7: contracts do not see `Mem.extDefs`
+### Milestone 3, lane A7: contracts do not see `Mem.extDefs`; milestone 14, the shared view (#237)
 
-The precondition of a contract is given the memory with the definitions
-the execution's calls bound erased (`Mem.envView`), in C (`CallStep.external`,
-`CStep.mainRet`, `CStep.mainRetUB`): the bookkeeping is
-the semantics', which the IRs do not keep (docs/C-SEMANTICS.md, *External
-contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
-`c-r4-mainret-ub` follow the new argument.
+The precondition of a contract was first given the memory with the
+definitions the execution's calls bound erased (`Mem.envView`). Since
+#237, every external and top-level contract is given the shared view
+(`Mem.sharedView`), which has no `extDefs` field, so a contract cannot
+read the bookkeeping directly. A change to `Mem.sharedView` could still
+make its blocks or bytes depend on the bindings, and then
+`Mem.sharedView_extDefs` would fail to elaborate; a change to
+`Mem.argView` (or `Mem.ptrView`) that did so would break
+`Mem.argView_extDefs`; and
+`SemTestsR4.env_view_ignores_extDefs` uses them. The A7 mutation of
+`CStep.mainRet` is removed, and the one of `CallStep.external` now checks
+that the precondition sees the memory after the call has shared its
+arguments' blocks (docs/C-SEMANTICS.md, *External contracts*, *The shared
+view*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
+`c-r4-mainret-ub` follow the new arguments.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `c-a7-pre-view-call` | C/Step | CallStep.external: the precondition sees the definitions earlier calls bound | C/SemTestsR4 `ext_pre_blind` | not measured |
-| `c-a7-pre-view-mainret` | C/Closed | CStep.mainRet: the precondition of the implicit exit sees the definitions calls bound | C/SemTestsR4 `main_ret_pre_blind` | not measured |
+| `c-237-pre-after-share` | C/Step | CallStep.external: the precondition sees the memory before the call shares its arguments' blocks | C/SemTestsEnvMem `pre_sees_shared_buffer` | not measured |
+| `c-237-callin-postop` | C/Step | EnvViolation: a call in's contract sees the memory before the event's operations | C/SemTestsEnvMem `toplevel_freed_envBad` | not measured |
+| `c-237-view-private` | C/Env | Mem.shBlock?: the view has every live block with an address, private ones too | C/SemTestsEnvMem `view_hides_private` | not measured |
+| `c-237-view-mask` | C/Env | Mem.sharedView: a byte with no integer value reads as 0 instead of being masked | C/SemTestsEnvMem `view_masks_undef` | not measured |
+| `c-237-ptr-addr` | C/Env | Mem.ptrView: a pointer into a private block discloses its address | C/SemTestsEnvMem `view_frag_private_addr` | not measured |
+| `c-237-va-bounds` | C/Env | Mem.sharedView: a variadic slot record outside its shared object is in the view | C/SemTestsEnvMem `view_va_outside` | not measured |
 
 ### Milestone 3, the linked file
 
@@ -1912,8 +1925,12 @@ code the checker accepts, and `NamesOk` bounds no frame and no immediate.
 
 `Main.TotalIntakeStatement` asks that every unit of the intake that is
 within the first slice's symbol names (`Frontend.Names`) and bounds
-(`Frontend.Bounds`) compiles. `Names` rejects a used symbol that is not
-an ASCII identifier, `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
+(`Frontend.Bounds`) compiles. `Names` rejects a symbol of the unit (an
+object or function it defines, or declares and uses, or a symbol an
+initialiser takes the address of other than the unit's string literals'
+`.str.N`, which `Slice.stringsOk` checks) that is not
+an ASCII identifier (or a block-scope static's `name.N`, `name` an
+ASCII identifier `Names.nameOk` takes, not `str`), `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
 reserves both; an `__asm__` label is outside C17), and two entities of
 the unit with one symbol. `Bounds` rejects an object of the unit of
 `2 ^ 62` bytes or more, by type or by initialiser. Unused declarations
@@ -1930,6 +1947,13 @@ field says.
 | `names1-distinct` | Frontend/Names | check: no distinctness rejection | IntakeTests `names_distinct_rejected` | not measured |
 | `names1-init` | Frontend/Names | names: initialisers' address symbols not checked | IntakeTests `names_init_rejected` | not measured |
 | `names1-kept` | Frontend/Names | keptFunctions: every function checked | IntakeTests `names_unused_decl_accepted` | not measured |
+| `names2-str` | Frontend/Names | blockStatic: `str` taken | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-linkage` | Frontend/Names | blockStatic: any linkage | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-status` | Frontend/Names | blockStatic: any status | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-decl` | Frontend/Names | blockStatic: any declarations | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-number` | Frontend/Names | numbered: any suffix | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-prefix` | Frontend/Names | numbered: any prefix | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-symok` | Frontend/Names | symOk: statics refused | IntakeTests `names_block_static_accepted` | not measured |
 | `bounds1-size` | Frontend/Bounds | maxObjSize: `2 ^ 62 + 1` | IntakeTests `bounds_size_rejected` | not measured |
 | `bounds1-init` | Frontend/Bounds | checkGlobal: initialiser length not bounded | IntakeTests `bounds_init_rejected` | not measured |
 | `bounds1-kept` | Frontend/Bounds | checkGlobal: unused declarations bounded | IntakeTests `bounds_unused_decl_accepted` | not measured |
@@ -7457,6 +7481,7 @@ each killed by the named test.
 | `open-exit-returns` | Target/X64/Open | CStep.step: a call of exit may return | Target/OpenTests `exit_never_returns` | not measured |
 | `open-ext-defined` | Target/X64/Open | extNamesOf: a function another unit defines is foreign | Target/OpenTests `iface_two_units` | not measured |
 | `extof-unused` | Target/X64/Open | extNamesOf: an unused declaration is a foreign function of the interface | Target/OpenTests `iface_two_units` | not measured |
+| `open-envbound-top` | Target/X64/Open | envBound: a pending call's argument window is not cut at the top of the stack | Target/OpenTests `envBound_le_top` | not measured |
 | `open-envstep-any` | Target/X64/Open | Step.envStep: the environment makes operations and keeps control also with no external call pending | Target/OpenTests `envStep_needs_pending` | not measured |
 | `open-envstep-pops` | Target/X64/Open | Step.envStep: the environment's operations end the pending call | Target/OpenTests `envStep_stays_pending` | not measured |
 | `open-callin-addr` | Target/X64/Open | Step.callIn: the event carries address 0, not the address of our code called | Target/OpenTests `callIn_ours` | not measured |
@@ -7465,7 +7490,7 @@ each killed by the named test.
 | `decls-extern` | Target/X64/Open | declsFit: a used foreign function may lie in foreign data | Target/OpenTests `decls_extern_not_text` | not measured |
 | `decls-ext` | Target/X64/Open | declsFit: only the externals, not the interface's foreign functions, must lie in foreign code | Target/OpenTests `decls_ext_not_text` | not measured |
 | `ifaceof-objaligns` | Target/X64/Open | Open.ifaceOf: no incomplete declaration's alignment is listed (objAligns := []) | Target/OpenTests `iface_incomplete_align` | not measured |
-| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (exit processing may change 8 bytes of the caller's stack) | Target/OpenTests `exit_bound` | not measured |
+| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (the free stack, where a call in's return slot may lie, grows by 8 bytes into the caller's stack, and the writable upper endpoint of the free stack and argument window, `envBound`, advances by up to 8 bytes) | Target/OpenTests `exit_bound` | not measured |
 | `r6-extcall-no-slot` | Target/X64/Open | Open.Step.callOut: 8 bytes more than the return slot are required above rsp (rsp + 16 ≤ top), so a valid call out with rsp = top - 8, its slot mapped, is refused | Compile/OpenLoadedTests `tc_call_out` | not measured |
 | `r7-cc-iface-ext` | Target/X64/Open | Open.ifaceOf: the units' interface lists no foreign function | Target/OpenTests `iface_two_units` | not measured |
 | `m4-trap-open-step` | Target/X64/Open | Open.Step.trap: the invalid-opcode exception is the permitted fault | Target/OpenTests `ud2_traps` | not measured |
@@ -7484,8 +7509,20 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `va-call-bound` | Frontend/Slice | checkVaArgs: a variadic call may pass seven arguments | tests/lean/IntakeTests `variadic_call_checked` | not measured |
+| `va-call-bound` | Frontend/Slice | checkVaArgs: a variadic call may pass 23 arguments | tests/lean/IntakeTests `variadic_call_checked` | not measured |
 | `va-call-trailing` | Frontend/Slice | checkVaArgs: the trailing arguments' types are not checked | tests/lean/IntakeTests `variadic_call_checked` | not measured |
 | `va-def-accepted` | Frontend/Slice | checkFunction: a variadic definition is not refused as one | tests/lean/IntakeTests `variadic_definition_refused` | not measured |
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
-| `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass seven arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
+| `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass 23 arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
+
+## Literal addresses in static initialisers (strings PR 3)
+
+Registered, not run (the merge policy runs mutations weekly on the
+hosted runner, never on the merge path). `names1-init`'s hunk follows
+`Names.names`, whose initialiser symbols are now filtered by
+`Names.isLit`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `names-lit-any` | Frontend/Names | isLit: every initialiser symbol is taken as a literal's, so none is checked | tests/lean/IntakeTests `names_init_lit` | the `#guard` on `int y __asm__(".str.0"); int *p = &y;`; not measured |
+| `names-lit-none` | Frontend/Names | names: the unit's literals' symbols in initialisers are checked, so `.str.N` is refused | tests/lean/IntakeTests `names_init_lit` | the `#guard`s calling `Names.check` on `const char *s = "hi";` and on a table and an offset, tests/intake/accept/string-static-init.c; not measured |

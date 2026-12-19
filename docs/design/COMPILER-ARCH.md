@@ -293,9 +293,10 @@ the target of its simulation).
   slice's implementation limits, among them at most six parameters of
   the function types it checks (the first slice passes arguments in the
   six integer argument registers, where `AbiMatch`'s `ArgsAt` places
-  them; a direct call of a variadic function is bounded to six arguments
-  in all by `Slice.checkVaArgs` and `Typed.callArity` instead; the
-  stack-argument slice is planned to remove both), size limits on the globals it checks, and
+  them; a direct call of a variadic function is bounded to 22 arguments
+  in all, the seventh on in the stack, by `Slice.checkVaArgs` and
+  `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; definitions
+  with stack parameters are planned to remove the bound on parameters), size limits on the globals it checks, and
   power-of-two global alignments (above).
   Frame sizes and displacements have a general lowering, and symbol
   distances are premises on the link.
@@ -530,18 +531,14 @@ the target of its simulation).
   show every IR node has a signature in `Sigs.all`, `coverage` that every table
   signature has a baseline rule whose pattern covers it with no side
   condition (`sideFree`: the unconditional fallback), and
-  `fixed_coverage` that every fixed signature has a fixed rule. The
-  refused signatures have no lowering: `refuses_iff` shows a signature
-  is tagged refused exactly when `Sigs.refused` lists it, and the
-  `fltFree_*` lemmas tie that tag to `funcFltFree`, the executable
-  check the pipeline runs before selection (`checkLinearised`, through
-  `ShapeExtra.check` and `FuncExtra.check`; `FuncExtra.fltFree` is its
-  proof field). That check rejects more than the refused signatures:
-  every floating operation (a table signature with a baseline rule,
-  whose floating `Mx` instructions emission takes; S3 of #692 lifts
-  this), and a call returning an integer
-  with a floating parameter, which has a fixed signature, so the
-  refused list does not enumerate every floating rejection.
+  `fixed_coverage` that every fixed signature has a fixed rule. Every
+  signature is lowered (the refused ones are gone since S2b2a of #692).
+  The `fltFree_*` lemmas tie the floating operations' table signatures
+  and the floating types a node records to `funcFltFree`, the
+  executable check the pipeline runs before selection
+  (`checkLinearised`, through `ShapeExtra.check` and
+  `FuncExtra.check`; `FuncExtra.fltFree` is its proof field), which S3
+  of #692 lifts.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
@@ -562,16 +559,28 @@ the target of its simulation).
   section 9), which emission takes (`SCtx.instr`, proved in
   `Proof/Emit/SeqFlt.lean`); a floating constant is the exception, an
   immediate of its bits with no instruction.
-  Calls returning a floating value and floating returns have refused
-  signatures (`Rules.Sigs.refused`), which selection does not lower.
+  Calls and returns at a floating type are fixed signatures: a floating
+  argument or result is recorded as SSE (`Mx.Arg.flt`, the call's
+  result class), and a return's class is the function's result type's.
   The pipeline refuses all of them before selection
-  (`FuncExtra.fltFree`).
+  (`FuncExtra.fltFree`). Until S2b2b of #692, emission refuses them
+  too: a call with a floating argument or result (`callArgsOk`), and a
+  function whose own signature has a floating parameter or result
+  (`unitChecks`' signature check). S2b2b passes floating arguments in
+  `%xmm0`-`%xmm7` and a floating result in `%xmm0`.
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
   holding 64-bit values, the same events and environment rules
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
+  The stack the environment may use while it has control is a parameter,
+  `Mx.EnvStack`: the bytes it may change unlisted and where it may call
+  in. Every refinement of the compiler chain (selection, allocation,
+  destruction, emission) instantiates it with `Mx.EnvStack.below FL`, the free
+  stack below the wait state's bound, as the flat semantics has it; the
+  schematic `Mx.lts ms FL` in this document means that instance (#645
+  plans another for the library profile).
 * **Relation.** Same memory, same stack and frames; each virtual
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`
@@ -681,7 +690,9 @@ placement of each of our sections is read from its start label
 (`ObjSection.start`, a local symbol kept in the symbol table); the
 foreign components are the image's other sections and symbols, opaque
 (`Link.opaquePiece`), with the arity of each foreign function our units
-call taken from our declarations; `Link.link` gives `L`, and
+call taken from our declarations (its count of INTEGER-class
+parameters, all of them in the current slice; for a variadic prototype,
+of its fixed parameters, not a call's arguments); `Link.link` gives `L`, and
 `LinkCheck.check L R` must pass, or `lean-cc` fails (PLAN.md, *Testing*,
 item 6). An independent disassembler (`objdump`) is compared with the
 asm library's decoder on our code. `check_initMem` and the code checks
@@ -994,13 +1005,14 @@ first PR and agreed with lane G before its proof starts.
   theorems are stated per back end, and the chain above `Cfg` is shared.
 * **Later language slices.** Floating values (the IR already has
   `Sty.flt`, binary32 and binary64; selection lowers the floating
-  operations and has refused signatures for calls returning a floating
-  value and floating returns, `Rules.Sigs.refused`, and the pipeline's
+  operations, calls and returns, and the pipeline's
   check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
-  with the shared classifier, varargs and stack arguments (planned to
-  remove `Bounds`'s six-parameter limits, see `Bounds.check`; its other
-  checks stay).
+  with the shared classifier, variadic definitions and incoming stack
+  parameters (planned to remove `Bounds`'s six-parameter limits, see
+  `Bounds.check`; its other checks stay; calls of variadic functions,
+  with outgoing stack arguments up to 22 in all, are in the slice since
+  call-stack-args).
 
 ## 7. Work breakdown
 
@@ -1341,7 +1353,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     type `t` whether or not a contract gives `t` (6.2.7p2), and
     `ExtTypeOK` the call's type against `t` (6.5.2.2p9); compatible
     prototyped types lower to one signature
-    (`Proof.Common.sigOf?_compat`). The intermediate languages now go
+    (`Proof.Common.sigOf?_compat`; since issue #687 a variadic
+    declaration's signature need only be a prefix of a call's, its result
+    the call's, `Lc.DeclSigOK`). The intermediate languages now go
     wrong on it: `Lc.ExtSigOK` is a premise of `Lc`'s and `Cfg`'s
     (block and flat) external call (`extSigOK_of_extCallOK` gives it
     from C's check, for lane A), `Mx.callIndExt` asks `Mx.declFits`.
@@ -1353,8 +1367,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     an unused declaration has no block, so no pointer to it is called),
     and `Open.extOf` filters likewise and to at most six arguments, so an
     unused or uncalled seven-parameter prototype does not falsify
-    `Boundary.arity`. The call's own bound is emission's `callArgsOk`
-    (at most six arguments per call), and `unitChecks` also bounds every
+    `Boundary.arity` (historical: `extOf` went with PR C2c, and an
+    arity is a prototype's count of fixed INTEGER-class parameters, #707). The call's own bound is emission's `callArgsOk`
+    (at most six arguments per call then; 22 since stack arguments), and `unitChecks` also bounds every
     declaration to six parameters; both are premises of `Emit.total'`,
     discharged in `Main.total_intake` (`unitChecks_of_lower`, see it:
     from `Bounds`, which checks every declaration the unit keeps, and the

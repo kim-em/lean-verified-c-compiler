@@ -50,6 +50,12 @@ theorem MemEq.of_withExt (m : Mem) (d d') : MemEq (m.withExt d) (m.withExt d') :
 
 theorem MemEq.blocks {mC mL : Mem} (h : MemEq mC mL) : mC.blocks = mL.blocks := by rw [← h]; rfl
 
+/-- The shared view has no `extDefs` (`Mem.sharedView`). -/
+theorem MemEq.sharedView {mC mL : Mem} (h : MemEq mC mL) : mC.sharedView = mL.sharedView := by rw [← h]; rfl
+
+theorem MemEq.argView {mC mL : Mem} (h : MemEq mC mL) : mC.argView = mL.argView := by
+  rw [← h]; exact (Mem.argView_extDefs mC _).symm
+
 theorem MemEq.trans {m₁ m₂ m₃ : Mem} (h₁ : MemEq m₁ m₂) (h₂ : MemEq m₂ m₃) : MemEq m₁ m₃ := by
   unfold MemEq at *; rw [← h₂, ← h₁]; rfl
 
@@ -267,6 +273,7 @@ theorem Cfg.OfAbi.ext {m m' : Mem} {t a v} (h : Cfg.OfAbi m t a m' v) : Cfg.OfAb
   cases h with
   | int => exact .int
   | ptr h1 => exact .ptr (h1.ext d)
+  | fnPtr h1 => exact .fnPtr (h1.ext d)
   | f32 => exact .f32
   | f64 => exact .f64
 

@@ -342,6 +342,9 @@ theorem argsIn_congr {ρ ρ' : Mx.Regs} :
   | (w, r) :: ps, .mk n x :: vs, hq, ⟨hn, hx, h⟩ =>
     ⟨hn, by rw [hq (w, r) (List.mem_cons_self ..)]; exact hx,
       argsIn_congr ps vs (fun q hq' => hq q (List.mem_cons_of_mem _ hq')) h⟩
+  | (w, r) :: ps, .sse n x :: vs, hq, ⟨hn, hx, h⟩ =>
+    ⟨hn, by rw [hq (w, r) (List.mem_cons_self ..)]; exact hx,
+      argsIn_congr ps vs (fun q hq' => hq q (List.mem_cons_of_mem _ hq')) h⟩
 
 /-- The arguments of the widths of the parameters, in the registers:
 each register's low bits. -/
@@ -361,12 +364,19 @@ theorem argsIn_entry (d : Mx.VReg → BitVec 64) :
     · have hne : p.2 ≠ q := fun h => hn.1 (h ▸ List.mem_map.mpr ⟨p, hp, rfl⟩)
       simp only [entryRegs, if_neg hne]
 
-theorem argsFit_entry : ∀ (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)), ps.length ≤ xs.length →
-    Mx.argsFit ps (entryArgs ps xs) = true
-  | [], xs, _ => by cases xs <;> rfl
-  | _ :: _, [], hl => by simp at hl
-  | (w, q) :: ps, y :: xs, hl => by
-    have := argsFit_entry ps xs (by simp at hl; omega)
+/-- The arguments `entryArgs` fit INTEGER parameters (`fl`, the
+parameters' classes, all `false`). -/
+theorem argsFit_entry : ∀ (ps : List (Bits × Mx.VReg)) (fl : List Bool) (xs : List (BitVec 64)),
+    fl.all (!·) = true → fl.length = ps.length → ps.length ≤ xs.length →
+    Mx.argsFit ps fl (entryArgs ps xs) = true
+  | [], [], xs, _, _, _ => by cases xs <;> rfl
+  | [], _ :: _, _, _, hl1, _ => by simp at hl1
+  | _ :: _, [], _, _, hl1, _ => by simp at hl1
+  | _ :: _, _ :: _, [], _, _, hl => by simp at hl
+  | (w, q) :: ps, b :: fl, y :: xs, hf, hl1, hl => by
+    simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hf
+    obtain ⟨rfl, hf⟩ := hf
+    have := argsFit_entry ps fl xs hf (by simpa using hl1) (by simp at hl; omega)
     simpa [entryArgs, Mx.argsFit] using this
 
 theorem argRegs_get (r : Reg64s) : ∀ (j : Nat) (R : Reg64), Backend.X64.argRegs[j]? = some R →
@@ -432,6 +442,9 @@ structure EntryIface (E : ECtx) : Prop where
   emitter's check, `paramsLe_of`). -/
   params6 : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
     fn.params.length ≤ Backend.X64.argRegs.length
+  /-- A function has a class for each parameter (`Mx.Ok`). -/
+  pfltLen : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
+    fn.pflt.length = fn.params.length
 
 theorem pend_not_internal {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) : ∀ c ret is t stk', stk ≠ .internal c ret is t :: stk' := by
@@ -444,6 +457,16 @@ theorem pend_envTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List O
   | pending hok _ _ hsp =>
     show Bridge.Flat.frameBase _ = _
     rw [bound_ext, hsp]; exact sp_aligned hok
+
+/-- **A call in's stack top meets the source's share of the stack**: a
+top at or below the open process's bound (`Open.Step.callIn`) meets
+`ECtx.O.top` at the wait state of the same bound, whatever the live
+allocations (the `top` part of `Mx.EnvSP`; its alignment and room above
+the guard are separate). -/
+theorem pend_callTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) (hp : Bridge.Flat.Heap) {r : Nat} (hr : r ≤ Open.bound E.I ctl) :
+    E.O.top stk (Open.bound E.I ctl) hp r := by
+  simp only [ECtx.O, Mx.EnvStack.below_top]; rw [pend_envTop h]; exact hr
 
 theorem pend_bound_le {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) : Open.bound E.I ctl ≤ E.I.base.top := by
@@ -475,10 +498,11 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have hwf := hWF _ _ _ _ _ _ _ hm
   have hi' := hSh _ _ _ hi hst
   obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
+  have hwin := envBound_window hpend
   subst hsp
   cases hst with
   | @callIn _ _ _ pc _ M' h' _ ra hours henv h16 hlo hbnd hfr hra hdm hdf =>
-  have hmir := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+  have hmir := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hwin.2 hwin.1 hMA henv
   cases hfind : Mx.findByAddr E.P E.FL pc.toBitVec.toNat with
   | none =>
     have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
@@ -494,7 +518,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   obtain ⟨u, fn⟩ := p
   obtain ⟨un, hu, hfm, hpcE⟩ := hEI.entry pc u fn hfind
   have hlen' : fn.params.length ≤ (X64.argRegs d'.regs).length := hEI.params6 u un fn hu hfm
-  have hfit := argsFit_entry fn.params _ hlen'
+  have hfit := argsFit_entry fn.params fn.pflt _ (hP.intSig u un fn hu hfm).1 (hEI.pfltLen u un fn hu hfm) hlen'
   have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
       [.callIn pc.toBitVec.toNat (entryArgs fn.params (X64.argRegs d'.regs)) ops] :=
     Abi.EvMatch.one ⟨rfl, rfl, argsInAt_entry fn.params d' _⟩
@@ -516,8 +540,8 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     · have : (byte M' (2 ^ 64 - 1)).isSome := hsh'.2.1 _ (by omega) (by omega)
       rw [hsh'.2.2] at this; cases this
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
-  have henvsp : Mx.EnvSP E.FL stk (Open.bound E.I ctl) (r + 8) :=
-    ⟨by omega, by omega, by rw [pend_envTop hpend]; exact hbnd⟩
+  have henvsp : Mx.EnvSP E.FL E.O stk (Open.bound E.I ctl) (Bridge.Flat.heapAfter hp ops) (r + 8) :=
+    ⟨by omega, by omega, pend_callTop hpend _ hbnd⟩
   have hsz : (frameOf fn (E.al fn)).size = (Frame.ofFunc fn (E.al fn)).size := rfl
   have h16f := size_ge16 fn (E.al fn)
   by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ r + 8
@@ -578,7 +602,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rcases hR with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
     · show (d'.regs.rsp + 8).toNat = r + 8
       rw [UInt64.toNat_add, hr]; exact Nat.mod_eq_of_lt (by simpa using htop2)
-    · rw [hdm]; exact Pend.congrR hP.valid hN hpend fun y hy => hkeep y hy
+    · rw [hdm]; exact Pend.congrRW hP.valid hN hpend fun y hy hy2 => hkeep y hy hy2
 
 
 end VerifiedCC.Proof.Emit

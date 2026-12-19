@@ -63,18 +63,18 @@ a call in's operations are part of the entry
 the arguments as the environment passed them (ABI values), the
 operations of the `callIn`, and the memory of the waiting state before
 them. After a return, the result and the memory of the state the
-`retOut` reaches. Memory is given as a contract's precondition sees it
-(`Mem.envView`, as `Contract.pre` receives it; the response checks,
-`Contract.allowed`, receive no `Mem` argument, though they may see the
-snapshot a `retOut` carries in the trace): the whole source memory but the
-definitions external calls bound, private blocks included, until the
-shared projection of memory-aware contracts (#237) replaces it for
-both. A specification of
+`retOut` reaches. Memory is given as `Mem.envView`: the whole source
+memory but the definitions external calls bound, private blocks
+included. The contracts see less: `Contract.pre`, `Contract.allowed`
+and `EnvSpec.topLevel` receive only the shared projection
+(`Mem.sharedView`, #237); a specification over arguments, result and
+that shared memory is #239's `CImplements`. A specification of
 source-only facts (block identity, provenance, definedness, private
 blocks) is about the source execution, not about bytes of an image.
 
 **Admission.** `CImplementsFrom` assumes that the environment's response
-is permitted (`ContractOK`, the check the `callIn` steps make), and, as
+is permitted at some outcome of its operations (`ContractOK`, the check
+the `callIn` steps make on the outcome they take), and, as
 hypotheses of its own, the specification's precondition, the scalar
 admission condition (`CallAdmits`: every decoding of the arguments, for
 a covered definition, binds the parameter list, so the call is no
@@ -251,7 +251,8 @@ recorded address no parameter block can take before the environment's
 allocation is taken by that allocation, so the condition holds there
 and fails with `m` in place of `m₁`). The binding depends on the whole
 source memory, private blocks included, which the contract's response
-check (`Contract.allowed`) receives no `Mem` argument for. -/
+check (`Contract.allowed`, `EnvSpec.topLevel`) does not see: it receives
+only the shared view (`Mem.sharedView`). -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
   ∀ u d body m₁ m₂ vs, CallInTarget L m₁ fa u d body →
     DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →
@@ -284,9 +285,11 @@ response the contract admits to the environment, and excuses it, as it
 excuses `envWrong`; nothing after it needs excusing, since `.wrong` has
 no step. The units' own fallbacks (`Step.retOutShareUB`,
 `Step.asmS0PlaceUB`) are steps from computing states and are not
-excused. The tests take it at a call's entry (`h_seven`); the callback
-fixtures (#519) take it at the entry of a callback attempted with a
-nonempty waiting stack (`ep_nested`). -/
+excused. `CallInTotal` meets it at a call's entry, though
+`CImplementsFrom`'s permission premise, which needs an outcome of the
+operations (#237), admits no such entry; within an admitted invocation,
+the callback fixtures (#519) take it at the entry of a callback
+attempted with a nonempty waiting stack (`ep_nested`). -/
 def EnvPlaceStep (E : EnvSpec) (c₀ : State × List Event) (l : Option Event) : Prop :=
   ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
     m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁
@@ -380,11 +383,21 @@ outcome of the call's operations, as `Step.callIn` judges the target) from a wai
 configuration whose top frame is no internal one, whose memory is
 well formed (`MInv`), and every memory after
 whose call operations (every outcome `EnvOps` permits) satisfies `Inv`, whose response the environment's
-contract permits (`ContractOK`, the same check the `callIn` steps of
-`openLTS` make), and that satisfies `spec.pre` and the scalar admission
+contract permits at some such outcome (`ContractOK`, the same check the
+`callIn` steps of `openLTS` make, on the shared view of the memory after
+the operations), and that satisfies `spec.pre` and the scalar admission
 condition (hypotheses of their own, which the contract need not
 enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
-(`KeepsInv`). The configurations are any such, not only reachable ones
+(`KeepsInv`). The permission is per outcome (#237): the operations may have
+several outcomes (a `.read` that reveals an object at one of two
+addresses), and a contract may permit only some. The conclusion speaks
+of every execution, but one whose `callIn` step goes through an outcome
+the contract does not permit can only be the environment's violation
+(`Step.envBad`, to `envWrong`, which `CallInTotal` excuses): the
+`callIn` rules check `ContractOK` on the outcome they take. So the
+guarantee is about the executions through the permitted outcomes, and
+holds as soon as one exists. `Inv` and `CallAdmits` remain obligations
+of every outcome. The configurations are any such, not only reachable ones
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
 (`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return
 frees its scopes and shares its result's closure: if two live shared
@@ -399,7 +412,8 @@ meet `UnitsAt` (`SInvAt.star`), not of arbitrary memories. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
   ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →
     SymAddr L E m ops sym fa →
-    ContractOK L E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
+    (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁.sharedView stk (.callIn fa args ops)) →
+    spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops ∧ KeepsInv L E Inv stk m log fa args ops
 
 /-- **The baseline invariant**: every block the environment can reach

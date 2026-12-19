@@ -223,8 +223,9 @@ this implementation, not of C:
 
 * `Frontend.Names` (`VerifiedCCSpec/Frontend/Names.lean`): every symbol of
   the unit (the objects and functions it defines, or declares and uses,
-  and the symbols its initialisers take the address of) is an ASCII
-  identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
+  and the symbols its initialisers take the address of, other than the
+  unit's string literals' `.str.N`, which `Slice.stringsOk` checks) is an
+  ASCII identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
   `__vcc_`, and no two objects or functions of the unit share a symbol.
   Identifiers beginning with an underscore and an uppercase letter, or
   with two underscores, are reserved (C17 7.1.3), so a strictly
@@ -236,7 +237,20 @@ this implementation, not of C:
   Other symbols are restricted only through `__asm__` labels (a GNU
   extension outside C17): a label starting with `.L` is an assembler
   local label, one with a `.` collides with section names and with the
-  compiler's `tag.name` labels of internal symbols. The frontend gives
+  compiler's `tag.name` labels of internal symbols. The one dotted
+  symbol taken is a block-scope static object's (6.2.4p3, no linkage,
+  6.2.2p6; `Names.blockStatic`): the frontend lifts it to a global
+  `name.N` (its identifier, `.` and a number unique in the unit), a
+  definition with one block-scope `static` declaration, labelled
+  `tag.name.N`, as an object and as an address in an initialiser.
+  Its semantics is that of any static of the unit (one object,
+  initialised before startup, alive for the whole execution, C17
+  6.2.4p3; *The startup state*, `InitMem`),
+  so the lift adds no undefined behaviour. One identifier is refused,
+  `str`: `tag.str.N` is the label `tag'..str.N` of a string literal of
+  another unit when `tag` is `tag'` with a `.` appended, which the
+  unit tags `Opts.TagOk` allows (`tests/intake/reject/block-static-str.c`;
+  docs/TRUST.md, *Totality's domain*). The frontend gives
   one entity per symbol (C17 6.2.2), so distinctness costs a C program
   nothing. Unused declarations are not symbols of the unit and are not
   checked.
@@ -244,8 +258,9 @@ this implementation, not of C:
   the unit defines, or declares and uses, and no call's function type,
   has more than six parameters (all in registers, until the ABI slice;
   a direct call of a variadic function, which may pass more than its
-  type's parameters, is bounded to six arguments in all by the slice
-  check, `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or
+  type's parameters, is bounded to 22 arguments in all, six in registers
+  and 16 on the stack, by the slice check, `Slice.checkVaArgs`, and
+  `Typed.callArity`), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space
@@ -261,14 +276,11 @@ for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
 point*; the intake refuses it), variadic definitions in the intake (the
 semantics has their rules: *Variadic functions*; direct calls of
-variadic functions are in the slice, with at most six integer or
+variadic functions are in the slice, with at most 22 integer or
 pointer arguments in all, `slice.call`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
-those with a floating computation type have none yet), a string
-literal's address in a static initialiser in the intake (`names.symbol`;
-literals as expressions in function bodies are in the intake: *String
-literals*, `Slice.intake`, `Slice.prune` and `InSlice.strings`), compound literals and
+those with a floating computation type have none yet), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
@@ -5148,8 +5160,10 @@ object and an address initialiser, which the intake checks as globals
 and the existing startup semantics initialises (*Storage*, below). That
 makes such a literal representable in the semantics, not accepted by the
 compiler: the static object is named `__compound_literal.N`, and
-`Frontend.Names.nameOk` rejects a symbol containing a dot, so the
-intake's `names.symbol` check refuses the unit (`frontend_lit_file_scope`).
+`Frontend.Names.symOk` rejects a symbol containing a dot that is no
+block-scope static's (`Names.blockStatic`: the literal's object has no
+declaration), so the intake's `names.symbol` check refuses the unit
+(`frontend_lit_file_scope`).
 The exception is GNU C's same-type initialiser, `int x = (int){42};`. At
 either scope the frontend takes a literal of the declared object's own
 type as the braced list itself (its `compoundAsList?`). That leaves no
@@ -6111,8 +6125,9 @@ definitions: the intake refuses a variadic definition
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
 trailing arguments' types; `Typed.funTypeOk` asks that type, which is
-not variadic), with at most six integer or pointer arguments in all
-(`Slice.checkVaArgs`, `slice.call` and `slice.type`; `Typed.callArity`),
+not variadic), with at most 22 integer or pointer arguments in all
+(`Slice.checkVaArgs`, `slice.call` and `slice.type`; `Typed.callArity`:
+six in registers, the rest on the stack, docs/design/ABI-MATCH.md 4),
 and is an ordinary external call (`CallStep.external`) of those
 arguments (docs/design/SLICES.md, *Calls of variadic functions*).
 
@@ -8274,11 +8289,13 @@ Each external function is specified by a `Contract`:
   prototype of its promoted parameter types. A type without a prototype
   makes every call undefined.
 
-* `pre : Std → List Event → List Val → Mem → Prop`, the units'
+* `pre : Std → List Event → List ArgView → SharedView → Prop`, the units'
   obligation, at the calling unit's edition (*Edition-indexed library
   clauses*, below), on the trace of the execution before the call (as
   for `allowed`), the
-  arguments with their provenance and the memory at the call. A call
+  arguments with their provenance and the shared view of memory, both
+  taken after the call has shared its arguments' blocks (*The shared
+  view*, below). A call
   violating it is undefined behaviour of the units; each contract cites
   the library clause that makes it so (for example 7.22.3.3p2 for `free`
   of a pointer not from an allocation function, and 7.22.4.4p2 for a
@@ -8288,8 +8305,8 @@ Each external function is specified by a `Contract`:
   (`CStep.mainRet`, `CStep.mainRetUB`: `main_ret_pre_checked`,
   `main_ret_pre_ub`).
 
-  The memory `pre` receives is the environment's view of it,
-  `Mem.envView`: the memory with `Mem.extDefs` erased. `extDefs` records
+  The memory `pre` receives is the shared view (`Mem.sharedView`),
+  which has no private block, and no `Mem.extDefs` either. `extDefs` records
   which definition of each external function the execution's calls
   found (`ExtDefAgrees`); it is the semantics' bookkeeping of a fact
   about the environment, not state of the program. Nothing the units do
@@ -8297,10 +8314,10 @@ Each external function is specified by a `Contract`:
   it either: the definitions are its own, fixed before the execution, so
   a contract that wanted to depend on them can state them in `type` and
   `knr`. Letting `pre` read it would also let a contract tell two C
-  executions apart by bookkeeping the program does not observe. With the
-  view, a precondition that reads `extDefs` sees none bound, at every
-  call (`env_view_ignores_extDefs`, `ext_pre_blind`,
-  `main_ret_pre_blind`). The compiled IRs (`Lc`, `Cfg`) check no library
+  executions apart by bookkeeping the program does not observe. A
+  precondition cannot read `extDefs` at any call, because the view has
+  none (`Mem.sharedView_extDefs`; `env_view_ignores_extDefs`,
+  `ext_pre_blind`, `main_ret_pre_blind`). The compiled IRs (`Lc`, `Cfg`) check no library
   clause of a contract: they do not know the units' editions, and where
   C's check fails, C is undefined or its environment has broken its
   contract, which every behaviour of theirs that extends C's trace to
@@ -8310,10 +8327,12 @@ Each external function is specified by a `Contract`:
 * `knr : Bool`, with `type`: the definition is old-style, and `type` is
   the prototype of its promoted parameter types (the exceptions of
   6.5.2.2p6 apply to a call without a prototype, `ExtTypeOK`).
-* `allowed : Std → List Event → List AbiVal → List Event → Event → Prop`,
+* `allowed : Std → List Event → List AbiVal → List Event → SharedView → Event → Prop`,
   the environment's obligation, at the edition of the unit that made the
   pending call: which response (`extRet`, `callIn`, `exit`,
-  `abort`, `envStep`) it may give, given the trace of the whole
+  `abort`, `envStep`) it may give, given the shared view of memory
+  just before the response (for a `callIn`, after the operations it
+  carries: *The shared view*, below), the trace of the whole
   execution so far (`log`: the earlier calls and their responses, so
   the environment's state: the handlers `atexit` registered, and in
   which order), the arguments and the call's history (`hist`: the
@@ -8409,7 +8428,11 @@ has `Contract.any`, which allows any response and divergence.
 review). While nothing is pending (no external call and no `asm`
 block), the environment's responses
 (its calls into the units, `exit`, `abort`) are checked against
-`EnvSpec.topLevel log ev` (`ContractOK`'s case of the empty stack), as
+`EnvSpec.topLevel log V ev` (`ContractOK`'s case of the empty stack),
+where `V` is the shared view of memory, taken as for `allowed`: after
+a `callIn`'s operations, so that the top-level caller's contract can
+require a valid object behind a pointer argument, and before an
+`exit`'s or `abort`'s (*The shared view*, below), as
 the responses during a call are against the call's `allowed` and those
 during a block against the block's: a response
 it forbids is the environment's contract violation (`Step.envBad`, or
@@ -8425,6 +8448,124 @@ whose division is undefined), as PLAN.md (*The correctness theorems*,
 *Safety*) asks: safety *in an environment*, the top-level caller
 included. `Lc` and `Cfg` check their top-level responses the same way
 (`Lc.ContractOK`, `Cfg.ContractOK`).
+
+**The shared view** (`Mem.sharedView`, `SharedView`, #237; the
+milestone 14 plan, #236, *Memory-aware contracts*). The contracts of external calls
+(`pre`, `allowed`) and of the top-level caller (`topLevel`) see memory
+only through a projection onto the live blocks the units share with the
+environment. `Mem.envView`, which erases only `extDefs` and still shows
+every private block, is not this projection. `AsmContract.pre` keeps
+`Mem.envView`, and `AsmContract.allowed` sees no memory, as before
+(*Inline assembly*). The view:
+
+* has a block (`ShBlock`: base address, size, and kind) for each live
+  block that is shared and has a revealed address (`Mem.shBlock?`). The
+  kind is an object, writable or not, owned by the units, by the
+  environment's static storage, or by an environment allocation
+  (`Owner`), or a function designator;
+* has the bytes of those blocks' objects (`SharedView.byte a v`), by
+  address, masked where the source byte has no integer value
+  (`intByte`). That covers an indeterminate byte and a fragment of a
+  pointer whose pointee has no revealed address. Masking is by the
+  source's definedness, not by layout: zeroed or stored padding is
+  visible. Capturing the view is not a read. It reveals nothing, unlike
+  the environment's own `EnvOp.read` (`Mem.ReadOK`, which reveals a
+  fragment's pointee);
+* keeps the `va_list` records of those blocks, by address, for a record
+  inside a shared object (a slot starting in it, a `va_list`'s 24 bytes
+  within it): the
+  variadic argument slots (`SharedView.vaSlot`, from `Mem.vaSlots`: the
+  passing unit, the promoted type, the cursor position at which the
+  slot is next, and the overflow area's address if that area is itself
+  shared) and the live `va_list` structures (`SharedView.vaLive`,
+  from `Mem.vaLive`). The type of each remaining argument is not in the
+  bytes, and a `vprintf` contract needs it. When a unit passes a
+  `va_list`, `ExposeClosure` shares the register save and overflow areas
+  its pointers reach, so these records are in the view;
+* has no block identifiers, `extDefs`, `next`, `clock` or placement
+  constraints. Renaming blocks leaves it unchanged. Removing a private
+  allocation leaves it unchanged only where the shared bytes keep their
+  values and definedness: a shared byte that is a fragment of a pointer
+  to a private object whose address was revealed has a value
+  (`intByte`), which removing the object would mask. So a proof that
+  removes a private slot needs that hypothesis as well as renaming
+  invariance.
+
+A precondition's arguments are presented the same way (`Mem.argView`,
+`ArgView`). Each pointer, including each pointer fragment in the bytes
+of a partly indeterminate value or of a structure or union
+(`ByteView`), is its address together with the shared blocks its
+provenance may designate (`PtrView`). The address is there for empty
+provenance (an integer converted to a pointer, including the null
+pointer) and for a pointer into a live shared block, and is none for a
+pointer into a dead or private block: a fragment in a structure's
+padding, which the call need not pass (`PadStore`), does not disclose a
+private object's placement. There are no blocks for empty provenance and
+none for a dead or private block, one for a pointer into a live shared
+block, and two for an unresolved TS 6010 pointer between two live shared
+objects, so provenance survives: a
+pointer one past one object is not the start of the next object at the
+same address. `allowed` and `topLevel` receive the ABI values of the
+events (raw addresses).
+
+When each check sees memory:
+
+* `pre` sees the memory after the call converts its arguments
+  (`ToAbiList`, which exposes their blocks) and shares what they reach
+  (`ExposeClosure`), so a local buffer passed to `strlen` is in the
+  view at the first call. Sharing chooses placements, and `pre` can
+  accept some and reject others (a contract requiring an aligned
+  address). So the call is undefined at each chosen placement at which
+  `pre` fails (`Step.callPreUB`), not only when every placement fails,
+  because placements are not angelic (*Lazy addresses, exposure,
+  placements*). The calls that `CallStep.external` cannot make but that
+  are outside the domain rather than undefined (`FltCallOut`,
+  `CallReady`) ask for `pre` at every outcome of exposing the pointer
+  fragments in the aggregate arguments' bytes (`argFrags`, as `ToAbi.agg`
+  does, here padding included, which the conversion may discard) and then
+  sharing (`ExtPreOK`); where exposure has no outcome, that holds
+  vacuously. The `exit` call that returning from `main` is sees the
+  memory of the waiting state its `retOut` reaches;
+* `allowed`, for an `extRet` or `envStep`, and the contract that judges
+  an `exit` or `abort` (`allowed` during a call, `topLevel` with nothing
+  pending), see the memory just before the response: the waiting state's
+  memory, which includes the effects of the call's earlier `envStep`
+  responses. A decrement contract that judges a `free` on its `extRet`
+  therefore sees the count after the decrement;
+* for a `callIn`, the check sees the memory after the operations the
+  event carries, where its arguments are decoded, so that operations
+  that allocate and initialise an object and then pass its address make
+  the object visible to the check (`Step.callIn`, `Step.callInVol`,
+  `Step.callInUB`, `EnvViolation`). `Step.envPlaceUB` applies when those
+  operations have no outcome, so there it sees the memory before them,
+  where `EnvRespOK` also judges the call.
+
+`Lc` and `Cfg` take the same view of their memories, which agree with
+C's on every shared byte at the boundary (from C to `Lc` they are equal
+up to `extDefs`, which the view omits; from `Lc` to `Cfg` they are
+equal). The views are therefore equal, and the lowering proofs carry the
+top-level caller's verdict across by rewriting (`MemEq.sharedView`,
+`StkRAt.contractOK`, which goes from C to `Lc` only, since `Lc` accepts
+every pending call's response; `Linearise.contractOK_iff`). Where a
+library clause fails in C, the simulation matches the `Lc` step with C's
+undefined call (`Step.callPreUB`, `Step.callUB`) or with the
+environment's violation (`Step.envBad`). Tests, each in C,
+`Lc` and `Cfg` (`SemTestsEnvMem`, `Lc.SemTestsEnvMem`,
+`Cfg.SemTestsEnvMem`): a `strlen` contract whose result is the length in
+memory; a decrement contract that frees at zero; and a top-level contract
+that requires a valid object behind a pointer argument. `Lc` and `Cfg`
+check only the last of these. For the first two, their tests show that
+the IR takes the response without checking it, and that the contract's
+verdict on the IR state's own view is C's.
+
+The milestone 14 plan (#236) asks for more than this slice gives (follow-up
+#699): a second view, taken when control last passed to the
+environment and kept per pending call; allocator identity in each
+pointer's presentation (which needs an origin on `EnvOp.alloc`); the
+typed `va_list` cursor projection (AbiMatch PR F) in place of the raw
+slot records; AbiMatch's proof that it preserves the view at the target;
+and the move of function specifications (`CallSpec`) to the view, which
+is #239.
 
 **Foreign static storage exposed through a call** (PR 21's third
 review). A foreign function that hands the units the address of storage
@@ -9228,8 +9369,12 @@ startup memory holds them like any other static initialiser.
   (`extern int x __asm__(".str.0");`) it renames the literal
   (`.str.0.1`), which `Slice.litName` refuses. A
   literal's address in a static initialiser (`static char *p = "hi";`)
-  stays refused, `names.symbol` (`Frontend.Names`: `.str.N` is no
-  identifier), until the compiler emits such relocations. An array
+  is in the intake: `Frontend.Names` checks the symbols an initialiser
+  takes the address of other than the unit's literals' (`Names.isLit`),
+  whose names `Slice.stringsOk` checks instead, and the compiler emits
+  the address word as a relocation against the unit's internal object of
+  the literal, labelled `tag..str.N` (`Emit.refLabel`, `refInternal`;
+  `Main.DataImageProof.refLabel_addr`). An array
   initialised from a literal is in the intake (docs/design/SLICES.md,
   *Arrays initialised from string literals*), by two paths (a later
   designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,
@@ -10983,8 +11128,10 @@ are about the open semantics `openLTS` in an environment `E`.
   reachable from startup in a program whose units meet `UnitsAt`,
   `SInvAt.star`), every
   outcome of whose call operations
-  satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
-  check it), satisfying `pre` and the scalar admission condition
+  satisfies `Inv`, whose response the contract permits at some outcome
+  (`ContractOK` on that outcome's shared view, as the `callIn` steps
+  check it; the executions through the outcomes at which `ContractOK`
+  fails are the environment's violation), satisfying `pre` and the scalar admission condition
   `CallAdmits` (for a covered definition that is a target after the
   call operations, as the `callIn` steps judge it, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the

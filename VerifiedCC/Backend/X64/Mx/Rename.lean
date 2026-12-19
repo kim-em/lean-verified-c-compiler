@@ -35,7 +35,7 @@ def Opnd.rename : Opnd → Opnd
   | .imm v => .imm v
   | .mem a => .mem (a.rename σ)
 
-def Arg.rename (x : Arg) : Arg := { w := x.w, signed := x.signed, reg := σ x.reg }
+def Arg.rename (x : Arg) : Arg := { x with reg := σ x.reg }
 
 def Instr.rename : Instr → Instr
   | .mov w d s => .mov w (σ d) (s.rename σ)
@@ -55,8 +55,8 @@ def Instr.rename : Instr → Instr
   | .ftoi f w s d a => .ftoi f w s (σ d) (σ a)
   | .fsetcc f op d a b => .fsetcc f op (σ d) (σ a) (σ b)
   | .ftest f d a => .ftest f (σ d) (σ a)
-  | .call f args ret => .call f (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.map σ))
-  | .callInd f args ret => .callInd (σ f) (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.map σ))
+  | .call f args ret => .call f (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.1, p.2.2.map σ))
+  | .callInd f args ret => .callInd (σ f) (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.1, p.2.2.map σ))
 
 def Edge.rename (e : Edge) : Edge := { target := e.target, args := e.args.map σ }
 
@@ -151,6 +151,5 @@ theorem Func.Ok.rename {f : Func} (h : f.Ok)
     obtain ⟨lb', hlb', rfl⟩ := hlb
     rw [Block.rename_slots] at hs
     exact h.slotRefs lb' hlb' s hs
-  sigNoFlt := h.sigNoFlt
 
 end VerifiedCC.Backend.X64.Mx

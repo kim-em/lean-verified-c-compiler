@@ -45,7 +45,7 @@ Derived too (lane E5):
   `ExtIntercepted.addr` (`abiAddr_ctxOf`);
 * from emission's checks (`unitChecks`, `Proof/Emit/EmitChecks.lean`):
   `CallPlaced.noUndefInternal`, at most six parameters (`ParamsFit`,
-  `EntryIface.params6`) and at most six arguments of a call;
+  `EntryIface.params6`) and at most `maxArgs` arguments of a call;
 * `StoreWritable` (`storeWritable_of`, lane E6): no read-only byte of the
   image is `Mx.writable` for live allocations holding none (`HeapRO`,
   part of `OInv`): the stack by the loader, our modifiable objects by the
@@ -184,7 +184,7 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
   br := fun s ctl h a w c x y e₁ e₂ stk m => simAt_match hP H s ctl h a _ _ stk m
   ret := fun s ctl h a v stk m => simAt_match hP H s ctl h a _ _ stk m
   trap := fun s ctl h a stk m => simAt_match hP H s ctl h a _ _ stk m
-  extRet := emitSim_extRet hP.valid H.slots H.envAgree H.waitFrames
+  extRet := emitSim_extRet hP H.slots H.envAgree H.waitFrames
   envStep := emitSim_envStep hP.valid H.slots H.envAgree H.waitFrames
   envEnd := emitSim_envEnd H.envAgree H.waitFrames
   callIn := emitSim_callIn hP H.slots H.envAgree H.waitFrames H.shape H.entryIface
@@ -248,20 +248,22 @@ structure EmitGaps (E : ECtx) : Prop where
     sym.unit = none → ¬ Open.OurCode E.I (Int64.ofBitVec x) ∧ ∀ ra, Open.ForeignRet E.I ra → x ≠ ra
 
 /-- **`ExtIntercepted`** from `EmitGaps`, where the layout's external
-symbols are at their labels (`hAddr`) and a call passes at most six
-arguments (`callArgsOk`). -/
+symbols are at their labels (`hAddr`) and a call passes at most
+`maxArgs` arguments (`callArgsOk`). -/
 theorem extIntercepted_of {E : ECtx} (G : EmitGaps E)
     (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
       E.I.base.addr n = some (Int64.ofBitVec x))
-    (hDA : ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ Backend.X64.argRegs.length)
-    (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ Backend.X64.argRegs.length)
+    (hDA : ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ maxArgs)
+    (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ maxArgs)
     (hAbi : ∀ l pc, E.I.base.addr l = some pc → E.abiAddr l = some pc.toBitVec.toNat) : ExtIntercepted E where
-  direct u f args ret hc hint hfd := ⟨hDA u f args ret hc, G.extDirect u f args ret hc hint hfd⟩
+  directArgs := hDA
+  indirectArgs := hArgs
+  direct u f args ret hc hint hfd := G.extDirect u f args ret hc hint hfd
   indirect u g args ret x sym hc hsym hfd hun hfits := by
     obtain ⟨hadr, -⟩ := decl_of_symAt hsym hfd
     obtain ⟨un0, nm⟩ := sym
     simp only at hun; subst hun
-    exact ⟨hArgs u g args ret hc, hAddr nm x hadr, G.extIndirect x _ hsym hfd rfl⟩
+    exact ⟨hAddr nm x hadr, G.extIndirect x _ hsym hfd rfl⟩
   addr := hAbi
 
 /-- **`GuardBig`** of a context whose image has the boundary's guard of
@@ -311,8 +313,8 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     (hFL : FuncLabels E)
     (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
       E.I.base.addr n = some (Int64.ofBitVec x))
-    (hDA : ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ Backend.X64.argRegs.length)
-    (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ Backend.X64.argRegs.length)
+    (hDA : ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ maxArgs)
+    (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ maxArgs)
     (hAbi : ∀ l pc, E.I.base.addr l = some pc → E.abiAddr l = some pc.toBitVec.toNat)
     (hEntry : ∀ (pc : Int64) (u : Nat) (fn : Mx.Func), Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn) →
       ∃ un, E.P[u]? = some un ∧ fn ∈ un.funcs ∧ pc = E.addr (E.pl.entry u (un.funcs.idxOf fn)))
@@ -333,7 +335,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      stackLo := hlo, guardRW := hRW }
+      params6 := hPL, stackLo := hlo, guardRW := hRW }
     (extIntercepted_of G hAddr hDA hArgs hAbi) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf⟩
   envAgree := hEA
@@ -342,7 +344,10 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entryBlock := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      params6 := hPL }
+      params6 := hPL
+      pfltLen := fun u un fn hu hf => by
+        have := congrArg List.length (hOk.func hu hf).sig
+        simpa [Mx.Func.pflt] using this.symm }
   guardBig := hGB
   shape := hSh
 

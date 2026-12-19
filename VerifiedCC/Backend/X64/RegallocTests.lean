@@ -247,14 +247,14 @@ def narrowMove : Mx.Func :=
 
 /-- `r1 := 1; r2 := f(r1); ret r2`: the argument dies at the call. -/
 def callDies : Mx.Func :=
-  fn1 [.mov .b64 (r 1) (.imm 1), .call { name := "f" } [⟨.b32, true, r 1⟩] (some (.b32, r 2))] (r 2)
+  fn1 [.mov .b64 (r 1) (.imm 1), .call { name := "f" } [⟨.b32, true, r 1, false⟩] (some (.b32, false, r 2))] (r 2)
 
 #guard σ callDies (r 1) == σ callDies (r 2)
 
 /-- `r1 := 1; r2 := f(r1); r3 := r1 + r2; ret r3`: the argument is live
 after the call. -/
 def callLive : Mx.Func :=
-  fn1 [.mov .b64 (r 1) (.imm 1), .call { name := "f" } [⟨.b32, true, r 1⟩] (some (.b32, r 2)),
+  fn1 [.mov .b64 (r 1) (.imm 1), .call { name := "f" } [⟨.b32, true, r 1, false⟩] (some (.b32, false, r 2)),
     .alu .add .b64 (r 3) (r 1) (.reg (r 2))] (r 3)
 
 #guard σ callLive (r 1) != σ callLive (r 2)
@@ -633,7 +633,7 @@ is computed. -/
 def indyBody : List Mx.Instr :=
   [.lea (r 3) { base := .sym { name := "ext" } },
    .alu .imul .b32 (r 1) (r 0) (.imm 7), .alu .add .b32 (r 2) (r 0) (.reg (r 1)),
-   .callInd (r 3) [⟨.b32, true, r 2⟩] (some (.b32, r 4)),
+   .callInd (r 3) [⟨.b32, true, r 2, false⟩] (some (.b32, false, r 4)),
    .alu .sub .b32 (r 5) (r 4) (.reg (r 1))]
 
 def indy : Mx.Func where
@@ -651,7 +651,7 @@ result's. -/
 #guard let g := Regalloc.func indy
   match g.block 0 with
   | some b => match b.body with
-    | [.lea t _, .alu _ _ a _ _, .alu _ _ x _ _, .callInd t' _ (some (_, res)), _] =>
+    | [.lea t _, .alu _ _ a _ _, .alu _ _ x _ _, .callInd t' _ (some (_, _, res)), _] =>
       t == t' && t != a && t != x && a != res
     | _ => false
   | none => false
@@ -870,8 +870,8 @@ def liveAcrossTwoCalls (f : Mx.Func) : Bool :=
 /-- `a` computed, two calls, then `a` returned: live across both, read
 by the terminator. -/
 def twoCallsBody : List Mx.Instr :=
-  [.alu .imul .b32 (r 1) (r 0) (.imm 3), .call { name := "ext" } [⟨.b32, true, r 0⟩] none,
-   .call { name := "ext" } [⟨.b32, true, r 0⟩] none]
+  [.alu .imul .b32 (r 1) (r 0) (.imm 3), .call { name := "ext" } [⟨.b32, true, r 0, false⟩] none,
+   .call { name := "ext" } [⟨.b32, true, r 0, false⟩] none]
 
 def twoCalls : Mx.Func where
   name := { name := "twoCalls" }

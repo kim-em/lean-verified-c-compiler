@@ -1044,8 +1044,9 @@ initialisation is no modification, 6.7.3p6) and at file scope
 (in `.rodata`, *Qualifiers*). The slice's other restrictions still
 apply: a structure with a `const` member is refused, its type at the
 definition (`slice.type`) and each access to the member as well
-(`slice.member`), and
-so is a block-scope `static` array (below). The pinned frontend
+(`slice.member`). A block-scope `static` array is in with block-scope
+statics (`static char text[] = "ok";`, below), but for one named `str`
+or with an identifier `Names.nameOk` refuses. The pinned frontend
 rejects a definition whose bound comes from an earlier declaration
 with a different fixed bound from the literal's,
 `extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`; with
@@ -1096,10 +1097,18 @@ units, 1, 2 or 4 bytes wide with every code unit in range, named
 entry, except that when a declaration's assembler name is a literal's
 (`extern int x __asm__(".str.0");`) it renames the literal (`.str.0.1`),
 which `Slice.litName` refuses. tests/intake/accept/string-expr.c and
-tests/intake/accept-libc/strings.c are in the slice. A literal's address
-in a static initialiser (`const char *s = "hi";` at file scope) stays
-refused, `names.symbol` (tests/intake/reject/string-static-init.c),
-until the compiler emits such relocations (the next PR).
+tests/intake/accept-libc/strings.c are in the slice. So is a literal's
+address in a static initialiser (`const char *s = "hi";` at file scope,
+tests/intake/accept/string-static-init.c): `Names.check` leaves the
+unit's literals' symbols to `Slice.stringsOk` (`Names.isLit`), and the
+compiler emits the address word as a relocation against the unit's
+internal object of the literal, `tag..str.N` (`Emit.refLabel`); the
+proof's `NamesOk'.dataNames` takes such a name as a literal's
+(`RefOk`), and `refLabel_addr` identifies the literal's block as the one
+the semantics resolves the name to and equates its address with the
+relocation label's (that the label has an address is the loaded image's,
+`addr_items_sym`). A pointer-to-array type (`char (*p)[2] = &"x";`, of type
+`char (*)[2]`) stays outside the slice's types.
 
 * The intake: for a static array's typed `StaticInit.string` see
   `Slice.checkStaticInit` and `Slice.checkGlobal`; for an automatic
@@ -1167,16 +1176,15 @@ constraint violation (6.7.9p16: the initialiser of an aggregate "shall
 be" a brace-enclosed list, outside a constraint), so no diagnostic is
 required and the meaning given is one C allows.
 
-Missing: a string literal's address in a static initialiser
-(`static const char *p = "hi";`, refused by `names.symbol` until the
-compiler emits its relocation); automatic initialisation of the rows of an array of
+Missing: automatic initialisation of the rows of an array of
 arrays from literals (`rowsOnPath`, also through a member: `struct S {
 char a[2][4]; } x = {{"ab", "cd"}};` in a function; the definition of a static
 such object at file scope is accepted, its bytes flattened like any static
 initialiser, though indexing its rows is outside the slice, and a
-standalone array of arrays is refused as a type outside the slice); a
-block-scope `static` array (refused as every block-scope static is,
-`names.symbol`).
+standalone array of arrays is refused as a type outside the slice).
+A block-scope `static` array is in the slice with block-scope statics
+(`Names.blockStatic`: its identifier passes `Names.nameOk` and is not
+`str`; `str` is refused, `names.symbol`).
 
 ## Calls of variadic functions (decision 50 PR D, issue #687)
 
@@ -1190,15 +1198,19 @@ variadic call is lowered as an ordinary call at its own signature,
 trailing arguments' types (the frontend has already promoted them,
 `defaultArgPromotion`, C17 6.5.2.2p7), marked non-variadic. The C
 semantics' `CallStep.external` emits the call's event at those types,
-which AbiMatch's `callOut` relates to the argument registers; the
-emitted code sets `%al` to 0 before every call (no vector registers,
-psABI 3.5.7).
+which AbiMatch's `callOut` relates to the argument registers and, from
+the seventh argument on, to the stack (psABI 3.2.3: the emitted code
+stores them at the bottom of its frame, the outgoing argument area,
+before the call); the emitted code sets `%al` to 0 before every call
+(no vector registers, psABI 3.5.7).
 
-* `Slice.checkVaArgs` refuses a variadic call passing more than six
+* `Slice.checkVaArgs` refuses a variadic call passing more than 22
   arguments in all (`slice.call`: with integer and pointer arguments
-  only, a seventh would go on the stack, which the slice does not pass;
-  the count is a total, also with the internal floats flag, under which
-  a floating fixed parameter would take a vector register instead), and a trailing argument whose type is not
+  only, six go in registers and the rest on the stack, in the 128-byte
+  outgoing argument area, which is the target's argument window,
+  ABI-MATCH.md 4, so at most 16 there; the count is a total, also with
+  the internal floats flag, under which a floating fixed parameter would
+  take a vector register instead), and a trailing argument whose type is not
   an integer or pointer type of the slice (`slice.type`; a `double`
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
@@ -1217,14 +1229,15 @@ psABI 3.5.7).
   `CUnit.foreignOf`).
 
 Tests: `tests/intake/accept-libc/printf.c` (`printf`, `fprintf` and
-`snprintf` with the integer types and pointers, up to six arguments,
+`snprintf` with the integer types and pointers, up to 22 arguments,
 its output and its library calls compared with gcc's), the Lean tests
 `variadic_call_checked`, `variadic_callType` and
 `variadic_definition_refused` (tests/lean/IntakeTests.lean) and
 `typed_callArity` (IR/Lc/LowerTests), with their mutations, `tests/intake/reject/variadic.c` (a
-definition), `variadic-seven.c`, `variadic-double.c` and
+definition), `variadic-many.c` (23 arguments), `variadic-double.c` and
 `variadic-struct.c`, and the ABI test's varargs calls
-(`tests/abi/varargs/`, TESTING.md). Missing: calls passing more than
-six arguments (stack arguments; the tracker's `varargs-calls`), floating
+(`tests/abi/varargs/`, TESTING.md, with stack arguments and a callee
+that overwrites them). Missing: calls passing more than 22 arguments
+(the tracker's `bounds`), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).

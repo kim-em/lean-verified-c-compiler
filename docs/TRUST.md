@@ -472,10 +472,17 @@ that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
 `Frontend.Bounds` (six parameters per defined function, per declaration
 the unit uses and per call's function type, a variadic call's arguments in all being bounded by the trusted
-slice check instead, `Slice.checkVaArgs`; objects below
-`2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols are ASCII identifiers,
-neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3; no two
-entities of a unit share a symbol). Both are trusted: a weaker
+slice check instead, `Slice.checkVaArgs`, at most 22, six in
+registers and 16 on the stack, `Slice.maxCallArgs`; objects below
+`2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols, other than the unit's string
+literals' `.str.N`, which `Slice.stringsOk` checks, are ASCII identifiers,
+neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3, or a
+block-scope static object's `name.N`, its identifier taken by
+`Names.nameOk` and not `str`; no two
+entities of a unit share a symbol). The `str` exclusion is a limit of
+the labels, not of C: a static `str.N` of a unit whose tag is `t.`
+would have the label `t..str.N` of a string literal of the unit tagged
+`t`, and `Opts.TagOk` allows both tags. Both are trusted: a weaker
 predicate would make the theorem stronger, a stronger one would leave
 programs out unnoticed, so they are written to be read, tested
 (`tests/lean/IntakeTests.lean`, `names_*`, `bounds_*`) and
@@ -570,7 +577,11 @@ alignment specifiers across units). The premises:
   INTEGER count, `ImageCheck.ForeignFn`, of a variadic prototype its
   fixed parameters', those the prototype specifies) and
   `noArity` (one that wins resolution of a name the units refer to gives
-  its arity). The open boundary (`Open.Boundary`) no longer reads
+  its arity). A function's arity is metadata: the count of its
+  prototype's INTEGER-class parameters (pointers among them; SSE ones are
+  counted apart), for a variadic one (`printf`) of its fixed parameters
+  only, not the arguments a call passes (since issue #687, `Abi.AbiMatch` relates those;
+  a call of `printf` may pass 22). The open boundary (`Open.Boundary`) no longer reads
   arities since PR C2c (decision 50: calls are matched through
   `Abi.AbiMatch`). The loader assumption still does, through
   `Open.LinkLoaded.link`'s `X64.Loaded`: `X64.Boundary`'s `arity` (at most
@@ -1063,8 +1074,11 @@ are written to be read.
     `startupEstablishes_envClosed`); `CImplementsFrom` is for
     invariants of the user's (the contents of a `static` the function
     reads, which the precondition may instead describe);
-  - the call's response is permitted by the environment's contract
-    (`ContractOK`, the same check the `callIn` steps make); the
+  - the call's response is permitted by the environment's contract at
+    some outcome of its operations (`ContractOK` on the shared view of
+    that outcome, the same check the `callIn` steps make on the outcome
+    they take; an execution through an outcome it does not permit is the
+    environment's violation, #237); the
     precondition and the scalar admission condition `CallAdmits` (for a
     covered definition, every decoding of the arguments binds the
     parameter list, so the entry is no `callInUB`) are hypotheses of
@@ -1349,7 +1363,14 @@ assumes of the other code in the process:
   link address, the guarantee for an unshared static volatile object is
   per address, not per object. The slice refuses `volatile`, so no
   compiled unit has one yet.
-- **Memory.** Unlisted, the environment changes only the free stack and
+- **Memory.** Unlisted, the environment changes only the free stack, a
+  pending call out's argument window (the stack bytes above its return
+  slot up to `Open.envBound`, at most `Open.argWindow` = 128 of them and
+  never past the top of the stack: the callee owns its stack
+  arguments, psABI §3.2.3, and the target, which has no signatures,
+  gives every call out the same window; a function of ours that may
+  call out keeps its outgoing argument area there and nothing else,
+  docs/design/ABI-MATCH.md §4), and
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
   and its live allocations); it may map and unmap private bytes. A
@@ -3397,7 +3418,9 @@ subprocess unless the frontend takes them. What stays trusted is that an object 
 executable's link; under `-shared` such an object's input sections,
 other than GCC's CRT objects', are refused, docs/DRIVER.md, *Shared
 objects*), as
-before. A shared library with a record is refused. A final link for
+before. A shared library is foreign whatever records it carries, a
+checked library included (PIC PR 6c, #722): its records are neither
+replayed nor trusted. A final link for
 which the build plan compiles no C in the invocation and whose inputs
 carry no record is not checked: the driver notes it
 (`Driver.uncheckedFinalNote`), and `-fvcc-require-image-check` refuses

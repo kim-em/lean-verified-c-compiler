@@ -259,10 +259,10 @@ theorem Pend.congr {E : ECtx} (hV : AlValid E) {M M' : DataMem} {stk : List Mx.F
     (h : Pend E M stk ctl) (hM : ∀ y, Open.bound E.I ctl ≤ y → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
     rw [bound_ext] at hM
-    refine .pending hok hcs hra hsp (actHomes_congr (hV.of hok) (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
+    refine .pending hok hcs hra hsp hco (actHomes_congr (hV.of hok) (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
     exact Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr
       (fun y hy => hM y (by have := hy.range hok; omega)) (fun _ _ _ => rfl))
 end

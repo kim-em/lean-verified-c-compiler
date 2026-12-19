@@ -281,6 +281,102 @@ probe_reached_linker() {
     || fail "$1: no probe for $3 reached the linker"
 }
 
+# compile_level DIR SRC: the optimisation level the successful compiles
+# (-c, exit status 0) recorded in DIR gave the C file named SRC (an input
+# operand whose basename is SRC): the last -O word of each, -O0 when it
+# has none and -O1 for -O, as lean-cc reads it (docs/DRIVER.md,
+# *Code-generation settings*). The operand of a separate-argument option
+# (-o, -MT, -Xassembler and the others lean-cc-wrap.sh skips) is neither
+# a level nor an input. Sets CL_LEVEL to it; returns 1, with the reason
+# in CL_WHY, when no such compile is recorded, two of them have
+# different levels, or one has a response file (@FILE, which lean-cc
+# expands and this does not). A build's own default flags can carry a
+# level (with CFLAGS unset, Autoconf's has -O2 whenever the compiler defines
+# __GNUC__, as lean-cc does, with -g too when the compiler accepts it,
+# which lean-cc does not), and the linked-image check of the sources
+# must elaborate each unit at the level it was compiled at.
+compile_level() {
+  local dir=$1 src=$2 r a c hit rsp lvl prev seen=""
+  CL_LEVEL=""; CL_WHY=""
+  for r in "$dir"/inv.*.args; do
+    [ -e "$r" ] || continue
+    [ "$(cat "${r%.args}.rc" 2>/dev/null)" = 0 ] || continue
+    c=""; hit=""; rsp=""; lvl=-O0; prev=""
+    while IFS= read -r -d '' a; do
+      case $prev in
+        -o|-I|-D|-U|-include|-imacros|-isystem|-iquote|-idirafter|-MF|-MT|-MQ|-x|-L|-l|-u|-T|-Xlinker|-Xassembler|-Xpreprocessor|-z) prev=""; continue ;;
+      esac
+      case $a in
+        -c) c=1 ;;
+        -O) lvl=-O1 ;;
+        -O*) lvl=$a ;;
+        @*) rsp=1 ;;
+        -*) ;;
+        *) [ "$(basename -- "$a")" = "$src" ] && hit=1 ;;
+      esac
+      prev=$a
+    done < "$r"
+    [ -n "$c" ] && [ -n "$hit" ] || continue
+    if [ -n "$rsp" ]; then CL_WHY="a compile of $src in $dir has a response file, whose level is not read here"; return 1; fi
+    if [ -z "$seen" ]; then seen=$lvl
+    elif [ "$seen" != "$lvl" ]; then
+      # In sorted order, so that the text does not depend on the records' names.
+      if [[ $seen < $lvl ]]; then CL_WHY="$src was compiled at $seen and at $lvl in $dir"
+      else CL_WHY="$src was compiled at $lvl and at $seen in $dir"; fi
+      return 1
+    fi
+  done
+  [ -n "$seen" ] || { CL_WHY="no successful compile of $src is recorded in $dir"; return 1; }
+  CL_LEVEL=$seen
+}
+
+# as_text: standard input as ASCII, whatever the locale: each byte that
+# is not part of valid UTF-8, and each ASCII control character but newline
+# and tab (NUL, a carriage return, DEL), shown as \xNN, and each character of valid
+# UTF-8 past ASCII as \uNNNN (or \UNNNNNNNN), so that a FAIL line is text
+# for tests/run.sh's grep in any locale (which drops a line it takes for
+# binary, or for invalid in its locale's encoding) and a name keeps its
+# identity. A backslash already in the input is left as it is.
+as_text() { python3 -I -c 'import sys
+t = sys.stdin.buffer.read().decode("utf-8", "backslashreplace")
+sys.stdout.buffer.write("".join("\\x%02x" % ord(c) if (c < " " and c not in "\n\t") or c == "\x7f" else c if c < "\x80" else "\\u%04x" % ord(c) if c <= "\uffff" else "\\U%08x" % ord(c) for c in t).encode("ascii"))'; }
+
+# cut_text N: standard input (as_text's ASCII) cut to its first N bytes,
+# but never inside one of as_text's escapes: an escape that the cut would
+# split is left out whole. Only an escape that straddles the cut is left
+# out (the input after the cut decides), so a literal backslash or "\u"
+# before the cut is kept.
+cut_text() { python3 -I -c 'import re, sys
+t, n = sys.stdin.read(), int(sys.argv[1])
+k = t.rfind("\\", max(0, n - 9), n)
+m = re.match(r"\\(x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})", t[k:]) if k >= 0 else None
+sys.stdout.write(t[:k] if m and k + m.end() > n else t[:n])' "$1"; }
+
+# log_reasons LOG [DROP] [SHOWN]: a failed step's log for its FAIL line:
+# every non-empty line, in order, joined by " | ", but those matching the
+# extended regular expression DROP; past 1400 bytes it is cut, never
+# inside one of as_text's escapes, and says so and where the whole log
+# is (SHOWN, the log's name for a reader, default LOG). The log is made
+# ASCII as it is read (as_text, before the shell holds any of it, so a
+# NUL is shown, not dropped), so that grep reads every line as text in
+# any locale and the line stays text. A line of only spaces or tabs is
+# not empty, and is kept. No
+# line is chosen or dropped by guessing what it means, so no reason is
+# lost or moved to another. A log that is missing, not a regular file or
+# cannot be read says so.
+log_reasons() {
+  local f=$1 drop=${2:-'^$'} shown=${3:-$1} c t
+  declare +x c t # not exported, even if the caller's c or t is
+  if [ ! -f "$f" ] || [ ! -r "$f" ] || ! c=$(as_text 2>/dev/null < "$f"); then
+    printf 'the log %s is missing or cannot be read\n' "$shown"; return
+  fi
+  t=$(printf '%s\n' "$c" | grep -avE -e "$drop" | grep -av '^$' | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
+  if [ "$(printf '%s' "$t" | wc -c)" -gt 1400 ]; then
+    t="$(printf '%s' "$t" | cut_text 1400) ... (cut; the whole log: $shown)"
+  fi
+  printf '%s\n' "${t:-the log $shown has no line to report}"
+}
+
 # clean_failure NAME DIR BUILD-RC [ALLOW]: a failed build is clean: the
 # build tool was not stopped by a timeout or a signal (BUILD-RC 124, or
 # above 128), and every lean-cc invocation recorded in DIR succeeded or

@@ -141,14 +141,14 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   `exit` (`exitFrame`). The process terminates when the environment ends
   it (`Step.exit`), after the exit processing. -/
   | mainRet {v k a m₀ log r sn m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
-      (E.contract "exit").pre (L.profile a.unit).std log [v] m.envView →
+      (E.contract "exit").pre (L.profile a.unit).std log [m.argView v] m.sharedView →
       CStep L E (.run (.ret v k a [] m₀) log) (some (.extCall "exit" [r]))
         (.run (.wait [exitFrame r a] m) (log ++ [.extCall "exit" [r]]))
   /-- The call of `exit` that returning from `main` is violates the
   precondition of `exit`'s contract: undefined, as the explicit call
   would be (`CallStep.external`, `Step.callUB`). -/
   | mainRetUB {v k a m₀ log r sn m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
-      ¬ (E.contract "exit").pre (L.profile a.unit).std log [v] m.envView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
+      ¬ (E.contract "exit").pre (L.profile a.unit).std log [m.argView v] m.sharedView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
 
 /-- The whole-program semantics of linked units `L`, closed by the
 library contracts `E`. -/

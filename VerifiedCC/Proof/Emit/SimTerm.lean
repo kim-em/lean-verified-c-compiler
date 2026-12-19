@@ -270,6 +270,17 @@ theorem allI_flatMap {α : Type} {l : List α} {f : α → Code} (h : ∀ x ∈ 
   obtain ⟨x, hx, hd⟩ := List.mem_flatMap.mp hd
   exact h x hx d hd
 
+theorem allI_argExt (a : Mx.Arg) (R : Reg64) : AllI (argExt a R) := by
+  unfold argExt; split <;> first | exact AllI.nil | exact AllI.one _ | exact allI_zext _ _
+
+theorem allI_argMoves (c : FCtx) (args : List Mx.Arg) : AllI (argMoves c args) :=
+  allI_flatMap fun _ _ => (allI_ldV _ _ _).append (allI_argExt _ _)
+
+/-- The stack stores are instructions only (used by the simulation,
+`SimCall`, and by placement, `PlacedLink`). -/
+theorem allI_stackArgs (c : FCtx) (args : List Mx.Arg) : AllI (stackArgs c args) :=
+  allI_flatMap fun _ _ => ((allI_ldV _ _ _).append (allI_argExt _ _)).append (allI_stRsp _ _)
+
 theorem allI_edgeMoves (c : SCtx) (e : Mx.Edge) : AllI (c.edgeMoves e) := by
   unfold SCtx.edgeMoves
   exact (allI_flatMap fun _ _ => (allI_ldV _ _ _).append (allI_stRsp _ _)).append

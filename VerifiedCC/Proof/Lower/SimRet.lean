@@ -74,17 +74,9 @@ def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
 /-- `RetsOKAt` without the floats slice. -/
 abbrev RetsOK := RetsOKAt false
 
-/-- A type that is no pointer to a function, as `AbiTyR` asks. -/
-theorem noFn_of_retFnPtr {q : QualType} (h : retFnPtr q = false) :
-    ∀ q', q.ty = .pointer q' → ∀ g, q'.ty ≠ .function g := by
-  intro q' hq g hg
-  obtain ⟨t', qs', w'⟩ := q'
-  simp only [QualType.ty] at hg; subst hg
-  simp [retFnPtr, hq] at h
-
 /-- **A lowered function's result type**, at either flag, on x86-64. -/
-theorem retTyR_ofAt {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig)
-    (hr : retFnPtr f.ret = false) : RetTyRAt fl Target.x86_64_linux f.ret sig.ret := by
+theorem retTyR_ofAt {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig) :
+    RetTyRAt fl Target.x86_64_linux f.ret sig.ret := by
   unfold sigOf? at h
   cases hm : f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) with
   | none => rw [hm] at h; cases h
@@ -97,11 +89,11 @@ theorem retTyR_ofAt {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86
       | none => rw [hs] at h; cases h
       | some t =>
         rw [hs] at h; cases h
-        exact .inr ⟨t, rfl, hs, noFn_of_retFnPtr hr, noAbiTy_of_styOfAt hs⟩
+        exact .inr ⟨t, rfl, hs, noAbiTy_of_styOfAt hs⟩
 
 /-- **`RetsOKAt` holds**, at either flag. -/
 theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
-  fun _ _ _ _ _ _ hf => retTyR_ofAt (func_inv hf).2.1 (func_retFnPtr hf)
+  fun _ _ _ _ _ _ hf => retTyR_ofAt (func_inv hf).2.1
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled

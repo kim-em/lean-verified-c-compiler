@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimEnv
 import VerifiedCC.Proof.Emit.DataLink
+import VerifiedCC.Proof.Emit.Total
 
 /-!
 # Where the link puts the emitted code (`placed_ctxOf`)
@@ -733,12 +734,6 @@ theorem allI_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) : AllI (prologue 
     · exact ⟨_, rfl⟩
     · exact ((allI_zext _ _).append (allI_stV _ _ _)) d hd
 
-theorem allI_argExt (a : Mx.Arg) (R : Reg64) : AllI (argExt a R) := by
-  unfold argExt; split <;> first | exact AllI.nil | exact AllI.one _ | exact allI_zext _ _
-
-theorem allI_argMoves (c : FCtx) (args : List Mx.Arg) : AllI (argMoves c args) :=
-  allI_flatMap fun _ _ => (allI_ldV _ _ _).append (allI_argExt _ _)
-
 theorem allI_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : AllI (callRet c r) := by
   unfold callRet; split
   · exact (allI_zext _ _).append (allI_stV _ _ _)
@@ -747,10 +742,11 @@ theorem allI_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : AllI (callRet c
 theorem allI_instrAll (c : SCtx) (i : Mx.Instr) : AllI (c.instr i) := by
   cases i with
   | call f args ret =>
-    exact ((allI_argMoves _ _).append ((AllI.one _).append (AllI.one _))).append (allI_callRet _ _)
-  | callInd g args ret =>
-    exact (((allI_argMoves _ _).append (allI_ldV _ _ _)).append ((AllI.one _).append (AllI.one _))).append
+    exact ((((allI_stackArgs _ _).append (allI_argMoves _ _)).append ((AllI.one _).append (AllI.one _)))).append
       (allI_callRet _ _)
+  | callInd g args ret =>
+    exact ((((allI_stackArgs _ _).append (allI_argMoves _ _)).append (allI_ldV _ _ _)).append
+      ((AllI.one _).append (AllI.one _))).append (allI_callRet _ _)
   | div sg w q r x y =>
     rw [div_code]
     exact ((((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (allI_divCore _ _)).append
@@ -1111,6 +1107,21 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   topLe := Nat.le_of_lt hld.link.loaded.top
   sym := sym_of (s₀ := s₀) he hl
   valid u un f hu hf := hal un (List.mem_of_getElem? hu) f hf
+  intSig u un f hu hf := by
+    obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
+    have h := emit_unitChecks heo
+    simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
+    have h' := h.2 f hf
+    refine ⟨?_, ?_⟩
+    · simpa [Mx.Func.pflt] using h'.1
+    · cases hr : f.sig.ret with
+      | none => simp [Mx.Func.rflt, hr]
+      | some t => simpa [Mx.Func.rflt, hr] using h'.2
+  intCalls u un f hu hf lb hlb i hi := by
+    obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
+    have h := emit_unitChecks heo
+    simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
+    exact h.1.1.1.1.2 f hf lb hlb i hi
 
 /-! ## `EnvAgree` -/
 

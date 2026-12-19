@@ -617,8 +617,9 @@ literal's; by `Slice.litOk`, named `.str.N` with `N` decimal, fewer than
 `2 ^ 32` code units). `prune` still
 removes the literals no kept definition designates (the literal of
 `sizeof "abc"`, an object of the elaborated unit, `Program.strings`). A
-literal whose address a static initialiser takes is refused by
-`Names.check`: its relocation names `.str.N`, no identifier. -/
+literal whose address a static initialiser takes is in the slice too:
+its relocation names `.str.N`, which `Names.check` leaves to
+`Slice.stringsOk` (`Names.isLit`). -/
 
 theorem string_unit_checked :
     (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }),
@@ -660,9 +661,26 @@ theorem string_unit_decl :
 
 #guard ids? "int f(void) { return sizeof \"abc\"; }" == some []
 #guard ids? "int f(void) { const char *p = \"hi\"; return p[0]; }" == some []
-#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some false
-#guard (elab? "const char *s = \"hi\";").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) ==
-  some ["names.symbol"]
+-- A literal's address in a static initialiser is in the slice: `Names`
+-- leaves the unit's literals' symbols (`.str.N`) to `Slice.stringsOk`.
+#guard ids? "const char *s = \"hi\";" == some []
+#guard ids? "static const char *w[] = {\"a\", \"bc\", 0}; const char *t = \"xyz\" + 1;" == some []
+#guard (elab? "const char *s = \"hi\";").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some []
+#guard (elab? "static const char *w[] = {\"a\", \"bc\", 0}; const char *t = \"xyz\" + 1;").map
+  (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some []
+-- Only the exact symbols of the unit's literals: in a unit with a
+-- literal, an object named `.str.9` is still refused, with its reference.
+#guard (elab? "int y __asm__(\".str.9\"); int *p = &y; const char *s = \"hi\";").map
+  (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some ["names.symbol", "names.symbol"]
+-- Only the unit's literals are left out: an object named `.str.0` is
+-- still refused, as a definition and as an initialiser's name.
+#guard (elab? "int y __asm__(\".str.0\"); int *p = &y;").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) ==
+  some ["names.symbol", "names.symbol"]
+-- A literal the frontend renames past such a name (`.str.0.1`) is
+-- refused by the strings slice (`Slice.litName`), not admitted.
+#guard ids? "int y(void) __asm__(\".str.0\"); const char *s = \"hi\";" == some ["slice.string"]
+#guard (elab? "int y(void) __asm__(\".str.0\"); const char *s = \"hi\";").map
+  (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some []
 #guard (intake? "int f(void) { return sizeof \"abc\"; }").map (·.1) == some []
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
   "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
@@ -1394,6 +1412,15 @@ theorem names_init_rejected :
     namesOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "__vcc_x" 0] })]
       #[]) = ["names.symbol"] := by
   decide +kernel
+-- A string literal's address in a static initialiser: the unit's
+-- literal's symbol (`.str.0`) is left to `Slice.stringsOk`
+-- (`Names.isLit`); the same name with no such literal is checked.
+theorem names_init_lit :
+    namesOf { unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr ".str.0" 0] })] #[] with
+      strings := #[{ symbol := ".str.0", elem := .char, units := #[104, 0] }] } = [] ∧
+    namesOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr ".str.0" 0] })]
+      #[]) = ["names.symbol"] := by
+  decide +kernel
 -- An unused declaration is no symbol of the unit: its name is not checked.
 theorem names_unused_decl_accepted :
     namesOf (unit #[{ fnSym ".Lx" with body := none, definition := .none }, fnSym "f"]) = [] := by
@@ -1404,6 +1431,63 @@ theorem names_ident_accepted : namesOf (unit #[fnSym "_f9", fnSym "g__vcc"]) = [
 #guard (elab? "int f(void) __asm__(\"a.b\"); int f(void) { return 0; }").map namesOf == some ["names.symbol"]
 #guard (elab? "int _GLOBAL_OFFSET_TABLE_(void) { return 0; }").map namesOf == some ["names.symbol"]
 #guard (elab? "int g; int f(void) { return g; }").map namesOf == some []
+
+-- A block-scope static object (`Names.blockStatic`): no linkage, a
+-- definition, one block-scope `static` declaration, its symbol its
+-- identifier, `.` and a decimal number, its identifier not `str`. Its
+-- symbol is taken, as an object and as an address in an initialiser.
+private def blockDecl (scope : DeclScope := .block) (storage : DeclStorage := .static) : DeclLoc :=
+  { loc := at_ "t.c", scope, status := .definition, storage }
+private def bstat (name sym : String) (linkage : Linkage := .none) (status : DefStatus := .definition)
+    (decls : Array DeclLoc := #[blockDecl]) : GlobalVar :=
+  let g := mkGlob sym intQ status (some { typed := .zero, flat := #[.zeros 4] })
+  { g with name := name, linkage := linkage, declLocs := decls }
+private def addrOf (sym : String) : GlobalVar :=
+  let g := mkGlob "p.9" intQ .definition (some { typed := .zero, flat := #[.addr sym 0] })
+  { g with name := "p", linkage := Linkage.none, declLocs := #[blockDecl] }
+theorem names_block_static_accepted :
+    [namesOf (unitG #[bstat "x" "x.0"] #[]), namesOf (unitG #[bstat "next" "next.123"] #[]),
+      namesOf (unitG #[bstat "x" "x.0", addrOf "x.0"] #[]), namesOf (unitG #[bstat "str0" "str0.0"] #[]),
+      namesOf (unitG #[bstat "st" "st.1"] #[]), namesOf (unitG #[bstat "x" "x.00"] #[])] =
+      List.replicate 6 [] := by
+  decide +kernel
+theorem names_block_static_rejected :
+    [namesOf (unitG #[bstat "str" "str.0"] #[]),
+      namesOf (unitG #[bstat "x" "y.0"] #[]),
+      namesOf (unitG #[bstat "x" "x."] #[]),
+      namesOf (unitG #[bstat "x" "x.0a"] #[]),
+      namesOf (unitG #[bstat "x" "x.0.1"] #[]),
+      namesOf (unitG #[bstat ".L" ".L.0"] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .internal] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .external] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .none .tentative] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .none .definition #[]] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl .file]] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl .block .none]] #[]),
+      namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl, blockDecl]] #[]),
+      namesOf (unitG #[bstat "_GLOBAL_OFFSET_TABLE_" "_GLOBAL_OFFSET_TABLE_.0"] #[]),
+      namesOf (unitG #[bstat "__vcc_x" "__vcc_x.0"] #[]),
+      namesOf (unitG #[bstat "x" "x.s0"] #[]),
+      namesOf (unitG #[bstat "x" "x-0"] #[])] =
+      List.replicate 17 ["names.symbol"] := by
+  decide +kernel
+-- The address of a dotted name that is no block-scope static's is
+-- refused; a static's symbol on two entities (two objects, or an object
+-- and a function) is refused as not distinct.
+theorem names_block_static_addr_rejected :
+    (namesOf (unitG #[addrOf "x.0"] #[]), namesOf (unitG #[bstat "x" "x.0", bstat "x" "x.0"] #[]),
+      namesOf (unitG #[bstat "x" "x.0"] #[fnSym "x.0"])) =
+      (["names.symbol"], ["names.distinct"], ["names.distinct"]) := by
+  decide +kernel
+#guard (elab? "int f(void) { static int n = 1; return n++; }").map namesOf == some []
+#guard (elab? "int f(void) { static int a; static int *p = &a; return *p; } int g(void) { static int a; return a; }").map namesOf == some []
+#guard (elab? "int f(void) { static int str; return str; }").map namesOf == some ["names.symbol"]
+#guard (elab? "static int str; int f(void) { return str; }").map namesOf == some []
+#guard (elab? "int f(void) { static int next = 1; return next; } int g(void) { static int next = 2; return next; }").map
+  (fun p => p.globals.toList.map (·.symbol)) == some ["next.0", "next.1"]
+#guard (elab? "int g __asm__(\"x.0\"); int f(void) { return g; }").map namesOf == some ["names.symbol"]
+#guard (elab? "static int g __asm__(\"x.0\"); int f(void) { return g; }").map namesOf == some ["names.symbol"]
+#guard (elab? "int *p = (int[]){1, 2}; int f(void) { return p[1]; }").map namesOf == some ["names.symbol", "names.symbol"]
 
 -- Objects of 2 ^ 62 bytes or more, by type or by initialiser.
 theorem bounds_size_rejected : boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62))] #[]) = ["bounds.size"] := by
@@ -2384,27 +2468,40 @@ private def vaFn : Expr :=
 private def lQ : QualType := .mk (.int .long) {} none
 private def l0 : Expr := .mk (.intConst 0) lQ .rvalue (at_ "t.c")
 
-/-- Six arguments in all are accepted, seven are `slice.call`; a
+/-- Nine arguments in all (three on the stack) are accepted, and 22 (six
+in registers, sixteen on the stack); 23 are `slice.call`
+(`Slice.maxCallArgs`). -/
+theorem variadic_stack_args :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0, i0, l0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0)).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0)).rejections) =
+    ([], [], ["slice.call"]) := by
+  decide +kernel
+
+/-- Six arguments in all are accepted, 23 are `slice.call`
+(`variadic_stack_args`); a
 trailing `double` is `slice.type`, with floats on too, and so is a
-trailing structure (its type only is read); the same seven
+trailing structure (its type only is read); 23
 through a non-variadic type are not `checkVaArgs`' to refuse. -/
 theorem variadic_call_checked :
     (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0]).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0)).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0]).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0] true).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")]).rejections,
-      idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) #[i0, i0, i0, i0, i0, i0, i0]).rejections) =
+      idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) (Array.replicate 23 i0)).rejections) =
     ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
   decide +kernel
 
-/-- Six fixed parameters and six arguments (none trailing) are accepted;
-a seventh, trailing, is `slice.call`. -/
+/-- Six fixed parameters and six arguments (none trailing) are accepted,
+and with sixteen more, trailing; a 23rd is `slice.call`. -/
 theorem variadic_six_fixed :
     (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
         #[i0, i0, i0, i0, i0, i0]).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
-        #[i0, i0, i0, i0, i0, i0, i0]).rejections) = ([], ["slice.call"]) := by
+        (Array.replicate 22 i0)).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
   decide +kernel
 
 /-- With floats on, a floating *named* argument of a variadic call is not
@@ -2416,10 +2513,10 @@ theorem variadic_named_double :
     ([], ["slice.type"]) := by
   decide +kernel
 
-/-- Seven arguments with a trailing `double` (floats on) get both
+/-- 23 arguments with a trailing `double` (floats on) get both
 refusals, the count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :
-    idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, d0] true).rejections =
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push d0) true).rejections =
       ["slice.call", "slice.type"] := by
   decide +kernel
 

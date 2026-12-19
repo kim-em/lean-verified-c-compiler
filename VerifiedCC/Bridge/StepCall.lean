@@ -211,13 +211,15 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     simp only [List.length_map, ← this, hlen, Nat.min_self]
   have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m)
       (some (.extCall sym (fvs.map FVal.abi)))
-      (.wait (.pending sym (fvs.map FVal.abi) [] sig.ret dst body term ca :: stk) m₂') :=
+      (.wait (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk) m₂') :=
     Step.call (CallStep.external hc hev hn hb hal hk hx hT' hlen' hX)
-  have hstk : StackRel FL ta m₂' (.pending sym (fvs.map FVal.abi) [] sig.ret dst body term ca :: stk)
-      (.pending fa dst sig.ret sym body term :: fstk) :=
-    .pending (ha.keeps he hk') (hs.keeps he hk')
+  have hstk : StackRel FL ta m₂' (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)
+      (.pending fa dst sig.ret sym body term :: fstk) := by
+    have h := StackRel.pending (f := sym) (args := fvs.map FVal.abi) (hist := []) (ret := sig.abiRet) (dst := dst)
+      (body := body) (term := term) (ha.keeps he hk') (hs.keeps he hk')
+    rwa [Sig.abiRet_ty] at h
   have hnest' : Nested FL (.pending fa dst sig.ret sym body term :: fstk) := ⟨hfits, hnest⟩
-  have hown' : StackOwn FL ta m₂' (stkLive (.pending sym (fvs.map FVal.abi) [] sig.ret dst body term ca :: stk)) := by
+  have hown' : StackOwn FL ta m₂' (stkLive (.pending sym (fvs.map FVal.abi) [] sig.abiRet dst body term ca :: stk)) := by
     rw [stkLive_cons]; exact stackOwn_grow hown hg
   refine ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
   exact

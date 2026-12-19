@@ -106,7 +106,7 @@ inductive StackRel (FL : FlatLayout) (ta : TA) (m : Mem) : List Cfg.Frame → Li
   | internal {dst body term a fa stk fstk} : ActRel FL ta m a fa → StackRel FL ta m stk fstk →
       StackRel FL ta m (.internal dst body term a :: stk) (.internal fa dst body term :: fstk)
   | pending {f args hist ret dst body term a fa stk fstk} : ActRel FL ta m a fa → StackRel FL ta m stk fstk →
-      StackRel FL ta m (.pending f args hist ret dst body term a :: stk) (.pending fa dst ret f body term :: fstk)
+      StackRel FL ta m (.pending f args hist ret dst body term a :: stk) (.pending fa dst (ret.map (·.ty)) f body term :: fstk)
 
 /-- The stack and frame invariant, for the reserved bytes `R` of the
 current state. -/

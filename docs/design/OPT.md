@@ -351,8 +351,10 @@ each direct external-linkage call of a function the unit does not define
 (a direct call to a function with internal linkage is
 `Emit.callResolved`'s) against its
 declaration's widths (`Emit.callDeclared`), every call's argument count
-against the registers (`Emit.callArgsOk`; type agreement is
-`Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
+against `Emit.maxArgs`, 22, six in registers and sixteen in the outgoing
+stack area, and every call's arguments and result against class SSE,
+which emission refuses until floats S2b2b (`Emit.callArgsOk`; type
+agreement is `Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
 is the set of references a unit's blocks make, in instructions and
 terminators (return values, branch conditions, edge arguments): every call, direct or
 indirect, with its ABI signature, each symbol named, and each slot named
@@ -1017,7 +1019,8 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   pass runs on such a function), its `-Wl,-E` dynamic exports, and its
   `_setjmp`/`_longjmp` coroutines (outside the theorem, documented; no
   pass in a function that calls a returns-twice function);
-  `bg-fannkuchredux`'s strings and variadic calls. How the exit builds'
+  `bg-fannkuchredux`'s VLA (refused as `profile.vla`, the `vla`
+  unblocker). How the exit builds'
   outcome reports are collected without changing the benchmark's
   recorded flags is deferred to the exit work's PR.
 
@@ -1027,7 +1030,7 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 
 `lean-cc` compiles none of the thirteen protocol workloads today. The
 software tracker lists their blockers: string literals, `void *`
-conversions, calls of variadic functions, floats, aggregates as values,
+conversions, variadic definitions, floats, aggregates as values,
 function pointers, further function forms, VLAs (the two Benchmarks Game
 programs that need them, milestone 9), atomics (SQLite), `volatile` and
 attributes (Lua), and the intake's name and bound restrictions. So each

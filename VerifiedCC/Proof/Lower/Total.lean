@@ -155,36 +155,15 @@ theorem findIdx?_lt {vars : List LocalVar} {y : String} {i : Nat} (h : vars.find
   (List.findIdx?_eq_some_iff_getElem.mp h).1
 
 /-- A slice type is no pointer to a function. -/
-theorem retFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    retFnPtr q = false := by
+theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
+    isFnPtr q.ty = false := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  unfold retFnPtr
+  unfold isFnPtr
   split
   · rename_i heq
     simp only [QualType.ty] at heq; subst heq
     simp [Slice.CType.slice?, Slice.QualType.slice?] at ht
   · rfl
-
-/-- The result type of a function type of the slice is no pointer to a
-function. -/
-theorem retFnPtr_ok {f : FunType} {fl : Bool} (h : Typed.funTypeOk f fl = true) : retFnPtr f.ret = false := by
-  have key : (Slice.QualType.slice? f.ret).isSome = true ∨ Slice.isVoidTy f.ret = true ∨
-      (Slice.QualType.flt? f.ret).isSome = true := by
-    cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at h
-    · rcases h.2 with h | h
-      · exact .inl h
-      · exact .inr (.inl h)
-    · rcases h.2 with (h | h) | h
-      · exact .inl h
-      · exact .inr (.inr h)
-      · exact .inr (.inl h)
-  rcases key with h | h | h
-  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
-    exact retFnPtr_slice hτ
-  · cases hr : f.ret with
-    | mk t q w => rw [hr] at h; cases t <;> simp_all [Slice.isVoidTy, retFnPtr, QualType.ty]
-  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp h
-    unfold retFnPtr; rw [flt?_ty hk]
 
 theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (h : Typed.func Target.x86_64_linux P f b fl = true) :
@@ -243,7 +222,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
       exact ⟨_, by rw [ht]; rfl, by simp [ht]⟩
   rw [hparams]
   obtain ⟨sig, hsig⟩ := sigOf?_okAt hft
-  rw [retFnPtr_ok hft]; simp only [Bool.false_eq_true, ↓reduceIte]; rw [hsig]
+  rw [hsig]
   have hc : SCompat
       { E := { T := Target.x86_64_linux, P := P, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
       { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by
