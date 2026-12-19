@@ -242,7 +242,7 @@ theorem lit_int_runs :
       ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m
         (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false, .plain⟩]) m :=
   ⟨.litStart rfl rfl rfl (noVol_int _) (noRange1 _ fun _ _ h => by cases h; exact noAssign_seven),
-    .litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open slots_nil),
+    .litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open slots_nil) (fun _ => rfl),
     .litEval,
     hold1,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
@@ -328,13 +328,46 @@ theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
   | litZeroBF _ _ hs => simp [stA] at hs
 
 /-- Both picks, for `a = 1`: the first store's value or the second's. -/
-theorem lit_both_picks (a b : Ast.Expr) :
+theorem lit_both_picks (a b : Ast.Expr) (hb : convAtWrite b = false) :
     Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) litMem
       (.op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stA a]⟩) int2Ty [] (.src a), op1 int2Ty, op1 int2Ty]) litMem ∧
     Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) litMem
       (.op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stB b]⟩) int2Ty [] (.src b), op1 int2Ty, op1 int2Ty]) litMem :=
-  ⟨.litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open (slots_open slots_nil)),
-    .litPick (i := 1) rfl rfl rfl (pickAligned _ 4 (Nat.dvd_refl 4)) rfl rfl (slots_open (slots_open slots_nil))⟩
+  ⟨.litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open (slots_open slots_nil)) (fun _ => rfl),
+    .litPick (i := 1) rfl rfl rfl (pickAligned _ 4 (Nat.dvd_refl 4)) rfl rfl (slots_open (slots_open slots_nil))
+    (fun h => absurd h (by rw [hb]; decide))⟩
+
+/-- A value with the frontend's implicit conversion as if by assignment
+to `int`, of `x`. -/
+def cvI (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false) intTy .rvalue default
+
+/-- **A converted value is picked only first** (`convAtWrite`): in
+`(int[2]){a, (int)x}` with the conversion implicit, the conversion
+belongs to element 1's write, after `a`'s in every C17 order, so with no
+value held the first step evaluates `a`, never the second value. -/
+theorem lit_conv_waits (a x : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
+    (h : Red (XL int2Ty) (.op (litN #[stA a, stB (cvI x)]) int2Ty [.val .void fp, op1 int2Ty, op1 int2Ty]) litMem
+      r' m') :
+    r' = .op (litN #[stA a, stB (cvI x)]) int2Ty
+        [.seqd (litN ⟨[stA a]⟩) int2Ty fp.settle (.src a), op1 int2Ty, op1 int2Ty] ∧ m' = litMem := by
+  cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
+  | @litPick x' steps hs ty fp m lv path e off sty i _ hst =>
+    rcases i with _ | _ | i <;> simp [stA, stB] at hst
+    · obtain ⟨rfl, rfl⟩ := hst; exact ⟨rfl, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := hst
+      have hc : convAtWrite (cvI x) = true → 1 = 0 := by assumption
+      exact nomatch hc rfl
+  | litZero _ _ hs => simp [stA] at hs
+  | litZeroAgg _ _ hs => simp [stA] at hs
+  | litString _ _ hs => simp [stA] at hs
+  | @litPickBF x' steps hs ty fp m lv path e off bf i _ hst =>
+    rcases i with _ | _ | i <;> simp [stA, stB] at hst
+    · obtain ⟨rfl, rfl⟩ := hst; exact ⟨rfl, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := hst
+      have hc : convAtWrite (cvI x) = true → 1 = 0 := by assumption
+      exact nomatch hc rfl
+  | litZeroBF _ _ hs => simp [stA] at hs
 
 /-- **The writes are made in list order** (6.7.9p19): with the value of
 `b` held and that of `a` not, nothing is written; the only step
@@ -1011,14 +1044,14 @@ theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : A
     exact ⟨_, _, rfl, h⟩
   have hal1 : Mem.Aligned init0 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
   refine ⟨.litStart rfl rfl rfl (noVol_int _) (noRange1 _ fun _ _ h => by cases h; exact he),
-    .litPick (i := 0) rfl rfl rfl (pa _ hal0) rfl rfl (slots_open slots_nil),
+    .litPick (i := 0) rfl rfl rfl (pa _ hal0) rfl rfl (slots_open slots_nil) (fun _ => rfl),
     .litEval, hold1,
     .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl (.mk (.blk rfl rfl rfl (by decide) hal0) rfl rfl)
       slots_nil,
     .litDone rfl,
     SemTestsJump.goto_back_keeps log E stk init0,
     .litStart rfl rfl rfl (noVol_int _) (noRange1 _ fun _ _ h => by cases h; exact he),
-    .litPick (i := 0) rfl rfl rfl (pa _ hal1) rfl rfl (slots_open slots_nil),
+    .litPick (i := 0) rfl rfl rfl (pa _ hal1) rfl rfl (slots_open slots_nil) (fun _ => rfl),
     _, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
       (.mk (.blk hb rfl rfl (by decide) hal1) hb rfl) slots_nil, ?_, .litDone rfl⟩
   simp [Mem.update, Mem.commit]

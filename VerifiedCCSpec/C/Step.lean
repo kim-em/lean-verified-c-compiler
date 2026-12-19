@@ -1628,16 +1628,21 @@ inductive Step : State → Option Event → State → Prop
   while a store that assigns a GNU range designator's temporary is still
   to be evaluated (`RangeTemp`: the later stores of the range read the
   temporary, so they come after it, as for a compound literal,
-  `Red.litStart`). -/
+  `Red.litStart`). A value whose outermost node is the frontend's implicit
+  conversion as if by assignment (`convAtWrite`) is evaluated
+  early only as the first remaining store: the conversion belongs to its
+  write, and evaluated behind an earlier pending write it could fail
+  where no C17 order converts it (issue #812). -/
   | initEarly {b ty s₀ s₁ rest pre path e post k a stk m} : s₀ :: s₁ :: rest = pre ++ .store path e :: post →
       InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →
+      (convAtWrite e = true → pre = []) →
       Step (.stmt .null (.initRest b ty (s₀ :: s₁ :: rest) k) a stk m) none
         (.expr (.src e) (.initHold b ty (pre.map .step) path e (post.map .step)) k a stk m)
   /-- `initEarly` among the remaining slots: the value of any store not
   yet evaluated, the first remaining slot's included, is evaluated. -/
   | initSlotsEarly {b ty sl₀ sl₁ rest pre path e post k a stk m} :
       sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK L.target (L.comps a.unit) ty path →
-      ¬ RangeTemp (InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) →
+      ¬ RangeTemp (InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) → (convAtWrite e = true → pre = []) →
       Step (.stmt .null (.initSlots b ty (sl₀ :: sl₁ :: rest) k) a stk m) none
         (.expr (.src e) (.initHold b ty pre path e post) k a stk m)
   /-- The value evaluated early is held in its slot, with its full

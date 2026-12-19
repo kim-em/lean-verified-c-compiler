@@ -4557,7 +4557,7 @@ object.
   (lean-c-frontend's `docs/AST.md`, `init.override`), so `Step.initStore`
   never sees `f()` in `int a[1] = { [0] = f(), [0] = 0 };`; C17 permits
   but does not require skipping that evaluation (6.7.9p19 and its
-  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*No longer more defined than C17 (6.7.9p23):* since #688 the evaluations are in any order, each value just before its store or earlier, held until its store's turn (`Step.initEarly`, *The order of an initialiser's writes*), so every permutation of the retained values' evaluations is the semantics', each write between two whole evaluations (a write between two sequence points of a sibling's evaluation is missing, #812; the writes' own places, an implicit zero's included, stay fixed, [c17-57](#c17-57)), except for the fixed-order values listed there (a hoisted value, refused by `Slice.checkHoisted` unless it is a `hoistSafe` address; a GNU range temporary; an overridden value, [c17-38](#c17-38)). The writes stay in the frontend's step order, which is list order (6.7.9p19) since lean-c-frontend 63fa194. An initialiser whose value cannot be stored is
+  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* an earlier element's write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`, evaluated early only as the first remaining store) (#812). Since #688 the list-order restriction on the values' evaluations is lifted: the evaluations are in any order, each value just before its store or earlier, held until its store's turn (`Step.initEarly`, *The order of an initialiser's writes*), so every permutation of the retained values' evaluations is the semantics', except that a value with an implicit conversion as if by assignment (`convAtWrite`) is evaluated after every earlier step's write (*The order of an initialiser's writes*), each write between two whole evaluations (a write between two sequence points of a sibling's evaluation is missing, #812; the writes' own places, an implicit zero's included, stay fixed, [c17-57](#c17-57)), except for the fixed-order values listed there (a hoisted value, refused by `Slice.checkHoisted` unless it is a `hoistSafe` address; a GNU range temporary; an overridden value, [c17-38](#c17-38)). The writes stay in the frontend's step order, which is list order (6.7.9p19) since lean-c-frontend 63fa194. An initialiser whose value cannot be stored is
   undefined (`Step.initUB`).
 * **Selection and iteration** (6.8.4, 6.8.5): the controlling expression
   is a full expression compared with 0 (`truth`); branching on an
@@ -6444,7 +6444,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   The semantics evaluates the initialisers in any order, each just
   before its store or earlier, held for it (`Step.initEarly`, issue
   #688), as 6.7.9p23 leaves the order of the evaluations unspecified;
-  the writes stay in list order. <a id="c17-58"></a>*No longer more defined than C17 (6.7.9p23):* since #688 the evaluations are in any order, for volatile and other objects alike, each write between whole evaluations ([c17-39](#c17-39), #812); the frontend's hoisting of a value that names the object (`int a[2] = {1, a[0]};` reads `a[0]` before every store, `hoistSelfReads`, so indeterminate) is less defined, and the intake refuses it (`Slice.checkHoisted`). A zero step over
+  the writes stay in list order. <a id="c17-58"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* a write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`), for volatile and other objects alike (#812); since #688 the evaluations are in any order, for volatile and other objects alike, each write between whole evaluations ([c17-39](#c17-39), #812); the frontend's hoisting of a value that names the object (`int a[2] = {1, a[0]};` reads `a[0]` before every store, `hoistSelfReads`, so indeterminate) is less defined, and the intake refuses it (`Slice.checkHoisted`). A zero step over
   a structure or union with volatile parts has no rule (the slice has no
   volatile member), and the zeroing of a whole structure or union by
   `Step.initAgg` makes no event: the events of a volatile structure or
@@ -9482,18 +9482,22 @@ startup memory holds them like any other static initialiser.
   The steps are taken in order, so a volatile store after it among the
   frontend's steps cannot be made before it: in `struct { volatile char
   s[3]; volatile int n; } x = { "ab", 1 };` the write of `n` never
-  happens (`vol_string_step_pending`). The order is that of the elaborated steps, which are in layout
-  order, not the source list's order (6.7.9p19): with designators
-  (`{ .s = "ab", .n = 1 }` for `n` laid out first) the write of `n` comes
-  first. This is the existing designator limitation of *Volatile
-  accesses* (issues #79, #123), which `lean-cc`'s source path refuses.
+  happens, though its value may be evaluated first
+  (`vol_string_step_pending`, `Step.initEarly`). The order of the writes
+  is that of the elaborated steps, the explicit ones in the source
+  list's order (6.7.9p19, since lean-c-frontend 63fa194): with
+  designators (`{ .s = "ab", .n = 1 }` for `n` laid out first) the string
+  step still comes first. `lean-cc`'s source path refuses designators
+  for volatile objects separately (*Volatile accesses*, issues #79,
+  #123).
   The refusal is because the elements' writes are volatile accesses
   (5.1.2.3p6), events of the trace in order, which one bulk write does
   not make, and `VolStep` has no case for a string step. Stuck, not
-  undefined. The steps are taken first pending step first, so a later
-  store of the same list is not made, nor its initialiser evaluated,
-  before the stuck string step (`{ "ab", external() }` gets stuck before
-  calling `external`); a store laid out before the string step is made
+  undefined. The writes are made first pending step first, so a later
+  store of the same list is not made before the stuck string step,
+  though its initialiser may be evaluated first (`{ "ab", external() }`
+  may call `external`, which may end the execution, before getting
+  stuck at the string step); a store laid out before the string step is made
   first, including one to a member that is volatile only through its
   enclosing object (`volatile struct { int n; char s[3]; } x = { 1, "ab"
   };`: `Step.initStore` sees `n`'s declared type, as everywhere in the
@@ -11903,7 +11907,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Unsequenced accesses (6.5p2)](#c17-36) | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and a read of another of a different size or offset as undefined on the reading of footnote 97 under which the read accesses the stored member's value (C17 does not establish that reading: 6.5.2.3p3 designates the named member, and the footnote explains why the shared bytes affect the result), or assuming that the two do not overlap; either order of the two stays allowed |
 | [Unsequenced accesses (6.5p2)](#c17-37) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types (or treating such an assignment as undefined: `u.i = u.n` for an `int i` and an initialised `unsigned int n` of one union has a step), and, for a structure or union assignment, assuming that an exactly overlapping source has a compatible type (`AggSrcOverlap` excludes equal offsets and compares no types, so an exact overlap of incompatible aggregates reached through a cast has a step) |
 | [Statements](#c17-38) | 6.7.9p19 | evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed) |
-| [Statements](#c17-39) | 6.7.9p23 | (withdrawn: since #688 the retained values are evaluated in any order, `Step.initEarly`, each write between whole evaluations, #812; the writes' places stay fixed, [c17-57](#c17-57)) |
+| [Statements](#c17-39) | 6.7.9p23 | an earlier element's initialisation write between two sequence points of a later initialiser's evaluation, or after the evaluation of a later initialiser with an implicit conversion as if by assignment (`convAtWrite`) ([#812](https://github.com/kim-em/lean-verified-c-compiler/issues/812); narrowed by #688, which lifted the list-order restriction on the evaluations, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |
 | [Statements](#c17-40) | 6.8.5p6 | deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*) |
 | [Variable length arrays and `alloca`](#c17-117) | 6.7.6p3, 6.8p4 | treating as undefined, or interleaving, unsequenced side effects on one object in the size expressions of one full declarator (`int a[i++][i++]`) |
 | [Variable length arrays and `alloca`](#c17-118) | 6.5p5 | assuming that the size of a VLA type is representable in `size_t` (folding a comparison of `sizeof(Row)` on that assumption) |
@@ -11929,7 +11933,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variadic functions](#c17-55) | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
 | [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit step that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[2] = { (a[1] = 9, 1) };` the zero of `a[1]` comes after the store of `a[0]`, whose value writes 9 to `a[1]`, so `a[1]` ends as 0, and moved first it would end as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
-| [Volatile accesses](#c17-58) | 6.7.9p23 | (withdrawn: since #688 the retained values are evaluated in any order, `Step.initEarly`, each write between whole evaluations, #812; the writes' places stay fixed, [c17-57](#c17-57)) |
+| [Volatile accesses](#c17-58) | 6.7.9p23 | an earlier element's initialisation write between two sequence points of a later initialiser's evaluation, or after the evaluation of a later initialiser with an implicit conversion as if by assignment (`convAtWrite`) ([#812](https://github.com/kim-em/lean-verified-c-compiler/issues/812); narrowed by #688, which lifted the list-order restriction on the evaluations, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |
 | [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
 | [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object in storage the semantics records no range for (a foreign unit's private static reached through a pointer, a block announced by `EnvOp.alloc`) as unreachable |
 | [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object |
@@ -11979,7 +11983,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Known imprecisions (TODO)](#c17-104) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
 | [Known imprecisions (TODO)](#c17-105) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
 | [Known imprecisions (TODO)](#c17-106) | 6.3.2.3p7 | (withdrawn: `Conv` takes the unit's program, so a checked conversion asks the alignment of structure, union, enumerated, atomic, complex and x87 `long double` pointees with a layout in the acting unit, issue #418; an incomplete structure or union has natural alignment 1, asking only its `Quals.align`, [c17-128](#c17-128)) |
-| [Known imprecisions (TODO)](#c17-107) | 6.7.9p23 | (withdrawn: since #688 the retained values are evaluated in any order, `Step.initEarly`, each write between whole evaluations, #812; the writes' places stay fixed, [c17-57](#c17-57)) |
+| [Known imprecisions (TODO)](#c17-107) | 6.7.9p23 | an earlier element's initialisation write between two sequence points of a later initialiser's evaluation, or after the evaluation of a later initialiser with an implicit conversion as if by assignment (`convAtWrite`) ([#812](https://github.com/kim-em/lean-verified-c-compiler/issues/812); narrowed by #688, which lifted the list-order restriction on the evaluations, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |
 | [Known imprecisions (TODO)](#c17-108) | 6.5.3.2p4, 6.5.6p8 | committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined |
 | [Known imprecisions (TODO)](#c17-109) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
 | [Known imprecisions (TODO)](#c17-110) | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable (no source compilation by the driver pays it: it refuses alignment specifiers on members; a frozen compile can) |
@@ -13893,7 +13897,33 @@ refusal.
   is, the missing value of a call (6.9.1p12) or a floating value for a
   bit-field included: its use, and the conversion to the field's width,
   are its initialisation (6.7.9p11, p19), checked at the write, which an
-  execution that ends earlier never makes. The writes' places are the
+  execution that ends earlier never makes. The conversion as if by
+  assignment that the frontend puts around a value of another type
+  (`assign`, `toBool` and the pointer conversions not from a cast,
+  `convAtWrite`) is part of that initialisation too (6.7.9p11,
+  6.5.16.1p2), but the semantics makes it as the value's outermost node,
+  in its evaluation, and it can fail (the missing value of a call,
+  6.9.1p12; `1e30` for an `int`, 6.3.1.4p1; a pointer misaligned for its
+  new type, 6.3.2.3p7). So such a value is evaluated early only as the
+  first remaining store, whose write may follow at once
+  (`Step.initEarly`, `Step.initSlotsEarly`, `Red.litPick`,
+  `Red.litPickBF`; `SemTestsR1.init_conv_waits`, `init_conv_float_waits`,
+  `init_slots_conv_waits`, `init_conv_head_held`,
+  `SemTestsCompLit.lit_conv_waits`): evaluated behind an earlier pending
+  write, it could fail where no C17 order converts it, as in `long a[2]
+  = { (exit(0), 0), mark() };` with `mark` returning without a value,
+  which exits in every C17 order. It is evaluated after every earlier
+  step's write, the orders that evaluate it sooner missing, more defined
+  than C17 ([c17-39](#c17-39)); splitting the conversion off into the
+  write is #812's fidelity fix. The rest of a value's evaluation is the
+  value's own, a full expression: C17 makes it at the same point of the
+  order the semantics takes, before its write and outside the writes
+  ahead of it, so what fails there fails in that C17 order too, and what
+  is held is the value before any conversion. No other part of an
+  initialisation is made before its write: a bit-field's conversion to
+  its width, a structure value's copy and the store's own restrictions
+  are the write's (`Step.initSlotsHeld`, `Step.initSlotsHeldBF`). The
+  writes' places are the
   model's: an implicit zero step stays at its place among the stores
   ([c17-57](#c17-57)), and a zero or string step over a non-volatile
   subobject is one write (`initZero`, `initString`), so a value is
@@ -14146,7 +14176,7 @@ refusal.
   GCC (decision 43); main, before the frontend hoisted, admitted
   `{1, a[0]}` and the trap example, so this refusal is new. It
   goes when the frontend keeps such a value in place or marks the
-  hoisting (kim-em/lean-c-frontend#233). *Less defined than C17 (6.7.9p23, 6.7.9p10): kept out by* `slice.init-order` (`Slice.checkHoisted`, `Slice.Expr.hoistSafe`; tests/intake/reject/init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`): the hoisted order reads an indeterminate value, where C17 also allows the order with the value evaluated in place. Where it loses a side effect to a later store (tests/intake/reject/init-hoisted.c: `a[1] = 9` zeroed again, where GCC 11.5's layout order keeps 9), or makes an undefined operation before an initialiser that ends the execution (`first()`, which traps, called first by GCC, where C17 6.7.9p23 also allows evaluating `&s.x + 32` first), the baseline is GCC's order (decision 43), not C17, which leaves those choices open (6.7.9p19, p23); the same refusal keeps them out. <a id="c17-107"></a>*No longer more defined than C17 (6.7.9p23):* since #688 a value may be evaluated before the steps ahead of it (`Step.initEarly`; [c17-39](#c17-39); a write between a sibling's sequence points is still missing, #812). The order of the writes is the frontend's steps', which is initialiser-list order
+  hoisting (kim-em/lean-c-frontend#233). *Less defined than C17 (6.7.9p23, 6.7.9p10): kept out by* `slice.init-order` (`Slice.checkHoisted`, `Slice.Expr.hoistSafe`; tests/intake/reject/init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`): the hoisted order reads an indeterminate value, where C17 also allows the order with the value evaluated in place. Where it loses a side effect to a later store (tests/intake/reject/init-hoisted.c: `a[1] = 9` zeroed again, where GCC 11.5's layout order keeps 9), or makes an undefined operation before an initialiser that ends the execution (`first()`, which traps, called first by GCC, where C17 6.7.9p23 also allows evaluating `&s.x + 32` first), the baseline is GCC's order (decision 43), not C17, which leaves those choices open (6.7.9p19, p23); the same refusal keeps them out. <a id="c17-107"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* a write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`) (#812); since #688 a value may be evaluated before the steps ahead of it (`Step.initEarly`; [c17-39](#c17-39); a write between a sibling's sequence points is still missing, #812). The order of the writes is the frontend's steps', which is initialiser-list order
   (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
   each explicit step at its initialiser's place in the flattened list
   (an explicit `{}`, GNU and C23, and a string included), the elements

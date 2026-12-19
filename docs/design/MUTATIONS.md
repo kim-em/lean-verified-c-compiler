@@ -5610,7 +5610,11 @@ step as `initRest`'s first (`Step.initSlotsStep`), a held value written
 with volatile parts split in place (`Step.initSlotsSplit`); with no slot
 left the initialisation is done (`Step.initSlotsNil`). The `io-early-*`,
 `io-slots-*`, `io-hold-drop`, `io-held-void` and `io-heldbf-float`
-mutations were added, one or more per rule.
+mutations were added, one or more per rule. A value whose outermost node is the frontend's
+implicit conversion as if by assignment (`convAtWrite`) is evaluated
+early only as the first remaining store, in a declaration
+(`io-early-conv`, `io-slots-early-conv`) and in a compound literal
+(`cl-pick-conv`, `cl-bf-pick-conv`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -5621,6 +5625,8 @@ mutations were added, one or more per rule.
 | `io-early-head` | C/Step | Step.initEarly: the first step's value is not held before a later pending value is evaluated | C/SemTestsR1 `init_first_held` | |
 | `io-slots-early-next` | C/Step | Step.initSlotsEarly: once a value is held, only a value in the first two slots may be evaluated early | C/SemTestsR1 `init_slots_early` | |
 | `io-slots-early-head` | C/Step | Step.initSlotsEarly: the first slot's value is not held before a later pending value is evaluated | C/SemTestsR1 `init_slots_head_held` | |
+| `io-early-conv` | C/Step | Step.initEarly: a value with the implicit conversion as if by assignment is evaluated behind an earlier pending write, where its conversion could fail before that write | C/SemTestsR1 `init_conv_waits` | |
+| `io-slots-early-conv` | C/Step | Step.initSlotsEarly: a value with the implicit conversion as if by assignment is evaluated behind an earlier held value's pending write | C/SemTestsR1 `init_slots_conv_waits` | |
 | `io-store-ok-vol` | C/InitOrder | VerifiedCC.C.InitStoreOK: a store into a subobject inside a volatile object is not evaluated early, though only a structure or union's write there has no rule | C/SemTestsStructAbi `init_vol_outer_member_early` | |
 | `io-slots-split-drop` | C/Step | Step.initSlotsSplit: the slots after the split zero step are dropped | C/SemTestsMultidim `init_slots_split` | |
 | `io-hold-drop` | C/Step | Step.initHoldV: the value evaluated early is dropped, not held in its slot | C/SemTestsR1 `init_hold_keeps` | |
@@ -5633,6 +5639,8 @@ mutations were added, one or more per rule.
 | `cl-hold-range` | C/Expr | litHold: a value is held for no store | C/SemTestsCompLit `lit_range_once` | |
 | `cl-store-ub` | C/Expr | RedUB.litStoreUB: a held value that cannot be stored is not undefined | C/SemTestsCompLit `lit_void_store_ub` | |
 | `cl-store-bf-ub` | C/Expr | RedUB.litStoreBFUB: a held bit-field value that cannot be written is not undefined | C/SemTestsCompLitBF `lit_bf_void_ub` | |
+| `cl-pick-conv` | C/Expr | Red.litPick: a value with the implicit conversion as if by assignment is picked behind an earlier pending write, where its conversion could fail before that write | C/SemTestsCompLit `lit_conv_waits` | |
+| `cl-bf-pick-conv` | C/Expr | Red.litPickBF: a bit-field value with the implicit conversion as if by assignment is picked behind an earlier pending write | C/SemTestsCompLit `lit_conv_waits` | |
 | `s1-init-order` | Frontend/Slice | Slice.checkInitOrder: designators that put the list out of layout order, with a value that has a side effect or reads an object, are in the slice | tests/lean/IntakeTests `init_order_rejected` | the `slice.init-order` guards |
 | `s1-init-order-pure` | Frontend/Slice | Slice.checkInitOrder: an out-of-order list of values that read nothing is refused | tests/lean/IntakeTests `init_order_rejected` | |
 | `s1-init-order-adjacent` | Frontend/Slice | Slice.descentAt?: a position equal to the one before it is out of order | tests/lean/IntakeTests `init_order_rejected` | |

@@ -1713,12 +1713,14 @@ format has no rule). -/
   subobject has no volatile part, has an access (`accessOf`: not an
   atomic or a structure value, which `Red.litStore` cannot store) and is
   aligned for it (not a member of a packed structure placed off its
-  alignment). -/
+  alignment). A value with the frontend's implicit conversion as if by
+  assignment (`convAtWrite`) is picked only as the first pending
+  step's, whose write may follow at once (`Step.initEarly`; issue #812). -/
   | litPick {x steps hs ty fp m lv path e off sty} {i : Nat} : X.act.localVar x = some lv →
       steps.toList[i]? = some (InitStep.store path e) → hs[i]? = some (litOpen x ty) →
       (∀ b, X.act.locals x = some b → ∃ c al, accessOf X.L.target sty = some (c, al) ∧ m.Aligned (.blk b off) al) →
       subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
-      LitSlots x ty hs →
+      LitSlots x ty hs → (convAtWrite e = true → i = 0) →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m
         (.op (.compoundLit x steps) ty (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp.settle (.src e) :: hs)) m
   /-- The value of the store being evaluated is ready: it is kept, with
@@ -1827,7 +1829,7 @@ format has no rule). -/
   | litPickBF {x steps hs ty fp m lv path e off bf} {i : Nat} : X.act.localVar x = some lv →
       steps.toList[i]? = some (InitStep.store path e) → hs[i]? = some (litOpen x ty) →
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) →
-      LitSlots x ty hs →
+      LitSlots x ty hs → (convAtWrite e = true → i = 0) →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m
         (.op (.compoundLit x steps) ty (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp.settle (.src e) :: hs)) m
   /-- Write the held value of the first pending step, a store to a

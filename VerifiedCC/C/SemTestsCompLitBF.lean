@@ -194,7 +194,7 @@ theorem lit_bf_store_runs :
       (.inr noConst_bfs) rfl rfl rfl (by decide) noMis_bfs
       (noRange2 _ _ fun st hst p e h => by rcases hst with rfl | rfl <;> cases h; intro _ _ _ _ _ h; cases h)
       noFlex_bfs,
-    .litPickBF (i := 0) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil)), _,
+    .litPickBF (i := 0) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil)) (fun _ => rfl), _,
     .litStoreBF (z := 1) rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ (by decide)) rfl rfl) (slots_open slots_nil), _,
     .litZero (n := 4) (off := 4) (sty := intTy) (b := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
@@ -223,7 +223,7 @@ theorem lit_bf_any_order (fp : Footprint) :
         litMem
       (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] one]) bfsTy
         [.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fp.settle (.src one), o, o]) litMem :=
-  .litPickBF (i := 1) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil))
+  .litPickBF (i := 1) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil)) (by decide)
 
 /-! ### Through members: `struct Outer { char c; struct S1 inner; }` -/
 
@@ -249,7 +249,7 @@ theorem lit_bf_nested_store :
         (.op (litN ⟨[]⟩) outerTy [.val .void (bfInitFoot bfB 0 8)]) m' ∧
       Mem.BFRead m' bfB 0 8 m' (.int 2) ∧ Mem.BFRead m' bfA 0 8 m' (.int (-1)) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) :=
-  ⟨by decide, .litPickBF (i := 0) rfl rfl rfl rfl (slots_open slots_nil), _,
+  ⟨by decide, .litPickBF (i := 0) rfl rfl rfl rfl (slots_open slots_nil) (fun _ => rfl), _,
     .litStoreBF (z := 2) rfl rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil,
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), rfl⟩
@@ -787,7 +787,7 @@ theorem lit_bf_pick_after_start :
       (.inr noConst_h) rfl rfl rfl (by decide) noMis_h
       (noRange2 _ _ fun st hst p e h => by rcases hst with rfl | rfl <;> cases h <;> intro _ _ _ _ _ h <;> cases h)
       noFlex_h,
-    .litPickBF (i := 1) rfl rfl rfl rfl (slots_open (slots_open slots_nil))⟩
+    .litPickBF (i := 1) rfl rfl rfl rfl (slots_open (slots_open slots_nil)) (by decide)⟩
 
 /-- **A field with bytes it fills and bytes it shares**, `struct M`'s
 `a`: only byte 1 is covered by its step (`stepsCover`); a character

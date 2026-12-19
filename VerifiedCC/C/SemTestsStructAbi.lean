@@ -1961,13 +1961,14 @@ ends the execution first (`(exit(0), v)`) never reaches it. Here a
 second store to `s` is pending after a first one, with no range
 temporary. -/
 theorem init_vol_outer_member_early (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame)
-    (e₁ e₂ : Ast.Expr) (hr : ¬ RangeTemp [.store #[.member 8 0] e₁, .store #[.member 8 0] e₂]) :
+    (e₁ e₂ : Ast.Expr) (hr : ¬ RangeTemp [.store #[.member 8 0] e₁, .store #[.member 8 0] e₂])
+    (hc : convAtWrite e₂ = false) :
     Step L E log (.stmt .null (.initRest 0 (.mk (.composite 8) { volatile := true } none)
       [.store #[.member 8 0] e₁, .store #[.member 8 0] e₂] k) X.act stk (mObj 24)) none
       (.expr (.src e₂) (.initHold 0 (.mk (.composite 8) { volatile := true } none)
         [.step (.store #[.member 8 0] e₁)] #[.member 8 0] e₂ []) k X.act stk (mObj 24)) :=
   .initEarly (pre := [.store #[.member 8 0] e₁]) (post := []) rfl
-    (.inl ⟨_, _, rfl⟩) hr
+    (.inl ⟨_, _, rfl⟩) hr (fun h => absurd h (by rw [hc]; decide))
 
 /-- A structure initialised by the missing value of a call
 (`struct pt s = f();`, `f` falling off its end) is undefined (C11

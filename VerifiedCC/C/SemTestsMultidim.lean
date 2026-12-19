@@ -539,8 +539,9 @@ theorem split_vol_write (E : EnvSpec) (k : Cont) :
     (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl id rfl rfl rfl
     (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)
 
-/-- **And the second only after it** (C11 6.7.9p19; every initialisation rule's
-write is the first step's): from the split
+/-- **And the second only after it** (the order `Step.initZeroSplit`
+gives, its indices ascending; C17 6.7.9p10, p21 give the zero values;
+every initialisation rule's write is the first step's): from the split
 steps, the only event any step makes is the write at 80 (`a[1][0][0]`),
 never the one at 84 (`a[1][0][1]`); once the first is made, the write at
 84 is. -/

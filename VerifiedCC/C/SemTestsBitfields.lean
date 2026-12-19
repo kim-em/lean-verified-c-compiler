@@ -1288,10 +1288,11 @@ theorem bf_early (E : EnvSpec) (log : List Event) (k : Cont) :
   .initEarly (pre := [.zero #[.member 0 0]]) (post := []) rfl (.inr ⟨_, _, rfl⟩)
     (by
       rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
-      rcases i with _ | _ | i <;> simp [eB, ex] at hi)
+      rcases i with _ | _ | i <;> simp [eB, ex] at hi) (by decide)
 
-/-- **Bit-field steps are taken first pending step first** (6.7.9p19):
-with the store of `b` pending before the zero step of `a`, the store's
+/-- **Bit-field steps are taken first pending step first** (the step
+list's order; the zero step's place is the frontend's, [c17-57], and
+C17 6.7.9p10, p21 give its value): with the store of `b` pending before the zero step of `a`, the store's
 initialiser is the only evaluation, for its write or held for it; with them the other way round, the zero
 step is the only write (`Step.initZeroBF`), and the store's initialiser
 may be evaluated before it (6.7.9p23, `Step.initEarly`), its write to
