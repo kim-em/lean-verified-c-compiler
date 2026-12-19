@@ -381,7 +381,8 @@ head, a designator with code of its own (`OwnL`, `ownL_step`).
 
 Still rejected, with fixtures in `tests/intake/reject`: assignment and
 lvalue conversion of a whole structure or union (`struct-assign.c`,
-`struct-copyinit.c`), structure parameters and results
+`struct-copyinit.c`; Step 2 below admits a structure assignment since
+the aggregates unblocker's PR B), structure parameters and results
 (`struct-param.c`, `struct-return.c`), bit-field accesses
 (`bitfield.c`), flexible array members (`flexarray.c`), packed
 structures (`packed.c`), alignments above 16 (`struct-align.c`),
@@ -399,9 +400,43 @@ initialisation from a structure value, structure parameters and
 results, and the boundary's bytes (`Red.loadAgg`, `Red.assignAgg`,
 `Step.initAggV`, `BindParams.consAgg`, `ToAbi.agg`, `OfAbi.agg`;
 docs/C-SEMANTICS.md, *Structures and unions as values*), ahead of the
-compiler (PLAN.md, *Milestones*). Next: a copy instruction in the IR (or
-an unrolled sequence of 8-byte moves), its lowering and selection, and
-the simulation of it; the intake refuses copies until then.
+compiler (PLAN.md, *Milestones*).
+
+Since the aggregates unblocker's PR B the intake admits structure
+assignment (`tests/intake/accept/struct-assign.c`): `x = y` where both
+operands are lvalues of one structure type, `y` under its lvalue
+conversion (`Slice.aggAssignShape`), and the value is discarded (an
+expression statement, a `for` loop's third clause, the left operand of
+a comma, or under a cast to `void`), of a structure the slice copies
+(`Slice.copyOk`, `checkAggAssign`; `Typed.aggAssignOk`): of the slice
+(`compOk`), of 1 to 4096 bytes (`maxCopySize`), and with no padding
+byte, union, bit-field, `volatile` member or flexible array member at
+any depth (`copyTyOk`, whose recursion through the composite table is
+bounded by its size plus one, the depth a well-formed table nests to;
+a table that nests deeper is refused). Neither operand is `volatile`.
+The lowering takes both addresses and emits the IR's `copy` of the
+structure's size (`Lower.rvalueNode`), the instruction
+`__builtin_memcpy` uses, which now also runs on an exact overlap (`x =
+x`, defined by 6.5.16.1p3, where `Red.memcpy` has none); the proof is
+`ExprAggCopy.lean` (C's `Red.loadAgg` then `Red.assignAgg`, the
+padding rule `PadStore` keeping every byte since there is no padding).
+Each refusal (`tests/intake/reject/struct-assign.c`,
+`tests/lean/StructsTests.lean`) is an obscure corner or a later step:
+
+* a structure with a padding byte (6.2.6.1p6 lets the store change it,
+  `PadStore`; the copy would have to choose), a union (6.2.6.1p7), a
+  bit-field member, a `volatile` member or operand (the copy would
+  access volatile objects, events), a flexible array member, or more
+  than 4096 bytes (`slice.type`);
+* a used value (`(x = y).a`, `slice.expr`; `x = y = z`, whose right
+  operand is no lvalue, `slice.type`);
+* a right operand that is not an lvalue: a comma or conditional of
+  structure type, or a call's result (`slice.type`), a compound literal
+  (`slice.expr`); and initialisation from a structure value
+  (`struct-copyinit.c`, `slice.init` and `slice.type`).
+
+Still refused, for Step 3 and later: structure and union arguments and
+results (`struct-param.c`, `struct-return.c`).
 
 **Step 3 (next): the ABI.** Structure and union arguments and results by
 value, classified by `X86Asm.Call.classify`: INTEGER-class aggregates of
