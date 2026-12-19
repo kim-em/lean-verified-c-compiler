@@ -54,7 +54,7 @@ calls attempt `s`, and write the characters whose calls succeed. -/
 inductive Writes : List Char → List Event → Prop
   | nil : Writes [] []
   | cons {ch s r ops evs} :
-      Libc.putchar.allowed .c17 [] [.mk 32 (charArg ch)] [] (.extRet (some (.mk 32 r)) ops) → Writes s evs →
+      (∀ sv, Libc.putchar.allowed .c17 [] [.mk 32 (charArg ch)] [] sv (.extRet (some (.mk 32 r)) ops)) → Writes s evs →
       Writes (ch :: s) (.extCall "putchar" [.mk 32 (charArg ch)] :: .extRet (some (.mk 32 r)) ops :: evs)
 
 /-- **The run of a program meant to write `out`**: the startup calls it

@@ -86,9 +86,11 @@ it is used with call no other function of the library.
 *Type.* The contract gives `putchar`'s type (`putcharTy`), so a call is
 checked against it (`ExtDefOK`): a unit that declares `putchar` with
 an incompatible type (`unsigned putchar(unsigned)`) has no definition
-of it to call (C17 6.2.7p2, 7.1.4p2). -/
+of it to call (C17 6.2.7p2, 7.1.4p2). Its argument is a value, not a
+pointer, so no clause looks at the shared view (the memory the units
+have exposed). -/
 def putchar : Contract where
-  allowed _ _ args _ ev := ∃ c : BitVec 32, args = [.mk 32 c] ∧ ∃ r ops, ev = .extRet (some (.mk 32 r)) ops ∧
+  allowed _ _ args _ _ ev := ∃ c : BitVec 32, args = [.mk 32 c] ∧ ∃ r ops, ev = .extRet (some (.mk 32 r)) ops ∧
     ((r = (c.truncate 8).zeroExtend 32 ∧ ops = [.output 1 (c.truncate 8)]) ∨
       (r = eof ∧ (ops = [] ∨ ops = [.output 1 (c.truncate 8)])))
   diverge _ _ _ _ := False
@@ -120,8 +122,9 @@ contract, so the guarantee ends there). What startup and `exit` write to
 files is not said. And, as for `putchar`, no signal ends the process
 during startup or `exit` (`SIGPIPE` when `exit` flushes `stdout` to a
 pipe whose reader has closed, at its default action): that too is
-outside the contract. -/
-def hostedTop (log : List Event) : Event → Prop
+outside the contract. Neither event depends on the shared view: startup
+passes no argument, and `exit` reads no memory of the units. -/
+def hostedTop (log : List Event) (_ : SharedView) : Event → Prop
   | .callIn _ args ops => log = [] ∧ args = [] ∧ NoReads ops
   | .exit s ops => (∃ pre sn, log = pre ++ [.retOut (some (.mk 32 s)) sn]) ∧ NoReads ops
   | _ => False
