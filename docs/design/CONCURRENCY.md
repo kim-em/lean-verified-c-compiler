@@ -3566,7 +3566,10 @@ there, and a locality proof must account for those records. It must
 also hold the raw argument values fixed and compute each memory's
 `ArgView` separately (`Mem.argView`): a peer that ends an argument's
 allocation changes its projection (`PtrView.blocks`) without changing
-the argument.
+the argument, and a peer's revealing or sharing changes projections
+through unchanged bytes (a shared byte holding a fragment of a pointer
+to an unrevealed static gets a `SharedView.byte` value once a peer
+converts that static's address to an integer, 6.3.2.3p6).
 `AsmContract.pre` sees `Mem.envView`, which erases only `extDefs`.
 PR C3 keeps `journal` out of both, with lemmas that each ignores it
 (`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two

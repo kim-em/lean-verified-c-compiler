@@ -1120,7 +1120,7 @@ inductive OfAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   /-- A structure or union of the unit's table `cs`: as many bytes as its
   size, each an integer byte (a pointer member read later gets its
   provenance as from an integer: `Mem.Decode.ptrInts` for a pointer to
-  an object type, as `ptr` has it, and `Mem.Decode.fnInts` for one to a
+  an object type or to `void`, as `ptr` has it, and `Mem.Decode.fnInts` for one to a
   function type, as `funPtr` has it).
   The bytes of a `_Bool` member are not checked: a structure holding a
   `_Bool` member's non-value representation (written through a character

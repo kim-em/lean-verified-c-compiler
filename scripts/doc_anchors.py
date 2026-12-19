@@ -210,7 +210,8 @@ def selftest_cases(repo, tmp):
 
     good = '<a id="c17-1"></a>x\n<a id="c17-2"></a>y [see](#c17-1)\n'
     cases = [
-        ("a clean tree passes", tree("clean", good, "[a](../C-SEMANTICS.md#c17-2) [b](/docs/C-SEMANTICS.md#c17-1)\n"), 0, ""),
+        ("a clean tree passes, with an id reused in another document",
+         tree("clean", good, '<a id="c17-1"></a>[a](../C-SEMANTICS.md#c17-2) [b](/docs/C-SEMANTICS.md#c17-1)\n'), 0, ""),
         ("external URLs and non-Markdown targets are not checked",
          tree("urls", good, "[a](https://example.org/docs/C-SEMANTICS.md#c17-9) [b](page.html#c17-9)\n"), 0, ""),
         ("data-id is not an anchor", tree("dataid", good + '<span data-id="c17-1"></span>\n'), 0, ""),
@@ -256,14 +257,12 @@ def selftest_cases(repo, tmp):
     # and every other file the real tree's links resolve to, at the same
     # relative paths), with one numeric anchor of docs/C-SEMANTICS.md
     # planted again at its end.
+    # Built from the scanner's own file list, so that both walks cover the
+    # same documents (a directory symlink under docs/ is not followed).
     real = os.path.join(tmp, "realdup")
-    shutil.copytree(os.path.join(repo, "docs"), os.path.join(real, "docs"))
-    for name in sorted(os.listdir(repo)):
-        if name.endswith(".md") and os.path.isfile(os.path.join(repo, name)):
-            shutil.copy2(os.path.join(repo, name), os.path.join(real, name))
     targets = set()
     check(repo, targets)
-    for t in sorted(targets):
+    for t in sorted(set(md_files(repo)) | targets):
         dst = os.path.join(real, os.path.relpath(t, repo))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(t, dst)
