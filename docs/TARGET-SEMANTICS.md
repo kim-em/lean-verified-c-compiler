@@ -427,8 +427,9 @@ Steps:
   `Operation.memOperands` lists each of Kraken's operations' memory
   operands, read off Kraken's `Operation.interp`; an operation that also
   accesses memory away from its operands, other than the recognised
-  implicit stack accesses of `push`, `pop` and `call`, is never a stack
-  access this way:
+  implicit stack accesses of `push`, `pop`, `call` and `ret` (a bit
+  test's register-index displacement is part of its explicit operand's
+  access), is never a stack access this way:
   `movs` and `stos` (through `rsi` and `rdi`), and `leave` (which reads
   at `rbp`). The bit tests `bt`, `bts`, `btr` and `btc` with a register
   bit index access their operand displaced by the word offset. `lea` and

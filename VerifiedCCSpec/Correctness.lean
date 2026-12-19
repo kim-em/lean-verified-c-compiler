@@ -61,8 +61,8 @@ the boundary's addresses and a guard of at least a page; for the
 interface's sized objects, `F.objs`, the sizes of their foreign
 definitions, `Open.objsFit`, a size comparison only (the matching
 symbol's existence is `declsFit`'s); the placement of the foreign
-definitions of the interface's entries, `F.objs`, `F.objAligns` and the
-external functions, `Open.declsFit`; and the extents of the volatile
+definitions of `F.objs` and of the external functions, and the
+addresses and alignments of `F.objAligns`, `Open.declsFit`; and the extents of the volatile
 objects, `F.vols`, `Open.volsFit`; each as its definition states); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
@@ -295,7 +295,8 @@ those unchanged bytes as an object pointer rebuilds a pointer by
 `C.Mem.IntToPtr`'s candidate rule (`C.Mem.Cand`), in the load's pointer
 decode (`C.Mem.Decode`). When no block satisfies `C.Mem.Cand` at the
 load (as can happen for `x` the component's private static object), the
-pointer has empty provenance, and reading or writing through it in our
+pointer has empty provenance, and an otherwise supported load or store
+through it in our
 units is undefined in the source, and outside the slice-1 guarantee
 (docs/TRUST.md; docs/C-SEMANTICS.md, *Restrictions*, 7). When the
 pointed-to object is instead an external one that only the foreign

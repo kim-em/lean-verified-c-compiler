@@ -906,7 +906,10 @@ without an announcement can itself violate a contract that requires the
 announcement, and is then `envBad` at the return when it has an
 admissible shape and its entire operation list is permitted
 (`ForeignStaticTests.unannounced_envBad`, with no operations; a return
-whose operations have no outcome has no source step), and a return can be
+with a read reporting the wrong value of a determinate shared byte
+before any violation has no source step, while one whose operations
+fail only to place a pointer fragment is undefined, `Step.envPlaceUB`,
+`Mem.EnvPlaceFail`), and a return can be
 `envBad` for other reasons (its operations' verdict, `EnvBadOps`, or a
 held range it breaches, `RetBreach`). A return that takes `C.Step.extRet`
 decodes the returned pointer in the memory after its operations, by the

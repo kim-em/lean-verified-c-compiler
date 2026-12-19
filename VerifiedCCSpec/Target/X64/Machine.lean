@@ -615,8 +615,9 @@ accesses is based on `rsp` (`OnStack`; `StackInstrAt` checks the
 addresses, displaced by `Operation.wordOffset`). So, whatever the
 operation (`mov`, `movzx`, `add`, `cmp`, `xchg`, `call [m]`, `jmp [m]`,
 `bt`/`bts`/`btr`/`btc [m], r`, ...), a refused access is a stack access
-through `StackInstrAt` exactly when every explicit memory operand
-addresses its stack slot; `movs` and `stos`, which access memory away
+through `StackInstrAt` exactly when the operation is a `StackOp` and
+every explicit memory operand addresses its stack slot (`leave`, whose
+memory accesses `Operation.memOperands` does not list, never is); `movs` and `stos`, which access memory away
 from their operands, never are this way. An implicit stack access can
 qualify on its own (`ImplicitStackFault`: the push of `call [rax]`, its
 explicit operand off the stack). -/

@@ -13816,8 +13816,9 @@ profile refusal):
     integer bytes in `Main.ImageStart`; a unit's load of it rebuilds a
     pointer from the stored address, with its provenance from the
     candidates, `Mem.IntToPtr`, so a null test of the
-    loaded `p` can succeed while a later use that needs the lost
-    provenance, as `*p`, is undefined in the source), and restriction
+    loaded `p` can succeed while a later supported access that needs the
+    lost provenance, as `*p` for an `int *p`, is undefined in the source),
+    and restriction
     15's pointer to a private object named only in a template;
   - limits of the boundary's representation, with no violating event,
     for a return that proceeds by `C.Step.extRet`: restriction 8's

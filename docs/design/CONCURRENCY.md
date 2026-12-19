@@ -3948,7 +3948,9 @@ Steps:
   writes (a forward two-iteration `rep movsb` from `a` to `a + 1` reads
   at `a + 1` the byte its first iteration wrote), a write's those it
   left, and a byte the lifting cannot determine, on a fault path say,
-  stays undetermined. So a load forwarded from the buffer is still a
+  stays undetermined, which makes the whole access's payload `none`, its
+  address and width kept (a forward `rep movsw` from `a - 2` to `a + 1`
+  whose third write faults). So a load forwarded from the buffer is still a
   read access, with the buffered bytes, and a volatile load so forwarded
   makes its event.
   Then:
