@@ -612,8 +612,8 @@ theorem pq_entry {log tr c} (h : Star SPQ (.wait [] pqMem, log) (.callIn 64 [] p
 def pqSpec : CallSpec where
   pre _ := True
   post _ r _ tr := r = some seven ∧ ∃ sn sn', tr = T4 sn ++ [.retOut (some seven) sn']
-  ends e tr := e.log = pqLog ∧ e.ops = pqOps ∧ e.mem = pqMem.envView ∧ tr = [aEv, .exit 0 []]
-  trap e tr := e.log = pqLog ∧ e.ops = pqOps ∧ e.mem = pqMem.envView ∧
+  ends e tr := e.log = pqLog ∧ e.ops = pqOps ∧ e.mem = pqMem.sharedView ∧ tr = [aEv, .exit 0 []]
+  trap e tr := e.log = pqLog ∧ e.ops = pqOps ∧ e.mem = pqMem.sharedView ∧
     (tr = [aEv] ∨ ∃ sn, tr = [aEv, cEv, .retOut (some eight) sn])
 
 theorem getLast_concat {α} {t l : List α} {x : α} (h : t ++ [x] = l) : t = l.dropLast ∧ l.getLast? = some x := by
@@ -625,7 +625,7 @@ inside it, and every later return comes after
 `p`'s, which closes the invocation. -/
 theorem pq_ret : ∀ t r sn c stk' m', Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' →
-      pqSpec.post ⟨pqLog, [], pqOps, pqMem.envView⟩ r m'.envView (t ++ [.retOut r sn]) := by
+      pqSpec.post ⟨pqLog, [], pqOps, pqMem.sharedView⟩ r m'.sharedView (t ++ [.retOut r sn]) := by
   intro t r sn c stk' m' h hd hc
   obtain ⟨c₁, h1, hp | hdead⟩ := pq_entry h
   · rcases pq_star h1 hp with ⟨r', hq⟩ | hdead | ⟨sn₁, sn₂, rest, -, hrest, -, -⟩
@@ -908,14 +908,14 @@ theorem pq_noStuck : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pq
     exact ended_not_stuck (endOK_ended he) hst
 
 theorem pq_halt : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t) c → InCall t → c.1 = .halted →
-    pqSpec.ends ⟨pqLog, [], pqOps, pqMem.envView⟩ t := by
+    pqSpec.ends ⟨pqLog, [], pqOps, pqMem.sharedView⟩ t := by
   intro t c h hin hc
   have := pq_ends h hin (.inl hc)
   rw [hc] at this
   exact ⟨rfl, rfl, rfl, this⟩
 
 theorem pq_trap : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t) c → InCall t → c.1 = .trapped →
-    pqSpec.trap ⟨pqLog, [], pqOps, pqMem.envView⟩ t := by
+    pqSpec.trap ⟨pqLog, [], pqOps, pqMem.sharedView⟩ t := by
   intro t c h hin hc
   have := pq_ends h hin (.inr hc)
   rw [hc] at this

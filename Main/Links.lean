@@ -1515,8 +1515,8 @@ theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object
     {foreign : List Link.Component} {envRet : _root_.Label} (hP : Placed objs bases foreign)
     (hF : ForeignFor units foreign envRet prof) : ∃ L, Link.link (placedComps objs bases ++ foreign) envRet prof = .ok L ∧
       ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units := by
-  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
-    (g := Obj.toObject) hc
+  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
+    (g := Obj.toObject) (mapM_compileObj units ▸ hc)
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
   obtain ⟨hbl, hbs, hhi, hap⟩ := hP
   have hS : Setting units lcs objsO bases :=
@@ -1531,8 +1531,8 @@ theorem defs_of_compile {units : List (Opts × Ast.Program)} {objs : List Object
     (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) :
     ∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
       (d.func = true ↔ n ∈ definedFuns units) := by
-  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
-    (g := Obj.toObject) hc
+  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
+    (g := Obj.toObject) (mapM_compileObj units ▸ hc)
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
   let bases := objsO.map fun o : Obj => o.sections.map fun _ => (0 : Nat)
   have hS : Setting units lcs objsO bases :=
@@ -1559,8 +1559,8 @@ theorem defs_only_of_compile {units : List (Opts × Ast.Program)} {objs : List O
     (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
     (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) :
     ∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units := by
-  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
-    (g := Obj.toObject) hc
+  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
+    (g := Obj.toObject) (mapM_compileObj units ▸ hc)
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
   let bases := objsO.map fun o : Obj => o.sections.map fun _ => (0 : Nat)
   have hS : Setting units lcs objsO bases :=
