@@ -1496,7 +1496,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       inputs of `srcOf` and source startup is part of the shared-object
       work, where interposition first matters (*Lean-toolchain
       interop*); the driver's checked `-shared` link (#667) has landed
-      without it, and this exit's statements are about executables.
+      without it, so the argument above covers executables only.
       Startup needs nothing new here: the source `C.StartupOK` statement
       is already in `VerifiedCCSpec`, and consumers at the `clang` level
       prove it for their units. Exit: `C.CallInTotal`,
