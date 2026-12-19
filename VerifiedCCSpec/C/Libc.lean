@@ -26,8 +26,9 @@ namespace VerifiedCC.C.Libc
 
 /-- No operation of `ops` is a read (`EnvOp.read`): of the units' memory,
 or of the environment's own allocations, which a read lists too. The
-top-level caller's responses make none (`hostedTop`), so they never
-depend on where a block is placed (no `EnvPlaceFail`). -/
+top-level caller's responses make none (`hostedTop`), so none has a
+read's placement failure (`EnvPlaceFail`; an allocation over a placed
+block is still a violation, `EnvBadOps.allocBad`). -/
 def NoReads (ops : List EnvOp) : Prop := ∀ op ∈ ops, ∀ a v, op ≠ .read a v
 
 /-- `EOF` (C17 7.21.1p3: a negative `int`), `-1` with glibc. -/
@@ -58,10 +59,12 @@ to a later call, to a flush, or to `exit` (7.21.3p3, 7.22.4.4p4). So a
 buffered C library, glibc's with `stdout` a pipe or a file, keeps this
 contract with the byte listed at the call that wrote it to the stream,
 not at the `write` system call that later transmits it, and what the
-trace's outputs on descriptor 1 record is the stream's contents, in
-order. That the environment's listed operations are its real ones is
-assumed (docs/TRUST.md, the environment's operations); for `stdout`,
-this is how they are read.
+output operations of `putchar`'s responses record is the stream's
+contents, in order. That the environment's listed operations are its
+real ones is assumed (docs/TRUST.md, the environment's operations); this
+reading is of `putchar`'s responses only. An output to descriptor 1 in
+another response (the startup's, or `exit`'s) is the environment's own
+write, and says nothing of the stream.
 
 *Premises on `stdout`.* The precondition is `True`: every `int`
 argument is valid, with `stdout` open and of byte or no orientation, as
@@ -99,8 +102,12 @@ environment's violation, `EnvViolation`). It is the startup of
 parameters is `int main(void)` (a sample theorem shows this of its
 program: `TrackerTheorems.Fib.callIn_main`); `int main(int, char **)`,
 called with arguments, is not covered. The operations of the two
-responses are otherwise unconstrained (but for `NoReads`): what startup
-and `exit` write to files is not said. -/
+responses are otherwise unconstrained, but for `NoReads`, which is a
+premise on the environment: startup and `exit` list no read at all, not
+even of the C library's own storage (an `atexit` handler of the library
+reading its own state, C17 7.22.4.2p2, 7.22.4.4p2, is outside the
+contract, so the guarantee ends there). What startup and `exit` write to
+files is not said. -/
 def hostedTop (log : List Event) : Event → Prop
   | .callIn _ args ops => log = [] ∧ args = [] ∧ NoReads ops
   | .exit s ops => (∃ pre sn, log = pre ++ [.retOut (some (.mk 32 s)) sn]) ∧ NoReads ops
