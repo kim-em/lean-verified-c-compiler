@@ -452,10 +452,14 @@ would fit:
   6.5.2.2 and 7.16.1.1 define, is outside the domain (no rule,
   `C.VaCallOut`); calls to foreign functions (`CallStep.external`) do
   not ask it; and `C.fltFmt` gives AArch64's binary128 `long double`
-  no format, so `C.scalarSize` none, and a unit that uses a `long
-  double` object (only its address, say, which C17 6.5.3.2 allows)
-  fails the link premise (`C.Linked.WF.objTypes`), as x86-64 Linux's x87
-  one does. A statement instantiated at
+  no format, so `C.scalarSize` none, and a unit that defines a `long
+  double` global object, or declares and uses one (only its address,
+  say, which C17 6.5.3.2 allows), fails the link premise
+  (`C.Linked.WF.objTypes` and `defTypes`, which ask it of the linked
+  global objects only, a block-scope `static` included, which the
+  frontend makes a global), as x86-64 Linux's x87 one does; a `long
+  double` automatic local is outside the compiler's intake instead
+  (`Slice`, which refuses the type). A statement instantiated at
   `Target.aarch64_linux` is not a claim of AArch64 conformance of the
   source semantics;
 - the acceptance predicates: `Slice` (sizes from
@@ -2773,9 +2777,15 @@ executables*) passes the linked-image check when the reader
     rules give that address; PR 21's tenth review), and a `PT_PHDR`
     (from which glibc computes the load bias, 0 for `ET_EXEC`) to be that
     table at that address (PR 21's seventh review);
-  - gives `__dso_handle`, whose symbol records size 0, an extent: see
+  - (the checker's ELF reader, not glibc's loader, `Elf.File.rawSymbols`)
+    gives `__dso_handle`, whose symbol records size 0, an extent of 8
+    where it is a defined global or weak `.symtab` symbol whose 8 bytes
+    lie in an allocated section that is not thread-local: see
     `Elf.File.dsoHandleSize` (trusted, as the symbol table's other
-    extents are; #169's nineteenth review);
+    extents are; #169's nineteenth review). A shared object's local
+    `__dso_handle` of size 0 gets none: the reader keeps a local symbol
+    only of nonzero size (`Elf.File.localCandidate`), so it has no
+    model extent;
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
