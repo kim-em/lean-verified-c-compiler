@@ -4,7 +4,8 @@
    scan of such an initialiser (Driver/BoolInit.lean) admits an
    enumeration constant, a typedef name of an integer type other than
    _Bool or an enumerated type (in a cast), a tag and an offsetof member designator, and
-   forms no pointer value (a token rule: Driver/BoolInit.lean); the intake
+   forms no pointer value outside an unevaluated operand but the string
+   operand of a comma operator (a token rule: Driver/BoolInit.lean); the intake
    sees the folded constants. */
 typedef unsigned short u16;
 typedef long long i64;

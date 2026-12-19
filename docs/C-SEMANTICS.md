@@ -256,8 +256,13 @@ this implementation, not of C:
   checked.
 * `Frontend.Bounds` (`VerifiedCCSpec/Frontend/Bounds.lean`): no function
   the unit defines, or declares and uses, and no call's function type,
-  has more than six parameters (all in registers, until the ABI slice;
-  a direct call of a variadic function, which may pass more than its
+  has more than 22 parameters (`Bounds.maxParams`, `Slice.maxCallArgs`:
+  six in registers and the rest in eightbytes on the stack, psABI
+  §3.2.3; a limit of the verified subset, below C17 5.2.4.1p1's minima
+  for its one program, 127 parameters in one function definition and
+  127 arguments in one call; a foreign function with
+  more than six fixed parameters is still refused by the link's arity
+  check, docs/design/ABI-MATCH.md; a direct call of a variadic function, which may pass more than its
   type's parameters, is bounded to 22 arguments in all, six in registers
   and 16 on the stack, by the slice check, `Slice.checkVaArgs`, and
   `Typed.callArity`), and no object the unit defines, or
@@ -1325,7 +1330,7 @@ such as an enumeration constant or a case label. lean-c-frontend folds
 them the same way, and the intake sees only the folded constant
 (`tests/intake/accept/builtin-const.c`). In the static initialiser of an
 integer object one is still refused, before the intake, by lean-cc's scan
-of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool` or an enumerated type, tags and `offsetof` members (milestone 12's RC-1), outside a `sizeof` or alignof operand, which it skips (a `_Generic` controlling expression is scanned). Operands that are
+of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool` or an enumerated type, tags and `offsetof` members (milestone 12's RC-1), outside a `sizeof` or alignof operand, which it skips (a `_Generic` controlling expression is scanned); in a unit with a scope hazard (`BoolInit.scopeHazard`: a tag defined inside parentheses or brackets, a tag keyword inside a `_Generic` or `__builtin_constant_p`, issue #837, a tag defined after an attribute or `_Alignas` argument naming an identifier, or an enumeration whose constants have its type) it admits no identifier at all, in those operands too. Operands that are
 not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 `sizeof(int)`, since `sizeof` does not evaluate its operand (C17
 6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
@@ -12062,6 +12067,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
 | [Pointers through bytes](#c17-144) (a read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: a non-volatile character read gives `undef` here (`Mem.Load`), where C17 gives an unspecified byte; a wider scalar read of such a copy that decodes through `Decode.indet`, such as an `unsigned`, gives `mixed` here, where C17 gives an unspecified value; a use that needs either is undefined here; a volatile read, a plain lvalue conversion, goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)` |
+| [Foreign startup pointers](#c17-154) (a use that needs a live pointer, such as an equality comparison, a test against null or for truth, a conversion to an integer or passing or returning it, or a read of a copied byte that still holds a fragment of it, of a foreign startup pointer to or just past a foreign private object, once the block that a unit's load rebuilt it into, as normalised at the use, has died) | 6.2.4p2, 6.5.9p6, 6.2.6.1p4 | blocking: [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818) (`SemTestsRebuiltNull.rebuilt_null_after_death_stuck`); intake cannot see it (the pointer is in foreign bytes); outside the theorems by TRUST's premises for foreign startup pointers |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 | [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
 
@@ -12187,13 +12193,103 @@ justified*):
    the loaded image (`Main.ImageStart`, `Main.ImageMem`): no block but
    the static objects' (the symbols' and the string literals',
    `Linked.statics`), and every byte of a foreign object the loaded byte as
-   an integer. So with a foreign `static int x = 7; int *p = &x;`, a
-   `*p` in our units is undefined in the source the theorems compare
-   with (the integer has no provenance, and `x` has no block), and the
-   guarantee ends there: foreign pointers in foreign data are outside
-   the slice-1 guarantee (and a foreign thread-local's initial pointer to or just past a foreign private object, at startup and at each `spawn`, where reconstruction can lose or change the pointer's provenance, and a later use that needs it (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) can fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2; handing a unit a pointer into private thread-local storage is the separate `envBad` rule of TRUST). Preserving them needs the relocations and the
+   an integer. A unit's load of such a pointer (an object or `void *`
+   pointer) is an integer-to-pointer conversion of its bytes (`Mem.Decode.ptrInts`),
+   which takes provenance only from the candidate blocks live and
+   exposed at the load (`Mem.Cand`, `Mem.IntToPtr`: none gives empty
+   provenance, one gives that block's, two give restriction 3's
+   ambiguity), and a candidate can be a block other than the original
+   object: a neighbour (one past a lower object that ends at the
+   address, which supports no access there, or the start of an upper
+   object that begins there, which can where the access fits that
+   object's size and alignment, `Mem.Resolve`), an earlier announcement of
+   part of the storage, or the block of another name for it, such as an
+   alias. So the
+   guarantee covers a foreign startup pointer's uses only as far as the
+   rebuilt pointer supports them: with a foreign `static int x = 7; int
+   *p = &x;` and no block for `x` at the load, `*p` in a unit is
+   undefined in the source the theorems compare with unless a candidate
+   supports it, and a use that needs the original provenance (`p[-1]`
+   from one past `x`, a relational comparison, a contract's check) can
+   fail where C17 defines it (6.5.6p8 for `p[-1]`, 6.5.8p5 for the
+   comparison, and the function's own clause for a library contract); a test against null stays
+   defined while the block that the rebuilt pointer normalises to at
+   the test (`Mem.norm`), if it has one, is live (`Mem.PtrEq`;
+   `c17-154`). A foreign object that the linked units declare and
+   one of them uses has a live, exposed block from startup
+   (`C.Linked.syms`, `C.usedSyms`, `C.InitBlock.objEnv`), when intake
+   admits the declaration (a complete type), the loaded symbol's extent
+   covers the access and the image passes the loader's checks
+   (`--check-image` refuses some images, such as tests/link-image.sh's
+   GCC PIE whose unit reads the foreign `relro_tab`), so it is among the
+   candidates: with a foreign `int a[2] = {0, 7}; int *p = a + 1;` and
+   units declaring and using `extern int a[2]; extern int *p;`, `*p`
+   reads `a[1]`'s current value in the source, as in the image, where
+   the load of `p` still reads the startup address `a + 1` (the
+   environment can write either before the first load, `Step.callIn`),
+   while at an address shared
+   with a neighbour a use still depends on the ambiguity's resolution
+   and on any contract's check. A typed copy of a loaded pointer stores
+   the rebuilt pointer whole (`Mem.encode`, reloaded by
+   `Mem.Decode.ptrWhole`), and a `__builtin_memcpy` of that copy, an
+   abstract-byte copy, carries it on; a character load-and-store loop
+   writes integer bytes instead, as does any byte copy of the foreign
+   `p`'s own bytes, which a later load rebuilds afresh. Also outside the
+   guarantee are the uses of a foreign thread-local's initial pointer
+   to or just past a foreign private object, at startup and at each
+   `spawn`, that TRUST's premise for them excludes (CONCURRENCY.md
+   6.2); handing a unit a pointer into or just past private thread-local storage is
+   the separate `envBad` rule of the planned concurrency model (TRUST,
+   CONCURRENCY.md 2.3). Preserving the excluded pointers needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
-   have (its foreign pieces are opaque).
+   have (its foreign pieces are opaque). <a id="c17-154"></a>*Less
+   defined than C17 (6.2.4p2, 6.2.6.1p4): blocking*
+   [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818),
+   which gives a foreign startup pointer a block of its own: such a
+   pointer (an object pointer or a `void *`, in foreign data or in a
+   foreign thread-local's initialiser) to or just past a foreign
+   private object is integer bytes, and the object has no block at
+   startup, so a unit's load rebuilds the pointer from the candidates
+   live and exposed at the load (`Mem.IntToPtr`): none (empty
+   provenance), one block (a neighbour's, or the object's own where
+   restriction 8 lets an announcement before the load give it one), or
+   an ambiguity between a block that ends at the address and one that
+   begins there. `Mem.norm` resolves the value at each use: an
+   ambiguity's recorded choice; with no choice, the ambiguity itself
+   while both candidates live (a use can then pick either), the live
+   one when only one does, and the lower one, dead, when neither does;
+   a single block as it is. Once the block the value normalises to has
+   died, every use whose rule needs the pointer live (`Mem.LivePtr`)
+   has no normal step, and the source goes `wrong` by that operation's
+   undefinedness rule (`RedUB.placed` with `Step.exprUBSome` for an
+   expression, `Step.condUB` for a condition, `Step.volUB`,
+   `Step.atomicUB`, the call rules, `Step.retIndetUB` for a return),
+   where C17 defines the use of the original pointer, whose object still
+   lives, and the use is otherwise defined (a conversion's result
+   representable, say). For example: an equality comparison, a test against null included
+   (`Mem.PtrEq`; 6.5.9p6); a truth test (`if (q)`, `!q`, `(_Bool)q`, a
+   loop condition, `&&`, `||`, `?:`; `Mem.ptrTruth` through `truth`;
+   6.3.1.2p1, 6.8.4.1p2, 6.5.3.3p5); a conversion to an integer
+   (`Conv.ptrToInt`; 6.3.2.3p6); passing or returning it (`Passable`;
+   `ToAbi.ptr` at the boundary; 6.5.2.2p4, 6.8.6.4p3); a volatile load
+   or store of a pointer object holding it (`VolAbi.ptr`); and a
+   compare-exchange whose compared value it is (`AtomicSame.ptr`;
+   7.17.7.4p3). A byte copied from its representation that still holds
+   a fragment of the rebuilt pointer (an abstract-byte copy,
+   `__builtin_memcpy`) reads as indeterminate once that block has died
+   (`Mem.intByte`, as for `c17-143` and `c17-144`), where C17 keeps the
+   byte's value; a byte already read as an integer (a character load
+   while the block lived) keeps it. A
+   non-volatile copy of the whole pointer keeps it
+   (`Mem.Decode.ptrWhole`). Intake cannot see the case: it sees neither
+   the foreign initialiser nor the rebuilt provenance, and the unit's
+   operations are ordinary ones (a unit's load of a foreign data pointer
+   is admitted; a unit's `_Thread_local` declaration is refused today,
+   `slice.global`, until the concurrency profile admits it). TRUST's premises for foreign startup pointers exclude
+   such executions from the guarantee. Pinned by
+   `SemTestsRebuiltNull.rebuilt_null_after_death_stuck`,
+   `SemTestsRebuiltNull.saved_reload_dead` and
+   `SemTestsRebuiltNull.saved_ne_null_no_red`.
 8. **Foreign storage that an announcement cannot describe** (restricting
    the guarantee; PR 21's third review; see *External contracts*,
    *Foreign static storage exposed through a call*). A foreign function
@@ -12205,23 +12301,39 @@ justified*):
    (`Open.Ops.alloc`, `alloc_not_readOnly`), and the source's allocation
    is always writable (`.object true`); (b) foreign data inside the
    `.text` hull is in the loaded image's footprint, which the image's
-   area covers, so its allocation is a violation (`allocBad`); (c) the
+   area covers, so an allocation there is a bad operation (`allocBad`); (c) the
    announced bytes are integers (`EnvOp.write`), so a pointer stored in
    the announced object has its provenance only through the
-   integer-to-pointer rules (exposure, `Mem.IntToPtr`); (d) a foreign
-   object *with a symbol* that no unit declares (a GCC unit's global
-   `int count;`, or one only foreign code names) is in the loaded
-   image's footprint too (`Open.footprint` reserves every object
-   symbol's extent, PR 21's sixth review), so a foreign function
-   returning `&count` cannot announce it either: the allocation is a
-   violation (`EnvSpec.imageArea`), and without it the pointer has empty
-   provenance (PR 21's seventh review; the checked image runs normally,
-   the source is undefined at the dereference). A unit that declares the
-   object (`extern int count;`) makes it one of the environment's
-   objects with a block from startup (`Open.Iface.objs`,
-   `C.InitBlock.objEnv`), which avoids the restriction. With such
-   storage the pointer has empty provenance in the source and the
-   guarantee ends after the return that hands it out. TODO: a read-only
+   integer-to-pointer rules (exposure, `Mem.IntToPtr`); (d) storage in the loaded image's footprint
+   (`Open.footprint`: among others the modelled extent of every object
+   symbol the linked model keeps, a foreign `int count;` that no unit
+   declares included, PR 21's sixth review; the half-open extents are
+   `Open.objRanges`, so a symbol of modelled size 0 reserves no byte, and
+   which symbols are kept, with their sizes, comes from the ELF reader,
+   `ImageCheck.modelWith`, `Elf.File.rawSymbols`,
+   `Elf.File.dsoHandleSize`) cannot be announced where the
+   announcement's span meets it: under the theorems' premise that the
+   environment's area covers the footprint (`E.imageArea`, a premise of
+   `Main.RefinesAt`), an allocation there is a bad operation
+   (`EnvBadOps.allocBad`). A foreign function returning a pointer to
+   storage with no block of its own, such as `&count`, or a `get_end()`
+   returning one past a private array, hands out a pointer rebuilt from
+   the candidate blocks at the return (`C.OfAbi.ptr`, by restriction
+   7's rule): the original's provenance can be lost, so `*get_end()`
+   can read a neighbour and `get_end()[-1]` can fail though C17
+   defines it (6.5.6p8), while the storage's own block, where it is a
+   candidate, is recovered when it is the only one or a use selects it
+   from an ambiguity (`Mem.SameObj`) (a unit's declaration and use of the object,
+   `extern int count;`, or of another name for it, gives it a block from
+   startup, `Open.Iface.objs`, `C.InitBlock.objEnv`) (PR 21's seventh
+   review; for `&count` the checked image runs normally, and the source
+   is undefined at a dereference that no candidate supports). Where the
+   contract requires the announcement, a return without it can be a
+   violation. A permitted return that decodes continues (`C.Step.extRet`,
+   `announce_step`); among the other responses, `C.EnvViolation` gives
+   an `envBad` step (`C.Mem.EnvBadOps` is one of its premises) and
+   `C.Step.envPlaceUB` a `wrong` one under `C.Mem.EnvPlaceFail`'s
+   guards (`env_ret_place_ub`); the exact cases are those definitions'. TODO: a read-only
    allocation operation (`EnvOp.alloc` with a writability flag, a
    `.object false` block at the source, read-only bytes allowed at the
    target), and an announcement of existing foreign storage distinct
@@ -13278,18 +13390,18 @@ declaring neither name as an object, function, parameter or automatic
 object of a function definition or file-scope typedef name of another
 type, naming it in no `typedef` declaration at block scope or that may
 name `_Bool`, from the `typedef` keyword on, members and parameters
-included, and in no `_Generic(...)` or `__builtin_constant_p(...)`,
-whose rolled-back and reordered declarations the pinned frontend can
-bind a later use to wrongly, issue #837; and no constant of an
-enumeration whose constants have the enumerated type: `BoolInit.intNames`),
+included: `BoolInit.intNames`),
 a tag or a member designator of `__builtin_offsetof` (with no index:
 the frontend does not check an index against its bound; and no
 `sizeof`, alignof, `_Generic` or nested `__builtin_offsetof` in its type
 name, where the operand exception below does not apply), and nothing
-that forms a pointer (a pointer declarator, a `*` followed by `)`, `*`,
-`[`, `,`, a qualifier or an attribute; a string literal but as a whole
-element or as an operand of a comma operator; a compound literal or a
-brace after `(`; `nullptr`; `->`; unary `&&`, a label's address; the
+that forms a pointer value (an abstract pointer declarator, a `*`
+followed by `)`, `*`, `[`, `,`, a qualifier or an attribute, where a
+named one, `int *A` in a prototype, declares a type and forms no value;
+a string literal but as a whole element or as an operand of a comma
+operator, the one pointer value admitted, in an arm the fold does not
+evaluate; a compound literal or a brace after `(` or `)`; `nullptr`;
+`->`; unary `&&`, a label's address, also after a cast's `)`; the
 pragmas the parser lifts out taken out first), outside the operand of
 `sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
 evaluated (C17 6.5.3.4p2, a variable length array's `sizeof` aside,
@@ -13301,7 +13413,23 @@ pointer rules are there because the pinned frontend also folds a
 pointer's arithmetic in `(int)((char *)0 + I)` and `(int)(void *)(I +
 1)` without its 6.5.6p8 or overflow check and drops a reference to an
 undefined name in `0 && &missing` (6.9p5; milestone 12's RC-1, Codex
-round 1 on PR #795, issue #807). These refuse defined initialisers too:
+round 1 on PR #795, issue #807). Before all of this, in a unit with a
+scope hazard (`BoolInit.scopeHazard`) no identifier and no
+`__builtin_offsetof` is admitted anywhere in the initialiser, the
+operands of `sizeof` and alignof included: a tag defined inside
+parentheses or brackets, a `struct`, `union` or `enum` keyword inside a
+`_Generic(...)` or `__builtin_constant_p(...)`, a tag defined after an
+attribute or `_Alignas` argument naming an identifier, or an
+enumeration whose constants have the enumerated type (GNU). The pinned
+frontend rolls back, reorders or binds out of source order the
+declarations of these constructs (issue #837; array bounds right to
+left, an initialiser's length before its own declarations, a GNU
+compound literal's `__typeof__` type name, an attribute's argument after
+the tag it precedes), or types such constants as the enumerated type
+where GCC gives `int`, so a later identifier, tag or member can take a
+value or layout other than C17's (6.2.1p4 and p7; Codex rounds 4 and 5
+on PR #795). The same defects reach automatic code, which this check
+does not cover. These refuse defined initialisers too:
 `_Bool f = a;`, `_Bool b = (_Bool)1;`, `_Bool c = E;` with an
 enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
 *)0` and `(unsigned char)(void *)1`;
@@ -13309,7 +13437,8 @@ and a structure or union's none of these `_Bool` and `typeof`
 keywords (any spelling above) and no typedef name declared with one,
 and each of its members of integer type, the element of the
 initialiser holding the position the typed initialiser gives it, the
-integer object's allowlist (`compInitBad`, milestone 12's RC-1b, issue
+integer object's allowlist, the strict one in a unit with a scope
+hazard, above (`compInitBad`, milestone 12's RC-1b, issue
 #807: its pointer members, `&g`, are not scanned, as a pointer
 object's initialiser is not; a member whose position falls in no
 element is refused). <a id="c17-156"></a>*More defined than C17 (6.9p5, 6.3.2.3p7, 7.19p3, 6.5p5): forbids* discarding the execution of an elaborated unit, or replacing an observable folded value, on the basis of what lean-c-frontend's static-initialiser fold (`Elab/StaticInit.lean`) has erased, each undefined in C17 and folded to the value the remaining operations give, so that no defined program's value changes (issue #807; kim-em/lean-c-frontend#334, #335, #336): a reference to an external name with no definition in an operand the fold does not evaluate, though 6.9p5 counts it as a use (`0 && &missing`, `1 ? 7 : !&missing`, `_Generic(&missing, int *: 7)`, an overridden initialiser; `evalArith`'s `.logAnd`, `.logOr` and `.cond` cases, `ptrConstP`'s `.cond`, the selected association of a `.generic`); a conversion to a pointer type the value is not aligned for (`(int)(unsigned *)(int *)17`; `ptrConstP`'s `.pointerToPointer` case); an `offsetof` subscript past its array (`offsetof(struct S, a[3])` with `int a[2]`; `Elab/Body.lean`'s `offsetof`), until the frontend pin includes lean-c-frontend#341, which rejects it (`expr.offsetof-bounds`); and an overflow in a pointer's integer operand, its index or a pointer-valued condition, which `ptrConstP` evaluates without reporting it (`(int)(void *)(I + 1)` with `I` `INT_MAX`; c17-86 covers the overflows `const.overflow` reports). `lean-cc`'s source path refuses these forms in the static initialisers of integer objects and of structures' and unions' integer members (`Driver.BoolInit`, a restriction); a pointer object's or pointer member's (`int *p = 0 ? &missing : 0;`, folded to the null pointer) is not scanned, and this paragraph alone covers it. (TODO: the frontend keeps the converted operand, as it

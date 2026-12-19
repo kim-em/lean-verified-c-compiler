@@ -542,7 +542,7 @@ integer object it is refused by lean-cc's token scan of the initialiser
 typedef names of integer types other than `_Bool` or an enumerated
 type, tags and `offsetof` members, outside the operand of `sizeof` or an
 alignof, which it skips; a `_Generic` controlling expression is not
-skipped), before the intake. An operand that is not
+skipped; in a unit with a scope hazard (a tag defined inside parentheses, issue #837's constructs, an attribute argument before a tag body, or a GNU enumeration whose constants have its type: `BoolInit.scopeHazard`) no identifier at all, in those operands too), before the intake. An operand that is not
 evaluated (of `sizeof`, or a `_Generic` controlling expression) is
 accepted (`sizeof(__builtin_clz(0))`, tests/intake/accept/builtins.c),
 unless it contains a `%`: the driver refuses a `%` or `%=` whose node
@@ -1221,9 +1221,11 @@ before the call); the emitted code sets `%al` to 0 before every call
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
   emission proof needs (`Bounds` bounds only fixed parameters: of the
-  definitions, the used declarations and the calls' function types, so
-  a call through a seven-parameter variadic prototype also gets
-  `bounds.params`).
+  definitions, the used declarations and the calls' function types, at
+  22, so a call through a 23-parameter variadic prototype also gets
+  `bounds.params`; one through a seven-parameter prototype is in the
+  intake, its foreign callee refused by the link's arity gate,
+  `LinkError.arity`, six fixed parameters, until abi-match PR C3).
 * A variadic definition is refused (`slice.function`, "has a variadic
   definition"), a distinct message from the calls' refusals (issue
   #335).
