@@ -2094,7 +2094,7 @@ unit fits that width. The frontend gives every literal a fresh `.str.N`,
 which no C identifier spells, with its code units in range, so this
 refuses no unit it elaborates whose names are C identifiers; a
 declaration given the assembler name `.str.N` (GNU `__asm__`, as in
-`extern int x __asm__(".str.0");`) is refused here when a literal has
+`int x __asm__(".str.0");`) is refused here when a literal has
 that name. -/
 def strOk (p : Program) (i : Nat) (d : StringData) : Bool :=
   let w := (Target.x86_64_linux.intLayout d.elem).size
