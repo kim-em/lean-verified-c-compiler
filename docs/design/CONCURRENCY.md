@@ -4833,7 +4833,9 @@ statements are stated the same way, over thread-tagged events:
   event in the block is rejected), with `skip` extended only to the
   accesses that the image's checked table of inline atomic instructions
   names for the instruction at `pc`: those of its memory operand, at the
-  address the instruction computes and the width the table records, of
+  address the TSO step reports in `accs` (the matcher has no registers
+  to compute it from; the simulation relates it to the source access)
+  and the width the table records, of
   the kinds the checked machine instruction makes (the
   write of a `mov` store, the read of a `mov` load, and both the read and
   the write of a memory `xchg`, including one that implements a

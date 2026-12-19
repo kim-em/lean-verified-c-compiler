@@ -57,13 +57,13 @@ components `foreign` (GCC output, the C library, the startup files) into
 surviving resolution are distinct, `duplicateLabel`: it sees only labels,
 not unit tags); the source units link (`C.Linked.WF`);
 and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
-the boundary's addresses and a guard of at least a page; the sizes of
-the foreign definitions of the objects our units declare and use,
-`Open.objsFit`, a size comparison only (the matching symbol's existence
-is `declsFit`'s); the placement of the foreign
-definitions of the units' declarations, `Open.declsFit`; and the extents
-of the volatile objects, `Open.volsFit`; each as its definition
-states); and the environment `E` keeps its
+the boundary's addresses and a guard of at least a page; for the
+interface's sized objects, `F.objs`, the sizes of their foreign
+definitions, `Open.objsFit`, a size comparison only (the matching
+symbol's existence is `declsFit`'s); the placement of the foreign
+definitions of the interface's entries, `F.objs`, `F.objAligns` and the
+external functions, `Open.declsFit`; and the extents of the volatile
+objects, `F.vols`, `Open.volsFit`; each as its definition states); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
 our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open

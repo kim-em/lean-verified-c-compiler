@@ -903,8 +903,10 @@ permitted, the allocation meets the image's area, so it is a bad
 operation (`C.Mem.EnvBadOps.allocBad`, the source contract's `imageArea`
 check), and the guarantee ends at that return (`envBad`). A response
 without an announcement can itself violate a contract that requires the
-announcement, and is then `envBad` at the return
-(`ForeignStaticTests.unannounced_envBad`), and a return can be
+announcement, and is then `envBad` at the return when it has an
+admissible shape and its entire operation list is permitted
+(`ForeignStaticTests.unannounced_envBad`, with no operations; a return
+whose operations have no outcome has no source step), and a return can be
 `envBad` for other reasons (its operations' verdict, `EnvBadOps`, or a
 held range it breaches, `RetBreach`). A return that takes `C.Step.extRet`
 decodes the returned pointer in the memory after its operations, by the

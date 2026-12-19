@@ -5744,15 +5744,15 @@ the intake and the semantics. Strict C17 rejects it at file scope
   instance's values are seen until each write. The frontend's steps are
   in initialiser-list order (lean-c-frontend 63fa194,
   kim-em/lean-c-frontend#166), and the writes follow them (*Known
-  imprecisions*). A GNU range designator whose value the frontend's
-  conservative classifier finds free of side effects (a statement
-  expression, `({ 7; })`, is not, and over more than one element gets a
-  temporary) replicates each of its retained expression terms, with no
-  temporary, into the stores for the elements (for a scalar value, one
-  store per element not overridden, as in the unoverridden
-  `frontend_lit_range_shared`; a braced value `{i, j}` for a two-member
-  structure gives a store of `i` and one of `j` per element). The model
-  evaluates each such term once and holds its value for all of its stores (`litHold`; `lit_range_once`), its sharing
+  imprecisions*). The model evaluates a pending store's expression term
+  once and holds its value for every pending store with an equal term,
+  source positions included (`litHold`; `lit_range_once`). That is how a
+  GNU range designator's replicated value is shared: which stores carry
+  equal terms is the frontend's elaboration (an expression its
+  conservative classifier deems effectful, in a range over more than one
+  element, gets a temporary instead, and a literal with a retained store
+  assigning one does not start; the unoverridden scalar case is
+  `frontend_lit_range_shared`). This is the model's sharing
   rule: a sibling initialiser with a side effect cannot
   fall between two reads (`(int[3]){[0 ... 1] = i, [2] = ++i}` has
   `p[0] == p[1]`). This is the model's rule, not a description of GCC's
@@ -5761,8 +5761,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   each element (GCC 11.5 at `-O0 -fPIE` computes `&x` four times for
   `(int *[4]){[0 ... 3] = &x}`). Two expressions written separately differ in their
   source positions (`Expr.loc`: its byte offset in the preprocessed
-  text tells apart two expansions of one macro), so only a range's
-  stores share a value. The shared expression is compared as a term
+  text tells apart two expansions of one macro), so in practice a
+  range's stores are the ones that share a value; terms the frontend
+  synthesizes at the default position (the remaining characters of two
+  overridden string members, C17 6.7.9p14 and p19) can also be equal,
+  and sharing them changes no value. The shared expression is compared as a term
   (the frontend's `BEq` on expressions is opaque to the logic). A GNU
   range designator with side effects (`[0 ... 1] = ++i`), whose first
   store assigns a temporary that the later ones read, could have a later
@@ -13796,12 +13799,12 @@ profile refusal):
     event: restriction 6 (an environment object on the stack), the
     accesses restriction 15 makes the environment's, an announced
     thread start or main-thread exit (restriction 16, on the source
-    side), and restriction 8's: in an event of an admissible shape,
-    after a permitted prefix of its operations, an announcement the
-    allocation's guards refuse (in `E.area log`, (b) and (d):
-    `EnvBadOps.allocBad`), or an unannounced return a contract that
-    requires the announcement rejects (`unannounced_envBad`), is
-    `envBad` at its event. An ordinary ABI response with a wrong shape
+    side), and restriction 8's, each in an event of an admissible
+    shape: an announcement the allocation's guards refuse (in
+    `E.area log`, (b) and (d): `EnvBadOps.allocBad`), after a permitted
+    prefix of its operations; and an unannounced return a contract that
+    requires the announcement rejects, when its entire operation list is
+    permitted (`unannounced_envBad`); each is `envBad` at its event. An ordinary ABI response with a wrong shape
     (a malformed `asmRet` can instead be an `AsmViolation`), or one
     whose earlier operation is impossible (a read reporting a shared
     byte's wrong value) after a permitted prefix, before any operation
@@ -15342,7 +15345,9 @@ refusal.
   [1] = 5};`, nothing is shared and `slice.range` does not apply; a
   statement expression in a range over more than one element gets a
   temporary even with no side effect: the first retained store assigns
-  it and any remaining ones read it, none when overrides leave none). A compound literal evaluates it once and holds the value
+  it and any remaining ones read it, none when overrides leave none, in
+  which case the AST still declares the `__range` local and
+  `Slice.checkLocal` still refuses it, `slice.range`). A compound literal evaluates it once and holds the value
   for each element (`Red.litHold`), the model's sharing rule (GCC's
   documentation promises only that, when the value is evaluated, its
   side effects are not repeated for each element, and an overridden one's
@@ -15755,7 +15760,8 @@ refusal.
   (`C.progress`, VerifiedCC/Proof/Progress/Main.lean: from `UnitsAt`,
   which asks the x86-64 target and `Frontend.TypedAt` and
   `Proof.Progress.Scoped` of each unit, and a startup memory up to recorded
-  placement facts, `InitMemUpTo`, no behaviour is stuck). `InSlice` alone
+  placement facts, `InitMemUpTo`, no behaviour of the open semantics,
+  `C.openLTS`, from the waiting state `(.wait [] m₀, [])` is stuck). `InSlice` alone
   is not enough (`ScopeTests.checkGap` passes it with a local whose
   binding is never allocated). `Main.progressUnits` takes the units'
   `Typed` and `Scoped`, and `Main.compile_no_stuck` discharges them from

@@ -426,7 +426,9 @@ Steps:
   on.
   `Operation.memOperands` lists each of Kraken's operations' memory
   operands, read off Kraken's `Operation.interp`; an operation that also
-  accesses memory away from its operands is never a stack access this way:
+  accesses memory away from its operands, other than the recognised
+  implicit stack accesses of `push`, `pop` and `call`, is never a stack
+  access this way:
   `movs` and `stos` (through `rsi` and `rdi`), and `leave` (which reads
   at `rbp`). The bit tests `bt`, `bts`, `btr` and `btc` with a register
   bit index access their operand displaced by the word offset. `lea` and
@@ -962,7 +964,9 @@ the linked symbol table keeps it with a nonzero size, and it is reserved
 against the environment's allocations by the statements' premise that
 `E.imageArea` covers the footprint (the target's `Open.Ops.alloc` has no
 footprint check, though its mapping and read-only checks still apply;
-the source makes such a response `envBad`).
+the source makes such a response `envBad` when it has an admissible shape
+and its operations before the allocation are permitted, as
+`Open.footprint`'s docstring states).
 
 **Labels** (`Abi.X64Event`). An instruction of ours that makes no data
 access is silent. One that makes data accesses is labelled `.mem xchg
