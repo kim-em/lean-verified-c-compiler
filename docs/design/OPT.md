@@ -556,7 +556,9 @@ the context with the plan as a hash set, `keepsPlan plan f f'` the check
 completeness, and `imports_of_keeps` the `imports` field of a pass that
 keeps the headers and commits only bodies that keep the plan. Both are
 linear in the unit's or the two functions' size, up to the hash sets'
-expected constant time: each enumerates the sites once.
+expected constant time: `planOf` enumerates the unit's sites once, and
+`keepsPlan` those of `f` once and, only when `f` holds a designated
+witness, those of `f'` once.
 
 **Back-end facts are separate.** `ShapeExtra` (checked by
 `checkLinearised`) is the x86-64 selection's own premise, so it is not in
@@ -866,7 +868,9 @@ operations are permitted (`Mem.EnvOps`) and its result converts in the
 resulting memory (`OfAbiRet`), so a relation that lets memory differ
 must match both. In `Cfg` a contract sees memory only as the
 top-level caller's, on an empty stack, at the shared view
-(`Cfg.ContractOK`, `Mem.sharedView`); with a call pending `Cfg` checks
+(`Cfg.ContractOK`, `Mem.sharedView`): of the memory after the event's
+operations for a call in (`.callIn`, on its step and on its violation),
+and of the waiting memory for a return, `exit` and `abort`; with a call pending `Cfg` checks
 no library contract. The library's clauses (`C.ExtPreOK`,
 `C.ContractOK`, at the shared view) are C-level observations, related to
 `Cfg` by the chain's other links; inline assembly's precondition
@@ -1144,8 +1148,9 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   (`Proof/Opt/BSim.lean`) is `Sem.BSim`'s shape with each escape a
   genuine failure of the source (`Opt.BadAfter`: an environment
   violation, or a step into undefined behaviour from an unmarked state),
-  silently before the target's step or after the source's matching step
-  and its event (an environment violation is entered by its event,
+  silently before the target's step or along a source execution with the
+  target step's trace, whose last event may come from the failing step
+  itself (an environment violation is entered by its event,
   `Cfg.Step.envBad`; `Cfg.Step.callInUB` also emits one, but from a
   waiting state, which `ModelOnly gs` always marks), with the target's undefined behaviour also matched exactly by
   the source's (no escape), and `Opt.BSim.refines` gives `Opt.Refines MO`,

@@ -132,6 +132,16 @@ theorem shl64_32_not : ¬ ExprUB X ρ (.shift .shl (i64 1) (i32 32)) := by
   | shiftL ha => cases ha
   | shiftR hb => cases hb
 
+theorem out_of_range_right_not (h : ρ ⟨_, tx⟩ = .int (2 ^ 40)) : ¬ ExprUB X ρ (.bin .add (i32 1) (.temp tx)) := by
+  intro hu
+  cases hu with
+  | bin _ hb _ hy =>
+    simp only [Expr.eval, h, Option.some.injEq, C.Val.int.injEq] at hb
+    subst hb
+    exact absurd hy (by decide)
+  | binL ha => cases ha
+  | binR hb => cases hb
+
 /-- Out-of-range operands in the other guarded positions are no
 witnesses either: a shift count, a shifted value, a negated value. -/
 theorem out_of_range_count_not (h : ρ ⟨_, tx⟩ = .int (-2 ^ 40)) : ¬ ExprUB X ρ (.shift .shl (i32 1) (.temp tx)) := by

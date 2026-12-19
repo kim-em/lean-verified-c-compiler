@@ -177,9 +177,10 @@ def set_figure(runs, num_plus, num_minus, den, prefix, col):
 
 
 def fmt3(x):
-    """`x` as a percentage, rounded exactly to three decimals."""
+    """`x` as a percentage, rounded exactly to three decimals, with the
+    sign of `x` itself (a small saving shows as -0.000)."""
     q = round(x * 100000)
-    return f"{'-' if q < 0 else '+'}{abs(q) // 1000}.{abs(q) % 1000:03d} %"
+    return f"{'-' if x < 0 else '+'}{abs(q) // 1000}.{abs(q) % 1000:03d} %"
 
 
 def pct(x, cap=None):

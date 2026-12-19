@@ -36,7 +36,8 @@ stack proportional to its depth), up to the
 hash sets' expected constant time: `planOf` enumerates every function's
 sites once, with the unit's definitions as a set, and keeps the first
 witness of each key with a set of the keys seen; `keepsPlan` enumerates
-the sites of `f` and of `f'` once each, looking the plan up as a set.
+the sites of `f` once, looking the plan up as a set, and those of `f'`
+once only when `f` holds a designated witness.
 -/
 
 namespace VerifiedCC.Compile.Opt

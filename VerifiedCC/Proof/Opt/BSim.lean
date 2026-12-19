@@ -13,8 +13,9 @@ docs/design/OPT.md, sections 2.1, 2.3 and 2.5.
   `S` (as `Sem.BSim`), where each escape through the source's failure
   is **genuine** (`Opt.BadAfter`): an environment contract violation, or
   a step into undefined behaviour from a state `MO` does not mark. The
-  escape may come before the target's step, silently, or after the
-  source's matching step and its event (an environment violation is
+  escape may come before the target's step, silently, or along a source
+  execution with the target step's trace, whose last event may come from
+  the failing step itself (an environment violation is
   entered by its event, `Cfg.Step.envBad`; generically a failing step can
   emit one too, though `Cfg.Step.callInUB`'s, from a waiting state, is
   always marked by `ModelOnly gs`, so never an escape there). A target's undefined behaviour may also be

@@ -210,6 +210,59 @@ def simReact : Opt.MxBSim tgtReact srcReact where
 
 example : Opt.Refines (fun _ => True) tgtReact () srcReact false := simReact.refines_all (i := 0) trivial _
 
+/-! ### Traps and stuck states
+
+A target that traps at once (`tgtTrap`), or is stuck at once
+(`tgtStuck`), against `srcU`, whose only outcome is a marked step into
+undefined behaviour: no `Opt.BSim` relates the starts. Each matches
+itself exactly, as an `Opt.MxBSim`. -/
+
+def tgtTrap : LTS _root_.Unit _root_.Unit :=
+  { step := fun _ _ _ => False, final := fun _ => False, ub := fun _ => False, trap := fun _ => True }
+def tgtStuck : LTS _root_.Unit _root_.Unit := { step := fun _ _ _ => False, final := fun _ => False, ub := fun _ => False }
+
+theorem srcU_not_stuck (s : Bool) : ¬ srcU.Stuck s := by
+  rintro ⟨-, hu, -, -, -, hs⟩
+  cases s with
+  | false => exact hs none true ⟨rfl, rfl, rfl⟩
+  | true => exact hu rfl
+
+theorem no_bsim_trap (sim : Opt.BSim (fun _ => True) tgtTrap srcU) {i : Nat} (h : sim.R i () false) : False := by
+  have hS : ∀ s, ¬ srcU.envBad s := fun _ h => h
+  rcases sim.trap h trivial with hb | ⟨_, _, ht⟩
+  · exact badAfter_marked hS hb
+  · exact ht
+
+theorem no_bsim_stuck (sim : Opt.BSim (fun _ => True) tgtStuck srcU) {i : Nat} (h : sim.R i () false) : False := by
+  have hS : ∀ s, ¬ srcU.envBad s := fun _ h => h
+  rcases sim.progress h id id id with hb | ⟨s', -, hst⟩ | hf | ht | ⟨_, _, hs⟩
+  · exact badAfter_marked hS hb
+  · exact srcU_not_stuck s' hst
+  · exact hf
+  · exact ht
+  · exact hs
+
+def simTrapId : Opt.MxBSim tgtTrap tgtTrap where
+  R _ _ _ := True
+  final _ h := h.elim
+  ub _ h := h.elim
+  envBad _ h := h.elim
+  trap _ ht := ⟨(), .refl _, ht⟩
+  progress _ _ _ _ := .inr (.inr (.inl trivial))
+  step _ h := h.elim
+
+def simStuckId : Opt.MxBSim tgtStuck tgtStuck where
+  R _ _ _ := True
+  final _ h := h.elim
+  ub _ h := h.elim
+  envBad _ h := h.elim
+  trap _ h := h.elim
+  progress _ _ _ _ := .inl ⟨(), .refl _, id, id, id, id, id, fun _ _ h => h⟩
+  step _ h := h.elim
+
+example : Opt.Refines (fun _ => True) tgtTrap () tgtTrap () := simTrapId.refines_all (i := 0) trivial _
+example : Opt.Refines (fun _ => True) tgtStuck () tgtStuck () := simStuckId.refines_all (i := 0) trivial _
+
 /-! ### A target resource fault
 
 `tgtF` emits the event, then faults (a stack probe's); `srcF` emits it,

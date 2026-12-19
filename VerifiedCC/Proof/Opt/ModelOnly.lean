@@ -52,7 +52,9 @@ since lowering (`Compile/Lower.lean`, `arithExpr`) builds it at the C
 computation type, its operands converted first. Lowering also
 synthesizes signed 64-bit operators of its own (the negated offset of
 `p - i`, the counters of a zero-initialisation). The negation's listed
-case needs a displacement of `2 ^ 63`, beyond every object's bound, so a
+case needs an element count of `2 ^ 63`, so a byte displacement of at
+least `2 ^ 63` (the stride is positive, and both pointers must be in one
+array, 6.5.6p7–8), beyond every object's bound, so a
 defined source execution never requires it (one that reaches it has
 already made its C pointer subtraction undefined, 6.5.6p8). A counter
 is incremented only while it is below its signed loop bound

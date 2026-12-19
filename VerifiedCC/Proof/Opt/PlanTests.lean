@@ -125,6 +125,26 @@ def g₅ : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs :
 #guard !keepsPlan (UnitCtx.ofUnit g₅).plan (mainF [callWith "f" "g"])
     (mainF [.op (.call none (.direct { name := "f" }) { params := [.ptr], ret := none } [⟨.ptr, .null⟩])])
 
+/-! ### Edge arguments
+
+The only `&ext` is an argument of a branch's untaken edge, or of a jump:
+designated there, and a candidate that drops it fails the check (the
+imports are syntactic, so an untaken edge counts). -/
+
+def one : Expr .cint := .const (BitVec.ofInt 32 1)
+def toExt : Edge := ⟨7, [⟨.ptr, .sym { name := "ext" }⟩]⟩
+
+def gBr (e : Edge) : Cfg.Unit :=
+  { target := "x86_64", globals := [], decls := [], funcs := [fnWith "main" [] (.branch one ⟨7, []⟩ e)] }
+
+#guard planOf (gBr toExt) == [⟨{ name := "ext" }, false, { name := "main" }, 0, 0⟩]
+#guard !keepsPlan (UnitCtx.ofUnit (gBr toExt)).plan (fnWith "main" [] (.branch one ⟨7, []⟩ toExt))
+    (fnWith "main" [] (.branch one ⟨7, []⟩ ⟨7, []⟩))
+#guard planOf { gBr toExt with funcs := [fnWith "main" [nop] (.jump toExt)] } ==
+    [⟨{ name := "ext" }, false, { name := "main" }, 0, 1⟩]
+#guard !keepsPlan (UnitCtx.ofUnit { gBr toExt with funcs := [fnWith "main" [nop] (.jump toExt)] }).plan
+    (fnWith "main" [nop] (.jump toExt)) (fnWith "main" [nop] (.jump ⟨7, []⟩))
+
 /-! ### Blocks
 
 `twoBlocks` has blocks 5 and 7, each with one instruction at position

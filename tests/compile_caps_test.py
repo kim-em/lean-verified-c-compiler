@@ -181,6 +181,19 @@ try:
     check("a figure that rounds to its cap is marked", rc == 1
           and "per pass at O1 tests: wall_ns +5.000 % (above the cap)" in out
           and "per pass at O1 gen: wall_ns +5.000 % over" in out, (rc, out))
+    # A saving that rounds to zero keeps its sign.
+    rc, out = case(big, big, big + 1, big + 1, p0=table("O0", rows(big, big)))
+    check("a small saving prints as -0.000", rc == 0 and "per pass at O1 tests: wall_ns -0.000 %" in out, (rc, out))
+    # One base run standing for O1 and O2 against two PR pipelines: each
+    # level paired with its own PR run.
+    bshared = table("O1", rows(1100, 1100))
+    pr1, pr2 = table("O1", rows(1100, 1100)), table("O2", rows(1170, 1170))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", pr1, "0", "--pr", "O2,O3,Os,Og", pr2, "0",
+                  "--base", "O1,O2", bshared, "0")
+    check("a shared base against two PR pipelines: per pass fails at O2 only", rc == 1
+          and "per pass at O1: the 5 % cap holds" in out and "per pass at O2: the 5 % cap fails" in out
+          and "all passes at O1: the 20 % cap holds" in out and "all passes at O2,O3,Os,Og: the 20 % cap holds" in out,
+          (rc, out))
     # A figure just below the cap is marked so, and holds.
     p0 = table("O0", rows(big, big))
     pr = table("O1", rows(big + 100000, big + 100000))
