@@ -228,8 +228,10 @@ jobs:
           path: .lake
           key: tracker-${{ steps.cache.outputs.cache-primary-key }}
 
-      # gcc 11, the pinned baseline (docs/BENCHMARKS.md), and the runner's
-      # clang; collect.py records both versions.
+      # gcc 11, the hosted collector's GCC reference for compile times (not
+      # the benchmark protocol's pinned baseline, GCC 14 on the pinned
+      # machine: docs/BENCHMARKS.md), and the runner's clang; collect.py
+      # records both versions.
       - name: Install gcc 11 and clang
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends gcc-11 clang
 

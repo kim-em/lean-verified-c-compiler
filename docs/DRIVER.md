@@ -490,7 +490,7 @@ asks of the backend:
 
 | Field | The backend must |
 |---|---|
-| `optLevel` | run no optional pass at `O0` |
+| `optLevel` | run no optional pass at `O0` (the verified backend: `Opts.optLevel`; at `O0` instruction selection uses no optional rule, `X64.rulesFor`) |
 | `debugLevel`, `dwarfVersion` | emit line information from level 1 (milestone 11 for variable locations; the verified backend emits CFI at every level) |
 | `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and, with the PIC level, it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf pie pic`: `pie` at a PIE level above 0, else `pic` at a PIC level above 0, else `nonPic`). For one elaborated unit and tag `nonPic` and `pie` give the same code, since neither has aliases. `-fpic` and `-fPIC` give level `some 0` here, and their PIC level in `pic` |
 | `pic` | compile under the `pic` code model at a PIC level above 0: 1 from `-fpic`, 2 from `-fPIC`, when one of them is the last of the eight code-model flags (`-fPIC -fpie` is PIE level 1, `-fPIE -fpic` PIC level 1, `-fPIC -fno-pie` neither, as in gcc), else 0 (`Options.picLevel`; the driver accepts only a non-PIC or a PIE compile default, refusing a PIC-only one when it probes). This is the PIC-only level: when it is nonzero it seeds `__pic__` and `__PIC__` as it, leaving `__pie__` and `__PIE__` undefined, and selects `pic` (`CUnit.codeModelOf`): each external function the unit defines gets a local alias, which the unit's own direct calls of it target (docs/design/CODE-MODELS.md, section 10, D1); a unit that defines no external function has none, and its code is `nonPic`'s. Such an object can go into an executable, PIE or not, and the link is checked under the same conditions as any other (eager binding; *Checking separate links* gives every outcome. Some hosted links succeed unchecked, with a note saying why, when the host link does: the documented hosted exceptions (`Driver.uncheckedReason`, such as `-Wl,-z,lazy`), a link whose lean-cc units have no code or data (declarations alone), and one whose list of included lean-cc units is empty (an archive of recorded units the link took no member from, say). `-fvcc-require-image-check` refuses each of those. A freestanding link (`-nostdlib`) is refused instead unless its `main` is a checked unit's, as those rules require). A shared library (`-shared`) is refused until lean-cc's own checked `-shared` link lands (PIC PR 6b; PIC PR 4a's `--check-image` already checks a shared object linked elsewhere). The alias binds only the defining unit's own calls: one PIC object's calls of a function another defines stay ordinary calls, so library-wide local binding is 6b's planned checked `-Bsymbolic-functions` link, not this compile side's (D1) |
@@ -519,8 +519,13 @@ nothing for them: the layout requests `-ffunction-sections` and
 backend emits its unwind tables all the same, as GCC users expect of most
 code; the C and target execution rules do not consult them, though a
 program that unwinds through its own frames can observe them).
-The settings that no backend has to act on are `optLevel` (no backend
-runs an optional pass) and `tuning`.
+The setting that no backend has to act on is `tuning`. The verified
+backend receives `optLevel` in each unit's `Compile.Opts`
+(`Opts.optLevel`): at `-O0` it runs no optional pass (instruction
+selection uses no optional rule, `X64.rulesFor`); at every other level
+it applies the optional selection rules (`Rules.opt`). The correctness
+theorems hold at every level, and for links of units compiled at
+different levels.
 
 The verified backend (`Compile.compileUnit`, which compiles every C
 input) addresses code and data PC-relatively and calls directly, so its
@@ -572,7 +577,7 @@ code is past the backend's CFI limits (`cfiFits`) gets none. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level (`-O3` means `-O2`: no optional optimisation is specific to it); `-g0`; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (the dated exception); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
+| every `-O` level (`-O3` gives `-O2`'s code: both select the same optional rules, as no optional optimisation is specific to `-O3`, but each unit's record and AST record keep its own level, `O3` or `O2`); `-g0`; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (the dated exception); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -746,18 +751,26 @@ the record-only check (`--check-image=FILE` with no `--c-unit`).
 Without a code-model flag the units are elaborated with the
 host gcc's default's PIE macros, as the driver compiles them (#187's
 first and tenth reviews); with several, the last wins, as in a
-compile. The foreign functions the units call are declared with
+compile. The optimisation level is not one of the common set: `-O`,
+`-O0` … `-Og` applies to every `--c-unit` after it up to the next
+level, so that the units of one image may be checked each at the level
+it was compiled at, `-O0` when none is given; of consecutive levels
+the last applies; only a level after the last `--c-unit`, or one with
+no `--c-unit` at all, is refused. The foreign functions the units call are declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
 with the prototype is refused; PR 21's eleventh review).
 `--emit-c-unit=FILE.c [-o OUT]` takes no frontend option but the
-code-model flags, and `-fvisibility=hidden` or `-fvisibility=default`: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-PIE`,
+code-model flags, `-fvisibility=hidden` or `-fvisibility=default`, and
+an optimisation level (`-O`, `-O0` … `-Og`, the last of them applying;
+`-O0` with none), so that a unit compiled at another level gives its
+assembly: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-PIE`,
 `-fno-pic`, `-fno-PIC`) overrides the host default, and `-fpic` or
 `-fPIC` likewise, the last of them winning (`CheckImage.pieArgs`). It
 elaborates the source afresh and prints its assembly, which is the text an
 earlier compile wrote before its unit note whenever both compile the same
 post-intake unit with the same `Compile.Opts` (its profile, code model,
-visibility and unit tag; other units or models can happen to give the same text, such as an
+optimisation level, visibility and unit tag; other units or models can happen to give the same text, such as an
 alias-free unit under `pie` and `nonPic`). Inputs that can change the
 unit, the profile or the tag include a `-D` or a
 `-std=` the compile had (`--emit-c-unit` takes neither, and compiles
@@ -1272,7 +1285,7 @@ passes them itself, as the example and the test do.
 |---|---|
 | `-I <toolchain>/include`, `-DNDEBUG` | accepted (preprocessing) |
 | `-ffp-contract=off` | accepted: the profile's choice (*The profile*) |
-| `-O3` | accepted; it means `-O2` |
+| `-O3` | accepted; it selects `-O2`'s optional rules (the same code), and its unit records name `O3` |
 | `-ffunction-sections`, `-fdata-sections` | accepted, as layout no-ops (*Code-generation settings*) |
 | `-fstack-clash-protection` | accepted under the dated exception (*The rule*, decision 62:b) |
 | `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link Lake does not have `lean-cc` check; `lean-cc --check-image` checks it afterwards in the eager configuration (`moreLinkArgs := #["-Wl,-z,now"]`, *Lean's Lake*). Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, which does not have `lean-cc` check them (a shared object linked externally can still be checked by `--check-image`, PIC PR 4a's profile; this PR's Lake test is of the eager executable link): PIC PR 6b's planned check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
@@ -1327,12 +1340,18 @@ appended to the assembly after the verified printer's output
 type 1; its descriptor is NUL-separated text (`Record.encode`,
 `decode`). For a unit compiled from C, the source format below, it is
 the `--c-unit` data of the unit (a frozen unit's note, `lean-cc
---compile-frozen`, has its own format, `vcc-unit-frozen-1`, with the
+--compile-frozen`, has its own format, `vcc-unit-frozen-2`, with the
 tag's logical inputs and no source fields: *Frozen units*):
 
-* a format word (`vcc-unit-4`; a record of another format, such as an
-  older lean-cc's `vcc-unit-3`, is refused by name, and the objects and
-  archives holding it must be rebuilt: there is no migration);
+* a format word (`vcc-unit-5`; a record of another format, such as an
+  older lean-cc's `vcc-unit-4`, which has no level or no visibility
+  (two layouts of that word were written), or `vcc-unit-3`, is refused
+  by name wherever a checked link needs it, so an object given to that
+  link, or an archive member the link takes, must be rebuilt; the driver
+  scans every member's notes before the link (a member the link does not
+  take still has its notes read), but only the members the link takes are
+  replayed, so an old-format member the link does not take need not be
+  rebuilt; there is no migration);
 * the source path as given, its canonical path (`CUnit.canonical`), and
   the working directory of the compile (only when the source path, an
   `-I` directory, an `-include` file, or a directory of `CPATH` or
@@ -1356,6 +1375,10 @@ tag's logical inputs and no source fields: *Frozen units*):
   `__pic__` and `__PIC__` at 2 and no `__PIE__`, before its recorded
   `-D` and `-U` apply, and compiles under `pic`, whose local aliases a
   unit has when it defines an external function);
+* the optimisation level the unit was compiled at (`Codegen.optLevel`,
+  spelled `O0` … `Og` by `Driver.optLevelName`), at which the replay
+  recompiles it: a
+  unit replayed at another level could compile to other code;
 * `hidden` when the compile's effective visibility was hidden (the last
   `-fvisibility=` was `hidden`; empty otherwise),
   which the replay compiles under (`Opts.hiddenDefault`; issue #245);
@@ -1364,8 +1387,9 @@ tag's logical inputs and no source fields: *Frozen units*):
   environment: the replay sets them so, whatever the link's environment
   has, and restores them after (`CUnit.withRecordedSearchPaths`; PR 61's
   third review);
-* the preprocessor arguments in order (`-D`, `-U`, `-I`, `-include`,
-  `-pthread`), as `frontendOptions` reads them.
+* the count of the preprocessor arguments (a decimal, NUL-terminated
+  like every field; `0` with none), then the arguments in order (`-D`,
+  `-U`, `-I`, `-include`, `-pthread`), as `frontendOptions` reads them.
 
 The check never trusts a record for soundness: it recompiles the unit
 (a source unit from its source; a frozen unit from its AST record,
@@ -1525,7 +1549,9 @@ and the unit is compiled with the recorded tag rather than a fresh
 `uniqueTag`, with the code model of the recorded PIE or PIC level, and
 with the recorded visibility (`hidden`: `Opts.hiddenDefault`), whatever
 the link invocation's `-fvisibility=` (a unit recorded hidden replays
-hidden beside a default one, tests/visibility's mixed replay). A unit compiled in the
+hidden beside a default one, tests/visibility's mixed replay), and at
+the recorded optimisation level (so a link at the default level still
+checks a unit compiled at `-O1` as it was compiled). A unit compiled in the
 invocation is taken from memory and not replayed. Then the same
 checking runs as for C compiled in the invocation. For `-nostdlib`,
 first `CLinkCheck.mainProblem`, over every unit the link carries: one of
@@ -1926,7 +1952,9 @@ response files given), the PIE level (`-fno-pie`,
 `-fno-PIE`, `-fno-pic` or `-fno-PIC`, `-fpie`, `-fPIE`; the last given;
 required, since there is no host compile whose default it would follow),
 and optionally `-O0`, `-O`, `-O1`, `-O2`, `-O3`, `-Os` or `-Og` (no
-other `-O` level), `-f[no-]function-sections`, `-f[no-]data-sections`
+other `-O` level; the last given, `-O0` with none: the level the unit is
+compiled at, as with `-c`, which its record and its note name and the
+check replays), `-f[no-]function-sections`, `-f[no-]data-sections`
 (as the driver takes them: provenance) and
 `-fvisibility=default`; any other argument is refused. The program
 compiled is the one `--ast=` decodes to, and the pinned codec represents
@@ -1967,15 +1995,16 @@ size are the ones it names, and the replay's assembly digest and the
 object's note are the record's (that the object's bytes are that
 assembly's rests on the host assembler, docs/LVCC-COMPILE.md); an
 earlier compile of the same inputs, or with other provenance-only
-settings, `-O` or the section flags, can have written such a record. The
-object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
+settings, the section flags, can have written such a record. The
+object's unit record is a frozen one (`vcc-unit-frozen-2`). A checked
 link by lean-cc (*Checking separate links*), hosted or freestanding,
 replays each frozen note the image carries from its AST record, given
 with `-fvcc-frozen-record=FILE` (repeatable; only in a final link), never
 from source: the record whose replay gives exactly the note (its tag,
-assembly hash, PIE level, namespace, root and path), as `--check-image
+assembly hash, PIE level, optimisation level, namespace, root and path), as `--check-image
 --ast-record=` binds it. A frozen note with no such record (none given,
-or a stale one, of a unit rebuilt since, or one of another PIE level)
+or a stale one, of a unit rebuilt since, or one of another PIE or
+optimisation level)
 refuses the link, by name, before the image and the linker map are
 published. When the image carries a frozen note, every record given is
 read and replayed first, so one that cannot be replayed (unreadable,

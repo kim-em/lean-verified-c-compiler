@@ -252,16 +252,16 @@ FAILURE_ENDS = ("; this is a bug in lean-c-frontend", "; this is a bug in lean-c
                 " (a bug in lean-cc: this error branch is unreachable for units in the slice, "
                 "docs/COMPLETENESS.md)")
 # The messages, verbatim (harness_test.py checks that Driver/Frontend.lean
-# prints them). Those located at the input's path, as given to lean-cc:
+# prints them, through Driver.subsetRefusal). Those located at the input's path, as given to lean-cc:
 OVERFLOW_MSG = ("a constant expression overflows (C11 6.6p4); "
-                "the frontend folded it, so it is outside the verified subset")
+                "the frontend folded it, so it is outside the verified subset [driver.overflow]")
 OVERFLOW_SYS = re.compile(
     r"a constant expression overflows \(C11 6\.6p4\)( at .*:\d+(:\d+)?)?; the frontend folded it, "
-    r"so it is outside the verified subset \(checked in system headers too\)")
+    r"so it is outside the verified subset \(checked in system headers too\) \[driver\.overflow\]")
 INCOMPLETE = re.compile(
     r"the check for overflowing constant expressions \(C11 6\.6p4\) could not be completed: "
     r"the program depends on the leniency the frontend gives system headers, and elaborated "
-    r"without it, it is rejected \(.*\); outside the verified subset")
+    r"without it, it is rejected \(.*\); outside the verified subset \[driver\.overflow-check\]")
 # A C99 unit that reads the system <threads.h> (decision 70(b);
 # Driver/Frontend.lean, `threadsRefusal`): a subset refusal.
 THREADS_C99 = re.compile(
@@ -273,7 +273,7 @@ FOLDED_REM_MSG = (
     "subset: lean-cc conservatively refuses every one the frontend folds in a constant "
     "expression, rather than depend on how completely its fold checks for undefined behaviour "
     "(C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is "
-    "discarded")
+    "discarded [driver.folded-rem]")
 BOOL_INIT_MSG = (
     "this token of the initialiser of an integer, structure or union object with static storage "
     "could convert a pointer to _Bool, which the frontend folds without checking its arithmetic "
@@ -282,7 +282,7 @@ BOOL_INIT_MSG = (
     "constants and operators, another integer object's no identifier and no _Bool or typeof "
     "keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the "
     "operand of sizeof or an alignof, a structure or union's none of those keywords and no "
-    "typedef name of _Bool)")
+    "typedef name of _Bool) [driver.bool-init]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.

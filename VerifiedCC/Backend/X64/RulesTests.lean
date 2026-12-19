@@ -23,11 +23,11 @@ selector.
   rule whose pattern covers it; `fixed_coverage`: every fixed signature
   has a fixed rule;
 * `refuses_iff`: a signature is tagged refused exactly when it is one of
-  `Sigs.refused` (the floating operations, a call returning a floating
-  value, a floating return); `fltFree_expr`, `fltFree_instr`,
-  `fltFree_term`: they are exactly the nodes the pipeline's
-  floating-point check (`funcFltFree`) refuses by their own constructor
-  and recorded types;
+  `Sigs.refused` (a call returning a floating value, a floating return);
+  `fltFree_expr`, `fltFree_instr`, `fltFree_term`: they and the
+  floating operations' table signatures are exactly the nodes the
+  pipeline's floating-point check (`funcFltFree`) refuses by their own
+  constructor and recorded types;
 * `load_sym`, `load_slot`, `store_sym`, `store_slot`: a load or store at
   a symbol or a slot addresses it in the memory operand, with no `lea`;
 * `copy_0` … `copy_16`: the copy tile's shape at 0, 7, 8, 15 and 16
@@ -38,9 +38,14 @@ selector.
   leaves the memory the flat semantics' `Cfg.copyBytes` does;
 * `aliased_inc`: `i := i + 1` twice, in a hand-built `Cfg` function,
   selected and run, adds 2 (the destination is also an operand);
-* `refused_expr_selected`, `refused_instr_selected`,
-  `refused_term_selected`: the selector's output at a node of a refused
-  signature is the placeholder (no code, or a `trap`);
+* `refused_instr_selected`, `refused_term_selected`: the selector's
+  output at a node of a refused signature is the placeholder (no code,
+  or a `trap`);
+* floating point (`agree`, `agreeArith`, `agreeConv`): floating code,
+  selected and run in `Mx` on signed zeros, NaNs, infinities and the
+  conversions' boundaries, computes the flat semantics' value, and an
+  `ftoi` whose truncated value does not fit, or of a NaN or an infinity,
+  goes wrong in both (`wrongBoth`; C17 6.3.1.4p1, 4p2);
 * `munch_none` … `larger_fold`: maximal munch over optional rules (the
   first of equal size, a rejecting side condition skipped, a temporary
   always a leaf, a larger pattern preferred).
@@ -54,7 +59,7 @@ open VerifiedCC.Backend.X64.Select VerifiedCC.Backend.X64.Rules
 /-! ### Signatures -/
 
 theorem table_complete (s : TSig) : s ∈ Sigs.table := by
-  cases s <;> (repeat' (rename_i a; cases a)) <;> decide
+  cases s <;> (repeat' (rename_i a; cases a)) <;> decide +kernel
 
 theorem refused_complete (s : RSig) : s ∈ Sigs.refused := by
   cases s <;> (repeat' (rename_i a; cases a)) <;> decide
@@ -106,13 +111,16 @@ theorem fixed_coverage : ∀ s ∈ Sigs.fixed, fixed.any (·.covers s) = true :=
 
 The selector refuses a node (gives it no code, or a placeholder) exactly
 when its signature is refused, and the refused signatures are those of
-`Sigs.refused` (`refuses_iff`). They are exactly what the pipeline's
-floating-point check refuses by a node's own constructor and recorded
-types: `exprFltFree`, `instrFltFree` and `termFltFree` hold exactly when
-no node has a refused signature and, besides, no floating type occurs
-where no signature records one (a call's parameter types, an edge's
-argument types; `fltFree_expr`, `fltFree_instr`, `fltFree_term`).
-`funcFltFree` adds the function's and its blocks' parameter types. -/
+`Sigs.refused` (`refuses_iff`). With the floating operations' table
+signatures (`OpSig.isFltOp`, which the table lowers to the floating
+`Mx` instructions, or for a constant to an immediate), they are exactly what the pipeline's floating-point check
+refuses by a node's own constructor and recorded types: `exprFltFree`,
+`instrFltFree` and `termFltFree` hold exactly when no node has a refused
+or floating operation's signature (`OpSig.fltFree`) and, besides, no
+floating type occurs where no signature records one (a call's parameter
+types, an edge's argument types; `fltFree_expr`, `fltFree_instr`,
+`fltFree_term`). `funcFltFree` adds the function's and its blocks'
+parameter types. -/
 
 /-- A refused signature. -/
 def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isRefused : OpSig → Bool
@@ -122,6 +130,18 @@ def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isRefused : OpSig → Bool
 @[simp] theorem isRefused_table (s : TSig) : (OpSig.table s).isRefused = false := rfl
 @[simp] theorem isRefused_fixed (s : FSig) : (OpSig.fixed s).isRefused = false := rfl
 @[simp] theorem isRefused_refused (s : RSig) : (OpSig.refused s).isRefused = true := rfl
+
+/-- A floating operation's table signature. -/
+def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isFltOp : OpSig → Bool
+  | .table (.fconst _) | .table (.fneg _) | .table (.fcmp ..) | .table (.ftruth _) | .table (.itof ..)
+  | .table (.ftoi ..) | .table (.farith ..) | .table (.fconv ..) => true
+  | _ => false
+
+/-- Neither refused nor a floating operation's. -/
+def _root_.VerifiedCC.Backend.X64.Rules.OpSig.fltFree (s : OpSig) : Bool := !s.isRefused && !s.isFltOp
+
+@[simp] theorem fltFree_fixed (s : FSig) : (OpSig.fixed s).fltFree = true := rfl
+@[simp] theorem fltFree_refused (s : RSig) : (OpSig.refused s).fltFree = false := rfl
 
 theorem refuses_iff (x : OpSig) : x.isRefused = true ↔ x ∈ Sigs.refused.map OpSig.refused := by
   constructor
@@ -162,10 +182,10 @@ def termSigs (t : Cfg.Term) : List OpSig :=
     | .ret (some e) => exprSigs e.2
     | .ret none | .trap => []
 
-theorem fltFree_expr {t : Sty} (e : Expr t) : exprFltFree e = (exprSigs e).all (!·.isRefused) := by
-  induction e <;> simp_all [exprSigs, exprFltFree, sigOf, OpSig.isRefused, List.all_append]
+theorem fltFree_expr {t : Sty} (e : Expr t) : exprFltFree e = (exprSigs e).all (·.fltFree) := by
+  induction e <;> simp_all [exprSigs, exprFltFree, sigOf, OpSig.fltFree, OpSig.isRefused, OpSig.isFltOp, List.all_append]
 
-theorem fltFree_args (es : List AExpr) : es.all (exprFltFree ·.2) = (argsSigs es).all (!·.isRefused) := by
+theorem fltFree_args (es : List AExpr) : es.all (exprFltFree ·.2) = (argsSigs es).all (·.fltFree) := by
   induction es with
   | nil => rfl
   | cons e es ih =>
@@ -173,27 +193,28 @@ theorem fltFree_args (es : List AExpr) : es.all (exprFltFree ·.2) = (argsSigs e
     rw [List.all_cons, ih]; simp [argsSigs, List.all_append, fltFree_expr]
 
 theorem fltFree_instr (i : IR.Instr) :
-    instrFltFree i = ((instrSigs i).all (!·.isRefused) &&
+    instrFltFree i = ((instrSigs i).all (·.fltFree) &&
       match i with | .call _ _ sig _ => sig.params.all (!·.isFlt) | _ => true) := by
   cases i with
   | call d c sig args =>
     rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | fm⟩⟩ <;> cases c <;>
-      simp [instrFltFree, instrSigs, sigOf, calleeFltFree, sigFltFree, Sty.isFlt,
+      simp [instrFltFree, instrSigs, sigOf, calleeFltFree, sigFltFree, Sty.isFlt, fltFree_fixed, fltFree_refused,
         List.all_append, fltFree_expr, ← fltFree_args, Bool.and_assoc] <;>
-      simp only [Bool.and_comm, Bool.and_left_comm]
-  | _ => simp [instrFltFree, instrSigs, sigOf, List.all_append, fltFree_expr]
+      simp only [Bool.and_comm]
+  | _ => simp [instrFltFree, instrSigs, sigOf, OpSig.fltFree, OpSig.isRefused, OpSig.isFltOp, List.all_append,
+      fltFree_expr]
 
 theorem fltFree_args_typed (es : List AExpr) :
-    es.all aexprFltFree = ((argsSigs es).all (!·.isRefused) && es.all (!·.1.isFlt)) := by
+    es.all aexprFltFree = ((argsSigs es).all (·.fltFree) && es.all (!·.1.isFlt)) := by
   induction es with
   | nil => rfl
   | cons e es ih =>
     obtain ⟨t, e⟩ := e
     simp only [List.all_cons, aexprFltFree, argsSigs, List.all_append, ih, fltFree_expr]
-    cases (exprSigs e).all (!·.isRefused) <;> cases t.isFlt <;> simp
+    cases (exprSigs e).all (·.fltFree) <;> cases t.isFlt <;> simp
 
 theorem fltFree_term (t : Cfg.Term) :
-    termFltFree t = ((termSigs t).all (!·.isRefused) &&
+    termFltFree t = ((termSigs t).all (·.fltFree) &&
       match t with
         | .jump e => e.args.all (!·.1.isFlt)
         | .branch _ t f => t.args.all (!·.1.isFlt) && f.args.all (!·.1.isFlt)
@@ -201,13 +222,14 @@ theorem fltFree_term (t : Cfg.Term) :
   cases t with
   | ret v =>
     rcases v with _ | ⟨⟨w, s⟩ | _ | fm, e⟩ <;>
-      simp [termFltFree, termSigs, sigOf, aexprFltFree, Sty.isFlt, fltFree_expr]
+      simp [termFltFree, termSigs, sigOf, aexprFltFree, Sty.isFlt, fltFree_expr, OpSig.fltFree, OpSig.isRefused,
+        OpSig.isFltOp]
   | jump e => simp [termFltFree, termSigs, sigOf, edgeFltFree, fltFree_args_typed]
   | branch c t f =>
-    simp only [termFltFree, termSigs, sigOf, edgeFltFree, isRefused_fixed, fltFree_args_typed, fltFree_expr,
-      List.all_cons, List.all_append, Bool.not_false, Bool.true_and]
-    cases (exprSigs c).all (!·.isRefused) <;> cases (argsSigs t.args).all (!·.isRefused) <;>
-      cases (argsSigs f.args).all (!·.isRefused) <;> cases t.args.all (!·.1.isFlt) <;>
+    simp only [termFltFree, termSigs, sigOf, edgeFltFree, fltFree_fixed, fltFree_args_typed, fltFree_expr,
+      List.all_cons, List.all_append, Bool.true_and]
+    cases (exprSigs c).all (·.fltFree) <;> cases (argsSigs t.args).all (·.fltFree) <;>
+      cases (argsSigs f.args).all (·.fltFree) <;> cases t.args.all (!·.1.isFlt) <;>
       cases f.args.all (!·.1.isFlt) <;> simp
   | trap => rfl
 
@@ -319,14 +341,284 @@ def incRun : Option (BitVec 64) :=
 
 theorem aliased_inc : incRun = some 43 := by decide +kernel
 
-/-! ### Refused nodes, as selected -/
+/-! ### Floating point, selected and run
 
-/-- A refused expression is selected to the placeholder tile. -/
-theorem refused_expr_selected (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat)
-    (h : (sigOf e).isRefused = true) : selExpr opt e k = ([], .imm 0, k) := by
-  cases hs : sigOf e with
-  | refused r => exact selExpr_refused opt e k hs
-  | _ => rw [hs] at h; cases h
+Each tile is run in `Mx` from registers holding the samples below, and
+compared with the flat semantics of the same node from temporaries
+holding them: `Expr.feval` for an expression (`agree`), and for `farith`
+and `fconv` the bit functions `Cfg.FAct.instr` applies to the operands'
+flat values (`agreeArith`, `agreeConv`). Since both sides share the C
+view's functions, agreement alone would miss a regression in a shared
+one; the cases with an independent literal expectation say so. -/
+
+/-- A binary64 temporary, and a binary32 one. -/
+def d (i : Nat) : Temp (.flt .f64) := ⟨i⟩
+def e32 (i : Nat) : Temp (.flt .f32) := ⟨i⟩
+
+/-- The binary64 samples, by temporary. -/
+def samples64 : List (Nat × BitVec 64) :=
+  [(0, 0x3FF8000000000000),   -- 1.5
+   (1, 0x4002000000000000),   -- 2.25
+   (2, 0x0000000000000000),   -- +0.0
+   (3, 0x8000000000000000),   -- -0.0
+   (4, 0x7FF8000000000000),   -- a quiet NaN
+   (5, 0x7FF4000000000000),   -- a signalling NaN
+   (6, 0x7FF0000000000000),   -- +infinity
+   (7, 0xBFE0000000000000),   -- -0.5
+   (8, 0x405FE00000000000),   -- 127.5
+   (9, 0xC060100000000000),   -- -128.5
+   (10, 0x4060000000000000),  -- 128.0
+   (11, 0xC060200000000000),  -- -129.0
+   (12, 0x3FF0000000000000),  -- 1.0
+   (13, 0x3FF0000010000000),  -- 1 + 2^-24, halfway between two binary32 values
+   (14, 0x7E37E43C8800759C),  -- 1e300
+   (15, 0x41E0000000000000),  -- 2^31
+   (16, 0xC1E0000000200000),  -- -(2^31 + 1)
+   (17, 0xC1E0000000000000),  -- -2^31
+   (18, 0x43EFFFFFFFFFFFFF),  -- 2^64 - 2^11, the largest binary64 below 2^64
+   (19, 0x43F0000000000000),  -- 2^64
+   (32, 0xB58DEE7A4AD4B81F)]  -- -1e-50
+
+/-- The binary32 samples, by temporary. -/
+def samples32 : List (Nat × BitVec 32) :=
+  [(20, 0x80000001),          -- -2^-149, the negative subnormal nearest 0
+   (21, 0x7FA00000),          -- a signalling NaN
+   (24, 0x3F800000),          -- 1.0f
+   (25, 0x7FC00000),          -- a quiet NaN
+   (26, 0x40000000),          -- 2.0f
+   (27, 0x00000001),          -- 2^-149
+   (28, 0x80000000),          -- -0.0f
+   (29, 0x4B800000),          -- 2^24
+   (30, 0x00000000),          -- +0.0f
+   (33, 0x46FFFF00),          -- 32767.5f
+   (34, 0x47000000)]          -- 32768.0f
+
+/-- A binary32 destination whose register starts with dirty high bits. -/
+def dirty : Temp (.flt .f32) := ⟨22⟩
+
+def fregs : Regs := fun r =>
+  match samples64.find? (fun p => tempReg (d p.1) = r) with
+  | some p => p.2
+  | none => match samples32.find? (fun p => tempReg (e32 p.1) = r) with
+    | some p => p.2.setWidth 64
+    | none => if r = tempReg dirty then 0xDEADBEEF00000000 else 0
+
+def fenv : FTemps :=
+  samples32.foldl (fun env p => env.set (e32 p.1) p.2) (samples64.foldl (fun env p => env.set (d p.1) p.2) FTemps.zero)
+
+/-- An expression's tile, run: the low bits of its result at its width. -/
+def runExpr {t : Sty} (e : Expr t) : Option (BitVec (Mx.width t).n) :=
+  let (is, o, _) := selExpr [] e 0
+  (runMem fregs (fun _ => none) is).map fun (ρ, _) => low (Mx.width t) (opVal ρ o)
+
+/-- The whole 64-bit result of an expression's tile. -/
+def runFull {t : Sty} (e : Expr t) : Option (BitVec 64) :=
+  let (is, o, _) := selExpr [] e 0
+  (runMem fregs (fun _ => none) is).map fun (ρ, _) => opVal ρ o
+
+/-- The flat value at `Mx`'s width. -/
+def flatExpr {t : Sty} (e : Expr t) : Option (BitVec (Mx.width t).n) :=
+  (Expr.feval (fun _ => none) (fun _ => none) fenv e).map toW
+
+/-- The tile runs and computes the flat value. -/
+def agree {t : Sty} (e : Expr t) : Bool := (runExpr e).isSome && runExpr e == flatExpr e
+
+/-- Run straight-line code, keeping `exec`'s result kind. -/
+def runRes (ρ : Regs) (m : FMem) : List Mx.Instr → Res (Regs × FMem)
+  | [] => .ok (ρ, m)
+  | i :: is =>
+      match exec [] memFL (fun _ => false) (dummyAct ρ) m i with
+      | .ok (ρ', m') => runRes ρ' m' is
+      | .wrong => .wrong
+      | .stuck => .stuck
+
+/-- The tile goes wrong (undefined, not stuck), and the flat node has no
+value. -/
+def wrongBoth {t : Sty} (e : Expr t) : Bool :=
+  (match runRes fregs (fun _ => none) (selExpr [] e 0).1 with | .wrong => true | _ => false) &&
+    (flatExpr e).isNone
+
+/-- An instruction's code, run: the register `r` after it. -/
+def runInstr (i : IR.Instr) (r : Mx.VReg) : Option (BitVec 64) :=
+  (runMem fregs (fun _ => none) (selInstr [] i 0).1).map fun (ρ, _) => ρ r
+
+def fv {t : Sty} (x : Temp t) : Option (BitVec t.width) := Expr.feval (fun _ => none) (fun _ => none) fenv (.temp x)
+
+/-- `x := a op b` in binary64, run, against `farithBits` on the flat
+operands. -/
+def agreeArith (op : FBin) (a b : Nat) : Option (BitVec 64) :=
+  let r := runInstr (.farith (d 40) op (.temp (d a)) (.temp (d b))) (tempReg (d 40))
+  if r.isSome && r == ((fv (d a)).bind fun v => (fv (d b)).map fun w => farithBits op .f64 v w) then r else none
+
+/-- `dirty := (float) a`, run: the whole register, if its low half is
+`fconvBits` of the flat operand. -/
+def agreeConv (a : Nat) : Option (BitVec 64) :=
+  let r := runInstr (.fconv dirty (.temp (d a))) (tempReg dirty)
+  if (r.map (·.setWidth 32)) == (fv (d a)).map (fconvBits .f64 .f32) then r else none
+
+-- Negation flips only the sign: of a value, of +0.0, and of a
+-- signalling NaN (its payload kept).
+#guard runExpr (.fneg (.temp (d 0))) == some 0xBFF8000000000000
+#guard runExpr (.fneg (.temp (d 2))) == some 0x8000000000000000
+#guard runExpr (.fneg (.temp (d 5))) == some 0xFFF4000000000000
+#guard [0, 2, 3, 4, 5, 6].all fun i => agree (.fneg (.temp (d i)))
+-- In binary32, the whole register: only bit 31 flips, the upper half
+-- stays zero, and a signalling NaN keeps its payload.
+#guard runFull (.fneg (.temp (e32 20))) == some 0x0000000000000001
+#guard runFull (.fneg (.temp (e32 21))) == some 0x00000000FFA00000
+#guard [20, 21, 25, 28].all fun i => agree (.fneg (.temp (e32 i)))
+
+-- Comparisons (C17 6.5.8p6, 6.5.9p3): equal operands, the two zeros
+-- equal, and a NaN unordered (false, except `!=`).
+#guard runExpr (.fcmp .lt (.temp (d 0)) (.temp (d 1))) == some 1
+#guard runExpr (.fcmp .le (.temp (d 1)) (.temp (d 0))) == some 0
+#guard runExpr (.fcmp .le (.temp (d 0)) (.temp (d 0))) == some 1
+#guard runExpr (.fcmp .lt (.temp (d 0)) (.temp (d 0))) == some 0
+#guard runExpr (.fcmp .eq (.temp (d 2)) (.temp (d 3))) == some 1
+#guard runExpr (.fcmp .eq (.temp (d 4)) (.temp (d 4))) == some 0
+#guard runExpr (.fcmp .ne (.temp (d 4)) (.temp (d 12))) == some 1
+#guard runExpr (.fcmp .lt (.temp (d 4)) (.temp (d 12))) == some 0
+#guard runExpr (.fcmp .gt (.temp (d 1)) (.temp (d 0))) == some 1
+#guard runExpr (.fcmp .ge (.temp (d 0)) (.temp (d 0))) == some 1
+#guard runExpr (.fcmp .gt (.temp (d 12)) (.temp (d 4))) == some 0
+-- In binary32: ordered, and a quiet NaN on the right.
+#guard runExpr (.fcmp .lt (.temp (e32 24)) (.temp (e32 26))) == some 1
+#guard runExpr (.fcmp .ge (.temp (e32 26)) (.temp (e32 24))) == some 1
+#guard runExpr (.fcmp .lt (.temp (e32 24)) (.temp (e32 25))) == some 0
+#guard runExpr (.fcmp .ne (.temp (e32 24)) (.temp (e32 25))) == some 1
+#guard runExpr (.fcmp .eq (.temp (e32 25)) (.temp (e32 25))) == some 0
+#guard runExpr (.fcmp .eq (.temp (e32 28)) (.temp (e32 30))) == some 1
+#guard [Cmp.eq, .ne, .lt, .le, .gt, .ge].all fun op =>
+  [(24, 26), (26, 24), (24, 24), (24, 25), (25, 24), (28, 30)].all fun (a, b) =>
+    agree (.fcmp op (.temp (e32 a)) (.temp (e32 b)))
+#guard [Cmp.eq, .ne, .lt, .le, .gt, .ge].all fun op =>
+  [(0, 1), (1, 0), (0, 0), (2, 3), (4, 4), (4, 12), (12, 4), (6, 12)].all fun (a, b) =>
+    agree (.fcmp op (.temp (d a)) (.temp (d b)))
+
+-- Truth (C17 6.3.1.2p1): both zeros false, a NaN true.
+#guard runExpr (.ftruth (.temp (d 0))) == some 1
+#guard runExpr (.ftruth (.temp (d 2))) == some 0
+#guard runExpr (.ftruth (.temp (d 3))) == some 0
+#guard runExpr (.ftruth (.temp (d 4))) == some 1
+#guard runExpr (.ftruth (.temp (d 6))) == some 1
+-- In binary32: a subnormal is true, -0.0f false, a NaN true.
+#guard runExpr (.ftruth (.temp (e32 27))) == some 1
+#guard runExpr (.ftruth (.temp (e32 28))) == some 0
+#guard runExpr (.ftruth (.temp (e32 25))) == some 1
+#guard [27, 28, 25, 30].all fun i => agree (.ftruth (.temp (e32 i)))
+#guard [0, 2, 3, 4, 6].all fun i => agree (.ftruth (.temp (d i)))
+
+-- Integer to floating: `(double) 3`, `(double)(int8_t) -1`,
+-- `(double)(uint64_t) 2^63` and `(float) 16777217` (rounded to even).
+#guard runExpr (.itof (f := .f64) (.const (w := .b32) (s := true) 3)) == some 0x4008000000000000
+#guard runExpr (.itof (f := .f64) (.const (w := .b8) (s := true) 0xFF)) == some 0xBFF0000000000000
+#guard runExpr (.itof (f := .f64) (.const (w := .b64) (s := false) 0x8000000000000000)) == some 0x43E0000000000000
+#guard runExpr (.itof (f := .f32) (.const (w := .b32) (s := true) 16777217)) == some 0x4B800000
+-- `(double) UINT32_MAX` (zero-extended, not sign-extended), and
+-- `(float) UINT64_MAX` (rounded up to 2^64); a binary32 result fills
+-- only the low half of its register.
+#guard runExpr (.itof (f := .f64) (.const (w := .b32) (s := false) 0xFFFFFFFF)) == some 0x41EFFFFFFFE00000
+#guard runExpr (.itof (f := .f32) (.const (w := .b64) (s := false) 0xFFFFFFFFFFFFFFFF)) == some 0x5F800000
+#guard runFull (.itof (f := .f32) (.const (w := .b32) (s := true) 16777217)) == some 0x000000004B800000
+#guard agree (.itof (f := .f64) (.const (w := .b32) (s := false) 0xFFFFFFFF)) &&
+  agree (.itof (f := .f32) (.const (w := .b64) (s := false) 0xFFFFFFFFFFFFFFFF))
+#guard agree (.itof (f := .f64) (.const (w := .b8) (s := true) 0xFF)) &&
+  agree (.itof (f := .f64) (.const (w := .b64) (s := false) 0x8000000000000000)) &&
+  agree (.itof (f := .f32) (.const (w := .b32) (s := true) 16777217))
+
+-- Floating to integer (C17 6.3.1.4p1): the truncated value must fit.
+-- `(int) 2.25` is 2, `(unsigned) -0.5` is 0, `(signed char) 127.5` is
+-- 127, `(signed char) -128.5` is -128, and `(int) -2^31` is INT_MIN.
+#guard runExpr (.ftoi (w := .b32) (s := true) (.temp (d 1))) == some 2
+#guard runExpr (.ftoi (w := .b32) (s := false) (.temp (d 7))) == some 0
+#guard runExpr (.ftoi (w := .b8) (s := true) (.temp (d 8))) == some 0x7F
+#guard runExpr (.ftoi (w := .b8) (s := true) (.temp (d 9))) == some 0x80
+#guard runExpr (.ftoi (w := .b32) (s := true) (.temp (d 17))) == some 0x80000000
+-- The largest binary64 below 2^64 to `unsigned long`, and binary32
+-- `32767.5f` to `short`.
+#guard runExpr (.ftoi (w := .b64) (s := false) (.temp (d 18))) == some 0xFFFFFFFFFFFFF800
+#guard runExpr (.ftoi (w := .b16) (s := true) (.temp (e32 33))) == some 0x7FFF
+#guard agree (.ftoi (w := .b64) (s := false) (.temp (d 18))) && agree (.ftoi (w := .b16) (s := true) (.temp (e32 33)))
+#guard agree (.ftoi (w := .b32) (s := false) (.temp (d 7))) && agree (.ftoi (w := .b8) (s := true) (.temp (d 8))) &&
+  agree (.ftoi (w := .b8) (s := true) (.temp (d 9))) && agree (.ftoi (w := .b32) (s := true) (.temp (d 17)))
+-- Undefined, in `Mx` (`.wrong`, not stuck) as in the flat semantics:
+-- the first integral values out of `signed char`'s range, out of
+-- `int`'s on both sides, 1e300, a NaN and an infinity (C17 6.3.1.4p1,
+-- and 4p2 for the non-finite values).
+#guard wrongBoth (.ftoi (w := .b8) (s := true) (.temp (d 10)))
+#guard wrongBoth (.ftoi (w := .b8) (s := true) (.temp (d 11)))
+#guard wrongBoth (.ftoi (w := .b32) (s := true) (.temp (d 15)))
+#guard wrongBoth (.ftoi (w := .b32) (s := true) (.temp (d 16)))
+#guard wrongBoth (.ftoi (w := .b8) (s := true) (.temp (d 14)))
+#guard wrongBoth (.ftoi (w := .b32) (s := true) (.temp (d 4)))
+#guard wrongBoth (.ftoi (w := .b64) (s := false) (.temp (d 6)))
+#guard wrongBoth (.ftoi (w := .b64) (s := false) (.temp (d 19)))
+#guard wrongBoth (.ftoi (w := .b16) (s := true) (.temp (e32 34)))
+#guard wrongBoth (.ftoi (w := .b32) (s := true) (.temp (e32 25)))
+
+-- Constants: their bits, a binary32 one with the sign bit set
+-- zero-extended in the 64-bit immediate, and a NaN's payload kept. Moved
+-- into a register (by `toReg`, under `fneg`), the binary32 constant's
+-- register has a zero upper half.
+#guard runExpr (.fconst (f := .f64) 0x3FF8000000000000) == some 0x3FF8000000000000
+#guard runFull (.fconst (f := .f32) 0x80000001) == some 0x0000000080000001
+#guard runFull (.fneg (.fconst (f := .f32) 0x80000001)) == some 0x0000000000000001
+#guard runExpr (.fconst (f := .f64) 0x7FF4000000000001) == some 0x7FF4000000000001
+#guard runExpr (.fneg (.fconst (f := .f64) 0x4002000000000000)) == some 0xC002000000000000
+#guard agree (.fconst (f := .f32) 0x80000001) && agree (.fconst (f := .f64) 0x7FF4000000000001)
+
+-- `x := a op b`: 1.5 + 2.25 = 3.75, 1.5 - 2.25 = -0.75 (operand order),
+-- and 1.0 / -0.0 = -infinity (the profile's defined division by zero).
+#guard agreeArith .add 0 1 == some 0x400E000000000000
+#guard agreeArith .sub 0 1 == some 0xBFE8000000000000
+#guard agreeArith .div 12 3 == some 0xFFF0000000000000
+#guard agreeArith .mul 0 1 == some 0x400B000000000000
+-- In binary32, aliased: `x := x + 1.0f` at `x = 2^24` rounds back to
+-- 2^24 (ties to even); and `dirty := +0.0f / +0.0f` is the default NaN
+-- (`farithBits`, the profile's F.3 choice), clearing the upper half.
+#guard runInstr (.farith (e32 29) .add (.temp (e32 29)) (.temp (e32 24))) (tempReg (e32 29)) == some 0x000000004B800000
+#guard runInstr (.farith dirty .div (.temp (e32 30)) (.temp (e32 30))) (tempReg dirty) ==
+  ((fv (e32 30)).map fun v => (farithBits .div .f32 v v).setWidth 64)
+#guard (runInstr (.farith dirty .div (.temp (e32 30)) (.temp (e32 30))) (tempReg dirty)).map (·.setWidth 32 &&& 0x7FC00000) == some 0x7FC00000
+#guard runInstr (.farith (e32 29) .add (.temp (e32 29)) (.temp (e32 24))) (tempReg (e32 29)) ==
+  ((fv (e32 29)).bind fun v => (fv (e32 24)).map fun w => (farithBits .add .f32 v w).setWidth 64)
+
+-- `(float) a` into a register with dirty high bits: the result is
+-- zero-extended. 1.5 exactly, 1 + 2^-24 rounded to even (1.0f), and
+-- 1e300 overflowing to +infinity.
+#guard agreeConv 0 == some 0x3FC00000
+#guard agreeConv 13 == some 0x3F800000
+#guard agreeConv 14 == some 0x7F800000
+-- `(double) a` from binary32: -2^-149 exactly.
+#guard runInstr (.fconv (d 31) (.temp (e32 20))) (tempReg (d 31)) == some 0xB6A0000000000000
+#guard runInstr (.fconv (d 31) (.temp (e32 20))) (tempReg (d 31)) == (fv (e32 20)).map (fconvBits .f32 .f64)
+-- The same format: the identity, a signalling NaN unchanged.
+#guard runInstr (.fconv (d 31) (.temp (d 5))) (tempReg (d 31)) == some 0x7FF4000000000000
+#guard runInstr (.fconv (e32 23) (.temp (e32 21))) (tempReg (e32 23)) == some 0x7FA00000
+-- A NaN changing width, against the flat value, and a negative value
+-- below half the least binary32 subnormal (-1e-50) narrowing to -0.0f.
+#guard runInstr (.fconv (d 31) (.temp (e32 21))) (tempReg (d 31)) == (fv (e32 21)).map (fconvBits .f32 .f64)
+#guard (runInstr (.fconv (d 31) (.temp (e32 21))) (tempReg (d 31))).map (· &&& 0x7FF8000000000000) == some 0x7FF8000000000000
+#guard agreeConv 4 == (fv (d 4)).map fun v => (fconvBits .f64 .f32 v).setWidth 64
+#guard agreeConv 32 == some 0x80000000
+
+/-- A branch on `c`, selected and run: whether it takes the true edge. -/
+def brTaken (c : Expr (.int .b32 true)) : Option Bool :=
+  match selTerm [] (.branch c ⟨1, []⟩ ⟨2, []⟩) 0 with
+  | (is, .br w cnd x y t f) =>
+      if t.target = 1 ∧ f.target = 2 then
+        (runMem fregs (fun _ => none) is).map fun (ρ, _) => cnd.eval (low w (ρ x)) (low w (opVal ρ y))
+      else none
+  | _ => none
+
+-- `if (!(NaN < 1.0))` takes the true edge: the unordered comparison is 0,
+-- its negation 1 (C17 6.5.8p6, 6.5.3.3p5, 6.8.4.1p2); `if (NaN < 1.0)`
+-- takes the false one.
+#guard brTaken (.lnot (.fcmp .lt (.temp (d 4)) (.temp (d 12)))) == some true
+#guard brTaken (.fcmp .lt (.temp (d 4)) (.temp (d 12))) == some false
+#guard brTaken (.fcmp .lt (.temp (d 0)) (.temp (d 1))) == some true
+
+/-! ### Refused nodes, as selected -/
 
 /-- A refused instruction is selected to no code. -/
 theorem refused_instr_selected (opt : List Rule) (i : IR.Instr) (h : (sigOf i).isRefused = true) (k : Nat) :
@@ -335,7 +627,6 @@ theorem refused_instr_selected (opt : List Rule) (i : IR.Instr) (h : (sigOf i).i
   | call d c sig args =>
     apply selInstr_call_flt
     rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> cases c <;> first | rfl | (simp [sigOf] at h)
-  | farith | fconv => rfl
   | _ => simp [sigOf] at h
 
 /-- A refused return is selected to the placeholder `trap`. -/

@@ -170,6 +170,42 @@ def copyTile (rd rs : Mx.VReg) (n k : Nat) : List Mx.Straight × Out × Nat :=
 `?r`. -/
 def copyCode : Code := fun m os _ k => copyTile (os.reg 0) (os.reg 1) (m.nat 0) k
 
+/-! ### Floating point (docs/design/FLOATS.md, section 9)
+
+A floating value is a 64-bit virtual register like any other, its low
+bits the format's (binary32 zero-extended): the operations read and write
+the registers through the C view's bit functions (`Mx.exec`). -/
+
+/-- A floating constant: its bits as an immediate, with no code. -/
+def fconstCode : Code := fun m _ _ k => ([], .opnd (.imm (BitVec.ofNat 64 (m.nat 0))), k)
+
+/-- Floating negation: `?r`. -/
+def fnegCode (f : C.FFmt) : Code := fun _ os _ k =>
+  ([sx (.fneg f (tmpReg k) (os.reg 0))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- A floating comparison: `?r` and `?r`. -/
+def fcmpCode (f : C.FFmt) (op : Cmp) : Code := fun _ os _ k =>
+  ([sx (.fsetcc f op (tmpReg k) (os.reg 0) (os.reg 1))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- A floating value's truth (`!= 0`): `?r`. -/
+def ftruthCode (f : C.FFmt) : Code := fun _ os _ k =>
+  ([sx (.ftest f (tmpReg k) (os.reg 0))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- An integer to a floating format: `?r`. -/
+def itofCode (w : Bits) (s : Bool) (f : C.FFmt) : Code := fun _ os _ k =>
+  ([sx (.itof w s f (tmpReg k) (os.reg 0))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- A floating value to an integer type: `?r`. -/
+def ftoiCode (f : C.FFmt) (w : Bits) (s : Bool) : Code := fun _ os _ k =>
+  ([sx (.ftoi f w s (tmpReg k) (os.reg 0))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- `x := a op b` in a floating format: `?r` and `?r`. -/
+def farithCode (f : C.FFmt) (op : FBin) : Code := fun _ os d k =>
+  ([sx (.fbin f op d.r (os.reg 0) (os.reg 1))], .dest d.r, k)
+
+/-- `x := (f') a` between the floating formats: `?r`. -/
+def fconvCode (f f' : C.FFmt) : Code := fun _ os d k => ([sx (.fcvt f f' d.r (os.reg 0))], .dest d.r, k)
+
 /-! ### The optional rules' code (`Backend/X64/Rules/Opt.lean`) -/
 
 /-- The `i`-th operand's immediate (a `?c` hole's). -/

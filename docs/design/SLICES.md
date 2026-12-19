@@ -325,8 +325,7 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   offset is below `2 ^ 62`), its value read and written as the member's
   scalar type, and decayed when it is an array; except, by the
   decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
-  decision-72 refusals*), a member access to a union of two or more
-  members holding a pointer at some depth (`slice.ptr-bytes`), the
+  decision-72 refusals*), the
   address of a union's member or a subobject of one other than where it
   is dereferenced directly (`*&g.c`, `(&g)->c`, `*(&*g.b + 1)`; not through a
   conditional's arms, `*(flag ? &g.c : &g.c)`) (`slice.union-addr`; under pointer arithmetic,
@@ -638,34 +637,22 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   (VoidPtrTests `voidptr_conversions`). `Typed`'s `pointerToPointer` rule admits
   an unqualified `void *` or `const void *` result for this.
 * The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
-  decision-72 refusals*): two rules, each refusing the copy
-  (`slice.ptr-bytes`). First, when either pointer's target holds a
-  pointer at some depth (an incomplete structure or union counts as
-  one), both must point to the same type up to qualifiers at every level
-  (the same slice type, or the same structure or union; at deeper levels
-  by the x86-64 pointer representation) and `n` be a multiple of its
-  size (`__builtin_memcpy(&q, &n, 8)` with `int *q` and `long n` is
-  refused). Second, whatever the targets' types, an operand that is the
-  address of a subobject `e` of a structure or union holding a pointer,
-  as the operand computes it (`&e`, `e` decayed, also through `&*`,
-  `->`, casts, constant pointer arithmetic, comma, assignment and both
-  arms of a conditional), stays within `e` from its offset
-  (`__builtin_memcpy(&s.tag, words, sizeof s)` with `unsigned long tag`
-  and `unsigned long words[2]` is refused). The first rule is checked
-  at every type the operand is computed through (`Slice.memcpyChainOk`),
-  so a cast below the conversion to `void *` (`(long *)&q`, `(unsigned
-  char *)&s`, `(unsigned char *)(void *)&p`) hides no pointer; a
-  converted pointer loaded from a variable or returned by a call whose
-  visible pointee type holds no pointer (a character view, or `unsigned
-  long *v = (unsigned long *)&p` copied into with `sizeof p` bytes,
-  7.24.1p3) hides its conversion, as both checks follow a pointer value
-  only as far as a load or a call result, and still apply to what they
-  see; it is docs/C-SEMANTICS.md's *Kept in since #440 PR 2* case,
-  whose former gap, a later relational comparison of distinct unresolved
-  ambiguous pointers that share a candidate (the condition taken after
-  `Mem.norm` at the comparison; docs/C-SEMANTICS.md restriction 3 gives
-  the supported shapes), is now defined as TS 6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
-  `ambUpLow`, `ambLowUp`); a full expression with the copy and a `++`,
+  decision-72 refusals*): the copy's operands are checked as any
+  expression's (`slice.union-addr`). Since #440 PR 3, which lifted
+  `slice.ptr-bytes` (docs/C-SEMANTICS.md, *Lifted by #440 PR 3*), a copy
+  to or from an object holding a pointer meets no condition on the
+  pointer contents of its operands' types beyond the operand and length
+  checks above (`__builtin_memcpy(&q, &n, 8)` with `int *q` and `long
+  n`, or `__builtin_memcpy(&s.tag, words, sizeof s)` past a member, are
+  admitted): such copies were already admitted where the old guard's
+  type and range checks could not see the pointer storage or the member
+  (through a pointer read from an object or returned by a call), and
+  their former gap, a later relational comparison of
+  distinct unresolved ambiguous pointers that share a candidate (the
+  condition taken after `Mem.norm` at the comparison;
+  docs/C-SEMANTICS.md restriction 3 gives the supported shapes), is
+  defined as TS 6010 does since #440 PR 2, at the model's block
+  granularity (`Mem.SameObj.ambLink`, `ambUpLow`, `ambLowUp`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
   `slice.call-order`, which refuses a call with a write not at the root
@@ -780,8 +767,8 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   it is in, where for a misaligned value the model is more defined
   (`c17-4`). A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
-  (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
-  `intToPointer` (`ptrtoint.c`, `staticcast.c`).
+  (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
+  are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).
 * `Slice.checkCondArms` (interim, Codex rounds 5 to 8 on #221): an
   access through `q` is refused (`slice.expr`,
   `tests/intake/reject/voidptr-cond.c`) when `q` goes through a pointer
@@ -894,7 +881,9 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   `*q`) with `q` a chain of conversions applied directly to a pointer
   read from an object or returned by a call (`*(int *)p`,
   `((unsigned char *)p)[i]`, `*((int *)v + 1)`), which the semantics
-  classifies as it does `*p`. Round trips through `void *` alone
+  classifies as it does `*p`, or (since #440 PR 3b) to a conversion from
+  an integer (`*(int *)n`, `Slice.punBase`; *Pointers and integers*
+  below). Round trips through `void *` alone
   (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`) and qualifier-only
   conversions (`*(int *const *)&p`, as main admitted) are no type
   change. Conservative: may refuse a round trip through an intermediate
@@ -980,6 +969,47 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   is followed through comma expressions' right operands, assignments'
   right operands (6.5.16p3) and both arms of a conditional (Codex rounds
   3 to 5).
+
+## Pointers and integers (#440 PR 3b)
+
+The intake accepts the conversions between object pointers and integer
+types, both ways (C17 6.3.2.3p5, p6): `Slice.ptrToIntConv`, from a
+pointer to an object type of the slice (`void *` included) to an integer
+type of the slice other than `_Bool`, and `Slice.intToPtrConv`, from an
+integer type of the slice to such a pointer, with `Typed.node'`'s
+matching rules (`pointerToInt`, `intToPointer`). The lowering already
+had both (`IR.Instr.ptrToInt`, `IR.Instr.intToPtr`). Function pointers
+stay out both ways, as the slice has no function pointer type. A member
+access through an inline conversion from an integer
+(`((struct S *)n)->a`) is refused by `slice.pun`, as one through a
+type-changing pointer conversion is (`Slice.tcIn`; `slice.expr` first
+where `Slice.mixedConv` applies); an element access through one
+(`*(int *)n`, `((unsigned char *)n)[i]`, `*((int *)n + 1)`, `*((int *)n - 1)`: a direct
+chain of conversions with at most one pointer offset outside it, as in
+`*(q + i)` and `*(q - i)`, so `*(const int *)((int *)n + 1)` is refused) is admitted (`Slice.punBase`;
+`*(k ? p : (int *)n)` stays refused), and `Slice.checkBackCast`'s
+forms are unchanged (`(struct S *)(int *)n` stays refused). A
+pointer-to-integer conversion the frontend retains in a static
+initializer is refused (`slice.init`, `Slice.checkStaticInit`; a numeric
+value it folds is an integer constant), and neither conversion is pure
+for an automatic object's initialiser checks (`Expr.readsNothing`).
+Three cases follow. Retained stores out of layout order, with a
+conversion in any retained value, are `slice.init-order`'s. So is an
+integer-to-pointer conversion in a retained value beside another
+retained value that may read an object or have a side effect, in layout
+order too (`Slice.intToPtrSiblingAt?`). The self-reference rule applies
+as for any impure value: `unsigned long v[2] = { (unsigned long)&v[0]
+};` names `v` beside an implicit zero step and is refused
+(`slice.init-order`). A retained replicated GNU range
+value with a conversion is `slice.range`'s. A static object's
+initializer is checked as its values (`checkStaticInit`). Through lean-cc, the driver's
+`Driver.BoolInit` refuses a scalar static `unsigned long t = (unsigned
+long)&x;` (one with an identifier outside the operand of `sizeof` or an
+alignof) before the slice check. The
+semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
+by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b
+guards of tests/lean/IntakeTests.lean.
+
 ## Arrays initialised from string literals (decision 46, first part)
 
 An array initialised from a string literal, optionally in braces, is in

@@ -8,8 +8,13 @@ import LeanCFrontend.Frontend
 # Pointers converted to `_Bool` in static initialisers
 
 The pinned lean-c-frontend folds the initialiser of an object with static
-storage to a constant, and keeps only the folded value in the typed
-initialiser (`StaticInit.staticScalar`). For an arithmetic type the only
+storage to a constant where it can, and keeps the folded value in the
+flattened initialiser; the typed initialiser (`StaticInit.staticScalar`)
+may keep a top-level conversion to `_Bool` with its operand (`_Bool b =
+&x;`, flattened to the byte 1); a pointer-to-integer
+conversion it does not fold (`unsigned long t = (unsigned long)&x;`) is
+kept as a `pointerToInt` expression, which the slice refuses
+(`Slice.checkStaticInit`) after this check. For an arithmetic type the
 pointer operand its fold admits is the operand of a conversion to
 `_Bool` (`evalArith`, `.conv .toBool`), which it folds with `ptrConst`:
 an address constant is 1 and an integer-valued pointer is compared with
