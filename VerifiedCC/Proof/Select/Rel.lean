@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Select.Entry
 /-!
 # The simulation relation of `Select.correct`
 
-Between `Mx.lts (selUnits O gs) FL` and `Cfg.flatLTS gs FL`
+Between `Mx.lts (selUnits O gs) FL (.below FL)` and `Cfg.flatLTS gs FL`
 (docs/design/COMPILER-ARCH.md, *Instruction selection*):
 
 * activations (`ARel`): the same unit, frame base and frame layout, the
