@@ -5244,8 +5244,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   in initialiser-list order (lean-c-frontend 63fa194,
   kim-em/lean-c-frontend#166), and the writes follow them (*Known
   imprecisions*). A GNU range designator whose value has no side
-  effects and reads no object is a store per element, each with the
-  same value expression (`frontend_lit_range_shared`: `(int[3]){[0 ...
+  effects and reads no object repeats its value at each element; an
+  expression leaf is a store per element, each with the same value
+  expression (`frontend_lit_range_shared`: `(int[3]){[0 ...
   1] = 7, [2] = ++i}`). GCC evaluates the value once, so the value
   evaluated for one of them is held for all (`litHold`;
   `lit_range_once`). A range of more than one element whose value reads
@@ -13925,9 +13926,11 @@ refusal.
   `slice.init-order` (`Slice.selfReadAt?`: a value naming the object
   must read only subobjects earlier steps stored, by a constant path, or
   write by one, and may not pass its address on; a value that reads
-  nothing, an address computation, is accepted, and a whole-object store,
-  which has no prefill, is not checked; tests/lean/IntakeTests.lean, the
-  self-read guards). <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318). The order is the frontend's steps', which is initialiser-list order
+  nothing, an address computation, is accepted, but after one is stored
+  a later value naming the object must read nothing too, since a read of
+  the stored pointer reaches the object unseen, `{&s.b, (q = s.p, 1 /
+  *q)}`; a whole-object store, which has no prefill, is not checked;
+  tests/lean/IntakeTests.lean, the self-read guards). <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not: the frontend evaluates each value in place, at its own step, a value naming the object included, since its decision 56, lean-c-frontend#318). The order is the frontend's steps', which is initialiser-list order
   (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
   each explicit step at its initialiser's place in the flattened list
   (an explicit `{}`, GNU and C23, and a string included), the elements
@@ -14308,8 +14311,9 @@ refusal.
 * **GNU range designators** (`[lo ... hi] = x`). Since lean-c-frontend's
   decision 56 (lean-c-frontend#318), a range of more than one element
   whose value reads an object or has side effects is held in
-  temporaries, one `__range.N` for each such scalar value of the range
-  (a braced range value `{n, m}` gets two): the range's first store of
+  temporaries, one `__range.N` for each such expression leaf of the
+  range's value (a braced range value `{n, m}` gets two; a structure
+  value `s` one of the structure's type): the range's first store of
   each assigns it and the later ones read it, so the value is evaluated
   at most once (not at all when overrides drop every store of the
   range), as GCC does. The intake refuses such a declaration
@@ -14322,15 +14326,21 @@ refusal.
   ... 1] = {.v = {[0 ... 1] = n}}};` reads a `__range.0` it does not
   declare): the driver reports the frontend's well-typedness failure
   before the slice check, and `Slice.check` alone gives `slice.range`.
-  Any other range is a store per element, each with the same value
-  expression, which reads no object and has no side effect; the intake
-  accepts the replicated stores only when every evaluation gives the
-  same value, which also excludes an integer-to-pointer conversion
+  Any other range repeats each leaf of its value at each element: an
+  expression as a store with the same value expression, which reads no
+  object and has no side effect, a string as a string step, and `{}` as
+  a zero step. The intake accepts the repeated expression stores only
+  when every evaluation gives the same value (`Slice.checkReplicated`, a
+  check separate from the temporary's), which also excludes an
+  integer-to-pointer conversion
   (`[0 ... 1] = (int *)16`, refused by `Slice.checkReplicated`: each
   evaluation takes the provenance exposed when it runs, 6.3.2.3p5) and
-  a floating value other than a constant (`Slice.Expr.floatValued`: each
-  evaluation of `0.0 / 0.0` may give its own NaN); a compound literal
-  evaluates it once and holds it for each element (`Red.litHold`). For a
+  a value computing with floating values other than a constant
+  (`Slice.Expr.floatValued`: each evaluation of `0.0 / 0.0` may give its
+  own quiet NaN, `(int)(0.0 + 1.0)` included); lifting that refusal needs
+  the value shared or shown to have one result, not the temporary's
+  lift. A compound literal evaluates a repeated store expression once
+  and holds it for each element (`Red.litHold`). For a
   direct AST client that replicates a value that reads an object in a
   declared object's stores (as the frontend did before decision 56), the
   stores each evaluate it again, in step order: with the steps `store

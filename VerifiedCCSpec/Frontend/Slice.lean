@@ -1589,9 +1589,10 @@ effects and reads no object gets no `__range.N` temporary, and neither
 does a range of one element (`lo = hi`); the frontend holds the value
 of any other range in one (`checkLocal`), since lean-c-frontend's
 decision 56 (lean-c-frontend#318) for a value that reads an object. For
-a range without a temporary the frontend gives each element of the range
-a store of the same elaborated `x`, at the same position, so `x` is
-evaluated once per element. GCC's documentation promises only that its
+a range without a temporary the frontend repeats each leaf of `x` at each
+element of the range: an expression as a store of the same elaborated
+expression, at the same position, evaluated once per element (a string
+as a string step, `{}` as a zero step). GCC's documentation promises only that its
 side effects happen once; GCC can recompute a side-effect-free value at
 each store (GCC 11.5 at `-O0 -fPIE`, for `[0 ... 2] = &x`), or compute
 it once (`[0 ... 2] = i + 1`). The semantics performs an initialiser's
@@ -1620,15 +1621,19 @@ no value is hoisted into a temporary before the object's stores), so the
 value is the one written. -/
 def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v
 
-/-- A value of a real or complex floating type other than a constant.
-Its evaluations may differ even when it reads nothing: an operation with
-a NaN result may give any NaN (`SemTestsFloat.zero_div_zero`), so the two
-stores of a replicated `[0 ... 1] = 0.0 / 0.0` may get different bits
-where one evaluation would give both the same. -/
+/-- A value that computes with floating values: of a real or complex
+floating type other than a constant, or with a floating constant in it
+(under a conversion or comparison too, `(int)(0.0 + 1.0)`). Its
+evaluations may differ even when it reads nothing: an operation with a
+NaN result may give any quiet NaN (`SemTestsFloat.zero_div_zero`), and
+one on a signalling NaN any of several results (`SemTestsFloat.snan_any`),
+so the two stores of a replicated `[0 ... 1] = 0.0 / 0.0` may get
+different bits where one evaluation would give both the same. -/
 def Expr.floatValued : Expr → Bool
   | .mk (.floatConst _) _ _ _ | .mk (.complexConst ..) _ _ _ => false
-  | .mk _ (.mk (.float _) _ _) _ _ | .mk _ (.mk (.complex _) _ _) _ _ => true
-  | _ => false
+  | e@(.mk _ (.mk t _ _) _ _) =>
+    (t matches .float _ || t matches .complex _) ||
+      Expr.anyNode (fun | .floatConst _ | .complexConst .. => true | _ => false) e
 
 /-- The first of two adjacent positions with the same offset. -/
 def adjacentOffset? : List SrcPos → Option SrcPos
@@ -1662,7 +1667,7 @@ def replicatedAt? (steps : List InitStep) : Option SrcPos :=
 def checkReplicated (steps : Array InitStep) : Result :=
   match replicatedAt? steps.toList with
   | some pos => reject "slice.range" pos
-      "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations read no object and have no side effect: another initialiser's side effect may come between them"
+      "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations give one value: they may read an object another initialiser's side effect changes between them, or compute with floating values, whose NaN results may differ"
   | none => ok
 
 /-- The first of the positions that comes before the position before it
@@ -1872,13 +1877,20 @@ gets no prefill (`Step.initS`): the read sees an indeterminate value
 there, whose rules (`c17-147`) the intake does not rely on. A
 whole-object store (`C.wholeInit`: a scalar's initialiser, or one
 structure value) is not checked: `Step.initS` takes it without a
-prefill, so `int x = again ? x + 1 : 41;` reads the object as it is. -/
-def selfReadAt? (x : String) : List (List SubobjectStep) → List InitStep → Option SrcPos
-  | _, [] => none
-  | stored, .store path v :: rest =>
-    if Expr.initPure v || Expr.selfUsesStored x stored v then selfReadAt? x (path.toList :: stored) rest
+prefill, so `int x = again ? x + 1 : 41;` reads the object as it is.
+Once a stored value is an address computation naming `x` (`leaked`), a
+later read of a stored subobject may yield a pointer into `x`, through
+which a read of an unstored subobject names nothing (`{&s.b, (q = s.p,
+1 / *q)}`): from then on a value naming `x` must read nothing. A value
+that does not name `x` cannot reach it (`Expr.namesLocal`). -/
+def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitStep → Option SrcPos
+  | _, _, [] => none
+  | leaked, stored, .store path v :: rest =>
+    if Expr.initPure v then selfReadAt? x (leaked || Expr.namesLocal x v) (path.toList :: stored) rest
+    else if !Expr.namesLocal x v || (!leaked && Expr.selfUsesStored x stored v) then
+      selfReadAt? x leaked (path.toList :: stored) rest
     else some v.loc
-  | stored, _ :: rest => selfReadAt? x stored rest
+  | leaked, stored, _ :: rest => selfReadAt? x leaked stored rest
 
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
@@ -1934,9 +1946,9 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   | some pos => reject "slice.init-order" pos
       "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and the semantics takes list order"
   | none =>
-  match (if C.wholeInit steps then none else selfReadAt? x [] steps.toList) with
+  match (if C.wholeInit steps then none else selfReadAt? x false [] steps.toList) with
   | some pos => reject "slice.init-order" pos
-      "an initialiser may read a subobject of the object it initialises that no earlier initialiser stored: the semantics fills the object with zeros first, where C17 gives that subobject an indeterminate value"
+      "an initialiser names the object it initialises in a way the slice cannot show reads only subobjects earlier initialisers stored: a subobject read before its store has no value C17 fixes, which the semantics need not give (a structure or union is filled with zeros first)"
   | none =>
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
