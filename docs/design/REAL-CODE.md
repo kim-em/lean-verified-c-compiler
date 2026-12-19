@@ -184,12 +184,15 @@ internal calls such as `fgetgrent.c`'s seven-parameter call of
 pointer-conversion checks (#361; C17 6.3.2.3p7), a conversion to a
 pointee the intake's size check takes as larger and one to a structure
 or union of a stricter alignment (in units: musl 32 and 7, Redis 9 and
-5, SQLite's testfixture 4 and 3, zlib 1 and 3, CPython 1 and 2), musl's
+5, SQLite's testfixture 4 and 3, zlib 1 and 3, CPython 1 and 2; and in
+diagnostics, SQLite's `sqlite3.c` 25 and 96 and `shell.c` 1 and 0), musl's
 volatile globals (`bounds.volatile`, the volatile row) and
 checked calls to foreign definitions of more than six INTEGER
 parameters, which the link model's arity gate refuses until decision
-50's C3, such as the testfixture's call to Tcl's seven-parameter
-`Tcl_GetIndexFromObjStruct`. Each row in more detail:
+50's C3, such as the testfixture's calls to Tcl's seven-parameter
+`Tcl_GetIndexFromObjStruct` and, through `zipfile.c`'s `deflateInit2`
+macro, to the host zlib's eight-parameter `deflateInit2_` (zlib's own
+build defines it in a compiled unit, so is not gated). Each row in more detail:
 
 ### 3.0 inih
 
@@ -819,7 +822,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | floats | 4 (floats) | S2b2b is PR #800 (open, now against main), then S3 | SQLite, Lua, Redis, curl, musl, CPython | also gates the `<math.h>` imports |
 | enums-abi | 4 | semantics merged (#205, #219, #220) | curl (139 units), Redis, zlib, CoreMark | RC-11 |
 | abi-domain | 4 | the ABI relation's C side merged (decision 50, #284) | curl (63), musl (273), Redis (22), CPython (8), zlib (2), SQLite (11 diagnostics) | its cases fall to other PRs: enumerated parameters to RC-11's second part, `va_list` parameters to RC-13's, aggregate parameters and results to milestone 4's slice of structures and unions passed under the ABI (PLAN.md), which must widen `AbiMatch`'s domain (`SigCovered` covers scalar parameters and `RetCovered` scalar or `void` results, `VerifiedCCSpec/C/AbiDomain.lean`; decision 50's PRs through C3 leave them outside it), musl's `long double` to its PLAN.md exclusion (Redis's `llroundl` is pending, 4.4) |
-| bounds | — | PR #776 merged (846ab347b: `Bounds.maxParams` 22, the incoming stack loads, an accept fixture in which GCC-compiled code calls its definitions of 14 and 22 parameters, and the 23-parameter refusal); the link model's arity gate of six fixed INTEGER parameters on a checked foreign callee stays (`LinkError.arity`, decision 50's C3); issue #361 for the alignment conversions | the survey's `bounds.params` refusals (SQLite, zlib, curl, Redis, CPython) are cleared by #776 (3); what stays: the two pointer-conversion checks, to a pointee taken as larger and to a stricter-aligned structure or union (musl, Redis, SQLite's testfixture, zlib, CPython; counts in 3), the testfixture's call to Tcl's seven-parameter `Tcl_GetIndexFromObjStruct`, and musl's volatile globals | RC-8: checked calls out to GCC definitions of more than six INTEGER parameters, past the arity gate, which needs decision 50's C3 (and #552 for the legacy boundary premise); the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
+| bounds | — | PR #776 merged (846ab347b: `Bounds.maxParams` 22, the incoming stack loads, an accept fixture in which GCC-compiled code calls its definitions of 14 and 22 parameters, and the 23-parameter refusal); the link model's arity gate of six fixed INTEGER parameters on a checked foreign callee stays (`LinkError.arity`, decision 50's C3); issue #361 for the alignment conversions | the survey's `bounds.params` refusals (SQLite, zlib, curl, Redis, CPython) are cleared by #776 (3); what stays: the two pointer-conversion checks, to a pointee taken as larger and to a stricter-aligned structure or union (musl, Redis, SQLite's `sqlite3.c`, `shell.c` and testfixture, zlib, CPython; counts in 3), the testfixture's calls to the foreign Tcl `Tcl_GetIndexFromObjStruct` (seven parameters) and host zlib `deflateInit2_` (eight, from `zipfile.c`) for RC-8, and musl's volatile globals | RC-8: checked calls out to GCC definitions of more than six INTEGER parameters, past the arity gate, which needs decision 50's C3 (and #552 for the legacy boundary premise); the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
 | varargs-defs | 4 (varargs) | source semantics merged (#161: variadic definitions, `va_start`, `va_arg`, `va_copy`) | SQLite, zlib, curl, Redis, Lua, musl | RC-13 |
 | volatile | 4 (volatile) | semantics merged (#162; `docs/C-SEMANTICS.md`, *Volatile accesses*) | SQLite, musl | RC-14 |
 | void-ptr | 4 | issue #808 (identity pointer casts); `void *` and #440's conversions merged | inih (its identity cast), SQLite (57 identity casts, 32 other conversions), zlib, Redis, musl, CPython | #808 for the identity casts; no PR here for the rest (section 6, *After these*) |
@@ -1034,8 +1037,8 @@ Required test cases:
 * **RC-6.** One configure per probe, each asserting its own outcome.
   A probe whose configure finishes asserts its cached result and its
   definition in the generated header (`AC_C_CONST`'s empty `#define
-  const`; for a function probe the `HAVE_*` macro's presence or
-  absence). A probe answered `no` also asserts the rejected
+  const` for a cached `no`, and no such definition for `yes`; for a
+  function probe the `HAVE_*` macro's presence or absence). A probe answered `no` also asserts the rejected
   invocation: its diagnostic id where `lean-cc` refused it, or the
   unresolved symbol and the failed link where it reached the linker
   (an absent function's probe, which has no id). The present-function
