@@ -23,9 +23,13 @@ instructions in it that may write `%rsp` are
   next directive (so with no label or other directive between), by the
   probe `cmp [rsp], imm`, whose only access is a read at `%rsp`;
 * `add rsp, k` with an immediate `k ≥ 0`, which only releases stack;
-* `call` and `ret` at the 64-bit sizes.
+* a direct `call` or a `call` through a register, and `ret`, at the
+  64-bit sizes.
 
-None may carry a `lock` prefix.
+None may carry a `lock` prefix (or, for `call`, `notrack`). "The 64-bit
+sizes" are the address size and, for `sub`, `add`, `call` and `ret`, the
+operation size; the probe may have any operand width (emission's reads a
+byte).
 
 It is not trusted: the guarantee itself is a statement over the target
 semantics (S1b, `StackFrontier`), which this criterion is proved to imply
@@ -137,12 +141,15 @@ def Probe : Instr → Prop
 
 /-- An instruction that writes `%rsp` without growing the stack past an
 access: `add rsp, k` with an immediate `k ≥ 0` at the 64-bit sizes, and
-`call` and `ret` at the 64-bit sizes, none with a `lock` prefix. A
-`call` pushes its return address at `%rsp - 8`, an access below the old
-top that faults on the guard if it reaches it (S1b). -/
+a direct `call` or a `call` through a register, and `ret`, at the 64-bit
+sizes, none with a `lock` or `notrack` prefix. Such a `call` makes no
+memory access before it pushes its return address at `%rsp - 8`, so that
+push is the access that faults on the guard if it reaches it (S1b); a
+`call` through memory could fault on its operand first and is excluded. -/
 def RspSafe : Instr → Prop
   | .regular .W64 .W64 (.add (.reg (.low .rsp .W64)) (.imm (.int64 k))) false => 0 ≤ k.toInt
-  | .regular .W64 .W64 (.call _ _) false => True
+  | .regular .W64 .W64 (.call (.rel _) false) false => True
+  | .regular .W64 .W64 (.call (.reg _) false) false => True
   | .regular .W64 .W64 .ret false => True
   | _ => False
 

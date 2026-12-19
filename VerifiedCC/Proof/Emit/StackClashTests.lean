@@ -28,6 +28,8 @@ test:
 * `mov_rsp`, `lea_rsp`, `push_rsp`: any other write of `%rsp` is
   rejected, including `push` (a decrement by 8 the criterion does not
   admit; emission never pushes);
+* `call_mem`, `call_notrack`: a `call` through memory (which may fault
+  on its operand before its push) and a `notrack` one are rejected;
 * `grow_large_probed`, `shrink_large_probed`: the emitter's `grow` and
   `shrink` of a frame spanning several guard pages are probed.
 -/
@@ -91,6 +93,12 @@ theorem lea_rsp : ¬ StackProbed [i64 (.lea (r64 .rsp) (atReg .rsp (-8)))] :=
   not_probed 0 rfl (by decide) (by decide) (.inl (by decide))
 
 theorem push_rsp : ¬ StackProbed [i64 (.push (.regOrMem (.reg (r64 .rax))))] :=
+  not_probed 0 rfl (by decide) (by decide) (.inl (by decide))
+
+theorem call_mem : ¬ StackProbed [i64 (w := .W64) (.call (.mem (atReg .rax 0)) false)] :=
+  not_probed 0 rfl (by decide) (by decide) (.inl (by decide))
+
+theorem call_notrack : ¬ StackProbed [i64 (w := .W64) (.call (.reg (r64 .rax)) true)] :=
   not_probed 0 rfl (by decide) (by decide) (.inl (by decide))
 
 theorem grow_large_probed : StackProbed (grow 10000) := grow_probed 10000

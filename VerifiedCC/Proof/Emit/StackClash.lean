@@ -254,7 +254,9 @@ theorem callRet_q {c : FCtx} (hc : HomesOk c) (r : Option (Bits × Mx.VReg)) : Q
   · exact QCode_append.mpr ⟨zext_q _ (by decide), stV_q hc _ _⟩
   · exact QCode_nil
 
-theorem call_safe (t : RelRegOrMem) : RspSafe (.regular .W64 .W64 (.call t false) false) := trivial
+theorem callRel_safe (t : ConstExpr) : RspSafe (.regular .W64 .W64 (.call (.rel t) false) false) := trivial
+
+theorem callReg_safe (r : Reg .W64) : RspSafe (.regular .W64 .W64 (.call (.reg r) false) false) := trivial
 
 theorem alZero_q : QuietD alZero := by q_ok
 
@@ -264,7 +266,7 @@ theorem callIndSeq_probed {c : FCtx} (hc : HomesOk c) (f : Mx.VReg) (args : List
   refine stackProbed_append (stackProbed_append (QCode.stackProbed ?_) ?_) (callRet_q hc r).stackProbed
   · exact QCode_append.mpr ⟨QCode_append.mpr ⟨stackArgs_q _, argMoves_q _⟩, ldV_q (by decide) _⟩
   · exact (QCode_cons.mpr ⟨alZero_q, QCode_nil⟩).stackProbed |> fun h =>
-      stackProbed_append (a := [alZero]) h (stackProbed_cons_safe (call_safe _) stackProbed_nil)
+      stackProbed_append (a := [alZero]) h (stackProbed_cons_safe (callReg_safe _) stackProbed_nil)
 
 theorem callSeq_probed {c : FCtx} (hc : HomesOk c) (l : String) (args : List Mx.Arg)
     (r : Option (Bits × Mx.VReg)) : StackProbed (callSeq c l args r) := by
@@ -272,7 +274,7 @@ theorem callSeq_probed {c : FCtx} (hc : HomesOk c) (l : String) (args : List Mx.
   refine stackProbed_append (stackProbed_append (QCode.stackProbed ?_) ?_) (callRet_q hc r).stackProbed
   · exact QCode_append.mpr ⟨stackArgs_q _, argMoves_q _⟩
   · exact stackProbed_append (a := [alZero]) (QCode_cons.mpr ⟨alZero_q, QCode_nil⟩).stackProbed
-      (stackProbed_cons_safe (call_safe _) stackProbed_nil)
+      (stackProbed_cons_safe (callRel_safe _) stackProbed_nil)
 
 
 theorem addr_q {c : SCtx} (a : Mx.Addr) : QCode (c.addr a) := by
