@@ -94,7 +94,7 @@ theorem pv_recArgs {k : Nat} (hk : k + 1 < 2 ^ 31) {x y z : String} {bx by' bz :
   simp only [pureVals, h0, pv_par hT hx hrx hcx, pv_par hT hy hry hcy, pv_par hT hz hrz hcz]
 
 /-- The new value of `check`: one move folded in. -/
-theorem pv_checkRhs (hL : Link L u bh bm bk N) {C f t : Nat} (hC : C < 2 ^ 64) (hf : f < 3) (ht : t < 3)
+theorem pv_checkRhs (hL : Link L u bh bm bk N) {C f t : Nat} (hf : f < 3) (ht : t < 3)
     (hck : cellVal m bk 8 false 8 = some (C : Int)) (hcf : cellVal m (b + 1) 4 true 4 = some (f : Int))
     (hct : cellVal m (b + 2) 4 true 4 = some (t : Int)) (l lm : List SrcPos) :
     pureVal ⟨L, hAct u b⟩ m (checkRhs l lm) = some ((step C (f, t) : Nat) : Int) := by
@@ -130,13 +130,13 @@ theorem inc_moves (hL : Link L u bh bm bk N) {a : Act} (ha : a.unit = u) {x : Na
     ⟨.ullong, false, 64, rfl, rfl, by rw [convInt_ull hT (by omega) (by omega)]; exact intArith_add_unsigned⟩⟩
 
 /-- The update of `check`. -/
-theorem asg_check (hL : Link L u bh bm bk N) {C f t : Nat} (hC : C < 2 ^ 64) (hf : f < 3) (ht : t < 3)
+theorem asg_check (hL : Link L u bh bm bk N) {C f t : Nat} (hf : f < 3) (ht : t < 3)
     (hck : cellVal m bk 8 false 8 = some (C : Int)) (hcf : cellVal m (b + 1) 4 true 4 = some (f : Int))
     (hct : cellVal m (b + 2) 4 true 4 = some (t : Int)) (l lm : List SrcPos) {p : SrcPos} :
     Asg ⟨L, hAct u b⟩ m (.mk (.var (.global "check" none)) tULL .lvalue p) (checkRhs l lm) bk 8 false 8
       ((step C (f, t) : Nat) : Int) :=
   ⟨⟨_, _, _, rfl, hL.ref_check, intTy_tULL, hL.vol_static rfl (.inr rfl), access_ull hT⟩, cellAt_of_cellVal hck,
-    pv_checkRhs hT hL hC hf ht hck hcf hct l lm⟩
+    pv_checkRhs hT hL hf ht hck hcf hct l lm⟩
 end
 
 end TrackerTheorems.Hanoi

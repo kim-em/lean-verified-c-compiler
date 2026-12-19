@@ -55,7 +55,7 @@ theorem storeMem_def (m : Mem) (b : BlockId) (n : Nat) (v : Int) :
     simp only [Mem.update, hb, Option.map_some]
   · rename_i hb
     cases m
-    simp only [Mem.mk.injEq, and_true, true_and]
+    simp only [Mem.mk.injEq, and_true]
     funext b'
     split
     · subst b'; simp_all
@@ -101,8 +101,8 @@ theorem storeMem_comm (m : Mem) {b b' : BlockId} (hne : b ≠ b') (n n' : Nat) (
   funext c
   by_cases h1 : c = b <;> by_cases h2 : c = b'
   · exact absurd (h1.symm.trans h2) hne
-  · subst h1; simp [h2, hne]
-  · subst h2; simp [h1, Ne.symm hne]
+  · subst h1; simp [h2]
+  · subst h2; simp [h1]
   · simp [h1, h2]
 
 /-- **A store into an old block commutes with an allocation.** -/
@@ -112,7 +112,7 @@ theorem storeMem_alloc (m : Mem) {b : BlockId} (hb : b < m.next) (n : Nat) (v : 
   have hne : b ≠ m.next := by bomega
   rw [storeMem_def, storeMem_def]
   cases m
-  simp only [Mem.alloc, Mem.update, Mem.mk.injEq, and_true, true_and]
+  simp only [Mem.alloc, Mem.update, Mem.mk.injEq, and_true]
   funext c
   by_cases h1 : c = b
   · subst h1; simp [hne]

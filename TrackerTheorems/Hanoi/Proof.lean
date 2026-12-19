@@ -164,7 +164,7 @@ theorem body_spec (hL : Link L u bh bm bk N) (E : EnvSpec) [E.PreTrue] (log : Li
       refine ⟨?_, ?_, ?_, ?_⟩ <;> rw [h.param (by rw [hEn]; bomega) (by bomega) (by bomega)]
       all_goals first | exact c0 | exact c1 | exact c2 | exact c3
     rw [hb]
-    refine exec_block_nil (exec_nullSeq (exec_ite (pv_condN hT c0 l₀) (fun h => absurd (if_neg (by omega)) h) (fun _ => ?_)))
+    refine exec_block_nil (exec_nullSeq (exec_ite (pv_condN hT c0 l₀) (fun h => absurd (ite_eq_right_iff.2 fun hp => absurd hp (by omega)) h) (fun _ => ?_)))
     refine exec_nullSeq ?_
     -- `hanoi(n - 1, from, via, to)`
     have hcmE : cellVal (hEntry m ((n + 1 : Nat) : Int) s d v) bm 8 false 8 = some (A : Int) := by
@@ -188,7 +188,7 @@ theorem body_spec (hL : Link L u bh bm bk N) (E : EnvSpec) [E.PreTrue] (log : Li
     refine exec_nullSeq ?_
     -- `check = …`
     have hC₁ := foldl_step_lt (moves n s v d) hC
-    refine exec_assignStmt (asg_check hT hL hC₁ hs hd (by rw [cellVal_storeMem_ne hL.mk_ne.symm]; exact hck₁) q1 q2
+    refine exec_assignStmt (asg_check hT hL hs hd (by rw [cellVal_storeMem_ne hL.mk_ne.symm]; exact hck₁) q1 q2
       l₂ lm) ?_
     have hmid₃ := hmid₂.store (b := bk) (by simp) hbkE 8 (((step ((moves n s v d).foldl step C) (s, d)) : Nat) : Int)
     obtain ⟨r0, r1, r2, r3⟩ := hpar hmid₃

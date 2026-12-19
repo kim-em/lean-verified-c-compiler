@@ -60,3 +60,5 @@ import TrackerTheorems.Hanoi.Proof
 import TrackerTheorems.Hanoi.Main
 import TrackerTheorems.Hanoi.Whole
 import TrackerTheorems.Hanoi.Start
+import TrackerTheorems.Hanoi.Theorem
+import TrackerTheorems.Hanoi.Machine
