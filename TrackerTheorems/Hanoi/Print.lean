@@ -268,11 +268,12 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     rintro _ ⟨fpa, hfa, rfl⟩
     refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
       (signed_int hT) rfl (by rw [hT]; rfl) (hext'.callOK hd₀ rfl _) hok'.envClosed hPa ?_ ?_
-    · rw [List.append_assoc, ← charArg_digit hd10]
+    · intro sp
+      rw [List.append_assoc, ← charArg_digit hd10]
       exact hP _ (hpre ▸ WritesPre.call hw)
-    intro h t' knr rv ops hx hr
+    intro sp h t' knr rv ops hx hr
     rw [← charArg_digit hd10] at hr ⊢
-    have hw' : Writes (digits v) (evs₁ ++ [.extCall "putchar" [.mk 32 (charArg (v % 10).digitChar)],
+    have hw' : Writes (digits v) (evs₁ ++ [.extCall "putchar" [.mk 32 (charArg (v % 10).digitChar)] sp,
         .extRet (some (.mk 32 rv)) ops]) := hpre ▸ hw.append (Writes.single hr)
     have hPb := hP _ (WritesPre.done hw')
     rw [List.append_assoc]

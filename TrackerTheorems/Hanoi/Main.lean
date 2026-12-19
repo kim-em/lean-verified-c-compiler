@@ -167,13 +167,14 @@ allowed (`W`), from which the environment may idle or break its
 contract. -/
 theorem reach_putc (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {ch : Char} {x : Int}
     (hx : charArg ch = BitVec.ofInt 32 x) (hok : MemOK m) (hext : ExtInv L E u pcFty m) (hpb : PBlocks u bp bc m)
-    (hP : P log) (hP₁ : P (log ++ [.extCall "putchar" [.mk 32 (charArg ch)]]))
-    (hP₂ : ∀ rv ops, PutcharRet (charArg ch) rv ops →
-      P (log ++ [.extCall "putchar" [.mk 32 (charArg ch)], .extRet (some (.mk 32 rv)) ops]))
-    (hk : ∀ h t' knr rv ops, PutcharRet (charArg ch) rv ops → ExtCallOK L E m u "putchar" pcFty [.int .int] [.int x] h t' knr →
+    (hP : P log) (hP₁ : ∀ sp, P (log ++ [.extCall "putchar" [.mk 32 (charArg ch)] sp]))
+    (hP₂ : ∀ sp rv ops, PutcharRet (charArg ch) rv ops →
+      P (log ++ [.extCall "putchar" [.mk 32 (charArg ch)] sp, .extRet (some (.mk 32 rv)) ops]))
+    (hk : ∀ sp h t' knr rv ops, PutcharRet (charArg ch) rv ops →
+      ExtCallOK L E m u "putchar" pcFty [.int .int] [.int x] h t' knr →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.stmt .null K (mAct u) [] (m.bindExt "putchar" h t' knr),
-          log ++ [.extCall "putchar" [.mk 32 (charArg ch)], .extRet (some (.mk 32 rv)) ops]))
+          log ++ [.extCall "putchar" [.mk 32 (charArg ch)] sp, .extRet (some (.mk 32 rv)) ops]))
     {hnT hT' : QualType} {i j k p : SrcPos} :
     Reach (openLTS L E) (fun c => P c.2) W Q
       (.stmt (.expr (call1E (.global "putchar" none) hnT i hT' j (cI x k) pcFty false tInt .rvalue p)) K
@@ -187,10 +188,10 @@ theorem reach_putc (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {ch : 
     hP ?_
   rintro _ ⟨fpa, hfa, rfl⟩
   refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
-    (signed_int hT) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hP (by rw [← hx]; exact hP₁) ?_
-  intro h t' knr rv ops hok' hr
+    (signed_int hT) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hP (fun sp => by rw [← hx]; exact hP₁ sp) ?_
+  intro sp h t' knr rv ops hok' hr
   rw [← hx] at hr ⊢
-  exact reach_of_rule (fun h => only_discardV.exec h) (hP₂ rv ops hr) (hk h t' knr rv ops hr hok')
+  exact reach_of_rule (fun h => only_discardV.exec h) (hP₂ sp rv ops hr) (hk sp h t' knr rv ops hr hok')
 end
 
 /-! ### `main` -/
@@ -267,13 +268,13 @@ theorem main_spec (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : ∀
   refine reach_of_rule exec_nullSeq hPa ?_
   -- `putchar(' ')`
   refine reach_putc hLp hW (ch := ' ') charArg_sp hok₁ hext₁ hpb₁ hPa
-    (by rw [List.append_assoc]; exact hP _ ((WritesPre.call hw₁).append _))
-    (fun rv ops hr => by
-      rw [List.append_assoc]; exact hP _ (WritesPre.done (hw₁.append (Writes.single hr)) |>.append _))
-    fun h₁ t₁ knr₁ rv₁ ops₁ hr₁ hx₁ => ?_
-  have hw₂ : Writes (digits run.length ++ [' ']) (evs₁ ++ [.extCall "putchar" [.mk 32 (charArg ' ')],
+    (fun sp => by rw [List.append_assoc]; exact hP _ ((WritesPre.call hw₁).append _))
+    (fun sp rv ops hr => by
+      rw [List.append_assoc]; exact hP _ (WritesPre.done (hw₁.append (Writes.single (sp := sp) hr)) |>.append _))
+    fun sp₁ h₁ t₁ knr₁ rv₁ ops₁ hr₁ hx₁ => ?_
+  have hw₂ : Writes (digits run.length ++ [' ']) (evs₁ ++ [.extCall "putchar" [.mk 32 (charArg ' ')] sp₁,
       .extRet (some (.mk 32 rv₁)) ops₁]) := hw₁.append (Writes.single hr₁)
-  have hPb : P (log₀ ++ evs₁ ++ [.extCall "putchar" [.mk 32 (charArg ' ')], .extRet (some (.mk 32 rv₁)) ops₁]) := by
+  have hPb : P (log₀ ++ evs₁ ++ [.extCall "putchar" [.mk 32 (charArg ' ')] sp₁, .extRet (some (.mk 32 rv₁)) ops₁]) := by
     rw [List.append_assoc]; exact hP _ ((WritesPre.done hw₂).append _)
   refine reach_of_rule exec_nullSeq hPb ?_
   -- `print_ull(check)`
@@ -286,24 +287,24 @@ theorem main_spec (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : ∀
       have := hP _ (WritesPre.prepend hw₂ (hp.append ['\n']))
       simpa only [List.append_assoc] using this) fun evs₃ M₃ hw₃ hk₃ hok₃ hext₃ => ?_
   have hpb₃ : PBlocks u bp bc M₃ := PBlocks.keeps (m := M₁.bindExt "putchar" h₁ t₁ knr₁) hpb₁ hk₃ hok₁.fresh
-  have hPc : P (log₀ ++ evs₁ ++ [.extCall "putchar" [.mk 32 (charArg ' ')], .extRet (some (.mk 32 rv₁)) ops₁] ++
+  have hPc : P (log₀ ++ evs₁ ++ [.extCall "putchar" [.mk 32 (charArg ' ')] sp₁, .extRet (some (.mk 32 rv₁)) ops₁] ++
       evs₃) := by
     have := hP _ (WritesPre.prepend hw₂ ((WritesPre.done hw₃).append ['\n']))
     simpa only [List.append_assoc] using this
   refine reach_of_rule exec_nullSeq hPc ?_
   -- `putchar('\n')`
   refine reach_putc hLp hW (ch := '\n') charArg_nl hok₃ hext₃ hpb₃ hPc
-    (by
-      have := hP _ (WritesPre.prepend hw₂ (WritesPre.call hw₃))
+    (fun sp => by
+      have := hP _ (WritesPre.prepend hw₂ (WritesPre.call (sp := sp) hw₃))
       simpa only [List.append_assoc] using this)
-    (fun rv ops hr => by
-      have := hP _ (WritesPre.prepend hw₂ (WritesPre.done (hw₃.append (Writes.single hr))))
+    (fun sp rv ops hr => by
+      have := hP _ (WritesPre.prepend hw₂ (WritesPre.done (hw₃.append (Writes.single (sp := sp) hr))))
       simpa only [List.append_assoc] using this)
-    fun h₄ t₄ knr₄ rv₄ ops₄ hr₄ hx₄ => ?_
+    fun sp₄ h₄ t₄ knr₄ rv₄ ops₄ hr₄ hx₄ => ?_
   -- `return 0`
   have hw : Writes ((digits run.length ++ [' ']) ++ (digits (run.foldl step 0) ++ ['\n']))
-      ((evs₁ ++ [.extCall "putchar" [.mk 32 (charArg ' ')], .extRet (some (.mk 32 rv₁)) ops₁]) ++
-        (evs₃ ++ [.extCall "putchar" [.mk 32 (charArg '\n')], .extRet (some (.mk 32 rv₄)) ops₄])) :=
+      ((evs₁ ++ [.extCall "putchar" [.mk 32 (charArg ' ')] sp₁, .extRet (some (.mk 32 rv₁)) ops₁]) ++
+        (evs₃ ++ [.extCall "putchar" [.mk 32 (charArg '\n')] sp₄, .extRet (some (.mk 32 rv₄)) ops₄])) :=
     hw₂.append (hw₃.append (Writes.single hr₄))
   have hPd := hP _ (WritesPre.done hw)
   have hfin := hk _ _ (.seq [.ret (some (cI 0 l[7]!))] (.endBlock [] (.endBlock [] .stop))) hw

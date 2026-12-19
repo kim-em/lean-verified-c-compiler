@@ -35,5 +35,6 @@ def x64 : Backend where
     let u := X64.prepare m
     let t := X64.placeTable u
     X64.emit o u (X64.placeFrom t)
+  report := X64.Obj.withPasses
 
 end VerifiedCC.Backend
