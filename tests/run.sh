@@ -1816,6 +1816,22 @@ if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -c -Iinc c.c -o c.o) 2>"$out
    && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app2" ]; then
   pass "separate link: SOURCE_DATE_EPOCH does not fix __TIMESTAMP__: a header touched after the compile makes the replay stale, and the link is refused"
 else fail "separate link: __TIMESTAMP__ in a touched header: $(head -3 "$out/stage.err")"; fi
+#     The same header with its bytes and modification time fixed, under a
+#     zone found only through the caller-relative TZDIR: the replay reads
+#     the zone there even with SOURCE_DATE_EPOCH set (the link is checked;
+#     a replay that ignored TZDIR would expand the placeholder), and after
+#     the zone's offset changes the replay is stale and the link refused.
+mkdir -p "$sl/ts/tz/Vcc"
+cp /usr/share/zoneinfo/Etc/GMT-5 "$sl/ts/tz/Vcc/Zone"
+touch -d '2020-01-01 00:00:00 UTC' "$sl/ts/inc/ts.h"
+rm -f "$sl/ts/app3" "$sl/ts/app4"
+if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -c -Iinc c.c -o c2.o) 2>"$out/stage.err" \
+   && (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c2.o -o app3) 2>>"$out/stage.err" \
+   && cp /usr/share/zoneinfo/Etc/GMT+3 "$sl/ts/tz/Vcc/Zone" \
+   && { (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c2.o -o app4) 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app4" ]; then
+  pass "separate link: __TIMESTAMP__ follows the zone of the caller-relative TZDIR at the replay: a changed zone makes the replay stale, and the link is refused"
+else fail "separate link: __TIMESTAMP__ under a caller-relative TZDIR zone: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"

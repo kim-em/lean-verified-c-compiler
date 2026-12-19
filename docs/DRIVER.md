@@ -477,7 +477,9 @@ accepted, as GCC assembles it (to ELF64).
 `-O3`, `-Os`, `-Og` (`-O0` means no optional optimisations); `-g`,
 `-g0`–`-g3`, `-ggdb…`, `-gdwarf[-N]`, and the debug-tuning `-g`
 options, which are accepted but set no field (`-gz=zlib` and
-`-grecord-gcc-switches`, say; `Flags.classifyG`);
+`-grecord-gcc-switches`, say: those `Flags.classifyG` accepts, which
+are not all of GCC's, so `-gno-gnu-pubnames` is accepted and
+`-ggnu-pubnames` refused);
 the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`
 and `-f[no-]PIC` (one family, the last winning); `-fvisibility=`;
 `-ffunction-sections`, `-fdata-sections`; `-f[no-]stack-clash-protection`
@@ -505,7 +507,7 @@ asks of the backend:
 | `plt`, `semanticInterposition` | call through the GOT when `plt` is false; while `semanticInterposition` holds, never assume a non-interposable definition, except for the `pic` model's own-unit aliases, as follows. Under the `pic` model the unit's direct calls of the external-linkage functions it defines target their local aliases whatever `semanticInterposition` says (calls of its `static` functions use their unit-qualified labels, as in every model; this is lean-cc's rule, not a copy of GCC's code generation: GCC under `-fPIC -fsemantic-interposition` emits `call f@PLT` for an ordinary call of one default-visibility function from another, but binds some calls locally itself, such as a recursive call, `call g.localalias`): the final links are executables and the driver's checked shared objects (a partial link, `-r`, makes an object that carries its units' records forward to a final link, which is checked or not by the rules of the `pic` row above, *Checking separate links*). A definition in an executable comes first in the dynamic linker's lookup order, so nothing a shared library supplies could interpose on it; a shared object is linked with `-Bsymbolic-functions`, so its own calls of the functions it defines bind to them whatever another object defines (D1, *Shared objects* below); the image check refuses a link where another definition took its place (`--allow-multiple-definition`, say) |
 | `prefixMaps` | apply the maps to paths in debug information and `__FILE__` |
 | `ident` | omit the `.ident` note when false |
-| `tuning` | nothing: GCC's optimiser-tuning flags (`-funroll-loops`, `-fno-tree-*`, `-finline-limit=`, `--param`, …) are recorded only so that nothing is dropped unseen. In GCC they change no defined program's meaning, but one can change a predefined macro (`-fno-inline`'s `__NO_INLINE__`) or the result of an optimisation-sensitive extension (`__builtin_constant_p`), which lean-cc's checked unit does not follow (the predefined-macro restriction, below) |
+| `tuning` | nothing: GCC's optimiser-tuning flags (`-funroll-loops`, `-fno-tree-*`, `-finline-limit=`, `--param`, …) are recorded only so that nothing is dropped unseen, and the verified backend reads none of them, so they change nothing it emits. They are not meaning-neutral in GCC: one can change a predefined macro (`-fno-inline` defines `__NO_INLINE__`, so a program that tests it can return differently under `-O2` and `-O2 -fno-inline`) or the result of an optimisation-sensitive extension (`__builtin_constant_p`), and lean-cc's checked unit follows neither (the predefined-macro restriction, below) |
 
 ## Code-generation settings
 
@@ -1995,7 +1997,9 @@ is.
   depends on the modification time of the file it is expanded in (the
   source file or a header) and on the time zone when the replay runs
   (`SOURCE_DATE_EPOCH` does not fix it, and touching a header can change
-  it), and a unit whose
+  it; when the file's metadata or the local zone cannot be read it is
+  the placeholder `"??? ??? ?? ??:??:?? ????"`, which touching the file
+  leaves as it is), and a unit whose
   assembly then hashes differently from its record's fails this way (a refusal,
   never an unchecked image; #385). The standalone `--check-image` of a
   recorded image, when it replays the image's records (not under

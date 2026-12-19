@@ -68,7 +68,8 @@ def versionBanner : String :=
   "the linked-image check runs on the final links, hosted or freestanding, that docs/DRIVER.md\n" ++
   "(Checking separate links) says it covers.\n" ++
   "Target: x86_64-pc-linux-gnu. Assembler and linker: the host gcc. Preprocessor: lean-c-frontend's\n" ++
-  "for the C it compiles, the host gcc's for -E, -M and the other preprocessing-only modes.\n"
+  "for the C it compiles, the host gcc's for -E, -M and the other preprocessing-only modes,\n" ++
+  "for the side pass of -save-temps and -H, and for assembly with preprocessing (.S).\n"
 
 /-- Expand `@file` response files, recursively (GCC semantics: a missing
 file leaves the argument as it is). A file that is already being expanded

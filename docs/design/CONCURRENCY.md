@@ -3956,10 +3956,13 @@ Steps:
   its target access touches a volatile range, fixed or live TLS. The
   image records the instructions that lower inline atomic operations,
   the inline flag operations among them, in a table. Such an
-  instruction may touch a volatile range with no volatile event, and it
-  is matched to the source step's atomic label at that address (the
-  inline flag lowering's too, an atomic store or exchange of the flag's
-  byte), neither erased nor matched as a volatile event. **Each entry is
+  instruction may touch a volatile range with no volatile event. The
+  trace matcher erases that access only at a PC and span the table
+  records (6.2), not as an ordinary access and not as a volatile event,
+  and that the instruction is the source step's atomic access at that
+  address (the inline flag lowering's too, an atomic store or exchange
+  of the flag's byte) is a simulation obligation of the per-thread
+  proof (7.2), not something the matcher sees. **Each entry is
   tied to checked lowering evidence**: the lowering emits the table from
   the atomic node it lowers, with that node's site, and the image
   checker verifies that every entry is the instruction of an inline

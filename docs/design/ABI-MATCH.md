@@ -941,14 +941,25 @@ one `add [m], 1`, whose `OutA` lists a read and then a write.
 The source's step for it (`Step.volRMW`) makes a volatile read event
 and then a volatile write event (`SemTestsVolRMW.vol_add_step_trace`),
 and `Abi.AccsMatch` matches the two accesses to them, one `vol` case
-each; before C2c, the target's `Step.vol` refused such an instruction.
+each (`AbiTests.evMatch_rmw`, on a given list of accesses); before C2c,
+the target's `Step.vol` refused such an instruction. The two halves are
+tested apart: no test yet takes the accesses of an actual `add [m], 1`
+step through `Open.memLabel` into `Abi.EvMatch` (#840).
 
 Before C2c, while the compiler had no volatile objects (`NoVol`), an
 ordinary instruction's step was silent. From C2c an instruction's
-accesses form one `mem` label, and with `volRanges = []` `AccsMatch`
-erases every access (`skip`), so for a unit with no volatile object the
-emission proof's obligation is only "the label is a `mem` event" (or
-none).
+accesses form one `mem` label. The ranges are the link's, not one
+unit's: `Correctness.abiCtx` takes them from every unit of the
+statement (`Open.volRangesOf`), so a unit with no volatile object still
+runs beside the volatile objects another unit defines, and an unmatched
+access of its own to one of them ends its block with `forbidden`, not
+`skip`. Only when the context's `volRanges` is empty does `AccsMatch`
+erase every access that performs no source volatile event (`skip`), so
+that matching such an instruction against an empty block of source
+events asks only that the label be a `mem` event (or that there be
+none). A volatile access the source does make, such as
+`*(volatile int *)&g` to an ordinary `int g`, is still a source event,
+matched by `vol` whatever the ranges.
 
 From PR C2c, `Open.lts` makes one `.mem xchg accs` event per instruction
 of ours that makes data accesses (`Open.memLabel`), holding all of that

@@ -152,9 +152,11 @@ structure Codegen where
   /-- `-fno-ident`. -/
   ident : Bool := true
   /-- Flags that tune GCC's own optimiser (`-funroll-loops`,
-  `-fno-tree-vectorize`, `--param`, …). They cannot change the meaning of
-  a program, and this compiler's optimiser does not read them; they are
-  recorded so that nothing is dropped unseen. -/
+  `-fno-tree-vectorize`, `--param`, …). This compiler's optimiser does
+  not read them; they are recorded so that nothing is dropped unseen. In
+  GCC they are not meaning-neutral: `-fno-inline` defines
+  `__NO_INLINE__`, and `__builtin_constant_p` can answer differently
+  (docs/DRIVER.md, the `tuning` row). -/
   tuning : Array String := #[]
   /-- The profile the unit is compiled under (`VerifiedCC.C.Profile`,
   `Compile.Opts.profile`): its edition of C, which `-std=` selects

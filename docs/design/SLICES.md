@@ -11,8 +11,11 @@ later slices follow the same route.
 The intake, `InSlice p ∧ Typed p ∧ Scoped p` (`Main.Intake`,
 `VerifiedCCSpec/Correctness.lean`), is the premise on the units of
 Theorem 2' (`NoStuckStatement`), and, with `Bounds` and `Names`, the
-source-unit predicate of totality (which also asks a valid tag,
-`TagOk`). The refinement and safe-program statements (`RefinesAt`,
+source-unit predicate of totality in its intake form,
+`TotalIntakeStatement` (which also asks a valid tag, `TagOk`); its
+other form, `TotalWTStatement`, takes the frontend's `WellTyped` with
+`InSlice`, `Bounds` and `Names`, and derives the typing and scoping
+facts. The refinement and safe-program statements (`RefinesAt`,
 `SafeAt`) have no intake premise; they keep their other premises (the
 link and load premises, and for `SafeAt` the source's safety). A slice **widens these predicates
 in place**; it does not add a parallel `InSlice2`. The names stay those

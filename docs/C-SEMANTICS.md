@@ -1763,9 +1763,13 @@ or from the width of its bit-field. Nothing is stored.
   `strcpy`, `stpcpy`, `strcat`, `strncat`, `sprintf` and `vsprintf`, the
   bytes needed depend on the contents of memory: the lengths of strings,
   or of the formatted output (`ChkNeed.content`, `ChkNeed.zeroFirst`).
-  Whether the check fires is decided from the arguments alone
-  (`ChkSpec.FiresV`, `ChkSpec.Fires`, `ChkSpec.MayFire`), not from the
-  lengths in memory; the contract a checking function is built from
+  What the check may do is decided from the arguments alone, not from
+  the lengths in memory: `ChkSpec.FiresV` and `ChkSpec.Fires` decide
+  when it surely fires (the call's precondition holds and its only
+  response is the abort), and `ChkSpec.MayFire` only permits a late
+  abort beside the unchecked function's responses, so for the same
+  arguments and memory a call may either return as the unchecked
+  function does or abort late. The contract a checking function is built from
   (`Contract.chk`) still gets the shared view of memory
   (`Mem.sharedView`) in its `pre` and `allowed`, so the base function's
   own rule (`strcpy`'s copy of the source string, say) can read it.
@@ -13287,8 +13291,10 @@ char *argv[])` (`ArgvParams`; implementation-defined,
 less aligned than a declaration of its object in another unit
 (`Linked.WF.alignDef`, `def_align_unlinkable`), a comparison of
 effective alignments, not of specifiers. 6.7.5p8 asks of an object's
-other declarations the definition's alignment specifier or none where
-the definition has one, and none where it has none (its violation is
+other declarations an alignment specifier that specifies equivalent
+alignment, or none, where the definition has one (`_Alignas(long)` and
+`_Alignas(8)` specify equivalent alignment here), and none where it has
+none (its violation is
 undefined, 4p2), so a declaration with no specifier may stand beside a
 definition with one, and `extern _Alignas(16) int g;` beside a plain
 `int g = 1;` is undefined. The

@@ -24,8 +24,12 @@ from a system header too, refuses the unit at once; and the driver
 elaborates the parsed unit a second time with no system headers
 (`overflowIn`), which predates the exemption and does not rely on it,
 reporting a `const.overflow` it finds or, after an error of its own,
-that the check is incomplete. Together they refuse an overflow
-anywhere, system headers included.
+that the check is incomplete. Together they refuse an overflow the
+elaborator finds anywhere, system headers included. Both look only for
+the elaborator's `const.overflow`: a `#if` or `#elif` condition is
+evaluated by the preprocessor, which reports its overflow as
+`cpp.if-overflow`, and the second pass is given the preprocessed text,
+which no longer holds the condition.
 None of the slice's glibc headers has one (`tests/run.sh`).
 
 The second pass may also be stricter: an elaborator lenient with system
@@ -57,7 +61,8 @@ open LeanCFrontend
 inductive Outcome where
   /-- No overflow, and no error the first pass did not report. -/
   | clean
-  /-- A constant expression overflows. -/
+  /-- The elaborator reports a constant expression's overflow
+  (`const.overflow`). -/
   | overflow (d : Diagnostic)
   /-- An error the first pass did not report: the unit depends on the
   leniency for system headers, so the check could not be completed. -/
