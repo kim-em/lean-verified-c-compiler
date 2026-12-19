@@ -584,8 +584,9 @@ nothing its input did not (`refs`), so every reference-dependent fact
 that emission's totality takes of the selected unit carries over through
 lemmas about `Refs` *(proved, PR 1b-ii-c)*. Return widths are not a
 reference fact: they come from `Opt.ProgCommon`'s return typing. One emission fact is not about
-references: every emitted instruction must be placeable
-(`X64.unitChecks`), which PR 1 lists as its own obligation and derives
+references: every emitted directive of the model must be placeable
+(`X64.unitChecks`' `dirPlaceable`; for an instruction, a positive
+encoded size), which PR 1 lists as its own obligation and derives
 for the passes' output, through selection, allocation, destruction and
 emission, from `Placeable.emitUnit_placeable'`, which holds for every
 emitted unit; a later PR that adds an emitted form re-proves it for
@@ -593,7 +594,8 @@ that form.
 *As implemented (PR 1b-ii-c, 2026-12-20):* `Opt.run_refs`
 (`Proof/Opt/Pass.lean`, from each pass's `refs`: `foldl_refs`,
 `runOn_refs`) and `Opt.refs_middleAt` (`Proof/Opt/Post.lean`) carry the
-references through the passes of a level. Emission's facts on the bodies
+references through the passes of a level: every reference of the output
+is one of the input's (a pass may drop references, not add them). Emission's facts on the bodies
 are `Proof.Emit.BlockGood` (`Proof/Emit/TotalSource.lean`), and
 `blocksGood_of_refs` derives them for any unit from a fact of each of
 its references, `KeyGood` (a symbol named is the unit's by its linkage,
@@ -610,13 +612,15 @@ width (`retWidthOk`). `Proof/Emit/TotalUnit.lean` combines these with
 the facts the passes keep in the headers (the functions' names and
 signatures, the unit's objects and declarations, `select_middleAt`) and
 the source's `Bounds`, `Names` and the unit tag, to conclude
-`callResolved`, `callDeclared`, `maxArgs`, `callArgsOk` and `NamesOk'`
+`callResolved`, `callDeclared`, `callArgsOk` (its per-class counts,
+within `maxArgs` INTEGER arguments, and SSE widths) and `NamesOk'`
 (`namesOk'_of`, `unitChecks_of_lower`).
 The middle end's output has `KeyGood` of every reference
 (`refs_middle`), so the units after the passes have `BlockGood`
 (`Proof.Emit.post_good`). A call's destination is no reference, and
 `BlockGood` asks nothing of it beyond `ProgCommon`'s typing, so a pass
-may drop a dead result's destination. `unitChecks_of_lower` takes placeability from
+may drop a dead result's destination. `unitChecks_of_lower` takes
+placeability as a premise, which `Main.total_intake` supplies from
 `Placeable.emitUnit_placeable'` of the emitted unit.
 The one planned exception is inlining (M9), which adds its callee's
 slots to the caller. Its PR changes this contract: the slot part of

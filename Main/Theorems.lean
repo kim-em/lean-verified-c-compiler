@@ -54,7 +54,7 @@ theorem compile_refines : RefinesStatement Compile.compileObj := chain.refines
 
 /-- **Theorem 2'**: every machine behaviour is permitted by a source behaviour that is not stuck.
 Proved for any schedule whose passes meet the contract
-(docs/design/OPT.md, section 2.4). -/
+(docs/design/OPT.md, section 2.1). -/
 theorem compile_no_stuck : NoStuckStatement Compile.compileObj := chain.noStuck (ProgressStatement.of_units progressUnits)
 
 /-- **The safe-program corollary.** -/

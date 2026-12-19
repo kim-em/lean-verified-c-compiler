@@ -1602,8 +1602,9 @@ that link with any foreign components fit for them (`ForeignFor`), at
 any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
 section, every two pieces `Apart`, each ending at most at `2 ^ 47`).
 Proved for any schedule whose passes meet the contract, from the first
-conjunct as a premise (which itself takes x86-64's `Opt.X64Keeps`:
-docs/design/OPT.md, section 2.4). -/
+conjunct as a premise (`Main.total_intake` establishes it for the
+intake using x86-64's `Opt.X64Keeps` too: docs/design/OPT.md, section
+2.4). -/
 theorem total_of_compiles {Accepted : Ast.Program → Prop}
     (h : ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj) :
     TotalStatement compileObj Accepted := by

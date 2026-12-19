@@ -54,8 +54,9 @@ theorem header_runFunc : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀
 theorem pre_middleAt (o : Opts) {lc : Lc.Unit} (h : Pre (middle lc)) : Pre (middleAt o lc) :=
   run_pre o h
 
-/-- **The references after the middle end at options `o`** are the middle
-end's (`run_refs`). -/
+/-- **The references after the middle end at options `o`** are among the
+middle end's (`run_refs`): every reference of the output is one of the
+input's (a pass may drop references, not add them). -/
 theorem refs_middleAt (o : Opts) {lc : Lc.Unit} {k : RefKey} (h : Refs (middleAt o lc) k) : Refs (middle lc) k :=
   run_refs o h
 
