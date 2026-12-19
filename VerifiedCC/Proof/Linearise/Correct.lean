@@ -44,7 +44,7 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     | cons hf hs' =>
       cases hf with
       | pending hck hk hsuf => exact Goal.step (rel_resume hck hk hsuf hs') (.extRet h2 h3)
-  | @callIn _ _ f args ops top u fn m₁ m₂ vs σ m₃ bs eb h1 h2 h3 h4 h5 h6 =>
+  | @callIn _ _ f args ops lo top u fn m₁ m₂ vs σ m₃ bs eb h1 h2 h3 h4 h5 h6 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
     obtain ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi⟩ := h2'
     have hlf := check_of_funcIn hok hfi
@@ -53,7 +53,7 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
       (a := { Lc.Act.start u lf with slots := σ }) (m := m₃) (env := []) hlf
       ⟨_, _, .top (bindParams_slots (bindParams_iff.1 h5) (params_nodup hlf)), stmtOK_body hlf, hbuilt, rfl⟩
-      (Suffix.blk hentry) (recordEv_rel (ev := .callIn f args ops top) hs)
+      (Suffix.blk hentry) (recordEv_rel (ev := .callIn f args ops lo top) hs)
     have hc : cact { Lc.Act.start u lf with slots := σ } (Lc.Cont.scope bs .stop).scopes =
         Cfg.Act.start u (lineariseFunc lf) σ bs := by simp [cact, Cfg.Act.start, Lc.Act.start, Lc.Cont.scopes]
     rw [hc] at hr
