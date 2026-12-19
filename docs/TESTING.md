@@ -596,19 +596,22 @@ through the same steps as a generated program, with these differences:
 The summary records, per corpus, how many candidates there were and how
 many are in the slice, and lists every selected file with its path,
 sha256, origin (c-testsuite's `.otags`: the upstream project,
-revision and file each case came from), class and exit statuses (`statuses`: under `ref` the run of the
+revision and file each case came from), class and exit statuses (`statuses`), as `tests/MANIFEST` requires.
+`statuses` holds the step statuses kept in the case's redacted result. Under `ref` is the run of the
 reference's program; under `cut` the run of the compiler under test's
-object linked by gcc, and under `cut_delivered` of the program the
-compiler under test linked itself; and, when that step failed, under
-`cut_compile` the compiler under test's compile, under `cut_link` gcc's
-link of its object, and under `cut_deliver` the status of the whole
-invocation of the compiler under test that links the program itself
-(for lean-cc its link and its linked-image check), when it fails or
-leaves no executable. Each is
-present only when the case reached it, so a compile-only file, which is
-not run, has none. A status is the process's exit status, `-N` for its
+object linked by gcc; and under `cut_delivered` the run of the program the
+compiler under test linked itself. Under `cut_compile` is the compiler under
+test's compile (`-c`), when it exits nonzero or exits 0 without writing
+the object; under `cut_link` gcc's link of that object, when it fails; and
+under `cut_deliver` the status of the compiler under test's invocation that
+builds the program from the source itself (its compile, its link and, for
+lean-cc, its linked-image check when it gets that far), when it exits
+nonzero or leaves no executable. A status is present only when the case's
+result keeps it: a compile-only file, which is not run, has none, and a case classed before a step, or as `reference-rejects`
+(whose result drops the compile's), has none for it. A status is the
+process's exit status, `-N` for its
 death by signal N, `"timeout"`, or `"launch-error"` when it could not be
-started), as `tests/MANIFEST` requires.
+started.
 Nothing exported quotes a corpus file: the summary, a failing case's
 `meta.json` and the log record the file by path and checksum, its class,
 the reason without the diagnostics or output it quoted, and the exit

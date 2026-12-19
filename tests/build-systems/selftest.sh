@@ -105,8 +105,7 @@ mkdir "$base/reltmp"
 (TMPDIR="$base/with space" make_workspace 2>/dev/null) && bad "make_workspace accepts a TMPDIR with a space" || ok "make_workspace refuses a TMPDIR with whitespace"
 mkdir -p "$base/pubwork/sub" "$base/pubout"; echo log > "$base/pubwork/sub/a.log"; echo secret > "$base/secret"; ln -s "$base/secret" "$base/pubwork/b.log"
 echo '{}' > "$base/pubwork/sub/lean-link-times.jsonl"; echo x > "$base/pubwork/sub/other.jsonl"
-publish_results "$base/pubwork" "$base/pubout"
-[ -f "$RESULTS/sub/a.log" ] && [ ! -L "$RESULTS/sub/a.log" ] && ! [ -e "$RESULTS/b.log" ] && [ -f "$RESULTS/sub/lean-link-times.jsonl" ] && ! [ -e "$RESULTS/sub/other.jsonl" ] \
+publish_results "$base/pubwork" "$base/pubout" && [ -f "$RESULTS/sub/a.log" ] && [ ! -L "$RESULTS/sub/a.log" ] && ! [ -e "$RESULTS/b.log" ] && [ -f "$RESULTS/sub/lean-link-times.jsonl" ] && ! [ -e "$RESULTS/sub/other.jsonl" ] \
   && ok "publish_results copies the logs and the time report as plain files, and no link" || bad "publish_results: $(ls -laR "$RESULTS" | head -5 | tr '\n' ' ')"
 # Sixth review: a link to a directory whose name ends in a newline; a
 # workspace parent others could change; a directory put in the place of a
@@ -376,6 +375,9 @@ link_checked "$T" 4 demo && bad "link_checked: a build that appended no link of 
 link_checked "$T" 4 test-mini && bad "link_checked: a build that appended no link of test-mini passes on an earlier build's checked one" \
   || ok "link_checked: only the lines after the mark count (test-mini, checked before it and not after, fails)"
 link_checked "$T" 3 test-mini && ok "link_checked: the mark is exact (the checked link on the line after it passes)" || bad "link_checked: an off-by-one mark"
+# A missing report is its own status (4), not "no link".
+lc_rc=0; link_checked "$D/no-such.jsonl" 0 demo || lc_rc=$?
+[ "$lc_rc" = 4 ] && ok "link_checked: a missing report is status 4" || bad "link_checked: a missing report gives status $lc_rc"
 # A mark that is not a line count (times_mark failed) is refused, never
 # read as 0: T5's only checked links are before its mark.
 T5="$D/t5.jsonl"; { tl_line demo 1; tl_line test-mini 1; } > "$T5"

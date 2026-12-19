@@ -42,10 +42,10 @@ pass() { printf . >> "$results"; printf 'PASS difftest: %s\n' "${1//$'\n'/ }"; }
 # as_text: standard input as ASCII, whatever the locale: each byte that
 # is not part of valid UTF-8, and each ASCII control character but newline
 # and tab (NUL, a carriage return, DEL), shown as \xNN, and each character of valid
-# UTF-8 past ASCII as \uNNNN (or \UNNNNNNNN), so that a FAIL line is text
-# for tests/run.sh's grep in any locale (which drops a line it takes for
-# binary, or for invalid in its locale's encoding) and a name keeps its
-# identity. A backslash already in the input is left as it is.
+# UTF-8 past ASCII as \uNNNN (or \UNNNNNNNN), so that a FAIL line is
+# readable text in any locale (tests/run.sh's sub_harness reads the
+# result lines with grep -a, as text, so no line is dropped as binary) and
+# a name keeps its identity. A backslash already in the input is left as it is.
 as_text() { python3 -I -c 'import sys
 t = sys.stdin.buffer.read().decode("utf-8", "backslashreplace")
 sys.stdout.buffer.write("".join("\\x%02x" % ord(c) if (c < " " and c not in "\n\t") or c == "\x7f" else c if c < "\x80" else "\\u%04x" % ord(c) if c <= "\uffff" else "\\U%08x" % ord(c) for c in t).encode("ascii"))'; }
@@ -118,7 +118,10 @@ import json, re, sys
 name, d = sys.argv[1], sys.argv[2]
 s = json.load(open(d + "/summary.json"))
 log = open(d + ".log", encoding="utf-8", errors="replace").read()
-m = re.findall(rf"(?<![\w-]){re.escape(name)}: (\d+) of (\d+) in the slice", log)
+# The tally is read from the aggregate record only (not an exclusion
+# line, whose reason is free text from tests/MANIFEST).
+recs = re.findall(r"^difftest: corpus: (?!excluded by tests/MANIFEST: )(.*?); \d+ tested, ", log, re.M)
+m = [x for r in recs for x in re.findall(rf"(?:^|, ){re.escape(name)}: (\d+) of (\d+) in the slice \(", r)]
 c, t = s["counts"], s["corpora"][name]
 ok = ("agree", "compile-only", "interp-inconclusive", "reference-rejects", "uninit-dependent")
 assert m == [(str(t["in_slice"]), str(t["candidates"]))] and s["slice_check"] in ("frontend", "lexical")
@@ -532,24 +535,28 @@ cp_bad=0
 # only the one check it targets can refuse it.
 for edit in "del d['counts']['compile-only']; d['counts']['invalid'] = 1" "d['counts']['compile-only'] = True" \
             "d['counts']['compile-only'] = 1.0" "d['counts']['reference-rejects'] = 0" "d['corpora']['dir']['candidates'] = 5"; do
-  rm -rf "$out/cp-bad"; mkdir -p "$out/cp-bad"; cp "$d.log" "$out/cp-bad.log"
-  py -c 'import json, sys
-d = json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-bad/summary.json" "$edit"
+  rm -rf "$out/cp-bad"; mkdir -p "$out/cp-bad"
+  # A fixture that could not be made is the failure, not a refusal.
+  cp "$d.log" "$out/cp-bad.log" && py -c 'import json, sys
+d = json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-bad/summary.json" "$edit" || cp_bad=1
   case $(results=/dev/null corpus_pass dir "$out/cp-bad") in "FAIL difftest: corpus dir with gcc exited 0 without consistent evidence"*) ;; *) cp_bad=1 ;; esac
 done
-# The inconclusive classes are accepted and counted (positive fixtures).
-rm -rf "$out/cp-inc"; mkdir -p "$out/cp-inc"; cp "$d.log" "$out/cp-inc.log"
-py -c 'import json, sys
-d = json.load(open(sys.argv[1])); d["counts"] = {"agree": 1, "reference-rejects": 1, "uninit-dependent": 1}; json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-inc/summary.json"
+# The three inconclusive classes are accepted and counted (a positive
+# fixture), and a tally-shaped exclusion reason in the log is not read as
+# the tally.
+rm -rf "$out/cp-inc"; mkdir -p "$out/cp-inc"
+{ echo "difftest: corpus: excluded by tests/MANIFEST: x.c: see dir: 9 of 9 in the slice (the coverage report)"; cat "$d.log"; } > "$out/cp-inc.log" \
+  && py -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["counts"] = {"interp-inconclusive": 1, "reference-rejects": 1, "uninit-dependent": 1}; json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-inc/summary.json" || cp_bad=1
 case $(results=/dev/null corpus_pass dir "$out/cp-inc") in
-  "PASS difftest: corpus dir: 3 of 4 in the slice ("*" check), zero failing cases: 1 agree, 1 reference-rejects, 1 uninit-dependent") ;; *) cp_bad=1 ;; esac
+  "PASS difftest: corpus dir: 3 of 4 in the slice ("*" check), zero failing cases: 1 interp-inconclusive, 1 reference-rejects, 1 uninit-dependent") ;; *) cp_bad=1 ;; esac
 # The corpus success paths print corpus_pass's line, never their own.
 for cpn in c-testsuite frontend; do
   [ "$(grep -cE "^  if dt corpus --$cpn --cc gcc --out \"\\\$d\" \\\$SL > \"\\\$d\\.log\" 2>&1; then corpus_pass $cpn \"\\\$d\"\$" "$here/quick.sh")" = 1 ] || cp_bad=1
 done
 true \
   && ! grep -q 'all agree'' with gcc' "$here/quick.sh" || cp_bad=1
-if [ "$cp_bad" = 0 ]; then pass "corpus mode: the corpus PASS line is refused for a failing class, a non-integer or zero count and a tally that is not the log's, and counts the inconclusive classes; both corpus success paths print it"
+if [ "$cp_bad" = 0 ]; then pass "corpus mode: the corpus PASS line is refused for a failing class, a non-integer or zero count and a tally that is not the log's, and counts the inconclusive classes (an exclusion reason shaped like a tally aside); both corpus success paths print it"
 else fail "corpus mode: corpus_pass accepted inconsistent evidence, or a corpus success path does not print its line"; fi
 # A string-initialised array in a corpus: the real slice check takes it,
 # the lexical fallback excludes it (corpus mode keeps the base fallback,

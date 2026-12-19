@@ -555,8 +555,10 @@ verify_record() {
   BENCH_CACHE="$2" BENCH_MANIFEST="$root/tests/MANIFEST" "$root/bench/fetch.sh" --verify-only --kind=tool "$1"
 }
 
-# times_mark FILE: the number of lines of the time report FILE (lean-cc's
-# --time-report appends one JSON object per invocation, on one line), 0
+# times_mark FILE: the number of lines of the time report FILE (each
+# record lean-cc's --time-report appends is one JSON object on one line;
+# an invocation that stops before its timed build, such as -### or an
+# argument error, appends none), so the records written so far; 0
 # when it does not exist yet: a mark taken before a build, so that
 # link_checked reads only the lines that build appended. Autoconf's and
 # Meson's initial builds and their rebuilds append to one report (#748).
@@ -576,8 +578,10 @@ times_mark() {
 # first MARK lines is a link of PROG, and every such line has a
 # check-image pass: that build's own links of PROG all ran the
 # linked-image check, whatever an earlier build's did. A link is an
-# invocation whose report has a host:link pass (a link that failed has
-# none, and is the build's own failure, checked by build_ok); it is of
+# invocation whose report has a host:link pass (the host linker stage
+# completed; the driver can still exit nonzero after it, as when the
+# image check refuses the image, and build_ok checks the driver's exit
+# status separately); it is of
 # PROG when its effective output (the last -o FILE or -oFILE) has the
 # basename PROG (the toy projects' programs have distinct basenames, and
 # their links name the output with -o FILE or -oFILE, never a forwarded
@@ -585,9 +589,11 @@ times_mark() {
 # line that is not a report line (an object with an `args` list of
 # strings and a `passes` list of objects with a string `pass`) fails,
 # with status 3; a MARK that is not a line count (times_mark failed)
-# fails with status 2; no link, or an unchecked one, with status 1.
+# fails with status 2; a report that is missing or cannot be read
+# with status 4; no link, or an unchecked one, with status 1.
 link_checked() {
   case $2 in ''|*[!0-9]*) return 2 ;; esac
+  [ -f "$1" ] && [ -r "$1" ] || return 4
   tail -n +"$(( $2 + 1 ))" -- "$1" 2>/dev/null | python3 -I -c 'import json, os, sys
 prog, links, bad, unchecked = sys.argv[1], 0, False, False
 for line in sys.stdin:
@@ -633,6 +639,7 @@ own_link_checked() {
     0) pass "$1: the build's own link of $4 ran the linked-image check" ;;
     2) fail "$1: the build's own link of $4 could not be checked: no line count of $(published "$2") was taken before the build (mark \"$3\")" ;;
     3) fail "$1: the build's own link of $4 could not be checked: a line of $(published "$2") after line $3 is not a time-report line" ;;
+    4) fail "$1: the build's own link of $4 could not be checked: its time report $(published "$2") is missing or cannot be read" ;;
     *) fail "$1: the build's own link of $4 ran no linked-image check (a link of it with no check-image pass, or none, in $(published "$2") after line $3)" ;;
   esac
 }

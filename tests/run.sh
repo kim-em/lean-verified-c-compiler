@@ -101,7 +101,7 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # FAIL lines counted; a failure for a non-zero exit with no FAIL line; and
 # a failure unless LOG's last line is the harness's completion trailer,
 # "NAME: N results", N >= 1 the number of its result lines (SKIPs
-# included): a harness that stopped early, or returned 0 having run
+# included), byte for byte and newline-ended: a harness that stopped early, or returned 0 having run
 # nothing, did not finish (#649). LABEL names it in the failures.
 sub_harness() {
   local label=$1 name=$2 log=$3 rc=$4 n=0 p=0 f=0 lines l st=0
@@ -120,10 +120,10 @@ sub_harness() {
     done <<< "$lines"
   fi
   passes=$((passes + p)); fails=$((fails + f))
-  if [ "$rc" -ne 0 ] && [ "$f" -eq 0 ]; then fail "$label exited $rc: $(tail -3 "$log" | tr '\n' ' ')"
-  elif [ "$n" -lt 1 ]; then fail "$label ran nothing: no PASS, FAIL or SKIP line (exit $rc): $(tail -3 "$log" | tr '\n' ' ')"
-  elif [ "$(tail -n 1 "$log")" != "$name: $n results" ]; then
-    fail "$label did not finish: its last line is not \"$name: $n results\" ($n result lines): $(tail -3 "$log" | tr '\n' ' ')"
+  if [ "$rc" -ne 0 ] && [ "$f" -eq 0 ]; then fail "$label exited $rc: $(tail -3 "$log" | tr '\n\000' '  ')"
+  elif [ "$n" -lt 1 ]; then fail "$label ran nothing: no PASS, FAIL or SKIP line (exit $rc): $(tail -3 "$log" | tr '\n\000' '  ')"
+  elif ! printf '%s: %s results\n' "$name" "$n" | cmp -s - <(tail -n 1 -- "$log"); then
+    fail "$label did not finish: its last line is not \"$name: $n results\" ($n result lines): $(tail -3 "$log" | tr '\n\000' '  ')"
   fi
 }
 # lake_scratch: a new scratch directory for the lake area, as lake_dir,
@@ -3301,30 +3301,31 @@ report_meets() { python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).
 # timed REPORT PYTHON-CONDITION COMMAND...: COMMAND (its exit status in
 # timed_rc, its stderr in REPORT.err) exits 0 and the time report it
 # wrote, REPORT (removed first; a report that cannot be removed is the
-# failure, timed_rc 125), meets the condition. The driver writes the
-# report whatever the outcome (in `finally`), so a failed link's report
-# can name host:link too: the command's exit status is checked first
-# (#717).
+# failure, timed_rc 125), meets the condition. Once its timed build has
+# started, the driver attempts the report however that build ends (in
+# `finally`), so a failed link's report can name host:link too: the
+# command's exit status is checked first (#717).
 timed() {
   local f=$1 c=$2; shift 2
   if ! rm -f "$f" || [ -e "$f" ]; then timed_rc=125; return 1; fi
   "$@" 2> "$f.err"; timed_rc=$?
   [ "$timed_rc" -eq 0 ] && report_meets "$f" "$c"
 }
-# timed_pair WHAT PYTHON-CONDITION DIAGNOSTIC: the check of WHAT, through
+# timed_pair WHAT PYTHON-CONDITION DIAGNOSTIC STEM: the check of WHAT, through
 # `timed`, on the command in tp_good (it must pass; its report is
-# $out/time-good.jsonl) and on its control in tp_bad (its report
-# $out/time-bad.jsonl, so that it cannot replace the first's), a command that fails with DIAGNOSTIC (a fixed string) on stderr
+# $out/STEM-good.jsonl) and on its control in tp_bad (its report
+# $out/STEM-bad.jsonl, so that it cannot replace the first's; each pair has
+# its own STEM), a command that fails with DIAGNOSTIC (a fixed string) on stderr
 # after writing a report that meets the condition (`timed` must refuse
 # it). One function for both, so that the normal check cannot drift from
 # the gate its control shows.
 timed_pair() {
-  local what=$1 c=$2 diag=$3
-  timed "$out/time-good.jsonl" "$c" "${tp_good[@]}" && pass "$what" || fail "$what (exit $timed_rc; its report $out/time-good.jsonl)"
-  if timed "$out/time-bad.jsonl" "$c" "${tp_bad[@]}"; then fail "time report: a failed command's report passes the check: $what"
-  elif [ "$timed_rc" -ne 0 ] && [ "$timed_rc" -ne 125 ] && report_meets "$out/time-bad.jsonl" "$c" && has -F "$diag" < "$out/time-bad.jsonl.err"; then
+  local what=$1 c=$2 diag=$3 good=$out/$4-good.jsonl bad=$out/$4-bad.jsonl
+  timed "$good" "$c" "${tp_good[@]}" && pass "$what" || fail "$what (exit $timed_rc; its report $good)"
+  if timed "$bad" "$c" "${tp_bad[@]}"; then fail "time report: a failed command's report passes the check: $what"
+  elif [ "$timed_rc" -ne 0 ] && [ "$timed_rc" -ne 125 ] && report_meets "$bad" "$c" && has -F "$diag" < "$bad.err"; then
     pass "time report: a command that fails (exit $timed_rc, \"$diag\") with a report meeting the check fails it: $what"
-  else fail "time report: the control did not fail as planned (exit $timed_rc, its report and \"$diag\"), so it shows nothing: $what: $(head -c 300 "$out/time-bad.jsonl.err" 2>/dev/null | tr '\n' ' ')"; fi
+  else fail "time report: the control did not fail as planned (exit $timed_rc, its report and \"$diag\"), so it shows nothing: $what: $(head -c 300 "$bad.err" 2>/dev/null | tr '\n' ' ')"; fi
 }
 passes_rss='r["passes"] and r["peak_rss_kb"] > 0'
 delegated='(lambda n: "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n))([p["pass"] for p in r["passes"]])'
@@ -3333,12 +3334,12 @@ delegated='(lambda n: "host:assemble" in n and "host:link" in n and any(x.starts
 # required check then refuses (`counter` moved by --defsym; its report
 # has every delegated stage, host:link included).
 rm -rf "$out/no-such-dir"
-tp_good=("$cc" -S "$fx/b.c" -o "$out/t.s" --time-report="$out/time-good.jsonl")
-tp_bad=("$cc" -S "$fx/b.c" -o "$out/no-such-dir/t.s" --time-report="$out/time-bad.jsonl")
-timed_pair "time report is valid JSON with passes and peak memory" "$passes_rss" "$out/no-such-dir/t.s"
-tp_good=("$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time-good.jsonl")
-tp_bad=("$cc" -fvcc-require-image-check -Wl,--defsym,counter=0 "$fx/a.c" "$fx/b.c" -o "$out/tl-bad" --time-report="$out/time-bad.jsonl")
-timed_pair "time report covers delegated stages" "$delegated" "the linked image does not match the compiled program"
+tp_good=("$cc" -S "$fx/b.c" -o "$out/t.s" --time-report="$out/time-s-good.jsonl")
+tp_bad=("$cc" -S "$fx/b.c" -o "$out/no-such-dir/t.s" --time-report="$out/time-s-bad.jsonl")
+timed_pair "time report is valid JSON with passes and peak memory" "$passes_rss" "$out/no-such-dir/t.s" time-s
+tp_good=("$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time-link-good.jsonl")
+tp_bad=("$cc" -fvcc-require-image-check -Wl,--defsym,counter=0 "$fx/a.c" "$fx/b.c" -o "$out/tl-bad" --time-report="$out/time-link-bad.jsonl")
+timed_pair "time report covers delegated stages" "$delegated" "the linked image does not match the compiled program" time-link
 
 # --- Driver behaviour.
 "$cc" --version | has "^lean-cc " && pass "driver: --version" || fail "driver: --version"
@@ -4911,7 +4912,8 @@ else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 #     5a; with row 5 in place of row 5a; with an unknown qualified name;
 #     with row 5 citing another `check` (`Cfg.check`); emit with a fourth
 #     branch, of another payload, which fails; emit with the code-model
-#     check called in its first guard, which fails; and emit with `.error`
+#     check called in its first guard, or another `X.check` as that guard,
+#     each of which fails; and emit with `.error`
 #     in a comment and a string, which passes.
 IFS= read -r -d '' census_py <<'PY' || true
 import os, re, sys
@@ -4928,6 +4930,11 @@ code = re.sub(r'/-.*?-/|--[^\n]*|s?!?"(?:\\.|[^"\\])*"', lambda m: re.sub(r"[^\n
 # its row.
 GUARDS = {"check": "VerifiedAsm.Program.check", "unitChecks": "VerifiedCC.Backend.X64.unitChecks",
           "nodupB": "VerifiedCC.Backend.X64.nodupB"}
+# Each guard's callee as emit spells it: `check` as the projection
+# `e.asm.check` (e.asm a VerifiedAsm.Program), the others unqualified (in
+# emit's namespace); another `X.check` is not the first guard.
+SPELL = {"check": r"(?<![\w'.])e\.asm\.check(?![\w'])", "unitChecks": r"(?<![\w'.])unitChecks(?![\w'])",
+         "nodupB": r"(?<![\w'.])nodupB(?![\w'])"}
 conds = re.findall(r"^\s*if \w+ : (.*?) then\s*$", code, re.M)
 errors = len(re.findall(r"\.error\b", code))
 rows = [l for l in doc.splitlines() if re.match(r"\| \w+ \| `Backend/X64/Emit\.lean`, `emit` \|", l)]
@@ -4936,7 +4943,7 @@ if not conds or errors != len(conds) or len(rows) != errors:
     bad.append(f"{len(rows)} census rows for emit, {errors} error branches, {len(conds)} guards")
 want = []
 for c in conds:
-    ws = [w for w in GUARDS if re.search(rf"(?<![\w']){w}(?![\w'])", c)]
+    ws = [w for w in GUARDS if re.search(SPELL[w], c)]
     if len(ws) != 1:
         bad.append(f"the guard {c.strip()!r} is not one the census check knows (add it to GUARDS with its row)")
     want.append(GUARDS[ws[0]] if len(ws) == 1 else None)
@@ -4998,7 +5005,7 @@ awk '/^\| 5 \| `Backend\/X64\/Emit\.lean`, `emit` \|/ { r5 = $0 } /^\| 5a \| `Ba
 sed 's/`checkSpec`/`MissingNamespace.Program.check`/' "$cdoc" > "$out/census/unknown.md"
 sed 's/`Program.check` reports/`Cfg.check` reports/' "$cdoc" > "$out/census/other-check.md"
 sed 's/`X86Asm.Program.checkCodeModel`, is not run/`X86Asm.Program.checkCodeModel`, is run/' "$cdoc" > "$out/census/code-model.md"
-python3 -I - "$root/VerifiedCC/Backend/X64/Emit.lean" "$out/census/Emit4.lean" "$out/census/EmitProse.lean" "$out/census/EmitCM.lean" <<'PY'
+python3 -I - "$root/VerifiedCC/Backend/X64/Emit.lean" "$out/census/Emit4.lean" "$out/census/EmitProse.lean" "$out/census/EmitCM.lean" "$out/census/EmitOther.lean" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
 k = s.index("\ndef emit (")
@@ -5008,6 +5015,7 @@ open(sys.argv[3], "w").write(s[:k] + '  -- Each .error below is internal.\n' + s
 g = "  if h : e.asm.check.isEmpty = true then\n"
 assert s.count(g) == 1
 open(sys.argv[4], "w").write(s.replace(g, "  if h : e.asm.check.isEmpty = true && (X86Asm.Program.checkCodeModel e.asm).isEmpty = true then\n"))
+open(sys.argv[5], "w").write(s.replace(g, "  if h : (Cfg.check e.asm).isEmpty = true then\n"))
 PY
 census_ctl() { # DOC WANT [SRC]: the check fails on DOC (and emit's source SRC) with a message containing WANT
   ! python3 -I -c "$census_py" "$root" "$1" ${3:+"$3"} > "$1.out" 2>&1 && has -F "$2" < "$1.out"; }
@@ -5017,8 +5025,9 @@ if census=$(python3 -I -c "$census_py" "$root" "$cdoc") && census_ctl "$out/cens
    && census_ctl "$out/census/code-model.md" "code-model check" \
    && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "4 error branches, 4 guards" "$out/census/Emit4.lean" \
    && cp "$cdoc" "$out/census/cm.md" && census_ctl "$out/census/cm.md" "emit calls the code-model check" "$out/census/EmitCM.lean" \
+   && cp "$cdoc" "$out/census/other-guard.md" && census_ctl "$out/census/other-guard.md" "is not one the census check knows" "$out/census/EmitOther.lean" \
    && python3 -I -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
-  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with the code-model check called in a guard, and for a fourth branch, and ignores .error in prose"
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with the code-model check called in a guard, with another check as the first guard, and for a fourth branch, and ignores .error in prose"
 else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
 
 # --- The test scripts make their scratch under $TMPDIR when it is set
@@ -5078,6 +5087,9 @@ def sh_bad(line):
         if t == "mktemp" or t.endswith("/mktemp"):
             cmd = True
             continue
+        # A command-local TMPDIR=/var/tmp in place of the caller's.
+        if not cmd and t.startswith("TMPDIR=") and vt_path(t[len("TMPDIR="):]):
+            return True
         if cmd:
             for pre in ("--tmpdir=", "-p"):
                 if t.startswith(pre) and len(t) > len(pre):
@@ -5140,19 +5152,20 @@ PY
 mkdir -p "$out/scratch-lint"
 # The planted lines are made from vt, so that this file has none. Found:
 # an operand, a call continued onto the next line, -p's operand before
-# shell punctuation, a fallback under another variable; in Python a
+# shell punctuation, a fallback under another variable, a command-local
+# TMPDIR=/var/tmp; in Python a
 # keyword dir=, one over two lines, one after a nested call, a bytes path
 # and a positional directory. Not found: the TMPDIR fallback (with a
 # comment naming /var/tmp), a sibling of /var/tmp, and another command
 # on the line naming it.
 vt=/var/tmp
-printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\nmktemp -d -p %s; echo done\nmktemp -d -p %s>/dev/null\nf=$(mktemp -d "${VCC_SCRATCH:-%s}/x.XXXXXX")\n' "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.sh"
+printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\nmktemp -d -p %s; echo done\nmktemp -d -p %s>/dev/null\nf=$(mktemp -d "${VCC_SCRATCH:-%s}/x.XXXXXX")\ng=$(TMPDIR=%s mktemp -d)\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.sh"
 printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\ng = tempfile.mkdtemp(dir=b"%s")\nh = tempfile.mkdtemp("", "vcc-", "%s")\ni = tempfile.TemporaryFile(dir="%s")\nj = tempfile.SpooledTemporaryFile(0, "w+b", -1, None, None, None, None, "%s")\nimport os\nk = tempfile.mkdtemp(dir=os.environ.get("TEMP") or "%s")\nl = tempfile.mkdtemp(dir=os.environ.get("TEMP", "%s"))\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
 printf 'd=$(mktemp -d "${TMPDIR:-%s}/x.XXXXXX")  # falls back to %s\ne=$(mktemp -d %s-cache/x.XXXXXX)\nf=$(mktemp -d); echo "mention %s"\n' "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/good.sh"
 printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "%s")\ne = tempfile.mkdtemp(dir="%s2")\nf = tempfile.mkdtemp(dir=os.environ.get("TMPDIR", "%s"))\n' "$vt" "$vt" "$vt" > "$out/scratch-lint/good.py"
 ctl=$(python3 -I -c "$scratch_py" /nonexistent "$out/scratch-lint")
 sl=$out/scratch-lint
-want_ctl="$sl/bad.py:11 $sl/bad.py:12 $sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.py:8 $sl/bad.py:9 $sl/bad.sh:1 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6"
+want_ctl="$sl/bad.py:11 $sl/bad.py:12 $sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.py:8 $sl/bad.py:9 $sl/bad.sh:1 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6 $sl/bad.sh:7"
 found=$(python3 -I -c "$scratch_py" "$out" "$root/tests"); r=$?
 if [ "$r" -eq 0 ] && [ -z "$found" ] && [ "$ctl" = "$want_ctl" ]; then
   pass "scratch: no test script makes scratch directly under /var/tmp in the forms checked (mktemp operands, tempfile's dir); the planted forms are found, the TMPDIR fallback and siblings are not"
@@ -5187,7 +5200,7 @@ sh_case() { # NAME RC WANT LINES...: sub_harness on a log of LINES (none: an emp
   got=$(passes=0 fails=0; sub_harness "case $name" fake "$out/sub-harness/$name.log" "$rc" > "$out/sub-harness/$name.out"
         echo "$passes $fails $(grep -acE '^(PASS|FAIL|SKIP) fake: ' "$out/sub-harness/$name.out")")
   # The replay is exactly the log's result lines, in order: no other line of it.
-  [ "$(grep -av '^FAIL case ' "$out/sub-harness/$name.out")" = "$(grep -aE '^(PASS|FAIL|SKIP) ' "$out/sub-harness/$name.log" 2>/dev/null)" ] || got="$got (replay differs)"
+  [ "$(grep -av '^FAIL case ' "$out/sub-harness/$name.out" | tr -d '\000')" = "$(grep -aE '^(PASS|FAIL|SKIP) ' "$out/sub-harness/$name.log" 2>/dev/null | tr -d '\000')" ] || got="$got (replay differs)"
   if [ "$got" = "$want" ]; then pass "sub_harness: $name: adds $want (passes, failures, replayed lines)"
   else fail "sub_harness: $name: adds $got (passes, failures, replayed lines), not $want"; fi
 }
@@ -5202,6 +5215,8 @@ sh_case "a failing finished harness" 1 "1 1 2" "PASS fake: a" "FAIL fake: b" "fa
 sh_case "a crash with no FAIL line" 2 "1 1 1" "PASS fake: a" "fake: 1 results"
 sh_case "a missing log" 0 "0 1 0" --missing
 sh_case "results in mixed order" 1 "2 1 4" "SKIP fake: a" "PASS fake: b" "FAIL fake: c" "PASS fake: d" "fake: 4 results"
+sh_case "a trailer with no final newline" 0 "1 1 1" --raw 'PASS fake: a\nfake: 1 results'
+sh_case "a trailer with a NUL in it" 0 "1 1 1" --raw 'PASS fake: a\nfake: 1 res\0ults\n'
 sh_case "a binary diagnostic between results" 0 "1 0 2" --raw 'PASS fake: a\n\0diag\nSKIP fake: b\nfake: 2 results\n'
 # A log that passes the file checks but cannot be read (grep's status 2,
 # stubbed for that file) fails, with nothing counted from it.
@@ -5700,10 +5715,12 @@ EOF
   args_are() {
     python3 -I - "$ccl.args" "$fxo" "$src" "$@" <<'PY'
 import os, sys
-got = [os.fsdecode(a) for a in open(sys.argv[1], "rb").read().split(b"\0")[:-1]]
+raw = open(sys.argv[1], "rb").read()
+# Every argument NUL-ended: a truncated last one is a failure.
+got = [os.fsdecode(a) for a in raw.split(b"\0")[:-1]] if raw.endswith(b"\0") else None
 fxo, src, want = sys.argv[2], sys.argv[3], sys.argv[4:]
 same = lambda a, b: os.path.abspath(a) == os.path.abspath(b) or (os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b))
-ok = len(got) == 4 + len(want) and got[:2] == ["-c", "-o"] and got[4:] == want
+ok = got is not None and len(got) == 4 + len(want) and got[:2] == ["-c", "-o"] and got[4:] == want
 ok = ok and os.path.basename(got[2]) == "fx.o" and os.path.realpath(os.path.dirname(got[2])) == os.path.realpath(os.path.dirname(fxo))
 sys.exit(0 if ok and same(got[3], src) else 1)
 PY
