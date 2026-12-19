@@ -59,6 +59,76 @@ theorem cfi_no_bytes :
     (itemsModel 0 [.zero 3, .cfi (.defCfaOffset 16), .align 2 .explicit]).map (·.map (·.size)) =
       some [3, 1] := rfl
 
+/-! ## Line entries (`.loc`) -/
+
+/-- A `.loc` line entry has no model directive, and does not refuse the
+object: it puts no bytes in its section. -/
+theorem loc_skipped : itemsModel 0 [.loc 1 2 3, .zero 2] = some [Link.blank 2] := rfl
+
+/-- At any offset, any `.loc` is passed over: what follows is modelled
+from the same offset. -/
+theorem loc_pass (pos file line col : Nat) (its : List (Item X86Asm.x86_64)) :
+    itemsModel pos (.loc file line col :: its) = itemsModel pos its := rfl
+
+/-- A `.loc` between items moves no offset: after three bytes of zero
+fill and a `.loc`, the padding to 4 is one byte. -/
+theorem loc_no_bytes :
+    (itemsModel 0 [.zero 3, .loc 1 7 0, .align 2 .explicit]).map (·.map (·.size)) = some [3, 1] := rfl
+
+/-- The items without their `.loc` entries. -/
+def eraseLoc (its : List (Item X86Asm.x86_64)) : List (Item X86Asm.x86_64) :=
+  its.filter fun | .loc .. => false | _ => true
+
+/-- The model of any items is that of the same items without their
+`.loc` entries, from any offset: the directives, and so their offsets,
+are the same. -/
+theorem itemsModel_eraseLoc : ∀ (pos : Nat) (its : List (Item X86Asm.x86_64)),
+    itemsModel pos its = itemsModel pos (eraseLoc its)
+  | _, [] => rfl
+  | pos, it :: its => by
+    cases it with
+    | loc f l c => simp only [eraseLoc, List.filter_cons]; exact itemsModel_eraseLoc pos its
+    | cfi d => simp only [eraseLoc, List.filter_cons, ite_true]; exact itemsModel_eraseLoc pos its
+    | _ =>
+      simp only [eraseLoc, List.filter_cons, ite_true] at *
+      simp only [itemsModel]
+      congr 1; funext d; rw [itemsModel_eraseLoc]; rfl
+
+/-- A procedure whose labels `f` and `g` share an offset, with a `.loc`
+between them and another between `g` and its instruction, and an end
+label after it. -/
+def locItems : List (Item X86Asm.x86_64) :=
+  [.kraken (.label "f"), .loc 1 3 1, .kraken (.label "g"), .loc 1 4 5, .kraken retD, .loc 1 5 1,
+    .kraken (.label "e")]
+
+/-- Its model: both labels at offset 0, `ret` there, the end label at 1;
+no directive for any `.loc`. -/
+def locDirs : List Link.SDir := [⟨.label "f", 0⟩, ⟨.label "g", 0⟩, ⟨retD, 1⟩, ⟨.label "e", 0⟩]
+
+theorem loc_shared_offset : itemsModel 0 locItems = some locDirs := rfl
+
+/-- The same as without the `.loc` entries. -/
+theorem loc_shared_offset_erased :
+    itemsModel 0 locItems = itemsModel 0 [.kraken (.label "f"), .kraken (.label "g"), .kraken retD,
+      .kraken (.label "e")] := rfl
+
+/-- The sections with and without them model the same section. -/
+def secLoc : Section X86Asm.x86_64 := { name := .text, items := locItems }
+
+def objLoc : ObjSection := { kind := .text, start := "f", dirs := locDirs, align := 1 }
+
+theorem loc_section_models : objLoc.Models secLoc := ⟨rfl, rfl, loc_shared_offset, rfl⟩
+
+theorem loc_erased_section_models : objLoc.Models { secLoc with items := eraseLoc locItems } :=
+  ⟨rfl, rfl, by rw [← itemsModel_eraseLoc]; exact loc_shared_offset, rfl⟩
+
+/-- A symbol sized up to the end label has the one byte of `ret`: the
+`.loc` entries between its labels count for nothing. -/
+theorem loc_until_models :
+    SymDef.Models [objLoc] { name := "g", func := true, size := 1 }
+      ⟨"g", .global, .default, .function, some (.atLabel (.untilLabel "e"))⟩ :=
+  ⟨rfl, rfl, rfl, .inr ⟨objLoc, List.mem_singleton_self _, [⟨.label "f", 0⟩], [⟨retD, 1⟩], [], rfl, rfl⟩⟩
+
 /-- A section's alignment is its largest alignment item's. -/
 theorem alignOf_max : alignOf [.kraken (.label "a"), .align 4 .explicit, .align 2 .explicit] = 16 := rfl
 
@@ -285,5 +355,51 @@ theorem swapped_sections_rejected : ¬ Object.Models asmAB [objB, objA] [] :=
   fun h => by
     have := (h.secs (objB, secA) (by simp [asmAB])).kind
     simp [secA, objB, secKind?] at this
+
+/-! ## The file table -/
+
+/-- The file table (`Program.files`, the `.file` entries `.loc` numbers
+into) is not in the model: an object models the same sections and
+definitions with any table. -/
+theorem files_irrelevant (asm : VerifiedAsm.Program X86Asm.x86_64) (fs : List String)
+    (sections : List ObjSection) (defs : List Link.SymDef) :
+    Object.Models { asm with files := fs } sections defs ↔ Object.Models asm sections defs :=
+  ⟨fun ⟨a, b, c, d, e, f, g, h⟩ => ⟨a, b, c, d, e, f, g, h⟩,
+    fun ⟨a, b, c, d, e, f, g, h⟩ => ⟨a, b, c, d, e, f, g, h⟩⟩
+
+/-- A program with `.loc` entries and a file table models its section. -/
+def asmLoc : VerifiedAsm.Program X86Asm.x86_64 :=
+  { sections := [secLoc], symbols := [symF "f" .local .notype (some (.atLabel (.bytes 0)))],
+    files := ["a.c", "b.h"] }
+
+theorem loc_object_models : Object.Models asmLoc [objLoc] [] where
+  length := rfl
+  names := by decide
+  secs := by
+    intro p hp
+    simp only [asmLoc, List.zip_cons_cons, List.zip_nil_right, List.mem_singleton] at hp
+    subst hp; exact loc_section_models
+  syms := by simp
+  defNames := by simp
+  globals := by simp [asmLoc, symF]
+  noCommon := by simp [asmLoc, symF, Symbol.isCommon]
+  anchors := by simp [asmLoc, symF, objLoc]
+
+/-- And so does the same program without them, no table and no `.loc`:
+the model, and so the placement of its directives, is the same. -/
+theorem loc_erased_object_models :
+    Object.Models { asmLoc with files := [], sections := [{ secLoc with items := eraseLoc locItems }] }
+      [objLoc] [] where
+  length := rfl
+  names := by decide
+  secs := by
+    intro p hp
+    simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_singleton] at hp
+    subst hp; exact loc_erased_section_models
+  syms := by simp
+  defNames := by simp
+  globals := by simp [asmLoc, symF]
+  noCommon := by simp [asmLoc, symF, Symbol.isCommon]
+  anchors := by simp [asmLoc, symF, objLoc]
 
 end VerifiedCC.Target.ObjModelsTests
