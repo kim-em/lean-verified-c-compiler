@@ -249,7 +249,7 @@ theorem bounds_aligns (h : Bounds p) : Bounds.alignPow2 p = true := by
   · exact nomatch this
 
 theorem tooMany_ok {loc : SrcPos} {w : String} {f : FunType} (h : (Bounds.tooMany loc w f).isEmpty = true) :
-    f.params.length ≤ 6 := by
+    f.params.length ≤ Bounds.maxParams := by
   unfold Bounds.tooMany at h
   split at h
   · assumption
@@ -257,7 +257,7 @@ theorem tooMany_ok {loc : SrcPos} {w : String} {f : FunType} (h : (Bounds.tooMan
 
 /-- **`Bounds` bounds the parameters of every function the unit keeps.** -/
 theorem bounds_fun (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
-    (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) : f.type.params.length ≤ 6 := by
+    (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) : f.type.params.length ≤ Bounds.maxParams := by
   have := (bounds_parts h).1 f hf
   unfold funRej at this
   cases hb : f.body with
@@ -828,9 +828,10 @@ theorem sig_params_length {f : FunType} {sig : Sig} (h : Lower.sigOf? Target.x86
     sig.params.length = f.params.length :=
   mapM_some_length (Proof.Lower.sigOf?_params h)
 
-/-- **`unitChecks`: every function has at most six parameters.** -/
+/-- **`unitChecks`: every function has at most `maxArgs` parameters**
+(`Bounds.maxParams`, the same 22). -/
 theorem params_of (hq : lower p = .ok q) :
-    ∀ f ∈ (selectWith opt (middle q)).funcs, f.params.length ≤ argRegs.length := by
+    ∀ f ∈ (selectWith opt (middle q)).funcs, f.params.length ≤ maxArgs := by
   obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
   intro f hf
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
@@ -840,17 +841,17 @@ theorem params_of (hq : lower p = .ok q) :
     simp [Select.selFunc]
   have h2 : fn.params.length = fn.sig.params.length := by rw [← hpre, List.length_map]
   rw [h1, h2, sig_params_length hsig]
-  exact bounds_fun hb hfd (.inl (by simp [hbd]))
+  exact Nat.le_trans (bounds_fun hb hfd (.inl (by simp [hbd]))) (by decide)
 
-/-- **`unitChecks`: every declaration has at most six parameters.** -/
+/-- **`unitChecks`: every declaration has at most `maxArgs` parameters.** -/
 theorem decls_of (hq : lower p = .ok q) :
-    ∀ d ∈ (selectWith opt (middle q)).decls, d.sig.params.length ≤ argRegs.length := by
+    ∀ d ∈ (selectWith opt (middle q)).decls, d.sig.params.length ≤ maxArgs := by
   obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
   intro d hd
   rw [(select_linearise q).2.1] at hd
   obtain ⟨f, hf, -, hc, hsig, -⟩ := decl_of_mem hu hd
   rw [sig_params_length hsig]
-  exact bounds_fun hb hf (.inr (List.contains_iff_mem.1 hc))
+  exact Nat.le_trans (bounds_fun hb hf (.inr (List.contains_iff_mem.1 hc))) (by decide)
 
 /-- **`unitChecks`: no defined function has a floating type** (`sigOf?`
 has none). -/
