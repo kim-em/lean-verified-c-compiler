@@ -221,8 +221,12 @@ STATUS.md, *Milestone 11: dynamic stack, CET and the stack protector*):
   address is taken, at every label of the explicit `Target.landingPads`
   list (`X86Asm/Interface.lean`, the `cet` branch of the checker); it
   also refuses, independently, a recognised address expression into code
-  that no admitted label names (a nonzero addend from a code label,
-  outside its jump-table entry form); and the property note, which declares IBT, and SHSTK as
+  that no admitted label names (`unnamedCodeAddresses`: for example a
+  nonzero addend from a code label outside its jump-table entry form, a
+  literal RIP-relative operand such as `lea r11, [rip + 0]`, a tracked
+  numeric absolute memory operand, and a PC-relative code word whose
+  addend fails the table-anchor rule, a zero-addend word away from its
+  anchor included); and the property note, which declares IBT, and SHSTK as
   well exactly when the shadow-stack checker passes, with no SHSTK-only
   mode; the shadow-stack checker `Hardening.shstkIssues`, which turns
   SHSTK off for every register-indirect jump and for indirect calls other
@@ -395,8 +399,10 @@ metadata that assumption does not cover.
     `+0x28` are mapped, readable and outside every region the simulation
     relates, and the span is reserved in the premises every environment
     operation goes through: the common memory-operation premise
-    (`EnvMem`, which `envStep`, the returns of calls out and termination
-    use, and which is an unlisted change (`Scribble`), the listed
+    (`EnvMem`, which `envStep`, the returns of calls out, callbacks into
+    compiled code (`Open.Step.callIn`, whose foreign callee can deliver
+    listed memory operations while the caller is suspended) and
+    termination use, and which is an unlisted change (`Scribble`), the listed
     operations (`Ops`) and a second `Scribble`; the reservation covers
     all three), the
     allocation premise (`Open.footprint` and the source side's
@@ -575,10 +581,16 @@ metadata that assumption does not cover.
 - **`_FORTIFY_SOURCE`** (pending Q8, Q9, Q12, Q13; a sketch, section 5).
   The design facts so far:
   - today's `Red.objectSize` answers "unknown" for modes 0 and 1, so
-    the byte-capacity comparisons pass, except in the wrappers that
-    convert the unknown-size sentinel into an element bound by dividing
-    it by `sizeof(wchar_t)` on the checked arm, where a requested bound
-    above the derived one aborts: at level 2 `swprintf` and `vswprintf`
+    the byte-capacity comparisons pass, except where the unknown-size
+    sentinel is converted into an element bound (F2a's inventory lists
+    each such wrapper or checker: the wide wrappers below, which divide
+    by `sizeof(wchar_t)` on the checked arm; `__poll_chk` and
+    `__ppoll_chk`, which receive the byte sentinel from `bits/poll2.h`
+    and divide it by eight in the library, so an `nfds_t` above that
+    bound aborts; and `fgetws` and `fgetws_unlocked`, whose wrappers
+    divide it but whose `int` count cannot exceed the result on this
+    target, so no exception arises, C17 7.29.3.2p2), and a requested
+    bound above the derived one aborts: at level 2 `swprintf` and `vswprintf`
     (C17 7.29.2.3, 7.29.2.7), and `mbsrtowcs`, `mbstowcs` and POSIX's
     `mbsnrtowcs`, whose checked arm the pinned frontend's
     `__builtin_constant_p` elaboration (below) selects at level 1 as
@@ -649,8 +661,12 @@ metadata that assumption does not cover.
   - the main theorems cover only programs with `C.Linked.WF`, whose
     `noInlineOnly` excludes live inline-only bodies, and the inline
     resolution model asks a used inline-only body's external definition
-    to be in the C units, which a glibc wrapper's (`fread`'s) is not
-    (C17 6.7.4p7). Admitting the wrappers therefore needs a trusted
+    to be in the C units, which a glibc wrapper's (`fread`'s) is not.
+    The wrapper is inline-only by GNU inline semantics (`extern inline`
+    with `__gnu_inline__`), not by C17's rule alone, under which
+    6.7.4p7 and 6.9p5 let the external definition come from another
+    translation unit; requiring it among the modelled C units is this
+    repository's restriction. Admitting the wrappers therefore needs a trusted
     source-side change first (F2c's first slice), which waits for Kim
     if it changes `Correctness.lean`'s text.
 - **Line tables.** Trusted: the object model passes over `.loc` items, as
@@ -906,7 +922,9 @@ and mixed units (section 2).
   debugger stopped in the helper recovers the protected function's
   caller (checked in the `unwind` area, P2b2 adding `gdb` to CI, which
   D1b3 then reuses); `ShstkOk`'s slot rule holds;
-  and no `%rsp` adjustment is made, so the block is `StackProbed`
+  and the block makes no explicit frame adjustment (its `call` pushes
+  the return address, moving `%rsp` down 8, an admitted `RspSafe` form
+  whose push the proof obligation covers), so the block is `StackProbed`
   (checked in the model here; the end-to-end fixture with the
   protector, stack-clash protection and SHSTK together belongs to the
   last of P3, S1b2 and C2b to merge). At an exact fit the call's push
@@ -925,9 +943,11 @@ and mixed units (section 2).
   `-fstack-protector-strong` protects every function with an array (or
   an object containing one at any depth of members) or an address-taken
   object, or a call of a function named `alloca` (an ordinary external
-  declaration, which GCC 11.5 in GNU17 recognises as its builtin and
-  protects, while the pinned frontend treats it as a normal call, C17
-  6.5.2.2), or a call of a function returning a structure or union in
+  declaration: GCC 11.5 in GNU17 protects such a function by the name
+  whether or not it treats the call as its builtin, with a canary even
+  under `-fno-builtin-alloca` or `-fno-builtin`, where it emits an
+  external `call alloca`; the pinned frontend treats it as a normal
+  call, C17 6.5.2.2, and this rule selects by the name alone), or a call of a function returning a structure or union in
   memory (the psABI's MEMORY class: GCC 11.5 protects
   `struct S { int a, b, c, d, e; }; struct S g(void); int f(void) {
   return g().a; }` at `-O0` and `-O2`, the aggregate return's lowering
@@ -1002,9 +1022,10 @@ and mixed units (section 2).
   runs the companion's CET-specific checks (`Target.cet`'s two checks,
   `checkLandingPads` and `unnamedCodeAddresses`, the latter refusing a
   recognised address expression into code that no admitted label
-  names, as section 2 describes it: a nonzero addend from a code label,
-  outside the PC-relative jump-table entry form; `.quad f + 0` is
-  accepted, and the SHSTK `entryRef` restriction of section 8 is a
+  names, the full predicate as section 2 lists it (a nonzero addend
+  outside the jump-table entry form, a literal RIP-relative operand, a
+  tracked numeric absolute memory operand, an unanchored PC-relative
+  code word); `.quad f + 0` is accepted, and the SHSTK `entryRef` restriction of section 8 is a
   separate check) on the existing emitter's output, and `Emit.total` is extended
   to them, proved to pass on the admitted domain. Not the full
   `X86Asm.check`: its `checkLink` treats a default-visible undefined
@@ -1218,10 +1239,15 @@ sketched:
   arise. Those observations are assembler controls, on raw assembler
   input. On the C path no row is dropped without replacement: a unit
   whose every original position is refused gets D1b2's placeholder
-  rows, so `as` writes a compilation unit naming the placeholder file
-  and never the scratch path; the checks assert exactly that (the debug
-  sections of two independent invocations compared, and the `-S` round
-  trip), with the raw-assembler controls kept as their own fixtures. Tested with a
+  rows, so `as` writes a compilation unit and never names the scratch
+  path. The rows do not determine the unit's name: GNU `as` 2.41 takes
+  `DW_AT_name` from `.file 0` (with `.file 0 "/mapped" "original.c"` and
+  rows only in a placeholder `.file 1`, the CU is named `original.c`),
+  so when the primary file's presumed name is itself refused (`#line 1
+  ""` before any code) D1b3 writes the placeholder as `.file 0`'s name
+  too. The checks assert `DW_AT_name` separately from the decoded rows
+  (the debug sections of two independent invocations compared, and the
+  `-S` round trip), with the raw-assembler controls kept as their own fixtures. Tested with a
   destination absent from the host, in the two-root and the `-S`
   fixtures, with both sections' versions asserted under each
   `-gdwarf-N`, and with the refused cases. Under `-S`, the `.s` carries the
@@ -1245,9 +1271,10 @@ sketched:
   `--check-image` on an image without those sections reports "no debug
   information" and gives no version verdict, rather than refusing.
   Compressed debug sections, which the checked link's
-  `--compress-debug-sections` allows, are recognised in both of binutils
-  2.41's forms (`zlib-gnu` renames `.debug_line` to `.zdebug_line`;
-  `zlib-gabi` keeps the name and sets `SHF_COMPRESSED`) and decompressed
+  `--compress-debug-sections` allows, are recognised in its two zlib
+  encodings (the 2.41 manual also lists zstd, which the installed
+  linker rejects, lacking zstd support): `zlib-gnu` renames `.debug_line` to
+  `.zdebug_line`, and `zlib-gabi` keeps the name and sets `SHF_COMPRESSED`; both are decompressed
   before the version is read; any other compression gets its own
   "unsupported compressed debug information" verdict, distinct from
   stripped output. On this path the host `as` writes its own
@@ -1581,11 +1608,16 @@ scheduled; the repin is that PR's predecessor (section 5,
   which the existing `abort`
   event records; the contract assumes the supported C library and that
   no signal handler runs during `__stack_chk_fail`: `SIGABRT` has its
-  default disposition, and the diagnostic write raises no caught signal
-  (with standard error a pipe whose reader has closed, the installed
-  glibc's write raises `SIGPIPE`, which runs a handler if one is
-  installed, and with the default disposition ends the process by
-  `SIGPIPE` instead). C17 7.14.1.1p2–3 (a caught signal invokes its
+  default disposition, and the diagnostic write delivers no caught
+  signal (with standard error a pipe whose reader has closed, the
+  installed glibc's write raises `SIGPIPE`: if it is delivered, it runs
+  a handler if one is installed, and with the default disposition ends
+  the process by `SIGPIPE`; if `SIGPIPE` is blocked, it stays pending,
+  the write fails with `EPIPE`, and the process ends by `SIGABRT`, as
+  observed with the installed glibc; POSIX `write` and the signal mask
+  give both). Either signal is abnormal termination, so a harness checks
+  for one of the two by the signal mask in force, not by disposition
+  alone. C17 7.14.1.1p2–3 (a caught signal invokes its
   handler, and what follows if the handler returns) and 7.22.4.1p2 (for
   the `SIGABRT` handler that does not return): a caught signal runs
   a handler, which may call into compiled code before returning, or not
@@ -1614,7 +1646,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   memory-class aggregate-return case included), which covers GCC's
   plain selection on the frontend's source domain. GCC 11.5's selection, at
   its default `ssp-buffer-size` of 8, protects functions with character
-  arrays of at least 8 bytes or `alloca`, counting stack allocations,
+  arrays of at least 8 bytes, `alloca`, or a stack-allocated VLA of any
+  element type (`int f(int n) { volatile int a[n]; ... }` gets a canary
+  at `-O2`, C17 6.7.6.2p4–5; P4 covers VLA admission), counting stack allocations,
   with a recursive rule over aggregate members that also selects, at
   `-O0`, a volatile automatic `struct { int x; char a[]; }` (a flexible
   array member, C17 6.7.2.1p18), and honours a `stack_protect`
@@ -1656,7 +1690,8 @@ scheduled; the repin is that PR's predecessor (section 5,
   (`slice.builtin`) until F1 admits it; (b) keep
   "unknown" everywhere, so `_FORTIFY_SOURCE` compiles but its size-based
   capacity comparisons do not fire (except in the wrappers that convert
-  the sentinel into an element bound, section 3 giving the full list;
+  the sentinel into an element bound, F2a's inventory giving the
+  complete list, `poll`, `ppoll` and `fgetws` included;
   those that matter for defined calls are `swprintf`, `vswprintf`,
   `mbsrtowcs`, `mbstowcs` and `mbsnrtowcs`; the level-2 format checks still
   apply; under GCC an unknown size routes `fread`'s wrapper to the
