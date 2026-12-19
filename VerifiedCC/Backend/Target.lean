@@ -10,18 +10,19 @@ import VerifiedCCSpec.Compile.Error
 
 Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, decision D8). PLAN.md (milestone 13) asks for the intermediate languages
 to stay target-neutral above instruction selection, with the target an
-explicit parameter from milestone 3. Everything above `Cfg` (the
-lowering, linearisation, the milestone-7 SSA passes and the milestone-8
-optimisations) and the memory bridge are target-neutral: they depend on
-the target only through the frontend's data layout (`LeanCFrontend.Target`,
-sizes and alignments) and the flat layout's stack convention. A
-`Backend` is everything below `Cfg`: its machine language, the premise
-its selection takes of the middle end's output, selection, assignment
-and emission, and its artifact (the milestone-13 plan's R1,
-`docs/design/AARCH64.md`, PR #757: the shared pipeline,
-`Compile.compileWith`, names nothing of one back end). Milestone 3 has one, `x64`
-(`Backend/X64.lean`); AArch64 (milestone 13) is a second value of this
-type, with its own correctness theorem against its own target semantics.
+explicit parameter from milestone 3. A `Backend` is everything below
+`Cfg`: its machine language, the premise its selection takes of the
+middle end's output (`ready`), selection, assignment and emission, and
+its artifact. Since the milestone-13 plan's R1
+(`docs/design/AARCH64.md`, PR #757), the shared pipeline
+(`Compile.compileWith`) takes that premise from the back end instead of
+naming x86-64's. The rest is not yet target-neutral: `lower` and the
+intake fix `Target.x86_64_linux`, the lowering and well-typedness
+proofs are stated there, and the memory bridge has x86-64's address
+bound and return slot (the plan's R3, R4 and R6). Milestone 3 has one
+back end, `x64` (`Backend/X64.lean`); AArch64 (milestone 13) is to be a
+second value of this type, with its own correctness theorem against its
+own target semantics.
 
 Owner: lane G.
 -/
