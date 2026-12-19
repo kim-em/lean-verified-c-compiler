@@ -591,16 +591,16 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   | retOutUB hn hv ha => exact .retOutUB ((rw_notInternal K _).mpr hn) (by rw [hK.retVal]; exact hv) ha
   | retUB hv => exact .retUB (by rw [hK.retVal]; exact hv)
   | trap => exact .trap
-  | @extRet f args hist rt dst body term a stk m r ops m₁ m₂ v hops habi =>
-    cases dst <;> exact .extRet hops habi
-  | @callIn stk m f args ops lo w u fn m₁ m₂ vs σ m₃ bs eb hc ht hops hof hbp he =>
+  | @extRet f args hist rt dst body term a stk m r ops m₁ m₂ v hops habi hbr =>
+    cases dst <;> exact .extRet hops habi hbr
+  | @callIn stk m f args ops lo w u fn m₁ m₂ vs σ m₃ bs eb hc ht hops hof hbp he hmt =>
     show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
     rw [← rwFrame_recordEv]
     exact .callIn (u := u) (fn := mapFunc (K u fn) fn) (eb := mapBlock (K u fn) eb) ((rw_contractOK K _ _).mpr hc)
-      (hK.callInTarget.mpr ⟨fn, ht, rfl⟩) hops hof ((bindParams_map _).mpr hbp) (by rw [mapFunc_entry, block_map, he]; rfl)
-  | @callInUB stk m f args ops lo w u fn m₁ m₂ vs hc ht hops hof hn =>
+      (hK.callInTarget.mpr ⟨fn, ht, rfl⟩) hops hof ((bindParams_map _).mpr hbp) (by rw [mapFunc_entry, block_map, he]; rfl) hmt
+  | @callInUB stk m f args ops lo w u fn m₁ m₂ vs hc ht hops hof hn hmt =>
     exact .callInUB (u := u) (fn := mapFunc (K u fn) fn) ((rw_contractOK K _ _).mpr hc)
-      (hK.callInTarget.mpr ⟨fn, ht, rfl⟩) hops hof fun ⟨σ, m₃, bs, hbp⟩ => hn ⟨σ, m₃, bs, (bindParams_map _).mp hbp⟩
+      (hK.callInTarget.mpr ⟨fn, ht, rfl⟩) hops hof (fun ⟨σ, m₃, bs, hbp⟩ => hn ⟨σ, m₃, bs, (bindParams_map _).mp hbp⟩) hmt
   | exit hc hops => exact .exit ((rw_contractOK K _ _).mpr hc) hops
   | abort hc hops => exact .abort ((rw_contractOK K _ _).mpr hc) hops
   | envIdle => exact .envIdle
@@ -722,24 +722,24 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
     simp only [rwState] at h
     generalize hS : List.map (rwFrame K) stk = S at h
     cases h with
-    | @extRet f args hist rt dst body term a stk' _ r ops m₁ m₂ v hops habi =>
+    | @extRet f args hist rt dst body term a stk' _ r ops m₁ m₂ v hops habi hbr =>
       obtain ⟨fr, stk₀, rfl, hfr, rfl⟩ := List.map_eq_cons_iff.mp hS
       obtain ⟨body₀, term₀, a₀, rfl, rfl, rfl, rfl⟩ := rwFrame_eq_pending K hfr
-      refine ⟨_, .extRet hops habi, ?_⟩
+      refine ⟨_, .extRet hops habi hbr, ?_⟩
       cases dst <;> rfl
-    | @callIn _ _ f args ops lo w u fn' m₁ m₂ vs σ m₃ bs eb' hc ht hops hof hbp he =>
+    | @callIn _ _ f args ops lo w u fn' m₁ m₂ vs σ m₃ bs eb' hc ht hops hof hbp he hmt =>
       subst hS
       obtain ⟨fn, ht', rfl⟩ := hK.callInTarget.mp ht
       rw [mapFunc_entry, block_map] at he
       obtain ⟨eb, he', rfl⟩ := Option.map_eq_some_iff.mp he
-      refine ⟨_, .callIn ((rw_contractOK K _ _).mp hc) ht' hops hof ((bindParams_map _).mp hbp) he', ?_⟩
+      refine ⟨_, .callIn ((rw_contractOK K _ _).mp hc) ht' hops hof ((bindParams_map _).mp hbp) he' hmt, ?_⟩
       simp only [rwState, rwFrame_recordEv]
       rfl
-    | callInUB hc ht hops hof hn =>
+    | callInUB hc ht hops hof hn hmt =>
       subst hS
       obtain ⟨fn, ht', rfl⟩ := hK.callInTarget.mp ht
       exact ⟨_, .callInUB ((rw_contractOK K _ _).mp hc) ht' hops hof
-        fun ⟨σ, m₃, bs, hbp⟩ => hn ⟨σ, m₃, bs, (bindParams_map _).mpr hbp⟩, rfl⟩
+        (fun ⟨σ, m₃, bs, hbp⟩ => hn ⟨σ, m₃, bs, (bindParams_map _).mpr hbp⟩) hmt, rfl⟩
     | exit hc hops => subst hS; exact ⟨_, .exit ((rw_contractOK K _ _).mp hc) hops, rfl⟩
     | abort hc hops => subst hS; exact ⟨_, .abort ((rw_contractOK K _ _).mp hc) hops, rfl⟩
     | envIdle =>

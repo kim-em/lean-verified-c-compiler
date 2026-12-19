@@ -146,21 +146,21 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       rw [h.cterm]; exact ⟨_, .trap⟩
   | wait hstk =>
     cases hs with
-    | extRet hops hof =>
+    | extRet hops hof hbr =>
       cases hstk with
       | cons hf _ =>
         cases hf with
-        | pending _ => exact ⟨_, .extRet hops hof⟩
-    | @callIn _ _ _ _ _ _ _ _ fn _ _ _ _ _ _ _ hc ht hops hof hbp heb =>
+        | pending _ => exact ⟨_, .extRet hops hof hbr⟩
+    | @callIn _ _ _ _ _ _ _ _ fn _ _ _ _ _ _ _ hc ht hops hof hbp heb hbr =>
       have hok : ok fn = true := by
         obtain ⟨_, _, _, _, _, _, _, _, hfi⟩ := ht
         exact hall _ _ _ hfi
       obtain ⟨eb', heb'⟩ := entry'_of_ok hok
       exact ⟨_, .callIn ((contractOK_rel hstk _).mpr hc) ((callInTarget_ssa gs).mpr ⟨fn, ht, rfl⟩) hops hof
-        (bindParams_congr (func_slotDecl fn).symm hbp) heb'⟩
-    | @callInUB _ _ _ _ _ _ _ _ fn _ _ _ hc ht hops hof hno =>
+        (bindParams_congr (func_slotDecl fn).symm hbp) heb' hbr⟩
+    | @callInUB _ _ _ _ _ _ _ _ fn _ _ _ hc ht hops hof hno hbr =>
       exact ⟨_, .callInUB ((contractOK_rel hstk _).mpr hc) ((callInTarget_ssa gs).mpr ⟨fn, ht, rfl⟩) hops hof
-        (fun ⟨σ, m₃, bs, hb⟩ => hno ⟨σ, m₃, bs, bindParams_congr (func_slotDecl fn) hb⟩)⟩
+        (fun ⟨σ, m₃, bs, hb⟩ => hno ⟨σ, m₃, bs, bindParams_congr (func_slotDecl fn) hb⟩) hbr⟩
     | exit hc hops => exact ⟨_, .exit ((contractOK_rel hstk _).mpr hc) hops⟩
     | abort hc hops => exact ⟨_, .abort ((contractOK_rel hstk _).mpr hc) hops⟩
     | envIdle =>
