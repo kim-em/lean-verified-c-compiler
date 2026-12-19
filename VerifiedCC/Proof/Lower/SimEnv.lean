@@ -638,19 +638,19 @@ Where the contract of the pending call (or the top-level caller's)
 forbids the call (`C.ContractOK`, which `Lc` checks only at top level),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
 theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
-    {i stk m stk' m' f args ops u fn m₁ m₂ vs σ' m₃ bs}
+    {i stk m stk' m' f args ops top u fn m₁ m₂ vs σ' m₃ bs}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
     (hb : BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) :
-    MatchedAt EM ps us fl E log (.wait stk m) (some (.callIn f args ops))
-      (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' } (Lc.recordEv stk' (.callIn f args ops)) m₃) := by
+    MatchedAt EM ps us fl E log (.wait stk m) (some (.callIn f args ops top))
+      (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' } (Lc.recordEv stk' (.callIn f args ops top)) m₃) := by
   cases hms with
   | wait hs hdc hm =>
     have hm₁ := memEq_withExt m₁ m.extDefs
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm₁ ht
     have hops' := hm.envOps hops
-    by_cases hc : C.ContractOK (srcL ps) E log (m₁.withExt m.extDefs) stk (.callIn f args ops)
+    by_cases hc : C.ContractOK (srcL ps) E log (m₁.withExt m.extDefs) stk (.callIn f args ops top)
     rotate_left
     · -- A callback the pending call's contract, at the calling unit's edition, does not allow.
       exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, fits_params hv⟩), .inl hc⟩), .inr (.inl rfl)⟩
@@ -679,18 +679,18 @@ theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt 
 /-- A callback whose parameters cannot be placed, in `Lc`, cannot be in
 C either; or C's environment breaks its contract (`C.ContractOK`). -/
 theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
-    {i stk m stk' m' f args ops u fn m₁ m₂ vs}
+    {i stk m stk' m' f args ops top u fn m₁ m₂ vs}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
     (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) :
-    MatchedAt EM ps us fl E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
+    MatchedAt EM ps us fl E log (.wait stk m) (some (.callIn f args ops top)) .wrong := by
   cases hms with
   | wait hs hdc hm =>
     have hm₁ := memEq_withExt m₁ m.extDefs
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm₁ ht
     have hops' := hm.envOps hops
-    by_cases hc : C.ContractOK (srcL ps) E log (m₁.withExt m.extDefs) stk (.callIn f args ops)
+    by_cases hc : C.ContractOK (srcL ps) E log (m₁.withExt m.extDefs) stk (.callIn f args ops top)
     rotate_left
     · -- A callback the pending call's contract, at the calling unit's edition, does not allow.
       exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, fits_params hv⟩), .inl hc⟩), .inr (.inl rfl)⟩

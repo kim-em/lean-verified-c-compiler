@@ -70,7 +70,8 @@ not covered: the step's covered target is in `m` or in a memory after
 the operations (`m' = m ∨ m.EnvOps … m'`). For which memory each rule
 uses, see `Step.callIn`, `Step.callInVol`, `Step.callInUB` and
 `Step.envPlaceUB` (issue #487). -/
-theorem Step.callIn_covered {L E log stk m f args ops s} (h : Step L E log (.wait stk m) (some (.callIn f args ops)) s)
+theorem Step.callIn_covered {L E log stk m f args ops top s}
+    (h : Step L E log (.wait stk m) (some (.callIn f args ops top)) s)
     (hs : s ≠ .envWrong) : ∃ m' u d body, (m' = m ∨ m.EnvOps E.imageArea ops m') ∧ CallInTarget L m' f u d body ∧
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true := by
   cases h with
@@ -165,7 +166,7 @@ atomic exchange, `volRMW`), what an `asm` block receives, the result of a
 return from the environment and an `asm` block's outputs. Only a call
 in's arguments may be `unread` (`AbiVal.isUnread`). -/
 def Event.abiVals : Event → List AbiVal
-  | .extCall _ args => args
+  | .extCall _ args _ => args
   | .retOut v _ => v.toList
   | .vol _ _ v => [v]
   | .volRMW _ o n => [o, n]

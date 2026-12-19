@@ -1042,7 +1042,7 @@ rule, with no C counterpart, as no lowered call has such a mark. -/
 theorem lc_ext_sig_mismatch (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (abis : List AbiVal) (s' : State)
     (hs : sig ≠ { params := [], ret := none }) :
-    ¬ CallStep [unitDeclH] log a k stk m (.call dst f sig args) (some (.extCall "h" abis)) s' := by
+    ¬ CallStep [unitDeclH] log a k stk m (.call dst f sig args) (some (.extCall "h" abis 0)) s' := by
   intro h
   cases h with
   | external _ _ _ hx => exact hs (hx _ (List.mem_map_of_mem (List.mem_singleton_self unitDeclH)) _ (List.mem_singleton_self _) rfl).symm

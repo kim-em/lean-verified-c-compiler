@@ -66,85 +66,100 @@ theorem callIn_main {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : Function
   obtain ⟨rfl, rfl, rfl⟩ := funDefIn_main o hdef (List.map_eq_nil_iff.1 hts)
   exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
+/-- A trace whose erased form (`Event.eraseLog`, as the contracts see
+it) ends with a return ends with that return: a return has no witness. -/
+theorem eraseLog_eq_snoc_retOut {log pre : List Event} {v : Option AbiVal} {sn : Snapshot}
+    (h : Event.eraseLog log = pre ++ [.retOut v sn]) : ∃ pre', log = pre' ++ [.retOut v sn] := by
+  rcases List.eq_nil_or_concat log with rfl | ⟨l', x, rfl⟩
+  · simp [Event.eraseLog] at h
+  · rw [List.concat_eq_append, Event.eraseLog, List.map_append, List.map_singleton] at h
+    obtain ⟨-, hx⟩ := List.append_inj' h rfl
+    simp only [List.cons.injEq, and_true] at hx
+    cases x <;> simp at hx
+    obtain ⟨rfl, rfl⟩ := hx
+    exact ⟨_, List.concat_eq_append ..⟩
+
 /-- **The steps at the top level** (module documentation). -/
 theorem step_top {log : List Event} {m : Mem} {l : Option Event} {s : State}
     (hs : Step (linked o) (env A) log (.wait [] m) l s) :
     (∃ ev, l = some ev ∧ s = .envWrong) ∨
-      (log = [] ∧ ∃ f ops m₁, l = some (.callIn f [] ops) ∧ Libc.NoReads ops ∧ m.EnvOps A ops m₁ ∧
+      (log = [] ∧ ∃ f ops top m₁, l = some (.callIn f [] ops top) ∧ Libc.NoReads ops ∧ m.EnvOps A ops m₁ ∧
         s = .stmt mainBody.body (.endBlock [] .stop) (Act.start 0 mainDecl mainBody) [] m₁) ∨
       ∃ st ops, l = some (.exit st ops) ∧ (∃ pre sn, log = pre ++ [.retOut (some (.mk 32 st)) sn]) ∧ s = .halted := by
   cases hs with
   | callIn hok ht _ hops hof _ hbind =>
-    simp only [ContractOK, env, Libc.hostedTop] at hok
+    simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
     obtain ⟨hl, rfl, hnr⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := callIn_main ht hof
     rw [mainBody_params] at hbind
     obtain ⟨-, rfl, rfl, rfl⟩ := bindParams_nil hbind
-    exact .inr (.inl ⟨rfl, _, _, _, rfl, hnr, hops, rfl⟩)
+    exact .inr (.inl ⟨rfl, _, _, _, _, rfl, hnr, hops, rfl⟩)
   | callInVol hok ht _ _ hof hvol =>
-    simp only [ContractOK, env, Libc.hostedTop] at hok
+    simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
     obtain ⟨hl, rfl, -⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := callIn_main ht hof
     rw [mainBody_vol] at hvol; cases hvol
   | callInUB hok ht _ _ hof hno =>
-    simp only [ContractOK, env, Libc.hostedTop] at hok
+    simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
     obtain ⟨hl, rfl, -⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := callIn_main ht hof
     rw [mainBody_params] at hno
     exact absurd ⟨_, _, _, .nil⟩ hno
   | exit hok =>
-    simp only [ContractOK, env, Libc.hostedTop] at hok
-    exact .inr (.inr ⟨_, _, rfl, (let ⟨_, _, h⟩ := hok.1; VerifiedCC.Proof.CStep.histViewOf_snoc_retOut h), rfl⟩)
-  | abort hok => simp [ContractOK, env, Libc.hostedTop] at hok
+    simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog] at hok
+    obtain ⟨pre, sn, hl⟩ := hok.1
+    obtain ⟨pre', hl'⟩ := eraseLog_eq_snoc_retOut hl
+    exact .inr (.inr ⟨_, _, rfl, VerifiedCC.Proof.CStep.histViewOf_snoc_retOut hl', rfl⟩)
+  | abort hok => simp [ContractOK, env, Libc.hostedTop, Event.erase] at hok
   | envBad => exact .inl ⟨_, rfl, rfl⟩
   | asmBad => exact .inl ⟨_, rfl, rfl⟩
   | @envPlaceUB _ _ ev ops hro hok _ hpf =>
     cases ev <;> simp only [envRespOps, reduceCtorEq, Option.some.injEq] at hro <;> subst hro <;>
-      simp only [ContractOK, env, Libc.hostedTop] at hok
+      simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
     · exact absurd hpf (not_envPlaceFail hok.2.2)
     · exact absurd hpf (not_envPlaceFail hok.2)
 
 /-- The run's events up to a point of `main`'s writing are a prefix of
 the run. -/
-theorem runPrefix_of {fa : Nat} {ops : List EnvOp} {p : List Event} (h : WritesPre output.toList p) :
-    RunPrefix output (.callIn fa [] ops :: p) := by
+theorem runPrefix_of {fa : Nat} {ops : List EnvOp} {top : Nat} {p : List Event} (h : WritesPre output.toList p) :
+    RunPrefix output (.callIn fa [] ops top :: p) := by
   obtain ⟨evs, hw, ⟨t, ht⟩⟩ := h.extend
-  exact ⟨_, ⟨fa, ops, evs, fun _ => none, [], hw, rfl⟩, ⟨t ++ [.retOut (some (.mk 32 0)) fun _ => none, .exit 0 []],
+  exact ⟨_, ⟨fa, ops, top, evs, fun _ => none, [], hw, rfl⟩, ⟨t ++ [.retOut (some (.mk 32 0)) fun _ => none, .exit 0 []],
     by rw [← ht]; simp⟩⟩
 
 /-- **After the top-level call returned 0**: the waiting state is final
 (the trace may end there, at the return, with no `exit`: the environment
 stopped), and its only other successors record the `.exit 0` response
 (then `.halted`) or a breach of the environment's contract. -/
-theorem reach_returned {fa : Nat} {ops : List EnvOp} {evs : List Event} {sn : Nat → Option (BitVec 8)} {m : Mem}
+theorem reach_returned {fa : Nat} {ops : List EnvOp} {top : Nat} {evs : List Event} {sn : Nat → Option (BitVec 8)} {m : Mem}
     (hw : Writes output.toList evs) :
     Reach (openLTS (linked o) (env A)) (fun c => RunPrefix output c.2) WaitS Done
-      (.wait [] m, .callIn fa [] ops :: evs ++ [.retOut (some (.mk 32 0)) sn]) := by
-  refine .wait (.inr ⟨⟨m, rfl⟩, .inr ⟨fa, ops, evs, sn, hw, rfl⟩⟩)
-    ⟨_, ⟨fa, ops, evs, sn, [], hw, rfl⟩, ⟨[.exit 0 []], by simp⟩⟩ (by simp [openLTS]) fun l c' hs _ he => ?_
+      (.wait [] m, .callIn fa [] ops top :: evs ++ [.retOut (some (.mk 32 0)) sn]) := by
+  refine .wait (.inr ⟨⟨m, rfl⟩, .inr ⟨fa, ops, top, evs, sn, hw, rfl⟩⟩)
+    ⟨_, ⟨fa, ops, top, evs, sn, [], hw, rfl⟩, ⟨[.exit 0 []], by simp⟩⟩ (by simp [openLTS]) fun l c' hs _ he => ?_
   obtain ⟨hs, hlog⟩ := hs
   rcases c' with ⟨s', lg⟩
   simp only at hs hlog
   rcases step_top hs with ⟨ev, rfl, rfl⟩ | ⟨hnil, -⟩ | ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
   · exact absurd (by simp [openLTS]) he
   · simp at hnil
-  · rw [show Event.callIn fa [] ops :: evs ++ [.retOut (some (.mk 32 0)) sn] =
-      (.callIn fa [] ops :: evs) ++ [.retOut (some (.mk 32 0)) sn] by simp] at hlast
+  · rw [show Event.callIn fa [] ops top :: evs ++ [.retOut (some (.mk 32 0)) sn] =
+      (.callIn fa [] ops top :: evs) ++ [.retOut (some (.mk 32 0)) sn] by simp] at hlast
     obtain ⟨-, h₂⟩ := List.append_inj' hlast rfl
     simp only [List.cons.injEq, Event.retOut.injEq, Option.some.injEq, AbiVal.mk.injEq, true_and, and_true] at h₂
     obtain ⟨rfl, -⟩ := h₂
-    refine .done ⟨rfl, fa, ops, evs, sn, ops', hw, ?_⟩
+    refine .done ⟨rfl, fa, ops, top, evs, sn, ops', hw, ?_⟩
     rw [hlog]; simp
 
 /-- **`main` returns 0 to the environment.** -/
-theorem reach_ret {fa : Nat} {ops : List EnvOp} {evs : List Event} {m : Mem} {k : Cont} {bi : BlockId}
+theorem reach_ret {fa : Nat} {ops : List EnvOp} {top : Nat} {evs : List Event} {m : Mem} {k : Cont} {bi : BlockId}
     (hw : Writes output.toList evs) (hok : MemOK m) (hsc : k.scopes = [bi])
     (hbi : ∃ blk, m.blocks bi = some blk ∧ blk.alive = true) :
     Reach (openLTS (linked o) (env A)) (fun c => RunPrefix output c.2) WaitS Done
-      (.ret (.int 0) k (mainAct 0 bi) [] m, .callIn fa [] ops :: evs) := by
+      (.ret (.int 0) k (mainAct 0 bi) [] m, .callIn fa [] ops top :: evs) := by
   obtain ⟨blk, hb, hal⟩ := hbi
   have hok' : MemOK (m.freeAll k.scopes) := by rw [hsc]; exact hok.freeAll_one hb hal
   have hty : (mainAct 0 bi).fn.type.ret.ty.nonAtomic = .int .int := rfl
@@ -171,7 +186,7 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {evs : List Event} {m : Mem} {k 
         rw [show scalarSize (linked o).target (.int .int) = some 4 from rfl] at hsz
         cases hsz
         obtain rfl := exposeClosure_ints (by simp) hok'.envClosed hxc'
-        simpa [recordEv] using reach_returned (fa := fa) (ops := ops) (sn := sn') (m := (m.freeAll k.scopes).recordRet) hw
+        simpa [recordEv] using reach_returned (fa := fa) (ops := ops) (top := top) (sn := sn') (m := (m.freeAll k.scopes).recordRet) hw
   | retOutUB _ _ _ hno => exact absurd ⟨_, _, hta⟩ hno
   | retOutShareUB _ _ _ hno => exact absurd ⟨_, _, _, hta, hxc⟩ hno
   | retNoreturnUB h => exact absurd h (mainDecl_noreturn o)
@@ -199,12 +214,12 @@ theorem reach_init {m : Mem} (hm : InitMem (linked o) m) {cs : List PlaceCon}
       (.wait [] { m with constraints := cs }, []) := by
   have hok := memOK_start hm hcs hpl
   obtain ⟨evs₀, hw₀⟩ := Writes.exists_ output.toList
-  refine .wait (.inr ⟨⟨_, rfl⟩, .inl rfl⟩) ⟨_, ⟨0, [], evs₀, fun _ => none, [], hw₀, rfl⟩, List.nil_prefix⟩
+  refine .wait (.inr ⟨⟨_, rfl⟩, .inl rfl⟩) ⟨_, ⟨0, [], 0, evs₀, fun _ => none, [], hw₀, rfl⟩, List.nil_prefix⟩
     (by simp [openLTS]) fun l c' hs _ he => ?_
   obtain ⟨hs, hlog⟩ := hs
   rcases c' with ⟨s', lg⟩
   simp only at hs hlog
-  rcases step_top hs with ⟨ev, rfl, rfl⟩ | ⟨-, f, ops, m₁, rfl, hr, hops, rfl⟩ | ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
+  rcases step_top hs with ⟨ev, rfl, rfl⟩ | ⟨-, f, ops, top, m₁, rfl, hr, hops, rfl⟩ | ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
   · exact absurd (by simp [openLTS]) he
   · subst hlog
     obtain ⟨-, hnx, hx⟩ := envOps_keep hops hr hok.minv
@@ -227,7 +242,7 @@ theorem reach_init {m : Mem} (hm : InitMem (linked o) m) {cs : List PlaceCon}
       have hnx' : m.next ≤ m₁.next := hnx
       bomega
     have hext : ExtInv (linked o) (env A) 0 pcFty m₁ := fun d hd => by rw [hx, hm.extDefs] at hd; cases hd
-    refine main_spec (link_fib o) (link_pu o A) (fun c h => .inl h) [.callIn f [] ops] m₁
+    refine main_spec (link_fib o) (link_pu o A) (fun c h => .inl h) [.callIn f [] ops top] m₁
       (hok.envOps hops hr) hext hpb hfb hN (fun p hp => by simpa using runPrefix_of hp)
       fun evs m₂ k hw' hsc hi => ?_
     exact reach_ret hw' hi.ok hsc (by obtain ⟨blk, hb, hal, -⟩ := hi.iblk; exact ⟨blk, hb, hal⟩)

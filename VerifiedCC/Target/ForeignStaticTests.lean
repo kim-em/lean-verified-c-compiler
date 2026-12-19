@@ -53,11 +53,11 @@ def getRet : Option AbiVal := some (.mk 64 4096)
 
 /-- The event is a call of `get` with no arguments. -/
 def isGetCall : Event → Bool
-  | .extCall "get" [] => true
+  | .extCall "get" [] _ => true
   | _ => false
 
 @[simp] theorem filter_isGetCall_get :
-    [Event.extCall "get" []].filter isGetCall = [.extCall "get" []] := rfl
+    [Event.extCall "get" [] 0].filter isGetCall = [.extCall "get" [] 0] := rfl
 
 /-- The contract of `get`: it returns the address of `x`; the first call's
 return announces `x`, a later one does not (the object is live, and a
@@ -172,22 +172,22 @@ theorem unannounced_no_provenance (p : Ptr) (h : Mem.IntToPtr Mem.empty 4096 p) 
 /-- The first return of `get` with the announcement is what `getSpec`
 allows. -/
 theorem announce_allowed :
-    (getSpec.contract "get").allowed .c17 [.extCall "get" []] [] [] Mem.empty.sharedView (.extRet getRet announceOps) := by
+    (getSpec.contract "get").allowed .c17 [.extCall "get" [] 0] [] [] Mem.empty.sharedView (.extRet getRet announceOps) := by
   simp [getSpec]
 
 /-- The history counts only calls of `get` with no arguments: not a
 return to the environment, a call of another function, or a call of
 `get` with arguments. -/
 theorem isGetCall_only (sn : Snapshot) :
-    isGetCall (.retOut none sn) = false ∧ isGetCall (.extCall "put" []) = false ∧
-      isGetCall (.extCall "get" [.mk 64 1]) = false ∧ isGetCall (.extCall "get" []) = true :=
+    isGetCall (.retOut none sn) = false ∧ isGetCall (.extCall "put" [] 0) = false ∧
+      isGetCall (.extCall "get" [.mk 64 1] 0) = false ∧ isGetCall (.extCall "get" [] 0) = true :=
   ⟨rfl, rfl, rfl, rfl⟩
 
 /-- So the first call of `get` after other events, a callback's return
 among them, is announced ... -/
 theorem announce_after_callback (sn : Snapshot) :
     (getSpec.contract "get").allowed .c17
-      [.extCall "put" [], .callIn 0x10 [] [], .retOut none sn, .extCall "get" [.mk 64 1], .extCall "get" []] [] [] Mem.empty.sharedView
+      [.extCall "put" [] 0, .callIn 0x10 [] [] 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.sharedView
       (.extRet getRet announceOps) := by
   simp only [getSpec, ite_true]
   split
@@ -196,7 +196,7 @@ theorem announce_after_callback (sn : Snapshot) :
 
 /-- ... and the second is not. -/
 theorem second_get_unannounced (sn : Snapshot) :
-    (getSpec.contract "get").allowed .c17 [.extCall "get" [], .extRet getRet announceOps, .retOut none sn, .extCall "get" []]
+    (getSpec.contract "get").allowed .c17 [.extCall "get" [] 0, .extRet getRet announceOps, .retOut none sn, .extCall "get" [] 0]
       [] [] Mem.empty.sharedView (.extRet getRet []) := by
   simp only [getSpec, ite_true]
   split
@@ -205,7 +205,7 @@ theorem second_get_unannounced (sn : Snapshot) :
 
 /-- **The announced return steps on**, with the pointer to `x` as the
 call's value (`Step.extRet` decodes it after the operations). -/
-theorem announce_step : ∃ fp m₂, Step L2 getSpec [.extCall "get" []] (.wait [getFrame] Mem.empty)
+theorem announce_step : ∃ fp m₂, Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] Mem.empty)
     (some (.extRet getRet announceOps)) (.expr (.val (.ptr (.blk 0 0)) fp) .discard .stop SemTests.actA [] m₂) := by
   obtain ⟨m₁, hops, -, -, hofs⟩ := announce_source
   exact ⟨_, _, .extRet announce_allowed hops (.val (hofs _ _)) .here⟩
@@ -214,8 +214,8 @@ theorem announce_step : ∃ fp m₂, Step L2 getSpec [.extCall "get" []] (.wait 
 violation**: the step exists, and every step on that response goes to
 `envWrong`, not to undefined behaviour of the units. -/
 theorem unannounced_envBad (m : Mem) :
-    Step L2 getSpec [.extCall "get" []] (.wait [getFrame] m) (some (.extRet getRet [])) .envWrong ∧
-      ∀ s', Step L2 getSpec [.extCall "get" []] (.wait [getFrame] m) (some (.extRet getRet [])) s' →
+    Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] m) (some (.extRet getRet [])) .envWrong ∧
+      ∀ s', Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] m) (some (.extRet getRet [])) s' →
         s' = .envWrong := by
   refine ⟨.envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl ?_)⟩⟩, fun s' h => ?_⟩
   · simp [ContractOK, getFrame, getSpec, announceOps, Mem.histView, histViewOf]

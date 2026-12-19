@@ -85,15 +85,15 @@ theorem shape_g {m : C.Mem} (h : m.blocks 0 = some gBlk) (x : Nat) : CallInShape
   .inr ⟨0, fnG, target_g h, rfl⟩
 
 /-- **A call in with a pointer to the object is allowed.** -/
-theorem lc_toplevel_obj_ok : ContractOK objE log memG [] (.callIn 64 [a64 0x3000] []) :=
+theorem lc_toplevel_obj_ok : ContractOK objE log memG [] (.callIn 64 [a64 0x3000] [] 0) :=
   toplevel_obj_ok log
 
 /-- **A call in with a pointer to nothing is the environment's
 violation**, and nothing else. -/
 theorem lc_toplevel_dangling_envBad :
-    Step [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [])) .envWrong ∧
-      ∀ s', Step [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [])) s' → s' = .envWrong := by
-  have hc : ¬ ContractOK objE log memG [] (.callIn 64 [a64 0x5000] []) := toplevel_dangling_refused log
+    Step [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0)) .envWrong ∧
+      ∀ s', Step [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0)) s' → s' = .envWrong := by
+  have hc : ¬ ContractOK objE log memG [] (.callIn 64 [a64 0x5000] [] 0) := toplevel_dangling_refused log
   refine ⟨.envBad (.inr ⟨memG, .nil, shape_g rfl _, .inl hc⟩), fun s' h => ?_⟩
   cases h with
   | callIn h _ hops => cases hops; exact absurd h hc
@@ -103,7 +103,7 @@ theorem lc_toplevel_dangling_envBad :
 /-- **A call in whose operations free the object first is the
 environment's violation**: the check sees the memory after them. -/
 theorem lc_toplevel_freed_envBad :
-    Step [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000])) .envWrong :=
+    Step [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0)) .envWrong :=
   .envBad (.inr ⟨memGf, toplevel_free_ops, shape_g rfl _, .inl (toplevel_freed_refused log)⟩)
 
 end VerifiedCC.IR.Lc.SemTestsEnvMem

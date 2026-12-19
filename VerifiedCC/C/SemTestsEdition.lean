@@ -135,7 +135,7 @@ theorem main_return_c99_ub :
 
 /-- Nor does it call `exit`: the C99 clause forbids the call. -/
 theorem main_return_c99_no_exit (s' : CState) :
-    ¬ CStep Lmix editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0])) s' := by
+    ¬ CStep Lmix editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0)) s' := by
   intro h
   cases h with
   | step hs => cases hs
@@ -143,8 +143,8 @@ theorem main_return_c99_no_exit (s' : CState) :
 
 /-- In the C17 unit, the same return calls `exit`. -/
 theorem main_return_c17_calls_exit :
-    CStep Lswap editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
-      (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) :=
+    CStep Lswap editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0))
+      (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
   .mainRet (main_ret_step log Lswap.profile editionSpec)
     (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
 
@@ -212,7 +212,7 @@ theorem main_return_unit1_c99_ub :
     (by simp [editionSpec, Lrev, actMain1, Act.start, Profile.ofStd])
 
 theorem main_return_unit1_c99_no_exit (s' : CState) :
-    ¬ CStep Lrev editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0])) s' := by
+    ¬ CStep Lrev editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0)) s' := by
   intro h
   cases h with
   | step hs => cases hs
@@ -224,8 +224,8 @@ def Lrev17 : Linked :=
   { target := T, profile := fun u => if u = 1 then Profile.base else Profile.ofStd .c99, units := [unitB, unitA] }
 
 theorem main_return_unit1_c17_calls_exit :
-    CStep Lrev17 editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
-      (.run (.wait [exitFrame (.mk 32 0) actMain1] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) :=
+    CStep Lrev17 editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0))
+      (.run (.wait [exitFrame (.mk 32 0) actMain1] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
   .mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
       (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
       (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb))

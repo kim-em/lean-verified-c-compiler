@@ -356,7 +356,7 @@ theorem callStep_cfg (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {d
         Cfg.Act.start u (lineariseFunc lf) σ bs := by simp [cact, Cfg.Act.start, Lc.Act.start, Lc.Cont.scopes]
     rw [hc] at hr
     exact ⟨_, _, hr, .internal h1 h2 ⟨_, blk, rfl, h3, h4, h5, h6⟩ h7 h8 h9 (bindParams_iff.1 h10)⟩
-  | @external p vs b blk sym m₁ abis m₂ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 =>
+  | @external p vs b blk sym m₁ abis m₂ _ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 =>
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
     exact ⟨_, _, .wait (.cons (.pending hck hk hsuf) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10⟩
