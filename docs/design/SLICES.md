@@ -316,7 +316,7 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   unless it holds a union by value at any depth or is `register`-like
   (`checkCompInit`; since the aggregates unblocker's PR A,
   docs/C-SEMANTICS.md `c17-13`, `c17-146`, and `c17-147` for the plain
-  integer reads of its unstored members);
+  integer reads of its members with a byte holding `.undef`);
   no structure or union reachable from the type of a
   global or function the unit defines or uses, through pointer members
   too, has an enumerated member or a member holding a complex or

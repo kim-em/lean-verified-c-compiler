@@ -396,6 +396,9 @@ theorem comp_init :
 -- only (`LocalVar.notRegisterable`).
 #guard ids? "struct s { int a; }; int f(void) { _Alignas(4) struct s v; return v.a; }" == some []
 #guard ids? "struct s { int a; }; int f(void) { _Alignas(0) struct s v; return v.a; }" == some []
+-- A `register`-like array of structures (`sizeof` is no decay, C17
+-- 6.3.2.1p3, so its address is not taken).
+#guard ids? "struct s { int n; }; int f(void) { struct s a[2]; return sizeof a; }" == some ["slice.init"]
 -- A union two levels down (outer, inner, union), the outer object addressed.
 #guard ids? "union u { int i; char c; }; struct in { int k; union u x; }; struct out { struct in y; int z; }; void g(struct out *); int f(void) { struct out v; g(&v); return v.z; }" == some ["slice.init"]
 
