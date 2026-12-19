@@ -710,6 +710,24 @@ theorem vload4_bytes : ∃ s, (flatLTS [unitW] FLW).step (vstW vload4It 0x9010 m
       (some (.vol false 0x9010 (.mk 32 0x04030201))) s ∧ dst32At s = some 0x04030201 :=
   ⟨_, .vol rfl rfl, rfl⟩
 
+/-- A binary64 access's event carries all 64 bits as `.mk 64` (as
+`C.VolAbi.f64`, not the call ABI's `.sse`): its load reads eight bytes,
+little-endian, into its destination, and its store writes them. -/
+def vloadF64It : Inst := .op (.vload (t := .flt .f64) ⟨3⟩ (Expr.temp ⟨1⟩) 8 .plain)
+def vstoreF64It : Inst := .op (.vstore (Expr.temp ⟨1⟩) (Expr.fconst (f := .f64) 0x8877665544332211) 8)
+/-- `m3` with the bytes `0x11`, `0x22`, ..., `0x88` from `0x18000`. -/
+def mV8 : FMem := fun a =>
+  if 0x18000 ≤ a ∧ a < 0x18008 then some (BitVec.ofNat 8 ((a - 0x18000 + 1) * 0x11)) else m3 a
+def dstF64At (s : FState) : Option (BitVec 64) :=
+  match s with | .run fa _ _ _ _ => some (fa.temps.get (⟨3⟩ : Temp (.flt .f64))) | _ => none
+theorem vloadF64_bytes : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadF64It 0x18000 mV8)
+      (some (.vol false 0x18000 (.mk 64 0x8877665544332211))) s ∧ dstF64At s = some 0x8877665544332211 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+theorem vstoreF64_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vstoreF64It 0x18000)
+      (some (.vol true 0x18000 (.mk 64 0x8877665544332211))) s ∧
+    (memAt s 0x18000, memAt s 0x18003, memAt s 0x18004, memAt s 0x18007) = (some 0x11, some 0x44, some 0x55, some 0x88) :=
+  ⟨_, .vol rfl rfl, rfl⟩
+
 /-- A wide store into `w` with an unmapped byte inside it is undefined. -/
 theorem vstore4_partly_unmapped_wrong : (flatLTS [unitW] FLW).step (vstW vstore4It 0x9010 mV6) none .wrong :=
   .volWrong rfl rfl

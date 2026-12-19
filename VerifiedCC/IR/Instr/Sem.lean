@@ -13,8 +13,9 @@ import VerifiedCC.IR.Expr.Flat
 `docs/design/COMPILER-ARCH.md`, *Lowering* and *Linearisation*: the
 meaning of each instruction (`IR.Instr`) over the C semantics' memory
 (`C.Mem`), shared by `Lc` (`IR/Lc/Sem.lean`) and by `Cfg` over block
-memory (lane B). Each case is one rule of the C semantics, applied to the
-values of the instruction's operands (`docs/C-SEMANTICS.md`):
+memory (lane B). Each instruction follows the C semantics' rules for it
+(one rule each, or a few, as `copy`'s), applied to the values of the
+instruction's operands (`docs/C-SEMANTICS.md`):
 
 | instruction | C semantics |
 |---|---|
@@ -29,6 +30,8 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 | `intToPtr` | `Conv.intToPtr` |
 | `ptrTruth` | `C.truth` (`Red.logNot`, `Step.iteV`) |
 | `copy` | `Mem.Resolve`, `Mem.ZeroArg`, `Mem.ZeroDst`, `Mem.ZeroPick`, `Mem.getBytes`, `Mem.setBytes` (`Red.memcpy`, `Red.memcpyZero`) |
+| `farith` | `C.FltArith` (`Red.farith`) |
+| `fconv` | `C.FltConv` (`Conv.fltToFlt`) |
 | `vload` | `load`'s read, then `Mem.Reveal` and `VolVal` (`VolStep.load`, `VolAbi`), with an event |
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
 

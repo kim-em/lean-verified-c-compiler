@@ -1080,10 +1080,14 @@ first PR and agreed with lane G before its proof starts.
   `Sty.flt`, binary32 and binary64; selection lowers the floating
   operations, calls and returns, proved since #692's S3a; the intake
   admits them at S3b), volatile accesses as their own instructions, so the
-  event correspondence is by construction (`vload` and `vstore` are in the
-  IR, its semantics and the memory bridge since volatile part (c)'s c-1a;
+  event correspondence is by construction (`vload` and `vstore`, a
+  volatile lvalue's read and an assignment's store, are in the IR, its
+  semantics and the memory bridge since volatile part (c)'s c-1a;
   selection, the lowering to them and the target's volatile ranges are
-  later stages), aggregates lowered in `lower`
+  later stages; a volatile object's initialisation, whose event
+  `C.Step.initVol` makes through `Mem.Initialise`, so also into a `const`
+  object, which `vstore`'s `Mem.Store` refuses, needs its own path in
+  the lowering), aggregates lowered in `lower`
   with the shared classifier, and variadic definitions (incoming stack
   parameters are in the slice since #755, `Bounds.maxParams` 22; calls
   of variadic functions, with outgoing stack arguments up to 22 in all,

@@ -697,4 +697,12 @@ theorem vol_pats :
     (Pat.vstore .cint .expr .expr).matchI stI = none ∧ (Pat.store .cint .expr .expr).matchI vsI = none :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- The alignment bound is the instruction's, not the type's: at
+alignment 1 an `int` access binds `.nat 1`. -/
+theorem vol_pats_align :
+    ((Pat.vload .cint .expr).matchI (.vload (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 1 .plain)).map (·.metas) = some [.nat 1] ∧
+    ((Pat.vstore .cint .expr .expr).matchI (.vstore (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 1)).map (·.metas) =
+      some [.nat 1] :=
+  ⟨rfl, rfl⟩
+
 end VerifiedCC.Backend.X64.RulesTests

@@ -253,8 +253,13 @@ def volWidth : Sty → Nat
 /-- The events a volatile access may make, whatever the rules: a load's
 is a read, a store's a write, of the bits of a value of the type's width
 (`C.Event.vol`, as `C.VolAbi` gives them: `.mk`, a floating value's
-included); the address and the bits are the rules' (`IR.VolVal`'s for
-`Cfg.lts`). -/
+included). The address and the bits are the rules'. For `Cfg.lts`
+(`IR.VolInstrStep`) the address is the accessed byte's, the revealed
+base of the accessed block plus the offset, and the bits are the value
+loaded or stored (`IR.VolVal`). As in `C.VolStep`, the address is not
+bounded here: in a reachable memory it is below `C.addrBound` (each
+block's address is placed by `C.ValidAddr`), and the bridge's `MemInv`
+puts it in the flat machine's range. -/
 def VolEv : Instr → Event → Prop
   | @Instr.vload t _ _ _ _, .vol false _ (.mk w _) => w = volWidth t
   | @Instr.vstore t _ _ _, .vol true _ (.mk w _) => w = volWidth t

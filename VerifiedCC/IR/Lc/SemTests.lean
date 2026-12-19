@@ -1086,6 +1086,33 @@ theorem lc_volVal_ptr : VolVal memArrA .ptr (.ptr (.blk 0 4)) memArrA 0x1004 :=
       (by simp [memArrA, memArr, Mem.update]) rfl rfl))
     (by simp [Mem.norm, Mem.ptrAddr, memArrA, memArr, Mem.update, arr])
 
+/-- ... and only those bits, with no other memory: `indet` does not
+apply to a live pointer. -/
+theorem lc_volVal_ptr_only (m' : Mem) (x : BitVec 64) (h : VolVal memArrA .ptr (.ptr (.blk 0 4)) m' x) :
+    m' = memArrA ∧ x = 0x1004 := by
+  cases h with
+  | ptr _ hr ha =>
+    simp only [Mem.norm] at hr ha
+    rcases hr with ⟨hr'⟩
+    rcases hr' with ⟨hb, -, -⟩ | ⟨hb, -, hadr, -⟩
+    · simp [Mem.ptrAddr, memArrA, memArr, Mem.update, arr] at ha
+      subst ha; exact ⟨rfl, rfl⟩
+    · simp [memArrA, memArr, Mem.update] at hb; subst hb; simp at hadr
+  | indet h => exact absurd (by simp [VolDef, Mem.norm, Mem.LivePtr, Mem.isAlive, memArrA, memArr, Mem.update, arr]) h
+
+/-- A null pointer's bits are zero (the profile's null pointer, C17
+6.3.2.3p3), with no block placed, and nothing else. -/
+theorem lc_volVal_null : VolVal memArr .ptr (.ptr (.addr 0)) memArr 0 ∧
+    ∀ m' x, VolVal memArr .ptr (.ptr (.addr 0)) m' x → m' = memArr ∧ x = 0 := by
+  refine ⟨.ptr (p := .addr 0) trivial .addr rfl, fun m' x h => ?_⟩
+  cases h with
+  | ptr _ hr ha =>
+    simp only [Mem.norm] at hr ha
+    cases hr
+    simp only [Mem.ptrAddr, Option.some.injEq] at ha
+    subst ha; exact ⟨rfl, rfl⟩
+  | indet h => exact absurd trivial h
+
 /-- An unplaced block is placed by the event's reveal: `&a[1]` with `a`
 not yet placed has the bits `0x1004` with `a` placed at `0x1000`, and
 `a` stays unexposed (the reveal is not an exposure). -/
@@ -1151,8 +1178,14 @@ theorem lc_vol_records {i : Instr} {k k₁ k₂ k₃ : Cont} {a a₁ a₂ a₃ :
         .pending "g" [] [e₁] none none k₃ a₃] m') :=
   .vol h
 
-/-- A `double`'s are its bits, at 64. -/
-theorem lc_volVal_f64 (b : BitVec 64) : VolVal memArr (.flt .f64) (.f64 b) memArr b := .f64
+/-- A `double`'s are its bits, at 64, and nothing else; so are a
+`float`'s, at 32. -/
+theorem lc_volVal_f64 (b : BitVec 64) : VolVal memArr (.flt .f64) (.f64 b) memArr b ∧
+    ∀ m' x, VolVal memArr (.flt .f64) (.f64 b) m' x → m' = memArr ∧ x = b :=
+  ⟨.f64, fun _ _ h => by cases h with | f64 => exact ⟨rfl, rfl⟩ | indet h => exact absurd trivial h⟩
+theorem lc_volVal_f32 (b : BitVec 32) : VolVal memArr (.flt .f32) (.f32 b) memArr b ∧
+    ∀ m' x, VolVal memArr (.flt .f32) (.f32 b) m' x → m' = memArr ∧ x = b :=
+  ⟨.f32, fun _ _ h => by cases h with | f32 => exact ⟨rfl, rfl⟩ | indet h => exact absurd trivial h⟩
 
 /-- An indeterminate value has any bits (`indet`; the source access is
 undefined, `C.VolAbi` giving it none). -/

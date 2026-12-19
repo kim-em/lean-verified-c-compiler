@@ -437,6 +437,32 @@ theorem vol_bad_rules_wrong (E : EnvSpec) (m : Mem) :
   refine ⟨.volUB rfl ?_, .volUB rfl ?_, .volUB rfl ?_, .volUB rfl ?_⟩ <;>
     rintro ⟨_, _, _, he, rfl, -, -⟩ <;> first | exact he | exact absurd (show 64 = 8 from he) (by decide)
 
+/-- A binary32 volatile load, `t0 := *t1`. -/
+def vlf : Instr := .vload (t := .flt .f32) ⟨0⟩ (.temp ⟨1⟩) 4 .plain
+
+/-- A binary32 volatile store, `*t1 = t2`. -/
+def vsf : Instr := .vstore (t := .flt .f32) (.temp ⟨1⟩) (.temp ⟨2⟩) 4
+
+/-- The load's width is checked too, and so is each access's payload
+kind (`.mk`, never `.sse`, even for a floating access of the right
+width): all are no step, so `volUB`. -/
+theorem vol_bad_payload_wrong (E : EnvSpec) (m : Mem) :
+    Step (RVol (.vol false 0x10 (.mk 64 7))) [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) none .wrong ∧
+    Step (RVol (.vol false 0x10 (.sse 32 7))) [] E [] (.run [.op vlf] (.ret none) (act twoWay Temps.init) [] m) none .wrong ∧
+    Step (RVol (.vol true 0x10 (.sse 32 7))) [] E [] (.run [.op vsf] (.ret none) (act twoWay Temps.init) [] m) none .wrong ∧
+    Step (RVol (.vol false 0x10 (.agg [7]))) [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) none .wrong ∧
+    Step (RVol (.vol true 0x10 (.agg [7]))) [] E [] (.run [.op vs] (.ret none) (act twoWay Temps.init) [] m) none .wrong := by
+  refine ⟨.volUB rfl ?_, .volUB rfl ?_, .volUB rfl ?_, .volUB rfl ?_, .volUB rfl ?_⟩ <;>
+    rintro ⟨_, _, _, he, rfl, -, -⟩ <;> first | exact he | exact absurd (show 64 = 8 from he) (by decide)
+
+/-- ... while the binary32 accesses' own events, `.mk 32`, step. -/
+theorem vol_f32_ok (E : EnvSpec) (m : Mem) :
+    Step (RVol (.vol false 0x10 (.mk 32 7))) [] E [] (.run [.op vlf] (.ret none) (act twoWay Temps.init) [] m)
+      (some (.vol false 0x10 (.mk 32 7))) (.run [] (.ret none) (act twoWay Temps.init) [] m) ∧
+    Step (RVol (.vol true 0x10 (.mk 32 7))) [] E [] (.run [.op vsf] (.ret none) (act twoWay Temps.init) [] m)
+      (some (.vol true 0x10 (.mk 32 7))) (.run [] (.ret none) (act twoWay Temps.init) [] m) :=
+  ⟨.vol rfl rfl ⟨rfl, rfl, rfl⟩, .vol rfl rfl ⟨rfl, rfl, rfl⟩⟩
+
 /-- With rules giving the load its event, it has no silent step to
 `.wrong`: not `opUB` (it is volatile), not `volUB` (it has a step). -/
 theorem vol_defined_not_wrong (E : EnvSpec) (m : Mem) :
