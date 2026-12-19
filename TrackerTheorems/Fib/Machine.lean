@@ -60,6 +60,6 @@ theorem machine_run : Common.MachineSpecOf program (Common.Outcome output) := by
 
 /-- **The machine-code corollary** (`Spec.lean`, `MachineSpec`), from the
 full description. -/
-theorem machine_spec : MachineSpec := machine_run.mono (Common.says_of_outcome output_line38)
+theorem machine_spec : MachineSpec := machine_run.mono (Common.says_of_outcome output_bytes output_line38)
 
 end TrackerTheorems.Fib

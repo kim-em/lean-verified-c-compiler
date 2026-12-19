@@ -2132,7 +2132,7 @@ try:
           " the page saying what the theorem is about; no theorem cell content for a program with no row",
           fibrow_ is not None and all(f"<code>{n}</code>" in fibrow_.group(0) for n in ("CSpec", "MachineSpec"))
           and "proofs named: c_spec, machine_spec" in fibrow_.group(0)
-          and '<code class="fact">Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in fibrow_.group(0)
+          and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in fibrow_.group(0)
           and all(f"<code>{n}</code>" in text["p/fib.html"] for n in ("CSpec", "MachineSpec"))
           and "proofs named: c_spec, machine_spec" in text["p/fib.html"]
           and re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]) is not None
@@ -2147,8 +2147,9 @@ try:
           "no proof named yet" in cell_ and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"' in cell_
           and "href" not in cell2_ and gen.theorem_cell(None, {}, "") == "<td></td>"
           and "not at the published revision" in cell2_ and "not at the published revision" not in cell_)
-    check("statement_body: the body after `:=`, on one line",
-          gen.statement_body("x\n/-- d -/\ndef S : Prop :=\n  A ∧\n    B\n", "S", 2, 5) == "A ∧ B")
+    check("statement_body: the statement from its def line, as written (spacing, comments and line breaks kept)",
+          gen.statement_body("x\n/-- d -/\ndef S : Prop /- := -/ :=\n  -- c\n  A  \"x  y\"\n", "S", 2, 5)
+          == "def S : Prop /- := -/ :=\n  -- c\n  A  \"x  y\"")
     src_ = "\n".join(["/- a plain comment -/", "def S : Prop :=", "  True ∧", "", "    True", "", "/-- doc", "-/",
                        "def T : Prop :=", "  True", "theorem t : T := trivial"])
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"

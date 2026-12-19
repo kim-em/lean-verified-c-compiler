@@ -1111,29 +1111,31 @@ def checkout_rev(root, file, text):
 
 
 def statement_body(text, name, first, last):
-    """The body of the statement `def NAME` on lines `first`..`last` of
-    `text` (statement_lines), after its `:=`, on one line."""
+    """The statement `def NAME` on lines `first`..`last` of `text`
+    (statement_lines), without its doc comment: the source lines from
+    `def NAME` on, as written (comments, line breaks and spacing kept)."""
     lines = text.split("\n")[first - 1:last]
-    k = next(i for i, l in enumerate(lines) if re.match(r"^def " + re.escape(name) + r"(\s|:|$)", l))
-    body = " ".join(" ".join(lines[k:]).split())
-    _, sep, after = body.partition(":=")
-    if not sep or not after.strip():
-        raise DataError(f"the statement {name} has no body after `:=` on its lines")
-    return after.strip()
+    k = next((i for i, l in enumerate(lines) if re.match(r"^def " + re.escape(name) + r"(\s|:|$)", l)), None)
+    if k is None:
+        raise DataError(f"the statement {name} has no `def {name}` line on its lines")
+    return "\n".join(lines[k:])
 
 
 def load_theorems(path=THEOREMS, root=REPO):
     """{program: {"file", "ast", "statements": [(name, first, last)],
     "fact", "proofs", "rev"}} of theorems.toml (docs/TRACKER.md, Theorems), the
     lines read from the Lean files of the checkout at `root`, whose commit
-    is `rev` if the file is that commit's, and `fact` the C statement's
-body (statement_body), which the page shows. Each statement's `def NAME` is in
+    is `rev` if the file and the table at `path` are that commit's, and
+`fact` the C statement's source (statement_body), which the page shows. Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks."""
     try:
         rows = theoremrows.load(path, os.path.join(HERE, "programs.toml"))
     except ValueError as e:
         raise DataError(str(e)) from e
+    with open(path, encoding="utf-8") as f:
+        table = f.read()
+    table_rev = checkout_rev(root, os.path.relpath(os.path.realpath(path), os.path.realpath(root)), table)
     out = {}
     for r in rows:
         prog, file, names, ns, ast, proofs = (r["program"], r["file"], r["statements"], r["namespace"], r["ast"],
@@ -1141,7 +1143,8 @@ body (statement_body), which the page shows. Each statement's `def NAME` is in
         with open(os.path.join(root, file), encoding="utf-8") as f:
             text = f.read()
         stmts = [(n, *statement_lines(text, n, f"{file}", ns)) for n in names]
-        out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": checkout_rev(root, file, text),
+        rev = table_rev if table_rev and checkout_rev(root, file, text) == table_rev else None
+        out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev,
                      "statements": stmts, "fact": statement_body(text, *stmts[0])}
     return out
 

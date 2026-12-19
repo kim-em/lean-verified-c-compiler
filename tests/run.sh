@@ -4984,7 +4984,7 @@ done
 # theorem-ast.py's header list takes absolute paths only: a header line
 # whose path has lost its leading slash makes the list malformed (a FAIL),
 # not a header this host lacks (a SKIP).
-if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" <<'PY'
+if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" "$root/TrackerTheorems/Fib/Program.lean" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
 ta = importlib.util.module_from_spec(spec)
@@ -4993,10 +4993,18 @@ spec.loader.exec_module(ta)
 h = "0" * 64
 good = f"System headers: 1\n    {h}  /usr/include/stdio.h\n\n"
 bad = f"System headers: 1\n    {h}  usr/include/stdio.h\n\n"
-sys.exit(0 if ta.listed_headers(good) == [(h, "/usr/include/stdio.h")] and ta.listed_headers(bad) is None else 1)
+ok = ta.listed_headers(good) == [(h, "/usr/include/stdio.h")] and ta.listed_headers(bad) is None
+# The document line: one generated literal, of the recorded digest.
+with open(sys.argv[2], encoding="utf-8") as f:
+    mod = f.read()
+i = mod.index("  ast_document% ") + len("  ast_document% ") + 1
+other = mod[:i] + ("a" if mod[i] != "a" else "b") + mod[i + 1:]
+ok = ok and ta.document_ok(mod) is None and ta.document_ok(other) is not None \
+    and ta.document_ok(mod.replace("  ast_document% ", "  ast_document% \"\" ++ ", 1)) is not None
+sys.exit(0 if ok else 1)
 PY
-then pass "theorems: a relative header path makes the header list malformed"
-else fail "theorems: a relative header path makes the header list malformed"; fi
+then pass "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"
+else fail "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"; fi
 fi # theorems
 
 if area link-image; then

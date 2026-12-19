@@ -670,8 +670,8 @@ or its correctness theorems import depends on it
   elaborator, the frontend's decoder and the freezer, which the kernel
   does not check. `scripts/tracker/theorem-ast.py` writes it, with the
   defines of the program's `bench/run.py` workload (for fib,
-  `-DFIB_MAX=38`); the module records the SHA-256 of the source, which
-  the check compares on every host, and lists the SHA-256 of the system
+  `-DFIB_MAX=38`); the module records the SHA-256 of the source and of
+  its document, which the check compares on every host, and lists the SHA-256 of the system
   headers the record names (the presumed names of the system files the
   unit's tokens come from, each refused unless an existing absolute file;
   the unit also depends on headers of macros only, which it does not
@@ -681,11 +681,13 @@ or its correctness theorems import depends on it
   environment `Common.env` (`putchar`'s contract and a hosted program's
   top-level caller, `VerifiedCCSpec/C/Libc.lean`, trusted), no execution
   has undefined behaviour and every behaviour `Common.Says` the fact: the
-  characters the program passes to `putchar` (`Common.text`) have the
-  property (for fib, `Common.Piece '\n' 38 "39088169"`: line 38, counting
-  from 0, is `39088169`), or, where the environment broke its contract or
-  idled for ever in a call first, are a prefix of characters that have
-  it, or the environment stopped before calling the program in; and the
+  characters the program passes to `putchar` (`Common.text`, the bytes
+  the calls attempt) have the property (for fib, `Common.Piece '\n' 38
+  "39088169"`: line 38, counting from 0, is `39088169`), or, where the
+  environment broke its contract, or idled for ever in a call of
+  `putchar`, those passed before are a prefix of characters that have
+  it, or the environment stopped before calling the program in (nothing
+  else: in particular no divergence of the program's own); and the
   machine-code corollary, that every behaviour of the linked, loaded
   machine code is, through the boundary relation, a source behaviour that
   says the fact, or extends a prefix after which the environment broke
@@ -700,15 +702,20 @@ or its correctness theorems import depends on it
   stream, not what reaches the file, which a later write error may
   lose); startup and `exit` list no reads of modeled memory, `stdout` is
   open and of byte or no orientation, as at startup, its buffer is the
-  library's own, and no signal ends the process during a call, at startup
-  or in `exit`'s flush (premises of the contracts); the program is called
+  library's own, no foreign code runs inside the library's startup,
+  `putchar` or `exit` (a constructor or `atexit` handler, a signal
+  handler, a stream with user callbacks: so `exit` ends the process with
+  `main`'s value), and no signal ends the process during a call, at
+  startup or in `exit`'s flush (premises of the contracts); the program is called
   in as a function the startup can call with no arguments, which for each
   program its proof shows is `main` (fib's `callIn_main`);
 * **its proofs**: the full description first, `Common.Outcome` of the
   program's whole output (fib's `c_run` and `machine_run`: the run, the
   call in, exactly the calls of `putchar` with the output's characters,
   in order, each returning as its contract allows, then the return of 0
-  and `exit 0`, or a prefix of it), from which the fact follows
+  and `exit 0`; the environment stopping at the top level; or a breach,
+  whose trace ends with the breaching event, or an idle call of
+  `putchar`, after a prefix of the run), from which the fact follows
   (`Common.says_of_outcome`, `TrackerTheorems/Says.lean`); the full
   description by a derivation of `Run.Reach` (every
   execution reaches a final state through states of an invariant, but for

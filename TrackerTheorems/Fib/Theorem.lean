@@ -412,7 +412,13 @@ theorem output_line38 : Common.Piece '\n' 38 "39088169" output.toList := by
   simp only [Common.Piece, output, fibMax, this]
   decide +kernel
 
+/-- `output`'s characters are bytes (ASCII digits and newlines). -/
+theorem output_bytes : Common.Bytes output.toList := by
+  have : fib = fun n => (fibPair n).1 := funext fun n => by rw [fibPair_eq]
+  simp only [Common.Bytes, output, fibMax, this]
+  decide +kernel
+
 /-- **The C theorem** (`Spec.lean`, `CSpec`), from the full description. -/
-theorem c_spec : CSpec := c_run.mono (Common.says_of_outcome output_line38)
+theorem c_spec : CSpec := c_run.mono (Common.says_of_outcome output_bytes output_line38)
 
 end TrackerTheorems.Fib

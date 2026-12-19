@@ -54,7 +54,10 @@ def charArg (ch : Char) : BitVec 32 := BitVec.ofNat 32 ch.toNat
 /-- **The events of the calls `putchar(c)` for each character of `s`**,
 in order, each answered as `putchar`'s contract allows (it wrote the
 byte and returned it, or returned `EOF`, having written it or not): the
-calls attempt `s`, and write the characters whose calls succeed. -/
+calls attempt `s`, and write the characters whose calls succeed. The
+byte a call writes is its argument converted to `unsigned char` (C17
+7.21.7.3p2), so the character itself for one below 256 (the programs
+pass ASCII), its low byte for another. -/
 inductive Writes : List Char → List Event → Prop
   | nil : Writes [] []
   | cons {ch s r ops evs} :
@@ -109,19 +112,23 @@ Each proof derives it from the program's full description, `Outcome`
 (`says_of_outcome`, `TrackerTheorems/Says.lean`).
 -/
 
-/-- The character an event passes to `putchar`: the argument of a call
-`putchar(c)`, as a character (`charArg`'s inverse); other events pass
-none. -/
+/-- The character an event passes to `putchar`: the byte a call
+`putchar(c)` attempts, its argument converted to `unsigned char` (C17
+7.21.7.3p2), as a character (`charArg`'s inverse for a character below
+256); other events pass none. -/
 def evText : Event → List Char
-  | .extCall "putchar" [.mk 32 c] => [Char.ofNat c.toNat]
+  | .extCall "putchar" [.mk 32 c] => [Char.ofNat (c.truncate 8).toNat]
   | _ => []
 
 /-- **The characters a trace passes to `putchar`**, in order. -/
 def text (tr : List Event) : List Char := tr.flatMap evText
 
 /-- **Piece `k` of the characters `T`, cut at `sep`, is `s`**, counting
-from 0: for `sep = '\n'`, line `k` is `s` (the text after the `k`-th
-newline, up to the next newline or the end). -/
+from 0: the characters after the first `k` occurrences of `sep` (from the
+start, for `k = 0`) up to the next one or the end. Pieces are fields, not
+lines: an empty text has one empty piece, and a text that ends with
+`sep` has an empty last piece. For `sep = '\n'` and a non-empty `s`, it
+is line `k` (the facts the programs state are of non-empty pieces). -/
 def Piece (sep : Char) (k : Nat) (s : String) (T : List Char) : Prop :=
   (T.splitOn sep)[k]? = some s.toList
 
@@ -132,17 +139,18 @@ def Piece (sep : Char) (k : Nat) (s : String) (T : List Char) : Prop :=
   level: before calling the program in, with an empty trace, or after it
   returned), or the process ended; unless the trace is empty, what the
   program passed has the property;
-* `Beh.envBad`: before the environment's last event, which broke its
-  contract, a prefix of `T`;
-* `Beh.diverge`: the environment idles for ever in a call, after a
-  prefix of `T`.
+* `Beh.envBad`: the environment's last event broke its contract, and
+  what the program passed before it is a prefix of `T`;
+* `Beh.diverge`: the trace ends with a call of `putchar` (the
+  environment idles for ever in it), and what the program passed, that
+  call's character included, is a prefix of `T`.
 
 Nothing else: no undefined behaviour, no stuck state, no trap, no
 infinite trace, and no divergence of the program's own. -/
 def Says (P : List Char → Prop) : Beh Event → Prop
   | .term tr => tr = [] ∨ P (text tr)
   | .envBad tr => ∃ p e T, tr = p ++ [e] ∧ P T ∧ text p <+: T
-  | .diverge tr => ∃ T, P T ∧ text tr <+: T
+  | .diverge tr => (∃ p c, tr = p ++ [.extCall "putchar" [.mk 32 c]]) ∧ ∃ T, P T ∧ text tr <+: T
   | _ => False
 
 end TrackerTheorems.Common

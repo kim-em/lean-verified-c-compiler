@@ -50,6 +50,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -126,6 +127,34 @@ def lean_string(s):
     return '"' + "".join(out).replace("ext" + "ern", "\\x65xt" + "ern") + '"'
 
 
+LEAN_ESCAPE = re.compile(r'\\(\\|"|n|x[0-9a-f]{2})')
+
+
+def lean_unstring(lit):
+    """The string a Lean string literal `lit` that lean_string writes
+    denotes, or None if `lit` is not exactly such a literal (one literal,
+    in lean_string's own escapes, nothing after it)."""
+    if len(lit) < 2 or lit[0] != '"' or lit[-1] != '"':
+        return None
+    body, out, i = lit[1:-1], [], 0
+    while i < len(body):
+        ch = body[i]
+        if ch == '"':
+            return None
+        if ch == "\\":
+            m = LEAN_ESCAPE.match(body, i)
+            if not m:
+                return None
+            e = m.group(1)
+            out.append({"\\": "\\", '"': '"', "n": "\n"}.get(e) or chr(int(e[1:], 16)))
+            i = m.end()
+        else:
+            out.append(ch)
+            i += 1
+    s = "".join(out)
+    return s if lean_string(s) == lit else None
+
+
 def sha256_file(path):
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
@@ -191,6 +220,7 @@ post-intake unit that
 compiles, run from the repository's root, from the source
 
 Source: {src_sha}  {row["src"]}
+Document: {hashlib.sha256(doc.encode("utf-8")).hexdigest()}
 
 the unit document of its AST
 record (`-fvcc-ast-record`), the program `Compile.compileObj` is given.
@@ -243,15 +273,35 @@ def listed_headers(text):
 
 
 DOC_LINE = re.compile(r"^  ast_document% .*$", re.M)
+DOC_SHA = re.compile(r"^Document: [0-9a-f]{64}$", re.M)
 
 
 def skeleton(text):
-    """The module without its document: what the row and its headers fix."""
-    return DOC_LINE.sub("  ast_document% DOC", text, count=1)
+    """The module without its document and its digest: what the row and
+    its headers fix."""
+    return DOC_SHA.sub("Document: SHA", DOC_LINE.sub("  ast_document% DOC", text, count=1), count=1)
+
+
+def document_ok(text):
+    """None if the module's document line is one literal lean_string
+    writes, of the document whose digest the `Document:` line records;
+    else the reason it is not."""
+    lines = DOC_LINE.findall(text)
+    shas = re.findall(r"^Document: ([0-9a-f]{64})$", text, re.M)
+    if len(lines) != 1 or len(shas) != 1:
+        return "has not exactly one document line and one Document digest"
+    doc = lean_unstring(lines[0][len("  ast_document% "):])
+    if doc is None:
+        return "has a document line that is not exactly one generated string literal"
+    if hashlib.sha256(doc.encode("utf-8")).hexdigest() != shas[0]:
+        return "has a document whose digest is not the one its Document line records"
+    return None
 
 
 def command_of(row):
-    return " ".join(["lean-cc", LEVEL, STD, *row["defs"], "-c", row["src"]])
+    """The compile command, shell-quoted (shlex.join): the argument
+    vector elaborate runs, with lean-cc's name."""
+    return shlex.join(["lean-cc", LEVEL, STD, *row["defs"], "-c", row["src"]])
 
 
 GENERATED = re.compile(r"^# (\S+): the program \(generated; do not edit\)$", re.M)
@@ -281,7 +331,7 @@ def main(argv):
             try:
                 with open(path, encoding="utf-8") as f:
                     old = f.read()
-            except OSError as e:
+            except (OSError, UnicodeDecodeError) as e:
                 print(f"FAIL {r['program']}: cannot read {r['ast']}: {e}")
                 status = 1
                 continue
@@ -293,8 +343,18 @@ def main(argv):
                 continue
             # The module is this row's (its program, command and namespace),
             # whatever the host: checked before the headers can make it SKIP.
-            if skeleton(old) != skeleton(module_text(r, "", listed, command_of(r),
-                                                       sha256_file(os.path.join(REPO, r["src"])))):
+            try:
+                src_now = sha256_file(os.path.join(REPO, r["src"]))
+            except OSError as e:
+                print(f"FAIL {r['program']}: cannot read {r['src']}: {e}")
+                status = 1
+                continue
+            why = document_ok(old)
+            if why is not None:
+                print(f"FAIL {r['program']}: {r['ast']} {why} (regenerate it with scripts/tracker/theorem-ast.py)")
+                status = 1
+                continue
+            if skeleton(old) != skeleton(module_text(r, "", listed, command_of(r), src_now)):
                 print(f"FAIL {r['program']}: {r['ast']} is not the module of this row's program, command"
                       f" ({command_of(r)}) and namespace (regenerate it with scripts/tracker/theorem-ast.py)")
                 status = 1

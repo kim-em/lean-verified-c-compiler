@@ -10,7 +10,9 @@ that each statement is a definition of a proposition (of type `Prop`)
 declared in the row's `file`, whose value is the generic statement
 applied to the row's program and a fact (`Common.CSpecOf
 NAMESPACE.program FACT`, then `Common.MachineSpecOf NAMESPACE.program
-FACT` with the same `FACT`, TrackerTheorems/Statements.lean), with
+FACT` with the same `FACT`, TrackerTheorems/Statements.lean), the fact
+`Common.Says P` for a property `P` of what the program passes to
+`putchar` (which property is for the reader: the page shows it), with
 `NAMESPACE.program` declared in the row's `ast` module (checked for a
 row with no proofs named too), that each proof is a theorem whose own
 declared type is exactly its statement (the constant itself, not a term
@@ -99,6 +101,10 @@ run_cmd do
   let v := d.value.consumeMData
   unless v.getAppFn == .const "{template}".toName [] && v.getAppNumArgs == 2 && v.appFn!.appArg! == .const prog [] do
     throwError "PROBE-FAIL the statement is not {template} {ns}.program FACT"
+  -- The fact is one about what the program passes to `putchar`: `Common.Says P`.
+  let fact := v.appArg!
+  unless fact.getAppFn == .const "TrackerTheorems.Common.Says".toName [] && fact.getAppNumArgs == 1 do
+    throwError "PROBE-FAIL the statement's fact is not TrackerTheorems.Common.Says P"
 {first_part}{proof_part}  logInfo "PROBE-OK"
 {axioms}"""
 

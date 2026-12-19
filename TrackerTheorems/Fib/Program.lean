@@ -16,6 +16,7 @@ post-intake unit that
 compiles, run from the repository's root, from the source
 
 Source: 07e9c27515f5b172e91308ba15a6b77ff8dd5b4cfc7e81276bba1c5b85804a09  scripts/tracker/classics/fib.c
+Document: 914ff02711d4821a7c0999283cce91eb8fd4349692080dac6770aaceb35828ff
 
 the unit document of its AST
 record (`-fvcc-ast-record`), the program `Compile.compileObj` is given.
