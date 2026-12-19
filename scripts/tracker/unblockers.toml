@@ -131,7 +131,7 @@ title = "Function pointers (indirect calls, callbacks)"
 order = 21
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = [712, 752]
+prs = [712, 752, 782]
 issues = [727]
 
 [[unblocker]]
