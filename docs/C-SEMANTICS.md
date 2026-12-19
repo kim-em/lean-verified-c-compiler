@@ -10051,8 +10051,9 @@ which the driver sets from the flags and the edition from `-std=`
 (docs/DRIVER.md, *The profile*, *Dialect*).
 The options also carry the unit's optimisation level (`Opts.optLevel`,
 an `OptLevel`, from `-O0` … `-Og`), which can change the code the
-compiler emits (a unit whose selection no optional rule matches emits
-the same code at every level) but not the source semantics (the C
+compiler emits (through the middle end's passes, `Opt.run`, and the
+optional selection rules, `Rules.opt`, both off at `-O0`;
+docs/design/OPT.md) but not the source semantics (the C
 semantics `Main.srcOf` gives the unit is the same at every level; the
 emitted instructions are what differ): the theorems hold at every level, and for
 a link of units compiled at different levels, each unit's source semantics
