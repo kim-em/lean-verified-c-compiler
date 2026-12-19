@@ -297,8 +297,7 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs sp, .callOut pc d top =>
     X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0 ∧
       sp = outWitness d top
-  | .callIn fa vs ops lo w, .callIn pc d lo' top ops' =>
-    fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ lo = lo' ∧ w = inWitness d
+  | .callIn fa vs ops lo w, .callIn pc d lo' top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ lo = lo' ∧ w = inWitness d
   | .callInUncovered fa ops, .callIn pc _ _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops, .extRet d ops' => ops = ops' ∧ RetAt v d
   | .retOut v mem, .retOut d => RetAt v d ∧ mem = X64.byte d.dmem
