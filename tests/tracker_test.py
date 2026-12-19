@@ -2422,6 +2422,9 @@ try:
           and rt_blob_("scripts/tracker/packages/linux/inflate-data.h") in lnx_sec_
           and f"https://github.com/torvalds/linux/blob/{rt_rev_['linux-lib']}/lib/gen_crc32table.c" in lnx_sec_
           and rt_blob_("scripts/tracker/packages/linux/gen-crc32table.sh") in lnx_sec_
+          # Every upstream unit at its exact path, from the row's srcs (not the link helper).
+          and all(f'href="https://github.com/torvalds/linux/blob/{rt_rev_["linux-lib"]}/{u_}"' in lnx_sec_
+                  for u_ in toml_rows_["linux-lib"]["srcs"])
           # Include directories: a record's fetched headers under it, a GitHub
           # archive's root as its tree, another archive's as its member path.
           and f"https://github.com/torvalds/linux/blob/{rt_rev_['linux-lib']}/include/linux/zlib.h" in lnx_sec_
@@ -2455,6 +2458,10 @@ try:
           and "<code>warm_caches(WARMUP_HEAT)</code>" in rt_bsec_["embench-md5sum"]
           and "<code>verify_benchmark</code>" in rt_bsec_["embench-md5sum"]
           and rt_blob_("bench/lua/tables.lua") in rt_bsec_["lua"] and rt_blob_("bench/lua/objects.lua") in rt_bsec_["lua"]
+          and all(rt_blob_("bench/expected.tsv") in s_ for s_ in rt_bsec_.values())
+          and {"bench/expected.tsv", "bench/run.py", "docs/BENCHMARKS.md", "scripts/tracker/collect.py",
+               "scripts/tracker/programs.toml", "bench/embench", "bench/lua", "scripts/tracker/classics"}
+          <= set(collect.method_paths(br, "scripts/tracker/programs.toml"))
           and rt_blob_("bench/embench/harness.c") in rt_bsec_["embench-md5sum"]
           and rt_blob_("bench/embench/support.h") in rt_bsec_["embench-md5sum"]
           and f"https://github.com/embench/embench-iot/blob/{rt_rev_['embench-iot']}/src/md5sum/md5.c"
@@ -2630,6 +2637,12 @@ try:
           and "LUA_INIT_5_4" not in rt_nomsec_
           and "<code>REPO/</code><a href=" in rt_section_(rt_pages_["lua"], "bench-measured-lua-tables")
           and "./PROGRAM</code> <code>REPO/</code>" in rt_section_(rt_pages_["lua"], "bench-measured-lua-tables")
+          # The displayed run is bench/run.py's: its script, then its other arguments.
+          and all(re.search(re.escape(f"/{x_[1]}\"><code>{x_[1]}</code></a> ")
+                            + re.escape(" ".join(a_ for a_ in w_["args"] if isinstance(a_, str))) + r"[ ,.]",
+                            rt_section_(rt_pages_["lua"], f"bench-measured-{w_['name']}"))
+                  for w_ in br.WORKLOADS if w_["name"] in ("lua-tables", "lua-objects")
+                  for x_ in [next(a_ for a_ in w_["args"] if not isinstance(a_, str))])
           and "its CPU pinning not recorded" in rt_nomsec_ and "not pinned to a CPU" not in rt_nomsec_
           and "are the ones measured" not in rt_nomsec_)
     # The untimed runs: a recorded reference file other than the recipe's
@@ -3056,6 +3069,12 @@ try:
               "scripts/tracker/classics/wc.c", "scripts/tracker/classics/wc.input", "scripts/tracker/collect.py",
               "scripts/tracker/programs.toml"]))
           and cj.get("workloads") == json.loads(json.dumps(collect.workload_table(br)))
+          # Each recipe's arguments, sources and defines are bench/run.py's own.
+          and all(cj["workloads"][w_["name"]][m_]["args"] == json.loads(json.dumps(list(x_["args"])))
+                  and cj["workloads"][w_["name"]][m_]["srcs"] == json.loads(json.dumps(list(x_["srcs"])))
+                  and cj["workloads"][w_["name"]][m_].get("defs", []) == list(x_.get("defs", []))
+                  and cj["workloads"][w_["name"]][m_]["recorded_args"] == br.recorded_args(x_)
+                  for w_ in br.WORKLOADS for m_, x_ in (("smoke", w_), ("target", br.target_mode(w_))))
           and cj.get("repo_inputs") == list(br.REPO_INPUTS)
           and wc.get("build", {}).get("sources") == [{"repo": "scripts/tracker/classics/wc.c",
                                                       "unit": "scripts/tracker/classics/wc.c"}]
