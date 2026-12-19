@@ -1,13 +1,16 @@
 /* In the slice since block-scope statics (original work, Apache-2.0): an
-   object declared in a block with `static` has static storage duration
+   object declared in a block with `static` (without `_Thread_local`,
+   refused apart) has static storage duration
    (C17 6.2.4p3) and no linkage (6.2.2p6). It is one object for the whole
    execution, initialised once before startup, so it keeps its value
    between calls and is shared by recursive activations, and its address
    stays valid after the function returns. The frontend lifts it to a
    global `name.N` of the unit (labelled `tag.name.N`, Names.blockStatic):
    a counter, a recursion depth, a returned address, a const table, an
-   address of one static in another's initialiser, the same identifier in
-   two functions and in two blocks of one, and a zero-initialised array. */
+   address of one static in another's initialiser (with an offset too,
+   6.6p9), an array from a string literal (6.7.9p14, p21), the same
+   identifier in two functions and in two blocks of one, and a
+   zero-initialised array. */
 int putchar(int c);
 
 static void print_int(int n) {
@@ -48,6 +51,17 @@ static int chained(void) {
   return a;
 }
 
+static int offset(void) {
+  static int arr[3] = { 10, 20, 30 };
+  static int *q = &arr[1];
+  return *q + q[1];
+}
+
+static int text_at(int i) {
+  static char text[4] = "ab";
+  return text[i];
+}
+
 static int same_a(void) { static int v = 100; return v++; }
 static int same_b(void) { static int v = 200; return v++; }
 
@@ -86,6 +100,9 @@ int main(void) {
   print_int(blocks(0)); putchar(' ');
   print_int(blocks(1)); putchar(' ');
   print_int(blocks(0)); putchar('\n');
+  print_int(offset()); putchar(' ');
+  print_int(text_at(1)); putchar(' ');
+  print_int(text_at(3)); putchar('\n');
   for (i = 0; i < 7; i++) zeroed(i);
   print_int(zeroed(3)); putchar('\n');
   return counter() - 44;

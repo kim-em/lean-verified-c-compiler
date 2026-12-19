@@ -159,22 +159,11 @@ theorem symOk_cases {p : Ast.Program} {s : String} (h : Names.symOk p s = true) 
     exact .inr ⟨g, hg, hb, he⟩
   · exact .inl (nameOk_sound hn)
 
-theorem eq_of_nodup_map' {α β : Type} {f : α → β} :
-    ∀ {l : List α}, (l.map f).Nodup → ∀ {x y : α}, x ∈ l → y ∈ l → f x = f y → x = y
-  | [], _, _, _, hx, _, _ => nomatch hx
-  | a :: l, hn, x, y, hx, hy, he => by
-    rw [List.map_cons, List.nodup_cons] at hn
-    rcases List.mem_cons.1 hx with hxa | hx' <;> rcases List.mem_cons.1 hy with hya | hy'
-    · rw [hxa, hya]
-    · rw [hxa] at he; exact absurd (he ▸ List.mem_map_of_mem hy') hn.1
-    · rw [hya] at he; exact absurd (he.symm ▸ List.mem_map_of_mem hx') hn.1
-    · exact eq_of_nodup_map' hn.2 hx' hy' he
-
 /-- Under `Names`, an object whose symbol is a block-scope static's is
 that static. -/
 theorem static_unique {p : Ast.Program} (hn : Names p) {g g' : GlobalVar} (hg : g ∈ p.globals.toList)
     (hg' : g' ∈ p.globals.toList) (he : g.symbol = g'.symbol) : g = g' :=
-  eq_of_nodup_map' (List.nodup_append.1 (names_sound hn).2).1 hg hg' he
+  map_inj_of_nodup (List.nodup_append.1 (names_sound hn).2).1 g hg g' hg' he
 
 /-- Under `Names`, no function has an object's symbol. -/
 theorem fun_ne_global {p : Ast.Program} (hn : Names p) {g : GlobalVar} {f : FunctionDecl}

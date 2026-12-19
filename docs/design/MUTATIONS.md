@@ -1913,7 +1913,8 @@ code the checker accepts, and `NamesOk` bounds no frame and no immediate.
 `Main.TotalIntakeStatement` asks that every unit of the intake that is
 within the first slice's symbol names (`Frontend.Names`) and bounds
 (`Frontend.Bounds`) compiles. `Names` rejects a used symbol that is not
-an ASCII identifier, `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
+an ASCII identifier (or a block-scope static's `name.N`, not named
+`str`), `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
 reserves both; an `__asm__` label is outside C17), and two entities of
 the unit with one symbol. `Bounds` rejects an object of the unit of
 `2 ^ 62` bytes or more, by type or by initialiser. Unused declarations

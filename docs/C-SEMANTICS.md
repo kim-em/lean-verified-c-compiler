@@ -243,12 +243,13 @@ this implementation, not of C:
   definition with one block-scope `static` declaration, labelled
   `tag.name.N`, as an object and as an address in an initialiser.
   Its semantics is that of any static of the unit (one object,
-  initialised before startup, alive for the whole execution; *Storage*),
+  initialised before startup, alive for the whole execution, C17
+  6.2.4p3; *The startup state*, `InitMem`),
   so the lift adds no undefined behaviour. One identifier is refused,
   `str`: `tag.str.N` is the label `tag'..str.N` of a string literal of
   another unit when `tag` is `tag'` with a `.` appended, which the
   unit tags `Opts.TagOk` allows (`tests/intake/reject/block-static-str.c`;
-  docs/TRUST.md, *Implementation limits*). The frontend gives
+  docs/TRUST.md, *Totality's domain*). The frontend gives
   one entity per symbol (C17 6.2.2), so distinctness costs a C program
   nothing. Unused declarations are not symbols of the unit and are not
   checked.

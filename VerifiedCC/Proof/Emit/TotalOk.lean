@@ -239,16 +239,20 @@ def unitRefs (_o : Opts) (m : Mx.Unit) : List SymRef :=
   m.funcs.map (·.name) ++ m.globals.map (·.name) ++ m.decls.map (·.name)
 
 /-- The name of a string literal's object, `.str.N` with `N` decimal
-(`Frontend.Slice.litName`): no symbol of another kind ends its label
-with `.` and a digit. -/
+(`Frontend.Slice.litName`): its label `tag..str.N` is no other symbol's,
+since the part after its last `.` starts with a digit, as no plain
+name does, and the part before it ends in `..str`, as a block-scope
+static's (`StaticName`, `tag'.n`) does only for `n = str`, which is
+excluded. -/
 def LitName (s : String) : Prop :=
   ∃ c cs, s.toList = '.' :: 's' :: 't' :: 'r' :: '.' :: c :: cs ∧ ∀ x ∈ c :: cs, x.isDigit = true
 
 /-- The name of a block-scope static object, `name.N` (`Frontend.Names.blockStatic`):
 a part `n` of plain characters without `.`, other than `str`, then `.`
-and a decimal number. Its label `tag.n.N` ends with `.` and a digit, as
-a literal's does, and is apart from it by the part before: a literal's
-is `tag..str`, and `tag'.n` is that only for `n = str`. -/
+and a decimal number. In its label `tag.n.N` the part after the last
+`.` is nonempty and decimal, as in a literal's, and it is apart from a
+literal's by the part before: a literal's is `tag..str`, and `tag'.n`
+is that only for `n = str`. -/
 def StaticName (s : String) : Prop :=
   ∃ n ds, s.toList = n ++ '.' :: ds ∧ '.' ∉ n ∧ n ≠ ['s', 't', 'r'] ∧
     (∀ x ∈ n, VerifiedAsm.Names.isPlainChar x = true) ∧ ds ≠ [] ∧ ∀ x ∈ ds, x.isDigit = true

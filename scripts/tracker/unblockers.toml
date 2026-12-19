@@ -233,7 +233,7 @@ plan = "the-compiler"
 milestone = "4 (language slices)"
 prs = [711]
 issues = []
-note = "block-scope statics are in with #711 (name.N, labelled tag.name.N), but for one whose identifier is str"
+note = "block-scope statics are in with #711 (name.N, labelled tag.name.N), but for one whose identifier is str or one Names.nameOk refuses"
 
 [[unblocker]]
 id = "driver"

@@ -1419,8 +1419,10 @@ private def addrOf (sym : String) : GlobalVar :=
   let g := mkGlob "p.9" intQ .definition (some { typed := .zero, flat := #[.addr sym 0] })
   { g with name := "p", linkage := Linkage.none, declLocs := #[blockDecl] }
 theorem names_block_static_accepted :
-    (namesOf (unitG #[bstat "x" "x.0"] #[]), namesOf (unitG #[bstat "next" "next.123"] #[]),
-      namesOf (unitG #[bstat "x" "x.0", addrOf "x.0"] #[])) = ([], [], []) := by
+    [namesOf (unitG #[bstat "x" "x.0"] #[]), namesOf (unitG #[bstat "next" "next.123"] #[]),
+      namesOf (unitG #[bstat "x" "x.0", addrOf "x.0"] #[]), namesOf (unitG #[bstat "str0" "str0.0"] #[]),
+      namesOf (unitG #[bstat "st" "st.1"] #[]), namesOf (unitG #[bstat "x" "x.00"] #[])] =
+      List.replicate 6 [] := by
   decide +kernel
 theorem names_block_static_rejected :
     [namesOf (unitG #[bstat "str" "str.0"] #[]),
@@ -1435,8 +1437,11 @@ theorem names_block_static_rejected :
       namesOf (unitG #[bstat "x" "x.0" .none .definition #[]] #[]),
       namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl .file]] #[]),
       namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl .block .none]] #[]),
-      namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl, blockDecl]] #[])] =
-      List.replicate 13 ["names.symbol"] := by
+      namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl, blockDecl]] #[]),
+      namesOf (unitG #[bstat "_GLOBAL_OFFSET_TABLE_" "_GLOBAL_OFFSET_TABLE_.0"] #[]),
+      namesOf (unitG #[bstat "__vcc_x" "__vcc_x.0"] #[]),
+      namesOf (unitG #[bstat "x" "x.s0"] #[])] =
+      List.replicate 16 ["names.symbol"] := by
   decide +kernel
 -- The address of a dotted name that is no block-scope static's is
 -- refused; a static's symbol on two entities (two objects, or an object

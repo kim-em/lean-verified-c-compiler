@@ -9,9 +9,9 @@ import VerifiedCCSpec.C.Program
 # `Names`: the first slice's symbol names
 
 The symbol names the assembler and the link model take (docs/TRUST.md,
-*Implementation limits*). Every symbol of the unit is an ASCII C
-identifier that is not reserved, and the unit's global symbols are
-distinct:
+*Totality's domain*). Every symbol of the unit is an ASCII C identifier
+that is not reserved, or a block-scope static object's `name.N`
+(`blockStatic`), and the unit's global symbols are distinct:
 
 * **identifiers.** Every symbol the unit defines or uses (an object it
   defines, or declares and uses; a function it defines, or declares and
@@ -27,7 +27,7 @@ distinct:
   linkage, 6.2.2p6), which the frontend lifts to a global named
   `name.N`, its C identifier, `.` and a decimal number unique in the
   unit (`blockStatic`): its label is `tag.name.N`, apart from every other
-  label (`docs/TRUST.md`, *Implementation limits*). Its identifier is not
+  label (`docs/TRUST.md`, *Totality's domain*). Its identifier is not
   `str`, whose label `tag.str.N`, of a unit whose tag ends in `.`, would
   be a string literal's (`tag..str.N`) of the unit whose tag lacks it;
 * **not reserved.** No such symbol is `_GLOBAL_OFFSET_TABLE_` (the
