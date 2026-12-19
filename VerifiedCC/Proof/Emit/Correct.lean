@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SeqInstr
+import VerifiedCC.Proof.Emit.ArgSrcs
 import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Emit
@@ -545,31 +546,35 @@ def StackParam (M : DataMem) (A : Nat) (w : Bits) (x : BitVec 64) : Prop :=
   A + w.bytes ≤ 2 ^ 64 ∧ ∃ bs, readBytes (byte M) A w.bytes = some bs ∧ x = Mx.ofBytes bs
 
 /-- At the function's label, after a call in: the return address at
-`rsp`, the parameters in the argument registers (zero-extended, as the
-prologue stores them) and, past the sixth, in their eightbyte stack
-slots above the return address (`StackParam`, psABI §3.2.3: parameter
-`7 + j`, zero-based index `6 + j`, at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`), every
+`rsp`, the parameters in their argument registers (`paramSrcs`; the low
+64 bits of a vector register for an SSE one, `srcVal`), zero-extended as
+the prologue stores them, and, for the INTEGER ones past the sixth, in
+their eightbyte stack slots above the return address (`StackParam`,
+psABI §3.2.3: the `j`-th of `stackParams`, counting INTEGER parameters
+only, at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`), every
 other home holding its value, the callee-saved registers the caller's. -/
 def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   k = 0 ∧ l = a.fn.entry ∧ s.pc = E.addr (E.pl.entry a.unit (fidx E a)) ∧
     (s.data.regs.get64 .rsp).toNat + 8 = a.base ∧
-    (∀ (j : Nat) (p : Bits × Mx.VReg) (r : Reg64), a.fn.params[j]? = some p → Backend.X64.argRegs[j]? = some r →
-      a.regs p.2 = Val.zext p.1 (s.data.regs.get64 r)) ∧
-    (∀ (j : Nat) (p : Bits × Mx.VReg), a.fn.params[Backend.X64.argRegs.length + j]? = some p →
+    (∀ q ∈ paramSrcs a.fn.params a.fn.pflt, a.regs q.1.2 = Val.zext q.1.1 (srcVal s.data q.2)) ∧
+    (∀ (j : Nat) (p : Bits × Mx.VReg), (stackParams a.fn.params a.fn.pflt)[j]? = some p →
       StackParam s.data.dmem (a.base + 8 * j) p.1 (a.regs p.2)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl
 
 /-- Just after the `call` of instruction `k - 1`, its callee returned:
-the result (zero-extended, as the code after the call stores it) in
-`rax`, every other home holding its value. -/
+the result's low bits, of the result's width, in `rax`, or for an SSE
+one in `%xmm0`'s low 64 bits (`retVal`; the register may hold other bits
+above the width, which the code after the call discards when it
+zero-extends the result into its destination's home), every other home
+holding its value. -/
 def ContAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   ∃ k' ret is t, k = k' + 1 ∧ CallSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
     (s.data.regs.get64 .rsp).toNat = a.sp ∧
-    (∀ w r, Mx.Instr.retReg ret = some (w, r) → a.regs r = Val.zext w (s.data.regs.get64 .rax)) ∧
+    (∀ w r, Mx.Instr.retReg ret = some (w, r) → a.regs r = Val.zext w (retVal (Mx.Instr.retFlt ret) s.data)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ Mx.Instr.retReg ret → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a (callerView E a s.data.regs.get64 s.data.dmem) stk ctl
@@ -858,9 +863,10 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
     d.name.internal = false → Mx.findDef ms (Cfg.symOfRef u d.name) = none →
     d.name.name ∈ F.extNames
   /-- A direct call of an external function no unit defines has a
-  declaration of the function in its unit, of the call's widths, or, for
-  a variadic declaration, whose parameters' widths start the call's, with
-  the call's result width (emission
+  declaration of the function in its unit, of the call's widths and
+  register classes (`Mx.styKey`, `Mx.argKey`), or, for a variadic
+  declaration, whose parameters' keys (width and class) are a prefix of
+  the call's arguments' keys, with the call's result width and class (emission
   checks it, `callDeclared`; `Lower` emits a direct call with `sigOf?` of
   a type compatible with its declaration's, `Typed.calleeCompat`, or for a
   variadic declaration, of that type extended by the trailing arguments,
@@ -869,9 +875,9 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
     (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)),
     ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
     f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
-    ∃ d ∈ un.decls, d.name = f ∧ (d.sig.params.map (fun t => (Mx.width t).n) <+: args.map (·.w.n)) ∧
-      (d.variadic = false → d.sig.params.map (fun t => (Mx.width t).n) = args.map (·.w.n)) ∧
-      d.sig.ret.map (fun t => (Mx.width t).n) = ret.map (·.1.n)
+    ∃ d ∈ un.decls, d.name = f ∧ (d.sig.params.map Mx.styKey <+: args.map Mx.argKey) ∧
+      (d.variadic = false → d.sig.params.map Mx.styKey = args.map Mx.argKey) ∧
+      d.sig.ret.map Mx.styKey = ret.map Mx.retKey
   /-- Every function a unit declares without defining it has external
   linkage (intake rejects a used `static` function the unit does not
   define, C17 6.9p3; an unused one is not lowered). -/

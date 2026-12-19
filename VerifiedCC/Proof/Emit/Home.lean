@@ -82,6 +82,15 @@ theorem SeqWp.head {Q : MachineData → Prop} {pc : Int64} {d : Directive} {cs :
           (fun pc' d' => .done ⟨d', pc'⟩))) :
     SeqWp I F Q pc (sized (d :: cs)) s := h
 
+/-- The head of a sequence from its effect tree, for any rest. -/
+theorem SeqWp.headR {Q : MachineData → Prop} {pc : Int64} {d : Directive} {rest : List (Kraken.Sized Directive)}
+    {s : MachineData}
+    (h : letI := I.exe.labels; letI := I.exe.resolver
+      WpF I s.dmem F (fun st => st.pc = pc + .ofNat (dirSize d) ∧ SeqWp I F Q (pc + .ofNat (dirSize d)) rest st.data)
+        (d.interp s ⟨pc, pc + .ofNat (dirSize d)⟩ (fun d' => .done ⟨d', pc + .ofNat (dirSize d)⟩)
+          (fun pc' d' => .done ⟨d', pc'⟩))) :
+    SeqWp I F Q pc (⟨d, dirSize d⟩ :: rest) s := h
+
 theorem Spans.head {pc : Int64} {d : Directive} {cs : Code} (h : Spans I pc (sized (d :: cs))) :
     I.canExec ⟨pc, pc + .ofNat (dirSize d)⟩ := h.1
 
@@ -230,6 +239,34 @@ def StoredHome (c : FCtx) (s d : MachineData) (v : Mx.VReg) (x : BitVec 64) : Pr
   | .spill k => RegsKeep s d [.r11] ∧
       d.dmem = Mem.storeInt s.dmem (BitVec.ofNat 64 ((s.regs.get64 .rsp).toNat + c.fr.spillOff k)) 8 x.toInt
 
+/-- `v := R` (`R ≠ r11`), which writes no vector register. -/
+theorem seq_stVZ {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx} {R : Reg64}
+    {v : Mx.VReg} (hS : Spans I pc (sized (c.stV v R))) (hR : R ≠ .r11)
+    (hmap : ∀ k, c.a.loc v = .spill k →
+      (readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + c.fr.spillOff k) 8).isSome ∧
+      ∀ x, (s.regs.get64 .rsp).toNat + c.fr.spillOff k ≤ x →
+        x < (s.regs.get64 .rsp).toNat + c.fr.spillOff k + 8 → ¬ I.ReadOnlyAt x)
+    (hQ : ∀ d, StoredHome c s d v (s.regs.get64 R) → d.zmms = s.zmms → Q d) :
+    SeqWp I F Q pc (sized (c.stV v R)) s := by
+  letI := I.exe.labels; letI := I.exe.resolver
+  unfold FCtx.stV at hS ⊢
+  split
+  · rename_i S hS'
+    simp only [hS'] at hS
+    refine SeqWp.one (wp_mov64 hS.head ⟨rfl, SeqWp.nil (hQ _ ?_ rfl)⟩)
+    simp [StoredHome, hS']
+  · rename_i k hk
+    simp only [hk] at hS
+    obtain ⟨hm, hW⟩ := hmap k hk
+    cases hold : readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + c.fr.spillOff k) 8 with
+    | none => rw [hold] at hm; cases hm
+    | some old =>
+      refine seq_stRsp hS hR hold hW fun r hr => hQ _ ?_ rfl
+      simp only [StoredHome, hk, true_and, and_true]
+      rcases hr with rfl | rfl
+      · exact RegsKeep.refl _ _
+      · intro r' hr'; exact get64_set64_other _ (by simpa using hr') _
+
 /-- `v := R` (`R ≠ r11`). -/
 theorem seq_stV {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx} {R : Reg64}
     {v : Mx.VReg} (hS : Spans I pc (sized (c.stV v R))) (hR : R ≠ .r11)
@@ -238,25 +275,8 @@ theorem seq_stV {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : F
       ∀ x, (s.regs.get64 .rsp).toNat + c.fr.spillOff k ≤ x →
         x < (s.regs.get64 .rsp).toNat + c.fr.spillOff k + 8 → ¬ I.ReadOnlyAt x)
     (hQ : ∀ d, StoredHome c s d v (s.regs.get64 R) → Q d) :
-    SeqWp I F Q pc (sized (c.stV v R)) s := by
-  letI := I.exe.labels; letI := I.exe.resolver
-  unfold FCtx.stV at hS ⊢
-  split
-  · rename_i S hS'
-    simp only [hS'] at hS
-    refine SeqWp.one (wp_mov64 hS.head ⟨rfl, SeqWp.nil (hQ _ ?_)⟩)
-    simp [StoredHome, hS']
-  · rename_i k hk
-    simp only [hk] at hS
-    obtain ⟨hm, hW⟩ := hmap k hk
-    cases hold : readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + c.fr.spillOff k) 8 with
-    | none => rw [hold] at hm; cases hm
-    | some old =>
-      refine seq_stRsp hS hR hold hW fun r hr => hQ _ ?_
-      simp only [StoredHome, hk, true_and, and_true]
-      rcases hr with rfl | rfl
-      · exact RegsKeep.refl _ _
-      · intro r' hr'; exact get64_set64_other _ (by simpa using hr') _
+    SeqWp I F Q pc (sized (c.stV v R)) s :=
+  seq_stVZ hS hR hmap fun d h _ => hQ d h
 
 /-- After the store, the home holds the stored value. -/
 theorem StoredHome.homeVal {c : FCtx} {s d : MachineData} {v : Mx.VReg} {x : BitVec 64}
