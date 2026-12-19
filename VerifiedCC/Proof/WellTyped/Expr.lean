@@ -809,6 +809,30 @@ theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {
     case assign => exact hint (.inr (.inr (.inl rfl))) (hr rfl) hm.1
     case cast => exact hint (.inr (.inr (.inr (.inl rfl)))) (hr rfl) hm.1
     case defaultArgPromotion => exact hint (.inr (.inr (.inr (.inr rfl)))) (hr rfl) hm.1
+    case pointerToInt =>
+      obtain ⟨hxc, -⟩ := hm
+      obtain ⟨hxe, -⟩ := (hr rfl).1 hxc
+      simp only [Slice.checkConv] at hk
+      have hb := ite_ok hk
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+      revert hb; unfold Slice.ptrToIntConv; split
+      · rename_i τ k' hsrc hdst
+        intro hb
+        refine ⟨⟨hxe, by simp [Typed.isPtr, Typed.tyOf, hsrc]⟩, by simp [Typed.qIsIntTy, hdst], ?_⟩
+        have hne : k' ≠ .bool := by intro hq; subst hq; exact absurd hb (by decide)
+        simpa [Typed.qIsBool, hdst] using hne
+      · intro hb; cases hb
+    case intToPointer =>
+      obtain ⟨hxc, -⟩ := hm
+      obtain ⟨hxe, -⟩ := (hr rfl).1 hxc
+      simp only [Slice.checkConv] at hk
+      have hb := ite_ok hk
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+      revert hb; unfold Slice.intToPtrConv; split
+      · rename_i k' τ hsrc hdst
+        intro _
+        exact ⟨⟨hxe, by simp [Typed.isIntTy, Typed.qIsIntTy, hsrc]⟩, by simp [Typed.qIsPtr, hdst]⟩
+      · intro hb; cases hb
     case toTransparentUnion => exact hm.elim
     all_goals simp [Slice.checkConv, reject_ne] at hk
 

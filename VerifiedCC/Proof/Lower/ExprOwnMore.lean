@@ -441,7 +441,8 @@ theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s re
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_load hA hP hT henv.T henv.minv henv.pos hg ht hl hs hal
   | ptrToInt h hs =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrToInt hA hT hg ht h hs
-  | intToPtr => exact (tr_intToPtr ht).elim
+  | intToPtr h =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_intToPtr hA hP hg ht h
   | convInt hck h hs =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_convInt hA hT hck hg ht h hs
   | @unary _ op _ _ _ _ _ _ _ _ _ h hk =>

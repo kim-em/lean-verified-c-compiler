@@ -190,7 +190,9 @@ branch), which accepts a subset of what the semantics covers (it rejects,
 for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
-initialiser), function pointers, pointer–integer casts and pointer
+initialiser), function pointers, a pointer-to-integer conversion
+retained in a static initializer (the other conversions between pointers
+and integers are in since #440 PR 3b, *Lifted by #440 PR 3b*) and pointer
 subtraction). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
@@ -419,11 +421,10 @@ rule*), apart from the character read below:
   struct-union-uninit.c, `comp_init`). Lifting it needs a whole-object versus
   member read distinction in `Mem.LoadChar` (docs/design/CHOICE-ORACLE.md,
   section 10). The test is static and over-approximates: an assignment
-  anywhere in the function, even after the read, or an initialiser a
+  the body keeps, anywhere in the function, even after the read, or an initialiser a
   jump skips (6.8p3), takes the object out of the case, the more defined
   side. What the frontend folds away or discards before the body is
-  built is not seen, whatever the construct (`c17-140` covers every such
-  use); examples reproduced are the operand of `sizeof`
+  built the walk does not see; examples reproduced are the operand of `sizeof`
   (`(void)sizeof &c`, and `sizeof` in an integer constant expression
   such as an array bound), of `__alignof__`, `__typeof__` and
   `__builtin_constant_p` (an enumerator's included); an array bound in a
@@ -442,26 +443,29 @@ rule*), apart from the character read below:
   initialiser's expression (`int a[1] = { [0] = (&c != 0), [0] = 1 };`,
   and a union's `{ .x = (&c != 0), .y = 1 }`, 6.7.9p19); a `_Generic`
   selection's controlling expression and unselected associations; and
-  `_Alignas(0)` (which the frontend records as no alignment). An object whose only
-  address use or alignment the frontend erases is taken as `register`-like
-  (`SemTestsIndet.frontend_regLike_erased`,
-  `frontend_regLike_erased2`), so a use of
-  its indeterminate character value goes `wrong` where C17 gives it an
-  unspecified value. <a id="c17-140"></a>*Less defined than C17
-  (6.3.2.1p2, 6.5.3.2p1, 6.7.5p2): blocking* a frontend change that
-  keeps, for each local, whether the source takes its address or gives
-  it an alignment specifier anywhere, every erased use included, the listed forms among them
-  (lean-c-frontend#285, merged 92db4912; in the pin, `LocalVar.notRegisterable` not yet used). Some examples never reach the slice: the
-  driver refuses a variably modified bound (`int g(int x[(&c, 1)]);`,
-  `_Alignas(int (*)[(&c, 1)])`, `profile.vla`) and the atomic builtins
-  (`profile.atomics`), and the tests elaborate them with permissive
-  frontend options. For an input the driver elaborates, no check over the
-  elaborated program alone can keep the programs out: it has no
-  trace of an unselected `_Generic` association, of `_Alignas(0)`, of a
-  folded operand, of an overridden initialiser or of a discarded bound or
-  argument (a check over the syntax tree, which the driver still holds
-  after elaboration and already checks, Driver/Frontend.lean, could see
-  them). Of a byte whose current
+  `_Alignas(0)` (which the frontend records as no alignment). For those
+  the frontend's own record decides: it marks a local
+  `LocalVar.notRegisterable` when the source takes its address (`&`, or
+  an array's decay) anywhere in its scope, evaluated or not, or declares
+  it with an alignment specifier (lean-c-frontend#285), and `C.regLikeIn`
+  takes a marked local out of the case
+  (`SemTestsIndet.frontend_regLike_erased`, `frontend_regLike_erased2`).
+  Some examples never reach the slice: the driver refuses a variably
+  modified bound (`int g(int x[(&c, 1)]);`, `_Alignas(int (*)[(&c,
+  1)])`, `profile.vla`) and the atomic builtins (`profile.atomics`), and
+  the tests elaborate them with permissive frontend options. For GNU
+  `asm` (J.5.10): an operand whose constraint needs memory (`"m"`) sets
+  no mark of its own (an explicit `&` or decay in it does), and one in a
+  statement expression that is not evaluated (`(void)sizeof ({ __asm__
+  ("" : "=m" (c)); 0; })`, or in an unselected `_Generic` association)
+  leaves no trace in the body, so its object is taken as `register`-like
+  (`SemTestsIndet.frontend_regLike_erased_asm`) and a use of its
+  indeterminate character value that needs a determinate value (`c + 1`)
+  goes `wrong`, though GCC requires a memory operand's object to have an
+  address (a `register` one is refused). <a id="c17-148"></a>*Less
+  defined than GNU C: blocking* a frontend change that marks the object
+  of an erased `asm` operand whose constraint needs memory
+  (lean-c-frontend#312). Of a byte whose current
   contents are indeterminate (`.undef`: never written, or since made so
   by a copy of an indeterminate byte, by `va_end`, by an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or by reaching the object's declaration again, `Step.initIndet`,
   6.8p3, 6.7.9p10: in `int n = 0; again:; unsigned char c; if (n++)
@@ -648,7 +652,7 @@ object's byte stored as `.undef` picks one, above), which may be copied or
 discarded, when no read or write in the operation needs a determinate
 value (a volatile one does, for its event: `(void)c` of a `volatile
 unsigned char c` in the case goes `wrong`, `Step.volUB`). This is more defined than C, so it
-only restricts the compiler, which must not exploit 6.3.2.1p2. <a id="c17-2"></a>*More defined than C17 (6.3.2.1p2): forbids* treating the read of an uninitialised automatic object that could have been declared `register` (C17's condition: never addressed, not declared with an initializer, no assignment performed before the use, and no alignment specifier, 6.7.5p2) as undefined (deleting the path that makes it, even when the value read is discarded or only copied) where no read or write in the operation needs a determinate value (a volatile one does, for its event: `(void)c` of such a `volatile unsigned char c`, or a copy of its value into a volatile object, goes `wrong`, `Step.volUB`, 5.1.2.3p6). The model's condition is `C.regLikeIn`, a static over-approximation of the objects C17 excludes (an assignment anywhere, even after the read, excludes the object, whose read then picks; `_Alignas(1)` excludes it too), apart from the frontend-erased uses of `c17-140`. <a id="c17-127"></a>*Less defined than C99 (N1256 6.7.8p10, 6.2.6.1p3), a C99-only departure:* in a C99 unit (`Profile.std = .c99`: a `-std=c99`, `-std=gnu99` or `-std=iso9899:1999` input; *The edition and the C99 citations*), a use that needs a determinate value (`x + 1`; a copy or a discarded value stays defined when no read or write in the operation needs a determinate value, as a volatile source or destination does for its event) of an uninitialised automatic `unsigned char` object in the `register`-like case (`C.regLikeIn`: never addressed, assigned or declared with an initialiser, and declared with no alignment, `_Alignas` or GNU `aligned`) goes `wrong`, as in C11/17 units (the departure is that rejection; a use undefined in C99 whatever the value, such as `1 / (0 * x)`, is not part of it), although C99 has no 6.3.2.1p2 rule and gives the object an unspecified value. It is deliberate. The pre-PR-3 indeterminate-read fix keeps it (its 6.3.2.1p2 case is edition-independent), and the widening milestone decides it: either an lvcc-side C99 rule that defines these uses, or an explicit exclusion from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, sections 4 and 9). The widening's strict 6.3.2.1p2 rule is C11/C17-only.
+only restricts the compiler, which must not exploit 6.3.2.1p2. <a id="c17-2"></a>*More defined than C17 (6.3.2.1p2): forbids* treating the read of an uninitialised automatic object that could have been declared `register` (C17's condition: never addressed, not declared with an initializer, no assignment performed before the use, and no alignment specifier, 6.7.5p2) as undefined (deleting the path that makes it, even when the value read is discarded or only copied) where no read or write in the operation needs a determinate value (a volatile one does, for its event: `(void)c` of such a `volatile unsigned char c`, or a copy of its value into a volatile object, goes `wrong`, `Step.volUB`, 5.1.2.3p6). The model's condition is `C.regLikeIn`, a static over-approximation of the objects C17 excludes (an assignment the body keeps, anywhere, even after the read, excludes the object, whose read then picks; `_Alignas(1)` excludes it too; for GNU `asm`, see `c17-148`). <a id="c17-127"></a>*Less defined than C99 (N1256 6.7.8p10, 6.2.6.1p3), a C99-only departure:* in a C99 unit (`Profile.std = .c99`: a `-std=c99`, `-std=gnu99` or `-std=iso9899:1999` input; *The edition and the C99 citations*), a use that needs a determinate value (`x + 1`; a copy or a discarded value stays defined when no read or write in the operation needs a determinate value, as a volatile source or destination does for its event) of an uninitialised automatic `unsigned char` object in the `register`-like case (`C.regLikeIn`: never addressed, assigned or declared with an initialiser, and declared with no alignment, `_Alignas` or GNU `aligned`) goes `wrong`, as in C11/17 units (the departure is that rejection; a use undefined in C99 whatever the value, such as `1 / (0 * x)`, is not part of it), although C99 has no 6.3.2.1p2 rule and gives the object an unspecified value. It is deliberate. The pre-PR-3 indeterminate-read fix keeps it (its 6.3.2.1p2 case is edition-independent), and the widening milestone decides it: either an lvcc-side C99 rule that defines these uses, or an explicit exclusion from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, sections 4 and 9). The widening's strict 6.3.2.1p2 rule is C11/C17-only.
 
 `_Bool` (`Chunk.bool`): a byte other than 0 or 1 read as `_Bool` is a
 non-value representation (6.2.6.1p5, 6.2.5p2), and the read is undefined
@@ -2718,7 +2722,10 @@ Each tagged conversion node of the frontend has one meaning:
 * `cast` to the operand's own type, a pointer type or a structure or
   union type: the value, unchanged (*Small constructs*);
 * `nullToPointer`: the null pointer (6.3.2.3p3);
-* `pointerToInt`: the address, exposing the block (6.3.2.3p6, TS 6010);
+* `pointerToInt`: the address, exposing the block of a pointer with
+  block provenance (of an unresolved ambiguous one, its upper candidate,
+  already exposed), memory unchanged for a bare address
+  (6.3.2.3p6, TS 6010);
   undefined for a dead pointer (6.2.4p2) or if not representable. For a
   block whose address is not yet revealed, see `Mem.PtrToInt` and
   `RedUB.ptrToIntRange` (`(int)&x`: `ptrToInt_high_placement_ub`);
@@ -4277,7 +4284,7 @@ undefined only two unsequenced accesses to the same scalar object, one
 a side effect. `((g.i = 2) != 0) + *((unsigned char *)&g.i + 1)`,
 `g.i = (*q = 1)` and `*q = (g.i = 2)` with `q = (unsigned char *)&g.i`
 (a pointer into `g.i`'s representation; with `q = &g.b[0]` they are
-undefined too, spuriously, *Known imprecisions*; *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455), and
+undefined too, spuriously, *Known imprecisions*; *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455), and
 `(g.c = 1) + g.c`, the same byte through the same member, stay undefined
 (`repr_byte_read_ub`, `repr_byte_clash`, `assign_repr_over_wide_ub`,
 `same_member_byte_ub`). This is a model choice where
@@ -4307,7 +4314,7 @@ may be made before that to `g.i`, so the byte they share ends up 0,
 (*Deferred stores and early reads*). A flagged lvalue that in fact
 designates a declared byte member (`char *q = &g.c;`, then
 `((g.i = 2) != 0) + *q`) is still checked as a representation access:
-see *Known imprecisions*. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455.
+see *Known imprecisions*. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455.
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
@@ -11653,7 +11660,8 @@ may have no row (those kept out by `slice.range`, `slice.fenv`,
 `slice.conv`, `slice.function`, `slice.attribute` or `profile.vla`,
 among others); the in-place sentences (*Less defined than ...*) are the
 list, as far as the audit has tagged it (*Conventions*). One row, `c17-127`, is
-less defined than C99, not C17: a C99-only departure. The other entries in
+less defined than C99, not C17: a C99-only departure; one, `c17-148`, is
+less defined than GNU C, for an `asm` operand (J.5.10). The other entries in
 that direction are under *Restrictions of the supported domain* and
 *Known imprecisions*.
 
@@ -11685,7 +11693,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
-| [Bytes and the uninitialised-read rule](#c17-140) (a local whose only address use or alignment specifier the frontend erases, any such use; examples: `sizeof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` operands, type names' array bounds (`sizeof`, `_Alignof`, `_Alignas`, `__builtin_types_compatible_p`), a prototype parameter's bound, `__builtin_expect`'s second argument, the atomic lock-free queries' pointer operand, a folded `__builtin_add_overflow_p`'s (`_sub_`, `_mul_`) third argument, a block-scope `_Static_assert`'s expression, a `case` label's constant expression, an overridden designated initialiser, `_Generic`'s controlling expression and unselected associations, `_Alignas(0)`) | 6.3.2.1p2, 6.5.3.2p1, 6.7.5p2 | blocking: lean-c-frontend#285 (merged 92db4912; in the pin, `LocalVar.notRegisterable` not yet used), a frontend change that keeps a per-local "address taken or alignment specified anywhere in the source" fact (`SemTestsIndet.frontend_regLike_erased` and `frontend_regLike_erased2` pin today's behaviour) |
+| [Bytes and the uninitialised-read rule](#c17-148) (GNU C: a local whose only address use is a memory `asm` operand the frontend erases, in a statement expression that is not evaluated) | J.5.10 (GCC's memory operands), 6.3.2.1p2 | blocking: lean-c-frontend#312, a frontend change that marks the object of an erased `asm` operand whose constraint needs memory (`SemTestsIndet.frontend_regLike_erased_asm` pins today's behaviour) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
@@ -11777,8 +11785,9 @@ justified*):
    anyway, of any two pointers, by `slice.expr` (`Slice.checkExpr`
    refuses every pointer subtraction; `slice.vla` for variably modified
    pointees); the integer-to-pointer refusal of `slice.conv`
-   (`(int *)n`, `Slice.checkConv`) stays until #440 PR 3b, while
-   `slice.ptr-bytes` (member accesses to a union with at least two
+   (`(int *)n`, `Slice.checkConv`) is lifted by #440 PR 3b, with the
+   pointer-to-integer one (*The decision-72 refusals*, *Lifted by #440
+   PR 3b*), and `slice.ptr-bytes` (member accesses to a union with at least two
    members that contains a pointer at any depth, and guarded copies to
    or from pointer-bearing objects) is lifted by #440 PR 3
    (*The decision-72 refusals*, *Lifted by #440 PR 3*).
@@ -12249,7 +12258,8 @@ n)` for a union holding a pointer is refused there), `slice.union-unseq`,
 *)&p`, say, by `Slice.checkBackCast`'s scalar size check),
 `__builtin_memcpy`'s operand and length checks (*Builtins*), and
 `slice.builtin-rmw` and `slice.call-order`. The integer-to-pointer
-refusal of `slice.conv` is lifted by #440 PR 3b. The direct spellings
+refusal of `slice.conv` is lifted too, by #440 PR 3b (*Lifted by #440
+PR 3b*, below). The direct spellings
 reach the byte-value gaps `c17-143`, `c17-144` and `c17-147` as their
 indirect spellings already did, and are recorded in those entries
 (#514's decision (b): no refusal by a pointer's origin; coordinator
@@ -12288,6 +12298,137 @@ pointer copied into an integer object and back, intact, reloads whole
 the baseline restriction 3 takes (C17 6.3.2.3p5 leaves the mapping
 implementation-defined).*
 
+**Lifted by #440 PR 3b.** `slice.conv` refused the conversions between
+a pointer and an integer type the frontend tags `pointerToInt` and
+`intToPointer` (a null pointer constant, `nullToPointer`, 6.3.2.3p3, and
+a conversion to `_Bool`, `toBool`, 6.3.1.2p1, were already admitted). Since #440 PR 3b the intake admits a
+pointer-to-integer conversion from a pointer to an object type of the
+slice (`void *` included) to an integer type of the slice other than
+`_Bool` (a conversion to `_Bool` is `toBool`'s), and an
+integer-to-pointer conversion from an integer type of the slice to such
+a pointer (`Slice.ptrToIntConv`, `Slice.intToPtrConv`; coordinator
+ruling on #440 PR 3b, ledger 119, which widened the lift to both
+directions: under PNVI-ae-udi an integer gives a pointer provenance only
+where a live, exposed object covers its address, and the program exposes
+an object by a pointer-to-integer conversion or a read of a pointer's
+bytes as integers, `Mem.ExposeFrags`; an object shared with the
+environment is exposed too, from startup, `InitMem.exposedShared`, or by
+the sharing, `Mem.Share`). Function pointers stay out both ways (the slice
+has no function pointer type, `slice.type`). The semantics is unchanged:
+a pointer-to-integer conversion gives the address, exposing the block
+when the pointer has block provenance (for an ambiguous pointer
+`Mem.norm` has not resolved, its upper candidate, `Mem.PtrToInt.amb`;
+both candidates are exposed already) and leaving memory
+unchanged for a bare address (`(long)(int *)0`, `Mem.PtrToInt.addr`),
+and is undefined for a dead pointer or a result the type cannot
+represent (`Conv.ptrToInt`, `RedUB.ptrToIntRange`; 6.2.4p2, 6.3.2.3p6:
+the model's mapping is the address itself, so an execution whose
+placement makes `(unsigned char)p` out of range is undefined, as
+6.3.2.3p6 has it for a result the type cannot represent; GCC's mapping
+truncates instead, so its code gives `(unsigned char)(void *)256` as 0,
+an outcome of an execution the model makes undefined); an integer-to-pointer conversion takes the
+provenance TS 6010 gives the address, a live, exposed object whose
+range, one past the end included, covers it, an ambiguity between two,
+or none (`Conv.intToPtr`, `Mem.IntToPtr`;
+6.3.2.3p5, restriction 3). The comparisons of such pointers follow the
+rules for pointers reconstructed from bytes (restriction 3): since #440
+PR 2 a relational comparison of distinct unresolved ambiguous pointers
+that share a candidate is defined, and one of pointers into distinct
+objects with no common block stays undefined (`Mem.SameObj`, 6.5.8p5), and their subtraction stays
+refused by `slice.expr`. A static initializer from an integer constant
+(`int *p = (int *)16;`: 6.3.2.3p5's mapping, a bare address where no
+object is there, which 6.6p10 lets the implementation accept, as GCC
+does) is admitted too; a pointer-to-integer conversion the frontend
+retains in a static initializer, as it does of an address (`unsigned
+long t = (unsigned long)&x;`, an extension 6.6p10 allows and GCC takes),
+is refused, conservatively (`slice.init`, `Slice.checkStaticInit`; a
+numeric value it folds, `(unsigned char)(void *)256`, is an integer
+constant there and exposes nothing; through lean-cc, the driver's
+earlier check of an integer object's static initializer with an
+identifier outside the operand of `sizeof` or an alignof,
+`Driver.BoolInit`, refuses the scalar `unsigned long t = (unsigned
+long)&x;` first, while `long t = (long)(int *)sizeof x;` and an aggregate member, `struct S { unsigned
+long n; } s = { (unsigned long)&x };`, reach `slice.init`): the semantics checks the
+initializer's evaluation (`InitExprsOK`) but starts from memory that
+does not keep a new exposure it may make (`InitMem.exposedShared`
+exposes only the objects shared with the environment, such as one of
+external linkage), so for an object of internal linkage (`static int
+x;`) a later integer-to-pointer conversion of the address could give a
+pointer without provenance where TS 6010 gives one. The
+integer-to-pointer conversion itself checks no alignment (6.3.2.3p5 has
+no alignment condition, unlike p7's); a later operation with an
+alignment premise checks its own: an access, and a pointer conversion
+`Conv.ptrToPtr` checks at the value (`(unsigned *)(int *)n` with `n` 17
+is undefined at the outer conversion, as 6.3.2.3p7 has it), except one
+from `void *` or one adding qualifiers, which checks none
+(`(int *)(void *)17` is defined here, more defined than C17, `c17-4`). A member access
+through an inline integer-to-pointer conversion (`((struct S *)n)->a`,
+also through an arm of a conditional, `(k ? p : (struct S *)n)->a`) is
+refused by `slice.pun`, as one through a type-changing pointer
+conversion is (`Slice.tcIn`; where a qualifier conversion is above a
+conditional whose arms the semantics classifies differently,
+`((const struct S *)(k ? &s : (struct S *)n))->a`, the refusal is
+`slice.expr`'s, `Slice.mixedConv` being checked first; coordinator
+ruling, ledger ack 134): the semantics classifies it as a possible
+representation access (`C.ptrCast`), so a one-byte member access through
+it would conflict with an unsequenced store to overlapping bytes of a
+distinct object, such as a member of another structure of a union
+reached through another pointer (`(((struct A *)n)->c = 1) + (q->i =
+2)`, with `p` and `q` pointers to the union's two structure members and
+`n` the integer of `p`), which 6.5p2 does not make undefined. An element
+access through one (`*(int *)n`, `((unsigned char *)n)[i]`) is
+classified as one through a pointer held in a variable is
+(`C.elemRepr`), and admitted when it is `*q` or `q[i]` (or `*(q + i)` or `*(q - i)`,
+one outer pointer offset, 6.5.6p8) with `q` a chain of conversions applied directly
+to the integer (`Slice.punBase`, `Slice.goodPun`); other spellings that
+may designate the same object stay refused by `slice.pun`, `*(k ? p :
+(int *)n)`, `*((int *)n + 1 + 1)` and `*&*(int *)n` (6.5.15p4, 6.5.6p8,
+6.5.3.2p3), as through a type-changing pointer conversion;
+`Slice.checkBackCast`'s forms are unchanged, so `(struct S *)(int *)n`
+stays refused. An admitted element access reaches, as one through a
+pointer variable does, the recorded gap of a member reached through
+a converted pointer (#455; *Known imprecisions*, *A byte member reached
+through a pointer* and *Union members of the same size at the same
+offset*): with `n` the integer of `&p->c`, `(*(unsigned char *)n = 1) +
+(q->i = 2)` is undefined here and defined in C17, as is `(*r = 1) +
+(q->i = 2)` with `r` holding `&p->c`, and so are the same-size `(*(long
+*)n = 1) + (q->y = 2)` for `long` and `long long` members. Through a
+round trip it also reaches the recorded byte-value gaps of `c17-143`
+(`__builtin_memcpy(&c, (unsigned char *)(unsigned long)&p, 1)`),
+`c17-144` (`((unsigned char *)(unsigned long)&p)[0]` after the pointee
+dies) and `c17-147` (`*(unsigned *)(unsigned long)&x` of an
+uninitialised `x`), as the spellings through a pointer variable do. Where a conversion between a pointer and an integer is
+evaluated matters (a pointer-to-integer one can expose a block, an
+integer-to-pointer one takes the provenance of what is exposed then), so
+`Expr.readsNothing` does not count either as pure: an automatic object's initialiser list
+whose retained stores (those elaboration keeps, an overridden value
+dropped, 6.7.9p19) are out of layout order anywhere, with a conversion
+in any retained value (`static int a[1], b[1];` adjacent, `b` not yet
+exposed, `int *v[2] = { [1] = (int *)((unsigned long)a + sizeof a), [0]
+= (int *)(unsigned long)b };`: under the model's exposure rules the
+semantics' list order and GCC's layout order expose `b` at different
+times, 6.7.9p23) is refused by `slice.init-order`, and so is a list
+with an integer-to-pointer conversion in a retained value and another
+retained value that may read an object or have a side effect, in layout
+order too (`Slice.intToPtrSiblingAt?`; `static int a[2], b[2];` with `b`
+just after `a`, `int *v[2] = { (int *)((unsigned long)a + 3 *
+sizeof(int)), (int *)(unsigned long)b };` gives `v[0]` no provenance in
+list order, `b` not yet exposed, and `b`'s when the second value is
+evaluated first, an order 6.7.9p23 allows, so the semantics would lose
+that defined execution; a read or a call counts, conservatively), and a GNU range
+designator whose retained, replicated value has one, in an automatic object's initialiser (`[0 ... 1] = (int *)((unsigned long)a +
+sizeof a)`, evaluated once per element here; GCC's documentation
+promises only that its side effects happen once) by `slice.range`
+(`Slice.checkReplicated`); a static object's initializer is checked as
+its typed and flattened values (`Slice.checkStaticInit`), where neither
+refusal applies (`int *p[2] = { [0 ... 1] = (int *)16 };` at file
+scope is admitted). Tests: tests/intake/accept/ptr-int.c;
+tests/intake/reject/static-ptrtoint-null.c and static-ptrtoint-agg.c;
+`conv_ptr_int_edges`, `intToPtr_pun`, `ptr_int_conv_impure`,
+`static_ptrToInt_rejected` and the #440 PR 3b source guards in
+tests/lean/IntakeTests.lean; `voidptr_outside` in
+tests/lean/VoidPtrTests.lean.
+
 **Kept in since #440 PR 2.** These three entries were *not yet kept
 out*: the gap of each was a relational comparison of distinct unresolved
 ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which the semantics now
@@ -12296,10 +12437,11 @@ defines as TS 6010's user disambiguation does (at the model's block granularity,
 PR 3 the intake admits member accesses to a union with at least two
 members that contains a pointer at any depth, and copies to or from
 pointer-bearing objects, which `slice.ptr-bytes` refused, where the
-other intake checks pass (*Lifted by #440 PR 3*); it refuses integer-to-pointer conversions (`(int *)n`) by
-`slice.conv` until #440 PR 3b lifts that refusal (`slice.pun` and the
+other intake checks pass (*Lifted by #440 PR 3*), and since #440 PR 3b
+it admits conversions between object pointers and integer types, both
+ways, `(int *)n` included (*Lifted by #440 PR 3b*; `slice.pun` and the
 other `slice.conv` refusals, of the inline type-changing views, stay);
-the first, from the environment, has no such refusal.
+the first entry, from the environment, never had a refusal.
 
 * *Ambiguous pointers from the environment* (restriction 3). A pointer
   the environment stores into shared memory is integer bytes
@@ -12472,10 +12614,10 @@ the first, from the environment, has no such refusal.
   admits member accesses to a union with at least two members that
   contains a pointer at any depth, and copies to or from pointer-bearing
   objects (formerly `slice.ptr-bytes`), where the other intake checks
-  pass (*Lifted by #440 PR 3*), and it refuses integer-to-pointer
-  conversions (`(int *)n`) by `slice.conv` until #440 PR 3b (the inline
-  type-changing views are `slice.pun`'s and the other `slice.conv`
-  refusals', which stay). The
+  pass (*Lifted by #440 PR 3*), and since #440 PR 3b it admits
+  integer-to-pointer conversions (`(int *)n`, *Lifted by #440 PR 3b*;
+  the inline type-changing views are `slice.pun`'s and the other
+  `slice.conv` refusals', which stay). The
   control: two loads of the intact fragments of an ambiguous pointer
   keep that pointer and its identifier (`Mem.Decode.ptrWhole`), and `ambSame` relates them
   (`whole_amb_control`).
@@ -12655,6 +12797,14 @@ profile refusal):
     and main-thread exit are not in `Open.Ops`, so the `envBad`
     exception does not cover the real execution, and the theorems say
     nothing about it from that point on.
+* *The order of an initialiser list's values* ([c17-148](#c17-148),
+  [#688](https://github.com/kim-em/lean-verified-c-compiler/issues/688)):
+  the values are evaluated in list order, and a list undefined in that
+  order but defined in another 6.7.9p23 allows (`{ (free(p), 0), *p }`,
+  `{ from_bits(n), ((void)(unsigned long)b, b) }`) is admitted; refusing
+  it means refusing lists whose values may interact, such as `{ f(),
+  g() }`.
+
 * *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
   The frontend elaborates `__builtin_expect(e, c)` to `e` converted to
   `long`, and to `e` itself when `e` is a `long`, so the sequencing
@@ -13225,7 +13375,7 @@ refusal.
   rare. It now refuses the units' forms (`slice.union-addr`, *The decision-72 refusals*); the
   environment's remain open (*Not yet kept out*, the first entry). The fix needs
   pointer values to carry the declared object they designate, which the
-  memory model does not have. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
+  memory model does not have. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
 * **A member array indexed out of its bounds.** `lvRepr` does not flag
   an element of a member array, whatever the index, and the semantics
   checks pointer arithmetic against the whole object, not the member
@@ -13290,7 +13440,7 @@ refusal.
   already undefined before byte accesses through a member were told
   apart, so this narrows a pre-existing imprecision. Telling them apart
   needs the pointer value to carry the designated object (as for *A
-  byte member reached through a pointer*); that follow-up is queued. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
+  byte member reached through a pointer*); that follow-up is queued. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
 * **Overlapping members of a union.** Distinct declared members are
   distinct objects (6.5p2), so unsequenced accesses to two overlapping
   scalar members of a union do not conflict (except members of the same
@@ -13323,7 +13473,7 @@ refusal.
   and 6.5p2 does not clearly make such an expression undefined; the
   semantics does, which may be a spurious undefined behaviour (the unsafe
   direction). Telling the members apart would need the touch to record
-  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields
@@ -13361,6 +13511,52 @@ refusal.
   string step (`Slice.checkInitOrder`, `slice.init-order`), and, separately, a hoisted value unless it is an
   address that cannot be undefined (`Slice.checkHoisted`,
   `Slice.Expr.hoistSafe`, also `slice.init-order`).
+  <a id="c17-148"></a>*Less defined than C17 (6.7.9p23): not yet kept out*
+  ([#688](https://github.com/kim-em/lean-verified-c-compiler/issues/688)).
+  Evaluating the values in list order is one order 6.7.9p23 allows, and
+  the one the semantics takes (decision 43; [c17-39](#c17-39) is the
+  other side of that choice). A list that is undefined in
+  that order but defined in another one C17 allows loses that defined
+  execution. This happens with no conversion between pointers and
+  integers: `{ (free(p), 0), *p }` and `{ x / y, spin() }`, with `spin`
+  never returning (6.8.5p6), are admitted, and in each C17 allows the
+  second value first. Since #440 PR 3b, provenance adds more
+  witnesses. In the following, `static int a[2], b[2];` with `b`
+  placed just after `a`, `n` is the integer of `&b[1]`, `b` is not yet
+  exposed, and a pointer stored into `v[0]` is then used, `return
+  *v[0];`:
+  `{ from_bits(n), ((void)(unsigned long)b, b) }`, with
+  `from_bits` a defined function returning `(int *)n`; a pointer
+  loaded from `n`'s copied bytes (`Mem.Decode.ptrInts`) beside the same
+  exposing value; a foreign `from_bits` returning the bits as a pointer
+  (`OfAbi.ptr`); `unsigned long v[2] = { read_bits(n), (unsigned long)b
+  };` with a foreign `read_bits` reading `b[1]` through `n`, which `b`'s
+  exposure would share first (`ExposeClosure`, `Mem.ReadOK`); `{
+  (unsigned char)p, spin() }` with `p` from `(void *)256`, whose range
+  error (`RedUB.ptrToIntRange`) comes first; `{ (free(p), 0UL),
+  (unsigned long)p }`, where `LivePtr` fails after the free; an
+  overridden `[0]` value that exposes `b`, dropped by elaboration
+  ([c17-38](#c17-38)), before a retained `[1] = (int *)n`, then `return
+  *v[1];` (the defined execution evaluates the overridden value, which
+  6.7.9p19 and its footnote allow, before the cast, p23; reordering the
+  retained values alone does not expose `b`); and, with
+  no conversion in the unit, a foreign `from_bits(n)` beside `echo(b)`,
+  which shares `b` at the boundary. In each but `read_bits`, list order
+  reaches a stuck or `wrong` state (for a stored pointer, at its later
+  use) where the other order is defined. For `read_bits`, list order
+  makes the foreign read a violation of the environment's contract (no
+  `SharedAt` witness: `Mem.EnvBadOps.readBad`), so the open semantics
+  steps to `.envWrong` and records `Beh.envBad`, and the closed one has
+  no such response, where the other order makes the read admissible. One guard is specific to
+  these witnesses: the intake refuses an integer-to-pointer conversion in
+  a retained value beside another retained value that may read an object
+  or have a side effect (`Slice.intToPtrSiblingAt?`, `slice.init-order`).
+  The other initialiser-order checks above also apply, so some
+  designated spellings are refused (`{ [1] = (unsigned char)p, [0] =
+  spin() }`, out of layout order); the rest are admitted. Lifting the
+  entry needs the semantics to take every order 6.7.9p23 allows,
+  keeping the stores in list order (p19), or a broad refusal of lists
+  whose values may interact (#688).
 
 * **`[static n]` array parameters** (6.7.6.3p7). The frontend adjusts
   `T a[static n]` to `T *a` and records the minimum (`Param.outerBound` with `static`), but no rule checks it, so a
