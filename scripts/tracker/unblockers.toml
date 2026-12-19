@@ -422,21 +422,24 @@ unblocker = "functions"
 
 # A pointer to a qualified function type (`const FT *` of a typedef'd
 # function type): undefined in C17 (6.7.3p9), which GCC accepts with a
-# pedantic warning, so gnu-ext's alone; no fn-ptr stage lifts it.
-[[rule]]
-code = "slice.type"
-match = "points to a qualified function type"
-unblocker = "gnu-ext"
-alone = true
-
-# The same reason given through a conversion between function pointer
-# types, a member or an object of a structure holding one (F3b-i's
-# endpoint and member messages, Slice.fnHeldWhy), as the only reason.
+# pedantic warning, so gnu-ext's; no fn-ptr stage lifts it. Alone when it
+# is the only reason (also through a conversion between function pointer
+# types, a member or an object of a structure holding one, nested in a
+# signature included: Slice.fnQualWhy); beside another reason (a
+# variadic, unprototyped or F3b-ii signature, Slice.fnQualWhy names
+# both), gnu-ext is added by the also-rule below and the other reason's
+# rules credit theirs.
 [[rule]]
 code = ["slice.conv", "slice.member", "slice.expr", "slice.init", "slice.type"]
 match = "^(?!.*until fn-ptr F3b-ii)(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*without a prototype)(?!.*the function's signature holds a type outside the slice).*points to a qualified function type"
 unblocker = "gnu-ext"
 alone = true
+
+[[rule]]
+code = ["slice.conv", "slice.member", "slice.expr", "slice.init", "slice.type"]
+match = "points to a qualified function type"
+unblocker = "gnu-ext"
+also = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]

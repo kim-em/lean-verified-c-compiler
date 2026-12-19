@@ -1458,8 +1458,10 @@ theorem typed_fnptr_conv_addr :
   decide +kernel
 
 /-- A `void *` value, the null pointer constant converted, is `Typed`;
-its conversion to a pointer to a function is not (C17 6.3.2.3p1, p8:
-`Typed.node'` needs both ends to be pointers to functions). -/
+its conversion to a pointer to a function is not, a refusal by type
+(`Typed.node'` needs both ends to be pointers to functions), though C17
+converts this null pointer (6.3.2.3p4; of a non-null value it is no C17
+conversion, p1, p8). -/
 def nullV : Ast.Expr :=
   .mk (.conv .nullToPointer (.mk (.intConst 0) intTy .rvalue pos0) false false)
     (.mk (.pointer (.mk .void {} none)) {} none) .rvalue pos0

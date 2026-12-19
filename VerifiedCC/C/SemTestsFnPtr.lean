@@ -56,8 +56,10 @@ indeterminate byte:
 
 * `indet_load`: one `undef` byte and seven zeros load as `mixed`
   (`Mem.Decode.fnIndet`);
-* `indet_eq_no_step`: `p == 0` on that value has no step. fn-ptr F5
-  flips it.
+* `indet_eq_no_step`: `p == 0` on that value has no step;
+  `indet_addr_deref_no_step` and `indet_fnptr_conv_no_step`: nor the
+  `*p` of `&*p`, nor `(G)p` (both admitted since fn-ptr F3b-i). fn-ptr
+  F5 flips them (#839).
 -/
 
 namespace VerifiedCC.C.SemTestsFnPtr
@@ -298,6 +300,29 @@ theorem indet_eq_no_step {X : Ctx} {a b : Ast.Expr} {fe : Bool} {ty : QualType} 
       [.val (.mixed (iBytes.map wMem.intAByte)) f₁, .val (.ptr (.addr 0)) f₂]) m r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | _ => first | contradiction | simp_all
+
+/-- **Nor `*p` in `(void)&*p`** (fn-ptr F3b-i admits `&*p`): the
+dereference needs a pointer (`Red.deref`), where C17 6.5.3.2p3 cancels
+`&` and `*`, so that `(void)&*p` is `(void)p`, which discards the value
+(c17-155; #839's choice rule must cover the cancellation). -/
+theorem indet_addr_deref_no_step {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {f : Footprint} {m : Mem} :
+    ¬ ∃ r m', Red X (.op (.deref e sb) ty [.val (.mixed (iBytes.map wMem.intAByte)) f]) m r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | _ => first | contradiction | simp_all
+
+/-- **Nor its conversion to another function pointer type, `(G)p`**
+(fn-ptr F3b-i admits it): both pointer conversions need a pointer, where
+C17 converts the null pointer the copy may have left (6.3.2.3p4, p8),
+and `(void)(G)p` discards the result (c17-155, #839). -/
+theorem indet_fnptr_conv_no_step {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {f : Footprint} {m : Mem} :
+    ¬ ∃ r m', Red X (.op (.conv .pointerToPointer e cst fe) ty [.val (.mixed (iBytes.map wMem.intAByte)) f]) m r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | conv hc => cases hc <;> simp_all
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | _ => first | contradiction | simp_all
 

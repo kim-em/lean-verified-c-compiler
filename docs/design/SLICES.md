@@ -1304,14 +1304,20 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   #808);
   and `&f`, a pointer to the function `f` designates, the value its
   decay has (6.5.3.2p3, 6.3.2.1p4), and `&*fp`, which is `fp` (6.5.3.2p3:
-  `&` and `*` cancel, so `&*z` of a null `z` is `z`):
+  `&` and `*` cancel, so `&*z` of a null `z` is `z`; the model evaluates
+  the `*` rather than cancel it, which gives the same value for a pointer,
+  but no step for one holding an indeterminate byte, `mixed`, where C17's
+  `(void)&*p` is `(void)p`: docs/C-SEMANTICS.md, c17-155, #839):
   `Slice.checkNode` and `Typed.node'` check its slice type (`Slice.Ty`,
   which forgets the qualifiers of pointees) against the decay's, and the
   frontend's typing (`WellTyped`) its C type.
 
 Refused: a pointer to a function type with a pointer to a structure or
-union among its parameters or result, at any depth (a named function of
-such a type is declared, defined and called directly as before), and a
+union among its parameters or result, at any depth (a named function
+taking or returning a pointer to a structure or union directly, `int
+run(struct S *p)`, is declared, defined and called directly as before;
+one taking a function pointer, `int run(int (*cb)(struct S *))`, needs
+that parameter's type to pass these rules too, so it is refused), and a
 member holding a pointer to such a function type (`slice.type`, `slice.member`): fn-ptr F3b-ii,
 which keeps out the units whose twin structure types a call through a
 converted pointer could confuse (decision-72 case 2, `slice.fnptr-twin`).

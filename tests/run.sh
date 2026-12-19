@@ -3549,10 +3549,13 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
       [ "$got" -ge "$want" ] || why="$why; gcc's trace has $got of the $want $c calls the calls: line names"
     done
     # Each qsort call records its comparisons, a positive count (the
-    # fixture sorts more than one element), in both traces.
+    # fixture sorts more than one element), in both traces: exactly one
+    # such record after each qsort record, before the next or the end.
     for w in gcc lean; do
-      nq=$(grep -c '^qsort ' "$o/$w-trace.txt"); nc=$(grep -cE '^qsort-compared [1-9][0-9]*$' "$o/$w-trace.txt")
-      [ "$nq" = "$nc" ] || why="$why; $w's trace has $nc positive qsort-compared records for $nq qsort calls"
+      awk '/^qsort-compared /{ if (!open || $2 !~ /^[1-9][0-9]*$/) bad=1; open=0; next }
+           /^qsort /{ if (open) bad=1; open=1 }
+           END { exit (bad || open) }' "$o/$w-trace.txt" \
+        || why="$why; $w's trace lacks one positive qsort-compared record after each qsort call"
     done
     cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt" \
       || why="$why; library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"

@@ -2,7 +2,11 @@
    to functions across the boundary with a foreign component
    (accept-env/fnptr-env.c, compiled by gcc). A pointer to a function of
    the unit passed as a parameter and as a variadic argument (6.5.2.2p7:
-   no promotion changes it; also past the sixth argument, on the stack),
+   no promotion changes it; also past the sixth argument, on the stack;
+   and as a seventh fixed parameter, on the stack, passed by the foreign
+   side to a function of the unit, and by the unit itself: a foreign
+   function with more than six fixed INTEGER parameters is refused at the
+   link, Link.LinkError.arity),
    and the foreign function calling it back; a pointer received back as a
    result and called; the address of a foreign function, received from
    the foreign side (the unit taking it itself is refused in a non-PIE
@@ -19,12 +23,15 @@ int fsumv(int n, ...);
 int (*fkeep(int (*f)(int)))(int);
 int (*fgetdec(void))(int);
 int fdec(int x);
+int fcall7(int (*h)(int, int, int, int, int, int, int (*)(int)));
 int fvia(int (*g)(int (*)(int), int), int (*f)(int), int x);
 int fpick(int (*(*pick)(int))(int), int k, int x);
 
 static int inc(int x) { return x + 1; }
 static int sq(int x) { return x * x; }
 static int cube(int x) { return x * x * x; }
+static int tri(int x) { return 3 * x; }
+static int useven(int a, int b, int c, int d, int e, int f, int (*g)(int)) { return g(a + b + c + d + e + f) + 1000; }
 static int uapply(int (*f)(int), int x) { return f(x) + 100; }
 static int (*upick(int k))(int) { return k ? sq : inc; }
 
@@ -35,6 +42,8 @@ int main(void) {
   r += fkeep(inc) == inc;
   r += fsumv(4, inc, 1, sq, 2, inc, 3, cube, 4) - 74;
   r += fdec(1);
+  r += fcall7(useven) - 1020;
+  r += useven(1, 1, 1, 1, 1, 1, tri) - 1018;
   r += fvia(uapply, sq, 3) - 109;
   r += fpick(upick, 1, 3) - 9 + fpick(upick, 0, 30) - 31;
   putchar('0' + r / 10);

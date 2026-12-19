@@ -266,8 +266,10 @@ objects are `QualType.compObject?`). So is `void`, of any qualifiers of
 the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), whose
 conversions to and from every pointer to an object type of the slice
 pass the type check (`checkConv`, 6.3.2.3p1; `checkBackCast` refuses some
-of them; not to or from a pointer to a function, no C17 conversion,
-J.5.7). `void` is an
+of them; not to or from a pointer to a function, which the slice refuses
+by type, whatever the value: C17 defines it for a null pointer alone,
+6.3.2.3p4, and of any other value it is no C17 conversion, J.5.7's
+extension). `void` is an
 incomplete object type that cannot be completed (6.2.5p19): the slice has
 no objects, values or lvalues of type `void`, and `CType.slice?` never
 gives it. -/
@@ -535,6 +537,16 @@ def CType.heldFun? : CType → Option FunType
   | .array (.mk t _ _) _ => CType.heldFun? t
   | _ => none
 
+/-- The reason `w` a function type's signature gives (`fnSigWhy`), with,
+first, that the function type the first pointer to a function `t` holds
+is qualified (C17 6.7.3p9 leaves a qualified function type undefined;
+`CType.heldFunQuals?`), `it` naming the pointer: both reasons when both
+apply, for the messages. -/
+def fnQualWhy (it : String) (t : CType) (w : String) : String :=
+  if CType.heldFunQuals? t |>.all plainQuals then w
+  else s!"{it} points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)" ++
+    (if w == "outside the slice, though its function type is the slice's" then "" else "; and " ++ w)
+
 /-- Why the function type `f` is outside `Ty.fn`'s, for the messages
 (fn-ptr F3a): unprototyped (the functions entry's), variadic (fn-ptr's, a
 call through a pointer to a variadic function), or a parameter or result
@@ -555,7 +567,7 @@ def fnSigWhy : Nat → FunType → String
         if q.ty matches .void then none
         else match CType.fnTyOut q.ty, CType.heldFun? q.ty with
           | true, some g =>
-            some s!"its {what} has type '{QualType.show q}', which holds a pointer to a function type outside the slice, where {fnSigWhy n g}"
+            some s!"its {what} has type '{QualType.show q}', which holds a pointer to a function type outside the slice, where {fnQualWhy "it" q.ty (fnSigWhy n g)}"
           | _, _ => some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
     let ws := (why "result" ret).toList ++ ps.zipIdx.filterMap (fun (p, i) => why s!"parameter {i + 1}" p)
     let rest := if ws.isEmpty then "" else "; and " ++ String.intercalate "; and " ws
@@ -565,18 +577,14 @@ def fnSigWhy : Nat → FunType → String
     else String.intercalate "; and " ws
 
 /-- Why the function type the first pointer to a function `t` holds
-(`CType.heldFun?`) is outside `Ty.fn`'s, for the messages: its
-signature's reason (`fnSigWhy`), or that it is qualified (C17 6.7.3p9),
-with `it` naming the pointer. -/
+(`CType.heldFun?`) is outside `Ty.fn`'s, for the messages: that it is
+qualified (C17 6.7.3p9), and its signature's reason (`fnSigWhy`), with
+`it` naming the pointer (`fnQualWhy`). -/
 def fnHeldWhy (it : String) (t : CType) : String :=
   match CType.heldFun? t with
   | some f =>
     let w := fnSigWhy 64 f
-    let w := if w.startsWith "it points" then it ++ w.drop 2 else w
-    if f.prototyped && !f.variadic && !(CType.heldFunQuals? t |>.all plainQuals) then
-      s!"{it} points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)" ++
-        (if w == "outside the slice, though its function type is the slice's" then "" else "; and " ++ w)
-    else w
+    fnQualWhy it t (if w.startsWith "it points" then it ++ w.drop 2 else w)
   | none => "outside the slice"
 
 /-- Why a type holding a pointer to a function is outside the slice

@@ -12156,7 +12156,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given: restriction 4, no block, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub` |
 | [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
-| [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, where C17 gives an unspecified value, possibly the null pointer the representation held, and defines the use; c17-147's function-pointer counterpart) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a, reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step` |
+| [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, nor, since fn-ptr F3b-i, the `*p` of `(void)&*p` or a conversion to another function pointer type, `(void)(G)p`, where C17 gives an unspecified value, possibly the null pointer the representation held, and defines the use, `&*p` by cancellation; c17-147's function-pointer counterpart) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.3.2.3p4, p8, 6.5.3.2p3, 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a, reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step` |
 | [Pointers through bytes](#c17-157) (a function pointer object holding eight intact fragments of a pointer with empty or object provenance, such as a `void *` converted from the integer of an exposed function's address and copied whole: the reload keeps that provenance, `Mem.Decode.fnWhole`, so a call through it goes `wrong`, though the function is exposed at the address) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *An exposed function lost through a whole copy*): fn-ptr F5's exposure rule widened to the whole decode, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole`, `witness_call` |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*,
@@ -12901,7 +12901,11 @@ out*, *A function pointer holding an indeterminate byte*;
 Since fn-ptr F3a, a function pointer object any of whose bytes is
 indeterminate loads as `mixed` (`Mem.Decode.fnIndet`), and a use that
 needs a determinate value (`==`, `!=`, a truth test, a conversion to
-`_Bool`) then has no step, so the evaluation goes `wrong`. In `F p = 0;
+`_Bool`; since fn-ptr F3b-i also the `*p` of `(void)&*p`, where C17
+6.5.3.2p3 cancels `&` and `*` so that it is `(void)p`, and a conversion
+to another function pointer type, `(void)(G)p`, which 6.3.2.3p4 and p8
+define for the null pointer the bytes may hold) then has no step, so
+the evaluation goes `wrong`. In `F p = 0;
 unsigned char byte; __builtin_memcpy(&p, &byte, 1); return p == 0;`,
 `byte`'s address is taken, so 6.3.2.1p2 does not apply, and under this
 document's reading of 3.19.2-3 and 6.2.6.1p4-5 (c17-147's, for
@@ -12911,8 +12915,12 @@ c17-147. The same bytes arrive through character-pointer stores and
 unions too, so no intake refusal keeps it out. fn-ptr F5 fixes it, with
 #754's exposure rule for the case where the chosen value is a
 function's address. `SemTestsFnPtr.indet_load` (the bytes, one `undef`
-and seven zeros, load as `mixed`) and `indet_eq_no_step` (`p == 0` on
-that value has no step) pin it.
+and seven zeros, load as `mixed`), `indet_eq_no_step` (`p == 0` on
+that value has no step), `indet_addr_deref_no_step` (nor `*p` of
+`&*p`) and `indet_fnptr_conv_no_step` (nor `(G)p`) pin it. The same holds
+of an object pointer (`(void)&*p`, `(void)(long *)p` of an `int *p`
+holding an indeterminate byte), c17-147's class; #839's choice rule must
+cover 6.5.3.2p3's cancellation and 6.3.2.3's null conversions too.
 
 <a id="c17-157"></a>*Less defined than C17 (6.2.6.1p4, 6.5.2.2p9): not
 yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *An

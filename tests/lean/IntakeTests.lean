@@ -2673,7 +2673,9 @@ theorem fnptr_slice_types :
 
 /-- A conversion between two pointers to functions of the slice is
 admitted (C17 6.3.2.3p8, fn-ptr F3b-i, `ptrToPtrConv`); one between a
-function pointer and `void *` is not (no C17 conversion). -/
+function pointer and `void *` is not, a refusal by type, whatever the
+value (C17 defines it for a null pointer alone, 6.3.2.3p4; of any other
+value it is no C17 conversion, 6.3.2.3p1, p8). -/
 theorem fnptr_conv :
     ptrToPtrConv (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = true ∧
       ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk .void {} none)) {} none) = false ∧
@@ -2828,6 +2830,12 @@ private def anyMsg? (src pat : String) : Option Bool :=
   "(the target type: it points to a qualified function type" == some true
 #guard anyMsg? "typedef int FT(int); struct S { const FT *p; int n; }; int h(struct S *s) { return s->n; }"
   "(that member has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type" == some true
+-- Nested in a signature, a qualified function type keeps its reason; with
+-- a variadic one, both are named (`Slice.fnQualWhy`).
+#guard anyMsg? "typedef int FT(int); int (*p)(const FT *); int h(void) { return 0; }"
+  "which holds a pointer to a function type outside the slice, where it points to a qualified function type" == some true
+#guard anyMsg? "typedef int FT(int, ...); const FT *p; int h(void) { return 0; }"
+  "it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined); and it points to a variadic function type" == some true
 -- A conversion between two function pointer types, one outside the slice,
 -- names that endpoint's reason.
 #guard anyMsg? "typedef int (*F)(int); typedef int (*U)(); void h(F f) { (void)(U)f; }"
