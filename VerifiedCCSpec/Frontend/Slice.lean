@@ -1897,9 +1897,10 @@ def Expr.selfUsesStored (x : String) (reads writes : List (List SubobjectStep)) 
     | .compoundLit .. | .stmtExpr .. => true
     | _ => false
 
-/-- The paths of the steps that store an integer constant other than 0,
-written as one (`.intConst`, with no conversion, which could make it
-0): a store the pinned GCC (`-O0`) makes even after filling the object
+/-- The paths of the steps whose value elaborates to an integer constant
+other than 0 with no conversion node (`.intConst`: a literal, and also an
+enumeration constant or a `_Generic` selecting one; a conversion could
+make it 0): a store the pinned GCC (`-O0`) makes even after filling the object
 with zeros. -/
 def nonzeroStored (steps : List InitStep) : List (List SubobjectStep) :=
   steps.filterMap fun
@@ -1964,7 +1965,7 @@ def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitS
         | .vmPtrCompoundAssign l .. | .incDec _ _ l .. | .ptrIncDec _ _ l .. | .vmPtrIncDec _ _ l .. =>
           Expr.namesLocal x l
         | _ => false) v then
-      some (v.loc, "an initialiser modifies the object it initialises, or an object it designates through an index or pointer computed from it, other than by a simple assignment, by a constant path and without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a bare nonzero integer constant (no conversion) into: an increment, a compound assignment or a computed destination is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
+      some (v.loc, "an initialiser modifies the object it initialises, or an object it designates through an index or pointer computed from it, other than by a simple assignment, by a constant path and without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a value that elaborates to a nonzero integer constant with no conversion node: an increment, a compound assignment or a computed destination is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
     else some (v.loc, "an initialiser names the object it initialises in a way the slice cannot show reads only subobjects earlier initialisers stored: a subobject read before its store has no value C17 fixes, which the semantics need not give")
   | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
 

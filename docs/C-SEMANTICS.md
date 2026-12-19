@@ -14270,8 +14270,9 @@ refusal.
   must either read only subobjects earlier steps stored, by a constant
   path, or write by one without reading it, and may not pass its address
   on; the write must be to a subobject an earlier step stored or to one a
-  later step stores a bare nonzero integer constant into (no conversion:
-  `3U` into an `int` does not count), `nonzeroStored`,
+  later step stores a value that elaborates to a nonzero integer constant
+  with no conversion node (a literal, an enumeration constant; not
+  `3U` into an `int`), `nonzeroStored`,
   since the pinned GCC at `-O0` zeroes a large object first and skips
   its explicit stores of 0, so `int a[12] = {1, (a[2] = 9, 2), 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0};` gives `a[2] == 9` there and 0 in list order,

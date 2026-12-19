@@ -150,9 +150,10 @@ inductive FlexPart (cs : Array Composite) : QualType → Prop
 range of more than one element whose value has side effects (`[0 ... 1]
 = ++i`) or reads an object (`[0 ... 1] = i`, since lean-c-frontend's
 decision 56) the frontend
-evaluates the value once into an unnamed local `__range.N` (a name with
-a `.`, which no C identifier has), in the range's first store, which the
-others read. With the evaluations in any order a later one could read
+evaluates the value at most once into an unnamed local `__range.N` (a
+name with a `.`, which no C identifier has), at its first surviving
+store, if any (none when overrides drop every store of the range), which
+the later ones read. With the evaluations in any order a later one could read
 the temporary before it is assigned, so a compound literal with such a
 store is outside the domain (`Red.litStart`, `Red.litStartAgg`), as the
 intake refuses the temporary (`slice.range`). -/
