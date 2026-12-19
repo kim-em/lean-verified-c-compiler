@@ -301,6 +301,39 @@ theorem runOn_refines (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (us : Lis
     · exact hP.pre _ (hpre' p hp)
     · exact hpre' p hp
 
+/-- Passes that meet the contract keep `Pre`. -/
+theorem foldl_pre : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g, Pre g → Pre (ps.foldl (fun g P => P.unit g) g)
+  | [], _, _, h => h
+  | P :: ps, hps, g, h =>
+    foldl_pre ps (fun Q hQ => hps Q (List.mem_cons_of_mem _ hQ)) _ ((hps P List.mem_cons_self).pre g h)
+
+/-- Passes that meet the contract add no reference (`Pass.Correct.refs`). -/
+theorem foldl_refs : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g k,
+    Refs (ps.foldl (fun g P => P.unit g) g) k → Refs g k
+  | [], _, _, _, h => h
+  | P :: ps, hps, g, k, h =>
+    (hps P List.mem_cons_self).refs g k (foldl_refs ps (fun Q hQ => hps Q (List.mem_cons_of_mem _ hQ)) _ k h)
+
+theorem runOn_pre (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g : Cfg.Unit} (h : Pre g) :
+    Pre (runOn ps o g) :=
+  foldl_pre _ (fun P hP => hps P (List.mem_filter.mp hP).1) g h
+
+theorem runOn_refs (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g : Cfg.Unit} {k : RefKey}
+    (h : Refs (runOn ps o g) k) : Refs g k :=
+  foldl_refs _ (fun P hP => hps P (List.mem_filter.mp hP).1) g k h
+
+/-- **`Opt.run_pre`**: the schedule, at the level of options `o`, keeps
+`Pre` (`run_refines`' first conjunct, for one unit). -/
+theorem run_pre (o : Opts) {g : Cfg.Unit} (h : Pre g) : Pre (Opt.run o g).1 := by
+  rw [run_eq_runOn]; exact runOn_pre schedule schedule_correct o h
+
+/-- **`Opt.run_refs`**: the schedule, at the level of options `o`, adds no
+reference: every reference of its output is one of its input's, so
+every fact of emission's that holds of each reference of the input
+(`Proof/Emit/TotalSource.lean`, `KeyGood`) holds of the output's. -/
+theorem run_refs (o : Opts) {g : Cfg.Unit} {k : RefKey} (h : Refs (Opt.run o g).1 k) : Refs g k := by
+  rw [run_eq_runOn] at h; exact runOn_refs schedule schedule_correct o h
+
 /-- **`Opt.run_refines`**: the schedule, each unit at its own level
 (`Opt.run`), refines its input. -/
 theorem run_refines (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)

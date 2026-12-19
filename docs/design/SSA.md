@@ -638,10 +638,9 @@ ones (`Compile.Linearise.noParams`, the `Nodup` SSA construction takes).
   `Proof/Iface/*` and `Proof/Emit/Total*.lean` were stated for it; since
   milestone 8's PR 1b-ii-a the first three, and the refinement chain's
   interface lemmas in `Proof/Iface/*`, are stated for the units after
-  the passes (`middles`, docs/design/OPT.md, section 2.1), while the
-  interface lemmas totality uses (`select_linearise`,
-  `unit_select_linearise`) stay over `middle`, as totality does
-  (section 2.4 there, issue #770).
+  the passes (`middles`, docs/design/OPT.md, section 2.1), as are
+  totality's (`select_middleAt`, `unit_select_middleAt`; section 2.4
+  there).
 * **Preservation** (`Proof/Ssa/Preserve.lean`): `ssa_ok` (`Cfg.Ok`),
   `ssa_shapeExtra`, `ssa_progExtra`; totality's selection-side facts
   are kept through `BlockGood` (`Proof/Emit/TotalSource.lean`), which
@@ -1940,9 +1939,9 @@ milestone 8's PR 1b-i the pipeline runs the passes of each unit's level
 between SSA construction and selection (`compileWith`). Since PR 1b-ii-a
 the proof composition follows it: selection, the bridge and emission are
 stated over the units after the passes (`middles`), and `Opt.run_refines`
-links them to `gs'` (docs/design/OPT.md, section 2.1). Totality still reads
-`middle` and is proved only for a schedule where `middleAt_eq` holds
-(docs/design/OPT.md, section 2.4, issue #770).
+links them to `gs'` (docs/design/OPT.md, section 2.1). Since PR 1b-ii-c
+totality reads the units after the passes too (docs/design/OPT.md,
+section 2.4).
 
 ### 8.1 The chain
 
