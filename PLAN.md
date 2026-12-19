@@ -793,7 +793,9 @@ Autoconf, CMake and Meson builds. It supports:
 - the flags `leanc --print-cflags` and Lake pass (`-fPIC`,
   `-fvisibility=hidden`, `-ffunction-sections`, `-fdata-sections`,
   `-ffp-contract=off`, `-fstack-clash-protection`, `-O3`, `-DNDEBUG`), so
-  that `lean-cc` can be Lake's C compiler. `-O3` means `-O2`. The whole
+  that `lean-cc` can be Lake's C compiler. `-O3` selects `-O2`'s
+  optional rules, so the same code, but each level keeps its own unit
+  record and proof identity (#424). The whole
   set is accepted today, and a Lake executable fixture compiles its C
   with it and passes `--check-image` (`docs/DRIVER.md`, *Lean's Lake*;
   `tests/run.sh`, area `lake`); milestone 14 adds the rest of the Lake
@@ -1576,7 +1578,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       rule (`PadStore`, as `ToAbi.agg` applies it: a fragment copied into
       padding is not presented, so `pre` cannot tell it from integer
       padding), in the ordinary entry and UB rules and in `ExtPreOK`
-      alike, with a test of the value `pre` receives, but without
+      alike, with a test of the value `pre` receives; an aggregate of
+      unknown layout, which has no `PadStore` derivation (a member of
+      enumerated type, where `CallReady` keeps the call outside the
+      domain), is presented with every byte masked, so `ExtPreOK` is not
+      vacuous for it, tested on one call with a precondition that admits
+      it and one that is false whatever the bytes; but without
       losing provenance: a pointer is presented as its address together
       with the base address, extent and writability, all block-level
       facts: a C17 precondition about a designated subobject (`memset`
@@ -1804,7 +1811,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       no step, and when the placement fallback applies are as main's
       `EnvViolation`, `Step.envBad`, `Step.envPlaceUB` and `EnvRespOK`
       define them (`VerifiedCCSpec/C/Step.lean`, authoritative, with
-      `Lc`'s and `Cfg`'s counterparts, each keeping its own decoder);
+      `Lc`'s and `Cfg`'s `EnvViolation`, each keeping its own decoder;
+      the placement fallback is C's only);
       #237 changes only what their contract check sees (the shared view,
       per outcome, as above). Binding failure after decoding is the
       units' UB (`callInUB`), which `CallAdmits` rules out. The fixtures
@@ -1814,7 +1822,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       with nothing pending, `.unread` beside `.extRet none []`; a `_Bool`
       result of 2 (C's violation beside the two IR returns); and the
       permitted and forbidden versions of a read that cannot place what
-      it exposes (from `ep_nested`).
+      it exposes (from `ep_nested`; in `Lc` and `Cfg`, which have no
+      placement fallback, both have no step).
       A top-level guard of this kind checks the shared address range,
       not decoded provenance: decoding resolves an address only to an
       exposed object (`Mem.Cand`), and an entry memory meeting `MInv`
