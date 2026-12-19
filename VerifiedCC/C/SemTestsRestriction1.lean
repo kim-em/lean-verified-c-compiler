@@ -67,6 +67,7 @@ def table : List (Name × Class) := [
   (``Step.atomicVolUB, reveal),
   (``Step.atomicUBSome, neither),  -- lifts `AtomicUBSome`, all `neither`
   (``Step.callUB, both),
+  (``Step.callPreUB, neither),  -- a failed precondition of the contract, at a placement sharing chose
   (``Step.switchEnterUB, alloc),
   (``Step.switchUB, neither),  -- a controlling value that is not an integer
   (``Step.condUB, neither),  -- `truth` has no result

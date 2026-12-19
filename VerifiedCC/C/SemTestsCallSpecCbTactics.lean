@@ -30,7 +30,7 @@ macro "not_allowed" : tactic => `(tactic| (
   first
     | (obtain ⟨h1, h2⟩ | ⟨⟨_, h1⟩, h2⟩ | ⟨h1, h2⟩ := ‹(cbE.asm _).allowed _ _ _ _› <;>
         first | (cases h1; done) | (cases h2; done))
-    | (obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _› <;>
+    | (obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _ _› <;>
         first | (cases h1; done) | (cases h2; done))))
 
 set_option hygiene false in
@@ -38,7 +38,7 @@ set_option hygiene false in
 `cbAsm.allowed` applies): every response `cbAsm` allows has no
 operations, which have an outcome. -/
 macro "place_ok" : tactic => `(tactic| (
-  obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _› <;>
+  obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _ _› <;>
     first | (cases h1; done) | (cases h2; cases ‹envRespOps _ = some _›; all_goals neg_hyp ⟨_, .nil⟩)))
 
 end VerifiedCC.C.SemTestsCallSpecCb
