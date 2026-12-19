@@ -1066,7 +1066,7 @@ requests.
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); deriving occurrence roles from real preprocessing, and origin-aware pruning of mixed-role inputs, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
 | `lean-verified-c-compiler` 14, slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, and the source FOLLOWUP-7 step) | nothing from another repository |
-| `lean-verified-c-compiler` 14, the image-check part (`toImage`, the frozen-AST compile API, the AST-only image check, the loaded-call fixture), split out as #293 (decision 79:b) | as `docs/design/IMAGE-CHECK.md` section 8 (#293) lists: the published freeze through the lvcc CFrontend repin (#294, merged), not kim-em/lean-c-frontend#200's outstanding deliverables |
+| `lean-verified-c-compiler` 14, the image-check part (`toImage`, the frozen-AST compile API, the AST-only image check, the loaded-call fixture), split out as #293 (decision 79:b) | as `docs/design/IMAGE-CHECK.md` section 8 (#293) lists: the published freeze through the lvcc CFrontend repin (#294, merged), not kim-em/lean-c-frontend#200's outstanding deliverables; its origin-aware replay (section 9, PR 8), which `verified_extern` milestone 8 needs for occurrence-bearing units, waits on the later repin |
 | `lean-verified-c-compiler` 14, the exits that consume the frontend's frozen-AST or pinned-elaboration API (the emitted-C and parity exits; not #293's image-check part, nor the ordinary Lake PIE exit, whose source unit records replay unpinned, nor the inih exit, which needs only the visibility and ordinary intake and lowering rows above) | `lean-c-frontend` 16, which is only in part on its `main` (#225 has the pinned environment and the freeze), so the exits that use the outstanding kim-em/lean-c-frontend#200 deliverables (the occurrence list with origins, `elaboratePinned` with its source facts, the sidecar resolver and revalidation) need a later repin to the frontend commit that completes milestone 16, not the published freeze alone; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
@@ -1302,28 +1302,39 @@ frontend, report it to `lean-c-frontend` as an issue.
       (`docs/design/IMAGE-CHECK.md`, sections 8 and 9).
       Consumers still prove the source `C.StartupOK`
       for their units (below). `lean-ffi-proofs` milestone 1 and
-      `verified_extern`'s `clang` level (its milestone 1) need only this
-      exit; the further C-level slices (memory-aware contracts, contract
-      libraries, foreign storage announcements, and a checked
-      source-only admission of retained string literals, for
-      `lean-ffi-proofs` milestone 3's ByteArray map, before literal
-      lowering) are prerequisites of
-      later `clang`-level bindings (borrowed objects and on), not of
-      this exit, and are not ordered after it either (#237 can land
+      `verified_extern`'s `clang` level (its milestone 1) need no other
+      exit of this milestone, but they also need the later repin to the
+      frontend commit that completes milestone 16 (*Prerequisites*),
+      since their gates take real occurrence-bearing artifacts, not
+      supplied lists. The further C-level slices are prerequisites of
+      later `clang`-level bindings, by phase: the borrowed-read bindings
+      (FNV-1a, UTF-8) need the memory-aware contracts, foreign storage
+      announcements and the source FOLLOWUP-7 step with its lifetime
+      update (*Prerequisites*), and the allocating phase
+      (`lean-ffi-proofs` milestone 3's ByteArray map) also needs the
+      contract libraries and a checked source-only admission of
+      retained string literals, before literal lowering. They are not
+      prerequisites of this exit, and are not ordered after it either (#237 can land
       before #241's part of the first exit), nor wait for `toImage`; `verified_extern`'s object-built `lvcc` level
       (its milestone 1b) uses the existing `lvcc-compile` interface on
       clang's preprocessed snapshot with an AST record checked by
       `--check-ast-record` (#290, #298), not this milestone's work, and
       the compile-AST API, the linked-image check and per-call transport
-      are its image-checked `lvcc` level (its milestone 8), and so is #239's `ImageGuarantee` (designed in
+      are its image-checked `lvcc` level (its milestone 8), which also
+      needs #293's origin-aware replay (`docs/design/IMAGE-CHECK.md`
+      section 9, PR 8, after the later frontend repin) for
+      occurrence-bearing units, and so is #239's `ImageGuarantee` (designed in
       #293, `docs/design/IMAGE-CHECK.md`, section 9: the trusted statement
       is its PR 2, ahead of the call-local refinement theorem, PR 3, which
       is proved against it, and `toImage`, PR 4). Memory-aware contracts and contract libraries
       are not prerequisites of the first exit: scalar specifications use
       today's contracts and already read the memory around the call
       (`Mem.envView`, as the landed `flag_observed` fixture does), and
-      the specifications that need memory-dependent response permissions
-      or #237's shared view follow when the memory-aware slice lands. The scalar
+      responses can already depend on memory through the trace (a
+      past `retOut` snapshot shows a shared flag a top-level contract
+      can test); the specifications that need a current shared view the
+      trace does not give, or #237's view, follow when the memory-aware
+      slice lands. The scalar
       admission condition (`CallAdmits`, `VerifiedCCSpec/C/CallSpec.lean`)
       asks that, at every covered target, for every outcome of the
       `callIn`'s operations and every successful decoding of its
