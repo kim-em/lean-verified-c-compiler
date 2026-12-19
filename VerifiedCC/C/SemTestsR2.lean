@@ -491,13 +491,13 @@ def putcharFrame (k : Cont) : Frame := .pending "putchar" [.mk 32 65] [] intTy (
 
 /-- A response that returns the right value but writes another byte is a
 contract violation; the response that writes `A` is accepted. -/
-theorem putchar_output_checked (k : Cont) (m : Mem) :
+theorem putchar_output_checked (k : Cont) (m : Mem) (hb : ¬ RetBreach log m) :
     (∀ s', Step L2 putcharSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 66])) s' →
       s' = .envWrong) ∧
     ∃ s', Step L2 putcharSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 65])) s' ∧
       s' ≠ .envWrong := by
   refine ⟨fun s' h => ?_, ⟨_, .extRet (by simp [putcharSpec]) (.output .nil) (.val (.int (k := .int) (n := 4)
-    (by decide) rfl rfl)) .here, fun h => by cases h⟩⟩
+    (by decide) rfl rfl)) .here hb, fun h => by cases h⟩⟩
   cases h with
   | extRet hal | extRetNoreturnUB hal => simp [putcharSpec] at hal
   | envBad => rfl
