@@ -48,8 +48,8 @@ shipped before it.
   the level.
 * **Compile-time caps** (docs/design/OPT.md section 5: all passes at
   most 20 %, each pass at most 5 % net, of the whole `-O0` invocation's
-  time; calculated as below by hand until PR 1b's calculator, OPT.md
-  section 3.3). The figures come from `codegen-baseline.sh` runs of the base
+  time; calculated as below by `scripts/compile_caps.py`, since PR
+  1b-ii-b, OPT.md section 3.3). The figures come from `codegen-baseline.sh` runs of the base
   and PR builds at the levels concerned, and of the PR build at
   `--level O0` (`P_0`, the invocation with no optional pass or selection
   rule; the baseline stages still run). A *pipeline* is
@@ -78,6 +78,26 @@ shipped before it.
   figure exceeds it; otherwise it is *inconclusive*.
   `compileUnit` is reported beside `wall_ns` by the same rule, and does
   not decide.
+  The calculator takes the tables and their runs' exit statuses:
+  `--p0 FILE STATUS` exactly once, with `--p0-levels LEVELS` for the
+  other levels whose PR pipeline is `-O0`'s; `--pr LEVELS FILE STATUS`
+  once for each distinct pipeline of the PR build other than `-O0`'s,
+  the all-passes cap checked once for each, every level from `O1` to `Og`
+  in exactly one `--pr` or in `--p0-levels`; and
+  `--base LEVELS FILE STATUS` for the levels the pass joins, `O0`
+  included (a baseline change), the per-pass cap checked at each of them
+  against the PR run standing for its level (`P_0` at `O0` and at
+  `--p0-levels`). `LEVELS` is one level or a
+  comma-separated list of levels one run stands for: which levels share
+  a pipeline is the caller's to say. It checks that each table's `TOTAL`
+  row names one of its levels and agrees with its rows, and that no
+table with a `failed` row is given exit status 0, and exits 0 if
+  every cap holds, 1 if one fails, 3 if none fails and one is
+  inconclusive, and 2 on an input error.
+* **`Mx` passes**: the contract of an `Mx` pass (OPT.md section 2.5,
+  `Opt.MxBSim` on `Mx.lts` at the same layout and initial flat memory) is
+  deferred to the first `Mx` pass's PR; PR 1b-ii-b provides
+  `Opt.MxBSim` itself, generic over transition systems.
 * **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance
   under the protocol, as each workload enters the intake. None does yet.
 
