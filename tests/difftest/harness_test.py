@@ -394,15 +394,22 @@ def run(d):
         ref_reads.append(obj)
         return real_defs(obj) if len(ref_reads) == 1 else (None, "readelf failed (status 1): STAND-IN")
 
-    refuse = script(d, "cut-refuses", f"echo 'x.c: error: no [slice.x]' >&2; exit {harness.REFUSAL_EXIT}\n")
+    refuse = script(d, "cut-refuses", f"echo 'x.c:1:1: error: no [slice.x]' >&2; exit {harness.REFUSAL_EXIT}\n")
     crash = script(d, "cut-crashes", "exit 134\n")
-    cfg_refuse = difftest.Config([refuse], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
-    cfg_crash = difftest.Config([crash], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
+    # A crash reported with exit 1 (as gcc reports an internal compiler
+    # error), and a compiler that cannot be started.
+    ice1 = script(d, "cut-ice-exit1", "echo 'x.c:1:1: internal compiler error: Segmentation fault' >&2; exit 1\n")
+
+    def cfg_of(cut):
+        return difftest.Config([cut], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
+    cfg_refuse, cfg_crash = cfg_of(refuse), cfg_of(crash)
     try:
         difftest.global_defs = noref
         c = difftest.classify(p, cfgc, os.path.join(d, "w-lib-noref"))
         c_refuse = difftest.classify(p, cfg_refuse, os.path.join(d, "w-lib-noref-refuse"))
         c_crash = difftest.classify(p, cfg_crash, os.path.join(d, "w-lib-noref-crash"))
+        c_ice1 = difftest.classify(p, cfg_of(ice1), os.path.join(d, "w-lib-noref-ice1"))
+        c_nolaunch = difftest.classify(p, cfg_of(os.path.join(d, "no-such-cc")), os.path.join(d, "w-lib-noref-nl"))
         difftest.global_defs = flaky
         c_once = difftest.classify(p, cfgc, os.path.join(d, "w-lib-once"))
     finally:
@@ -417,12 +424,45 @@ def run(d):
         # An x86-64 relocatable object's first 20 bytes, and no more.
         f.write(b"\x7fELF\x02\x01\x01" + bytes(9) + (1).to_bytes(2, "little") + (62).to_bytes(2, "little"))
     jw = difftest.object_problem(junk, {})
+    # The real readelf on a real object whose symbol table extends past the
+    # end of the file: GNU readelf exits 0, but reports the error, which
+    # is a failure, for the output and for the reference; the intact
+    # object (and an empty set of definitions) is the control.
+    good_c, good_o, cut_sym = (os.path.join(d, n) for n in ("symtab.c", "symtab.o", "symtab-cut.o"))
+    with open(good_c, "w") as f:
+        f.write("int f(void) { return 1; }\nint g = 3;\n")
+    st_gcc = harness.run(["gcc", "-c", good_c, "-o", good_o], timeout=120)[0]
+    with open(good_o, "rb") as f:
+        elf = bytearray(f.read())
+    shoff = int.from_bytes(elf[0x28:0x30], "little")
+    shentsize, shnum = int.from_bytes(elf[0x3a:0x3c], "little"), int.from_bytes(elf[0x3c:0x3e], "little")
+    for i in range(shnum):
+        o = shoff + i * shentsize
+        if int.from_bytes(elf[o + 4:o + 8], "little") == 2:  # SHT_SYMTAB
+            elf[o + 0x18:o + 0x20] = (len(elf) + 0x10000).to_bytes(8, "little")
+    with open(cut_sym, "wb") as f:
+        f.write(elf)
+    good_defs, good_why = difftest.global_defs(good_o)
+    bad_defs, bad_why = difftest.global_defs(cut_sym)
+    empty_o = os.path.join(d, "empty.o")
+    with open(os.path.join(d, "empty.c"), "w") as f:
+        f.write("static int h(void) { return 0; }\n")
+    harness.run(["gcc", "-c", os.path.join(d, "empty.c"), "-o", empty_o], timeout=120)
+    t("global_defs: readelf's error on a symbol table past the end of the file is a failure, though it exits 0",
+      st_gcc == 0 and good_why is None and set(good_defs) == {"f", "g"}
+      and bad_defs is None and "extends past end of file" in bad_why
+      and difftest.object_problem(cut_sym, {}) is not None
+      and difftest.global_defs(empty_o) == ({}, None) and difftest.object_problem(empty_o, {}) is None)
     t("object_problem: an output readelf cannot read is reported with readelf's status and diagnostic",
       jw is not None and jw.startswith("cannot read the output's symbols: readelf failed (status ")
       and "readelf:" in jw and "nm" not in jw)
     t("corpus: with an unreadable reference object, a refusal is invalid and a crash of the compiler under test fails",
       c_refuse["class"] == "invalid" and "reference's object" in c_refuse.get("why", "")
       and c_crash["class"] == "cut-compile-fail" and "status 134" in c_crash.get("why", ""))
+    t("corpus: with an unreadable reference object, a crash reported with exit 1, and a compiler that cannot be "
+      "started, fail the compiler under test",
+      c_ice1["class"] == "cut-compile-fail" and "status 1" in c_ice1.get("why", "")
+      and c_nolaunch["class"] == "cut-compile-fail")
     t("corpus: the reference object's symbols are read once",
       c_once["class"] == "compile-only" and len(ref_reads) == 1)
 

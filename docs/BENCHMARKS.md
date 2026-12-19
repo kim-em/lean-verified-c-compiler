@@ -355,9 +355,10 @@ little-endian ELF section and program headers):
   clang links GCC 14's, while `lean-cc` links with the host's GCC 11
   toolchain) and the dynamic-linking tables, which are much the same but
   not identical (when inlining a copy removes a build's last call to
-  glibc's `memcpy`, it can also remove a dynamic symbol and a relocation),
-  so ratios on small programs are diluted; the object metrics below are
-  not.
+  glibc's `memcpy`, it can also remove a dynamic symbol and a relocation).
+  The bytes the builds share dilute ratios on small programs, and those
+  that differ (start files, dynamic-linking tables) move them either way;
+  the object metrics below include neither.
 - **`.text`** (`size.exe.text`, `size.obj.text`): the sum of the sizes of
   allocated, executable sections (`SHF_ALLOC` and `SHF_EXECINSTR`; in
   `readelf -SW`, flags `AX`), in the executable and summed over the

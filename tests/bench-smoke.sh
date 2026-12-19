@@ -209,9 +209,15 @@ bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only af
 
 # Tool records are named: --kind=tool with none named is refused, not a
 # fetch of every tool record.
-if bench/fetch.sh --verify-only --kind=tool > "$t/v.log" 2>&1; then fail "fetch.sh --kind=tool with no records must be refused"
-elif grep -q "needs the tool records named" "$t/v.log"; then pass "fetch.sh --kind=tool with no records named is refused"
-else fail "fetch.sh --kind=tool alone: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+# (Both with --verify-only and for a fetch, whose refusal comes before
+# anything is read, made or downloaded: the cache is left as it was.)
+ls -A "$t/cache" > "$t/cache.before"
+for vo in --verify-only ""; do
+  if bench/fetch.sh $vo --kind=tool > "$t/v.log" 2>&1; then fail "fetch.sh $vo --kind=tool with no records must be refused"
+  elif grep -q "needs the tool records named" "$t/v.log" && ls -A "$t/cache" | cmp -s - "$t/cache.before"; then
+    pass "fetch.sh ${vo:+$vo }--kind=tool with no records named is refused"
+  else fail "fetch.sh $vo --kind=tool alone: wrong diagnostic or the cache changed: $(tail -1 "$t/v.log")"; fi
+done
 # A missing unpacked tree: --verify-only refuses it, saying so, and leaves
 # no scratch (its scratch is in $TMPDIR, never in the cache); a fetch
 # extracts it again.
@@ -233,6 +239,18 @@ if [ -w "$t/cache" ]; then pass "fetch.sh --verify-only on a read-only cache (sk
 elif TMPDIR="$t/vtmp" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then pass "fetch.sh --verify-only passes on a read-only cache"
 else fail "fetch.sh --verify-only on a read-only cache: $(tail -1 "$t/v.log")"; fi
 chmod u+w "$t/cache" "$t/cache/demo"
+# A TMPDIR inside the cache, directly or through a symlink, is refused
+# before anything is written there.
+ln -sfn "$t/cache" "$t/cachelink"
+for tdir in "$t/cache/scratch" "$t/cachelink/scratch"; do
+  mkdir -p "$tdir"; ls -A "$t/cache" > "$t/cache.before"; ls -A "$tdir" > "$t/tdir.before"
+  if TMPDIR="$tdir" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only with TMPDIR=$tdir must be refused"
+  elif grep -q "is inside the cache" "$t/v.log" && ls -A "$t/cache" | cmp -s - "$t/cache.before" \
+       && ls -A "$tdir" | cmp -s - "$t/tdir.before"; then
+    pass "fetch.sh --verify-only refuses a TMPDIR inside the cache (${tdir#"$t/"}), writing nothing"
+  else fail "fetch.sh --verify-only, TMPDIR=$tdir: $(tail -1 "$t/v.log")"; fi
+done
+rm -rf "$t/cache/scratch"; rm -f "$t/cachelink"
 if BENCH_CACHE="$t/nocache" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/nocache" ]; then
   fail "fetch.sh --verify-only must refuse a missing cache without making it"
 elif grep -q "no cache at" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing cache, and does not make it"
@@ -243,20 +261,35 @@ if bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/cache/demo" ]
 elif grep -q "demo: not in the cache" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing record, and does not make its directory"
 else fail "fetch.sh --verify-only, missing record: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
 mv "$t/demo.away" "$t/cache/demo"
-# A fetch that may write waits for the record's lock: while another holds
-# it, the fetch neither finishes nor touches the record's files; once the
-# lock is released, the same fetch goes on, succeeds and repairs them.
+# A fetch that may write waits for the record's lock: once it is seen
+# waiting (its flock in /proc/locks, blocked behind the holder's), it has
+# not touched the record's files; once the lock is released, the same
+# fetch goes on, succeeds and repairs them. --verify-only takes no lock:
+# while the same exclusive lock is held, it completes.
 printf 'x\n' >> "$u/a.c"
 python3 -I -c '
-import fcntl, os, subprocess, sys, time
+import fcntl, os, signal, subprocess, sys, time
 lock, a_c, log = sys.argv[1:4]
-fd = os.open(lock, os.O_RDONLY | os.O_CREAT, 0o644)
+fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
-p = subprocess.Popen(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT)
+ino = os.fstat(fd).st_ino
+v = subprocess.run(["bench/fetch.sh", "--verify-only", "demo"], capture_output=True, text=True, timeout=120)
+if v.returncode == 0 or "differs from its verified archives" not in v.stderr:
+    sys.exit(f"--verify-only did not complete its check while the lock was held: {v.stderr[-200:]}")
+p = subprocess.Popen(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT,
+                     start_new_session=True)
 try:
-    time.sleep(3)
-    if p.poll() is not None:
-        sys.exit(f"the fetch ended (exit {p.returncode}) while the lock was held")
+    def waiting():
+        # A blocked request is listed with "->" before its type.
+        with open("/proc/locks") as f:
+            return any("->" in l and "FLOCK" in l and l.split()[-3].endswith(f":{ino}") for l in f)
+    deadline = time.monotonic() + 60
+    while not waiting():
+        if p.poll() is not None:
+            sys.exit(f"the fetch ended (exit {p.returncode}) while the lock was held")
+        if time.monotonic() > deadline:
+            sys.exit("the fetch was not seen waiting for the lock within 60 s")
+        time.sleep(0.05)
     with open(a_c) as f:
         if f.read().splitlines()[-1:] != ["x"]:
             sys.exit("the fetch changed the record while the lock was held")
@@ -268,9 +301,9 @@ try:
             sys.exit("the fetch did not repair the record after the lock was released")
 finally:
     if p.poll() is None:
-        p.kill(); p.wait()
+        os.killpg(p.pid, signal.SIGKILL); p.wait()
 ' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" 2> "$t/lock.err" \
-  && pass "fetch.sh waits for a record's lock, then the same fetch repairs the record" \
+  && pass "fetch.sh waits for a record's lock, then the same fetch repairs the record; --verify-only takes no lock" \
   || fail "fetch.sh and the record's lock: $(tail -1 "$t/lock.err")"
 
 # --- run.sh as documented. Before building, it verifies exactly the
@@ -1302,13 +1335,16 @@ PY
     pass "codegen-baseline: the corpus (exclusions pruned, both generator variants), the median of two readings, totals above 2^31"
   else fail "codegen-baseline with an accepting stub (rc=$rc): $(cut -f1,2,4 "$cb/ok.tsv" | tr '\n' ' ')"; fi
   # A reading above 2^53, 2^53 + 1, which a double rounds to 2^53: the
-  # median of one reading and the total of four are exact.
+  # median of one reading, the median of two (their mean), and the total
+  # of four are exact.
   stub big "cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 9007199254740993}]}' > \"\$r\""
-  rc=0; cbrun big --seeds 1 --reps 1 --out "$cb/big.tsv" 2> "$cb/big.err" || rc=$?
-  if [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/big.tsv" | cut -f4 | sort -u)" = 9007199254740993 ] \
-     && [ "$(tail -n 1 "$cb/big.tsv" | cut -f1,4)" = "$(printf 'TOTAL(4 ok)\t36028797018963972')" ]; then
-    pass "codegen-baseline: the median and the totals are exact above 2^53"
-  else fail "codegen-baseline with readings above 2^53 (rc=$rc): $(cut -f1,2,4 "$cb/big.tsv" | tr '\n' ' ')"; fi
+  for reps in 1 2; do
+    rc=0; cbrun big --seeds 1 --reps $reps --out "$cb/big.tsv" 2> "$cb/big.err" || rc=$?
+    if [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/big.tsv" | cut -f4 | sort -u)" = 9007199254740993 ] \
+       && [ "$(tail -n 1 "$cb/big.tsv" | cut -f1,4)" = "$(printf 'TOTAL(4 ok)\t36028797018963972')" ]; then
+      pass "codegen-baseline: the median of $reps reading(s) and the totals are exact above 2^53"
+    else fail "codegen-baseline with readings above 2^53, $reps repetition(s) (rc=$rc): $(cut -f1,2,4 "$cb/big.tsv" | tr '\n' ' ')"; fi
+  done
   printf 'previous line\n' > "$cb/append.tsv"
   rc=0; cbrun ok --seeds 0 --reps 1 >> "$cb/append.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \

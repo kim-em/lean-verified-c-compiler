@@ -185,9 +185,12 @@ def global_defs(obj):
     (kind, binding, size), from readelf's symbol table. kind is FUNC,
     OBJECT, ... ; the size is kept for data objects only (a function's
     byte size, and any symbol's section, are the compiler's choice). Or
-    (None, why) if readelf fails, why with its status and diagnostic."""
-    st, out, err = harness.run(["readelf", "-s", "-W", obj], timeout=60)
-    if st != 0:
+    (None, why) if readelf fails, why with its status and diagnostic: a
+    nonzero status, or an error it reports while still exiting 0 (GNU
+    readelf does, for a symbol table that extends past the end of the
+    file), read in the C locale."""
+    st, out, err = harness.run(["readelf", "-s", "-W", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
+    if st != 0 or re.search(rb"(?m)^readelf: Error: ", err):
         return None, f"readelf failed (status {st}): " + harness.decode(err, 600)
     defs = {}
     for ln in out.decode(errors="replace").splitlines():
@@ -199,6 +202,18 @@ def global_defs(obj):
         size = int(f[2], 0) if kind == "OBJECT" else None
         defs[f[7]] = (kind, f[4], size)
     return defs, None
+
+
+def cut_refused(cc, src):
+    """Did the compiler under test refuse SRC on purpose (its compile
+    record CC: exit 1 with a `file:line:col: error:` rejection or one of
+    lean-cc's subset refusals, and no driver failure or internal compiler
+    error), rather than fail? Anything else (a crash, a timeout, a launch
+    failure, a crash reported with exit 1) is a failure."""
+    st, err = cc["status"], cc["stderr"]
+    return (st == harness.REFUSAL_EXIT and not harness.driver_failed(err, src)
+            and "internal compiler error" not in err and "PANIC at " not in err
+            and (harness.is_rejection(st, err) or harness.is_driver_refusal(st, err, src)))
 
 
 def object_problem(obj, want):
@@ -374,7 +389,7 @@ def classify(src, cfg, work, want=None, oracle=None):
         want_defs, ref_why = global_defs(ref_o)
         cc = res.get("cut_compile")
         if want_defs is None:
-            if cc and cc["status"] != harness.REFUSAL_EXIT:
+            if cc and not cut_refused(cc, src):
                 return {"class": "cut-compile-fail", "why": f"compiler under test: status {cc['status']}", **res}
             return {"class": "invalid", "why": "cannot read the reference's object's symbols, so the external "
                     "definitions cannot be compared: " + ref_why, **res}

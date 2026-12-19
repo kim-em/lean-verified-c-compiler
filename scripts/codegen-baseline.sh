@@ -300,13 +300,14 @@ n = len(v)
 print(v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) // 2)
 PY
 median() { python3 -I "$work/median.py"; }
-# total.py ROWS LEVEL: the TOTAL row, the sums of the `ok` rows' columns.
+# total.py ROWS LEVEL: the TOTAL row, the sums of the `ok` rows' columns
+# (read as bytes: a file name need not be UTF-8).
 cat > "$work/total.py" <<'PY'
 import sys
 n, t = 0, [0, 0, 0]
-for l in open(sys.argv[1], encoding="utf-8", newline="").read().split("\n"):
-    f = l.split("\t")
-    if len(f) == 5 and f[1] == "ok":
+for l in open(sys.argv[1], "rb").read().split(b"\n"):
+    f = l.split(b"\t")
+    if len(f) == 5 and f[1] == b"ok":
         n += 1
         t = [a + int(b) for a, b in zip(t, f[2:])]
 print("TOTAL(%d ok)\t%s\t%d\t%d\t%d" % (n, sys.argv[2], *t))

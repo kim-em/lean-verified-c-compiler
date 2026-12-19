@@ -146,7 +146,9 @@ jobs:
       # re-extracted from them. The paths are the cache's entries, not the
       # directory itself: the cache action hands the matched paths to tar,
       # which archives a directory whole, so an exclusion only removes an
-      # entry the pattern matched (the records are its only entries kept).
+      # entry the pattern matched. Every entry of .cache/bench is kept but
+      # build, results, .tmp.* (interrupted extractions) and .lock.* (the
+      # records' locks).
       - name: Restore benchmark downloads
         uses: actions/cache@v4
         with:

@@ -70,6 +70,8 @@
 # Concurrency: a fetch that may write (no --verify-only) holds the lock
 # file $BENCH_CACHE/.lock.<record> (flock) while it processes that record,
 # so fetches sharing a cache do not replace one record's files at once.
+# The cache must be on a local file system (the lock is taken through a
+# read-only descriptor, which NFS's emulation of flock refuses).
 
 set -euo pipefail
 
@@ -333,6 +335,12 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
 # --verify-only writes nothing in the cache, so it must already exist.
 if ((verify_only)); then
   [[ -d "$cache" ]] || die "no cache at $cache (run without --verify-only to fetch into it)"
+  # Its scratch must be outside the cache, as each resolves (symlinks
+  # followed), so that nothing is written in it.
+  cache_real=$(realpath -e -- "$cache") && scratch_real=$(realpath -m -- "${TMPDIR:-/tmp}") \
+    || die "cannot resolve the cache $cache or TMPDIR ${TMPDIR:-/tmp}"
+  [[ "$scratch_real/" != "$cache_real/"* ]] \
+    || die "TMPDIR (${TMPDIR:-/tmp}) is inside the cache $cache, which --verify-only does not write (set TMPDIR elsewhere)"
 else
   mkdir -p -- "$cache"
 fi
@@ -377,6 +385,10 @@ for r in "${records[@]}"; do
   if ((verify_only)); then
     awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" | process_record "$r"
   else
+    # (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file
+    # system's flock takes an exclusive lock through any descriptor, but
+    # on NFS, whose flock is a byte-range lock, it would need a writable
+    # one. The cache is on a local file system.)
     mkdir -p -- "$cache" && : >> "$cache/.lock.$r" || die "cannot make the lock file $cache/.lock.$r"
     awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" \
       | { flock 3 && process_record "$r"; } 3< "$cache/.lock.$r"

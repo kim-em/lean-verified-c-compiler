@@ -110,12 +110,13 @@ def load_unblockers(path):
             raise DataError(f"{path}: {uid}: order must be an integer")
         if "no_demo" in u and not (isinstance(u["no_demo"], str) and u["no_demo"].strip()):
             raise DataError(f"{path}: {uid}: no_demo must be a reason")
-        if u.get("plan") and not re.match(r"^[a-z0-9-]+$", u["plan"]):
+        # (An empty plan is none.)
+        if "plan" in u and not (isinstance(u["plan"], str) and re.fullmatch(r"[a-z0-9-]*", u["plan"])):
             raise DataError(f"{path}: {uid}: plan must be a heading slug")
         ubs[uid] = u
     rules = []
     for r in t.get("rule", []):
-        if r.get("unblocker") not in ubs:
+        if not isinstance(r.get("unblocker"), str) or r["unblocker"] not in ubs:
             raise DataError(f"{path}: rule for {r.get('code')!r}: unknown unblocker {r.get('unblocker')!r}")
         if "also" in r and r["also"] is not True:
             raise DataError(f"{path}: rule for {r.get('code')!r}: also must be true")
@@ -127,10 +128,19 @@ def load_unblockers(path):
             raise DataError(f"{path}: rule for {code!r}: code must be a code or a nonempty list of them")
         if r.get("also") and any(c == "*" or c.endswith(".*") for c in codes):
             raise DataError(f"{path}: rule for {code!r}: an also rule names its codes exactly")
-        try:
-            pats = {k: re.compile(r[k]) if r.get(k) else None for k in ("match", "quoted", "type")}
-        except (re.error, TypeError) as e:
-            raise DataError(f"{path}: rule for {code!r}: bad pattern: {e}") from None
+        # A pattern given is a string, compiled even when empty (an empty
+        # `quoted` or `type` still requires a quoted part or a type).
+        pats = {}
+        for k in ("match", "quoted", "type"):
+            if k not in r:
+                pats[k] = None
+                continue
+            if not isinstance(r[k], str):
+                raise DataError(f"{path}: rule for {code!r}: {k} must be a regular expression (a string)")
+            try:
+                pats[k] = re.compile(r[k])
+            except (re.error, OverflowError, RecursionError) as e:
+                raise DataError(f"{path}: rule for {code!r}: bad {k} pattern: {e}") from None
         rules.append(dict(code=code, **pats,
                           unblocker=r["unblocker"], also=r.get("also") is True,
                           alone=r.get("alone") is True))

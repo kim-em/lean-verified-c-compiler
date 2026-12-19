@@ -96,7 +96,9 @@ message fails rather than skips.)
 The authority on whether a program is in the first slice is the slice
 check itself: `lean-cc -fsyntax-only FILE.c`, which runs lean-c-frontend
 and the driver's checks of the source domain and nothing else: the
-frontend's own checker (`WellTyped`), the driver's refusals (below), and
+frontend's own checker (`WellTyped`), the driver's source checks (its
+refusals; the harness recognises only some of their messages, listed
+below), and
 `Compile.sourceCheck`, the predicates compilation itself decides: the
 first slice (`VerifiedCCSpec/Frontend/Slice.lean`), its bounds
 (`Bounds.check`, so a well-formed C17 definition can still be outside it,
@@ -596,9 +598,11 @@ through the same steps as a generated program, with these differences:
   (function, data object, ...) and bindings, and the same sizes for data
   objects (from `readelf -s`; section placement and function sizes may
   differ), else `cut-compile-fail`. If readelf cannot read the
-  reference's object, the file is `invalid` (with readelf's diagnostic),
-  the reference's failure and never a pass, unless the compiler under
-  test crashed, timed out or could not be started, which is
+  reference's object (a nonzero status, or an error it reports while
+  exiting 0), the file is `invalid` (with readelf's diagnostic), the
+  reference's failure and never a pass, unless the compiler under test
+  failed rather than refused the file (a crash, one reported with exit 1
+  among them, a timeout or a launch failure), which is
   `cut-compile-fail` regardless.
   A file that defines `main` but does not link is `invalid`;
 - with an interpreter connected, an inconclusive verdict leaves the
@@ -692,8 +696,10 @@ hold:
 - it shows the case's failure class;
 - it is still in the first slice, under the case's slice check (the real
   one whenever the run had it), checked independently of the compiler
-  under test: so the reduction of a `cut-compile-fail` cannot drift to a
-  program the compiler rightly rejects for being outside the slice (a
+  under test: so, under the real check, the reduction of a
+  `cut-compile-fail` cannot drift to a program the compiler rightly
+  rejects for being outside the slice (under the lexical one it can, see
+  below; a
   `+voidptr` case is reduced only under the real check: the lexical one
   cannot tell an identity pointer cast from a permitted pointer
   conversion, as it does not know the operand's type (for the
@@ -710,9 +716,10 @@ slice. Under the lexical fallback (no real checker in the run), it can:
 `check_slice.py` approximates the slice by its tokens, and does not know
 the intake's bounds, so a candidate with more parameters than
 `Bounds.check` allows (`[bounds.params]`) passes it, and its
-`cut-compile-fail` may be that rightful refusal. Reduce a
-`cut-compile-fail` under the real check, or confirm the reduced file
-with it. The other checks are
+`cut-compile-fail` may be that rightful refusal. A case keeps the check
+its run had (`reduce` does not take `--slice`): to reduce under the real
+check, reproduce the case with `run --slice on`; otherwise check the
+reduced file with `lean-cc -fsyntax-only` before taking it as a defect. The other checks are
 evidence against undefined behaviour, not a proof of its absence: a
 candidate can still have UB that neither the `-Werror` set nor the
 sanitizers catch, two unsequenced modifications of one scalar for
@@ -1246,9 +1253,9 @@ compiled once with `lean-cc -c`, zlib's with the flags of the tracker's
 
 | Project | Where lean-cc stops | Waiting for |
 |---|---|---|
-| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, in the same test program, automatic `va_list` objects with `va_copy` and `va_arg` (of a `double` too) and a flexible `double` array member |
-| zlib | standalone compile probes (each library source compiled once, not the CMake build): 3 of the 15 compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions with eight parameters and calls with eight arguments, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition |
-| inih | the build: `ini.c` outside the slice, with 24 diagnostics: function-pointer parameters, indirect calls and casts (23) and an uninitialised automatic structure (1) (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | function pointers (fn-ptr F3a and F3b) and aggregates PR A |
+| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, the same test program has other blockers, among them (not a complete list): automatic `va_list` objects with `va_copy` and `va_arg` (of a `double` too), variadic definitions, function-pointer parameters and an indirect call, `float` and `double` operations and initialisers, `_Bool` compound assignments, an uninitialised automatic array of structures and a flexible `double` array member |
+| zlib | standalone compile probes (each library source compiled once, not the CMake build): 3 of the 15 compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | among others (not a complete list): structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions with eight parameters and calls with eight arguments, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition; and, in single files, multidimensional arrays and a type-punned access (`crc32.c`, `[slice.pun]`), backward `goto`s (`inffast.c`, `[slice.goto-back]`), calls whose order is unspecified (`inflate.c`, `[slice.call-order]`) and unsequenced union accesses (`trees.c`, `[slice.union-unseq]`) |
+| inih | a standalone compile probe (`ini.c` compiled once with `lean-cc -c`, not the Meson build): `ini.c` outside the slice, with 24 diagnostics: function-pointer parameters, indirect calls and casts (23) and an uninitialised automatic structure (1) (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | function pointers (fn-ptr F3a and F3b) and aggregates PR A |
 
 The lean-cc builds run with a `PATH` whose first directory holds only
 copies of `tests/build-systems/lean-cc-wrap.sh`, as `cc`, `gcc`, `c99` and

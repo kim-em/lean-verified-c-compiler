@@ -41,20 +41,23 @@ def gh_state(repo, n):
         st = json.loads(r.stdout).get("state")
     except (ValueError, AttributeError):
         return None
-    return st if isinstance(st, str) else None
+    # Any other answer is no state read.
+    return st if st in ("OPEN", "MERGED", "CLOSED") else None
 
 
 def stale(ubs, state_of):
-    """[(unblocker id, PR number, state or None)] for every listed PR that is
-    not OPEN, in the file's order; each PR's state is read once."""
-    seen, out = {}, []
+    """(unblocker id, PR number, state or None), yielded as each is found,
+    for every `prs` entry whose PR is not OPEN, in the file's order; each
+    PR's state is read once. A state other than MERGED or CLOSED is None
+    (not read)."""
+    seen = {}
     for uid, u in ubs.items():
         for n in u.get("prs", []):
             if n not in seen:
-                seen[n] = state_of(n)
+                st = state_of(n)
+                seen[n] = st if st in ("OPEN", "MERGED", "CLOSED") else None
             if seen[n] != "OPEN":
-                out.append((uid, n, seen[n]))
-    return out
+                yield uid, n, seen[n]
 
 
 def main(argv=None, state_of=None):
@@ -68,11 +71,14 @@ def main(argv=None, state_of=None):
     except (OSError, generate.DataError, ValueError) as e:
         print(f"stale_prs: {e}", file=sys.stderr)
         return 2
-    bad = stale(ubs, state_of or (lambda n: gh_state(a.repo, n)))
-    for uid, n, st in bad:
+    # Each warning as soon as it is known (flushed): a run cut short still
+    # shows those found.
+    bad = []
+    for uid, n, st in stale(ubs, state_of or (lambda n: gh_state(a.repo, n))):
+        bad.append((uid, n, st))
         what = f"is {st.lower()}" if st else "could not be read (gh pr view failed)"
         print(f"::warning::{os.path.relpath(a.unblockers)}: unblocker {uid} lists PR #{n}, which {what}; "
-              "`prs` lists open PRs only")
+              "`prs` lists open PRs only", flush=True)
     total = sum(len(u.get("prs", [])) for u in ubs.values())
     unread = sum(1 for _, _, st in bad if st is None)
     print(f"stale_prs: of {total} `prs` entries, {len(bad) - unread} name a PR that is not open "

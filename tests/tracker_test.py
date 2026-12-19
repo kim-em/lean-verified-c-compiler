@@ -6230,14 +6230,43 @@ check("tracker.yml: only the generated site and results.json are published (no p
 # entry whose PR is not open (merged, closed, or unreadable) flagged, in
 # the file's order.
 import stale_prs  # noqa: E402
-sp_ubs_ = {"a": {"prs": [1, 2]}, "b": {"prs": [2, 3, 4]}, "c": {}}
+sp_ubs_ = {"a": {"prs": [1, 2]}, "b": {"prs": [2, 3, 4, 5, 6]}, "c": {}}
 sp_calls_ = []
-sp_states_ = {1: "OPEN", 2: "MERGED", 3: None, 4: "CLOSED"}
-sp_got_ = stale_prs.stale(sp_ubs_, lambda n: sp_calls_.append(n) or sp_states_[n])
-check("stale_prs: merged, closed and unreadable PRs in `prs` are flagged, per entry, each PR read once",
-      sp_got_ == [("a", 2, "MERGED"), ("b", 2, "MERGED"), ("b", 3, None), ("b", 4, "CLOSED")]
-      and sorted(sp_calls_) == [1, 2, 3, 4]
-      and stale_prs.stale(sp_ubs_, lambda n: "OPEN") == [])
+sp_states_ = {1: "OPEN", 2: "MERGED", 3: None, 4: "CLOSED", 5: "", 6: "UNKNOWN"}
+sp_got_ = list(stale_prs.stale(sp_ubs_, lambda n: sp_calls_.append(n) or sp_states_[n]))
+check("stale_prs: merged, closed and unreadable PRs in `prs` are flagged, per entry, each PR read once; "
+      "any other state is unread",
+      sp_got_ == [("a", 2, "MERGED"), ("b", 2, "MERGED"), ("b", 3, None), ("b", 4, "CLOSED"), ("b", 5, None),
+                  ("b", 6, None)]
+      and sorted(sp_calls_) == [1, 2, 3, 4, 5, 6]
+      and list(stale_prs.stale(sp_ubs_, lambda n: "OPEN")) == [])
+# gh_state itself, with subprocess.run stubbed: the gh command it runs,
+# and how it reads gh's status and answer.
+sp_runs_ = []
+
+
+def sp_fake_run_(rc, out):
+    def run_(argv, **kw):
+        sp_runs_.append(argv)
+        return types.SimpleNamespace(returncode=rc, stdout=out, stderr="")
+    return run_
+
+
+def sp_gh_(rc, out):
+    real_ = stale_prs.subprocess.run
+    stale_prs.subprocess.run = sp_fake_run_(rc, out)
+    try:
+        return stale_prs.gh_state("own/repo", 42)
+    finally:
+        stale_prs.subprocess.run = real_
+
+
+sp_gh_res_ = [sp_gh_(0, '{"state": "MERGED"}'), sp_gh_(0, '{"state": "OPEN"}'), sp_gh_(1, '{"state": "OPEN"}'),
+              sp_gh_(0, "not json"), sp_gh_(0, '{"state": "DRAFT"}'), sp_gh_(0, '["OPEN"]')]
+check("stale_prs.gh_state: `gh pr view N -R REPO --json state`; a failed gh, a malformed answer or an unknown state "
+      "is None",
+      sp_runs_ and all(r_ == ["gh", "pr", "view", "42", "-R", "own/repo", "--json", "state"] for r_ in sp_runs_)
+      and sp_gh_res_ == ["MERGED", "OPEN", None, None, None, None])
 
 
 def sp_main_(toml, states):
@@ -6272,12 +6301,38 @@ check("stale_prs: the CLI reads the file it is given, queries each PR once, warn
 check("stale_prs: every PR open exits 0, with no warning",
       sp_main_(SP_TOML_, {5: "OPEN", 6: "OPEN", 7: "OPEN"})[:2]
       == (0, ["stale_prs: of 4 `prs` entries, 0 name a PR that is not open and 0 one whose state could not be read"]))
-SP_BAD_ = {"prs a number": SP_TOML_.replace("prs = [5, 6]", "prs = 7"),
-           "prs a string": SP_TOML_.replace("prs = [5, 6]", 'prs = ""'),
-           "a bad rule pattern": SP_TOML_ + '\n[[rule]]\ncode = "x.y"\nmatch = "("\nunblocker = "x"\n'}
+SP_BAD_ = {}
+for k_ in ("prs", "issues", "frontend_issues"):
+    for what_, v_ in (("a number", "7"), ("a string", '""'), ("a boolean in it", "[5, true]"), ("zero in it", "[0]")):
+        SP_BAD_[f"{k_} {what_}"] = SP_TOML_.replace("prs = [5, 6]", f"{k_} = {v_}")
+SP_RULE_ = '\n[[rule]]\ncode = "x.y"\nunblocker = "x"\n'
+for k_ in ("match", "quoted", "type"):
+    for what_, v_ in (("unbalanced", '"("'), ("an overflowing repetition", '"a{999999999999}"'), ("false", "false"),
+                      ("0", "0"), ("[]", "[]")):
+        SP_BAD_[f"{k_} {what_}"] = SP_TOML_ + SP_RULE_ + f"{k_} = {v_}\n"
+SP_BAD_["plan a number"] = SP_TOML_.replace('id = "x"\n', 'id = "x"\nplan = 1\n')
+SP_BAD_["unblocker a list"] = SP_TOML_ + SP_RULE_.replace('unblocker = "x"', "unblocker = []")
 sp_bad_ = {k_: sp_main_(v_, {})[0] for k_, v_ in SP_BAD_.items()}
-check("stale_prs: a malformed `prs` field or rule pattern is a data error (exit 2)",
+check("stale_prs: a malformed `prs`, `issues` or `frontend_issues` field, rule pattern, plan or rule unblocker "
+      "is a data error (exit 2)",
       sp_bad_ == {k_: 2 for k_ in SP_BAD_})
+# An empty `quoted` or `type` pattern is a pattern: it still requires a
+# quoted part or a type, unlike an absent one.
+sp_ok_ = {k_: sp_main_(SP_TOML_ + SP_RULE_ + f'{k_} = ""\n', {5: "OPEN", 6: "OPEN", 7: "OPEN"})[0]
+          for k_ in ("match", "quoted", "type")}
+sp_rules_ = {}
+for k_ in ("quoted", "type"):
+    d_ = tempfile.mkdtemp(prefix="vcc-stale-prs-")
+    try:
+        with open(os.path.join(d_, "ub.toml"), "w", encoding="utf-8") as f:
+            f.write(SP_TOML_ + SP_RULE_ + f'{k_} = ""\n')
+        sp_rules_[k_] = gen.load_unblockers(os.path.join(d_, "ub.toml"))[1][0]
+    finally:
+        shutil.rmtree(d_, ignore_errors=True)
+check("generate: an empty quoted or type pattern is compiled, and requires a quoted part or a type",
+      sp_ok_ == {"match": 0, "quoted": 0, "type": 0}
+      and all(sp_rules_[k_][k_] is not None and not gen.fits(sp_rules_[k_], "x.y", "no quotes here")
+              for k_ in ("quoted", "type")))
 sp_ubs_real_, _ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
 sp_real_ = []
 check("stale_prs: the CLI's default file is unblockers.toml, every `prs` entry of it queried",

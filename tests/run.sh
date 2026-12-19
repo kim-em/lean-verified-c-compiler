@@ -3252,9 +3252,10 @@ for u in a b; do
 done
 # --- Reproducibility: identical inputs give identical bytes.
 # reproducible_s CC SRC DIR: both compiles of SRC (from the current
-# directory and from DIR) succeed and give identical assembly.
+# directory and from DIR) succeed and give identical assembly, written
+# afresh (a stale pair that cannot be removed fails the check).
 reproducible_s() {
-  rm -f "$3/r1.s" "$3/r2.s"
+  rm -f "$3/r1.s" "$3/r2.s" && [ ! -e "$3/r1.s" ] && [ ! -e "$3/r2.s" ] || return 1
   "$1" -S "$2" -o "$3/r1.s" && (cd "$3" && "$1" -S "$2" -o r2.s) && cmp -s "$3/r1.s" "$3/r2.s"
 }
 reproducible_s "$cc" "$fx/a.c" "$out" && pass "reproducible assembly output" || fail "reproducible assembly output"
