@@ -15,13 +15,13 @@ The stack premise is the modelled stack `[stackLo, top)` with the guard
 state).
 
 `StackFrontier I s ctl h` is the guarantee at one running state of the
-open process (docs/design/HARDENING.md, section 3): every step from it to
+open process (docs/design/HARDENING.md, section 3, in plan PR #758): every step from it to
 a running state leaves `%rsp` at or above `stackLo`, or in the guard at
 an instruction of our code that has a step and every step of which is
 the permitted guard fault (`Open.Step.guard`: a refused access whose
 first unmapped byte is in the guard, by a stack access, and, for a
-write, whose whole span is writable where mapped, `SpanWritable`; a
-write that also meets mapped read-only bytes is `failHw`). A step that
+write, whose whole refused span contains no address of an image
+read-only range, `SpanWritable`; otherwise the write is `failHw`). A step that
 faults, traps or fails reaches no running state, and nothing is claimed
 of it. So compiled code never moves `%rsp` below `stackLo` and continues
 from there: either `%rsp` stays at or above `stackLo` (a step to a
@@ -32,7 +32,8 @@ faults in the guard.
 `ds` (a code section's model, `ObjSection.dirs`) are the executable's at
 indices `[j, j + ds.length)`, and each instruction among them is sized
 and runs there as an instruction of our code (`Fetch`, `OurCode`, and
-not the innermost call in's return address under `ctl`). The statement
+not, when `ctl`'s head is a pending call in's frame, that frame's
+return address: `InnerRet`). The statement
 about the compiler (`Main.StackFrontierStatement`,
 `VerifiedCCSpec/Hardening.lean`) asks `StackFrontier` at every state at
 an instruction of a code section of a compiled object placed so, with
@@ -55,7 +56,8 @@ directives' sizes is at most `2 ^ 47`, as `X64.Loaded.extent` asks), so
 distinct sized positions have distinct addresses; and each instruction
 among `ds` has a positive size, and at its address the directives may be
 fetched (`Fetch`), the address is in our code (`OurCode`) and it is not
-the innermost call in's return address under `ctl` (`InnerRet`). So the
+the return address of `ctl`'s head when that head is a pending call in's
+frame (`InnerRet`). So the
 open process runs each such instruction by `Step.exec` and its fault
 rules, and the instruction run after one that falls through is the next
 instruction of `ds` when no directive of positive size lies between. -/

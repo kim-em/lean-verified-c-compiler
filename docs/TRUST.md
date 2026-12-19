@@ -3732,8 +3732,8 @@ relocations against `.text`. These unwind tables are
   `fault [callIn main [5] []]`, and the source has an execution with that
   trace.
 - **`-fstack-clash-protection`: the stack frontier (milestone 11, S1b2;
-  it ends the temporary exception of decision 62:b of 2026-12-17, as
-  emission honours the flag's probing for every frame it emits).**
+  `compile_stackFrontier` ends the temporary exception of decision 62:b
+  of 2026-12-17; emission, unchanged, probes every frame it emits).**
   The driver accepts the flag, which `leanc` passes (`v4.37.0` and
   `v4.38.0-rc1`, x86-64 Linux), and records it
   (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md); it changes no
@@ -3750,7 +3750,8 @@ relocations against `.text`. These unwind tables are
   executable ends at or below `2 ^ 47` (as `X64.Loaded.extent` asks), and
   each instruction of the section has a positive size, may be fetched at
   its address (`Fetch`), is in our code (`Open.OurCode`) and is not the
-  innermost call in's return address), whose guard is at least
+  return address of `ctl`'s head when that is a pending call in's frame,
+  `Open.InnerRet`), whose guard is at least
   `Open.guardMin` (4096) bytes wide (`Open.Boundary.guard`), and every
   running state at an instruction of the section with the memory
   canonical (`X64.Canonical`: the code and `top` at most `2 ^ 47`,

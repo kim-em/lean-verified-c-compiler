@@ -27,8 +27,9 @@ is empty (so the guard is unmapped and nothing is mapped at or above
 These tests do not import the proof (`frontier_of_probed`), so a change
 to `Open.CodeAt` or `Open.StackFrontier` is judged by them and not by a
 proof that no longer fits it; the ones that apply the proof are in
-`StackFrontierProofTests.lean`. `codeAt` is a test too: the image meets
-`CodeAt`, so the statement's hypotheses can hold.
+`StackFrontierProofTests.lean`. `codeAt` is a test too: this hand-built
+image meets `CodeAt`, so the placement predicate can hold (an emitted
+`.text` section, which begins with its anchor, is not placed here).
 -/
 
 set_option linter.unusedVariables false

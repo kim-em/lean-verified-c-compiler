@@ -226,8 +226,8 @@ theorem canExec_of_fetch {J : X64.Image} {k : Nat} {c : Kraken.Sized Directive}
   refine ⟨hlo, ?_, ?_⟩ <;> simp only [this] <;> omega
 
 /-- **A step whose every outcome is a permitted guard fault**: at a
-fetchable address of our code that is not the innermost call in's return
-address, if every outcome of the step is a fault in the guard by a stack
+fetchable address of our code that is not the return address of
+`ctl`'s head call-in frame (`InnerRet`), if every outcome of the step is a fault in the guard by a stack
 access, the open process has a step, and every step is to the permitted
 fault. -/
 theorem only_fault {s : MachineState} (hO : Open.OurCode I s.pc) (hN : ¬ Open.InnerRet ctl s.pc)
@@ -253,8 +253,8 @@ theorem only_fault {s : MachineState} (hO : Open.OurCode I s.pc) (hN : ¬ Open.I
     | retOut hra => exact absurd ⟨_, _, _, rfl, hra⟩ hN
 
 /-- **The probe faults in the guard**: at a fetchable probe of our code,
-not the innermost call in's return address, with `%rsp` unmapped and in
-the guard, the open process has a step, and every step is to the
+not the return address of `ctl`'s head call-in frame (`InnerRet`),
+with `%rsp` unmapped and in the guard, the open process has a step, and every step is to the
 permitted fault. -/
 theorem probe_faults {s : MachineState} {k : Nat} {c : Kraken.Sized Directive} {w : Width} {imm : ConstExpr}
     (hov : exeTotal I.base.exe < 2 ^ 64) (hcj : I.base.exe.program[k]? = some c) (hz : 0 < c.size)

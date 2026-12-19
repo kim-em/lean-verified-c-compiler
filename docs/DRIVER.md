@@ -67,7 +67,8 @@ with the memory canonical (nothing mapped at or above `2 ^ 47`, the
 stack's `top` at most `2 ^ 47`), `%rsp` in `[stackLo, top]` and the
 guard (at least 4096 bytes) unmapped in that state's memory, a step to a
 running state that moves `%rsp` below `stackLo` leaves it in the guard,
-where the next instruction, the probe, faults on every step (the full
+where the next instruction, the probe, is ours, has a step to the
+guard fault, and faults on every step (the full
 list of premises is in `VerifiedCCSpec/Hardening.lean`). Its domain is the static frames of
 today's slice (emission has no dynamic allocation); the dynamic ones
 (variable-length arrays, `alloca`) come with milestone 11's S2.
