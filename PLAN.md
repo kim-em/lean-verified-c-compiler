@@ -405,8 +405,10 @@ Requirements:
   The environment's permitted responses, during a call and at the top
   level, may depend on the bytes of shared memory when control passes to
   it, not only on the trace: `strlen`'s result, or a reference-count
-  decrement that frees at zero. Unshared memory stays invisible to
-  contracts, so the compiler keeps its freedom over it, as far as the
+  decrement that frees at zero. Unshared memory stays invisible to the
+  memory arguments of external-call and top-level contracts (exceptions:
+  past return snapshots until #699, and `AsmContract.pre`, which still
+  receives `Mem.envView`), so the compiler keeps its freedom over it, as far as the
   shared bytes do not depend on it (a fragment of a revealed pointer to
   unshared storage, *Memory-aware contracts* in milestone 14).
   The goal is one contract format shared with the frontend
@@ -1590,12 +1592,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       rule (`PadStore`, as `ToAbi.agg` applies it: a fragment copied into
       padding is not presented, so `pre` cannot tell it from integer
       padding), in the ordinary entry and UB rules and in `ExtPreOK`
-      alike, with a test of the value `pre` receives; an aggregate of
-      unknown layout, which has no `PadStore` derivation (a member of
-      enumerated type, where `CallReady` keeps the call outside the
-      domain), is presented with every byte masked, so `ExtPreOK` is not
-      vacuous for it, tested on one call with a precondition that admits
-      it and one that is false whatever the bytes; but without
+      alike, with a test of the value `pre` receives (an aggregate of
+      unknown layout, which has no `PadStore` derivation, is the domain
+      guards' case, below); but without
       losing provenance: a pointer is presented as its address together
       with the base address, extent and writability, all block-level
       facts: a C17 precondition about a designated subobject (`memset`
@@ -1745,20 +1744,23 @@ frontend, report it to `lean-c-frontend` as an issue.
       The domain guards that keep a call outside the ABI domain from
       being classified as UB (`FltCallOut`, a `long double` argument;
       `CallReady`, an aggregate of unknown layout) cannot wait for a
-      successful `ToAbiList`, so they use `ExtPreOK`: `pre` at every
-      `ExposeClosure` outcome from the call's memory, vacuous when there
-      is none (#237's ruling); a call such as `f(1.0L, buf)` with a
-      precondition on `buf` is still outside the domain, not UB. The
-      exposure there must also take, as roots, the live pointer
-      fragments of every argument whose layout is known, after its
-      padding rule (`PadStore`), as `ToAbi.agg` exposes them (`ValReach`
-      does not look inside `.agg` values; a fragment copied into padding
-      is replaced there and exposes nothing), so
-      that `f(1.0L, s)` with `s.p` pointing to a local buffer the
-      precondition reads is outside the domain too, and likewise for
-      `CallReady` beside an aggregate of unknown layout; the fixture
-      passes the pointer in a real aggregate member to both guards,
-      and, as a negative case, a fragment only in padding. The check of a proposed
+      successful `ToAbiList`; #237 replaces them with `ExtPreOK` (#237's
+      ruling: `pre` at every `ExposeClosure` outcome from the call's
+      memory, vacuous when there is none), whose exact form #237 fixes.
+      The requirement on it is that a guard never classifies as UB a
+      call that ordinary argument conversion would make defined: where
+      the arguments the ABI can represent would reveal or expose blocks
+      (`PtrToInt`, `ToAbi.agg`'s `ExposeFrags`, after `PadStore`), the
+      guard does the same before judging `pre`, and where missing layout
+      information leaves `pre` undecided, the call stays outside the
+      domain; only a definite failure of `pre` is UB. A call such as
+      `f(1.0L, buf)` with a precondition on `buf` is outside the domain,
+      not UB. The fixtures pass a pointer to a local buffer in a real
+      aggregate member to both guards, a fragment only in padding as a
+      negative case, an already-shared, unrevealed pointee, and an
+      aggregate of unknown layout whose precondition depends on a
+      defined member (`struct S { enum E e; unsigned char tag; }`, with
+      `tag == 7` required), beside one that is false whatever the bytes. The check of a proposed
       `extRet`, `envStep`, `exit` or `abort` (`allowed`, `topLevel`) sees
       the memory of the waiting state immediately before that response,
       so it includes environment steps that wrote or freed memory after
@@ -1904,7 +1906,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       per-byte fragment tag (carried by AbiMatch as ghost data, like the
       definedness mask) that `pre` can test, until a provenance- and definedness-preserving copy
       operation exists (a follow-up). The compiled `memcpy` builtin
-      covers only the uses its intake accepts (`Slice.memcpySize?`,
+      covers only the uses its intake accepts (`Slice.checkExpr` and
+      `Slice.checkNode`, with `Slice.memcpyLen?` for the size operand,
       authoritative); other copies spelled `memcpy` are ordinary
       external calls, which main already compiles
       (`tests/intake/accept-libc/memcpy.c`), but no contract for them
@@ -2318,7 +2321,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         supplies (lifting restriction 4). The address of a foreign
         function a unit declares already has a block
         (`InitBlock.fnEnv`), which `Mem.IntToFunPtr` recovers, and
-        reuses it with its declared signature and contract (C17 6.5.9p6);
+        reuses that block and its contract (C17 6.5.9p6), each invocation
+        checked by `ExtCallOK` against the environment's definition, as
+        a direct call is;
         any other foreign address has no function block or symbol, so
         it gains its identity, signature and
         contract through a registration that the contract library
@@ -2496,10 +2501,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         `Driver/CheckImage.c` defines `Driver_CheckImage_checkPath`
         with nine pointer parameters (three on the stack), and the
         regression uses that generated signature. Foreign calls above six
-        arguments also meet the link-time arity gates (`Linked.wfErrors`'
-        `LinkError.arity` and `Link.link`'s `noArity`, as `Link.lean`
-        defines them) and the legacy `X64.Boundary.arity` premise of the
-        open path; PR C3 removes the gates and #552 the premise
+        arguments also meet `Linked.wfErrors`' six-argument ceiling
+        (`LinkError.arity`, as `Link.lean` defines it; a complete, used
+        prototype supplies the metadata `noArity` asks for) and the legacy
+        `X64.Boundary.arity` premise of the open path, the blockers of
+        this witness; PR C3 removes the ceiling (with `noArity`) and #552 the premise
         (`docs/design/ABI-MATCH.md`), a further prerequisite
         of the checked bootstrap: the generated `Driver/VisAttr.c` calls
         the runtime's `lean_apply_11` with twelve arguments, exercised
