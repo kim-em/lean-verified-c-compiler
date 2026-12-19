@@ -63,15 +63,16 @@ DEMOS = {
         ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
-        ("digits", "d72-sequencing"), ("rgb", "bounds"), ("ptrdiff", "ptr-diff"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
+        ("digits", "d72-sequencing"), ("rgb", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
         ("defaults", "frontend"), ("packet", "flexible-init"))},
 }
 # Former demos lean-cc now compiles, collected with the demos so that a
-# regression that refuses one again is seen (times: stack arguments).
-LEAN_OK = ["times"]
+# regression that refuses one again is seen (times: stack arguments;
+# ptrdiff: pointer subtraction, #706).
+LEAN_OK = ["times", "ptrdiff"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -291,6 +292,8 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
                        "outside the slice", rules) == "provenance"
       and gen.classify("slice.expr", "arithmetic on a 'void *' (a GNU extension) is outside the slice", rules)
       == "gnu-ext"
+      and gen.classify("slice.expr", "a pointer subtraction whose element size is 2^63 bytes or more is outside "
+                       "the slice", rules) == "bounds"
       and gen.classify("slice.conv", "a conversion from 'pointer to unsigned char' to 'pointer to int', from a "
                        "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
                        "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)
@@ -1367,7 +1370,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        for n_, (s_, _) in DEMOS.items():
+        # A classic the intake now takes (ptrdiff, #706) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1376,7 +1380,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff classic, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1511,7 +1515,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True

@@ -7132,7 +7132,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 62, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 697, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 707, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 333, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
@@ -11815,6 +11815,29 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("  | .pointer (.mk t _ _) => vmType t\n", "")],
          test=(INTAKE_TESTS, "vm_ptr_diff_fixed_rejected")),
+    dict(id="ptrdiff-void-refused",
+         what="Slice: a pointer subtraction of 'void *' operands is not refused",
+         file=SLICE,
+         hunks=[("    checkNoVoidArith loc a ++ checkNoVoidArith loc b ++\n", "")],
+         test=(INTAKE_TESTS, "ptr_diff_intake")),
+    dict(id="ptrdiff-scale-bound",
+         what="Slice.ptrDiffScaleOk: an element size of exactly 2^63 is admitted",
+         file=SLICE,
+         hunks=[("def ptrDiffScaleOk (sz : Nat) : Bool := decide (sz < 2 ^ 63)\n",
+                 "def ptrDiffScaleOk (sz : Nat) : Bool := decide (sz ≤ 2 ^ 63)\n")],
+         test=(INTAKE_TESTS, "ptr_diff_intake")),
+    dict(id="typed-ptrdiff-result",
+         what="Typed: a pointer subtraction of any slice integer result type is typed, not only ptrdiff_t",
+         file=TYPED,
+         hunks=[("      QualType.slice? ty == some (.int .long) && decide (0 < sz) && Slice.ptrDiffScaleOk sz\n",
+                 "      qIsIntTy ty && decide (0 < sz) && Slice.ptrDiffScaleOk sz\n")],
+         test=(INTAKE_TESTS, "ptr_diff_typed")),
+    dict(id="typed-ptrdiff-positive",
+         what="Typed: a pointer subtraction of element size 0 is typed",
+         file=TYPED,
+         hunks=[("      QualType.slice? ty == some (.int .long) && decide (0 < sz) && Slice.ptrDiffScaleOk sz\n",
+                 "      QualType.slice? ty == some (.int .long) && Slice.ptrDiffScaleOk sz\n")],
+         test=(INTAKE_TESTS, "ptr_diff_typed")),
     dict(id="vla-lift-vm-ptr-add",
          what="liftThrough: a pending store is not lifted out of pointer addition on a pointer to a VLA",
          file="VerifiedCCSpec/C/EvalOrder.lean",
