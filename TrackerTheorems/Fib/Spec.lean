@@ -40,7 +40,8 @@ Each statement is `Common.CSpecOf` or `Common.MachineSpecOf`
 (`TrackerTheorems/Statements.lean`) of `program` and the fact, which
 `scripts/tracker/theorem-proofs.py` checks. The proofs derive the fact
 from the full description of the program's behaviours (`Common.Outcome`:
-the run writing `output`, the environment stopping at the top level, or
+the run attempting every character of `output`, in order, the
+environment stopping at the top level, or
 a breach or an idle call after a prefix of the run, a breach's trace
 ending with the breaching event; `c_run`,
 `TrackerTheorems/Fib/Theorem.lean`, and `machine_run`,

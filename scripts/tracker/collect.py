@@ -1333,6 +1333,10 @@ def _collect(argv):
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
+            # A source that changed while it was built has no one digest: none
+            # is recorded for it (and the page shows no theorem for it).
+            entry["unit_sha256"] = [h if h is not None and file_sha256(s) == h else None
+                                    for s, h in zip(prog.srcs, entry["unit_sha256"])]
             out["programs"].append(entry)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

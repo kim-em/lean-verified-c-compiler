@@ -144,8 +144,9 @@ def Bytes (s : List Char) : Prop := ∀ ch ∈ s, ch.toNat < 256
 a run of `putchar` calls could pass), as far as it got:
 * `Beh.term`: the environment stopped while in control (at the top
   level: before calling the program in, with an empty trace, or after it
-  returned), or the modeled behaviour reached its final state after the
-  `.exit` response (`.halted`); unless the trace is empty, what the
+  returned), or the modeled behaviour reached the final state `.halted`
+  (for fib, after the `.exit 0` response: its `Outcome`; `Says` itself
+  does not ask how); unless the trace is empty, what the
   program passed has the property;
 * `Beh.envBad`: the environment's last event broke its contract, and
   what the program passed before it is a prefix of `T`;

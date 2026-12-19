@@ -392,7 +392,8 @@ end
 /-! ### The theorem -/
 
 /-- **The full description**: no undefined behaviour, and every
-behaviour is the run writing `output`, or one of the environment's
+behaviour is the run attempting every character of `output`, in order
+(each call answered as the contract allows, `EOF` included), or one of the environment's
 stops, breaches and idles after a prefix of it (`Common.Outcome`). -/
 theorem c_run : Common.CSpecOf program (Common.Outcome output) := by
   intro o A c₀ _ ⟨_, hlog, m, hm, hst⟩
