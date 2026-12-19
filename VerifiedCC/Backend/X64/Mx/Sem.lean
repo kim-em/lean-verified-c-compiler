@@ -606,7 +606,7 @@ address where the units define no function, after permitted operations (as `Cfg.
 def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet v ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ resultFits r v = true ∧
       EnvRespBad P FL O stk sp m h ops
-  | .callIn fa args ops => CallInShape P FL fa args ∧ (
+  | .callIn fa args ops _ => CallInShape P FL fa args ∧ (
       EnvRespBad P FL O stk sp m h ops ∨ (∃ m', EnvResp P FL O stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨
         ∃ u fn m', findByAddr P FL fa = some (u, fn) ∧ EnvResp P FL O stk sp m h ops m' ∧
           argsFit fn.params fn.pflt args = false)
@@ -640,8 +640,8 @@ inductive Step : State → Option C.Event → State → Prop
       findDirect P a.unit f = some (u, fn) → argsFit fn.params fn.pflt (abiArgs a.regs args) = false →
       Step (.run a (.call f args ret :: is) t stk m) none .wrong
   /-- A call to a function no unit defines: an external call. -/
-  | callExt {a f args ret is t stk m} : f.internal = false → findDirect P a.unit f = none →
-      Step (.run a (.call f args ret :: is) t stk m) (some (.extCall f.name (abiArgs a.regs args)))
+  | callExt {a f args ret is t stk m wit} : f.internal = false → findDirect P a.unit f = none →
+      Step (.run a (.call f args ret :: is) t stk m) (some (.extCall f.name (abiArgs a.regs args) wit))
         (.wait (.pending a ret is t :: stk) m a.sp a.heap)
   /-- An indirect call to a function of the units. -/
   | callIndInt {a g args ret is t stk m sym u fn fr b ρ} :
@@ -662,9 +662,9 @@ inductive Step : State → Option C.Event → State → Prop
       Step (.run a (.callInd g args ret :: is) t stk m) none .wrong
   /-- An indirect call to an external function: a function symbol with
   external linkage that no unit defines. -/
-  | callIndExt {a g args ret is t stk m sym} : symAt P FL (a.regs g).toNat = some sym →
+  | callIndExt {a g args ret is t stk m sym wit} : symAt P FL (a.regs g).toNat = some sym →
       findDef P sym = none → sym.unit = none → declFits P sym.name args ret = true →
-      Step (.run a (.callInd g args ret :: is) t stk m) (some (.extCall sym.name (abiArgs a.regs args)))
+      Step (.run a (.callInd g args ret :: is) t stk m) (some (.extCall sym.name (abiArgs a.regs args) wit))
         (.wait (.pending a ret is t :: stk) m a.sp a.heap)
   /-- An indirect call to an address that is no function (C11
   6.5.2.2p9, 6.3.2.3p8), to an undefined function with internal
@@ -719,19 +719,19 @@ inductive Step : State → Option C.Event → State → Prop
   /-- The environment calls a function of the units, with a 16-byte
   aligned stack pointer `sp'` of its choice, above the guard with room for
   a return address, where `O` lets it call in (`EnvSP`). -/
-  | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
+  | callIn {stk m sp h f args ops wit m' u fn fr sp' b ρ} :
       EnvResp P FL O stk sp m h ops m' →
       findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL O stk sp (heapAfter h ops) sp' → FL.stackLo + fr.size ≤ sp' →
       fn.block fn.entry = some b → ArgsIn fn.params args ρ →
-      Step (.wait stk m sp h) (some (.callIn f args ops))
+      Step (.wait stk m sp h) (some (.callIn f args ops wit))
         (.run (enter u fn fr sp' sp ρ (heapAfter h ops)) b.body b.term stk m')
   /-- A call in with too little stack for the callee's frame. -/
-  | callInFault {stk m sp h f args ops m' u fn fr sp'} :
+  | callInFault {stk m sp h f args ops wit m' u fn fr sp'} :
       EnvResp P FL O stk sp m h ops m' →
       findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL O stk sp (heapAfter h ops) sp' → sp' < FL.stackLo + fr.size →
-      Step (.wait stk m sp h) (some (.callIn f args ops)) .fault
+      Step (.wait stk m sp h) (some (.callIn f args ops wit)) .fault
   /-- The environment terminates the process, after its operations. -/
   | exit {stk m sp h s ops m'} : EnvResp P FL O stk sp m h ops m' →
       Step (.wait stk m sp h) (some (.exit s ops)) .halted

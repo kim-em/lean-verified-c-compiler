@@ -230,9 +230,9 @@ def ChkLate : Event → Prop
 of a checking function is the call of its unchecked function, with the
 unchecked function's arguments (`baseArgs`). Every other event is kept. -/
 def chkProjEv : Event → Event
-  | .extCall f args => match chkSpec? f with
-    | some k => .extCall k.base (k.baseArgs args)
-    | none => .extCall f args
+  | .extCall f args sp => match chkSpec? f with
+    | some k => .extCall k.base (k.baseArgs args) sp
+    | none => .extCall f args sp
   | ev => ev
 
 /-- A trace as the unchecked functions' contracts see it (`chkProjEv`). -/

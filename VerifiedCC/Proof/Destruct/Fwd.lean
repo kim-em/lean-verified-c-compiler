@@ -158,7 +158,7 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       have habi := call_args hpos hrg
       exact ⟨_, _, Step.callBad (findDirect_fwd P (by rw [hs.unit]; exact h1)) (by rw [habi]; exact h3)⟩
     | callExt h0 h1 =>
-      exact ⟨_, _, Step.callExt h0 (by rw [findDirect_unit, hs.unit, h1]; rfl)⟩
+      exact ⟨_, _, Step.callExt (wit := 0) h0 (by rw [findDirect_unit, hs.unit, h1]; rfl)⟩
     | callIndInt h0 h1 h2 h3 h4 h5 h6 =>
       have habi := callInd_args hpos hrg
       exact ⟨_, _, Step.callIndInt (by rw [symAt_unit, callInd_target hpos hrg]; exact h0) (findDef_fwd P h1) h2
@@ -172,7 +172,7 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       exact ⟨_, _, Step.callIndBad (by rw [symAt_unit, callInd_target hpos hrg]; exact h0) (findDef_fwd P h1)
         (by rw [habi]; exact h3)⟩
     | callIndExt h0 h1 h2 h3 =>
-      exact ⟨_, _, Step.callIndExt (by rw [symAt_unit, callInd_target hpos hrg]; exact h0)
+      exact ⟨_, _, Step.callIndExt (wit := 0) (by rw [symAt_unit, callInd_target hpos hrg]; exact h0)
         (by rw [findDef_unit, h1]; rfl) h2 (by rw [declFits_unit]; exact h3)⟩
     | callIndWrong h =>
       refine ⟨_, _, Step.callIndWrong ?_⟩
@@ -195,10 +195,10 @@ theorem fwd_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat.
         obtain ⟨ρ', h3'⟩ := resultIn_fwd (c' := _) h3
         exact ⟨_, _, Step.extRet (by rw [hs.eret]; exact h1) h2' (by rw [hs.eret]; exact h3')⟩
   | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
-    exact ⟨_, _, Step.callIn (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
+    exact ⟨_, _, Step.callIn (wit := 0) (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
       (by rw [EnvSP_rel FL hstk]; exact h5) h6 (entry_fwd h7) h8⟩
   | callInFault h1 h2 h3 h4 h5 h6 =>
-    exact ⟨_, _, Step.callInFault (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
+    exact ⟨_, _, Step.callInFault (wit := 0) (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
       (by rw [EnvSP_rel FL hstk]; exact h5) h6⟩
   | @exit _ _ _ _ st _ _ h1 => exact ⟨_, _, Step.exit (s := st) (by rw [envResp_rel FL P hstk]; exact h1)⟩
   | abort h1 => exact ⟨_, _, Step.abort (by rw [envResp_rel FL P hstk]; exact h1)⟩
