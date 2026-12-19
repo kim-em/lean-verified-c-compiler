@@ -8,7 +8,6 @@ import TrackerTheorems.Embed
 import TrackerTheorems.Run
 import TrackerTheorems.Writes
 import TrackerTheorems.Place
-import TrackerTheorems.Image
 import TrackerTheorems.Logic.Call
 import TrackerTheorems.Logic.Call1
 import TrackerTheorems.Logic.CallStop

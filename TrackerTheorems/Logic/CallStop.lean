@@ -23,7 +23,7 @@ namespace VerifiedCC.Logic
 open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
 /-- **`exec_calls` up to the stop `S`** (module documentation). -/
-theorem exec_calls_stop {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {c : ExprCont} {k : Cont}
+theorem exec_calls_stop {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State → Prop} {c : ExprCont} {k : Cont}
     {a : Act} {stk : List Frame} (P S : Mem → RExpr → Prop) (μ : RExpr → Nat) (hc : NotAsm c)
     (hdone : ∀ m r, P m r → r.done.isSome ∨ S m r → Exec L E log Q (.expr r c k a stk m))
     (hshape : ∀ m r, P m r → r.done = none → ¬ S m r →

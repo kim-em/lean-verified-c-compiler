@@ -185,7 +185,7 @@ end
 /-- **Up to the call**: from the call's state in any form, every execution
 reaches the call ready to be made, its argument's value `v`, the memory
 unchanged. -/
-theorem exec_call1 {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef} {t : QualType}
+theorem exec_call1 {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {m : Mem} {r : VarRef} {t : QualType}
     {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
     {cat : ValueCat} {l : SrcPos} {bf : BlockId} {c : ExprCont} {kk : Cont} {stk : List Frame} {v : Int}
     (hc : NotAsm c) (hb : refBlock ⟨L, a⟩ r = some bf) (hv : pureVal ⟨L, a⟩ m e = some v) :
@@ -252,7 +252,7 @@ theorem ready1_reads (hfa : Reads fpa) : Reads (ready1 r t lv pT lf e fty gen ty
   simpa [RExpr.touched, touchedList] using reads_append reads_nil hfa
 
 /-- **The steps of a call ready to be made** are its call steps. -/
-theorem step_ready1 (hc : NotAsm c) (hfa : Reads fpa)
+theorem step_ready1 [E.PreTrue] (hc : NotAsm c) (hfa : Reads fpa)
     (hcs : ∃ l s, CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m l s)
     {l : Option Event} {s : State} (hs : Step L E log (.expr (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m) l s) :
     CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m l s := by
@@ -266,7 +266,7 @@ theorem step_ready1 (hc : NotAsm c) (hfa : Reads fpa)
   · exact h
 
 /-- A call step of the ready call gives a step. -/
-theorem step_of_ready1 (hfa : Reads fpa) {l : Option Event} {s : State}
+theorem step_of_ready1 [E.PreTrue] (hfa : Reads fpa) {l : Option Event} {s : State}
     (hcs : CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m l s) :
     Step L E log (.expr (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m) l s :=
   .call (not_exprConflict_of_reads (ready1_reads hfa)) hcs (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])

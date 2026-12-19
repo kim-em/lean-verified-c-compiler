@@ -104,6 +104,8 @@ structure PLink (L : Linked) (E : EnvSpec) (u bp bc : Nat) : Prop where
   contract : E.contract "putchar" = Libc.putchar
   noret : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true
   d₀ : ∃ d, PutDef L E u pcFty d
+  /-- Every contract's precondition holds (`Step.callPreUB` never applies). -/
+  pre : E.PreTrue
 
 /-- The function blocks of `print_ulong` and `putchar`, alive. -/
 def PBlocks (u bp bc : Nat) (m : Mem) : Prop :=
@@ -231,6 +233,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
         Reach (openLTS L E) (fun c => P c.2) W Q (.ret .void .stop (puAct u m.next) stk m₂, log ++ evs)) →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.stmt puBody.body (.endBlock [m.next] .stop) (puAct u m.next) stk (puEntry L u m v), log) := by
+  haveI := hL.pre
   induction v using Nat.strongRecOn with
   | _ v ih =>
   intro m log stk hok hext hblk hP hk

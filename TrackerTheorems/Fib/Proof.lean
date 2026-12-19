@@ -131,7 +131,7 @@ variable {L : Linked} {u bf N : Nat}
 /-- **`fib`'s body returns `fib n`**: from a call in a memory `m` placed
 by `pl` with its live blocks below the stack slot `X`, every execution of the body returns `fib n`
 (`Post`). -/
-theorem body_spec (hL : Link L u bf N) (E : EnvSpec) (log : List Event) (n : Nat) (hn : n < 63) :
+theorem body_spec (hL : Link L u bf N) (E : EnvSpec) [E.PreTrue] (log : List Event) (n : Nat) (hn : n < 63) :
     ∀ (m : Mem) (pl : BlockId → Nat) (X : Nat) (stk : List Frame), Pre u bf N m pl X →
       Exec L E log (Post L u m pl X n stk)
         (.stmt fibBody.body (.endBlock [m.next] .stop) (actOf u m.next) stk (entryMem L u m n)) := by

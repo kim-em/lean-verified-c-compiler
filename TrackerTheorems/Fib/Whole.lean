@@ -97,6 +97,7 @@ theorem link_pu (A : Nat → Prop) : PLink (linked o) (Common.env A) 0 2 0 where
   resolvePc := by rfl
   contract := by simp [Common.env]
   noret := by rw [funDecls_putchar]; simp [pcDecl_noreturn]
+  pre := ⟨fun _ _ _ _ _ => by simp only [Common.env]; split <;> trivial⟩
   d₀ := by
     have h₀ : 0 < (linked o).units.length := by rw [linked_units]; decide
     have h₁ : (pcFty.ret :: pcFty.params).all (fun q => byValComplete ((linked o).comps 0) ((linked o).enums 0) q.ty) =

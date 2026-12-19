@@ -27,7 +27,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : 
 
 /-- **A ready call into the units** steps, silently, to its call steps'
 states. -/
-theorem reach_ready1_internal {P : List Event → Prop} {W Q : State × List Event → Prop}
+theorem reach_ready1_internal [E.PreTrue] {P : List Event → Prop} {W Q : State × List Event → Prop}
     (hc : NotAsm c) (hfa : Reads fpa) (hint : CallsInternal L m (ready1 r t lv pT lf e fty gen ty bf v fpa))
     (hcs : ∃ s, CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m none s) (hP : P log)
     (hk : ∀ s, CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m none s →

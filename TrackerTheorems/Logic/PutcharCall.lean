@@ -39,7 +39,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : 
   {bf : BlockId} {v : Int} {fpa : Footprint} {c : ExprCont} {kk : Cont} {stk : List Frame}
 
 /-- **A call of `putchar`** (module documentation). -/
-theorem reach_putchar {P : List Event → Prop} {W Q : State × List Event → Prop} (hW : ∀ c, PutW c → W c)
+theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List Event → Prop} (hW : ∀ c, PutW c → W c)
     (hE : E.contract "putchar" = Libc.putchar)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true)
     (hc : NotAsm c) (hfa : Reads fpa)

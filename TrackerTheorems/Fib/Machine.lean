@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Fib.Theorem
-import TrackerTheorems.Image
+import Main.PinConsistent
 
 /-!
 # fib: the machine-code corollary
@@ -15,7 +15,7 @@ has placement facts recorded that `C.openInit`'s does not). `compile_safe` asks 
 matching the loaded image (`Main.ImageStart`). Those states start from a
 startup memory with the image's placement of its symbols' blocks recorded
 (`Main.pin`): placement facts that name only those blocks
-(`pins_below`) and leave a placement (`Image.pin_consistent`), so the
+(`pins_below`) and leave a placement (`Main.pin_consistent`), so the
 derivation of the C theorem starts from them too (`reach_init`), and
 gives both the safety and the outcome of every behaviour
 (`outcome_of_reach`).
@@ -43,7 +43,7 @@ theorem image_outcome {o : Compile.Opts} {bases : List (List Nat)} {foreign : Li
       intro c hc
       rw [hm.constraints, List.append_nil] at hc
       exact pins_below L c hc
-    exact outcome_of_reach rfl (reach_init hm hcs (Image.pin_consistent hL hwf hld hm hi))
+    exact outcome_of_reach rfl (reach_init hm hcs (Main.pin_consistent hL hwf hld hm hi))
   · exact absurd (startupOK o _) hno
 
 /-- **The machine-code corollary** (`Spec.lean`, `MachineSpec`). -/

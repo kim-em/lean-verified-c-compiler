@@ -701,7 +701,7 @@ or its correctness theorems import depends on it
   program logic (`VerifiedCCLogic`) and the library's own lemmas
   (`TrackerTheorems/Logic`); the corollary from it and
   `Main.compile_safe`, with the image's placement of the startup blocks
-  consistent (`TrackerTheorems/Image.lean`) and the C theorem's start
+  consistent (`Main.pin_consistent`) and the C theorem's start
   (`reach_init`) taken from a startup memory with the image's placement
   facts recorded.
 

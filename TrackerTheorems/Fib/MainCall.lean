@@ -78,7 +78,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {u bf bp N : Nat} {bi : B
   {fnT pT gnT gT : QualType} {l : List SrcPos} {a b c : SrcPos} {K : Cont} {stk : List Frame}
 
 /-- **Up to the call of `print_ulong`** (module documentation). -/
-theorem exec_puCall (hL : Link L u bf N) (hresp : L.resolve u "print_ulong" = some bp) (hj : j ≤ 38)
+theorem exec_puCall [E.PreTrue] (hL : Link L u bf N) (hresp : L.resolve u "print_ulong" = some bp) (hj : j ≤ 38)
     {m₀ : Mem} (hok₀ : MemOK m₀) (hc₀ : cellVal m₀ bi 4 true 4 = some (j : Int)) (hbi : bi < m₀.next)
     (hfb : FibBlock u bf m₀) (hN : N ≤ m₀.next) :
     Exec L E log (fun s => ∃ m' fpa, Reads fpa ∧ Keeps m₀ m' ∧ MemOK m' ∧

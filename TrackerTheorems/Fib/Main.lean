@@ -43,6 +43,7 @@ theorem loop_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, Pu
     ∀ n j, j + n = 39 → ∀ m evs, LInv L E u bf bp bc N bi j m → Writes (outL j) evs →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.stmt (forS fnT pT gnT gT hnT hT' l lc a b c d e f g s t) (.seq [] K2) (mainAct u bi) [] m, log₀ ++ evs) := by
+  haveI := hLp.pre
   have hT := hL.target
   obtain ⟨d₀, hd₀⟩ := hLp.d₀
   intro n
@@ -137,6 +138,7 @@ theorem main_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, Pu
       Reach (openLTS L E) (fun c => P c.2) W Q (.ret (.int 0) k (mainAct u m₀.next) [] m, log₀ ++ evs)) :
     Reach (openLTS L E) (fun c => P c.2) W Q
       (.stmt mainBody.body (.endBlock [] .stop) (Act.start u mainDecl mainBody) [] m₀, log₀) := by
+  haveI := hLp.pre
   have hT := hL.target
   rw [output_toList] at hP hk
   obtain ⟨fnT, pT, gnT, gT, hnT, hT', l, lc, a, b, c, d, e, f, g, p, q, r, s, t, u₁, w, hbody⟩ := mainBody_body

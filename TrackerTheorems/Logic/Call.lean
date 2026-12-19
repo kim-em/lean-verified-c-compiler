@@ -81,6 +81,12 @@ def InertOrCall (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop := Inert L a
 theorem InertOrCall.notBuiltin {L a m r} (h : InertOrCall L a m r) : r.isBuiltin = false :=
   h.elim (·.notBuiltin) (·.notBuiltin)
 
+/-- Every contract of `E` has the trivial precondition (`Contract.pre`
+holds of every call), so `Step.callPreUB`, the undefined call at a
+placement where the precondition fails, never applies. -/
+class _root_.VerifiedCC.C.EnvSpec.PreTrue (E : EnvSpec) : Prop where
+  pre : ∀ sym std log args sv, (E.contract sym).pre std log args sv
+
 /-- **The steps of an expression whose every redex is inert or a call**:
 an ordinary `Red` step at an inert redex, or a call (`CallStep`). The
 premise `hcs` gives, for a ready call node, a `CallStep` of the whole
@@ -88,7 +94,7 @@ expression, not of that call: it is not tied to the call's position, so
 it shows that `Step.callUB` (which needs no call step at all) does not
 apply, not that each ready call can proceed (with two ready calls, one a
 null designator, the other's step meets it). -/
-theorem step_calls {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+theorem step_calls {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
     {stk : List Frame} {m : Mem}
     (hp : ∀ r₀ x r', Plug r r₀ x r' → InertOrCall L a m r₀)
     (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → InertOrCall L a m r₀)
@@ -116,6 +122,7 @@ theorem step_calls {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c 
     · exact absurd hr hcn.notRed
   case call => exact .inr ‹_›
   all_goals exfalso
+  case callPreUB => exact ‹¬ (E.contract _).pre _ _ _ _› (EnvSpec.PreTrue.pre _ _ _ _ _)
   case callUB =>
     exact ‹¬ ∃ _ _, CallStep _ _ _ _ _ _ _ _ _ _ _› (hcs _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹∀ k ∈ _, _›
       ‹RExpr.rmwOpen _ = false›)
@@ -253,7 +260,7 @@ a smaller `μ`, or reaches `Q` itself, inside the callee (so an execution
 may end at `Q` before the expression is done); the steps through either
 are silent. Unsequenced operands that both call are covered: each call is one
 of these steps, in whichever order they come. -/
-theorem exec_calls {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {c : ExprCont} {k : Cont}
+theorem exec_calls {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State → Prop} {c : ExprCont} {k : Cont}
     {a : Act} {stk : List Frame} (P : Mem → RExpr → Prop) (μ : RExpr → Nat) (hc : NotAsm c)
     (hdone : ∀ m r, P m r → r.done.isSome → Exec L E log Q (.expr r c k a stk m))
     (hshape : ∀ m r, P m r → r.done = none →
