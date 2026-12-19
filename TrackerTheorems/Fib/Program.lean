@@ -11,7 +11,7 @@ Written by `scripts/tracker/theorem-ast.py` (docs/TRACKER.md, *Theorems*),
 and checked by the `theorems` area of `tests/run.sh`. `program` is the
 post-intake unit that
 
-    lean-cc -O1 -std=gnu17 -DFIB_MAX=38 -c scripts/tracker/classics/fib.c
+    lean-cc -O1 -std=gnu17 -DFIB_MAX=38 -c -x c scripts/tracker/classics/fib.c
 
 compiles, run from the repository's root, from the source
 

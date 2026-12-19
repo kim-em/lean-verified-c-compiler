@@ -2161,12 +2161,25 @@ try:
     check("statement_span: a multiline literal's closing line, at column 0, is the statement's, not the next item",
           sp1_ == (1, 3, 1) and sp2_ == (5, 7, 5)
           and gen.statement_body(lit_src_, sp1_[2], sp1_[1]) == 'def S : Prop :=\n  P r#"a\n"#')
+    nb_src_ = "def S : Prop :=\n  True\n/-- A nearby definition -/ def T : Prop := False\n"
+    nb2_src_ = "def S : Prop :=\n  True\n/- a\n-/ def T : Prop := False\n"
+    amb_src_ = "def S : Prop :=\n/- c -/ True\n"
+    try:
+        gen.statement_span(amb_src_, "S", "x")
+        amb_ok_ = False
+    except gen.DataError:
+        amb_ok_ = True
+    check("statement_span: a column-0 comment then a command ends the statement; a column-0 comment then other"
+          " code is refused as ambiguous",
+          gen.statement_span(nb_src_, "S", "x") == (1, 2, 1) and gen.statement_span(nb2_src_, "S", "x") == (1, 2, 1)
+          and amb_ok_)
     thf_ = {"fib": dict(bench=["fib"], src="f.c")}
     check("theorem_of: a result built from the row's workloads and recorded source has its theorem; another program named alike, or another source, has none",
           gen.theorem_of(thf_, dict(name="fib", bench=["fib"], units=["f.c"])) is not None
           and gen.theorem_of(thf_, dict(name="fib", bench=[], units=["f.c"])) is None
           and gen.theorem_of(thf_, dict(name="fib", bench=["fib"], units=["g.c"])) is None
-          and gen.theorem_of(thf_, dict(name="hanoi", bench=["fib"], units=["f.c"])) is None)
+          and gen.theorem_of(thf_, dict(name="hanoi", bench=["fib"], units=["f.c"])) is None
+          and gen.theorem_of(thf_, dict(name="fib", bench=["fib"], units=["./f.c"])) is not None)
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",
           gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))

@@ -1053,6 +1053,10 @@ def lean_code(text):
     return lean_scan(text)[0]
 
 
+COMMAND = re.compile(r"(@\[|#|(def|theorem|lemma|abbrev|instance|structure|inductive|class|namespace|section|end|"
+                     r"open|variable|example|noncomputable|private|protected|set_option|attribute|mutual|universe)\b)")
+
+
 def statement_span(text, name, where, ns=None):
     """The 1-based lines (first, last, def) of the statement `def NAME` in
     the Lean source `text`: from its doc comment (`/--`), if one ends on
@@ -1099,11 +1103,24 @@ def statement_span(text, name, where, ns=None):
         """Line `j` starts inside a string literal (after its opening)."""
         return any(a < line_start[j] < b for a, b in lits)
 
-    # The end, on the scanned code (comments and literals blanked): a
-    # comment at column 0 does not end the body, nor a line inside a
-    # literal (its closing delimiter at column 0 included), which counts as
-    # the body's.
-    while k < len(code) and (not code[k].strip() or code[k][0].isspace() or in_lit(k)):
+    # The end: the next line that starts at column 0 outside a literal and
+    # has code (comments and literals blanked). A line of comment only, at
+    # column 0, does not end the body, nor a line inside a literal (its
+    # closing delimiter at column 0 included), which counts as the body's.
+    # A line that starts with a comment at column 0 and has code after it
+    # ends the body if that code is a command (`/-- d -/ def T`, or a
+    # block comment's closing line before one), and is refused otherwise,
+    # as the body's or not.
+    def ends(j):
+        if in_lit(j) or not lines[j][:1].strip() or not code[j].strip():
+            return False
+        if code[j][:1].strip():
+            return True
+        if COMMAND.match(code[j].lstrip()):
+            return True
+        raise DataError(f"{where}: line {j + 1}, a column-0 comment then code, is ambiguous in the statement {name}")
+
+    while k < len(code) and not ends(k):
         if code[k].strip() or (in_lit(k) and lines[k].strip()):
             hi = k
         k += 1
@@ -1145,7 +1162,8 @@ def load_theorems(path=THEOREMS, root=REPO):
     that commit's, `fact` the C statement's source (statement_body), which
     the page shows, `bench` the program's workloads in programs.toml and
     `src` the source its program module records (theorem_of matches a
-    result by both). Each statement's `def NAME` is in
+    result by both). `rev` also asks the program module to be the
+    revision's. Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks."""
     try:
@@ -1166,15 +1184,21 @@ def load_theorems(path=THEOREMS, root=REPO):
             text = f.read()
         spans = [(n, *statement_span(text, n, f"{file}", ns)) for n in names]
         stmts = [(n, lo, hi) for n, lo, hi, _ in spans]
-        rev = table_rev if table_rev and checkout_rev(root, file, text) == table_rev else None
-        bench = programs_bench.get(prog)
-        # The source the program module records (`Source: SHA  PATH`).
         try:
             with open(os.path.join(root, ast), encoding="utf-8") as f:
-                srcm = re.search(r"^Source: [0-9a-f]{64}  (\S+)$", f.read(), re.M)
+                ast_text = f.read()
         except (OSError, UnicodeDecodeError):
-            srcm = None
-        src = srcm.group(1) if srcm else None
+            ast_text = None
+        # Linked at a revision only if the statements, the table and the
+        # program module are all that revision's.
+        rev = (table_rev if table_rev and checkout_rev(root, file, text) == table_rev and ast_text is not None
+               and checkout_rev(root, ast, ast_text) == table_rev else None)
+        bench = programs_bench.get(prog)
+        # The source the program module records (`Source: SHA  PATH`, the
+        # path all of the rest of the line), normalized as collect.py's
+        # display_path normalizes a repository source.
+        srcm = re.search(r"^Source: [0-9a-f]{64}  (.+)$", ast_text, re.M) if ast_text is not None else None
+        src = os.path.normpath(srcm.group(1)) if srcm else None
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev,
                      "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2]),
                      "bench": bench, "src": src}
@@ -1189,8 +1213,10 @@ def theorem_of(thms, p):
     another source. The defines are not in the results: the page says the
     theorem is about the recorded unit (theorem_cell)."""
     t = thms.get(p.get("name"))
+    units = p.get("units")
     ok = (t is not None and t.get("bench") and p.get("bench") == t["bench"] and t.get("src")
-          and p.get("units") == [t["src"]])
+          and isinstance(units, list) and len(units) == 1 and isinstance(units[0], str)
+          and os.path.normpath(units[0]) == t["src"])
     return t if ok else None
 
 

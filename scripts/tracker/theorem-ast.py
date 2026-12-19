@@ -8,7 +8,7 @@ lean-cc compiles for the tracker program's source with its build's
 defines (its bench/run.py workload, as collect.py builds it): this script
 runs
 
-    lean-cc -O1 -std=gnu17 DEFS -c SRC -o OBJ -fvcc-ast-record=REC
+    lean-cc -O1 -std=gnu17 DEFS -c -x c SRC -o OBJ -fvcc-ast-record=REC
 
 from the repository's root, SRC relative to it, and writes the record's
 unit document (the canonical encoding of the post-intake unit, the
@@ -170,7 +170,9 @@ def elaborate(row, lean_cc):
     src_sha = sha256_file(os.path.join(REPO, row["src"]))
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         rec = os.path.join(d, "unit.rec.json")
-        cmd = [lean_cc, LEVEL, STD, *row["defs"], "-c", row["src"], "-o", os.path.join(d, "unit.o"),
+        # `-x c`, as the tracker's compile (collect.py) has it: the source is C
+        # whatever its name.
+        cmd = [lean_cc, LEVEL, STD, *row["defs"], "-c", "-x", "c", row["src"], "-o", os.path.join(d, "unit.o"),
                "-fvcc-ast-record=" + rec]
         p = subprocess.run(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if p.returncode != 0:
@@ -315,7 +317,7 @@ def wrapper(text):
 def command_of(row):
     """The compile command, shell-quoted (shlex.join): the argument
     vector elaborate runs, with lean-cc's name."""
-    return shlex.join(["lean-cc", LEVEL, STD, *row["defs"], "-c", row["src"]])
+    return shlex.join(["lean-cc", LEVEL, STD, *row["defs"], "-c", "-x", "c", row["src"]])
 
 
 def main(argv):
@@ -348,13 +350,13 @@ def main(argv):
                     old = f.read()
             except (OSError, UnicodeDecodeError) as e:
                 print(f"FAIL {r['program']}: cannot read {r['ast']}: {e}")
-                status = 1
+                status = max(status, 1)
                 continue
             listed = listed_headers(old)
             if listed is None:
                 print(f"FAIL {r['program']}: {r['ast']} has no well-formed list of system headers"
                       f" (regenerate it with scripts/tracker/theorem-ast.py)")
-                status = 1
+                status = max(status, 1)
                 continue
             # The module is this row's (its program, command and namespace),
             # whatever the host: checked before the headers can make it SKIP.
@@ -362,17 +364,17 @@ def main(argv):
                 src_now = sha256_file(os.path.join(REPO, r["src"]))
             except OSError as e:
                 print(f"FAIL {r['program']}: cannot read {r['src']}: {e}")
-                status = 1
+                status = max(status, 1)
                 continue
             why = document_ok(old)
             if why is not None:
                 print(f"FAIL {r['program']}: {r['ast']} {why} (regenerate it with scripts/tracker/theorem-ast.py)")
-                status = 1
+                status = max(status, 1)
                 continue
             if skeleton(old) != skeleton(module_text(r, "", listed, command_of(r), src_now)):
                 print(f"FAIL {r['program']}: {r['ast']} is not the module of this row's program, command"
                       f" ({command_of(r)}) and namespace (regenerate it with scripts/tracker/theorem-ast.py)")
-                status = 1
+                status = max(status, 1)
                 continue
             here = []
             for h, p in listed:
@@ -389,7 +391,7 @@ def main(argv):
             doc, headers, command, src_sha = elaborate(r, a.lean_cc)
         except (RuntimeError, OSError, KeyError, ValueError) as e:
             print(f"FAIL {r['program']}: {e}")
-            status = 1
+            status = max(status, 1)
             continue
         text = module_text(r, doc, headers, command, src_sha)
         if a.check:
@@ -400,7 +402,7 @@ def main(argv):
                       f" (regenerate it with scripts/tracker/theorem-ast.py, then fix the proofs; a host"
                       f" header outside the list, one of macros only, or another selection of headers, as"
                       f" of another GCC's, can also cause this)")
-                status = 1
+                status = max(status, 1)
         else:
             if os.path.exists(path):
                 try:

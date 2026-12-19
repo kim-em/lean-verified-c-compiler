@@ -663,7 +663,7 @@ or its correctness theorems import depends on it
 (`scripts/spec-imports.sh`). Each program has:
 
 * **its program** (`Program.lean`, generated: do not edit), the
-  post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c SRC` compiles, as the
+  post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c -x c SRC` compiles, as the
   canonical document of its AST record (`-fvcc-ast-record`), embedded by
   `ast_document%` (`TrackerTheorems/Embed.lean`), which decodes it at
   elaboration: that the term is the document's program rests on that

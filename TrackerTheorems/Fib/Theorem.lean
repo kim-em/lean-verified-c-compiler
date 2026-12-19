@@ -14,7 +14,8 @@ startup memory, with the environment in
 control and nothing pending, its only steps (`step_top`) break its
 contract, call `main` in (with no arguments: `main` is the only
 definition with none, `funDefIn_main`), or, once `main` has returned,
-end the process with `main`'s value. So every execution from the start
+respond with `.exit` carrying `main`'s value (the modeled response, not
+a promise that the process ended). So every execution from the start
 calls `main` (`main_spec`, which makes the calls of `putchar` for
 `output`, each answered as the contract allows), returns 0 to the
 environment, and ends with the `.exit 0` response (`reach_init`, a derivation of
@@ -38,7 +39,8 @@ def TopW (c : State × List Event) : Prop :=
 of `putchar`. -/
 def WaitS (c : State × List Event) : Prop := PutW c ∨ TopW c
 
-/-- The end of the run: the process ended, after the run. -/
+/-- The end of the run: the modeled final state `.halted`, after a trace
+that is the run (`Run`, ending with the `.exit 0` response). -/
 def Done (c : State × List Event) : Prop := c.1 = .halted ∧ Run output c.2
 
 section
@@ -112,8 +114,8 @@ theorem runPrefix_of {fa : Nat} {ops : List EnvOp} {p : List Event} (h : WritesP
 
 /-- **After the top-level call returned 0**: the waiting state is final
 (the trace may end there, at the return, with no `exit`: the environment
-stopped), and any further step ends the process with `exit 0`, or breaks
-the environment's contract. -/
+stopped), and its only other successors record the `.exit 0` response
+(then `.halted`) or a breach of the environment's contract. -/
 theorem reach_returned {fa : Nat} {ops : List EnvOp} {evs : List Event} {sn : Nat → Option (BitVec 8)} {m : Mem}
     (hw : Writes output.toList evs) :
     Reach (openLTS (linked o) (env A)) (fun c => RunPrefix output c.2) WaitS Done
