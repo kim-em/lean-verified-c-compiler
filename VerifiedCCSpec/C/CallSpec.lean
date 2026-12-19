@@ -234,7 +234,11 @@ the contract) and their precedence are `Step.callIn`'s and
 `EnvViolation`'s. In an arbitrary memory another function's
 callable block may be at `fa` too; then `fa` is not `sym`'s address.
 Several blocks of `sym`'s own at `fa`, or blocks there that are no call
-target (dead, unshared), do not matter. -/
+target (dead, unshared), do not matter. The outcomes are those over the
+image's area (`EnvSpec.imageArea`), which include every outcome over
+the area after any trace (`EnvSpec.area`, which only adds the stack of
+the calls in progress), so the premise covers the call in after any
+trace. -/
 def SymAddr (L : Linked) (E : EnvSpec) (m : Mem) (ops : List EnvOp) (sym : Sym) (fa : Nat) : Prop :=
   ∃ u d body, L.funDefs sym = [(u, d, body)] ∧ ∀ m₁, m.EnvOps E.imageArea ops m₁ →
     CallInTarget L m₁ fa u d body ∧
@@ -273,7 +277,9 @@ allocation is taken by that allocation, so the condition holds there
 and fails with `m` in place of `m₁`). The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`, `EnvSpec.topLevel`) does not see: it receives
-only the shared view (`Mem.sharedView`). -/
+only the shared view (`Mem.sharedView`). As for `SymAddr`, the outcomes
+are those over the image's area, which include those over the area after
+any trace (`EnvSpec.area`). -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
   ∀ u d body m₁ m₂ vs, CallInTarget L m₁ fa u d body →
     DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →
@@ -313,7 +319,7 @@ the callback fixtures (#519) take it at the entry of a callback
 attempted with a nonempty waiting stack (`ep_nested`). -/
 def EnvPlaceStep (E : EnvSpec) (c₀ : State × List Event) (l : Option Event) : Prop :=
   ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
-    m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁
+    m.EnvPlaceFail (E.area c₀.2) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area c₀.2) ops m₁
 
 /-- **Total correctness of one call in**, at `fa` with `args` and `ops`
 and the layout witness `lo` and `top` (the stack's low end and the
@@ -438,9 +444,9 @@ stuck; a conflict only in the callee's freed locals does not block it; every `MI
 It holds of every state reachable from startup in a program whose units
 meet `UnitsAt` (`SInvAt.star`), not of arbitrary memories. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
-  ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →
+  ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps (E.area log) ops m₁ → Inv m₁) →
     SymAddr L E m ops sym fa →
-    (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁.sharedView stk (.callIn fa args ops lo top)) →
+    (∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁.sharedView stk (.callIn fa args ops lo top)) →
     spec.pre ⟨log, args, ops, m.sharedView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops lo top ∧ KeepsInv L E Inv stk m log fa args ops lo top
 

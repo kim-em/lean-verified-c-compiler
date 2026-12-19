@@ -800,5 +800,35 @@ theorem ofAbiRet_pres {L : Linked} {cs es} {m m' : Mem} {t : CType} {r : Option 
   | void => exact Pres.refl m
   | val h => exact ofAbi_pres h
 
+/-- **Operations permitted over one area, judged over another** (#645 PR
+C2): they are permitted there too, or they break the contract there (at
+the first allocation that meets the other area). -/
+theorem envOps_widen {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : m.EnvOps A ops m') :
+    m.EnvOps A' ops m' ∨ m.EnvBadOps A' ops := by
+  induction h with
+  | nil => exact .inl .nil
+  | read hr _ ih => exact ih.elim (fun h => .inl (.read hr h)) (fun h => .inr (.read hr h))
+  | write hs hw _ ih => exact ih.elim (fun h => .inl (.write hs hw h)) (fun h => .inr (.write hs hw h))
+  | @alloc _ _ a n _ _ hn _ hb hv hk _ ih =>
+    by_cases hA : ∀ i, i < n → ¬ A' (a + i)
+    · exact ih.elim (fun h => .inl (.alloc hn hA hb hv hk h)) (fun h => .inr (.alloc hn hA hb hv hk h))
+    · refine .inr (.allocBad (.inr (.inl ?_)))
+      exact Classical.byContradiction fun hne => hA fun i hi hA' => hne ⟨i, hi, hA'⟩
+  | free hb ha ho hadr _ ih => exact ih.elim (fun h => .inl (.free hb ha ho hadr h)) (fun h => .inr (.free hb ha ho hadr h))
+  | output _ ih => exact ih.elim (fun h => .inl (.output h)) (fun h => .inr (.output h))
+  | input _ ih => exact ih.elim (fun h => .inl (.input h)) (fun h => .inr (.input h))
+
+/-- Operations permitted over an area are permitted over a smaller one. -/
+theorem envOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m m' : Mem} {ops : List EnvOp}
+    (h : m.EnvOps A' ops m') : m.EnvOps A ops m' := by
+  induction h with
+  | nil => exact .nil
+  | read hr _ ih => exact .read hr ih
+  | write hs hw _ ih => exact .write hs hw ih
+  | alloc hn hA' hb hv hk _ ih => exact .alloc hn (fun i hi h => hA' i hi (hA _ h)) hb hv hk ih
+  | free hb ha ho hadr _ ih => exact .free hb ha ho hadr ih
+  | output _ ih => exact .output ih
+  | input _ ih => exact .input ih
+
 
 end VerifiedCC.Proof.CStep

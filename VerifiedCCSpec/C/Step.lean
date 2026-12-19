@@ -1195,7 +1195,12 @@ def RetShape : List Frame → Option AbiVal → Prop
 are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
 response is not (no pending external call at the head of the stack to
 return from, an `asm` block or nothing being there, the contract forbids
-it, an ill-formed value, no such function to call). A call in's target
+it, an ill-formed value, no such function to call, or it leaves a live
+announcement where the units' frames go: a call in's in the stack below
+its `top` from its `lo` (`Mem.EnvMeets`), a call out's return's in the
+stack below the call's witness (`RetBreach`; #645 PR C2). The
+operations are judged over the area after the trace (`EnvSpec.area`:
+the image's, and the stack the calls in progress hold). A call in's target
 and shapes are judged in the memory after its operations, whose reads
 may share the callee (issue #487); in the `Mem.EnvBadOps` arm, in the
 memory before them. No such function
@@ -1228,24 +1233,26 @@ needs a pending external call at the head of the stack, which stays
 pending; with an `asm` block or nothing at the head it is no response
 to a call, classified as above. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
         ¬ ContractOK L E log m.sharedView stk (.extRet r ops) ∨
-        ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk' ∧
-          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v))
-  | .callIn f args ops lo top => (CallInShape L m f args ∧ m.EnvBadOps E.imageArea ops) ∨
-      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m₁ f args ∧
+        (∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk' ∧
+          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v) ∨
+        RetBreach log m₁))
+  | .callIn f args ops lo top => (CallInShape L m f args ∧ m.EnvBadOps (E.area log) ops) ∨
+      ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ CallInShape L m₁ f args ∧
         (¬ ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨
-          ∃ u d body, CallInTarget L m₁ f u d body ∧
+          (∃ u d body, CallInTarget L m₁ f u d body ∧
             ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁
-              (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
+              (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs) ∨
+          m₁.EnvMeets lo top)
   | .callInUncovered f ops =>
     ((∃ u d body, CallInTarget L m f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false) ∧
-      m.EnvBadOps E.imageArea ops) ∨
-    ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+      m.EnvBadOps (E.area log) ops) ∨
+    ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
       ∃ u d body, CallInTarget L m₁ f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false
-  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK L E log m.sharedView stk ev
-  | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ¬ ContractOK L E log m.sharedView stk ev
+  | .envStep ops => m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
         ¬ ContractOK L E log m.sharedView stk (.envStep ops))
   | _ => False
@@ -1289,15 +1296,15 @@ environment's (`Mem.EnvOps`, `Mem.EnvBadOps`) before the response is
 blamed on the missing block. -/
 def AsmViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
   | .asmRet outs ops l => (∀ v ∈ outs, v.isUnread = false) ∧ match stk with
-    | .asm info ins hist rs ds _ a :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
-        ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧
+    | .asm info ins hist rs ds _ a :: _ => m.AsmBadOps (E.area log) (asmMemory info) rs ops ∨
+        ∃ m₁, m.AsmOps (E.area log) (asmMemory info) rs ops m₁ ∧
           (¬ (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) (.asmRet outs ops l) ∨ l ≠ none ∨
             ¬ ∃ m₂ vs, OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs)
-    | _ => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁
+    | _ => m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁
   | .asmStep ops => match stk with
-    | .asm info ins hist rs _ _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
-        ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧ ¬ (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) (.asmStep ops)
-    | _ => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁
+    | .asm info ins hist rs _ _ _ :: _ => m.AsmBadOps (E.area log) (asmMemory info) rs ops ∨
+        ∃ m₁, m.AsmOps (E.area log) (asmMemory info) rs ops m₁ ∧ ¬ (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) (.asmStep ops)
+    | _ => m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁
   | _ => False
 
 /-- A volatile access (C11 5.1.2.3p6: an access to a volatile object is
@@ -2035,12 +2042,14 @@ inductive Step : State → Option Event → State → Prop
         (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
   -- The environment.
   /-- The external call at the head of the waiting stack returns, after
-  the environment's operations, as its contract allows. The call's operands are settled,
+  the environment's operations, as its contract allows, leaving no live
+  announcement in the stack below the call's witness (`RetBreach`). The call's operands are settled,
   by the call, with the first operands of the sequenced operators it is
   evaluated after (`PlugRet`), as for `retInternal`. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
-      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
+      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet r ops) → m.EnvOps (E.area log) ops m₁ →
       OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
+      ¬ RetBreach log m₁ →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call or an `asm` block (one with
@@ -2049,21 +2058,25 @@ inductive Step : State → Option Event → State → Prop
   environment's violation (`EnvViolation`, `Event.callInUncovered`). The
   event's layout witness `lo` and `top` (the stack's low end and the
   call's stack top, `Event.callIn`) is the environment's choice, any
-  here: the ABI relation fixes it to the machine's (`Abi.AbiMatch`). -/
+  here: the ABI relation fixes it to the machine's (`Abi.AbiMatch`). No
+  live announcement may meet the stack below `top` from `lo` after the
+  operations (`Mem.EnvMeets`): the callee's frames go there. -/
   | callIn {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
-      m.EnvOps E.imageArea ops m₁ →
+      m.EnvOps (E.area log) ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = false → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
+      ¬ m₁.EnvMeets lo top →
       Step (.wait stk m) (some (.callIn f args ops lo top))
         (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
   /-- A callback into a function with volatile parameters, which first
   writes them (`volEntry`, as `CallStep.internalVol`). -/
   | callInVol {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
-      m.EnvOps E.imageArea ops m₁ →
+      m.EnvOps (E.area log) ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = true → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
+      ¬ m₁.EnvMeets lo top →
       Step (.wait stk m) (some (.callIn f args ops lo top))
         (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction).
@@ -2076,17 +2089,18 @@ inductive Step : State → Option Event → State → Prop
   prefix that a source execution reaching undefined behaviour has). -/
   | callInUB {stk m f args ops lo top u d body m₁ m₂ vs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
-      m.EnvOps E.imageArea ops m₁ →
+      m.EnvOps (E.area log) ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →
+      ¬ m₁.EnvMeets lo top →
       Step (.wait stk m) (some (.callIn f args ops lo top)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its
   operations, as the contract of the innermost pending external call or
   `asm` block (for a block, also its permissions, `asmRespOK`) or, with
   nothing pending, the top-level caller's allows (`ContractOK`). -/
-  | exit {stk m s ops m₁} : ContractOK L E log m.sharedView stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
+  | exit {stk m s ops m₁} : ContractOK L E log m.sharedView stk (.exit s ops) → m.EnvOps (E.area log) ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted
-  | abort {stk m ops m₁} : ContractOK L E log m.sharedView stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
+  | abort {stk m ops m₁} : ContractOK L E log m.sharedView stk (.abort ops) → m.EnvOps (E.area log) ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
   /-- During an external call at the head of the waiting stack (for an
   `asm` block, `asmIdle`), the environment may compute without
@@ -2110,7 +2124,7 @@ inductive Step : State → Option Event → State → Prop
   and then computes for ever has the byte in its trace before it
   diverges (`envIdle`). -/
   | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.envStep ops) →
-      m.EnvOps E.imageArea ops m₁ →
+      m.EnvOps (E.area log) ops m₁ →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.envStep ops))
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
@@ -2119,7 +2133,7 @@ inductive Step : State → Option Event → State → Prop
   restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
   see the premises and `envRespOps`. -/
   | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK L E log m.sharedView stk ev → EnvRespOK L stk m ev →
-      m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →
+      m.EnvPlaceFail (E.area log) ops → (¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) →
       Step (.wait stk m) (some ev) .wrong
   -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
   /-- A statement expression `({ ... })` at an evaluable position (GCC's
@@ -2286,7 +2300,7 @@ inductive Step : State → Option Event → State → Prop
   after the `asm` runs. The event is recorded for the innermost pending
   external call or `asm` block below, if any (`recordEv`). -/
   | asmRet {info ins hist rs ds k a stk m outs ops m₁ m₂ vs m₃} :
-      (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) (.asmRet outs ops none) → m.AsmOps (E.area log) (asmMemory info) rs ops m₁ →
       OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → AsmStores L.target m₂ ds vs m₃ →
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none))
         (.stmt .null k a (recordEv stk (.asmRet outs ops none)) m₃)
@@ -2295,13 +2309,13 @@ inductive Step : State → Option Event → State → Prop
   be modified: a `const` object, 6.7.3p6): undefined, after the block's
   end. -/
   | asmStoreUB {info ins hist rs ds k a stk m outs ops m₁ m₂ vs} :
-      (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) (.asmRet outs ops none) → m.AsmOps (E.area log) (asmMemory info) rs ops m₁ →
       OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → (¬ ∃ m₃, AsmStores L.target m₂ ds vs m₃) →
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none)) .wrong
   /-- During the block, the environment makes operations within the
   block's permissions and keeps control, as the contract allows. -/
   | asmStep {info ins hist rs ds k a stk m ops m₁} : (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) (.asmStep ops) →
-      m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      m.AsmOps (E.area log) (asmMemory info) rs ops m₁ →
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmStep ops))
         (.wait (.asm info ins (hist ++ [.asmStep ops]) rs ds k a :: stk) m₁)
   /-- The block computes without interacting, for a while or for ever,
@@ -2417,8 +2431,8 @@ inductive Step : State → Option Event → State → Prop
   return that is none of these is the environment's violation
   (`envBad`), not the program's undefined behaviour. -/
   | extRetNoreturnUB {f args hist rt e c k a stk m r ops m₁ m₂ v} :
-      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →
-      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →
+      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet r ops) → m.EnvOps (E.area log) ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →
+      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) → ¬ RetBreach log m₁ →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) .wrong
   -- Milestone 4, volatile.
   /-- A read-write register output of an `asm` statement through a
@@ -2445,7 +2459,7 @@ inductive Step : State → Option Event → State → Prop
   object (stricter than C17; the compiler's intake refuses every `asm`
   statement, docs/C-SEMANTICS.md, *Inline assembly*). -/
   | asmRetVolUB {info ins hist rs ds k a stk m outs ops m₁ m₂ vs p ty c al b off blk} :
-      (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) (.asmRet outs ops none) → m.AsmOps (E.area log) (asmMemory info) rs ops m₁ →
       OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → (p, ty) ∈ ds → accessOf L.target ty = some (c, al) →
       m₂.Resolve (m₂.norm p) c.size al b off → m₂.blocks b = some blk → VolHit blk.volatile off c.size →
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none)) .wrong

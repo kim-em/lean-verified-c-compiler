@@ -776,4 +776,89 @@ structure EnvSpec where
 address is set aside for the program. -/
 def EnvSpec.any : EnvSpec := {}
 
+/-! ### The units' calls in progress and the stack they hold
+
+#645 PR C2 (docs/design/CODE-MODELS.md, section 10, *The caller's
+objects on the same stack*). A shared object's caller may announce
+storage of its own stack (`EnvOp.alloc`). The image's area then leaves
+the stack out (`Target.Open.footprint` of a `lib` link), and the
+stack the units' calls in progress hold is read off the trace from the
+layout witnesses the events carry (`Event.callIn`'s `lo` and `top`,
+`Event.extCall`'s `sp`): the environment may not announce storage
+there, and two of its responses that would leave an announcement where
+the units' frames go are violations (`Mem.EnvMeets`,
+`C.EnvViolation`). -/
+
+/-- **A call of the units in progress**, read off the trace: its call
+in's witness (`lo`, the stack's bottom, and `top`, the caller's stack
+pointer before the call) and, while it waits for one, the witness of its
+pending call out (`out`: the end of that call's argument window,
+`Event.extCall`'s `sp`). -/
+structure ActiveCall where
+  lo : Nat
+  top : Nat
+  out : Option Nat
+  deriving DecidableEq, Repr
+
+/-- The calls in progress after one more event, innermost first: a call
+in starts one, a call out of the innermost makes it wait, the response
+to that call out ends the wait, and a return out ends the innermost.
+Every other event leaves them. -/
+def ActiveCall.next (cs : List ActiveCall) : Event → List ActiveCall
+  | .callIn _ _ _ lo top => ⟨lo, top, none⟩ :: cs
+  | .extCall _ _ sp => match cs with
+    | c :: cs => { c with out := some sp } :: cs
+    | [] => []
+  | .extRet _ _ => match cs with
+    | c :: cs => { c with out := none } :: cs
+    | [] => []
+  | .retOut _ _ => cs.tail
+  | _ => cs
+
+/-- **The units' calls in progress after the trace `log`**, innermost
+first (`ActiveCall.next`, from none). -/
+def activeCalls (log : List Event) : List ActiveCall := log.foldl ActiveCall.next []
+
+/-- **The stack a call in progress holds**: from its pending call out's
+witness up to its top while it waits for one (the frames of the
+suspended activations and their outgoing arguments' area above the
+window), from the stack's bottom up to its top while it runs (an `asm`
+block's responses). -/
+def ActiveCall.Holds (c : ActiveCall) (x : Nat) : Prop :=
+  match c.out with
+  | some sp => sp ≤ x ∧ x < c.top
+  | none => c.lo ≤ x ∧ x < c.top
+
+/-- **The environment's forbidden area after the trace `log`**: the
+image's area and the stack every call in progress holds
+(`ActiveCall.Holds`). An allocation meeting it is a contract violation
+(`Mem.EnvBadOps.allocBad`). -/
+def EnvSpec.area (E : EnvSpec) (log : List Event) (x : Nat) : Prop :=
+  E.imageArea x ∨ ∃ c ∈ activeCalls log, c.Holds x
+
+/-- **A live announcement meets `[lo, hi)`**: some live block the
+environment announced (`Owner.envHeap`) has a byte there. -/
+def Mem.EnvMeets (m : Mem) (lo hi : Nat) : Prop :=
+  ∃ b blk a, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .envHeap ∧ blk.addr = some a ∧
+    a < hi ∧ lo < a + blk.size
+
+/-- **A return from a call out leaves an announcement in the stack
+below it** (#645 PR C2, ruling Q4: a stack buffer the environment
+announced during the call out ends at its return): after the trace
+`log`, whose innermost call in progress waits for a call out with
+witness `sp`, a live announcement meets the stack below `sp`, from that
+call's `lo`. The units' frames grow there once the call resumes. -/
+def RetBreach (log : List Event) (m : Mem) : Prop :=
+  match activeCalls log with
+  | ⟨lo, _, some sp⟩ :: _ => m.EnvMeets lo sp
+  | _ => False
+
+/-- No announcement meets an empty range ending at `0`. -/
+theorem Mem.not_envMeets_zero (m : Mem) (lo : Nat) : ¬ m.EnvMeets lo 0 := by
+  rintro ⟨_, _, _, _, _, _, _, h, _⟩; exact Nat.not_lt_zero _ h
+
+/-- With no call in progress, a return breaks nothing. -/
+theorem RetBreach.nil (m : Mem) : ¬ RetBreach [] m := by
+  simp [RetBreach, activeCalls]
+
 end VerifiedCC.C

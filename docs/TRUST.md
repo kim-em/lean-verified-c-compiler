@@ -1705,6 +1705,30 @@ assumes of the other code in the process:
   model reads no shared library's headers (`libc.so.6`'s own RELRO is
   outside it, as are its pieces), and it models `.rodata` as the byte
   hull of its pieces rather than as the pages the loader maps.
+- **The environment announces no qualified object** (#645 PR C2; ruling
+  R3(a)): no `EnvOp.alloc` spans a byte of an object defined with a
+  `const`- or `volatile`-qualified type, or of a subobject so qualified
+  (a member of an unqualified structure declared `volatile int v;`, say),
+  wherever the object lies: a caller's automatic object on the stack,
+  which a shared object's caller may pass to an export, or a static one.
+  This is a premise on the concrete environment, not a source-level
+  `envBad` case. `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc`
+  makes the same writable, unqualified block for `int x`, `const int x`
+  and `volatile int x` at the same address, so no event tells them
+  apart. Were such an object announced, an export that stores through a
+  pointer with the `const` cast away, or reads a `volatile` object
+  through a non-volatile lvalue, would perform an access that C17
+  6.7.3p6 leaves undefined, and the model would admit it. Allocated
+  storage has no declared type (C17 6.5p6) and is not covered by this
+  premise. Carrying the qualifiers in the announcement is the later
+  alternative (docs/design/CODE-MODELS.md, section 10, which records
+  this ruling as superseding the `envBad` reading of #645's Q2 for
+  qualifiers). How it was checked of a concrete environment: the gcc
+  host of the stack-buffer run fixtures (#645 PR D, #806; tests/run.sh,
+  the shared-objects block, `stkhost.c`) passes only unqualified `int`
+  arrays to the library's exports (its automatic `hb` buffers and its
+  `main`'s), and none of its `const` objects; a caller that passes a
+  qualified object is outside the guarantee.
 - **The top-level caller** (`C.EnvSpec.topLevel`, PR 21's third review):
   the environment's calls into the units with nothing pending, and its
   `exit` and `abort` then, are checked against the top-level caller's
