@@ -30,18 +30,24 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   may not add to (emission's totality reads them), and the foreign
   symbols among them, which a pass keeps (the link's imports).
 * `Start`: the startup memory's facts a pass may use.
-* `ModelOnly gs`: the steps into undefined behaviour `Opt.Refines`'
-  escapes may not use (`Proof/Opt/Refines.lean`): every one but the
-  exact list of genuine failures (`Proof/Opt/ModelOnly.lean`), integer operators' undefined
-  cases on determinate operands. An exact match, a target `ub tr`
+* `ModelOnly gs`: the states from which a step into undefined behaviour
+  is one `Opt.Refines`' escapes may not use (`Proof/Opt/Refines.lean`):
+  every state but the genuine ones (`Proof/Opt/ModelOnly.lean`), those
+  with an operand in a listed case among the operands a successful step
+  of their next instruction or terminator needs (for a branch, its
+  condition, or the taken edge's arguments once it has a truth value),
+  whatever else fails in the step,
+  selected integer operators' undefined cases on determinate operands
+  within their types' ranges (signed `INT_MIN % -1`, among others, is
+  left out). An exact match, a target `ub tr`
   matched by the source's own `ub tr`, is no escape and is always
   allowed.
 * `Some`: a pass applied to some of the units of a link (mixed levels).
 * `Pass.Correct`: the contract. `schedule_correct`: every pass of the
   schedule meets it. `run_refines`: the schedule, each unit at its own
   level, refines its input: `Sem.Refines` unconditionally (the conjunct
-  `Main/Compose.lean` consumes), and `Opt.Refines ModelOnly` under
-  `NoModelOnly` of the input.
+  `Main/Compose.lean` consumes), and `Opt.Refines (ModelOnly gs)` under
+  `NoModelOnly` of the input, for `gs` the input units.
 -/
 
 namespace VerifiedCC.Proof.Opt
