@@ -999,8 +999,10 @@ def records_html(srcs, ctx, host=True):
     if ctx["recs"] is None:
         return ("<li>Third-party files are from the <code>tests/MANIFEST</code> records "
                 + ", ".join(f"<code>[{esc(r)}]</code>" for r in recs)
-                + "; this checkout's tests/MANIFEST is not the one the results were collected with, so their "
-                "revisions are not shown and their files are not linked.</li>")
+                + ("; this checkout's tests/MANIFEST is not the one the results were collected with"
+                   if is_digest(ctx["inputs"].get("manifest_sha256")) else
+                   "; the collection recorded no manifest fingerprint, so this checkout's tests/MANIFEST cannot be "
+                   "matched to it") + ", so their revisions are not shown and their files are not linked.</li>")
     out = []
     for rec in recs:
         r = ctx["recs"].get(rec, {})
@@ -1369,8 +1371,8 @@ def bench_measured_html(p, bench, results, ctx):
                                    + ", ".join(f"<code>{esc(x)}</code>" for x in repo_used)
                                    + ") are the collection revision's, so those linked files are the ones measured."
                                    if repo_used else "; the workload has no repository input to fingerprint.")
-                                if not probs else "What the results files recorded is not all the collection "
-                                "revision's, so the recipe and files above are not claimed as what they measured: "
+                                if not probs else "What the results files recorded does not establish that the "
+                                "recipe and files above are what they measured: "
                                 + esc("; ".join(probs)) + ".")
                       + third_party_html(has_records, ctx, probs, other_manifest, no_manifest) + "</li>")
         for k, f in files:
@@ -1430,9 +1432,10 @@ def third_party_html(has_records, ctx, probs, other_manifest, no_manifest):
     if not has_records:
         return ""
     if ctx["recs"] is None:
-        out = (" The third-party files are not linked: this checkout's tests/MANIFEST is not the collection's"
-               + ("" if is_digest(ctx["inputs"].get("manifest_sha256")) else
-                  " (the collection recorded no manifest fingerprint)") + ".")
+        out = (" The third-party files are not linked: "
+               + ("this checkout's tests/MANIFEST is not the collection's." if is_digest(ctx["inputs"].get("manifest_sha256"))
+                  else "the collection recorded no manifest fingerprint, so this checkout's tests/MANIFEST cannot be "
+                  "matched to it."))
     elif not other_manifest and not no_manifest and not probs:
         out = (" The third-party files are the collection's tests/MANIFEST pins, the manifest the results were "
                "measured with.")

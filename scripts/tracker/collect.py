@@ -1015,16 +1015,24 @@ class Program:
             j = re.match(JOINED_PATH_OPTION + "(?=/)", a)
             m = re.search(r"(?:^|(?<=[= ,]))/", a)
             i = j.end() if j else m.start() if m else None
-            top = a[i:].split("/")[1] if i is not None else ""
+            def hosted(p):
+                # Its first nonempty component (`//var/x` is /var/x) a
+                # directory of this host.
+                top = next((c for c in p.split("/") if c), "")
+                return top not in ("", ".", "..") and os.path.isdir("/" + top)
+
             def short(p):
                 # display_path, with a system path it keeps whole (a
                 # toolchain file, /usr/include/...) by its base name.
                 d = display_path(p, self.roots)
                 return os.path.basename(d) if d.startswith("/") else d
-            if top and top not in (".", "..") and os.path.isdir("/" + top):
+            if i is not None and hosted(a[i:]):
                 a = a[:i] + short(a[i:])
-            # A quoted one (-DDATA="/home/x/data") too, quotes kept.
-            return re.sub(r"(?<=[= ,])([\"'])(/[^\"']*)\1", lambda t: t.group(1) + short(t.group(2)) + t.group(1), a)
+            # A quoted one (-DDATA="/home/x/data") too, quotes kept, by the
+            # same rule (`-DAPI="/v1/items"` is kept).
+            return re.sub(r"(?<=[= ,])([\"'])(/[^\"']*)\1",
+                          lambda t: t.group(1) + (short(t.group(2)) if hosted(t.group(2)) else t.group(2)) + t.group(1),
+                          a)
         def repo(path):
             return self.source(os.path.join(REPO, path))
         return dict(sources=[dict(self.source(s), unit=display_path(s, self.roots)) for s in self.srcs],

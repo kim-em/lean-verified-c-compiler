@@ -2487,7 +2487,7 @@ try:
                          rt_bench_with_manifest_("1" * 64))
     check("generate: protocol sources whose fingerprints differ from the measured ones are not claimed as measured, "
           "nor third-party files under another manifest, nor linked without the collection's manifest",
-          "not claimed as what they measured" in rt_fib2_ and "its scripts/tracker/classics/fib.c differs from the collection checkout" in rt_fib2_
+          "does not establish that the recipe and files above are what they measured" in rt_fib2_ and "its scripts/tracker/classics/fib.c differs from the collection checkout" in rt_fib2_
           and "are the ones measured" not in rt_fib2_
           and "the manifest the results were measured with" in rt_same_ and "another tests/MANIFEST" not in rt_same_
           and "the manifest the results were measured with" not in rt_diff_
@@ -2557,7 +2557,7 @@ try:
     check("generate: a source the collection did not check is not linked at the revision nor claimed as measured",
           rt_blob_("scripts/tracker/classics/fib.c") not in rt_modp_
           and "not checked to be the revision's in the collection's checkout" in rt_section_(rt_modp_, "host-measured")
-          and "not claimed as what they measured" in rt_section_(rt_modp_, "bench-measured")
+          and "does not establish that the recipe and files above are what they measured" in rt_section_(rt_modp_, "bench-measured")
           and "scripts/tracker/classics/fib.c was not checked" in rt_section_(rt_modp_, "bench-measured")
           and rt_blob_("scripts/tracker/collect.py") in rt_modp_
           and gen.repo_url(rt_unk_, "scripts/tracker/collect.py") is None
@@ -2669,6 +2669,10 @@ try:
           "the manifest the results were measured with" in rt_samenb_
           and "the manifest the results were measured with" not in rt_samenbref_
           and "The third-party files are not linked" in rt_nolinkdiff_
+          and "cannot be matched to it" in rt_section_(gen.program_html(rt_nb_, dict(rt_res_, inputs=dict(
+              rt_res_["inputs"], manifest_sha256=None)), gen.load_bench([rt_g1f_]), ubs, {}, gen.REPO_URL), "bench-measured")
+          and "is not the collection" not in rt_section_(gen.program_html(rt_nb_, dict(rt_res_, inputs=dict(
+              rt_res_["inputs"], manifest_sha256=None)), gen.load_bench([rt_g1f_]), ubs, {}, gen.REPO_URL), "bench-measured")
           and "gcc -O1 was measured with another tests/MANIFEST" in rt_nolinkdiff_)
     rt_fibargs_ = rt_wlsec_(rt_res_["programs"][0], "fib", lambda w_: w_.update(args=["1"]))
     check("generate: a recorded reference file other than the recipe's, or other arguments, is named, and an "
@@ -2785,16 +2789,18 @@ try:
     # A row's literal arguments are published as given; only a host path
     # the collection made is redacted; a generation step's ROOT is its row's.
     rt_litp_ = collect.Program(dict(toml_rows_["wc"], args=["https://example.org/a", "-DX=/var/tmp", "101 / 20", "101 /20"],
-                                    defs=["-DURL=\"http://h/p\"", '-DDATA="/var/tmp/data"', "-DCOUNT=(100 /20)"]), br, rt_cache_)
+                                    defs=["-DURL=\"http://h/p\"", '-DDATA="/var/tmp/data"', "-DCOUNT=(100 /20)",
+                                         '-DAPI="/nonexistent-v1/items"', "-DLIB=//var/tmp/x.a"]), br, rt_cache_)
     rt_litp_.libs += ["/usr/lib/gcc/x86_64-linux/11/libgcc.a", "-L/usr/lib/gcc/example"]
     rt_litp_.defs += ['-DHEADER="/usr/include/local.h"']
     rt_lit_ = rt_litp_.describe()
     rt_lnx_ = rt_res_["programs"][3]["build"]
     check("collect: literal arguments and defines are published as given, an absolute path operand by its "
           "display path; a generation step's ROOT is recorded",
-          rt_lit_["args"] == ["https://example.org/a", "-DX=tmp", "101 / 20", "101 /20"] and rt_lit_["defs"][:3] == ['-DURL="http://h/p"', '-DDATA="data"', "-DCOUNT=(100 /20)"]
+          rt_lit_["args"] == ["https://example.org/a", "-DX=tmp", "101 / 20", "101 /20"] and rt_lit_["defs"][:5] == ['-DURL="http://h/p"', '-DDATA="data"', "-DCOUNT=(100 /20)",
+                                       '-DAPI="/nonexistent-v1/items"', "-DLIB=x.a"]
           and rt_lit_["libs"][-2:] == ["libgcc.a", "-Lexample"] and rt_lit_["defs"][-1] == '-DHEADER="local.h"'
-          and sorted(rt_lit_["redacted"]) == sorted(["-DX=tmp", '-DDATA="data"', '-DHEADER="local.h"', "libgcc.a", "-Lexample"])
+          and sorted(rt_lit_["redacted"]) == sorted(["-DX=tmp", '-DDATA="data"', '-DHEADER="local.h"', "libgcc.a", "-Lexample", "-DLIB=x.a"])
           and "shown shortened (so not runnable as shown): <code>generated/libgx.a</code>" in
           rt_section_(gen.program_html(dict(rt_res_["programs"][0], build=dict(rt_res_["programs"][0]["build"],
                                                                                 redacted=["generated/libgx.a"])),

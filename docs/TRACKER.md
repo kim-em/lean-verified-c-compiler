@@ -450,9 +450,13 @@ CFLAGS add are named, as the fingerprints do not cover them. `bench/expected.tsv
 against, is not fingerprinted, so the page links the collection
 revision's and says so. The third-party files are pinned by
 `tests/MANIFEST`, which the results files fingerprint whole: the page
-says they are the ones measured only when a file's manifest fingerprint
-is the collection's, and otherwise that the file was measured with
-another manifest, whose pins may differ.
+says they are the ones measured only when every file's manifest
+fingerprint is the collection's and nothing else differs; that a file was
+measured with another manifest, whose pins may differ, when its
+fingerprint differs from the collection's; and that its pins are not known
+when it records none. When the collection itself recorded no manifest
+fingerprint, the page says this checkout's manifest cannot be matched to
+it, rather than that it differs.
 
 A repository file is linked as its GitHub page at the results' revision.
 A record's file is linked from its `tests/MANIFEST` record: a fetched
