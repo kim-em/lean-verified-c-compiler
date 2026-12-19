@@ -424,7 +424,9 @@ with the model:
 ### Reading the linked file (`Target/Elf.lean`)
 
 `Elf.parse` reads an ELF64 little-endian `EM_X86_64` `ET_EXEC` file, or
-an `ET_DYN` PIE (docs/design/CODE-MODELS.md; milestone 6), as
+an `ET_DYN` PIE (docs/design/CODE-MODELS.md; milestone 6), or an
+`ET_DYN` shared object (no `PT_INTERP`; docs/design/CODE-MODELS.md,
+section 10), as
 the gABI lays it out: the file header (with extended numbering), the
 program headers, the section headers and their names, the symbol table
 and its strings, and the `SHT_RELA` sections `ld --emit-relocs` keeps.
@@ -458,7 +460,9 @@ review).
   (*Dynamically linked executables* below), or a PIE (`ET_DYN` with
   `DF_1_PIE`, eagerly bound, read at its link addresses, by the driver's
   post-link check and by `lean-cc --check-image`;
-  docs/design/CODE-MODELS.md); no `STT_GNU_IFUNC`; thread-local storage
+  docs/design/CODE-MODELS.md), or an eagerly bound shared object, read
+  likewise (by `lean-cc --check-image`, and by the post-link check of
+  the driver's `-shared`; docs/design/CODE-MODELS.md, section 10); no `STT_GNU_IFUNC`; thread-local storage
   only another object's (see `File.tlsErrors`, *Foreign thread-local
   storage* in `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
@@ -491,8 +495,9 @@ review).
   segment without `PF_X` is refused (its bytes would not execute), and a
   segment more permissive than its sections (a writable `.rodata`) makes
   them so, which `check` refuses;
-* the entry point `e_entry` is in an executable section
-  (`Elf.Error.entry`);
+* an executable's entry point `e_entry` is in an executable section
+  (`Elf.Error.entry`; a shared object's `e_entry` is read but not
+  validated as a startup address);
 * every `PT_LOAD` ends, page-rounded, at most at `2 ^ 47` (the canonical
   user half; sectionless segments included), and one that is not
   writable has no zero-filled tail (`p_memsz = p_filesz`): Linux does
@@ -705,8 +710,8 @@ is checked:
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
-| part of the delivery path; `lean-cc` fails on a mismatch | the post-link gate in `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse the link first), then the image comparison `Driver/CheckImage.postLink`, against the units the link kept (*Units the link discarded* in docs/DRIVER.md), after a link of C compiled in the invocation or of objects with unit records, which it replays (*Checking separate links* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`). Outside it by its options: a user's `-static` or `-z lazy` link with the host C library. Not reached for want of checked bytes: a link that included none of its inputs' recorded units (an archive of which it took no member), or whose units have no code or data (declarations alone). Each of these gets a note on standard error (a freestanding one, after the checked-`main` requirement of `CLinkCheck.mainProblem`, which refuses it without one), or is refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
-| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects: the standalone `--check-image` reads one linked externally (PIC PR 4a, docs/design/CODE-MODELS.md, section 10), and the driver's delivery of one comes later (PIC PR 6; *Hooks*) |
+| part of the delivery path; `lean-cc` fails on a mismatch | the post-link gate in `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse the link first), then the image comparison `Driver/CheckImage.postLink`, against the units the link kept (*Units the link discarded* in docs/DRIVER.md), after a link of C compiled in the invocation or of objects with unit records, which it replays (*Checking separate links* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`), and `-shared` (a shared object, with the C library or without it). Outside it by its options: a user's `-static` or `-z lazy` executable link with the host C library (refused under `-shared`). Not reached for want of checked bytes: a link that included none of its inputs' recorded units (an archive of which it took no member), or whose units have no code or data (declarations alone). Each of these, in an executable's link, gets a note on standard error (under `-shared` each is refused: docs/DRIVER.md, *Shared objects*) (a freestanding one, after the checked-`main` requirement of `CLinkCheck.mainProblem`, which refuses it without one), or is refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
+| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects: the standalone `--check-image` reads one linked externally (PIC PR 4a, docs/design/CODE-MODELS.md, section 10), and the driver's `-shared` links and checks one (PIC PR 6b; docs/DRIVER.md, *Shared objects*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
 
@@ -731,10 +736,14 @@ relocations, a PIE or not as gcc links by default (`-Wl,-z,now
 -Wl,--emit-relocs` and no `-pie` or `-no-pie` of the driver's:
 `Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`; *Dynamically linked
 executables* and docs/design/CODE-MODELS.md, section 6; a user's `-pie`
-or `-no-pie` selects the kind, also checked; the environment's return label is then `_start`,
-`CheckImage.envRetFor`). Only what the user asks for explicitly stays
-outside its scope (`Driver.uncheckedReason`): a static glibc
-(`-static`) and lazy binding (`-z lazy`). For those the driver
+or `-no-pie` selects the kind, also checked; the environment's return label is then
+`__vcc_env_ret` if the image defines it, else `_start`,
+`CheckImage.envRetFor`; a `-shared` link, with the C library or
+without it, makes a shared object, checked as one, docs/DRIVER.md,
+*Shared objects*). Only what the user asks for explicitly stays
+outside its scope (`Driver.uncheckedReason`): in an executable's link,
+a static glibc (`-static`) and lazy binding (`-z lazy`; under `-shared`
+both are refused, docs/DRIVER.md, *Shared objects*). For those the driver
 prints a note on standard error (`Driver.uncheckedNote`), and
 `-fvcc-require-image-check` refuses the link instead. This is a
 temporary deviation from PLAN.md (*Testing*, item 6), recorded in
@@ -742,8 +751,10 @@ docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) carry unit
 records (`.note.vcc.unit`), and a later link of them is checked from
 those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its
-inputs and no C compiled in the invocation gets a note, and is refused
-under `-fvcc-require-image-check` (PR 21's ninth and tenth reviews).
+inputs and no C compiled in the invocation gets a note in an
+executable's link, and is refused under `-fvcc-require-image-check`
+(PR 21's ninth and tenth reviews), or always under `-shared`
+(docs/DRIVER.md, *Shared objects*).
 `--check-image=FILE` without `--unit`, `--c-unit` or `--loader-only` checks an image
 from its records the same way, and `--check-image=FILE --c-unit=FILE.c...`
 from the given sources. The record-based check reads `FILE` once and
@@ -1092,7 +1103,9 @@ of our globals voids the guarantee (docs/TRUST.md, *The dynamic loader*,
 * TLS: `SecKind` gains `.tdata`/`.tbss`, `model.tp`/`tlsBlock` are set,
   and the image gets a TLS block per thread.
 * Shared objects: `pre` from `CodeModel.indirectName`, interposition
-  (`LinkModel.interpose`), RELRO (read-only after relocation). PIEs are
+  (`LinkModel.interpose`), RELRO (read-only after relocation) as a
+  section kind; the `R_X86_64_JUMP_SLOT` fields' protection is already checked of a
+  shared object (docs/design/CODE-MODELS.md, section 10). PIEs are
   done (milestone 6, docs/design/CODE-MODELS.md): the model is placed at
   the run-time addresses (`Linked.rebase β`), our address words are the
   loader's bias relocations (`R_X86_64_RELATIVE`, and the

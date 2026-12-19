@@ -310,15 +310,157 @@ the verified backend compiled for it (and, given their source interface
 `ImageCheck.ifaceProblems`), and fail if it does not match. With
 no verified units there is no model to check, and nothing is done (the
 driver calls it only with units). `display` names the output in the
-diagnostic (the driver checks its staged file, `Driver.build`). -/
+diagnostic (the driver checks its staged file, `Driver.build`). The
+startup symbol is `start`, `none` for a shared object, which has none
+(`ImageCheck.sharedStartProblems`; the driver's `-shared` link, milestone
+6, PIC PR 6b). -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (iface : Option VerifiedCC.Target.Open.Iface := none) (protos : List ForeignFn := [])
-    (envRet : Option String := none) (start : String := defaultStart) (display : String := out) : IO Unit := do
+    (envRet : Option String := none) (start : Option String := some defaultStart) (display : String := out) : IO Unit := do
   if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet (some (some start)) (← defaultObjdump) iface protos
+  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface protos
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
+
+/-- The targets of a shared object's initialisers and finalisers, as
+`ImageCheck.initFiniProblems` reads them: `DT_INIT`, `DT_FINI`, and each
+entry of `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (the addend of the one
+`R_X86_64_RELATIVE` at it), each with its name. An entry without exactly
+one such relocation has no target here; that check refuses it. -/
+def initFiniTargets (f : VerifiedCC.Target.Elf.File) : List (String × Nat) :=
+  let rels : Std.HashMap Nat (List Int) :=
+    f.biasRelocs.foldr (fun x m => m.insert x.1 (x.2 :: m.getD x.1 [])) {}
+  let single (t : Nat) (nm : String) := match f.tag t with
+    | some a => [(nm, a)]
+    | none => []
+  let table (t tsz : Nat) (nm : String) := match f.tag t, f.tag tsz with
+    | some a, some n => (List.range (n / 8)).filterMap fun k =>
+        match rels.getD (a + 8 * k) [] with
+        | [v] => if v < 0 then none else some (s!"{nm} entry {k}", v.toNat)
+        | _ => none
+    | _, _ => []
+  single 12 "DT_INIT" ++ table 25 27 "DT_INIT_ARRAY" ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"
+
+/-- **What a checked shared object is made of** (`link.shared.foreign`,
+milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md, section 10, D1), of
+the image `f` the check passed, the sections `raw` its reader keeps
+(`Elf.File.rawSections`), its model `L` with our units, and the
+rows of its link map (`UnitRecord.mapRows`), where `recorded` holds of
+the files with unit records and `crt` of GCC's authenticated CRT objects
+(every other file the driver has refused already). The problems:
+* the image is not a shared object (`ET_DYN` without `PT_INTERP`): a
+  forwarded option made an executable;
+* a file with records gave a nonempty input section that the link
+  placed in an allocated output section and that our pieces do not tile
+  exactly, piece after piece from its first byte to its last: the file
+  holds more than its recorded units (a partial link with a foreign
+  object, a common symbol), or a partial link of our units with padding
+  between them; but for call frame information (`.eh_frame`,
+  `.eh_frame_hdr`) in a kept section of its name mapped neither writable
+  nor executable, which the image check reads as opaque foreign bytes;
+* an initialiser's or finaliser's target (`initFiniTargets`) is not in a
+  nonempty input section of a CRT object placed in an executable output
+  section;
+* the output `.init` or `.fini` is not `crti.o`'s part then `crtn.o`'s
+  right after it, alone, with `DT_INIT` or `DT_FINI` at its start. -/
+def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (raw : List VerifiedCC.Target.LinkCheck.RawSection)
+    (L : VerifiedCC.Target.Link.Linked) (rows : Array UnitRecord.MapRow) (recorded : String → Bool) (crt : String → Option String) : List String :=
+  if !f.isShared then ["the output is not a shared object (ET_DYN without PT_INTERP): an option made the link an executable"] else
+  -- The allocated output section of a kept row. The map's name of a
+  -- short output section is its column, trimmed, so a name ending in a
+  -- space (`".pdata "`) reads as another (Codex round 6 on PR #667): the
+  -- row's section is an allocated one whose name trims to the same,
+  -- the one holding the row's bytes if there is one.
+  let outSec (r : UnitRecord.MapRow) := r.out.bind fun o =>
+    let cands := f.sections.filter fun s => s.alloc && s.name.trimAscii.toString == o.trimAscii.toString
+    (cands.find? fun s => s.addr ≤ r.addr && r.addr + r.size ≤ s.addr + s.size) <|> cands.head?
+  -- The map gives an output section's name by columns, so a name with
+  -- a space or a control character (a leading space reads as an input
+  -- row; Codex round 7 on PR #667) cannot be read with confidence: an
+  -- image with one is refused.
+  let oddNames := f.sections.filterMap fun s =>
+    if s.name.toList.any (fun (c : Char) => c.toNat ≤ 0x20 || c.toNat == 0x7f) then
+      some s!"link.shared.foreign: the output section {repr s.name} has a space or a control character in its name, for which the link map cannot be read with confidence"
+    else none
+  -- A kept, nonempty row of a file with records whose output section
+  -- is neither an allocated section holding it nor a section of the
+  -- image by name is one the map cannot be matched with: refused.
+  let unmatched := rows.toList.filterMap fun r =>
+    match r.out with
+    | some o =>
+      if r.size > 0 && recorded r.owner && (outSec r).isNone &&
+          !(f.sections.any fun s => s.name.trimAscii.toString == o.trimAscii.toString) then
+        some s!"link.shared.foreign: the input section {r.name} of '{r.owner}', at {VerifiedCC.Target.Elf.hex r.addr} of {r.size} bytes, is in an output section ({repr o}) the image does not have, so where its bytes are cannot be told"
+      else none
+    | none => none
+  let ours := (L.pieces.filter fun p => !p.foreign && p.base < p.hi).map fun p => (p.base, p.hi)
+  -- Our nonempty pieces are disjoint, so one starts at each base at most.
+  let ends : Std.HashMap Nat Nat := ours.foldl (fun m (b, h) => m.insert b h) {}
+  let rec tiles (fuel cur hi : Nat) : Bool := match fuel with
+    | 0 => false
+    | fuel + 1 => cur == hi || match ends[cur]? with
+      | some h => h ≤ hi && tiles fuel h hi
+      | none => false
+  -- A unit's call frame information (`.eh_frame`, which GNU `as` builds
+  -- from the CFI directives the backend emits, and the linker's
+  -- `.eh_frame_hdr`) is not one of its pieces: the image check reads it
+  -- as opaque foreign bytes (docs/TRUST.md, *Call frame information*),
+  -- here too, when the row lies in a section the image reader keeps
+  -- (`raw`), of the row's name, that the loader maps neither writable
+  -- nor executable. The reader takes the permissions from the segment,
+  -- not the section's flags (with `-z noseparate-code` a read-only
+  -- `.eh_frame` is mapped with the code), and drops a read-only note
+  -- (Codex round 10 on PR #667).
+  let unwind (r : UnitRecord.MapRow) : Bool :=
+    (r.name == ".eh_frame" || r.name == ".eh_frame_hdr") &&
+      (match outSec r with
+       | some s => s.name == r.name
+       | none => false) &&
+      raw.any fun s => s.name == r.name && !s.write && !s.exec && !s.nobits &&
+        s.addr ≤ r.addr && r.addr + r.size ≤ s.addr + s.size
+  let cover := rows.toList.filterMap fun r =>
+    if r.size > 0 && recorded r.owner && (outSec r).isSome && !unwind r && !tiles (ours.length + 1) r.addr (r.addr + r.size) then
+      some s!"link.shared.foreign: the input section {r.name} of '{r.owner}', at {VerifiedCC.Target.Elf.hex r.addr} of {r.size} bytes, is not exactly the pieces of the lean-cc units the file records: the file holds more than its units (a partial link with another object, a common symbol), which a checked shared object may not"
+    else none
+  let crtCode (a : Nat) := rows.any fun r =>
+    r.size > 0 && (crt r.owner).isSome && r.addr ≤ a && a < r.addr + r.size &&
+      match outSec r with
+      | some s => s.exec
+      | none => false
+  let targets := (initFiniTargets f).filterMap fun (nm, a) =>
+    if crtCode a then none
+    else some s!"link.shared.foreign: the target {VerifiedCC.Target.Elf.hex a} of {nm} is not in the code of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o), the only initialiser and finaliser code a checked shared object may have"
+  -- The CRT routines `_init` and `_fini` (`crti.o`'s prologue, then
+  -- `crtn.o`'s epilogue): the output `.init` and `.fini` are those two
+  -- nonempty input sections alone, `crti.o`'s first and `crtn.o`'s
+  -- right after it, filling the output section, and `DT_INIT` and
+  -- `DT_FINI` name their start.
+  let routine (sec : String) (tag : Nat) (nm : String) : List String :=
+    let rs := rows.toList.filter fun r => r.size > 0 && r.out == some sec
+    match rs.filter (fun r => crt r.owner == some "crti.o"), rs.filter (fun r => crt r.owner == some "crtn.o") with
+    | [i], [n] =>
+      if rs.length != 2 then [s!"link.shared.foreign: the output {sec} has input sections other than crti.o's and crtn.o's"]
+      else if n.addr != i.addr + i.size then [s!"link.shared.foreign: in the output {sec}, crtn.o's part does not follow crti.o's"]
+      else if f.tag tag != some i.addr then [s!"link.shared.foreign: {nm} is not the start of crti.o's {sec}"]
+      -- Nor bytes the map names no owner of (a script's data statement).
+      else if !(f.sections.any fun s => s.name == sec && s.addr == i.addr && s.size == i.size + n.size) then
+        [s!"link.shared.foreign: the output {sec} has bytes other than crti.o's and crtn.o's parts"]
+      else []
+    | _, _ => [s!"link.shared.foreign: the output {sec} does not have exactly one nonempty input section of crti.o and one of crtn.o"]
+  oddNames ++ unmatched ++ cover ++ targets ++ routine ".init" 12 "DT_INIT" ++ routine ".fini" 13 "DT_FINI"
+
+/-- `sharedProvenanceProblems` of the linked file `path` with our
+`units`, or why the image cannot be read. -/
+def sharedProvenance (path : String) (units : List CompiledUnit) (foreign : List ForeignFn)
+    (rows : Array UnitRecord.MapRow) (recorded : String → Bool) (crt : String → Option String) : IO (List String) := do
+  let b ← IO.FS.readBinFile path
+  match VerifiedCC.Target.Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+  | .error e => return [s!"the image cannot be read: {e}"]
+  | .ok (f, R) =>
+    match modelFast f R units foreign sharedEnvRet with
+    | .error _ => return ["the image has no model of our units"]
+    | .ok (_, L) => return sharedProvenanceProblems f R.sections L rows recorded crt
 
 /-- **The units the link discarded** (`--gc-sections`;
 `ImageCheck.discards`) of the linked file's bytes `b`, one flag per unit,
