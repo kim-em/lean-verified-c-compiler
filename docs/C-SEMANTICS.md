@@ -11709,7 +11709,8 @@ undefined). Model choices are marked *(choice)*.
 * **A declaration without an initialiser reached again** (6.8p3): its
   object becomes indeterminate (`Step.initIndet`; *`switch`, labels and
   `goto`*).
-* **GNU range designators with side effects** (`[lo ... hi] = x`): the
+* **GNU range designators with side effects** (`[lo ... hi] = x`, with
+  `lo < hi`; `[0 ... 0] = n++` is an ordinary store): the
   frontend evaluates `x` once, into a temporary `__range.N`
   (`isRangeTempVar`) that the first store of the range assigns and the
   later ones read (lean-c-frontend `docs/AST.md`, *Initialisers*). The
@@ -14109,7 +14110,12 @@ refusal.
   `slice.init-order` (`Slice.selfReadAt?`: a value naming the object
   must either read only subobjects earlier steps stored, by a constant
   path, or write by one without reading it, and may not pass its address
-  on; a value that reads nothing, an address computation, is accepted;
+  on; the write must be to a subobject an earlier step stored or to one a
+  later step stores a nonzero integer constant into, `nonzeroStored`,
+  since the pinned GCC at `-O0` zeroes a large object first and skips
+  its explicit stores of 0, so `int a[12] = {1, (a[2] = 9, 2), 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0};` gives `a[2] == 9` there and 0 in list order,
+  tests/intake/reject/init-self-write-zero.c, decision 43; a value that reads nothing, an address computation, is accepted;
   after one is stored (any value naming the object that reads nothing,
   `&s.a != 0` too, conservatively), or after a value writes the object,
   a later value naming the object must read nothing too, since a read of
@@ -14150,7 +14156,8 @@ refusal.
   for the descent of source positions it looked for in the
   layout-ordered steps. Further refusals stand beside it: a GNU range of
   more than one element whose value reads an object or has side effects
-  (its `__range.N` temporaries, one per expression leaf, each refused by
+  (its `__range.N` temporaries, one per expression leaf that reads an
+  object or has side effects, each refused by
   `checkLocal`, and the replicated reads of one when two stores of the
   same leaf survive, `checkReplicated`, both `slice.range`), a value
   naming the object with a zero or string step
@@ -14519,22 +14526,28 @@ refusal.
   Any other range of more than one element repeats each leaf of its value
   at each element: an expression as a store with the same value
   expression, which reads no object and has no side effect, a string as
-  a string step, and `{}` as a zero step (a range of one element is one
-  ordinary store, `[0 ... 0] = n++` included). For an automatic object
+  a string step, and `{}` as a zero step (a range of one element gets
+  the ordinary initialiser's steps, so a scalar expression is one store,
+  `[0 ... 0] = n++` included, and `[0 ... 0] = {n, 1}` two). For an automatic object
   the intake accepts the repeated expression stores only when every
   evaluation gives the same value (`Slice.checkReplicated`, a check
-  separate from the temporary's; a static object's initialiser is
-  checked as its flattened values, `Slice.checkStaticInit`, so `int
-  *p[2] = {[0 ... 1] = (int *)16};` at file scope is accepted), which
+  separate from the temporary's; a static object's typed initialiser is
+  checked recursively, `Slice.checkStaticInit`, and `Slice.checkGlobal`
+  checks its flattened values too, so `int *p[2] = {[0 ... 1] = (int
+  *)16};` at file scope is accepted, while `unsigned long p[2] = {[0 ...
+  1] = (unsigned long)&x};` gets a `slice.init` for each of its retained
+  pointer-to-integer conversions, 6.3.2.3p6), which
   also excludes an integer-to-pointer conversion
   (`[0 ... 1] = (int *)16`, refused by `Slice.checkReplicated`: each
   evaluation takes the provenance exposed when it runs, 6.3.2.3p5) and
-  a value computing with floating values other than a constant
-  (`Slice.Expr.floatValued`, syntactic and conservative: a floating
-  constant, operation, comparison or conversion from a floating value
-  anywhere in it, so `(int)(0.0 + 1.0)` and `(int)((double)0 +
-  (double)1)` too, though they have one result; each evaluation of `0.0
-  / 0.0` may give its own quiet NaN); lifting that refusal needs
+  a value computing with floating values (`Slice.Expr.floatValued`,
+  syntactic and conservative: a value of floating type other than a
+  constant, or a floating arithmetic or unary operation, a floating
+  comparison or a conversion from a floating operand anywhere in it, so
+  `(int)1.0`, `0.0 == 1.0` and `(int)(0.0 + 1.0)` are refused too, though
+  they have one result, while `!1.5`, an integer test of a constant
+  against 0 (6.5.3.3p5) with none of those nodes, is accepted; each
+  evaluation of `0.0 / 0.0` may give its own quiet NaN); lifting that refusal needs
   the value shared or shown to have one result, not the temporary's
   lift. A compound literal evaluates a repeated store expression once
   and holds it for each element (`Red.litHold`). For a
@@ -14554,14 +14567,17 @@ refusal.
   refused unless the value is built so that it can read no object and
   have no side effect (`Slice.Expr.readsNothing`: constants, addresses,
   the byte swap and bit counts, and operators over them; a syntactic
-  check, so `0 && i` is refused too) and is no floating value other
-  than a constant. *Less defined than GNU C (C17
+  check, so `0 && i` is refused too) and passes the floating test
+  above. *Less defined than GNU C (C17
   6.7.9p23 makes the initializer expressions' evaluations
   indeterminately sequenced, and 6.7.9p19 orders the initialisation in
   list order; the evaluate-once rule of `[lo ... hi]` is GNU's range
   designators'), for such a replicated value: kept out by* `slice.range`
-  (`Slice.checkReplicated`; the frontend no longer replicates such a
-  value, and its temporary is refused by `Slice.checkLocal`). Lifting
+  (`Slice.checkReplicated`; the frontend no longer replicates a value
+  that reads an object or has side effects, and its temporary is
+  refused by `Slice.checkLocal`; it still replicates the values that read
+  nothing, floating operations and integer-to-pointer conversions among
+  them, which `Slice.checkReplicated` refuses). Lifting
   the refusal of the temporary means admitting its assignment in the
   first store and its reads in the later ones (docs/COMPLETENESS.md).
   A braced range value that is not constant, with one of its elements'
@@ -14573,6 +14589,16 @@ refusal.
   does). The intake does not refuse it; it is a divergence from decision
   43's baseline in the frontend's elaboration, which predates this
   change for values that do not name the object, not in the semantics.
+  The pinned frontend also introduces the temporary for a range in a
+  block-scope `static` object's initialiser, whose value must be
+  constant: `static int a[2] = {[0 ... 1] = 0 && n};` inside a function
+  (GCC accepts it and gives both elements 0, the `n` being unevaluated,
+  6.5.13p4; `1 ? 3 : n` alike, 6.5.15p4) is refused by the frontend
+  (`initializer element is not constant`), while `{0 && n, 0 && n}`,
+  `[0 ... 0] = 0 && n` and the file-scope range are accepted; with both
+  elements overridden (`[0] = 1, [1] = 2`) it elaborates and the intake
+  refuses the leftover temporary (`slice.range`). Both are refusals, on
+  the frontend's side (docs/COMPLETENESS.md).
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to

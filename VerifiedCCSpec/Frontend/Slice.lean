@@ -1633,8 +1633,8 @@ a replicated value only when its evaluations cannot differ: when it
 reads no object and has no side effect (`Expr.readsNothing`, which also
 excludes a conversion between a pointer and an integer, since #440 PR
 3b: each evaluation of `(int *)((unsigned long)a + sizeof a)` may give
-its own provenance, so `[0 ... 1] = (int *)16` is refused too), and is
-not a floating value other than a constant (`Expr.floatValued`: each
+its own provenance, so `[0 ... 1] = (int *)16` is refused too), and
+does not compute with floating values (`Expr.floatValued`: each
 evaluation of `0.0 / 0.0` may give its own NaN). -/
 
 
@@ -1646,12 +1646,13 @@ value is the one written. -/
 def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v
 
 /-- A value that computes with floating values: of a real or complex
-floating type other than a constant, or with a floating operation,
-comparison or conversion from a floating value in it (a floating
-constant is under one of those; under
-a conversion or comparison too: `(int)(0.0 + 1.0)`, `(int)((double)0 +
+floating type other than a constant, or with a floating arithmetic or
+unary operation, a floating comparison or a conversion from a floating
+operand anywhere in it (`(int)1.0`, `0.0 == 1.0`, `(int)((double)0 +
 (double)1)`); a conservative syntactic test, which refuses exact
-operations such as `1.0 + 1.0` too. Its
+operations such as `1.0 + 1.0` too. A floating constant under none of
+those is not one: `!1.5` has an integer result, a comparison of the
+constant with 0 (C17 6.5.3.3p5), whose evaluations agree. Its
 evaluations may differ even when it reads nothing: an operation with a
 NaN result may give any quiet NaN (`SemTestsFloat.zero_div_zero`), and
 one on a signalling NaN any of several results (`SemTestsFloat.snan_any`),
@@ -1673,8 +1674,8 @@ def adjacentOffset? : List SrcPos → Option SrcPos
   | _ => none
 
 /-- The position of a value stored by two steps of one initialiser, when
-it reads an object or has a side effect (`Expr.initPure`), or is a
-floating value other than a constant (`Expr.floatValued`): a GNU range
+it reads an object or has a side effect (`Expr.initPure`), or computes
+with floating values (`Expr.floatValued`): a GNU range
 designator's value, replicated without a temporary. A replicated value is
 the same expression at the same position (the frontend's elaboration of a
 range). Two values are taken to be one when their positions have the same
@@ -1699,7 +1700,7 @@ def replicatedAt? (steps : List InitStep) : Option SrcPos :=
 def checkReplicated (steps : Array InitStep) : Result :=
   match replicatedAt? steps.toList with
   | some pos => reject "slice.range" pos
-      "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations give one value: they may read an object another initialiser's side effect changes between them, convert an integer to a pointer, which takes the provenance exposed when it runs, or compute with floating values, whose NaN results may differ"
+      "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations give one value: they may read an object another initialiser's side effect changes between them, convert an integer to a pointer, which takes the provenance exposed when it runs, or compute with floating values, whose NaN results may differ; a conversion of a pointer to an integer, which may expose its block, is refused as reading an object"
   | none => ok
 
 /-- The first of the positions that comes before the position before it
@@ -1867,29 +1868,40 @@ def Expr.selfPath? (x : String) : Expr → Option (List SubobjectStep)
   | _ => none
 
 /-- Every use of the local `x` in `e` is a read of a subobject in
-`stored` by a constant path (`Expr.selfPath?`) or, with `writes`, a
-write to one of its subobjects by a constant path, combined by conversions other than an
+`reads` by a constant path (`Expr.selfPath?`) or a simple assignment to
+a subobject in `writes` by a constant path, combined by conversions other than an
 lvalue one, arithmetic, comparisons, `!`, `&&`, `||`, `?:` and the comma
 operator; other uses (an address, a call, an increment) are not. A
 compound literal or statement expression, which the slice refuses
 (`slice.expr`), is not looked into. -/
-def Expr.selfUsesStored (x : String) (stored : List (List SubobjectStep)) (writes : Bool) : Expr → Bool
+def Expr.selfUsesStored (x : String) (reads writes : List (List SubobjectStep)) : Expr → Bool
   | e@(.mk n _ _ _) => !Expr.namesLocal x e || match n with
     | .conv .lvalue a _ _ => match Expr.selfPath? x a with
-      | some p => stored.contains p
+      | some p => reads.contains p
       | none => false
-    | .conv _ a _ _ | .unary _ _ a | .logNot a => Expr.selfUsesStored x stored writes a
+    | .conv _ a _ _ | .unary _ _ a | .logNot a => Expr.selfUsesStored x reads writes a
     | .arith _ _ a b _ | .cmp _ _ a b _ | .logAnd a b | .logOr a b | .comma a b =>
-      Expr.selfUsesStored x stored writes a && Expr.selfUsesStored x stored writes b
+      Expr.selfUsesStored x reads writes a && Expr.selfUsesStored x reads writes b
     | .cond c a b =>
-      Expr.selfUsesStored x stored writes c && Expr.selfUsesStored x stored writes a &&
-        Expr.selfUsesStored x stored writes b
+      Expr.selfUsesStored x reads writes c && Expr.selfUsesStored x reads writes a &&
+        Expr.selfUsesStored x reads writes b
     | .assign l r =>
-      (!Expr.namesLocal x l || (writes && (Expr.selfPath? x l).isSome)) && Expr.selfUsesStored x stored writes r
+      (!Expr.namesLocal x l || match Expr.selfPath? x l with
+        | some p => writes.contains p
+        | none => false) && Expr.selfUsesStored x reads writes r
     -- Counted as naming every object by `Expr.namesLocal`, and refused
     -- anyway (`slice.expr`).
     | .compoundLit .. | .stmtExpr .. => true
     | _ => false
+
+/-- The paths of the steps that store an integer constant other than 0,
+written as one (`.intConst`, with no conversion, which could make it
+0): a store the pinned GCC (`-O0`) makes even after filling the object
+with zeros. -/
+def nonzeroStored (steps : List InitStep) : List (List SubobjectStep) :=
+  steps.filterMap fun
+    | .store path (.mk (.intConst k) _ _ _) => if k != 0 then some path.toList else none
+    | _ => none
 
 /-- The position of a value of `x`'s initialiser that may read a
 subobject of `x` that no earlier store wrote. The semantics fills an
@@ -1903,17 +1915,26 @@ address), a defined execution, in whatever order the values are
 evaluated. A value that reads nothing (`Expr.initPure`: an address
 computation, `&s.x + 32`) reads no subobject; any other value naming
 `x` must use it only by reads of subobjects earlier steps stored, by a
-constant path, and writes (`Expr.selfUsesStored`): `int a[2] = {1, a[0]};`
-reads the `a[0]` the first step stored, and `{(a[1] = 9, 1), 2}` only
-writes. A value that passes `x`'s address on (`{1, f(&s.b)}`) or reads it
+constant path, or by writes to such subobjects (`Expr.selfUsesStored`):
+`int a[2] = {1, a[0]};` reads the `a[0]` the first step stored, and
+`{1, (a[0] = 9, 2)}` writes it after its store. A write to a subobject a
+later step stores is accepted only when that step stores a nonzero
+integer constant (`nonzeroStored`: `{(a[1] = 9, 1), 2}` ends with
+`a[1] == 2`, as in GCC): the pinned GCC (`-O0`) fills a large object
+with zeros first and then skips the stores of zero, so in
+`int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};` it
+returns 9 for `a[2]` where list order stores the 0 after the write
+(refused, also with the write in the first value). A value that passes `x`'s address on (`{1, f(&s.b)}`) or reads it
 otherwise is refused, conservatively, also for an array of scalars, which
 gets no prefill (`Step.initS`): the read sees an indeterminate value
 there, whose rules (`c17-147`) the intake does not rely on. A
 whole-object store (`C.wholeInit`: a scalar's initialiser, or one
 structure value) is not checked: `Step.initS` takes it without a
 prefill, so `int x = again ? x + 1 : 41;` reads the object as it is.
-A value either reads (`writes` false) or writes (with no read of `x`),
-not both. Once a stored value naming `x` reads nothing (an address
+A value either reads (with no write to `x`) or writes (with no read of
+`x`), not both, so after a write even a second value that only writes
+stored subobjects is refused: `int a[3] = {1, (a[0] = 9, 2), (a[1] = 5,
+3)};` fails at its third value. Once a stored value naming `x` reads nothing (an address
 computation, or any other such value: `&s.a != 0` too, conservatively),
 or a value writes to `x` (`dirty`), what the earlier stores wrote is no
 longer known: a later read of a stored subobject may yield a pointer
@@ -1927,9 +1948,10 @@ def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitS
   | _, _, [] => none
   | dirty, stored, .store path v :: rest =>
     if Expr.initPure v then selfReadAt? x (dirty || Expr.namesLocal x v) (path.toList :: stored) rest
-    else if !Expr.namesLocal x v || (!dirty && Expr.selfUsesStored x stored false v) then
+    else if !Expr.namesLocal x v || (!dirty && Expr.selfUsesStored x stored [] v) then
       selfReadAt? x dirty (path.toList :: stored) rest
-    else if !dirty && Expr.selfUsesStored x [] true v then selfReadAt? x true (path.toList :: stored) rest
+    else if !dirty && Expr.selfUsesStored x [] (stored ++ nonzeroStored rest) v then
+      selfReadAt? x true (path.toList :: stored) rest
     else some v.loc
   | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
 
@@ -2478,7 +2500,7 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   -- constructs*).
   (if isRangeTemp v then
     reject "slice.range" v.loc
-      s!"a GNU range designator whose value has side effects or reads an object (held in '{v.name}' in '{fn}') is outside the slice"
+      s!"a GNU range designator whose value the frontend found may have side effects or read an object, by a syntactic test (held in '{v.name}' in '{fn}'), is outside the slice"
    else ok) ++
   (match v.asmRegister with
     | some r => reject "slice.asm" v.loc s!"{what} is an explicit register variable (register {r}), outside the slice"
