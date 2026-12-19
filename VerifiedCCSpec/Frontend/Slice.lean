@@ -368,7 +368,8 @@ floating type, a later step. -/
 
 /-- The floating type of the floats slice that `q` is: unqualified `float`
 or `double`. Not `long double` (PLAN.md, *Not supported*), whose values
-the frontend refuses. -/
+this intake refuses (it has no slice type), though the pinned frontend
+elaborates them. -/
 def QualType.flt? : QualType → Option FloatKind
   | .mk (.float .float) q _ => if plainQuals q then some .float else none
   | .mk (.float .double) q _ => if plainQuals q then some .double else none

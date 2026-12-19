@@ -11,14 +11,17 @@ The frontend folds a constant expression whose signed arithmetic
 overflows modulo `2 ^ width` and warns `const.overflow` (C17 6.6p4); the
 driver refuses the unit on that warning, as the folded value hides the
 overflow from the semantics. The elaborator drops the warnings of the
-files it is told are system headers, and the preprocessed text cannot
+files it is told are system headers, except, in the pinned frontend,
+`const.overflow` itself (`LeanCFrontend.Elab.reportedInSystemHeaders`,
+lean-c-frontend#20), and the preprocessed text cannot
 tell a system header from user code that claims to be one: GCC flags a
 system macro expanded into user code as in a system header (`<stdbool.h>`'s
 `true`), a `#line` can give user code a system header's name, and a line
 marker written in the source (`# 7 "/usr/.../stdbool.h" 1 3 4`) is passed
-through as if the header were entered (PR #53, reviews 2 and 3). So the
-driver elaborates the parsed unit a second time with no system headers
-(`overflowIn`) and refuses an overflow anywhere, system headers included.
+through as if the header were entered (PR #53, reviews 2 and 3). The
+driver's second elaboration of the parsed unit with no system headers
+(`overflowIn`) predates that exemption and does not rely on it: it
+refuses an overflow anywhere, system headers included.
 None of the slice's glibc headers has one (`tests/run.sh`).
 
 The second pass may also be stricter: an elaborator lenient with system

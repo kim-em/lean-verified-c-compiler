@@ -521,9 +521,13 @@ see OPT.md):
   bounded-run premise or a change to the oracle's design.
 * **R1a still applies to an oversized dead object.**
 * **Memory a contract can see.** See docs/design/OPT.md: a relation
-  that lets memory differ must make it equal wherever the environment, a
-  callee or a contract can run (section 2.3), and removing or splitting
-  slots above the bridge is left out (section 10).
+  that lets memory differ must, wherever the environment or a callee
+  can run, keep, in the direction of refinement, what the semantics
+  observes there (the top-level caller's contract on the shared view,
+  `Mem.sharedView`; the environment's operations on memory and the
+  returns' snapshots; what a callee or later unit code reads), not the
+  whole memory (section 2.3), and removing or splitting slots above the
+  bridge is left out (section 10).
 
 Letting the bridge's `MemInv` admit source blocks without a target
 address is part of that work, not all of it.

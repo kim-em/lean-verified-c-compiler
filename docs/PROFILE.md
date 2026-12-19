@@ -44,7 +44,8 @@ Target: x86-64 Linux, System V AMD64 psABI, ELF, LP64, little-endian.
 
 `char` is signed, 8 bits; `short` 16, `int` 32, `long` and pointers 64,
 `long long` 64; `_Bool` 1 byte; `float` binary32, `double` binary64; `long
-double` values are not supported (rejected by the frontend). Layouts come
+double` values are not supported (refused by the verified intake; the
+pinned frontend elaborates them). Layouts come
 from the frontend's composite table and are never recomputed here.
 
 ## Integers

@@ -42,7 +42,7 @@ left so marked.
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)
    ▼
- Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8) ──
+ Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8, with its limits) ──
    │  B.select   (B = x64)  ────────  Backend/X64/Select.lean     (lane D)
    ▼
  Mx.Unit                              x86-64 operations over virtual registers, flags fused
@@ -146,7 +146,10 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   checks between the passes are fixed too: `progExtra`'s slot alignment
   (positive and dividing 16) is x86-64's frame's, and `compileWith B`
   checks it before `B.select`, whatever `B` is (`Compile/Pipeline.lean`),
-  so a backend could not receive a unit it refuses. What `Backend`
+  so a backend could not receive a unit it refuses, and the flat layout
+  bounds the stack's top by the source's address bound
+  (`FlatLayout.WF.top`, `C.Mem.addrBound`), which excludes, for example,
+  an AArch64 stack above `2^47`. What `Backend`
   supplies today is its selection premise, the selection, the emission
   and the artifact below `Cfg`; a second target needs the intake's
   target check, the lowering's target and that check made parameters

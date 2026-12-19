@@ -196,7 +196,12 @@ def whyInstrument : String := "instrumentation (sanitizers, profiling, coverage)
 def whyTls : String := "TLS arrives in milestone 9"
 
 /-- Optimiser-tuning flags of GCC, by base name (without `no-` and without
-`=VALUE`). They change how GCC optimises, never what a program means. -/
+`=VALUE`). lean-cc accepts them (`Codegen.tuning`). In GCC they change how
+it optimises, not what a defined program means, but one can change a
+predefined macro (`-fno-inline` defines `__NO_INLINE__` under `-O2`), so
+a source `#if` can see it; the checked unit's predefined macros are the
+frontend's, not GCC's (docs/DRIVER.md, the predefined-macro
+restriction). -/
 def tuningNames : List String :=
   ["inline", "inline-functions", "inline-small-functions", "inline-functions-called-once",
    "early-inlining", "partial-inlining", "inline-limit", "unroll-loops", "unroll-all-loops",

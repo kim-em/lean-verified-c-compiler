@@ -994,15 +994,17 @@ A caller with elaborated units that have not passed the intake
 (`Slice.check`) gets `C.Linked.WF` from this check, not the slice.
 
 Not checked (issue #91): that the alignment specifiers of an object's
-declarations agree, as C17 6.7.5p7 asks of `_Alignas`. The elaborated
-unit keeps one effective alignment per object, merged over its
-declarations, and records neither which declaration had a specifier,
-nor whether it was `_Alignas` or GNU's `aligned` (a minimum, which GCC
-links with a larger one on the definition: `aligned(4)` declared against
-`aligned(16)` defined), nor a specifier equal to the type's own
-alignment. Every link `C.Linked.WF` accepts (each declaration's
-alignment divides the definition's, which is what the program needs)
-could therefore be valid GNU C, so none is refused for its specifiers. -/
+declarations agree, as C17 6.7.5p8 (C11 6.7.5p7) asks of `_Alignas`
+(a declaration with no specifier may stand beside a definition with
+one). The pinned frontend records each declaration's `_Alignas`
+(`DeclLoc.alignas`) apart from GNU's `aligned` (`DeclLoc.gnuAligned`, a
+minimum, which GCC links with a larger one on the definition:
+`aligned(4)` declared against `aligned(16)` defined), but this check
+reads only the effective alignment per object, merged over its
+declarations, and compares no specifiers. It requires each
+declaration's alignment to divide the definition's (`C.Linked.WF`),
+which is what the program needs, so a link it accepts can still have
+declarations whose `_Alignas` specifiers C17 forbids. -/
 def wfCheck (L : Linked) : Bool :=
   wfCheckWith (wfCore L) L
 
@@ -1125,7 +1127,8 @@ main(void)` (or `int main()`), the form `Open.mainEntry` calls (of the
 two `C.MainDef` boots): the freestanding startup (`Driver.startupAsm`)
 calls the global `main` with no arguments, so a `main(int argc, char
 **argv)` would read whatever the argument registers hold (PR 21's fifth
-review). The definition must be one of the units compiled here, with
+review). The definition must be one of the units checked here (compiled
+in this invocation or replayed from a lean-cc object's record), with
 external linkage (PR 21's sixth review): with none, the startup would
 call a `main` that a foreign object defines, of whatever signature,
 outside the theorems (a GCC object's `int main(int argc, char **argv)`
@@ -1134,7 +1137,7 @@ def mainProblem (progs : List Program) : Option String :=
   let mains := progs.flatMap fun P => P.functions.toList.filterMap fun f =>
     if f.symbol == "main" && f.linkage == .external then f.body.map (f, ·) else none
   if mains.isEmpty then
-    some "a freestanding link (-nostdlib) must define 'int main(void)' in a C unit compiled by lean-cc in this invocation; a 'main' of a foreign object or an earlier compilation is not checked"
+    some "a freestanding link (-nostdlib) must define 'int main(void)' in a C unit compiled by lean-cc, in this invocation or replayed from a lean-cc object's record; a 'main' of a foreign object is not checked"
   else match mains.find? fun (d, body) => !(body.params.isEmpty && d.type.ret.ty == .int .int && !d.type.variadic) with
   | some _ => some "a freestanding link (-nostdlib) calls 'main' with no arguments (the driver's startup code), so only 'int main(void)' is supported there"
   | none => none

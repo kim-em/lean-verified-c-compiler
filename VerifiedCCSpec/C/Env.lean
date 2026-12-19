@@ -341,9 +341,11 @@ the execution's external calls fixed (`Mem.extDefs`) erased. They are
 the semantics' bookkeeping of which definition each call found
 (`ExtDefAgrees`), not state of the program: no operation of the units or
 of the environment reads them, and the compiled IRs do not keep them.
-So a contract is given this view (`Contract.pre`), and cannot tell two
-executions apart by the definitions they bound
-(docs/C-SEMANTICS.md, *External contracts*). -/
+So an `asm` block's contract is given this view (`AsmContract.pre`), and
+cannot tell two executions apart by the definitions they bound; an
+external function's contract sees the shared view instead
+(`Mem.sharedView`, `Contract.pre`, `Contract.allowed`; docs/C-SEMANTICS.md,
+*External contracts*). -/
 def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
 
 /-- The environment's view does not depend on `extDefs`. -/

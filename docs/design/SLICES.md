@@ -8,9 +8,12 @@ later slices follow the same route.
 
 ## One cumulative intake
 
-The main theorems (`VerifiedCCSpec/Correctness.lean`) quantify over the
-units of the intake, `InSlice p ∧ Typed p ∧ Scoped p` (with
-`Bounds` and `Names` for totality). A slice **widens these predicates
+The intake, `InSlice p ∧ Typed p ∧ Scoped p` (`Main.Intake`,
+`VerifiedCCSpec/Correctness.lean`), is the premise on the units of
+Theorem 2' (`NoStuckStatement`) and, with `Bounds` and `Names`, the
+domain of totality; refinement and the safe-program corollary
+(`RefinesAt`, `SafeAt`) hold for every unit the compiler accepts, with
+no intake premise. A slice **widens these predicates
 in place**; it does not add a parallel `InSlice2`. The names stay those
 of the first slice: `InSlice` is "the slice this compiler accepts", not
 "milestone 3's slice".

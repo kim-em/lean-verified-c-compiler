@@ -65,7 +65,8 @@ def versionString : String := "0.1.0"
 def versionBanner : String :=
   s!"lean-cc {versionString} (lean-verified-c-compiler)\n" ++
   "Milestone 3: C input in the slice is compiled by the verified pipeline (lean-c-frontend, compileUnit);\n" ++
-  "the linked-image check runs on freestanding (-nostdlib) links.\n" ++
+  "the linked-image check runs on freestanding (-nostdlib) links and on the hosted links it covers\n" ++
+  "(a link outside it, such as a hosted -static or -z lazy one, gets an unchecked-link note; docs/DRIVER.md).\n" ++
   "Target: x86_64-pc-linux-gnu. Assembler, linker and preprocessor: the host gcc.\n"
 
 /-- Expand `@file` response files, recursively (GCC semantics: a missing

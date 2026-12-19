@@ -431,7 +431,9 @@ unit's replay may find other headers, and is refused as stale if the
 assembly's hash then differs; a compile whose options name the frontend's private
 cache is outside what the replay reproduces) and the
 time zone database (`TZDIR`, which the built-in preprocessor's local time
-reads when `SOURCE_DATE_EPOCH` gives no nonnegative integer it can parse; `TZ`'s relative names are looked
+reads for `__DATE__` and `__TIME__` when `SOURCE_DATE_EPOCH` gives no
+nonnegative integer it can parse, and for `__TIMESTAMP__`, the source
+file's modification time in local time, whatever the epoch; `TZ`'s relative names are looked
 up in it and the system's zoneinfo directories, not in the working
 directory). -/
 def callerDirVars : List String := ["XDG_CACHE_HOME", "HOME", "TZDIR"]

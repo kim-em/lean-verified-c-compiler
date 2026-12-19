@@ -475,7 +475,9 @@ accepted, as GCC assembles it (to ELF64).
 
 **Code generation, recorded in `Codegen`.** `-O0`, `-O`/`-O1`, `-O2`,
 `-O3`, `-Os`, `-Og` (`-O0` means no optional optimisations); `-g`,
-`-g0`–`-g3`, `-ggdb…`, `-gdwarf[-N]` and the debug-tuning `-g` options;
+`-g0`–`-g3`, `-ggdb…`, `-gdwarf[-N]`, and the debug-tuning `-g`
+options, which are accepted but set no field (`-gz=zlib` and
+`-grecord-gcc-switches`, say; `Flags.classifyG`);
 the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`
 and `-f[no-]PIC` (one family, the last winning); `-fvisibility=`;
 `-ffunction-sections`, `-fdata-sections`; `-f[no-]stack-clash-protection`
@@ -1828,8 +1830,8 @@ missing, which the launcher passes over and the replay takes, and then
 fails, a wrapper that
 chooses its toolchain by the directory of its own `$0`, and a `PATH`
 that grows past the system's limits once made absolute. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
-its own headers) or `TZDIR` (the time zone database of `__DATE__` and
-`__TIME__`) is the caller's: it is read against the driver's directory
+its own headers) or `TZDIR` (the time zone database of `__DATE__`,
+`__TIME__` and `__TIMESTAMP__`) is the caller's: it is read against the driver's directory
 meanwhile. A record's working directory must be absolute
 (`UnitRecord.decode`). The replays run one after the other. A limit: a
 directory replaced or renamed during the build is outside what lean-cc
@@ -1989,7 +1991,9 @@ is.
   source, a header or an option changed since it was compiled): rebuild
   the object. A known limit: the record does not hold the translation
   time, so the replay expands `__DATE__` and `__TIME__` with its own
-  (or that of the `SOURCE_DATE_EPOCH` in effect), and a unit whose
+  (or that of the `SOURCE_DATE_EPOCH` in effect), `__TIMESTAMP__`
+  depends on the source file's modification time and the time zone when
+  the replay runs (`SOURCE_DATE_EPOCH` does not fix it), and a unit whose
   assembly then hashes differently from its record's fails this way (a refusal,
   never an unchecked image; #385). The standalone `--check-image` of a
   recorded image, when it replays the image's records (not under
@@ -2267,7 +2271,10 @@ compiler detection, and each is tested:
 - `-E -dM -` from standard input (Meson);
 - `-Wl,--version` with no input (Meson's linker probe), which runs exactly
   gcc's link line;
-- `-Werror` making a warning fatal;
+- `-Werror` making a warning fatal under `-E`, which forwards it to the
+  host preprocessor (with C input that is compiled or checked, as under
+  `-fsyntax-only`, `-Werror` is refused before the frontend runs: see the
+  refusals with C input above);
 - `-c -o NAME` with names Automake probes (`conftest2.o`, odd characters,
   subdirectories, no suffix).
 

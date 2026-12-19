@@ -183,10 +183,11 @@ literal, and stores of structure and union values), `block`, `ite`,
 and `goto`*), and `asm` (*Inline assembly*, outside the intake).
 
 A construct outside this set has no rule; an execution that reaches one
-is stuck (`Beh.stuck`). This is not undefined behaviour: the theorems
-will restrict their domain by the compiler's slice predicate
-(`InSlice`, `VerifiedCCSpec/Frontend/Slice.lean` on the frontend-intake
-branch), which accepts a subset of what the semantics covers (it rejects,
+is stuck (`Beh.stuck`). This is not undefined behaviour: Theorem 2' (no
+unexpected stuck states, `Main.NoStuckStatement`; refinement,
+`Main.RefinesAt`, has no such premise) restricts its domain by the compiler's slice
+predicate (`InSlice`, `VerifiedCCSpec/Frontend/Slice.lean`, part of
+`Main.Intake`), which accepts a subset of what the semantics covers (it rejects,
 for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
@@ -209,10 +210,10 @@ unused header definition is pruned; since the frontend records one
 declaration per symbol, merged with its definition, a static prototype
 whose definition was pruned goes with it.
 
-The intake rejects every static function without a body, whatever its
+The intake rejects every used static function without a body, whatever its
 `definition` field says (the frontend gives none such; the AST admits
-one), and so every function without a body whose linkage is not
-external: a function has internal or external linkage (C17 6.2.2p3,
+one), and so every used function without a body whose linkage is not
+external (an unused one is accepted, as above): a function has internal or external linkage (C17 6.2.2p3,
 p5), so no linkage is an AST the frontend never gives. A static forward declaration followed by its definition is one
 entity with a body (`tests/intake/accept/staticfwd.c`).
 
@@ -1759,8 +1760,11 @@ or from the width of its bit-field. Nothing is stored.
 - **Model choice: a check decided by memory is not credited.** For
   `strcpy`, `stpcpy`, `strcat`, `strncat`, `sprintf` and `vsprintf`, the
   bytes needed depend on the contents of memory: the lengths of strings,
-  or of the formatted output (`ChkNeed.content`, `ChkNeed.zeroFirst`). A
-  contract does not see the memory when it judges a response.
+  or of the formatted output (`ChkNeed.content`, `ChkNeed.zeroFirst`).
+  The checking functions' contracts judge a check from the arguments
+  alone (`ChkSpec.Fires`, `ChkSpec.MayFire`); a contract's `allowed` is
+  given the shared view of memory (`Mem.sharedView`), but these
+  contracts do not read the lengths from it.
   - `strcat`, `strncat`, `sprintf` and `vsprintf` (`ChkNeed.zeroFirst`):
     glibc's checking functions refuse an `os` of 0 before they read
     either string or the format, even for `strncat` with `n` 0. This is
@@ -2947,7 +2951,8 @@ undefined cases above) is undefined.
 `float` and `double` are IEEE 754 binary32 and binary64 (C17 6.2.5p10,
 F.2; docs/PROFILE.md, *Floating point*), of 4 and 8 bytes, aligned to
 their size; `long double` has no values on the default target (no
-chunk: the frontend refuses it as a value there); on
+chunk: the verified intake refuses it as a value there, though the
+pinned frontend elaborates `long double x = 1.0L;`); on
 `x86_64_linux_ldbl64` it is binary64 (`fltFmt`), and the ABI excludes it
 on every target (`abiFmt`). The operations are those of
 `lean-hardware-float`'s C view (`X86Float.C`, `IEEEFloat.C`), which
@@ -5846,8 +5851,10 @@ A call node whose operands are all evaluated is either:
   argument, a union, is not compatible with unit 0's `struct pt`
   (`ext_bind_second_ub`, `ext_bind_second_own_table`; 6.5.2.2p6). Tests
   in `VerifiedCC/C/SemTestsExtDef.lean`.
-  The contract's precondition, given the trace so far and the memory as
-  the environment sees it (`Mem.envView`), must hold. The arguments become ABI values
+  The contract's precondition, given the trace so far, the arguments as
+  unit values with their provenance (`Mem.argView`) and the shared view
+  of memory taken after the call has shared its arguments' blocks
+  (`Mem.sharedView`), must hold. The arguments become ABI values
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
   pointer has none; a structure or union, its bytes, `ToAbi.agg`),
   everything reachable from them is shared
@@ -5948,7 +5955,7 @@ environment's variadic functions are by the abstract arguments
 Only the representation is observable to the program and to the
 environment's operations (`EnvOp`), and only through memory: the
 program may pass `ap` to an external function such as `vprintf`
-(7.21.6.8), which reads the structure and the areas as the psABI lays
+(7.21.6.10), which reads the structure and the areas as the psABI lays
 them out, or read the structure's bytes itself. So the representation is
 in ordinary memory, with exactly that layout: the structure is the
 program's own object (the frontend's composite entry 0, whose layout
@@ -13271,8 +13278,11 @@ And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
 5.1.2.2.1p1; the closed program is stuck at startup); a definition
-less aligned than a declaration of its object in another unit (6.7.5p8
-makes it undefined; `Linked.WF.alignDef`, `def_align_unlinkable`). The
+less aligned than a declaration of its object in another unit
+(`Linked.WF.alignDef`, `def_align_unlinkable`; 6.7.5p8 makes it
+undefined only where the declarations' alignment specifiers differ, and
+lets a declaration with no specifier stand beside a definition with
+one). The
 declaration's alignment is the one the frontend gives it, the ABI's 16
 for an array (of any rank) of at least 16 bytes, so `_Alignas(4) int
 g[2][3] = {{1}};` (or `int g[6]`) with a plain declaration of `g` in
