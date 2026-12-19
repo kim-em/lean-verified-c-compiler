@@ -6,18 +6,18 @@
  * docs/TRACKER.md).
  *
  * The driver demo: its only construct outside lean-cc's intake is the
- * static initialiser state = IDLE, an identifier in the initialiser of an
- * integer object with static storage, which the driver refuses before the
- * intake (the frontend folds such an initialiser without checking it; C17
- * 6.7.9p4 allows it), so it needs no other unblocker. Its constants are an
- * unnamed enumeration's (of type int, C17 6.7.2.2p3), so no object has an
- * enumerated type. It prints with putchar.
+ * static initialiser state = IDLE % 3, a remainder the frontend folds,
+ * which the driver refuses before the intake (Driver/FoldedRem.lean: it
+ * refuses every folded '%' rather than depend on how completely the fold
+ * checks C17 6.5.5p6), so it needs no other unblocker. Its constants are
+ * an unnamed enumeration's (of type int, C17 6.7.2.2p3), so no object has
+ * an enumerated type. It prints with putchar.
  */
 #include <stdio.h>
 
 enum { IDLE = 0, PAID = 1, VENDING = 2 };
 
-static int state = IDLE;
+static int state = IDLE % 3;
 static int credit, vended;
 
 static void step(int coin) {

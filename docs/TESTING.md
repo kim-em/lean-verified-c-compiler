@@ -97,8 +97,11 @@ The authority on whether a program is in the first slice is the slice
 check itself: `lean-cc -fsyntax-only FILE.c`, which runs lean-c-frontend
 and the driver's checks of the source domain and nothing else: the
 frontend's own checker (`WellTyped`), the driver's source checks (its
-refusals; the harness recognises only some of their messages, listed
-below), and
+refusals: the prechecks of the elaborated unit in `Driver/Frontend.lean`,
+the constant-overflow, folded-remainder, static-initialiser
+(`Driver/BoolInit.lean`) and attribute checks among others, the whole
+sequence being `Driver/Frontend.lean`'s `frontendSliceFull`; the harness
+recognises only some of their messages, listed below), and
 `Compile.sourceCheck`, the predicates compilation itself decides: the
 first slice (`VerifiedCCSpec/Frontend/Slice.lean`), its bounds
 (`Bounds.check`, so a well-formed C17 definition can still be outside it,
@@ -145,8 +148,11 @@ The others are refusals of units that lean-c-frontend accepted
 (`frontendSlice`):
 - an overflowing constant, or an overflow check that could not be
   completed, located at the input's path;
-- a folded `%`, or a pointer that may be converted to `_Bool` in a
-  static initialiser, located at `FILE:L` or `FILE:L:C`.
+- a folded `%`, or a static initialiser's token that
+  `Driver.BoolInit` refuses (one that may form a pointer or convert one
+  to `_Bool`, an identifier it does not admit, or any identifier or
+  `__builtin_offsetof` in a unit with a scope hazard), located
+  at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any
 `file:line:col: error:` line with exit 1 is a rejection, whoever printed
