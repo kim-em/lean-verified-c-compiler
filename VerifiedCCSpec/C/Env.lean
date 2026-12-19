@@ -352,11 +352,14 @@ the execution's external calls fixed (`Mem.extDefs`) erased. They are
 the semantics' bookkeeping of which definition each call found
 (`ExtDefAgrees`), not state of the program: no operation of the units or
 of the environment reads them, and the compiled IRs do not keep them.
+The views at the last handoffs (`Mem.handoffViews`, #699) are erased
+too: they are the contracts' bookkeeping, and an `asm` block's contract
+receives no second view.
 So an `asm` block's contract is given this view (`AsmContract.pre`;
 an external contract gets the shared view, `Mem.sharedView`), and cannot tell two
 executions apart by the definitions they bound
 (docs/C-SEMANTICS.md, *External contracts*). -/
-def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
+def envView (m : Mem) : Mem := { m with extDefs := fun _ => none, handoffViews := [] }
 
 /-- The environment's view does not depend on `extDefs`. -/
 @[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :

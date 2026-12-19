@@ -22,17 +22,19 @@ definitions; this file also imports the proof module
   (`extRet_pops`), as does the block's end (`asmRet_pops`); a return to
   the environment replaces the top context's view with the memory's
   (`retOut_records`); the startup memory's one view is its own
-  (`initMem_last`);
+  (`initMem_last`); an `asm` block's precondition, given `Mem.envView`,
+  sees no view (`asm_pre_no_views`);
 * a call that must decrement a count by exactly one: the count at the
   call (`V₀`) and at the return (`V`) are both seen. After the call
   (`memH_call`) and a write of the count less one (`delta_step`), the
   return is allowed (`delta_allowed`) and steps (`delta_returns`); without the write it is refused
   (`delta_unchanged_refused`), and is the environment's violation
-  (`delta_unchanged_envBad`). The view compared is the one pushed at the
+  (`delta_unchanged_envBad`); from a count of 0, the byte's wrap to 255 is
+  not one less (`delta_from_zero_refused`). The view compared is the one pushed at the
   call, not the current one: on the same memory with the current view as
   the call's, the return is refused (`delta_needs_call_view`);
-* a top-level contract that calls in only if the shared bytes are as the
-  units' last return left them: after a return (`memR`, as
+* a top-level contract that calls in only if the shared bytes are those
+  the units' last return left (the same bytes, with the same values): after a return (`memR`, as
   `Mem.recordRet` leaves `memC 1`) a call in is allowed
   (`top_unchanged_ok`); after the environment writes the count
   (`top_write`), it is refused (`top_changed_refused`).
@@ -118,18 +120,26 @@ theorem retOut_records {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act}
 
 /-- **The startup memory holds the one top-level view**, the memory's
 own (`InitMem.handoffViews`). -/
-theorem initMem_last {L : Linked} {m : Mem} (h : InitMem L m) : m.lastView = m.sharedView := by
+theorem initMem_last {L : Linked} {m : Mem} (h : InitMem L m) :
+    m.handoffViews = [m.sharedView] ∧ m.lastView = m.sharedView := by
   simp [Mem.lastView, h.handoffViews]
+
+/-- **An `asm` block's precondition sees no view at a handoff**: the
+environment's memory (`Mem.envView`) is the same whatever the views. -/
+theorem asm_pre_no_views (m : Mem) (vs : List SharedView) :
+    ({ m with handoffViews := vs }).envView = m.envView := rfl
 
 /-! ### A call that must decrement by exactly one -/
 
-/-- `void dec1(obj *p)`: the environment may write the count; the return
-is allowed if, and only if, the count it sees is one less than the count
-at the call. -/
+/-- `void dec1(obj *p)`: the environment may write the count, which it
+reads at the call; the return is allowed if, and only if, the count it
+sees is one less than the count at the call, as numbers (a count of 0
+cannot be lowered). -/
 def delta1C : Contract where
   allowed _ _ args _ V₀ V ev := match ev with
-    | .envStep ops => ∃ a x, args = [.mk 64 a] ∧ ops = [.write a.toNat x]
-    | .extRet r ops => r = none ∧ ops = [] ∧ ∃ a c, args = [.mk 64 a] ∧ V₀.byte a.toNat c ∧ V.byte a.toNat (c - 1)
+    | .envStep ops => ∃ a c x, args = [.mk 64 a] ∧ V₀.byte a.toNat c ∧ ops = [.write a.toNat x]
+    | .extRet r ops => r = none ∧ ops = [] ∧ ∃ a c c', args = [.mk 64 a] ∧ V₀.byte a.toNat c ∧ V.byte a.toNat c' ∧
+        c'.toNat + 1 = c.toNat
     | _ => False
 
 def deltaE : EnvSpec := { contract := fun _ => delta1C }
@@ -156,14 +166,14 @@ pending. -/
 theorem delta_step :
     Step L2 deltaE log (.wait [decFrame []] (memH 2)) (some (.envStep [.write 0x3000 1]))
       (.wait [decFrame [.envStep [.write 0x3000 1]]] memH₁) :=
-  .envStep ⟨0x3000#64, 1, rfl, rfl⟩ (.write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ rfl .nil)
+  .envStep ⟨0x3000#64, 2, 1, rfl, memC_byte_at 2, rfl⟩ (.write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ rfl .nil)
 
 /-- **Then the return is allowed**: the count at the call was 2, and is
 now 1. -/
 theorem delta_allowed :
     ContractOK L2 deltaE log memH₁ [decFrame [.envStep [.write 0x3000 1]]] (.extRet none []) := by
   rw [memH₁_eq]
-  exact ⟨rfl, rfl, 0x3000#64, 2, rfl, memC_byte_at 2, memC_byte_at 1⟩
+  exact ⟨rfl, rfl, 0x3000#64, 2, 1, rfl, memC_byte_at 2, memC_byte_at 1, rfl⟩
 
 /-- ... and the return steps, judged on both views (`Step.extRet`). -/
 theorem delta_returns :
@@ -174,11 +184,12 @@ theorem delta_returns :
 /-- **Without the write, the return is refused**: the count is still 2. -/
 theorem delta_unchanged_refused :
     ¬ ContractOK L2 deltaE log (memH 2) [decFrame []] (.extRet none []) := by
-  rintro ⟨-, -, a, c, ha, h₀, h⟩
+  rintro ⟨-, -, a, c, c', ha, h₀, h, hc⟩
   simp only [a64, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at ha
   subst ha
   obtain ⟨-, rfl⟩ := memC_byte (c := 2) h₀
-  exact absurd (memC_byte (c := 2) h).2 (by decide)
+  obtain ⟨-, rfl⟩ := memC_byte (c := 2) h
+  exact absurd hc (by decide)
 
 /-- ... so it is the environment's violation, and nothing else. -/
 theorem delta_unchanged_envBad :
@@ -199,25 +210,39 @@ refused. -/
 theorem delta_needs_call_view :
     ¬ ContractOK L2 deltaE log { memC 1 with handoffViews := [(memC 1).sharedView] }
       [decFrame [.envStep [.write 0x3000 1]]] (.extRet none []) := by
-  rintro ⟨-, -, a, c, ha, h₀, h⟩
+  rintro ⟨-, -, a, c, c', ha, h₀, h, hc⟩
   simp only [a64, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at ha
   subst ha
   obtain ⟨-, rfl⟩ := memC_byte (c := 1) h₀
-  exact absurd (memC_byte (c := 1) h).2 (by decide)
+  obtain ⟨-, rfl⟩ := memC_byte (c := 1) h
+  exact absurd hc (by decide)
+
+/-- **A count of 0 cannot be lowered**: from 0 at the call, the byte's
+wrap to 255 is not one less, and the return is refused. -/
+theorem delta_from_zero_refused :
+    ¬ ContractOK L2 deltaE log { memC 255 with handoffViews := [(memC 0).sharedView] }
+      [decFrame [.envStep [.write 0x3000 255]]] (.extRet none []) := by
+  rintro ⟨-, -, a, c, c', ha, h₀, h, hc⟩
+  simp only [a64, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at ha
+  subst ha
+  obtain ⟨-, rfl⟩ := memC_byte (c := 0) h₀
+  obtain ⟨-, rfl⟩ := memC_byte (c := 255) h
+  exact absurd hc (by decide)
 
 /-! ### A top-level contract that sees the units' last return -/
 
-/-- The top-level caller calls in only if every shared byte is as at the
-units' last return. -/
+/-- The top-level caller calls in only if the shared bytes are those of
+the units' last return (or, before the first, of the startup memory):
+the same bytes, with the same values. -/
 def keepE : EnvSpec :=
-  { topLevel := fun _ V₀ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∀ a c, V₀.byte a c → V.byte a c }
+  { topLevel := fun _ V₀ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∀ a c, V₀.byte a c ↔ V.byte a c }
 
 /-- `memC 1` as the units' return leaves it (`Mem.recordRet`). -/
 abbrev memR : Mem := (memC 1).recordRet
 
 /-- **With the bytes unchanged, a call in is allowed.** -/
 theorem top_unchanged_ok : ContractOK L2 keepE log memR [] (.callIn 64 [] [] 0 0) :=
-  fun _ _ _ _ _ _ _ _ h => h
+  fun _ _ _ _ _ _ _ _ => Iff.rfl
 
 /-- The memory after the environment writes 0 over the count. -/
 def memR₀ : Mem := memR.update 0 (Mem.setBytes (cntBlk 1) (0x3000 - 0x3000) [.int 0])
@@ -239,7 +264,7 @@ return. -/
 theorem top_changed_refused : ¬ ContractOK L2 keepE log memR₀ [] (.callIn 64 [] [.write 0x3000 0] 0 0) := by
   rw [memR₀_eq]
   intro h
-  have := h _ _ _ _ _ rfl 0x3000 1 (memC_byte_at 1)
+  have := (h _ _ _ _ _ rfl 0x3000 1).mp (memC_byte_at 1)
   exact absurd (memC_byte (c := 0) this).2 (by decide)
 
 end VerifiedCC.C.SemTestsHandoff

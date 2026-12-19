@@ -1506,7 +1506,8 @@ assumes of the other code in the process:
   the ghost field `Mem.handoffViews`), and `V`, the view now. `C.ContractOK`
   passes `m.lastView m.sharedView`. `C.CallStep.external`,
   `C.Step.asmEnter` and `C.Step.asmS0` push the memory's view
-  (`Mem.pushView`); `C.Step.extRet` and `C.Step.asmRet` pop it
+  (`Mem.pushView`), and `Mem.envView`, which `AsmContract.pre` receives,
+  erases the views as it erases `extDefs`; `C.Step.extRet` and `C.Step.asmRet` pop it
   (`Mem.popView`); `C.Step.retOut` replaces the innermost one with the
   memory's (`Mem.recordRet`). `Contract.pre` and the `asm` contracts are
   unchanged. `C.CallEntry` gains the field `last`, the entry memory's
@@ -1525,8 +1526,10 @@ assumes of the other code in the process:
     m.handoffViews.tail }`: the views as after `main`'s return
     (`Mem.recordRet`'s replacement of the top-level view) and the call
     of `exit` (`Mem.pushView`), so `exit`'s pending call has its own
-    view. Without it, the call of `exit` would judge its responses
-    against an unconstrained view.
+    view. Continuing from `m` unchanged would leave one view for two
+    waiting contexts, and `exit`'s responses would be judged against the
+    top-level view before `main`'s return (the startup view, on a run
+    with no earlier return), not against the memory at the call.
   - **One view per waiting context** (`HandoffAligned`,
     `VerifiedCC/Proof/CStep/HandoffAligned.lean`): in every state
     reachable from startup that has a memory, `handoffViews` has one
@@ -1540,7 +1543,7 @@ assumes of the other code in the process:
   - **What a contract can now state.** A response may be judged against
     the memory at the call (a call that lowers a count by exactly one),
     and a top-level call in against the memory at the units' last
-    return. A stronger contract is a stronger assumption on the
+    return, or, before the first, the startup memory. A stronger contract is a stronger assumption on the
     environment, so a reader must check each contract the theorem is
     instantiated with, as before.
 - **Volatile accesses.** Every instruction of ours that makes data

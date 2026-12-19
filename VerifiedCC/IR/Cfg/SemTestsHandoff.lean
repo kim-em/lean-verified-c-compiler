@@ -15,7 +15,8 @@ pushes the memory's view (`cfg_external_pushes`), its return pops it
 context's view with the memory's (`cfg_retOut_records`). `Cfg` checks
 only the top-level caller's contract, which sees both views
 (`Cfg.ContractOK`): with C's contract that calls in only if the shared
-bytes are as the units' last return left them, a call in is allowed
+bytes are those the units' last return left (the same bytes, with the
+same values), a call in is allowed
 after the return (`cfg_top_unchanged_ok`) and is the environment's
 violation after a write of the count (`cfg_top_changed_envBad`).
 

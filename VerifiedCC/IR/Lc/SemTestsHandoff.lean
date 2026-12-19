@@ -14,8 +14,8 @@ import VerifiedCC.IR.Cfg.SemTestsHandoff
 return to the environment replaces the top context's view with the
 memory's (`lc_retOut_records`). `Lc` checks only the top-level caller's
 contract, which sees both views (`Lc.ContractOK`): with C's contract that
-calls in only if the shared bytes are as the units' last return left
-them, a call in is allowed after the return (`lc_top_unchanged_ok`) and
+calls in only if the shared bytes are those the units' last return left
+(the same bytes, with the same values), a call in is allowed after the return (`lc_top_unchanged_ok`) and
 is the environment's violation after a write of the count
 (`lc_top_changed_envBad`). The frame lemmas for the ABI relations `Lc`
 shares with `Cfg` are `IR/Cfg/SemTestsHandoff.lean`'s.
