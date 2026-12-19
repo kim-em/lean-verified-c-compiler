@@ -620,7 +620,7 @@ through the same steps as a generated program, with these differences:
   `cut-compile-fail` regardless. The log and the failing case's
   `meta.json` give the reason redacted, up to its first `: `, and
   `summary.json` the class; the reference tool's diagnostic, in either
-  case, is in the raw result (`--raw-out`, its `ref_symbols`), with the line that shows the compiler under test's crash, if one does (`cut_crash`: it may come after the record's excerpt of the compiler's output, which is read whole, in the C locale).
+  case, is in the raw result (`--raw-out`, its `ref_symbols`), with the line that shows the compiler under test's crash, if one does (`cut_crash`: it may come after the record's excerpt of the compiler's output, which is read whole, in the C locale, and in the tools' default text format of diagnostics: a `--cc` with `-fdiagnostics-format=json`, say, is not read so).
   The compiler under test's object gets an ELF header check and the same
   readelf checks (nm only probes the reference's for `main`); an output
   that fails the header check is `cut-compile-fail` even when the
@@ -761,8 +761,12 @@ confirm that `difftest.py check --meta CASE/meta.json CASE/prog.c` finds
 it interesting, and reduce that. A file that does depend on its place
 cannot be reduced so: the slice check, and every candidate the reducers
 write elsewhere, would lose its includes, so inline them into the copy
-by hand first; and a file whose failure depends on its name keeps it
-with a `#line 1 "NAME"` directive at the top of the copy (C17 6.10.4p3).
+by hand first; a file whose failure depends on its presumed name
+(`__FILE__`) keeps it with a `#line 1 "NAME"` directive at the top of
+the copy (C17 6.10.4p3, 6.10.8.1); and one that depends on its physical
+path (GCC's and the frontend's `__BASE_FILE__`, which `#line` does not
+change) cannot be reduced so: remove that dependence from the reproducer
+first.
 Otherwise
 check the reduced file with `lean-cc -fsyntax-only` before taking it as
 a defect. The other checks, where they run, are
@@ -1290,7 +1294,7 @@ compiled once with `lean-cc -c`, zlib's with the flags of the tracker's
 
 | Project | Where lean-cc stops | Waiting for |
 |---|---|---|
-| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, the same test program has other blockers, among them (not a complete list): automatic `va_list` objects (on x86-64 an array of a structure, here declared without an initialiser, which the intake refuses, though `va_start` and `va_copy` then initialise them) with `va_copy` and `va_arg` (of a `double` too), variadic definitions, function-pointer parameters and an indirect call, `float` and `double` operations and initialisers, `_Bool` compound assignments and a flexible `double` array member |
+| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, the same test program has other blockers, among them (not a complete list): automatic `va_list` objects (in the System V AMD64 ABI an array of a structure, here declared without an initialiser, which the intake refuses, though `va_start` and `va_copy` then initialise them) with `va_copy` and `va_arg` (of a `double` too), variadic definitions, function-pointer parameters and an indirect call, `float` and `double` operations and initialisers, `_Bool` compound assignments and a flexible `double` array member |
 | zlib | standalone compile probes (each library source compiled once, not the CMake build): 3 of the 15 compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | among others (not a complete list): structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions with eight parameters and calls with eight arguments, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition; and, in single files, multidimensional arrays and a type-punned access (`crc32.c`, `[slice.pun]`), backward `goto`s (`inffast.c`, `[slice.goto-back]`), a call in an expression whose other accesses the call's body could order (`inflate.c`, `[slice.call-order]`, decision 72): a conservative guard, which fires here on `strm->adler = state->check = adler32(0L, Z_NULL, 0)`, defined in C17 (`adler32` touches neither target); docs/C-SEMANTICS.md's `pick` and `peek` are examples of the cases the semantics defines less than C17 does (C17 6.5p2, 6.5.2.2p10); and an unsequenced union access (`trees.c`, `[slice.union-unseq]`), also a guard hit: that guard refuses both cases C17 already leaves undefined (`u.i++ + u.i`, 6.5p2) and defined ones on separate members |
 | inih | a standalone compile probe (`ini.c` compiled once with `lean-cc -c`, not the Meson build): `ini.c` outside the slice, with 24 diagnostics: function-pointer parameters, indirect calls and casts (23) and an uninitialised automatic structure (1) (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | function pointers (fn-ptr F3a and F3b), the identity cast of a function pointer to its own type (`(ini_reader)ini_reader_string`, `ini.c:302`; #808, which F3b leaves refused) and aggregates PR A. Separately, `ini_parse_file` calls `fgets` through `(ini_reader)fgets`, a type incompatible with `fgets`'s (its third parameter is `void *`, where `fgets` takes `FILE *`; C17 6.7.6.3p15, 7.21.7.2p1): the cast is allowed (6.3.2.3p8), but the call through it is undefined (6.5.2.2p9): passing inih's file-based tests does not establish defined behaviour there (PLAN.md, milestone 14) |
 

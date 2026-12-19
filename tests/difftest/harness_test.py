@@ -439,7 +439,18 @@ def run(d):
         "numeric-ice": "grammar.y:91: generated.c:1:9: internal compiler error: in expand_expr, at expr.cc:1",
         "bash-io": "bash: line 1: 1504003 I/O possible            sh -c 'kill -IO $$'",
         "bash-rt": "bash: line 1: 1504004 Real-time signal 0      sh -c 'kill -RTMIN $$'",
-        "located-limit": "x.c:3:1: error: macro expansion produced more than 20 tokens [cpp.expansion-limit]"}
+        "located-limit": "x.c:3:1: error: macro expansion produced more than 20 tokens [cpp.expansion-limit]",
+        # (The frontend's located internal error and nesting limit; its
+        # unlocated failure and an uncaught exception, each quoting a
+        # located error; and GNU as's fatal error.)
+        "located-internal": "lib.c:3:7: error: internal error: a flexible array member that is not last "
+                            "[internal.flexible-array]",
+        "located-nesting": "x.c:2:1: error: expression too deeply nested (the limit is 256 levels) "
+                           "[parse.too-deeply-nested]",
+        "cfront-quoted": "lean-cfront: error: the external preprocessor failed: x.c:10:4: error: oops [cpp.failed]",
+        "uncaught-located": "uncaught exception: frontend.c:14:7: error: cannot read input",
+        "as-fatal": "/tmp/ccA1b2.s: Fatal error: can't write 24 bytes to section .text of x.o: "
+                    "'No space left on device'"}
     real_crash_cuts = {n: script(d, "cut-" + n, err1 + "printf '%s\\n' " + shlex.quote(l) + " >&2; exit 1\n")
                        for n, l in real_crashes.items()}
     # Refusals, not crashes: lean-cc's subset refusal as `-c` prints it
@@ -535,6 +546,10 @@ def run(d):
     panicdiag = script(d, "cut-panic-diag", 'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done; '
                        'gcc -c ' + shlex.quote(p) + ' -o "$o" && echo "PANIC at Foo.bar VerifiedCC.X:1:2: error: '
                        'cannot read the input" >&2\n')
+    # The frontend's unlocated warning quoting a located error, then a
+    # failure with no error of its own: a failure, not a refusal.
+    uwarn = script(d, "cut-unlocated-warning-quote", "echo 'lean-cfront: warning: reference to source.c:2:1: error: is "
+                   "only an example [cpp.warning]' >&2; echo 'as: error: cannot write the object' >&2; exit 1\n")
     # A warning's text, or an excerpt, that quotes a located error, then a
     # failure with no located error of its own: a failure, not a refusal.
     quoted1 = script(d, "cut-quoted-error", "echo 'x.c:1:2: warning: expected format worker.c:1: error: example' >&2; "
@@ -570,6 +585,7 @@ def run(d):
                                 ("aborted-path", abortpath), ("gcc-nocol", nocol), ("hidden-lib", hidden1),
                                 ("quoted-error", quoted1), ("clang15-excerpt", clang15), ("clang15-error-code", clang15e), ("clang15-noexcerpt", clang15n),
                                 ("fe-hidden", fehidden), ("verbose-refusal", verbose),
+                                ("unlocated-warning-quote", uwarn),
                                 ("warn-folded-rem", warnfold), ("text-object", textobj), ("panic-diag", panicdiag),
                                 *(("gcc-" + n, x) for n, x in gcc_rej.items()), *real_crash_cuts.items())}
         c_panic0 = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0"))
@@ -809,6 +825,21 @@ def run(d):
                  for n, x in (("damaged", dmg_cut), ("text", textobj)) for w in (None, "cut-compile-fail")}
     finally:
         difftest.global_defs = real_defs
+    # A .symtab whose entry size is not 24 (readelf's listing, otherwise
+    # the real one's, through a stand-in run).
+    real_run = difftest.harness.run
+
+    def es16(argv, **kw):
+        st_, out_, err_ = real_run(argv, **kw)
+        return st_, re.sub(rb"(?m)^(\s*\[\s*\d+\] \.symtab\s+SYMTAB\s+[0-9a-f]+ [0-9a-f]+ [0-9a-f]+) 18 ",
+                           rb"\1 10 ", out_), err_
+    try:
+        difftest.harness.run = es16
+        es_defs, es_why = difftest.global_defs(good_o)
+    finally:
+        difftest.harness.run = real_run
+    t("global_defs: a .symtab whose entry size is not 24 bytes is a failure, so reported",
+      es_defs is None and "entry size is 16 bytes, not 24" in (es_why or ""))
     real_gd = difftest.global_defs
     try:
         difftest.global_defs = lambda obj: (None, "readelf failed (status timeout): ")
@@ -853,7 +884,8 @@ def run(d):
                       "folded-rem": "invalid", "panic-path": "invalid", "aborted-path": "invalid",
                       "gcc-nocol": "invalid", "hidden-lib": "invalid", **{"gcc-" + n: "invalid" for n in gcc_rej},
                       "quoted-error": "cut-compile-fail", "clang15-excerpt": "invalid", "clang15-error-code": "invalid", "clang15-noexcerpt": "invalid",
-                      "fe-hidden": "invalid", "verbose-refusal": "invalid", "warn-folded-rem": "invalid",
+                      "fe-hidden": "invalid", "verbose-refusal": "invalid",
+                      "unlocated-warning-quote": "cut-compile-fail", "warn-folded-rem": "invalid",
                       "text-object": "cut-compile-fail", "panic-diag": "cut-compile-fail",
                       **{n: "cut-compile-fail" for n in real_crashes}}
       and c_crash.get("ref_symbols") == "readelf failed (status 1): STAND-IN"

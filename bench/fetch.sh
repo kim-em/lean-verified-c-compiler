@@ -241,6 +241,9 @@ verify_scratch_ok() {
   local c s id a
   local inside="TMPDIR (${TMPDIR:-/tmp}) is inside the cache $cache, which --verify-only does not write (set TMPDIR elsewhere)"
   canon c "$cache" && canon s "${TMPDIR:-/tmp}" || die "cannot resolve the cache $cache or TMPDIR ${TMPDIR:-/tmp}"
+  # (realpath -m resolves a path through a file, FILE/.., that cannot be
+  # traversed: the directory itself must be one.)
+  [[ -d "${TMPDIR:-/tmp}/." ]] || die "TMPDIR ${TMPDIR:-/tmp} is not a directory"
   [[ "$c" != / && "$s" != "$c" && "$s" != "$c"/* ]] || die "$inside"
   # The cache seen at another path too (a bind mount of it): no existing
   # ancestor of TMPDIR is the cache's directory itself. (A bind mount of
@@ -296,7 +299,8 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     # harness uses is therefore checked, not only the selected ones. With
     # --verify-only the scratch is outside the cache, which is not written
     # (it may be read-only); otherwise it is in the cache, so that the tree
-    # is moved into place within one file system.
+    # is moved into place within one file system (when the record's
+    # directory is on the cache's: a record mounted apart is copied).
     local tmp
     # (A missing tree is refused first: it needs no scratch to compare.)
     if ((verify_only)) && [[ ! -e "$dir/unpacked" && ! -L "$dir/unpacked" ]]; then

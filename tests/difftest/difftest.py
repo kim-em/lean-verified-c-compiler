@@ -285,7 +285,9 @@ def global_defs(obj):
 # crash notice (internal compiler error, or gcc's "confused by earlier
 # errors, bailing out") after a location, a driver's name or nothing,
 # its driver's report of a pass that died (by a signal, gcc's and
-# clang's), and clang's request for a bug report; a shell's report of a
+# clang's), clang's request for a bug report, and GNU as's fatal error
+# (`FILE: Fatal error: `, capitalised, an output it cannot write, say);
+# a shell's report of a
 # process killed by a signal (bash's padded job report, or the signal's
 # name alone on its line); lean-cc's report of a failed host tool; and
 # the frontend's failure codes, ending its unlocated diagnostic
@@ -309,14 +311,18 @@ SIGNAL_NAMES = (r"(Segmentation fault|Bus error|Killed|Aborted|Illegal instructi
 # (`#line 1 "build.log:42: warning: x.c"`) is read at that first one.
 KINDS = r"(?:error: |fatal error: |warning: |note: |internal compiler error|confused by earlier errors)"
 LOC = r"(?:(?!:\d+(?::\d+)?: " + KINDS + r").)*?:\d+(?::\d+)?: (?=" + KINDS + r")"
-# The frontend's located failures: its preprocessor's limits (C17
-# 5.2.4.1), each in its own message (LeanCFrontend's Preprocess), as
-# scripts/tracker/collect.py's BUG_CODE counts them. (Its other failure
-# codes it gives unlocated, `lean-cfront: error: `.) By the whole
-# message, so that another tool's diagnostic that only ends in such a
-# code (clang's #error, which gives the directive's tokens alone) is not
-# one; this reads text: an #error quoting such a message whole is.
-LOCATED_LIMIT = (r"(macro expansion would exceed the limit of \d+ bytes of preprocessed text \(more than \d+ "
+# The frontend's located failures, as scripts/tracker/collect.py's
+# BUG_CODE counts them: its internal errors (`[internal....]`, the
+# elaborator's, whatever their message), its parser's nesting limit, and
+# its preprocessor's limits (C17 5.2.4.1), these by their whole messages
+# (LeanCFrontend's Parser and Preprocess). (Its other failure codes it
+# gives unlocated, `lean-cfront: error: `.) So that another tool's
+# diagnostic that only ends in a preprocessor code (clang's #error, which
+# gives the directive's tokens alone) is not one; this reads text: an
+# #error ending in an internal code, or quoting a limit's message whole,
+# is.
+LOCATED_LIMIT = (r"(.*\[internal\.[a-z0-9.-]+\]|.*too deeply nested \(the limit is \d+ levels\) "
+                 r"\[parse\.too-deeply-nested\]|macro expansion would exceed the limit of \d+ bytes of preprocessed text \(more than \d+ "
                  r"tokens of replacement\) \[cpp\.output-limit\]|the preprocessed text exceeds \d+ bytes "
                  r"\[cpp\.output-limit\]|macro expansion produced more than \d+ tokens \[cpp\.expansion-limit\]"
                  r"|macro arguments nested more than \d+ deep \[cpp\.expansion-depth\]|#include nested depth \d+ "
@@ -329,6 +335,7 @@ CRASH_LINE = re.compile(
     r"|frontend command failed)"
     r"|^[^\s:]+: fatal error: ld terminated with signal \d+"
     r"|^PLEASE submit a bug report"
+    r"|^(?:[^:\n]+: |[^:\n]+:\d+: )?Fatal error: "
     r"|^(?:(?!: line \d+:).)+: line \d+:[ \t]+(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?([ \t].*)?$"
     r"|^(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?[ \t]*$"
     r"|^lean-cc: '[^']+' failed with exit status \d+$"
@@ -341,7 +348,11 @@ CRASH_LINE = re.compile(
 # The first location of a line (LOC), and a located source diagnostic:
 # its severity right after it.
 FIRST_LOC = LOC
-SOURCE_DIAG = re.compile(r"^" + FIRST_LOC + r"(error|fatal error|warning|note): ")
+# (A tool's own header first is never a source diagnostic, whatever
+# location its message quotes: the frontend's unlocated diagnostic, a
+# Lean panic or uncaught exception.)
+TOOL_HEADER = r"(?!lean-cfront: |uncaught exception: |(INTERNAL )?PANIC at |INTERNAL PANIC: )"
+SOURCE_DIAG = re.compile(r"^" + TOOL_HEADER + FIRST_LOC + r"(error|fatal error|warning|note): ")
 # Terminal styling (SGR and erase-line sequences, as gcc's and clang's
 # -fdiagnostics-color print them), and a source excerpt's lines, which
 # quote the source, not a tool: gcc's (`  12 | text`, `     |   ^~~`) and
@@ -400,7 +411,7 @@ def crash_in(text):
 # `error: ` or `fatal error: ` (a missing header, say), with or without
 # the column (gcc's -fno-show-column, which --cc may pass); never a
 # warning's text, nor a source excerpt (tool_lines).
-CUT_DIAG = re.compile(r"^" + FIRST_LOC + r"(fatal )?error: ")
+CUT_DIAG = re.compile(r"^" + TOOL_HEADER + FIRST_LOC + r"(fatal )?error: ")
 # lean-cc's refusal, as `-c` only prints it, of a hidden library name
 # (Driver/CUnit.lean's hiddenLibraryRefusal, for the input PATH and the
 # name N): `lean-cc: PATH: N` HIDDEN_LIB_BEFORE `outside the verified
@@ -667,9 +678,11 @@ def classify(src, cfg, work, want=None, oracle=None):
         res["cut_compile"] = {"status": st, "stderr": harness.decode(err)}
         if want not in (None, "cut-compile-fail"):
             return {"class": "uninteresting"}
-    elif want == "cut-compile-fail" and not crash_in(harness.decode(err, 10 ** 9)) and not own_problem(cut_o):
-        # (A compile that left an object but reported a crash, or one not
-        # usable by itself, may still be one: ref_unreadable, below.)
+    elif want == "cut-compile-fail" and not crash_in(harness.decode(err, 10 ** 9)) and (
+            cfg.runtime != "none" or not own_problem(cut_o)):
+        # (A compile that left an object but reported a crash, or, in a
+        # corpus, one not usable by itself, may still be one:
+        # ref_unreadable, below, which only a corpus file reaches.)
         return {"class": "uninteresting"}
     # Slice membership, independently of code generation: a compiler that
     # rejects an out-of-slice program is right, and a reduction must not

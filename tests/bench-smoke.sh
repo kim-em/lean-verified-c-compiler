@@ -243,8 +243,8 @@ elif grep -q "demo: unpacked tree missing" "$t/v.log" && ! compgen -G "$t/cache/
   pass "fetch.sh --verify-only refuses a missing unpacked tree, leaving no scratch"
 else fail "fetch.sh --verify-only, missing unpacked tree: $(tail -2 "$t/v.log"); scratch: $(compgen -G "$t/cache/.tmp.*" | head -1) $(ls -A "$t/vtmp")"; fi
 # (Also with no scratch directory to compare in: none is needed.)
-TMPDIR="$t/no-such-tmp" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1
-grep -q "demo: unpacked tree missing" "$t/v.log" \
+TMPDIR="$t/no-such-tmp" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; mt_rc=$?
+[ "$mt_rc" != 0 ] && grep -q "demo: unpacked tree missing" "$t/v.log" \
   && pass "fetch.sh --verify-only refuses a missing unpacked tree before it needs scratch" \
   || fail "fetch.sh --verify-only, missing unpacked tree and TMPDIR: $(tail -1 "$t/v.log")"
 rm -rf "$t/demo-unpacked.away"
