@@ -1038,10 +1038,15 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     return .error s!"lean-cc: {path}: {at_}the frontend's checker rejects the elaborated program ({e.msg}); this is a bug in lean-c-frontend"
   if ds.any (·.id == "const.overflow") then
     return .error (subsetRefusal .overflow path "a constant expression overflows (C11 6.6p4); the frontend folded it, so it is " "")
-  -- The elaborator drops the warnings of system headers, and user code
-  -- can pass for one (a system macro expanded into it, `#line`, a line
-  -- marker in the source), so the overflow check is made again with no
-  -- system headers, and an overflow anywhere is refused (`Driver.Overflow`).
+  -- The elaborator drops the warnings of system headers (the pinned one
+  -- keeps `const.overflow`'s, which the check above refuses), and user
+  -- code can pass for one (a system macro expanded into it, `#line`, a
+  -- line marker in the source), so the overflow check is made again with
+  -- no system headers, which does not rely on that exemption, and an
+  -- overflow the elaborator finds anywhere is refused (`Driver.Overflow`).
+  -- Neither check sees a `#if` or `#elif` condition: the preprocessor
+  -- evaluates it and reports its overflow as its own warning,
+  -- `cpp.if-overflow`, which this function does not look for.
   -- Without the system headers' leniency the second pass may stop at an
   -- error before an overflow: then the check fails closed.
   match Overflow.overflowIn fo' (displayName path) (text?.getD "") ds with

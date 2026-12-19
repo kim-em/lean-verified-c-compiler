@@ -191,6 +191,9 @@ def excluded : List Name := [
   ``Step.nullFor, ``Step.nullStop, ``Step.exprS, ``Step.block, ``Step.initS, ``Step.initAgg, ``Step.initNil,
   ``Step.initStore, ``Step.initZero, ``Step.initZeroVol, ``Step.initZeroSplit, ``Step.initString,
   ``Step.initStoreBF, ``Step.initZeroBF, ``Step.initBFV, ``Step.initBFIndet, ``Step.iteS, ``Step.whileS,
+  -- The order of an initialiser list's values (issue #688): no UB rule.
+  ``Step.initEarly, ``Step.initSlotsEarly, ``Step.initHoldV, ``Step.initSlotsStep, ``Step.initSlotsHeld,
+  ``Step.initSlotsHeldBF, ``Step.initSlotsSplit, ``Step.initSlotsNil,
   ``Step.doS, ``Step.forS, ``Step.forNone, ``Step.breakS, ``Step.continueS, ``Step.retNone, ``Step.retSome,
   ``Step.switchS, ``Step.labelS, ``Step.caseS, ``Step.defaultS, ``Step.nullSwitch, ``Step.gotoLeave,
   ``Step.gotoS, ``Step.vlaBoundS, ``Step.vlaBoundV, ``Step.vlaAllocS, ``Step.vlaAllocV, ``Step.vlaFreeS,

@@ -14,8 +14,14 @@ src="$root/tests/link-image"
 out="$root/tests/out/link-image"
 rm -rf "$out"; mkdir -p "$out" "$out/stage-root"
 nfail=0
-pass() { echo "PASS link-image: $1"; }
-fail() { echo "FAIL link-image: $1"; nfail=$((nfail + 1)); }
+# The completion trailer tests/run.sh checks (#649): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "link-image: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+results="$out/results.count"; : > "$results"
+pass() { printf . >> "$results"; printf 'PASS link-image: %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; printf 'FAIL link-image: %s\n' "${1//$'\n'/ }"; nfail=$((nfail + 1)); }
+skip() { printf . >> "$results"; printf 'SKIP link-image: %s\n' "${1//$'\n'/ }"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
@@ -1760,7 +1766,7 @@ lldmajor() { LC_ALL=C "$1" --version 2>/dev/null | sed -n 's/.*LLD \([0-9][0-9]*
 if [ -n "$lld" ]; then lv=$(lldmajor "$lld"); [ -n "$lv" ] && [ "$lv" -ge 18 ] || lld=""; fi
 [ -n "$lld" ] || { [ -n "$lp" ] && [ -x "$lp/bin/ld.lld" ] && lld="$lp/bin/ld.lld"; }
 if [ -z "$lld" ]; then
-  echo "SKIP link-image: lld: no ld.lld (LLD 18 or later) on PATH or in the Lean toolchain"
+  skip "lld: no ld.lld (LLD 18 or later) on PATH or in the Lean toolchain"
 else
   ld2="$out/lld"; mkdir -p "$ld2"
   np=("$ld2/lld-a.np.o" "$ld2/lld-b.np.o"); pie=("$ld2/lld-a.pie.o" "$ld2/lld-b.pie.o")
@@ -1828,9 +1834,9 @@ else
   # host group is skipped; a clang that takes it but cannot link with
   # lld is a failure, with its diagnostic.
   printf 'int main(void) { return 0; }\n' > "$ld2/probe.c"
-  if ! command -v clang > /dev/null; then echo "SKIP link-image: lld: no clang on PATH for the host-library links"
+  if ! command -v clang > /dev/null; then skip "lld: no clang on PATH for the host-library links"
   elif ! clang -fuse-ld=lld --ld-path="$lld" -### "$ld2/probe.c" -o "$ld2/probe" > /dev/null 2>&1; then
-    echo "SKIP link-image: lld: the clang on PATH does not take --ld-path (clang 12 and later)"
+    skip "lld: the clang on PATH does not take --ld-path (clang 12 and later)"
   elif ! clang -fuse-ld=lld --ld-path="$lld" "$ld2/probe.c" -o "$ld2/probe" > "$ld2/probe.log" 2>&1; then
     fail "lld: clang --ld-path=$lld cannot link a probe: $(head -3 "$ld2/probe.log")"
   else
@@ -1895,7 +1901,7 @@ else
         else fail "lld: lake-np-b: cannot prepare the changed image"; fi
       else fail "lld: lake-np-b: no sum or .text in lake-np"; fi
     fi
-  else echo "SKIP link-image: lld: no Lean toolchain clang and ld.lld for the Lake profile"; fi
+  else skip "lld: no Lean toolchain clang and ld.lld for the Lake profile"; fi
 fi
 
 
@@ -2344,4 +2350,5 @@ for c in "own|own-partial|only a whole unit may be discarded|gc-pmain gc-partial
   else fail "lean-cc's link, $img: $(head -3 "$out/err") $(head -3 "$gc/r.out")"; fi
 done
 
+echo "link-image: $(wc -c < "$results" | tr -d ' ') results"
 [ "$nfail" -eq 0 ]
