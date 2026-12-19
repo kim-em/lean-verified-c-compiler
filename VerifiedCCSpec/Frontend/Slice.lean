@@ -3081,13 +3081,16 @@ While a byte still holds `.undef`:
   (`deepAll`), is refused here, and so is one whose layout the table does
   not give (a missing entry, for which `deepAll` fails too);
 * a plain multi-byte integer read of a member any of whose bytes still
-  holds `.undef` gives `mixed`, whose use is undefined where C17 gives an
-  unspecified value: docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
+  holds `.undef` gives `mixed`, whose use that needs a determinate value
+  (arithmetic, a comparison, a branch, passing or returning it) is
+  undefined where C17 gives an unspecified value (a copy into an object of
+  the same type, or a discard, is not): docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
   for members as for scalars; an object pointer member's read gives
   `mixed` too (`C.Mem.Decode.ptrIndet`), under the general restriction on
   using an indeterminate value (*Not yet kept out*, *Using an
   indeterminate value*), as for a pointer scalar.
-Member stores write only their member's bytes (`C.Mem.Store`). An object
+Stores to ordinary scalar members write only their member's bytes
+(`C.Mem.Store`; a bit-field store, `C.BFWrite`, has its own rule). An object
 initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
 is determinate after that zeroing. It can read as indeterminate again
 through a byte copy of a pointer's fragment into it, once the pointee
@@ -3097,9 +3100,13 @@ from one of the list's own expressions, or a scalar store of an
 indeterminate value through a character view) brings them back
 (docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
 (`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed: its
-bytes outside padding are the value's, and its padding bytes, those of
-nested members included (`C.PadAt`), are chosen concrete bytes, which
-may differ from the value's (`C.PadStore`, C17 6.2.6.1p6, 6.7.9p13). -/
+bytes outside padding are the value's, and its padding bytes are chosen
+concrete bytes, which may differ from the value's (`C.PadStore`, C17
+6.2.6.1p6, 6.7.9p13). Padding is the enclosing object's (`C.PadAt`): a
+nested member's padding byte is padding only if every member covering
+it, at each level, covers it as padding (in a union, a byte that is
+padding in one member but another member's value byte is copied from
+the value). -/
 def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List String) (fn : String)
     (v : LocalVar) : Result :=
   match QualType.heldComp? v.type with
