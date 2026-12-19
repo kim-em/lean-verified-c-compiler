@@ -8650,7 +8650,12 @@ every private block, is not this projection. `AsmContract.pre` keeps
   from `Mem.vaLive`). The type of each remaining argument is not in the
   bytes, and a `vprintf` contract needs it. When a unit passes a
   `va_list`, `ExposeClosure` shares the register save and overflow areas
-  its pointers reach, so these records are in the view;
+  its pointers reach, so the records the semantics has for those areas
+  are in the view. Sharing makes no record: a `va_list` that a foreign
+  variadic function started and handed to a callback, which passes it
+  on, has areas of the environment's with no slot records
+  (`SemTestsVarargs.mEnvArea`, read by `VaEnvArea`), so the view has none
+  for it;
 * has no block identifiers, `extDefs`, `next`, `clock` or placement
   constraints. Renaming blocks leaves it unchanged. Removing a private
   allocation leaves it unchanged only where the shared bytes keep their
@@ -12239,10 +12244,16 @@ justified*):
    exposing its own writable static storage announces it
    (`EnvOp.alloc` and `EnvOp.write` of its bytes in the response), but:
    (a) *read-only* foreign data (a pointer into the foreign `.rodata`,
-   `const char *name(void) { return "abc"; }`, `strerror`) cannot be
-   announced: an allocation at the target names no read-only byte
-   (`Open.Ops.alloc`, `alloc_not_readOnly`), and the source's allocation
-   is always writable (`.object true`); (b) foreign data inside the
+   `const char *name(void) { return "abc"; }`, whose string literal is
+   there) cannot be announced: an allocation at the target names no
+   read-only byte (`Open.Ops.alloc`, `alloc_not_readOnly`), and the
+   source's allocation is always writable (`.object true`). Storage the
+   program must not modify is not always read-only: `strerror`'s result
+   (C17 7.24.6.2p4) can be writable memory of the C library's, which an
+   allocation can announce where its span is outside the footprint and
+   the read-only ranges; what a unit may do with that result is then
+   up to the contract given for `strerror`: whether it requires the announcement,
+   and how long the storage lives (a later call can overwrite it); (b) foreign data inside the
    `.text` hull is in the loaded image's footprint, which the image's
    area covers, so an allocation there is a bad operation (`allocBad`); (c) the
    announced bytes are integers (`EnvOp.write`), so a pointer stored in
@@ -12268,7 +12279,10 @@ justified*):
    candidate, is recovered when it is the only one or a use selects it
    from an ambiguity (`Mem.SameObj`) (a unit's declaration and use of the object,
    `extern int count;`, or of another name for it, gives it a block from
-   startup, `Open.Iface.objs`, `C.InitBlock.objEnv`) (PR 21's seventh
+   startup, `Open.Iface.objs`, `C.InitBlock.objEnv`; a declaration alone,
+   with no use in any unit, gives none, `C.usedSyms`, and the
+   declarations must fit the symbol's extent and alignment,
+   `LinkLoaded.objsFit` and `LinkLoaded.declsFit`) (PR 21's seventh
    review; for `&count` the checked image runs normally, and the source
    is undefined at a dereference that no candidate supports). Where the
    contract requires the announcement, a return without it can be a
@@ -13222,8 +13236,10 @@ profile refusal):
     side);
   - limits of the initial state's representation, with no violating
     event: restriction 7 (a foreign pointer in foreign startup data is
-    integer bytes in `Main.ImageStart`, so a load of it in the units
-    can be undefined in the source), restriction 8 (storage an
+    integer bytes in `Main.ImageStart`; a unit's load of it rebuilds an
+    address from the candidates, `Mem.IntToPtr`, so a null test of the
+    loaded `p` can succeed while a later use that needs the lost
+    provenance, as `*p`, is undefined in the source), restriction 8 (storage an
     announcement cannot describe), and restriction 15's pointer to a
     private object named only in a template;
   - operations the target model lacks: restriction 16's thread start

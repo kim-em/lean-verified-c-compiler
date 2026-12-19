@@ -174,8 +174,11 @@ Restricted by construction (PLAN.md, *Typed intermediate languages*):
 an ill-typed operand is unrepresentable (`Expr t`, `Temp t`); pointer
 operations exist only as instructions, so the memory model sees each;
 `Mx` has no flags, no pointer operations and no physical registers; an
-oversized displacement or immediate is representable and has a general
-lowering, so no bound on it is a premise. Not structural, and so stated:
+oversized frame offset or immediate is representable and has a general
+lowering, so no bound on it is a premise (a symbolic operand is not a
+frame offset: a same-section `call` or RIP-relative `lea` of `label + k`
+keeps a fixed 32-bit field, which GNU `as` can refuse once resolved,
+docs/TRUST.md). Not structural, and so stated:
 `Cfg.Ok` (see its definition, `IR/Cfg/Check.lean`; milestone 7 adds
 `Cfg.Ssa`), selection's additional `ShapeExtra` (section 3.4), `Mx.Ok`
 likewise, `FlatLayout.WF`, `Assignment.Valid`. The pipeline checks some
@@ -315,8 +318,10 @@ the target of its simulation).
   `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; definitions
   with stack parameters are planned to remove the bound on parameters), size limits on the globals it checks, and
   power-of-two global alignments (above).
-  Frame sizes and displacements have a general lowering, and symbol
-  distances are premises on the link.
+  Frame sizes and frame-offset displacements have a general lowering;
+  a symbolic displacement keeps a fixed 32-bit field, and symbol
+  distances are premises on the link (or, within one section, the
+  assembler's, above).
 
 ### 3.2 Linearisation (lane B): `linearise : Lc.Unit → Cfg.Unit`
 
@@ -825,9 +830,11 @@ premises (`ForeignFor`: what each check of `Link.link` asks of foreign
 code; `Placed`: the layout).
 
 The artifact is `Obj`, which carries `obj.asm.check.isEmpty = true`: the
-asm library's checker accepts it, so the assembler does not reject it.
-The other toolchain failures are at their own boundaries (PLAN.md):
-driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
+asm library's checker accepts it. That is not GNU `as` accepting it: a
+same-section displacement the checker passes can overflow its 32-bit
+field once `as` resolves it (docs/TRUST.md, *Known weakness of the statements*), and the
+driver then fails with no object. The toolchain failures are at their
+own boundaries (PLAN.md): assembler rejection, driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
 which the second conjunct excludes under `ForeignFor.defines`),
 final placement (relocation ranges, checked by `LinkCheck`), host
 limits.

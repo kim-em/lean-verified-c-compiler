@@ -185,7 +185,7 @@ def rejectMsg (flag why : String) : String := s!"lean-cc: '{flag}' is not suppor
 
 /-- Reasons, shared by many flags. -/
 def whySemantics : String := "it changes the meaning of programs (PLAN.md: flags that would change semantics are rejected)"
-def whyFloat : String := "it changes floating-point semantics (results, exceptions or errno), which follow Annex F with the default MXCSR"
+def whyFloat : String := "it changes floating-point semantics (results, exceptions or errno), which follow the dialect's IEEE 754 rules with the default MXCSR (docs/design/FLOATS.md; Annex F conformance is not claimed)"
 def whyAbi : String := "it changes the ABI or the representation of types (the target is the System V x86-64 psABI)"
 def whyTarget : String := "lean-cc targets baseline x86-64 (SSE2), LP64, System V (docs/PROFILE.md, CPU features); further CPU features need an explicit option that does not exist yet"
 def whyPic : String := "a shared object is linked by the driver's -shared (milestone 6, PIC PR 6b: the driver adds its own linker flags and checks the library; docs/design/CODE-MODELS.md section 10), not by a linker word that the driver would not see"
