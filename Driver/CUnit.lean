@@ -556,7 +556,7 @@ def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.O
 /-- The prototypes of the foreign functions the C units `srcs` call
 (`ImageCheck.protosOf`), for the arity check (`ImageCheck.arityProblems`).
 C3: kept until PR C3 removes the arity-dependent checks. -/
-def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List (String × Nat) :=
+def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List Target.ImageCheck.ForeignFn :=
   Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
 
 /-- The interface of the C units `srcs` (path, resolved as by `canonical`,
@@ -584,13 +584,14 @@ nothing (PR 61's second review). -/
 def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
   us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)
 
-/-- The foreign functions the units `ps` call, with their contracts'
-arities: the prototyped, non-variadic declarations of external functions
-no unit defines and some unit uses (`ImageCheck.protosOf`), each with its
-number of parameters (INTEGER-class arguments, pointers included: the
-compiler refuses the others). C3: kept until PR C3 removes the arity-dependent checks. -/
+/-- The foreign functions the units `ps` call, with their contracts: the
+prototyped, non-variadic declarations of external functions no unit
+defines and some unit uses (`ImageCheck.protosOf`), each with its
+prototype's contract (`ImageCheck.protoOf`: its numbers of INTEGER-class
+parameters, pointers included, and of SSE-class ones, `float` and
+`double`, and its result's class; the compiler refuses the other
+types). C3: kept until PR C3 removes the arity-dependent checks. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
-  ((Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, k) =>
-    ({ name := n, arity := k } : Target.ImageCheck.ForeignFn)).eraseDups
+  (Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).eraseDups
 
 end Driver.CUnit

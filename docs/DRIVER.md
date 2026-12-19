@@ -757,9 +757,13 @@ level, so that the units of one image may be checked each at the level
 it was compiled at, `-O0` when none is given; of consecutive levels
 the last applies; only a level after the last `--c-unit`, or one with
 no `--c-unit` at all, is refused. The foreign functions the units call are declared with
-their prototypes' arities, as the post-link check declares them
-(`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
-with the prototype is refused; PR 21's eleventh review).
+their prototypes' contracts, as the post-link check declares them
+(`CUnit.foreignOf`; an explicit `--foreign=NAME:SIG` that disagrees
+with the prototype is refused; PR 21's eleventh review). A contract
+`SIG` is `N` (`N` INTEGER arguments, an INTEGER or `void` result), `N+M`
+(and `M` SSE arguments, `float` or `double`), either followed by `:sse`
+for a `float` or `double` result, in `%xmm0`, or `:int`, the default
+(`CheckImage.parseForeign`, `ImageCheck.ForeignFn`).
 `--emit-c-unit=FILE.c [-o OUT]` takes no frontend option but the
 code-model flags, `-fvisibility=hidden` or `-fvisibility=default`, and
 an optimisation level (`-O`, `-O0` … `-Og`, the last of them applying;

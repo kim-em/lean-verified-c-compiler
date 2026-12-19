@@ -1044,7 +1044,8 @@ theorem checkFile_model {b : ByteArray} {listing : String} {units : List Compile
     p ∈ checkFile b listing units foreign envRet start iface := by
   simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm]
   exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
-    (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hp)))))))
+    (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_left _ hp))))))))
 
 /-- The link of `LinkTests.unitA` and `LinkTests.libcD` (a RELRO range
 `[0x403800, 0x403c00)` over a foreign-only piece) moved by the PIE bias
@@ -1353,15 +1354,15 @@ theorem entry_data : True := by
 /-- A foreign function declared with two arities is refused; twice with
 one arity is not. -/
 theorem foreign_conflict : True := by
-  run_tac expectEq (foreignConflicts [⟨"helper", 1⟩, ⟨"helper", 2⟩]) [.foreignConflict "helper"]
-  run_tac expectEq (foreignConflicts [⟨"helper", 1⟩, ⟨"helper", 1⟩]) []
+  run_tac expectEq (foreignConflicts [{ name := "helper", arity := 1 }, { name := "helper", arity := 2 }]) [.foreignConflict "helper"]
+  run_tac expectEq (foreignConflicts [{ name := "helper", arity := 1 }, { name := "helper", arity := 1 }]) []
   trivial
 
 /-- `unitA` calls `helper`: a foreign label in code, which needs a contract
 whatever its ELF type. -/
 theorem contract_needed : True := by
   run_tac expectEq (contractProblems [unitA] ["helper"] []) [.noContract "helper"]
-  run_tac expectEq (contractProblems [unitA] ["helper"] [⟨"helper", 1⟩]) []
+  run_tac expectEq (contractProblems [unitA] ["helper"] [{ name := "helper", arity := 1 }]) []
   run_tac expectEq (contractProblems [unitA] [] []) []
   trivial
 
@@ -1390,7 +1391,7 @@ code wins, the call needs a contract, though the name is defined in the
 unit. -/
 theorem contract_weak_self : True := by
   run_tac expectEq (contractProblems [weakHelperA] ["helper"] []) [.noContract "helper"]
-  run_tac expectEq (contractProblems [weakHelperA] ["helper"] [⟨"helper", 1⟩]) []
+  run_tac expectEq (contractProblems [weakHelperA] ["helper"] [{ name := "helper", arity := 1 }]) []
   trivial
 
 /-- A relocation section naming a section that is not allocated (`sh_info`
@@ -1932,19 +1933,47 @@ theorem zero_piece_checked : True := by
 prototype, `get:1` does not; an undeclared function or another name is
 not compared here. `checkFile` compares them whether or not it is given
 the units' interface (`checkFile_nil`). -/
-def getProtos : List (Label × Nat) := [("get", 0)]
+def getProtos : List ForeignFn := [{ name := "get", arity := 0 }]
 
 theorem arity_checked : True := by
-  run_tac expectEq (arityProblems getProtos [⟨"get", 0⟩]) []
-  run_tac expectEq (arityProblems getProtos [⟨"get", 1⟩]) [.arity "get" 1 0]
-  run_tac expectEq (arityProblems getProtos [⟨"other", 3⟩]) []
+  run_tac expectEq (arityProblems getProtos [{ name := "get", arity := 0 }]) []
+  run_tac expectEq (arityProblems getProtos [{ name := "get", arity := 1 }]) [.arity "get" { name := "get", arity := 1 } { name := "get", arity := 0 }]
+  run_tac expectEq (arityProblems getProtos [{ name := "other", arity := 3 }]) []
+  trivial
+
+/-- The floating point contracts (`ForeignFn.sse`, `ForeignFn.sseRet`):
+the prototype `double scale(long, double, float)` has one INTEGER and
+two SSE parameters and an SSE result (`protoOf`; a `long double` is not
+SSE, `sseTy`), and a contract is compared with it bank by bank and by
+its result's class (`arityProblems`), so `scale:3`, `scale:1+2` (an
+INTEGER result) and `scale:3:sse` are refused, `scale:1+2:sse` passes.
+Two declarations of one name differing only in the result class
+conflict (`foreignConflicts`), and a contract with nine SSE arguments
+is refused (`sseProblems`). -/
+def scaleTy : LeanCFrontend.Ast.FunType :=
+  .mk (.ofType (.float .double)) [.ofType (.int .long), .ofType (.float .double), .ofType (.float .float)] false true
+
+def scaleProto : ForeignFn := { name := "scale", arity := 1, sse := 2, sseRet := true }
+
+theorem sse_contracts_checked : True := by
+  run_tac expectEq (protoOf LeanCFrontend.Target.x86_64_linux "scale" scaleTy) scaleProto
+  run_tac expectEq (sseTy LeanCFrontend.Target.x86_64_linux (.float .longDouble)) false
+  run_tac expectEq (sseTy LeanCFrontend.Target.x86_64_linux (.int .int)) false
+  run_tac expectEq (arityProblems [scaleProto] [scaleProto]) []
+  run_tac expectEq (arityProblems [scaleProto] [{ name := "scale", arity := 3 }]) [.arity "scale" { name := "scale", arity := 3 } scaleProto]
+  run_tac expectEq (arityProblems [scaleProto] [{ scaleProto with sseRet := false }]) [.arity "scale" { scaleProto with sseRet := false } scaleProto]
+  run_tac expectEq (arityProblems [scaleProto] [{ name := "scale", arity := 3, sseRet := true }]) [.arity "scale" { name := "scale", arity := 3, sseRet := true } scaleProto]
+  run_tac expectEq (foreignConflicts [scaleProto, { scaleProto with sseRet := false }]) [.foreignConflict "scale"]
+  run_tac expectEq (sseProblems [scaleProto, { name := "many", arity := 0, sse := 8 }]) []
+  run_tac expectEq (sseProblems [{ name := "many", arity := 0, sse := 9 }]) [.sseArity "many" 9]
+  run_tac expectEq (scaleProto.sig, ({ name := "get", arity := 0 } : ForeignFn).sig) ("1+2:sse", "0")
   trivial
 
 /-- `checkFile` reports the arity problems of the contracts against the
 prototypes it is given, whether or not it is given the interface
 (#558's second review: `protos` without `iface`). -/
 theorem checkFile_arity {b : ByteArray} {listing : String} {units : List CompiledUnit} {foreign : List ForeignFn}
-    {envRet : Label} {start : Option Label} {protos : List (Label × Nat)} {f : Elf.File} {R : RawImage}
+    {envRet : Label} {start : Option Label} {protos : List ForeignFn} {f : Elf.File} {R : RawImage}
     {ps : List Problem} {L : Linked} (hf : Elf.parse b = .ok f) (hR : f.toRawImage = .ok R)
     (hm : modelFast f R units foreign envRet = .ok (ps, L)) {p : Problem} (hp : p ∈ arityProblems protos foreign) :
     p ∈ checkFile b listing units foreign envRet start none protos := by
@@ -1956,10 +1985,12 @@ theorem checkFile_arity {b : ByteArray} {listing : String} {units : List Compile
 theorem checkFile_arity_get {b : ByteArray} {listing : String} {units : List CompiledUnit} {envRet : Label}
     {start : Option Label} {f : Elf.File} {R : RawImage} {ps : List Problem} {L : Linked}
     (hf : Elf.parse b = .ok f) (hR : f.toRawImage = .ok R)
-    (hm : modelFast f R units [⟨"get", 1⟩] envRet = .ok (ps, L)) :
-    Problem.arity "get" 1 0 ∈ checkFile b listing units [⟨"get", 1⟩] envRet start none getProtos :=
+    (hm : modelFast f R units [{ name := "get", arity := 1 }] envRet = .ok (ps, L)) :
+    Problem.arity "get" { name := "get", arity := 1 } { name := "get", arity := 0 } ∈
+      checkFile b listing units [{ name := "get", arity := 1 }] envRet start none getProtos :=
   checkFile_arity hf hR hm (by
-    rw [show arityProblems getProtos [⟨"get", 1⟩] = [.arity "get" 1 0] from rfl]
+    rw [show arityProblems getProtos [{ name := "get", arity := 1 }] =
+      [.arity "get" { name := "get", arity := 1 } { name := "get", arity := 0 }] from rfl]
     exact List.mem_singleton_self _)
 
 /-- Issue #116: `checkFile` runs the link model with a merge sort

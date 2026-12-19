@@ -180,7 +180,7 @@ the image view at `β` (`Elf.dataByteAt`, `Elf.codeByteAt`) in the state
 after relocation. -/
 theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    {protos : List (Label × Nat)} (h : checkFile b listing units foreign envRet start iface protos = []) :
+    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :
     ∃ f R L ours fc, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
       link (ours ++ [fc]) envRet = .ok L ∧

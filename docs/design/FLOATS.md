@@ -803,12 +803,35 @@ units or the environment, are ordinary steps, and PR 2b's interim rules
 for them are gone: `FltCallOut`'s second case and `Step.callInUB`'s K&R
 premise.
 
-Deferred:
-- to the compiler's ABI PR, which first passes a floating value:
-  `ImageCheck.ForeignFn`'s slots, the `--foreign=NAME:SIG` syntax, the
-  link check's per-class bound, and emission's per-class caps. The
-  intake refuses floating point, so these see INTEGER-only signatures,
-  for which a count and the slots agree.
+**Status (floats PR S2b1, the linked-image check's contracts).**
+Landed, revising the plan above, whose `AbiSig.fitsRegs` decision 50's
+PR C2c removed:
+- `ImageCheck.ForeignFn` carries per-class counts, not a slot list: its
+  INTEGER arguments (`arity`, the link model's arity, which the trusted
+  link text already describes as a number of integer arguments, so
+  `Link.lean` and the statement's `ForeignFor.arity` are unchanged), its
+  SSE arguments (`sse`) and its result's class (`sseRet`, a result in
+  `%xmm0`). Within the registers, which is all the compiler passes,
+  SysV gives each argument the next register of its own class, so the
+  counts fix the registers whatever the order of the classes;
+- `ImageCheck.protoOf` counts a prototype's parameters by class
+  (`sseTy`: `float` and `double`, through `C.abiFmt`) and takes its
+  result's; `foreignConflicts` and `arityProblems` compare whole
+  contracts, so a contract that disagrees with the units' prototype in
+  either bank or in the result's class is refused (a unit declaring
+  `double f(void)` reads `%xmm0`, so `--foreign=f:0`, an INTEGER or
+  `void` result, is refused against it);
+- the per-class bound: six INTEGER arguments by `LinkError.arity`, as
+  before, and eight SSE ones by the image check (`sseProblems`);
+- `--foreign=NAME:N[+M][:sse|:int]` (`CheckImage.parseForeign`):
+  `NAME:N` keeps its meaning (`N` INTEGER arguments, an INTEGER or
+  `void` result).
+
+Deferred to PR S2b2, which first passes a floating value: emission's
+per-class caps (with `Bounds`'s `[bounds.params]` per class, imported by
+the emission checks). The intake refuses floating point, so these see
+INTEGER-only signatures, for which the total and the INTEGER count
+agree.
 
 **The shared classifier (F13).** PLAN.md and PROFILE.md require one
 classifier, `lean-verified-asm`'s `X86Asm.Call.classify : Signature →

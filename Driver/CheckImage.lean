@@ -38,7 +38,7 @@ registered units (`ImageUnits.registry`):
 
 ```
 lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
-        [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+        [--foreign=NAME:N[+M][:sse|:int]]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
         [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]... [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
@@ -229,7 +229,7 @@ listing the independent comparison cannot run, and that is a problem.
 Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
     (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
-    (protos : List (String × Nat) := []) (snapshot : Option (ByteArray × IO String) := none) : IO (List String) := do
+    (protos : List ForeignFn := []) (snapshot : Option (ByteArray × IO String) := none) : IO (List String) := do
   let b ← match snapshot with
     | some (b, _) => pure b
     | none => IO.FS.readBinFile path
@@ -309,7 +309,7 @@ no verified units there is no model to check, and nothing is done (the
 driver calls it only with units). `display` names the output in the
 diagnostic (the driver checks its staged file, `Driver.build`). -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (iface : Option VerifiedCC.Target.Open.Iface := none) (protos : List (String × Nat) := [])
+    (iface : Option VerifiedCC.Target.Open.Iface := none) (protos : List ForeignFn := [])
     (envRet : Option String := none) (start : String := defaultStart) (display : String := out) : IO Unit := do
   if units.isEmpty then return
   let ps ← checkPath out units foreign envRet (some (some start)) (← defaultObjdump) iface protos
@@ -396,13 +396,26 @@ def lookupUnit (n : String) : Except String CompiledUnit :=
   | some u => .ok u
   | none => .error s!"lean-cc: unknown unit '{n}' (known: {VerifiedCC.Target.ImageUnits.registry.map (·.1)})"
 
-/-- `NAME:ARITY`. -/
-def parseForeign (s : String) : Except String ForeignFn :=
-  match s.splitOn ":" with
-  | [n, a] => match a.toNat? with
-    | some k => if n.isEmpty then .error s!"lean-cc: --foreign={s}: empty name" else .ok { name := n, arity := k }
-    | none => .error s!"lean-cc: --foreign={s}: the arity is not a number"
-  | _ => .error s!"lean-cc: --foreign={s}: expected NAME:ARITY"
+/-- `NAME:SIG`, the contract `ForeignFn.sig` spells: `NAME:N`, with `N`
+INTEGER arguments and an INTEGER or `void` result (the form of a
+contract without floating point, unchanged since it had only this one);
+`NAME:N+M`, with `M` SSE arguments (`float`, `double`) besides; and
+either followed by `:sse`, for a result in `%xmm0` (a `float` or
+`double`), or `:int`, the default. -/
+def parseForeign (s : String) : Except String ForeignFn := do
+  let (n, a, r) ← match s.splitOn ":" with
+    | [n, a] => pure (n, a, false)
+    | [n, a, "sse"] => pure (n, a, true)
+    | [n, a, "int"] => pure (n, a, false)
+    | _ => .error s!"lean-cc: --foreign={s}: expected NAME:N, NAME:N+M, or either followed by :sse or :int"
+  if n.isEmpty then throw s!"lean-cc: --foreign={s}: empty name"
+  let (k, m) ← match a.splitOn "+" with
+    | [k] => pure (k, "0")
+    | [k, m] => pure (k, m)
+    | _ => .error s!"lean-cc: --foreign={s}: expected N or N+M arguments"
+  match k.toNat?, m.toNat? with
+  | some k, some m => pure { name := n, arity := k, sse := m, sseRet := r }
+  | _, _ => .error s!"lean-cc: --foreign={s}: the argument counts are not numbers"
 
 /-- The frontend options that `--check-image` takes for its `--c-unit`s,
 with their operand in the next argument. -/
@@ -519,14 +532,14 @@ def emitC (hostPieLevel : Options → IO Nat)
 
 /-- The foreign functions a `--check-image` run declares: the explicit
 ones (`--foreign`), and those the C units `ps` call with their
-prototypes' arities, `derived`, as the driver's post-link check derives
+prototypes' contracts, `derived`, as the driver's post-link check derives
 them (`CUnit.foreignOf`; PR 21's eleventh review: an image the driver checked
 is checked again with no `--foreign`). A derived function given
-explicitly too is declared as given, so that an arity that disagrees
+explicitly too is declared as given, so that a contract that disagrees
 with the prototype is refused by the interface check
 (`ImageCheck.arityProblems`). In record mode (the image's own records)
 the derived ones are in `foreign` already, appended after the replay, so
-a disagreeing explicit arity arrives beside the derived one and may be
+a disagreeing explicit contract arrives beside the derived one and may be
 refused first as conflicting declarations; either way it is refused.
 With registry units (`mixed`) nothing is
 derived, only the explicit ones are declared (PR #43's first review: the

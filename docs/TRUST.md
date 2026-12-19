@@ -2164,9 +2164,14 @@ half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `zeroPieceProblems`), and, with the prototypes it is given (`protos`,
 `ImageCheck.protosOf` of the C units; whether or not it is also given
 their interface), that every declared foreign function is declared
-(`--foreign=NAME:ARITY`) with the arity of its prototype
-(`arityProblems`; PR 21's third review; it stays until PR C3 removes the
-arity-dependent checks); with the interface `F` it is given, that
+(`--foreign=NAME:N[+M][:sse]`) with its prototype's contract: its
+numbers of INTEGER and SSE arguments and its result's class
+(`ImageCheck.ForeignFn`, `protoOf`, `arityProblems`; PR 21's third
+review; it stays until PR C3 removes the arity-dependent checks). The
+link model's arity of a foreign function is its INTEGER count, which
+`LinkError.arity` bounds by six; the check refuses a contract with more
+than eight SSE arguments (`sseProblems`; not part of `checkFile_nil`,
+which needs no bound on them). With the interface `F` it is given, that
 `Open.objsFit` and `Open.declsFit` hold (`ifaceProblems`, through the
 one-pass `declsFitFast`). The driver runs one-pass versions of four of these checks (the
 image check, the read-back, the relocations and our branches' targets:
