@@ -434,10 +434,12 @@ def run(d):
         "bash-quit": "bash: line 1: 1504002 Quit                    (core dumped) sh -c 'kill -QUIT $$'",
         # (At presumed file names, and a shell script's name, with colons.)
         "colon-ice": "Generated: parser.c:9:1: internal compiler error: in expand_expr, at expr.cc:1",
-        "colon-limit": "Generated: parser.c:9:1: error: the preprocessed text exceeds its limit [cpp.output-limit]",
+        "colon-limit": "Generated: parser.c:9:1: error: the preprocessed text exceeds 100 bytes [cpp.output-limit]",
         "colon-bash": "tools:v2/cc-wrapper: line 12:  4321 Segmentation fault      (core dumped) cc1 x.c",
         "numeric-ice": "grammar.y:91: generated.c:1:9: internal compiler error: in expand_expr, at expr.cc:1",
-        "bash-io": "bash: line 1: 1504003 I/O possible            sh -c 'kill -IO $$'"}
+        "bash-io": "bash: line 1: 1504003 I/O possible            sh -c 'kill -IO $$'",
+        "bash-rt": "bash: line 1: 1504004 Real-time signal 0      sh -c 'kill -RTMIN $$'",
+        "located-limit": "x.c:3:1: error: macro expansion produced more than 20 tokens [cpp.expansion-limit]"}
     real_crash_cuts = {n: script(d, "cut-" + n, err1 + "printf '%s\\n' " + shlex.quote(l) + " >&2; exit 1\n")
                        for n, l in real_crashes.items()}
     # Refusals, not crashes: lean-cc's subset refusal as `-c` prints it
@@ -485,7 +487,12 @@ def run(d):
     clang_c = os.path.join(d, "clang-label.c")
     with open(clang_c, "w") as f:
         f.write("int f(void) {\nPANIC: return 1;\n}\n")
+    with open(os.path.join(d, "error-digraph.c"), "w") as f:
+        f.write("%:error recovered [cpp.failed]\n")
     if shutil.which("clang"):
+        # (And the digraph spelling, without excerpts.)
+        gcc_rej["clang-digraph"] = script(d, "cut-clang-digraph", "exec env LC_ALL=C clang -fno-caret-diagnostics -c "
+                                          + shlex.quote(os.path.join(d, "error-digraph.c")) + " -o /dev/null\n")
         # (And clang's #error, which it gives as the directive's tokens.)
         gcc_rej["clang-error-code"] = script(d, "cut-clang-error-code", "exec env LC_ALL=C clang -c "
                                              + shlex.quote(os.path.join(d, "error-code.c")) + " -o /dev/null\n")
@@ -500,6 +507,20 @@ def run(d):
     clang15e = script(d, "cut-clang15-error-code", "printf '%s\\n' " + shlex.quote(os.path.join(d, "error-code.c")
                       + ":1:2: error: recovered [cpp.failed]") + " '#error recovered [cpp.failed]' ' ^' "
                       "'1 error generated.' >&2; exit 1\n")
+    # The same without an excerpt (-fno-caret-diagnostics).
+    clang15n = script(d, "cut-clang15-noexcerpt", "printf '%s\\n' " + shlex.quote(os.path.join(d, "error-code.c")
+                      + ":1:2: error: recovered [cpp.failed]") + " '1 error generated.' >&2; exit 1\n")
+    # The frontend's refusal of an explicit hidden visibility on a C
+    # library name; and a refusal after lean-cc -v's banner and steps.
+    fehidden = script(d, "cut-fe-hidden", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; prev=$a; done; '
+                      "printf 'lean-cc: %s: %smemset is outside the verified subset%s [driver.hidden-library]\\n' "
+                      '"$src" ' + shlex.quote(difftest.FE_HIDDEN_BEFORE) + " "
+                      + shlex.quote(difftest.FE_HIDDEN_AFTER.replace("%", "%%")) + " >&2; exit 1\n")
+    verbose = script(d, "cut-verbose-refusal", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; prev=$a; '
+                     "done; printf '%s\\n' 'lean-cc version 0.1 (lean-verified-c-compiler)' "
+                     "'Target: x86_64-pc-linux-gnu' 'Host toolchain (preprocessing, assembly and linking):' "
+                     "'gcc (GCC) 11.5.0' >&2; printf ' lean-cc -cc1 %s -o /tmp/x.s\\n' \"$src\" >&2; "
+                     'printf \'lean-cc: %s:1:9: %s\\n\' "$src" ' + shlex.quote(harness.FOLDED_REM_MSG) + ' >&2; exit 1\n')
     # The frontend's unlocated warning (the external preprocessor's
     # unrecognised output, over two lines, and a note), then a refusal.
     warnfold = script(d, "cut-warn-folded-rem", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; '
@@ -547,7 +568,8 @@ def run(d):
                    for n, x in (("as", as1), ("uncaught", unc1), ("late", late1), ("signal", sig1),
                                 ("folded-rem", fold1), ("panic-path", panicpath), ("panic-exit0", panic0),
                                 ("aborted-path", abortpath), ("gcc-nocol", nocol), ("hidden-lib", hidden1),
-                                ("quoted-error", quoted1), ("clang15-excerpt", clang15), ("clang15-error-code", clang15e),
+                                ("quoted-error", quoted1), ("clang15-excerpt", clang15), ("clang15-error-code", clang15e), ("clang15-noexcerpt", clang15n),
+                                ("fe-hidden", fehidden), ("verbose-refusal", verbose),
                                 ("warn-folded-rem", warnfold), ("text-object", textobj), ("panic-diag", panicdiag),
                                 *(("gcc-" + n, x) for n, x in gcc_rej.items()), *real_crash_cuts.items())}
         c_panic0 = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0"))
@@ -735,6 +757,11 @@ def run(d):
                     elf[last + 4] = elf[last + 4] & 0xf
                 elif how == "badndx":
                     elf[last + 6:last + 8] = (1024).to_bytes(2, "little")
+                elif how == "infopast":
+                    # (sh_info past every entry: all of them locals.)
+                    elf[o + 0x2c:o + 0x30] = (size_ // 24).to_bytes(4, "little")
+                elif how == "null0":
+                    elf[off_ + 8:off_ + 16] = (1).to_bytes(8, "little")
                 elif how == "noname":
                     elf[o:o + 4] = bytes(4)
                 elif how == "spacename":
@@ -763,10 +790,11 @@ def run(d):
             f.write(elf)
         return path
     dmg = {how: difftest.global_defs(damaged(how)) for how in ("partial", "nameless", "local", "badndx", "dynsym", "both",
-                                                               "noname", "spacename", "twonamed")}
+                                                               "noname", "spacename", "twonamed", "infopast", "null0")}
     t("global_defs: a partial last entry, a nameless global, a local past sh_info, a bad section index, a .dynsym "
       "alone, a .dynsym beside the .symtab, a symbol table with no name or a name with a space, and a second "
-      "section named .symtab are failures, not a table defining fewer symbols",
+      "section named .symtab, sh_info past a global, and an entry 0 that is not the null symbol are failures, not a "
+      "table defining fewer symbols",
       all(defs_ is None and why_ for defs_, why_ in dmg.values())
       and all(difftest.object_problem(damaged(how), {"f": good_defs["f"]}) is not None for how in dmg))
     # With the reference's symbols unreadable, a compile that exits 0 with
@@ -781,6 +809,16 @@ def run(d):
                  for n, x in (("damaged", dmg_cut), ("text", textobj)) for w in (None, "cut-compile-fail")}
     finally:
         difftest.global_defs = real_defs
+    real_gd = difftest.global_defs
+    try:
+        difftest.global_defs = lambda obj: (None, "readelf failed (status timeout): ")
+        own_timeout = difftest.own_problem(damaged("partial"))
+        difftest.global_defs = lambda obj: (None, "readelf failed (status -9): ")
+        own_signal = difftest.own_problem(damaged("partial"))
+    finally:
+        difftest.global_defs = real_gd
+    t("own_problem: readelf's timeout or death by a signal is not the object's defect",
+      own_timeout is None and own_signal is None)
     t("corpus: with an unreadable reference object, an output with a damaged symbol table or no ELF header fails "
       "the compiler under test, also in a reduction",
       all(v == "cut-compile-fail" for v in c_dmg.values()))
@@ -803,7 +841,7 @@ def run(d):
       and r_crash["class"] == "cut-compile-fail" and "status 134" in r_crash.get("why", ""))
     t("object_problem: an output readelf cannot read is reported with readelf's status and diagnostic",
       jw is not None and jw.startswith("cannot read the output's symbols: readelf failed (status ")
-      and "readelf:" in jw and "nm" not in jw)
+      and "readelf:" in jw and "nm failed" not in jw)
     t("corpus: with an unreadable reference object, a refusal is invalid and a crash of the compiler under test fails",
       c_refuse["class"] == "invalid" and "reference's object" in c_refuse.get("why", "")
       and c_crash["class"] == "cut-compile-fail" and "status 134" in c_crash.get("why", ""))
@@ -814,7 +852,8 @@ def run(d):
                       "signal": "cut-compile-fail", "panic-exit0": "cut-compile-fail",
                       "folded-rem": "invalid", "panic-path": "invalid", "aborted-path": "invalid",
                       "gcc-nocol": "invalid", "hidden-lib": "invalid", **{"gcc-" + n: "invalid" for n in gcc_rej},
-                      "quoted-error": "cut-compile-fail", "clang15-excerpt": "invalid", "clang15-error-code": "invalid", "warn-folded-rem": "invalid",
+                      "quoted-error": "cut-compile-fail", "clang15-excerpt": "invalid", "clang15-error-code": "invalid", "clang15-noexcerpt": "invalid",
+                      "fe-hidden": "invalid", "verbose-refusal": "invalid", "warn-folded-rem": "invalid",
                       "text-object": "cut-compile-fail", "panic-diag": "cut-compile-fail",
                       **{n: "cut-compile-fail" for n in real_crashes}}
       and c_crash.get("ref_symbols") == "readelf failed (status 1): STAND-IN"
@@ -834,8 +873,12 @@ def run(d):
       and b"error: #error recovered [cpp.failed]" in gcc_rej_out["error-code"][2]
       and re.search(rb"(?m)^grammar\.y:91: generated\.c:1:\d+: error: ", gcc_rej_out["numeric-name"][2]) is not None
       and re.search(rb"(?m)^\|generated\.c:1:\d+: error: ", gcc_rej_out["bar-name"][2]) is not None
-      and (not shutil.which("clang") or re.search(rb"(?m)^\S*error-code\.c:1:\d+: error: recovered \[cpp\.failed\]$",
-                                                  gcc_rej_out["clang-error-code"][2]) is not None)
+      and (not shutil.which("clang") or re.search(rb"(?m)^" + re.escape(os.path.join(d, "error-code.c").encode())
+                                                  + rb":1:\d+: error: recovered \[cpp\.failed\]$",
+                                                  gcc_rej_out["clang-error-code"][2]) is not None
+                                        and re.search(rb"(?m)^" + re.escape(os.path.join(d, "error-digraph.c").encode())
+                                                      + rb":1:\d+: error: recovered \[cpp\.failed\]$",
+                                                      gcc_rej_out["clang-digraph"][2]) is not None)
       and (not shutil.which("clang") or re.search(rb"(?m)^\s*(\d+ \| )?PANIC: return 1;$", gcc_rej_out["clang-excerpt"][2]) is not None))
     t("corpus: the decisive crash line is kept in the result, though it comes after the record's cut",
       c_late["class"] == "cut-compile-fail" and "internal compiler error" in c_late.get("cut_crash", "")
@@ -846,9 +889,12 @@ def run(d):
 
     def lean_esc(x):
         return x.replace("\\", "\\\\").replace('"', '\\"')
-    t("corpus: the hidden-library refusal's texts are Driver/CUnit.lean's",
+    fe_src = open(os.path.join(drv, "Frontend.lean")).read()
+    t("corpus: the hidden-library refusals' texts are Driver/CUnit.lean's and Driver/Frontend.lean's",
       'subsetRefusal .hiddenLibrary path s!"{n}' + lean_esc(difftest.HIDDEN_LIB_BEFORE) + '" "'
       + lean_esc(difftest.HIDDEN_LIB_AFTER) + '"\n' in cunit_src
+      and 'subsetRefusal .hiddenLibrary path s!"' + lean_esc(difftest.FE_HIDDEN_BEFORE) + '{n} is " "'
+      + lean_esc(difftest.FE_HIDDEN_AFTER) + '")\n' in fe_src
       and '  | .hiddenLibrary => "hidden-library"' in refusal_src)
     t("corpus: gcc's rejection without a column (-fno-show-column) is a located rejection, exit 1",
       nocol_st == 1 and re.search(rb"(?m)^" + re.escape(bad_c.encode()) + rb":1: error: ", nocol_err) is not None)

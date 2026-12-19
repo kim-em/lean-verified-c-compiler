@@ -242,6 +242,11 @@ elif grep -q "demo: unpacked tree missing" "$t/v.log" && ! compgen -G "$t/cache/
      && [ -z "$(ls -A "$t/vtmp")" ]; then
   pass "fetch.sh --verify-only refuses a missing unpacked tree, leaving no scratch"
 else fail "fetch.sh --verify-only, missing unpacked tree: $(tail -2 "$t/v.log"); scratch: $(compgen -G "$t/cache/.tmp.*" | head -1) $(ls -A "$t/vtmp")"; fi
+# (Also with no scratch directory to compare in: none is needed.)
+TMPDIR="$t/no-such-tmp" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1
+grep -q "demo: unpacked tree missing" "$t/v.log" \
+  && pass "fetch.sh --verify-only refuses a missing unpacked tree before it needs scratch" \
+  || fail "fetch.sh --verify-only, missing unpacked tree and TMPDIR: $(tail -1 "$t/v.log")"
 rm -rf "$t/demo-unpacked.away"
 bench/fetch.sh demo > /dev/null 2>&1 && grep -q "DEMO 1" "$u/b.h" \
   && pass "fetch.sh extracts a missing unpacked tree again" || fail "fetch.sh re-extraction of a missing tree"
@@ -389,13 +394,24 @@ else
     && [ "$acl" = "$(printf 'user::rw-\ngroup::r--\nother::r--')" ] \
     && pass "fetch.sh makes a record's lock file readable to all, under a default ACL naming a user" \
     || fail "fetch.sh's lock file under a default ACL: exit $acl_rc, mode $(stat -c %a "$t/cache/.lock.demo" 2>&1), ACL ${acl//$'\n'/ }"
+  # A setfacl that fails, leaving the named entry: the lock is not
+  # published, and no scratch is left.
+  rm -f "$t/cache/.lock.demo"; mkdir -p "$t/badacl"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$t/badacl/setfacl"; chmod +x "$t/badacl/setfacl"
+  setfacl -d -m u::rwx,u:nobody:---,g::---,o::--- "$t/cache"
+  PATH="$t/badacl:$PATH" bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?; setfacl -k "$t/cache"
+  [ "$acl_rc" != 0 ] && grep -q "cannot make the lock file" "$t/v.log" && [ ! -e "$t/cache/.lock.demo" ] \
+    && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
+    && pass "fetch.sh does not publish a lock file whose named ACL entries it could not remove" \
+    || fail "fetch.sh with a failing setfacl: exit $acl_rc, $(tail -1 "$t/v.log")"
+  rm -rf "$t/badacl"
 fi
 # Two first fetches meeting at an absent lock: another one makes it
 # between this one's check and its publication (a stand-in chmod, run on
 # the scratch file just before, makes it). The other's lock stays, the
 # same inode, and this fetch takes it, leaving no scratch.
 rm -f "$t/cache/.lock.demo" "$t/race.ino"; mkdir -p "$t/racechmod"
-printf '#!/usr/bin/env bash\nif [ ! -e "$RACE_LOCK" ]; then : > "$RACE_LOCK"; stat -c %%i -- "$RACE_LOCK" > "$RACE_INO"; fi\nexec %s "$@"\n' \
+printf '#!/usr/bin/env bash\nif [ ! -e "$RACE_LOCK" ]; then : > "$RACE_LOCK"; stat -c %%i -- "$RACE_LOCK" > "$RACE_INO"; fi\nexec %q "$@"\n' \
   "$(command -v chmod)" > "$t/racechmod/chmod"
 chmod +x "$t/racechmod/chmod"
 PATH="$t/racechmod:$PATH" RACE_LOCK="$t/cache/.lock.demo" RACE_INO="$t/race.ino" bench/fetch.sh demo > "$t/v.log" 2>&1 \

@@ -298,6 +298,10 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     # (it may be read-only); otherwise it is in the cache, so that the tree
     # is moved into place within one file system.
     local tmp
+    # (A missing tree is refused first: it needs no scratch to compare.)
+    if ((verify_only)) && [[ ! -e "$dir/unpacked" && ! -L "$dir/unpacked" ]]; then
+      die "$name: unpacked tree missing (run without --verify-only to extract it)"
+    fi
     if ((verify_only)); then verify_scratch_ok; tmp=$(mktemp -d -- "$vscratch/vcc-fetch.XXXXXX")
     else tmp=$(mktemp -d "$cache/.tmp.XXXXXX"); fi
     mkdir "$tmp/unpacked"
@@ -379,8 +383,9 @@ fi
 # this user's umask or the cache's default ACL), so that another user who
 # may write the record can take its lock: the ACL entries the scratch
 # file inherits are removed (where setfacl is installed: with no setfacl
-# and a default ACL naming users, the lock may stay unreadable to them)
-# and its mode set, and then it is linked to LOCK. ln, unlike a rename, never replaces
+# and a default ACL naming users, the lock may stay unreadable to them;
+# where getfacl shows an entry left, the lock is not published) and its
+# mode set, and then it is linked to LOCK. ln, unlike a rename, never replaces
 # a lock another fetch made meanwhile, which stays the lock.
 make_lock() {
   local t ok=0
@@ -389,7 +394,8 @@ make_lock() {
   # (Where the file system has no ACLs, setfacl fails, and there is none
   # to remove.)
   if command -v setfacl > /dev/null; then setfacl -b -- "$t" 2> /dev/null || true; fi
-  if chmod 644 -- "$t" && { ln -T -- "$t" "$1" 2> /dev/null || [[ -e "$1" ]]; }; then ok=1; fi
+  if chmod 644 -- "$t" && ! { command -v getfacl > /dev/null && [[ -n "$(getfacl -s -- "$t" 2> /dev/null)" ]]; } \
+     && { ln -T -- "$t" "$1" 2> /dev/null || [[ -e "$1" ]]; }; then ok=1; fi
   rm -f -- "$t"
   ((ok)) || die "cannot make the lock file $1"
 }

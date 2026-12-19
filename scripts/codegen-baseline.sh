@@ -287,8 +287,8 @@ print(sum(ns))
 PY
 
 # The median and the totals are computed in Python's integers, exactly:
-# awk's numbers are doubles (exact only up to 2^53) and mawk's `%d`
-# saturates at 2^31 - 1.
+# awk's numbers are doubles (which cannot represent every integer above
+# 2^53, outside GNU awk's -M) and mawk's `%d` saturates at 2^31 - 1.
 # median: of the integers on standard input, one per line (the lower
 # middle's and the upper middle's mean, rounded down, for an even count).
 cat > "$work/median.py" <<'PY'

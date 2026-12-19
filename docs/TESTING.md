@@ -604,8 +604,10 @@ through the same steps as a generated program, with these differences:
   nonzero status, an error or a warning readelf
   reports while exiting 0, a section named `.symtab` that is not a
   symbol table, a symbol table other than one `.symtab`, in the section
-  headers or readelf's listings (a `.dynsym`, which a relocatable object
-  has none of), a table that is not a whole number of entries or has
+  headers or readelf's listings (a `.dynsym`: the pinned toolchain's
+  relocatable objects have none, and the harness expects that layout), a
+  table whose entry 0 is not the null symbol or whose `sh_info` does not
+  divide its locals from the rest, a table that is not a whole number of entries or has
   none, or a symbol it prints as `<corrupt>`, a defined external symbol
   without a name, or a symbol in a bad section, which readelf passes
   over silently; an object with no symbol
@@ -753,12 +755,14 @@ or `--c-testsuite` and options and `--slice on`, then, for a
 file that does not depend on where it is (no quoted `#include` that is
 found from the file's own directory, which gcc searches first, C17
 6.10.2p3 leaving the search to the implementation, whether beside it,
-below it or by `../`; no use of `__FILE__`, C17 6.10.8.1), copy the file
-its `meta.json` names to `CASE/prog.c` locally, confirm that `difftest.py
-check --meta CASE/meta.json CASE/prog.c` finds it interesting, and
-reduce that. A file that does depend on its place cannot be reduced so:
-the slice check, and every candidate the reducers write elsewhere,
-would lose its includes; inline them into the copy by hand first.
+below it or by `../`; and no dependence on its name, `__FILE__`, C17
+6.10.8.1), copy the file its `meta.json` names to `CASE/prog.c` locally,
+confirm that `difftest.py check --meta CASE/meta.json CASE/prog.c` finds
+it interesting, and reduce that. A file that does depend on its place
+cannot be reduced so: the slice check, and every candidate the reducers
+write elsewhere, would lose its includes, so inline them into the copy
+by hand first; and a file whose failure depends on its name keeps it
+with a `#line 1 "NAME"` directive at the top of the copy (C17 6.10.4p3).
 Otherwise
 check the reduced file with `lean-cc -fsyntax-only` before taking it as
 a defect. The other checks, where they run, are

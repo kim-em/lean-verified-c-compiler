@@ -185,8 +185,10 @@ def defines_main(obj):
 
 # A row of `readelf -S -W`'s section headers: name (empty, or with spaces,
 # as an object may give it), type (the token before the 16-digit address
-# of an ELF64 object), address, offset, size, entry size.
-SECTION_ROW = re.compile(r"^\s*\[\s*\d+\]\s(.*?)\s*(\S+)\s+[0-9a-f]{16}\s+[0-9a-f]+\s+([0-9a-f]+)\s+([0-9a-f]+)\s")
+# of an ELF64 object), address, offset, size, entry size, flags (none,
+# or letters), link, info, alignment.
+SECTION_ROW = re.compile(r"^\s*\[\s*\d+\]\s(.*?)\s*(\S+)\s+[0-9a-f]{16}\s+[0-9a-f]+\s+([0-9a-f]+)\s+([0-9a-f]+)\s"
+                         r"(?:\s*[A-Za-z]+)?\s+\d+\s+(\d+)\s+\d+\s*$")
 
 
 def global_defs(obj):
@@ -203,10 +205,13 @@ def global_defs(obj):
     the file, or a local symbol past the table's sh_info); or if the
     table is damaged in a way readelf passes over silently: a section
     named .symtab that is not a symbol table, a symbol table (in the
-    section headers or readelf's listings) other than one .symtab (a
-    relocatable object has no .dynsym), a table whose size is not a
+    section headers or readelf's listings) other than one .symtab (the
+    pinned toolchain's relocatable objects have no .dynsym, and the
+    harness expects that layout), a table whose size is not a
     whole number of 24-byte entries, or one with no entries (not even the
-    null entry every one has); a symbol whose name readelf could not read
+    null entry every one has), whose entry 0 is not the null symbol, or
+    whose sh_info (its first non-local symbol) does not divide its locals
+    from the rest; a symbol whose name readelf could not read
     (`<corrupt>`, for a name past the string table), a defined external
     symbol with no name, or one in a section readelf calls a bad index.
     (The reference's object, the pinned gcc's, is trusted not to be
@@ -237,8 +242,11 @@ def global_defs(obj):
     if size % es:
         return None, f"the .symtab's size ({size} bytes) is not a whole number of 24-byte entries"
     tab = re.search(r"(?m)^Symbol table '\.symtab' contains (\d+) entr(?:y|ies)", text)
+    info = int(tabs[0][4])
     if tab.group(1) == "0":
         return None, f"readelf found an empty symbol table, which has no null entry: {tab.group(0)}"
+    if not 1 <= info <= int(tab.group(1)):
+        return None, f"the .symtab's sh_info ({info}, its first non-local symbol) is outside its {tab.group(1)} entries"
     defs = {}
     # (The rows of .symtab's listing only, up to the next heading.)
     for ln in text[tab.start():].split("\n")[1:]:
@@ -247,6 +255,12 @@ def global_defs(obj):
         f = ln.split()
         if not (len(f) >= 7 and f[0].endswith(":") and f[0][:-1].isdigit()):
             continue
+        num = int(f[0][:-1])
+        # (Entry 0 is the null symbol; the locals are those below sh_info.)
+        if num == 0 and f[1:] != ["0" * 16, "0", "NOTYPE", "LOCAL", "DEFAULT", "UND"]:
+            return None, f"readelf found a symbol table whose entry 0 is not the null symbol: {ln.strip()}"
+        if (num < info) != (f[4] == "LOCAL"):
+            return None, f"readelf found a symbol on the wrong side of the .symtab's sh_info ({info}): {ln.strip()}"
         if "bad section index" in ln:
             return None, f"readelf found a symbol in a bad section: {ln.strip()}"
         if len(f) >= 8 and f[7] == "<corrupt>":
@@ -274,25 +288,39 @@ def global_defs(obj):
 # clang's), and clang's request for a bug report; a shell's report of a
 # process killed by a signal (bash's padded job report, or the signal's
 # name alone on its line); lean-cc's report of a failed host tool; and
-# the preprocessor failures' codes, ending a diagnostic, located or the
-# frontend's unlocated one (`lean-cfront: error: `), never an #error's or
-# #warning's text. A driver's name has no colon, and a location is a
+# the frontend's failure codes, ending its unlocated diagnostic
+# (`lean-cfront: error: `), or its located limits, by their whole
+# message (LOCATED_LIMIT). A driver's name has no colon, and a location is a
 # line's first (LOC), so that the text of a located diagnostic is never
 # taken for a location or a driver's. (Matched by crash_line, line by
 # line, on the text without its terminal styling and its source
 # excerpts, and never on a located source diagnostic, SOURCE_DIAG, unless
-# it ends in one of the frontend's failure codes.)
+# it is one of the frontend's located limits.)
 # (The names bash prints, as tests/build-systems/lib.sh's make_signal.)
 SIGNAL_NAMES = (r"(Segmentation fault|Bus error|Killed|Aborted|Illegal instruction|Terminated"
                 r"|Floating point exception|Trace/breakpoint trap|Hangup|Alarm clock|User defined signal [12]|Quit"
                 r"|CPU time limit exceeded|File size limit exceeded|Profiling timer expired|Virtual timer expired"
-                r"|Bad system call|I/O possible|Power failure|Stack fault)")
+                r"|Bad system call|I/O possible|Power failure|Stack fault|Real-time signal \d+)")
 # A location: a file name, whatever it holds (colons and `:N: ` too: a
 # presumed name, C17 6.10.4), then the line's first `:LINE: ` or
 # `:LINE:COL: ` that a diagnostic's kind follows (so that a warning's
-# text quoting a located error is still the warning's).
+# text quoting a located error is still the warning's). This reads text:
+# a presumed name that itself holds a location and a kind
+# (`#line 1 "build.log:42: warning: x.c"`) is read at that first one.
 KINDS = r"(?:error: |fatal error: |warning: |note: |internal compiler error|confused by earlier errors)"
 LOC = r"(?:(?!:\d+(?::\d+)?: " + KINDS + r").)*?:\d+(?::\d+)?: (?=" + KINDS + r")"
+# The frontend's located failures: its preprocessor's limits (C17
+# 5.2.4.1), each in its own message (LeanCFrontend's Preprocess), as
+# scripts/tracker/collect.py's BUG_CODE counts them. (Its other failure
+# codes it gives unlocated, `lean-cfront: error: `.) By the whole
+# message, so that another tool's diagnostic that only ends in such a
+# code (clang's #error, which gives the directive's tokens alone) is not
+# one; this reads text: an #error quoting such a message whole is.
+LOCATED_LIMIT = (r"(macro expansion would exceed the limit of \d+ bytes of preprocessed text \(more than \d+ "
+                 r"tokens of replacement\) \[cpp\.output-limit\]|the preprocessed text exceeds \d+ bytes "
+                 r"\[cpp\.output-limit\]|macro expansion produced more than \d+ tokens \[cpp\.expansion-limit\]"
+                 r"|macro arguments nested more than \d+ deep \[cpp\.expansion-depth\]|#include nested depth \d+ "
+                 r"exceeds maximum of \d+ \[cpp\.include-depth\]|#if expression nested too deeply \[cpp\.if-depth\])$")
 CRASH_LINE = re.compile(
     r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: |INTERNAL PANIC: |PANIC: "
     r"|Error: index out of bounds$|Error: invalid `String\.Pos` at `String\.get!`$)"
@@ -305,8 +333,10 @@ CRASH_LINE = re.compile(
     r"|^(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?[ \t]*$"
     r"|^lean-cc: '[^']+' failed with exit status \d+$"
     r"|^lean-cc: (\S.*?: )?(the frontend's preprocessor probe failed: |the host gcc failed to answer )"
-    r"|^(" + LOC + r"|lean-cfront: )(error|fatal error): (?!#error |#warning ).*\[(cpp\.(failed|probe|target"
-    r"|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]$",
+    r"|^lean-cfront: (error|fatal error): .*\[(cpp\.(failed|probe|target"
+    r"|compiler|dialect|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)"
+    r"|internal\.[a-z0-9.-]+)\]$"
+    r"|^" + LOC + r"(error|fatal error): " + LOCATED_LIMIT,
     re.M)
 # The first location of a line (LOC), and a located source diagnostic:
 # its severity right after it.
@@ -326,37 +356,22 @@ def plain(text):
     return STYLING.sub("", text)
 
 
-def tool_lines_excerpts(text):
-    """TEXT's lines without its styling and its source excerpts, each
-    with the source lines its excerpt that follows quotes (gcc's without
-    their gutter, clang's as they are)."""
+def tool_lines(text):
+    """TEXT's lines without its styling and its source excerpts."""
     lines, out, i = plain(text).split("\n"), [], 0
     while i < len(lines):
         if i + 1 < len(lines) and CARET.match(lines[i + 1]) and not EXCERPT.match(lines[i]):
-            quoted = lines[i]  # clang's excerpt and its caret line
-            i += 2
+            i += 2  # clang's excerpt and its caret line
         elif EXCERPT.match(lines[i]) or CARET.match(lines[i]):
-            quoted = lines[i].split("|", 1)[1][1:] if EXCERPT.match(lines[i]) else None
             i += 1
         else:
-            out.append((lines[i], []))
+            out.append(lines[i])
             i += 1
-            continue
-        if out and quoted is not None:
-            out[-1][1].append(quoted)
     return out
 
 
-def tool_lines(text):
-    """TEXT's lines without its styling and its source excerpts."""
-    return [l for l, _ in tool_lines_excerpts(text)]
-
-
 LEAN_PANIC = re.compile(r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |INTERNAL PANIC: )")
-FRONTEND_CODE = re.compile(r": (error|fatal error): (?!#error |#warning ).*\[(cpp\.[a-z.-]+|internal\.[a-z0-9.-]+)\]$")
-# A quoted #error or #warning directive (C17 6.10.5), as clang's excerpt
-# shows it after a diagnostic that gives only the directive's tokens.
-DIRECTIVE = re.compile(r"^\s*#\s*(error|warning)\b")
+FRONTEND_LIMIT = re.compile(r"^" + LOC + r"(error|fatal error): " + LOCATED_LIMIT)
 
 
 def crash_line(text):
@@ -364,16 +379,13 @@ def crash_line(text):
     CRASH_LINE, or None: its styling and source excerpts set aside, and a
     located source diagnostic (SOURCE_DIAG, whatever its file name holds:
     `#line 1 "PANIC: x.c"` may name one so) taken for one unless it ends
-    in one of the frontend's failure codes (and is not an #error's or a
-    #warning's, which clang gives as their tokens alone, with the
-    directive in its excerpt). This reads text: a presumed file name made
+    is one of the frontend's located failures (FRONTEND_LIMIT). This reads text: a presumed file name made
     to look like a Lean panic (`#line 1 "INTERNAL PANIC: x.c"`) is taken
     for one, and a panic whose message starts like a located diagnostic
     after a bare `PANIC: ` for the diagnostic."""
-    for l, quoted in tool_lines_excerpts(text):
+    for l in tool_lines(text):
         # (Lean's own panic first: its message may read like a diagnostic.)
-        if SOURCE_DIAG.match(l) and not LEAN_PANIC.match(l) and (
-                not FRONTEND_CODE.search(l) or any(DIRECTIVE.match(q) for q in quoted)):
+        if SOURCE_DIAG.match(l) and not LEAN_PANIC.match(l) and not FRONTEND_LIMIT.match(l):
             continue
         if CRASH_LINE.match(l):
             return l[:4000]
@@ -405,12 +417,35 @@ HIDDEN_LIB_AFTER = (
     "visibility(\"default\")")
 
 
+# The frontend's refusal (Driver/Frontend.lean, hiddenCallTarget) of an
+# explicit visibility("hidden") on such a name: `lean-cc: PATH: `
+# FE_HIDDEN_BEFORE `N is outside the verified subset` FE_HIDDEN_AFTER
+# ` [driver.hidden-library]`.
+FE_HIDDEN_BEFORE = 'the visibility("hidden") of '
+FE_HIDDEN_AFTER = (
+    ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins "
+    "call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set "
+    "that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and "
+    "discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such "
+    "a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could "
+    "depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with "
+    "visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it "
+    "visibility(\"default\"))")
+
+
 def hidden_lib_refusal(line, src):
-    """Is LINE, in full, lean-cc's hidden-library refusal of SRC?"""
+    """Is LINE, in full, lean-cc's hidden-library refusal of SRC (the
+    object's, CUnit's, or the frontend's of an explicit attribute)?"""
     head = f"lean-cc: {src}: "
+    ident = r"[A-Za-z_][A-Za-z0-9_]*"
     tail = HIDDEN_LIB_BEFORE + "outside the verified subset" + HIDDEN_LIB_AFTER + " [driver.hidden-library]"
-    return (bool(src) and line.startswith(head) and line.endswith(tail)
-            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", line[len(head):-len(tail)]) is not None)
+    fe_tail = " is outside the verified subset" + FE_HIDDEN_AFTER + " [driver.hidden-library]"
+    if not (src and line.startswith(head)):
+        return False
+    if line.endswith(tail) and re.fullmatch(ident, line[len(head):-len(tail)]):
+        return True
+    return (line.startswith(head + FE_HIDDEN_BEFORE) and line.endswith(fe_tail)
+            and re.fullmatch(ident, line[len(head) + len(FE_HIDDEN_BEFORE):-len(fe_tail)]) is not None)
 
 
 def compile_refusal(st, text, src):
@@ -421,10 +456,18 @@ def compile_refusal(st, text, src):
     lines = [l for l in text.split("\n") if l.strip()]
     if lines and harness.DRIVER_REFUSED.match(lines[-1]):
         lines = lines[:-1]
+    if len(lines) >= 4 and VERBOSE_BANNER.match(lines[0]) and lines[1:3] == VERBOSE_NEXT:
+        # (-v's banner, with the host's version line, and its steps.)
+        lines = [l for l in lines[4:] if not VERBOSE_STEP.match(l)]
     return (st == 1 and bool(lines) and nonfatal_only(lines[:-1])
             and (bool(harness.subset_reason(lines[-1], src)) or hidden_lib_refusal(lines[-1], src)))
 
 
+# lean-cc -v's preamble (Driver/Build.lean's verboseBanner) and its
+# steps (showStep, a space and the command).
+VERBOSE_BANNER = re.compile(r"^lean-cc version \S+ \(lean-verified-c-compiler\)$")
+VERBOSE_NEXT = ["Target: x86_64-pc-linux-gnu", "Host toolchain (preprocessing, assembly and linking):"]
+VERBOSE_STEP = re.compile(r"^ \S")
 UNLOCATED_NONFATAL = re.compile(r"^lean-cfront: (warning|note): ")
 ID_END = re.compile(r" \[[a-z0-9.-]+\]$")
 
@@ -484,12 +527,13 @@ def header_problem(obj):
 def own_problem(obj):
     """Why obj is not, by itself, a usable x86-64 relocatable object (its
     ELF header, or its symbol table: global_defs's checks), or None;
-    readelf's failure to start is the harness's, not the object's."""
+    readelf's failure to start, its timeout or its death by a signal is
+    the harness's, not the object's."""
     bad = header_problem(obj)
     if bad:
         return bad
     got, why = global_defs(obj)
-    if got is None and not why.startswith(f"readelf failed (status {harness.LAUNCH_ERROR})"):
+    if got is None and not re.match(r"readelf failed \(status (" + harness.LAUNCH_ERROR + r"|timeout|-\d+)\)", why):
         return "cannot read the output's symbols: " + why
     return None
 
