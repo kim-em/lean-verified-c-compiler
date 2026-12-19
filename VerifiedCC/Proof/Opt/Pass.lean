@@ -40,8 +40,8 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 * `Pass.Correct`: the contract. `schedule_correct`: every pass of the
   schedule meets it. `run_refines`: the schedule, each unit at its own
   level, refines its input: `Sem.Refines` unconditionally (the conjunct
-  `Main/Compose.lean` consumes), and `Opt.Refines ModelOnly` under
-  `NoModelOnly` of the input.
+  `Main/Compose.lean` consumes), and `Opt.Refines (ModelOnly gs)` under
+  `NoModelOnly` of the input, for `gs` the input units.
 -/
 
 namespace VerifiedCC.Proof.Opt

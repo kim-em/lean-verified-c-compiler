@@ -3,8 +3,12 @@
 Status: **design for milestone 8**. PR 1a (the optimisation level,
 section 8) is in Lean, with the measurements of section 7, and so are PR
 1b-i (the pass framework with an empty schedule; section 2.1, *As
-implemented*) and PR 1b-ii-a (the slot discipline, section 2.2, and the
-Theorem 2 chain over any schedule, section 2.1); the rest is not yet. It fixes
+implemented*), PR 1b-ii-a (the slot discipline, section 2.2, and the
+Theorem 2 chain over any schedule, section 2.1) and PR 1b-ii-b (the
+model-only classification, section 2.1; `Opt.BSim` and `Opt.MxBSim`,
+sections 2.1 and 2.5; `Opt.TEq`, section 2.3; the witness plan, section
+2.1; and the compile-time cap calculator, section 5); the rest is not
+yet (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -115,7 +119,8 @@ indeterminate value is undefined for an integer conversion or an integer
 operator (`Expr.eval`, through `asInt`), while a copy of one is defined. A
 rewrite that is exact below the bridge can therefore remove undefined
 behaviour above it. A pass above the bridge may still remove undefined
-behaviour, through the refinement's `SilentBad` escape (section 2.1),
+behaviour, through the refinement's escape (section 2.1: a genuine
+failure of the input, `Opt.BadAfter` in `Opt.BSim`),
 but a rewrite that is exact only below it is simplest to prove there.
 A failure's cause is what it is (an integer division or remainder by
 zero is genuine undefined
@@ -186,8 +191,8 @@ violation, holds when no model-only failure is reachable.
   input (`Opt.BSim`, giving `Opt.Refines`; section 2.1), and every `Mx` pass by
   an exact backward simulation (`Opt.MxBSim`: every failure matched, a
   target resource fault aside, which the refinement permits after any
-  source trace (docs/design/RESOURCE-FAULT.md), no
-  `SilentBad` alternative in its step, final, progress or failure
+  source trace (docs/design/RESOURCE-FAULT.md), no escape (no
+  `Opt.BadAfter` alternative) in its step, final, progress or failure
   cases; section 2.5): that
   is the framework's chosen proof form. The generic conversion of a forward simulation into the backward
   refinement needs determinism of the target, and `Cfg.lts` is not deterministic: the environment's steps and the
@@ -311,19 +316,25 @@ structure Opt.Pass where
   /-- The new link of the chain, for every mixture of levels. -/
   correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Opt.Pre g) →
     Opt.Start gs m₀ → Some gs gs' →
-    Opt.Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
+    Opt.Refines (ModelOnly gs) (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 ```
 
 `Opt.Refines` *(PR 1)* is `Sem.Refines` with every escape (a source
 failure at a prefix of the target's trace, which the failing step's own
-event may end; `SilentBad` is the simulation rule's form of it) genuine
+event may end; `Opt.BadAfter` is the simulation's form of it, in
+`Opt.BSim`, where `Sem.SilentBad` only matches a target's undefined
+behaviour exactly and is no escape) genuine
 undefined behaviour of the admitted source semantics (`GenuineUbAfter`,
 section 2.1, *As implemented*) or an environment contract violation;
 its composition takes a premise. The
-premise is that no model-only failure, one the model has where the
-admitted source profile (an accepted edition, with the profile's
-specified extensions) defines the behaviour, is reachable in
-the pass's input; through the schedule, the composed relation's escapes
+premise is that no model-only failure is reachable in the pass's
+input. A model-only failure is a step into undefined behaviour that
+the classification (`ModelOnly gs`, below) does not list as genuine: it
+covers every failure the model has where the admitted source profile
+(an accepted edition, with the profile's specified extensions) defines
+the behaviour, and also undefined cases the list leaves out
+deliberately (`ftoi` out of range, a failure an indeterminate operand
+causes, every memory, pointer and call failure); through the schedule, the composed relation's escapes
 land at failures of the schedule's input, so the schedule's guarantee
 needs the premise only there. `Cfg.Unit` carries no edition, so both are judged
 conservatively across the editions: `c17-127`'s failure at the
@@ -339,7 +350,7 @@ through the whole schedule under the premise, and concludes
 `Sem.Refines` without it. `Main/Compose.lean` (since PR 1b-ii-a) consumes
 that unconditional `Sem.Refines` conjunct, never the `Opt.Refines` one,
 whose premise the main theorems do not take (with the conservative
-`ModelOnly`, any reachable step into undefined behaviour from a state
+`ModelOnly gs`, any reachable step into undefined behaviour from a state
 outside its genuine list, a load out of bounds say, already falsifies
 it; an environment violation does not). The
 validated route's generic lifting concludes the same relations.
@@ -395,8 +406,7 @@ undefined-behaviour state from a state `MO` does not mark. Where
 undefined-behaviour states are terminal, as `Cfg.lts`'s are, that last
 step is the execution's first entry into one, so the first failure is
 the one judged; in a system that steps on from one into another, the
-later step could serve as the witness instead (today's all-state
-`ModelOnly` rules that out as well). The premise
+later step could serve as the witness instead. The premise
 is `NoModelOnly S MO s`: `s` is not an undefined-behaviour state, and no
 step into one from a state reachable from `s` is taken from a state `MO`
 marks. `Opt.Refines.refines` gives `Sem.Refines`, `Opt.Refines.refl`
@@ -405,7 +415,8 @@ the last source only. `Opt.run_refines` (and `runOn_refines`, for any
 list of passes meeting the contract) takes `Pre` of every input unit and
 `Start` of the input units, and concludes, for units each at its own
 level, `Pre` of every output unit, `Sem.Refines` unconditionally,
-and `Opt.Refines ModelOnly` under `NoModelOnly` of the input. The main
+and `Opt.Refines (ModelOnly gs)` under `NoModelOnly` of the input, for
+`gs` the input units. The main
 theorems take neither the premise nor `Opt.Refines`: since PR 1b-ii-a,
 `Main/Compose.lean` consumes the `Sem.Refines` conjunct (below).
 
@@ -761,7 +772,8 @@ expression later than the source did: it fails when an output state
 continues to a state for which the argument supplies no related
 reachable input state, as when the output runs past the point where
 the input went wrong. `BSim` is still sound
-there (its `SilentBad` escape), but the output's later states have no
+there (its escape through a genuine failure of the input,
+`Opt.BadAfter`), but the output's later states have no
 reachable input state to inherit freshness from.
 
 So the framework replaces the reachability route by a static one, proved
@@ -1034,8 +1046,8 @@ pass), the body-dependent emission checks kept (return widths, call
 checks, as `refs` does for a `Cfg` pass) and a reference for every
 pair of a foreign symbol and a reference kind (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice of units, at the same
 admissible `FlatLayout` and initial flat memory on both sides, including
-the layout the emission of the actual mixed-level output derives (F4: no `SilentBad`
-escape)
+the layout the emission of the actual mixed-level output derives (F4: no
+escape, no `Opt.BadAfter` alternative)
 (below the bridge every failure, including an access to a reserved frame
 byte or undefined behaviour from integer division, is matched, not exploited,
 a target resource fault aside, which the refinement permits after any
@@ -1640,7 +1652,9 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    model-only classification, `Opt.BSim`, `Opt.MxBSim`, `Opt.TEq`, the
    witness plan and the cap calculator; 1b-ii-c (issue #770) totality
    for any schedule (section 2.4). 1b-ii-b and 1b-ii-c land, in either
-   order, before 1c. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
+   order, before 1c. Status (2026-12-20): 1a (#424), 1b-i (#713),
+   1b-ii-a (#793) and 1b-ii-b (#802) have landed; 1b-ii-c (#770) and 1c
+   have not. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predated
