@@ -2286,8 +2286,8 @@ the integer slice. `checkAt true` admits floating scalars: `float` and `double` 
 arithmetic, comparisons, conversions, truth values, compound assignments
 and increments. Arrays of them as objects, element accesses of them,
 pointers to them, qualified ones and the floating builtins stay outside
-it even with the flag; a structure's floating array member is admitted
-as storage. -/
+it even with the flag; a structure's or a union's floating array member
+is admitted as storage. -/
 
 /-- Refused by `checkAt false`, accepted by `checkAt true` (`check`). -/
 private def floatsOnly (src : String) : Bool :=
@@ -2319,9 +2319,10 @@ private def floatsOnly (src : String) : Bool :=
 -- Outside the floats slice too: an array of `double`, a pointer to one,
 -- a qualified one, `__builtin_fabs`, compound assignment to a `_Bool`.
 #guard idsAt? true "double a[2]; int f(void) { return 0; }" == some ["slice.type"]
--- A structure's floating array member, as storage: defined and
--- initialised; its element access needs a pointer to `double`.
+-- A structure's or a union's floating array member, as storage: defined
+-- and initialised; its element access needs a pointer to `double`.
 #guard ids? "struct S { double a[2]; }; struct S s = {{1.0, 2.0}}; int f(void) { return sizeof s.a; }" == some []
+#guard ids? "union U { double a[2]; int i; }; union U u = {{1.0, 2.0}}; int f(void) { return sizeof u.a; }" == some []
 #guard (ids? "struct S { double a[2]; }; struct S s; double f(void) { return s.a[0]; }").map
   (·.contains "slice.type") == some true
 -- A file-scope `STDC FENV_ROUND` with the default or dynamic direction:

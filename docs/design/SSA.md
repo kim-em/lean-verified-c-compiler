@@ -128,8 +128,9 @@ name the PR that proved it (*proved, PR n*).
   after construction, and selection gives its floating temporary's
   register two definitions. The C pipeline can do so too since #692's
   S3b turned the floats slice on: a conditional of floating type, as in
-  `double f(int c, double a, double b) { return c ? a : b; }`, sets one
-  fresh floating temporary in each arm (`Compile/Lower.lean`, `.cond`).
+  `double f(int c, double a, double b) { return c ? a : b; }`, allocates
+  one floating temporary before the branch and assigns that same
+  temporary in each arm (`Compile/Lower.lean`, `.cond`).
   Chordality and the
   colouring's optimality then do not apply to it; the allocator's
   refinement proof (A3) does not need SSA.

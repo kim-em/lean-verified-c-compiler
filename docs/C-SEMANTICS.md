@@ -308,8 +308,8 @@ the intake admits unqualified `float` and `double` scalars; `long
 double`, arrays of floating types as objects and floating element
 accesses, pointers to floating types, qualified ones, the floating
 builtins and floating variadic trailing arguments stay refused, a
-structure's floating array member being admitted as storage, defined
-and initialised, docs/TRUST.md, *The floats slice's flag*), variadic definitions in the intake (the
+structure's or a union's floating array member being admitted as
+storage, defined and initialised, docs/TRUST.md, *The floats slice's flag*), variadic definitions in the intake (the
 semantics has their rules: *Variadic functions*; direct calls of
 variadic functions are in the slice, with at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart, the SSE ones only for named
@@ -1819,7 +1819,8 @@ without a rule the varargs builtins, `__builtin_va_arg_pack` and
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
 *Complex types*). The intake still refuses these builtin nodes
 (`Frontend/Slice`: `slice.builtin` for the object sizes and the overflow
-predicates, `slice.expr` for `fabs` and `sqrt`), so no compiled program
+predicates, `slice.expr` for the `__builtin_fabs` and `__builtin_sqrt`
+nodes; `<math.h>`'s `fabs` and `sqrt` are ordinary external calls), so no compiled program
 reaches their rules yet. A checking function itself
 (`__builtin___printf_chk`, which the frontend makes a call of the
 external `__printf_chk`) is an ordinary external call, in the slice
@@ -3257,8 +3258,10 @@ undefined:
   `1.0 / -0.0` is `-∞`, `div_negZero`). A NaN result may be any quiet
   NaN (`0.0 / 0.0` is either sign's, `zero_div_zero`), and an arithmetic
   operation with a signalling-NaN operand may give any result (F.2.1, the
-  library's reading; `snan_any`). Where there is no NaN or signalling operand the
-  result is the correctly rounded one (`permitted_det`). <a id="c17-30"></a>*More defined than C17 (6.5p5, 6.5.5p5): forbids* treating a floating division by zero, an overflow or an invalid operation as unreachable. <a id="c17-159"></a>*More defined than C17 (F.2.1, not adopted, leaves signalling NaNs undefined): forbids* treating an arithmetic operation (`+ - * /`) or a conversion between the floating formats with a signalling-NaN operand as unreachable: its result is unconstrained, any bit pattern, but the execution goes on. The other operations stay exact on one: `-x` flips only the sign bit, the comparisons are as for any NaN (`x != x` is true), a same-format conversion keeps every bit, and a conversion to an integer type other than `_Bool` is undefined, as for any NaN (*Floating to integer*). `%` has no
+  library's reading; `snan_any`). Where the reference result is a number
+  and no operand is a signalling NaN, the result is the correctly
+  rounded one (`permitted_det`); a NaN result (as of `0.0 / 0.0`, with
+  no NaN operand) is any quiet NaN. <a id="c17-30"></a>*More defined than C17 (6.5p5, 6.5.5p5): forbids* treating a floating division by zero, an overflow or an invalid operation as unreachable. <a id="c17-159"></a>*More defined than C17 (F.2.1, not adopted, leaves signalling NaNs undefined): forbids* treating an arithmetic operation (`+ - * /`) or a conversion between the floating formats with a signalling-NaN operand as unreachable: its result is unconstrained, any bit pattern, but the execution goes on. The other admitted operations are exact on one: `-x` flips only the sign bit, the comparisons are as for any NaN (`x != x` is true), the truth value is 1, a same-format conversion keeps every bit, and a conversion to an integer type other than `_Bool` is undefined, as for any NaN (*Floating to integer*). (The modelled `__builtin_sqrt`, outside the intake, permits any result on one too, *Floating builtins*.) `%` has no
   floating form (6.5.5p2: a constraint), so it is no node of the slice
   (`slice_no_fmod`).
 * **Unary minus** (6.5.3.3p3, `fltNeg`): the sign bit flipped, NaNs
@@ -3324,8 +3327,8 @@ argument of a variadic call (`Slice.checkVaArgs`); `long
 double` has no ABI value (`noAbiTy`, `abiFmt`), by the slice's policy
 (PLAN.md), whatever its format: on the default target it is of class
 X87 (an argument passed in memory and a result returned in `%st(0)`,
-psABI §3.2.3, neither of which the slice models) and the frontend
-refuses its values; on `x86_64_linux_ldbl64` (GCC's `-mlong-double-64`,
+psABI §3.2.3, neither of which the slice models) and the compiler's
+intake refuses its values (`slice.type`); on `x86_64_linux_ldbl64` (GCC's `-mlong-double-64`,
 which passes it as SSE) it is still excluded, so a callback with a
 `long double` parameter there is outside the domain whether or not its
 parameters can be placed. So a call of a function of the environment

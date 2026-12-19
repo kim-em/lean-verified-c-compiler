@@ -1213,13 +1213,15 @@ trailing arguments' types (the frontend has already promoted them,
 `defaultArgPromotion`, C17 6.5.2.2p7), marked non-variadic. The C
 semantics' `CallStep.external` emits the call's event at those types,
 which AbiMatch's `callOut` relates to the argument registers and, from
-the seventh argument on, to the stack (psABI 3.2.3: the emitted code
+the seventh INTEGER argument on (and the ninth SSE one, which the slice
+never passes), to the stack (psABI 3.2.3: the emitted code
 stores them at the bottom of its frame, the outgoing argument area,
 before the call); the emitted code sets `%al` before every call to its
 number of SSE arguments (`Frame.alSet`, psABI 3.5.7): since #692's S3b
 the shipped C intake admits floating named parameters of a variadic
-call, so `v(2.5, 1)` against `int v(double, ...)` sets it to 1
-(tests/abi/s3-22int-double), and with none it is 0.
+call, so `v(2.5, 1)` against `int v(double, ...)` sets it to exactly 1
+(`Frame.alSet`), and with none it is 0; tests/abi/s3-22int-double
+checks the psABI's bound, from 1 to 8, at the callee.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
   INTEGER or more than eight SSE arguments (`Slice.intCount` counts every

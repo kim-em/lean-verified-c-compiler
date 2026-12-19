@@ -715,25 +715,31 @@ and `Typed`, are the language the compiler accepts, defined as the `true`
 instances: the pin lives in the two definitions `Slice.check := checkAt
 true` and `Typed.check := checkAt true`, which are what to read to know
 whether floats are in the accepted language. They are: `float` and
-`double` objects, parameters and results, unqualified, with their
+`double` objects, parameters and results, unqualified in the elaborated
+AST (a `const double` object or named parameter is `slice.type`), with their
 arithmetic, comparisons, conversions, truth values, compound assignments
 and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
 `Slice.checkVaArgs`). Outside it even so: `long double`, arrays of
 floating types as objects and floating element accesses, pointers to
-floating types, qualified floating types, the floating builtins
-(`fabs`, `sqrt`), floating trailing arguments of a variadic call, a
-file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and any pragma in
-a function body (`slice.pragma`). Inside it: a structure's floating
-array member as storage, defined and initialised (`struct S { double
-a[2]; } s = {{1.0, 2.0}};`, whose `s.a[0]` would need a pointer to a
-floating type), and a file-scope `#pragma STDC FENV_ROUND` with
-`FE_TONEAREST` or `FE_DYNAMIC`, both leaving the default rounding. The two pins
+floating types, qualified floating types, the run-time floating
+builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
+and `sqrt` from `<math.h>` are ordinary external calls), floating
+trailing arguments of a variadic call, and, of a unit the frontend
+elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
+any pragma in a function body (`slice.pragma`). Inside it: a structure's
+or a union's floating array member as storage, defined and initialised
+(`struct S { double a[2]; } s = {{1.0, 2.0}};`, whose `s.a[0]` would
+need a pointer to a floating type), and, when the frontend elaborates
+it, a file-scope `#pragma STDC FENV_ROUND` with `FE_TONEAREST` or
+`FE_DYNAMIC`, both leaving the default rounding (the frontend itself
+rejects the other directions, and `FENV_ROUND` after `FENV_ACCESS ON`,
+`unsupported.pragma`). The two pins
 are not redundant: `Slice.check` alone would admit floating objects that
 no typing fact sees, such as an unused `float g = 1.0f;` (`Typed` checks
 a global's size, not its type, and `Lower.unit` copies its flattened
-bytes), and `Typed.check` alone would leave every floating unit refused
-by `Slice.check`; `Compile.sourceCheck` runs both, and the compiler
+bytes), and `Typed.check` alone would leave every unit that needs the
+floats slice refused by `Slice.check`; `Compile.sourceCheck` runs both, and the compiler
 lowers at the same flag (`lower` is `Lower.unit … true`,
 `Proof.Lower.lowerAt_true`). The mutation `fl3b-slice-pin` sets
 `Slice.check` back to `checkAt false`, killed by

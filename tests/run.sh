@@ -4060,8 +4060,10 @@ for f in "$root"/tests/intake/reject/*.c; do
   why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
   # `expect: ID (header)`: the refusal is in a header the fixture
   # includes (a used helper the intake keeps and checks), not in the file:
-  # its diagnostic is located at a line and column of a `.h` file.
-  at="^$f:"; grep -q "expect: $id (header)" "$f" && at='\.h:[0-9]+:[0-9]+: error: '
+  # its diagnostic is located at a line and column of a `.h` file. The
+  # fixture's own path is matched as a fixed string (it may hold regular
+  # expression characters), the header location as a pattern.
+  at="$f:"; hdr=0; grep -q "expect: $id (header)" "$f" && { at='\.h:[0-9]+:[0-9]+: error: '; hdr=1; }
 
   # Each fixture's stderr is kept: the comparison check below reads the
   # same run.
@@ -4069,7 +4071,7 @@ for f in "$root"/tests/intake/reject/*.c; do
   # Its status too, for the position check of string-init-volatile.c.
   "$cc" -fsyntax-only "$f" 2>"$e"; st=$?; echo "$st" > "$e.st"
   if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
-  elif grep -F -- "[$id]" "$e" | has -E -- "$at" \
+  elif { if [ "$hdr" = 1 ]; then grep -F -- "[$id]" "$e" | has -E -- "$at"; else grep -F -- "[$id]" "$e" | has -F -- "$at"; fi; } \
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
@@ -4972,9 +4974,13 @@ if "$cc" -fsyntax-only "$s1/reject/names1.c" "$s1/accept/control.c" "$s1/reject/
 else grep -q "2 of 3 C inputs rejected" "$out/s1.err" && grep -q "names1\.c:[0-9]*:[0-9]*: .*\[names\.symbol\]" "$out/s1.err" \
   && grep -q "long-double\.c:[0-9]*:[0-9]*: .*\[slice\.type\]" "$out/s1.err" \
   && pass "intake: every input is checked" || fail "intake: mixed inputs: $(tail -3 "$out/s1.err")"; fi
+# And a rejection in the middle, between accepted inputs.
+if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/names1.c" "$s1/accept/control.c" 2>"$out/s1.err"; then fail "intake: a rejected middle input must fail"
+else grep -q "1 of 3 C inputs rejected" "$out/s1.err" && grep -q "names1\.c:[0-9]*:[0-9]*: .*\[names\.symbol\]" "$out/s1.err" \
+  && pass "intake: a rejected middle input is checked" || fail "intake: rejected middle input: $(tail -3 "$out/s1.err")"; fi
 # A rejected program also stops -c, before code generation.
 if "$cc" -c "$s1/reject/long-double.c" -o "$out/long-double.o" 2>"$out/s1.err"; then fail "intake: -c on a rejected program must fail"
-else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/long-double.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
+else grep -qF "[slice.type]" "$out/s1.err" && [ ! -e "$out/long-double.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
 # A unit outside Bounds (more than 22 parameters, which `lower` rejects,
 # CompileError.rejected) gets its reason and a non-zero exit from -c and
 # from --emit-c-unit (and from -fsyntax-only, reject/many-params.c); no
@@ -4987,8 +4993,9 @@ else grep -q "many23.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc:
 rm -f "$out/many23.s"
 "$cc" --emit-c-unit="$out/many23.c" -o "$out/many23.s" 2>"$out/s1.err" && fail "--emit-c-unit: a 23-parameter function must be rejected" \
   || { grep -q "\[bounds.params\]" "$out/s1.err" && [ ! -e "$out/many23.s" ] && pass "--emit-c-unit: compileUnit's rejection is reported, no assembly" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
+rm -f "$out/long-double.s"
 "$cc" --emit-c-unit="$s1/reject/long-double.c" -o "$out/long-double.s" 2>"$out/s1.err" && fail "--emit-c-unit: long-double.c must be rejected" \
-  || { grep -q "\[slice.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
+  || { grep -qF "[slice.type]" "$out/s1.err" && [ ! -e "$out/long-double.s" ] && pass "--emit-c-unit: an intake rejection is reported, no assembly" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
 # Issue #110: -S writes the text the driver's emission returns (`emitText`),
 # which --emit-c-unit prints too: the -S assembly is --emit-c-unit's text
 # followed by the unit's record note, and nothing else.
@@ -5103,7 +5110,11 @@ mkdir -p "$out/inc"
 printf '#include "t.h"\nT f(T x) { return x; }\n#ifdef BAD\n#error BAD is defined\n#endif\n' > "$out/d.c"; printf '/* empty */\n' > "$out/inc/t.h"
 "$cc" -fsyntax-only -DT=int -DBAD -UBAD -I"$out/inc" "$out/d.c" 2>/dev/null && pass "intake: -D, -U and -I reach the frontend" || fail "intake: -D/-U/-I"
 "$cc" -fsyntax-only -DT=int "$out/d.c" 2>/dev/null && fail "intake: without -I the header must not be found" || pass "intake: the header needs the -I path"
-"$cc" -fsyntax-only -D 'T=unsigned long' -I "$out/inc" "$out/d.c" 2>/dev/null && pass "intake: a multi-token -D reaches the frontend whole" || fail "intake: -D 'T=unsigned long'"
+printf '_Static_assert(_Generic((T)0, unsigned long: 1, default: 0), "T is unsigned long");\nint g(void) { return 0; }\n' > "$out/d2.c"
+"$cc" -fsyntax-only -D 'T=unsigned long' -I "$out/inc" "$out/d.c" "$out/d2.c" 2>"$out/s1.err" && pass "intake: a multi-token -D reaches the frontend whole" \
+  || fail "intake: -D 'T=unsigned long': $(head -3 "$out/s1.err")"
+"$cc" -fsyntax-only -D 'T=unsigned' "$out/d2.c" 2>/dev/null && fail "intake: the -D probe's type assertion must fail for T=unsigned" \
+  || pass "intake: the -D probe's type assertion sees the expanded type"
 "$cc" -fsyntax-only -D 'T=long double' -I "$out/inc" "$out/d.c" 2>"$out/s1.err" && fail "intake: -D T=long double must be rejected" \
   || { grep -qE "d\.c:2:[0-9]+: error: the result of 'f' has type 'long double', .*\[slice\.type\]" "$out/s1.err" && pass "intake: a -D that leaves the slice is rejected" \
        || fail "intake: -D 'T=long double': $(head -3 "$out/s1.err")"; }
@@ -5158,11 +5169,12 @@ done
 # published.
 mkdir -p "$out/mdc"; cp "$s1/reject/long-double.c" "$out/mdc/"
 if (cd "$out/mdc" && "$cc" -c -MD long-double.c 2>"$out/s1.err"); then fail "intake: -c -MD on a rejected program must fail"
-else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/mdc/long-double.d" ] && [ ! -e "$out/mdc/long-double.o" ] \
+else grep -qF "[slice.type]" "$out/s1.err" && [ ! -e "$out/mdc/long-double.d" ] && [ ! -e "$out/mdc/long-double.o" ] \
   && pass "intake: -c -MD reports the slice rejection, publishes nothing" || fail "intake: -c -MD: $(head -3 "$out/s1.err")"; fi
+rm -f "$out/mdc/long-double.o" "$out/mdc/long-double.s" "$out/mdc/long-double.i"
 if (cd "$out/mdc" && "$cc" -c -save-temps long-double.c 2>"$out/s1.err"); then fail "intake: -c -save-temps on a rejected program must fail"
-else grep -q "\[slice.type\]" "$out/s1.err" && [ -s "$out/mdc/long-double.i" ] \
-  && pass "intake: -c -save-temps keeps the .i and reports the slice rejection" || fail "intake: -c -save-temps: $(head -3 "$out/s1.err")"; fi
+else grep -qF "[slice.type]" "$out/s1.err" && [ -s "$out/mdc/long-double.i" ] && [ ! -e "$out/mdc/long-double.o" ] && [ ! -e "$out/mdc/long-double.s" ] \
+  && pass "intake: -c -save-temps keeps the .i, writes no object or assembly, and reports the slice rejection" || fail "intake: -c -save-temps: $(head -3 "$out/s1.err")"; fi
 cp "$s1/accept/control.c" "$out/mdc/"
 if (cd "$out/mdc" && "$cc" -c -MD control.c 2>"$out/s1.err") && [ -s "$out/mdc/control.o" ] && grep -q "^control.o: control.c" "$out/mdc/control.d"; then
   pass "intake: -c -MD of an in-slice program writes the object and publishes the dependency file"

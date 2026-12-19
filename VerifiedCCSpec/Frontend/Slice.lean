@@ -1398,8 +1398,8 @@ type outside the slice is reported once, without its operands.
 `discarded` says that the value of the expression is discarded: it is an
 expression statement, the third clause of a `for`, the operand of a cast to
 `void` or the left operand of a comma (C17 6.8.3p2, 6.8.5.3p1, 6.3.2.2p1,
-6.5.17p2). With `floats` (the floats slice, not yet the compiled
-language), a floating constant of type `float` or `double` is in the
+6.5.17p2). With `floats` (the floats slice, the compiled language
+since #692's S3b, `check`), a floating constant of type `float` or `double` is in the
 slice, and so is an expression or a variable of a floating type
 (`QualType.flt?`). -/
 def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false) → Result
@@ -3900,11 +3900,15 @@ docs/design/ABI-MATCH.md, section 4): a function the unit defines whose
 type or parameters `C.DefCovered` does not cover. The environment may
 call any shared definition, and a call in to an uncovered one is the
 environment's violation (`C.Event.callInUncovered`), whatever the
-compiled code does, so the compiler keeps such a definition out. The
-rest of the slice already rejects most of what `DefCovered` excludes
-(structures, unions, enumerated, `long double` and atomic parameters
-and results, K&R and variadic definitions); this rejects the rest, a
-`va_list` parameter (`C.isVaListParam`). -/
+compiled code does, so the compiler keeps such a definition out.
+`DefCovered` excludes a result `C.RetCovered` does not cover, a variadic
+definition, and a parameter whose passed type is no scalar of the ABI
+(`C.abiScalar`: a structure or union, `long double`), is a `va_list`, is
+declared with an enumerated type, or is a K&R one whose recorded atomic
+passed type the promotions change (`C.promoChanges`). The rest of the
+slice already rejects most of these by itself (`checkFunction`, the
+type checks); this rejects the rest, such as a `va_list` parameter
+(`C.isVaListParam`). -/
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
   | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums f.type b then ok else
@@ -3920,8 +3924,8 @@ order of the unit's globals and functions. Definitions are checked whole;
 a declaration only when the unit refers to it, and a function with
 internal linkage that the unit uses must be defined (`checkStaticDecl`).
 With `floats`, the floats slice (`float` and `double` and their
-operations, *The floats slice behind its flag*), which is not yet the
-language the compiler accepts (`check`). -/
+operations, *The floats slice behind its flag*), which is the language
+the compiler accepts since #692's S3b (`check := checkAt true`). -/
 def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let tgtMsg := s!"the program was elaborated for '{p.target}', not '{targetName}'"
   -- The target, and with `floats` the floating environment's pragmas.

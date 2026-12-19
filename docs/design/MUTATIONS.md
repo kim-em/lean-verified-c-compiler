@@ -5484,6 +5484,7 @@ went the other way. Run once at S3b: killed in its named test.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `fl3b-slice-pin` | Frontend/Slice | check: the intake drops the floats slice (`checkAt false`), so a `double` local is refused | tests/lean/IntakeTests `float_unit_rejected` | the `ids?` `#guard`s on floating sources (the `floatsOnly` ones name the flag, so they do not read the pin) |
+| `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts drop the floats slice (`checkAt false`), so a `double` result is refused | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |
 | `fl3b-fenv-pragma` | Frontend/Slice | fenvPragmas: with floats, a file-scope `#pragma STDC FENV_ACCESS` is not refused | tests/lean/IntakeTests `fenv_pragma_floats_rejected` | the `slice.fenv` `#guard`s |
 | `fl3b-fltnode-comma` | Frontend/Typed | fltNode: a floating comma is taken for `node'`, which refuses it | VerifiedCC/IR/Lc/LowerTests `typed_flt_nodes` | |
 | `fl3b-fltnode-tovoid` | Frontend/Typed | fltNode: a cast of a floating value to `void` is taken for `nodeF`, which refuses it | VerifiedCC/IR/Lc/LowerTests `typed_flt_nodes` | |
@@ -5523,7 +5524,6 @@ compiler accepts: `typed1-void-cond`, `typed1-null-void`,
 `m4s-rb69-comp-case`, `m4s-rb69-comp-switch-ctl` and
 `m4s-rb69-comp-label`. Run once with the three `isFenvAccess` mutations
 (`-j 8`): all 33 killed in their named tests.
-| `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts drop the floats slice (`checkAt false`), so a `double` result is refused | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |
 
 ## The home unit of an external definition (semantics first)
 
