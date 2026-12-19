@@ -288,7 +288,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       case neg =>
         exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callPreUB (L := srcL ps) (E := E) (log := log)
           (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
-          (by rw [hS.units.target]; exact (Progress.funType_noAbiAt hft).1)
+          (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
           (fun x hx => by rw [hS.units.target]; exact (Progress.argList_noAbiAt hal x hx).1)
           (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
           hlen (hx.ext m₁.extDefs) hrmw, by simp⟩), .inl trivial⟩
