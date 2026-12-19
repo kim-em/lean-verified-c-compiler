@@ -174,8 +174,12 @@ Restricted by construction (PLAN.md, *Typed intermediate languages*):
 an ill-typed operand is unrepresentable (`Expr t`, `Temp t`); pointer
 operations exist only as instructions, so the memory model sees each;
 `Mx` has no flags, no pointer operations and no physical registers; an
-oversized displacement or immediate is representable and has a general
-lowering, so no bound on it is a premise. Not structural, and so stated:
+oversized frame offset or immediate is representable and has a general
+lowering, so no bound on it is a premise (a symbolic operand is not a
+frame offset: a `call` or RIP-relative `lea` of `label + k` keeps a
+fixed 32-bit field, which GNU `as` can refuse where it resolves the
+displacement itself, as for a local label in the same section, and
+which is the linker's where it emits a relocation; docs/TRUST.md). Not structural, and so stated:
 `Cfg.Ok` (see its definition, `IR/Cfg/Check.lean`; milestone 7 adds
 `Cfg.Ssa`), selection's additional `ShapeExtra` (section 3.4), `Mx.Ok`
 likewise, `FlatLayout.WF`, `Assignment.Valid`. The pipeline checks some
@@ -319,8 +323,10 @@ the target of its simulation).
   `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; a definition's
   prologue loads its stack parameters at their widths), size limits on the globals it checks, and
   power-of-two global alignments (above).
-  Frame sizes and displacements have a general lowering, and symbol
-  distances are premises on the link.
+  Frame sizes and frame-offset displacements have a general lowering;
+  a symbolic displacement keeps a fixed 32-bit field, whose range is
+  the assembler's where it resolves the displacement (section 2) and
+  otherwise a premise on the link (symbol distances).
 
 ### 3.2 Linearisation (lane B): `linearise : Lc.Unit → Cfg.Unit`
 

@@ -1245,6 +1245,13 @@ get is not a function defined outside our units", tests/link-image.sh
 `get-obj.s`, statically and in a shared object). That object-kind rule
 is a refusal the driver did not make before C2c (C17 6.2.7p2). The ELF
 reader refuses `STT_GNU_IFUNC` symbols.
+(d) every entry of `F.objAligns` (a declaration of a linked object
+symbol that has no size, `objSize` none, such as an array of unknown
+length or an incomplete structure, with its alignment `al`;
+`Open.objAlignsOf`) has an address that is a multiple of `al`, which is
+positive: such a declaration with a resolved label can still fail here,
+at a misaligned address (OpenTests `decls_incomplete_aligned`,
+`decls_incomplete_misaligned`, `decls_incomplete_unplaced`).
 (e) every label our pieces mention (`ourMentionsOf`: instruction
 operands, branch targets, data words) has an address. The pieces are
 those the link placed: a link resolves every reference of a section it
@@ -1252,10 +1259,19 @@ keeps, and none of a section `--gc-sections` discarded.
 Every foreign function our units refer to is an
 external: `link` fails with `LinkError.noArity` on a foreign function
 our units refer to that has no arity, and `externs` holds every winning
-foreign function with one. Rejecting an image that fails it is sound:
-such a foreign definition is incompatible with the declarations, which
-is undefined (C17 6.2.7p2; 6.7.5p7 for alignment specifiers that differ
-between units). `declsFit` is decidable too. OpenTests `decls_fit`,
+foreign function with one. Rejecting an image that fails it is sound,
+since the theorems assume it, but it can refuse a defined program:
+an image failing it need not show incompatible declarations (C17
+6.2.7p2, 6.7.5p7). The section rules, an object in a foreign piece
+that is not `.text` (clause (a)) and a function's label in a foreign
+`.text` piece (clause (c)), are the model's restriction: C17 prescribes no ELF section, so a correctly
+declared and aligned foreign `const int` of `F.objs` that a custom linker script
+places in readable `.text` is refused although the program is defined
+(as docs/TRUST.md says of the loader premise). The section rule for an
+object is clause (a)'s, so it covers the objects of `F.objs`; one only
+in `F.objAligns` has its alignment checked, clause (d), not its piece
+(OpenTests `decls_incomplete_in_text`).
+`declsFit` is decidable too. OpenTests `decls_fit`,
 `decls_misaligned`, `decls_too_large`, `decls_in_text`,
 `decls_func_symbol`, `decls_overlap`, `decls_extern_not_text`,
 `decls_ext_not_text`.
@@ -1266,10 +1282,21 @@ alone: the stack with the 16 bytes below it (`[stackLo - 16, top)`), the
 `.text` hull (`[codeLo, codeHi)`), our pieces of every kind and the
 extent of every object of the symbol table (`ourRanges L ++ objRanges L
 fun _ => true`: wider than `Image.visible`, so it reserves the foreign
-objects no unit declares too, which the environment may change but not
-allocate over). The main
-statements take an environment whose image area (`C.EnvSpec.imageArea`)
-covers it: the environment keeps its allocations out of our image.
+objects no unit declares too; the half-open extents, so a symbol of
+modelled size 0 reserves no byte). The footprint bounds allocations: the
+main statements take an environment whose image area
+(`C.EnvSpec.imageArea`) covers it, so the environment keeps its
+allocations out of our image. Which bytes the environment may change
+without listing the change is a separate rule (`Open.Scribble`): its
+private bytes (`Open.Private`, a predicate of each byte: outside the
+`.text` hull, the guard and the stack, the visible ranges and its live
+allocations, and below `2 ^ 47`), and the free stack and a pending
+call's argument window, whose bytes stay mapped or unmapped as they
+were.
+An undeclared foreign object's byte is private only where that
+predicate holds of it: not inside the `.text` hull (a `.rodata` piece
+the hull covers), nor where a unit's name for the same storage makes it
+visible.
 
 **The closed program** (`closedLTS`, the target side of `C.closedLTS`):
 `start s₀` steps silently to the state after the open semantics'
@@ -1562,8 +1589,14 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   neither (a host reading the units' state for ever after the last
   return) is outside the guarantee (PR 21's seventh review;
   docs/C-SEMANTICS.md, *Restrictions*, 10). A foreign global no unit
-  declares is in the footprint, so a foreign function cannot announce
-  it when it returns its address (*Restrictions*, 8 (d)).
+  declares and uses is in the footprint where the linked model keeps
+  its symbol with a nonempty modelled extent (`Open.objRanges`: a kept
+  symbol of modelled size 0, a writable assembly `count` with no
+  `.size`, say, reserves no byte), so a foreign function returning its
+  address cannot announce a span that meets that extent; outside the
+  image area, an announcement is still subject to the allocation's
+  other guards (`Mem.EnvOps.alloc`, `Open.Ops.alloc`; *Restrictions*,
+  8 (d)).
 - **The stack is fixed** (PR 21's eighth review): the guard
   `[guardLo, stackLo)` is unmapped for ever, and a stack access into it
   is exhaustion (`Open.Step.guard`, final). Linux's main stack grows
