@@ -23,7 +23,7 @@ stays permitted after a trace the source can produce, as in
 * `Opt.Refines.refl`: every program refines itself (an escape is not
   needed).
 * `Opt.Refines.trans`: two of them compose **under the premise**
-  `Opt.NoModelOnly MO S s` on the last source only, that no model-only
+  `Opt.NoModelOnly S MO s` on the last source only, that no model-only
   failure is reachable from it. The first link's genuine escape lands at
   a failure of the middle program, which the second link may match with
   the same failure of the source; the premise makes that one genuine.

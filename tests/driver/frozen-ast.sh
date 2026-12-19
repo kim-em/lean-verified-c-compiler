@@ -914,13 +914,17 @@ rm -f tr.jsonl
   && pass "link: the time report records the source and the frozen replay" || fail "link: time report: $(head -c 300 tr.jsonl) $(tail -1 l1t.log)"
 # A frozen replay refused after its compilation (the record names other
 # assembly) is still reported: both compilations, though the link fails.
-tamper 'r["object"]["asmSha256"]="0"*64' ta.json
-rm -f tr.jsonl
-"$cc" -pie main.c a.o -o linked -fvcc-frozen-record=ta.json --time-report=tr.jsonl > l1r.log 2>&1 \
-  && fail "link: a frozen record naming other assembly accepted" \
-  || { has "compiles to other assembly" < l1r.log && has -F '"compilations":2,' < tr.jsonl \
-       && pass "link: a frozen replay refused after its compilation is in the time report" \
-       || fail "link: refused replay's time report: $(head -c 300 tr.jsonl) $(tail -1 l1r.log)"; }
+# So is one refused for a missing code-generation setting, and with both
+# faults the assembly's diagnostic comes first, as --check-ast-record's.
+refused_replay() { tamper "$1" "$2"; rm -f tr.jsonl
+  "$cc" -pie main.c a.o -o linked -fvcc-frozen-record="$2" --time-report=tr.jsonl > "$2.log" 2>&1 \
+    && fail "link: $4 accepted" \
+    || { has "$3" < "$2.log" && has -F '"compilations":2,' < tr.jsonl \
+         && pass "link: $4: refused after its compilation, and in the time report" \
+         || fail "link: $4: $(head -c 300 tr.jsonl) $(tail -1 "$2.log")"; }; }
+refused_replay 'r["object"]["asmSha256"]="0"*64' ta.json "compiles to other assembly" "a frozen record naming other assembly"
+refused_replay 'del r["config"]["codegen"]["dataSections"]' tb.json "code-generation settings are not all present" "a frozen record without dataSections"
+refused_replay 'del r["config"]["codegen"]["dataSections"]; r["object"]["asmSha256"]="0"*64' tc.json "compiles to other assembly" "a frozen record without dataSections naming other assembly"
 if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinked 2>/dev/null; then
   ./gcclinked && pass "run: the frozen unit computes f(2) = 7" || fail "run: the frozen unit's f(2) is not 7"
   "$cc" --check-image=gcclinked > l2.log 2>&1 && fail "check-image: accepted an image with a frozen unit" \

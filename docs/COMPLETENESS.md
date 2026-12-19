@@ -4,7 +4,9 @@ PLAN.md (*The compiler*, *Failure census*) asks for every error branch
 of the compiler to be listed here, each either a documented rejection
 decided by a source predicate that is a premise of the totality theorem,
 or proved unreachable. The totality theorem is about
-`VerifiedCC.Compile.compileUnit` (`VerifiedCC/Compile/Pipeline.lean`);
+`VerifiedCC.Compile.compileObj`, `compileUnit` with the object's
+compiler-side fields forgotten (`VerifiedCC/Compile/Pipeline.lean`;
+`compileUnit`'s error branches are its);
 its statement is `Main.TotalStatement` (`VerifiedCCSpec/Correctness.lean`), and
 `Main.total_of_passes` (`Main/Compose.lean`) proves its first conjunct
 (every accepted unit compiles) from the lanes' totality lemmas; its
@@ -29,7 +31,7 @@ No other failure is representable (COMPILER-ARCH.md, decision D5):
 `linearise`, `ssa` and the selector (`selectFor o`) are total functions with no error type, and the
 `Backend` interface (`Backend/Target.lean`) gives only `emit` an error
 branch; between the passes, the pipeline's decidable checks (rows 6 to
-8) are internal errors, so that correctness may assume what they check
+9) are internal errors, so that correctness may assume what they check
 and totality owes it.
 
 ## Branches

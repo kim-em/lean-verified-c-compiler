@@ -321,7 +321,7 @@ through the whole schedule under the premise, and concludes
 `Sem.Refines` without it. `Main/Compose.lean` (from PR 1b-ii) consumes
 that unconditional `Sem.Refines` conjunct, never the `Opt.Refines` one,
 whose premise the main theorems do not take (with today's conservative
-`ModelOnly`, a reachable division by zero already falsifies it). The
+`ModelOnly`, a reachable integer division by zero, C17 6.5.5p5, already falsifies it). The
 validated route's generic lifting concludes the same relations.
 
 *As implemented (PR 1b-i, 2026-12-19).* The code and the contract are
@@ -380,8 +380,9 @@ list of passes meeting the contract) takes `Pre` of every input unit and
 `Start` of the input units, and concludes, for units each at its own
 level, `Pre` of every output unit, `Sem.Refines` unconditionally,
 and `Opt.Refines ModelOnly` under `NoModelOnly` of the input. The main
-theorems take neither the premise nor `Opt.Refines`: `Main/Compose.lean`
-consumes `Sem.Refines`. `ModelOnly` (`Proof/Opt/Pass.lean`) marks every
+theorems take neither the premise nor `Opt.Refines`: from PR 1b-ii,
+`Main/Compose.lean` consumes the `Sem.Refines` conjunct (today it
+rewrites with `middleAt_eq`, below). `ModelOnly` (`Proof/Opt/Pass.lean`) marks every
 state for now, so `Opt.Refines ModelOnly` permits no escape through the
 source's undefined behaviour, only through an environment contract
 violation: a pass may not yet use the source's undefined behaviour as an
@@ -417,16 +418,16 @@ the passes of `o.optLevel` (`[]` at `O0`, `Opt.passesAt_schedule_O0`). A
 unit at a level that skips a pass is one that `Some` leaves as it is.
 `Opt.run_refines` *(proved, PR 1b-i)* composes the links over the global
 order, for the units' own levels, and so covers every mixture: its
-unconditional `Sem.Refines` conjunct, which `Main/Compose.lean` consumes,
-by `Sem.Refines`' transitivity, and its stronger `Opt.Refines` conjunct,
+unconditional `Sem.Refines` conjunct, which `Main/Compose.lean` consumes
+from PR 1b-ii, by `Sem.Refines`' transitivity, and its stronger `Opt.Refines` conjunct,
 under `NoModelOnly`, by `Opt.Refines.trans`. A later PR adds
 a pass that keeps the header and startup contracts by adding it to the
 order and to the levels' lists, with no change to `Main/Compose.lean`
 (M9: F7).
 
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
-startup memory that `Main/Compose.lean` already derives from
-`C.InitMem`: each symbol's block is the one symbol resolution gives; a
+startup memory that `Main/Compose.lean` will derive from `C.InitMem`
+when it links the chain over `Opt.run_refines` (PR 1b-ii): each symbol's block is the one symbol resolution gives; a
 function block's kind names its unit and function (`some u`), or no
 unit for a foreign function (`none`); every symbol's block is below
 `m₀.next`, and no block exists at or above it (`C.InitMem.noOther`), so

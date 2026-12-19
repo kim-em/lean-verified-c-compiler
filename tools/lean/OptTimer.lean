@@ -35,11 +35,12 @@ counts, and whether the object's assembly is `compileUnit`'s
 
 It times one assembly compile of one C input: it refuses what `lean-cc
 -S` refuses before compiling (an option the verified backend does not
-honour, `Driver.verifiedRefusal`; the frontend's refusals, before the PIE
-probe) and after it (a hidden library name, `CUnit.checkHiddenLibrary`),
+honour, `Driver.verifiedRefusal`; the frontend's option-mapping refusals,
+`Driver.frontendOptions`, before the PIE probe, and its environment
+refusals after it, as the driver orders them) and after it (a hidden library name, `CUnit.checkHiddenLibrary`),
 and every option it does not take. `--asm=OUT` may not be the input (by
-path or by file identity, `Driver.isOneOf`), and both outputs are
-flushed and checked.
+path or by file identity, `Driver.isOneOf`) nor standard output (by file
+identity), and both outputs are flushed and checked.
 
 It is a measurement tool, not `lean-cc`: the driver reaches the compiler
 only through `compileProgram` (scripts/main-compiler.txt), and these
@@ -87,13 +88,14 @@ def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO (X64.Obj × String × St
   let m ← stage acc "prepare" X64.prepare m
   let t ← stage acc "place" X64.placeTable m
   let obj ← stageE acc "emit" (fun m => X64.emit o m (X64.placeFrom t)) m
+  let asm := obj.asm.print
   let agrees := match compileUnit o p with
-    | .ok obj' => obj'.asm.print == obj.asm.print
+    | .ok obj' => obj'.asm.print == asm
     | .error _ => false
   let stages := (← acc.get).toList.map fun (n, ns) => s!"\{\"stage\":\"{Driver.jsonEscape n}\",\"ns\":{ns}}"
   let cs := counts.toList.map fun (n, c, u, f) =>
     s!"\{\"pass\":\"{Driver.jsonEscape n}\",\"changed\":{c},\"noChange\":{u},\"fallback\":{f}}"
-  return (obj, obj.asm.print, s!"\{\"level\":\"{Driver.optLevelName o.optLevel}\",\"stages\":[{",".intercalate stages}],\"outcomes\":[{",".intercalate cs}],\"agrees\":{agrees}}")
+  return (obj, asm, s!"\{\"level\":\"{Driver.optLevelName o.optLevel}\",\"stages\":[{",".intercalate stages}],\"outcomes\":[{",".intercalate cs}],\"agrees\":{agrees}}")
 
 def usage : String := "usage: opt-timer [--runs=N] [--asm=OUT] [OPTION...] FILE.c"
 
@@ -106,6 +108,15 @@ def takes (a : String) : Bool :=
   a.startsWith "-O" || a.startsWith "-std=" || a.startsWith "-fvisibility=" || a == "-w" ||
     ["-fpie", "-fPIE", "-fpic", "-fPIC", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"].contains a ||
     ((a.startsWith "-D" || a.startsWith "-U" || a.startsWith "-I") && a.length > 2)
+
+/-- Is the file `f` this process's standard output (the same device and
+inode, the shell's `-ef`)? The test runs with this process's standard
+output as its own, so that a name that resolves through standard output
+(`/dev/stdout`, or a link to it) resolves as it would here. -/
+def sameAsStdout (f : String) : IO Bool := do
+  let child ← IO.Process.spawn { cmd := "sh", args := #["-c", "[ \"$1\" -ef /dev/stdout ]", "sh", f],
+                                 stdin := .null, stdout := .inherit, stderr := .inherit }
+  return (← child.wait) == 0
 
 def main (args : List String) : IO UInt32 := do
   -- The timer's own options come first; the rest are `lean-cc`'s, then the file.
@@ -140,6 +151,11 @@ def main (args : List String) : IO UInt32 := do
   if let some f := asmOut then
     if ← Driver.isOneOf f [i.path] then
       throw (IO.userError s!"opt-timer: --asm={f}: the input file '{i.path}' is the same file")
+    -- Nor over the timer's own output (`/dev/stdout`, or the file standard
+    -- output is redirected to): by file identity.
+    if ← System.FilePath.pathExists f then
+      if ← sameAsStdout f then
+        throw (IO.userError s!"opt-timer: --asm={f}: standard output, where the timings go, is the same file")
   -- The frontend's options are refused before the host's PIE probe, as `lean-cc` refuses them.
   if let .error e := Driver.frontendOptions o then throw (IO.userError e)
   let o ← if o.needsPieLevel then pure { o with hostPieLevel := (← Driver.pieLevelOf o) } else pure o

@@ -39,7 +39,7 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 * `Pass.Correct`: the contract. `schedule_correct`: every pass of the
   schedule meets it. `run_refines`: the schedule, each unit at its own
   level, refines its input: `Sem.Refines` unconditionally (the conjunct
-  `Main/Compose.lean` consumes), and `Opt.Refines ModelOnly` under
+  `Main/Compose.lean` consumes from PR 1b-ii), and `Opt.Refines ModelOnly` under
   `NoModelOnly` of the input.
 -/
 
@@ -210,8 +210,9 @@ theorem funcHead_eq {f f' : Func} (h : Header f = Header f') : funcHead f = func
   obtain ⟨rfl, rfl, rfl, rfl⟩ := h
   rfl
 
-/-- **The startup facts** a pass may use, which `Main/Compose.lean`
-derives from `C.InitMem`: each symbol's block has an entry in the block
+/-- **The startup facts** a pass may use, which `Main/Compose.lean` is
+to derive from `C.InitMem` when it links the chain over `run_refines`
+(PR 1b-ii): each symbol's block has an entry in the block
 table, below `m₀.next` (an entry, not a live block: `Mem.free` keeps it), no block exists at or above it (so no `alloc` reuses a
 symbol's block), and a function block's kind names its unit and
 function, or no unit for a foreign function (`Bridge.FunKindOK`). They

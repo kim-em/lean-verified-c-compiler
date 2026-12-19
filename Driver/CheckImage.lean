@@ -378,32 +378,25 @@ the image check does not need; the note it would carry is compared with
 the image's instead. A C source's record is refused: a source unit's
 note is replayed from its source (`CUnit.compileRecorded`), not from a
 record. With the result, the unit's name and recompiled object,
-whenever the replay compiled the unit, accepted or not: the checks after the compilation,
-the assembly's comparison (`AstRecord.frozenAsm`) and the
-code-generation settings' (`AstRecord.codegenPresent`), are made here,
-in `AstRecord.checkParsed`'s order. The driver reports that compilation either way (`--time-report`,
-`recordOutcomes`). -/
+whenever the replay compiled the unit, accepted or not
+(`AstRecord.replayFrozen`): the driver reports that compilation either
+way (`--time-report`, `recordOutcomes`). -/
 def replaySidecar (version file text : String) :
     Option (String × VerifiedCC.Backend.X64.Obj) × Except String Sidecar :=
-  let r : Except String AstRecord.Replayed := do
-    let (j, input) ← AstRecord.producerOf text
-    unless input == "frozen-ast" do
-      throw "a C source's AST record, not a frozen unit's (--ast-record= takes the records of lean-cc --compile-frozen)"
-    AstRecord.checkParsed j input none "" version none (asm := false)
-  match r with
+  match AstRecord.producerOf text with
   | .error e => (none, .error e)
-  | .ok r => match r.frozen, AstRecord.producerOf text with
-    | some (note, ob, prof), .ok (j, _) =>
-      let name := note.root ++ "/" ++ note.path
-      (some (name, ob), do
-        AstRecord.frozenAsm j ob
-        AstRecord.codegenPresent j
-        let cm := CUnit.codeModelOf note.pie 0
+  | .ok (j, input) =>
+    if input != "frozen-ast" then
+      (none, .error "a C source's AST record, not a frozen unit's (--ast-record= takes the records of lean-cc --compile-frozen)")
+    else
+      let (compiled, res) := AstRecord.replayFrozen j input version
+      (compiled.map fun (note, ob) => (note.root ++ "/" ++ note.path, ob), do
+        let r ← res
+        let some (note, ob, prof, _) := r.frozen | throw "no frozen replay"
         let replay : ImageCert.Replay :=
-          { name := name, tag := note.tag, codeModel := cm, doc := r.unitDoc, unit := r.unit, profile := prof,
-            optLevel := note.level }
+          { name := note.root ++ "/" ++ note.path, tag := note.tag, codeModel := CUnit.codeModelOf note.pie 0,
+            doc := r.unitDoc, unit := r.unit, profile := prof, optLevel := note.level }
         return { file := file, note := note, ob := ob, replay := replay })
-    | _, _ => (none, .error "no frozen replay")
 
 /-- `replaySidecar`'s result. -/
 def sidecarOf (version file text : String) : Except String Sidecar :=

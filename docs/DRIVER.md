@@ -1183,8 +1183,9 @@ still reported, before the link fails). The top-level `compilations`
 counts the invocation's completed compilations, those with no outcome
 rows included: at today's empty schedule (OPT.md, section 8) `outcomes`
 is `[]` and `compilations` tells a run that compiled nothing from one
-that compiled two units. The rows are told apart by `compilation`, not
-by `(unit, tag)`.
+that compiled two units. A compilation's rows share its `compilation`,
+one row per pass its level ran, in pass order; rows are grouped by
+`compilation`, not by `(unit, tag)`.
 
 ## Lean's Lake
 

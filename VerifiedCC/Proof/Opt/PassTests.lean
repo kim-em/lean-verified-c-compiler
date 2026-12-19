@@ -123,7 +123,8 @@ def fR : SymRef := { name := "f" }
 #guard decide (Refs unitR (.sym { name := "loc", internal := true })) && !decide (Refs unitR (.sym { name := "loc" }))
 -- Slots, named by their function, in expressions and in `alloc`.
 #guard (unitR.funcs.flatMap funcRefs).any fun | .slot fn _ => fn == fR | _ => false
-#guard (unitR.funcs.flatMap fun f => f.blocks.flatMap fun lb => lb.2.body.flatMap (instRefs f.name)).length > 0
+#guard (unitR.funcs.flatMap fun f => f.blocks.flatMap fun lb => lb.2.body.flatMap (instRefs f.name)).any
+  fun | .slot fn _ => fn == fR | _ => false
 -- What the unit defines, and so its foreign references.
 #guard decide (Defines unitR fR) && !decide (Defines unitR { name := "ext" }) && !decide (Defines unitR { name := "obj" })
 #guard decide (Foreign unitR ({ name := "obj" }, .addr)) && !decide (Foreign unitR (fR, .addr))
@@ -176,17 +177,37 @@ def tI : Temp .cint := ⟨1⟩
 #guard termRefs fR (.jump ⟨4, [⟨.ptr, .sym { name := "j" }⟩]⟩) == [.sym { name := "j" }]
 #guard termRefs fR (.ret (some ⟨.ptr, .sym { name := "r" }⟩)) == [.sym { name := "r" }]
 
-/-- `unitL` with the address of its own function `g` taken in `h` (built
-here: the slice has no function pointers). -/
+/-- `unitL` with, in `h`, the addresses of its own function `g` and of
+the foreign function `ext` it also calls taken, and a block that only
+its terminator makes a reference in (built here: the slice has no
+function pointers). -/
 def unitG : Cfg.Unit :=
   { unitL with funcs := unitL.funcs.map fun f =>
       if f.name.name == "h" then
-        { f with blocks := f.blocks.map fun (l, b) => (l, { b with body := b.body ++ [.op (.ptrToInt tI (.sym { name := "g" }))] }) }
+        { f with blocks := f.blocks.map (fun (l, b) => (l, { b with body := b.body ++
+            [.op (.ptrToInt tI (.sym { name := "g" })), .op (.ptrToInt tI (.sym { name := "ext" }))] })) ++
+          [(998, { params := [], body := [], term := .ret (some ⟨.ptr, .sym { name := "onlyTerm" }⟩) })] }
       else f }
 
 -- The address key is there, and is not foreign: the unit defines `g`.
 #guard decide (Refs unitG (.sym { name := "g" })) && !decide (Refs unitL (.sym { name := "g" }))
 #guard decide (Defines unitG { name := "g" }) && !decide (Foreign unitG ({ name := "g" }, .addr))
+-- A foreign function both called and named: both kinds.
+#guard foreignCallB unitG { name := "ext" } && decide (Foreign unitG ({ name := "ext" }, .addr)) &&
+  !decide (Foreign unitL ({ name := "ext" }, .addr))
+-- A terminator's reference reaches the unit's (`funcRefs`).
+#guard decide (Refs unitG (.sym { name := "onlyTerm" })) && decide (Foreign unitG ({ name := "onlyTerm" }, .addr))
+
+/-- `unitR` with an external `loc` named beside its static one (one
+spelling, two linkages, C17 6.2.2p2: possible in two units' IR, built
+here). -/
+def unitS : Cfg.Unit :=
+  { unitR with funcs := unitR.funcs.map fun f =>
+      { f with blocks := f.blocks.map fun (l, b) => (l, { b with body := b.body ++ [.op (.ptrToInt tI (.sym { name := "loc" }))] }) } }
+
+-- The external one is foreign; the static one, which the unit defines, is not.
+#guard decide (Defines unitS { name := "loc", internal := true }) && !decide (Defines unitS { name := "loc" })
+#guard decide (Foreign unitS ({ name := "loc" }, .addr)) && !decide (Foreign unitS ({ name := "loc", internal := true }, .addr))
 #guard termRefs fR (.ret none) == [] && termRefs fR .trap == []
 
 /-- A pass whose every result keeps the input leaves the unit as it is. -/
@@ -226,5 +247,94 @@ example (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
 
 /-- With the empty schedule the middle end at every level is `middle`. -/
 example (o : Opts) (lc : Lc.Unit) : middleAt o lc = middle lc := rfl
+
+
+/-! ### The restricted escape (`Opt.Refines` against `Sem.Refines`)
+
+Small transition systems: a target that terminates at once; a source
+that takes one silent step into undefined behaviour (`srcU`) or into an
+environment contract violation (`srcE`); and a target that is undefined
+at once. With every failure marked model-only (`fun _ => True`, as
+`ModelOnly` marks the `Cfg` states), the source's undefined behaviour is no escape for
+`Opt.Refines`, though it is for `Sem.Refines`; an environment violation
+still is, and an exact `ub []` match needs none. -/
+
+section Escape
+open VerifiedCC.Sem
+
+def tgtT : LTS _root_.Unit _root_.Unit := { step := fun _ _ _ => False, final := fun _ => True, ub := fun _ => False }
+def tgtU : LTS _root_.Unit _root_.Unit := { step := fun _ _ _ => False, final := fun _ => False, ub := fun _ => True }
+def srcU : LTS Bool _root_.Unit := { step := fun s l s' => s = false ∧ l = none ∧ s' = true, final := fun _ => False, ub := fun s => s = true }
+def srcE : LTS Bool _root_.Unit :=
+  { step := fun s l s' => s = false ∧ l = none ∧ s' = true, final := fun _ => False, ub := fun _ => False,
+    envBad := fun s => s = true }
+
+/-- A one-state system with no step has only the empty trace. -/
+theorem star_nil {L : LTS _root_.Unit _root_.Unit} (hL : ∀ l s', ¬ L.step () l s') {tr : List _root_.Unit} {s' : _root_.Unit}
+    (h : Star L () tr s') : tr = [] := by
+  cases h with
+  | refl => rfl
+  | step h _ => exact absurd h (hL _ _)
+
+theorem tgtT_beh {bt : Beh _root_.Unit} (h : Behaves tgtT () bt) : bt = .term [] := by
+  have hn : ∀ l s', ¬ tgtT.step () l s' := fun _ _ h => h
+  cases h with
+  | term h _ => rw [star_nil hn h]
+  | ub _ h => exact h.elim
+  | envBad _ h => exact h.elim
+  | fault _ h => exact h.elim
+  | trap _ h => exact h.elim
+  | stuck _ h => exact (h.1 trivial).elim
+  | diverge _ x _ => exact (x.steps 0).elim
+  | react x _ => exact (x.steps 0).elim
+
+theorem tgtU_beh {bt : Beh _root_.Unit} (h : Behaves tgtU () bt) : bt = .ub [] := by
+  have hn : ∀ l s', ¬ tgtU.step () l s' := fun _ _ h => h
+  cases h with
+  | term _ h => exact h.elim
+  | ub h _ => rw [star_nil hn h]
+  | envBad _ h => exact h.elim
+  | fault _ h => exact h.elim
+  | trap _ h => exact h.elim
+  | stuck _ h => exact (h.2.1 trivial).elim
+  | diverge _ x _ => exact (x.steps 0).elim
+  | react x _ => exact (x.steps 0).elim
+
+theorem srcU_ub : Behaves srcU false (.ub []) := .ub (.step (l := none) ⟨rfl, rfl, rfl⟩ (.refl true)) rfl
+
+/-- A marked step into undefined behaviour does not permit the target's
+termination. -/
+theorem no_ub_escape : ¬ Opt.Refines (fun _ => True) tgtT () srcU false := by
+  intro h
+  obtain ⟨bs, hb, hi⟩ := h (.term []) (.term (.refl ()) trivial)
+  rcases hi with e | ⟨tr, ⟨-, ⟨_, _, s₀, _, _, _, _, _, hmo⟩⟩ | rfl, -⟩ | ⟨_, e, -⟩
+  · subst e
+    cases hb with
+    | term _ hf => exact hf
+  · exact hmo trivial
+  · cases hb with
+    | envBad _ h => exact h
+  · cases e
+
+/-- `Sem.Refines` takes that escape. -/
+theorem sem_ub_escape : Sem.Refines tgtT () srcU false := by
+  intro bt hb
+  rw [tgtT_beh hb]
+  exact ⟨.ub [], srcU_ub, .inr (.inl ⟨[], .inl rfl, List.nil_prefix⟩)⟩
+
+/-- An environment contract violation stays an escape. -/
+theorem envBad_escape : Opt.Refines (fun _ => True) tgtT () srcE false := by
+  intro bt hb
+  rw [tgtT_beh hb]
+  exact ⟨.envBad [], .envBad (.step (l := none) ⟨rfl, rfl, rfl⟩ (.refl true)) rfl,
+    .inr (.inl ⟨[], .inr rfl, List.nil_prefix⟩)⟩
+
+/-- An exact undefined-behaviour match needs no escape. -/
+theorem ub_exact : Opt.Refines (fun _ => True) tgtU () srcU false := by
+  intro bt hb
+  rw [tgtU_beh hb]
+  exact ⟨.ub [], srcU_ub, .inl rfl⟩
+
+end Escape
 
 end VerifiedCC.Proof.Opt.PassTests

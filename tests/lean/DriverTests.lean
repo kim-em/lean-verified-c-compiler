@@ -3569,10 +3569,10 @@ theorem timing_appends : True := by
   trivial
 
 /-- The middle end's outcome counts through the object and the report
-(docs/design/OPT.md, section 2.3, *Reporting*): two compilations of one
-source under one tag, so that only the compilation ordinal tells them
-apart, with different nonempty counts, a fallback among them, one a
-replay. The first's counts are attached by hand (`Backend.report`,
+(docs/design/OPT.md, section 2.3, *Reporting*): three compilations of
+one source under one tag, two of them alike in origin and with a pass
+of one name, so that only the compilation ordinal tells them apart,
+with different nonempty counts, a fallback among them, one a replay. The first's counts are attached by hand (`Backend.report`,
 `X64.Obj.withPasses`); the second's come from a test-only pass list run
 through the pipeline's own attachment (`compileWithPasses`; the
 shipped schedule is empty). Both are recorded as the driver records
@@ -3590,10 +3590,30 @@ def timingOutcomes : IO Bool := do
   -- The shipped schedule reports nothing; the test list reports its one
   -- function's fallback at `-O1` and is not run at `-O0`.
   unless a.passes.isEmpty && b0.passes.isEmpty && b.passes == [{ name := "refusing", fallback := 1 }] do return false
+  -- The passes' output is what is checked and selected: a pass adding an
+  -- unreachable block that returns 7 changes the emitted assembly, and
+  -- one moving the entry to a label no block has fails the checks after
+  -- the middle end.
+  let extra : VerifiedCC.IR.Cfg.Block := { params := [], body := [], term := .ret (some ⟨.cint, .const 7⟩) }
+  let adds : VerifiedCC.Compile.Opt.Pass :=
+    { name := "adds", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
+      run := fun _ f => .changed { f with blocks := f.blocks ++ [(999, extra)] } fun e => by
+        have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.blocks.length) e
+        simp at this }
+  let breaks : VerifiedCC.Compile.Opt.Pass :=
+    { name := "breaks", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
+      run := fun _ f => if h : f.entry = 12345 then .noChange else .changed { f with entry := 12345 } fun e => h (by rw [← e]) }
+  let .ok c := VerifiedCC.Compile.compileWithPasses [adds] VerifiedCC.Backend.x64 { o with optLevel := .O1 } p | return false
+  unless c.passes == [{ name := "adds", changed := 1 }] && c.asm.print != a.asm.print do return false
+  let .error _ := VerifiedCC.Compile.compileWithPasses [breaks] VerifiedCC.Backend.x64 { o with optLevel := .O1 } p | return false
+  let a' := VerifiedCC.Backend.x64.report a [("fold", 0, 3, 0)]
   let a := VerifiedCC.Backend.x64.report a [("fold", 1, 2, 0), ("dce", 0, 2, 1)]
   let ref ← IO.mkRef ({} : Timing)
   recordOutcomes ref "f.c" false a
   recordOutcomes ref "f.c" true b
+  -- A third, like the first in source, tag and origin, with a pass of its
+  -- name: only the ordinal tells their `fold` rows apart.
+  recordOutcomes ref "f.c" false a'
   let d ← scratchDir "outcomes"
   try
     writeTiming (d ++ "/t.json") ["x"] (← ref.get)
@@ -3610,8 +3630,8 @@ def timingOutcomes : IO Bool := do
       let .ok f := o.getObjValAs? Nat "fallback" | none
       some (i, u, t, r, n, c, k, f)
     let .ok n := j.getObjValAs? Nat "compilations" | return false
-    return n == 2 && os.map row == [some (0, "f.c", "u", false, "fold", 1, 2, 0), some (0, "f.c", "u", false, "dce", 0, 2, 1),
-      some (1, "f.c", "u", true, "refusing", 0, 0, 1)]
+    return n == 3 && os.map row == [some (0, "f.c", "u", false, "fold", 1, 2, 0), some (0, "f.c", "u", false, "dce", 0, 2, 1),
+      some (1, "f.c", "u", true, "refusing", 0, 0, 1), some (2, "f.c", "u", false, "fold", 0, 3, 0)]
   finally
     IO.FS.removeDirAll d
 

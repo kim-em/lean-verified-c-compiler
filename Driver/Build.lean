@@ -50,8 +50,8 @@ def peakRssKb : IO Nat := do
   catch _ => return 0
 
 /-- One middle-end pass's outcome counts on one compiled unit: the
-compilation's ordinal (`compilation`, the invocation-local discriminator
-of the rows), its source (`unit`, for display), the emitted object's tag
+compilation's ordinal (`compilation`, which groups the rows by
+compilation: one per pass the unit's level ran, in pass order), its source (`unit`, for display), the emitted object's tag
 (`tag`, not unique: two compilations of one source can carry one tag),
 whether it was compiled here or recompiled for a checked link's image
 check (`replay`), the pass, and the functions it changed, left unchanged
