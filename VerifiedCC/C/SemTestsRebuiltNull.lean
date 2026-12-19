@@ -38,7 +38,7 @@ def nBlk (alive : Bool) : Block :=
 /-- The memory with `n` only. -/
 def nm (alive : Bool) : Mem :=
   { blocks := fun b => if b = 0 then some (nBlk alive) else none,
-    next := 1, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, retMasks := [] }
+    next := 1, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, retMasks := [], handoffViews := [] }
 
 theorem n_only_cand (alive : Bool) (b : BlockId) (blk : Block) (a : Nat) :
     Mem.Cand (nm alive) 0x2000 b blk a → b = 0 := by

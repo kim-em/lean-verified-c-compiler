@@ -253,7 +253,7 @@ def bS : Block :=
   { size := 3, align := 1, contents := fun i => (unitBytes 1 [104, 105, 0]).getD i .undef, alive := true,
     addr := none, exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit }
 
-def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mS_cases (b : BlockId) (blk : Block) (h : mS.blocks b = some blk) :
     (b = 0 ∧ blk = bP) ∨ (b = 1 ∧ blk = bS) := by
@@ -369,7 +369,7 @@ def bPX : Block := { bP with shared := true, exposed := true, addr := some 16 }
 /-- The literal, shared, exposed and revealed at 32. -/
 def bSX : Block := { bS with shared := true, exposed := true, addr := some 32 }
 
-def mX : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mX : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mX_cases (b : BlockId) (blk : Block) (h : mX.blocks b = some blk) :
     (b = 0 ∧ blk = bPX) ∨ (b = 1 ∧ blk = bSX) := by
@@ -473,7 +473,7 @@ def bX : Block :=
   { size := 2, align := 1, contents := fun i => (unitBytes 1 [120, 0]).getD i .undef, alive := true, addr := none,
     exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit }
 
-def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`"x" == "x"` is 0** (the semantics' choice within C11 6.4.5p7, which
 leaves it unspecified whether such arrays are distinct): the two
@@ -659,7 +659,7 @@ def blkL : Block :=
   { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
     died := none, volatile := [] }
 
-def mL : Mem := { blocks := fun b => if b = 0 then some blkL else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mL : Mem := { blocks := fun b => if b = 0 then some blkL else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The state before the string step `st` of the object of type `ty`. -/
 def initSt (ty : QualType) (st : InitStep) (k : Cont) (a : Act) : State :=
@@ -753,7 +753,7 @@ def blkC : Block :=
   { size := 8, align := 4, contents := fun i => if i = 0 then .int 1 else if i < 4 then .int 0 else .undef,
     alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [] }
 
-def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `x.s = "ab"` in `struct S x = { 1, "ab" };`: the units at the member's
 offset 4, the member `a` (bytes 0 to 3) unchanged. -/

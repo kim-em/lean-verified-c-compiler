@@ -88,7 +88,7 @@ def LK : Linked := { LH with units := [{ unitH with functions := #[kF] }] }
 def kMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "k") .unit (some 64) true)
       else if b = 1 then some bigBlk else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
 
 /-- `k`'s parameter has no binding in `kMem`. -/
 theorem k_no_bind {a vs a' m₃ bs} : ¬ BindParams LK a kMem kBody.params.toList vs a' m₃ bs := by
@@ -1208,7 +1208,7 @@ def epMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some epFrag else if b = 2 then some epObj else if b = 3 then some epLo
       else if b = 4 then some epHi else none,
-    next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
+    next := 5, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
 
 def epA : Nat := Mem.addrBound - 8
 
@@ -1627,7 +1627,7 @@ def LPG : Linked := { LH with units := [{ unitH with functions := #[pF, gF] }] }
 def pgMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 0) "g") .unit (some 80) true) else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
 
 theorem pgMem_block {b : BlockId} {blk : Block} (h : pgMem.blocks b = some blk) :
     (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "p") .unit (some 64) true) ∨

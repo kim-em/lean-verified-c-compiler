@@ -593,7 +593,7 @@ theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesExt EM)
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
     (hinv : InvAt fl ps (.wait stk m))
     (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiRet m₁ rt' r m₂ v) :
-    MatchedAt EM ps us fl E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂) := by
+    MatchedAt EM ps us fl E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂.popView) := by
   cases hms with
   | wait hs hdc hm =>
     obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, hA, hX, hV, hsusp⟩, rt₀, rfl, hr, hs₀⟩ := hs.pending
@@ -613,10 +613,10 @@ theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesExt EM)
     have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops' (by rw [retTyR_nonAtomic hr]; exact hv') hpl
     refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX hV
       (hres X e c k a dst _ _ a' rt₀ fp e' v _ _ hsusp hpl (map_abiOf_ty rt₀ rt.ty ▸ retVal_ofAbiRet hv)
-        (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (memEq_withExt _ _))
+        (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (by exact memEq_withExt m₂.popView m.extDefs))
       (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
     exact InvAt.step hU hst hinv fun m₃ h₃ => by
-        cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))
+        cases h₃; have h₄ := objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv)); exact h₄
 
 /-- The arguments of a call read from the ABI need no conversion at
 entry. -/

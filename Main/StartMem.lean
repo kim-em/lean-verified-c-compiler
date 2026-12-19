@@ -546,15 +546,20 @@ theorem stAlign_lit {S : Linked} {b : Nat} {x : Nat × StringData} (h : S.syms[b
 
 /-- The startup memory, every block unshared. -/
 noncomputable def preMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
-  { blocks := blockAt S FL f₀ false, next := S.statics.length, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := blockAt S FL f₀ false, next := S.statics.length, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 open Classical in
-/-- **The startup memory**: one block per static object (a symbol or a
+/-- **The startup memory**'s blocks: one per static object (a symbol or a
 string literal), shared (and revealed at its address in the layout) if
 the environment can reach it. -/
-noncomputable def startMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
+noncomputable def startMem₀ (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
   { blocks := fun b => blockAt S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) b,
-    next := S.statics.length, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := S.statics.length, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- **The startup memory**: `startMem₀`, with its own shared view as the
+one view at a handoff (`C.InitMem.handoffViews`, #699). -/
+noncomputable def startMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
+  { startMem₀ S FL f₀ with handoffViews := [(startMem₀ S FL f₀).sharedView] }
 
 theorem similar_pre (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) :
     Similar (preMem S FL f₀) (startMem S FL f₀) := by

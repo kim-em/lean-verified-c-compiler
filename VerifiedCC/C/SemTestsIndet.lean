@@ -589,7 +589,7 @@ theorem regLike_discard_steps (E : EnvSpec) (log : List Event) (k : Cont) :
 written byte 7, as on a second pass through its declaration). -/
 def dBlk : Block := blk0 1 1 (.object true) .unit none false (.int 7)
 def rdMem : Mem :=
-  { blocks := fun b => if b = 0 then some rBlk else if b = 1 then some dBlk else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some rBlk else if b = 1 then some dBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`unsigned char d = c;` copies the `.undef` it read** (`c17-2`): the

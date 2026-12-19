@@ -59,7 +59,7 @@ return 0 and `exit` may not be called; under C17, both are
 unconstrained. -/
 def editionSpec : EnvSpec :=
   { contract := fun f =>
-      if f = "f" then { allowed := fun std _ _ _ _ ev => std = .c17 ∨ ev = .extRet (some (.mk 32 0)) [] }
+      if f = "f" then { allowed := fun std _ _ _ _ _ ev => std = .c17 ∨ ev = .extRet (some (.mk 32 0)) [] }
       else if f = "exit" then { pre := fun std _ _ _ => std = .c17 }
       else Contract.any }
 

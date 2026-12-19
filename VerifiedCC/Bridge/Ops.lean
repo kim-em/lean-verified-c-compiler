@@ -52,6 +52,16 @@ theorem recordRet (m : Mem) : Grow m m.recordRet :=
   ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk.addr, blk.exposed, blk.shared, h, id, fun _ => id, id⟩,
     rfl, rfl, rfl, rfl⟩
 
+/-- Pushing or popping a view at a handoff (`Mem.pushView`, `Mem.popView`,
+#699) grows nothing. -/
+theorem pushView (m : Mem) : Grow m m.pushView :=
+  ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk.addr, blk.exposed, blk.shared, h, id, fun _ => id, id⟩,
+    rfl, rfl, rfl, rfl⟩
+
+theorem popView (m : Mem) : Grow m m.popView :=
+  ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk.addr, blk.exposed, blk.shared, h, id, fun _ => id, id⟩,
+    rfl, rfl, rfl, rfl⟩
+
 theorem trans (h₁ : Grow m m') (h₂ : Grow m' m'') : Grow m m'' where
   next := by rw [h₂.next, h₁.next]
   clock := by rw [h₂.clock, h₁.clock]

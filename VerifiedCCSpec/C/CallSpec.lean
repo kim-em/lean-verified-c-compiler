@@ -504,6 +504,11 @@ def Mem.EnvClosed (m : Mem) : Prop :=
 /-- Recording a return's mask keeps `EnvClosed`. -/
 theorem Mem.EnvClosed.recordRet {m : Mem} (h : m.EnvClosed) : m.recordRet.EnvClosed := h
 
+/-- Pushing or popping a view at a handoff keeps `EnvClosed`. -/
+theorem Mem.EnvClosed.pushView {m : Mem} (h : m.EnvClosed) : m.pushView.EnvClosed := h
+
+theorem Mem.EnvClosed.popView {m : Mem} (h : m.EnvClosed) : m.popView.EnvClosed := h
+
 /-- **The units implement `spec` for `sym` in `E`**: `CImplementsFrom`
 with the baseline invariant `Mem.EnvClosed` only. With no invariant at
 all, almost no function would be provable: in an arbitrary memory its

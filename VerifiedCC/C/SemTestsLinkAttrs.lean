@@ -3260,7 +3260,7 @@ def pBlk : Block :=
     owner := .unit, volatile := [] }
 
 def mP : Mem :=
-  { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
+  { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false }
 
 theorem mP_init : InitMem LP' mP := by
@@ -3513,7 +3513,7 @@ def symBlk (L : Linked) (b : Nat) (s : Sym) : Block :=
 
 /-- A startup memory of such units: one block per symbol. -/
 def startMem (L : Linked) : Mem :=
-  { blocks := fun b => (L.syms[b]?).map (symBlk L b), next := L.syms.length, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
+  { blocks := fun b => (L.syms[b]?).map (symBlk L b), next := L.syms.length, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false }
 
 theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv.Grid (startMem L) := by

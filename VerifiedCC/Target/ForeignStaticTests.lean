@@ -65,7 +65,7 @@ second allocation over it would be no valid address, `Mem.ValidAddr`). -/
 def getSpec : EnvSpec :=
   { contract := fun f => if f = "get" then
       { type := none,
-        allowed := fun _ log _ _ _ ev =>
+        allowed := fun _ log _ _ _ _ ev =>
           ev = .extRet getRet (if (log.filter isGetCall).length ≤ 1 then announceOps else []) }
     else Contract.any }
 

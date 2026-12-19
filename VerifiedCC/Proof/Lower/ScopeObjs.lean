@@ -716,7 +716,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
-    exact ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_ofAbiRet hv))
+    exact (ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_ofAbiRet hv))).back (FunBack.refl _)
   | callIn _ _ _ hops hv _ hb | callInVol _ _ _ hops hv _ hb =>
     obtain ⟨hk, hn⟩ := bindParams_objs hb
     have := hn.append (ScopeObjs.back hs (((funBack_envOps hops).trans (funBack_ofAbiList hv)).trans hk))
@@ -727,13 +727,13 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | asmEnter _ _ _ hrm _ ha _ _ hsh _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_revealMore hrm).trans
-      (((funBack_asmArgs ha).trans (funBack_asmKill _ _)).trans (funBack_asmShare hsh)))
+      (((funBack_asmArgs ha).trans (funBack_asmKill _ _)).trans (funBack_asmShare hsh))) |>.back (FunBack.refl _)
   | asmS0 _ hrm _ hsh _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
-    exact ScopeObjs.back hs ((funBack_revealMore hrm).trans (funBack_asmShare hsh))
+    exact ScopeObjs.back hs ((funBack_revealMore hrm).trans (funBack_asmShare hsh)) |>.back (FunBack.refl _)
   | asmRet _ ho hv hst =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
-    exact ScopeObjs.back hs (((funBack_asmOps ho).trans (funBack_ofAbiList hv)).trans (funBack_asmStores hst))
+    exact ScopeObjs.back hs (((funBack_asmOps ho).trans (funBack_ofAbiList hv)).trans (funBack_asmStores hst)) |>.back (FunBack.refl _)
   | asmStep _ ho =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs (funBack_asmOps ho)

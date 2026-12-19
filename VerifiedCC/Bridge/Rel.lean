@@ -113,6 +113,13 @@ structure MemInv (ta : TA) (m : Mem) (f : FMem) : Prop where
 theorem MemInv.recordRet {ta : TA} {m : Mem} {f : FMem} (h : MemInv ta m f) : MemInv ta m.recordRet f := by
   cases h; constructor <;> assumption
 
+/-- Pushing or popping a view at a handoff (#699) keeps `MemInv`. -/
+theorem MemInv.pushView {ta : TA} {m : Mem} {f : FMem} (h : MemInv ta m f) : MemInv ta m.pushView f := by
+  cases h; constructor <;> assumption
+
+theorem MemInv.popView {ta : TA} {m : Mem} {f : FMem} (h : MemInv ta m f) : MemInv ta m.popView f := by
+  cases h; constructor <;> assumption
+
 /-! ### Extending the memory -/
 
 /-- `m'` extends `m`, with target addresses `ta'` extending `ta`: existing

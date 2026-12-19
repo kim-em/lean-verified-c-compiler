@@ -77,7 +77,7 @@ def hBlk : Block :=
     born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit }
 
 def mS : Mem :=
-  { blocks := fun b => if b = 0 then some sBlk else if b = 1 then some hBlk else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some sBlk else if b = 1 then some hBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The four bytes of the object, `0xAA` and `0x55` for the undefined
@@ -172,7 +172,7 @@ def dBlk : Block :=
 def mD : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 2 then some tBlk else if b = 3 then some eBlk
       else if b = 4 then some dBlk else none,
-    next := 5, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 5, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The fragment's byte `0x30`, the allocation's `5`; nothing at the dead
 object's address. -/
@@ -244,7 +244,7 @@ def kBlk : Block :=
     born := 0, died := none, volatile := [], shared := true, kind := .object false, owner := .env }
 
 def mK : Mem :=
-  { blocks := fun b => if b = 0 then some kBlk else none, next := 1, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some kBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem sharedAt_mK {a b blk base} (h : SharedAt mK a b blk base) : b = 0 ∧ blk = kBlk ∧ base = 64 ∧ a = 64 := by
@@ -285,7 +285,7 @@ def pBlk : Block :=
     kind := .object true, owner := .unit }
 
 def mP : Mem :=
-  { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Block 0 keeps `x`'s bytes, address, life and size. -/
@@ -448,7 +448,7 @@ def pfBlk : Block :=
 
 def mL : Mem :=
   { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some xLBlk else if b = 2 then some pfBlk else none,
-    next := 3, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `g`'s byte; nothing at `x`'s old address; any byte (here `0xAB`, not
 `x`'s address's `0x20`) for the fragment of the now dangling `&x`. -/
@@ -728,7 +728,7 @@ theorem histView_restricts :
 /-- A top-level caller that calls in only once a past return showed
 `byte` at `a`. -/
 def peekE (a : Nat) (byte : BitVec 8) : EnvSpec :=
-  { topLevel := fun log _ _ => ∃ r s, Event.retOut r s ∈ log ∧ s a = some byte }
+  { topLevel := fun log _ _ _ => ∃ r s, Event.retOut r s ∈ log ∧ s a = some byte }
 
 /-- **A past private byte is unseen**: the contract that waits for the
 5 at 32 refuses the call in, though the trace's snapshot holds it. -/

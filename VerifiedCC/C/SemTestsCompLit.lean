@@ -137,7 +137,7 @@ block 1, `i`. -/
 def litMem (w : Bool := true) : Mem :=
   { blocks := fun b => if b = 0 then some (obj16 (fun _ => .undef) w)
       else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def litN (steps : Array InitStep) : ExprNode := .compoundLit litName steps
 def litSrc (ty : QualType) (steps : Array InitStep) : RExpr := .src (.mk (litN steps) ty .lvalue default)
@@ -626,7 +626,7 @@ def twTy : QualType := .mk (.composite 0) {} none
 def XT : Ctx := { L := LT, act := actOf twTy }
 def twBlk : Block := obj16 (fun j => if j = 0 then .int 120 else .undef)
 def twMem : Mem :=
-  { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `(struct tw){.tag = 'x', .w = L"a"}`, the string step of `w`: a wide
@@ -1029,7 +1029,7 @@ is indeterminate any more. -/
 def oldMem : Mem :=
   { blocks := fun b => if b = 0 then some (obj16 (fun _ => .int 1))
       else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **A literal evaluated again** in its object's lifetime with more
 than one step, as `(int[2]){a, b}` in a loop's controlling expression

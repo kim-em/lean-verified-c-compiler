@@ -103,7 +103,7 @@ def diedA : Block := { blk0 1 1 (.object true) .unit (some 128) true with died :
 def diedB : Block := { blk0 1 1 (.object true) .unit (some 128) true with born := 1 }
 
 def twoMem (a b : Block) : Mem :=
-  { blocks := fun x => if x = 0 then some a else if x = 1 then some b else none, next := 2, clock := 2, retMasks := [],
+  { blocks := fun x => if x = 0 then some a else if x = 1 then some b else none, next := 2, clock := 2, retMasks := [], handoffViews := [],
     ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem twoMem_block {a b : Block} {x : BlockId} {blk : Block} (h : (twoMem a b).blocks x = some blk) :
