@@ -19,8 +19,10 @@ docs/design/OPT.md, sections 2.1, 2.3 and 2.5.
   entered by its event, `Cfg.Step.envBad`; generically a failing step can
   emit one too, though `Cfg.Step.callInUB`'s, from a waiting state, is
   always marked by `ModelOnly gs`, so never an escape there). A target's undefined behaviour may also be
-  matched exactly, by the source silently reaching undefined behaviour
-  of any kind (`Sem.SilentBad`): that is no escape. `Opt.BSim.refines`
+  matched by `Sem.SilentBad`: exactly, by the source silently reaching
+  undefined behaviour of any kind, which is no escape, or by the source
+  silently breaking the environment's contract, an escape at that
+  trace. `Opt.BSim.refines`
   gives `Opt.Refines MO` from every related pair, and so `Sem.Refines`
   (`Opt.Refines.refines`).
 * `Opt.MxBSim T S`: the simulation of an `Mx` pass (F4): no escape at

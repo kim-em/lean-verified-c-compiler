@@ -30,10 +30,13 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   may not add to (emission's totality reads them), and the foreign
   symbols among them, which a pass keeps (the link's imports).
 * `Start`: the startup memory's facts a pass may use.
-* `ModelOnly gs`: the steps into undefined behaviour `Opt.Refines`'
-  escapes may not use (`Proof/Opt/Refines.lean`): every one but the
-  exact list of genuine failures (`Proof/Opt/ModelOnly.lean`), integer operators' undefined
-  cases on determinate operands. An exact match, a target `ub tr`
+* `ModelOnly gs`: the states from which a step into undefined behaviour
+  is one `Opt.Refines`' escapes may not use (`Proof/Opt/Refines.lean`):
+  every state but the genuine ones (`Proof/Opt/ModelOnly.lean`), whose
+  next instruction or terminator evaluates an operand in a listed case,
+  selected integer operators' undefined cases on determinate operands
+  within their types' ranges (signed `INT_MIN % -1`, among others, is
+  left out). An exact match, a target `ub tr`
   matched by the source's own `ub tr`, is no escape and is always
   allowed.
 * `Some`: a pass applied to some of the units of a link (mixed levels).

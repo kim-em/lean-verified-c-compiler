@@ -1,14 +1,14 @@
 # Optimisations (milestone 8): the pass framework, the repertoire and the measurements
 
 Status: **design for milestone 8**. PR 1a (the optimisation level,
-section 8) is in Lean, with the measurements of section 7, and so are PR
+section 8) has landed, with the measurements of section 7, and so have PR
 1b-i (the pass framework with an empty schedule; section 2.1, *As
 implemented*), PR 1b-ii-a (the slot discipline, section 2.2, and the
 Theorem 2 chain over any schedule, section 2.1) and PR 1b-ii-b (the
 model-only classification, section 2.1; `Opt.BSim` and `Opt.MxBSim`,
 sections 2.1 and 2.5; `Opt.TEq`, section 2.3; the witness plan, section
-2.1; and the compile-time cap calculator, section 5); the rest is not
-yet (section 8). It fixes
+2.1; and the compile-time cap calculator, `scripts/compile_caps.py`,
+section 5); the rest has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -322,19 +322,24 @@ structure Opt.Pass where
 `Opt.Refines` *(PR 1)* is `Sem.Refines` with every escape (a source
 failure at a prefix of the target's trace, which the failing step's own
 event may end; `Opt.BadAfter` is the simulation's form of it, in
-`Opt.BSim`, where `Sem.SilentBad` only matches a target's undefined
-behaviour exactly and is no escape) genuine
+`Opt.BSim`. There `Opt.BSim.ub` matches a target's undefined behaviour
+by `Sem.SilentBad`, the source silently reaching undefined behaviour of
+any kind, an exact match and no escape, or an environment contract
+violation, an escape at that trace) genuine
 undefined behaviour of the admitted source semantics (`GenuineUbAfter`,
 section 2.1, *As implemented*) or an environment contract violation;
 its composition takes a premise. The
-premise is that no model-only failure is reachable in the pass's
-input. A model-only failure is a step into undefined behaviour that
-the classification (`ModelOnly gs`, below) does not list as genuine: it
-covers every failure the model has where the admitted source profile
-(an accepted edition, with the profile's specified extensions) defines
-the behaviour, and also undefined cases the list leaves out
-deliberately (`ftoi` out of range, a failure an indeterminate operand
-causes, every memory, pointer and call failure); through the schedule, the composed relation's escapes
+premise is that no model-only failure is reachable in the last source
+of the composition (`Opt.Refines.trans`). A model-only failure is a
+step into undefined behaviour from a state the classification
+(`ModelOnly gs`, below, the complement of the genuine states `Genuine
+gs`) marks: it covers every failure the model has where the admitted
+source profile (an accepted edition, with the profile's specified
+extensions) defines the behaviour, and also undefined cases the list
+leaves out deliberately (`ftoi` out of range, a failure an
+indeterminate operand causes, every memory, pointer and call failure,
+each unless the instruction or terminator also evaluates an operand in
+a listed case, which makes the state genuine); through the schedule, the composed relation's escapes
 land at failures of the schedule's input, so the schedule's guarantee
 needs the premise only there. `Cfg.Unit` carries no edition, so both are judged
 conservatively across the editions: `c17-127`'s failure at the
@@ -767,13 +772,15 @@ proves it by `Proof.Ssa.reach`: every reachable output state is related
 to a reachable input state, because each output step either matches an input step or stutters
 (a synthetic entry jump), so a related reachable input state is kept. That argument can fail for a pass that
 removes undefined behaviour, such as dropping a dead integer
-`x := a / b` (a zero divisor), or evaluating a substituted
+`x := 1 / 0`, or evaluating a substituted
 expression later than the source did: it fails when an output state
 continues to a state for which the argument supplies no related
 reachable input state, as when the output runs past the point where
 the input went wrong. `BSim` is still sound
-there (its escape through a genuine failure of the input,
-`Opt.BadAfter`), but the output's later states have no
+there when the input's failure is genuine (its escape, `Opt.BadAfter`:
+a listed failure of the input, or an environment violation, at a prefix
+of the output's trace; `x := a / b` with `a` indeterminate is not
+listed), but the output's later states have no
 reachable input state to inherit freshness from.
 
 So the framework replaces the reachability route by a static one, proved
@@ -1260,7 +1267,7 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad` (as implemented, `GenuineUbAfter`),
   of the premise, of `Opt.BSim` and `Opt.MxBSim`; the proofs that
   `Opt.BSim` gives `Opt.Refines`, that it implies `Sem.Refines`, and that
-  it is transitive. *(1b-i, 2026-12-19: `Opt.Refines`, `GenuineUbAfter`
+  it is transitive under `NoModelOnly` of the last source. *(1b-i, 2026-12-19: `Opt.Refines`, `GenuineUbAfter`
   and the premise `NoModelOnly` are defined, generic in the model-only
   marking, with the proofs that `Opt.Refines` implies `Sem.Refines` and
   composes (section 2.1, *As implemented*). 1b-ii: the marking's exact
@@ -1274,12 +1281,13 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   target step's trace, whose last event may come from the failing step
   itself (an environment violation is entered by its event,
   `Cfg.Step.envBad`; `Cfg.Step.callInUB` also emits one, but from a
-  waiting state, which `ModelOnly gs` always marks), with the target's undefined behaviour also matched exactly by
-  the source's (no escape), and `Opt.BSim.refines` gives `Opt.Refines MO`,
+  waiting state, which `ModelOnly gs` always marks), with the target's undefined behaviour also matched by
+  `Sem.SilentBad`: exactly, by the source's silent undefined behaviour
+  (no escape), or by its silent environment violation (an escape), and `Opt.BSim.refines` gives `Opt.Refines MO`,
   so `Sem.Refines`; `Opt.MxBSim` takes no escape at all and gives
   `Opt.Refines MO` for every `MO` (`MxBSim.refines_all`), so
   `Sem.Refines`. Transitivity is `Opt.Refines.trans`, of the relations
-  they give.)* When a semantics fix changes a transition (#267's
+  they give, under `NoModelOnly` of the last source.)* When a semantics fix changes a transition (#267's
   first indeterminate-read fix and its widening), the passes whose
   proofs depend on that transition are re-proved then: on its failure,
   on reachability derived from it, or on its successful results and

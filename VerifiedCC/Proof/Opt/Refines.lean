@@ -10,11 +10,14 @@ import VerifiedCCSpec.Sem.Behaviour
 docs/design/OPT.md, section 2.1. `Opt.Refines MO T t S s` is
 `Sem.Refines T t S s` with every escape through undefined behaviour of
 the source a **genuine** one: the source reaches undefined behaviour by
-a step from a state that `MO` does not mark as a model-only failure.
-The passes' marking, `ModelOnly gs` (`Proof/Opt/ModelOnly.lean`), marks
-every step into undefined behaviour outside an exact list of genuine
-failures: the failures the model has where the admitted source profile
-defines the behaviour, and also undefined cases the list leaves out
+a step from a state that `MO` does not mark. `MO` is a predicate on
+states, consulted at the state a failing step leaves. The passes'
+marking, `ModelOnly gs` (`Proof/Opt/ModelOnly.lean`), is the complement
+of the genuine states `Genuine gs`, those whose next instruction or
+terminator evaluates an operand in one of an exact list of undefined
+cases. A step into undefined behaviour from a marked state is a
+model-only failure: one the model has where the admitted source
+profile defines the behaviour, or an undefined case the list leaves out
 deliberately (`ftoi` out of range, say).
 An environment contract violation stays an escape, and a target fault
 stays permitted after a trace the source can produce, as in
