@@ -388,7 +388,7 @@ def recordEv : List Frame → Event → List Frame
 /-- The environment's operations of the responses `Step.envPlaceUB` can
 take (issue #309). -/
 def envRespOps : Event → Option (List EnvOp)
-  | .extRet _ ops | .callIn _ _ ops _ | .exit _ ops | .abort ops | .envStep ops => some ops
+  | .extRet _ ops | .callIn _ _ ops _ _ | .exit _ ops | .abort ops | .envStep ops => some ops
   | _ => none
 
 /-- The response `ev`, after the trace `log`, is allowed by the contract
@@ -1207,7 +1207,7 @@ ruling on decision 50's PR C2, docs/design/ABI-MATCH.md, *Open for PR
 C*). Since every argument shape fits there (`CallInShape`), every such
 call in whose operations are admissible (`Mem.EnvBadOps` or
 `Mem.EnvOps`) is the violation; a machine call there is matched by
-`callIn fa [] ops top`, for one (issue #518). A read that disagrees with
+`callIn fa [] ops lo top`, for one (issue #518). A read that disagrees with
 memory before any violation makes it impossible instead, as below. A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) that
 `CallInTarget` accepts has its own event, `callInUncovered`, which is a
@@ -1233,9 +1233,9 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK L E log m.sharedView stk (.extRet r ops) ∨
         ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk' ∧
           ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v))
-  | .callIn f args ops top => (CallInShape L m f args ∧ m.EnvBadOps E.imageArea ops) ∨
+  | .callIn f args ops lo top => (CallInShape L m f args ∧ m.EnvBadOps E.imageArea ops) ∨
       ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m₁ f args ∧
-        (¬ ContractOK L E log m₁.sharedView stk (.callIn f args ops top) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨
+        (¬ ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨
           ∃ u d body, CallInTarget L m₁ f u d body ∧
             ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁
               (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
@@ -1260,7 +1260,7 @@ def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
       stk = .pending f args hist rt e c k a :: stk' ∧
       ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v
   | .envStep _ => ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk'
-  | .callIn f args _ _ => ∃ u d body, CallInTarget L m f u d body ∧
+  | .callIn f args _ _ _ => ∃ u d body, CallInTarget L m f u d body ∧
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true ∧
       body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
         args.map (fun a => some a.shape) ∧
@@ -2047,25 +2047,25 @@ inductive Step : State → Option Event → State → Prop
   `asmMemory`, `asmRespOK`), as `ContractOK` allows. The definition is in the ABI
   relation's domain (`DefCovered`): a call in to one that is not is the
   environment's violation (`EnvViolation`, `Event.callInUncovered`). The
-  event's layout witness `top` (the call's stack top, `Event.callIn`) is
-  the environment's choice, any here: the ABI relation fixes it to the
-  machine's (`Abi.AbiMatch`). -/
-  | callIn {stk m f args ops top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops top) →
+  event's layout witness `lo` and `top` (the stack's low end and the
+  call's stack top, `Event.callIn`) is the environment's choice, any
+  here: the ABI relation fixes it to the machine's (`Abi.AbiMatch`). -/
+  | callIn {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = false → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
-      Step (.wait stk m) (some (.callIn f args ops top))
-        (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops top)) m₃)
+      Step (.wait stk m) (some (.callIn f args ops lo top))
+        (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
   /-- A callback into a function with volatile parameters, which first
   writes them (`volEntry`, as `CallStep.internalVol`). -/
-  | callInVol {stk m f args ops top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops top) →
+  | callInVol {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = true → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
-      Step (.wait stk m) (some (.callIn f args ops top))
-        (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops top)) m₃)
+      Step (.wait stk m) (some (.callIn f args ops lo top))
+        (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction).
   The definition is covered (`DefCovered`), so no parameter is one that no
   rule binds: a structure or union (`AggsLaidOut`, `VolAggParams`) or an
@@ -2074,12 +2074,12 @@ inductive Step : State → Option Event → State → Prop
   before it, is in the trace before the undefined behaviour (PLAN.md,
   *The correctness theorems*: the target may deviate only after a trace
   prefix that a source execution reaching undefined behaviour has). -/
-  | callInUB {stk m f args ops top u d body m₁ m₂ vs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops top) →
+  | callInUB {stk m f args ops lo top u d body m₁ m₂ vs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops lo top) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →
-      Step (.wait stk m) (some (.callIn f args ops top)) .wrong
+      Step (.wait stk m) (some (.callIn f args ops lo top)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its
   operations, as the contract of the innermost pending external call or
   `asm` block (for a block, also its permissions, `asmRespOK`) or, with

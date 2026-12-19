@@ -562,8 +562,8 @@ theorem not_abiMatch_callOut_al :
   cases htys; revert h; decide
 
 /-- A call in at `fa` with its argument in `%rdi`. -/
-theorem abiMatch_callIn : AbiMatch X (.callIn 0x2000 [.mk 64 5] [] (inWitness (md 5 0 0 0x1000))) (.callIn 0x2000 (md 5 0 0 0x1000) 0x1008 []) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
+theorem abiMatch_callIn : AbiMatch X (.callIn 0x2000 [.mk 64 5] [] 0 (inWitness (md 5 0 0 0x1000))) (.callIn 0x2000 (md 5 0 0 0x1000) 0 0x1008 []) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha => cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
@@ -603,8 +603,8 @@ theorem entry9 : memBytes entryMem 0x1018 8 = some (valBytes (.mk 64 0x201F1E1D1
 /-- At such an entry the stack arguments start at `rsp + 8 = 0x1010`:
 two spilled `long`s, at `0x1010` and `0x1018`, below `top = 0x1020`. -/
 theorem abiMatch_callIn_aligned_stack :
-    AbiMatch X (.callIn 0x2000 eightB [] (inWitness entryMd)) (.callIn 0x2000 entryMd 0x1020 []) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
+    AbiMatch X (.callIn 0x2000 eightB [] 0 (inWitness entryMd)) (.callIn 0x2000 entryMd 0 0x1020 []) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
@@ -619,8 +619,8 @@ theorem abiMatch_callIn_aligned_stack :
 
 /-- ... and at such an entry. -/
 theorem abiMatch_callIn_aligned :
-    AbiMatch X (.callIn 0x2000 [.mk 64 5] [] (inWitness entryMd)) (.callIn 0x2000 entryMd 0x1010 []) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
+    AbiMatch X (.callIn 0x2000 [.mk 64 5] [] 0 (inWitness entryMd)) (.callIn 0x2000 entryMd 0 0x1010 []) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha => cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
@@ -633,13 +633,28 @@ theorem inWitness_top : inWitness (md 5 0 0 0x1000) = 0x1008 := by decide
 /-- A call in whose witness is the callee's `rsp` itself (the return
 slot's start), not the caller's `%rsp`, does not match. -/
 theorem not_abiMatch_callIn_witness :
-    ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] [] 0x1000) (.callIn 0x2000 (md 5 0 0 0x1000) 0x1008 []) := by
-  rintro ⟨-, -, -, h⟩; revert h; decide
+    ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] [] 0 0x1000) (.callIn 0x2000 (md 5 0 0 0x1000) 0 0x1008 []) := by
+  rintro ⟨-, -, -, -, h⟩; revert h; decide
 
-theorem not_abiMatch_callIn_addr : ¬ AbiMatch X (.callIn 0x2000 [] [] (inWitness (md 0 0 0 0x1000))) (.callIn 0x2004 (md 0 0 0 0x1000) 0x1008 []) := by
+/-- A call in whose witness gives another low end of the stack than the
+machine's bottom (`X64Event.callIn`'s `lo`, `Image.stackLo`) does not
+match, at the same stack top (#645, PR C). -/
+theorem not_abiMatch_callIn_lo :
+    ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] [] 0x100 (inWitness (md 5 0 0 0x1000)))
+      (.callIn 0x2000 (md 5 0 0 0x1000) 0 0x1008 []) := by
+  rintro ⟨-, -, -, h, -⟩; cases h
+
+/-- ... and with the machine's bottom it matches. -/
+theorem abiMatch_callIn_lo :
+    AbiMatch X (.callIn 0x2000 [.mk 64 5] [] 0x100 (inWitness (md 5 0 0 0x1000)))
+      (.callIn 0x2000 (md 5 0 0 0x1000) 0x100 0x1008 []) := by
+  refine ⟨rfl, rfl, ?_, rfl, rfl⟩
+  exact (abiMatch_callIn).2.2.1
+
+theorem not_abiMatch_callIn_addr : ¬ AbiMatch X (.callIn 0x2000 [] [] 0 (inWitness (md 0 0 0 0x1000))) (.callIn 0x2004 (md 0 0 0 0x1000) 0 0x1008 []) := by
   rintro ⟨h, -⟩; cases h
 
-theorem not_abiMatch_callIn_args : ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] [] (inWitness (md 0 0 0 0x1000))) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 []) := by
+theorem not_abiMatch_callIn_args : ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] [] 0 (inWitness (md 0 0 0 0x1000))) (.callIn 0x2000 (md 0 0 0 0x1000) 0 0x1008 []) := by
   rintro ⟨-, -, ⟨tys, htys, -, h⟩, -⟩
   cases htys
   rcases h 0 _ _ rfl rfl with ⟨h, -⟩ | ⟨-, -, h⟩
@@ -742,7 +757,7 @@ theorem not_abiMatch_retOut_void_value :
 
 /-- The environment's operations must be the same. -/
 theorem not_abiMatch_callIn_ops :
-    ¬ AbiMatch X (.callIn 0x2000 [] [.output 1 0x41] (inWitness (md 0 0 0 0x1000))) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x42]) := by
+    ¬ AbiMatch X (.callIn 0x2000 [] [.output 1 0x41] 0 (inWitness (md 0 0 0 0x1000))) (.callIn 0x2000 (md 0 0 0 0x1000) 0 0x1008 [.output 1 0x42]) := by
   rintro ⟨-, h, -⟩; simp at h
 
 theorem not_abiMatch_extRet_ops : ¬ AbiMatch X (.extRet none [.output 1 0x41]) (.extRet {} []) := by
@@ -762,16 +777,16 @@ theorem not_abiMatch_abort_ops : ¬ AbiMatch X (.abort [.output 1 0x41]) (.abort
 
 /-- ... and equal nonempty operations match. -/
 theorem abiMatch_callIn_ops :
-    AbiMatch X (.callIn 0x2000 [] [.output 1 0x41] (inWitness (md 0 0 0 0x1000))) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x41]) :=
-  ⟨rfl, rfl, ⟨_, rfl, by decide, fun i _ _ hv => by simp at hv⟩, rfl⟩
+    AbiMatch X (.callIn 0x2000 [] [.output 1 0x41] 0 (inWitness (md 0 0 0 0x1000))) (.callIn 0x2000 (md 0 0 0 0x1000) 0 0x1008 [.output 1 0x41]) :=
+  ⟨rfl, rfl, ⟨_, rfl, by decide, fun i _ _ hv => by simp at hv⟩, rfl, rfl⟩
 
 theorem abiMatch_extRet_ops : AbiMatch X (.extRet none [.output 1 0x41]) (.extRet {} [.output 1 0x41]) := ⟨rfl, trivial⟩
 
 /-- The operations are compared in order: a write then a read of a byte
 is not the read then the write. -/
 theorem not_abiMatch_callIn_ops_order :
-    ¬ AbiMatch X (.callIn 0x2000 [] [.write 0x5000 1, .read 0x5000 1] (inWitness (md 0 0 0 0x1000)))
-      (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.read 0x5000 1, .write 0x5000 1]) := by
+    ¬ AbiMatch X (.callIn 0x2000 [] [.write 0x5000 1, .read 0x5000 1] 0 (inWitness (md 0 0 0 0x1000)))
+      (.callIn 0x2000 (md 0 0 0 0x1000) 0 0x1008 [.read 0x5000 1, .write 0x5000 1]) := by
   rintro ⟨-, h, -⟩; simp at h
 
 theorem abiMatch_envStep_ops : AbiMatch X (.envStep [.write 0x5000 1]) (.envStep [.write 0x5000 1]) := rfl
@@ -796,15 +811,15 @@ theorem argsInAt_stack : ArgsInAt eight stkMd 0x1018 := by
     exact .inr ⟨rfl, ⟨by dsimp only [InWindow]; decide, Option.isSome_iff_exists.mpr ⟨_, stack8⟩⟩, stack8⟩
   | _ + 8, hv, _ => simp [eight] at hv
 
-theorem abiMatch_callIn_stack : AbiMatch X (.callIn 0x2000 eight [] (inWitness stkMd)) (.callIn 0x2000 stkMd 0x1018 []) :=
-  ⟨rfl, rfl, argsInAt_stack, rfl⟩
+theorem abiMatch_callIn_stack : AbiMatch X (.callIn 0x2000 eight [] 0 (inWitness stkMd)) (.callIn 0x2000 stkMd 0 0x1018 []) :=
+  ⟨rfl, rfl, argsInAt_stack, rfl, rfl⟩
 
 /-- A call in with bundled operations still has its arguments checked:
 a write and a readable seventh `long` (a synthetic event pair testing
 the relation alone: `stkMd`'s `rsp` is not an aligned entry) ... -/
 theorem abiMatch_callIn_ops_args :
-    AbiMatch X (.callIn 0x2000 (eight.take 7) [.write 0x5000 1] (inWitness stkMd)) (.callIn 0x2000 stkMd 0x1010 [.write 0x5000 1]) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
+    AbiMatch X (.callIn 0x2000 (eight.take 7) [.write 0x5000 1] 0 (inWitness stkMd)) (.callIn 0x2000 stkMd 0 0x1010 [.write 0x5000 1]) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
@@ -827,13 +842,13 @@ theorem not_argsInAt_stack_byte :
 
 /-- ... including with bundled operations. -/
 theorem not_abiMatch_callIn_ops_args :
-    ¬ AbiMatch X (.callIn 0x2000 (eight.take 6 ++ [.mk 64 0x100F0E0D0C0B0A08]) [.write 0x5000 1] (inWitness stkMd))
-      (.callIn 0x2000 stkMd 0x1010 [.write 0x5000 1]) := by
+    ¬ AbiMatch X (.callIn 0x2000 (eight.take 6 ++ [.mk 64 0x100F0E0D0C0B0A08]) [.write 0x5000 1] 0 (inWitness stkMd))
+      (.callIn 0x2000 stkMd 0 0x1010 [.write 0x5000 1]) := by
   rintro ⟨-, -, h, -⟩; exact not_argsInAt_stack_byte h
 
 /-- ... so the same mapped bytes do not match when the eighth reaches into
 the suspended caller's frame above `top`. -/
-theorem not_abiMatch_callIn_stack_top : ¬ AbiMatch X (.callIn 0x2000 eight [] (inWitness stkMd)) (.callIn 0x2000 stkMd 0x1014 []) := by
+theorem not_abiMatch_callIn_stack_top : ¬ AbiMatch X (.callIn 0x2000 eight [] 0 (inWitness stkMd)) (.callIn 0x2000 stkMd 0 0x1014 []) := by
   rintro ⟨-, -, ⟨tys, htys, -, h⟩, -⟩
   cases htys
   rcases h 7 _ _ rfl rfl with ⟨h, -⟩ | ⟨-, ⟨h, -⟩, -⟩
@@ -1208,7 +1223,7 @@ theorem not_argsInAt_unread_short_two :
 /-- A call in's argument must classify: an eight-byte aggregate does not,
 even with `%rdi` holding its bytes. -/
 theorem not_abiMatch_callIn_agg :
-    ¬ AbiMatch X (.callIn 0x2000 [.agg [5, 0, 0, 0, 0, 0, 0, 0]] [] (inWitness (md 5 0 0 0x1000))) (.callIn 0x2000 (md 5 0 0 0x1000) 0x1008 []) := by
+    ¬ AbiMatch X (.callIn 0x2000 [.agg [5, 0, 0, 0, 0, 0, 0, 0]] [] 0 (inWitness (md 5 0 0 0x1000))) (.callIn 0x2000 (md 5 0 0 0x1000) 0 0x1008 []) := by
   rintro ⟨-, -, ⟨tys, htys, -⟩, -⟩; cases htys
 
 /-- The arguments after an `unread` one are still checked: seven
@@ -1255,13 +1270,13 @@ theorem not_argsInAt_unread_sse : ¬ ArgsInAt (eight.take 6 ++ [.unread true 64]
   · exact h trivial
   · cases h
 
-theorem abiMatch_callIn_unread : AbiMatch X (.callIn 0x2000 sevenU [] (inWitness stkMd)) (.callIn 0x2000 stkMd 0x100C []) :=
-  ⟨rfl, rfl, argsInAt_unread_top, rfl⟩
+theorem abiMatch_callIn_unread : AbiMatch X (.callIn 0x2000 sevenU [] 0 (inWitness stkMd)) (.callIn 0x2000 stkMd 0 0x100C []) :=
+  ⟨rfl, rfl, argsInAt_unread_top, rfl, rfl⟩
 
 /-- ... and at an aligned entry, the return address mapped at `0x1008`
 and the free stack ending at `0x1010`, where the seventh slot starts. -/
-theorem abiMatch_callIn_unread_aligned : AbiMatch X (.callIn 0x2000 sevenU [] (inWitness entryMd)) (.callIn 0x2000 entryMd 0x1010 []) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
+theorem abiMatch_callIn_unread_aligned : AbiMatch X (.callIn 0x2000 sevenU [] 0 (inWitness entryMd)) (.callIn 0x2000 entryMd 0 0x1010 []) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
@@ -1276,35 +1291,35 @@ theorem abiMatch_callIn_unread_aligned : AbiMatch X (.callIn 0x2000 sevenU [] (i
 /-- A call in to an uncovered definition matches the machine's call in at
 its address with the same operations, whatever its registers hold. -/
 theorem abiMatch_callInUncovered :
-    AbiMatch X (.callInUncovered 0x2000 [.output 1 0x41]) (.callIn 0x2000 (md 1 2 3 0x1003) 0 [.output 1 0x41]) :=
+    AbiMatch X (.callInUncovered 0x2000 [.output 1 0x41]) (.callIn 0x2000 (md 1 2 3 0x1003) 0 0 [.output 1 0x41]) :=
   ⟨rfl, rfl⟩
 
 /-- ... whatever the machine snapshot and stack bound. -/
-theorem abiMatch_callInUncovered_any (fa top : Nat) (d : MachineData) (ops : List C.EnvOp) :
-    AbiMatch X (.callInUncovered fa ops) (.callIn fa d top ops) := ⟨rfl, rfl⟩
+theorem abiMatch_callInUncovered_any (fa lo top : Nat) (d : MachineData) (ops : List C.EnvOp) :
+    AbiMatch X (.callInUncovered fa ops) (.callIn fa d lo top ops) := ⟨rfl, rfl⟩
 
 /-- Against a machine call in, the uncovered case is exactly the address
 and the ordered operations. -/
-theorem abiMatch_callInUncovered_iff (fa pc top : Nat) (d : MachineData) (ops ops' : List C.EnvOp) :
-    AbiMatch X (.callInUncovered fa ops) (.callIn pc d top ops') ↔ fa = pc ∧ ops = ops' := Iff.rfl
+theorem abiMatch_callInUncovered_iff (fa pc lo top : Nat) (d : MachineData) (ops ops' : List C.EnvOp) :
+    AbiMatch X (.callInUncovered fa ops) (.callIn pc d lo top ops') ↔ fa = pc ∧ ops = ops' := Iff.rfl
 
 /-- ... including at an aligned entry. -/
 theorem abiMatch_callInUncovered_aligned :
-    AbiMatch X (.callInUncovered 0x2000 [.output 1 0x41]) (.callIn 0x2000 entryMd 0x1010 [.output 1 0x41]) :=
+    AbiMatch X (.callInUncovered 0x2000 [.output 1 0x41]) (.callIn 0x2000 entryMd 0 0x1010 [.output 1 0x41]) :=
   ⟨rfl, rfl⟩
 
 theorem not_abiMatch_callInUncovered_addr :
-    ¬ AbiMatch X (.callInUncovered 0x2000 []) (.callIn 0x2004 (md 0 0 0 0x1000) 0x1008 []) := by
+    ¬ AbiMatch X (.callInUncovered 0x2000 []) (.callIn 0x2004 (md 0 0 0 0x1000) 0 0x1008 []) := by
   rintro ⟨h, -⟩; cases h
 
 theorem not_abiMatch_callInUncovered_ops :
-    ¬ AbiMatch X (.callInUncovered 0x2000 [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x42]) := by
+    ¬ AbiMatch X (.callInUncovered 0x2000 [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0 0x1008 [.output 1 0x42]) := by
   rintro ⟨-, h⟩; simp at h
 
 /-- ... compared in order. -/
 theorem not_abiMatch_callInUncovered_ops_order :
     ¬ AbiMatch X (.callInUncovered 0x2000 [.write 0x5000 1, .read 0x5000 1])
-      (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.read 0x5000 1, .write 0x5000 1]) := by
+      (.callIn 0x2000 (md 0 0 0 0x1000) 0 0x1008 [.read 0x5000 1, .write 0x5000 1]) := by
   rintro ⟨-, h⟩; simp at h
 
 /-- ... and no other machine event: neither a return ... -/

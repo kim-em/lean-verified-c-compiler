@@ -195,10 +195,10 @@ theorem fwd_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat.
         obtain ⟨ρ', h3'⟩ := resultIn_fwd (c' := _) h3
         exact ⟨_, _, Step.extRet (by rw [hs.eret]; exact h1) h2' (by rw [hs.eret]; exact h3')⟩
   | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
-    exact ⟨_, _, Step.callIn (wit := 0) (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
+    exact ⟨_, _, Step.callIn (lo := 0) (wit := 0) (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
       (by rw [EnvSP_rel FL hstk]; exact h5) h6 (entry_fwd h7) h8⟩
   | callInFault h1 h2 h3 h4 h5 h6 =>
-    exact ⟨_, _, Step.callInFault (wit := 0) (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
+    exact ⟨_, _, Step.callInFault (lo := 0) (wit := 0) (by rw [envResp_rel FL P hstk]; exact h1) (findByAddr_fwd P FL h2) h3 h4
       (by rw [EnvSP_rel FL hstk]; exact h5) h6⟩
   | @exit _ _ _ _ st _ _ h1 => exact ⟨_, _, Step.exit (s := st) (by rw [envResp_rel FL P hstk]; exact h1)⟩
   | abort h1 => exact ⟨_, _, Step.abort (by rw [envResp_rel FL P hstk]; exact h1)⟩

@@ -96,13 +96,17 @@ inductive Event where
   /-- The environment calls the units' function at address `fa` (the
   ABI calls an address: a function exported or whose address escaped,
   `CallInTarget`; two units' static functions of one name are different
-  addresses), after `ops`, with the layout witness `top`: the call's
-  stack top, the caller's `%rsp` before the call (on x86-64, the
-  callee's `rsp + 8` at its entry: `Abi.inWitness`). The environment
-  chooses it: the source's call-in steps admit any `top` (`Step.callIn`),
-  and the ABI relation fixes it to the machine's (`Abi.AbiMatch`).
-  Contracts never see it (`Event.erase`). -/
-  | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (top : Nat)
+  addresses), after `ops`, with the layout witness `lo` and `top`: the
+  low end of the stack the call runs on (on x86-64, the modelled stack's
+  `stackLo`), and the call's stack top, the caller's `%rsp` before the
+  call (the callee's `rsp + 8` at its entry: `Abi.inWitness`). The
+  environment chooses them: the source's call-in steps admit any `lo`
+  and `top` (`Step.callIn`), and the ABI relation fixes them to the
+  machine's (`Abi.AbiMatch`). The stack between them is where the call's
+  frames will lie; caller-owned stack buffers are announced outside it
+  (docs/design/CODE-MODELS.md, section 10, *The caller's objects on the
+  same stack*). Contracts never see the witness (`Event.erase`). -/
+  | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
   /-- A function the environment called returns, with the memory `mem`
   at the return (`Mem.SnapOK`: every byte of a live object shared with
   the environment is mapped in `mem`, and is the object's byte where
@@ -205,7 +209,7 @@ inductive Event where
   | forbidden
 
 /-- **An event as the contracts see it**: its layout witness erased
-(`extCall`'s `sp` and `callIn`'s `top` set to `0`), every other event
+(`extCall`'s `sp` and `callIn`'s `lo` and `top` set to `0`), every other event
 kept. The witness is the stack layout of the calls between the units
 and the environment (docs/design/CODE-MODELS.md, section 10, *The
 caller's objects on the same stack*): the C semantics does not know it,
@@ -218,7 +222,7 @@ compares the witness against the machine's call outs and calls in
 (`Abi.AbiMatch`; a `mainExit` leaves it free). -/
 @[simp] def Event.erase : Event → Event
   | .extCall f args _ => .extCall f args 0
-  | .callIn fa args ops _ => .callIn fa args ops 0
+  | .callIn fa args ops _ _ => .callIn fa args ops 0 0
   | .extRet v ops => .extRet v ops
   | .retOut v mem => .retOut v mem
   | .exit status ops => .exit status ops

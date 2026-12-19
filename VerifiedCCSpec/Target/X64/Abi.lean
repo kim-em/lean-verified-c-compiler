@@ -262,7 +262,8 @@ def outWitness (d : MachineData) (top : Nat) : Nat := min (d.regs.rsp.toNat + 8 
 
 /-- **A call in's layout witness** (`C.Event.callIn`), with `d` the
 machine data at the callee's first instruction: the call's stack top,
-the caller's `%rsp` before the call, `rsp + 8` past the return slot. -/
+the caller's `%rsp` before the call, `rsp + 8` past the return slot. Its
+other part, the low end of the stack, is the machine event's `lo`. -/
 def inWitness (d : MachineData) : Nat := d.regs.rsp.toNat + 8
 
 /-- **The C event `c` is the machine event `t`.** A call out reaches the
@@ -274,7 +275,7 @@ psABI's registers, and a return to the environment carries the data
 memory at the return, byte by byte (#36's snapshot part). The layout
 witnesses are the machine's (docs/design/CODE-MODELS.md, section 10): a
 call out's is the end of its argument window (`outWitness`), a call
-in's its stack top (`inWitness`). The closed machine's return from
+in's the bottom of the stack and its stack top (`inWitness`). The closed machine's return from
 `main` (`mainExit`) carries no stack pointer, and leaves the witness of
 its `exit` call free. The
 environment's operations and an exit status are
@@ -296,8 +297,9 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs sp, .callOut pc d top =>
     X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0 ∧
       sp = outWitness d top
-  | .callIn fa vs ops w, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ w = inWitness d
-  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
+  | .callIn fa vs ops lo w, .callIn pc d lo' top ops' =>
+    fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ lo = lo' ∧ w = inWitness d
+  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops, .extRet d ops' => ops = ops' ∧ RetAt v d
   | .retOut v mem, .retOut d => RetAt v d ∧ mem = X64.byte d.dmem
   | .envStep ops, .envStep ops' => ops = ops'

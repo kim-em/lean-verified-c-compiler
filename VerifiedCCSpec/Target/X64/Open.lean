@@ -50,8 +50,9 @@ the volatile accesses (`Abi.AccsMatch`).
   address of our code, after its operations, pushing a return address
   `ra` of its choice that `ForeignRet` admits, with the stack pointer
   aligned within the free stack and the direction flag clear. The event
-  carries the address, the machine data and the end of the free stack
-  (`bound`). Which addresses are functions the environment may call, and
+  carries the address, the machine data, the bottom of the stack
+  (`stackLo`, which `Abi.AbiMatch` gives the C event's layout witness)
+  and the end of the free stack (`bound`). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`); a call in elsewhere is the environment's violation
   there (`C.EnvViolation`) when the operations it bundles are permitted
@@ -587,7 +588,7 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
       d'.regs.rsp.toNat + 8 ≤ bound I ctl →
       ForeignRet I ra → load64 m' d'.regs.rsp.toNat = some ra →
       d'.dmem = m' → d'.df = false →
-      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat d' (bound I ctl) ops))
+      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat d' I.base.stackLo (bound I ctl) ops))
         (.run ⟨d', pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } ra :: ctl) h')
   /-- Our code returns to the environment: control reaches the return
   address of the innermost call in, with the callee-saved registers and
@@ -985,11 +986,11 @@ return of `main` is exit processing with the status in `%eax`
 (5.1.2.2.3; `X64Event.mainExit`), after which the environment has
 control with that call pending (`exitCtl`). -/
 inductive CStep (I : Image) : CState → Option X64Event → CState → Prop
-  | boot {s₀ s sv ra h d top} : I.base.addr "main" = some s.pc →
-      Step I (init s₀) (some (.callIn s.pc.toBitVec.toNat d top [])) (.run s [.env sv ra] h) →
+  | boot {s₀ s sv ra h d lo top} : I.base.addr "main" = some s.pc →
+      Step I (init s₀) (some (.callIn s.pc.toBitVec.toNat d lo top [])) (.run s [.env sv ra] h) →
       CStep I (.start s₀) none (.run (.run s [.env sv ra] h))
   | step {t l t'} : Step I t l t' →
-      (∀ f d top ops s h, l = some (.callIn f d top ops) → t ≠ .wait s [] h) →
+      (∀ f d lo top ops s h, l = some (.callIn f d lo top ops) → t ≠ .wait s [] h) →
       (∀ d ops s sv ra dest ctl h, l = some (.extRet d ops) → NoReturn I dest →
         t ≠ .wait s (.ext sv ra dest :: ctl) h) →
       (∀ d s h, l = some (.retOut d) → t' ≠ .wait s [] h) →

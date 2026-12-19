@@ -668,10 +668,10 @@ will zero-extend them), to the continuation (`ContAt`). -/
     ∃ b s', LblBy E.EM (some (.extRet d ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s'
   /-- The environment calls in: the source's `callIn` (or its contract
   violation `envBad`), to the function's label (`EntryAt`). -/
-  callIn : ∀ s ctl h stk m sp hp f d top ops t',
+  callIn : ∀ s ctl h stk m sp hp f d lo top ops t',
     OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
-    E.tgt.step (.wait s ctl h) (some (.callIn f d top ops)) t' →
-    ∃ b s', LblBy E.EM (some (.callIn f d top ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s'
+    E.tgt.step (.wait s ctl h) (some (.callIn f d lo top ops)) t' →
+    ∃ b s', LblBy E.EM (some (.callIn f d lo top ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s'
   /-- The environment makes operations during a pending external call
   (`envStep`): the source's `envStep` (or `envBad`), the call still
   pending. -/
@@ -730,7 +730,7 @@ theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp hp} (hi : OInv 
     have hst' := hst
     cases hst with
     | extRet => exact .inl (hs.extRet _ _ _ _ _ _ _ _ _ _ _ _ _ hm hst')
-    | callIn => exact .inl (hs.callIn _ _ _ _ _ _ _ _ _ _ _ _ hi hm hst')
+    | callIn => exact .inl (hs.callIn _ _ _ _ _ _ _ _ _ _ _ _ _ hi hm hst')
     | exit => exact .inl (hs.envEnd _ _ _ _ _ _ _ _ hm hst')
     | abort => exact .inl (hs.envEnd _ _ _ _ _ _ _ _ hm hst')
     | envStep => exact .inl (hs.envStep _ _ _ _ _ _ _ _ _ _ _ _ hm hst')
