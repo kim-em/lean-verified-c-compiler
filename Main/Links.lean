@@ -1520,8 +1520,9 @@ theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} :
 /-- **The compiled objects link**: units compiled under tags satisfying `Opts.TagOk`, distinct, that link as C units (`C.Linked.WF`), compile
 to objects that link with any foreign components fit for the
 units (`ForeignFor`), at any placement satisfying `Placed` (one base per object and per section, every two pieces
-apart and in section order by address, `.text` and `.rodata`, then
-`.data`, then `.bss`, ending at most at `2 ^ 47`). As all of totality, proved only
+`Apart`: disjoint and in section order by address, `.text` and
+`.rodata`, then `.data`, then `.bss`, at equal bases in link order,
+ending at most at `2 ^ 47`). As all of totality, proved only
 for a schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
 section 2.4). -/
 theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
@@ -1594,8 +1595,9 @@ theorem defs_only_of_compile {units : List (Opts × Ast.Program)} {objs : List O
 with distinct tags satisfying `Opts.TagOk`, that link as C units, compile to objects
 that link with any foreign components fit for them (`ForeignFor`), at
 any placement satisfying `Placed` (one base per object and per section, every two pieces
-apart and in section order by address, `.text` and `.rodata`, then
-`.data`, then `.bss`, ending at most at `2 ^ 47`).
+`Apart`: disjoint and in section order by address, `.text` and
+`.rodata`, then `.data`, then `.bss`, at equal bases in link order,
+ending at most at `2 ^ 47`).
 Proved only for a schedule where `middleAt_eq` holds (issue #770,
 docs/design/OPT.md, section 2.4). -/
 theorem total_of_compiles {Accepted : Ast.Program → Prop}

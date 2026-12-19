@@ -29,10 +29,13 @@ and the parameters:
 * an `exit` frees the scopes it leaves and reaches its target's set
   (`EnvDisc`).
 
-The annotation is built as the blocks are: each step extends it at the
-labels it makes, which no earlier code refers to (`Agree`, with the
-builder's invariant `Linearise.Inv`, whose targets are below the
-counter).
+The annotation has two parts. The source labels are annotated in
+advance, from the function body (`labSets`), so a forward `goto` finds
+its target's set before the target's block is built. The fresh labels
+are annotated as the blocks are built: each step extends the annotation
+at the labels it makes, which no earlier code refers to (`Agree`
+protects the entries below the counter, with the builder's invariant
+`Linearise.Inv`, whose targets are below the counter).
 -/
 
 namespace VerifiedCC.Proof.Opt

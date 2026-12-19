@@ -817,10 +817,13 @@ The second conjunct, *the objects link*, is described below with its
 premises (`ForeignFor`: what each check of `Link.link` asks of foreign
 code; `Placed`: the layout).
 
-The artifact is `Obj`, which carries `obj.asm.check.isEmpty = true`: the
-asm library's checker accepts the in-memory program. That the printed
-text assembles, to that program, is trusted (the printer and the host
-assembler, docs/TRUST.md).
+The artifact is an `X64.Object` (`compileObj`; `compileUnit` returns
+the `X64.Obj` wrapper with the compiler's own fields), whose `checked`
+field is `asm.check.isEmpty = true`: the asm library's checker accepts
+the in-memory program. The host assembler may still reject it (an
+out-of-range displacement, docs/TRUST.md): that is outside Theorem 1.
+When assembly succeeds, that the printer and the assembler encode the
+program faithfully is trusted (docs/TRUST.md).
 The other toolchain failures are at their own boundaries (PLAN.md):
 driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
 which the second conjunct excludes under `ForeignFor.defines`),
@@ -1277,7 +1280,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   memory of the source of the shape `StartShape`), `StartBlocksPiece`
   (it is a `Bridge.StartMem`; proved, `Main/StartBlocks.lean`
   `startBlocksPiece`, with the blocks' sizes in `Main/StartSize.lean`
-  `startSize`) and `DataImagePiece` (under `StartupOK`,
+  `startSize`) and `DataImagePiece` (under `C.InitAddrsOK`, which
+  the pinned `StartupOK` gives when the bridge relation is assembled,
   the loaded flat memory is its `Bridge.DataImage`). Its premises are
   `LinkedFrom`'s placement facts too (one base per section, each
   aligned), which `layout_wf` and `Emit.data` need. `StartMemPiece` is

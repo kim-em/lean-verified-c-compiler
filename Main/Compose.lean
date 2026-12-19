@@ -72,8 +72,8 @@ gives one, and `bridgeInit_of_pieces` reads `ImageMem` from its
 `StartShape`) with the image's placement of its blocks recorded (`pin`), if `m₀`'s static
 initialisers are defined (`C.StartupOK` of `m₀`), and undefined behaviour
 from startup otherwise, which permits every behaviour
-(`refinesBy_of_ub`). `Bridge.init` relates `m₀` to the loaded image
-(`bridgeInit_of_pieces`).
+(`refinesBy_of_ub`). Under `C.StartupOK` of `m₀`, `Bridge.init` relates
+`m₀` to the loaded image (`bridgeInit_of_pieces`).
 
 The compiler's checks between passes (`Compile.checkLowered`,
 `Compile.checkLinearised`) give the premises the lanes' lemmas take:
@@ -209,8 +209,6 @@ theorem pipeline_of_compile :
           rcases List.mem_cons.mp hV with rfl | hV
           · exact ⟨hsh, hpx⟩
           · exact h₆ V hV
-
-/-! ## The checks after linearisation -/
 
 /-! ## The compiler the statements are about -/
 

@@ -46,8 +46,9 @@ open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 within the first slice's bounds and names compiles, under options satisfying `Opts.TagOk`, and the objects of
 such units, of distinct tags, that link as C units, link with any
 foreign components fit for them (`ForeignFor`) at any placement satisfying `Placed` (one base per object and per section, every two pieces
-apart and in section order by address, `.text` and `.rodata`, then
-`.data`, then `.bss`, ending at most at `2 ^ 47`). Proved only for a
+`Apart`: disjoint and in section order by address, `.text` and
+`.rodata`, then `.data`, then `.bss`, at equal bases in link order,
+ending at most at `2 ^ 47`). Proved only for a
 schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
 section 2.4). -/
 theorem total_intake : TotalIntakeStatement compileObj :=

@@ -16,15 +16,18 @@ between `m₀` and the image's flat memory (`Bridge.InitRel`). `Bridge.init` (`B
 relation from a well-formed layout (`layout_wf`), the stack mapped (the
 loader's, `stack_of_loaded`), and two facts of `m₀`: its blocks are of
 the units' shape (`Bridge.StartMem`, from `m`'s by `startMem_pin`) and
-the loaded bytes are its bytes (`Bridge.DataImage`, which reads only the
-blocks, as `m`'s). Pieces 1 to 3 are of the unpinned `m`.
+the loaded bytes are related to its bytes under the layout
+(`Bridge.DataImage`, through `ByteRel`: a pointer's fragments to the
+address's bytes; pinning leaves the block table, so this relation, as
+`m`'s). Pieces 1 to 3 are of the unpinned `m`.
 
 The proof is split in three pieces, each stated here as a `Prop`, and
 the assembly (`bridgeInit_of_pieces`, `Chain.ofPieces`) is proved from
 them:
 
 1. `StartMemPiece`: some startup memory `m` of the source, of the shape
-   `StartShape` (one block per symbol, none of the environment's own
+   `StartShape` (one block per entry of `C.Linked.statics`, the symbols
+and then the units' string literals, none of the environment's own
    static storage; a revealed address is the layout's; an object of the
    environment holds the loaded bytes as integers).
 2. `StartBlocksPiece`: such an `m` is a `Bridge.StartMem` of the

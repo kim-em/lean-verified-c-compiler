@@ -66,8 +66,9 @@ compiles, under options satisfying `Opts.TagOk`; the objects of
 such units, with distinct tags satisfying `Opts.TagOk`, that link as C units, link
 with any foreign components fit for them (`ForeignFor`) at any placement
 satisfying `Placed` (one base per object and per section, every two pieces
-apart and in section order by address, `.text` and `.rodata`, then
-`.data`, then `.bss`, ending at most at `2 ^ 47`). Its current proof reads the units `middle` gives (`middleAt_totality`),
+`Apart`: disjoint and in section order by address, `.text` and
+`.rodata`, then `.data`, then `.bss`, at equal bases in link order,
+ending at most at `2 ^ 47`). Its current proof reads the units `middle` gives (`middleAt_totality`),
 so uses `middleAt_eq`, which today's empty schedule discharges: it is
 proved only for a schedule where `middleAt_eq` holds;
 issue #770 and docs/design/OPT.md, section 2.4, make it generic in the
@@ -81,8 +82,9 @@ Linux, in the first slice and within its implementation limits
 such units, with distinct tags satisfying `Opts.TagOk`,
 that link as C units, link with any foreign components fit for them
 (`ForeignFor`) at any placement satisfying `Placed` (one base per object and per section, every two pieces
-apart and in section order by address, `.text` and `.rodata`, then
-`.data`, then `.bss`, ending at most at `2 ^ 47`). `WellTyped` and
+`Apart`: disjoint and in section order by address, `.text` and
+`.rodata`, then `.data`, then `.bss`, at equal bases in link order,
+ending at most at `2 ^ 47`). `WellTyped` and
 `InSlice` give the intake's `Typed` and `Scoped`
 (`Proof.WellTyped.typed_of`, `scoped_of_wt`, issue #28). As
 `compile_total`, proved only for a schedule where `middleAt_eq` holds

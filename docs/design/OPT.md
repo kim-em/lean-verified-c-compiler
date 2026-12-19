@@ -219,14 +219,18 @@ violation, holds when no model-only failure is reachable.
   that it is unreachable, as PLAN.md asks, and that pass's PR adds the
   result to this contract.
 * **F7. Passes keep the units' headers, with one named exception.** (The
-  headers carry the facts stated of them: names, symbols, sizes, the
-  startup blocks' C side. The interface, layout and data image are of the
-  post-pass bodies as emitted and loaded, section 2.1, *As implemented*.) The
+  headers carry the facts stated of them: names, symbols, the C-side
+  sizes of `Bridge.symsOf`, the startup blocks' C side. The source
+  interface `Open.Iface` comes from the linked C units and their tags;
+  its compatibility with the prepared post-pass units (`IfaceMx`), the
+  layout and the data image are of the post-pass bodies as emitted and
+  loaded, section 2.1, *As implemented*: a pass can change an emitted
+  function's byte extent, not its C-side size.) The
   headers are the target, the ordered symbol list, the string records
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
   declarations, and for each function its name, signature, slots and
-  parameters, in order. `FuncSymsUnique`, the symbols and their sizes
-  and the startup blocks' C side are stated through these headers
+  parameters, in order. `FuncSymsUnique`, the symbols and their C-side
+  sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
   (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
   equality carries them to the units after the passes. `Cfg.funcIn` is
   not a header fact: lookup after the passes finds the function by the
@@ -429,9 +433,11 @@ headers the passes keep (F7) carry the rest: `middleAt o lc` is
 `middle lc` with each function replaced by `postFunc o lc f` of the same
 name, signature, slots and parameters (`middleAt_unit`,
 `postFunc_name`, …; `heads_middles`). From the headers alone follow
-`FuncSymsUnique`, the symbols and their sizes, and the C side of the
-startup memory's blocks. The rest is read from the units after the
-passes as compiled: the interface (`ifaceMx`: its call-declaration
+`FuncSymsUnique`, the symbols and their C-side sizes (`Bridge.symsOf`),
+and the C side of the startup memory's blocks. The rest is read from
+the units after the passes as compiled: the interface's compatibility
+(`IfaceMx`, `ifaceMx`, for the source interface `Open.Iface` of the C
+units and their tags; its call-declaration
 check, for one, is of the post-pass bodies, from their successful
 emission), the layout and the data image (from the emitted, placed and
 loaded objects of the post-pass units, whose frames and placement a body
