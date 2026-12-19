@@ -12100,7 +12100,11 @@ undefined). Model choices are marked *(choice)*.
   another name of the symbol, where GCC keeps it on the name's own
   declarations; the intake refuses a `_Noreturn` function whose symbol is
   not its C name or is shared with another name of its unit
-  (`Slice.checkNoreturn`). The intake admits the rest, except on `main`
+  (`Slice.checkNoreturn`). A `_Noreturn` declaration in one unit and a
+  call through another name of the same symbol in another (`int r(void)
+  __asm__("run")`) is not less defined either: it is the same function,
+  6.7.4p8 forbids that function's return whichever name calls it, and GCC
+  makes a return from a `noreturn` function undefined too. The intake admits the rest, except on `main`
   (6.7.4p4; docs/design/SLICES.md, *`_Noreturn` functions*). The driver
   does not accept `[[noreturn]]` (it refuses `-std=c23` and the attribute
   syntax in GNU17); the AST's flag covers it for other inputs. The
