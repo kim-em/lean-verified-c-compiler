@@ -874,8 +874,8 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
       (d.variadic = false → d.sig.params.map Mx.styKey = args.map Mx.argKey) ∧
       d.sig.ret.map Mx.styKey = ret.map Mx.retKey
   /-- Every function a unit declares without defining it has external
-  linkage (intake rejects a `static` function the unit does not define,
-  C17 6.9p3). -/
+  linkage (intake rejects a used `static` function the unit does not
+  define, C17 6.9p3; an unused one is not lowered). -/
   declExt : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls → d.name.internal = false
   /-- An external object a unit declares and no unit defines is an object
   of `F` with the declaration's size and alignment (`Open.objsOf`). -/
