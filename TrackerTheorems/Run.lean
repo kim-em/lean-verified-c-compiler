@@ -57,6 +57,36 @@ theorem Reach.weaken {s : σ} (h : Reach S I W Q s) (hI : ∀ s, I s → I' s) (
   | wait hw hi hu _ ih => exact .wait (hW _ hw) (hI _ hi) hu ih
   | step hi hu hf he ht hfl hex _ ih => exact .step (hI _ hi) hu hf he ht hfl hex ih
 
+/-- **A derivation goes on along every finite execution** that leaves
+no state of `Q` (`hQ`: a state of `Q` has no step): its last state is a
+state of the derivation, or it ends with a step to an `envBad` state
+from a waiting one, the environment having broken its contract. -/
+theorem Reach.star (hbad : ∀ s₁ l s₂, S.envBad s₁ → ¬ S.step s₁ l s₂) (hQ : ∀ q l s', Q q → ¬ S.step q l s')
+    {s : σ} (h : Reach S I W Q s) {tr : List ε} {s' : σ} (hst : Star S s tr s') :
+    Reach S I W Q s' ∨
+      ∃ tr₁ s₁ l, tr = tr₁ ++ l.toList ∧ Star S s tr₁ s₁ ∧ W s₁ ∧ I s₁ ∧ S.step s₁ l s' ∧ S.envBad s' := by
+  induction hst with
+  | refl => exact .inl h
+  | @step s₀ s₁ s₂ l tr' hs hst' ih =>
+    have one : Reach S I W Q s₁ ∨ (W s₀ ∧ I s₀ ∧ S.envBad s₁) := by
+      cases h with
+      | done hq => exact absurd hs (hQ _ _ _ hq)
+      | wait hw hi _ hk =>
+        by_cases hid : s₁ = s₀ ∧ l = none
+        · obtain ⟨rfl, rfl⟩ := hid
+          exact .inl (.wait hw hi ‹_› hk)
+        · by_cases he : S.envBad s₁
+          · exact .inr ⟨hw, hi, he⟩
+          · exact .inl (hk _ _ hs hid he)
+      | step hi _ _ _ _ _ _ hk => exact .inl (hk _ _ hs)
+    rcases one with h₁ | ⟨hw, hi, he⟩
+    · rcases ih h₁ with h₂ | ⟨tr₁, s₃, l', e, h₃, hw₃, hi₃, hs₃, he₃⟩
+      · exact .inl h₂
+      · exact .inr ⟨l.toList ++ tr₁, s₃, l', by simp [e], .step hs h₃, hw₃, hi₃, hs₃, he₃⟩
+    · cases hst' with
+      | refl => exact .inr ⟨[], s₀, l, by simp, .refl _, hw, hi, hs, he⟩
+      | step hs' _ => exact absurd hs' (hbad _ _ _ he)
+
 /-- A state of a derivation, not yet in `Q`: it satisfies the invariant,
 is no undefined behaviour, and is waiting, or is none of the ends and
 has a step. -/
