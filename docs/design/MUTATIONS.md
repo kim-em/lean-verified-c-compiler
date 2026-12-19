@@ -1925,8 +1925,10 @@ code the checker accepts, and `NamesOk` bounds no frame and no immediate.
 
 `Main.TotalIntakeStatement` asks that every unit of the intake that is
 within the first slice's symbol names (`Frontend.Names`) and bounds
-(`Frontend.Bounds`) compiles. `Names` rejects a used symbol, other than
-the unit's string literals' `.str.N` (`Slice.stringsOk`), that is not
+(`Frontend.Bounds`) compiles. `Names` rejects a symbol of the unit (an
+object or function it defines, or declares and uses, or a symbol an
+initialiser takes the address of other than the unit's string literals'
+`.str.N`, which `Slice.stringsOk` checks) that is not
 an ASCII identifier (or a block-scope static's `name.N`, `name` an
 ASCII identifier `Names.nameOk` takes, not `str`), `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
 reserves both; an `__asm__` label is outside C17), and two entities of

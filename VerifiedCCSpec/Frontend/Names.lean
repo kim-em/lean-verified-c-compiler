@@ -163,10 +163,11 @@ end VerifiedCC.Frontend.Names
 namespace VerifiedCC.Frontend
 
 /-- **`Names`**, the first slice's symbol names as a source predicate:
-every symbol of the unit, but its string literals' (`Names.isLit`), is an
-ASCII identifier that is not reserved, or a block-scope static object's
-`name.N` (`Names.blockStatic`), and the unit's objects and functions have
-distinct symbols. -/
+every symbol of the unit (its objects and functions, and the symbols its
+initialisers take the address of other than its string literals',
+`Names.isLit`) is an ASCII identifier that is not reserved, or a
+block-scope static object's `name.N` (`Names.blockStatic`), and the
+unit's objects and functions have distinct symbols. -/
 def Names (p : LeanCFrontend.Ast.Program) : Prop := (Names.check p).isEmpty = true
 
 instance (p : LeanCFrontend.Ast.Program) : Decidable (Names p) := inferInstanceAs (Decidable (_ = true))
