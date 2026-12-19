@@ -19,8 +19,9 @@ import VerifiedCC.Proof.CStep.Alloc
   any environment `E`. `BodyOK` takes every admitted entry
   (`CallAdmits`) that enters the body, with any number of parameters of
   any type: a caller stack, a well-formed waiting memory (`MInv`),
-  an outcome of the environment's operations that is `MInv` and
-  `Mem.EnvClosed` and at which the contract permits the call
+  every outcome of the environment's operations `Mem.EnvClosed` and with
+  the body its only target (`TargetIn`), and an outcome that is `MInv`
+  and at which the contract permits the call
   (`ContractOK`) and the body is the call's target (`CallInTarget`),
   `spec.pre`, the decoding `OfAbiList` and the binding `BindParams`. It
   asks for an `Exec` of the body from the bound frame to `RetOK`: a
@@ -564,6 +565,22 @@ theorem PostOf.of_forall {spec : CallSpec} {ent : CallEntry} {log : List Event} 
   obtain ⟨sn', he⟩ := invView_ret mf.recordRet.retMasks log ev (some r) sn
   rw [he]; exact h sn'
 
+/-- The body is the only target of a call in at `fa` in every outcome
+of the operations: `SymAddr` for the symbol whose one definition it is. -/
+def TargetIn (L : Linked) (E : EnvSpec) (m : Mem) (ops : List EnvOp) (fa : Nat) (u : Nat) (d : FunctionDecl)
+    (body : FunctionBody) : Prop :=
+  ∀ m₁, m.EnvOps E.imageArea ops m₁ →
+    CallInTarget L m₁ fa u d body ∧ ∀ u' d' body', CallInTarget L m₁ fa u' d' body' → u' = u ∧ d' = d ∧ body' = body
+
+theorem targetIn_of_symAddr {m : Mem} {ops : List EnvOp} {sym : Sym} {fa u : Nat} {d : FunctionDecl}
+    {body : FunctionBody} (hdefs : L.funDefs sym = [(u, d, body)]) (h : SymAddr L E m ops sym fa) :
+    TargetIn L E m ops fa u d body := by
+  obtain ⟨u₀, d₀, body₀, hdefs₀, htgt⟩ := h
+  rw [hdefs] at hdefs₀
+  simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hdefs₀
+  obtain ⟨rfl, rfl, rfl⟩ := hdefs₀
+  exact htgt
+
 /-- What the bridge asks of the body (`cImplements_of_exec`): from every
 admitted entry, every execution of the body after binding the
 parameters reaches a `RetOK` return. -/
@@ -572,6 +589,7 @@ def BodyOK (L : Linked) (E : EnvSpec) (spec : CallSpec) (u : Nat) (d : FunctionD
   ∀ (stk : List Frame) (m : Mem) (log : List Event) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
     (m₁ m₂ : Mem) (vs : List Val) (a' : Act) (m₃ : Mem) (bs : List BlockId), CallerStack stk → MInv m → MInv m₁ →
     m₁.EnvClosed →
+    (∀ m₁', m.EnvOps E.imageArea ops m₁' → m₁'.EnvClosed) → TargetIn L E m ops fa u d body →
     m.EnvOps E.imageArea ops m₁ → ContractOK L E log m₁ stk (.callIn fa args ops lo top) → CallInTarget L m₁ fa u d body →
     spec.pre (entryOf m log args ops) → CallAdmits L E m fa args ops →
     OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
@@ -604,7 +622,8 @@ theorem call_cases {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl} {b
   · subst he; obtain ⟨rfl, rfl⟩ := dead_star hrest (.inr (.inr (.inr rfl))); exact .inl ⟨rfl, .inr rfl⟩
   · subst he
     have hw₁ := (VerifiedCC.Proof.CStep.envOps_pres hops hw).1
-    have hE := hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw hw₁ (hinv _ hops) hops hcon ht hp had hd hb
+    have hE := hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw hw₁ (hinv _ hops) hinv
+      (targetIn_of_symAddr hdefs hsa) hops hcon ht hp had hd hb
     obtain ⟨hfn, hun⟩ := bindParams_act hb
     have hf' : RetFacts L a' n := by unfold RetFacts; rw [hfn]; exact hf
     exact .inr ⟨a', hf', body_cases (callerStack_recordEv hs _) hf' hE hrest⟩
@@ -743,6 +762,7 @@ def BodyRetOK (L : Linked) (E : EnvSpec) (spec : CallSpec) (u : Nat) (d : Functi
   ∀ (stk : List Frame) (m : Mem) (log : List Event) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
     (m₁ m₂ : Mem) (vs : List Val) (a' : Act) (m₃ : Mem) (bs : List BlockId), CallerStack stk → MInv m → MInv m₁ →
     m₁.EnvClosed →
+    (∀ m₁', m.EnvOps E.imageArea ops m₁' → m₁'.EnvClosed) → TargetIn L E m ops fa u d body →
     m.EnvOps E.imageArea ops m₁ → ContractOK L E log m₁ stk (.callIn fa args ops lo top) → CallInTarget L m₁ fa u d body →
     spec.pre (entryOf m log args ops) → CallAdmits L E m fa args ops →
     OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
@@ -761,12 +781,12 @@ theorem cImplements_of_exec_ret {spec : CallSpec} {sym : Sym} {u : Nat} {d : Fun
     (hf : RetFacts L (Act.start u d body) n) (hB : BodyRetOK L E spec u d body n) :
     CImplements L E sym spec := by
   refine cImplements_of_exec hdefs hcov hvol hf
-    fun stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw₀ hw hc hops hcon ht hp had hd hb => ?_
+    fun stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw₀ hw hc hinv hta hops hcon ht hp had hd hb => ?_
   have hw₂ := (VerifiedCC.Proof.CStep.ofAbiList_pres hd hw).1
   obtain ⟨e1, e2, e3⟩ := ofAbiList_fields hd
   have hc₂ := envClosed_of_eq e1 e2 e3 hc
   obtain ⟨hw₃, hc₃⟩ := bindParams_freeAll hb hw₂ hc₂
-  refine (hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw₀ hw hc hops hcon ht hp had hd hb).mono ?_
+  refine (hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw₀ hw hc hinv hta hops hcon ht hp had hd hb).mono ?_
   rintro _ ⟨x, k, rfl, hsc, hpost⟩
   exact retOK_of_envClosed rfl rfl (by rw [hsc]; exact hw₃) (by rw [hsc]; exact hc₃) (by rw [hsc]; exact hpost)
 

@@ -23,7 +23,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR2 VerifiedCC.C.SemTestsCallSpec
 (`SemTestsCallSpec.h_seven`), through the bridge. -/
 theorem h_seven' : CImplements LH EnvSpec.any hSym (retSpec seven) := by
   refine cImplements_of_exec_ret (n := 4) rfl (by decide) rfl ⟨h_not_noreturn, _, rfl, rfl⟩ ?_
-  intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ _ _ _ hb
+  intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ _ _ _ _ _ hb
   cases hb
   exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, .of_forall fun _ => rfl⟩)
 
@@ -222,7 +222,7 @@ theorem xor_impl_at (f : String) (b : Nat) (us : List Program) (pr : Nat → Ver
     CImplements ⟨Target.x86_64_linux, us, pr⟩ E xSym spec := by
   refine cImplements_of_exec_ret (u := 0) (body := xBodyAt f b) (n := 8) hdefs (by rw [hty]; rfl) rfl
     ⟨xor_not_noreturn us pr d hsym hnoret hdecls, .ulong, by simp only [Act.start, hty]; rfl, rfl⟩ ?_
-  intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ hpre _ hd hb
+  intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ _ _ hpre _ hd hb
   obtain ⟨w, rfl, hE⟩ := xor_body f b us pr E d stk log fa args ops lo top m₁ m₂ vs a' m₃ bs hd hb
   refine hE.mono ?_
   rintro _ ⟨x, k, rfl, hk, hx⟩
