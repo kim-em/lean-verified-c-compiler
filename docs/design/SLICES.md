@@ -1318,8 +1318,10 @@ pointer to a variadic function type is refused (`slice.type`, its
 message naming the variadic type, under fn-ptr: a call through it is a
 later fn-ptr stage), and one to an unprototyped function type too (its
 message naming that, under `functions`). A refused type does not hide
-its operation's reason: arithmetic on, a conversion from or to, and
-`&f` of such a pointer also report their own (`Slice.refusedOpWhy`).
+its operation's reason: arithmetic on, and a conversion from or to,
+such a pointer also report their own (`Slice.refusedOpWhy`); `&f` is
+in the slice since fn-ptr F3b-i, so a refused `&f` is refused for its
+type alone.
 The decay of `*p` for a null `p` (`F q = *p;`) is admitted and gives the
 null pointer, *more defined than C17* (6.5.3.2p4: GCC's folding, as for
 a weak function's `*f`, docs/C-SEMANTICS.md; `SemTestsFnPtr.null_deref`,

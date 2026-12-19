@@ -171,6 +171,15 @@ def raises(f):
     return False
 
 
+def raises_with(f, msg):
+    """`f` raises a ValueError whose message is `msg`."""
+    try:
+        f()
+    except ValueError as e:
+        return str(e) == msg
+    return False
+
+
 def main():
     d = tempfile.mkdtemp(prefix="harness-test-", dir=os.environ.get("TMPDIR"))
     try:
@@ -599,9 +608,10 @@ def run(d):
     cd = os.path.join(d, "case-sce")
     os.makedirs(cd, exist_ok=True)
     with open(os.path.join(cd, "meta.json"), "w") as f:
-        json.dump({"config": cfgf.to_json(), "result": {"class": "slice-check-error"}}, f)
+        json.dump({"config": cfgn.to_json(), "result": {"class": "slice-check-error"}}, f)
     t("reducer: a slice-check-error case has no interestingness test",
-      raises(lambda: difftest.make_checker(os.path.join(cd, "meta.json"), d)))
+      raises_with(lambda: difftest.make_checker(os.path.join(cd, "meta.json"), d),
+                  "a slice-check-error case has no interestingness test"))
     t("reducer: run --reduce skips slice-check-error", "slice-check-error" in difftest.NOT_REDUCIBLE)
 
     # --- A +voidptr case is reduced only under the real slice check: the

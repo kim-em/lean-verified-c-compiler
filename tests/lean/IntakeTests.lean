@@ -2740,6 +2740,27 @@ private def anyMsg? (src pat : String) : Option Bool :=
 -- A nested signature's message names its leaf reason (`Slice.fnSigWhy`).
 #guard anyMsg? "struct S; int (*p)(int (*)(struct S *)); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true
 #guard anyMsg? "struct S; int (*(*p)(void))(struct S *); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true
+-- A member holding a pointer to a function type outside the slice in a
+-- structure held by value is named (`compFnMemberGo`), at an object, an
+-- access and pointer arithmetic.
+#guard anyMsg? "struct I { int (*p)(); }; struct O { struct I i; int n; }; struct O o; int h(void) { return 0; }"
+  "(a member of a structure or union it holds has type 'pointer to a function type', a pointer to a function type: it points to a function type without a prototype" == some true
+#guard anyMsg? "struct I { int (*p)(); }; struct O { struct I i; int n; }; int h(struct O *o) { return o->n; }"
+  "a member of a structure or union it holds has type" == some true
+#guard anyMsg? "struct I { int (*p)(); }; struct O { struct I i; int n; }; int h(struct O *o) { return (o + 1) == o; }"
+  "a member of a structure or union it holds has type" == some true
+-- A conversion between two function pointer types, one outside the slice,
+-- names that endpoint's reason.
+#guard anyMsg? "typedef int (*F)(int); typedef int (*U)(); void h(F f) { (void)(U)f; }"
+  "one of them a function type outside the slice (the target type: it points to a function type without a prototype" == some true
+#guard anyMsg? "typedef int (*F)(int); typedef int (*U)(); F h(U u) { return (F)u; }"
+  "(the source type: it points to a function type without a prototype" == some true
+-- A pointer to an array of function pointers as a member is named, and an
+-- array of them is said to hold one.
+#guard anyMsg? "struct S { int (*(*p)[2])(int); int n; }; int h(struct S *s) { return (s + 1) == s; }"
+  "or pointers to functions in an array of arrays or under a pointer to an array" == some true
+#guard anyMsg? "struct S { int (*p[2])(int, ...); int n; }; int h(struct S *s) { return s->n; }"
+  "'array of pointer to a function type', which holds a pointer to a function type: it points to a variadic" == some true
 #guard anyMsg? "int (*p)(int (*)()); int h(void) { return 0; }" "points to a function type without a prototype" == some true
 #guard anyMsg? "int (*p)(int (*)(float)); int h(void) { return 0; }" "has type 'float'" == some true
 -- Every parameter outside the slice is named, in either order.
@@ -2778,6 +2799,19 @@ F3b; only `(void *)0` against a function pointer names lean-c-frontend#327. -/
   (fun ms => ms.any (fun m => holds m "('&fp')" && holds m "J.5.7") && !ms.any (holds · "F3b")) == some true
 #guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return (void *)0 == fp; }").map
   (fun ms => ms.any (holds · "until lean-c-frontend#327") && !ms.any (holds · "J.5.7")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return (void *)0 != fp; }").map
+  (fun ms => ms.any (holds · "until lean-c-frontend#327") && !ms.any (holds · "J.5.7")) == some true
+-- Implicit conversions of a function pointer to `void *` other than in
+-- `(void *)0 == p` (constraint violations GCC accepts) are J.5.7's.
+#guard (msgs? "int f(int x) { return x; } int main(void) { void *v = f; return v != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; void *vp; int main(void) { return vp == fp; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return ((const void *)0) == fp; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+-- An identity cast of a refused function pointer type keeps its reason.
+#guard (msgs? "typedef int (*V)(int, ...); V p; void g(void) { (void)(V)p; }").map
+  (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
 #guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(const void *)0; return q != 0; }").map
   (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
 #guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(void *)(int *)0; return q != 0; }").map

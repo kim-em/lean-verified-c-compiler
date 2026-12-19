@@ -38,7 +38,8 @@ static void put(int v) {
   putchar('\n');
 }
 
-/* `&*cpick()` evaluates the call once (6.5.3.2p3). */
+/* `&*cpick()` evaluates the call once (6.5.3.2p3); `npick` is read in
+   the next full expression, after the call (6.5.2.2p10). */
 static int npick;
 static unop cpick(void) { npick = npick + 1; return dbl; }
 
@@ -50,10 +51,11 @@ int main(void) {
   long (*lq)(long);
   unop z = 0;
   union cb u = { dbl };
+  unop r;
   put(apply(inc, 1) + apply(&dbl, 3));
-  put(pick(1)(5) + pick(0)(5) + pick2(1)(2) + pick2(0)(2));
+  put(pick(1)(5) + pick(0)(50) + pick2(1)(2) + pick2(0)(20));
   put(twice(inc, 0) + twice(&*dbl, 1));
-  put(sel(1, inc, dbl)(7) + sel(0, inc, dbl)(7));
+  put(sel(1, inc, dbl)(7) + sel(0, inc, dbl)(70));
   put(hof(twice, 3) + hof(apply, 4));
   put(o.f(1) + o.g(1) + o.tab[0](1) + o.tab[1](1) + l.f(2) + l.tab[1](3));
   w.in.f = o.f; w.in.g = o.g; w.h = l.g;
@@ -67,10 +69,11 @@ int main(void) {
   put(q(1));
   put((&inc == inc) + (o.g == dbl) + (p != (unop)linc) + (&*q == inc));
   put(apply(pick(0), 100));
-  put(selp(1, inc, dbl)(7) + selp(0, inc, dbl)(7) + (&*z == 0) + (&*z == z));
+  put(selp(1, inc, dbl)(7) + selp(0, inc, dbl)(70) + (&*z == 0) + (&*z == z));
   put(u.f(4));
   u.f = &neg;
   put(u.f(4) + apply(u.f, 1));
-  put((&*cpick() == dbl) + 10 * npick);
+  r = &*cpick();
+  put((r == dbl) + 10 * npick);
   return 0;
 }

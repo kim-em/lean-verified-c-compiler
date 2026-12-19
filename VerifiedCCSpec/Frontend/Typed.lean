@@ -280,7 +280,7 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
   -- (`Bounds.maxParams`), and binds. The equality is of the slice types
   -- (`Slice.Ty`), which drop qualifiers (`QualType.slice?` forgets the
   -- slice's: `F` and `F const` project alike, as do `int (*)(const int
-  -- *)` and `int (int *)`); the exact pointee signature, up to the
+  -- *)` and `int (*)(int *)`); the exact pointee signature, up to the
   -- frontend's type erasure, is the frontend judgement's (its `CallOK`,
   -- C17 6.5.2.2p9, 6.7.3p10, 6.7.6.3p15), which `WellTyped` gives.
   | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty &&

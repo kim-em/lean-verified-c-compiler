@@ -321,4 +321,49 @@ theorem null_deref_decay {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType
     Red X (.op (.conv .functionDecay e cst fe) ty [.loc (.addr 0) fp]) m (.val (.ptr (.addr 0)) fp) m :=
   .funDecay
 
+
+/-! ### c17-157: an exposed function lost through a whole copy of `.addr`
+
+`F p = f, q = 0; unsigned long bits; __builtin_memcpy(&bits, &p, 8);
+void *v = (void *)bits; __builtin_memcpy(&q, &v, 8); return q(41);`
+(and the `void **` spelling, `*(void **)&q = v;` then a whole copy):
+reading `bits` exposes `f`, but the conversion to `void *` finds no
+object candidate at its address (`IntToPtr`'s candidates are objects),
+so `v` is `.addr` (`exposed_cast`); the copy into `q` moves `v`'s eight
+fragments intact, which reload whole (`Mem.Decode.fnWhole`,
+`exposed_whole`), still `.addr`; and a call through `.addr` goes `wrong`
+(`witness_call`, for every memory), though `f` is exposed there
+(`exposed_fun`). C17 defines the call (6.2.6.1p4, 7.24.2.1p2, 6.5.2.2p9;
+the integer-to-`void *` mapping is implementation-defined, 6.3.2.3p5).
+fn-ptr F5 (#754, widened to the whole decode) flips `exposed_whole`. -/
+
+/-- `f`'s block, exposed (as reading `bits` leaves it). -/
+def eBlk : Block := { wBlk with exposed := true }
+
+/-- The memory once `f` is exposed. -/
+def eMem : Mem :=
+  { blocks := fun b => if b = 0 then some eBlk else none, next := 1, clock := 1, ambRep := id,
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- **`f` is exposed at `0x1000`**: an integer converted to a function
+pointer type would find it (`IntToFunPtr`). -/
+theorem exposed_fun : Mem.FunCand eMem 0x1000 0 :=
+  ⟨eBlk, by simp [eMem], rfl, rfl, rfl, rfl⟩
+
+/-- **`(void *)bits` is `.addr`**: no object block is a candidate. -/
+theorem exposed_cast : Mem.IntToPtr eMem 0x1000 (.addr 0x1000) :=
+  .none fun b blk a ⟨hb, _, ho, _⟩ => by
+    simp only [eMem] at hb
+    split at hb
+    · cases hb; exact absurd ho (by decide)
+    · cases hb
+
+/-- `v`'s bytes: eight fragments of `.addr 0x1000`. -/
+def aBytes : List AByte := (List.range 8).map (fun i => (.frag (.addr 0x1000) i : AByte))
+
+/-- **Copied whole into `q`, they reload as `.addr`** (`Mem.Decode.fnWhole`),
+not as `f`, which is exposed; `witness_call` then goes `wrong`. -/
+theorem exposed_whole : Mem.Decode eMem .fnPtr aBytes eMem (.ptr (.addr 0x1000)) :=
+  .fnWhole (by decide)
+
 end VerifiedCC.C.SemTestsFnPtr

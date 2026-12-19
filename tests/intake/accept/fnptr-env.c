@@ -29,7 +29,7 @@ int main(void) {
   r += fkeep(inc) == inc;
   r += fsumv(4, inc, 1, sq, 2, inc, 3, sq, 4) - 26;
   r += fvia(uapply, sq, 3) - 109;
-  r += fpick(upick, 1, 3) - 9 + fpick(upick, 0, 3) - 4;
+  r += fpick(upick, 1, 3) - 9 + fpick(upick, 0, 30) - 31;
   putchar('0' + r / 10);
   putchar('0' + r % 10);
   putchar('\n');

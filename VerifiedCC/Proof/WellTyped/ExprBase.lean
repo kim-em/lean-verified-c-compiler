@@ -238,6 +238,15 @@ theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcP
   | some r => rw [hf] at h; simp [reject_ne] at h
   | none => rfl
 
+/-- The right operand's check of a comparison the slice admits
+(`Slice.checkCmpR`). -/
+theorem cmpR_ok {loc : SrcPos} {a b : Expr} {r : Slice.Result}
+    (h : (Slice.checkCmpR loc a b r).rejections.isEmpty = true) : r.rejections.isEmpty = true := by
+  unfold Slice.checkCmpR at h
+  split at h
+  · simp [reject_ne] at h
+  · exact h
+
 /-- **What `checkExpr` says of one node**: its form is in the slice, its
 operands' checks (`checkNode`) find nothing, and it has a slice type or
 `void`, or, a designator, an object type of the slice. -/

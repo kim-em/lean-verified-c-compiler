@@ -1494,8 +1494,12 @@ exception or keeps the old interception rule alive.
   driver's refusal. That is admission; whether the link passes is §2's
   matter: the tested `apply(&inc)` links because `inc` is defined in the
   executable, while the address of a function imported from a shared
-  library (`&putchar`) is a PC-relative reference a PIE link refuses
-  (§2). The refusal and
+  library (`&putchar`) taken in a function body is a PC-relative
+  reference a PIE link refuses, and one in a static initialiser
+  (`static int (*p)(int) = &putchar;`, an address constant, C17 6.6p9)
+  is an address word instead, which `ld` links into a PIE as a dynamic
+  relocation; what the link makes of that word decides the outcome (§2's
+  address words). The refusal and
   its tests landed with function pointers in the intake (fn-ptr F3a;
   `Driver.FnAddr`, `[driver.fn-addr-pic]`; tests/run.sh, *shared*): `=
   f` in an initialiser, an assignment, a static initialiser naming `f`

@@ -12060,6 +12060,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given: restriction 4, no block, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub` |
 | [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
 | [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, where C17 gives an unspecified value, possibly the null pointer the representation held, and defines the use; c17-147's function-pointer counterpart) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a, reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step` |
+| [Pointers through bytes](#c17-157) (a function pointer object holding eight intact fragments of a pointer with empty or object provenance, such as a `void *` converted from the integer of an exposed function's address and copied whole: the reload keeps that provenance, `Mem.Decode.fnWhole`, so a call through it goes `wrong`, though the function is exposed at the address) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *An exposed function lost through a whole copy*): fn-ptr F5's exposure rule widened to the whole decode, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole`, `witness_call` |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*,
 *Lifted by #440 PR 3*; now admitted: tests/intake/accept/ptr-bytes.c,
@@ -12703,6 +12704,31 @@ function's address. `SemTestsFnPtr.indet_load` (the bytes, one `undef`
 and seven zeros, load as `mixed`) and `indet_eq_no_step` (`p == 0` on
 that value has no step) pin it.
 
+<a id="c17-157"></a>*Less defined than C17 (6.2.6.1p4, 6.5.2.2p9): not
+yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *An
+exposed function lost through a whole copy*;
+[#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754)).
+A function pointer's bytes that are eight intact fragments of one
+pointer reload as that pointer (`Mem.Decode.fnWhole`), whatever its
+provenance. So in `F p = f, q = 0; unsigned long bits;
+__builtin_memcpy(&bits, &p, sizeof p); void *v = (void *)bits;
+__builtin_memcpy(&q, &v, sizeof q); return q(41) != 42;` reading `bits`
+exposes `f`, but the conversion to `void *` (`Mem.IntToPtr`, whose
+candidates are objects) gives `v` empty provenance at `f`'s address,
+the copy moves `v`'s fragments into `q` intact, and `q` reloads as that
+`.addr`, so the call goes `wrong` (`Step.callUB`), though `f` is
+exposed at the address. On this target `q` holds `p`'s representation,
+and C17 defines the call (6.2.6.1p4, 7.24.2.1p2, 6.5.2.2p9; the
+integer-to-`void *` mapping is implementation-defined, 6.3.2.3p5, and
+GCC gives `f`'s address). Storing `v` through a held `void **pp =
+(void **)&r` and copying `r` whole into `q` does the same. Unlike c17-152 it goes
+through the whole decode, not `fnInts`, so #754's exposure rule fixes it
+only when widened to `fnWhole`: a whole copy of a non-null pointer with
+empty or object provenance recovers the function exposed at its
+address. `SemTestsFnPtr.exposed_fun` (`f` is exposed), `exposed_cast`
+(`(void *)bits` is `.addr`), `exposed_whole` (the whole copy reloads as
+`.addr`) and `witness_call` (the call goes `wrong`) pin it.
+
 **Lifted by #440 PR 3b.** `slice.conv` refused the conversions between
 a pointer and an integer type the frontend tags `pointerToInt` and
 `intToPointer` (a null pointer constant, `nullToPointer`, 6.3.2.3p3, and
@@ -13291,6 +13317,19 @@ profile refusal):
   arrive through character-pointer stores and unions as well, so no
   refusal keeps it out. fn-ptr F5 fixes it, with #754.
   `SemTestsFnPtr.indet_load` and `indet_eq_no_step` pin it.
+
+* *An exposed function lost through a whole copy*
+  ([c17-157](#c17-157),
+  [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754)):
+  `F p = f, q = 0; unsigned long bits; __builtin_memcpy(&bits, &p, 8);
+  void *v = (void *)bits; __builtin_memcpy(&q, &v, 8); return q(41);`
+  (or a store through a held `void **` and a whole copy) gives `q` the empty provenance
+  `(void *)bits` has (`Mem.IntToPtr` has object candidates only), kept
+  by the whole decode (`Mem.Decode.fnWhole`), so the call goes `wrong`
+  though `f` is exposed, where C17 defines it (6.2.6.1p4, 6.5.2.2p9).
+  fn-ptr F5 fixes it, #754's exposure rule widened to `fnWhole`.
+  `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole` and
+  `witness_call` pin it.
 
 * *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
   The frontend elaborates `__builtin_expect(e, c)` to `e` converted to
