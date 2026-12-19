@@ -637,12 +637,22 @@ structural comparison of `Ast.Program`).
      with `put` storing 9 gives 9 under the pinned GCC (which zeroes the
      array first and makes no store of the 0) and 0 in list order, so its
      lift needs the escape analysis of refusal 4 and the store agreement
-     of refusal 3 as well.
+     of refusal 3 as well. A read of a stored element is also refused
+     inside an expression form `Expr.selfUsesStored` does not descend
+     through: a call's argument passed by value (`int a[2] = {1,
+     id(a[0])};`, which publishes no address) and pointer arithmetic
+     (`int *a[2] = {&n, a[0] + 1};`, one past `n`, 6.5.6p7-p8). Those
+     verdicts are conservative; lifting them needs `selfUsesStored` to
+     look through those forms (a call by value only for its non-pointer
+     arguments, the call itself being checked as for any value), not
+     the indeterminate-value rules.
   3. *A write the pinned GCC may order differently*: a value may write,
      by a simple assignment to a constant path, only elements earlier
-     steps stored or ones a later step stores a bare nonzero integer
-     constant into (an `.intConst` with no conversion, so `3U` into an
-     `int` element does not count, though its value is 3) (`{1, (a[0] = 9, 2)}` and `{(a[1] = 9, 1), 2}` are accepted),
+     steps stored or ones a later step stores a value into that
+     elaborates to a nonzero integer constant with no conversion node
+     (an `.intConst`: a literal, an enumeration constant, a `_Generic`
+     selecting one; `3U` into an `int` element does not count, though
+     its value is 3) (`{1, (a[0] = 9, 2)}` and `{(a[1] = 9, 1), 2}` are accepted),
      since GCC at `-O0` zeroes a large array first and leaves out its
      explicit stores of 0: `int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0,
      0, 0, 0, 0, 0};` gives `a[2] == 9` there and 0 in list order

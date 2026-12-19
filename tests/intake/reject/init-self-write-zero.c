@@ -5,7 +5,8 @@
    48-byte array first, skips the explicit stores of 0, and returns 9
    (the program exits 0 under gcc). With eleven elements gcc makes the
    store and returns 0. A write to a subobject that a later step stores
-   is accepted only when that store is of a bare nonzero integer constant (no conversion)
+   is accepted only when that store's value elaborates to a nonzero integer
+   constant with no conversion node
    (Slice.selfReadAt?, nonzeroStored; docs/COMPLETENESS.md).
    expect: slice.init-order */
 int f(void) {

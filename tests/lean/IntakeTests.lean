@@ -136,6 +136,11 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- alone. A range of one element gets no temporary: one store, accepted.
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
 #guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n}; return a[0]; }" == some []
+#guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n++}; return a[0] + n; }" == some []
+-- Two ranges with temporaries: one `checkLocal` report per temporary and
+-- one `checkReplicated` report per initialiser.
+#guard ids? "int f(int n, int m) { int a[4] = {[0 ... 1] = n, [2 ... 3] = m}; return a[0]; }" ==
+  some ["slice.range", "slice.range", "slice.range"]
 -- A block-scope static range whose constant value names an object it
 -- does not evaluate: the pinned frontend holds it in a temporary all the
 -- same and refuses it as not constant (GCC accepts it), and with both
@@ -214,6 +219,10 @@ theorem self_read_rejected : True := by
       "int g(void); unsigned char *q; int f(void) { struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, g()) }; return s.b; }",
       "struct S { union U { unsigned i; unsigned char c; } u; unsigned char t; unsigned v; }; int f(void) { struct S s = {{.i = 0u}, s.u.c = 0, 1u / (s.u.i >> 8)}; return s.v; }",
       "struct S { int a, b; }; int f(void) { struct S s = { &s.a != 0, s.a }; return s.b; }",
+      -- Passing a stored element's address, in an array (`selfReadAt?`
+      -- alone), and a stored element by value (a call is not looked into).
+      "int put(int *); int f(void) { int a[2] = {1, put(&a[0])}; return a[1]; }",
+      "int id(int); int f(void) { int a[2] = {1, id(a[0])}; return a[1]; }",
       -- A write and a read of a stored subobject in one value.
       "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }",
       -- A write to a subobject a later step stores 0 into: the pinned GCC

@@ -7637,3 +7637,12 @@ witness of its own; `[0 ... 1].x = (1 ? 1.5 : 2.5)` is one.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `s1-range-float-type` | Frontend/Slice | Slice.Expr.floatValued: a floating result type alone is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+
+Codex round 10 of #749: `Expr.floatValued`'s comparison and conversion
+arms, each with a witness of an integer result type (`0.0 == 1.0`,
+`(int)1.0`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-range-float-cmp` | Frontend/Slice | Slice.Expr.floatValued: a floating comparison is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+| `s1-range-float-conv` | Frontend/Slice | Slice.Expr.floatValued: a conversion from a floating value is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
