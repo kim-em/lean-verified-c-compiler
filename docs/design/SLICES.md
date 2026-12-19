@@ -538,8 +538,8 @@ expression is required: in an enumeration constant
 (`enum { M = __builtin_bswap32(1u) };`) or a case label
 (`tests/intake/accept/builtin-const.c`). In the static initialiser of an
 integer object it is refused by lean-cc's token scan of the initialiser
-(which names there only enumeration constants, integer typedef names,
-tags and `offsetof` members), before the intake. An operand that is not
+(which admits there as identifiers only enumeration constants, integer
+typedef names, tags and `offsetof` members), before the intake. An operand that is not
 evaluated (of `sizeof`, or a `_Generic` controlling expression) is
 accepted (`sizeof(__builtin_clz(0))`, tests/intake/accept/builtins.c),
 unless it contains a `%`: the driver refuses a `%` or `%=` whose node
@@ -1005,9 +1005,10 @@ as for any impure value: `unsigned long v[2] = { (unsigned long)&v[0]
 (`slice.init-order`). A retained replicated GNU range
 value with a conversion is `slice.range`'s. A static object's
 initializer is checked as its values (`checkStaticInit`). Through lean-cc, the driver's
-`Driver.BoolInit` refuses a scalar static `unsigned long t = (unsigned
-long)&x;` (an object's name) and `long t = (long)(int *)0;` (a pointer
-declarator) before the slice check (docs/C-SEMANTICS.md, *Restrictions
+`Driver.BoolInit` refuses a scalar or integer-array static `unsigned
+long t = (unsigned long)&x;` (an object's name) and `long t = (long)(int
+*)0;` (a pointer declarator) before the slice check, while a structure
+or union member reaches it (issue #807) (docs/C-SEMANTICS.md, *Restrictions
 of the supported domain*). The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b

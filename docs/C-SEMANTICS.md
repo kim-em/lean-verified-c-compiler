@@ -1325,7 +1325,7 @@ such as an enumeration constant or a case label. lean-c-frontend folds
 them the same way, and the intake sees only the folded constant
 (`tests/intake/accept/builtin-const.c`). In the static initialiser of an
 integer object one is still refused, before the intake, by lean-cc's scan
-of the initialiser's tokens, which names there only enumeration constants, typedef names of integer types other than `_Bool`, tags and `offsetof` members (milestone 12's RC-1). Operands that are
+of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool`, tags and `offsetof` members (milestone 12's RC-1). Operands that are
 not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 `sizeof(int)`, since `sizeof` does not evaluate its operand (C17
 6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
@@ -12707,12 +12707,14 @@ long t = (unsigned long)&x;`, an extension 6.6p10 allows and GCC takes),
 is refused, conservatively (`slice.init`, `Slice.checkStaticInit`; a
 numeric value it folds, `(unsigned char)(void *)256`, is an integer
 constant there and exposes nothing; through lean-cc, the driver's
-earlier check of an integer object's static initializer,
-`Driver.BoolInit`, refuses the scalars `unsigned long t = (unsigned
-long)&x;` (an object's name) and `long t = (long)(int *)0;` and `long
-t = (long)(int *)sizeof x;` (a pointer declarator outside the operand
-of `sizeof`) first, while an aggregate member, `struct S { unsigned
-long n; } s = { (unsigned long)&x };`, reaches `slice.init`, issue #807): the semantics checks the
+earlier check of an integer object's or integer array's static
+initializer, `Driver.BoolInit`, refuses `unsigned long t = (unsigned
+long)&x;` and `unsigned long a[1] = { (unsigned long)&x };` (an
+object's name) and `long t = (long)(int *)0;`, `long t = (long)(int
+*)sizeof x;` and `unsigned char n = (unsigned char)(void *)256;` (a
+pointer declarator outside the operand of `sizeof`) first, while a
+structure or union member, `struct S { unsigned long n; } s = {
+(unsigned long)&x };`, reaches `slice.init`, issue #807): the semantics checks the
 initializer's evaluation (`InitExprsOK`) but starts from memory that
 does not keep a new exposure it may make (`InitMem.exposedShared`
 exposes only the objects shared with the environment, such as one of
@@ -13264,29 +13266,34 @@ violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discard
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
 `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23 `(typeof(true))p`
-converts to `_Bool`: issue #62), no typedef name declared with one
-(`BoolInit.boolTypedefs`), no identifier but an enumeration constant, a
-typedef name of an integer type other than `_Bool` (the unit declaring
-neither name as anything else, in any scope: `BoolInit.intNames`), a
-tag or a member designator of `__builtin_offsetof` (with no index: the
-frontend does not check an index against its bound), and nothing that
-forms a pointer (a pointer declarator, a `*` followed by `)`, `*`, `[`,
-`,` or a qualifier; a string literal but as a whole element; a compound
-literal or a brace after `(`; `nullptr`; `->`), since the pinned
-frontend also folds a pointer's arithmetic in `(int)((char *)0 + I)`
-and `(int)(void *)(I + 1)` without its 6.5.6p8 or overflow check and
-drops a reference to an undefined name in `0 && &missing` (6.9p5;
-milestone 12's RC-1, Codex round 1 on PR #795, issue #807) outside the operand of
+converts to `_Bool`: issue #62), no typedef name declared with one,
+directly or through such a name (`BoolInit.boolTypedefs`), no
+identifier but an enumeration constant, a file-scope typedef name of an
+integer type other than `_Bool` or an enumerated type, not declared
+with `typeof` (the unit declaring neither name as an object, function,
+parameter, automatic object, block-scope typedef name or file-scope
+typedef name of another type: `BoolInit.intNames`), a tag or a member
+designator of `__builtin_offsetof` (with no index: the frontend does
+not check an index against its bound), and nothing that forms a pointer
+(a pointer declarator, a `*` followed by `)`, `*`, `[`, `,`, a
+qualifier or an attribute; a string literal but as a whole element; a
+compound literal or a brace after `(`; `nullptr`; `->`), outside the operand of
 `sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
 evaluated (a conservative token scan: a parenthesised operand, or a
 unary one of primary expressions and postfix operators, is skipped, and
 anything else, such as `__alignof__ __extension__ g`, is scanned) (also `sizeof _Generic(...)`; so `unsigned long n =
-alignof(typeof(true));` passes in C23, issue #54),
+alignof(typeof(true));` passes in C23, issue #54); the identifier and
+pointer rules are there because the pinned frontend also folds a
+pointer's arithmetic in `(int)((char *)0 + I)` and `(int)(void *)(I +
+1)` without its 6.5.6p8 or overflow check and drops a reference to an
+undefined name in `0 && &missing` (6.9p5; milestone 12's RC-1, Codex
+round 1 on PR #795, issue #807). These refuse defined initialisers too:
+`_Bool f = a;`, `_Bool b = (_Bool)1;`, `_Bool c = E;` with an
+enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
+*)0` and `(unsigned char)(void *)256`;
 and a structure or union's none of these `_Bool` and `typeof`
 keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
-objects, `&g`; this also refuses the defined
-`_Bool f = a;`, `_Bool b = (_Bool)1;`, `_Bool c = E;` with an
-enumerator and an integer object's `__builtin_bswap32(1u)`; TODO: the frontend keeps the converted operand, as it
+objects, `&g`, and form pointers whose arithmetic the frontend folds unchecked, issue #807; TODO: the frontend keeps the converted operand, as it
 does for a pointer converted to an integer, then a repin); a GNU `case`
 range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside

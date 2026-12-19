@@ -54,8 +54,8 @@ allowlists:
   (`intNames`), a tag, or a member designator of `__builtin_offsetof`
   with no index; and nothing that forms a pointer (`ordStep`).
 
-The second allowlist is milestone 12's RC-1 (docs/design/REAL-CODE.md,
-section 4.2, issue #54), which admits real code's enumeration constants,
+The second allowlist is milestone 12's RC-1 (the milestone 12 plan,
+PR #777, issue #54), which admits real code's enumeration constants,
 integer typedef casts and `offsetof` members. It is narrow because the
 pinned frontend folds more than the conversion to `_Bool` without a
 check (Codex round 1 on PR #795): a pointer's arithmetic converted to an
@@ -67,10 +67,11 @@ array's bound. With no object or function named and no pointer formed
 (no pointer declarator, string literal but as a whole element, compound
 literal, `nullptr` or `->`), none of these has an operand: an
 enumeration constant's value is an integer constant expression, which
-forms no pointer either. A name an enumeration constant or typedef name
-shares with an object, function, parameter, automatic object or block-
-scope typedef name is refused everywhere, so a declaration in a block
-cannot make an admitted name an object or a pointer type there.
+forms no pointer either. A name an enumeration constant or integer typedef name
+shares with an object, function, parameter, automatic object, block-
+scope typedef name or file-scope typedef name of another type is
+refused everywhere, so no declaration in any scope can make an admitted
+name an object or a pointer type where it is used (`intNames`).
 
 lean-c-frontend's fix of kim-em/lean-c-frontend#68 (`ad84c0b`, in the
 pinned `92db4912`) keeps the conversion of a `_Bool` object's own
@@ -195,8 +196,9 @@ structure IntNames where
   ok : Std.HashSet String := {}
 
 /-- The state of the scan below: `sd` and `m` as in `intInitBadBy`; `pk`
-the kind of the previous token if the ordinary step took it (`none`
-otherwise, and at the start); `str` whether that token was a string
+the kind of the previous token if the ordinary step or a
+`__builtin_offsetof` state took it (`none` for a token of a skipped
+operand, and at the start); `str` whether that token was a string
 literal; `off` the position in a `__builtin_offsetof` (0 outside; 1
 after the keyword; 2 in its type name, at parenthesis depth `od`; 3
 before a member designator's first identifier; 4 after an identifier
@@ -226,8 +228,9 @@ def tagKw : Option TokKind → Bool
 outside an unevaluated operand (`.inl`), else the next state, in mode 0
 (`.inr`). Refused: a `_Bool` or `typeof` keyword; a typedef name of
 `c.bt`; an identifier that is not a tag (after `struct`, `union` or
-`enum`) and not one of `c.ok` (so no object, function, builtin or label
-is named); a `*` of a pointer declarator (followed by `)`, `*`, `[`, `,`
+`enum`) and not one of `c.ok` (so no object, function or builtin is
+named; a label, `&&L`, is left to the frontend and the slice,
+`intNames`); a `*` of a pointer declarator (followed by `)`, `*`, `[`, `,`
 or a qualifier or attribute keyword); a string literal anywhere but as
 a whole element (after the start, `{`, `,`, `=` or another string, and
 before `,`, `}`, another string or the end); a brace after `(` or `)`
@@ -411,15 +414,26 @@ def intNotBool : QualType → Bool
 /-- What an integer object's initialiser may name (`IntNames`): `bt`, the
 typedef names that may name `_Bool`; `ok`, the enumeration constants of
 `p` and its file-scope typedef names of integer types other than
-`_Bool`, less every name the unit also declares otherwise: as an object
-or function (with static storage or linkage: `globals`, `functions` and
-their shared names), a parameter or automatic object of a function
-definition (`locals`, by their names as written), or a typedef name at
-block scope (`typedefScan`), so that a declaration in a block cannot
-make an admitted name an object or a pointer type. -/
+`_Bool`, less every name the unit also declares as anything but an
+enumeration constant or such a typedef name: as an object or function
+(with static storage or linkage: `globals`, `functions` and their shared
+names), a parameter or automatic object of a function definition
+(`locals`, by their names as written), a typedef name at block scope or
+one that may name `_Bool` (`typedefScan`), or a file-scope typedef name
+of any other type, so that no declaration in any scope can make an
+admitted name an object or a pointer type where it is used. (A label is
+in a name space of its own and is not excluded: the frontend requires
+it defined, and a label's address as a value is the slice's
+`slice.label-address`.) -/
 def intNames (p : Program) (td : TdSt) : IntNames :=
   let other : Std.HashSet String := Id.run do
-    let mut o := td.block
+    -- A typedef name of another type, or one that may name `_Bool`, at
+    -- file scope (Claude stand-in for Codex round 2 on PR #795: an
+    -- enumerator of the same name in a block made a pointer typedef's
+    -- name admitted at file scope).
+    let mut o := td.block.union td.bool
+    for (n, t) in p.typedefs do
+      if !intNotBool t then o := o.insert n
     for g in p.globals do o := o.insert g.name
     for g in p.sharedGlobals do o := o.insert g.name
     for f in p.functions ++ p.sharedFunctions do

@@ -283,10 +283,11 @@ BOOL_INIT_MSG = (
     "integer and character constants and operators; another integer object's, outside the "
     "operand of sizeof or an alignof, no _Bool or typeof keyword (_Bool, C23 bool, typeof, "
     "typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant or "
-    "a typedef name of an integer type other than _Bool that the unit declares as nothing "
-    "else, a tag or an offsetof member, and no pointer declarator, string literal but a whole "
-    "element, compound literal, nullptr or ->; a structure or union's none of those keywords "
-    "and no typedef name of _Bool) [driver.bool-init]")
+    "a file-scope typedef name of an integer type other than _Bool or an enumerated type, "
+    "neither declared by the unit as an object, function, parameter, automatic object or "
+    "other typedef name, a tag or an offsetof member, and no pointer declarator, string "
+    "literal but a whole element, compound literal, nullptr or ->; a structure or union's "
+    "none of those keywords and no typedef name of _Bool) [driver.bool-init]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.

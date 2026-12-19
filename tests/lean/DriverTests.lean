@@ -1419,8 +1419,8 @@ theorem bool_init_typeof : True := by
 /-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,
 also a block-scope static) may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces;
-another integer object's no identifier or `_Bool` outside `sizeof`
-(PR #53, reviews 1 and 2). Pointer objects are not checked. -/
+another integer object's no `_Bool` and only the identifiers RC-1
+admits (`bool_init_idents`) outside `sizeof` (PR #53, reviews 1 and 2). Pointer objects are not checked. -/
 theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;\n_Bool g = 7, h = -1;\nint *p = a + 1;") (some [(2, 11)])
   run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
@@ -1440,7 +1440,7 @@ theorem bool_init_zero : True := by
   run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  static int x;\n  static _Bool c = (_Bool)a;\n  return x + c;\n}") (some [(4, 21)])
   trivial
 
-/-- Milestone 12, RC-1 (docs/design/REAL-CODE.md, section 4.2): in an
+/-- Milestone 12, RC-1 (the milestone 12 plan, PR #777; issue #54): in an
 integer object's initialiser, an identifier passes only if it is an
 enumeration constant or a typedef name of an integer type other than
 `_Bool` that the unit declares nothing else as (`BoolInit.intNames`), a
@@ -1484,6 +1484,19 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(int A) { return A; }\nint x = A;") (some [(3, 9)])
   run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(void) { static int A[2]; return A[0]; }\nint x = A;") (some [(3, 9)])
   run_tac expectEq (boolInitCols "enum { A = 1 };\nint f(void) { static int A[2]; static int y = 0 && A; return A[0] + y; }") (some [(2, 52)])
+  -- An enumeration constant declared in a block, in a prototype or in a
+  -- `sizeof` operand does not admit the name where it is a file-scope
+  -- pointer typedef (Claude stand-in for Codex round 2 on PR #795).
+  run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);") (some [(3, 16)])
+  run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)(P)(2147483647 + 1);") (some [(3, 15)])
+  run_tac expectEq (boolInitCols "typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);") (some [(3, 16)])
+  run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { return sizeof(enum { P = 3 }); }\nint y = (int)((P)0 + 5);") (some [(3, 16)])
+  -- The typedef scan's depth: a `;` inside a structure the declaration
+  -- declares does not end it, for a structure object's initialiser
+  -- (`compInitBad`, where `boolTypedefs` is the only guard) and for a
+  -- block-scope typedef name declared after such a structure.
+  run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };") (some [(3, 26)])
+  run_tac expectEq (boolInitCols "typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }") (some [(2, 70)])
   -- A typedef name of `_Bool`, directly, through another typedef name,
   -- declared in a block (shadowing a file-scope typedef of `int`), or
   -- declared with `typeof`, is refused.

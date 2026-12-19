@@ -1,5 +1,5 @@
 /* In the slice since milestone 12's RC-1 (original work, Apache-2.0;
-   docs/design/REAL-CODE.md, section 4.2): identifiers in the static
+   the milestone 12 plan, PR #777; issue #54): identifiers in the static
    initialisers of integer objects, as real code writes them. lean-cc's
    scan of such an initialiser (Driver/BoolInit.lean) admits an
    enumeration constant, a typedef name of an integer type other than
