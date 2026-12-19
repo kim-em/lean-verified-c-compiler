@@ -163,7 +163,7 @@ variadic (`Typed.callArity`). No other instruction is a call. -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      fty.prototyped = true ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
+      Frontend.Slice.CallDefOK d fty args ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
       Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.all (!·.flt) = true ∧ ret.all (!·.2.1) = true
@@ -201,7 +201,7 @@ by the trailing arguments' types), with `Typed.callArity`. -/
 def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop :=
   ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-    fty.prototyped = true ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
+    Frontend.Slice.CallDefOK d fty args ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
     Frontend.Typed.callArity fty args = true
 
 /-- A call is direct, of a callee and signature `CallKey` takes. -/

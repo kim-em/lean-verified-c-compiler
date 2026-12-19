@@ -110,14 +110,15 @@ def SymGood (P : Ast.Program) (S : List String) (r : SymRef) : Prop :=
   (∃ s ln, r = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S) ∨ ∃ d ∈ P.strings.toList, r = ⟨d.symbol, true⟩
 
 /-- A call is a direct call of a function `d` the unit declares (the first
-of that symbol), used by the unit's definitions (`S`), through a
-prototyped type `fty` compatible with `d`'s, at the signature of the type
+of that symbol), used by the unit's definitions (`S`), through a type
+`fty` compatible with `d`'s (`Slice.CallDefOK`: both prototyped, or `d`
+a definition entered at a type compatible with the call's), at the signature of the type
 it passes its arguments `args` as (`Slice.callType`: `fty`'s, or for a
 variadic `fty`, extended by the trailing arguments). -/
 def CallGood (P : Ast.Program) (S : List String) : IR.Instr → Prop
   | .call dst f sig _ => ∃ s ln d fty args, f = .direct (refOf s ln) ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      fty.prototyped = true ∧ sigOf? Target.x86_64_linux (Slice.callType fty args) = some sig ∧
+      Slice.CallDefOK d fty args ∧ sigOf? Target.x86_64_linux (Slice.callType fty args) = some sig ∧
       dst.map (·.1) = sig.ret ∧ Typed.callArity fty args = true
   | _ => True
 
@@ -199,13 +200,16 @@ theorem exprListRefs_mem {S : List String} : ∀ {es : List Ast.Expr}, (∀ s �
     · exact h s (.inl hs)
     · exact exprListRefs_mem (fun s hs => h s (.inr hs)) e' he' s hs
 
-theorem calleeCompat_of {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : String}
-    (h : Typed.calleeCompat Y fty fn = true) (hd : directOf fn = some f) :
-    ∃ d, Y.P.functions.toList.find? (·.symbol == f) = some d ∧ C.funCompat d.type fty = true := by
+theorem calleeCompat_of {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : String} {args : Array Ast.Expr}
+    (h : Typed.calleeCompat Y fty fn = true ∧ Slice.unprotoCallOk Y.P.functions fn fty args = true)
+    (hd : directOf fn = some f) :
+    ∃ d, Y.P.functions.toList.find? (·.symbol == f) = some d ∧ C.funCompat d.type fty = true ∧
+      Slice.CallDefOK d fty args := by
   obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
+  obtain ⟨h, hu⟩ := h
   simp only [Typed.calleeCompat] at h
   split at h
-  · exact ⟨_, ‹_›, h⟩
+  · exact ⟨_, ‹_›, h, Slice.callDefOK_of hu ‹_›⟩
   · cases h
 
 /-! ### Small relations -/
@@ -534,13 +538,13 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     obtain ⟨hcc, ⟨s, ln, rfl, hd, hl, hs⟩⟩ := ihc ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := iha (argList_expr ht.1.2) (fun s hs => hr s (.inr (by rw [exprArrRefs_toList]; exact hs)))
-    obtain ⟨d, hfd, hcomp⟩ := calleeCompat_of ht.2 hd
+    obtain ⟨d, hfd, hcomp, hdef⟩ := calleeCompat_of ht.2 hd
     subst hcc
     refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨.inl ⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.none⟩
     have hf := ht.1.1.1.1.2
     have har := ht.1.1.2
     simp only [Typed.funTypeOk, Bool.and_eq_true] at ht
-    exact ⟨s, ln, d, fty, args, rfl, hl, hs, hY ▸ hfd, hcomp, by simpa using ht.1.1.1.1.2.1.1.2,
+    exact ⟨s, ln, d, fty, args, rfl, hl, hs, hY ▸ hfd, hcomp, hdef,
       hT ▸ (sigOf?_fl hf).symm.trans hsig, hret.symm, har⟩
   case callVal =>
     intro _ fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
@@ -548,13 +552,13 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     obtain ⟨hcc, ⟨s, ln, rfl, hd, hl, hs⟩⟩ := ihc ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := iha (argList_expr ht.1.2) (fun s hs => hr s (.inr (by rw [exprArrRefs_toList]; exact hs)))
-    obtain ⟨d, hfd, hcomp⟩ := calleeCompat_of ht.2 hd
+    obtain ⟨d, hfd, hcomp, hdef⟩ := calleeCompat_of ht.2 hd
     subst hcc
     refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨.inl ⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.temp⟩
     have hf := ht.1.1.1.1.2
     have har := ht.1.1.2
     simp only [Typed.funTypeOk, Bool.and_eq_true] at ht
-    exact ⟨s, ln, d, fty, args, rfl, hl, hs, hY ▸ hfd, hcomp, by simpa using ht.1.1.1.1.2.1.1.2,
+    exact ⟨s, ln, d, fty, args, rfl, hl, hs, hY ▸ hfd, hcomp, hdef,
       hT ▸ (sigOf?_fl hf).symm.trans hsig, hret.symm, har⟩
   case fconst32 => intro _ _ _ _ _ _ ht _; simp [Typed.expr, Typed.node'] at ht
   case fconst64 => intro _ _ _ _ _ _ ht _; simp [Typed.expr, Typed.node'] at ht

@@ -30,6 +30,12 @@ open LeanCFrontend LeanCFrontend.Ast
   · rfl
   · rename_i h; simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at h; exact h.2
 
+@[simp] theorem Slice.callType_variadic' (fty : FunType) (args : Array Expr) :
+    (Slice.callType fty args).variadic = false := by
+  unfold Slice.callType; split
+  · rfl
+  · rename_i h; simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at h; simpa using h.1
+
 theorem Slice.callType_of_not_variadic {fty : FunType} (h : fty.variadic = false) (hp : fty.prototyped = true)
     (args : Array Expr) : Slice.callType fty args = fty := by
   simp [Slice.callType, h, hp]
@@ -53,6 +59,30 @@ theorem Slice.callType_of_not_variadic {fty : FunType} (h : fty.variadic = false
 theorem Slice.defType_of_prototyped {f : FunctionDecl} (h : f.type.prototyped = true) (b : FunctionBody) :
     Slice.defType f b = f.type := by
   simp [Slice.defType, h]
+
+/-! ### A direct call's callee (`Slice.unprotoCallOk`) -/
+
+/-- What a direct call of `d` through the type `fty` with the arguments
+`args` satisfies (`Slice.unprotoCallOk`): both `d`'s type and `fty` are
+prototyped, or `d` is a definition the call's type (`callType`) is
+compatible with, at the type it is entered at (`defType`). -/
+def Slice.CallDefOK (d : FunctionDecl) (fty : FunType) (args : Array Expr) : Prop :=
+  (d.type.prototyped = true ∧ fty.prototyped = true) ∨
+    ∃ b, d.body = some b ∧ C.funCompat (Slice.defType d b) (Slice.callType fty args) = true
+
+theorem Slice.callDefOK_of {fs : Array FunctionDecl} {fty : FunType} {args : Array Expr} {f : String}
+    {ty₁ : QualType} {c₁ : ValueCat} {l₁ : SrcPos} {cf fe : Bool} {ty₂ : QualType} {c₂ : ValueCat}
+    {l₂ : SrcPos} {d : FunctionDecl}
+    (h : Slice.unprotoCallOk fs (.mk (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe) ty₂ c₂ l₂)
+      fty args = true)
+    (hd : fs.toList.find? (·.symbol == f) = some d) : Slice.CallDefOK d fty args := by
+  simp only [Slice.unprotoCallOk, hd, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with h | h
+  · exact .inl h
+  · right
+    split at h
+    · exact ⟨_, ‹_›, h⟩
+    · cases h
 end
 
 

@@ -202,7 +202,7 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
     (h : (checkFunType loc name f).rejections.isEmpty = true) : Typed.sliceSig f = true := by
   unfold checkFunType at h
   simp only [rej_append, isEmpty_append] at h
-  obtain ⟨⟨-, hr⟩, hps⟩ := h
+  obtain ⟨hr, hps⟩ := h
   simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true]
   constructor
   · rw [← List.foldl_toArray] at hps
@@ -232,7 +232,7 @@ theorem usedDeclsOk {p : Program} (h : InSlice p) : Typed.usedDeclsOk p = true :
     have hc := used_decl_checked h hf (List.contains_iff_mem.1 hu)
     unfold checkFunction at hc
     simp only [rej_append, isEmpty_append] at hc
-    exact checkFunType_sliceSig hc.1.1.1.1.1.1
+    exact checkFunType_sliceSig hc.1.1.1.1.1.1.1
   · exact Or.inl (Or.inr (by simpa using hu))
 
 /-! ### The unit -/
@@ -258,7 +258,7 @@ theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p
       simp only [Bool.or_eq_true, Bool.not_eq_true']
       by_cases hu : (C.usedSyms p).contains f.symbol = true
       · have hu' := List.contains_iff_mem.1 hu
-        exact Or.inr (by simp [used_decl_prototyped hs hmem hu'])
+        exact Or.inr (by simp [used_decl_prototyped hs hmem hu' hb])
       · exact Or.inl (by simpa using hu)
 
 end VerifiedCC.Proof.WellTyped

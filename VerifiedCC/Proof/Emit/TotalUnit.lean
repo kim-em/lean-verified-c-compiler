@@ -226,10 +226,23 @@ theorem arr_foldl_empty_st {α β : Type} (st : Array β → α → Array β) (r
   have : st = fun acc x => acc ++ r x := by funext acc x; exact hst acc x
   subst this; exact arr_foldl_empty r
 
+/-- The type `Bounds` checks a function at: a definition's, the type it
+is entered at (`Slice.defType`); a declaration's, its own. -/
+def funTy (f : FunctionDecl) : FunType :=
+  match f.body with
+  | some b => Slice.defType f b
+  | none => f.type
+
+theorem funTy_some {f : FunctionDecl} {b : FunctionBody} (h : f.body = some b) : funTy f = Slice.defType f b := by
+  simp [funTy, h]
+
+theorem funTy_none {f : FunctionDecl} (h : f.body = none) : funTy f = f.type := by
+  simp [funTy, h]
+
 /-- What `Bounds` checks of a function. -/
 def funRej (p : Ast.Program) (f : FunctionDecl) : Array Slice.Rejection :=
   match f.body with
-  | some b => Bounds.tooMany f.loc s!"the function '{f.name}'" f.type ++ Bounds.checkStmt b.body
+  | some b => Bounds.tooMany f.loc s!"the function '{f.name}'" (Slice.defType f b) ++ Bounds.checkStmt b.body
   | none => if (C.usedSyms p).contains f.symbol then Bounds.tooMany f.loc s!"the function '{f.name}'" f.type else #[]
 
 theorem bounds_parts (h : Bounds p) : (∀ f ∈ p.functions.toList, (funRej p f).isEmpty = true) ∧
@@ -304,15 +317,17 @@ theorem intCount_of_sigOf? {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T 
 per register class. -/
 theorem bounds_fun_cls (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) :
-    Slice.intCount f.type.params ≤ Bounds.maxParams ∧ Slice.sseCount f.type.params ≤ 8 := by
+    Slice.intCount (funTy f).params ≤ Bounds.maxParams ∧ Slice.sseCount (funTy f).params ≤ 8 := by
   have := (bounds_parts h).1 f hf
   unfold funRej at this
   cases hb : f.body with
   | some b =>
     rw [hb] at this; simp only at this
+    rw [funTy_some hb]
     exact tooMany_ok (isEmpty_append.1 this).1
   | none =>
     rw [hb] at this; simp only at this
+    rw [funTy_none hb]
     have hu : f.symbol ∈ C.usedSyms p := by
       rcases hk with hk | hk
       · rw [hb] at hk; cases hk
@@ -324,7 +339,7 @@ theorem bounds_fun_cls (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions
 (of class INTEGER, as `sigOf?` lowers them). -/
 theorem bounds_fun (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) {sig : Sig}
-    (hsig : sigOf? Target.x86_64_linux f.type = some sig) : f.type.params.length ≤ Bounds.maxParams := by
+    (hsig : sigOf? Target.x86_64_linux (funTy f) = some sig) : (funTy f).params.length ≤ Bounds.maxParams := by
   rw [← intCount_of_sigOf? hsig]
   exact (bounds_fun_cls h hf hk).1
 
@@ -906,6 +921,7 @@ theorem sigParams_of (hq : lower p = .ok q) :
   have hsig := (Proof.Lower.func_inv hfb).2.1
   have h1 : (Select.selFunc opt (postFunc oa q fn)).sig.params.length = fn.sig.params.length := by
     simp [Select.selFunc]
+  rw [← funTy_some hbd] at hsig
   rw [h1, sig_params_length hsig]
   exact Nat.le_trans (bounds_fun hb hfd (.inl (by simp [hbd])) hsig) (by decide)
 
@@ -915,7 +931,8 @@ theorem decls_of (hq : lower p = .ok q) :
   obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
   intro d hd
   rw [(select_middleAt oa q).2.1] at hd
-  obtain ⟨f, hf, -, hc, hsig, -⟩ := decl_of_mem hu hd
+  obtain ⟨f, hf, hfb, hc, hsig, -⟩ := decl_of_mem hu hd
+  rw [← funTy_none hfb] at hsig
   rw [sig_params_length hsig]
   exact Nat.le_trans (bounds_fun hb hf (.inr (List.contains_iff_mem.1 hc)) hsig) (by decide)
 
@@ -975,12 +992,13 @@ theorem declLinkage_fun (hn : Names p) {s : String} {d : FunctionDecl}
     exact (List.nodup_append.1 hnd).2.2 _ (List.mem_map.2 ⟨g, hgm, hgs⟩) _ (List.mem_map.2 ⟨d, hdm, hds⟩) rfl
 
 /-- What a selected call (`MCall`) calls: a function `d` of the unit,
-used by it, by its reference, whose type's signature is the call's or,
-for a variadic type, a prefix of it with the same result. -/
+used by it, by its reference, whose signature (at `funTy`: a
+definition's at the type it is entered at) is the call's or, for a
+variadic type, a prefix of it with the same result. -/
 theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Bool × Option Mx.VReg)}
     (h : MCall p (C.usedSyms p) (.call f rs ret)) :
     ∃ d ∈ p.functions.toList, ∃ dsig sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧
-      Lower.sigOf? Target.x86_64_linux d.type = some dsig ∧ dsig.params <+: sig.params ∧ dsig.ret = sig.ret ∧
+      Lower.sigOf? Target.x86_64_linux (funTy d) = some dsig ∧ dsig.params <+: sig.params ∧ dsig.ret = sig.ret ∧
       (d.type.variadic = false → dsig = sig) ∧ (d.type.variadic = true → sig.params.length ≤ Slice.maxCallArgs) ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width := by
   obtain ⟨hs, -, hn, -, -⟩ := src_of_lower hq
@@ -990,17 +1008,29 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
   subst hds
   rw [declLinkage_fun hn hd] at hl
   cases hl
-  have hdp := Proof.Lower.SliceRefs.used_decl_prototyped hs hdm hu
-  obtain ⟨s₀, hs₀, hpre, hret, -⟩ := Proof.Common.sigOf?_callType hsig
-  have hvar : d.type.variadic = fty.variadic := Proof.Common.funCompat_variadic hc hdp hpr
-  refine ⟨d, hdm, s₀, sig, rfl, hu, ?_, hpre, hret, fun hv => ?_, fun hv => ?_, hw, hr⟩
-  · rw [Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hs₀
-  · rw [Frontend.Slice.callType_of_not_variadic (hvar ▸ hv), hs₀] at hsig
-    exact Option.some.inj hsig
-  · simp only [Frontend.Typed.callArity, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-      decide_eq_true_eq] at har
-    rw [sig_params_length hsig, ← intCount_of_sigOf? hsig]
-    exact (har.2.resolve_left (by rw [← hvar, hv]; decide)).1
+  rcases hpr with ⟨hdp, hpr⟩ | ⟨b, hb, hcomp⟩
+  · have hft : funTy d = d.type := by
+      cases hb : d.body with
+      | none => exact funTy_none hb
+      | some b => rw [funTy_some hb, Frontend.Slice.defType_of_prototyped hdp]
+    obtain ⟨s₀, hs₀, hpre, hret, -⟩ := Proof.Common.sigOf?_callType hsig
+    have hvar : d.type.variadic = fty.variadic := Proof.Common.funCompat_variadic hc hdp hpr
+    refine ⟨d, hdm, s₀, sig, rfl, hu, ?_, hpre, hret, fun hv => ?_, fun hv => ?_, hw, hr⟩
+    · rw [hft, Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hs₀
+    · rw [Frontend.Slice.callType_of_not_variadic (hvar ▸ hv) hpr, hs₀] at hsig
+      exact Option.some.inj hsig
+    · simp only [Frontend.Typed.callArity, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+        decide_eq_true_eq] at har
+      rw [sig_params_length hsig, ← intCount_of_sigOf? hsig]
+      exact (har.2.resolve_left (by rw [← hvar, hv]; decide)).1
+  · have hvar : d.type.variadic = false := by
+      rw [← Frontend.Slice.defType_variadic d b,
+        Proof.Common.funCompat_variadic hcomp (by simp) (by simp)]
+      simp
+    have hs' : sigOf? Target.x86_64_linux (Frontend.Slice.defType d b) = some sig := by
+      rw [Proof.Common.sigOf?_compat _ hcomp (by simp) (by simp)]; exact hsig
+    refine ⟨d, hdm, sig, sig, rfl, hu, by rw [funTy_some hb]; exact hs', List.prefix_refl _, rfl, fun _ => rfl, fun hv => ?_, hw, hr⟩
+    rw [hvar] at hv; cases hv
 
 theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p = .ok q) {d : FunctionDecl} (hd : d ∈ p.functions.toList)
     {b : FunctionBody} (hb : d.body = some b) :
@@ -1079,6 +1109,7 @@ theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
           (selectWith opt (middleAt oa q)).decls := by
         rw [(select_middleAt oa q).2.1, Proof.Lower.unit_decls hu]
         refine List.mem_filterMap.2 ⟨d, hd, ?_⟩
+        rw [funTy_none hb] at hsig
         simp [hb, hus, hsig]
       have hany : (selectWith opt (middleAt oa q)).decls.any (fun d' => d'.name == Lower.refOf d.symbol d.linkage &&
           (if d'.variadic then (d'.sig.params.map Mx.styKey).isPrefixOf (rs.map Mx.argKey)

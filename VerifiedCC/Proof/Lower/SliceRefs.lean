@@ -422,23 +422,23 @@ theorem used_decl_checked {p : Program} (h : InSlice p) {f : FunctionDecl} (hf :
       refine ⟨⟨by simpa using h1, by revert h2; cases f.definition <;> decide⟩, hr⟩
     rw [if_pos hc'] at this; exact this
 
-/-- A checked function's type is prototyped. -/
+/-- A checked function's type is prototyped, unless it is a static
+function the unit defines (`checkFunction`'s prototype clause). -/
 theorem checkFunction_prototyped {f : FunctionDecl} (h : (checkFunction f).rejections.isEmpty = true) :
-    f.type.prototyped = true := by
+    f.type.prototyped = true ∨ (f.linkage = .internal ∧ f.body.isSome = true) := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  have := h.1.1.1.1.1.1
-  unfold checkFunType at this
-  simp only [rej_append, isEmpty_append] at this
-  have := this.1.1
+  have := h.1.1.1.1.1.2
   split at this
-  · assumption
+  · next hc =>
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at hc
+    exact hc.imp id fun h' => ⟨by have h1 := h'.1; clear h' h; revert h1; cases f.linkage <;> decide, h'.2⟩
   · exact nomatch this
 
 /-- **A function the unit uses and does not define has a prototype.** -/
 theorem used_decl_prototyped {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
-    (hu : f.symbol ∈ C.usedSyms p) : f.type.prototyped = true :=
-  checkFunction_prototyped (used_decl_checked h hf hu)
+    (hu : f.symbol ∈ C.usedSyms p) (hb : f.body = none) : f.type.prototyped = true :=
+  (checkFunction_prototyped (used_decl_checked h hf hu)).resolve_right fun h => by simp [hb] at h
 
 /-- **A used function without external linkage is defined** (`checkStaticDecl`). -/
 theorem linkage_defined {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)

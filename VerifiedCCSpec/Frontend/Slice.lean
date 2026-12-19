@@ -445,14 +445,16 @@ slice): for a variadic function type `fty`, the prototype extended by the
 types of the trailing arguments `args` (past the named parameters; they
 have had the default argument promotions, C17 6.5.2.2p7, which the
 frontend applies as `defaultArgPromotion`), and not variadic; for a type
-without a prototype, which has no parameters, the same: the arguments'
-types (promoted, 6.5.2.2p6), which `checkUnprotoCall` asks to be the
-definition's parameters' (`defType`); for any other type, `fty` itself. A call is typed at it (`Typed.funTypeOk`, `Typed.argList`), its
-argument count bounded at it (`checkVaArgs`, `Typed.callArity`; `Bounds`
-bounds only the declared parameters), and lowered to its signature (`Lower.sigOf?`), each argument at its own
-type; the call's own type `fty` is what is checked for compatibility
-(6.5.2.2p9): against the callee's declaration in the unit
-(`Typed.calleeCompat`), and, by C, against the definition the call
+without a prototype, which has no parameters (`unprotoCallOk`), the
+same: the arguments' types (promoted, 6.5.2.2p6), which `unprotoCallOk`
+asks to be compatible with the definition's (`defType`); for any other
+type, `fty` itself. A call is typed at it (`Typed.funTypeOk`,
+`Typed.argList`), its argument count bounded at it (`checkVaArgs`,
+`Typed.callArity`; `Bounds` bounds only the declared parameters of a
+prototyped type), and lowered to its signature (`Lower.sigOf?`), each
+argument at its own type; the call's own type `fty` is what is checked
+for compatibility (6.5.2.2p9): against the callee's declaration in the
+unit (`Typed.calleeCompat`), and, by C, against the definition the call
 reaches (`C.ExtCallOK`, `C.ExtTypeOK`, for a foreign one). -/
 def callType (fty : FunType) (args : Array Expr) : FunType :=
   if fty.variadic || !fty.prototyped then
@@ -463,8 +465,8 @@ def callType (fty : FunType) (args : Array Expr) : FunType :=
 a definition without a prototype (a K&R definition, or `T f() { ... }`,
 C17 6.9.1p7: neither gives one), its result and the types its
 parameters are declared with, as a prototype. A call reaches it through
-`callType`, at the arguments' types, which `checkUnprotoCall` asks to be
-these. The lowering gives the definition its signature
+`callType`, at the arguments' types, which `unprotoCallOk` asks to be
+compatible with these. The lowering gives the definition its signature
 (`Lower.func`). -/
 def defType (f : FunctionDecl) (b : FunctionBody) : FunType :=
   if f.type.prototyped then f.type else .mk f.type.ret (b.params.toList.map (·.var.type)) f.type.variadic true
@@ -2876,38 +2878,42 @@ def checkCompObj (cs : Array Composite) (loc : SrcPos) (what : String) (q : Qual
       s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
-/-- **A call without a prototype** (C17 6.5.2.2p6): through a function
-type that is not prototyped, of a function the unit defines (`fs`, its
-functions; the slice keeps an unprototyped function to a static
-definition of the unit, `checkFunction`). The arguments, which the
-frontend has given the default argument promotions, must be as many as
-the parameters of the definition's own identifier list (its body's
-`params`, not the type of any earlier `T f()` declaration, which has
-none), each of the slice type its parameter is declared with (which the
-promotions leave unchanged: `checkFunction` refuses a parameter passed
-with another type). So the call is lowered at the definition's signature
-(`callType`, `defType`). A call C17 makes undefined (another number of
-arguments, or a promoted type incompatible with its parameter's) or
-defines by an exception of 6.5.2.2p6 (a signed argument for the
-corresponding unsigned parameter, or the reverse, its value
+/-- **A call without a prototype** (C17 6.5.2.2p6): a call through a
+function type that is not prototyped, or of a function whose type is not
+(a K&R definition, or `T f() { ... }`). Such a call must be direct, of a
+function the unit defines (`fs`, its functions; the slice keeps an
+unprototyped function to a static definition of the unit,
+`checkFunction`), and the type it passes its arguments as (`callType`:
+for a type without a prototype, the arguments' types, which the frontend
+has given the default argument promotions) must be compatible
+(`C.funCompat`) with the type the definition is entered at (`defType`:
+for a definition without a prototype, the types its parameters are
+declared with, from its own identifier list, its body's `params`, not
+the type of any earlier `T f()` declaration, which has none). So the
+definition is not variadic, and the call passes as many arguments as the
+definition has parameters, each of a type compatible with its
+parameter's unqualified type (the promotions leave that type unchanged:
+`checkFunction` refuses a parameter passed with another type), and is
+lowered at the definition's signature. A call C17 makes undefined
+(another number of arguments, or a promoted type incompatible with its
+parameter's) or defines by an exception of 6.5.2.2p6 (a signed argument
+for the corresponding unsigned parameter, or the reverse, its value
 representable in both; a pointer to a character type for a pointer to
-`void`, or the reverse) is refused, and so is a call without a prototype
-that is not direct (`Typed.calleeCompat` asks every call of the slice to
-be). A call through a prototype is not checked here. -/
+`void`, or the reverse) is refused, and so is such a call that is not
+direct (`Typed.calleeCompat` asks every call of the slice to be). A call
+through a prototype of a function declared with one is not checked here.
+-/
 def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : Array Expr) : Bool :=
-  fty.prototyped ||
   match fn with
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
     match fs.toList.find? (·.symbol == f) with
     | some d =>
+      d.type.prototyped && fty.prototyped ||
       match d.body with
-      | some b =>
-        b.params.size == args.size &&
-          (b.params.toList.zip args.toList).all (fun (p, a) =>
-            (QualType.slice? p.var.type).isSome && QualType.slice? p.var.type == QualType.slice? a.ty)
+      | some b => C.funCompat (defType d b) (callType fty args)
       | none => false
-    | none => false
-  | _ => false
+    | none => fty.prototyped
+  | _ => fty.prototyped
 
 /-- The refusal of a call without a prototype that `unprotoCallOk`
 does not take. -/
@@ -2915,7 +2921,7 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
     Result :=
   if unprotoCallOk fs fn fty args then ok else
     reject "slice.call" loc
-      "a call without a prototype whose arguments are not, in number and type, the parameters of a definition of the unit is outside the slice"
+      "a call without a prototype (of a function declared without one, or through a type without one) that is not a direct call of a definition of the unit whose parameters its arguments match in number and type is outside the slice"
 
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
 `p += i`): if it points to a structure or union, the structure or union
