@@ -133,16 +133,21 @@ setup() {
   cp -L "$here/common/"*.c "$here/common/"*.h "$out/$1/src/" && cp -RL "$here/$1/." "$out/$1/src/" && no_links "$1: the sources" "$out/$1/src"
 }
 
-# image_checks NAME BUILD-DIR SRC-DIR DEMO TEST TIMES: both programs pass the
+# image_checks NAME BUILD-DIR SRC-DIR DEMO TEST TIMES INV-DIR: both programs pass the
 # linked-image check, from their unit records (each unit replayed with its
 # own recorded options and code model) and with explicit --c-unit
 # sources, all given one set of frontend options: an agreement check for
 # these sources, which do not branch on the code-model macros (Meson
-# compiles the library's units with -fPIC, the programs' without).
+# compiles the library's units with -fPIC, the programs' without). The
+# optimisation level is not one of that set: each --c-unit is checked at
+# the level the build compiled it at (lib.sh, compile_level, from the
+# compiles recorded in INV-DIR, the invocations that made the objects
+# linked), since the units' code depends on it (Autoconf's default CFLAGS
+# has -O2 for lean-cc; CMake's and Meson's builds here are at -O0).
 # lean-cc runs directly, so with the original PATH (its host gcc).
 image_checks() {
-  local name=$1 b=$2 s=$3 times=$6
-  local p
+  local name=$1 b=$2 s=$3 times=$6 inv=$7
+  local p u lv_arith lv_seq lv_demo lv_test_mini
   for p in "$4" "$5"; do
     # The build system's own link of the program ran the check: its time
     # report (--time-report in LDFLAGS) has a check-image pass on the line
@@ -154,14 +159,26 @@ image_checks() {
       pass "$name: $(basename "$p") passes the linked-image check from its unit records"
     else fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(head -3 "$b/check-records.log")"; fi
   done
-  if ctl "$cc" --check-image="$4" -I"$b" -I"$s" --c-unit="$s/arith.c" --c-unit="$s/seq.c" --c-unit="$s/demo.c" \
-       --foreign=putchar:1 > "$b/check-demo.log" 2>&1; then
-    pass "$name: demo passes the linked-image check"
-  else fail "$name: demo fails the linked-image check: $(head -3 "$b/check-demo.log")"; fi
-  if ctl "$cc" --check-image="$5" -I"$b" -I"$s" --c-unit="$s/arith.c" --c-unit="$s/seq.c" --c-unit="$s/test-mini.c" \
-       > "$b/check-test.log" 2>&1; then
-    pass "$name: test-mini passes the linked-image check"
-  else fail "$name: test-mini fails the linked-image check: $(head -3 "$b/check-test.log")"; fi
+  # Each source as --c-unit, after the level the build compiled it at
+  # (lv_UNIT, empty when it is unknown: the programs that link the unit
+  # are then not checked, and the unknown level is the failure).
+  for u in arith seq demo test-mini; do
+    if compile_level "$inv" "$u.c"; then printf -v "lv_${u//-/_}" '%s' "$CL_LEVEL"
+    else printf -v "lv_${u//-/_}" '%s' ""; fail "$name: the optimisation level of $u.c: $CL_WHY"; fi
+  done
+  note "$name: the units' optimisation levels: ${lv_arith:-?} ${lv_seq:-?} ${lv_demo:-?} ${lv_test_mini:-?} (arith.c, seq.c, demo.c, test-mini.c)"
+  if [ -n "$lv_arith" ] && [ -n "$lv_seq" ] && [ -n "$lv_demo" ]; then
+    if ctl "$cc" --check-image="$4" -I"$b" -I"$s" "$lv_arith" --c-unit="$s/arith.c" "$lv_seq" --c-unit="$s/seq.c" \
+         "$lv_demo" --c-unit="$s/demo.c" --foreign=putchar:1 > "$b/check-demo.log" 2>&1; then
+      pass "$name: demo passes the linked-image check"
+    else fail "$name: demo fails the linked-image check: $(head -3 "$b/check-demo.log")"; fi
+  fi
+  if [ -n "$lv_arith" ] && [ -n "$lv_seq" ] && [ -n "$lv_test_mini" ]; then
+    if ctl "$cc" --check-image="$5" -I"$b" -I"$s" "$lv_arith" --c-unit="$s/arith.c" "$lv_seq" --c-unit="$s/seq.c" \
+         "$lv_test_mini" --c-unit="$s/test-mini.c" > "$b/check-test.log" 2>&1; then
+      pass "$name: test-mini passes the linked-image check"
+    else fail "$name: test-mini fails the linked-image check: $(head -3 "$b/check-test.log")"; fi
+  fi
 }
 
 # same_header NAME LEAN GCC
@@ -288,7 +305,7 @@ else
     build_ok "autoconf: the rebuild" "$LEANCC_INVOCATIONS"
     objects_by_lean "autoconf: the rebuild" "$ldir" 4 "$inv_native" "$inv_cfg" "$LEANCC_INVOCATIONS"
     tool_logs_ok autoconf "$d/native" "$d/lean"
-    image_checks autoconf "$ldir" "$d/src" "$ldir/demo" "$ldir/test-mini" "$d/lean-link-times.jsonl"
+    image_checks autoconf "$ldir" "$d/src" "$ldir/demo" "$ldir/test-mini" "$d/lean-link-times.jsonl" "$LEANCC_INVOCATIONS"
   fi
 fi
 
@@ -324,7 +341,7 @@ else
   objects_by_lean cmake "$d/lean" 4 "$inv_cfg" "$inv_build"
   tool_logs_ok cmake "$d/lean" "$d/lean-configure.log" "$d/lean-build.log"
   demo_output cmake "$d/lean/demo" "$d/demo.out"
-  image_checks cmake "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini" "$d/lean-link-times.jsonl"
+  image_checks cmake "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini" "$d/lean-link-times.jsonl" "$inv_build"
 fi
 
 # ------------------------------------------------------------------- Meson
@@ -410,7 +427,7 @@ PY
   build_ok "meson: the rebuild" "$LEANCC_INVOCATIONS"
   objects_by_lean "meson: the rebuild" "$d/lean" 4 "$inv_cfg" "$LEANCC_INVOCATIONS"
   tool_logs_ok meson "$d/default" "$d/lean" "$d/default-setup.log" "$d/default-build.log" "$d/lean-setup.log" "$d/lean-build.log" "$d/lean-test.log"
-  image_checks meson "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini" "$d/lean-link-times.jsonl"
+  image_checks meson "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini" "$d/lean-link-times.jsonl" "$LEANCC_INVOCATIONS"
 fi
 
 # --------------------------------------------------- Pinned real projects
