@@ -783,7 +783,7 @@ fi
 shtile() { # NAME ROW ARGS...: refused, by the tiling rule, for ROW
   local name=$1 row=$2; shift 2
   rm -f "$shd/r.so"
-  if ! scc "$@" -o "$shd/r.so" 2>"$shd/err" && grep -F -- "$row" "$shd/err" | grep -qF "is not exactly the pieces of the lean-cc units" \
+  if ! scc "$@" -o "$shd/r.so" 2>"$shd/err" && grep -F -- "$row" "$shd/err" | has -F "is not exactly the pieces of the lean-cc units" \
       && [ ! -e "$shd/r.so" ] && [ ! -L "$shd/r.so" ]; then
     pass "shared: refused: $name"
   else fail "shared: $name: $(head -3 "$shd/err")"; fi
@@ -792,7 +792,7 @@ shtile() { # NAME ROW ARGS...: refused, by the tiling rule, for ROW
 # executable (the host control), and lean-cc refuses it.
 printf '\t.section\t.eh_frame,"ax",@progbits\n\tret\n' > "$shd/efx.s"
 as "$shd/efx.s" -o "$shd/efx.o" && ld -r "$shd/d1g.o" "$shd/efx.o" -o "$shd/mixefx.o" 2>/dev/null || fail "shared: ld -r of an executable .eh_frame (test setup)"
-if gcc -shared "$shd/mixefx.o" -o "$shd/hefx.so" 2>/dev/null && readelf -SW "$shd/hefx.so" | grep -E ' \.eh_frame +PROGBITS' | grep -qE ' AX '; then
+if gcc -shared "$shd/mixefx.o" -o "$shd/hefx.so" 2>/dev/null && readelf -SW "$shd/hefx.so" | grep -E ' \.eh_frame +PROGBITS' | has -E ' AX '; then
   pass "shared: host control: an executable .eh_frame stays executable"
 else fail "shared: host control: an executable .eh_frame is not AX in gcc's link"; fi
 shtile "an executable .eh_frame in a partial link" "the input section .eh_frame of '$shd/mixefx.o'" -shared "$shd/mixefx.o"
