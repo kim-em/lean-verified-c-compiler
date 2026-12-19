@@ -603,7 +603,7 @@ reasons (`file:line:col: error: … [slice.…]`) and `lean-cc: FILE:
 outside the slice (N reasons above)`, or `(1 reason above)` for one
 reason, and the driver exits with
 status 1; so does a unit `compileUnit` rejects (`CompileError.rejected`,
-such as `[bounds.params]`: more than six parameters). An internal error
+such as `[bounds.params]`: more than 22 parameters). An internal error
 of the compiler (`CompileError.internal`, unreachable on units in the
 slice, docs/COMPLETENESS.md) is reported as a bug of lean-cc, with exit
 status 1. No output file is written for a rejected unit.
