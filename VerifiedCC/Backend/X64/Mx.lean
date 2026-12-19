@@ -176,8 +176,9 @@ inductive Instr where
   value of a floating value (a NaN is true, `-0.0` false). -/
   | ftest (f : C.FFmt) (dst a : VReg)
   /-- A call by the System V convention: arguments of the given widths,
-  signedness and classes (at most six integer arguments in the first
-  slice), and the result's width and class (`true`: SSE) if the callee
+  signedness and classes (in the first slice at most 22 INTEGER
+  arguments, those after the sixth on the stack, and none of class SSE
+  until #692's S2b2b), and the result's width and class (`true`: SSE) if the callee
   returns one, with the register it goes to if it is used. The width and
   class are kept for a discarded result: they are the shape of what the
   environment returns (`Mx.resultFits`). -/

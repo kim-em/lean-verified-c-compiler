@@ -7,4 +7,8 @@ stdout 2 word
 snprintf wrote [1-22-333], 8
 snprintf wrote [1-2], 8
 snprintf would write 8
+1 2 3 4 5 | A -1234 -1234567890123 word
+1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 word
+word -1 -2 -3 -4 | 250 65000 18446744073709551615 12345678901234567890 1-2
+snprintf wrote [10.20.30.40.50.60], 17
 hello, world

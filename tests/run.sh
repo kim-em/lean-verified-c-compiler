@@ -3778,7 +3778,7 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # loop's run.
 for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-seven:6:slice.call:a call of the variadic function 'printf' passes 7 arguments; the slice passes at most 6, all in registers" \
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments; the slice passes at most 22" \
          "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
@@ -3786,13 +3786,14 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# Seven fixed parameters of a variadic prototype: the call's count
-# (slice.call) and both parameter bounds (bounds.params, at the
-# declaration and at the call), in that order.
+# Seven fixed parameters of a variadic prototype: both parameter bounds
+# (bounds.params, at the declaration and at the call), in that order;
+# the call's seven arguments are within the call's bound (Slice.checkVaArgs,
+# 22), so no slice.call.
 printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7); }\n' > "$out/va-seven-fixed.c"
 if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then fail "intake: va-seven-fixed.c must be refused"
-elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[slice.call] [bounds.params] [bounds.params] " ]; then
-  pass "intake: a call through a seven-fixed-parameter variadic prototype gets slice.call and both bounds.params"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[bounds.params] [bounds.params] " ]; then
+  pass "intake: a call through a seven-fixed-parameter variadic prototype gets both bounds.params, and no slice.call"
 else fail "intake: va-seven-fixed.c: $(head -4 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function

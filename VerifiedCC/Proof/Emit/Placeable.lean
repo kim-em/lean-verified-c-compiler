@@ -352,6 +352,10 @@ theorem enc_argMoves (c : FCtx) (args : List Mx.Arg) : Enc (argMoves c args) := 
   unfold argMoves
   exact Enc.flatMap fun x hx => (enc_ldV _ _ (argRegs_ne (List.of_mem_zip hx).2) _).append (enc_argExt _ _)
 
+theorem enc_stackArgs (c : FCtx) (args : List Mx.Arg) : Enc (stackArgs c args) := by
+  unfold stackArgs
+  exact Enc.flatMap fun _ _ => ((enc_ldV _ _ (by decide) _).append (enc_argExt _ _)).append (enc_stRsp _ _)
+
 theorem enc_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : Enc (callRet c r) := by
   unfold callRet; split
   · exact (enc_zext _ _).append (enc_stV _ _ _)
@@ -359,11 +363,12 @@ theorem enc_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : Enc (callRet c r
 
 theorem enc_callSeq (c : FCtx) (l : Kraken.Label) (args : List Mx.Arg) (r : Option (Bits × Mx.VReg)) :
     Enc (callSeq c l args r) :=
-  ((enc_argMoves c args).append (Enc.cons encB_alZero (Enc.one (encB_call l)))).append (enc_callRet c r)
+  (((enc_stackArgs c args).append (enc_argMoves c args)).append
+    (Enc.cons encB_alZero (Enc.one (encB_call l)))).append (enc_callRet c r)
 
 theorem enc_callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Mx.VReg)) :
     Enc (callIndSeq c f args r) :=
-  (((enc_argMoves c args).append (enc_ldV _ _ (by decide) _)).append
+  ((((enc_stackArgs c args).append (enc_argMoves c args)).append (enc_ldV _ _ (by decide) _)).append
     (Enc.cons encB_alZero (Enc.one (by decide +kernel)))).append (enc_callRet c r)
 
 /-! ### Instruction sequences -/
