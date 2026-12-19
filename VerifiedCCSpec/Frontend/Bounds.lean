@@ -11,22 +11,37 @@ import VerifiedCCSpec.C.Step
 
 `docs/design/COMPILER-ARCH.md`, *Lowering* (`Bounds`): every function
 type the unit defines, declares and uses (calls, or takes the address of
-in an initialiser), or calls has at most six parameters, and every
+in an initialiser), or calls has at most 22 parameters of class
+INTEGER (`maxParams`) and eight of class SSE (`float`, `double`;
+`Slice.sseTy`, `Slice.maxSseArgs`), counted apart, and every
 object the unit defines, or declares and uses, is smaller than `2 ^ 62`
 bytes, as is its flattened initialiser; and every global object's
 alignment, declarations included, used or not, is a positive power of
 two (`alignPow2`, C17 6.2.8p4: no valid program has another, but the
 frontend's `WellTyped` does not say so).
 
-Justification: the first slice passes every argument in the six integer
-argument registers of the System V AMD64 ABI (`rdi`, `rsi`, `rdx`, `rcx`,
-`r8`, `r9`; psABI §3.2.3), where the ABI relation places them
-(`AbiMatch`'s `ArgsAt`). Arguments on the stack are a later slice, which
-removes this bound. The bound here is on declared parameters; a call of
-a variadic function passes its trailing arguments too, and the intake
-bounds those calls' arguments in all (`Slice.checkVaArgs`,
-`Typed.callArity`), so a seventh argument of such a call is refused
-there. The object size bound is
+Justification: the slice passes the first six arguments of class
+INTEGER in the integer argument registers of the System V AMD64 ABI
+(`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`) and the rest in eightbytes on
+the stack, at `[rsp + 8, ...)` when the callee is entered, and every
+argument of class SSE (a `float` or `double`) in a vector argument
+register, `%xmm0`-`%xmm7` (psABI §3.2.3; the classes are counted
+apart), where the ABI relation places them (`AbiMatch`'s `ArgsAt` and
+`ArgsInAt`); an SSE argument on the stack is not compiled. A caller
+stores its stack arguments in its 128-byte outgoing argument area
+(`Open.argWindow`), at most sixteen, so a call passes at most 22
+INTEGER arguments, and eight SSE ones, the bounds of a variadic call's arguments too
+(`Slice.maxCallArgs`, `Slice.checkVaArgs`, `Typed.callArity`). The bound
+on parameters is the same, so that every call of a function of the units
+can pass all of them. It is a limit of this verified subset, not one of
+C17's translation limits: C17 5.2.4.1p1 asks that an implementation
+translate and execute at least one program with 127 parameters in one
+function definition and 127 arguments in one call, among its other
+minima, which the subset does not claim to meet. A
+call of a foreign function with more than six fixed INTEGER parameters
+is refused at the link (its arity, `Link.LinkError.arity`, counts the
+INTEGER ones), and one with more than eight SSE ones by the image check
+(`ImageCheck.sseProblems`). The object size bound is
 an implementation limit (C17 5.2.4.1 allows translation limits; no object
 can exceed the address space, x86-64 user space being `2 ^ 47` bytes):
 emission's sizes and padding are 63-bit assembler operands. Nothing else
@@ -45,14 +60,20 @@ namespace VerifiedCC.Frontend.Bounds
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Frontend.Slice (Rejection)
 
-/-- The largest number of parameters of the first slice. -/
-def maxParams : Nat := 6
+/-- The largest number of parameters of class INTEGER of the slice: as
+many as a call passes (`Slice.maxCallArgs`, 22: six in registers and
+sixteen on the stack); `Slice.maxSseArgs` bounds those of class SSE. -/
+def maxParams : Nat := Slice.maxCallArgs
 
-/-- A rejection of a function type with too many parameters. -/
+/-- A rejection of a function type with too many parameters of either
+register class (`Slice.intCount`, `Slice.sseCount`): more than
+`maxParams` INTEGER or `Slice.maxSseArgs` SSE ones (the INTEGER count
+includes the types outside the slice, which have their own refusals:
+`Slice.intCount`). -/
 def tooMany (loc : SrcPos) (what : String) (f : FunType) : Array Rejection :=
-  if f.params.length ≤ maxParams then #[] else
+  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else
     #[{ id := "bounds.params", loc := some loc,
-        message := s!"{what} has {f.params.length} parameters; the slice passes at most {maxParams}, all in registers" }]
+        message := s!"{what} has {Slice.intCount f.params} parameters of class INTEGER and {Slice.sseCount f.params} of class SSE; the slice passes at most {maxParams} (six in registers and the rest on the stack) and {Slice.maxSseArgs} (all in registers)" }]
 
 mutual
 /-- The calls of an expression whose function type has too many
@@ -171,7 +192,7 @@ def checkAlign (g : GlobalVar) : Array Rejection :=
         message := s!"the global '{g.name}' has alignment {g.align}, not a positive power of two (C17 6.2.8p4)" }]
 
 /-- Every function type the unit defines (with its body's calls), or
-declares and uses, that has more than six parameters, every object it defines, or declares and
+declares and uses, that has more than `maxParams` INTEGER or eight SSE parameters, every object it defines, or declares and
 uses, that is too large, and every global whose alignment is not a
 positive power of two. -/
 def check (p : Program) : Array Rejection :=
@@ -193,7 +214,7 @@ namespace VerifiedCC.Frontend
 
 /-- **`Bounds`**, the first slice's bounds as a source predicate: no
 function the unit defines, or declares and uses, and no call in it, has
-more than six parameters, no object it defines, or declares and uses, nor the
+more than 22 INTEGER (`Bounds.maxParams`) or eight SSE parameters, no object it defines, or declares and uses, nor the
 initialiser of one, is of `2 ^ 62` bytes or more, and every global's
 alignment is a positive power of two (`Bounds.alignPow2`). -/
 def Bounds (p : LeanCFrontend.Ast.Program) : Prop := (Bounds.check p).isEmpty = true

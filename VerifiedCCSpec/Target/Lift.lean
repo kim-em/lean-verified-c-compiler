@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.Target.X64.Kraken
+import VerifiedCCSpec.Target.Kraken
 
 /-!
 # Lifting Kraken's effect trees to a relation

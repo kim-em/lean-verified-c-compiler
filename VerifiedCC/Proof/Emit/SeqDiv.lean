@@ -368,13 +368,13 @@ theorem divRes_rdx32 (s : MachineData) (st : StatusFlags) (q r : BitVec 32) :
 
 theorem divRes_eff64 (s : MachineData) (st : StatusFlags) (q r : BitVec 64) :
     RegEffect s (divRes s st .W64 q r) [.rax, .rdx] := by
-  refine ⟨fun R hR => ?_, rfl, rfl⟩
+  refine ⟨fun R hR => ?_, rfl, rfl, fun _ _ => rfl⟩
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hR
   rw [divRes, set_low64, set_low64, get64_set64_other _ hR.2, get64_set64_other _ hR.1]
 
 theorem divRes_eff32 (s : MachineData) (st : StatusFlags) (q r : BitVec 32) :
     RegEffect s (divRes s st .W32 q r) [.rax, .rdx] := by
-  refine ⟨fun R hR => ?_, rfl, rfl⟩
+  refine ⟨fun R hR => ?_, rfl, rfl, fun _ _ => rfl⟩
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hR
   rw [divRes, set_low32, set_low32, get64_set64_other _ hR.2, get64_set64_other _ hR.1]
 

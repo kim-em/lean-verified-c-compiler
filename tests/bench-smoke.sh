@@ -247,6 +247,85 @@ BENCH_MANIFEST="$t/MANIFEST-kind" bench/fetch.sh --verify-only --kind=bench core
   && fail "fetch.sh --kind=bench must refuse a tool record" \
   || { grep -q "kind mismatch" "$t/kind.log" && pass "fetch.sh --kind=bench refuses a tool record" \
        || fail "fetch.sh --kind=bench: wrong diagnostic"; }
+# --- Downloads, offline, through a stand-in curl on PATH: it records its
+#     arguments, its standard input and whether GITHUB_TOKEN is in its
+#     environment, and writes STUB_BODY to its -o file (for the API only
+#     when asked for the raw media type; a JSON envelope otherwise). Its
+#     responses, one per call, come from STUB_STATUS (space-separated, the
+#     last one repeated; 200 by default). A file pinned at a commit on
+#     raw.githubusercontent.com goes through the GitHub API with
+#     GITHUB_TOKEN, the Authorization header on curl's stdin only (not in
+#     its arguments, environment or a shell trace), and otherwise to its
+#     own URL, unauthenticated.
+mkdir -p "$t/dl/bin" "$t/dl/cache"
+cat > "$t/dl/bin/curl" <<'EOF2'
+#!/usr/bin/env bash
+n=$(( $(cat "$STUB_LOG.n" 2> /dev/null || echo 0) + 1 )); echo "$n" > "$STUB_LOG.n"
+printf '%s\n' "$@" > "$STUB_LOG.args"
+if [ -n "${GITHUB_TOKEN+x}" ]; then echo set > "$STUB_LOG.env"; else : > "$STUB_LOG.env"; fi
+out= hdr= k=0 raw=0 prev= url=
+for a in "$@"; do
+  case "$prev" in -o) out=$a ;; -D) hdr=$a ;; esac
+  [ "$a" = -K ] && k=1
+  [ "$a" = 'Accept: application/vnd.github.raw+json' ] && raw=1
+  prev=$a; url=$a
+done
+if [ "$k" = 1 ]; then cat > "$STUB_LOG.stdin"; else : > "$STUB_LOG.stdin"; fi
+read -r -a sts <<< "${STUB_STATUS:-200}"
+st=${sts[$(( n <= ${#sts[@]} ? n - 1 : ${#sts[@]} - 1 ))]}
+printf 'HTTP/2 %s\r\ncontent-type: text/plain\r\n\r\n' "$st" > "$hdr"
+[ "$st" = 200 ] || exit 22
+case "$url" in
+  https://api.github.com/*) if [ "$raw" = 1 ]; then printf '%s' "$STUB_BODY" > "$out"; else printf '{"content": ""}\n' > "$out"; fi ;;
+  *) printf '%s' "$STUB_BODY" > "$out" ;;
+esac
+EOF2
+chmod +x "$t/dl/bin/curl"
+dl_sha=$(printf 'payload\n' | sha256sum | cut -c1-64)
+dl_rev=0123456789abcdef0123456789abcdef01234567
+printf '[dl]\nkind: bench\nfetch: %s d/f.c https://raw.githubusercontent.com/o/r/%s/d/f.c\n' "$dl_sha" "$dl_rev" > "$t/dl/MANIFEST"
+printf '[dl]\nkind: bench\nfetch: %s d/f.c https://raw.githubusercontent.com/o/r/main/d/f.c\n' "$dl_sha" > "$t/dl/MANIFEST-branch"
+dl() { # env assignments for the run, then the command
+  rm -rf "$t/dl/cache/dl" "$t/dl/log.n"
+  timeout 120 env PATH="$t/dl/bin:$PATH" STUB_LOG="$t/dl/log" STUB_BODY=$'payload\n' BENCH_CACHE="$t/dl/cache" \
+    BENCH_MANIFEST="$t/dl/MANIFEST" "$@" > "$t/dl/out.log" 2>&1
+}
+dl_tok=ghs_TESTtoken123
+if dl GITHUB_TOKEN=$dl_tok bash -x bench/fetch.sh dl \
+   && [ "$(head -1 "$t/dl/log.args")" = -q ] && has -qxF -- "https://api.github.com/repos/o/r/contents/d/f.c?ref=$dl_rev" < "$t/dl/log.args" \
+   && has -qF "Authorization: Bearer $dl_tok" < "$t/dl/log.stdin" && [ ! -s "$t/dl/log.env" ] \
+   && ! grep -qF "$dl_tok" "$t/dl/log.args" "$t/dl/out.log" && [ "$(cat "$t/dl/cache/dl/d/f.c")" = payload ]; then
+  pass "fetch.sh: a raw pin goes through the GitHub API, the token only in curl's stdin (not its arguments, environment or a trace)"
+else fail "fetch.sh: authenticated download: $(tail -3 "$t/dl/out.log")"; fi
+if dl env -u GITHUB_TOKEN bash bench/fetch.sh dl \
+   && has -qxF -- "https://raw.githubusercontent.com/o/r/$dl_rev/d/f.c" < "$t/dl/log.args" && has -qxF -- --retry < "$t/dl/log.args" \
+   && ! has -qxF -- -K < "$t/dl/log.args" && [ ! -s "$t/dl/log.stdin" ] && [ "$(cat "$t/dl/cache/dl/d/f.c")" = payload ]; then
+  pass "fetch.sh: without GITHUB_TOKEN a raw pin is fetched from raw, unauthenticated, with curl's retries"
+else fail "fetch.sh: unauthenticated download: $(tail -3 "$t/dl/out.log")"; fi
+if dl GITHUB_TOKEN=$dl_tok BENCH_MANIFEST="$t/dl/MANIFEST-branch" bash bench/fetch.sh dl \
+   && has -qxF -- "https://raw.githubusercontent.com/o/r/main/d/f.c" < "$t/dl/log.args" \
+   && ! has -qxF -- -K < "$t/dl/log.args" && [ ! -s "$t/dl/log.stdin" ] && [ ! -s "$t/dl/log.env" ]; then
+  pass "fetch.sh: with GITHUB_TOKEN, a URL outside the API's grammar (a branch) is fetched as it is, without the token"
+else fail "fetch.sh: token-present fallback: $(tail -3 "$t/dl/out.log")"; fi
+if dl GITHUB_TOKEN=$dl_tok STUB_BODY=other bash bench/fetch.sh dl; then fail "fetch.sh: a downloaded file with the wrong checksum must be refused"
+elif grep -q "checksum mismatch" "$t/dl/out.log" && [ ! -e "$t/dl/cache/dl/d/f.c" ]; then
+  pass "fetch.sh: an authenticated download is checksum-verified"
+else fail "fetch.sh: authenticated checksum mismatch: wrong diagnostic: $(tail -2 "$t/dl/out.log")"; fi
+if dl GITHUB_TOKEN=$dl_tok STUB_STATUS="503 200" bash bench/fetch.sh dl && [ "$(cat "$t/dl/log.n")" = 2 ] \
+   && grep -q "attempt 1 failed" "$t/dl/out.log" && [ "$(cat "$t/dl/cache/dl/d/f.c")" = payload ]; then
+  pass "fetch.sh: through the API, a 503 is retried"
+else fail "fetch.sh: API 503 retry: $(tail -3 "$t/dl/out.log")"; fi
+for dl_st in 403 404; do
+  if dl GITHUB_TOKEN=$dl_tok STUB_STATUS=$dl_st bash bench/fetch.sh dl; then fail "fetch.sh: an API $dl_st must fail the download"
+  elif grep -q "download failed" "$t/dl/out.log" && [ "$(cat "$t/dl/log.n")" = 1 ]; then
+    pass "fetch.sh: an API $dl_st that is not a rate limit fails at once"
+  else fail "fetch.sh: API $dl_st: wrong diagnostic: $(tail -2 "$t/dl/out.log")"; fi
+done
+if dl GITHUB_TOKEN='a"b' bash bench/fetch.sh dl; then fail "fetch.sh: a malformed GITHUB_TOKEN must be refused"
+elif grep -q "GITHUB_TOKEN has characters" "$t/dl/out.log" && ! grep -qF 'a"b' "$t/dl/out.log"; then
+  pass "fetch.sh: a malformed GITHUB_TOKEN is refused, unprinted"
+else fail "fetch.sh: malformed token: wrong diagnostic: $(tail -2 "$t/dl/out.log")"; fi
+
 # A checksum mismatch in a used record fails the run before any build; the
 # same mismatch in a record the run does not use does not.
 cp "$t/cache/coremark/core_util.c" "$t/core_util.c.good"
@@ -523,11 +602,11 @@ if [ -x "$cc" ]; then
     pass "compile time records lean-cc's per-pass --time-report"
   else fail "per-pass compile time: $(tail -3 "$t/perpass.log")"; fi
   # codegen-baseline's classification against the real driver's wording
-  # and time report: one compiled, one outside the slice (seven
+  # and time report: one compiled, one outside the slice (23
   # parameters, [bounds.params]), one with a missing include.
   rc_=$t/codegen-real; mkdir -p "$rc_/tests"
   echo 'int main(void) { return 0; }' > "$rc_/tests/ok.c"
-  printf 'int f(int a, int b, int c, int d, int e, int g, int h) { return a + h; }\nint main(void) { return 0; }\n' > "$rc_/tests/rej.c"
+  printf 'int f(%sint w) { return w; }\nint main(void) { return 0; }\n' "$(printf 'int a%s, ' $(seq 1 22))" > "$rc_/tests/rej.c"
   printf '#include "no-such-header.h"\nint main(void) { return 0; }\n' > "$rc_/tests/inc.c"
   # The fixture's rejection is the one meant (the script keeps no
   # diagnostics for a rejected row, so the compiler is asked directly).

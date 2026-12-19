@@ -11,8 +11,10 @@ import VerifiedCC.Proof.Emit.SimCall
 `emit` succeeds only on units that pass `unitChecks`
 (`emit_unitChecks`). From a link of emitted units:
 
-* **at most six parameters** (`paramsLe_of`, `EntryIface.params6`) and
-  `maxArgs` arguments of a call (`callArgs_of`, `callIndArgs_of`);
+* **parameters that fit**, at most 22 INTEGER (six in registers)
+  and eight SSE ones (`regsFit_of`, `EntryIface.regsFit`), and at most
+  `maxArgs` INTEGER and `maxSse` SSE arguments of a call, each of an ABI
+  width (`unitChecks_callArgs`, `Placed.callsOk`);
 * **no call of an undefined internal function** (`noUndefInternal_of`,
   `CallPlaced.noUndefInternal`);
 * **every directive of the linked program is placeable**
@@ -36,38 +38,39 @@ variable {al : Mx.Func → Assignment}
 /-! ## The checks, unfolded -/
 
 theorem unitChecks_funcs {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
-    ∀ f ∈ un.funcs, f.params.length ≤ argRegs.length ∧
+    ∀ f ∈ un.funcs, regsFit f.pflt = true ∧
       ∀ lb ∈ f.blocks, (∀ i ∈ lb.2.body, callResolved un i = true) ∧ retWidthOk f lb.2.term = true := by
-  simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  exact fun f hf => ⟨(h.1.1.1.1.1.1 f hf).1, fun lb hlb => ⟨((h.1.1.1.1.1.1 f hf).2 lb hlb).1, ((h.1.1.1.1.1.1 f hf).2 lb hlb).2⟩⟩
+  simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
+  exact fun f hf => ⟨(h.1.1.1.1.1 f hf).1, fun lb hlb => ⟨((h.1.1.1.1.1 f hf).2 lb hlb).1, ((h.1.1.1.1.1 f hf).2 lb hlb).2⟩⟩
 
 theorem unitChecks_dirs {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ s ∈ ss, ∀ d ∈ s.dirs, dirPlaceable d = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  exact h.1.1.1.1.1.2
+  exact h.1.1.1.1.2
 
 theorem unitChecks_callArgs {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ f ∈ un.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  exact h.1.1.1.1.2
+  exact h.1.1.1.2
 
 /-- Every defined object's alignment is a positive power of two. -/
 theorem unitChecks_globals {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ g ∈ un.globals, ∀ items, g.init = some items → 0 < g.align ∧ 2 ^ Nat.log2 g.align = g.align := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
   intro g hg items hi
-  have := h.1.1.2 g hg
+  have := h.1.2 g hg
   simp only [globalAlignOk, hi, Option.isNone_some, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq,
     beq_iff_eq] at this
   exact this
 
 /-- Every direct call of an external function the unit does not define
-has a declaration of its widths, or, for a variadic declaration, whose
-parameters' widths start its own, with its result width (`callDeclared`). -/
+has a declaration of its widths and register classes, or, for a variadic
+declaration, whose parameters' widths and classes start its own, with
+its result width and class (`callDeclared`). -/
 theorem unitChecks_callDeclared {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ f ∈ un.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared un i = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  exact h.1.2
+  exact h.2
 
 /-- Unit `u` of a link of emitted units passed `unitChecks`. -/
 theorem unitChecks_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
@@ -79,11 +82,11 @@ theorem unitChecks_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
 
 /-! ## Parameters, returns, internal calls -/
 
-/-- **At most six parameters** (`EmitGaps.paramsLe`). -/
-theorem paramsLe_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
+/-- **Parameters that fit, per bank**, as the entry simulation needs
+them (`EntryIface.regsFit`, `ParamsFit`). -/
+theorem regsFit_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
-    ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), ms[u]? = some un → f ∈ un.funcs →
-      f.params.length ≤ Backend.X64.argRegs.length :=
+    ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), ms[u]? = some un → f ∈ un.funcs → regsFit f.pflt = true :=
   fun _ _ f hu hf => (unitChecks_funcs (unitChecks_of he hl hu) f hf).1
 
 theorem mx_funcsOf_mem {P : List Mx.Unit} {u : Nat} {un : Mx.Unit} {fn : Mx.Func} (hu : P[u]? = some un)
@@ -111,32 +114,6 @@ theorem noUndefInternal_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
     unfold Mx.findDirect Mx.findDef at hnone
     have := List.find?_eq_none.mp hnone (u, g) (mx_funcsOf_mem hu hg)
     simp [hgf] at this
-
-/-- **An indirect call passes at most `maxArgs` arguments** (`callArgsOk`). -/
-theorem callIndArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
-    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
-    let E := ctxOf os ms al objs L st F pl
-    ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ maxArgs := by
-  intro E u g args ret hc
-  obtain ⟨un, fn, l, b, k, hu, hf, hb, hk⟩ := hc
-  have hu' : ms[u]? = some un := hu
-  have h := unitChecks_callArgs (unitChecks_of he hl hu') fn hf (l, b) (block_mem hb) _ (List.mem_of_getElem? hk)
-  simp only [callArgsOk, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.1
-
-/-- **A direct call passes at most `maxArgs` arguments** (`callArgsOk`). -/
-theorem callArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
-    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
-    let E := ctxOf os ms al objs L st F pl
-    ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ maxArgs := by
-  intro E u f args ret hc
-  obtain ⟨un, fn, l, b, k, hu, hf, hb, hk⟩ := hc
-  have hu' : ms[u]? = some un := hu
-  have h := unitChecks_callArgs (unitChecks_of he hl hu') fn hf (l, b) (block_mem hb) _ (List.mem_of_getElem? hk)
-  simp only [callArgsOk, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.1
 
 /-! ## The linked program's directives -/
 

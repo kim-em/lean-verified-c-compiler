@@ -5,11 +5,9 @@
 # tests/abi/quick.sh: the quick mode of the ABI interop harness and its
 # self-tests (docs/TESTING.md), run by tests/run.sh. Prints one
 # PASS/FAIL/SKIP line per test; exits non-zero if any test fails.
-#   - the generator is seed-reproducible, stays in the first slice but
-#     for its parameter bound (lexically, and under the real slice check
-#     whenever lean-cc has it, which rejects the pairs for Bounds alone,
-#     [bounds.params]), and always passes arguments on the stack and calls
-#     back into the other unit;
+#   - the generator is seed-reproducible, stays in the slice (lexically,
+#     and under the real slice check whenever lean-cc has it), and always
+#     passes arguments on the stack and calls back into the other unit;
 #   - empty seed ranges are rejected;
 #   - gcc against gcc passes in all four combinations and the delivery path;
 #   - each injected ABI fault (tests/difftest/fault_cc.py) is detected,
@@ -18,10 +16,8 @@
 #     (the trusted runtime's call-sequence check), and a fault only in the
 #     delivered program;
 #   - the compiler under test ($CC_UNDER_TEST, else lean-cc) passes the
-#     quick seed range; lean-cc, whose first slice has at most six
-#     parameters, rejects every pair as expected ([bounds.params] alone,
-#     reported, not counted as a pass of the interop), and a compiler
-#     rejecting a pair for any other reason fails.
+#     quick seed range, and a compiler rejecting a pair, for any reason
+#     ([bounds.params] included, since stack parameters), fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 here="$root/tests/abi"
@@ -64,7 +60,7 @@ done
 [ "$ok" -eq 1 ] && pass "50 generated caller/callee pairs stay in the first slice (lexical check), with stack arguments and callbacks with stack arguments" \
   || fail "generated pairs: $(head -3 "$out/slice.log")"
 if [ "$real_slice" -eq 1 ]; then
-  if abi slice --seeds 0:200 > "$out/real-slice.log" 2>&1; then pass "200 generated caller/callee pairs pass the real slice check (lean-cc -fsyntax-only) but for Bounds (stack arguments)"
+  if abi slice --seeds 0:200 > "$out/real-slice.log" 2>&1; then pass "200 generated caller/callee pairs pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated pairs fail the real slice check: $(grep -E '^(FAIL|abi)' "$out/real-slice.log" | head -3)"; fi
 else skip "real slice check of generated pairs (lean-cc has no frontend yet: lexical check only)"; fi
 for r in 2:2 5:2; do
@@ -165,11 +161,9 @@ sys.exit(0 if ms and all(not m["delivered-by-cut"]["ok"] and all(v.get("ok") for
 then pass "a fault only in the delivered program fails exactly the delivery path"
 else fail "a fault only in the delivered program (exit $rc)"; fi
 
-# --- Expected rejections: a compiler under test that rejects a pair for
-#     Bounds alone ([bounds.params], stack arguments) is reported as an
-#     expected rejection; one that rejects it for another reason fails,
-#     the old spelling [bounds1.params] (before the milestone-4 rename)
-#     included.
+# --- Rejections: a compiler under test that rejects a pair fails,
+#     whatever the reason: [bounds.params] (stack parameters are in the
+#     slice since #755), its old spelling [bounds1.params], or another.
 mkdir -p "$out/rejcc"
 for kind in bounds bounds1 oldsum other; do
   what=slice
@@ -185,15 +179,62 @@ exec gcc "$@"
 ' "$id" "$what" > "$out/rejcc/$kind"
   chmod +x "$out/rejcc/$kind"
 done
-if abi run --seeds 0:3 --cc "$out/rejcc/bounds" --out "$out/rej-bounds" $SL > "$out/rej-bounds.log" 2>&1 \
-   && grep -q "3 of 3 seeds rejected by the compiler under test as expected" "$out/rej-bounds.log"; then
-  pass "a compiler rejecting the pairs for Bounds alone ([bounds.params]): an expected rejection, reported"
-else fail "a Bounds-only rejection ([bounds.params]): $(tail -3 "$out/rej-bounds.log")"; fi
-for kind in other bounds1 oldsum; do
-  if abi run --seeds 0:3 --cc "$out/rejcc/$kind" --out "$out/rej-$kind" $SL > "$out/rej-$kind.log" 2>&1; then
-    fail "a compiler rejecting the pairs for another reason ([$(grep -o '\[[a-z0-9.]*\]' "$out/rejcc/$kind" | head -1)]) must fail"
-  else pass "a compiler rejecting the pairs for another reason ($kind) fails"; fi
+# Exit 1, all three seeds failing with valid gcc-gcc controls (nfailing
+# is -1 on any invalid case), and each failing case records the compiler
+# under test's rejection, with its reason, for both units: a harness that
+# fails before testing the wrapper does not pass.
+for kind in bounds other bounds1 oldsum; do
+  case $kind in
+    bounds|oldsum) id=bounds.params ;;
+    bounds1) id=bounds1.params ;;
+    *) id=slice.type ;;
+  esac
+  abi run --seeds 0:3 --cc "$out/rejcc/$kind" --out "$out/rej-$kind" $SL > "$out/rej-$kind.log" 2>&1; rc=$?
+  if [ "$rc" -eq 1 ] && [ "$(nfailing "$out/rej-$kind")" -eq 3 ] \
+     && py -c 'import json,sys,glob
+ms = [json.load(open(p))["result"] for p in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
+ok = len(ms) == 3 and all(all("[" + sys.argv[2] + "]" in m.get("compile_failures", {}).get(u + "-cut", "") for u in ("caller", "callee"))
+                          and not any(k.endswith("-gcc") for k in m.get("compile_failures", {})) for m in ms)
+sys.exit(0 if ok else 1)' "$out/rej-$kind" "$id"
+  then pass "a compiler rejecting the pairs ($kind, [$id]) fails on every seed, for that reason"
+  else fail "a compiler rejecting the pairs ($kind, [$id]) must fail on every seed for that reason (exit $rc)"; fi
 done
+
+# A rejection only on the delivery path (the compiler under test's own
+# link of caller.c and callee.c; its -c compiles are gcc's) fails exactly
+# that path: the four object combinations pass, delivery fails.
+printf '#!/usr/bin/env bash
+case " $* " in *" -c "*) exec gcc "$@";; esac
+for a in "$@"; do case "$a" in *.c) echo "$a:1:1: error: rejected [bounds.params]" >&2; echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done
+exec gcc "$@"
+' > "$out/rejcc/deliver"
+chmod +x "$out/rejcc/deliver"
+abi run --seeds 0:3 --cc "$out/rejcc/deliver" --out "$out/rej-deliver" $SL > "$out/rej-deliver.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && [ "$(nfailing "$out/rej-deliver")" -eq 3 ] \
+   && py -c 'import json,sys,glob
+ms = [json.load(open(p))["result"]["combos"] for p in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
+sys.exit(0 if len(ms) == 3 and all(m["delivered-by-cut"].get("status") == "delivery failure"
+                                   and "[bounds.params]" in m["delivered-by-cut"].get("stderr", "")
+                                   and sum(1 for k, v in m.items() if k != "delivered-by-cut" and v.get("ok")) == 4 for m in ms) else 1)' "$out/rej-deliver"
+then pass "a compiler rejecting the pairs only at its own link ([bounds.params]) fails exactly the delivery path"
+else fail "a compiler rejecting the pairs only at its own link must fail exactly the delivery path (exit $rc)"; fi
+# The real slice check's verdict has no exemption: a slice checker that
+# refuses the generated pairs with [bounds.params] (and passes the
+# probes) makes every pair invalid, not in the slice.
+if [ "$real_slice" -eq 1 ]; then
+  printf '#!/usr/bin/env bash
+for a in "$@"; do case "$a" in */caller.c|*/callee.c) echo "$a:1:1: error: rejected [bounds.params]" >&2; echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done
+exec %s "$@"
+' "${SLICE_CHECK:-$root/.lake/build/bin/lean-cc}" > "$out/rejcc/slice"
+  chmod +x "$out/rejcc/slice"
+  abi run --seeds 0:2 --cc gcc --slice on --slice-check "$out/rejcc/slice" --out "$out/rej-slice" > "$out/rej-slice.log" 2>&1; rc=$?
+  if [ "$rc" -ne 0 ] && py -c 'import json,sys,glob
+d = json.load(open(sys.argv[1] + "/summary.json"))
+rs = [json.load(open(p))["result"] for p in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
+sys.exit(0 if d["invalid"] == 2 and len(rs) == 2 and all("[bounds.params]" in r.get("invalid", "") for r in rs) else 1)' "$out/rej-slice"
+  then pass "a slice check refusing the pairs with [bounds.params] makes them invalid (no exemption)"
+  else fail "a slice check refusing the pairs with [bounds.params] must make them invalid (exit $rc)"; fi
+else skip "the slice check's [bounds.params] verdict (no real slice check)"; fi
 
 # --- The compiler under test.
 if [ "$prc" -eq 3 ]; then skip "lean-cc does not compile C yet ($probe)"
@@ -202,8 +243,7 @@ elif [ "$prc" -eq 4 ]; then
 elif [ "$prc" -ne 0 ]; then fail "compiler under test cannot compile a trivial program: $probe"
 else
   if abi run --seeds "$SEEDS" --cc "$cut" --out "$out/cut" $SL > "$out/cut.log" 2>&1; then
-    rej=$(grep -o "[0-9]* of [0-9]* seeds rejected by the compiler under test as expected" "$out/cut.log")
-    pass "$cut vs gcc: $nseeds seeds, all four combinations and the delivery path${rej:+ ($rej: stack arguments are outside the slice, [bounds.params])}"
+    pass "$cut vs gcc: $nseeds seeds, all four combinations and the delivery path"
   else fail "$cut vs gcc: $(grep -E '^(FAIL|abi: [0-9])' "$out/cut.log" | head -5) (cases in $out/cut/cases)"; fi
 fi
 
