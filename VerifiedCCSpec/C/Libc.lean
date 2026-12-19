@@ -147,7 +147,8 @@ function called: it is any function the environment can call, one the
 units export or whose address escaped (otherwise the call in is the
 environment's violation, `EnvViolation`, when its operations are
 admissible, `Mem.EnvBadOps` or `Mem.EnvOps`; one with a read that
-disagrees with memory has no step). It is the startup of
+disagrees with memory before any violation in its operations has no
+step). It is the startup of
 `main` (5.1.2.2.1) for a program whose only such function with no
 parameters is `int main(void)` (a sample theorem shows this of its
 program: `TrackerTheorems.Fib.callIn_main`); `int main(int, char **)`,
