@@ -98,15 +98,18 @@ inductive ShiftOp where
   | shl | shr | sar
   deriving DecidableEq, Repr
 
-/-- A call argument: the register holding it in its low `w` bits, and its
-signedness. The semantics passes the low `w` bits (`C.AbiVal`); the
+/-- A call argument: the register holding it in its low `w` bits, its
+signedness, and its ABI class (`flt`: SSE, a `float` or `double`;
+otherwise INTEGER). The semantics passes the low `w` bits as an ABI value
+of that class (`abiOf`: `C.AbiVal.sse` or `C.AbiVal.mk`); the
 signedness is for emission, which sign- or zero-extends 8- and 16-bit
-arguments to 32 bits, as System V callees compiled by other compilers
-expect. -/
+INTEGER arguments to 32 bits, as System V callees compiled by other
+compilers expect. -/
 structure Arg where
   w : Bits
   signed : Bool
   reg : VReg
+  flt : Bool
   deriving DecidableEq, Repr
 
 /-- x86 condition codes (signed: `l le g ge`; unsigned: `b be a ae`). -/
@@ -171,22 +174,23 @@ inductive Instr where
   /-- `dst := (a != 0) ? 1 : 0` in format `f`, a 32-bit result: the truth
   value of a floating value (a NaN is true, `-0.0` false). -/
   | ftest (f : C.FFmt) (dst a : VReg)
-  /-- A call by the System V convention: arguments of the given widths
-  and signedness (at most six integer arguments in the first slice),
-  and the result's width if the callee returns one, with the register
-  it goes to if it is used. The width is kept for a discarded result: it
-  is the shape of what the environment returns (`Mx.resultFits`). -/
-  | call (f : SymRef) (args : List Arg) (ret : Option (Bits × Option VReg))
+  /-- A call by the System V convention: arguments of the given widths,
+  signedness and classes (at most six integer arguments in the first
+  slice), and the result's width and class (`true`: SSE) if the callee
+  returns one, with the register it goes to if it is used. The width and
+  class are kept for a discarded result: they are the shape of what the
+  environment returns (`Mx.resultFits`). -/
+  | call (f : SymRef) (args : List Arg) (ret : Option (Bits × Bool × Option VReg))
   /-- A call through the address in `f`, otherwise as `call`. Function
   pointers are outside the slice; this is here so that selection is
   total on every `Cfg` program (`IR.Callee.indirect`), and so that the
   later slice does not change the type. -/
-  | callInd (f : VReg) (args : List Arg) (ret : Option (Bits × Option VReg))
+  | callInd (f : VReg) (args : List Arg) (ret : Option (Bits × Bool × Option VReg))
   deriving DecidableEq, Repr
 
 /-- The register a call's result goes to, with its width, if it is used. -/
-def Instr.retReg (ret : Option (Bits × Option VReg)) : Option (Bits × VReg) :=
-  ret.bind fun p => p.2.map fun r => (p.1, r)
+def Instr.retReg (ret : Option (Bits × Bool × Option VReg)) : Option (Bits × VReg) :=
+  ret.bind fun p => p.2.2.map fun r => (p.1, r)
 
 structure Edge where
   target : Label
@@ -247,6 +251,14 @@ def width : Sty → Bits
   | .flt .f32 => .b32
   | .flt .f64 => .b64
 
+/-- The ABI classes of a function's parameters, in order (`true`: SSE, a
+floating parameter; otherwise INTEGER), from its signature. -/
+def Func.pflt (f : Func) : List Bool := f.sig.params.map Sty.isFlt
+
+/-- The ABI class of a function's result (`true`: SSE), from its
+signature; `false` for a `void` function. -/
+def Func.rflt (f : Func) : Bool := f.sig.ret.any Sty.isFlt
+
 /-- The block with label `l` of a function (the first, under `Ok` the
 only one). -/
 def Func.block (f : Func) (l : Label) : Option Block := (f.blocks.find? (·.1 == l)).map (·.2)
@@ -303,10 +315,6 @@ structure Func.Ok (f : Func) : Prop where
   /-- Slots are declared once, and every slot named is declared. -/
   slots : (f.slots.map (·.id)).Nodup
   slotRefs : ∀ lb ∈ f.blocks, ∀ s ∈ lb.2.slots, s ∈ f.slots.map (·.id)
-  /-- No floating type in the signature: emission passes every parameter
-  and the result in the INTEGER registers, and does not take the SSE
-  class yet (docs/design/FLOATS.md, §16 step 6). -/
-  sigNoFlt : (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true
 
 /-- The invariants of a unit: its functions are well formed and have
 distinct names. -/
@@ -323,16 +331,15 @@ def Func.check (f : Func) : Bool :=
   decide (f.params.map (·.2)).Nodup &&
   decide (f.params.map (·.1) = f.sig.params.map width) &&
   decide (f.slots.map (·.id)).Nodup &&
-  f.blocks.all (fun lb => lb.2.slots.all fun s => decide (s ∈ f.slots.map (·.id))) &&
-  (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt))
+  f.blocks.all (fun lb => lb.2.slots.all fun s => decide (s ∈ f.slots.map (·.id)))
 
 /-- Decide `Unit.Ok`. -/
 def Unit.check (u : Unit) : Bool := u.funcs.all Func.check && decide (u.funcs.map (·.name)).Nodup
 
 theorem Func.check_ok {f : Func} (h : f.check = true) : f.Ok := by
   simp only [Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9, h10⟩ := h
-  refine ⟨h1, ?_, h3, h4, h5, h6, h7, h8, by simp only [Bool.and_eq_true, List.all_eq_true]; exact ⟨h9, h10⟩⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
+  refine ⟨h1, ?_, h3, h4, h5, h6, h7, h8⟩
   revert h2
   cases f.block f.entry with
   | none => simp

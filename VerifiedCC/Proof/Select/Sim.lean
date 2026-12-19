@@ -238,9 +238,8 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   simp only [instExtra, Bool.and_eq_true] at hx
   have hfi' : fa.instr FL (rsv a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
     rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
-  have hff := (fn_facts hgs hB.act.mem).2.inst_fltFree hlb hib
   obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1) hfi' k
-  have hne := selInstr_ne_nil opt i hff k
+  have hne := selInstr_ne_nil opt i k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he

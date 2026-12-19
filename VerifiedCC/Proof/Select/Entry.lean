@@ -34,7 +34,14 @@ variable {opt : List Rules.Rule}
 def pparams (ps : List (SlotId × Sty)) (k : Nat) : List (Bits × VReg) :=
   (ps.zipIdx k).map fun p => (Mx.width p.1.2, paramReg p.2)
 
+/-- The classes of the parameters `ps` (`true`: SSE). -/
+def pflts (ps : List (SlotId × Sty)) : List Bool := ps.map (·.2.isFlt)
+
 theorem selFunc_params (f : Cfg.Func) : (selFunc opt f).params = pparams f.params 0 := rfl
+
+theorem selFunc_pflt (f : Cfg.Func) (h : f.params.map (·.2) = f.sig.params) :
+    (selFunc opt f).pflt = pflts f.params := by
+  simp [Mx.Func.pflt, selFunc, pflts, ← h, List.map_map, Function.comp_def]
 
 theorem argsIn_head {t : Sty} {r : VReg} {ρ : Regs} {x : BitVec t.width} :
     (∃ h : t.width = (Mx.width t).n, low (Mx.width t) (ρ r) = h ▸ x) ↔ low (Mx.width t) (ρ r) = toW x := by
@@ -51,7 +58,7 @@ theorem ofAbi_eq {t : Sty} {a : C.AbiVal} {v : BitVec t.width} (h : Cfg.ofAbi t 
 
 theorem ofAbiList_fit : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : List C.AbiVal} {vs : List FVal},
     ps.all (!·.2.isFlt) = true → Cfg.ofAbiList (ps.map (·.2)) args = some vs →
-      argsFit (pparams ps k) args = true ∧ args = vs.map Cfg.FVal.abi ∧ vs.map (·.1) = ps.map (·.2)
+      argsFit (pparams ps k) (pflts ps) args = true ∧ args = vs.map Cfg.FVal.abi ∧ vs.map (·.1) = ps.map (·.2)
   | [], _, [], vs, _, h => by simp only [List.map_nil, Cfg.ofAbiList, Option.some.injEq] at h; subst h; exact ⟨rfl, rfl, rfl⟩
   | [], _, _ :: _, _, _, h => by simp [Cfg.ofAbiList] at h
   | _ :: _, _, [], _, _, h => by simp [Cfg.ofAbiList] at h
@@ -64,12 +71,13 @@ theorem ofAbiList_fit : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : List C
       have ha := ofAbi_eq hv
       subst ha
       refine ⟨?_, by simp [h2], by simp [h3]⟩
-      simp only [pparams, List.zipIdx_cons, List.map_cons, Cfg.FVal.abi_nf hF.1, argsFit, Bool.and_eq_true,
-        beq_iff_eq]
+      simp only [pparams, pflts, List.zipIdx_cons, List.map_cons, Cfg.FVal.abi_nf hF.1, hF.1, argsFit,
+        Bool.and_eq_true, beq_iff_eq]
       exact ⟨by cases t with | flt => cases hF.1 | _ => rfl, h1⟩
 
 theorem argsFit_of_types : ∀ (ps : List (SlotId × Sty)) (k : Nat) {vs : List FVal},
-    ps.all (!·.2.isFlt) = true → vs.map (·.1) = ps.map (·.2) → argsFit (pparams ps k) (vs.map Cfg.FVal.abi) = true
+    ps.all (!·.2.isFlt) = true → vs.map (·.1) = ps.map (·.2) →
+      argsFit (pparams ps k) (pflts ps) (vs.map Cfg.FVal.abi) = true
   | [], _, [], _, _ => rfl
   | [], _, _ :: _, _, h => by simp at h
   | _ :: _, _, [], _, h => by simp at h
@@ -77,19 +85,19 @@ theorem argsFit_of_types : ∀ (ps : List (SlotId × Sty)) (k : Nat) {vs : List 
       simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
       simp only [List.map_cons, List.cons.injEq] at h
       obtain ⟨rfl, h⟩ := h
-      simp only [pparams, List.zipIdx_cons, List.map_cons, Cfg.FVal.abi_nf hF.1, argsFit, Bool.and_eq_true,
-        beq_iff_eq]
+      simp only [pparams, pflts, List.zipIdx_cons, List.map_cons, Cfg.FVal.abi_nf hF.1, hF.1, argsFit,
+        Bool.and_eq_true, beq_iff_eq]
       exact ⟨by cases t' with | flt => cases hF.1 | _ => rfl, argsFit_of_types ps (k + 1) hF.2 h⟩
 
 /-- The shapes of the selected parameters are the flat ones'. -/
 theorem pparams_shapes : ∀ (ps : List (SlotId × Sty)) (k : Nat), ps.all (!·.2.isFlt) = true →
-    (pparams ps k).map (fun p => C.AbiShape.int p.1.n) = (ps.map (·.2)).map Cfg.shapeOf
+    List.zipWith (fun p f => shapeOf f p.1) (pparams ps k) (pflts ps) = (ps.map (·.2)).map Cfg.shapeOf
   | [], _, _ => rfl
   | (s, t) :: ps, k, hF => by
     simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
     have ih := pparams_shapes ps (k + 1) hF.2
-    simp only [pparams, List.zipIdx_cons, List.map_cons] at ih ⊢
-    rw [ih]
+    simp only [pparams, pflts, List.zipIdx_cons, List.map_cons, List.zipWith_cons_cons] at ih ⊢
+    rw [ih, hF.1]
     cases t with
     | flt f => cases hF.1
     | int w sg => rfl
@@ -98,19 +106,23 @@ theorem pparams_shapes : ∀ (ps : List (SlotId × Sty)) (k : Nat), ps.all (!·.
 /-- Arguments of the selected parameters' shapes (`Mx.ArgsShape`) are of
 the flat parameters' (`Cfg.ArgsFit`). -/
 theorem argsFit_of_argsShape {ps : List (SlotId × Sty)} {args : List C.AbiVal} (hF : ps.all (!·.2.isFlt) = true)
-    (h : ArgsShape (pparams ps 0) args) : Cfg.ArgsFit (ps.map (·.2)) args := by
+    (h : ArgsShape (pparams ps 0) (pflts ps) args) : Cfg.ArgsFit (ps.map (·.2)) args := by
   unfold ArgsShape at h; unfold Cfg.ArgsFit; rw [← pparams_shapes ps 0 hF]; exact h
 
 theorem argsFit_ofAbiList : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : List C.AbiVal},
-    ps.all (!·.2.isFlt) = true → argsFit (pparams ps k) args = true → ∃ vs, Cfg.ofAbiList (ps.map (·.2)) args = some vs
+    ps.all (!·.2.isFlt) = true → argsFit (pparams ps k) (pflts ps) args = true →
+      ∃ vs, Cfg.ofAbiList (ps.map (·.2)) args = some vs
   | [], _, [], _, _ => ⟨[], rfl⟩
-  | [], _, _ :: _, _, h => by simp [pparams, argsFit] at h
-  | _ :: _, _, [], _, h => by simp [pparams, argsFit] at h
-  | _ :: _, _, .sse .. :: _, _, h => by simp [pparams, argsFit] at h
-  | _ :: _, _, .agg _ :: _, _, h => by simp [pparams, argsFit] at h
+  | [], _, _ :: _, _, h => by simp [pparams, pflts, argsFit] at h
+  | _ :: _, _, [], _, h => by simp [pparams, pflts, argsFit] at h
+  | (s, t) :: ps, k, .sse .. :: _, hF, h => by
+      simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
+      simp [pparams, pflts, argsFit, hF.1] at h
+  | _ :: _, _, .agg _ :: _, _, h => by simp [pparams, pflts, argsFit] at h
   | (s, t) :: ps, k, .mk n x :: args, hF, h => by
       simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
-      simp only [pparams, List.zipIdx_cons, List.map_cons, argsFit, Bool.and_eq_true, beq_iff_eq] at h
+      simp only [pparams, pflts, List.zipIdx_cons, List.map_cons, hF.1, argsFit, Bool.and_eq_true,
+        beq_iff_eq] at h
       obtain ⟨hn, h⟩ := h
       obtain ⟨vs, hvs⟩ := argsFit_ofAbiList ps (k + 1) hF.2 h
       cases t with
@@ -127,7 +139,9 @@ theorem argsFit_ofAbiList : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : Li
 theorem ArgsIn.congr : ∀ {ps : List (Bits × VReg)} {vs : List C.AbiVal} {ρ ρ' : Regs},
     (∀ p ∈ ps, ρ' p.2 = ρ p.2) → ArgsIn ps vs ρ → ArgsIn ps vs ρ'
   | [], [], _, _, _, h => h
-  | _ :: _, .sse .. :: _, _, _, _, h => h.elim
+  | (w, r) :: ps, .sse n x :: vs, ρ, ρ', he, ⟨h1, h2, h3⟩ => by
+      refine ⟨h1, ?_, ArgsIn.congr (fun p hp => he p (List.mem_cons_of_mem _ hp)) h3⟩
+      rw [he (w, r) (List.mem_cons_self ..)]; exact h2
   | _ :: _, .agg _ :: _, _, _, _, h => h.elim
   | (w, r) :: ps, .mk n x :: vs, ρ, ρ', he, ⟨h1, h2, h3⟩ => by
       refine ⟨h1, ?_, ArgsIn.congr (fun p hp => he p (List.mem_cons_of_mem _ hp)) h3⟩
@@ -259,12 +273,13 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
         subst htt
         simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Cfg.slotAddrAt, Option.map_eq_some_iff] at hb
         obtain ⟨_, ⟨o, ho, rfl⟩, m₁, hw, hb⟩ := hb
-        have hnf : t'.isFlt = false := by
+        obtain ⟨hh, hl, hin'⟩ : ∃ h : t'.width = (width t').n, low (width t') (a.regs (paramReg k)) = h ▸ x ∧
+            ArgsIn (pparams ps (k + 1)) (vs.map Cfg.FVal.abi) a.regs := by
+          simp only [pparams, List.zipIdx_cons, List.map_cons] at hin
           cases t' with
-          | flt => simp [pparams, Cfg.FVal.abi, ArgsIn] at hin
-          | _ => rfl
-        simp only [pparams, List.zipIdx_cons, List.map_cons, ArgsIn, Cfg.FVal.abi_nf hnf] at hin
-        obtain ⟨hh, hl, hin⟩ := hin
+          | flt f => exact hin
+          | int w sg => exact hin
+          | ptr => exact hin
         have hl' := (argsIn_head (t := t') (r := paramReg k) (ρ := a.regs) (x := x)).1 ⟨hh, hl⟩
         obtain ⟨d, hd, hdp⟩ := List.any_eq_true.mp (hp (s, t') (List.mem_cons_self ..))
         simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hdp
@@ -305,7 +320,7 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
         simp only [List.zipIdx_cons, List.map_cons, execs, exec, readOp, Res.ok_bind, hao, Res.ofOption_some, hst,
           Res.pure_eq]
         exact paramStores_ok hslots hfr hfl hB hsize hstk hro ps (k + 1) (fun q hq => hp q (List.mem_cons_of_mem _ hq))
-          hin hb
+          hin' hb
       · cases hb
 
 /-- The entry block's code: the registers of the temporaries live at the

@@ -201,7 +201,7 @@ theorem ext_set {S : List (Nat × Sty)} {env : FTemps} {ρ0 : Regs} {dst : Optio
       rw [low_setWidth] at habi
       refine ⟨env.set x y, by simp [Cfg.setDst], fun ρ h hon => ?_⟩
       obtain ⟨yv, rfl, hyv⟩ := h
-      exact hon.setFull x y yv (hyv _ (by rw [hav, habi]))
+      exact hon.setFull x y yv (hyv _ (by rw [hav, ← habi]; simp [Mx.abiOf, show t.isFlt = false from hdf _ rfl]))
 
 /-- A non-floating result of the call's width is read. -/
 theorem ofAbiRet_of_fits {fret : Option Sty} {dst : Option ATemp} {v : Option C.AbiVal}
@@ -213,19 +213,20 @@ theorem ofAbiRet_of_fits {fret : Option Sty} {dst : Option ATemp} {v : Option C.
     | none => exact ⟨_, rfl⟩
     | some _ => simp [selDst, resultFits] at h
   | some t =>
+    have ht : t.isFlt = false := by simpa using hnf
     cases v with
     | none => simp [selDst, resultFits] at h
     | some av =>
       cases av with
       | mk n x =>
-        simp only [selDst, Option.map_some, resultFits, beq_iff_eq] at h
+        simp only [selDst, Option.map_some, ht, resultFits, beq_iff_eq] at h
         have hw : n = t.width := h.trans (width_n t)
         subst hw
         cases t with
         | flt => simp [Sty.isFlt] at hnf
         | int w s => exact ⟨_, by simp [Cfg.ofAbiRet, Cfg.ofAbi]; rfl⟩
         | ptr => exact ⟨_, by simp [Cfg.ofAbiRet, Cfg.ofAbi]; rfl⟩
-      | _ => simp [selDst, resultFits] at h
+      | _ => simp [selDst, ht, resultFits] at h
 
 theorem findByAddr_sel {f : Nat} {u : Nat} {fn' : Mx.Func}
     (h : Mx.findByAddr (selUnits O gs) FL f = some (u, fn')) :
@@ -265,7 +266,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
   | @callIn _ _ _ _ f args ops m' u fn' fr sp' b ρ hresp hfind hfit hfr hsp hlo hblk hin =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     have hb := entry_eq hblk; subst hb
-    rw [selFunc_params] at hfit
+    rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfind')).1.sig] at hfit
     have hpf := (fn_facts hgs (findByAddr_mem hfind')).2.params_fltFree
     obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.params 0 hpf hfit
     obtain ⟨-, rfl, htypes⟩ := ofAbiList_fit fn.params 0 hpf hvs
@@ -283,7 +284,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         (Cfg.FStep.envWrong ⟨hn, .inr ⟨u, fn, hfind', Cfg.argsFit_of_ofAbiList hvs⟩, .inl hr⟩)⟩
   | @callInFault _ _ _ _ f args ops m' u fn' fr sp' hresp hfind hfit hfr hsp hlt =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
-    rw [selFunc_params] at hfit
+    rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfind')).1.sig] at hfit
     obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.params 0 (fn_facts hgs (findByAddr_mem hfind')).2.params_fltFree hfit
     have hsp' : Cfg.EnvSP FL fstk sp sp' := by
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
@@ -335,7 +336,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         · rw [findByAddr_selUnits, Option.map_eq_none_iff] at hnone
           exact .inl hnone
         · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
-          rw [selFunc_params] at hfit
+          rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfd')).1.sig] at hfit
           exact .inr ⟨u, fn, hfd', argsFit_of_argsShape (fn_facts hgs (findByAddr_mem hfd')).2.params_fltFree hfit⟩
       rcases hw with hbad | ⟨m', hr, hnone⟩ | ⟨u, fn', m', hfd, hr, hfit⟩
       · exact .inl (respBad_widen hs hbad)
@@ -350,7 +351,8 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
           | none => rfl
           | some vs =>
             have := (ofAbiList_fit fn.params 0 (fn_facts hgs (findByAddr_mem hfd')).2.params_fltFree hvs).1
-            rw [selFunc_params, this] at hfit; cases hfit
+            rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfd')).1.sig, this] at hfit
+            cases hfit
         · exact .inl hr'
     | .exit _ ops, hw => exact respBad_widen hs hw
     | .abort ops, hw => exact respBad_widen hs hw

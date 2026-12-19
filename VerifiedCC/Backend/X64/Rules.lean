@@ -909,28 +909,10 @@ inductive FSig where
   | trap
   deriving DecidableEq, Repr
 
-/-- The signatures selection refuses: a call whose signature returns a
-floating value, and the return of a floating value (their ABI, the
-`%xmm0` result, is not selected yet: docs/design/FLOATS.md, section 16,
-step 6). The selector lowers no node of these signatures: a call's tile
-has no code, a return's is a placeholder `trap` (`Select.selInstr`,
-`Select.selTerm`). They are exactly the nodes the pipeline's
-`funcFltFree` (part of `ShapeExtra`) refuses by their recorded types
-(`refuses_iff` in `Backend/X64/RulesTests.lean`); `funcFltFree` refuses
-besides every floating operation, which the table lowers, and a floating
-type where no signature records one (a call's parameter types, an edge's
-arguments, a block's or the function's parameters). -/
-inductive RSig where
-  | callDirect (f : C.FFmt)
-  | callInd (f : C.FFmt)
-  | ret (f : C.FFmt)
-  deriving DecidableEq, Repr
-
 /-- A signature of the IR. -/
 inductive OpSig where
   | table (s : TSig)
   | fixed (s : FSig)
-  | refused (s : RSig)
   deriving DecidableEq, Repr
 
 /-- A pattern covers a table signature: it is that signature's
@@ -1006,12 +988,8 @@ instance : HasSig IR.Instr where
     | .intToPtr (w := w) (s := s) .. => .table (.intToPtr w s)
     | .ptrTruth .. => .table .ptrTruth
     | .copy .. => .table .copy
-    | .call _ (.direct _) sig _ => match sig.ret with
-      | some (.flt f) => .refused (.callDirect f)
-      | r => .fixed (.callDirect r)
-    | .call _ (.indirect _) sig _ => match sig.ret with
-      | some (.flt f) => .refused (.callInd f)
-      | r => .fixed (.callInd r)
+    | .call _ (.direct _) sig _ => .fixed (.callDirect sig.ret)
+    | .call _ (.indirect _) sig _ => .fixed (.callInd sig.ret)
     | .farith (f := f) _ op _ _ => .table (.farith f op)
     | .fconv (f := f) (f' := f') _ _ => .table (.fconv f f')
 
@@ -1026,7 +1004,6 @@ instance : HasSig Cfg.Term where
     | .jump _ => .fixed .jump
     | .branch (w := w) (s := s) .. => .fixed (.branch w s)
     | .ret none => .fixed (.ret none)
-    | .ret (some ⟨.flt f, _⟩) => .refused (.ret f)
     | .ret (some e) => .fixed (.ret (some e.1))
     | .trap => .fixed .trap
 
@@ -1073,17 +1050,13 @@ def Sigs.table : List TSig :=
     FFmt.all.flatMap (fun f => FBin.all.map (.farith f)) ++
     FFmt.all.flatMap (fun f => FFmt.all.map (.fconv f))
 
-/-- The fixed rules' signatures (no floating result or returned value). -/
+/-- The fixed rules' signatures, at every scalar result type. -/
 def Sigs.fixed : List FSig :=
-  (none :: Sty.ints.map some).map .callDirect ++ (none :: Sty.ints.map some).map .callInd ++ [.alloc, .free, .jump] ++
-    ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.ints.map some).map .ret ++ [.trap]
-
-/-- The signatures selection refuses. -/
-def Sigs.refused : List RSig :=
-  FFmt.all.map .callDirect ++ FFmt.all.map .callInd ++ FFmt.all.map .ret
+  (none :: Sty.all.map some).map .callDirect ++ (none :: Sty.all.map some).map .callInd ++ [.alloc, .free, .jump] ++
+    ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap]
 
 /-- Every signature of the IR. -/
-def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed ++ Sigs.refused.map .refused
+def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
 
 /-! ### Fixed rules
 

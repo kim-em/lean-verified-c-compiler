@@ -10,8 +10,9 @@ open, and where each item now lives:
 * the refused signatures of the coverage check (6.2): decision 41
   (PLAN.md, *The compiler*), to be emptied by the floats slice (PLAN.md
   milestone 4), not by this milestone. The floating operations left the
-  list in #692's S1 (6.2, *As implemented*); a call's floating result
-  and a floating return remain, for S2;
+  list in #692's S1, and a call's floating result and a floating return
+  in S2b2a, which removed the refused signatures (6.2, *As
+  implemented*);
 * floating temporaries are not renamed by construction (3.4), so a unit
   with a floating temporary defined twice (`SsaTests.floatTwice`), or
   whose definition does not dominate one of its reachable uses
@@ -1606,7 +1607,7 @@ same checked link that `baselineFor` gives the table. A call, a
 terminator or a lifetime erasure is therefore lowered by the very
 proved entry that `fixed_coverage` counts, not by a separate
 function. With `Sigs.all
-= Sigs.table ++ Sigs.fixed ++ Sigs.refused` (the last the signatures selection does not lower, below), the two theorems give every IR operation
+= Sigs.table ++ Sigs.fixed`, the two theorems give every IR operation
 at every type that selection lowers a baseline rule, of one kind or the other, which is
 PLAN.md's *Coverage* requirement as written. A missing rule or case
 fails the build
@@ -1625,42 +1626,40 @@ sequence, for the table's operations or for the fixed ones. Selection's totality
 **As implemented** (PR 6a). A signature is an `OpSig`: `.table s` with
 `s : TSig` (expressions and straight-line instructions), `.fixed s`
 with `s : FSig` (calls by callee kind and result type, `alloc`, `free`,
-the terminators) or `.refused s` with `s : RSig`; `sigOf` is a class
+the terminators); `sigOf` is a class
 (`HasSig`) with an instance for each of `Expr t`, `IR.Instr`,
 `Cfg.Inst` and `Cfg.Term`. A fixed rule is indexed by its signature
 (`FixedRule s`, whose lowering takes the signature's node type
 `FSig.Node s`), and `Rules.fixed` lists them as `Σ s, FixedRule s`
-(`AFixed`), covering its own signature. **Refusal.** `RSig` is the type
-of the signatures selection does not lower, and `Sigs.refused` lists
-them: a call (direct or indirect) whose signature returns a floating
-value, and the return of a floating value. (Until #692's S1 it also
-listed the floating-point operations, `fconst`, `fneg`, `fcmp`,
-`ftruth`, `itof`, `ftoi`, `farith` and `fconv` at each format; they are
-table signatures now, each with a baseline rule over `Mx`'s floating
-instructions, except `fconst`, an immediate of its bits with no
-instruction; docs/design/FLOATS.md section 9.) Selection stays total
-with no error type: the tiler gives a refused instruction no code, and
-a refused return a placeholder `trap`. The pipeline never runs these, since it refuses a
-unit with such a node before selection (`FuncExtra.fltFree`, part of
-`ShapeExtra`; `checkLinearised`), and `Select.correct` assumes it.
-`refuses_iff` (a signature is tagged refused exactly when it is one of
-`Sigs.refused`) is proved over every `RSig`, and
-`refused_instr_selected` and `refused_term_selected` check the
-selector's actual output at each refused node. The refused signatures
-and the floating operations' table signatures (`OpSig.isFltOp`) are
-exactly what that check refuses by a node's own constructor and recorded
-types: `fltFree_expr`, `fltFree_instr` and `fltFree_term` in the tests
-state `exprFltFree`, `instrFltFree` and `termFltFree` as "no node has a
-refused or floating operation's signature" and, besides, no
-floating type where no signature records one (a call's parameter types,
-an edge's argument types); `funcFltFree` adds the function's and its
-blocks' parameter types. A floating temporary, `set`, `load`, `store`
+(`AFixed`), covering its own signature. **Refusal.** Until #692's S2b2a,
+the signatures selection did not lower were a third kind (`RSig`,
+listed by `Sigs.refused`): the floating-point operations until S1, then
+a call whose signature returns a floating value and the return of a
+floating value. S1 made the operations table signatures, each with a
+baseline rule over `Mx`'s floating instructions (except `fconst`, an
+immediate of its bits with no instruction; docs/design/FLOATS.md
+section 9), and S2b2a made the calls and returns fixed signatures at
+every scalar result type, whose rules record the SSE class of a
+floating argument and result (`Mx.Arg.flt`, the call's result class)
+and whose return's class is the function's result type's; so every
+signature is lowered. The pipeline still refuses, before selection, a
+unit with a floating operation, or a floating type in a call's
+signature, an edge's arguments or a returned value
+(`FuncExtra.fltFree`, part of `ShapeExtra`; `checkLinearised`), and
+`Select.correct` assumes it, until #692's S3. The floating operations'
+table signatures (`OpSig.isFltOp`) and those recorded types are exactly
+what that check refuses: `fltFree_expr`, `fltFree_instr` and
+`fltFree_term` in the tests state `exprFltFree`, `instrFltFree` and
+`termFltFree` as "no node has a floating operation's signature" and no
+floating type in a call's signature, an edge's argument types or a
+returned value; `funcFltFree` adds the function's and its blocks'
+parameter types. A floating temporary, `set`, `load`, `store`
 or `init` is a table signature: `fltFree` admits it, and its baseline
-tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage stays over the table and
-the fixed signatures, which are the non-refused ones. The tests
+tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
+the fixed signatures, which are all of them. The tests
 (`Backend/X64/RulesTests.lean`) prove `sigs_complete` by cases on the
-node and then on every type it records (`table_complete`,
-`refused_complete`, and `decide` for each fixed signature), and
+node and then on every type it records (`table_complete`, and
+`decide` for each fixed signature), and
 `coverage` and `fixed_coverage` by `decide`.
 
 ### 6.3 Tiling, termination and composition

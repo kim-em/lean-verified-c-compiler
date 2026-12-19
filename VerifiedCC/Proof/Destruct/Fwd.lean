@@ -107,7 +107,7 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
         | cons hf hstk' =>
           cases hf with
           | internal hsus =>
-            rw [← retVal_agree hpos hrg] at h2
+            rw [← retVal_agree hpos hrg, show a.fn.rflt = a'.fn.rflt by simp [Mx.Func.rflt, hs.sig]] at h2
             obtain ⟨ρ', h2'⟩ := resultIn_fwd (c' := _) h2
             refine ⟨_, _, Step.retInt (by rw [hs.sp, hs.base]; exact h1) (ρ := ρ') ?_⟩
             rw [hsus.eret]; exact h2'
