@@ -905,12 +905,13 @@ design note before its first PR*.
   `%rsp`, which must be probed like any other step) and `pop %rbp`
   (an upward move), both outside today's `RspSafe`, with `pop %rsp`
   staying outside the accepted shape; the shape tests cover both,
-  the push's implicit store being the access classified. A legal
+  the classifier inspecting the push's implicit store (no separate
+  probe follows it in VLA.md's sequence). A legal
   entry's push cannot reach the guard (`B` is 16-byte aligned, the
   return word at `B - 8` is in the stack and `stackLo` is 16-byte
   aligned, so `B ≥ stackLo + 16`), so the tests take the lowest legal
-  entry, where the push fits exactly, and the next frame-growth step,
-  which faults; a test of the state-local push classifier on a
+  entry, where the push's own store is at `stackLo`, and a frame that
+  needs growth beyond the anchor, whose next step faults; a test of the state-local push classifier on a
   synthetic state is labelled as such. All
   four have the same exactness and their own negative witnesses (the
   restoration form keeps S2a's two lifetime rules), and `StackFrontier`'s domain is
@@ -1467,7 +1468,7 @@ sketched:
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
 | P2b3 | P2b2 |
-| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); milestone 9's 7a (docs/design/VLA.md), whose AST predicate (`VerifiedCCSpec/C/Vla.lean`) the protector's gate uses. P3 installs and tests that refusal of dynamic allocations, on the ordinary and frozen paths, whichever of it and milestone 9's admission PR lands first |
+| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); milestone 9's 7a (docs/design/VLA.md), whose AST predicate (`VerifiedCCSpec/C/Vla.lean`) the protector's gate uses. P3 installs and tests that refusal of dynamic allocations, on the ordinary and frozen paths, whichever of it and milestone 9's admission PR lands first: before 7b by isolated predicate and replay tests (the intake still refuses every VLA end to end, so an end-to-end refusal shows nothing), and once 7b lands by a diagnostic-specific end-to-end pair |
 | P4 | P3, milestone 9's VLA admission PR (7b in docs/design/VLA.md), covering every dynamic form as S2b does; the `alloca` admission (7c) follows the frontend's `__builtin_alloca` registration and repin (section 8) |
 | C1b | C1a |
 | C1c | C1b, the companion's independent CET bits (filed and repinned first) |
@@ -1640,7 +1641,7 @@ close while one fails or while a ruling it depends on is pending:
   (`Driver/`, outside the harness's allowlist, docs/design/MUTATIONS.md)
   covered by named regression tests instead.
 
-## 8. Cross-repository requests (not filed)
+## 8. Cross-repository requests (filed, landed or not yet filed, each marked)
 
 PLAN.md requires producer changes first and a separate repin. The
 coordinator files and tracks each before the PR that needs it is
