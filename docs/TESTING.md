@@ -857,7 +857,7 @@ entries; a call of the `void` `vput` (through `vput_al`, with its own
 slot and count) stores the same fold in a global; and call 9, of
 `vmix2`, passes an `int` to a named `short` before the format. Calls 10,
 11 and 14 pass 22, 8 and 7 arguments in all through `vmix_al`, the
-seventh on on the stack (narrow ones and pointers among them; call 14's
+seventh on the stack (narrow ones and pointers among them; call 14's
 one stack argument alone in its slot), and call 12, of `vclob`, passes
 12, which the callee folds and then overwrites in its stack argument
 area (through GCC's `va_list`; check 15: it scribbled their 48 bytes);

@@ -90,8 +90,9 @@ void vkeep(signed char *sc, long *l, unsigned char *uc, unsigned long *m, short 
   vkeep_x = x;
 }
 
-/* The number of bytes vclob scribbled over (the caller checks it: a
-   vclob that scribbled nothing would make check 13 vacuous). */
+/* The number of bytes vclob scribbled over, each counted once it reads
+   back as 0xa5 (the caller checks it: a vclob that scribbled nothing
+   would make check 13 vacuous). */
 unsigned vclob_scribbled;
 
 /* vmix's fold, then the stack arguments it read are scribbled over. */
@@ -102,8 +103,9 @@ unsigned long vclob(const char *kinds, ...) {
   unsigned long acc = vfold(kinds, &ap);
   unsigned char *hi = ap->overflow_arg_area;
   for (unsigned char *q = lo; q < hi; q++) {
-    *q = 0xa5;
-    vclob_scribbled++;
+    *(volatile unsigned char *)q = 0xa5;
+    if (*(volatile unsigned char *)q == 0xa5)
+      vclob_scribbled++;
   }
   va_end(ap);
   return acc;

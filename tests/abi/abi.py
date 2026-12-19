@@ -77,7 +77,8 @@ def run_exe(exe, timeout, meta):
 
 # Every generated pair passes arguments on the stack (more than six
 # parameters), which the first slice's parameter bound excludes (Bounds,
-# `[bounds.params]`): stack arguments come with the ABI slice. A pair is
+# `[bounds.params]`): incoming stack parameters are deferred to the bounds
+# unblocker (a call out passes up to 22 since call-stack-args). A pair is
 # valid for this harness when it is in the first slice but for that bound
 # (`harness.slice_check`'s `exempt`), and lean-cc's compile of it fails
 # with that rejection alone (`expected_rejection`), which `run` reports
@@ -410,11 +411,12 @@ def cmd_varargs(a):
     harness's non-PIE code model), linked by gcc with callee.c (gcc -O0, its
     variadic vmix reading the trailing arguments with va_arg) and al.S
     (-no-pie), and run. Calls 10 to 12 and 14 pass more than six
-    arguments, the seventh on on the stack, and vclob (call 12) overwrites
+    arguments, the seventh on the stack, and vclob (call 12) overwrites
     its stack arguments after reading them; the caller then checks that
     it scribbled their 48 bytes and rereads the values it passed, whose
     addresses escaped, to another unit, before the call. Calls 9 and 12
-    are direct, so only their values are checked. Exit 0 if every check passes; 1 if the
+    are direct, so they have no shim or %al check (call 12 has checks 13
+    and 15). Exit 0 if every check passes; 1 if the
     program ran and reported a mismatch (the caller's status names the
     failing call n: n (1 to 12, 14) a wrong value; for a call through a
     shim (1 to 8, 10, 11 and 14), 100 + n a %al above 8 and 200 + n a

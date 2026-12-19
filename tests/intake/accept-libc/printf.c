@@ -6,7 +6,7 @@
    still out, though a char array initialised by one is in), and trailing arguments of every integer type of the slice and
    pointers, after the default argument promotions (C17 6.5.2.2p7: char,
    short and _Bool become int), from none to the most the slice passes
-   (22 in all: six in registers, from the seventh on on the stack, in the
+   (22 in all: six in registers, from the seventh on the stack, in the
    caller's outgoing argument area; docs/design/ABI-MATCH.md 4), with
    narrow and pointer arguments among the stack ones. snprintf writes into a local
    buffer, or, with size 0, a null one (C17 7.21.6.5p2: nothing is

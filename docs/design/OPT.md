@@ -1018,7 +1018,8 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   pass runs on such a function), its `-Wl,-E` dynamic exports, and its
   `_setjmp`/`_longjmp` coroutines (outside the theorem, documented; no
   pass in a function that calls a returns-twice function);
-  `bg-fannkuchredux`'s strings. How the exit builds'
+  `bg-fannkuchredux`'s VLA (refused as `profile.vla`, the `vla`
+  unblocker). How the exit builds'
   outcome reports are collected without changing the benchmark's
   recorded flags is deferred to the exit work's PR.
 

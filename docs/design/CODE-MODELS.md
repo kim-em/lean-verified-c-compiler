@@ -1287,8 +1287,13 @@ names another, and that PR may refine, merge or replace them.
   announcements explicitly, in the operations that the return event
   carries, as it makes them. The witness only checks the result: at
   the return, no live announcement may remain in the stack below the
-  resumed call out's witness (its `rsp + 8`), the space the resumed
-  activation may reuse. A return that leaves one there is the
+  resumed call out's witness (its `rsp + 8 + Open.argWindow`, cut at
+  the top as `Open.envBound` is), the space the resumed activation may
+  reuse: the free stack below its `rsp + 8` and its outgoing argument
+  area above it, which its next call out writes. The host may announce a
+  buffer in the argument window while the call is pending (the callee
+  owns its stack arguments, and the window is below the witness, so not
+  ours), but must end it by the return. A return that leaves one there is the
   environment's contract violation, outside the guarantee.
   Announcements in older caller frames above it stay live unless the
   operations end them. The source and the machine see the same
