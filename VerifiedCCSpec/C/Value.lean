@@ -72,15 +72,20 @@ def scalarAlign (T : Target) : CType → Option Nat
   | .atomic b sz al => if atomicScalarOk T b sz then some al else none
   | _ => none
 
-/-- The size in bytes of an object type of the slice: a scalar, or a
-one-dimensional array of a fixed number of scalars (C11 6.2.5p20: `n`
-contiguous elements). -/
+/-- The size in bytes of a scalar whose layout `scalarSize` gives (an
+enumerated type, say, has none: its table is not an argument), or of a one-dimensional
+array of a fixed number of them (C11 6.2.5p20: `n` contiguous
+elements); `none` otherwise, also for an array of arrays (`int [2][3]`,
+an object type of the slice since aggregates PR C), which `objSize`
+sizes at any depth where its element's layout is known. -/
 def sizeOf (T : Target) : CType → Option Nat
   | .array (.mk t _ _) (.fixed n) => (scalarSize T t).map (n * ·)
   | t => scalarSize T t
 
-/-- The alignment of an object type of the slice (an array's is its
-element type's). -/
+/-- The alignment of a scalar whose layout `scalarAlign` gives (an
+enumerated type, say, has none), or of a one-dimensional array of them (an array's is
+its element type's); `none` otherwise, also for an array of arrays, which
+`objAlign` aligns at any depth where its element's layout is known. -/
 def alignOf (T : Target) : CType → Option Nat
   | .array (.mk t _ _) (.fixed _) => scalarAlign T t
   | t => scalarAlign T t

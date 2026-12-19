@@ -415,7 +415,10 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.type", ty_.format("aligned(16) pointer to a function type")) == ["attributes", "fn-ptr"]
       and ca_("slice.type", ty_.format("pointer to long double")) == ["unsupported"]
       # Codex #653 round 1: a row of a two-dimensional array passed to
-      # memcpy (Blowfish), and a flexible array member's decay (heatshrink).
+      # memcpy (Blowfish; the historical diagnostic, before #778 admitted
+      # fixed-length rows: the printed type names no length, so the same
+      # text now comes from a refused row type, of unknown length, say),
+      # and a flexible array member's decay (heatshrink).
       and ca_("slice.conv", "a conversion between different pointer types from 'pointer to array of unsigned int' "
               "to 'pointer to void' is outside the slice (only between pointer types of the slice, 'void *' "
               "included)") == ["aggregates"]
