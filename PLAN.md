@@ -1510,13 +1510,17 @@ frontend, report it to `lean-c-frontend` as an issue.
       as `ub` and a behaviour as `Beh.ub` (`VerifiedCCSpec/Sem/Behaviour.lean`),
       distinct from a stuck state (`LTS.Stuck` excludes `ub`). The
       refinement theorem applies to unsafe sources too: `Beh.ImprovesBy`
-      permits any target behaviour that extends a trace prefix (matched
-      through the ABI relation, `HasPrefixBy`) at which
-      the source reaches `Beh.ub`, so deviations justified by the source
-      start only after undefined behaviour, and after it any continuation
-      is permitted (`SafeAt` also admits continuations after an
-      environment contract violation and witnessed stack-exhaustion
-      faults after a matching prefix, which are not source UB).
+      (`VerifiedCCSpec/Sem/Match.lean`) permits any target behaviour
+      that extends a trace prefix (matched through the ABI relation,
+      `HasPrefixBy`) at which the source reaches `Beh.ub` or `Beh.envBad`
+      (an environment contract violation, which is not source UB: a
+      top-level contract that forbids an otherwise valid call leaves
+      `compile_refines` saying nothing after it), and separately a
+      witnessed fault (stack exhaustion) after a trace the source can
+      also produce; so deviations start only after undefined behaviour or
+      a contract violation, and after either any continuation is
+      permitted. `SafeAt`'s `Sem.Safe` premise rules out the UB case
+      only.
       The safe-program corollary is the one that needs a no-UB proof:
       `SafeAt` takes `Sem.Safe`, that no source execution reaches `ub`, as
       a premise (`VerifiedCCSpec/Correctness.lean`), and so does `toImage`. So `C.CallInTotal`, and with it
