@@ -264,6 +264,10 @@ import VerifiedCC.Proof.Emit.StackClash
 import VerifiedCC.Proof.Emit.StackClashTests
 import VerifiedCC.Proof.Emit.RegWrites
 import VerifiedCC.Proof.Emit.RegWritesTests
+import VerifiedCC.Proof.Emit.StackSteps
+import VerifiedCC.Proof.Emit.StackFrontier
+import VerifiedCC.Proof.Emit.StackFrontierTests
+import VerifiedCC.Proof.Emit.StackFrontierProofTests
 import VerifiedCC.Proof.Emit.TotalSource
 import VerifiedCC.Proof.Emit.Placeable
 import VerifiedCC.Proof.Emit.TotalUnit

@@ -477,8 +477,7 @@ def intToIntConv (src dst : QualType) : Bool :=
 /-- The type check of a conversion between two pointer types of the
 slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
 cast (`pointerToPointer`; `checkBackCast` refuses some of them,
-structure or union destinations outside its recognised forms,
-`checkCompCast` a structure or union of a stricter alignment, and
+structure or union destinations outside its recognised forms, and
 `checkCondArms` some accesses through them):
 between `void *` and a pointer to an object type of the slice, either
 way, and between two pointers to object types of the slice. Its value is
@@ -2863,68 +2862,27 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
       reject "slice.type" loc "pointer arithmetic on a pointer to a structure or union outside the slice"
   | _ => ok
 
-/-- The alignment the intake gives a pointer conversion's source pointee:
-the larger of its kept `Quals.align` and its object alignment with the
-unit's table (`C.objAlign`), which defaults to 1 for an incomplete
-structure or union, an array of unknown length, `void` and the types
-without one there (enumerated types, `long double` and the complex types
-the frontend alone lays out), before the maximum with `Quals.align`; the
-message reports that estimate, not their alignment (conservative: `checkCompCast` refuses
-more; other checks refuse such pointers too). -/
-def srcAlign (cs : Array Composite) (q : QualType) : Nat :=
-  max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)
-
-/-- The tag a diagnostic names for a structure or union type, or an array
-of them (`struct S`, `union <anonymous>`), if `t` is one. -/
-def compTag? (cs : Array Composite) (t : CType) : Option String :=
-  (CType.heldComp? t).bind fun c => (cs[c]?).map fun e =>
-    (if e.isUnion then "union " else "struct ") ++ e.tag.getD "<anonymous>"
-
-/-- A pointer-to-pointer conversion to a pointer to a structure or union,
-or to an array of them, from a pointer to an object type other than
-`void` whose alignment as `srcAlign` estimates it is less than the
-structure's or union's (its table entry; an incomplete entry contributes
-1, the natural alignment of `C.ptrAlign`, whose maximum with a kept
-`Quals.align` is the semantics' alone) is refused (decision 72; until #755 PR 2 `checkBackCast` also refused pointers to integer or pointer types by a `Ty.size` comparison, a structure or union source counting 1). The
-check compares pointee type alignments only (the destination's
-`compAlign`, the source's `srcAlign`): it cannot show the value aligned
-for the stricter type, and `C.Conv.ptrToPtr` judges the value's
-alignment, so it refuses the conversion whatever the value. For a
-suitably aligned value (`(struct S *)(char *)sp` for an aligned `sp`),
-whose round trip C17 6.3.2.3p7 defines, the refusal is conservative
-(issue #361). A conversion
-from a source at least as aligned (`(struct base *)dp`), or from `void
-*`, which `C.Conv.ptrToPtr` checks for no alignment (`fromVoidPtr`),
-passes this check; it may still be refused by `checkBackCast` (`(union
-u *)&g.i`, `(struct S *)(void *)&x` for an `int x`: subobject
-provenance). The innermost element type is found by `CType.heldComp?`
-(`struct S`, `struct S [2][3]`). A function pointee has no object
-alignment (C17 6.2.8p1): such a conversion is refused elsewhere, not here. -/
-def checkCompCast (cs : Array Composite) (loc : SrcPos) (ty : QualType) : ExprNode → Result
-  | .conv .pointerToPointer e _ _ =>
-    match e.ty.ty, ty.ty with
-    | .pointer s, .pointer d =>
-      match CType.heldComp? d.ty with
-      | some c =>
-        let sa := srcAlign cs s
-        let da := (VerifiedCC.C.compAlign cs c).getD 1
-        let tags := match compTag? cs s.ty, compTag? cs d.ty with
-          | some a, some b => s!"; {a} to {b}"
-          | none, some b => s!"; to {b}"
-          | _, _ => ""
-        if s.ty != .void && !(s.ty matches .function _) && sa < da then
-          reject "slice.conv" loc
-            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment ({sa} below {da}{tags}), is outside the slice (see Slice.checkCompCast; for an address known to be suitably aligned, converting through 'void *' clears this alignment refusal)"
-        else ok
-      | none => ok
-    | _, _ => ok
-  | _ => ok
+/- A conversion to a pointer to a structure or union of a stricter
+alignment than its source pointee's is not refused here (since #755 PR
+3; `Slice.checkCompCast`, decision 72, refused it whatever the value by
+comparing the pointee types' alignments): `C.Conv.ptrToPtr` checks the
+destination's alignment in every placement the memory permits. A value
+aligned in all of them converts and one misaligned in all of them is
+undefined, as in C17 (6.3.2.3p7); a value that some permitted placement
+misaligns has no step, where C17 defines the placements that align it
+(SemTestsR1 `direct_struct_unrevealed_ub`): less defined than C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue
+#433), a class already admitted through a checked conversion from a
+source of equal alignment. Through `void *` (unchecked, `fromVoidPtr`)
+a member access checks only the member's alignment (`c17-4`), so that
+spelling is more defined. `checkBackCast`'s recognised forms still
+apply to such a destination (subobject provenance). -/
 
 mutual
-/-- The member accesses of an expression (`checkMember`), and its
-conversions to pointers to structures and unions (`checkCompCast`). -/
+/-- The composite-layout checks of an expression: its member accesses
+(`checkMember`) and its pointer arithmetic on structures and unions
+(`checkPtrComp`). -/
 def compExpr (cs : Array Composite) : Expr → Result
-  | .mk node ty _ loc => compNode cs loc node ++ checkCompCast cs loc ty node
+  | .mk node _ _ loc => compNode cs loc node
 
 def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .member e c i => checkMember cs loc c i ++ compExpr cs e

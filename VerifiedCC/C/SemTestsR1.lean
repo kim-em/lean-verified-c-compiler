@@ -494,6 +494,34 @@ theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧
     Option.getD]
   decide
 
+/-- `unsigned char buf[8]; unsigned char *b = buf; (struct S *)b` for a
+`struct S` of the unit of alignment 4 (`struct S { int x; }`), the
+spelling the intake admits since #755 PR 3 (`Slice.checkCompCast`
+refused it; C-SEMANTICS `c17-129`; tests/lean/VoidPtrTests
+`voidptr_outside`, where the bare decay `(struct S *)buf` stays
+`slice.conv`): as `direct_narrow_unrevealed_ub`, a permitted placement puts
+`buf` at an odd address and the conversion has no step, where C17
+defines it in the placements that align `buf` (6.3.2.3p7; the placement
+at 8 of `charArrObj_aligned_placement` aligns it for 4 too). -/
+theorem direct_struct_unrevealed_ub {c : CompositeId} (hc : compAlign P.composites c = some 4)
+    (m' : Mem) (v : Val) :
+    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer (.mk (.composite c) {} none))
+      (.ptr (.blk 0 0)) m' v := by
+  intro h
+  cases h with
+  | fltToWide hk => rcases hk with h | h <;> cases h
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by simp [addsQuals, ucharQT, QualType.ty, CType.same])
+    have := hal (fun _ => 9) (placement_one _ 9 (by decide) (by decide) (by decide) (by simp [blk0]))
+    simp only [ptrAlign, rowAlign, objAlign, hc, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
+    exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
 /-! ### Falling off the end of a non-`void` function -/
 
 /-- `int f(void) { }` called as `f();` (C11 6.9.1p12): reaching the `}`

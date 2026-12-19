@@ -11,12 +11,13 @@ import VerifiedCCSpec.Compile.Error
 `lean-cc` accepts the GCC flags that real builds pass, under one rule
 (PLAN.md, *The compiler*, *Driver*): a flag that does not affect the
 semantics of the generated code is accepted; a flag that would change
-semantics is rejected, with the reason. Two kinds of accepted flag
-qualify this (docs/DRIVER.md, *The rule*): the layout requests
+semantics is rejected, with the reason. One kind of accepted flag
+qualifies this (docs/DRIVER.md, *The rule*): the layout requests
 `-ffunction-sections` and `-fdata-sections`, which change no C rule but
 can change placement-dependent observations under GCC, and which the
-verified backend accepts and keeps its layout for; and
-`-fstack-clash-protection`, a dated exception. This file is the single place that
+verified backend accepts and keeps its layout for.
+`-fstack-clash-protection` is accepted with its guarantee, which every
+compile gives (`Codegen.stackClashProtection`). This file is the single place that
 decides, for the single-word flag families: `-O…`, `-g…`, `-f…`, `-m…`,
 `-W…` (warnings), `-w`, `-pedantic…` and `--param`.
 
@@ -27,10 +28,9 @@ the host steps that handle the user's own preprocessing and assembly
 debug information for a `.S` input, as with GCC). Nothing is silently
 dropped: the backend receives the settings with each input, and a setting
 it cannot carry out yet is refused before anything runs (`Driver.build`'s
-`refusal`), with three documented exceptions, accepted though the backend
+`refusal`), with two documented exceptions, accepted though the backend
 does nothing for them: the layout requests `-ffunction-sections` and
-`-fdata-sections` (the backend keeps its layout),
-`-fstack-clash-protection` (the dated exception of decision 62:b), and
+`-fdata-sections` (the backend keeps its layout), and
 `-fno-unwind-tables` with `-fno-asynchronous-unwind-tables` (the unwind
 tables are emitted all the same);
 `docs/DRIVER.md` lists what each field promises and which the current
@@ -47,8 +47,8 @@ message:
   objects);
 * it asks for a guarantee that a later milestone provides (the
   hardening options: milestone
-  11, except `-fstack-clash-protection`, accepted before then under the
-  dated exception of decision 62:b; `-ftls-model=`: milestone 9);
+  11, except `-fstack-clash-protection`, whose guarantee every compile
+  gives; `-ftls-model=`: milestone 9);
 * it asks for instrumentation the compiler does not provide
   (`-fsanitize=`, `-fprofile-arcs`, `-pg`, …);
 * it is a link mode or option spelling the model does not cover and no
@@ -114,13 +114,14 @@ structure Codegen where
   #244's). -/
   functionSections : Bool := false
   dataSections : Bool := false
-  /-- `-f[no-]stack-clash-protection`. Accepted before milestone 11 under
-  a dated exception (decision 62:b, PLAN.md *Hardening options*;
-  docs/TRUST.md, *The finite stack*): no stack probes are emitted for it
-  beyond those of every compiled prologue, which grows its frame in
-  probed steps of at most `guardSize`. That is not the flag's own
-  guarantee for the allocations it covers (PLAN.md, *Hardening
-  options*), which milestone 11 gives, ending the exception. -/
+  /-- `-f[no-]stack-clash-protection`. Recorded; it changes no code: every
+  compiled prologue grows its frame in probed steps of at most
+  `guardSize`, whatever the setting. The flag's guarantee (PLAN.md,
+  *Hardening options*) is proved of every compiled unit:
+  `Main.StackFrontierStatement`, proved as `compile_stackFrontier`
+  (docs/TRUST.md, *The finite stack*; its domain is the static frames,
+  as emission has no dynamic allocation). This ends the temporary
+  exception of decision 62:b. -/
   stackClashProtection : Bool := false
   /-- `-fomit-frame-pointer` (true) or `-fno-omit-frame-pointer` (false). -/
   omitFramePointer : Option Bool := none
@@ -316,8 +317,8 @@ def classifyF (a body : String) : Verdict :=
   | "input-charset=utf-8" | "exec-charset=UTF-8" | "exec-charset=utf-8" | "no-lto"
   | "no-ms-extensions" | "no-plan9-extensions" | "no-short-enums" | "no-short-wchar"
   | "no-pack-struct" | "no-leading-underscore" | "no-fast-math-only" => acc id
-  -- `leanc` passes it (v4.37.0 and v4.38.0-rc1, x86-64 Linux), so `lean-cc` accepts it before milestone 11
-  -- under the dated exception of decision 62:b (`Codegen.stackClashProtection`).
+  -- `leanc` passes it (v4.37.0 and v4.38.0-rc1, x86-64 Linux), so `lean-cc` accepts it; every compile
+  -- gives its guarantee (`Codegen.stackClashProtection`).
   | "stack-clash-protection" => acc fun c => { c with stackClashProtection := true }
   | "no-stack-clash-protection" => acc fun c => { c with stackClashProtection := false }
   | "visibility=default" => acc fun c => { c with visibility := .default }
