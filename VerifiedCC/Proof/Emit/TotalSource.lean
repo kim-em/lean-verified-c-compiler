@@ -142,6 +142,22 @@ theorem selInstr_syms (opt : List Rules.Rule) (i : IR.Instr) (h : Proof.Lower.IS
 
 end
 
+theorem mapM_some_length {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {r : List β}, l.mapM f = some r → r.length = l.length
+  | [], r, h => by simp at h; subst h; rfl
+  | a :: l, r, h => by
+    rw [List.mapM_cons] at h
+    cases ha : f a with
+    | none => rw [ha] at h; cases h
+    | some b =>
+      cases hl : l.mapM f with
+      | none => rw [ha, hl] at h; cases h
+      | some r' =>
+        rw [ha, hl] at h
+        simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+        subst h
+        simp [mapM_some_length hl]
+
 /-! ### What a selected instruction satisfies -/
 
 open Proof.Lower (SymGood) in
@@ -151,7 +167,9 @@ through a prototyped type `fty` compatible with `d`'s, with the widths
 of the signature of its call type (`Slice.callType fty args`: `fty`'s
 for a non-variadic `fty`, else its parameters followed by the trailing
 arguments' types), with at most `Slice.maxCallArgs` arguments if
-variadic (`Typed.callArity`). No other instruction is a call. -/
+variadic (`Typed.callArity`). A selected indirect call (fn-ptr F3a)
+passes at most `Slice.maxCallArgs` arguments, none of class SSE and
+with no result of class SSE. No other instruction is a call. -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
@@ -159,7 +177,7 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
       Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.all (!·.flt) = true ∧ ret.all (!·.2.1) = true
-  | .callInd .. => False
+  | .callInd _ rs ret => rs.length ≤ Frontend.Slice.maxCallArgs ∧ rs.all (!·.flt) = true ∧ ret.all (!·.2.1) = true
   | _ => True
 
 open Proof.Lower (SymGood) in
@@ -275,9 +293,12 @@ theorem callGood_renI {P : Ast.Program} {S : List String} (u d : ATemp → Nat) 
     (h : CallGood P S i) : CallGood P S (renI u d i) := by
   cases i with
   | call dst f sig args =>
-    obtain ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
-    refine ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, ?_, h8⟩
-    rw [← h7]; cases dst <;> rfl
+    cases f with
+    | direct g =>
+      obtain ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+      refine ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, ?_, h8⟩
+      rw [← h7]; cases dst <;> rfl
+    | indirect p => exact h
   | _ => trivial
 
 theorem instEvery_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) :
@@ -345,6 +366,36 @@ variable {p : Ast.Program} {opt : List Rules.Rule}
 theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
+    cases f with
+    | indirect pe =>
+    obtain ⟨⟨hs, fty, cargs, hsig, hlen⟩, hok⟩ := h
+    have he := selExpr_syms (G := SymGood p (C.usedSyms p)) opt pe k hs.1
+    have hpre := mGood_of_syms (toReg_syms he.1 he.2)
+    have hpre' := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) opt args
+      (toReg (selExpr opt pe k)).2.2 hs.2)
+    rw [selInstr_indirect]
+    intro x hx
+    rcases List.mem_append.1 hx with hx | hx
+    · rcases List.mem_append.1 hx with hx | hx
+      · exact hpre x hx
+      · exact hpre' x hx
+    · rw [List.mem_singleton] at hx; subst hx
+      simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
+      have hff := Proof.Lower.sigOf?_fltFree hsig
+      simp only [sigFltFree, Bool.and_eq_true] at hff
+      refine ⟨by simp [instrSyms], ?_, ?_, ?_⟩
+      · have hw := congrArg List.length (selArgs_w (ET opt) args (toReg (selExpr opt pe k)).2.2)
+        simp only [List.length_map] at hw
+        have hl := congrArg List.length hok.1
+        simp only [List.length_map] at hl
+        rw [hw, hl, mapM_some_length (Proof.Lower.sigOf?_params hsig)]; exact hlen
+      · have h1 := hff.1
+        rw [← hok.1] at h1
+        rw [selArgs_flt]; simpa [List.all_map] using h1
+      · rcases hr : sig.ret with _ | t
+        · rfl
+        · simpa [selDst, hr] using hff.2
+    | direct g =>
     obtain ⟨⟨hs, s, ln, d, fty, cargs, hf, hl, hu, hd, hc, hpr, hsig, hdst, har⟩, hok⟩ := h
     subst hf
     have hpre := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) opt args k hs.2)
