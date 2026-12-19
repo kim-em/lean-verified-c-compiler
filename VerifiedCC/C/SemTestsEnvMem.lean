@@ -725,4 +725,33 @@ theorem toplevel_freed_envBad :
     Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0)) .envWrong :=
   .envBad (.inr ⟨memGf, toplevel_free_ops, shape_g rfl _, .inl (toplevel_freed_refused log)⟩)
 
+/-! ### The projected history (#699) and the erased witnesses (#751, #789)
+
+The top-level caller's contract sees the history projected (`Mem.histView`:
+a past return's snapshot restricted to the addresses it shared) and with
+the layout witnesses erased (`Event.eraseLog`), and the response erased
+too. The `Lc` and `Cfg` tests reuse this fixture. -/
+
+/-- A past return's snapshot: 0 at the shared address 96, 5 at the
+private address 32. -/
+def snapPQ : Snapshot := fun a => if a = 96 then some 0 else if a = 32 then some 5 else none
+
+/-- A memory whose one recorded return shared only 96. -/
+def memPQ : Mem := { Mem.empty with retMasks := [fun a => a = 96] }
+
+/-- A call in with the stack top 9, then its return. -/
+def logPQ : List Event := [.callIn 80 [] [] 9, .retOut none snapPQ]
+
+/-- A top-level caller that calls in at 64 only with the witnesses erased,
+the past private byte masked and the past shared byte kept. -/
+def projE : EnvSpec :=
+  { topLevel := fun log _ ev => ev = .callIn 64 [] [] 0 ∧ Event.callIn 80 [] [] 0 ∈ log ∧
+      (∀ r s, Event.retOut r s ∈ log → s 32 = none) ∧ ∃ r s, Event.retOut r s ∈ log ∧ s 96 = some 0 }
+
+/-- **The contract sees the projected, erased history**: the call in with
+the stack top 7 is allowed. -/
+theorem toplevel_projected (L : Linked) : ContractOK L projE logPQ memPQ [] (.callIn 64 [] [] 7) := by
+  simp [ContractOK, projE, logPQ, memPQ, Mem.histView, histViewOf, Event.eraseLog, Snapshot.restrict]
+  exact ⟨_, _, ⟨rfl, rfl⟩, by simp [Snapshot.restrict, snapPQ]⟩
+
 end VerifiedCC.C.SemTestsEnvMem

@@ -106,4 +106,13 @@ theorem lc_toplevel_freed_envBad :
     Step [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0)) .envWrong :=
   .envBad (.inr ⟨memGf, toplevel_free_ops, shape_g rfl _, .inl (toplevel_freed_refused log)⟩)
 
+/-! ### The projected, erased history (#699, #751) -/
+
+/-- **`Lc`'s top-level check sees the history as C's does**: projected
+(the past private byte masked, the shared one kept) and with the layout
+witnesses erased (`C.SemTestsEnvMem.projE`). -/
+theorem lc_toplevel_projected : ContractOK projE logPQ memPQ [] (.callIn 64 [] [] 7) := by
+  simp [ContractOK, projE, logPQ, memPQ, C.Mem.histView, C.histViewOf, Event.eraseLog, C.Snapshot.restrict]
+  exact ⟨_, _, ⟨rfl, rfl⟩, by simp [C.Snapshot.restrict, snapPQ]⟩
+
 end VerifiedCC.IR.Lc.SemTestsEnvMem
