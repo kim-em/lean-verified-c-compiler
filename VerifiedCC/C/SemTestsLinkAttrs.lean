@@ -2361,6 +2361,17 @@ theorem noreturn_names_admitted :
     (LOf [unitOf #[] #[nrDeclF], unitOf #[] #[fSame]]).noreturnNamesOK = true := by
   decide
 
+/-- Declarations only count too: unit 0's `noreturn` prototype of `f`
+and unit 1's unused `int r(void) __asm__("f");` do not link; and only
+external names do: a marked `static f` beside another unit's external
+`r` with the assembler name `f` (C17 6.2.2p3: two functions) links. -/
+theorem noreturn_names_decls_and_statics :
+    (LOf [unitOf #[] #[nrDeclF], unitOf #[] #[{ rAsmF with body := none, definition := .none }]]).noreturnNamesOK
+      = false ∧
+    (LOf [unitOf #[] #[{ fSame with linkage := .internal, noreturn := true }], unitOf #[] #[rAsmF]]).noreturnNamesOK
+      = true := by
+  decide
+
 /-- `_Noreturn int stop(void) { ... }`. -/
 def stopDef : FunctionDecl := { gFun with name := "stop", symbol := "stop", noreturn := true }
 
@@ -2378,6 +2389,31 @@ theorem noreturn_alias_resolved :
     ((LOf [unitOf #[] #[stopDef, { stopAlias with noreturn := true }]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK
       = true ∧
     ((LOf [unitOf #[] #[nrDeclF], unitOf #[] #[rAsmF]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK = false := by
+  decide
+
+/-- `void stop_alias(void);`, an ordinary prototype of the alias. -/
+def stopAliasDecl : FunctionDecl :=
+  { stopDef with name := "stop_alias", symbol := "stop_alias", noreturn := false, body := none, definition := .none }
+
+/-- `_Noreturn int stop(void) __asm__("t") { ... }`, and its alias by the
+assembler name, `int stop_alias(void) __attribute__((alias("t")));`. -/
+def stopAsmDef : FunctionDecl := { stopDef with symbol := "t" }
+def stopAsmAlias : FunctionDecl := { stopAlias with attrs := { aliasOf := some "t" } }
+
+/-- An ordinary prototype of the alias in another unit is the alias too
+(C17 6.2.2p2): the resolved link passes; and an alias of a target whose
+C name is not its symbol takes the target's C name (`Linked.defCName`).
+An identifier declared with the alias's symbol as its assembler name is
+still another C name (`int r(void) __asm__("stop_alias")`, marked). -/
+theorem noreturn_alias_decls_resolved :
+    ((LOf [unitOf #[] #[stopDef, stopAlias], unitOf #[] #[stopAliasDecl]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK
+      = true ∧
+    ((LOf [unitOf #[] #[stopAliasDecl], unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK
+      = true ∧
+    ((LOf [unitOf #[] #[stopAsmDef, stopAsmAlias]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK = true ∧
+    ((LOf [unitOf #[] #[stopDef, stopAlias],
+      unitOf #[] #[{ stopAliasDecl with name := "r", noreturn := true }]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK
+      = false := by
   decide
 
 /-- `int c __attribute__((section("my_sec")));` and an object named

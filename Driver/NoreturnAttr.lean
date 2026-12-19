@@ -36,9 +36,10 @@ this module and `NoreturnBuiltins` are deleted).
 
 The scan reads the tokens as `Driver.PlacementAttr` does (after
 `Syntax.liftPragmas`), and cuts them into pieces at every `;`, `{` and
-`}` outside the braces of a structure, union or enumeration body or an
-initialiser (`innerOpens`): a declaration, or the part of a definition
-before its body, is in one piece. A conflicting attribute (any
+`}` at depth zero (`pieces`: outside parentheses and brackets, the
+braces of a structure, union or enumeration body, and an initialiser):
+a declaration, or the part of a definition before its body, is in one
+piece, which may hold more. A conflicting attribute (any
 spelling, `pure` or `__pure__`, in a GNU group or under `gnu::`; `copy`
 too, which can copy one) is refused in a piece that also has a
 `noreturn` attribute, a `_Noreturn`, or an identifier that names a
@@ -103,8 +104,8 @@ decreasing_by
 
 /-- The `{` of `toks` that open a structure, union or enumeration body
 (after `struct`, `union` or `enum`, an optional tag, and attribute groups
-and qualifiers looked through) or an initialiser (after `=`): braces
-inside a declaration, which do not end it. -/
+and qualifiers looked through): braces inside a declaration, which do
+not end it. -/
 def innerOpens (toks : Array Token) : List Nat :=
   (List.range toks.size).filterMap fun j =>
     match toks[j]!.kind with
@@ -114,23 +115,46 @@ def innerOpens (toks : Array Token) : List Nat :=
         | .ident _ => skipQuals toks (k + 1)
         | _ => k
       if kindAt toks k == .punct .lbrace then some k else none
-    | .punct .assign => if kindAt toks (j + 1) == .punct .lbrace then some (j + 1) else none
     | _ => none
 
+/-- The state of the cut of `pieces`: the depth of `(` and `[`, the depth
+of the braces that do not cut, whether the piece has had an `=` at depth
+zero (an initialiser follows), and the cuts so far, last first. -/
+structure CutState where
+  parens : Nat := 0
+  braces : Nat := 0
+  eq : Bool := false
+  cuts : List Nat := []
+
+/-- One token of the cut of `pieces`. -/
+def cutStep (opens : List Nat) (st : CutState) (i : Nat) (k : TokKind) : CutState :=
+  let top := st.parens == 0 && st.braces == 0
+  let cut : CutState := { cuts := i :: st.cuts }
+  match k with
+  | .punct .lparen | .punct .lbracket => { st with parens := st.parens + 1 }
+  | .punct .rparen | .punct .rbracket => { st with parens := st.parens - 1 }
+  | .punct .lbrace =>
+    if top && !st.eq && !opens.contains i then cut else { st with braces := st.braces + 1 }
+  | .punct .rbrace => if st.braces > 0 then { st with braces := st.braces - 1 } else if st.parens == 0 then cut else st
+  | .punct .semi => if top then cut else st
+  | .punct .assign => if top then { st with eq := true } else st
+  | _ => st
+
 /-- The pieces of `toks`, as half-open index ranges, cut at every `;`,
-`{` and `}` outside the braces of a structure, union or enumeration body
-or an initialiser (`innerOpens`), which a declaration can hold
-(`__attribute__((pure)) struct S { int x; } *f(void);` is one piece). -/
+`{` and `}` at depth zero: outside parentheses and brackets (a statement
+expression or a compound literal in `sizeof`, `__typeof__` or an array
+bound), outside the braces of a structure, union or enumeration body
+(`innerOpens`), and with no `=` before it in the piece (an initialiser,
+or a compound literal in one, `int n = (int){0}, f(void);`), all of
+which a declaration can hold (`__attribute__((pure)) struct S { int x; }
+*f(void);` is one piece). A declaration, or the part of a definition
+before its body, is so in one piece; a piece may hold more (the header
+of a `for`, a statement expression's statements), which can only add
+refusals. -/
 def pieces (toks : Array Token) : List (Nat × Nat) :=
   let opens := innerOpens toks
-  let (_, cuts) := (List.range toks.size).foldl (fun (st : Nat × List Nat) i =>
-    let (d, cs) := st
-    match toks[i]!.kind with
-    | .punct .lbrace => if d > 0 then (d + 1, cs) else if opens.contains i then (1, cs) else (0, i :: cs)
-    | .punct .rbrace => if d > 0 then (d - 1, cs) else (0, i :: cs)
-    | .punct .semi => if d > 0 then (d, cs) else (0, i :: cs)
-    | _ => (d, cs)) (0, [])
-  let cuts := cuts.reverse
+  let st := (List.range toks.size).foldl (fun st i => cutStep opens st i toks[i]!.kind) ({} : CutState)
+  let cuts := st.cuts.reverse
   let starts := 0 :: cuts.map (· + 1)
   (starts.zip (cuts ++ [toks.size])).filter fun (a, b) => a < b
 

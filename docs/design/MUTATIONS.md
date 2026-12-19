@@ -3509,6 +3509,8 @@ not look at other declarations).
 | `la-noreturn-names-any` | C/Program | Linked.noreturnNamesOK: a _Noreturn symbol may have two C names in the link | C/SemTestsLinkAttrs `noreturn_two_names_refused` | not measured |
 | `la-noreturn-names-shared` | C/Program | Linked.noreturnNamesOK: the other C names of a symbol (sharedFunctions) are not seen | C/SemTestsLinkAttrs `noreturn_two_names_shared_refused` | not measured |
 | `la-alias-name` | C/LinkAttrs | Linked.resolveFun: a redirected alias keeps its own C name | C/SemTestsLinkAttrs `noreturn_alias_resolved` | not measured |
+| `la-alias-decls` | C/LinkAttrs | Linked.resolveFun: only the alias's own entry takes the target's C name | C/SemTestsLinkAttrs `noreturn_alias_decls_resolved` | not measured |
+| `la-alias-defname` | C/LinkAttrs | Linked.resolveFun: a redirected alias takes the target's symbol, not its C name | C/SemTestsLinkAttrs `noreturn_alias_decls_resolved` | not measured |
 | `la-weak-inline` | C/LinkAttrs | ResolveOK.weakInline: an inline definition may be weak | C/SemTestsLinkAttrs `weak_inline_refused` | not measured |
 | `la-bound-ext` | C/LinkAttrs | Linked.boundRef: a static spelled like a section bound is the bound | C/SemTestsLinkAttrs `bound_static_not_ref` | not measured |
 | `la-ro-nested` | C/LinkAttrs | roObj: const only one array level down counts | C/SemTestsLinkAttrs `section_2d_const_refused` | not measured |

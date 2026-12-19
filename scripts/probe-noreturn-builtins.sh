@@ -15,11 +15,12 @@
 #
 # The probe needs both compilers (`CC_A`, default gcc, GCC 11.5; `CC_B`,
 # default gcc14-gcc, GCC 14, the frontend's reference compiler) and
-# refuses the union of their lists. Candidates: every library built-in
-# (each `__builtin_X` the compiler proper knows, probed as `X` at the
-# built-in's type), and every function the C17 and POSIX headers declare
-# (probed at its declared type). A candidate is in the table when the
-# compiler warns that it ignores `noreturn` on it.
+# refuses the union of their lists. Candidates: every built-in the
+# compiler proper knows, `__builtin_X`, probed under that explicit
+# spelling and as `X` (a library built-in), at the built-in's type; and
+# every function the C17 headers and the POSIX headers listed below
+# (`headers`) declare, probed at its declared type. A candidate is in
+# the table when the compiler warns that it ignores `noreturn` on it.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -92,7 +93,8 @@ probe() {
   local cc=$1 tag=$2
   # Library built-ins: `__builtin_X` names in the compiler proper.
   strings "$("$cc" -print-prog-name=cc1)" | grep -E '^__builtin_[A-Za-z_][A-Za-z0-9_]*$' |
-    sed 's/^__builtin_//' | grep -Ev '^_' | sort -u > "$work/$tag.bi"
+    sort -u > "$work/$tag.ex"
+  sed 's/^__builtin_//' "$work/$tag.ex" | grep -Ev '^_' | sort -u > "$work/$tag.bi"
   # Header functions: identifiers declared before `(` in the headers.
   { for h in $headers; do echo "#include <$h>"; done; } > "$work/$tag.h.c"
   "$cc" -std=gnu17 -D_GNU_SOURCE -E -P "$work/$tag.h.c" |
@@ -103,7 +105,11 @@ probe() {
   { cat "$work/$tag.h.c"
     while read -r n; do echo "__attribute__((noreturn)) __typeof__($n) $n;"; done < "$work/$tag.hd"
   } > "$work/$tag.p2.c"
-  for p in p1 p2; do
+  # The explicit spelling, `__builtin_X` itself.
+  { echo '#pragma GCC diagnostic warning "-Wattributes"'
+    while read -r n; do echo "__attribute__((noreturn)) __typeof__($n) $n;"; done < "$work/$tag.ex"
+  } > "$work/$tag.p3.c"
+  for p in p1 p2 p3; do
     { LC_ALL=C "$cc" -std=gnu17 -D_GNU_SOURCE -fmax-errors=0 -fsyntax-only "$work/$tag.$p.c" 2>&1 || true; } |
       sed -nE "s/.*ignoring attribute 'noreturn' in declaration of a built-in function '([A-Za-z_0-9]+)'.*/\1/p"
   done | sort -u > "$work/$tag.out"

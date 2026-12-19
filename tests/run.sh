@@ -1708,7 +1708,8 @@ if ! { "$cc" -c "$out/stage/nra.c" -o "$out/stage/nra.o" && "$cc" -c "$out/stage
   fail "--check-image noreturn two names: the image's setup failed: $(head -3 "$out/stage.err")"
 elif "$cc" --check-image="$out/stage/nrab-ld" --c-unit="$out/stage/nra.c" --c-unit="$out/stage/nrb.c" 2>"$out/stage.err"; then
   fail "--check-image: a noreturn symbol with two C names across units must be refused"
-else head -1 "$out/stage.err" | grep -qF -- "$nr_msg" && pass "--check-image: a noreturn symbol with two C names across units is refused, for that reason first" \
+else head -1 "$out/stage.err" | grep -qF -- "the linked image does not match the model" \
+  && sed -n 2p "$out/stage.err" | grep -qF -- "$nr_msg" && pass "--check-image: a noreturn symbol with two C names across units is refused, for that reason first" \
   || fail "--check-image noreturn two names: $(head -3 "$out/stage.err")"; fi
 "$cc" -fvcc-require-image-check "$out/stage/nrc.c" "$out/stage/nrb.c" -o "$out/stage/nrcb" 2>"$out/stage.err" \
   && [ ! -s "$out/stage.err" ] && "$out/stage/nrcb" \
@@ -4242,18 +4243,25 @@ nr_refused "noreturn in a type position" "int (__attribute__((noreturn)) *f(void
 nr_refused "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
 nr_refused "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
 nr_refused "_Noreturn on the built-in strlen (pure)" "_Noreturn unsigned long strlen(const char *);\n"
+nr_refused "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
+nr_refused "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_refused "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_refused "pure before a compound literal in an initialiser" "int g(void) {\n  __attribute__((pure)) int n = (int){0}, f(void);\n  return f() + n;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_admitted "noreturn on exit" "__attribute__((noreturn)) void exit(int);\nint main(void) { exit(0); }\n"
-# GCC's side of the two cases without a written conflict next to the
-# promise: GCC ignores the promise and the program returns 0.
+# GCC's side of the cases without a written conflict next to the
+# promise: GCC says it ignores the promise (the refusal's reason), and
+# the program, at -O0, returns 0.
 if command -v gcc >/dev/null 2>&1; then
-  for t in struct builtin; do
+  for t in struct builtin explicit; do
     case $t in
       struct) printf '__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\nstruct S *f(void) { return 0; }\nint main(void) { return f() != 0; }\n' > "$out/nr-gcc.c" ;;
-      builtin) printf '__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n' > "$out/nr-gcc.c" ;;
+      builtin) printf '__attribute__((noreturn)) int abs(int);\nint main(int argc, char **argv) { return abs(-argc) != argc; }\n' > "$out/nr-gcc.c" ;;
+      explicit) printf 'int __builtin_abs(int) __attribute__((noreturn));\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n' > "$out/nr-gcc.c" ;;
     esac
-    if gcc -w -O2 -o "$out/nr-gcc" "$out/nr-gcc.c" 2>"$out/s1.err" && "$out/nr-gcc"; then
+    if LC_ALL=C gcc -O0 -o "$out/nr-gcc" "$out/nr-gcc.c" 2>"$out/s1.err" && has -F -- "ignoring attribute 'noreturn'" < "$out/s1.err" \
+      && "$out/nr-gcc"; then
       pass "intake: GCC ignores the $t case's noreturn and returns (the refusal's reason)"
-    else fail "intake: GCC on the $t case: expected a returning program; $(head -3 "$out/s1.err")"; fi
+    else fail "intake: GCC on the $t case: expected the ignored-attribute warning and a returning program; $(head -3 "$out/s1.err")"; fi
   done
 fi
 nr_admitted "a plain GNU noreturn" "__attribute__((noreturn)) void f(void);\nvoid g(int b) { if (b) f(); }\n"

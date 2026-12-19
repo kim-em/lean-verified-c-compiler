@@ -1301,6 +1301,22 @@ _Noreturn int h(void) __attribute__((const));" []) [1, 2]
 struct S *f(void) __attribute__((noreturn));
 __attribute__((const)) __typeof__(struct T { int y; } *) g(void);
 typedef struct U { int z; } T2 __attribute__((noreturn));" ["f", "g"]) [1, 3, 4]
+  -- An initialiser's braces, and a compound literal in one, do not end
+  -- the declaration either.
+  run_tac expectEq (noreturnLines "void b(void) { __attribute__((pure)) int x[1] = {0}, f(void); }
+void c(void) { __attribute__((pure)) int n = (int){0}, f(void); }" ["f"]) [1, 2]
+  -- Nor do braces and semicolons inside parentheses or brackets: a
+  -- compound literal under `sizeof` in an array bound or `__typeof__`, a
+  -- statement expression.
+  run_tac expectEq (noreturnLines "int g(void) {
+  int f(int a[sizeof ((int){0})]) __attribute__((pure));
+  int h(__typeof__((int){0}) a) __attribute__((pure));
+  int k(__typeof__(({ 0; })) a) __attribute__((pure));
+  return f(0);
+}" ["f", "h", "k"]) [2, 3, 4]
+  -- `copy` (which can copy a conflicting attribute), either order.
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((copy(h), noreturn));
+int k(void) __attribute__((noreturn, __copy__(h)));" []) [1, 2]
   -- A function body still ends its declaration.
   run_tac expectEq (noreturnLines "_Noreturn void f(void) { for (;;) {} }
 int k(void) __attribute__((pure));" ["f"]) []
@@ -1308,11 +1324,13 @@ int k(void) __attribute__((pure));" ["f"]) []
 
 /-- A function with the flag whose name GCC declares as a built-in with a
 conflicting attribute (`abs` is `const`, `strlen` `pure`, `malloc`
-`malloc`) is refused, wherever its promise came from; `exit` and a
+`malloc`, and `__builtin_abs`, the explicit spelling, `const`) is
+refused, wherever its promise came from; `exit`, `__builtin_exit` and a
 function of the unit's own name are not. -/
 theorem noreturn_builtins : True := by
-  run_tac expectEq ((NoreturnAttr.builtinRefusals [("abs", default), ("strlen", default), ("malloc", default),
-    ("exit", default), ("fail", default)]).length) 3
+  run_tac expectEq ((NoreturnAttr.builtinRefusals [("abs", { file := "t.c", line := 1, col := 1 }), ("strlen", { file := "t.c", line := 2, col := 1 }),
+    ("malloc", { file := "t.c", line := 3, col := 1 }), ("exit", { file := "t.c", line := 4, col := 1 }), ("fail", { file := "t.c", line := 5, col := 1 }),
+    ("__builtin_abs", { file := "t.c", line := 6, col := 1 }), ("__builtin_exit", { file := "t.c", line := 7, col := 1 })]).map (·.1.line)) [1, 2, 3, 6]
   trivial
 
 /-- A pragma that the parser lifts out of the token stream (one GCC

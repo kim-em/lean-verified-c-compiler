@@ -2586,10 +2586,10 @@ a `noreturn` one that:
 
 * is `main` by its C name (C17 6.7.4p4, a constraint: no function
   specifier in a declaration of `main` in a hosted environment; the
-  closed semantics gives a program with such an entry of `functions` no
-  start, `Linked.noInlineMain`), or has the symbol `main` under another
+  closed start `closedInitA` gives a program with such an entry of
+  `functions` none, by `Linked.noInlineMain`), or has the symbol `main` under another
   C name (an intake restriction: `int entry(void) __asm__("main")`, which
-  the closed semantics refuses as an external entry, `main_asm_refused`,
+  `closedInitA` refuses as an external entry, `main_asm_refused`,
   and an internal helper so named, which it would allow);
 * has a symbol other than its C name, or one that another C name of the
   unit shares (`__asm__` labels; `slice.asm-shared`), even with internal

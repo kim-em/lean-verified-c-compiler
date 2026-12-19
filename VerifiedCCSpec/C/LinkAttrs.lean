@@ -529,17 +529,30 @@ def Linked.resolveGlobal (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (g :
   { g with symbol := r.ren g.symbol, attrs := {}, status := if drop then .declaration else g.status,
            init := if drop then none else g.init.map (mapInit r) }
 
+/-- The C name of the function definition of symbol `s` in the units
+(the first external one with a body that is not an alias), or `s` if
+there is none. -/
+def Linked.defCName (L : Linked) (s : String) : String :=
+  (L.units.findSome? fun P => (P.functions.toList.find? fun g =>
+    g.symbol == s && g.linkage == .external && g.body.isSome && g.attrs.aliasOf.isNone).map (·.name)).getD s
+
 /-- A function of unit `u`, resolved: without attributes; a declaration
 if it is a dropped weak definition, an alias, or an inline-only
 definition; its symbol and body rewritten. An alias denotes its target,
-so its declaration, redirected, takes the target's symbol as its C name too (the
-name `Linked.noreturnNamesOK` compares: an alias is not a second C name
-of its target's symbol, `ResolveOK.aliasNoreturn` checks its promise). -/
+so a declaration of it that resolution redirects to the target (the
+alias's own, or any other declaration of the alias's identifier, in any
+unit: one whose C name is its symbol) takes the C name of the target's
+definition too (`defCName`; the name `Linked.noreturnNamesOK` compares:
+an alias is not a second C name of its target's symbol,
+`ResolveOK.aliasNoreturn` checks its promise). Another identifier
+declared with the alias's symbol as its assembler name keeps its own C
+name. -/
 def Linked.resolveFun (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (f : FunctionDecl) : FunctionDecl :=
   let drop := (f.definition == .external &&
     (L.dropped LE u f.symbol f.linkage f.attrs || f.attrs.aliasOf.isSome)) || f.definition == .inlineOnly
   { f with symbol := r.ren f.symbol, attrs := {}, definition := if drop then .none else f.definition,
-           name := if f.attrs.aliasOf.isSome && r.ren f.symbol != f.symbol then r.ren f.symbol else f.name,
+           name := if (f.attrs.aliasOf.isSome || f.name == f.symbol) && r.ren f.symbol != f.symbol then
+             L.defCName (r.ren f.symbol) else f.name,
            body := if drop then none else f.body.map fun b => { b with body := mapStmt r b.body } }
 
 /-- The reference map that marks every direct call of `f` as one of

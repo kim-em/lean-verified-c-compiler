@@ -1295,7 +1295,8 @@ no longer refuses `f.noreturn`. (C23's `[[noreturn]]` sets the same flag
 in the AST, but the driver does not accept it: it refuses `-std=c23`, and
 the attribute syntax in its default GNU17 dialect.)
 
-Nothing else changes. The C semantics already makes a return from such
+The return rules do not change (the restrictions below, at the intake,
+the driver and the link, are new). The C semantics already makes a return from such
 a function undefined: `Step.retNoreturnUB` for a function of the units,
 also one only another unit declares so (`Linked.NoreturnFn`, which reads
 the link's entries, `funDecls`, so a flag held only on another C name of
@@ -1333,7 +1334,7 @@ or not:
 * `main` declared `_Noreturn` (or with GNU's attribute), by its C name
   (`slice.function`, "is _Noreturn; C17 6.7.4p4 forbids a function
   specifier on main"). 6.7.4p4 is a constraint in a hosted environment.
-  The closed semantics gives such a program no start
+  The closed start `closedInitA` gives such a program none
   (`Linked.noInlineMain`) when the marked `main` is an entry of its unit;
   `noInlineMain` does not read `sharedFunctions`, where the frontend
   keeps a marked `main` whose symbol another name also has
@@ -1342,9 +1343,9 @@ or not:
   intake refuses that one too. The intake also refuses a `_Noreturn`
   function whose symbol is `main` under another C name
   (`int entry(void) __asm__("main")`, "is _Noreturn and has the symbol
-  'main'", an intake restriction, not 6.7.4p4; the closed semantics
-  refuses it too, `main_asm_refused`), even an internal helper the closed
-  semantics would allow beside another unit's `main`.
+  'main'", an intake restriction, not 6.7.4p4; `closedInitA`
+  refuses it too, `main_asm_refused`), even an internal helper
+  `closedInitA` would allow beside another unit's `main`.
 * A `_Noreturn` function whose symbol is not its C name, or whose symbol
   another C name of the unit shares (`__asm__` labels;
   `slice.asm-shared`), whatever its linkage: a static one is refused too.
@@ -1353,15 +1354,20 @@ or not:
   through another name of the symbol would be undefined in the model and
   not in GNU C.
 
-Refused by the driver when it reads C source, before the intake
+Refused by the driver when it reads C source, an additional source
+check whose refusals the driver lists after the intake's
 (`Driver.NoreturnAttr`, `[slice.noreturn-attribute]`; a frozen unit's
 AST, `Driver.FrozenIntake`, is taken as given), conservatively, until
 the frontend records only the effective promise (lean-c-frontend #379;
 the rules are then deleted): a `noreturn` that GCC can ignore, and then
 compile the function's return. Three rules, over the preprocessed
-tokens cut into pieces at `;`, `{` and `}` outside a structure, union
-or enumeration body or an initialiser (one declaration, or a
-definition's part before its body):
+tokens cut into pieces at `;`, `{` and `}` at depth zero: outside
+parentheses and brackets (a statement expression, or a compound literal
+under `sizeof` or `__typeof__` or in an array bound), a structure,
+union or enumeration body, and an initialiser, compound literals in it
+included (a declaration, or a definition's part before its body, is in
+one piece, which may hold more, as a `for` header does, so adding only
+refusals):
 
 * a possibly conflicting attribute (`pure`, `const`, `returns_twice`,
   `malloc`, `warn_unused_result`, `alloc_size`, `alloc_align`; and
@@ -1373,18 +1379,22 @@ definition's part before its body):
   declarator, where it can be in a type position;
 * a function with the flag whose name GCC declares as a built-in with a
   conflicting attribute, with nothing in the source to say so
-  (`__attribute__((noreturn)) int abs(int);`, `abs` being `const`), the
+  (`__attribute__((noreturn)) int abs(int);`, `abs` being `const`; the
+  explicit spelling `__builtin_abs` too), the
   union of the names probed from GCC 11.5 and 14
   (`scripts/probe-noreturn-builtins.sh`, which writes
   `scripts/noreturn-builtins.txt` and the table
   `Driver/NoreturnBuiltins.lean`; `tests/run.sh` checks the table is the
   list's rendering), whatever the promise's spelling.
 
-Tests: `tests/run.sh` (each attribute in both orders, a redeclaration, a
+Tests: `tests/run.sh` (each attribute but `copy`, which the pinned
+frontend refuses first, in both orders, a redeclaration, a
 type position, a structure body in the declaration, `abs` and `strlen`,
 GCC's returning compilation of the structure and built-in cases, and the
-controls, `exit` among them) and `DriverTests.noreturn_attrs`,
-`noreturn_builtins`. The driver is untrusted, so these rules have no
+controls, `exit` among them) and `DriverTests.noreturn_attrs` (`copy`
+in both orders, an initialiser's braces and a compound literal in one,
+compound literals and a statement expression inside parentheses) and
+`noreturn_builtins` (the refused names, `__builtin_abs` among them). The driver is untrusted, so these rules have no
 mutations.
 
 Refused at the link, which no unit's intake can see when the marked
@@ -1411,10 +1421,19 @@ examples (the promise on the assembler-named `r`, and a mark only on a
 object's definition has no C name and is not checked.
 
 An alias is not a second C name: resolution redirects an alias's
-declarations to its target (`Linked.resolveFun`), giving them the
-target's symbol as their C name too, so `_Noreturn void stop(void)`
-with `void stop_alias(void) __attribute__((alias("stop")));` links
-(`SemTestsLinkAttrs.noreturn_alias_resolved`, mutation `la-alias-name`).
+declarations to its target (`Linked.resolveFun`): the alias's own, and
+every other declaration of its identifier in any unit (one whose C name
+is its symbol, `void stop_alias(void);` in another unit, C17 6.2.2p2),
+taking the C name of the target's definition (`Linked.defCName`, which
+is not its symbol for `_Noreturn void stop(void) __asm__("t")` with an
+alias of `"t"`). So `_Noreturn void stop(void)` with `void
+stop_alias(void) __attribute__((alias("stop")));` links, also with a
+prototype of `stop_alias` in another unit
+(`SemTestsLinkAttrs.noreturn_alias_resolved`,
+`noreturn_alias_decls_resolved`; mutations `la-alias-name`,
+`la-alias-decls`, `la-alias-defname`). Another identifier declared with
+the alias's symbol as its assembler name (`void r(void)
+__asm__("stop_alias");`) keeps its own C name, and is a second one.
 Unchanged, at the link: a `_Noreturn` alias of a target its own unit does
 not declare `_Noreturn` (`ResolveOK.aliasNoreturn`; the intake refuses
 the alias attribute itself, `tests/intake/reject/noreturn-alias.c`), and

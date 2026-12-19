@@ -10815,7 +10815,7 @@ functions are not checked.
 A kept function alias that some unit declares `_Noreturn` must have a
 target that its unit declares `_Noreturn` too (`ResolveOK.aliasNoreturn`,
 `alias_noreturn_refused`). Resolution renames the alias's declarations
-to the target, so their `_Noreturn` would reach every call of the target
+(every declaration of its identifier) to the target, so their `_Noreturn` would reach every call of the target
 (`Linked.NoreturnFn`), a direct one too. GCC keeps the promise only on
 calls through the alias, so a returning direct call of the target would
 be spuriously undefined (**model restriction**). Not less defined: with `ResolveOK.aliasNoreturn` such a program is unlinkable, not undefined (`alias_noreturn_refused`), outside decision 72 as the inline-foreign case is; the intake refuses it too, by `slice.attribute` (tests/intake/reject/noreturn-alias.c; attribute.c, the generic gate). A `_Noreturn` target
@@ -12223,22 +12223,28 @@ marked *(choice)*.
   declaration of `f` with a definition of `f` in another unit
   (`noreturn_names_admitted`). A foreign definition of the symbol has no
   C name, and is not checked. An alias is not a second C name:
-  resolution gives a redirected alias's declarations the target's symbol
-  as their C name (`Linked.resolveFun`, `noreturn_alias_resolved`). A
+  resolution gives a redirected alias's declarations, its own and every
+  other declaration of its identifier in any unit, the C name of the
+  target's definition (`Linked.resolveFun`, `Linked.defCName`,
+  `noreturn_alias_resolved`, `noreturn_alias_decls_resolved`); another
+  identifier with the alias's symbol as its assembler name keeps its
+  own. A
   `noreturn` that GCC can ignore (with a possibly conflicting attribute,
   `pure`, `const`, `returns_twice`, `malloc`, `warn_unused_result`,
   `alloc_size` or `alloc_align`, in the same declaration or one naming
-  the function, structure bodies and initialisers inside it included; in
+  the function, structure bodies, initialisers, and braces inside
+  parentheses or brackets in it included; in
   a possible type position; or on a name whose GCC built-in declaration
-  carries such an attribute, `abs` or `strlen`, with nothing in the
+  carries such an attribute, `abs`, `strlen` or `__builtin_abs`, with nothing in the
   source to say so, a table probed from GCC 11.5 and 14) is still a
   promise in the pinned frontend's AST, so the driver refuses those
   conservatively when it reads C source (`Driver.NoreturnAttr`,
   `[slice.noreturn-attribute]`; a frozen unit's AST is taken as given,
   `Driver.FrozenIntake`) until the frontend records only the effective
   promise (lean-c-frontend #379, which deletes this refusal when pinned).
-  The intake admits the rest, except on `main`
-  (6.7.4p4; docs/design/SLICES.md, *`_Noreturn` functions*). The driver
+  The intake admits the rest, except on `main` (6.7.4p4) and on a
+  function whose symbol is not its C name or is shared with another name
+  of its unit (docs/design/SLICES.md, *`_Noreturn` functions*). The driver
   does not accept `[[noreturn]]` (it refuses `-std=c23` and the attribute
   syntax in GNU17); the AST's flag covers it for other inputs. The
   return is undefined even though the semantics could continue: C
