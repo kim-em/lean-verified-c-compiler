@@ -14,14 +14,20 @@
 #   statements  the statements the page links to, in that file, each a
 #               definition in `namespace`: the C theorem's, then the machine-code
 #               corollary's
+#   summary     the fact the statements state, in words, as the page's
+#               Theorem column shows it (required; one line of at most 120
+#               printable characters): it must claim no more than the C
+#               statement, which it links to
 #   proofs      the theorems in `namespace` that prove them, one per
 #               statement, in order; omitted until they are proved (the page
 #               says no proof is named yet). tests/run.sh's theorems area
 #               checks each (scripts/tracker/theorem-proofs.py)
 #
-# The page's Theorem column links each name to its lines of `file` at
-# the revision published (when the checkout generating it is that
-# revision, with `file` as committed); a program with no row shows nothing.
+# The page's Theorem column shows the summary, linked to the C
+# statement's lines of `file` at the revision published (when the
+# checkout generating it is that revision, with `file` as committed); a
+# program with no row shows a dash. The program's page also links each
+# statement and shows the C statement's text.
 
 [[theorem]]
 program = "fib"
@@ -29,6 +35,7 @@ namespace = "TrackerTheorems.Fib"
 ast = "TrackerTheorems/Fib/Program.lean"
 file = "TrackerTheorems/Fib/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
+summary = "No undefined behaviour; line 38 (from 0) of what it passes to putchar is 39088169, as far as it gets"
 proofs = ["c_spec", "machine_spec"]
 
 [[theorem]]
@@ -37,4 +44,5 @@ namespace = "TrackerTheorems.Hanoi"
 ast = "TrackerTheorems/Hanoi/Program.lean"
 file = "TrackerTheorems/Hanoi/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
+summary = "No undefined behaviour; what it passes to putchar, up to the first space, is 134217727, as far as it gets"
 proofs = ["c_spec", "machine_spec"]
