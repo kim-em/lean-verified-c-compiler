@@ -1347,9 +1347,9 @@ of any arguments (`CallInShape`), not even the environment's violation.
 The target is asked for in each memory it is judged in (`CallInMem`,
 issue #487). -/
 theorem callIn_agg_uncovered (E : EnvSpec) (log : List Event) (stk : List Frame) {m m₁ : Mem} {f : Nat}
-    {ops} {d : FunctionDecl} {body : FunctionBody} (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L2u m' f 1 d body)
-    (huniq : ∀ m', CallInMem E.imageArea m ops m' →
+    {ops} {d : FunctionDecl} {body : FunctionBody} (hops : m.EnvOps (E.area log) ops m₁)
+    (ht : ∀ m', CallInMem (E.area log) m ops m' → CallInTarget L2u m' f 1 d body)
+    (huniq : ∀ m', CallInMem (E.area log) m ops m' →
       ∀ u' d' body', CallInTarget L2u m' f u' d' body' → u' = 1 ∧ d' = d ∧ body' = body)
     (hp : body.params.toList.map (·.incoming.ty) = [.composite 0]) (args : List AbiVal) (lo top : Nat) :
     EnvViolation L2u E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L2u E log stk m (.callIn f args ops lo top) := by
@@ -1360,7 +1360,7 @@ theorem callIn_agg_uncovered (E : EnvSpec) (log : List Event) (stk : List Frame)
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨q, hq, by simp [hq', abiScalar, CType.nonAtomic]⟩
   refine ⟨.inr ⟨m₁, hops, 1, d, body, ht m₁ (.inr hops), hnc⟩, ?_⟩
-  have key : ∀ m', CallInMem E.imageArea m ops m' → ¬ CallInShape L2u m' f args := by
+  have key : ∀ m', CallInMem (E.area log) m ops m' → ¬ CallInShape L2u m' f args := by
     rintro m' hm' (hn | ⟨u', d', body', h, hc, -⟩)
     · exact hn ⟨_, _, _, ht m' hm'⟩
     · obtain ⟨rfl, rfl, rfl⟩ := huniq m' hm' u' d' body' h
@@ -1375,9 +1375,10 @@ not have its shape (`RetShape`), so that return is impossible, no
 violation; 4 bytes are a value, so their return, with operations and a
 contract the environment keeps, is no violation either. -/
 theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops}
-    (hops : m.EnvOps E.imageArea ops m₁) (hnb : ¬ m.EnvBadOps E.imageArea ops) (f : String) (args : List AbiVal)
+    (hops : m.EnvOps (E.area log) ops m₁) (hnb : ¬ m.EnvBadOps (E.area log) ops) (f : String) (args : List AbiVal)
     (hist : List Event) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit = 1) (stk : List Frame)
-    (hal : (E.contract f).allowed .c17 (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops)) :
+    (hal : (E.contract f).allowed .c17 (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops))
+    (hbr : ∀ m₂, m.EnvOps (E.area log) ops m₂ → ¬ RetBreach log m₂) :
     ¬ EnvViolation L2u E log (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m
         (.extRet (some (.agg (List.replicate 16 0))) ops) ∧
       ¬ EnvViolation L2u E log (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m
@@ -1390,23 +1391,25 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
   · have h₁ : tyShape L2u.target (L2u.comps a.unit) (L2u.enums a.unit) (.composite 0) = some (.agg 16) := h.1
     rw [ha] at h₁
     exact absurd h₁ (by decide)
-  · rintro ⟨-, hbad | ⟨m₂, hops₂, hnp | hnc | ⟨_, _, _, _, _, _, _, _, _, hst, hnr⟩⟩⟩
+  · rintro ⟨-, hbad | ⟨m₂, hops₂, hnp | hnc | ⟨_, _, _, _, _, _, _, _, _, hst, hnr⟩ | hr⟩⟩
     · exact hnb hbad
     · exact hnp _ _ _ _ _ _ _ _ _ rfl
     · exact hnc hal
     · cases hst
       exact hnr ⟨_, _, by rw [ha]; exact .val (.agg rfl)⟩
+    · exact hbr _ hops₂ hr
 
 /-- The successful step reads with the unit's table too: an external
 result of 4 bytes resumes the caller in unit 1 (`Step.extRet`). -/
 theorem extRet_agg_step (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops} {f : String} {args : List AbiVal}
     {hist : List Event} {e e' : RExpr} {fp : Footprint} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
     (hal : (E.contract f).allowed .c17 (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops))
-    (hops : m.EnvOps E.imageArea ops m₁) (ha : a.unit = 1)
-    (hp : PlugRet e (.hole fp) (.val (.agg ((List.replicate 4 0).map .int)) fp.settleCall) e') :
+    (hops : m.EnvOps (E.area log) ops m₁) (ha : a.unit = 1)
+    (hp : PlugRet e (.hole fp) (.val (.agg ((List.replicate 4 0).map .int)) fp.settleCall) e')
+    (hbr : ¬ RetBreach log m₁) :
     Step L2u E log (.wait (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m)
       (some (.extRet (some (.agg (List.replicate 4 0))) ops)) (.expr e' c k a stk m₁) :=
-  .extRet hal hops (by rw [ha]; exact .val (.agg rfl)) hp
+  .extRet hal hops (by rw [ha]; exact .val (.agg rfl)) hp hbr
 
 /-- The callback is reachable: `g` is shared at 64, and its parameter `s`
 could be bound to 4 bytes (a new block 1 holding them). But `g` takes a
@@ -1457,7 +1460,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
       exact ⟨rfl, rfl, rfl⟩
     · simp [gMem, mem1, h0] at hb
   have hnc : DefCovered L2u.target (L2u.comps 1) (L2u.enums 1) gF.type gBody = false := by decide
-  have hm : ∀ {P : Mem → Prop}, P gMem → ∀ m', CallInMem E.imageArea gMem [] m' → P m' := by
+  have hm : ∀ {P : Mem → Prop}, P gMem → ∀ m', CallInMem (E.area log) gMem [] m' → P m' := by
     rintro P hP m' (rfl | h)
     · exact hP
     · cases h; exact hP
@@ -2144,11 +2147,11 @@ theorem int_vol_agg_not_ub (E : EnvSpec) (log : List Event) {u₀ m args fty kid
 behaviour: it is outside the domain, as the definition is not covered
 (`DefCovered`, which `Step.callInUB` needs). -/
 theorem callIn_vol_agg_no_ub (E : EnvSpec) (log : List Event) {stk m f args ops lo top}
-    (hv : ∀ m', CallInMem E.imageArea m ops m' →
+    (hv : ∀ m', CallInMem (E.area log) m ops m' →
       ∀ u d body, CallInTarget L m' f u d body → VolAggParams (L.comps u) body) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   intro h
-  have key : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
+  have key : ∀ m', CallInMem (E.area log) m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by
     intro m' hm' u d body ht hc
     obtain ⟨q, hq, -, ⟨c, hc'⟩, -⟩ := hv m' hm' _ _ _ ht
