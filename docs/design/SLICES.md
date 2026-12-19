@@ -1247,10 +1247,13 @@ and aggregate trailing arguments, and variadic definitions
 The intake accepts pointers to function types (`Slice.Ty.fn`, with its
 parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
 prototyped, non-variadic function type with plain qualifiers whose
-result is `void` or a slice type and whose parameters are slice types,
-none of them a structure, a union or a function pointer
-(`Slice.Ty.fnSigOk`), with at most `Slice.maxCallArgs` parameters for a
-call through one. Admitted:
+result is `void`, and whose result and parameters are otherwise integer
+types or pointer chains ending in an integer type or `void` (`int`,
+`long *`, `char **`, `const void *`; `Slice.Ty.fnSigOk`: no structure,
+union or function pointer at any depth, so `int (*)(struct S *)` is
+refused). A call through one passes at most `Slice.maxCallArgs` (22)
+arguments, and `Bounds` caps every call's type at six parameters
+(`Bounds.maxParams`), which binds. Admitted:
 
 * a function designator decaying to its address, as a value (C17
   6.3.2.1p4): `int (*f)(int) = inc;`, `g = inc;`, `ops[i] = add;`, and a
@@ -1272,7 +1275,16 @@ variadic argument holding one (`Slice.checkVaArgs`), a structure or
 union member holding one (`Slice.memberOk`), every pointer conversion
 from or to a function pointer (`Slice.ptrToPtrConv`; a
 `__builtin_memcpy` operand converted from one, `Slice.checkMemcpyPtr`),
-and `&f` (a designator decays without it). Refused for good or until
+and `&f` (a designator decays without it). Also refused until F3b: the
+null pointer constant `(void *)0` compared with a function pointer, in
+either order, or cast to one (`p == (void *)0`, `(void *)0 == p`, so
+`p == NULL` with glibc's `NULL`, and `(F)(void *)0`; C17 6.3.2.3p3), which
+the frontend converts by `pointerToPointer` between `void *` and the
+function pointer type rather than as a null pointer constant
+(`nullToPointer`); F3b takes the frontend's fix
+(tests/intake/reject/fnptr-null-eq.c, fnptr-null-eq-rev.c,
+fnptr-null-cast.c). `F q = (void *)0;`, `q = 0` and `q == 0` are
+admitted. Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
 conversions between function pointers and integers (`slice.conv`). A
@@ -1285,9 +1297,11 @@ docs/COMPLETENESS.md, CODE-MODELS.md §10).
 `qIsFnPtr` are the function-pointer predicates. The semantics is
 unchanged: a call through a pointer finds the function's block
 (`CallStep`), and one through a pointer the environment supplies to a
-function the units neither declare nor were given has no block and is
+function the units neither refer to nor were given has no block and is
 undefined, `c17-151` in docs/C-SEMANTICS.md (not yet kept out,
-`SemTestsFnPtr.anon_call_ub`).
+`SemTestsFnPtr.anon_call_wrong`). A function pointer rebuilt from a
+partly overwritten representation whose function was never exposed has
+empty provenance too, `c17-152` (not yet kept out, fn-ptr F5, #754).
 
 Tests: `tests/intake/accept/funptr.c` (an rpn-like table, globals, `==`,
 `!=`, `?:`, a local array, `(*fp)(6)`), `indirectcall.c`, the reject

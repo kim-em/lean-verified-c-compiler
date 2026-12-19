@@ -568,6 +568,18 @@ check("classify: an object named as a literal ('.str.0', names.symbol) is names"
       gen.classify("names.symbol", "the symbol '.str.0' is not an identifier the slice takes", rules) == "names")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
+check("classify: fn-ptr F3a's refusals (F3b, F5, a second blocker) are fn-ptr",
+      ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to a function type' to 'unsigned long', "
+          "from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside "
+          "the slice until fn-ptr F5") == ["fn-ptr"]
+      and ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to void' to 'pointer to a function type', "
+              "between a pointer to a function and 'void *' (as the frontend converts a null pointer constant "
+              "'(void *)0' compared with a function pointer or cast to one), is outside the slice until fn-ptr F3b") == ["fn-ptr"]
+      and ca_("slice.member", "a member of a structure or union outside the slice (incomplete, ...) is outside the "
+              "slice; it also has a member holding a pointer to a function, a second blocker, fn-ptr F3b's")
+      == ["aggregates", "fn-ptr"]
+      and ca_("slice.type", "pointer arithmetic on a pointer to a structure or union with a member holding a pointer "
+              "to a function is outside the slice until fn-ptr F3b") == ["fn-ptr"])
 check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
@@ -4425,7 +4437,7 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "CUnit.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3,
-         (os.path.join("Driver", "Main.lean"), "fnAddrPic"): 1}
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
