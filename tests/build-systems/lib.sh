@@ -513,14 +513,28 @@ publish_results() {
     | (cd -- "$RESULTS" && tar -xf - --no-same-owner --no-same-permissions)
 }
 
-# finish_run OUTDIR: the EXIT trap of run.sh and selftest.sh: the logs
-# published into OUTDIR, then the workspace removed. If publication fails
-# the run fails (a FAIL line, exit 1) and the workspace is kept, with the
-# only copy of the logs (PR 50's sixth review).
+# finish_run OUTDIR: the logs published into OUTDIR, then the workspace
+# removed: run.sh and selftest.sh call it before their completion trailer
+# (#773), and as their EXIT trap on an early exit. If publication fails
+# the run fails (a FAIL line, status 1) and the workspace is kept, with
+# the only copy of the logs (PR 50's sixth review).
 finish_run() {
   cd / || :
   if publish_results "$WORK" "$1"; then remove_created "$WORK"
-  else echo "FAIL build-systems: the logs could not be published into $1; the workspace is kept: $WORK"; exit 1; fi
+  else echo "FAIL build-systems: the logs could not be published into $1; the workspace is kept: $WORK"; return 1; fi
+}
+# finish_results NAME OUTDIR: the end of run.sh and selftest.sh: the logs
+# published (finish_run), the summary, then the completion trailer
+# "NAME: N results" as the last line (#773), N the result lines counted
+# in $BS_RESULTS, a publication failure one more; status 0 if none failed.
+finish_results() {
+  local n
+  n=$(wc -c < "$BS_RESULTS" | tr -d ' ') || n=0
+  trap - EXIT
+  finish_run "$2" || { n=$((n + 1)); fails=$((fails + 1)); }
+  echo "---"; echo "$passes passed, $fails failed"
+  echo "$1: $n results"
+  [ "$fails" -eq 0 ]
 }
 
 # make_shim PARENT: a directory (make_scratch, under PARENT, the

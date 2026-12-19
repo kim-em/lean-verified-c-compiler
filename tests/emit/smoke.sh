@@ -94,4 +94,6 @@ timeout 10 "$work/h-r" > "$work/out-r.txt" || { echo "emit smoke: the register f
 diff -u tests/emit/regs-expected.txt "$work/out-r.txt"
 # One result line, then the completion trailer tests/run.sh checks (#773).
 echo "PASS emit smoke: ok ($(wc -l < "$work/unit1.offsets") instructions; allocated: $(wc -l < "$work/unit1a.offsets"); placed: $(wc -l < "$work/unit1p.offsets"); registers: $(wc -l < "$work/regs.offsets"))"
+# The scratch directory is removed first: the trailer is the last line.
+trap - EXIT; rm -rf -- "$work"
 echo "emit smoke: 1 results"

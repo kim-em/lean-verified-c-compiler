@@ -30,7 +30,10 @@ passes=0; fails=0
 # a byte to this file (from a subshell too), and the last line printed is
 # "flags: N results", N the number of result lines (each one line: a
 # message's newlines become spaces).
-results="$(cd "$out" && pwd)/.results.count"; : > "$results"  # absolute: the harness may cd
+# Absolute (the harness may cd), and resolved before the counter is opened
+# (an unresolved OUTDIR is the failure, not a counter at /.results.count).
+rdir=$(CDPATH= cd -- "$out" && pwd) && [ -d "$rdir" ] || { echo "FAIL cannot create or resolve the output directory $out"; exit 2; }
+results="$rdir/.results.count"; : > "$results" || { echo "FAIL cannot create $results"; exit 2; }
 pass() { printf . >> "$results"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
 fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
 skip() { printf . >> "$results"; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
@@ -1821,13 +1824,12 @@ exec "$LEAN_CC_REAL" "$@"
 WRAPPER
 chmod +x "$cc"; export LEAN_CC_REAL=$real
 # Control: without -MP the wrapper runs lean-cc and agrees with gcc.
-# Their results are not this harness's: the counts and the trailer's
-# tally (#773) are put back after each.
-nres=$(wc -c < "$results"); before=$fails; bpass=$passes
+# Their results are not this harness's: the counts are put back after
+# each, and they add nothing to the trailer's tally (#773).
+before=$fails; bpass=$passes; rcount=$results; results=/dev/null
 same_as_gcc "self-check control" -M main.S >/dev/null; control=$((fails - before)); fails=$before; passes=$bpass
-truncate -s "$nres" -- "$results"
 same_as_gcc "self-check" -M -MP main.S >"$out/self.txt"; caught=$((fails - before)); fails=$before; passes=$bpass
-truncate -s "$nres" -- "$results"
+results=$rcount
 cc=$real; unset LEAN_CC_REAL
 # The only difference must be gcc's phony rules (lines `FILE:`, and the
 # blank lines before them), missing from the wrapper's output.

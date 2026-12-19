@@ -57,11 +57,11 @@ outdir=$OUTDIR_RESOLVED
 # deliberate crashes below leave nothing outside it (PR 50's fifth
 # review); OUTDIR gets the logs at the end.
 make_workspace || exit 2
+trap 'finish_run "$outdir" || exit 1' EXIT
 # The completion trailer tests/run.sh checks (#773): each result line adds
 # a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the
 # last line printed is "build-systems-selftest: N results", N the number of result lines.
 BS_RESULTS="$WORK/.results.count"; : > "$BS_RESULTS" || exit 2
-trap 'finish_run "$outdir"' EXIT
 make_scratch "$WORK" selftest || exit 2
 out=$SCRATCH
 cd -- "$out" || exit 2
@@ -653,6 +653,4 @@ BUILD_SYSTEMS_REQUIRE=real BUILD_SYSTEMS_SKIP=autoconf,cmake,meson BENCH_CACHE="
   && ok "run.sh: BUILD_SYSTEMS_REQUIRE=real fails the pinned projects when they are not fetched" \
   || bad "run.sh: REQUIRE=real: exit $rc: $(grep '^FAIL\|^SKIP' "$out/r3.log" | head -3 | tr '\n' ' ')"
 
-echo "---"; echo "$passes passed, $fails failed"
-echo "build-systems-selftest: $(wc -c < "$BS_RESULTS" | tr -d ' ') results"
-[ "$fails" -eq 0 ]
+finish_results build-systems-selftest "$outdir"

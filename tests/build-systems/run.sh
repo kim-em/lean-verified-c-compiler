@@ -109,6 +109,7 @@ outdir=$OUTDIR_RESOLVED
 # (publish_results; PR 50's fifth review). The workspace is then removed.
 case ${BENCH_CACHE:-} in ''|/*) ;; *) BENCH_CACHE="$PWD/$BENCH_CACHE" ;; esac
 make_workspace || exit 2
+trap 'finish_run "$outdir" || exit 1' EXIT
 # The completion trailer tests/run.sh checks (#773): each result line adds
 # a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the
 # last line printed is "build-systems-run: N results", N the number of result lines.
@@ -121,7 +122,6 @@ export LEANCC_REAL=$cc
 # get its cc as CC: one word, whatever the checkout's path (PR 50's fourth
 # review). The gcc controls run with the original PATH.
 origpath=$PATH
-trap 'finish_run "$outdir"' EXIT
 make_shim "$WORK" || exit 2
 lcc="$SHIM/cc"
 export PATH="$SHIM:$PATH"
@@ -562,6 +562,4 @@ if real inih inih-r58 meson ninja; then
   else fail "inih: lean-cc setup fails: $(tail -3 "$d/lean-setup.log")"; fi
 fi
 
-echo "---"; echo "$passes passed, $fails failed"
-echo "build-systems-run: $(wc -c < "$BS_RESULTS" | tr -d ' ') results"
-[ "$fails" -eq 0 ]
+finish_results build-systems-run "$outdir"

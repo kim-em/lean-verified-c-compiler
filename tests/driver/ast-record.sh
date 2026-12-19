@@ -21,7 +21,10 @@ passes=0; fails=0
 # a byte to this file (from a subshell too), and the last line printed is
 # "ast-record: N results", N the number of result lines (each one line: a
 # message's newlines become spaces).
-results="$(cd "$out" && pwd)/.results.count"; : > "$results"  # absolute: the harness may cd
+# Absolute (the harness may cd), and resolved before the counter is opened
+# (an unresolved OUTDIR is the failure, not a counter at /.results.count).
+rdir=$(CDPATH= cd -- "$out" && pwd) && [ -d "$rdir" ] || { echo "FAIL cannot create or resolve the output directory $out"; exit 2; }
+results="$rdir/.results.count"; : > "$results" || { echo "FAIL cannot create $results"; exit 2; }
 pass() { printf . >> "$results"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
 fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
 skip() { printf . >> "$results"; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
