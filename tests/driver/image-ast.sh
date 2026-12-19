@@ -463,6 +463,20 @@ if [ -s bsc.o.vcc.json ] && [ -s bsc-off.json ]; then
     "stack-clash setting on) has no AST record" lk-sc2.log \
     "$cc" -nostdlib a.o bsc.o -o lk-sc2 $(fr a.o.vcc.json bsc-off.json)
 else fail "setup: the stack-clash records for the checked link"; fi
+# An object note of the previous frozen format (vcc-unit-frozen-2, no
+# stack-clash field) with a current record: the checked link and the
+# image check refuse it by its format's name (milestone 9, 7a).
+if LC_ALL=C objcopy --dump-section .note.vcc.unit=b-note.bin b.o b-dump.o && py 'import sys,struct
+b=open(sys.argv[1],"rb").read(); nsz,dsz,ty=struct.unpack("<III",b[:12]); off=12+((nsz+3)//4)*4
+d=b[off:off+dsz].split(b"\0"); assert d[0]==b"vcc-unit-frozen-3" and len(d)==10
+d=[b"vcc-unit-frozen-2"]+d[1:5]+d[6:]; nd=b"\0".join(d)
+open(sys.argv[2],"wb").write(struct.pack("<III",nsz,len(nd),ty)+b[12:off]+nd+b"\0"*(-len(nd)%4))' b-note.bin b-note-old.bin \
+   && LC_ALL=C objcopy --update-section .note.vcc.unit=b-note-old.bin b.o b-old.o && link app-old a.o b-old.o; then
+  refused "driver: the checked link refuses a frozen note of the previous format by name" \
+    "format 'vcc-unit-frozen-2'" lk-old.log "$cc" -nostdlib a.o b-old.o -o lk-old $(fr a.o.vcc.json b.o.vcc.json)
+  refused "check: the image check refuses a frozen note of the previous format by name" \
+    "format 'vcc-unit-frozen-2'" ck-old.log "$cc" --check-image=app-old --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
+else fail "setup: an object note of the previous frozen format"; fi
 # A record of a unit the link did not include (an archive member it took
 # no symbol from, say) is not used.
 "$cc" -nostdlib a.o b.o -o lk7 $(fr a.o.vcc.json b.o.vcc.json x.o.vcc.json) > lk7.log 2>&1 \

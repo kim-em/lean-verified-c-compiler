@@ -3902,11 +3902,15 @@ relocations against `.text`. These unwind tables are
   for every compiled body until milestone 9's admission PR (7b): the
   driver profile, the intake (`slice.vla`) and the frontend
   (`unsupported.builtin`) keep every dynamic allocation out of them (a
-  frozen unit can still carry one in an inline definition of
-  `sharedFunctions`, which the frozen intake does not check, #880, and
-  which neither the semantics nor the lowering reads; the gate refuses it
-  under the flag); 7b keeps it and adds the no-dynamic-allocation
-  premise (`¬ hasDynAlloc`) to the static theorems. The gate and the
+  frozen unit, or a supplied AST record of either producer, can still
+  carry one in an inline definition of `sharedFunctions`, which neither
+  the frozen intake nor the record's replay checks, #880, and which
+  neither the semantics nor the lowering reads; the gate refuses it under
+  the flag); 7b keeps it and adds the no-dynamic-allocation premise
+  (`¬ hasDynAlloc`) to `compileObj_stackProbed` and
+  `Main.StackFrontierStatement`, and a no-dynamic-frame premise on the
+  `Mx.Unit`, connected through lowering, to `emit_stackProbed` and S1b2's
+  `emit` corollary. The gate and the
   records are trusted (unproved driver code, regression-tested in
   `tests/lean/DriverTests.lean`, `FrozenTests.lean` and
   `tests/driver/flags.sh`, `frozen-ast.sh`); `hasDynAlloc` is

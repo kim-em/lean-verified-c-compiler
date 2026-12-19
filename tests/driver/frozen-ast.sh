@@ -86,7 +86,7 @@ else fail "check: replay alone: $(tail -3 k0.log)"; fi
 rm -f sc.o sc.o.vcc.json
 if frozen a fa pkg sc.o -fPIE -fno-stack-clash-protection -fstack-clash-protection > sc.log 2>&1 \
    && py 'import sys; b=open("sc.o","rb").read(); i=b.index(b"vcc-unit-frozen-3\0"); sys.exit(0 if b[i:].split(b"\0")[5]==b"stack-clash" else 1)' \
-   && [ "$(member sc.o.vcc.json config.codegen.stackClashProtection)" = True ] \
+   && py 'import json; assert json.load(open("sc.o.vcc.json"))["config"]["codegen"]["stackClashProtection"] is True' \
    && "$cc" --check-ast-record=sc.o.vcc.json sc.o > sc-k.log 2>&1 && has "matches" < sc-k.log; then
   pass "compile: -fstack-clash-protection is recorded in the frozen note and the record, and replays"
 else fail "compile: -fstack-clash-protection: $(cat sc.log sc-k.log 2>/dev/null | tail -2)"; fi
@@ -114,10 +114,10 @@ elif has "no member 'config.codegen.stackClashProtection'" < sc-del.log; then pa
 else fail "check: no stack-clash setting: $(tail -1 sc-del.log)"; fi
 rm -f sc0.o sc0.o.vcc.json
 frozen a fa pkg sc0.o -fPIE -fstack-clash-protection -fno-stack-clash-protection > sc0.log 2>&1 \
-  && [ "$(member sc0.o.vcc.json config.codegen.stackClashProtection)" = False ] \
+  && py 'import json; assert json.load(open("sc0.o.vcc.json"))["config"]["codegen"]["stackClashProtection"] is False' \
   && py 'import sys; b=open("sc0.o","rb").read(); i=b.index(b"vcc-unit-frozen-3\0"); sys.exit(0 if b[i:].split(b"\0")[5]==b"" else 1)' \
   && pass "compile: the last of -f[no-]stack-clash-protection wins (enable then disable records it off)" || fail "compile: stack-clash last wins: $(tail -1 sc0.log)"
-[ "$(member a.o.vcc.json config.codegen.stackClashProtection)" = False ] \
+py 'import json; assert json.load(open("a.o.vcc.json"))["config"]["codegen"]["stackClashProtection"] is False' \
   && pass "compile: without -fstack-clash-protection the record names it off" || fail "compile: the default stack-clash setting"
 if "$cc" --check-ast-record=a.o.vcc.json a.o --ast=fa.ast.json > k1.log 2>&1 && has "and the AST given" < k1.log; then
   pass "check: --check-ast-record with --ast= the elaborated AST"
@@ -903,6 +903,17 @@ open(sys.argv[2],"wb").write(b[:off]+nd+b[off+dsz:])' "$i" note-$name.bin \
     && notecase nf-$name.o nf-$name.json "names another tag, assembly, PIE level" "an object note with another $name" \
     || fail "check: cannot make an object note with another $name"
 done
+# An object note of the previous format (vcc-unit-frozen-2, the same
+# fields but for the stack-clash setting) with a current record is
+# refused by its format's name (milestone 9, 7a).
+py 'import sys,struct
+b=open(sys.argv[1],"rb").read(); nsz,dsz,ty=struct.unpack("<III",b[:12]); off=12+((nsz+3)//4)*4
+d=b[off:off+dsz].split(b"\0"); assert d[0]==b"vcc-unit-frozen-3" and len(d)==10
+d=[b"vcc-unit-frozen-2"]+d[1:5]+d[6:]; nd=b"\0".join(d)
+open(sys.argv[2],"wb").write(struct.pack("<III",nsz,len(nd),ty)+b[12:off]+nd+b"\0"*(-len(nd)%4))' note.bin note-old.bin \
+  && LC_ALL=C objcopy --update-section .note.vcc.unit=note-old.bin a.o nf-old.o \
+  && notecase nf-old.o nf-old.json "format 'vcc-unit-frozen-2'" "an object note of the previous frozen format (vcc-unit-frozen-2)" \
+  || fail "check: cannot make an object note of the previous frozen format"
 # Producer-specific intake inputs come before the AST (check 4, then 5).
 tamper 'r["intakeInputs"]["record"]="x"; del r["ast"]' t6.json
 "$cc" --check-ast-record=t6.json a.o > t6.log 2>&1 && fail "check: two faults accepted" \

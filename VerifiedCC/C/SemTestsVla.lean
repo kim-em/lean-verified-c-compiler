@@ -2293,17 +2293,25 @@ def dynS (s : Stmt) : Bool := hasDynAlloc (dynUnit #[allocaDecl] #[dynFn s])
 /-- Each route below, with `x` in that child only and every other
 operand static: a call's callee and an argument after the first, a
 non-`alloca` builtin's argument, a conditional's middle operand, a bound
-expression's second operand, the stride and operands of the variably
-modified pointer operations, the third operand of a compare-exchange. -/
+expression's second operand, each operand and the stride of each
+variably modified pointer operation, the third operand of a
+compare-exchange. -/
 def routeEs (x : Ast.Expr) : List Ast.Expr :=
   [.mk (.call x #[] default false) intTy .rvalue default,
    .mk (.call idxE #[idxE, x] default false) intTy .rvalue default,
    .mk (.builtin .embedder #[x] "__builtin_other" false) intTy .rvalue default,
    .mk (.cond idxE x idxE) voidPtrTy .rvalue default,
    .mk (.vlaBoundExpr "n" sizeE x) intTy .rvalue default,
+   .mk (.vmPtrAdd x idxE idxE false) voidPtrTy .rvalue default,
+   .mk (.vmPtrAdd idxE x idxE false) voidPtrTy .rvalue default,
    .mk (.vmPtrAdd idxE idxE x false) voidPtrTy .rvalue default,
+   .mk (.vmPtrDiff x idxE idxE) intTy .rvalue default,
    .mk (.vmPtrDiff idxE x idxE) intTy .rvalue default,
+   .mk (.vmPtrDiff idxE idxE x) intTy .rvalue default,
+   .mk (.vmPtrIncDec true true x idxE) voidPtrTy .rvalue default,
    .mk (.vmPtrIncDec true true idxE x) voidPtrTy .rvalue default,
+   .mk (.vmPtrCompoundAssign x idxE idxE false) voidPtrTy .rvalue default,
+   .mk (.vmPtrCompoundAssign idxE x idxE false) voidPtrTy .rvalue default,
    .mk (.vmPtrCompoundAssign idxE idxE x false) voidPtrTy .rvalue default,
    .mk (.atomicCompareExchange idxE idxE x false .seqCst .seqCst false false) intTy .rvalue default]
 

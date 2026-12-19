@@ -111,9 +111,12 @@ link only inventories the notes, and gives no guarantee). The gate is vacuous fo
 today: the driver profile's VLA refusal (`Driver.frontendProfile`), the
 intake's `slice.vla` and the frontend's refusal of `__builtin_alloca`
 (`unsupported.builtin`) keep every dynamic allocation out of them. One
-kind of unit reaches it (#880): a frozen unit with a VLA in an inline
+kind of unit reaches it (#880): a unit with a VLA in an inline
 definition of `sharedFunctions` (an inline definition whose symbol
-another identifier defines), which the frozen intake does not check (a
+another identifier defines), which neither the frozen intake nor the
+replay of a supplied AST record of either producer checks (the source
+record's replay does not reapply the elaborator's profile), frozen
+compilation being the route that writes one today (a
 supplied frozen AST could carry an embedder `__builtin_alloca` node there
 too, with `allocaDecl` among its `builtins`; the pinned frontend's
 manifest registers no embedder builtin, so no elaborated one does); neither the semantics

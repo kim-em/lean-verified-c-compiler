@@ -171,11 +171,14 @@ checked link and `--check-image`), the standalone check's compile
 for every compiled body today: the driver profile's VLA refusal
 (`Driver.frontendProfile`), the intake's `slice.vla` and the frontend's
 refusal of `__builtin_alloca` (`unsupported.builtin`) keep every dynamic
-allocation out of the bodies that are compiled. One unit reaches it
-(#880): a frozen unit with a VLA or a registered `alloca` in an inline
-definition of `sharedFunctions`, which the frozen intake does not check
-and which neither the semantics nor the lowering reads, so nothing
-dynamic is compiled; the gate refuses it under the flag all the same.
+allocation out of the bodies that are compiled. One kind of unit
+reaches it (#880): a unit with a VLA (or, in a supplied AST, an embedder
+`alloca`) in an inline definition of `sharedFunctions`, which neither
+the frozen intake nor the replay of an AST record of either producer
+(`AstRecord.checkSource` does not reapply the elaborator's profile)
+checks, and which neither the semantics nor the lowering reads, so
+nothing dynamic is compiled; frozen compilation is the route that writes
+such a unit today. The gate refuses it under the flag all the same.
 Milestone 9's admission PR (7b) lifts those refusals and keeps it. -/
 def dynAllocRefusal (path : String) (stackClash : Bool) (p : LeanCFrontend.Ast.Program) : Option String :=
   if stackClash && VerifiedCC.C.hasDynAlloc p then

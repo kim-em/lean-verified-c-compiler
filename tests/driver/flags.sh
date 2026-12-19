@@ -374,13 +374,17 @@ strs = sh[shstrndx][4]
 def name(h): return b[strs + h[0]:b.index(b"\0", strs + h[0])]
 secs = [h for h in sh if name(h) == b".note.vcc.unit"]
 assert len(secs) == 1
-off, size = secs[0][4], secs[0][5]
+sec = b[secs[0][4]:secs[0][4] + secs[0][5]]
+assert len(sec) == secs[0][5]
 descs = []
-while off < secs[0][4] + size:
-    namesz, descsz, ty = struct.unpack_from("<III", b, off)
+off = 0
+while off < len(sec):
+    assert off + 12 <= len(sec)
+    namesz, descsz, ty = struct.unpack_from("<III", sec, off)
     d = off + 12 + (namesz + 3) // 4 * 4
-    if b[off + 12:off + 12 + namesz] == b"VCC\0" and ty == 1:
-        descs.append(b[d:d + descsz])
+    assert d + descsz <= len(sec)
+    if sec[off + 12:off + 12 + namesz] == b"VCC\0" and ty == 1:
+        descs.append(sec[d:d + descsz])
     off = d + (descsz + 3) // 4 * 4
 descs = [d for d in descs if d.startswith(b"vcc-unit-6\0")]
 assert len(descs) == 1 and descs[0].endswith(b"\0")
@@ -394,7 +398,9 @@ note_field() {
   local fs
   fs=$(note_fields "$1") || return 1
   python3 -I -c 'import ast, sys
-print(ast.literal_eval(sys.stdin.read().split("\n")[int(sys.argv[1])]).decode())' "$2" <<< "$fs"
+v = ast.literal_eval(sys.stdin.read().split("\n")[int(sys.argv[1])])
+assert b"\n" not in v  # a trailing newline would be lost to the caller
+print(v.decode())' "$2" <<< "$fs"
 }
 # note_level OBJ: its note's optimisation level (field 9).
 note_level() { note_field "$1" 9; }
