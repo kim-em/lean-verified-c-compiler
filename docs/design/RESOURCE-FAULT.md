@@ -496,8 +496,9 @@ proof.
 **Milestone 8.** Passes that let the target hold fewer objects than the
 source (register promotion, dead-object elimination, scalar replacement,
 tail calls) keep these obligations for the observations the pass
-matches (for `Opt.Refines`'s separate premise about model-only failures,
-see OPT.md):
+matches (for the separate premise about model-only failures,
+`NoModelOnly`, which `Opt.Refines.trans` and the schedule's
+`Opt.Refines` conclusion take, see OPT.md):
 
 * **Recorded comparisons** that a matched observation depends on
   (`observe` can record adjacency of unrevealed blocks).

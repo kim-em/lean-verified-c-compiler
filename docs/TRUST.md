@@ -33,8 +33,9 @@ statement mentions lives in the library `VerifiedCCSpec`
 (`Sem/Behaviour.lean`), the C semantics (`C/`, with the spike's memory
 and language, `Spike/Mem.lean` and `Spike/Lang.lean`, which the C memory
 and the target's events still use), the x86-64 target model
-(`Target/X64/`: `Kraken.lean`, `Lift.lean`, `Machine.lean`, `Link.lean`,
-`Open.lean`, the first target instance), the intake's acceptance
+(`Target/X64/`: `Kraken.lean`, `Machine.lean`, `Link.lean`, `Open.lean`,
+the first target instance, over the target-neutral lifting
+`Target/Lift.lean` and its Kraken import `Target/Kraken.lean`), the intake's acceptance
 predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 `Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
 `ObjSection`, `Object.component`, and `Object.Models`, which relates an
@@ -491,10 +492,12 @@ proved form is `TotalIntakeStatement compileObj`, with
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
-`Frontend.Bounds` (22 parameters per defined function, per declaration
-the unit uses and per call's function type, a variadic call's arguments in all being bounded by the trusted
-slice check instead, `Slice.checkVaArgs`, at most 22, six in
-registers and 16 on the stack, `Slice.maxCallArgs`; objects below
+`Frontend.Bounds` (22 INTEGER and eight SSE parameters, counted apart,
+`Slice.sseTy`, per defined function, per declaration
+the unit uses and per call's function type, a variadic call's arguments being bounded by the trusted
+slice check instead, `Slice.checkVaArgs`, at most 22 INTEGER ones, six in
+registers and 16 on the stack, `Slice.maxCallArgs`, and eight SSE ones,
+`Slice.maxSseArgs`; objects below
 `2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols, other than the unit's string
 literals' `.str.N`, which `Slice.stringsOk` checks, are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3, or a
@@ -959,9 +962,11 @@ are written to be read.
   and no DAZ or FTZ, matching the MXCSR premise in PLAN.md (stated for
   the open semantics in *The floating-point environment* below).
 - **The target lifting**, documented in `docs/TARGET-SEMANTICS.md`:
-  - `VerifiedCCSpec/Target/X64/Lift.lean`. `Out` (`:65`) turns Kraken's effect
+  - `VerifiedCCSpec/Target/Lift.lean`, which imports only Kraken's
+    target-neutral modules (`Target/Kraken.lean`), not an instruction set.
+    `Out` (`:74`) turns Kraken's effect
     trees into outcomes. Every `undefined` choice is a separate outcome
-    (`:76`). Access requests are checked against the image's permissions.
+    (`:89`). Access requests are checked against the image's permissions.
     Faults are kept apart from unimplemented instructions.
   - `VerifiedCCSpec/Target/X64/Machine.lean`. The open process: `Image`, the
     permissions `Image.perms` (`:181`: a read or write is permitted
