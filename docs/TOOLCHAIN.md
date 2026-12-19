@@ -4,9 +4,16 @@
 
 `leanprover/lean4:v4.38.0-rc1`, recorded in `lean-toolchain`.
 
-The same toolchain is used by all four repositories (`lean-x86-float`,
-`lean-c-frontend`, `lean-verified-asm`, `lean-verified-c-compiler`) and by
-Kraken, so everything builds in one Lake process. The toolchain is bumped
+This checkout and the revisions it pins of the other three
+repositories (`lean-hardware-float`, `lean-c-frontend`,
+`lean-verified-asm`) and of Kraken build together on this toolchain, in
+one Lake process. Producer branches can be ahead of these pins, so an
+interface a producer publishes later is adopted by a separate repin. The
+CFrontend repin moved the frontend to its `main` (the rename to
+`LeanCFrontend`, the pinned environment and the freeze); the rest of the
+frontend's milestone 16 API (`elaboratePinned`, the occurrence list with
+origins, the sidecar resolver) comes with a later repin to the frontend
+commit that completes milestone 16 (PLAN.md, *Coordination*). The toolchain is bumped
 only for all four repositories and Kraken at once (PLAN.md, *Ground rules*).
 
 ## Dependencies
@@ -45,8 +52,9 @@ until Kraken switched to `hardwarefloat`; issue #60).
 | `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `030807f8bd929ce34eda7fadeb0fca2bf5cbc990` (tag `v4.38.0-rc1`, lean-hardware-float#77's merge on its `main`) | a direct requirement (`lakefile.toml`, `hardwarefloat`), the revision Kraken pins too: the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
 | Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag, then the v4.38.0-rc1 import fix (`Lean.Elab.Deriving.ToExpr` moved to `Lean.Elab.Deriving.Meta.ToExpr`, `70202c2b7`) and the toolchain bump to `v4.38.0-rc1`, `6819b3fa6`, then its own `hardwarefloat` pin moved to `030807f8`, the same revision as this repository's) | `35c1bf141c01885dcd01135abf90a5be1a7cf003` | pinned in `lakefile.toml`, the revision the pinned `lean-verified-asm` `main` pins too (the dependency exception: Kraken stays on `integration`, as no revision off it is compatible yet; Kraken `main`, `7f5cad11`, lacks the 63 commits of `integration` up to `35c1bf14`); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
 
-Once upstream Kraken `main` (`github.com/AeneasVerif/kraken`) is on
-`v4.37.0-rc2` or later, switch back to upstream `main`.
+Switch back to upstream Kraken `main` (`github.com/AeneasVerif/kraken`)
+only once it is on the current toolchain and has every change the
+consumers need (PLAN.md, *Ground rules*).
 
 No Mathlib.
 

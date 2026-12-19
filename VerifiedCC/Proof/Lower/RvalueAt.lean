@@ -624,6 +624,9 @@ theorem node_ok (hc : Compat X Y) : ∀ (ty : QualType) (n : ExprNode) (fl : Boo
   | _, .ptrAdd p i _ _, fl, h => h.elim (fun h => Succ.triv (node_ptrAdd (ih_of hc (rvalue_ok hc p fl)) (ih_of hc (rvalue_ok hc i fl)) h)) fun hF => by
       obtain ⟨rfl, hF⟩ := hF
       simp +decide [Typed.nodeF] at hF
+  | _, .ptrDiff a b _, fl, h => h.elim (fun h => Succ.triv (node_ptrDiff hc (ih_of hc (rvalue_ok hc a fl)) (ih_of hc (rvalue_ok hc b fl)) h)) fun hF => by
+      obtain ⟨rfl, hF⟩ := hF
+      simp +decide [Typed.nodeF] at hF
   | _, .addrOf e, fl, h => h.elim (fun h => Succ.triv (node_addrOf (lvalue_succ hc e fl) h)) fun hF => by
       obtain ⟨rfl, hF⟩ := hF
       simp +decide [Typed.nodeF] at hF
@@ -707,8 +710,6 @@ theorem node_ok (hc : Compat X Y) : ∀ (ty : QualType) (n : ExprNode) (fl : Boo
   | _, (.var _), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.stringLit _), fl, h => by
-      rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
-  | _, (.ptrDiff _ _ _), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.deref _ _), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h

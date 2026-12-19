@@ -858,15 +858,31 @@ trailing arguments of the integer types and pointers (`char`, `short`
 and `_Bool` among them, promoted to `int`, and a null pointer); each
 call goes through `al.S`'s `vmix_al`, which records `%al` and counts its
 entries; a call of the `void` `vput` (through `vput_al`, with its own
-slot and count) stores the same fold in a global; and a last call of
-`vmix2` passes an `int` to a named `short` before the format. The caller
+slot and count) stores the same fold in a global; and call 9, of
+`vmix2`, passes an `int` to a named `short` before the format. Calls 10,
+11 and 14 pass 22, 8 and 7 arguments in all through `vmix_al`, the
+seventh on the stack (narrow ones and pointers among them; call 14's
+one stack argument alone in its slot); call 16, of `vmix6`, has six
+named parameters, so that the callee's first `va_arg` reads the overflow
+area; and call 12, of `vclob`, passes
+12, which the callee folds and then overwrites in its stack argument
+area (through GCC's `va_list`; check 15: it scribbled their 48 bytes);
+the caller then rereads the values it passed (check 13; their addresses
+escape to `vkeep`, in another unit, before the call, so that the
+caller's compiler, which compiles its unit on its own as the harness
+does, reloads them): the area is the callee's (psABI 3.2.3): it is the bottom of the
+caller's frame (lean-cc's outgoing area), and the caller's locals,
+spills, saves and return address are above it. The caller
 checks each value (the fold is a polynomial in unsigned arithmetic, so
 a wrong register or wrong bits almost surely change it; a pointer is
-observed by its target, or by whether it is null), that `%al` is at
-most 8 (psABI 3.5.7), and that each call entered its own shim once and
-the other not at all, exiting for the failing call `n` with `n` for a
+observed by its target, or by whether it is null), and, for each call
+through a shim (all but the direct calls 9 and 12, of `vmix2` and
+`vclob`), that `%al` is at most 8 (psABI 3.5.7) and that the call
+entered its own shim once and the other not at all, exiting for the failing call `n` with `n` for a
 wrong value, `100 + n` for a `%al` above 8 and `200 + n` for a call
-that missed its shim. That the frontend promotes a narrow trailing
+that missed its shim (13 if a value passed to `vclob` changed, 15 if
+`vclob` did not scribble its 48 bytes).
+That the frontend promotes a narrow trailing
 argument is not observable there (the emitter extends narrow arguments
 anyway). `abi.py varargs` builds and runs it with the harness's compiler command
 line and code model, and tells a build failure or a crash (exit 2) from
@@ -875,10 +891,10 @@ command. The quick mode runs it with gcc -O0 (the reference), with the
 compiler under test, and with lean-cc's checked link
 (`-fvcc-require-image-check`) of its caller and the GCC objects.
 
-Floats, aggregates, unions, packed types, the rest of varargs (stack
-arguments of variadic calls, floating and mixed-class arguments, and
-variadic definitions; the varargs test above covers integer and pointer
-arguments in registers only) and function pointers
+Floats, aggregates, unions, packed types, the rest of varargs
+(floating and mixed-class arguments, calls of more than 22 arguments,
+and variadic definitions; the varargs test above covers integer and
+pointer arguments, in registers and on the stack) and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
 `gen_abi.py` gains those parameter kinds with them, and bumps
 `GENERATOR_VERSION`.
@@ -1068,7 +1084,7 @@ or a failing test's FAIL line, as far as the body holds them, and main's
 revision, unless an open issue of the script's already lists them all.
 Failures it could not file (GitHub down, or more than one issue holds)
 go first in the next run's issue. `scripts/daily_main.py` is that report
-step, and `tests/daily_main_test.py` tests it. The log is
+step, and `tests/daily_main_test.py` tests it, and runs the script twice end to end against a scratch repository: once with the directory it was started from removed while its suite runs, and once with a differing version on main, run as a candidate and installed. Cron runs the installed copy in `~/.local/share/vcc-daily-main`. Each run works from a snapshot of the script and its helper of its own, in the state directory. A run started by cron or by hand makes it as it starts, before it takes the state's lock, under a shared lock that installing a version takes exclusively (if the directory it was started from has gone already, it copies the version its entry point names now); a candidate runs from a snapshot its launcher makes from the worktree. So installing another version while a run goes on (from another state's run, say) cannot take its report step away (#675). A version installed by hand outside that lock can still remove a directory as a starting run is about to copy it. The log is
 `/var/tmp/daily-main/cron.log`; each run's check logs (and, once
 reported, its `report.json`) are in `/var/tmp/daily-main/runs/`, the
 newest 30 kept, and any not yet reported kept until it is.

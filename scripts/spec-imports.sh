@@ -9,7 +9,12 @@
 #     lake-manifest.json, or the toolchain): an allowlist, transitive;
 #  2. the root VerifiedCCSpec.lean imports, in its import closure, every
 #     module of VerifiedCCSpec/ (so that building the library builds all
-#     of the specification).
+#     of the specification);
+#  3. the compiler's libraries (VerifiedCC, Driver, Main, and lean-cc's
+#     root Driver.Main) import only the specification, themselves and
+#     the declared dependencies: in particular not the tracker's sample
+#     theorems (TrackerTheorems, docs/TRACKER.md, *Theorems*), which are
+#     proofs about programs, not part of the compiler.
 # (A textual scan of the import lines, which did not see comments, was
 # dropped in PR #96's second review: the closure decides.)
 # Then self-test, in a private scratch directory (nothing is written to
@@ -44,6 +49,9 @@ mods=(VerifiedCCSpec)
 for f in "${files[@]}"; do mods+=("$(mod_of "$f")"); done
 LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" >/dev/null 2>&1 || { echo "spec-imports: the specification does not build" >&2; exit 2; }
 lake env lean --run scripts/SpecImports.lean "${dep_args[@]}" "$own_arg" --root=VerifiedCCSpec "${mods[@]}" || status=1
+compiler_own="--own=.lake/build/lib/lean:VerifiedCCSpec,VerifiedCC,Driver,Main"
+LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC Driver Main Driver.Main >/dev/null 2>&1 || { echo "spec-imports: the compiler does not build" >&2; exit 2; }
+lake env lean --run scripts/SpecImports.lean "${dep_args[@]}" "$compiler_own" "--what=the compiler" VerifiedCC Driver Main Driver.Main || status=1
 
 # Self-test, in a private scratch directory: the probes are compiled there
 # with `lean -o` (no lake target, nothing written to the checkout's
@@ -57,15 +65,16 @@ printf 'import VerifiedCC.IR.Types\n' > "$scratch/src/SpecProbe/Direct.lean"
 printf 'import SpecProbe.Direct\n' > "$scratch/src/SpecProbe/Trans.lean"
 printf 'import VerifiedCCSpec.C.Mem\n' > "$scratch/src/SpecProbe/Ok.lean"
 printf 'def newRootThing : Nat := 0\n' > "$scratch/src/NewRoot/Thing.lean"
+printf 'import TrackerTheorems.Common\n' > "$scratch/src/SpecProbe/Thm.lean"
 printf 'import NewRoot.Thing\nimport VerifiedCCSpec.C.Mem\n' > "$scratch/src/SpecProbe/Unknown.lean"
-LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.IR.Types VerifiedCCSpec.C.Mem >/dev/null 2>&1 || { echo "FAIL spec-imports selftest: the probes' imports do not build"; exit 1; }
+LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.IR.Types VerifiedCCSpec.C.Mem TrackerTheorems.Common >/dev/null 2>&1 || { echo "FAIL spec-imports selftest: the probes' imports do not build"; exit 1; }
 probe_build() { # MODULE: compile scratch/src/MODULE.lean into scratch/lib
   local f=${1//.//}
   mkdir -p "$(dirname "$scratch/lib/$f")"
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" exec lean --root="$4" -o "$2.olean" -i "$2.ilean" "$3"' sh \
     "$scratch/lib" "$scratch/lib/$f" "$scratch/src/$f.lean" "$scratch/src"
 }
-for m in NewRoot.Thing SpecProbe.Direct SpecProbe.Trans SpecProbe.Ok SpecProbe.Unknown; do
+for m in NewRoot.Thing SpecProbe.Direct SpecProbe.Trans SpecProbe.Ok SpecProbe.Unknown SpecProbe.Thm; do
   probe_build $m >/dev/null 2>&1 || { echo "FAIL spec-imports selftest: the probe $m did not build"; exit 1; }
 done
 probe_check() { # MODULE...: check 3 on probe modules, root SpecProbe owned
@@ -89,6 +98,10 @@ selftest "the ownership check accepts an import of the specification" accept '' 
 selftest "the ownership check refuses a module whose owner is undeclared" reject 'SpecProbe.Ok .*from no declared dependency' \
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" \
     scripts/SpecImports.lean "${dep_args[@]}" "$own_arg" SpecProbe.Ok
+selftest "the compiler's ownership check refuses an import of the sample theorems" reject \
+  "the compiler's import closure contains TrackerTheorems.Common, which is not the compiler's" \
+  lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" \
+    scripts/SpecImports.lean "${dep_args[@]}" "$compiler_own" "--what=the compiler" "--own=$scratch/lib:SpecProbe" SpecProbe.Thm
 selftest "the root check refuses a module the root does not import" reject 'VerifiedCCSpec does not import SpecProbe.Ok' \
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" \
     scripts/SpecImports.lean "${dep_args[@]}" "$own_arg" "--own=$scratch/lib:SpecProbe" --root=VerifiedCCSpec SpecProbe.Ok
