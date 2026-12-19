@@ -549,6 +549,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | exprUBSome => trivial
   | exprConflictUB => trivial
   | callUB => trivial
+  | callPreUB => trivial
   | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
