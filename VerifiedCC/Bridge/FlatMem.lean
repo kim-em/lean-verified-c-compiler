@@ -103,9 +103,10 @@ def heapAfter : Heap → List C.EnvOp → Heap
   | h, .free a :: ops => heapAfter (unrecord a h) ops
   | h, _ :: ops => heapAfter h ops
 
-/-- The bytes `[lo, sp)`: the free stack below the bound `sp`, the
-environment's while it has control in today's semantics (as
-`Target.Open.Scribble`'s `[stackLo, bound)`). -/
+/-- The bytes `[lo, sp)`: the geometric free stack below the bound `sp`,
+the environment's while it has control in today's semantics. It contains
+`Target.Open.FreeStack`, which also leaves out the live recorded
+allocations. -/
 @[simp] def below (lo sp a : Nat) : Prop := lo ≤ a ∧ a < sp
 
 instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidable (_ ∧ _))

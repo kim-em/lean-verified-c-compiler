@@ -350,21 +350,21 @@ theorem eraseLog_extCall_witness :
       Event.eraseLog [.extCall "f" [.mk 32 1] 0x2000, .extRet none []] := rfl
 
 /-- **A pending call's or an `asm` block's history is judged erased**:
-two histories that differ only in witnesses, a callback's stack top
-among them, give the same verdict (`ContractOK`'s `Event.eraseLog
+two histories that differ only in witnesses, a callback's stack bottom
+and top among them, give the same verdict (`ContractOK`'s `Event.eraseLog
 hist`). -/
 theorem contractOK_hist_witness (L : Linked) (E : EnvSpec) (V : SharedView) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (rest : List Frame) (ev : Event) :
-    ContractOK L E log V (.pending f args [.callIn 0x40 [] [] 0 0x7f00, .retOut none fun _ => none] rt e c k a :: rest) ev ↔
-      ContractOK L E log V (.pending f args [.callIn 0x40 [] [] 0 0x6e00, .retOut none fun _ => none] rt e c k a :: rest) ev := by
+    ContractOK L E log V (.pending f args [.callIn 0x40 [] [] 0x7000 0x7f00, .retOut none fun _ => none] rt e c k a :: rest) ev ↔
+      ContractOK L E log V (.pending f args [.callIn 0x40 [] [] 0x6000 0x6e00, .retOut none fun _ => none] rt e c k a :: rest) ev := by
   simp [ContractOK, Event.eraseLog]
 
 /-- The same for an `asm` block. -/
 theorem contractOK_asm_hist_witness (L : Linked) (E : EnvSpec) (V : SharedView) (info : AsmInfo)
     (ins : List (Option AbiVal)) (rs : List AsmRegion) (ds : List (Ptr × QualType)) (k : Cont) (a : Act)
     (rest : List Frame) (ev : Event) :
-    ContractOK L E log V (.asm info ins [.callIn 0x40 [] [] 0 0x7f00] rs ds k a :: rest) ev ↔
-      ContractOK L E log V (.asm info ins [.callIn 0x40 [] [] 0 0x6e00] rs ds k a :: rest) ev := by
+    ContractOK L E log V (.asm info ins [.callIn 0x40 [] [] 0x7000 0x7f00] rs ds k a :: rest) ev ↔
+      ContractOK L E log V (.asm info ins [.callIn 0x40 [] [] 0x6000 0x6e00] rs ds k a :: rest) ev := by
   simp [ContractOK, Event.eraseLog]
 
 end VerifiedCC.C.SemTestsAbiShape

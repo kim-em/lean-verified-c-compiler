@@ -1302,7 +1302,8 @@ assumes of the other code in the process:
   the domain.
 - **Calls in** by address: the environment may transfer to any address
   of our code (`Open.Step.callIn`), with the stack as above (`rsp + 8` a
-  multiple of 16, the return slot in the free stack), the direction flag
+  multiple of 16, the return slot in `[stackLo, bound)`, the geometric
+  interval, not checked against the live recorded allocations), the direction flag
   clear, and a return address in foreign code (`ForeignRet`), which may
   differ for every call in: a callback returns into its caller's code.
   Foreign code is the image's foreign `.text` or, in a dynamically
@@ -1467,7 +1468,10 @@ assumes of the other code in the process:
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
-  bytes; a freed allocation's bytes become private. Its observable I/O
+  bytes; freeing one removes its record, and its bytes then have the
+  permissions of a byte outside every live allocation: private
+  (`Open.Private`) or free stack (`Open.FreeStack`), as their address
+  places them. Its observable I/O
   (`EnvOp.output`, `EnvOp.input`) is listed too, and touches no memory:
   the bytes the process writes to and reads from files are in the trace,
   where the source's contracts constrain them. The target does not check

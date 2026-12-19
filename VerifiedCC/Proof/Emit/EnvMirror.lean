@@ -245,8 +245,9 @@ theorem envMem_below {I : Open.Image} {b : Nat} {M : DataMem} {h : Open.Heap} {o
 
 /-- **The unlisted changes**: the target's, over its free stack `Ft`,
 mirrored on the source's memory outside the reserved bytes `R` (which lie
-in `[guardLo, top)`), over the source's free stack `Fm`, which is `Ft`
-inside `Fm` outside `R`. Reserved bytes in `Ft` (a pending call out's argument
+in `[guardLo, top)`), over the source's free stack `Fm`. Outside `R`,
+`Ft ⊆ Fm` (`hF`), and a byte of `Fm \ Ft` is not private to the target's
+environment (`hFP`). Reserved bytes in `Ft` (a pending call out's argument
 window, `Open.envBound`) the source keeps, and the relation asks nothing
 of them; the target keeps the reserved bytes outside `Ft`. A byte of
 `Fm` outside `Ft` (a live stack buffer of the target's environment, which
@@ -283,9 +284,10 @@ theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Op
 
 /-- **The source's environment mirrors the target's** (`EnvMirror`, from
 `EnvAgree`): the target's, over its free stack `Ft` (`TEnvMem`), is the
-source's over its share of the stack `O` (`Mx.EnvResp`), when the two
-free stacks agree outside the reserved bytes; the target keeps the
-reserved bytes outside `Ft`. -/
+source's over its share of the stack `O` (`Mx.EnvResp`), when outside the
+reserved bytes `Ft` is included in `O.free` (`hF`) and a byte of `O.free`
+outside `Ft` is not private to the target's environment (`hFP`); the
+target keeps the reserved bytes outside `Ft`. -/
 theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Heap → Nat → Prop}
     {stk : List Mx.Frame} {m : Mx.FMem} {sp : Nat} {M : DataMem}
     {h : Open.Heap} {ops : List C.EnvOp} {M' : DataMem} {h' : Open.Heap}

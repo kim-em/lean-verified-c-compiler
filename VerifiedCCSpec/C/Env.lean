@@ -102,10 +102,14 @@ inductive Event where
   call (the callee's `rsp + 8` at its entry: `Abi.inWitness`). The
   environment chooses them: the source's call-in steps admit any `lo`
   and `top` (`Step.callIn`), and the ABI relation fixes them to the
-  machine's (`Abi.AbiMatch`). The stack between them is where the call's
-  frames will lie; caller-owned stack buffers are announced outside it
-  (docs/design/CODE-MODELS.md, section 10, *The caller's objects on the
-  same stack*). Contracts never see the witness (`Event.erase`). -/
+  machine's (`Abi.AbiMatch`). No rule reads `lo` yet: it is recorded for
+  the caller-owned stack buffers of docs/design/CODE-MODELS.md, section
+  10, *The caller's objects on the same stack* (#645 PR C2), where
+  `[lo, top)` is the range the call's frames may use. Until then a
+  caller may announce no stack byte: the linked environment's
+  `EnvSpec.imageArea` covers the whole modelled stack (`Open.footprint`),
+  so an `EnvOp.alloc` there is refused (`EnvOps.alloc`). Contracts never
+  see the witness (`Event.erase`). -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
   /-- A function the environment called returns, with the memory `mem`
   at the return (`Mem.SnapOK`: every byte of a live object shared with

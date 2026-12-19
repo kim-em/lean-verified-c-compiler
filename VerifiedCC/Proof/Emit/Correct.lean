@@ -322,10 +322,13 @@ theorem fnsOf_of {ms : List Mx.Unit} {u : Nat} {un : Mx.Unit} (h : ms[u]? = some
 
 /-- The environment's share of the stack in the source semantics
 (`Mx.EnvStack`): today's, the free stack `[E.FL.stackLo, sp)` below the
-wait state's bound (`Mx.EnvStack.below`). The open process's
-`Open.Scribble` has `[E.I.base.stackLo, Open.bound)`; the two coincide
+wait state's bound (`Mx.EnvStack.below`), the geometric interval. The
+open process's `Open.Scribble` has `Open.FreeStack`, the bytes of
+`[E.I.base.stackLo, Open.bound)` outside the live recorded allocations:
 when the bottoms agree (`EnvAgree.stackLo`) and so do the bounds
-(`Match`). -/
+(`Match`), it is included in this interval, and the bytes of the interval
+it leaves out are not private to the target's environment
+(`envMirror_below`). -/
 def ECtx.O (E : ECtx) : Mx.EnvStack := .below E.FL
 
 /-- The source semantics. -/

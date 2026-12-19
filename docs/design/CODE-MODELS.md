@@ -1186,10 +1186,11 @@ names another, and that PR may refine, merge or replace them.
   announcement ends. A host that removed write permission from the
   page while the announcement lives would make a store that the source
   permits fault on the machine, and that is the environment's contract
-  violation too. Today, at the top level, `Open.bound` is
-  the fixed stack top, `Open.Scribble` allows unlisted changes below
-  it, and `Open.EnvMem` runs it again after the listed operations. The
-  draft therefore keeps `Scribble` off every live announced range.
+  violation too. Before PR C1, at the top level, `Open.bound` was
+  the fixed stack top, `Open.Scribble` allowed unlisted changes below
+  it, and `Open.EnvMem` ran it again after the listed operations. The
+  draft therefore keeps `Scribble` off every live announced range, as
+  PR C1 does (`Open.FreeStack`, below).
   
   This is not a change to the loading premise alone. One stack address
   can be a library frame's on one call and a caller-owned buffer's on a
@@ -1215,7 +1216,8 @@ names another, and that PR may refine, merge or replace them.
   projection hides. A layout change can still move a revealed object:
   if an export calls `host(&local)`, `local`'s address is in
   `Mem.envView`, and a contract may tell two such addresses apart, as
-  it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
+  it may for any compiler-chosen address the source reveals. A call in's witness is the low end of
+  the stack it runs on (`stackLo`, PR C1) and its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
   call's `min (rsp + 8 + Open.argWindow) top`, the end of its argument window
   (since stack arguments, `Open.envBound`: the environment may change
@@ -1257,8 +1259,8 @@ names another, and that PR may refine, merge or replace them.
   source step or memory-ownership check reads the witness yet: the
   environment's area that depends on the state, the footprint, the
   caller-side premises and the simulation over them are PR C.
-  PR C1 (the machine side) changes only what the environment may do
-  unlisted: `Open.Scribble` changes the stack below `Open.envBound` only
+  Besides the `lo` field above, PR C1's only change on the machine
+  side is to what the environment may do to memory unlisted: `Open.Scribble` changes the stack below `Open.envBound` only
   outside the live recorded allocations (`Open.FreeStack`), so an
   announced stack buffer keeps its bytes but for listed writes, as the
   draft above asks. The footprint still reserves the whole stack, so no
