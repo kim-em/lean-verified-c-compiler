@@ -1306,11 +1306,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       `lean-ffi-proofs` milestone 3's ByteArray map, before literal
       lowering) are prerequisites of
       later `clang`-level bindings (borrowed objects and on) and do not
-      wait for `toImage`; frozen-object compilation (the compile-AST
-      API with its object record) is consumed first by
-      `verified_extern`'s object-built `lvcc` level (its milestone 1b),
-      and the linked-image check and per-call transport by its
-      image-checked `lvcc` level (its milestone 8), and so is #239's `ImageGuarantee` (designed in
+      wait for `toImage`; `verified_extern`'s object-built `lvcc` level
+      (its milestone 1b) uses the existing `lvcc-compile` interface on
+      clang's preprocessed snapshot with an AST record checked by
+      `--check-ast-record` (#290, #298), not this milestone's work, and
+      the compile-AST API, the linked-image check and per-call transport
+      are its image-checked `lvcc` level (its milestone 8), and so is #239's `ImageGuarantee` (designed in
       #293, `docs/design/IMAGE-CHECK.md`, section 9: the trusted statement
       is its PR 2, ahead of the call-local refinement theorem, PR 3, which
       is proved against it, and `toImage`, PR 4). Memory-aware contracts and contract libraries
@@ -2319,8 +2320,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         and without `-g`;
       - callbacks: indirect calls to function pointers the environment
         supplies (lifting restriction 4). The address of a foreign
-        function a unit declares already has a block
-        (`InitBlock.fnEnv`), which `Mem.IntToFunPtr` recovers, and
+        function that is a used linked symbol (`Linked.syms`: declared
+        and named in an evaluated expression, not merely declared)
+        already has a block (`InitBlock.fnEnv`), which `Mem.IntToFunPtr`
+        recovers once exposed at that address, tested beside a
+        declaration-only case that needs registration, and
         reuses that block and its contract (C17 6.5.9p6), each invocation
         checked by `ExtCallOK` against the environment's definition, as
         a direct call is;
@@ -2602,8 +2606,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         and calls `lean_to_thunk`, whose `lean_object *` to
         `lean_thunk_object *` cast increases alignment from 4 to 8 bytes
         and is refused by `Slice.checkCompCast`, so it also needs source
-        admission there, the same cast rule as `lean_to_ctor`'s above),
-        a `clang` gate; for the milestone 12 bootstrap on rc1 also their
+        admission there, the same cast rule as `lean_to_ctor`'s above;
+        the source rules for the atomic scalar member load already exist,
+        `Red.member` with `AtomicStep.load`, so what remains is the
+        intake, with an admission regression that loads a non-null
+        `m_value`), a `clang` gate; for the milestone 12 bootstrap on rc1 also their
         initialisation and lowering (`lean_once_cell_t`
         globals initialised with `LEAN_ONCE_CELL_INITIALIZER` have two
         `_Atomic(int)` members, which `Slice.memberOk` and
