@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
@@ -3373,6 +3373,12 @@ if area scripts; then
 (cd "$root" && scripts/spec-imports.sh) > "$out/spec-imports.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from the compiler, and the check fails on planted imports"
 else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
+# --- The proof tools (VerifiedCCLogic) import only the specification, and
+#     nothing trusted imports them; the checks fail on planted imports
+#     (scripts/logic-imports.sh, with its self-test).
+(cd "$root" && scripts/logic-imports.sh) > "$out/logic-imports.log" 2>&1; r=$?
+if [ "$r" -eq 0 ]; then pass "logic-imports: VerifiedCCLogic imports only the specification, nothing trusted imports it, and the checks fail on planted imports"
+else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/logic-imports.log")"; fi
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"

@@ -51,6 +51,17 @@ local root) built in a private scratch directory. The
 module paths moved; the namespaces did not (`VerifiedCC.C.*`,
 `VerifiedCC.Target.*`, `VerifiedCC.Main.RefinesStatement`, …).
 
+**The proof tools are not trusted.** The library `VerifiedCCLogic`
+(`VerifiedCCLogic/`, milestone 14, #241: the execution judgment
+`Exec`, the symbolic executor `c_exec` over `C.Step`, and function
+specifications) proves things *about* C units against the
+specification; nothing a statement mentions is in it, and its theorems
+are checked by the kernel like any other. `scripts/logic-imports.sh`
+(run by `scripts/audit.sh`) checks that it imports only itself, the
+specification and the declared dependencies, and that no module of
+`VerifiedCCSpec`, `VerifiedCC`, `Main` or `Driver` imports it, with a
+self-test on planted imports.
+
 **The compiler the theorems are about.** The statements quantify over a
 compiler, `compile : Compiler` (`Opts → Ast.Program → Except
 CompileError Object`), so its body is not part of what they depend on.
