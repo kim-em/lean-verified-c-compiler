@@ -1245,7 +1245,8 @@ def bench_measured_html(p, bench, results, ctx):
            + ", then run as a whole process (standard input empty, standard output and error to files; wall clock from "
            "its launch to its <code>wait4</code>), the warm-up and each timed run's output "
            "checked against the workload's expected value in " + source_html({"repo": "bench/expected.tsv"}, ctx)
-           + " (or, where a results file says it recorded that value, against its first run's)"
+           + " (except where a results file below says its first run supplied that value, which only the "
+           "later runs were checked against)"
            + " (this revision's table, which the results files do not fingerprint) "
            f'(see <a href="../index.html#{RUNTIMES_ID}">what the runtimes measure</a>).</p>']
     have = ctx["inputs"].get("repo") if isinstance(ctx["inputs"].get("repo"), dict) else {}
@@ -1483,7 +1484,8 @@ def runtimes_html(results, repo, ctx):
                + "): from the results files of " + source_html({"repo": "bench/run.py"}, ctx)
                + ", each workload built with the sources, defines and libraries its table gives, run with its "
                "arguments (target mode, pinned to one CPU, for the protocol's numbers; a page says when a "
-               "results file records otherwise), its output checked on every run; the median of the timed "
+               "results file records otherwise), its output checked against the workload's expected value on every run "
+               "(but the first, where a results file says that run supplied the value); the median of the timed "
                "runs after the warm-up. The repository's own inputs are the Embench harness "
                + source_html({"repo": "bench/embench"}, ctx, tree=True) + ", the Lua scripts "
                + source_html({"repo": "bench/lua"}, ctx, tree=True) + " and the classics in "

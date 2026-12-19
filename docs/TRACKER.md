@@ -447,7 +447,7 @@ named by `LUA_INIT_5_4` or `LUA_INIT` would run in each timed process and
 is not checked; a fingerprint
 that is not a SHA-256 counts as missing; and include directories or headers its
 CFLAGS add are named, as the fingerprints do not cover them. `bench/expected.tsv`, which the runs' outputs are checked
-against, is not fingerprinted, so the page links the collection
+against (all but a first run that supplied a missing value), is not fingerprinted, so the page links the collection
 revision's and says so. The third-party files are pinned by
 `tests/MANIFEST`, which the results files fingerprint whole: the page
 says they are the ones measured only when every file's manifest
