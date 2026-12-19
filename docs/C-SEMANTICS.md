@@ -8651,11 +8651,10 @@ every private block, is not this projection. `AsmContract.pre` keeps
   bytes, and a `vprintf` contract needs it. When a unit passes a
   `va_list`, `ExposeClosure` shares the register save and overflow areas
   its pointers reach, so the records the semantics has for those areas
-  are in the view. Sharing makes no record: a `va_list` that a foreign
-  variadic function started and handed to a callback, which passes it
-  on, has areas of the environment's with no slot records
-  (`SemTestsVarargs.mEnvArea`, read by `VaEnvArea`), so the view has none
-  for it;
+  are in the view. Sharing creates no record: an area of the
+  environment's that a `va_list` points to has no slot records
+  (`SemTestsVarargs.mEnvArea`), so the view has none for it, and
+  `va_arg` reads such an area without them (`VaEnvArea`);
 * has no block identifiers, `extDefs`, `next`, `clock` or placement
   constraints. Renaming blocks leaves it unchanged. Removing a private
   allocation leaves it unchanged only where the shared bytes keep their
@@ -12248,12 +12247,12 @@ justified*):
    there) cannot be announced: an allocation at the target names no
    read-only byte (`Open.Ops.alloc`, `alloc_not_readOnly`), and the
    source's allocation is always writable (`.object true`). Storage the
-   program must not modify is not always read-only: `strerror`'s result
-   (C17 7.24.6.2p4) can be writable memory of the C library's, which an
-   allocation can announce where its span is outside the footprint and
-   the read-only ranges; what a unit may do with that result is then
-   up to the contract given for `strerror`: whether it requires the announcement,
-   and how long the storage lives (a later call can overwrite it); (b) foreign data inside the
+   program must not modify need not be read-only data: `strerror`'s
+   string (C17 7.24.6.2p4: the program shall not modify it, and a later
+   call can overwrite it) can be writable memory of the C library's,
+   which an allocation can announce where the allocation's guards allow
+   (`Mem.EnvOps.alloc`, `Open.Ops.alloc`); the announced block is then
+   writable in the source, where C17 forbids the program to modify it; (b) foreign data inside the
    `.text` hull is in the loaded image's footprint, which the image's
    area covers, so an allocation there is a bad operation (`allocBad`); (c) the
    announced bytes are integers (`EnvOp.write`), so a pointer stored in

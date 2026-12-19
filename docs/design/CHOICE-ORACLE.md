@@ -913,17 +913,15 @@ a defined C99 behaviour.
   (`wide_dead`) and a floating one (`Decode.flt`, `Decode.cplx`;
   `float_dead`; the compiler's default intake refuses floating objects and loads
   today, `slice.type`) (part C2 of the fix; part C1, #532, is the
-  stored indeterminate bytes above; C2 removes the byte part of
+  stored indeterminate bytes above; C2 addresses the byte criterion of
   docs/C-SEMANTICS.md's `c17-143`, #514, a detached copy's byte lost
   when its pointee dies, and
 `c17-144`, a pointer object's own byte read once its pointee is dead
-and a `__builtin_memcpy` copy of it made then. C2's byte values do not
-close `c17-143` alone: a pointer reloaded from restored bytes into a
-determinate pointer destination is still rebuilt from the candidates
-(`Mem.Decode.ptrInts`, with empty provenance where no candidate
-remains), so a surviving, unexposed pointee stays unusable through it;
-keeping the destination's pointer value, its provenance included, is a
-separate completion condition of #514. C2 must
+and a `__builtin_memcpy` copy of it made then. A pointer loaded from a
+pointer object whose bytes C2 restores is still rebuilt from the
+candidates (`Mem.Decode.ptrInts`), so preserving that loaded pointer's
+value, its provenance included, is a separate completion condition of
+#514. C2 must
   give the same byte on the environment-boundary paths as well as the
   character and wider integer loads, with one byte-agreement rule for the normal, the
   violation and the resource-failure paths alike: `Mem.ReadOK`'s

@@ -7179,11 +7179,11 @@ extent (`invDepth`, `InCall`), the depth and turns of a state
 operations), and the turns and progress of `total`. `ContractOK` has
 none: a response it refuses either has no entry step (the arguments'
 shape fails, `CallInShape`, or the whole operation list has neither an
-outcome, `EnvOps`, nor a violation, `EnvBadOps`), reaches
-`.envWrong` (`Step.envBad`), which has no further step, or takes the
-placement fallback (`Step.envPlaceUB`, under `Mem.EnvPlaceFail`'s
-guards) to a `wrong` state, which has no further step either and which
-`CallInTotal.safe` excuses (`EnvPlaceStep`), so each obligation is
+outcome, `EnvOps`, nor a violation, `EnvBadOps`) or reaches
+`.envWrong` (`Step.envBad`), which has no further step; it cannot take
+the placement fallback, which asks `ContractOK` itself
+(`Step.envPlaceUB`), and `CImplementsFrom` admits only a call whose
+operations have an outcome the contract permits. So each obligation is
 satisfied or vacuous there and dropping the premise changes no
 conclusion.
 Each mutation is killed by a test of

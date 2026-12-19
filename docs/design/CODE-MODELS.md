@@ -1208,11 +1208,12 @@ names another, and that PR may refine, merge or replace them.
   source memory transition checks object lifetimes: an announcement
   must not overlap a live source object, a private one included
   (`Mem.EnvOps.alloc`). A contract cannot make that check in full: it
-  sees the projected inputs only (the arguments' views and
-  `SharedView`, VerifiedCCSpec/C/Env.lean), so two memories with one
-  shared view, one of them with a private live block in the proposed
-  range, get the same answer; it can check the announcement only against
-  what it sees. The stack ranges of the active calls
+  reads its own inputs only (for `pre`, the arguments' views and
+  `SharedView`; for `allowed`, also the trace and the response;
+  VerifiedCCSpec/C/Env.lean), and a private live block is in none of
+  them, so two states whose inputs to the contract agree, one of them
+  with a private live block in the proposed range, get the same answer.
+  The stack ranges of the active calls
   are a layout witness carried with the trace. They are not part of the
   events that source contracts read: `Contract.allowed` and
   `Contract.pre` see the event log with the witness projected out. A

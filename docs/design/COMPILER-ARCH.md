@@ -176,9 +176,10 @@ operations exist only as instructions, so the memory model sees each;
 `Mx` has no flags, no pointer operations and no physical registers; an
 oversized frame offset or immediate is representable and has a general
 lowering, so no bound on it is a premise (a symbolic operand is not a
-frame offset: a same-section `call` or RIP-relative `lea` of `label + k`
-keeps a fixed 32-bit field, which GNU `as` can refuse once resolved,
-docs/TRUST.md). Not structural, and so stated:
+frame offset: a `call` or RIP-relative `lea` of `label + k` keeps a
+fixed 32-bit field, which GNU `as` can refuse where it resolves the
+displacement itself, as for a local label in the same section, and
+which is the linker's where it emits a relocation; docs/TRUST.md). Not structural, and so stated:
 `Cfg.Ok` (see its definition, `IR/Cfg/Check.lean`; milestone 7 adds
 `Cfg.Ssa`), selection's additional `ShapeExtra` (section 3.4), `Mx.Ok`
 likewise, `FlatLayout.WF`, `Assignment.Valid`. The pipeline checks some
@@ -319,9 +320,9 @@ the target of its simulation).
   with stack parameters are planned to remove the bound on parameters), size limits on the globals it checks, and
   power-of-two global alignments (above).
   Frame sizes and frame-offset displacements have a general lowering;
-  a symbolic displacement keeps a fixed 32-bit field, and symbol
-  distances are premises on the link (or, within one section, the
-  assembler's, above).
+  a symbolic displacement keeps a fixed 32-bit field, whose range is
+  the assembler's where it resolves the displacement (section 2) and
+  otherwise a premise on the link (symbol distances).
 
 ### 3.2 Linearisation (lane B): `linearise : Lc.Unit → Cfg.Unit`
 

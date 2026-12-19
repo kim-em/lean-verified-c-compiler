@@ -138,17 +138,15 @@ is final: an environment that acts at the top level and then never
 calls in or ends the process (reading the units' exported state for ever
 after the last return) has those operations in no trace, and the
 statements say nothing about them (docs/C-SEMANTICS.md, *Restrictions*,
-10). Nor do they cover all of a foreign function handing out the
-address of a foreign global that no unit declares and uses: the global
-has no block in the source, and where its modelled extent is nonempty
-it is in the footprint, so an announcement that meets it is a bad
-operation (`envBad`); unannounced, the pointer is rebuilt from
-the candidate blocks at the return, which need not include the
-original, so a use that needs the original's provenance (a dereference,
-say) can fail where C17 defines it, while a test against null continues
-as long as any block it was rebuilt into lives, and a contract that
-requires the announcement can make the return a violation
-(*Restrictions*, 8 (d)).
+10). Nor do they cover every use of the address of a foreign global
+that a foreign function hands out when startup gave the global no block
+(no unit declares and uses it under any name) and no earlier
+announcement gave it one: announcing it is a bad operation where the
+announcement's span meets the footprint (`C.Mem.EnvBadOps.allocBad`,
+when the operations reach it), and the pointer, unannounced, is rebuilt
+from the candidate blocks at the return (`C.OfAbi.ptr`,
+`C.Mem.IntToPtr`), so a later use can fail where C17 defines it
+(*Restrictions*, 8 (d), which gives the cases).
 
 Nor do they cover a real execution past its first access below the
 initial mapping of Linux's main stack: the stack `st` is fixed, its guard
