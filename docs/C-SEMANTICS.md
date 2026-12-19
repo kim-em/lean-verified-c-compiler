@@ -8110,8 +8110,9 @@ image's part in `env_alloc_area_violation`, the held stack's in
 `SemTestsStackOwn.alloc_frames_envBad` and `alloc_frames_no_step`). The image's area (`EnvSpec.imageArea`) holds the
 addresses the program occupies once linked and loaded, its stack and the
 static storage and code of the image (the units' objects and functions,
-and those of the environment they declare), fixed at link time and given
-with the environment's contracts. The main theorems assume an
+and those of the environment they declare), fixed for the whole
+execution at the chosen load addresses and stack bounds, and given with
+the environment's contracts. The main theorems assume an
 environment that keeps its allocations out of our image: `E.imageArea`
 covers the loaded image's footprint (`Open.footprint`, a premise of
 `RefinesStatement`, `NoStuckStatement` and `SafeStatement`). The environment chooses its
@@ -8132,7 +8133,9 @@ there. The area makes both a violation, whether or not the block is
 revealed (`env_alloc_over_unrevealed_bad`, `env_alloc_over_stack_bad`),
 and restricts nothing else: an allocation outside it is as before
 (`env_alloc_outside_area_ok`), the units' blocks are placed as before,
-and `EnvSpec.any` sets nothing aside. Choosing the area is not
+and `EnvSpec.any` sets no image addresses aside (its `imageArea` is
+empty; `EnvSpec.area log` still holds the stack the calls in progress
+hold). Choosing the area is not
 observable by the program: the C library never allocates in it, so for
 the real area it removes no behaviour of a correct environment (an area
 larger than the image only ends the guarantee earlier, at more of the

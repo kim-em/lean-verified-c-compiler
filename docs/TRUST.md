@@ -1784,59 +1784,27 @@ assumes of the other code in the process:
   hull of its pieces rather than as the pages the loader maps.
 - **The environment announces no qualified object** (#645 PR C2; ruling
   R3(a)): while an announcement (`EnvOp.alloc`) is live, no byte in its
-  range has a `const`- or `volatile`-qualified effective type (the
-  qualifiers R3 concerns; `restrict` and `_Atomic` are not among
-  them), however that type is
-  established (declaration, store, copy, an access through an lvalue
-  that gives the type for that access, or any other route in C17
-  6.5p6). A byte has a qualified effective type when an object or
-  subobject it belongs to has a `const`- or `volatile`-qualified
-  effective type (for an object with a declared type, the declared
-  type); a byte holding any bit of a named bit-field belongs to it,
-  while an unnamed bit-field is padding, whose bits count only through
-  the qualification of the enclosing object, as for volatile accesses (docs/C-SEMANTICS.md, *Volatile accesses*,
-  `volRanges_bitfield`). For example, each of the following is
-  excluded whenever the qualified effective type it gives is present at
-  some point while the announcement is live (a later store that
-  replaces it before the announcement, `*(int *)p = 8` after copying a
-  `const int` into `p`, say, leaves nothing to exclude): a `const int x`
-  or `volatile int x` defined in a caller (an automatic object on the
-  stack, which a shared object's caller may pass to an export, or a
-  static one); allocated storage into which `memcpy` copied a
-  `const int`; the member `v` of an unqualified
-  `struct S { volatile int v; }`, which is a `volatile int`
-  (6.5.2.3p4); allocated storage given such a structure's effective
-  type by a store through a `struct S *`; and allocated storage into
-  which `memcpy` copied a `struct S { const int v; }`. The routes are examples, not the definition: the
-  rule is the effective type, at any point while the announcement is
-  live.
+  range belongs to an object or subobject whose effective type (C17
+  6.5p6) is `const`- or `volatile`-qualified (C17 6.7.3). For example,
+  a caller's `volatile int x` on the stack, passed to an export as
+  `(int *)&x`, is not announced.
   This is a premise on the concrete environment, not a source-level
-  `envBad` case. `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc`
+  `envBad` case: `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc`
   makes the same writable, unqualified block for `int x`, `const int x`
   and `volatile int x` at the same address, so no event tells them
-  apart. Were an object defined with a qualified type announced, an export
-  that stores through a pointer with the `const` cast away, or reads a
-  `volatile` object through a non-volatile lvalue, would perform an
-  access that C17 6.7.3p7 (N1570's p6) leaves undefined, and the model
-  would admit it. For allocated storage, which has no declared type,
-  that paragraph does
-  not speak; R3 excludes those cases as well (an access to an object of
-  a qualified effective type through an lvalue of another type is
-  governed by 6.5p6-7 instead). Allocated storage none of whose bytes
-  has a qualified effective type while the announcement is live is not
-  excluded. Carrying the qualifiers in the announcement is the later
-  alternative (docs/design/CODE-MODELS.md, section 10, which records
-  this ruling as superseding the `envBad` reading of #645's Q2 for
-  qualifiers). How it was checked of a concrete environment: the gcc
-  host of the stack-buffer run fixtures (#645 PR D, #806; tests/run.sh,
-  the shared-objects block, `stkhost.c`) was checked by reading its
-  source: every host buffer it would announce is a subrange of an
-  automatic, unqualified `int` array (its `hb` buffers and its
-  `main`'s), and none is a `const` or `volatile` object (it passes
-  scalars too, which are no announcement); a caller whose
-  announcement covers a byte of a qualified object is outside the
-  guarantee. Passing the address of a qualified object the units already
-  share, with no announcement of it, is not affected.
+  apart, and an access that C17 6.7.3p7 leaves undefined (a store with
+  the `const` cast away, or a read of `x` above through a non-volatile
+  lvalue) would pass unseen. Carrying the qualifiers in the
+  announcement is the later alternative (docs/design/CODE-MODELS.md,
+  section 10, which records this ruling as superseding the `envBad`
+  reading of #645's Q2 for qualifiers). How it was checked of a
+  concrete environment: the gcc host of the stack-buffer run fixtures
+  (#645 PR D, #806; tests/run.sh, the shared-objects block,
+  `stkhost.c`) was checked by reading its source: every host buffer it
+  would announce is a subrange of an automatic, unqualified `int` array
+  (its `hb` buffers and its `main`'s), and it passes scalars too, which
+  are no announcement. Passing the address of a qualified object the
+  units already share, with no announcement of it, is not affected.
 - **The top-level caller** (`C.EnvSpec.topLevel`, PR 21's third review):
   the environment's calls into the units with nothing pending, and its
   `exit` and `abort` then, are checked against the top-level caller's

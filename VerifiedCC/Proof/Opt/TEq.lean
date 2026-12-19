@@ -36,10 +36,12 @@ then have:
 * the final states equal.
 
 Memory never differs, so every observation of it agrees. A pending
-call's return is a step only if its operations are permitted
-(`Mem.EnvOps`), its result converts in the resulting memory
-(`OfAbiRet`) and it leaves no announcement in the caller's range
-(`RetBreach`); `StkRel.extRet` matches it. In `Cfg`, a
+call's ordinary return (`Cfg.Step.extRet`) is a step only if its
+operations are permitted (`Mem.EnvOps`), its result converts in the
+resulting memory (`OfAbiRet`) and, when the innermost call recorded by
+`activeCalls` waits on that call out, no live announcement meets
+`[lo, sp)` after the operations (`RetBreach`); `StkRel.extRet` matches
+it. In `Cfg`, a
 contract sees memory only through the top-level caller's contract on an
 empty stack, at the shared view (`Cfg.ContractOK`, `Mem.sharedView`):
 of the memory after the event's operations for a call in (`.callIn`, on

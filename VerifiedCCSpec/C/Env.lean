@@ -262,10 +262,12 @@ namespace Mem
 /-- The environment's permitted operations, for an area `A` it may not
 allocate in (in the step rules, `EnvSpec.area log`: the image's fixed
 area and the stack the calls in progress hold): see the constructors.
-The block `EnvOps.alloc` creates has no volatile ranges: allocated
-storage has no declared type, so it is no object defined with a
-volatile type (C17 6.7.3p7), whatever effective type an access may give
-it (6.5p6). -/
+The block `EnvOps.alloc` creates has no volatile ranges, because the
+event carries no type and the constructor supplies none. The block may
+stand for allocated storage or for a declared object of the host's (an
+`int` array, say); that no announced object is a `const` or `volatile`
+one is the R3 premise on the concrete environment (docs/TRUST.md, *The
+environment announces no qualified object*). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
@@ -781,8 +783,10 @@ structure EnvSpec where
   default. -/
   topLevel : List Event → SharedView → Event → Prop := fun _ _ _ => True
 
-/-- The most general environment: no contract restricts it, and no
-address is set aside for the program. -/
+/-- The most general environment: no contract restricts it, and its
+image's area (`imageArea`) is empty. Its area after a trace
+(`EnvSpec.area log`) still holds the stack the trace's calls in progress
+hold. -/
 def EnvSpec.any : EnvSpec := {}
 
 /-! ### The units' calls in progress and the stack they hold

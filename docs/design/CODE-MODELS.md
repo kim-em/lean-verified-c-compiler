@@ -1150,48 +1150,25 @@ names another, and that PR may refine, merge or replace them.
   host's frames and buffers, are the environment's, and the environment
   may announce them (`C.EnvOps.alloc`). `Mem.EnvOps.alloc` always
   creates a writable source block, so in the first slice the
-  environment announces only storage its own C program may modify. A
-  caller's `const` automatic object can sit on a writable stack page,
-  which the page-permission premise does not exclude. If it were
-  announced, an export that casts away `const` and stores through the
-  pointer would make a store that C17 6.7.3p7 (N1570's p6) leaves undefined, and the
-  model would allow it. So a caller that announces a `const`-defined
-  object is outside the guarantee's premise, and so is one that
-  announces a `volatile`-defined object in the first slice. If a caller passes
-  `(int *)&x` for a `volatile int x`, the export gets an unqualified
-  writable block, and the access that C17 6.7.3p7 leaves undefined (a
-  volatile object through a non-volatile lvalue) would pass unseen,
-  defeating the qualifier checks that docs/design/C17-PROFILE.md plans.
-  The restriction covers the whole announced range, not only the
-  object the announcement names: while the announcement is live, no
-  byte in its range has a `const`- or `volatile`-qualified effective
-  type (not `restrict` or `_Atomic`), a byte holding any bit of a
-  named bit-field belonging to it (an unnamed one is padding, counted
-  only through the enclosing object's qualification), however that type is established (declaration, store, copy, or any other route in C17
-  6.5p6; these are examples, not the definition), counting a byte of a
-  qualified scalar (a `const int` copied into allocated storage, say) as
-  much as one of a qualified subobject; docs/TRUST.md states it the
-  same way. It is a premise on the concrete
-  caller, in docs/TRUST.md, not a source-level `envBad` case. (#645's Q2
-  made a breach of a caller-side premise the environment's violation,
-  `envBad`; for qualified objects ruling R3(a) keeps the premise instead,
-  since the events cannot tell a qualified announcement from an
-  unqualified one, as below: docs/TRUST.md, *The environment announces no
-  qualified object*, since PR C2a. An allocation over a held range,
-  after operations that are each possible, is a bad operation
-  (`EnvBadOps.allocBad`), and the two stack-ownership breaches below
-  need a response of an admissible shape whose operations have an
-  outcome; each is then `envBad`.)
-  `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
-  writable block for an `int` and a `volatile int` with the same
-  address, size and bytes, so the source events cannot tell them
-  apart. A source-level violation there would also excuse a
-  continuation after a valid announcement. The premise instead
-  restricts which real executions the guarantee covers. A live
-  announcement covering the bytes of `s.v`, for an unqualified
-  `struct S { volatile int v; }`, is excluded with the rest; the
-  exclusion is about the announced bytes, not the pointer type by
-  which `&s.v` later reaches an export.
+  environment announces only storage its own C program may modify.
+  The R3 premise (docs/TRUST.md, *The environment announces no
+  qualified object*, since PR C2a) states which: while an announcement
+  is live, no byte in its range belongs to an object or subobject whose
+  effective type (C17 6.5p6) is `const`- or `volatile`-qualified (C17
+  6.7.3). For example, a caller's `volatile int x` passed as
+  `(int *)&x` is not announced: the export would get an unqualified
+  writable block, and a read through a non-volatile lvalue, which C17
+  6.7.3p7 leaves undefined, would pass unseen. `EnvOp.alloc` carries
+  no type, so the source events cannot tell a qualified announcement
+  from an unqualified one; the premise restricts which real executions
+  the guarantee covers instead of being a source-level `envBad` case.
+  (#645's Q2 made a breach of a caller-side premise the environment's
+  violation, `envBad`; for qualified objects ruling R3(a) keeps the
+  premise instead. An allocation over a held range, after operations
+  that are each possible, is a bad operation (`EnvBadOps.allocBad`),
+  and the two stack-ownership breaches below need a response of an
+  admissible shape whose operations have an outcome; each is then
+  `envBad`.)
   Carrying source-level qualifiers in the announcement is the later
   alternative, through Kim's review with the D4 text. Once announced,
   a stack buffer is a shared object. It must keep its contents between

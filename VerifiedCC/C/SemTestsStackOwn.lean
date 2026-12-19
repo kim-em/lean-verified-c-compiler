@@ -15,15 +15,19 @@ caller's objects on the same stack*):
 
 * (a) a call in while a live announcement meets the stack below its
   `top` (`Mem.EnvMeets`): `callIn_meets_below` (and the step:
-  `callIn_meets_envBad`);
+  `callIn_meets_envBad` for the predicate, `callIn_callable_envWrong`
+  for the step);
 * (b) a return from a call out that leaves an announcement in the stack
   below the call out's witness (`RetBreach`): `ret_breach_below`,
-  `ret_breach_nested` (and the return: `ret_breach_envBad`, while the
+  `ret_breach_nested` (the predicate: `ret_breach_envBad`; the step:
+  `ret_leak_step`, `ret_leak_only_envWrong`; while the
   same return with the buffer above the witness is no violation:
   `ret_above_no_violation`);
 * (c) an announcement over the frames of a call in progress, between its
   pending call out's witness and its `top` (`EnvSpec.area`):
-  `area_frames`, `alloc_frames_envBad`, `area_frames_nested`.
+  `area_frames`, `alloc_frames_envBad`, `area_frames_nested`, and for a
+  return, `exit` and `abort`, `alloc_frames_ret_envBad`,
+  `alloc_frames_exit_abort`.
 
 And one that is not: an announcement of the caller's own frame, above
 the call's `top`, which meets neither the call's range nor the stack the
@@ -342,6 +346,46 @@ theorem alloc_frames_no_step (m₁ : Mem) (stk : List Frame) :
   intro h
   cases h
   case envStep => rename_i hops; cases hops with | alloc _ hA => exact hA 0 (by decide) area_frames
+
+/-- The same allocation carried by a well-shaped return from `g` is the
+environment's violation too, and every step on it is `envWrong`: the
+return's operations are judged over the same area. -/
+theorem alloc_frames_ret_envBad :
+    EnvViolation SemTests.L2 .any outLog [gFrame] (bufMem 0x100) (.extRet (some (.mk 32 0)) [.alloc 0x7d00 16]) :=
+  ⟨rfl, .inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames⟩)))⟩
+
+theorem alloc_frames_ret_only_envWrong (s : State)
+    (h : Step SemTests.L2 .any outLog (.wait [gFrame] (bufMem 0x100))
+      (some (.extRet (some (.mk 32 0)) [.alloc 0x7d00 16])) s) : s = .envWrong := by
+  cases h
+  all_goals try rfl
+  case extRet => rename_i _ _ _ hops _; cases hops with | alloc _ hA => exact absurd area_frames (hA 0 (by decide))
+  case extRetNoreturnUB =>
+    rename_i _ _ _ hops _; cases hops with | alloc _ hA => exact absurd area_frames (hA 0 (by decide))
+  case envPlaceUB =>
+    rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he
+    cases hf
+    exact absurd area_frames (‹∀ i, i < 16 → ¬ EnvSpec.any.area outLog (0x7d00 + i)› 0 (by decide))
+
+/-- ... and so is one carried by `exit` or `abort`, which then do not end
+the process. -/
+theorem alloc_frames_exit_abort :
+    EnvViolation SemTests.L2 .any outLog [gFrame] (bufMem 0x100) (.exit 0 [.alloc 0x7d00 16]) ∧
+      EnvViolation SemTests.L2 .any outLog [gFrame] (bufMem 0x100) (.abort [.alloc 0x7d00 16]) ∧
+      ¬ Step SemTests.L2 .any outLog (.wait [gFrame] (bufMem 0x100)) (some (.exit 0 [.alloc 0x7d00 16])) .halted ∧
+      ¬ Step SemTests.L2 .any outLog (.wait [gFrame] (bufMem 0x100)) (some (.abort [.alloc 0x7d00 16])) .halted := by
+  refine ⟨.inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames⟩))),
+    .inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames⟩))), fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | exit _ hops => cases hops with | alloc _ hA => exact absurd area_frames (hA 0 (by decide))
+  · cases h with
+    | abort _ hops => cases hops with | alloc _ hA => exact absurd area_frames (hA 0 (by decide))
+
+/-- A call out of a closed program's `main`, with no call in before it,
+is tracked by no call, so a buffer below its witness breaks nothing. -/
+theorem startup_out_untracked :
+    activeCalls [.extCall "g" [] 0x7c00] = [] ∧ ¬ RetBreach [.extCall "g" [] 0x7c00] (bufMem 0x7b00) :=
+  ⟨rfl, fun h => h⟩
 
 /-- The held stack starts at the witness itself, and the byte below it
 is free. -/
