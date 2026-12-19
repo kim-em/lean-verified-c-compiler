@@ -48,4 +48,8 @@ import TrackerTheorems.Fib.Machine
 import TrackerTheorems.Hanoi.Program
 import TrackerTheorems.Hanoi.Spec
 import TrackerTheorems.Hanoi.Body
+import TrackerTheorems.Hanoi.PBody
+import TrackerTheorems.Hanoi.Facts
+import TrackerTheorems.Hanoi.PFacts
+import TrackerTheorems.Hanoi.Print
 import TrackerTheorems.Hanoi.Start
