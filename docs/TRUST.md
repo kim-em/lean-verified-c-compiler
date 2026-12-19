@@ -470,8 +470,8 @@ proved form is `TotalIntakeStatement compileObj`, with
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
-`Frontend.Bounds` (six parameters per function and per call's function
-type, a variadic call's arguments in all being bounded by the trusted
+`Frontend.Bounds` (six parameters per defined function, per declaration
+the unit uses and per call's function type, a variadic call's arguments in all being bounded by the trusted
 slice check instead, `Slice.checkVaArgs`; objects below
 `2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3; no two
@@ -563,7 +563,12 @@ alignment specifiers across units). The premises:
   (`notOpaque`, and so `content` and `modifier`); surviving labels of
   objects the units may modify (`writableNames`) in `.data` or `.bss`
   (`readOnlyObject`); and two of the link model's own checks, `arity` (a
-  foreign function that wins resolution takes at most six arguments) and
+  foreign function that wins resolution of a name the units do not
+  define has, if it has arity metadata, `SymDef.arity`, at most six; one
+  without metadata is unconstrained here. For a checked image
+  `ImageCheck.modelWith` sets that metadata to the declared contract's
+  INTEGER count, `ImageCheck.ForeignFn`, of a variadic prototype its
+  fixed parameters', those the prototype specifies) and
   `noArity` (one that wins resolution of a name the units refer to gives
   its arity). The open boundary (`Open.Boundary`) no longer reads
   arities since PR C2c (decision 50: calls are matched through
@@ -1058,8 +1063,11 @@ are written to be read.
     `startupEstablishes_envClosed`); `CImplementsFrom` is for
     invariants of the user's (the contents of a `static` the function
     reads, which the precondition may instead describe);
-  - the call's response is permitted by the environment's contract
-    (`ContractOK`, the same check the `callIn` steps make); the
+  - the call's response is permitted by the environment's contract at
+    some outcome of its operations (`ContractOK` on the shared view of
+    that outcome, the same check the `callIn` steps make on the outcome
+    they take; an execution through an outcome it does not permit is the
+    environment's violation, #237); the
     precondition and the scalar admission condition `CallAdmits` (for a
     covered definition, every decoding of the arguments binds the
     parameter list, so the entry is no `callInUB`) are hypotheses of
@@ -2176,11 +2184,17 @@ point (a shared object's is not validated; its exports pass
 half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `zeroPieceProblems`), and, with the prototypes it is given (`protos`,
 `ImageCheck.protosOf` of the C units; whether or not it is also given
-their interface), that every declared foreign function is declared
-(`--foreign=NAME:ARITY`) with the arity of its prototype, for a
-variadic one (`printf`) its count of fixed parameters
-(`arityProblems`; PR 21's third review; it stays until PR C3 removes the
-arity-dependent checks); with the interface `F` it is given, that
+their interface), that every declared foreign function with a
+prototype of its name in `protos` is declared
+(`--foreign=NAME:N[+M][:sse|:int]`) with that prototype's contract: the
+numbers of INTEGER and SSE arguments of its fixed parameters, those the prototype specifies (all of
+them, unless it is variadic, `printf`), and its result's class
+(`ImageCheck.ForeignFn`, `protoOf`, `arityProblems`; PR 21's third
+review; it stays until PR C3 removes the arity-dependent checks). The
+link model's arity of a foreign function is its INTEGER count, which
+`LinkError.arity` bounds by six; the check refuses a contract with more
+than eight SSE arguments (`sseProblems`; not part of `checkFile_nil`,
+which needs no bound on them). With the interface `F` it is given, that
 `Open.objsFit` and `Open.declsFit` hold (`ifaceProblems`, through the
 one-pass `declsFitFast`). The driver runs one-pass versions of four of these checks (the
 image check, the read-back, the relocations and our branches' targets:

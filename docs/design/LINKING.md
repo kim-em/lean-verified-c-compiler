@@ -561,7 +561,9 @@ units** and **the declared foreign components**:
   (linker-defined symbols past a section's end, such as `_end`, label no
   byte and are left out; a symbol our units define strongly is never
   taken as foreign, so a wrong value of it is a symbol error). A
-  `ForeignFn` declares a foreign function's arity (its contract); a
+  `ForeignFn` declares a foreign function's contract: its numbers of
+  INTEGER arguments (its arity in the link) and of SSE ones, and its
+  result's class (`--foreign=NAME:SIG`, docs/DRIVER.md); a
   declared function the image lacks is an error (`foreignMissing`), and
   a foreign function our units refer to without a declaration has no
   arity, which `link` rejects (`LinkError.noArity`). The environment's return
@@ -611,7 +613,8 @@ units** and **the declared foreign components**:
   lost included, needs a declared contract (`noContract`), whatever its
   ELF type: a declared foreign function is a function with its
   contract's arity even as an untyped assembly label; a function
-  declared with two arities is refused (`foreignConflict`). The names
+  declared with two different contracts (an argument count or the
+  result's class) is refused (`foreignConflict`). The names
   counted are all those our units mention (`Component.mentions`), not
   only those they leave undefined (`Component.refs`): a unit's call of a
   weak function it defines itself binds, after resolution, to the
@@ -719,7 +722,7 @@ before it). It runs after a link `lean-cc` performs of C units it compiled in
 the same invocation (or replayed from their records), with those of them
 the link kept (`CUnit.unitOfObj`; docs/DRIVER.md, *Units the link
 discarded*) and the foreign functions their prototyped declarations name with their
-arities (`CUnit.foreignOf`, through `ImageCheck.protosOf` since decision
+contracts (`CUnit.foreignOf`, through `ImageCheck.protosOf` since decision
 50's PR C2c removed `Open.extOf`; the arity-dependent checks stay until
 PR C3 removes them), and fails the build listing
 every problem. It runs on **freestanding links** (`-nostdlib`): the
@@ -758,7 +761,7 @@ from the given sources. The record-based check reads `FILE` once and
 its result is about those bytes: a consumer keeps that version of the
 file.
 `lean-cc --check-image=FILE --unit=NAME...
---foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]
+--foreign=NAME:SIG... [--env-ret=LABEL] [--start=SYMBOL]
 [--objdump=CMD]` runs the check alone against registered units, and
 `lean-cc --emit-unit=NAME` prints one. The mode option must come first
 (so a value of another option, `-o --emit-unit=x`, never selects a
