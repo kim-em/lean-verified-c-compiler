@@ -1397,10 +1397,14 @@ enable its optimisation (section 7).
   caller's contract on the shared view (`Cfg.ContractOK`, with each
   shared block's extent and bytes, `Mem.sharedView`, `ShBlock`), the
   environment's operations and the returns' snapshots, and the
-  placement-dependent outcomes, wherever they apply: a slot that is
-  shared, and a private slot whose pointer fragments reach shared bytes
-  (a fragment copied into a shared byte, whose definedness and value
-  `Mem.sharedView` shows, *The shared view* in docs/C-SEMANTICS.md).
+  placement-dependent outcomes of every object, private ones included
+  (a comparison such as `s.a + 1 == s.b` of a private `struct { int
+  a[1], b[1]; } s`, whose members a split places apart, and whether an
+  allocation can be placed at all). The shared view's observations
+  arise, for example, for a slot that is shared, and for a private slot
+  whose pointer fragments reach shared bytes (a fragment copied into a
+  shared byte, whose definedness and value `Mem.sharedView` shows, *The
+  shared view* in docs/C-SEMANTICS.md).
   The source contracts are not checked at the `Cfg` level, so they are
   no obligation of such a pass. The work is deferred; a pass below the
   bridge has the flat trace and snapshot obligations instead

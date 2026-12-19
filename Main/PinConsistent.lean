@@ -85,7 +85,8 @@ The lemma is stated for `compileObj` and not for an arbitrary
   at one address would link, and the pins would then be inconsistent.
   For `compileObj`, a source block's size is its lowered symbol's
   (`startSize_of` for a symbol's block, `lit_symsOf` for a string
-  literal's), emission gives the symbol its address, and the
+  literal's), emission gives the symbol its label and its place in its
+  section, the placed link gives the label its address, and the
   layout gives the extents (`layout_wf`): distinct symbols at disjoint,
   aligned, positive addresses below `2 ^ 47`.
 * The block of an environment object that the units declare only as an
