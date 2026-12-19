@@ -228,10 +228,12 @@ Also refused by the profile, for now:
   `#if __has_builtin(__builtin_alloca)` fallback is taken; the slice
   refuses the node too (`slice.builtin`);
 * `nestedTagBody` (lean-c-frontend#361, a stopgap of its #347): a tag
-  body in the operands of the atomic builtins, and a tag body or a named
-  tag reference in `__builtin_va_start`'s operands after the first, which
-  the frontend still declares out of source order, so that their scope
-  is not misread (#844);
+  body in the operands of the atomic builtins, which the frontend
+  elaborates out of source order (the memory order before the value), and
+  a tag body or a named tag reference in `__builtin_va_start`'s operands
+  after the first, which C23 discards with their declarations (in C17
+  the frontend elaborates the operand, to check C17 7.16.1.4p4's last
+  named parameter), so that their scope is not misread (#844);
 * `arraySelfInit`, the stopgap's other class, which since
   lean-c-frontend#371 refuses nothing; kept so that it refuses again if
   the frontend ever gives it cases. -/

@@ -523,13 +523,25 @@ theorem frontend_alloca : True := by
         let .ok p := parseWith {} src | .error s!"{call}: rejected"
         let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
         check (ids.contains "slice.builtin") s!"{call}: intake: {ids}"
-    -- The embedder's declaration of `__builtin_alloca` (`allocaDecl`).
+    -- GCC's `alloca` spelling, with no macro: a call of an external
+    -- `void *alloca(unsigned long)` in a GNU dialect is the builtin.
+    let bare := "void *alloca(unsigned long);\nint f(int n) { void *p = (alloca)(n); return p != 0; }"
+    expectRejected { profile := .ofList [.alloca] } bare "profile.alloca"
     expectOk do
-      let e ← allocaInit { builtins := #[allocaDecl] } "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
+      let e ← allocaInit {} bare
+      let .builtin (.alloca none none) _ _ _ := e.node | .error "(alloca)(n): not the alloca builtin"
+    -- The embedder's declaration of `__builtin_alloca` (`allocaDecl`).
+    let src := "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
+    expectOk do
+      let e ← allocaInit { builtins := #[allocaDecl] } src
       let .builtin .embedder args nm _ := e.node | .error "with allocaDecl: not an embedder builtin"
       check (nm == allocaName) s!"name {nm}"
       check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) "with allocaDecl: result type"
       check (args.map (·.ty) == #[ulongQ]) "with allocaDecl: operand type"
+    expectOk do
+      let .ok p := parseWith { builtins := #[allocaDecl] } src | .error "with allocaDecl: rejected"
+      let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
+      check (ids.contains "slice.builtin") s!"with allocaDecl: intake: {ids}"
   trivial
 
 /-- A caller and a callee with `int a[n][n]` as a parameter. -/
