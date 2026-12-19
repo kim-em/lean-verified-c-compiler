@@ -1707,8 +1707,9 @@ theorem bool_init_comp : True := by
   -- of `leafRanges`).
   run_tac expectEq (boolInitCols "enum { A = 4 }; struct { int x; } s[3] = { [0 ... 2] = { A } };") (some [])
   run_tac expectEq (boolInitCols "struct { int x; } s[3] = { [0 ... 2] = { (int)((char *)0 + 1) } };") (some [(1, 55)])
-  -- A pointer member is not scanned (issue #807: undefined, folded to the
-  -- null pointer; docs/C-SEMANTICS.md, c17-156).
+  -- A pointer member is not scanned (issue #807; docs/C-SEMANTICS.md,
+  -- c17-156). `missing` is defined here, a tentative definition, and the
+  -- `?:` does not evaluate it: a pointer-member skip test.
   run_tac expectEq (boolInitCols "static int missing; struct { int *q; } s = { 0 ? &missing : 0 };") (some [])
   -- Codex round 1 on PR #848: Overridden: the erased initialiser is still scanned (C17 6.7.9p19).
   run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { .x = 0 && &missing, .x = 7 };") (some [(1, 56)])
@@ -1740,6 +1741,21 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "static int missing; struct { int a[3]; } s = { .a[0 ... _Generic(&missing, int *: 1)] = 7 };") (some [(1, 67)])
   run_tac expectEq (boolInitCols "struct S { int x; int *p; } a[3] = { [0 ... 2] = { (int)((char *)0 + 1), 0 }, [0].x = 0 };") (some [(1, 65)])
   run_tac expectEq (boolInitCols "struct { int x; } s = { (int)((2147483647 + 1) ? (void *)1 : (void *)2) };") (some [(1, 57)])
+  -- Codex round 4 on PR #848: a compound literal in parentheses is
+  -- refused at its own `(`, as an element (either member order) or as the
+  -- whole initialiser; one that is only a prefix of the element (a
+  -- subscript of it) is the element's scan's. A `_Bool` in an enumerator
+  -- list before `typedef` is in the declaration's specifiers, as after it;
+  -- one in a function body before a later typedef is not.
+  run_tac expectEq (boolInitCols "int g; struct T { int *p; int n; };\nstruct { struct T t; } s = { ((struct T){ &g, 7 }) };") (some [(2, 31)])
+  run_tac expectEq (boolInitCols "int g; struct T { int n; int *p; };\nstruct { struct T t; } s = { ((struct T){ 7, &g }) };") (some [(2, 31)])
+  run_tac expectEq (boolInitCols "struct T { int n; };\nstruct { struct T t; } s = { ((struct T){7}) };") (some [(2, 31)])
+  run_tac expectEq (boolInitCols "struct T { int n; };\nstruct T s = ((struct T){7});") (some [(2, 15)])
+  run_tac expectEq (boolInitCols "struct { int **p; } s = { (int *[2][1]){{0},{0}}[0] };") (some [])
+  run_tac expectEq (boolInitCols "enum E { K = sizeof(_Bool) } typedef T;\nstruct { int T; } s = { .T = 7 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "typedef enum E { K = sizeof(_Bool) } T;\nstruct { int T; } s = { .T = 7 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "int f(void) { _Bool b = 0; return b; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { return sizeof(({ _Bool dummy = 0; typedef int T; static struct { int T; } s = { .T = 7 }; (void)s; 0; })); }") (some [])
   -- In an object holding a pointer, an overridden element's member is
   -- not known, and is not scanned: a pointer's default overridden, a
   -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),
@@ -1749,7 +1765,7 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "static int missing; union { int x; int *p; } u = { .x = 0 && &missing, .p = 0 };") (some [])
   -- The keyword check's failure before a later element's; nested
   -- brackets in a designator's index; a compound literal as a member's
-  -- initialiser, refused at its brace.
+  -- initialiser, refused at its opening parenthesis.
   run_tac expectEq (boolInitCols "static int missing;\nstruct { unsigned long n; int y; } s = { sizeof((_Bool)1), 0 && &missing };") (some [(2, 50)])
   run_tac expectEq (boolInitCols "struct { int a[2]; } s = { .a[sizeof(int[2]) - 8] = 7 };") (some [])
   run_tac expectEq (boolInitCols "struct T { int n; };\nstruct { struct T t; int k; } s = { (struct T){7}, 1 };") (some [(2, 37)])
@@ -1765,7 +1781,7 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "static int missing; struct { int x, y; } s[] = { 1, 2, 3, 0 && &missing };") (some [(1, 65)])
   -- A string's code units are skipped, but a designated replacement is scanned.
   run_tac expectEq (boolInitCols "static int missing; struct S4 { char a[4]; } gso = { .a = \"ab\", .a[2] = 0 && &missing };") (some [(1, 79)])
-  -- Several of c17-156's mechanisms in a member: a selected association, an offsetof index, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers.
+  -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, an offsetof index, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers.
   run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { _Generic(&missing, int *: 7) };") (some [(1, 55)])
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; struct { unsigned long n; } s = { __builtin_offsetof(struct A, a[3]) };") (some [(1, 89)])
   run_tac expectEq (boolInitCols "struct { int x; } s = { (int)(unsigned *)(int *)17 };") (some [(1, 41)])
@@ -1791,11 +1807,17 @@ def lexToks (src : String) : List LeanCFrontend.Syntax.Token :=
   (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c" src).1.toList
 
 /-- A typedef whose `__typeof__` operand is a statement expression (its
-`;` and braces) is still recorded (Codex round 3 on PR #848). -/
+`;` and braces) is still recorded (Codex round 3 on PR #848), and one
+nested in it is recorded by its own specifiers (round 4). -/
 theorem bool_typedef_stmt_expr : True := by
   run_tac do
     if !(BoolInit.boolTypedefs (lexToks "_Bool typedef B; int f(void) { __typeof__(({ _Bool v = 0; v; })) typedef C; return 0; }").toArray).contains "C" then
       throwError "boolTypedefs loses a typedef whose typeof operand has a statement expression"
+    -- Codex round 4: a typedef nested in the operand neither takes nor
+    -- clears the outer declaration's specifiers.
+    let bt := BoolInit.boolTypedefs (lexToks "int f(void) { __typeof__(({ typedef int I; (_Bool)0; })) typedef B; return 0; }").toArray
+    if !bt.contains "B" || bt.contains "I" then
+      throwError "boolTypedefs: a typedef nested in a typeof operand's statement expression"
   trivial
 
 /-- `intInitBad` is `intInitBadBy` with no counting (issue #125), so the

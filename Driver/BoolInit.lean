@@ -38,8 +38,12 @@ the `=` after the object's declarator to the end of its initialiser (a
 `;`, or a `,` at nesting depth 0 outside the middle operand of a `?:`),
 in a few passes over the unit's tokens (PR #53, review 3: an index by
 position, the typedef and hazard scans, then each initialiser, linear
-for disjoint initialisers; a compound literal's object is scanned from
-its own position, which can overlap the enclosing initialiser's scan;
+in the sum of the initialisers' spans: that is linear for disjoint
+initialisers, but a compound literal's object is scanned from its own
+position, and a block-scope static object declared in a statement
+expression inside another's initialiser has its own initialiser too,
+each overlapping the enclosing one's scan, so `n` such nested objects
+cost up to `n` times the span (Codex round 4 on PR #848);
 and for a structure or union a pass over its typed initialiser as the
 frontend expands it, `scalars`), with the pragmas
 the parser lifts out taken out first. A definition with no explicit
@@ -153,8 +157,9 @@ aggregate, pointer members included), and in an object holding a
 pointer (or another non-integer) anywhere, neither does an element a
 later designator overrode, whose member is not known. GCC's compound literal as a
 structure's whole initialiser or as an element (`struct S s = (struct
-S){7};`, `{ (T){7} }`, a GNU extension) is refused at its `(`, or at an
-earlier failing token. The `_Bool` typedef check is one of spellings:
+S){7};`, `{ (T){7} }`, a GNU extension), in parentheses or not, is
+refused at its own `(`, or at an earlier failing token; one inside a
+larger element expression (`(int *[1]){0}[0]`) is that element's scan's. The `_Bool` typedef check is one of spellings:
 an identifier spelled as a name of `typedefScan`'s `bool`, whatever it
 denotes there (a member designator `.B`, a tag), as block-scope typedef
 names are not in the elaborated program for a type-based check. Each
@@ -550,45 +555,86 @@ def cHasComp : CType → Bool
   | .array (.mk t _ _) _ => cHasComp t
   | _ => false
 
+/-- A nesting level of `typedefScan` outside `typedef` declarations: the
+unit itself, or a parenthesis, bracket or brace group (Codex rounds 3
+and 4 on PR #848). -/
+structure TdFrame where
+  /-- A `_Bool` or `typeof` keyword or a name of `bool` came since this
+  level's last `;` (or its start), itself or in a group that reports to
+  it (`prop`): so a `typedef` keyword after it, at this level, ends
+  specifiers that may name `_Bool` (`_Bool typedef B;`, C17 6.7.1 allows
+  any order). -/
+  pre : Bool := false
+  /-- Such a keyword or name came anywhere in this level, `;` or not. -/
+  any : Bool := false
+  /-- 1 after a `struct`, `union` or `enum` keyword at this level, 2
+  after its tag, kept by attributes and parenthesised groups (`struct
+  __attribute__((packed)) S`): a `{` now opens its member or enumerator
+  list; 0 otherwise (a second identifier, as in `struct S f(void) {`,
+  ends it). -/
+  tag : Nat := 0
+  /-- This level is a parenthesis or bracket group. -/
+  paren : Bool := false
+  /-- When this group closes, `any` reports to the enclosing level's
+  `pre`: a parenthesis or bracket group, a brace group inside one (a
+  statement expression), and a tag's list (`enum E { K = sizeof(_Bool) }
+  typedef T;`); not a function body or compound statement, whose
+  declarations end before the next one starts. -/
+  prop : Bool := false
+
 /-- The state of `typedefScan`: `bool`, the names so far of `typedef`
 declarations that may name `_Bool`; `block`, the names so far of
 `typedef` declarations at block scope (inside braces); `depth`, the
-brace depth outside `typedef` declarations; `cur`, inside a `typedef`
-declaration, the identifiers it has so far, whether its specifiers may
-name `_Bool`, its own nesting depth (parentheses, brackets and braces)
-and whether it is at block scope. -/
+brace depth outside `typedef` declarations; `top` and `outer`, outside a
+`typedef` declaration, the current nesting level and the enclosing ones
+(innermost first); `cur`, inside a `typedef` declaration, the
+identifiers it has so far, whether its specifiers may name `_Bool`, its
+own nesting depth (parentheses, brackets and braces) and whether it is
+at block scope. -/
 structure TdSt where
   bool : Std.HashSet String := {}
   block : Std.HashSet String := {}
   depth : Nat := 0
   cur : Option (List String × Bool × Nat × Bool) := none
-  /-- Outside a `typedef` declaration: whether a `_Bool` or `typeof`
-  keyword or a name of `bool` came since the last `;`, `{` or `}`, so in
-  the specifiers a later `typedef` keyword follows (`_Bool typedef B;`,
-  C17 6.7.1 allows any order). -/
-  pre : Bool := false
-  /-- Outside a `typedef` declaration: the parenthesis and bracket depth,
-  so that a `;` or brace inside one (a statement expression in
-  `__typeof__(({ _Bool v = 0; v; })) typedef B;`) does not end the
-  specifiers `pre` is about (Codex round 3 on PR #848). -/
-  pd : Nat := 0
+  top : TdFrame := {}
+  outer : List TdFrame := []
 
 /-- The step of `typedefScan` at token `t`. A `typedef` declaration ends
 at a `;` at its own depth 0, so a `;` inside a structure or union it
 declares (`typedef _Bool P(struct { int k; } *), B;`) does not end it.
-Its specifiers before the keyword count too (`pre`: `_Bool typedef B;`,
-Claude stand-in for Codex rounds 7 and 8 on PR #795). -/
+Its specifiers before the keyword count too (`TdFrame.pre`: `_Bool
+typedef B;`, Claude stand-in for Codex rounds 7 and 8 on PR #795), at
+the keyword's own nesting level: a `typedef` nested in a statement
+expression of another declaration's specifiers neither takes nor clears
+the outer one's (`__typeof__(({ typedef int I; (_Bool)0; })) typedef
+B;` records `B` and not `I`), and a `;` ends only its own level's
+(`({ _Bool d = 0; typedef int T; ... })` does not record `T`). -/
 def typedefStep (a : TdSt) (t : Token) : TdSt :=
+  let f := a.top
+  let close (a : TdSt) : TdSt := match a.outer with
+    | g :: gs =>
+      let r := f.prop && f.any
+      { a with top := { g with pre := g.pre || r, any := g.any || r }, outer := gs }
+    | [] => a
   match a.cur, t.kind with
-  | none, .kw .typedef => { a with cur := some ([], a.pre, 0, a.depth > 0), pre := false, pd := 0 }
-  | none, .punct .lbrace => { a with depth := a.depth + 1, pre := a.pre && a.pd > 0 }
-  | none, .punct .rbrace => { a with depth := a.depth - 1, pre := a.pre && a.pd > 0 }
-  | none, .punct .semi => { a with pre := a.pre && a.pd > 0 }
-  | none, .punct .lparen | none, .punct .lbracket => { a with pd := a.pd + 1 }
-  | none, .punct .rparen | none, .punct .rbracket => { a with pd := a.pd - 1 }
-  | none, .kw .bool | none, .kw .typeof | none, .kw .typeofUnqual => { a with pre := true }
-  | none, .ident n => if a.bool.contains n then { a with pre := true } else a
-  | none, _ => a
+  | none, .kw .typedef => { a with cur := some ([], f.pre, 0, a.depth > 0), top := { f with pre := false, tag := 0 } }
+  | none, .punct .lparen | none, .punct .lbracket =>
+    { a with top := { prop := true, paren := true }, outer := f :: a.outer }
+  | none, .punct .lbrace =>
+    { a with depth := a.depth + 1, top := { prop := f.tag > 0 || f.paren },
+             outer := { f with tag := 0 } :: a.outer }
+  | none, .punct .rparen | none, .punct .rbracket => close a
+  | none, .punct .rbrace => close { a with depth := a.depth - 1 }
+  | none, .punct .semi => { a with top := { f with pre := false, tag := 0 } }
+  | none, .kw .bool | none, .kw .typeof | none, .kw .typeofUnqual =>
+    { a with top := { f with pre := true, any := true, tag := 0 } }
+  | none, .kw .struct | none, .kw .union | none, .kw .enum => { a with top := { f with tag := 1 } }
+  | none, .kw .attribute => a
+  | none, .ident n =>
+    let tag := if f.tag == 1 then 2 else 0
+    if a.bool.contains n then { a with top := { f with pre := true, any := true, tag } }
+    else { a with top := { f with tag } }
+  | none, _ => { a with top := { f with tag := 0 } }
   | some (ns, b, 0, blk), .punct .semi =>
     { a with bool := if b then ns.foldl (·.insert ·) a.bool else a.bool,
              block := if blk then ns.foldl (·.insert ·) a.block else a.block, cur := none }
@@ -881,8 +927,10 @@ any depth, an object of a type other than an integer type
 their own, up the members' containment edges (Codex round 3 on PR #848:
 not a fixpoint of whole sweeps, which was quadratic). Each member pushes
 at most one entry, so the loop's `members + 1` steps empty the list: a
-bound on the steps needed, not a cut-off, and the work is linear in the
-unit's members. -/
+bound on the steps needed, not a cut-off. The work is linear in the
+unit's members and the array dimensions of their types (`directComp`
+walks each member's type's array levels; a typedef of `d` dimensions
+used by `m` members costs `m * d`, Codex round 4 on PR #848). -/
 def nonIntComps (comps : Array Composite) : Std.HashSet Nat := Id.run do
   let mut parents : Std.HashMap Nat (List Nat) := {}
   let mut work : List Nat := []
@@ -930,28 +978,44 @@ through the walk, so the work is linear in the typed initialiser's size
 not). -/
 def scalars (si : StaticInit) : List Ast.Expr := (scalarsOnto si []).reverse
 
+/-- For each opening bracket of `ts` (parenthesis, bracket or brace),
+the index of the one that closes it, in one pass with a stack (an
+unclosed one has none). -/
+def bracketMatch (ts : Array Token) : Std.HashMap Nat Nat :=
+  (ts.foldl (init := (({} : Std.HashMap Nat Nat), ([] : List Nat), (0 : Nat))) fun (m, st, i) t =>
+    if opens t.kind then (m, i :: st, i + 1)
+    else if closes t.kind then match st with
+      | o :: st' => (m.insert o i, st', i + 1)
+      | [] => (m, st, i + 1)
+    else (m, st, i + 1)).1
+
 /-- The element `ts` is a GNU compound literal, `(struct T){7}` or
-`(T){7}` (its first `(` closed right before a `{`), which the frontend
-expands as a list when it initialises a structure or union member: its
-`(`, refused whatever the member's type (Codex round 3 on PR #848: a
-pointer first in it hid an integer member). One inside another
-expression is left to the integer scan (a `sizeof` operand's skipped). -/
+`(T){7}`, which the frontend expands as a list when it initialises a
+structure or union member, in parentheses or not (`((struct T){7})`,
+as the frontend unwraps them): the literal's own `(`, refused whatever
+the member's type (Codex round 3 on PR #848: a pointer first in it hid
+an integer member). The literal must be the whole element, its list's
+`}` its last token: one inside another expression (`(int *[1]){0}[0]`,
+a `sizeof` operand) is left to the element's scan (Codex round 4). -/
 def compLitPos (ts : List Token) : Option SrcPos :=
-  match ts with
-  | t :: rest =>
-    if t.kind != .punct .lparen then none else
-    -- The index in `rest` of the `)` closing the first `(`.
-    let close := (rest.zipIdx.foldl (init := ((1 : Nat), (none : Option Nat))) fun (d, cl?) (u, k) =>
-        if cl?.isSome then (d, cl?) else
-        let d' := if u.kind == .punct .lparen then d + 1 else if u.kind == .punct .rparen then d - 1 else d
-        (d', if d' == 0 then some k else none)).2
-    match close with
-    | some k => if ((rest[k + 1]?).map (·.kind)) == some (.punct .lbrace) then some t.pos else none
-    | none => none
-  | [] => none
+  let a := ts.toArray
+  let m := bracketMatch a
+  let isL (i : Nat) := (a[i]?.map (·.kind)) == some (.punct .lparen)
+  -- Strip the parentheses around the whole element.
+  let (lo, hi) := (List.range a.size).foldl (init := ((0 : Nat), a.size - 1)) fun (lo, hi) _ =>
+    if lo < hi && isL lo && m[lo]? == some hi then (lo + 1, hi - 1) else (lo, hi)
+  if !isL lo then none else
+  match m[lo]? with
+  | some k =>
+    if (a[k + 1]?.map (·.kind)) == some (.punct .lbrace) && m[k + 1]? == some hi then
+      a[lo]?.map (·.pos)
+    else none
+  | none => none
 
 /-- The tokens are a string literal (adjacent ones concatenated), in
-parentheses or not: a character array's initialiser (`{ ("abc") }`, GNU
+parentheses or not: a character array's initialiser, or a wide one's
+(`L"x"` for an `int w[2]` member, whose element type is the pinned
+frontend's code-unit type; C17 6.7.9p14 and p15) (`{ ("abc") }`, GNU
 for the parentheses), which no scalar marks. -/
 def strElem (ts : List Token) : Bool :=
   let n := (ts.takeWhile (·.kind == .punct .lparen)).length
@@ -971,7 +1035,8 @@ that fails its check, the earliest in source order of:
   the frontend gives it, `idx`) is not of an integer type: a pointer
   member is not scanned, as a pointer object's initialiser is not
   (issue #807). An element that is a string literal, parenthesised or
-  not (`strElem`: it initialises a character array, C17 6.7.9p14), is
+  not (`strElem`: it initialises a character or wide array, C17
+  6.7.9p14 and p15), is
   not scanned. Any other element no scalar is placed in, one a later
   designator overrode (C17 6.7.9p19), is scanned as an integer's when
   the object's type holds only integers (`ni` false), and not scanned
@@ -996,7 +1061,10 @@ def compInitBad (bt : Std.HashSet String) (c : IntNames)
     | none, y => y
   let kw := compKwBad bt (toks.extract j e).toList
   let first := match toks[j]? with | some t => t.pos | none => default
-  if (toks[j]?.map (·.kind)) != some (.punct .lbrace) then earliest kw (some first) else
+  -- A whole initialiser that is not a list: a compound literal's `(`
+  -- (in parentheses or not), else its first token.
+  if (toks[j]?.map (·.kind)) != some (.punct .lbrace) then
+    earliest kw (some ((compLitPos (toks.extract j e).toList).getD first)) else
   match leafRanges toks (j + 1) 1 true #[] with
   | none => earliest kw (some first)
   | some rs =>
@@ -1035,10 +1103,12 @@ is the same `staticScalar`), and with an initialiser, whose initialiser (in `tok
 declarator position) fails its allowlist: the first failing token's
 position (the object's own if a non-zero initialiser is not found, as
 for a compound literal's object). The tokens are indexed by position
-once, and each declarator and initialiser is scanned once, so the check
-is linear in the size of the unit and of the typed initialisers of its
+once, and each object's initialiser is scanned once: the check is
+linear in the size of the unit plus the sum of the scanned initialiser
+spans (overlapping for nested static objects and compound literals,
+see the module doc) and the size of the typed initialisers of its
 structures and unions as the frontend expands them (`scalars`: a GNU
-range `[0 ... 999]` gives each element's). -/
+range `[0 ... 999]` gives each element's), plus `nonIntComps`'s cost. -/
 def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
   let idx : Std.HashMap SrcPos Nat :=
     (toks.foldl (init := (({} : Std.HashMap SrcPos Nat), 0)) fun (m, i) t =>
