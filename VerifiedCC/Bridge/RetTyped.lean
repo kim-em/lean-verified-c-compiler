@@ -117,13 +117,13 @@ theorem fn_ok (hok : ProgOk gs) {u : Nat} {fn : Func} (hf : (u, fn) ∈ funcsOf 
 theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : Option Event}
     (hs : Step instrSem gs E log s l s') (h : Typed gs s) : Typed gs s' := by
   cases hs with
-  | op _ _ =>
+  | op _ _ _ =>
     obtain ⟨hb, hf, hbl, hc⟩ := h
     exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, hbl, hc⟩
   | opUB => trivial
   | vol _ _ =>
     obtain ⟨hb, hf, hbl, hc⟩ := h
-    exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, hbl, hc⟩
+    exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, below_recordEv _ hbl, chain_recordEv _ hc⟩
   | volUB => trivial
   | call hc =>
     obtain ⟨hb, hf, hbl, hch⟩ := h

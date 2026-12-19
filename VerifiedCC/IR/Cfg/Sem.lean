@@ -494,16 +494,19 @@ variable (log : List Event)
 (which the contracts see, as in `C.Step`). -/
 inductive Step : State → Option Event → State → Prop
   -- Instructions.
-  /-- An instruction other than a call, by the shared rules. -/
-  | op {i body term a stk m ρ' m'} : isCall i = false → R.exec (a.ctx gs) a.temps m i ρ' m' →
+  /-- An instruction other than a call or a volatile access, by the shared
+  rules. -/
+  | op {i body term a stk m ρ' m'} : isCall i = false → isVol i = false → R.exec (a.ctx gs) a.temps m i ρ' m' →
       Step (.run (.op i :: body) term a stk m) none (.run body term { a with temps := ρ' } stk m')
   /-- An instruction with no step is undefined (the rules give a step to
   every defined case). -/
   | opUB {i body term a stk m} : isCall i = false → isVol i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
       Step (.run (.op i :: body) term a stk m) none .wrong
-  /-- A volatile access, by the shared rules, with its event. -/
+  /-- A volatile access, by the shared rules, with its event, recorded for
+  the innermost pending external call's contract (`recordEv`, as
+  `C.Step.vol`). -/
   | vol {i body term a stk m ev ρ' m'} : isVol i = true → R.vexec (a.ctx gs) a.temps m i ev ρ' m' →
-      Step (.run (.op i :: body) term a stk m) (some ev) (.run body term { a with temps := ρ' } stk m')
+      Step (.run (.op i :: body) term a stk m) (some ev) (.run body term { a with temps := ρ' } (recordEv stk ev) m')
   /-- A volatile access with no step is undefined. -/
   | volUB {i body term a stk m} : isVol i = true → (¬ ∃ ev ρ' m', R.vexec (a.ctx gs) a.temps m i ev ρ' m') →
       Step (.run (.op i :: body) term a stk m) none .wrong

@@ -911,7 +911,7 @@ theorem step_run (hok : ∀ U ∈ us, Lc.Ok U) : ∀ (n : Nat) {s : Lc.Stmt} {k 
     | loop body => exact step_jump hck hinj ⟨kt, st, hk, hs, hb, rfl⟩ hstk hstep
     | instr i =>
       cases hstep with
-      | @op _ _ _ _ _ _ ρ' m' hc hx =>
+      | @op _ _ _ _ _ _ ρ' m' hc _ hx =>
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) hck (SI.skip hk) hsuf.tail hstk) (.instr hx)
       | opUB hc hv hno =>
@@ -919,7 +919,7 @@ theorem step_run (hok : ∀ U ∈ us, Lc.Ok U) : ∀ (n : Nat) {s : Lc.Stmt} {k 
         show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
       | @vol _ _ _ _ _ _ ev ρ' m' _ hx =>
         rw [ctx_cact] at hx
-        exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) hck (SI.skip hk) hsuf.tail hstk) (.vol hx)
+        exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) hck (SI.skip hk) hsuf.tail (recordEv_rel hstk)) (.vol hx)
       | volUB hv hno =>
         refine Goal.bad (.volUB hv fun ⟨ev, ρ', m', h⟩ => hno ⟨ev, ρ', m', ?_⟩)
         show VolInstrStep _ _ _ _ _ _ _; rw [ctx_cact]; exact h

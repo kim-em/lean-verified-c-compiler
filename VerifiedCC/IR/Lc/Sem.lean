@@ -339,16 +339,18 @@ inductive Step : State → Option Event → State → Prop
   | skipStop {a stk m} : Step (.stmt .skip .stop a stk m) none (.ret .void .stop a stk m)
   -- Statements.
   | seq {s₁ s₂ k a stk m} : Step (.stmt (.seq s₁ s₂) k a stk m) none (.stmt s₁ (.seq s₂ k) a stk m)
-  /-- An instruction other than a call (`IR.InstrStep`). -/
+  /-- An instruction other than a call or a volatile access (`IR.InstrStep`). -/
   | instr {i k a stk m ρ' m'} : InstrStep (a.ctx us) a.temps i m ρ' m' →
       Step (.stmt (.instr i) k a stk m) none (.stmt .skip k { a with temps := ρ' } stk m')
   /-- An instruction other than a call or a volatile access with no step
   is undefined (see each `InstrStep` rule). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
-  /-- A volatile access (`IR.VolInstrStep`), with its event. -/
+  /-- A volatile access (`IR.VolInstrStep`), with its event, recorded for
+  the innermost pending external call's contract (`recordEv`, as
+  `C.Step.vol`). -/
   | vol {i k a stk m ev ρ' m'} : VolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
-      Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } stk m')
+      Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
   /-- A volatile access with no step is undefined (`C.Step.volUB`). -/
   | volUB {i k a stk m} : Cfg.isVol i = true → (¬ ∃ ev ρ' m', VolInstrStep (a.ctx us) a.temps i m ev ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong

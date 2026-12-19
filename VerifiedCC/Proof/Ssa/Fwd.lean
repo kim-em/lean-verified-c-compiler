@@ -32,11 +32,11 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
   | run hrr hstk =>
     obtain ⟨l, b, done, h⟩ := hrr
     cases hs with
-    | op hcall hx =>
+    | op hcall hvol hx =>
       rw [h.cbody]
       obtain ⟨ρ', hx', _⟩ := step_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))
         h.uses hx
-      exact ⟨_, .op (by rwa [isCall_renI]) (by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact hx')⟩
+      exact ⟨_, .op (by rwa [isCall_renI]) (by rwa [isVol_renI]) (by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact hx')⟩
     | opUB hcall hvol hno =>
       rw [h.cbody]
       refine ⟨_, .opUB (by rwa [isCall_renI]) (by rwa [isVol_renI]) ?_⟩

@@ -26,7 +26,8 @@ addresses `ta` of the blocks:
   revealed are in the memory the units own (`Covered`), so the
   environment's allocations avoid them.
 
-`op_sim` is the simulation of an instruction other than a call, at the
+`op_sim` is the simulation of an instruction other than a call or a
+volatile access (`StepSlot`'s `opSim` takes those, by `vol_instr_sim`), at the
 state level: a flat step of `.op i` is matched by the source's step, or
 the source silently goes wrong.
 
@@ -208,7 +209,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
       obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hs₁
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
-      refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hs, rfl, rfl, hI', hsr.ext hext,
+      refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
         ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩, hst.keeps hext hk, hfi.keeps hk⟩
     · exact .inl (bad hex)
   | instrWrong _ _ hf =>

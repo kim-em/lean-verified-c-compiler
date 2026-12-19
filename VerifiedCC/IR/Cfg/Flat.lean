@@ -305,7 +305,8 @@ def copyBytes (R W : Nat → Bool) (d s : BitVec 64) (n : Nat) (m : FMem) : Opti
   let m' ← copyPieces R W d s 8 0 (n / 8) m
   copyPieces R W d s 1 (8 * (n / 8)) (n % 8) m'
 
-/-- One instruction other than a call, with reserved bytes `R` and
+/-- One instruction other than a call or a volatile access (those are
+`FAct.vinstr`'s), with reserved bytes `R` and
 bytes `W` a store may not write: the new temporaries and memory, or `none` if it is
 undefined. -/
 def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : Instr → Option (FTemps × FMem)
@@ -377,8 +378,8 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
 `W` a store may not write: its event, the new temporaries and memory, or
 `none` if it is undefined. The access is `load`'s or `store`'s; the
 event has the accessed address and the bits read or written, at the
-type's width (as `Cfg.VolAbi` gives them on the block side: a pointer's
-are its address). -/
+type's width (as `IR.VolVal` gives them on the block side, and
+`C.VolAbi` on the source's: a pointer's are its address). -/
 def FAct.vinstr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : Instr → Option (C.Event × FTemps × FMem)
   | @Instr.vload t x p _ _ => do
       let addr ← a.eval FL p

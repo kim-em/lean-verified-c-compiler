@@ -547,7 +547,7 @@ theorem fltConv_fmt {fm fm' : FFmt} {a r : Val} (h : FltConv fm fm' a r) : isFlt
   cases h <;> rfl
 
 /-- **Instructions.** Whenever the source can execute an instruction
-other than a call, the flat machine executes it, and the source can make
+other than a call or a volatile access (`vol_instr_sim`), the flat machine executes it, and the source can make
 a related step. -/
 theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R W : Nat → Bool}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
@@ -826,9 +826,10 @@ theorem volVal_grow {m m' : Mem} {t : Sty} {v : Val} {x : BitVec t.width} (h : V
 
 /-- **The value of a volatile event**: for a value related to the flat
 word `x`, the source can give the event the bits `x` (`IR.VolVal`):
-those of an integer, of a floating value, or of a live pointer's target
-address, at which the source reveals its block; any bits for a value
-`C.VolAbi` gives none. -/
+those of an integer, of a floating value, or of a live pointer's address
+(for `&a[1]` with `a` at `0x1000`, `0x1004`), the source revealing the
+pointer's block (at `0x1000`, its base); any bits for a value `C.VolAbi`
+gives none. -/
 theorem MemInv.volVal_exists (hI : MemInv ta m f) {t : Sty} {v : Val} {x : BitVec t.width}
     (hv : TRel ta m t v x) : ∃ m', VolVal m t v m' x ∧ MemInv ta m' f ∧ Grow m m' := by
   by_cases hd : VolDef m t v

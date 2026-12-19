@@ -32,10 +32,13 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 | `vload` | `load`'s read, then `Mem.Reveal` and `VolVal` (`VolStep.load`, `VolAbi`), with an event |
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
 
-An instruction other than a call with no step is undefined behaviour
-(the languages' `instrUB` rules), as a redex of the C semantics with no
-`Red` step is (`Step.exprUB`): every undefined case of the C rule is an
-undefined case of the instruction.
+An instruction other than a call or a volatile access with no step is
+undefined behaviour (the languages' `instrUB` rules), as a redex of the C
+semantics with no `Red` step is (`Step.exprUB`); a volatile access with
+no step is too (`volUB`, as `Step.volUB`). The instruction's undefined
+cases are not all the C rule's (a byte load of a `_Bool` reads any byte):
+that the source is undefined wherever the instruction is, or the
+instruction's results are the source's, is the lowering proof's.
 
 Calls are rules of each language's states (their frames differ); what
 they share is here: how a callee value designates a function
@@ -72,9 +75,9 @@ def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → 
   | .plain => Mem.Load
   | .fnPtr => fun m c => Mem.Load m (fnChunk c)
 
-/-- One step of an instruction other than a call, in context `X`, with
-temporaries `ρ` and memory `m`: the temporaries and the memory after
-it. -/
+/-- One step of an instruction other than a call or a volatile access
+(`VolInstrStep`), in context `X`, with temporaries `ρ` and memory `m`:
+the temporaries and the memory after it. -/
 inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps → Mem → Prop
   /-- `x := e` (the operators of `Expr.eval`). -/
   | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X ρ = some v →
@@ -192,9 +195,10 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   | fconv {f f' : FFmt} {x : Temp (.flt f')} {a : Expr (.flt f)} {m v r} :
       a.eval X ρ = some v → FltConv f f' v r → InstrStep X ρ (.fconv x a) m (ρ.set ⟨_, x⟩ r) m
 
-/-- A value of IR type `t` that `C.VolAbi` gives an event value: an
-integer, a floating value of the type's format, a pointer to a live
-object (or with no provenance). -/
+/-- A value of IR type `t` that `C.VolAbi` may give an event value: an
+integer, a floating value of the type's format, or a pointer whose
+normalised provenance is live (or none): a liveness test only, the
+pointer's placement being `VolVal.ptr`'s (`Mem.RevealPtr`). -/
 def VolDef (m : Mem) : Sty → Val → Prop
   | .int _ _, .int _ => True
   | .ptr, .ptr p => m.LivePtr (m.norm p)
@@ -221,11 +225,14 @@ inductive VolVal (m : Mem) : (t : Sty) → Val → Mem → BitVec t.width → Pr
 /-- One step of a volatile access (milestone 4, volatile part (c);
 docs/C-SEMANTICS.md, *Volatile accesses*), in context `X`, with
 temporaries `ρ` and memory `m`: its event, and the temporaries and the
-memory after it. Each is a rule of `C.VolStep`, applied to the values of
+memory after it. Each follows a rule of `C.VolStep`, applied to the values of
 the operands: the access of `load` or `store`, then the block's address
 revealed (`Mem.Reveal`: it is in the trace, but the block is not
 exposed), and the value read or written as the event's (`VolVal`). The
-event's address is the accessed byte's. -/
+event's address is the accessed byte's. The access, the reveal and the
+event are `C.VolStep`'s; the source's other premises (its footprint's
+`WriteClash` and, for a store, `NoConflict`; a `_Bool`'s decoding, which a
+byte load does not check) are the lowering proof's to discharge. -/
 inductive VolInstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Event → Cfg.Temps → Mem → Prop
   /-- `x := *p` through a volatile lvalue (C17 5.1.2.3p6; `VolStep.load`). -/
   | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m₁ v base m₂ m₃ bits} : p.eval X ρ = some (.ptr q) →

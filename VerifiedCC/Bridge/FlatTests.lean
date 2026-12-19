@@ -615,25 +615,61 @@ theorem store_heap_over_rodata_wrong :
 def vstoreIt : Inst := .op (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 7) 1)
 def vloadIt : Inst := .op (.vload (t := .int .b8 false) ⟨2⟩ (Expr.temp ⟨1⟩) 1 .plain)
 
-def vstW (i : Inst) (x : BitVec 64) : FState := .run (wAct x []) [i] (.ret none) [] m3
+def vstW (i : Inst) (x : BitVec 64) (m : FMem := m3) : FState := .run (wAct x []) [i] (.ret none) [] m
+
+/-- `m3` with the byte 5 at `0x9013`. -/
+def mV5 : FMem := fun a => if a = 0x9013 then some 5 else m3 a
+
+/-- The memory and the destination byte of a running state. -/
+def memAt (s : FState) (a : Nat) : Option (BitVec 8) :=
+  match s with | .run _ _ _ _ m => m a | _ => none
+def dstAt (s : FState) : Option (BitVec 8) :=
+  match s with | .run fa _ _ _ _ => some (fa.temps.get (⟨2⟩ : Temp (.int .b8 false))) | _ => none
 
 /-- A volatile store is `store`'s, with an event of its address and the
-bits written; a volatile load is `load`'s, with an event of its address
-and the bits read (`m3` holds 0 there). -/
-theorem vstore_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9013) (some (.vol true 0x9013 (.mk 8 7))) s :=
-  ⟨_, .vol rfl rfl⟩
-theorem vload_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadIt 0x9013) (some (.vol false 0x9013 (.mk 8 0))) s :=
-  ⟨_, .vol rfl rfl⟩
+bits written, and it writes them; a volatile load is `load`'s, with an
+event of its address and the bits read, and it sets its destination to
+them. -/
+theorem vstore_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9013) (some (.vol true 0x9013 (.mk 8 7))) s ∧
+    memAt s 0x9013 = some 7 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+theorem vload_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadIt 0x9013 mV5) (some (.vol false 0x9013 (.mk 8 5))) s ∧
+    dstAt s = some 5 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+
+/-- A defined volatile access has no silent step to `.wrong` (neither
+`instrWrong`, which excludes it, nor `volWrong`). -/
+theorem vstore_not_wrong : ¬ (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9013) none .wrong := by
+  intro h
+  cases h with
+  | instrWrong _ hv _ => cases hv
+  | volWrong _ hf => exact absurd hf (Option.ne_none_iff_isSome.2 rfl)
+theorem vload_not_wrong : ¬ (flatLTS [unitW] FLW).step (vstW vloadIt 0x9013 mV5) none .wrong := by
+  intro h
+  cases h with
+  | instrWrong _ hv _ => cases hv
+  | volWrong _ hf => exact absurd hf (Option.ne_none_iff_isSome.2 rfl)
 
 /-- Where `store` and `load` are undefined, so are they: a volatile store
-to the read-only `k`, a volatile load of unmapped bytes; neither is
-`instr`'s (`FAct.instr` has none). -/
+to the read-only `k`, a volatile load of unmapped bytes, a 4-byte store
+into `w` from its last byte (past it, into padding); neither is
+`instr`'s (`FAct.instr` has none). A 4-byte store at `w` itself is
+defined. -/
 theorem vstore_readonly_wrong : (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9000) none .wrong :=
   .volWrong rfl rfl
 theorem vload_unmapped_wrong : (flatLTS [unitW] FLW).step (vstW vloadIt 0x100) none .wrong :=
   .volWrong rfl rfl
+
+def vstore4It : Inst := .op (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 7) 4)
+
+theorem vstore4_past_wrong : (flatLTS [unitW] FLW).step (vstW vstore4It 0x9013) none .wrong :=
+  .volWrong rfl rfl
+theorem vstore4_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vstore4It 0x9010) (some (.vol true 0x9010 (.mk 32 7))) s :=
+  ⟨_, .vol rfl rfl⟩
 theorem vstore_not_instr : (wAct 0x9013 []).instr FLW (fun _ => false) (fun _ => false) m3
     (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 7) 1) = none := rfl
+theorem vload_not_instr : (wAct 0x9013 []).instr FLW (fun _ => false) (fun _ => false) mV5
+    (.vload (t := .int .b8 false) ⟨2⟩ (Expr.temp ⟨1⟩) 1 .plain) = none := rfl
 
 /-- Pointer subtraction `p - q` with `p` at `0x100` and `q` null, in
 elements of 4 bytes, is `0x40`: the distance from `q` to `p` (C11

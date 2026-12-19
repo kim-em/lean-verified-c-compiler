@@ -1064,4 +1064,32 @@ address the bytes spell if there is one, else the bare address;
 theorem lc_load_fnPtr (m : Mem) : LoadAt .fnPtr m (Cfg.chunkOf .ptr) = Mem.Load m .fnPtr ∧
     LoadAt .plain m (Cfg.chunkOf .ptr) = Mem.Load m .ptr := ⟨rfl, rfl⟩
 
+/-! ### Volatile event values (`VolVal`) -/
+
+/-- `memArr` with block 0 placed at `0x1000`. -/
+def memArrA : Mem := memArr.update 0 { arr with addr := some 0x1000 }
+
+/-- An integer's event bits are its pattern at the type's width: `-1` at
+`signed char` is `0xff` (C17 6.2.6.2), and in no other memory or bits
+(`indet` is only for values with no event value). -/
+theorem lc_volVal_int : VolVal memArr (.int .b8 true) (.int (-1)) memArr 0xff ∧
+    ∀ m' x, VolVal memArr (.int .b8 true) (.int (-1)) m' x → m' = memArr ∧ x = 0xff :=
+  ⟨.int, fun _ _ h => by cases h with | int => exact ⟨rfl, rfl⟩ | indet h => exact absurd trivial h⟩
+
+/-- A pointer's are its address, its block revealed: `&a[1]` with `a`
+at `0x1000` is `0x1004`, not the block's `0x1000`. -/
+theorem lc_volVal_ptr : VolVal memArrA .ptr (.ptr (.blk 0 4)) memArrA 0x1004 :=
+  .ptr (p := .blk 0 4) (by simp [Mem.norm, Mem.LivePtr, Mem.isAlive, memArrA, memArr, Mem.update, arr])
+    (by simpa [Mem.norm] using Mem.RevealPtr.blk (.known (blk := { arr with addr := some 0x1000 })
+      (by simp [memArrA, memArr, Mem.update]) rfl rfl))
+    (by simp [Mem.norm, Mem.ptrAddr, memArrA, memArr, Mem.update, arr])
+
+/-- A `double`'s are its bits, at 64. -/
+theorem lc_volVal_f64 (b : BitVec 64) : VolVal memArr (.flt .f64) (.f64 b) memArr b := .f64
+
+/-- An indeterminate value has any bits (`indet`; the source access is
+undefined, `C.VolAbi` giving it none). -/
+theorem lc_volVal_undef (x : BitVec 32) : VolVal memArr (.int .b32 true) .undef memArr x :=
+  .indet (by simp [VolDef])
+
 end VerifiedCC.IR.Lc.SemTests

@@ -161,7 +161,7 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
 |---|---|
 | `IR/Types.lean` | `Bits`, `Sty` (integers with width and signedness, pointers), `Temp t` (typed by index), `SlotId`/`SlotDecl`, `SymRef`, `Sig`, `Label` |
 | `IR/Expr.lean` | `Expr t`: temporaries, constants (bit patterns, representable by construction), integer operators at one type (C's, with their undefined cases), shifts, comparisons, conversions, symbol and slot addresses, null |
-| `IR/Instr.lean` | `Instr`: `set`, `load`, `store`, `init` (an initialisation, `Mem.Initialise`), `ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, `call`, `vload` and `vstore` (a volatile access, each step labelled with its `.vol` event; `IR/Instr/Sem.lean` `VolInstrStep`, the flat `FAct.vinstr`; the lowering emits none yet, and selection's premise `instExtra` refuses them); each maps to one rule of the C semantics |
+| `IR/Instr.lean` | `Instr`: `set`, `load`, `store`, `init` (an initialisation, `Mem.Initialise`), `ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, `copy`, `call`, `farith`, `fconv`, `vload` and `vstore` (a volatile access: each successful one emits its `.vol` event, a failed one steps silently to `.wrong`; `IR/Instr/Sem.lean` `VolInstrStep`, the flat `FAct.vinstr`; the lowering emits none yet, and selection's premise `instExtra` refuses them); each maps to one rule of the C semantics |
 | `IR/Lc.lean` | `Lc.Stmt` (`instr`, `seq`, `ite`, `block`, `loop`, `exit n`, `scope`, `ret`), `Func`, `Global`, `FuncDecl`, `Unit` |
 | `IR/Cfg.lean` | `Cfg.Inst` (`op`, `alloc`, `free`), `Edge`, `Term`, `Block` (with parameters), `Func`, `Unit` |
 | `Bridge/Layout.lean` | `FrameLayout`, `FlatLayout` |
@@ -565,7 +565,10 @@ the target of its simulation).
   signature has a baseline rule whose pattern covers it with no side
   condition (`sideFree`: the unconditional fallback), and
   `fixed_coverage` that every fixed signature has a fixed rule. Every
-  signature is lowered (the refused ones are gone since S2b2a of #692).
+  signature is lowered (the refused ones are gone since S2b2a of #692),
+  but for the volatile accesses' (`vload`, `vstore`), whose baseline
+  rules are placeholders (`load`'s and `store`'s code) while selection's
+  premise refuses them (`instExtra`, until volatile part (c)'s c-1b).
   The `fltFree_*` lemmas tie the floating operations' table signatures
   and the floating parameter or result types in a call's signature to
   `exprFltFree` and `instrFltFree`, the lowering's invariant at the flag off
@@ -603,7 +606,8 @@ the target of its simulation).
   `%xmm0`-`%xmm7` and a floating result in `%xmm0`.
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
-  holding 64-bit values, the same events and environment rules
+  holding 64-bit values, the same events (within the checked domain,
+  which has no volatile access until c-1b) and environment rules
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
@@ -1068,8 +1072,11 @@ first PR and agreed with lane G before its proof starts.
 * **Later language slices.** Floating values (the IR already has
   `Sty.flt`, binary32 and binary64; selection lowers the floating
   operations, calls and returns, proved since #692's S3a; the intake
-  admits them at S3b), new `Instr`s (volatile accesses as their own instruction, so the
-  event correspondence is by construction), aggregates lowered in `lower`
+  admits them at S3b), volatile accesses as their own instructions, so the
+  event correspondence is by construction (`vload` and `vstore` are in the
+  IR, its semantics and the memory bridge since volatile part (c)'s c-1a;
+  selection, the lowering to them and the target's volatile ranges are
+  later stages), aggregates lowered in `lower`
   with the shared classifier, and variadic definitions (incoming stack
   parameters are in the slice since #755, `Bounds.maxParams` 22; calls
   of variadic functions, with outgoing stack arguments up to 22 in all,

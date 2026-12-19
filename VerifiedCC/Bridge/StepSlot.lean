@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.SlotLemmas
+import VerifiedCC.Bridge.TermLemmas
 
 /-!
 # The memory bridge: instructions, `alloc` and `free`
@@ -62,7 +63,7 @@ theorem opSim : OpSim gs E FL m₀ := by
         rw [hf] at heq; cases heq
         have h0 := ha.keeps hext hk
         have hstep : Step instrSem gs E log (.run (.op i :: body) term a stk m) none
-            (.run body term { a with temps := ρ' } stk m') := Step.op (R := instrSem) hi hs'
+            (.run body term { a with temps := ρ' } stk m') := Step.op (R := instrSem) hi hv hs'
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
         refine ⟨reach_step hreach hstep,
           ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩,
@@ -89,13 +90,13 @@ theorem opSim : OpSim gs E FL m₀ := by
         rw [hf] at heq; cases heq
         have h0 := ha.keeps hext hk
         have hstep : Step instrSem gs E log (.run (.op i :: body) term a stk m) (some ev)
-            (.run body term { a with temps := ρ' } stk m') := Step.vol (R := instrSem) hv hs'
+            (.run body term { a with temps := ρ' } (recordEv stk ev) m') := Step.vol (R := instrSem) hv hs'
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
         refine ⟨reach_step hreach hstep,
           ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩,
-            hs.keeps hext hk, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4⟩, hgeo.2⟩, hown.keeps hk, hfn.keeps hk, ?_, ?_, hheap.keeps hk⟩
+            TermStep.StackRel.recordEv (hs.keeps hext hk) _, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4⟩, hgeo.2⟩, (by simpa only [liveOf, memOf, TermStep.stkLive_recordEv] using hown.keeps hk), hfn.keeps hk, ?_, ?_, hheap.keeps hk⟩
         · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
-          exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, hstk⟩
+          exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, TermStep.StkCode.recordEv hstk _⟩
         · exact hmap.vinstr hf
       · exact .inl ⟨_, Star.single (l := none) (cstep (Step.volUB (R := instrSem) hv hex)), Or.inl trivial⟩
     | volWrong hv hf =>

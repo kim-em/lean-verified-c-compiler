@@ -303,7 +303,7 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   obtain ⟨hs, -⟩ := hs
   simp only at hg hs
   cases hs with
-  | op _ hx => exact absurd hx (instrStep_none hg)
+  | op _ _ hx => exact absurd hx (instrStep_none hg)
   | opUB => trivial
   | vol _ hx => exact absurd hx (volInstrStep_none hg)
   | volUB => trivial

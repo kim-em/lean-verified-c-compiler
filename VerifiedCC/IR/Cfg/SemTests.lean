@@ -376,4 +376,37 @@ theorem fnPtr_ofAbi_shape (m m' : Mem) (v : Val) (a : BitVec 32) (b : BitVec 64)
       ¬ OfAbi m ⟨.ptr, true⟩ (.agg bs) m' v ∧ ¬ OfAbi m ⟨.ptr, true⟩ (.unread false 64) m' v :=
   ⟨fun h => (by cases h), fun h => (by cases h), fun h => (by cases h), fun h => (by cases h)⟩
 
+/-! ### Volatile accesses -/
+
+/-- `t0 := *t1`, a volatile byte load. -/
+def vl : Instr := .vload (t := .int .b8 false) ⟨0⟩ (.temp ⟨1⟩) 1 .plain
+
+/-- Rules giving every instruction a silent step (`exec`) and none an
+event (`vexec`). -/
+def RAll : InstrSem := ⟨ev, fun _ ρ m _ ρ' m' => ρ' = ρ ∧ m' = m, fun _ _ _ _ _ _ _ => False⟩
+
+/-- A volatile access never steps by `op`, whatever the rules' `exec`:
+with no `vexec` step it only goes wrong (`volUB`). -/
+theorem vol_not_op (E : EnvSpec) (m : Mem) (l : Option Event) (s' : State) :
+    Step RAll [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) l s' → s' = .wrong := by
+  intro h
+  cases h with
+  | op _ hv _ => cases hv
+  | opUB => rfl
+  | vol _ hx => exact hx.elim
+  | volUB => rfl
+
+/-- Rules giving a volatile access the event `e`. -/
+def RVol (e : Event) : InstrSem := ⟨ev, ex, fun _ ρ m _ e' ρ' m' => e' = e ∧ ρ' = ρ ∧ m' = m⟩
+
+/-- A volatile access in a callback, one internal frame above a pending
+external call to `f`, records its event in that call's history (as
+`C.Step.vol`), past the internal frame. -/
+theorem vol_records (E : EnvSpec) (m : Mem) (e : Event) (a₁ a₂ : Act) :
+    Step (RVol e) [] E [] (.run [.op vl] (.ret none) a₁
+        [.internal none [] (.ret none) a₂, .pending "f" [] [] none none [] (.ret none) a₂] m) (some e)
+      (.run [] (.ret none) { a₁ with temps := a₁.temps }
+        [.internal none [] (.ret none) a₂, .pending "f" [] [e] none none [] (.ret none) a₂] m) :=
+  .vol rfl ⟨rfl, rfl, rfl⟩
+
 end VerifiedCC.IR.Cfg.SemTests

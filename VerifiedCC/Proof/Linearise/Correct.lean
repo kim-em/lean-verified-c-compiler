@@ -147,7 +147,7 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
         · exact ⟨none, _, .volUB hv h⟩
       by_cases hc : Cfg.isCall i = false
       · by_cases h : ∃ ρ' m', instrSem.exec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ρ' m'
-        · obtain ⟨ρ', m', h⟩ := h; exact ⟨none, _, .op hc h⟩
+        · obtain ⟨ρ', m', h⟩ := h; exact ⟨none, _, .op hc (by simpa using hv) h⟩
         · exact ⟨none, _, .opUB hc (by simpa using hv) h⟩
       · cases i with
         | call dst f sig args =>

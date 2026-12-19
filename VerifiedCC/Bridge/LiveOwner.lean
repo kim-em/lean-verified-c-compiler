@@ -311,9 +311,13 @@ def LO (s : Cfg.State) : Prop := Good (memOf s) (liveOf s)
 theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : Step instrSem gs E log s l s')
     (h : LO s) : LO s' := by
   cases hs with
-  | op _ hx => exact Good.mono (OwnK.instr hx) h
+  | op _ _ hx => exact Good.mono (OwnK.instr hx) h
   | opUB => exact good_nil _
-  | vol _ hx => exact Good.mono (OwnK.vinstr hx) h
+  | vol _ hx =>
+    have h' := Good.mono (OwnK.vinstr hx) h
+    show Good _ (_ ++ stkLive (Cfg.recordEv _ _))
+    rw [stkLive_recordEv]
+    exact h'
   | volUB => exact good_nil _
   | call hc =>
     cases hc with
