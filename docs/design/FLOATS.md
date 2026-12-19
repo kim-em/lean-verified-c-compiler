@@ -222,7 +222,8 @@ it is conforming: an implementation may always decline to contract.
     model can check.** A foreign return or callback with changed
     rounding is indistinguishable, in Kraken and in the trace, from a
     valid one: Kraken has no MXCSR, and `Contract.allowed` and
-    `EnvSpec.topLevel` see only trace data, which do not carry it. So it
+    `EnvSpec.topLevel` see only trace data and shared views of memory,
+    which do not carry it. So it
     cannot be `envBad`. Instead `docs/TRUST.md` states, next to the
     loader assumptions: *at every transfer of control into compiled
     code (process entry, a return from foreign code, a callback from

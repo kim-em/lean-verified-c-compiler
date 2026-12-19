@@ -300,7 +300,7 @@ allocation is taken by that allocation, so the condition holds there
 and fails with `m` in place of `m₁`). The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`, `EnvSpec.topLevel`) does not see: it receives
-only the shared view (`Mem.sharedView`). -/
+only the shared views (`Mem.lastView`, `Mem.sharedView`). -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
   ∀ u d body m₁ m₂ vs, CallInTarget L m₁ fa u d body →
     DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →

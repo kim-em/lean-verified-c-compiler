@@ -13,9 +13,12 @@ import VerifiedCCSpec.C.Args
 
 A memory keeps, for each context that waits for the environment, the
 shared view taken when control last passed to the environment in it
-(`Mem.handoffViews`, innermost first). Only `Mem.pushView`,
-`Mem.popView` and `Mem.recordRet` change it: every other memory function
-and relation of the semantics keeps it (`hvf_*` for the functions,
+(`Mem.handoffViews`, innermost first). Among the memory transformations
+by which execution continues, only `Mem.pushView`, `Mem.popView` and
+`Mem.recordRet` change it: every other memory function and relation of
+the semantics keeps it (`Mem.envView`, the projection an `asm`
+precondition receives, erases it; it is not a transformation execution
+continues with) (`hvf_*` for the functions,
 `hv_*` for the relations). The step rules' use of them is
 `HandoffAligned.lean`'s.
 

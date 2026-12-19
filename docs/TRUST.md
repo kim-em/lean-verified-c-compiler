@@ -1064,7 +1064,9 @@ are written to be read.
     revealed address, their defined integer bytes and their `va_list`
     records, by address, with no private block,
     of the waiting memory before the entry's operations (`CallEntry.mem`)
-    and of the waiting memory the matching `retOut` reaches (`post`).
+    and of the waiting memory the matching `retOut` reaches (`post`),
+    and the view at the last handoff before the call (`CallEntry.last`,
+    `Mem.lastView` of the waiting memory).
     It is the view the response checks (`Contract.allowed`,
     `EnvSpec.topLevel`) receive; an external precondition
     (`Contract.pre`) also receives it, but taken after the call shares
@@ -1461,8 +1463,9 @@ assumes of the other code in the process:
   and project the same way; the backend has no masks. What a reader
   must check:
   - **The premise `C.InitMem.retMasks`** (`VerifiedCCSpec/C/Program.lean`):
-    `m.retMasks = []`, no return yet, so no mask. It holds of every
-    startup memory the driver builds, and it is what makes the masks
+    `m.retMasks = []`, no return yet, so no mask. The loaded-image
+    path's startup witness (`Main.startMem`) has none, and
+    `startMem_spec` proves the premise of it; it it is what makes the masks
     line up with the trace's returns from the start.
   - **`C.CStep.mainRet` and `mainRetUB`** (`VerifiedCCSpec/C/Closed.lean`)
     consult the `retOut` step of `main`'s final return, to
@@ -1507,7 +1510,9 @@ assumes of the other code in the process:
   passes `m.lastView m.sharedView`. `C.CallStep.external`,
   `C.Step.asmEnter` and `C.Step.asmS0` push the memory's view
   (`Mem.pushView`), and `Mem.envView`, which `AsmContract.pre` receives,
-  erases the views as it erases `extDefs`; `C.Step.extRet` and `C.Step.asmRet` pop it
+  erases the views and the per-return masks as it erases `extDefs` (an
+  `asm` precondition sees past returns only through the projected
+  history); `C.Step.extRet` and `C.Step.asmRet` pop it
   (`Mem.popView`); `C.Step.retOut` replaces the innermost one with the
   memory's (`Mem.recordRet`). `Contract.pre` and the `asm` contracts are
   unchanged. `C.CallEntry` gains the field `last`, the entry memory's
@@ -1517,9 +1522,9 @@ assumes of the other code in the process:
   reader must check:
   - **The premise `C.InitMem.handoffViews`**
     (`VerifiedCCSpec/C/Program.lean`): `m.handoffViews = [m.sharedView]`,
-    the one top-level context, whose last handoff is the start. It holds
-    of every startup memory the driver builds (each sets the field from
-    its own view), and it is what lines the views up with the waiting
+    the one top-level context, whose last handoff is the start. The
+    loaded-image path's startup witness (`Main.startMem`) sets the field
+    from its own view, and `startMem_spec` proves the premise of it; it it is what lines the views up with the waiting
     contexts from the start.
   - **`C.CStep.mainRet`** (`VerifiedCCSpec/C/Closed.lean`) continues from
     `{ m with handoffViews := m.sharedView :: m.sharedView ::

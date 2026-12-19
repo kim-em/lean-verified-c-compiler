@@ -23,7 +23,8 @@ definitions; this file also imports the proof module
   the environment replaces the top context's view with the memory's
   (`retOut_records`); the startup memory's one view is its own
   (`initMem_last`); an `asm` block's precondition, given `Mem.envView`,
-  sees no view (`asm_pre_no_views`);
+  sees no view (`asm_pre_no_views`) and no per-return mask
+  (`asm_pre_no_masks`);
 * a call that must decrement a count by exactly one: the count at the
   call (`V₀`) and at the return (`V`) are both seen. After the call
   (`memH_call`) and a write of the count less one (`delta_step`), the
@@ -34,7 +35,8 @@ definitions; this file also imports the proof module
   call, not the current one: on the same memory with the current view as
   the call's, the return is refused (`delta_needs_call_view`);
 * a top-level contract that calls in only if the shared bytes are those
-  the units' last return left (the same bytes, with the same values): after a return (`memR`, as
+  the units' last return left (the same defined byte observations at the
+  same addresses): after a return (`memR`, as
   `Mem.recordRet` leaves `memC 1`) a call in is allowed
   (`top_unchanged_ok`); after the environment writes the count
   (`top_write`), it is refused (`top_changed_refused`).
@@ -59,10 +61,10 @@ as before the call. -/
 theorem external_pushes {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
     {stk stk' : List Frame} {m m' : Mem} {sym : String} {abis : List AbiVal} {sp : Nat} {fr : Frame}
     (h : CallStep L E log e c k a stk m (some (.extCall sym abis sp)) (.wait (fr :: stk') m')) :
-    m'.lastView = m'.sharedView ∧ m'.handoffViews.tail = m.handoffViews := by
+    m'.handoffViews = m'.sharedView :: m.handoffViews := by
   cases h with
   | external _ _ _ _ _ _ _ _ _ _ _ hta _ hcl =>
-    exact ⟨rfl, by simp [hv_exposeClosure hcl, hv_toAbiList hta]⟩
+    simp [hv_exposeClosure hcl, hv_toAbiList hta]
 
 /-- **The external call's return pops the view its call pushed.** -/
 theorem extRet_pops {L : Linked} {E : EnvSpec} {f : String} {args : List AbiVal} {hist : List Event}
@@ -85,19 +87,19 @@ theorem asmEnter_pushes {L : Linked} {E : EnvSpec} {r : RExpr} {info : AsmInfo} 
     {res : List (Option RExpr)} {i : Nat} {k : Cont} {a : Act} {stk stk' : List Frame} {m m' : Mem}
     {args : List (Option AbiVal)} {fr : Frame}
     (h : Step L E log (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args)) (.wait (fr :: stk') m')) :
-    m'.lastView = m'.sharedView ∧ m'.handoffViews.tail = m.handoffViews := by
+    m'.handoffViews = m'.sharedView :: m.handoffViews := by
   cases h with
   | asmEnter _ _ _ hrm _ hargs _ _ hsh =>
-    exact ⟨rfl, by simp [hv_asmShare hsh, hv_asmArgs hargs, hv_revealMore hrm]⟩
+    simp [hv_asmShare hsh, hv_asmArgs hargs, hv_revealMore hrm]
   | call _ hc _ => exact absurd rfl (callStep_not_asm log hc _ _)
 
 /-- ... as does the start of one without operands. -/
 theorem asmS0_pushes {L : Linked} {E : EnvSpec} {info : AsmInfo} {outs ins : Array Ast.Expr} {k : Cont}
     {a : Act} {stk stk' : List Frame} {m m' : Mem} {fr : Frame}
     (h : Step L E log (.stmt (.asm info outs ins) k a stk m) (some (.asm info [])) (.wait (fr :: stk') m')) :
-    m'.lastView = m'.sharedView ∧ m'.handoffViews.tail = m.handoffViews := by
+    m'.handoffViews = m'.sharedView :: m.handoffViews := by
   cases h with
-  | asmS0 _ hrm _ hsh => exact ⟨rfl, by simp [hv_asmShare hsh, hv_revealMore hrm]⟩
+  | asmS0 _ hrm _ hsh => simp [hv_asmShare hsh, hv_revealMore hrm]
 
 /-- **The block's end pops the view its start pushed.** -/
 theorem asmRet_pops {L : Linked} {E : EnvSpec} {info : AsmInfo} {ins : List (Option AbiVal)} {hist : List Event}
@@ -114,9 +116,9 @@ the memory's**; the enclosing contexts' views are as before. -/
 theorem retOut_records {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act} {stk stk' : List Frame}
     {m m' : Mem} {r : Option AbiVal} {s : Snapshot}
     (h : Step L E log (.ret v k a stk m) (some (.retOut r s)) (.wait stk' m')) :
-    m'.lastView = m'.sharedView ∧ m'.handoffViews.tail = m.handoffViews.tail := by
+    m'.handoffViews = m'.sharedView :: m.handoffViews.tail := by
   cases h with
-  | retOut _ hta hcl _ => exact ⟨rfl, by simp [hv_exposeClosure hcl, hv_toAbiRet hta]⟩
+  | retOut _ hta hcl _ => (simp [Mem.recordRet, hv_exposeClosure hcl, hv_toAbiRet hta]) <;> rfl
 
 /-- **The startup memory holds the one top-level view**, the memory's
 own (`InitMem.handoffViews`). -/
@@ -125,9 +127,14 @@ theorem initMem_last {L : Linked} {m : Mem} (h : InitMem L m) :
   simp [Mem.lastView, h.handoffViews]
 
 /-- **An `asm` block's precondition sees no view at a handoff**: the
-environment's memory (`Mem.envView`) is the same whatever the views. -/
+environment's memory (`Mem.envView`) has none, whatever the views. -/
 theorem asm_pre_no_views (m : Mem) (vs : List SharedView) :
-    ({ m with handoffViews := vs }).envView = m.envView := rfl
+    ({ m with handoffViews := vs }).envView = m.envView ∧ m.envView.handoffViews = [] := ⟨rfl, rfl⟩
+
+/-- **... and no per-return mask**: the past returns reach it only
+through the projected history (`Mem.histView`) it is given. -/
+theorem asm_pre_no_masks (m : Mem) (ms : List (Nat → Prop)) :
+    ({ m with retMasks := ms }).envView = m.envView ∧ m.envView.retMasks = [] := ⟨rfl, rfl⟩
 
 /-! ### A call that must decrement by exactly one -/
 
@@ -233,7 +240,7 @@ theorem delta_from_zero_refused :
 
 /-- The top-level caller calls in only if the shared bytes are those of
 the units' last return (or, before the first, of the startup memory):
-the same bytes, with the same values. -/
+the same defined byte observations at the same addresses. -/
 def keepE : EnvSpec :=
   { topLevel := fun _ V₀ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∀ a c, V₀.byte a c ↔ V.byte a c }
 

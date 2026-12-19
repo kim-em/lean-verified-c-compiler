@@ -15,8 +15,8 @@ pushes the memory's view (`cfg_external_pushes`), its return pops it
 context's view with the memory's (`cfg_retOut_records`). `Cfg` checks
 only the top-level caller's contract, which sees both views
 (`Cfg.ContractOK`): with C's contract that calls in only if the shared
-bytes are those the units' last return left (the same bytes, with the
-same values), a call in is allowed
+bytes are those the units' last return left (the same defined byte
+observations at the same addresses), a call in is allowed
 after the return (`cfg_top_unchanged_ok`) and is the environment's
 violation after a write of the count (`cfg_top_changed_envBad`).
 
@@ -63,9 +63,9 @@ views as before the call. -/
 theorem cfg_external_pushes {gs : List Unit} {a : Act} {dst f sig args body term}
     {stk stk' : List Frame} {m m' : Mem} {sym : String} {abis : List AbiVal} {w : Nat} {fr : Frame}
     (h : CallStep R gs log a dst f sig args body term stk m (some (.extCall sym abis w)) (.wait (fr :: stk') m')) :
-    m'.lastView = m'.sharedView ∧ m'.handoffViews.tail = m.handoffViews := by
+    m'.handoffViews = m'.sharedView :: m.handoffViews := by
   cases h with
-  | external _ _ _ _ _ _ _ hta _ hcl => exact ⟨rfl, by simp [hv_exposeClosure hcl, hv_toAbiList hta]⟩
+  | external _ _ _ _ _ _ _ hta _ hcl => simp [hv_exposeClosure hcl, hv_toAbiList hta]
 
 /-- **The external call's return pops the view its call pushed.** -/
 theorem cfg_extRet_pops {gs : List Unit} {E : C.EnvSpec} {f : String} {args : List AbiVal} {hist : List Event}
@@ -82,9 +82,9 @@ the memory's.** -/
 theorem cfg_retOut_records {gs : List Unit} {E : C.EnvSpec} {r} {a : Act} {stk stk' : List Frame} {m m' : Mem}
     {x : Option AbiVal} {s : C.Snapshot}
     (h : Step R gs E log (.run [] (.ret r) a stk m) (some (.retOut x s)) (.wait stk' m')) :
-    m'.lastView = m'.sharedView ∧ m'.handoffViews.tail = m.handoffViews.tail := by
+    m'.handoffViews = m'.sharedView :: m.handoffViews.tail := by
   cases h with
-  | retOut _ _ hta hcl _ => exact ⟨rfl, by simp [hv_exposeClosure hcl, hv_toAbiRet hta]⟩
+  | retOut _ _ hta hcl _ => (simp [Mem.recordRet, hv_exposeClosure hcl, hv_toAbiRet hta]) <;> rfl
 
 /-! ### The top-level contract sees the units' last return -/
 

@@ -7483,6 +7483,7 @@ their changes are as before.
 | `h699-toplevel-last` | C/Step | ContractOK: the top-level contract gets the current view as the view at the last return | C/SemTestsHandoff `top_changed_refused` | not measured |
 | `h699-mainret-views` | C/Closed | CStep.mainRet: the call of exit continues with main's views, pushing none | C/SemTestsR1 `main_return_calls_exit` | not measured |
 | `h699-envview-views` | C/Env | Mem.envView: an asm block's precondition sees the views at the last handoffs | C/SemTestsHandoff `asm_pre_no_views` | not measured |
+| `h699-envview-masks` | C/Env | Mem.envView: an asm block's precondition sees the per-return masks | C/SemTestsHandoff `asm_pre_no_masks` | not measured |
 | `h699-callentry-last` | C/CallSpec | CallInTotal.ret: post's entry gets the view after the return as the view at the last handoff | C/SemTestsCallSpecObs `flag_observed` | not measured |
 
 ## The switch to machine events (decision 50, PR C2c)

@@ -352,14 +352,15 @@ the execution's external calls fixed (`Mem.extDefs`) erased. They are
 the semantics' bookkeeping of which definition each call found
 (`ExtDefAgrees`), not state of the program: no operation of the units or
 of the environment reads them, and the compiled IRs do not keep them.
-The views at the last handoffs (`Mem.handoffViews`, #699) are erased
-too: they are the contracts' bookkeeping, and an `asm` block's contract
-receives no second view.
+The views at the last handoffs (`Mem.handoffViews`) and the per-return
+masks (`Mem.retMasks`, #699) are erased too: they are the contracts'
+bookkeeping, an `asm` block's contract receives no second view, and it
+sees the past returns only through the projected history it is given.
 So an `asm` block's contract is given this view (`AsmContract.pre`;
 an external contract gets the shared view, `Mem.sharedView`), and cannot tell two
 executions apart by the definitions they bound
 (docs/C-SEMANTICS.md, *External contracts*). -/
-def envView (m : Mem) : Mem := { m with extDefs := fun _ => none, handoffViews := [] }
+def envView (m : Mem) : Mem := { m with extDefs := fun _ => none, handoffViews := [], retMasks := [] }
 
 /-- The environment's view does not depend on `extDefs`. -/
 @[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
@@ -374,7 +375,8 @@ top-level caller's contract (`EnvSpec.topLevel`) see memory through a
 projection onto the live blocks shared with the environment
 (`Mem.sharedView`; the milestone 14 plan, #236, *Memory-aware contracts*;
 docs/C-SEMANTICS.md, *External contracts*). It is unlike `Mem.envView`,
-which erases only `extDefs` and still shows every private block. The
+which erases only the ghost fields (`extDefs`, `handoffViews`,
+`retMasks`) and still shows every private block. The
 projection:
 
 * shows no private block: a block the units have not shared, or a dead

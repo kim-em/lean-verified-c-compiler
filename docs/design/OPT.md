@@ -1029,9 +1029,10 @@ reflexivity under the identity correspondence.
 operations are permitted (`Mem.EnvOps`) and its result converts in the
 resulting memory (`OfAbiRet`), so a relation that lets memory differ
 must match both. In `Cfg` a contract sees memory only as the
-top-level caller's, on an empty stack, at the shared view, with the
+top-level caller's, on an empty stack, at two shared views, the one at
+the units' last return (`Mem.lastView`) and the current one, with the
 history projected by its masks (`Cfg.ContractOK`, `Mem.sharedView`,
-`Mem.histView`): of the memory after the event's
+`Mem.histView`); the current view is of the memory after the event's
 operations for a call in (`.callIn`, on its step and on its violation),
 and of the waiting memory for a return, `exit` and `abort`; with a call pending `Cfg` checks
 no library contract. The library's clauses (`C.ExtPreOK`,
@@ -1788,8 +1789,9 @@ enable its optimisation (section 7).
   (M8's former items). Removing or splitting a slot changes the block
   table, so a pass above the bridge would have to keep what the `Cfg`
   semantics observes (section 2.3, *The relations*): the top-level
-  caller's contract on the shared view (`Cfg.ContractOK`, with each
-  shared block's extent and bytes, `Mem.sharedView`, `ShBlock`), the
+  caller's contract on the shared views, at the last return and now
+  (`Cfg.ContractOK`, with each shared block's extent and bytes,
+  `Mem.sharedView`, `ShBlock`, `Mem.lastView`), the
   environment's operations and the returns' snapshots, and the
   observable outcomes that depend on placement, private objects'
   included: every outcome that a changed layout introduces needs an

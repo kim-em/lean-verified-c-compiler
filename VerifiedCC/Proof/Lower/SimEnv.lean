@@ -442,8 +442,9 @@ theorem callInShape_c (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     exact .inr ⟨u, d, body, ht', hok.covered_src hP, hok.shapes hfit⟩
 
 
-/-- `Lc.ContractOK` sees the memory only through the shared view and the
-projected history, which `extDefs` does not change. -/
+/-- `Lc.ContractOK` sees the memory only through the shared views (at
+the last handoff and now) and the projected history, which `extDefs`
+does not change. -/
 theorem MemEq.lcContractOK {mC mL : C.Mem} (h : MemEq mC mL) {E : C.EnvSpec} {log : List C.Event} {stk : List Lc.Frame}
     {ev : C.Event} : Lc.ContractOK E log mC stk ev ↔ Lc.ContractOK E log mL stk ev := by
   rw [← h]; exact Iff.rfl

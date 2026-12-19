@@ -20,8 +20,9 @@ memory has one view per pending external call or `asm` block in its
 stack (`waitDepth`), plus one for the top-level caller.
 
 * every memory operation of the semantics keeps the views (`hv_*`, one
-  per memory function and relation, in `HandoffFrame.lean`): only
-  `Mem.pushView`, `Mem.popView` and `Mem.recordRet` change them;
+  per memory function and relation execution continues with, in
+  `HandoffFrame.lean`): only `Mem.pushView`, `Mem.popView` and
+  `Mem.recordRet` change them;
 * every step of the open semantics keeps the alignment
   (`handoffAligned_step`): the steps that push a pending or `asm` frame
   push a view, those that pop one pop it, a return replaces the

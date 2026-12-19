@@ -598,10 +598,10 @@ theorem h_total {stk m log fa args ops lo top} (hs : CallerStack stk) (hw : MInv
 
 /-- `h` keeps every invariant `Inv` that holds after the call's
 operations, where those leave the baseline invariant, and that recording
-a return's mask keeps (`Mem.recordRet`): it never yields, and its return
+a return's mask and view keeps (`Mem.recordRet`): it never yields, and its return
 shares nothing new, so it returns in the memory it started in, with the
-return's mask recorded. The return `KeepsInv.ret` asks about is the invocation's
-own (`invDepth 0 t = some 0`): a later call's return need not keep
+return's mask and view recorded. The return `KeepsInv.ret` asks about
+is the invocation's own (`invDepth 0 t = some 0`): a later call's return need not keep
 `Inv` (`h_keeps_flag`). -/
 theorem h_keeps_of {Inv : Mem → Prop} {stk m log fa args ops lo top} (hs : CallerStack stk)
     (hinv : ∀ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ → Mem.EnvClosed m₁)

@@ -118,7 +118,6 @@ elab "rm_sat" : tactic => withMainContext do
     unfold Mem.vaInstall; rw [rmf_vaInstall]; split <;> exact rmf_setAt ..
 @[simp] theorem rmf_asmKill (rs) (m : Mem) : (asmKill rs m).retMasks = m.retMasks := rfl
 @[simp] theorem rmf_bindExt (m : Mem) (sym h t knr) : (m.bindExt sym h t knr).retMasks = m.retMasks := rfl
-@[simp] theorem rmf_envView (m : Mem) : m.envView.retMasks = m.retMasks := rfl
 @[simp] theorem rmf_allocArg (m : Mem) (size align c a) : (m.allocArg size align c a).1.retMasks = m.retMasks := rfl
 theorem rmf_allocTls {L : Linked} {m m' : Mem} {s b} (h : m.allocTls L s = some (m', b)) : m'.retMasks = m.retMasks := by
   unfold Mem.allocTls at h; cases h' : L.tlsBlockOf s m.clock <;> simp [h'] at h; obtain ⟨rfl, -⟩ := h; rfl

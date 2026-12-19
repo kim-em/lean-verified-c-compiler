@@ -8763,10 +8763,13 @@ Each external function is specified by a `Contract`:
 * `knr : Bool`, with `type`: the definition is old-style, and `type` is
   the prototype of its promoted parameter types (the exceptions of
   6.5.2.2p6 apply to a call without a prototype, `ExtTypeOK`).
-* `allowed : Std → List Event → List AbiVal → List Event → SharedView → Event → Prop`,
+* `allowed : Std → List Event → List AbiVal → List Event → SharedView → SharedView → Event → Prop`,
   the environment's obligation, at the edition of the unit that made the
   pending call: which response (`extRet`, `callIn`, `exit`,
-  `abort`, `envStep`) it may give, given the shared view of memory
+  `abort`, `envStep`) it may give, given the shared view at the last
+  handoff in the call's context (`V₀`: at the call, or at the last
+  return of a callback during it; *The view at the last handoff*,
+  below) and the shared view of memory (`V`)
   just before the response (for a `callIn`, after the operations it
   carries: *The shared view*, below), the trace of the whole
   execution so far (`log`: the earlier calls and their responses, so
@@ -8893,8 +8896,9 @@ included. `Lc` and `Cfg` check their top-level responses the same way
 milestone 14 plan, #236, *Memory-aware contracts*). The contracts of external calls
 (`pre`, `allowed`) and of the top-level caller (`topLevel`) see memory
 only through a projection onto the live blocks the units share with the
-environment. `Mem.envView`, which erases only `extDefs` and still shows
-every private block, is not this projection. `AsmContract.pre` keeps
+environment. `Mem.envView`, which erases only the ghost fields
+(`extDefs`, `handoffViews`, `retMasks`) and still shows every private
+block, is not this projection. `AsmContract.pre` keeps
 `Mem.envView`, and `AsmContract.allowed` sees no memory, as before
 (*Inline assembly*). The view:
 
@@ -9069,8 +9073,9 @@ the context it judges (`Mem.lastView`). `Contract.allowed` receives both
 memory at a response to the memory when control last passed: a call
 that must lower a count by exactly one (as numbers: a count of 0 cannot
 be lowered), or a top-level caller that calls in only if the shared
-bytes are those the units' last return left, the same bytes with the
-same values (before the first return, the startup memory's).
+bytes are those the units' last return left: the same defined byte
+observations at the same addresses (before the first return, the
+startup memory's).
 The views are kept in the ghost field `Mem.handoffViews`, innermost
 first, one per waiting context: the top level and each pending external
 call or `asm` block. A call out (`CallStep.external`) and the start of
@@ -9092,7 +9097,8 @@ reachable from startup) `Mem.lastView` is `SharedView.empty`. The other
 contract clauses receive no second view: `Contract.pre` receives the
 current shared view (at a precondition the handoff is now),
 `AsmContract.pre` the environment's memory (`Mem.envView`, which erases
-the views at the handoffs as it erases `extDefs`), and
+the views at the handoffs and the per-return masks as it erases
+`extDefs`), and
 `AsmContract.allowed` and `trap` no memory. `asm` blocks still push and
 pop a view, so that a callback during a block keeps the views aligned.
 Function specifications see the view at the call in's last handoff as
@@ -11627,7 +11633,8 @@ are about the open semantics `openLTS` in an environment `E`.
   external precondition (`Contract.pre`) receives the arguments as unit
   values with their provenance (`Mem.argView`) and the view after the
   call shares their blocks, while a specification receives the ABI
-  arguments of the `callIn`. Neither memory view has a private block
+  arguments of the `callIn`. No memory view (`mem`, `last`, nor the view
+  after the return) has a private block
   (its descriptor or its bytes), but the views and the trace can still
   carry facts about private storage, which a specification may use: a
   shared pointer fragment to a private pointee with a revealed address
