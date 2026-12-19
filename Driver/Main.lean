@@ -1135,8 +1135,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             (protos := CUnit.protosOfTagged (us.map fun u => (u.prog, u.obj.tag)))
             (envRet := if o.shared then some CheckImage.sharedEnvRet else none)
             (start := if o.shared then none else some CheckImage.defaultStart) (display := out))
-          -- A shared object: each file with records is its units alone,
-          -- and the initialisers and finalisers are the CRT's
+          -- A shared object: each file with records is its units alone
+          -- but for read-only call frame information, and the
+          -- initialisers and finalisers are the CRT's
           -- (`CheckImage.sharedProvenanceProblems`).
           if o.shared then
             let rows ← match UnitRecord.mapRows mapText with

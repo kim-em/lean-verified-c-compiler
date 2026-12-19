@@ -1010,8 +1010,9 @@ names another, and that PR may refine, merge or replace them.
   target lies in an input section of one of those inputs, by the link
   map. And no other input contributes to the output `.init`, `.fini` or
   the arrays (no foreign object but the CRT's, a file with records
-  placing exactly its units' pieces in allocated output sections, no
-  user linker script). It does not
+  placing exactly its units' pieces in allocated output sections but
+  for read-only call frame information, which only the output
+  `.eh_frame` and `.eh_frame_hdr` hold, no user linker script). It does not
   reconcile the map's ranges with the image's sections independently:
   that the map is right is trusted (docs/TRUST.md, *Shared objects*).
   It trusts,
@@ -1504,8 +1505,11 @@ exception or keeps the old interception rule alive.
   and its symbols and their storage the recorded units'. PR 6b refuses
   an object that fails the first, by the link map (each
   nonempty input section the file gives to an allocated output section
-  is exactly its units' pieces, one after another; sections the image
-  does not load, such as debug information, are not checked), which also catches
+  is exactly its units' pieces, one after another, but for call frame
+  information the loader maps read-only, which the image check reads
+  as opaque foreign bytes (docs/DRIVER.md, *Shared objects*); sections
+  the image does not load, such as debug information, are not
+  checked), which also catches
   a common symbol's storage; it does not inventory the file's symbols,
   relying on the image's export check for the ones `dlsym` can find,
   and trusts the rest, a local symbol, say (docs/TRUST.md, *Shared
@@ -2068,7 +2072,8 @@ Each PR is reported before it starts.
    `-nostartfiles`, `-nostdlib`, a user-supplied linker script and
    the variables refused, each of the four once; what each file with
    records places in allocated output sections is exactly its units'
-   pieces; the output `.init` and `.fini` are
+   pieces, but for read-only call frame information (docs/DRIVER.md,
+   *Shared objects*); the output `.init` and `.fini` are
    `crti.o`'s then `crtn.o`'s, with `DT_INIT` and `DT_FINI` at their
    start, and the table entries' targets are in the CRT's code
    (`CheckImage.sharedProvenanceProblems`). The link takes only the

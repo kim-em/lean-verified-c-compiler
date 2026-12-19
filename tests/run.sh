@@ -728,7 +728,8 @@ shref "-Xlinker --relocatable" "a partial link (-r)" -shared -Xlinker --relocata
 shref "a foreign link alone" "no lean-cc unit record" -shared "$shd/foreign.o"
 shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shared "$shd/d1g.c"
 # D1's provenance: what a file with records places in the image's
-# allocated sections is its units' pieces alone, and the
+# allocated sections is its units' pieces alone, but for call frame
+# information the loader maps read-only (opaque foreign bytes), and the
 # initialisers and finalisers are the CRT's. Mixed partial links, one
 # with gcc's code and a constructor and one with a common symbol alone,
 # are refused; a partial link of lean-cc's units alone is accepted.
@@ -788,22 +789,41 @@ shtile() { # NAME ROW ARGS...: refused, by the tiling rule, for ROW
     pass "shared: refused: $name"
   else fail "shared: $name: $(head -3 "$shd/err")"; fi
 }
+efseg() { # SO: the flags (R, W, E, run together) of the PT_LOAD that maps .eh_frame
+  readelf -lW "$1" | python3 -I -c '
+import re, sys
+t = sys.stdin.read()
+head, _, mapping = t.partition("Section to Segment mapping:")
+phdrs = [l.split() for l in head.split("Program Headers:")[1].splitlines()[2:] if l.strip() and not l.strip().startswith("[")]
+for n, secs in re.findall(r"^\s*(\d+)\s+(.*)$", mapping, re.M):
+    ph = phdrs[int(n)]
+    if ph[0] == "LOAD" and ".eh_frame" in secs.split():
+        print("".join(ph[6:-1]))
+'
+}
 # An executable .eh_frame (code) in a partial link: gcc's link maps it
 # executable (the host control), and lean-cc refuses it.
 printf '\t.section\t.eh_frame,"ax",@progbits\n\tret\n' > "$shd/efx.s"
 as "$shd/efx.s" -o "$shd/efx.o" && ld -r "$shd/d1g.o" "$shd/efx.o" -o "$shd/mixefx.o" 2>/dev/null || fail "shared: ld -r of an executable .eh_frame (test setup)"
-if gcc -shared "$shd/mixefx.o" -o "$shd/hefx.so" 2>/dev/null && readelf -SW "$shd/hefx.so" | grep -E ' \.eh_frame +PROGBITS' | has -E ' AX '; then
+if gcc -shared "$shd/mixefx.o" -o "$shd/hefx.so" 2>/dev/null && efseg "$shd/hefx.so" | has -x 'RE'; then
   pass "shared: host control: an executable .eh_frame stays executable"
-else fail "shared: host control: an executable .eh_frame is not AX in gcc's link"; fi
+else fail "shared: host control: an executable .eh_frame is not in an R E load of gcc's link"; fi
 shtile "an executable .eh_frame in a partial link" "the input section .eh_frame of '$shd/mixefx.o'" -shared "$shd/mixefx.o"
 # -z noseparate-code maps a read-only .eh_frame with the code (R E):
 # the units' call frame information is not exempt there.
 shtile "-z noseparate-code" "the input section .eh_frame of '$shd/d1g.o'" -shared -Wl,-z,noseparate-code "$shd/d1g.o"
 # A read-only note named .eh_frame_hdr, which the image reader drops,
 # kept by --no-eh-frame-hdr in the output .eh_frame_hdr: not exempt.
-printf '\t.section\t.eh_frame_hdr,"a",@note\n\t.long 1, 2, 3\n' > "$shd/ehn.s"
+printf '\t.section\t.eh_frame_hdr,"a",@note\n\t.long 4, 4, 1\n\t.asciz "abc"\n\t.long 7\n' > "$shd/ehn.s"
 as "$shd/ehn.s" -o "$shd/ehn.o" && ld -r "$shd/d1g.o" "$shd/ehn.o" -o "$shd/mixehn.o" || fail "shared: ld -r of a note named .eh_frame_hdr (test setup)"
 shtile "a note named .eh_frame_hdr" "the input section .eh_frame_hdr of '$shd/mixehn.o'" -shared -Wl,--no-eh-frame-hdr "$shd/mixehn.o"
+# A writable .eh_frame, which gcc's link maps in the RW load: not exempt.
+printf '\t.section\t.eh_frame,"aw",@progbits\n\t.long 5\n' > "$shd/efw.s"
+as "$shd/efw.s" -o "$shd/efw.o" && ld -r "$shd/d1g.o" "$shd/efw.o" -o "$shd/mixefw.o" 2>/dev/null || fail "shared: ld -r of a writable .eh_frame (test setup)"
+if gcc -shared "$shd/mixefw.o" -o "$shd/hefw.so" 2>/dev/null && efseg "$shd/hefw.so" | has -x 'RW'; then
+  pass "shared: host control: a writable .eh_frame is mapped writable"
+else fail "shared: host control: a writable .eh_frame is not in gcc's RW load"; fi
+shtile "a writable .eh_frame in a partial link" "the input section .eh_frame of '$shd/mixefw.o'" -shared "$shd/mixefw.o"
 shref "-fuse-ld=gold" "'-fuse-ld=gold' is not supported: a checked shared object is linked by GNU ld (bfd)" -fPIC -shared -fuse-ld=gold "$shd/d1g.c"
 if shared_ok "a partial link of lean-cc units" "$shd/libpure.so" -shared "$shd/pure.o"; then
   r=; if r=$(d1run "$shd/libpure.so") && [ "$r" = "11 2" ]; then
