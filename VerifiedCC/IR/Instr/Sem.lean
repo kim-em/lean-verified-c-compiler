@@ -155,13 +155,15 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       InstrStep X ρ (.ptrTruth x p) m (ρ.set ⟨_, x⟩ (.int (if b then 1 else 0))) m
   /-- `*d := *s` for `n` bytes (C17 7.24.2.1; `Red.memcpy`, the same
   conditions on the same memory): both pointers reach `n` bytes of a live
-  object, the destination's writable, the two ranges disjoint; the bytes
-  are copied as abstract bytes. -/
+  object, the destination's writable, the two ranges disjoint or the
+  same (a structure assignment `s = s`, `Red.assignAgg`, which is defined
+  for an exact overlap, C17 6.5.16.1p3); the bytes are copied as abstract
+  bytes. -/
   | copy {d s m pd ps bd od bs os blkd blks} {n : Nat} : 0 < n → d.eval X ρ = some (.ptr pd) →
       s.eval X ρ = some (.ptr ps) →
       Mem.Resolve m (m.norm pd) n 1 bd od → Mem.Resolve m (m.norm ps) n 1 bs os →
       m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
-      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od) →
+      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) →
       InstrStep X ρ (.copy d s n) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
   /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
