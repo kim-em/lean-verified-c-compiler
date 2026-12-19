@@ -39,7 +39,7 @@ units and the declared foreign components:
    past the end of a section, such as `_end`, label no byte and are left
    out) and, for the foreign functions
    the declarations name (`ForeignFn`: the name and the function's
-   contract: its named parameters' numbers of INTEGER and SSE arguments,
+   contract: its fixed parameters' (those the prototype specifies) numbers of INTEGER and SSE arguments,
    all of them for a non-variadic prototype, and its result's class),
    their arities (the INTEGER count). The
    environment's return label (`envRet`) is a symbol of the image in
@@ -167,9 +167,13 @@ registers take the next register of their own class (psABI §3.2.3), so
 the counts fix the occupied registers of each bank whatever the order of
 the classes; which parameter position uses which register, and the
 widths, are the prototype's and the ABI relation's (`Abi.AbiMatch`). For
-a variadic function the counts are its fixed parameters', metadata the
-arity checks compare until PR C3 removes them: a call's actual
-arguments are the ABI relation's. -/
+a variadic function the counts are its fixed parameters' (those the
+prototype specifies), so they account for the fixed arguments' registers
+only: a call's whole layout, its trailing arguments' registers included,
+is the ABI relation's. The link model's arity gates on the INTEGER count
+(`LinkError.arity`, `noArity`) go in PR C3; the prototype comparison
+(`arityProblems`, SSE count and result class included) is a check of
+this file's, which C3 does not remove by itself. -/
 structure ForeignFn where
   name : Label
   arity : Nat
@@ -2457,7 +2461,7 @@ def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunTy
 /-- The foreign functions linked C units declare with a prototype, with
 external linkage, no unit defining them and some unit using them (as
 `Open.extNamesOf`), with their prototypes' contracts (`protoOf`; of a
-variadic one, `printf`, its named parameters': a call passes them and
+variadic one, `printf`, its fixed parameters' (those the prototype specifies): a call passes them and
 its trailing arguments, `Slice.callType`; the open semantics' event is
 the machine state at the call, which `Abi.AbiMatch` relates to the
 source event's argument list, so this contract gives the named

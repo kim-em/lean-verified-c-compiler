@@ -589,7 +589,7 @@ prototyped declarations of external functions no unit defines and some
 unit uses (`ImageCheck.protosOf`), each with its prototype's contract
 (`ImageCheck.protoOf`: its numbers of INTEGER-class parameters, pointers
 included, and of SSE-class ones, `float` and `double`, and its result's
-class; of a variadic one, its named parameters'). The compiler refuses
+class; of a variadic one, its fixed parameters' (those the prototype specifies)). The compiler refuses
 floating signatures until PR S2b2 (#692), so for the units the driver
 compiles today every contract derived here is INTEGER-only (an AST given
 directly may give others). C3: kept until PR C3 removes the

@@ -3164,11 +3164,16 @@ if [ -x "$o/dyn" ]; then
   for c in 1+1 1:sse; do
     for mode in src rec; do
       if [ $mode = src ]; then set -- --c-unit="$f"; else set --; fi
+      # From the source the explicit contract replaces the derived one, so
+      # the prototype comparison reports it; from the records both are
+      # declared, and the conflict may be reported too.
+      if [ $mode = src ]; then alt1=; alt2=; else
+        alt1="foreign function printf is declared with conflicting contracts printf:$c and printf:1"
+        alt2="foreign function printf is declared with conflicting contracts printf:1 and printf:$c"; fi
       "$cc" --check-image="$o/dyn" "$@" --foreign="printf:$c" 2>"$o/replay-f.err" \
         && fail "accept-libc printf: --foreign=printf:$c ($mode) must be refused" \
         || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign), but our units' prototype gives printf:1" \
-               -e "foreign function printf is declared with conflicting contracts printf:$c and printf:1" \
-               -e "foreign function printf is declared with conflicting contracts printf:1 and printf:$c" "$o/replay-f.err" \
+               ${alt1:+-e "$alt1"} ${alt2:+-e "$alt2"} "$o/replay-f.err" \
              && pass "accept-libc printf: the replay ($mode) refuses printf:$c" \
              || fail "accept-libc printf: --foreign=printf:$c ($mode): $(head -3 "$o/replay-f.err")"; }
     done

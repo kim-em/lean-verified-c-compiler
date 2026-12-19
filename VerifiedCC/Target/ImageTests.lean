@@ -2003,7 +2003,7 @@ def scaleLinked : C.Linked :=
   { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [scaleUnit] }
 
 /-- A variadic foreign `double mix(long, double, ...)`, used by `main`:
-its contract counts its named parameters only, whatever a call passes
+its contract counts its fixed parameters only (those the prototype specifies), whatever a call passes
 after them (`mix:1+1:sse`). -/
 def mixTy : LeanCFrontend.Ast.FunType :=
   .mk (.ofType (.float .double)) [.ofType (.int .long), .ofType (.float .double)] true true

@@ -568,7 +568,7 @@ alignment specifiers across units). The premises:
   without metadata is unconstrained here. For a checked image
   `ImageCheck.modelWith` sets that metadata to the declared contract's
   INTEGER count, `ImageCheck.ForeignFn`, of a variadic prototype its
-  named parameters') and
+  fixed parameters', those the prototype specifies) and
   `noArity` (one that wins resolution of a name the units refer to gives
   its arity). The open boundary (`Open.Boundary`) no longer reads
   arities since PR C2c (decision 50: calls are matched through
@@ -2184,7 +2184,7 @@ half of `Link.LinkLoaded.pieces` (no piece at address 0,
 their interface), that every declared foreign function with a
 prototype of its name in `protos` is declared
 (`--foreign=NAME:N[+M][:sse|:int]`) with that prototype's contract: the
-numbers of INTEGER and SSE arguments of its named parameters (all of
+numbers of INTEGER and SSE arguments of its fixed parameters, those the prototype specifies (all of
 them, unless it is variadic, `printf`), and its result's class
 (`ImageCheck.ForeignFn`, `protoOf`, `arityProblems`; PR 21's third
 review; it stays until PR C3 removes the arity-dependent checks). The

@@ -546,8 +546,8 @@ INTEGER arguments and an INTEGER or `void` result (the form of a
 contract without floating point, unchanged since it had only this one);
 `NAME:N+M`, with `M` SSE arguments (`float`, `double`) besides; and
 either followed by `:sse`, for a result in `%xmm0` (a `float` or
-`double`), or `:int`, the default. The counts are of the named
-parameters, so `printf` is `printf:1`. -/
+`double`), or `:int`, the default. The counts are of the fixed
+parameters the prototype specifies, so `printf` is `printf:1`. -/
 def parseForeign (s : String) : Except String ForeignFn := do
   let (n, a, r) ← match s.splitOn ":" with
     | [n, a] => pure (n, a, false)
