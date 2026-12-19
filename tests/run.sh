@@ -755,12 +755,17 @@ for t in init:2 assign:3 static:2 cross:2; do
     pass "shared: -fPIC -c refuses the address of an external function: fa-$n.c"
   else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
-# The standalone assembly path applies the same refusal (CUnit.compileC).
-rm -f "$shd/fa.s"
-if ! "$cc" --emit-c-unit="$shd/fa-init.c" -fPIC -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
-   && has -F -- "$shd/fa-init.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
-  pass "shared: --emit-c-unit -fPIC refuses the address of an external function"
-else fail "shared: --emit-c-unit -fPIC of fa-init.c: $(head -3 "$shd/err")"; fi
+# The standalone assembly path (CUnit.compileC) and -fsyntax-only apply
+# the same refusal, to each form.
+for t in init:2 assign:3 static:2 cross:2; do
+  n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.s"
+  if ! "$cc" --emit-c-unit="$shd/fa-$n.c" -fPIC -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
+     && ! "$cc" -fsyntax-only -fPIC "$shd/fa-$n.c" 2>"$shd/err" \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+    pass "shared: --emit-c-unit -fPIC and -fsyntax-only -fPIC refuse the address of an external function: fa-$n.c"
+  else fail "shared: --emit-c-unit or -fsyntax-only -fPIC of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
 for n in init assign static cross; do
   shref "the address of an external function in a -shared compile: fa-$n.c" "[driver.fn-addr-pic]" -fpic -shared "$shd/fa-$n.c"
 done
@@ -782,6 +787,12 @@ for t in explicit:-fPIE:-pie default:: ; do
     pass "shared: a $n PIE build takes the address of an external function, checked, linked and run"
   else fail "shared: $n PIE build of fa-init.c: $(head -3 "$shd/err")"; fi
 done
+# The reconstruction of --check-image --c-unit (CUnit.compileCSrc) applies
+# the PIC refusal too: the same source, given as a -fPIC unit.
+if [ -x "$shd/fa-pie" ] && ! scc --check-image="$shd/fa-pie" --c-unit="$shd/fa-init.c" -fPIC 2>"$shd/err" \
+   && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+  pass "shared: --check-image --c-unit -fPIC refuses the address of an external function"
+else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/err")"; fi
 # The address of a shared library's function (CODE-MODELS section 2): in
 # a function body, ld refuses its PC-relative reference in a PIE, and a
 # -no-pie link takes it through a canonical PLT entry, checked; as an
@@ -791,12 +802,14 @@ done
 printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
+printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { int (*q)(int) = putchar; return p == q && p(88) == 88 ? 0 : 1; }\n' > "$shd/fa-dso-canon.c"
 rm -f "$shd/fa-dso"
 if ! scc -fPIE -pie "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
    && has -F -- "relocation R_X86_64_PC32 against symbol \`putchar" < "$shd/err" && has -F -- "can not be used when making a PIE object" < "$shd/err"; then
   pass "shared: ld refuses a PIE taking a shared library's function's address in a body"
 else fail "shared: -pie fa-dso.c: $(head -3 "$shd/err")"; fi
-if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" && [ "$("$shd/fa-dso")" = X ]; then
+if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" \
+   && dso_out=$("$shd/fa-dso") && [ "$dso_out" = X ]; then
   pass "shared: a -no-pie build takes a shared library's function's address in a body, checked, linked and run"
 else fail "shared: -no-pie fa-dso.c: $(head -3 "$shd/err")"; fi
 for t in "data:declared foreign function putchar is not a function defined outside our units" \
@@ -810,6 +823,14 @@ for t in "data:declared foreign function putchar is not a function defined outsi
     else fail "shared: $m fa-dso-$n.c: $(head -3 "$shd/err")"; fi
   done
 done
+# With a body's PC-relative reference too, a -no-pie link gives the
+# function a canonical PLT entry and resolves our word to it at link
+# time: checked, and the two addresses compare equal (C17 6.5.9p6).
+rm -f "$shd/fa-dso"
+if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-dso-canon.c" -o "$shd/fa-dso" 2>"$shd/err" \
+   && dso_out=$("$shd/fa-dso") && [ "$dso_out" = X ]; then
+  pass "shared: a -no-pie build with a canonical PLT entry takes a shared library's function's address in data and a body, checked, equal"
+else fail "shared: -no-pie fa-dso-canon.c: $(head -3 "$shd/err")"; fi
 # D1's provenance: what a file with records places in the image's
 # allocated sections is its units' pieces alone, but for call frame
 # information the loader maps read-only (opaque foreign bytes), and the

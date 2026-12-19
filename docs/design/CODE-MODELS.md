@@ -150,7 +150,12 @@ in a PIE and with `-no-pie` alike: when no unit also calls the function
 directly, the image has no definition of it usable by the model, and
 the model's link fails (`LinkError.undefinedRef`); when one does, the
 check refuses the dynamic relocation the loader applies to our word
-(tests/run.sh, `fa-dso-data.c` and `fa-dso-mixed.c`).
+(tests/run.sh, `fa-dso-data.c` and `fa-dso-mixed.c`). In a `-no-pie`
+link where a body also takes the address PC-relatively, `ld` makes a
+canonical PLT entry and resolves the word to it at link time, with no
+dynamic relocation: the check accepts it, and the two addresses compare
+equal (`fa-dso-canon.c`). So it is the link's outcome that decides, not
+the unit's form.
 
 An address word naming a shared library's **object**
 (`extern int optind; int *p = &optind;`, valid under C17 6.6p7 and p9)
@@ -1703,7 +1708,9 @@ exception or keeps the old interception rule alive.
   premise. The slice has no function-pointer parameters until fn-ptr F3b, so
   the case does not arise through one (through a function pointer the
   consumer stores in an object the library shares, it can: that call has
-  no block and is `c17-151` in docs/C-SEMANTICS.md, not yet kept out). The slice that admits them, or the GOT slice,
+  no block at the supplied address and is `c17-151` in docs/C-SEMANTICS.md,
+  not yet kept out, even when the library refers to `f` and so has a
+  block for it, at another address). The slice that admits them, or the GOT slice,
   must account for incoming canonical addresses, not only addresses
   formed in the library.
 

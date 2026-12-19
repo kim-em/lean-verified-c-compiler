@@ -276,7 +276,7 @@ refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
 locally (`-Bsymbolic-functions`), so a non-PIE consumer's canonical PLT
 address of the same function could compare unequal to it (C17 6.5.9p6).
 A direct call `inc(0)` and a `static` function's address are accepted,
-and so is every PIE (the default) or non-PIC compile. `--emit-c-unit`
+and so is every PIE compile (`-fPIE`, or the host compiler's default where that is PIE) and every non-PIC one. `--emit-c-unit`
 and the reconstruction of `--check-image --c-unit` apply the same
 refusal. It is a driver
 refusal, not one of the compiler Theorem 1 covers, which accepts the
@@ -291,11 +291,16 @@ In a function body, the PC-relative reference cannot be linked into a
 PIE: `ld` refuses it ("relocation R_X86_64_PC32 against symbol ... can
 not be used when making a PIE object"), and lean-cc passes that error
 on; a `-no-pie` link takes it through a canonical PLT entry, checked. As
-an address word in our data (`static int (*p)(int) = putchar;`), the
-image check refuses the link, PIE or not: the model's link has no
-definition of the function when no unit also calls it directly
-(`LinkError.undefinedRef`), and the loader writes our word when one
-does. The fix is the GOT slice (`pic`), which reaches such functions
+an address word in our data (`static int (*p)(int) = putchar;`), what
+happens depends on what the link makes of the function. When the link
+gives it no address in the image, the model's link has no definition
+of it (`LinkError.undefinedRef`): the word alone, PIE or not. When the
+loader writes the word (a dynamic relocation, as when a direct call gave
+the function a PLT entry), the check refuses that. When a `-no-pie`
+link gives it a canonical PLT entry and resolves the word to it at link
+time (a body also taking its address PC-relatively), the check accepts
+the link, and both addresses are the canonical entry, so they compare
+equal (C17 6.5.9p6). The fix is the GOT slice (`pic`), which reaches such functions
 through the GOT (tests/run.sh, the `fa-dso` tests).
 
 **Refused: a unit with two different explicit visibilities** (#245,
@@ -590,8 +595,13 @@ pointer (`Slice.checkVaArgs`, by `checkSigTy`, `slice.type`), and
 or `const void *` as an operand (`Slice.checkMemcpyPtr`, `slice.conv`).
 `Typed` refuses both (a call type's parameters are `sigTyOk`; the
 operand's conversion needs an object pointer), so the intake refuses
-them first, with messages naming F3b. Lifted by fn-ptr F3b, which
-admits function-pointer parameters and conversions from them.
+them first, with messages naming F3b. The variadic argument is lifted
+by fn-ptr F3b, which admits function-pointer parameters (and so the
+argument's type). The memcpy operand stays refused after it: F3b's C17
+conversions are between function pointer types, and C17 converts no
+non-null function pointer to `void *` (6.3.2.3p1, p8), a GNU/POSIX
+extension; a copy of a function pointer object's bytes passes `&fp`, an
+object pointer, which F3a admits.
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`

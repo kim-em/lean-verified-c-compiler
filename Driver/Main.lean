@@ -706,7 +706,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     let mut failed := 0
     for i in cs do
       match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroPrefixMaps o.codegen.prefixMaps)) with
-      | .ok _ => pure ()
+      | .ok p =>
+        -- The PIC refusal, as at the compile (`Driver.FnAddr`).
+        if let some e := FnAddr.picRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) p then
+          IO.eprintln e; failed := failed + 1
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
     return

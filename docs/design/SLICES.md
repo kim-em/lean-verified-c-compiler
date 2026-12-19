@@ -1263,7 +1263,9 @@ arguments, and `Bounds` caps every call's type at six parameters
   stored at `C.Chunk.fnPtr` (the lowering's `LoadKind.fnPtr`);
 * a call through a function pointer (6.5.2.2p1): `fp(x)`, `ops[i](a,
   b)`, `(*fp)(x)`, lowered to `Callee.indirect`; its type is the
-  pointee's (`Typed.calleeCompat`, `Typed.fnPtrTo`);
+  pointee's (`Typed.calleeCompat`, `Typed.fnPtrTo`: equal as slice types,
+  which project away some pointed-to qualifiers; the frontend's `CallOK`,
+  through `WellTyped`, gives the exact type);
 * `==` and `!=` between function pointers (6.5.9p6), a null pointer
   constant converted to a function pointer (6.3.2.3p3), a function
   pointer as a condition (`toBool`) and as an operand of `?:`.
@@ -1274,7 +1276,10 @@ result (`Slice.checkSigTy`, `CType.fnPtrHeld`; qsort's comparator), a
 variadic argument holding one (`Slice.checkVaArgs`), a structure or
 union member holding one (`Slice.memberOk`), every pointer conversion
 from or to a function pointer (`Slice.ptrToPtrConv`; a
-`__builtin_memcpy` operand converted from one, `Slice.checkMemcpyPtr`),
+`__builtin_memcpy` operand converted from one, `Slice.checkMemcpyPtr`,
+which F3b's C17 conversions, between function pointer types, do not
+lift: C17 converts no non-null function pointer to `void *`, and a copy
+of a function pointer object's bytes takes `&fp`, an object pointer),
 and `&f` (a designator decays without it). Also refused until F3b: the
 null pointer constant `(void *)0` compared with a function pointer, in
 either order, or cast to one (`p == (void *)0`, `(void *)0 == p`, so
@@ -1288,7 +1293,10 @@ admitted. Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
 conversions between function pointers and integers (`slice.conv`). A
-pointer to a variadic function waits for `varargs-calls` (`slice.type`).
+pointer to a variadic function type is refused (`slice.type`, its
+message naming the variadic type, under fn-ptr: a call through it is a
+later fn-ptr stage), and one to an unprototyped function type too (its
+message naming that, under `functions`).
 Through lean-cc, a PIC compile refuses the address of a function with
 external linkage (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
 docs/COMPLETENESS.md, CODE-MODELS.md §10).

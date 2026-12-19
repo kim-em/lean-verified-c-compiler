@@ -13017,12 +13017,16 @@ profile refusal):
   is every callback interface. The fix is milestone 14's callback
   registration (#236): a call through such a pointer becomes an external
   call under the contract library's declared callback contract (AbiMatch's
-  callback case). A pointer to a function the linked model represents by an
-  exposed block finds that block (`Mem.IntToFunPtr`, `OfAbi.funPtr`) and
-  is not this entry: a function of the environment has a block only when
-  a unit's definitions refer to it (`Program.usedSyms`; a declaration
-  alone gives none), and a function of the units is exposed once its
-  address reaches the environment. `SemTestsFnPtr.anon_call_wrong` pins
+  callback case). A pointer whose address is that of an exposed function block
+  of the linked model finds that block (`Mem.IntToFunPtr`, `OfAbi.funPtr`:
+  an exact address) and is not this entry: a function of the environment
+  has a block only when a unit's definitions refer to it
+  (`Program.usedSyms`; a declaration alone gives none), and a function of
+  the units is exposed once its address reaches the environment. What
+  decides is the block at the supplied address: a non-PIE consumer's
+  canonical PLT address of a library function `f` is not the address of
+  `f`'s block, even when the library refers to `f` (CODE-MODELS.md
+  section 10), and a call through it is this entry. `SemTestsFnPtr.anon_call_wrong` pins
   the `wrong` step (`Step.callUB`), and `anon_call_ub` that no call step
   applies.
 

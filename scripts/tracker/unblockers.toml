@@ -437,6 +437,27 @@ match = "a second blocker, fn-ptr F3b's"
 unblocker = "fn-ptr"
 also = true
 
+# A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
+# signature): an unprototyped one is functions'; a variadic one, and one
+# whose signature holds a type outside the slice, fn-ptr's (that type's
+# own unblocker, a float say, is added by its quoted-type rule).
+[[rule]]
+code = "slice.type"
+match = "points to a function type without a prototype"
+unblocker = "functions"
+
+[[rule]]
+code = "slice.type"
+match = "points to a variadic function type|the function's signature holds a type outside the slice"
+unblocker = "fn-ptr"
+
+# Arithmetic on a pointer to a function: GCC's extension (C17 6.5.6p2
+# needs a complete object type).
+[[rule]]
+code = "slice.expr"
+match = "arithmetic on a pointer to a function \\(a GNU extension\\)"
+unblocker = "gnu-ext"
+
 # The conversions between integers and pointers to functions name fn-ptr
 # F5 ("... outside the slice until fn-ptr F5"), ahead of the generic
 # pointer-conversion rule.
