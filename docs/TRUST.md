@@ -1026,8 +1026,9 @@ are written to be read.
     checks and their precedence are `Step.callIn`'s and
     `EnvViolation`'s);
   - the specification sees memory as the shared view
-    (`Mem.sharedView`, #237, #239): the live blocks shared with the
-    environment and their bytes, by address, with no private block,
+    (`Mem.sharedView`, #237, #239): the live shared blocks with a
+    revealed address, their defined integer bytes and their `va_list`
+    records, by address, with no private block,
     of the waiting memory before the entry's operations (`CallEntry.mem`)
     and of the waiting memory the matching `retOut` reaches (`post`).
     It is the view the response checks (`Contract.allowed`,
@@ -1036,14 +1037,21 @@ are written to be read.
     its arguments' blocks, with the arguments presented with their
     provenance (`Mem.argView`), where a specification has the ABI
     arguments of the `callIn`. Facts about private storage are the
-    invariant `Inv`'s, over the raw memory. A past `retOut`'s snapshot
-    in the trace can still show bytes that were private (#699);
+    invariant `Inv`'s, over the raw memory. That privacy is of the
+    direct memory views only: the trace still shows private storage,
+    since each `retOut`'s snapshot (the matching return's included)
+    relates to the target's whole data memory (#699) and an access to a
+    private `volatile` object is an event. A specification is a
+    predicate over the source projection: carrying it to an image needs
+    a proved correspondence for what it observes (a byte the source
+    masks may hold any value in the image;
+    docs/design/IMAGE-CHECK.md, section 4);
   - the configurations are any waiting ones whose top frame is no
     internal one (`CallerStack`), whose memory is well formed (`MInv`:
     blocks below `next`, live blocks not dead, a consistent placement;
     a uniform premise under which a return's snapshot always exists, `Mem.SnapOK`, checked of
-    the memory after the return frees its scopes and shares its
-    result's closure: with two live shared objects at one address
+    the memory after the return frees its scopes and shares the
+    closure of what the environment and the result reach: with two live shared objects at one address
     holding different defined integer bytes there (`intByte`) none
     exists and `Step.retOut` cannot fire, though another return rule,
     such as `Step.retNoreturnUB`, still can; every `MInv` memory has one,
@@ -1078,8 +1086,9 @@ are written to be read.
     admissible, so it costs a user nothing (proved:
     `Proof.CallSpec.keepsInv_envClosed`, `good_star`,
     `startupEstablishes_envClosed`); `CImplementsFrom` is for
-    invariants of the user's (the contents of a `static` the function
-    reads, which the precondition may instead describe);
+    invariants of the user's (the contents of a private `static` the
+    function reads, which the precondition cannot describe, since it
+    sees only the shared view);
   - the call's response is permitted by the environment's contract at
     some outcome of its operations (`ContractOK` on the shared view of
     that outcome, the same check the `callIn` steps make on the outcome

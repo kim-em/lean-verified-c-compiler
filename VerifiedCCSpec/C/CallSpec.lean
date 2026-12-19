@@ -65,15 +65,22 @@ operations of the `callIn`, and the memory of the waiting state before
 them. After a return, the result and the memory of the state the
 `retOut` reaches. Memory is given as the contracts see it, the shared
 view (`Mem.sharedView`, #237, as `Contract.allowed` and
-`EnvSpec.topLevel` receive it): the live blocks shared with the
-environment and their bytes, by address, with no block identifiers, no
-private block and each byte with no integer value masked. So a
-specification relates arguments, result and shared memory (#239), as
-the image side can state them of the image's memory
-(docs/design/IMAGE-CHECK.md, section 3). Facts about private storage
-(a private `static` the function reads or keeps) are not the
-specification's: they are `CImplementsFrom`'s invariant `Inv`, over the
-raw memory.
+`EnvSpec.topLevel` receive it): the live blocks that are shared and
+have a revealed address (`Mem.shBlock?`), their defined integer bytes
+(each byte with no integer value masked) and the `va_list` records of
+those blocks (`SharedView.vaSlot`, `SharedView.vaLive`), by address,
+with no block identifiers. So a specification relates arguments, result
+and shared memory (#239). These are predicates over the source
+projection: carrying one to an image needs a proved correspondence for
+the observations it uses (a byte the source masks may hold any value in
+the image), which is the image side's (docs/design/IMAGE-CHECK.md,
+section 4). The direct memory views show no private block; the trace
+can still show private storage: each `retOut`'s snapshot, the matching
+return's included, relates to the target's whole data memory (#699),
+and an access to a private `volatile` object is an event. Facts about
+private storage (a private `static` the function reads or keeps) are
+not the specification's: they are `CImplementsFrom`'s invariant `Inv`,
+over the raw memory.
 
 **Admission.** `CImplementsFrom` assumes that the environment's response
 is permitted at some outcome of its operations (`ContractOK`, the check
@@ -93,8 +100,9 @@ over reachable ones: reachability enters through `StartupEstablishes`
 and what `KeepsInv` re-establishes. A proof therefore needs the facts
 about memory the function relies on, which may come from the
 precondition (which sees the shared view, `Mem.sharedView`, of the
-memory before the call's operations: the live shared blocks and their
-defined integer bytes; the entry's operations take the waiting memory `m` to an
+memory before the call's operations: the live shared revealed blocks,
+their defined integer bytes and their `va_list` records; the entry's
+operations take the waiting memory `m` to an
 outcome `m₁` (`EnvOps`; with no operations, `m₁ = m`), decoding the
 arguments takes `m₁` to `m₂` (`OfAbiList`, which may change it: a null
 object-pointer argument bumps the ambiguity counter; a null function
@@ -191,7 +199,9 @@ structure CallSpec where
   /-- After a return: the entry, the result, the memory after the
   matching `retOut` as the contracts see it (the shared view,
   `Mem.sharedView`, of the waiting state the return reaches, after it
-  has shared its result's closure), and the invocation's trace (the
+  has freed the callee's scopes and shared the live blocks the
+  environment and the result reach, `Step.retOut`), and the
+  invocation's trace (the
   events after the entry `callIn`, through that `retOut`). -/
   post : CallEntry → Option AbiVal → SharedView → List Event → Prop
   /-- A permitted process end during the call (`exit`, `abort`): the
@@ -404,7 +414,8 @@ holds as soon as one exists. `Inv` and `CallAdmits` remain obligations
 of every outcome. The configurations are any such, not only reachable ones
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
 (`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return
-frees its scopes and shares its result's closure: if two live shared
+frees its scopes and shares the closure of what the environment and
+the result reach: if two live shared
 objects at one address hold different defined integer bytes there
 (`intByte`), no snapshot exists and `Step.retOut` cannot fire, though
 another return rule still can (a `_Noreturn` function's return steps to
@@ -448,8 +459,9 @@ all, almost no function would be provable: in an arbitrary memory its
 return (`Step.retOut`) may have no `ExposeClosure`, and is then the
 units' own resource fallback (`Step.retOutShareUB`), which `safe` does
 not excuse. `CImplementsFrom`
-is for invariants of the user's (the contents of a `static` the
-function reads, which the precondition may instead describe). -/
+is for invariants of the user's (the contents of a private `static`
+the function reads, which the precondition cannot describe: it sees
+only the shared view). -/
 def CImplements (L : Linked) (E : EnvSpec) (sym : Sym) (spec : CallSpec) : Prop :=
   CImplementsFrom L E Mem.EnvClosed sym spec
 

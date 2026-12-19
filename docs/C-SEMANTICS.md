@@ -11244,20 +11244,25 @@ are about the open semantics `openLTS` in an environment `E`.
   matching `retOut` and the invocation's trace, and what a process end
   (`ends`) and a trap (`trap`) during the call must satisfy, given the
   invocation's trace up to them. Memory is the shared view
-  (`Mem.sharedView`, *The shared view*; #239): the live blocks shared
-  with the environment and their bytes, by address, as the response
+  (`Mem.sharedView`, *The shared view*; #239): the live shared blocks
+  with a revealed address, their defined integer bytes and their
+  `va_list` records, by address, as the response
   checks (`Contract.allowed`, `EnvSpec.topLevel`) see it, of the waiting
   memory before the entry's operations and of the waiting memory the
   matching `retOut` reaches. The two interfaces differ otherwise: an
   external precondition (`Contract.pre`) receives the arguments as unit
   values with their provenance (`Mem.argView`) and the view after the
   call shares their blocks, while a specification receives the ABI
-  arguments of the `callIn`. A specification sees no private block;
+  arguments of the `callIn`. Neither memory view shows a private block;
   facts about private storage (a private `static` the function reads)
-  are `CImplementsFrom`'s invariant, over the raw memory. One exception
-  remains until #699: a past `retOut`'s snapshot in the trace covers the
-  target's whole data memory, so a predicate that reads one can see
-  bytes that were private then.
+  are `CImplementsFrom`'s invariant, over the raw memory. The trace can
+  still show private storage: each `retOut`'s snapshot, the matching
+  return's included, covers the target's whole data memory until #699,
+  and an access to a private `volatile` object is an event. The
+  specification's predicates are over the source projection: carrying
+  one to an image needs a proved correspondence for what it observes
+  (a byte the source masks may hold any value in the image;
+  `docs/design/IMAGE-CHECK.md`, section 4).
 * **`CallInTotal`**, from a waiting configuration whose top frame is no
   internal one (with one, the callee could return into it with no
   `retOut`): no execution of the

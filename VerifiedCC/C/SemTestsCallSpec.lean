@@ -973,8 +973,9 @@ theorem h_cimpl_breaks_priv : ¬ CImplementsFrom LH EnvSpec.any (· = hMem2 priv
 /-- A shared byte at 128, holding 0. -/
 def flagBlk : Block := blk0 1 1 (.object true) .unit (some 128) true
 
-/-- An invariant of the user's: block 1's byte is 1. -/
-def FlagOne (m : Mem) : Prop := ∃ blk, m.blocks 1 = some blk ∧ blk.contents 0 = .int 1
+/-- An invariant of the user's: the shared byte at 128 is 1 (the byte
+`flagSpec.pre` asks to be 0 before the operations). -/
+def FlagOne (m : Mem) : Prop := m.sharedView.byte 128 1
 
 theorem flagMem_minv : MInv (hMem2 flagBlk) := hMem2_minv rfl rfl rfl rfl
 
@@ -997,7 +998,8 @@ theorem flag_write_inv {m₁} (h : (hMem2 flagBlk).EnvOps EnvSpec.any.imageArea 
     rcases hMem2_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · cases ha; simp [hBlk, blk0] at hlt
     · cases ha
-      exact ⟨Mem.setBytes flagBlk 0 [.int 1], by simp [Mem.update], by simp [Mem.setBytes]⟩
+      exact ⟨1, Mem.setBytes flagBlk 0 [.int 1], 128,
+        ⟨by simp [Mem.update], rfl, rfl, rfl, rfl, by decide, by decide⟩, by simp [Mem.setBytes, Mem.intByte]⟩
 
 theorem flagSet_closed : Mem.EnvClosed flagSet := fun b blk _ hb => by
   by_cases h1 : b = 1
@@ -1033,9 +1035,10 @@ def flagSpec : CallSpec where
   trap _ _ := False
 
 /-- **The invariant is assumed after the call's operations**
-(`CImplementsFrom`): every call `flagSpec` is about starts with block
-1's byte 0, so `FlagOne` fails before its operations; from
-`hMem2 flagBlk`, the operations write 1 to it, so `FlagOne` holds after
+(`CImplementsFrom`): every call `flagSpec` is about starts with the
+shared byte at 128 being 0, so `FlagOne` fails before its operations in
+a well-formed memory (`MInv`: no two live shared objects overlap there);
+from `hMem2 flagBlk`, the operations write 1 to it, so `FlagOne` holds after
 them, the call is admitted, and `h`, which returns 7, does not meet
 `flagSpec` there. -/
 theorem h_flag_not_eight : ¬ CImplementsFrom LH EnvSpec.any FlagOne hSym flagSpec := by
@@ -1991,15 +1994,17 @@ theorem fuc_not_admits : ¬ CallAdmits LP EnvSpec.any fucMem 64 [.mk 32 7] [.rea
 def AtSixtyEight (m : Mem) : Prop := ∀ blk, m.blocks 2 = some blk → blk.addr = some 68
 
 /-- **The invariant must hold in every outcome of the operations**
-(`CImplementsFrom`), not in one: from `oMemOf oBlk [] _`, the read of
-the buffer may reveal `o` at 68, where `AtSixtyEight` holds, or at 324,
-where it fails (`o_inv_not_every`), and `p`'s return after the reveal
-at 324 would break it (`KeepsInv.ret`). So `CImplementsFrom` for
-`AtSixtyEight` applies to this call only through the every-outcome
-premise, which this entry fails; with a one-outcome premise it would
-apply (were one outcome enough, this would elaborate with the outcome
-at 68 as witness). A specification cannot exclude the attempt instead:
-it sees only the shared view (`Mem.sharedView`), in which `o` is not. -/
+(`CImplementsFrom`), not in one. This is an application check, paired
+with the two outcomes of the same operations: from `oMemOf oBlk [] _`,
+the read of the buffer may reveal `o` at 68 (`o_read68`), where
+`AtSixtyEight` holds, or at 324 (`o_read324`), where it fails
+(`o_inv_not_every`). `CImplementsFrom` for `AtSixtyEight` applies to
+this attempt only through the every-outcome premise, which the attempt
+fails; were one outcome enough, this would not elaborate (the premise
+would be an existential, with the outcome at 68 as witness). A
+specification cannot separate the two outcomes instead: both belong to
+the same attempt and receive the same entry, whose view
+(`Mem.sharedView`, before the operations) does not show `o`. -/
 theorem o_inv_used {spec : CallSpec} {log : List Event}
     (hI : CImplementsFrom LP EnvSpec.any AtSixtyEight pSym spec) (hmi : MInv (oMemOf oBlk [] fun _ => none))
     (hs : SymAddr LP EnvSpec.any (oMemOf oBlk [] fun _ => none) [.read 128 68] pSym 64)
