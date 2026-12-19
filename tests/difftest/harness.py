@@ -298,8 +298,11 @@ BOOL_INIT_MSG = (
     "identifier, or an enumeration whose constants have its type, no identifier and no "
     "offsetof at all, the operands of sizeof and alignof included, as the frontend can bind "
     "such a unit's names out of source order and give a defined expression another value; a "
-    "structure or union's none of those keywords and no typedef name of _Bool, and each "
-    "integer member's as another integer object's) [driver.bool-init]")
+    "structure or union's none of those keywords and no identifier spelled as a name a typedef "
+    "declaration with one of them (or such a name) declares, a member designator or tag of "
+    "that spelling too, no compound literal as an element, and each array designator's index "
+    "(both ends of a GNU range) and each integer member's as another integer object's) "
+    "[driver.bool-init]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
