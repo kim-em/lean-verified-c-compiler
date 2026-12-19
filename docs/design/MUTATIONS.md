@@ -1930,6 +1930,13 @@ field says.
 | `names1-distinct` | Frontend/Names | check: no distinctness rejection | IntakeTests `names_distinct_rejected` | not measured |
 | `names1-init` | Frontend/Names | names: initialisers' address symbols not checked | IntakeTests `names_init_rejected` | not measured |
 | `names1-kept` | Frontend/Names | keptFunctions: every function checked | IntakeTests `names_unused_decl_accepted` | not measured |
+| `names2-str` | Frontend/Names | blockStatic: `str` taken | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-linkage` | Frontend/Names | blockStatic: any linkage | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-status` | Frontend/Names | blockStatic: any status | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-decl` | Frontend/Names | blockStatic: any declarations | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-number` | Frontend/Names | numbered: any suffix | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-prefix` | Frontend/Names | numbered: any prefix | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-symok` | Frontend/Names | symOk: statics refused | IntakeTests `names_block_static_accepted` | not measured |
 | `bounds1-size` | Frontend/Bounds | maxObjSize: `2 ^ 62 + 1` | IntakeTests `bounds_size_rejected` | not measured |
 | `bounds1-init` | Frontend/Bounds | checkGlobal: initialiser length not bounded | IntakeTests `bounds_init_rejected` | not measured |
 | `bounds1-kept` | Frontend/Bounds | checkGlobal: unused declarations bounded | IntakeTests `bounds_unused_decl_accepted` | not measured |

@@ -236,7 +236,19 @@ this implementation, not of C:
   Other symbols are restricted only through `__asm__` labels (a GNU
   extension outside C17): a label starting with `.L` is an assembler
   local label, one with a `.` collides with section names and with the
-  compiler's `tag.name` labels of internal symbols. The frontend gives
+  compiler's `tag.name` labels of internal symbols. The one dotted
+  symbol taken is a block-scope static object's (6.2.4p3, no linkage,
+  6.2.2p6; `Names.blockStatic`): the frontend lifts it to a global
+  `name.N` (its identifier, `.` and a number unique in the unit), a
+  definition with one block-scope `static` declaration, labelled
+  `tag.name.N`, as an object and as an address in an initialiser.
+  Its semantics is that of any static of the unit (one object,
+  initialised before startup, alive for the whole execution; *Storage*),
+  so the lift adds no undefined behaviour. One identifier is refused,
+  `str`: `tag.str.N` is the label `tag'..str.N` of a string literal of
+  another unit when `tag` is `tag'` with a `.` appended, which the
+  unit tags `Opts.TagOk` allows (`tests/intake/reject/block-static-str.c`;
+  docs/TRUST.md, *Implementation limits*). The frontend gives
   one entity per symbol (C17 6.2.2), so distinctness costs a C program
   nothing. Unused declarations are not symbols of the unit and are not
   checked.
@@ -5148,8 +5160,10 @@ object and an address initialiser, which the intake checks as globals
 and the existing startup semantics initialises (*Storage*, below). That
 makes such a literal representable in the semantics, not accepted by the
 compiler: the static object is named `__compound_literal.N`, and
-`Frontend.Names.nameOk` rejects a symbol containing a dot, so the
-intake's `names.symbol` check refuses the unit (`frontend_lit_file_scope`).
+`Frontend.Names.symOk` rejects a symbol containing a dot that is no
+block-scope static's (`Names.blockStatic`: the literal's object has no
+declaration), so the intake's `names.symbol` check refuses the unit
+(`frontend_lit_file_scope`).
 The exception is GNU C's same-type initialiser, `int x = (int){42};`. At
 either scope the frontend takes a literal of the declared object's own
 type as the braced list itself (its `compoundAsList?`). That leaves no

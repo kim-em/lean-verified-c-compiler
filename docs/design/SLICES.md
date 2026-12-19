@@ -1174,9 +1174,9 @@ arrays from literals (`rowsOnPath`, also through a member: `struct S {
 char a[2][4]; } x = {{"ab", "cd"}};` in a function; the definition of a static
 such object at file scope is accepted, its bytes flattened like any static
 initialiser, though indexing its rows is outside the slice, and a
-standalone array of arrays is refused as a type outside the slice); a
-block-scope `static` array (refused as every block-scope static is,
-`names.symbol`).
+standalone array of arrays is refused as a type outside the slice).
+A block-scope `static` array is in the slice with block-scope statics
+(`Names.blockStatic`), but for one named `str` (`names.symbol`).
 
 ## Calls of variadic functions (decision 50 PR D, issue #687)
 

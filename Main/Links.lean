@@ -641,24 +641,37 @@ theorem symLabel_toList' (o : Opts) (g : SymRef) (hi : g.internal = true) :
   rw [symLabel_toList]; simp [hi]
 
 /-- An internal symbol's label is a prefix, `.`, and a tail without `.`:
-the tag and a plain name (`tag ++ "." ++ name`), or `tag ++ "..str"`
-and a literal's number (`tag..str.N`, `LitName`). -/
+the tag and a plain name (`tag ++ "." ++ name`); `tag ++ "..str"` and a
+literal's number (`tag..str.N`, `LitName`); or `tag ++ "." ++ n`, `n`
+without `.` and not `str`, and a block-scope static's number
+(`tag.n.N`, `StaticName`). -/
 theorem int_split (o : Opts) {g : SymRef} (hi : g.internal = true) (hg : RefOk g) :
     ∃ T tl, (symLabel o g).toList = T ++ '.' :: tl ∧ '.' ∉ tl ∧
       ((T = o.unitTag.toList ∧ NameOk g.name ∧ tl = g.name.toList) ∨
-        (T = o.unitTag.toList ++ ['.', '.', 's', 't', 'r'] ∧ ∃ c cs, tl = c :: cs ∧ c.isDigit = true)) := by
-  rcases hg with hg | ⟨-, c, cs, hs, hd⟩
+        (T = o.unitTag.toList ++ ['.', '.', 's', 't', 'r'] ∧ ∃ c cs, tl = c :: cs ∧ c.isDigit = true) ∨
+        (∃ n, T = o.unitTag.toList ++ '.' :: n ∧ '.' ∉ n ∧ n ≠ ['s', 't', 'r'] ∧
+          ∃ c cs, tl = c :: cs ∧ c.isDigit = true)) := by
+  rcases hg with hg | ⟨-, c, cs, hs, hd⟩ | ⟨-, n, ds, hs, hdot, hstr, -, hne, hd⟩
   · exact ⟨_, _, symLabel_toList' o g hi, hg.2.2.2.2, .inl ⟨rfl, hg, rfl⟩⟩
-  · refine ⟨o.unitTag.toList ++ ['.', '.', 's', 't', 'r'], c :: cs, ?_, fun hm => ?_, .inr ⟨rfl, c, cs, rfl, hd c List.mem_cons_self⟩⟩
+  · refine ⟨o.unitTag.toList ++ ['.', '.', 's', 't', 'r'], c :: cs, ?_, fun hm => ?_,
+      .inr (.inl ⟨rfl, c, cs, rfl, hd c List.mem_cons_self⟩)⟩
     · rw [symLabel_toList' o g hi, hs]; simp
     · have := hd _ hm; revert this; decide
+  · cases ds with
+    | nil => exact absurd rfl hne
+    | cons c cs =>
+      refine ⟨o.unitTag.toList ++ '.' :: n, c :: cs, ?_, fun hm => ?_,
+        .inr (.inr ⟨n, rfl, hdot, hstr, c, cs, rfl, hd c List.mem_cons_self⟩)⟩
+      · rw [symLabel_toList' o g hi, hs]; simp
+      · have := hd _ hm; revert this; decide
 
 theorem sym_cross {o o' : Opts} (hne : o.unitTag ≠ o'.unitTag) {g g' : SymRef} (hg : RefOk g)
     (hg' : RefOk g') (h : symLabel o g = symLabel o' g') : g.internal = false ∧ g'.internal = false := by
   have h' := congrArg String.toList h
   have ext : ∀ {x : SymRef}, RefOk x → x.internal = false → '.' ∉ x.name.toList := by
-    rintro x (hx | ⟨hx, -⟩) hxi
+    rintro x (hx | ⟨hx, -⟩ | ⟨hx, -⟩) hxi
     · exact hx.2.2.2.2
+    · rw [hx] at hxi; cases hxi
     · rw [hx] at hxi; cases hxi
   cases hi : g.internal <;> cases hi' : g'.internal
   · exact ⟨rfl, rfl⟩
@@ -680,12 +693,23 @@ theorem sym_cross {o o' : Opts} (hne : o.unitTag ≠ o'.unitTag) {g g' : SymRef}
       rw [hs] at hs0
       obtain ⟨rfl, rfl⟩ := List.cons.inj hs0
       rw [digit_not_start hc] at hc0; cases hc0
-    rcases hc with ⟨rfl, hn, rfl⟩ | ⟨rfl, c, cs, rfl, hcd⟩ <;>
-      rcases hc' with ⟨rfl, hn', rfl⟩ | ⟨rfl, c', cs', rfl, hcd'⟩
+    -- A literal's prefix `t..str` is a static's `t'.n` only for `n = str`.
+    have litStatic : ∀ {t t' n : List Char}, '.' ∉ n → n ≠ ['s', 't', 'r'] →
+        t ++ ['.', '.', 's', 't', 'r'] = t' ++ '.' :: n → False := by
+      intro t t' n hdn hsn e
+      have e' : (t ++ ['.']) ++ '.' :: ['s', 't', 'r'] = t' ++ '.' :: n := by simpa using e
+      exact hsn (split_ch_rev '.' (by decide) hdn e').2.symm
+    rcases hc with ⟨rfl, hn, rfl⟩ | ⟨rfl, c, cs, rfl, hcd⟩ | ⟨n, rfl, hdn, hsn, c, cs, rfl, hcd⟩ <;>
+      rcases hc' with ⟨rfl, hn', rfl⟩ | ⟨rfl, c', cs', rfl, hcd'⟩ | ⟨n', rfl, hdn', hsn', c', cs', rfl, hcd'⟩
     · exact hne (String.toList_inj.mp hT)
+    · exact nstart hn htl hcd'
     · exact nstart hn htl hcd'
     · exact nstart hn' htl.symm hcd
     · exact hne (String.toList_inj.mp (List.append_cancel_right hT))
+    · exact litStatic hdn' hsn' hT
+    · exact nstart hn' htl.symm hcd
+    · exact litStatic hdn hsn hT.symm
+    · exact hne (String.toList_inj.mp (split_ch_rev '.' hdn hdn' hT).1)
 
 end tags
 
