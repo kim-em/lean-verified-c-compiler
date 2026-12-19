@@ -771,8 +771,8 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   17 refused it by that size comparison); the other intake checks still
   apply (`(int *)g.bytes` of a union's byte array member stays
   `slice.union-addr`), and a structure or union destination is judged by
-  both `Slice.checkBackCast`'s recognised forms and `Slice.checkCompCast`
-  (below): `Conv.ptrToPtr` checks the
+  `Slice.checkBackCast`'s recognised forms (`Slice.checkCompCast`, below,
+  is gone since #755 PR 3): `Conv.ptrToPtr` checks the
   destination's alignment in every placement the memory permits, so a
   value aligned in all of them converts and one misaligned in all of
   them is undefined, as in C17 (6.3.2.3p7); a value that some permitted
@@ -846,9 +846,9 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   between the conversions that hides the chain's start (a literal `+ 0`
   or `- 0` does not: for `struct s { int a; }` and a structure `struct
   o { struct s in; int z; } g`, `(struct s *)((char *)(void *)&g.in +
-  0)` is a round trip, refused by `Slice.checkCompCast` alone, as
-  `struct s`'s alignment 4 exceeds `char`'s; with `struct s { char a;
-  }` it is in, and with a union `g` `slice.union-addr` refuses it too) (`(union u *)&g.i`, `(union u *)(void
+  0)` is a round trip, in since #755 PR 3 (`Slice.checkCompCast`
+  refused it, as `struct s`'s alignment 4 exceeds `char`'s), and with a
+  union `g` `slice.union-addr` refuses it) (`(union u *)&g.i`, `(union u *)(void
   *)&g.i`, `(struct s *)g.b`, `(union u *)((unsigned char *)&g.i + 1 -
   1)`, `((union u *)&h)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make
   many of these point to an enclosing or first-member object, so a
@@ -856,41 +856,26 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   semantics classifies by syntax as a possible representation access
   (`C.ptrCast`): a spurious unsequenced conflict. The list is
   conservative; subobject provenance (ledger decision 52) widens it.
-* `Slice.checkCompCast` (issue #418; decision 72): a conversion to a
-  pointer to a structure or union, or to an array (of arrays) of them,
-  from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) is refused (`slice.conv`) when the
-  structure's or union's alignment, from the unit's composite table, is
-  stricter than the source pointee's (`objAlign` and its `Quals.align`):
-  `(struct S *)(char *)sp`, `(struct hdr *)bytes` for an `unsigned char
-  *bytes` (tests/intake/reject/struct-char-roundtrip.c,
-  struct-from-bytes.c). The check compares the pointee types'
-  alignments (the destination's `compAlign` from the unit's table, the
-  source's `srcAlign`, an estimate: the larger of its kept `Quals.align`
-  and its `objAlign`, which falls back to 1 where it has no layout, as
-  for an enumerated type or `long double`, whose pointers other checks
-  refuse anyway), not the value's:
-  `Conv.ptrToPtr` checks the value's alignment for the destination
-  (`C.ptrAlign`), which the intake cannot show, so it refuses the
-  conversion whatever the value's history. For a suitably aligned value,
-  whose round trip through the less aligned type C17 6.3.2.3p7 defines,
-  the refusal is conservative (issue #361); for a misaligned original
-  (an `sp` at an odd address, from an implementation-defined integer
-  conversion, 6.3.2.3p5), the conversion back to `struct S *` is
-  undefined in C17 by 6.3.2.3p7, as in the model (`Conv.ptrToPtr`). Going through `void *` removes this refusal (as a bridge for a
-  type-changing cast it is sound only for an address known to be suitably
-  aligned: C17 6.3.2.3p7 makes a misaligned result undefined whatever
-  its history, a genuine round trip of a misaligned pointer to the type
-  included, where the model gives the equal pointer of 6.3.2.3p1 and is
-  more defined, C-SEMANTICS `c17-4`), though the conversion
-  must still pass `Slice.checkBackCast` (`(struct S *)(void *)&x` for an
-  `int x` is refused there). An incomplete destination counts as alignment 1
-  (its natural alignment in `C.ptrAlign`: it passes this check, and
-  `checkBackCast` judges it too, subject to the remaining intake gates:
-  a `volatile struct O *` destination is `slice.type`), an incomplete source pointee as 1
-  (conservative: refused when the destination's alignment exceeds 1;
-  `(struct B *)p` for a `struct O *p` and a `struct B { char c; }` is
-  in); `(struct base *)dp` for a `struct derived *dp`
-  whose first member is a `struct base` is in
+* `Slice.checkCompCast` (issue #418; decision 72; removed by #755 PR 3)
+  refused a conversion to a pointer to a structure or union, or to an
+  array (of arrays) of them, from a pointer to an object type other than
+  (possibly qualified) `void` whose pointee it estimated less aligned
+  than the structure or union (`(struct S *)(char *)sp`, `(struct hdr
+  *)bytes` for an `unsigned char *bytes`), comparing the pointee types'
+  alignments, not the value's, so it refused also a suitably aligned
+  value, whose round trip C17 6.3.2.3p7 defines (issue #361). The two
+  conversions shown are in now (tests/intake/accept/struct-from-bytes.c),
+  a pointer to an array of structures staying `slice.type`, and
+  `checkBackCast`'s recognised forms still applying (`(struct S *)(void
+  *)&x` for an `int x` is refused there, as is the bare decay `(struct
+  S *)buf` of an `unsigned char buf[8]`): `Conv.ptrToPtr` checks the value's alignment for
+  the destination (`C.ptrAlign`) in every placement the memory permits,
+  so a value some permitted placement misaligns has no step where C17
+  defines the placements that align it (C-SEMANTICS `c17-129`, a class
+  already admitted through a checked conversion from a source of equal
+  alignment; through `void *`, unchecked, a member access checks only
+  the member's alignment, `c17-4`). `(struct base *)dp` for a `struct
+  derived *dp` whose first member is a `struct base` is in
   (tests/intake/accept/struct-base-cast.c).
 * `slice.pun` (interim, Codex rounds 14 to 16 on #221; decision 72;
   `Slice.tcIn`, `Slice.goodPun`, checked with `Slice.checkCondArms`): an
@@ -1225,7 +1210,9 @@ number of SSE arguments (`Frame.alSet`, psABI 3.5.7), which for the
 shipped C intake, floats off, is always 0.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
-  INTEGER or more than eight SSE arguments (`slice.call`, counted per
+  INTEGER or more than eight SSE arguments (`Slice.intCount` counts every
+  argument but a floating scalar as INTEGER, one of a type outside the
+  slice, such as a structure, included; `slice.call`, counted per
   class since floats S2b2b: six INTEGER ones go in registers and the
   rest on the stack, in the 128-byte outgoing argument area, which is
   the target's argument window, ABI-MATCH.md 4, so at most 16 there;
@@ -1264,7 +1251,8 @@ its output and its library calls compared with gcc's), the Lean tests
 definition), `variadic-many.c` (23 arguments), `variadic-double.c` and
 `variadic-struct.c`, and the ABI test's varargs calls
 (`tests/abi/varargs/`, TESTING.md, with stack arguments and a callee
-that overwrites them). Missing: calls passing more than 22 arguments
-(the tracker's `bounds`), floating
+that overwrites them). Missing: calls passing more than 22 INTEGER or
+eight SSE arguments (`unclassified` on the tracker since `bounds` was
+retired, #755), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
