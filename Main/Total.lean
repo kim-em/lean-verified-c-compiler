@@ -18,7 +18,8 @@ the lowering's totality (`Proof.Lower.total`, from the first slice,
 (`middle_ok`: `Linearise.ok` and `Ssa.ssa_ok`; `Select.ok_of_cfgOk`), the
 checks after the middle end (`lin_checks_of_slice`, with
 `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra`), and emission's (`Emit.total'`, from the asm
-library's checker's specification `checkSpec`, `NamesOk'` of the
+library's checker's specification, proved here for the pinned checker
+(`checkSpec`, `Proof/Asm/CheckSpec.lean`), `NamesOk'` of the
 selected unit (`X64.selectFor o`, with the level's rules `X64.rulesFor o`;
 the supporting lemmas over `selectWith opt` hold for any rule list), `namesOk'_of`, and emission's checks, `unitChecks_of_lower`
 with `Placeable.emitUnit_placeable`, both kept by register allocation
@@ -45,8 +46,8 @@ open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 within the first slice's bounds and names compiles, under options whose
 unit tag the asm library accepts (`Opts.TagOk`), and the objects of
 such units, of distinct tags, that link as C units, link with any
-foreign components fit for them (`ForeignFor`) at any placement apart
-from them (`Placed`). Proved only for a
+foreign components fit for them (`ForeignFor`) at any placement satisfying `Placed` (apart from them, section bases
+aligned, within the address bound). Proved only for a
 schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
 section 2.4). -/
 theorem total_intake : TotalIntakeStatement compileObj :=

@@ -225,13 +225,12 @@ violation, holds when no model-only failure is reachable.
   headers are the target, the ordered symbol list, the string records
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
   declarations, and for each function its name, signature, slots and
-  parameters, in order. `Cfg.funcIn`, the bridge's `InitRel`,
-  `FuncSymsUnique` and the layout, the interface and the data image
-  (`Main/Compose.lean`, `Main/DataImage.lean`, `Proof/Iface/*`) are stated
-  through these headers (`middleFunc_name`, `middleFunc_slots`,
-  `syms_middle`, …). If a pass keeps them, header equality preserves the
-  conclusions the bridge needs, and PR 1 generalises the lemmas to the
-  per-unit, unit-reading passes (section 8). One planned pass changes a function's slots: inlining (M9),
+  parameters, in order. `Cfg.funcIn`, `FuncSymsUnique`, the symbols and
+  their sizes and the startup blocks' C side are stated through these
+  headers (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so
+  header equality carries them to the units after the passes; the
+  interface, the layout and the data image are of the post-pass units as
+  emitted, placed and loaded (section 2.1, *As implemented*). One planned pass changes a function's slots: inlining (M9),
   where a caller gains its callee's slots. It generalises the header
   contract to "the same names, signatures and parameters, and slots whose
   layout facts the frame lemmas re-prove", and the frame, layout and

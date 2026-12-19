@@ -8,10 +8,11 @@ import Main.Compose
 # The startup memory of a loaded linked image (`bridge_init`, in pieces)
 
 `Chain.bridge_init` (`Main/Compose.lean`) asks, for a loaded linked image
-of the emitted units, a startup memory `m₀` of the source (`C.InitMem`)
-and, if its static initialisers are defined (`C.StartupOK`), the bridge's
-startup relation between `m₀` and the image's flat memory
-(`Bridge.InitRel`). `Bridge.init` (`Bridge/Start.lean`) gives the
+of the emitted units, a startup memory `m` of the source (`C.InitMem`)
+matching the image (`ImageMem`) and, if the static initialisers of its
+pinned form `m₀ = pin .x86_64_linux units L m` (the image's placement
+recorded) are defined (`C.StartupOK`), the bridge's startup relation
+between `m₀` and the image's flat memory (`Bridge.InitRel`). `Bridge.init` (`Bridge/Start.lean`) gives the
 relation from a well-formed layout (`layout_wf`), the stack mapped (the
 loader's, `stack_of_loaded`), and two facts of `m₀`: its blocks are of
 the units' shape (`Bridge.StartMem`) and the loaded bytes are its bytes

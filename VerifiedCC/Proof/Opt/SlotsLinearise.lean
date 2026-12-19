@@ -12,8 +12,11 @@ import VerifiedCC.Proof.Lower.Pre
 docs/design/OPT.md, section 2.2. `lineariseFunc_disc`: the linearisation
 of a checked `Lc` function has a slot discipline (`Opt.FuncDisc`). `Lc`'s
 scopes nest, and linearisation allocates a scope's slots where it is
-entered and frees them where it is left, so the set at each point of the
-code is the slots of the enclosing scopes and the parameters:
+entered and frees them where control flow leaves it (an `exit` or a
+fall-through; a return emits no `free`: `Cfg`'s return ends the
+activation's remaining lifetimes, `Step.retInternal`, `Step.retOut`), so
+the set at each point of the code is the slots of the enclosing scopes
+and the parameters:
 
 * a block built for code compiled in the enclosing constructs `env`
   (a continuation, a loop head, a test of a `switch`) is annotated with

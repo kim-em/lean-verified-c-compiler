@@ -383,7 +383,8 @@ theorem disc_star (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
 /-- **A slot discipline of every unit gives fresh allocations**
 (docs/design/OPT.md, section 2.2): in every execution of the linked
 units, from any startup memory, in any environment, an `alloc` names
-distinct slots, none with a live instance. -/
+distinct slots, none whose current binding is in the activation's live
+list. -/
 theorem freshAllocs_of_slotDisc (hg : ∀ g ∈ gs, SlotDisc g) (E : EnvSpec) (m₀ : Mem) :
     Bridge.FreshAllocs' gs E m₀ := by
   intro tr ss body term a stk m lg h

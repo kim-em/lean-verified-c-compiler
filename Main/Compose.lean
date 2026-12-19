@@ -66,8 +66,10 @@ makes of their output (`ShapeExtra`, `progExtra`), through `Opt.run_refines`,
 The source's initial states are `ImageStart`'s
 (`VerifiedCCSpec/Correctness.lean`): `(.wait [] m₀, [])` (the empty
 trace) for `m₀ = pin .x86_64_linux units L m`, a startup memory `m` of
-the source (`C.InitMem`; piece 1, `StartMemPiece`, gives one) with the
-image's placement of its blocks recorded (`pin`), if `m₀`'s static
+the source (`C.InitMem`) that matches the loaded image (`ImageMem`: the
+environment's objects hold the loaded bytes; piece 1, `StartMemPiece`,
+gives one, and `bridgeInit_of_pieces` reads `ImageMem` from its
+`StartShape`) with the image's placement of its blocks recorded (`pin`), if `m₀`'s static
 initialisers are defined (`C.StartupOK` of `m₀`), and undefined behaviour
 from startup otherwise, which permits every behaviour
 (`refinesBy_of_ub`). `Bridge.init` relates `m₀` to the loaded image
@@ -636,11 +638,10 @@ def ProgressStatement : Prop :=
     (∀ u ∈ units, Intake u.2) → StartState (srcOf .x86_64_linux units) c₀ →
     ∀ tr, ¬ Behaves (C.openLTS (srcOf .x86_64_linux units) E) c₀ (.stuck tr)
 
-/-- The statement of lane A's `C.progress_units` (`Proof/Progress/Main.lean`
-on m3-laneA-progress c18724c), for the open semantics with the trace
-(m3-slice c38c71f): from a startup memory, with the empty trace. Lane A's
-theorem is proved for the semantics before the trace was added, at
-`.wait [] m₀`; restated as here when it is ported. The startup memory is
+/-- The statement of lane A's `C.progress_units` (`Proof/Progress/Main.lean`),
+for the open semantics with the trace: from a startup memory, with the
+empty trace, at `.wait [] m₀`. `Main.progressUnits` (`Main/Theorems.lean`)
+proves it from `C.progress_units`. The startup memory is
 one up to recorded placement facts (`Proof.Progress.InitMemUpTo`), as the
 statements' pinned initial memory is. -/
 def ProgressUnits : Prop :=
@@ -734,9 +735,11 @@ imply them), `middle_ok` (`Linearise.ok`, lane B, and `Ssa.ssa_ok`: `Cfg.Ok`), `
 `Mx.Ok` from `Cfg.Ok` and `ShapeExtra`, which `lin_checks` gives: `Cfg.Ok`
 alone does not give it, a function returning the address of an
 undeclared slot passes `Lc.check` but not `ShapeExtra.check`) and `Emit.total` (lane E: `Emit.total' hspec`, from the asm
-library's `CheckSpec`, owed upstream, kim-em/lean-verified-asm#14, and
-`NamesOk'` of the selected unit under the unit's options, here `NamesOk`,
-which the source and the tag give: `names_ok`, owed), of the selected
+library's `CheckSpec`, which `Proof/Asm/CheckSpec.lean` proves for the
+pinned checker (`checkSpec`), and `NamesOk'` of the selected unit under
+the unit's options, here `NamesOk`, which the source and the tag give:
+`names_ok`; `total_intake` (`Main/Total.lean`) discharges every premise,
+with `checkSpec` and `namesOk'_of`), of the selected
 unit's allocation and destruction (`prepare`, as the back end emits it). The checks after
 the middle end are owed too (`lin_checks`: `ShapeExtra` and `progExtra`
 of the middle end's output for a lowered unit, from the lowering); these

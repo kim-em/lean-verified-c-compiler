@@ -750,8 +750,11 @@ parameter of `TotalStatement`, proved at two instances:
 Target.x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p`,
 `Main.compile_total_wt`). The source's
 initial state is one of `ImageStart T units L s₀`'s (`∃ c₀, ImageStart T
-units L s₀ c₀ ∧ …`: a `C.openInit (srcOf T units)` state whose startup
-memory matches the loaded image, `ImageMem`, so the safety premise asks
+units L s₀ c₀ ∧ …`: for a startup memory `m` of the source, `C.InitMem`,
+that matches the loaded image, `ImageMem`, the waiting state
+`(.wait [] (pin T units L m), [])` of its pinned form (the image's
+placement recorded), or undefined behaviour from startup if that form's
+initialisers are not defined; so the safety premise asks
 safety of the image-matching starts only;
 …`): the open C semantics' states carry the trace so far (`State × List
 Event`), so a startup memory `m₀` gives `(.wait [] m₀, [])`, and a unit

@@ -65,7 +65,8 @@ within the first slice's implementation limits (`Bounds`, `Names`)
 compiles, for every unit tag the asm library accepts; the objects of
 such units, with accepted, distinct tags, that link as C units, link
 with any foreign components fit for them (`ForeignFor`) at any placement
-apart from them (`Placed`). Its current proof reads the units `middle` gives (`middleAt_totality`),
+satisfying `Placed` (apart from them, section bases aligned, within the
+address bound). Its current proof reads the units `middle` gives (`middleAt_totality`),
 so uses `middleAt_eq`, which today's empty schedule discharges: it is
 proved only for a schedule where `middleAt_eq` holds;
 issue #770 and docs/design/OPT.md, section 2.4, make it generic in the
@@ -78,7 +79,8 @@ Linux, in the first slice and within its implementation limits
 (`Bounds`, `Names`), compiles, for every unit tag the asm library
 accepts, and the objects of such units, with accepted, distinct tags,
 that link as C units, link with any foreign components fit for them
-(`ForeignFor`) at any placement apart from them (`Placed`). `WellTyped` and
+(`ForeignFor`) at any placement satisfying `Placed` (apart from them, section bases
+aligned, within the address bound). `WellTyped` and
 `InSlice` give the intake's `Typed` and `Scoped`
 (`Proof.WellTyped.typed_of`, `scoped_of_wt`, issue #28). As
 `compile_total`, proved only for a schedule where `middleAt_eq` holds

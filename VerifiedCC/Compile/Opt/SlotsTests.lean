@@ -81,6 +81,11 @@ def jmp (l : IR.Label) : Term := .jump ⟨l, []⟩
 -- function with a parameter and the empty annotation is rejected.
 #guard !funcOk (fn [(0, .cint)] [(0, ⟨[], [], .ret none⟩)]) (fun _ => [])
 #guard funcOk (fn [(0, .cint)] [(0, ⟨[], [], .ret none⟩)]) (fun _ => [0])
+-- Every function is checked: a unit whose first function is accepted and
+-- whose second allocates a live slot is rejected.
+def okFn : Cfg.Func := fn [] [(0, ⟨[], [.alloc [1], .free [1]], .ret none⟩)]
+def badFn : Cfg.Func := fn [] [(0, ⟨[], [.alloc [1, 1]], .ret none⟩)]
+#guard SlotDisc.check (unitOf okFn) && !SlotDisc.check { unitOf okFn with funcs := [okFn, badFn] }
 -- A parameter's slot allocated again.
 #guard !SlotDisc.check (unitOf (fn [(0, .cint)] [(0, ⟨[], [.alloc [0]], .ret none⟩)]))
 -- One `alloc` naming a slot twice.
@@ -96,10 +101,8 @@ def jmp (l : IR.Label) : Term := .jump ⟨l, []⟩
 
 /-! ### More lowered programs -/
 
-/-- The number of `alloc`s of a nonempty scope in `g`. -/
-def allocCount (g : Cfg.Unit) : Nat :=
-  g.funcs.foldl (fun n f => f.blocks.foldl (fun n lb =>
-    n + (lb.2.body.filter fun | .alloc (_ :: _) => true | _ => false).length) n) 0
+/-- The number of `alloc`s of a nonempty scope in a block body. -/
+def allocsIn (is : List Inst) : Nat := (is.filter fun | .alloc (_ :: _) => true | _ => false).length
 
 /-! Paths from the entry, for the tests below (test helpers: their
 iteration counts are the function's number of blocks, enough for the
@@ -117,20 +120,45 @@ def reachN (f : Func) : Nat → List IR.Label → List IR.Label
 
 def reach (f : Func) : List IR.Label := reachN f f.blocks.length [f.entry]
 
+/-- The number of `alloc`s of a nonempty scope in the blocks of `g`
+reachable from the entry. -/
+def allocCount (g : Cfg.Unit) : Nat :=
+  g.funcs.foldl (fun n f => (reach f).foldl (fun n l =>
+    n + ((f.blocks.lookup l).map fun b => allocsIn b.body).getD 0) n) 0
+
+/-- For each path from `l` to a return without repeating a label (at
+most `n` blocks), the number of `alloc`s of a nonempty scope on it. -/
+def retAllocsN (f : Func) : Nat → List IR.Label → IR.Label → List Nat
+  | 0, _, _ => []
+  | n + 1, seen, l =>
+    match f.blocks.lookup l with
+    | none => []
+    | some b =>
+      let here := allocsIn b.body
+      match b.term with
+      | .ret _ => [here]
+      | _ => ((succs f l).filter (· ∉ l :: seen)).flatMap fun l' =>
+          (retAllocsN f n (l :: seen) l').map (here + ·)
+
+/-- For each path from the entry to a return in `g`'s functions, the
+number of `alloc`s of a nonempty scope on it. -/
+def retAllocs (g : Cfg.Unit) : List Nat :=
+  g.funcs.flatMap fun f => retAllocsN f f.blocks.length [] f.entry
+
 /-- The slots definitely allocated at the start of each reachable block
-(a must-analysis from the entry, which starts with the parameter slots:
-the intersection, over the reachable predecessors, of the set each ends
-with), by `n` rounds from the set of all the function's slots. -/
+(a must-analysis from the entry: the intersection, over the reachable
+predecessors, of the set each ends with, and at the entry also the
+parameter slots), by `n` rounds from the set of all the function's
+slots. -/
 def mustN (f : Func) (R : List IR.Label) : Nat → List (IR.Label × List SlotId) → List (IR.Label × List SlotId)
   | 0, M => M
   | n + 1, M =>
     let top := f.slots.map (·.id) ++ f.params.map (·.1)
     let get := fun l => (M.lookup l).getD top
     mustN f R n <| R.map fun l =>
-      if l = f.entry then (l, f.params.map (·.1))
-      else
-        let ps := f.blocks.filter fun p => p.1 ∈ R && p.2.term.edges.any (·.target == l)
-        (l, ps.foldl (fun acc p => acc.filter (· ∈ bodyAfter (get p.1) p.2.body)) top)
+      let ps := f.blocks.filter fun p => p.1 ∈ R && p.2.term.edges.any (·.target == l)
+      (l, ps.foldl (fun acc p => acc.filter (· ∈ bodyAfter (get p.1) p.2.body))
+        (if l = f.entry then f.params.map (·.1) else top))
 
 def must (f : Func) : IR.Label → List SlotId :=
   let R := reach f
@@ -138,17 +166,20 @@ def must (f : Func) : IR.Label → List SlotId :=
   fun l => (M.lookup l).getD []
 
 /-- Some block of `g` not reachable from the entry ends with a slot
-allocated, and the inferred set of each of its successors includes
-every slot it ends with. -/
+allocated and has successors, none of them reachable from the entry
+either, and the inferred set of each includes every slot it ends
+with. -/
 def allocReachesTarget (g : Cfg.Unit) : Bool :=
   g.funcs.any fun f => f.blocks.any fun p =>
     let D := bodyAfter [] p.2.body
-    !(reach f).contains p.1 && !D.isEmpty && !p.2.term.edges.isEmpty &&
-      p.2.term.edges.all fun e => D.all (· ∈ infer f e.target)
+    let R := reach f
+    !R.contains p.1 && !D.isEmpty && !p.2.term.edges.isEmpty &&
+      p.2.term.edges.all fun e => !R.contains e.target && D.all (· ∈ infer f e.target)
 
--- An unreachable `goto` into a scope: its target block is reached only
--- from an unreachable predecessor, which allocates the slot; the
--- inference visits the predecessor first, so the target's set has it.
+-- An unreachable `goto` into a scope: its target block is not reachable
+-- from the entry, and is reached from an unreachable predecessor, which
+-- allocates the slot; the inference visits the predecessor first, so the
+-- target's set has it.
 #guard let g := mid "int f(void) { return 0; L1: goto L2; { int x; L2: return 1; } }\n"
   g.funcs.length == 1 && allocReachesTarget g && SlotDisc.check g
 -- The seeding rule directly: the target (block 2) comes before its
@@ -157,59 +188,73 @@ def allocReachesTarget (g : Cfg.Unit) : Bool :=
 #guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], .ret none⟩), (2, ⟨[], [], .ret none⟩),
   (5, ⟨[], [.alloc [1]], jmp 2⟩)]))
 
-/-- The slots `is` stores to directly (`store` to a slot's address). -/
-def storeSlots (is : List Inst) : List SlotId := is.filterMap fun | .op (.store (.slot s) _ _) => some s | _ => none
+/-- The slot a direct access (`store` to or `load` from a slot's
+address) of `i` names. -/
+def accessSlot : Inst → Option SlotId
+  | .op (.store (.slot s) _ _) => some s
+  | .op (.load _ (.slot s) _ _) => some s
+  | _ => none
 
-/-- The stores of `is` to a slot (`store` to its address) each find it
-in the set, which the instructions before them update in order (`alloc`
-adds, `free` removes), from `D`. -/
-def liveAtStores (D : List SlotId) : List Inst → Bool
+/-- The direct accesses of `is` to a slot each find it in the set, which
+the instructions before them update in order (`alloc` adds, `free`
+removes), from `D`. -/
+def liveAtUses (D : List SlotId) : List Inst → Bool
   | [] => true
-  | .op (.store (.slot s) _ _) :: is => D.contains s && liveAtStores D is
-  | i :: is => liveAtStores (slotsAfter D i) is
+  | i :: is => (match accessSlot i with | some s => D.contains s | none => true) && liveAtUses (slotsAfter D i) is
 
-/-- **Each reachable store to a slot follows an allocation of it on every
-path from the entry**: every reachable block's instructions, in order,
-from the slots definitely allocated at its start (`must`), find the slot
-allocated at each store. -/
+/-- **Each reachable direct access to a slot finds it definitely
+allocated**: every reachable block's instructions, in order, from the
+slots definitely allocated at its start on every path from the entry
+(`must`), find the slot allocated at each `store` to and `load` from its
+address. -/
 def storesAllocated (g : Cfg.Unit) : Bool :=
   g.funcs.all fun f => (reach f).all fun l =>
-    ((f.blocks.lookup l).map fun b => liveAtStores (must f l) b.body).getD true
+    ((f.blocks.lookup l).map fun b => liveAtUses (must f l) b.body).getD true
 
-/-- The values stored to slots in blocks reachable from the entry (as
-text), so a test can ask that each of its stores is on a path from the
-entry. -/
-def reachedStores (g : Cfg.Unit) : List String :=
-  g.funcs.flatMap fun f => (reach f).flatMap fun l =>
-    ((f.blocks.lookup l).map fun b => b.body.filterMap fun
-      | .op (.store (.slot _) v _) => some (reprStr v) | _ => none).getD []
+/-- The value of a constant expression. -/
+def constVal : {t : Sty} → Expr t → Option Nat
+  | _, .const v => some v.toNat
+  | _, _ => none
 
-def stored (g : Cfg.Unit) (v : Nat) : Bool :=
-  (reachedStores g).any fun r => (toString r).contains s!"0x{(String.mk (List.replicate 7 '0'))}{v}#32"
+/-- Some block reachable from the entry stores the constant `v` to slot
+`s` directly. -/
+def stored (g : Cfg.Unit) (s : SlotId) (v : Nat) : Bool :=
+  g.funcs.any fun f => (reach f).any fun l =>
+    ((f.blocks.lookup l).map fun b => b.body.any fun
+      | .op (.store (.slot s') e _) => s' == s && constVal e == some v | _ => false).getD false
 
--- In the next three, the scope is entered only by the jump or the
--- dispatch, and linearisation allocates its slot on each path that enters
--- it: each store to the slot is reachable from the entry (`stored`, by
--- its value) and finds the slot definitely allocated on every path from
--- the entry (`storesAllocated`), and the number of `alloc`s is the number
--- of such paths. So a path that lost, misplaced or bypassed its
--- allocation fails the test (the check itself is about freshness, and
--- would accept it). Which dispatch value reaches which store (`case 1`
--- the store of 7, `default` the store of 8) is not checked here: that is
--- linearisation's correctness (`Linearise.correct`), proved.
--- A `goto` into a scope with a slot: one path (the jump) enters it.
+/-- The slot of the scope (the one slot of `g`'s only function that is
+not a parameter's). -/
+def localSlot (g : Cfg.Unit) : SlotId :=
+  ((g.funcs.head?.map fun f => (f.slots.map (·.id)).filter (· ∉ f.params.map (·.1))).getD []).head?.getD 999
+
+-- The next three check, of the middle end's output: the function's
+-- stores of the listed constants to the scope's slot are reachable from
+-- the entry (`stored`), every direct store to and load from a slot that
+-- is reachable finds the slot definitely allocated on every path from the
+-- entry (`storesAllocated`), the number of nonempty `alloc`s reachable
+-- from the entry and on each path to a return (`retAllocs`), and the
+-- checker's verdict. So a store or load whose allocation is lost,
+-- placed after it, freed before it, or bypassed fails the test (the
+-- check itself is about freshness, and would accept it). Which dispatch
+-- value reaches which store is linearisation's correctness
+-- (`Linearise.correct`), proved, and not checked here.
+-- A `goto` into a scope with a slot (one `alloc`, on the jump).
 #guard let g := mid "int f(void) { goto L; { int x; L: x = 7; return x; } }\n"
-  g.funcs.length == 1 && allocCount g == 1 && stored g 7 && storesAllocated g && SlotDisc.check g
+  g.funcs.length == 1 && allocCount g == 1 && !(retAllocs g).isEmpty && (retAllocs g).all (· == 1) &&
+    stored g (localSlot g) 7 && storesAllocated g && SlotDisc.check g
 -- A `switch` dispatching into the scope of a slot at the switch body's
--- top level: two paths (`case 1` and `default`) enter it, and each stores
--- to the slot.
+-- top level (two `alloc`s, one on each dispatch path), both arms storing
+-- to it.
 #guard let g := mid "int s(int x) { switch (x) { int y; case 1: y = 7; return y; default: y = 8; return y; } return 1; }\n"
-  g.funcs.length == 1 && allocCount g == 2 && stored g 7 && stored g 8 && storesAllocated g && SlotDisc.check g
--- In a nested compound statement: one path (`case 1`'s dispatch; `case 0`
--- returns before the compound).
+  g.funcs.length == 1 && allocCount g == 2 && (retAllocs g).length ≥ 2 && (retAllocs g).all (· ≤ 1) &&
+    stored g (localSlot g) 7 && stored g (localSlot g) 8 && storesAllocated g && SlotDisc.check g
+-- In a nested compound statement (one `alloc`, on `case 1`'s dispatch;
+-- `case 0` returns before the compound).
 #guard let g := mid ("int s(int x) { switch (x) { case 0: return 2; { int y; case 1: y = 7; return y; } " ++
     "default: return 0; } return 1; }\n")
-  g.funcs.length == 1 && allocCount g == 1 && stored g 7 && storesAllocated g && SlotDisc.check g
+  g.funcs.length == 1 && allocCount g == 1 && (retAllocs g).all (· ≤ 1) && (retAllocs g).contains 0 &&
+    stored g (localSlot g) 7 && storesAllocated g && SlotDisc.check g
 -- `storesAllocated` rejects a store whose block is reached from a block
 -- that does not allocate the slot (the allocation misplaced), a store
 -- before the allocation in its block, and a predecessor that allocates
@@ -227,6 +272,18 @@ def st1 : Inst := .op (.store (.slot 1) (Expr.const (w := .b32) (s := true) 7) 4
 -- predecessor is unreachable (rejected).
 #guard storesAllocated (unitOf (fn [] [(0, ⟨[], [.alloc [1]], jmp 1⟩), (1, ⟨[], [], jmp 2⟩), (2, ⟨[], [st1], .ret none⟩)]))
 #guard !storesAllocated (unitOf (fn [] [(0, ⟨[], [st1], .ret none⟩), (5, ⟨[], [.alloc [1]], jmp 0⟩)]))
+-- A join: allocated on one arm only, so not definitely allocated after
+-- the join (rejected); on both arms (accepted).
+#guard !storesAllocated (unitOf (fn [] [(0, ⟨[], [], .branch (Expr.const (w := .b32) (s := true) 1) ⟨1, []⟩ ⟨2, []⟩⟩),
+  (1, ⟨[], [.alloc [1]], jmp 3⟩), (2, ⟨[], [], jmp 3⟩), (3, ⟨[], [st1], .ret none⟩)]))
+#guard storesAllocated (unitOf (fn [] [(0, ⟨[], [], .branch (Expr.const (w := .b32) (s := true) 1) ⟨1, []⟩ ⟨2, []⟩⟩),
+  (1, ⟨[], [.alloc [1]], jmp 3⟩), (2, ⟨[], [.alloc [1]], jmp 3⟩), (3, ⟨[], [st1], .ret none⟩)]))
+-- A loop back to the entry that frees a parameter's slot: the entry's
+-- set is the intersection with the back edge's, so the store is rejected.
+#guard !storesAllocated (unitOf (fn [(1, .cint)] [(0, ⟨[], [st1], jmp 1⟩), (1, ⟨[], [.free [1]], jmp 0⟩)]))
+-- A load after the slot is freed (rejected).
+#guard !storesAllocated (unitOf (fn [] [(0, ⟨[], [.alloc [1], st1, .free [1],
+  .op (.load (t := .cint) ⟨0⟩ (.slot 1) 4 .plain)], .ret none⟩)]))
 
 /-! ### SSA's synthetic entry -/
 
@@ -238,6 +295,8 @@ def loopFn : Cfg.Func :=
 #guard let g := Ssa.func loopFn
   Ssa.ok loopFn && !(loopFn.blocks.map (·.1)).contains g.entry && g.blocks.length == 3 &&
     ((g.blocks.lookup g.entry).map fun b => b.term.edges.map (·.target)) == some [loopFn.entry] &&
+    g.params.map (·.1) == loopFn.params.map (·.1) &&
+    (infer g g.entry).contains 0 && (infer g loopFn.entry).contains 0 &&
     SlotDisc.check (unitOf loopFn) && SlotDisc.check (ssa (unitOf loopFn))
 
 /-! ### Annotations checked directly -/
