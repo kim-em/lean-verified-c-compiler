@@ -27,6 +27,7 @@ struct ops { int (*f)(int); unop g; int (*tab[2])(int); int n; };
 static struct ops o = { inc, &dbl, { neg, inc }, 3 };
 struct ops2 { struct ops in; unop h; };
 union cb { unop f; long n; };
+static union cb su = { inc };
 static int (*(*selp)(int, int (*)(int), int (*)(int)))(int) = sel;
 
 static void put(int v) {
@@ -65,12 +66,13 @@ int main(void) {
   p = (unop)linc;
   lq = (long (*)(long))p;
   put((int)lq(41));
+  put(lq == linc);
   q = (int (*)(int))(void (*)(void))inc;
   put(q(1));
   put((&inc == inc) + (o.g == dbl) + (p != (unop)linc) + (&*q == inc));
   put(apply(pick(0), 100));
   put(selp(1, inc, dbl)(7) + selp(0, inc, dbl)(70) + (&*z == 0) + (&*z == z));
-  put(u.f(4));
+  put(u.f(4) + su.f(6));
   u.f = &neg;
   put(u.f(4) + apply(u.f, 1));
   r = &*cpick();

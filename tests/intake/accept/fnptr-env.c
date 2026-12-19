@@ -7,7 +7,8 @@
    result and called; the address of a foreign function, received from
    the foreign side (the unit taking it itself is refused in a non-PIE
    compile, [driver.fn-addr-nopie], fn-ptr F3a), passed out and called
-   through; and a function of the unit
+   through (the unit also calls it directly, so the linked model has its
+   block, C17 6.5.2.2p9); and a function of the unit
    taking a pointer to a function, called back by the foreign side with
    one (an incoming parameter), and one returning a pointer to a
    function, called back by the foreign side, which calls the result. */
@@ -17,11 +18,13 @@ int fapply(int (*f)(int), int x);
 int fsumv(int n, ...);
 int (*fkeep(int (*f)(int)))(int);
 int (*fgetdec(void))(int);
+int fdec(int x);
 int fvia(int (*g)(int (*)(int), int), int (*f)(int), int x);
 int fpick(int (*(*pick)(int))(int), int k, int x);
 
 static int inc(int x) { return x + 1; }
 static int sq(int x) { return x * x; }
+static int cube(int x) { return x * x * x; }
 static int uapply(int (*f)(int), int x) { return f(x) + 100; }
 static int (*upick(int k))(int) { return k ? sq : inc; }
 
@@ -30,7 +33,8 @@ int main(void) {
   int (*d)(int) = fgetdec();
   int r = fapply(inc, 1) + fapply(d, 10) + fsumv(2, inc, 3, sq, 4) + k(5) + fkeep(d)(3);
   r += fkeep(inc) == inc;
-  r += fsumv(4, inc, 1, sq, 2, inc, 3, sq, 4) - 26;
+  r += fsumv(4, inc, 1, sq, 2, inc, 3, cube, 4) - 74;
+  r += fdec(1);
   r += fvia(uapply, sq, 3) - 109;
   r += fpick(upick, 1, 3) - 9 + fpick(upick, 0, 30) - 31;
   putchar('0' + r / 10);

@@ -1293,10 +1293,15 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   ABI boundary marked (`Sig.fnParams`, `Sig.fnRet`); a variadic
   argument holding one (`Slice.checkVaArgs`, passed as any pointer); a
   structure or union member holding one (`Slice.fnPtrMemberOk`: an
-  object type of the slice, so a table of callbacks is a structure); a
-  conversion between two function pointer types (6.3.2.3p8,
-  `Slice.ptrToPtrConv`; a call through the result at a type incompatible
-  with the function's is undefined, 6.5.2.2p9, as `C.CallStep` has it);
+  object type of the slice, so a table of callbacks is a structure; it
+  lifts the function-pointer restriction only, so the member must also
+  meet the other member rules, `Slice.memberOk`: not `const`, say, so
+  `struct S { const F cb; }` stays refused); a conversion between two
+  distinct function pointer types (6.3.2.3p8, `Slice.ptrToPtrConv`; a
+  call through the result at a type incompatible with the function's is
+  undefined, 6.5.2.2p9, as `C.CallStep` has it; an identity cast,
+  `(F)p` of an `F p`, is refused as every identity pointer cast is,
+  #808);
   and `&f`, a pointer to the function `f` designates, the value its
   decay has (6.5.3.2p3, 6.3.2.1p4), and `&*fp`, which is `fp` (6.5.3.2p3:
   `&` and `*` cancel, so `&*z` of a null `z` is `z`):
@@ -1336,9 +1341,10 @@ message naming the variadic type, under fn-ptr: a call through it is a
 later fn-ptr stage), and one to an unprototyped function type too (its
 message naming that, under `functions`). A refused type does not hide
 its operation's reason: arithmetic on, and a conversion from or to,
-such a pointer also report their own (`Slice.refusedOpWhy`); `&f` is
-in the slice since fn-ptr F3b-i, so a refused `&f` is refused for its
-type alone.
+such a pointer also report their own (`Slice.refusedOpWhy`). `&f` is
+in the slice since fn-ptr F3b-i: its own refusal is removed, and `&f`
+and its designator are checked as any other expression (its type, and,
+say, `slice.asm-shared` for a designator two `__asm__` labels share).
 The decay of `*p` (`F q = *p;`) is admitted and gives `p` back, for a
 null `p` (the null pointer) and for one holding any other address where
 no function is, *more defined than C17* (6.5.3.2p4: GCC's folding, as

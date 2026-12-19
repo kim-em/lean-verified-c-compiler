@@ -13485,8 +13485,10 @@ profile refusal):
   registration (#236): a call through such a pointer becomes an external
   call under the contract library's declared callback contract (AbiMatch's
   callback case). For a canonical PLT address of the units' own function,
-  it is resolving that address to the known definition, whose call C17
-  6.5.2.2p9 makes a call of the library's `f`, not a callback contract. A pointer whose address is that of an exposed function block
+  it is resolving that address to the known definition, not a callback
+  contract: by external linkage the units' `f` and the library's denote
+  one function (C17 6.2.2p2), so the call, at a compatible type
+  (6.5.2.2p9), is a call of the library's `f`. A pointer whose address is that of an exposed function block
   of the linked model finds that block (`Mem.IntToFunPtr`, `OfAbi.funPtr`:
   an exact address) and is not this entry: a function of the environment
   has a block only when a unit's definitions refer to it

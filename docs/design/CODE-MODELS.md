@@ -1523,7 +1523,10 @@ exception or keeps the old interception rule alive.
   the library. A non-PIE consumer can take `&f` as its canonical PLT
   entry. GCC 11's `-fno-pie -no-pie` build does, while a `-fPIC
   -no-pie` consumer goes through the GOT and gets the address that
-  `dlsym` returns. In the canonical case the two compare unequal
+  `dlsym` returns for `f` on the library's handle, unless the
+  executable's final link gives `f` a canonical PLT entry (another
+  unit's non-PIC body reference), when its GOT slot holds that entry
+  too. In the canonical case the two compare unequal
   (tested with GCC 11 and GNU ld),
   although C17 6.5.9p6 makes pointers to the same function equal. The
   first slice therefore refuses, in a `-shared` build, taking the
@@ -1773,10 +1776,17 @@ exception or keeps the old interception rule alive.
   can pass `f` to an export that calls it. When the link gives `f` a
   canonical PLT entry, as a non-PIC consumer's body reference does under
   `-fno-pie -no-pie` (GCC and GNU ld, §2), and the consumer passes that
-  entry's address, the pointer is the stub's. A `-fPIC -no-pie` consumer
-  goes through the GOT and passes the address `dlsym` returns, as in D1,
-  and a consumer naming `f` only in a static initialiser can get a
-  loader-resolved word (`fa-dso-data`, §2): neither is this case. `Mem.IntToFunPtr` looks for an exact function-block
+  entry's address, the pointer is the stub's. What decides is the final
+  link's binding of `f`, not the consumer's code model: when no unit of
+  the executable gives `f` a canonical PLT entry, a `-fPIC -no-pie`
+  consumer goes through the GOT and passes the address `dlsym` returns
+  for `f` on the library's handle, as in D1, and a consumer naming `f`
+  only in a static initialiser gets a loader-resolved word
+  (`fa-dso-data`, §2), neither of them this case; when one does (another
+  unit's non-PIC body reference to `f`), the GOT slot and the word hold
+  the canonical entry too (GCC 11.5, GNU ld 2.41: a `-fPIC` function
+  returning `f` in such an executable returns the stub's address, unequal
+  to `dlsym`'s), so they are this case as well. `Mem.IntToFunPtr` looks for an exact function-block
   address, so it does not recover our `f` from that pointer. Calling it
   enters the PLT stub, environment code, which jumps to `f` keeping our
   return address: the tail-jump case, outside the guarantee by its
@@ -1784,8 +1794,10 @@ exception or keeps the old interception rule alive.
   so the case arises through one, as it already did through a function
   pointer the consumer stores in an object the library shares. The
   library defines `f`, but the pointer is the stub's address, not `f`'s
-  block's: the call has no block (`callUB`), where C17 defines it
-  (6.5.2.2p9: the consumer's `f` and the library's are one function).
+  block's: the call has no block (`callUB`), where C17 defines it (by
+  external linkage the consumer's `f` and the library's denote one
+  function, 6.2.2p2, and the call is at a compatible type, 6.5.2.2p9; the
+  stub is how the ELF link realises that identity).
   The plan (#712) files it under decision-72 case 1, `c17-151` in
   docs/C-SEMANTICS.md, not yet kept out, though the function is a known
   one and the missing piece is resolving a canonical address to its

@@ -263,9 +263,10 @@ is only ever the type a pointer points to (`CType.slice?` gives no
 structure or union type: a structure or union is no scalar, and its
 objects are `QualType.compObject?`). So is `void`, of any qualifiers of
 the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), whose
-conversions to and from every other pointer type of the slice pass the
-type check (`checkConv`, 6.3.2.3p1; `checkBackCast` refuses some of
-them). `void` is an
+conversions to and from every pointer to an object type of the slice
+pass the type check (`checkConv`, 6.3.2.3p1; `checkBackCast` refuses some
+of them; not to or from a pointer to a function, no C17 conversion,
+J.5.7). `void` is an
 incomplete object type that cannot be completed (6.2.5p19): the slice has
 no objects, values or lvalues of type `void`, and `CType.slice?` never
 gives it. -/
@@ -281,9 +282,11 @@ inductive Ty where
   type or a pointer, at any depth, to an integer type, `void` or a
   function type of the slice (`Ty.fnSigOk`: no structure or union at any
   depth, fn-ptr F3b-i). The slice has no objects, values or lvalues of a
-  function type: `ptr (fn ..)` is a pointer to a function, whose value is
-  the decay of a function designator (6.3.2.1p4) or `&f` (6.5.3.2p3), and
-  a function designator is only a callee, such a decay's operand or the
+  function type: `ptr (fn ..)` is a pointer to a function (a null one,
+  6.3.2.3p3, one received as a parameter or a result, or one read from an
+  object among its values), and a pointer to a named function is formed
+  by the decay of its designator (6.3.2.1p4) or by `&f` (6.5.3.2p3); a
+  function designator is only a callee, such a decay's operand or the
   operand of `&` (`checkCallee`, `checkFnDesignator`, `checkNode`). -/
   | fn (ret : Ty) (params : TyList)
   deriving DecidableEq, Repr
@@ -1620,7 +1623,9 @@ walks no further) has from its operation as well, for the messages:
 arithmetic on a pointer to a function (a GNU extension), a conversion
 from or to one (`checkConv`'s reason: J.5.7's, lean-c-frontend#327's or
 F5's). (The address of a function, `&f`, is in the slice since fn-ptr
-F3b-i: a refused `&f` is refused for its type alone.) -/
+F3b-i: its own refusal is removed, and `&f` and its designator are
+checked as any other expression, for its type and, say, a designator
+`checkFnDesignator` refuses, `slice.asm-shared`.) -/
 def refusedOpWhy (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .ptrAdd p _ _ _ | .ptrCompoundAssign p _ _ _ | .ptrIncDec _ _ p _ =>
     if CType.isFnPtr p.ty.ty then checkNoVoidArith loc p else ok

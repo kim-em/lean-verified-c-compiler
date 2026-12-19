@@ -13,7 +13,9 @@ first-slice check itself, `lean-cc -fsyntax-only` (docs/TESTING.md, *The
 slice check*), which the harnesses use whenever it is available. What a
 lexical check cannot see (pointer subtraction, operand types, calls
 through function-typed values) is excluded by construction in the
-generators.
+generators' default features (with `+fnptr`, gen_slice.py emits calls
+through function pointers, which `--allow fnptr` admits here and the
+real check judges).
 
 Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,voidptr,strinit] FILE...
   ints allows the integer types, casts to them (not casts to pointer

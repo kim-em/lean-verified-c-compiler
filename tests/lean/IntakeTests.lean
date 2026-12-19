@@ -2817,6 +2817,11 @@ private def anyMsg? (src pat : String) : Option Bool :=
   "a member of a structure or union it holds has type" == some true
 #guard anyMsg? "struct I { int (*p)(); }; struct O { struct I i; int n; }; int h(struct O *o) { return (o + 1) == o; }"
   "a member of a structure or union it holds has type" == some true
+-- A member access holding a function pointer in a unit with no object of
+-- the structure type (the object can come from another unit), and a
+-- `const` function-pointer member, refused by `memberOk`'s other rules.
+#guard ids? "typedef int (*F)(int); struct S { F handlers[2]; }; int run(struct S *q) { return q->handlers[1](1); }" == some []
+#guard ids? "typedef int (*F)(int); struct S { const F cb; int n; }; int run(struct S *q) { return q->n; }" == some ["slice.member"]
 -- A conversion between two function pointer types, one outside the slice,
 -- names that endpoint's reason.
 #guard anyMsg? "typedef int (*F)(int); typedef int (*U)(); void h(F f) { (void)(U)f; }"
