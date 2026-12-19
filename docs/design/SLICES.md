@@ -1331,6 +1331,18 @@ the other C names of their symbols (`sharedFunctions`), used or not:
   through another name of the symbol would be undefined in the model and
   not in GNU C.
 
+Refused by the driver, before the intake (`Driver.NoreturnAttr`,
+`[slice.noreturn-attribute]`): a GNU `noreturn` that GCC ignores, after a
+conflicting attribute (`pure`, `const`, `returns_twice`, `malloc`,
+`warn_unused_result`, `alloc_size`, `alloc_align`; and `copy`) on any
+declaration of a function with the flag, either order, or in a type
+position (a declaration with `typedef` or a parenthesised pointer
+declarator), conservatively, until the frontend records only the
+effective promise. Tests: `tests/run.sh` (each attribute in both
+orders, a redeclaration, a type position, and the controls) and
+`DriverTests.noreturn_attrs`, mutations `nr-attr-conflict`,
+`nr-attr-redecl`, `nr-attr-typepos`.
+
 Refused at the link, which no unit's intake can see: a symbol that any
 declaration in the units declares `_Noreturn` with more than one C name
 there, over the entries and `sharedFunctions` of every unit

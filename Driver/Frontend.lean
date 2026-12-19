@@ -10,6 +10,7 @@ import Driver.VisAttr
 import Driver.VolInit
 import Driver.CaseRange
 import Driver.PlacementAttr
+import Driver.NoreturnAttr
 import Driver.Overflow
 import LeanCFrontend.Frontend
 import LeanCFrontend.Check.Checker
@@ -637,6 +638,16 @@ def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
     { id := "slice.placement-attribute", loc := some pos,
       message := s!"the attribute '{n}' is outside the slice: {why}" }
 
+/-- The rejections of `NoreturnAttr.noreturnAttrsIn`: a `noreturn` that
+GCC ignores (after a conflicting attribute, or in a type position),
+which the frontend keeps as a promise. `nr` is the C names of the unit's
+functions with the flag. -/
+def noreturnRejections (d : LeanCFrontend.Dialect) (file text : String) (nr : List String)
+    (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (NoreturnAttr.noreturnAttrsIn d file text nr prov?).toArray.map fun (pos, why) =>
+    { id := "slice.noreturn-attribute", loc := some pos,
+      message := s!"{why}; outside the slice until the frontend records only the effective promise" }
+
 /-- The rejections of the feature queries on the attributes that
 `PlacementAttr` refuses (`PlacementAttr.queryRefused`), once each per
 distinct query (the built-in preprocessor caches each query's answer,
@@ -1067,7 +1078,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.
   let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
-    queryRejections (← queriesRef.get)
+    queryRejections (← queriesRef.get) ++
+    -- `noreturn` promises GCC ignores (`Driver.NoreturnAttr`).
+    noreturnRejections fo'.dialect (displayName path) (text?.getD "")
+      ((p.functions ++ p.sharedFunctions).toList.filter (·.noreturn) |>.map (·.name)) (full?.bind (·.2))
   -- A visibility the elaborated unit does not show: the frontend keeps
   -- the last one written, GCC the first (`Driver.VisAttr`). Skipped when
   -- `pa` refuses the unit already (a visibility after a pointer

@@ -4131,6 +4131,33 @@ if "$cc" -fsyntax-only "$out/noreturn-main-gnu.c" 2>"$out/s1.err"; then
 elif has -F -- "the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main [slice.function]" < "$out/s1.err"; then
   pass "intake: main with GNU's noreturn attribute is refused by the _Noreturn main check"
 else fail "intake: noreturn-main-gnu.c: $(head -3 "$out/s1.err")"; fi
+# A noreturn that GCC ignores (Driver.NoreturnAttr, slice.noreturn-attribute):
+# after each conflicting attribute, in either order and on another
+# declaration, and in a type position; GCC compiles the return there.
+# Controls: plain GNU noreturn, _Noreturn, and noreturn with cold.
+nr_refused() {  # NAME SOURCE
+  printf "$2" > "$out/nr-attr.c"
+  if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then
+    fail "intake: $1 must be refused (slice.noreturn-attribute)"
+  elif has -F -- "[slice.noreturn-attribute]" < "$out/s1.err"; then pass "intake: $1 is refused (slice.noreturn-attribute)"
+  else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
+}
+nr_admitted() {  # NAME SOURCE
+  printf "$2" > "$out/nr-attr.c"
+  if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then pass "intake: $1 is admitted"
+  else fail "intake: $1 must be admitted: $(head -3 "$out/s1.err")"; fi
+}
+for a in pure const returns_twice malloc warn_unused_result 'alloc_size(1)' 'alloc_align(1)'; do
+  nr_refused "noreturn after $a" "int *g(int n) __attribute__(($a, noreturn));\n"
+  nr_refused "noreturn before $a" "int *g(int n) __attribute__((__noreturn__, $a));\n"
+done
+nr_refused "a redeclaration with pure of a noreturn function" "int g(void) __attribute__((__pure__));\nint g(void) __attribute__((noreturn));\n"
+nr_refused "a redeclaration with const of a _Noreturn function" "_Noreturn int g(void);\nint g(void) __attribute__((const));\n"
+nr_refused "noreturn in a type position" "int (__attribute__((noreturn)) *f(void));\n"
+nr_admitted "a plain GNU noreturn" "__attribute__((noreturn)) void f(void);\nvoid g(int b) { if (b) f(); }\n"
+nr_admitted "a GNU noreturn after the declarator" "void f(void) __attribute__((__noreturn__));\n"
+nr_admitted "_Noreturn" "_Noreturn void f(void);\n"
+nr_admitted "noreturn with cold" "void f(void) __attribute__((noreturn, cold));\n"
 # Seven fixed parameters of a variadic prototype, the seventh on the
 # stack, are within both parameter bounds (Bounds.maxParams, 22), and the
 # call's eight arguments within the call's (Slice.checkVaArgs, 22).

@@ -289,6 +289,9 @@ check("collect: a located bounds.size is a failure line, bounds.params a refusal
       and not collect.BUG.search("a.c:3:5: error: the function 'f' has 40 parameters [bounds.params]"))
 check("classify: other slice.function falls to its catch-all",
       gen.classify("slice.function", "function 'f' has no prototype", rules) == "functions")
+check("classify: a noreturn GCC ignores waits for the frontend",
+      gen.classify("slice.noreturn-attribute", "the attribute 'pure' on a function declared noreturn", rules)
+      == "frontend")
 check("classify: _Noreturn main is unsupported, not further function forms",
       gen.classify("slice.function", "the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function "
                    "specifier on main", rules) == "unsupported"

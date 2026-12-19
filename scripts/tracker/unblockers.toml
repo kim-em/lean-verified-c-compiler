@@ -863,6 +863,12 @@ unblocker = "attributes"
 code = "slice.placement-attribute"
 unblocker = "attributes"
 
+# A noreturn that GCC ignores (Driver.NoreturnAttr): refused until the
+# frontend records only the effective promise.
+[[rule]]
+code = "slice.noreturn-attribute"
+unblocker = "frontend"
+
 [[rule]]
 code = "slice.align"
 unblocker = "attributes"

@@ -12159,7 +12159,14 @@ marked *(choice)*.
   same pair without the attribute is admitted, and so is a `_Noreturn`
   declaration of `f` with a definition of `f` in another unit
   (`noreturn_names_admitted`). A foreign definition of the symbol has no
-  C name, and is not checked. The intake admits the rest, except on `main`
+  C name, and is not checked. A GNU `noreturn` that GCC ignores (after
+  a conflicting attribute, `pure`, `const`, `returns_twice`, `malloc`,
+  `warn_unused_result`, `alloc_size` or `alloc_align`, on any
+  declaration of the function, or in a type position) is still a promise
+  in the pinned frontend's AST, so the driver refuses those
+  conservatively (`Driver.NoreturnAttr`, `[slice.noreturn-attribute]`)
+  until the frontend records only the effective promise (requested;
+  the refusal is then deleted). The intake admits the rest, except on `main`
   (6.7.4p4; docs/design/SLICES.md, *`_Noreturn` functions*). The driver
   does not accept `[[noreturn]]` (it refuses `-std=c23` and the attribute
   syntax in GNU17); the AST's flag covers it for other inputs. The

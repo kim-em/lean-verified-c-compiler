@@ -1270,6 +1270,29 @@ theorem placement_attrs : True := by
   run_tac expectEq (placementLines "[[gnu::noinit]] int x;\nint y [[__gnu__::__retain__, gnu::unused]] = 1;\n[[noinit]] int z;\n[[clang::persistent]] int w;\n[[deprecated, gnu::persistent]] int v = 1;" (c23 := true)) [(1, "noinit"), (2, "retain"), (5, "persistent")]
   trivial
 
+/-- The lines of the `noreturn` refusals of `src` (`Driver.NoreturnAttr`),
+with `nr` the C names of the unit's functions with the flag. -/
+def noreturnLines (src : String) (nr : List String) : List Nat :=
+  (NoreturnAttr.noreturnAttrsIn .default "test.c" src nr).map (·.1.line)
+
+/-- A conflicting attribute is refused with a GNU `noreturn` in the same
+group, either order, or on another declaration of a function with the
+flag; a GNU `noreturn` in a parenthesised pointer declarator or a
+`typedef` is refused; a plain GNU `noreturn`, `_Noreturn`, and
+`noreturn` with `cold`, are not. -/
+theorem noreturn_attrs : True := by
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((pure, noreturn));
+int h(void) __attribute__((__noreturn__, __malloc__));" ["g", "h"]) [1, 2]
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((const));
+int g(void) __attribute__((noreturn));" ["g"]) [1]
+  run_tac expectEq (noreturnLines "int (__attribute__((noreturn)) *f(void));
+typedef void __attribute__((noreturn)) t(void);" []) [1, 2]
+  run_tac expectEq (noreturnLines "__attribute__((noreturn)) void f(void);
+void g(void) __attribute__((noreturn, cold));
+_Noreturn void h(void);
+int k(void) __attribute__((pure));" ["f", "g", "h"]) []
+  trivial
+
 /-- A pragma that the parser lifts out of the token stream (one GCC
 ignores wherever it appears) does not hide a group: between the opener's
 tokens, after a comma, or around C23's `::`. -/

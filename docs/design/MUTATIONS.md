@@ -7701,3 +7701,6 @@ shared with another C name (`Slice.checkNoreturn`).
 | `nr-asm-accepted` | Frontend/Slice | checkNoreturn: both assembler-name refusals are disabled (another symbol, or a symbol shared with another name) | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
 | `nr-shared-accepted` | Frontend/Slice | checkNoreturn: another C name of a _Noreturn function's symbol (sharedFunctions) is not seen | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
 | `nr-unused-decls` | Frontend/Slice | checkAt: checkNoreturn sees only the unit's definitions | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
+| `nr-attr-conflict` | Driver/NoreturnAttr | NoreturnAttr.scan: a conflicting attribute with noreturn is not refused | DriverTests `noreturn_attrs` | not measured |
+| `nr-attr-redecl` | Driver/NoreturnAttr | NoreturnAttr.scan: a declaration naming a noreturn function is not seen (the flag's names) | DriverTests `noreturn_attrs` | not measured |
+| `nr-attr-typepos` | Driver/NoreturnAttr | NoreturnAttr.scan: a GNU noreturn in a type position is not refused | DriverTests `noreturn_attrs` | not measured |
