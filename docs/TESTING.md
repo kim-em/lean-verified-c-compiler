@@ -606,9 +606,9 @@ output path; under `cut_link` gcc's link of that object, when it fails; and
 under `cut_deliver` the status of the compiler under test's invocation that
 builds the program from the source itself (its compile, its link and, for
 lean-cc, its linked-image check when it gets that far), when it exits
-nonzero or no file exists at its output path (a file that exists is run,
-and one that cannot be started is recorded under `cut_delivered` as
-`"launch-error"`). A status is present only when the case's
+nonzero or no file exists at its output path (only when it exits 0 and
+a file exists there is that file run; one that cannot be started is
+recorded under `cut_delivered` as `"launch-error"`). A status is present only when the case's
 result keeps it: a compile-only file, which is not run, has none, and a case classed before a step, or as `reference-rejects`
 (whose result drops the compile's), has none for it. A status is the
 process's exit status, `-N` for its

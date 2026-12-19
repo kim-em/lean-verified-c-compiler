@@ -562,12 +562,13 @@ verify_record() {
 # when it does not exist yet: a mark taken before a build, so that
 # link_checked reads only the lines that build appended. Autoconf's and
 # Meson's initial builds and their rebuilds append to one report (#748).
-# A report that exists but cannot be read is a failure (status 1, no
-# output), never a mark of 0, which would let an earlier build's links
-# count.
+# A report that exists but cannot be read, or whose last record has no
+# newline, is a failure (status 1, no output), never a mark that would let
+# an earlier build's links count.
 times_mark() {
   local n
   [ -e "$1" ] || { echo 0; return 0; }
+  [ ! -s "$1" ] || [ "$(tail -c 1 -- "$1" | od -An -c | tr -d ' ')" = '\n' ] || return 1
   n=$(wc -l < "$1") || return 1
   n=${n//[[:space:]]/}
   case $n in ''|*[!0-9]*) return 1 ;; esac
@@ -584,8 +585,9 @@ times_mark() {
 # status separately); it is of
 # PROG when its effective output (the last -o FILE or -oFILE) has the
 # basename PROG (the toy projects' programs have distinct basenames, and
-# their links name the output with -o FILE or -oFILE; the operand of
-# -Xlinker, -Xassembler or -Xpreprocessor is that tool's, never an -o). A
+# their links name the output with -o FILE or -oFILE; the separate
+# operand of an option that takes one, -Xlinker, -L or -I say, is that
+# option's, never an -o). A
 # line that is not a report line (an object with an `args` list of
 # strings and a `passes` list of objects with a string `pass`) fails,
 # with status 3; a MARK that is not a line count in canonical decimal
@@ -597,13 +599,19 @@ link_checked() {
   [ -f "$1" ] && [ -r "$1" ] || return 4
   python3 -I -c 'import json, os, sys
 prog, links, bad, unchecked = sys.argv[2], 0, False, False
+# The driver options whose operand is the next word (Driver/Args.lean).
+SEPARATE = {"-Xlinker", "-Xassembler", "-Xpreprocessor", "-I", "-D", "-U", "-isystem", "-iquote", "-idirafter",
+            "-include", "-imacros", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot", "-imultilib",
+            "-MF", "-MT", "-MQ", "--sysroot", "-B", "-l", "-L", "-T", "-u", "-z", "--param"}
 try:
     with open(sys.argv[1], "rb") as f:
         parts = f.read().split(b"\n")
 except OSError:
     sys.exit(4)
-if parts and parts[-1] == b"":
-    parts.pop()
+# A last record without its newline is malformed (times_mark does not count it).
+if parts[-1] != b"":
+    sys.exit(3)
+parts.pop()
 lines = [x.decode("utf-8", "replace") for x in parts[int(sys.argv[3]):]]
 for line in lines:
     try:
@@ -621,7 +629,7 @@ for line in lines:
         continue
     out, i = None, 0
     while i < len(args):
-        if args[i] in ("-Xlinker", "-Xassembler", "-Xpreprocessor"):
+        if args[i] in SEPARATE:
             i += 2
             continue
         if args[i] == "-o" and i + 1 < len(args):

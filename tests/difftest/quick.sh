@@ -125,6 +125,8 @@ m = [x for r in recs for x in re.findall(rf"(?:^|, ){re.escape(name)}: (\d+) of 
 c, t = s["counts"], s["corpora"][name]
 ok = ("agree", "compile-only", "interp-inconclusive", "reference-rejects", "uninit-dependent")
 assert m == [(str(t["in_slice"]), str(t["candidates"]))] and s["slice_check"] in ("frontend", "lexical")
+# The class counts are the summary's, so it must hold this corpus alone.
+assert set(s["corpora"]) == {name}
 assert s["failures"] == 0 and isinstance(c, dict) and all(k in ok and type(v) is int and v > 0 for k, v in c.items())
 assert sum(c.values()) == sum(v["in_slice"] for v in s["corpora"].values())
 print(f"{name}: {m[0][0]} of {m[0][1]} in the slice ({s['slice_check']} check), zero failing cases: "
@@ -515,8 +517,8 @@ else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
 # docs/TESTING.md): the runs of the reference's program and of the
 # programs built by the compiler under test, for the cases that ran; none
 # for the compile-only file (#748).
-if summary "$d" "sorted([(s['class'], s['statuses']) for s in d['selected']], key=str) == sorted([('agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0})] * 2 + [('compile-only', {})], key=str) and all(type(v) is int for s in d['selected'] for v in s['statuses'].values())"
-then pass "corpus mode: the summary records each selected file's exit statuses"
+if summary "$d" "sorted((s['path'].rsplit('/', 1)[-1], s['class'], s['statuses']) for s in d['selected']) == [('lib.c', 'compile-only', {}), ('print.c', 'agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0}), ('sub.c', 'agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0})] and all(type(v) is int for s in d['selected'] for v in s['statuses'].values())"
+then pass "corpus mode: the summary records each selected file's exit statuses (by file)"
 else fail "corpus mode: the summary's statuses: $(field "$d" '[(s["class"], s.get("statuses")) for s in d["selected"]]')"; fi
 # A corpus run's PASS line counts the classes: with a compile-only file it
 # says so, never that every case agreed with gcc (#748).

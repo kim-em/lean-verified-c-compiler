@@ -415,6 +415,13 @@ printf '{"args":["a.o","-o","demo","-o","other"],"passes":[{"pass":"host:link","
 link_checked "$T2" 0 demo && bad "link_checked: a link whose last -o is another file counts as one of demo" || ok "link_checked: the last -o is the link's output"
 printf '{"args":["a.o","-o","demo","-Xlinker","-orphan-handling=place"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"
 link_checked "$T2" 0 demo && ok "link_checked: an -Xlinker operand that begins with -o is the linker's, not the output (a checked link of demo passes)" || bad "link_checked: -Xlinker -orphan-handling=place taken for -o"
+{ tl_line demo 1; printf '{"args":["a.o","-o","demo","-L","-objects"],"passes":[{"pass":"host:link","ns":1}],"peak_rss_kb":1}\n'; } > "$T2"
+link_checked "$T2" 0 demo && bad "link_checked: an unchecked link of demo with -L -objects passes beside a checked one" || ok "link_checked: -L's operand is not an -o (an unchecked link of demo with -L -objects, beside a checked one, fails)"
+# A last record without its newline: no mark, and malformed for the reader.
+tl_line demo 1 | tr -d '\n' > "$D/unterminated.jsonl"
+um=$(times_mark "$D/unterminated.jsonl") && bad "times_mark: a report whose last record has no newline marks $um" || ok "times_mark: a report whose last record has no newline fails"
+lc_rc=0; link_checked "$D/unterminated.jsonl" 0 demo || lc_rc=$?
+[ "$lc_rc" = 3 ] && ok "link_checked: a last record without its newline is malformed (status 3)" || bad "link_checked: an unterminated record gives status $lc_rc"
 { tl_line demo 1; printf '{"args":["a.o","-odemo"],"passes":[{"pass":"host:link","ns":1}],"peak_rss_kb":1}\n'; } > "$T2"
 link_checked "$T2" 0 demo && bad "link_checked: an unchecked link with a joined -odemo, beside a checked -o demo, passes" || ok "link_checked: a joined -odemo is a link of demo (unchecked, beside a checked -o demo: fails)"
 printf '{"args":["a.o","-odemo"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"

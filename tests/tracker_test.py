@@ -800,8 +800,8 @@ try:
                 try:
                     r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
                 except OSError as e:
-                    # A TMPDIR mounted noexec, say: the check that needs it fails.
-                    print(f"# classics: {exe} could not be run ({e}; TMPDIR must allow execution)")
+                    # A TMPDIR mounted noexec, say: a failure that names the cause.
+                    check(f"classics: {src} built with {d} runs from its scratch directory ({e}; TMPDIR must allow execution)", False)
                     return None
                 return r.stdout if r.returncode == 0 else None
             finally:

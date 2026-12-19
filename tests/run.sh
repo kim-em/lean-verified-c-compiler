@@ -4926,7 +4926,32 @@ extra = sys.argv[4:5]
 body = re.search(r"^def emit \(.*?(?=^\S)", src, re.M | re.S)
 # emit's code, comments and string literals blanked (so that `.error` in
 # prose or a diagnostic is not a branch).
-code = re.sub(r'/-.*?-/|--[^\n]*|s?!?"(?:\\.|[^"\\])*"', lambda m: re.sub(r"[^\n]", " ", m[0]), body[0] if body else "", flags=re.S)
+def blank(t):
+    """T with its comments (block comments nested, as Lean's) and string
+    literals blanked, newlines kept."""
+    out, i, depth, n = [], 0, 0, len(t)
+    while i < n:
+        if t.startswith("/-", i):
+            depth += 1; out.append("  "); i += 2; continue
+        if depth:
+            if t.startswith("-/", i):
+                depth -= 1; out.append("  "); i += 2; continue
+            out.append("\n" if t[i] == "\n" else " "); i += 1; continue
+        if t.startswith("--", i):
+            j = t.find("\n", i); j = n if j < 0 else j
+            out.append(" " * (j - i)); i = j; continue
+        m = re.match(r"'(?:\\.|[^\\'])'", t[i:]) if t[i] == "'" and (i == 0 or not (t[i - 1].isalnum() or t[i - 1] in "_'.")) else None
+        if m:
+            out.append(m[0]); i += len(m[0]); continue
+        if t[i] == '"':
+            j = i + 1
+            while j < n and t[j] != '"':
+                j += 2 if t[j] == "\\" else 1
+            j = min(j + 1, n)
+            out.append(re.sub(r"[^\n]", " ", t[i:j])); i = j; continue
+        out.append(t[i]); i += 1
+    return "".join(out)
+code = blank(body[0] if body else "")
 # The branches: each `if H : COND then`, its `.error` in its else. Each
 # guard's function is the declaration its row must cite (in the Branch
 # column), by full name; a guard not listed here fails, to be added with
@@ -4967,9 +4992,9 @@ def lean_files():
     yield from extra
 for path in lean_files():
     ns, struct = [], None
-    # Block comments blanked (their lines kept), so that a
-    # commented-out declaration is not one.
-    text = re.sub(r"/-.*?-/", lambda m: re.sub(r"[^\n]", " ", m[0]), open(path, encoding="utf-8", errors="replace").read(), flags=re.S)
+    # Comments blanked (nested block comments too; their lines kept), so
+    # that a commented-out declaration is not one.
+    text = blank(open(path, encoding="utf-8", errors="replace").read())
     for l in text.splitlines(keepends=True):
         m = re.match(r"namespace ([\w.']+)\s*$", l)
         if m:
@@ -5025,7 +5050,7 @@ s = open(sys.argv[1]).read()
 k = s.index("\ndef emit (")
 k = s.index("\n  let e := emitUnit o u alloc\n", k) + len("\n  let e := emitUnit o u alloc\n")
 open(sys.argv[2], "w").write(s[:k] + '  if hv : e.frames.length < 1000000 then\n' + s[k:].replace("\n\n", "\n  else .error (.internal \"validate\" \"too many frames\")\n\n", 1))
-open(sys.argv[3], "w").write(s[:k] + '  -- Each .error below is internal.\n' + s[k:].replace('"a symbol is defined twice', '"(.error) a symbol is defined twice', 1))
+open(sys.argv[3], "w").write(s[:k] + '  -- Each .error below is internal.\n  /- Outer /- inner -/ .error in a nested comment -/\n' + s[k:].replace('"a symbol is defined twice', '"(.error) a symbol is defined twice', 1))
 g = "  if h : e.asm.check.isEmpty = true then\n"
 assert s.count(g) == 1
 # A guard that also runs the code-model check (its structural-check proof
@@ -5038,9 +5063,10 @@ open(sys.argv[4], "w").write(s.replace(g, "  if h : e.asm.check.isEmpty = true â
 open(sys.argv[5], "w").write(s.replace(g, "  if h : e.asm.commOrder.isEmpty = true then\n"))
 # A conjunct added to the first guard.
 open(sys.argv[6], "w").write(s.replace(g, "  if h : e.asm.check.isEmpty = true âˆ§ e.frames.length < 1000000 then\n").replace("checked := h,", "checked := h.1,"))
-open(sys.argv[7], "w").write("/-\ntheorem census_commented_out : True := trivial\n-/\n")
+open(sys.argv[7], "w").write("/-\ntheorem census_commented_out : True := trivial\n-/\n/- outer /- inner -/\ntheorem census_nested_out : True := trivial\n-/\n")
 PY
 sed 's/`checkSpec`/`census_commented_out`/' "$cdoc" > "$out/census/commented.md"
+sed 's/`checkSpec`/`census_nested_out`/' "$cdoc" > "$out/census/nested.md"
 census_ctl() { # DOC WANT [SRC [EXTRA]]: the check fails on DOC (emit's source SRC, one more Lean file EXTRA) with a message containing WANT
   ! python3 -I -c "$census_py" "$root" "$1" "${3:-}" ${4:+"$4"} > "$1.out" 2>&1 && has -F "$2" < "$1.out"; }
 if census=$(python3 -I -c "$census_py" "$root" "$cdoc") && census_ctl "$out/census/no-5a.md" "census rows for emit" \
@@ -5052,15 +5078,17 @@ if census=$(python3 -I -c "$census_py" "$root" "$cdoc") && census_ctl "$out/cens
    && cp "$cdoc" "$out/census/other-guard.md" && census_ctl "$out/census/other-guard.md" "is not one the census check knows" "$out/census/EmitOther.lean" \
    && cp "$cdoc" "$out/census/conj.md" && census_ctl "$out/census/conj.md" "is not the census's condition for VerifiedAsm.Program.check" "$out/census/EmitConj.lean" \
    && census_ctl "$out/census/commented.md" "\`census_commented_out\` names no declaration" "" "$out/census/Commented.lean" \
+   && census_ctl "$out/census/nested.md" "\`census_nested_out\` names no declaration" "" "$out/census/Commented.lean" \
    && python3 -I -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
-  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration, and for a fourth branch, and ignores .error in prose"
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a fourth branch, and ignores .error in prose (a nested comment's too)"
 else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
 
-# --- The test scripts make their scratch under $TMPDIR when it is set
-#     (default /var/tmp), never directly under /var/tmp, where a caller's
-#     cleanup of its own $TMPDIR misses a tree a hard kill leaves (#649).
-#     The control: planted scripts with each hard-coded form are found, and
-#     the forms that honour $TMPDIR are not.
+# --- No test script names a hard-coded /var/tmp parent for its scratch,
+#     in place of the caller's $TMPDIR, where the caller's cleanup of its
+#     own $TMPDIR misses a tree a hard kill leaves (#649). A fallback to
+#     /var/tmp when TMPDIR is unset (the Lake area's and the tracker
+#     classics') is allowed. The control: planted scripts with each
+#     hard-coded form are found, and the forms that honour $TMPDIR are not.
 IFS= read -r -d '' scratch_py <<'PY' || true
 import ast, os, re, shlex, sys
 # argv: a directory to leave out (tests/out), then the trees to read.
@@ -5118,6 +5146,8 @@ def sh_bad(line):
             cmd = True
             continue
         if not cmd:
+            if cmdpos and t in ("if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "exec", "command"):
+                continue
             if cmdpos and re.match(r"\w+=", t):
                 # A command-local TMPDIR=/var/tmp in place of the caller's.
                 local_tmp = local_tmp or (t.startswith("TMPDIR=") and vt_path(t[len("TMPDIR="):]))
@@ -5195,20 +5225,20 @@ mkdir -p "$out/scratch-lint"
 # The planted lines are made from vt, so that this file has none. Found:
 # an operand, a call continued onto the next line, -p's operand before
 # shell punctuation, a fallback under another variable, a command-local
-# TMPDIR=/var/tmp, -p in an option bundle; in Python a
+# TMPDIR=/var/tmp, -p in an option bundle, mktemp after `if`; in Python a
 # keyword dir=, one over two lines, one after a nested call, a bytes path
 # and a positional directory. Not found: the TMPDIR fallback (with a
 # comment naming /var/tmp), a sibling of /var/tmp, another command
 # on the line naming it, and mktemp as another command's argument; in
 # Python, os.getenv's TMPDIR fallback (another mapping's .get is found).
 vt=/var/tmp
-printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\nmktemp -d -p %s; echo done\nmktemp -d -p %s>/dev/null\nf=$(mktemp -d "${VCC_SCRATCH:-%s}/x.XXXXXX")\ng=$(TMPDIR=%s mktemp -d)\nmktemp -dp%s x.XXXXXX\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.sh"
+printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\nmktemp -d -p %s; echo done\nmktemp -d -p %s>/dev/null\nf=$(mktemp -d "${VCC_SCRATCH:-%s}/x.XXXXXX")\ng=$(TMPDIR=%s mktemp -d)\nmktemp -dp%s x.XXXXXX\nif mktemp -d -p %s; then :; fi\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.sh"
 printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\ng = tempfile.mkdtemp(dir=b"%s")\nh = tempfile.mkdtemp("", "vcc-", "%s")\ni = tempfile.TemporaryFile(dir="%s")\nj = tempfile.SpooledTemporaryFile(0, "w+b", -1, None, None, None, None, "%s")\nimport os\nk = tempfile.mkdtemp(dir=os.environ.get("TEMP") or "%s")\nl = tempfile.mkdtemp(dir=os.environ.get("TEMP", "%s"))\ncfg = {}\nm = tempfile.mkdtemp(dir=cfg.get("TMPDIR", "%s"))\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
 printf 'd=$(mktemp -d "${TMPDIR:-%s}/x.XXXXXX")  # falls back to %s\ne=$(mktemp -d %s-cache/x.XXXXXX)\nf=$(mktemp -d); echo "mention %s"\nprintf "%%s\\n" mktemp %s\n' "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/good.sh"
 printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "%s")\ne = tempfile.mkdtemp(dir="%s2")\nf = tempfile.mkdtemp(dir=os.environ.get("TMPDIR", "%s"))\ng = tempfile.mkdtemp(dir=os.getenv("TMPDIR", "%s"))\n' "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/good.py"
 ctl=$(python3 -I -c "$scratch_py" /nonexistent "$out/scratch-lint")
 sl=$out/scratch-lint
-want_ctl="$sl/bad.py:11 $sl/bad.py:12 $sl/bad.py:14 $sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.py:8 $sl/bad.py:9 $sl/bad.sh:1 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6 $sl/bad.sh:7 $sl/bad.sh:8"
+want_ctl="$sl/bad.py:11 $sl/bad.py:12 $sl/bad.py:14 $sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.py:8 $sl/bad.py:9 $sl/bad.sh:1 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6 $sl/bad.sh:7 $sl/bad.sh:8 $sl/bad.sh:9"
 found=$(python3 -I -c "$scratch_py" "$out" "$root/tests"); r=$?
 if [ "$r" -eq 0 ] && [ -z "$found" ] && [ "$ctl" = "$want_ctl" ]; then
   pass "scratch: no test script makes scratch directly under /var/tmp in the forms checked (mktemp operands, tempfile's dir); the planted forms are found, the TMPDIR fallback and siblings are not"
@@ -5918,10 +5948,6 @@ EOF
 if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
 elif ! lake_scratch; then
   fail "lake: cannot make a scratch directory under ${TMPDIR:-/var/tmp}"
-elif ! { printf '#!/bin/sh\nexit 0\n' > "$lake_dir/exec-probe" && chmod +x "$lake_dir/exec-probe" && "$lake_dir/exec-probe"; } 2>/dev/null; then
-  # Lake's compiler launcher and the executable it links run from there.
-  fail "lake: a program cannot run from the scratch directory under ${TMPDIR:-/var/tmp} (a noexec mount?); the area needs one that can"
-  [ -n "${VCC_KEEP_LAKE:-}" ] || rm -rf "$lake_dir"
 else
   # The scratch directory goes however the area ends, a hangup, an
   # interrupt or a termination included, unless VCC_KEEP_LAKE asks to keep
@@ -5945,7 +5971,11 @@ else
   trap 'lake_sig HUP' HUP; trap 'lake_sig INT' INT; trap 'lake_sig TERM' TERM
   # A shell exit inside the area (set -u, say) removes it too.
   trap 'lake_clean' EXIT
-  lake_area "$lake_dir"
+  # Lake's compiler launcher and the executable it links run from the
+  # scratch directory: a probe first, under the traps.
+  if ! { printf '#!/bin/sh\nexit 0\n' > "$lake_dir/exec-probe" && chmod +x "$lake_dir/exec-probe" && "$lake_dir/exec-probe"; } 2>/dev/null; then
+    fail "lake: a program cannot run from the scratch directory under ${TMPDIR:-/var/tmp} (a noexec mount?); the area needs one that can"
+  else lake_area "$lake_dir"; fi
   trap - HUP INT TERM EXIT
   lake_clean
 fi
