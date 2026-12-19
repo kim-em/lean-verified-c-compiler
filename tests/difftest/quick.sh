@@ -120,8 +120,17 @@ s = json.load(open(d + "/summary.json"))
 log = open(d + ".log", encoding="utf-8", errors="replace").read()
 # The tally is read from the aggregate record only (not an exclusion
 # line, whose reason is free text from tests/MANIFEST).
-recs = re.findall(r"^difftest: corpus: (?!excluded by tests/MANIFEST: )(.*?); \d+ tested, ", log, re.M)
-m = [x for r in recs for x in re.findall(rf"(?:^|, ){re.escape(name)}: (\d+) of (\d+) in the slice \(", r)]
+recs = re.findall(r"^difftest: corpus: (?!excluded by tests/MANIFEST: )(.*?); (\d+) tested, (\d+) failing ", log, re.M)
+assert len(recs) == 1
+per, tested, failing = recs[0]
+m = re.findall(rf"(?:^|, ){re.escape(name)}: (\d+) of (\d+) in the slice \((\d+) excluded by the (real|lexical) slice check\)", per)
+assert len(m) == 1
+excl, mode = m[0][2], m[0][3]
+m = [m[0][:2]]
+# The record's other fields agree with the summary: every selected file
+# tested, none failing, the exclusions and the slice check its own.
+assert int(tested) == len(s["selected"]) and failing == "0" and int(excl) == s["not_in_slice"][name]
+assert {"real": "frontend", "lexical": "lexical"}[mode] == s["slice_check"]
 c, t = s["counts"], s["corpora"][name]
 ok = ("agree", "compile-only", "interp-inconclusive", "reference-rejects", "uninit-dependent")
 assert m == [(str(t["in_slice"]), str(t["candidates"]))] and s["slice_check"] in ("frontend", "lexical")
@@ -544,6 +553,12 @@ for edit in "del d['counts']['compile-only']; d['counts']['invalid'] = 1" "d['co
 d = json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-bad/summary.json" "$edit" || cp_bad=1
   case $(results=/dev/null corpus_pass dir "$out/cp-bad") in "FAIL difftest: corpus dir with gcc exited 0 without consistent evidence"*) ;; *) cp_bad=1 ;; esac
 done
+# A log record that reports a failure, beside a summary of none, is
+# refused too.
+rm -rf "$out/cp-bad"; mkdir -p "$out/cp-bad"
+{ sed 's/ tested, 0 failing / tested, 1 failing /' "$d.log" > "$out/cp-bad.log" && cp "$d/summary.json" "$out/cp-bad/summary.json" \
+  && grep -qF ' tested, 1 failing ' "$out/cp-bad.log"; } || cp_bad=1
+case $(results=/dev/null corpus_pass dir "$out/cp-bad") in "FAIL difftest: corpus dir with gcc exited 0 without consistent evidence"*) ;; *) cp_bad=1 ;; esac
 # The three inconclusive classes are accepted and counted (a positive
 # fixture), and a tally-shaped exclusion reason in the log is not read as
 # the tally.
@@ -559,7 +574,7 @@ for cpn in c-testsuite frontend; do
 done
 true \
   && ! grep -q 'all agree'' with gcc' "$here/quick.sh" || cp_bad=1
-if [ "$cp_bad" = 0 ]; then pass "corpus mode: the corpus PASS line is refused for a failing class, a non-integer or zero count and a tally that is not the log's, and counts the inconclusive classes (an exclusion reason shaped like a tally aside); both corpus success paths print it"
+if [ "$cp_bad" = 0 ]; then pass "corpus mode: the corpus PASS line is refused for a failing class, a non-integer or zero count a tally that is not the log's and a log that reports a failure, and counts the inconclusive classes (an exclusion reason shaped like a tally aside); both corpus success paths print it"
 else fail "corpus mode: corpus_pass accepted inconsistent evidence, or a corpus success path does not print its line"; fi
 # A string-initialised array in a corpus: the real slice check takes it,
 # the lexical fallback excludes it (corpus mode keeps the base fallback,

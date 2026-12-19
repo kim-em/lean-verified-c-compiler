@@ -417,6 +417,10 @@ printf '{"args":["a.o","-o","demo","-Xlinker","-orphan-handling=place"],"passes"
 link_checked "$T2" 0 demo && ok "link_checked: an -Xlinker operand that begins with -o is the linker's, not the output (a checked link of demo passes)" || bad "link_checked: -Xlinker -orphan-handling=place taken for -o"
 { tl_line demo 1; printf '{"args":["a.o","-o","demo","-L","-objects"],"passes":[{"pass":"host:link","ns":1}],"peak_rss_kb":1}\n'; } > "$T2"
 link_checked "$T2" 0 demo && bad "link_checked: an unchecked link of demo with -L -objects passes beside a checked one" || ok "link_checked: -L's operand is not an -o (an unchecked link of demo with -L -objects, beside a checked one, fails)"
+# A record whose bytes are not UTF-8 is malformed, not repaired.
+printf '{"args":["a.o","-o","demo","\377"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$D/badutf8.jsonl"
+lc_rc=0; link_checked "$D/badutf8.jsonl" 0 demo || lc_rc=$?
+[ "$lc_rc" = 3 ] && ok "link_checked: a record that is not UTF-8 is malformed (status 3)" || bad "link_checked: a non-UTF-8 record gives status $lc_rc"
 # A last record without its newline: no mark, and malformed for the reader.
 tl_line demo 1 | tr -d '\n' > "$D/unterminated.jsonl"
 um=$(times_mark "$D/unterminated.jsonl") && bad "times_mark: a report whose last record has no newline marks $um" || ok "times_mark: a report whose last record has no newline fails"
@@ -444,6 +448,7 @@ parts = re.split(r"\n# -{10,} *(\w+)\n", t)
 names = dict(zip(parts[1::2], parts[2::2]))
 want = {"Autoconf": ("inv-rebuild", "timeout 1800 make check > rebuild.log"), "CMake": ("inv-build", "timeout 1800 cmake --build lean"),
         "Meson": ("inv-rebuild", "timeout 1800 ninja > rebuild.log")}
+initial = {"Autoconf": 'timeout 1800 make -j$jobs check > check.log', "Meson": "timeout 1800 meson compile -C lean > lean-build.log"}
 ic_body = re.search(r"^image_checks\(\) \{\n(.*?)^\}", t, re.M | re.S)[1]
 assert re.search(r'^ +own_link_checked "\$name" "\$times" "\$mark" "\$\(basename "\$p"\)"$', ic_body, re.M) and "link_checked" not in ic_body.replace("own_link_checked", "")
 for part, (inv, build) in want.items():
@@ -456,6 +461,10 @@ for part, (inv, build) in want.items():
     assert len(calls) == 1 and len(marks) == 1 and b.count(build) == 1 and marks[0] < b.index(build) < ic and b.count("tmark=") == 1, part
     cfgs = [m.start() for m in re.finditer(r"\.\./src/configure |meson setup |-S src -B ", b) if m.start() < b.index(build)]
     assert cfgs and max(cfgs) < marks[0], part
+    # A rebuild's mark follows the initial build too, whose links would
+    # otherwise count for it.
+    if part in initial:
+        assert b.count(initial[part]) == 1 and b.index(initial[part]) < marks[0], part
 PY
 then ok "run.sh: each toy build's image_checks gets the mark taken before the build it checks (Autoconf's and Meson's rebuild, CMake's build), a failed mark a failure"
 else bad "run.sh: an image_checks call without its build's mark"; fi

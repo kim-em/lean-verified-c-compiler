@@ -499,6 +499,10 @@ def run(d):
     t("corpus: an exported result has the reason and statuses but no diagnostic or output",
       "SOURCE_LINE" not in red and "PROGRAM_OUTPUT" not in red and '"reference does not compile"' in red
       and '"ref": 0' in red)
+    t("corpus: an exported result keeps each status under its own step (cut and cut_delivered distinct)",
+      difftest.redact({"corpus": "dir", "path": "p.c", "sha256": "0" * 64, "class": "disagree",
+                       "ref": {"status": 0}, "cut": {"status": 3}, "cut_delivered": {"status": 5}})["statuses"]
+      == {"ref": 0, "cut": 3, "cut_delivered": 5})
     t("corpus: an exported result with no step reached has empty statuses, not none (one shape in the summary and meta.json)",
       difftest.redact({"corpus": "dir", "path": "p.c", "sha256": "0" * 64, "class": "slice-check-error", "why": "x"})["statuses"] == {})
 

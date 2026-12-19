@@ -111,8 +111,8 @@ sub_harness() {
   # One read of the result lines, as text (a binary diagnostic between
   # them does not stop their replay), its status checked: 1 is no match,
   # more is a read error, the failure (#649).
-  # The lines are spooled to LOG.results and replayed from there, every
-  # byte kept (a NUL too).
+  # The lines are spooled to LOG.results and replayed from there, each as
+  # the log has it (a NUL too; a last line without its newline gains one).
   grep -aE '^(PASS|FAIL|SKIP) ' -- "$log" > "$log.results" || st=$?
   if [ "$st" -gt 1 ]; then fail "$label: its log $log could not be read (grep exit $st; the harness's exit $rc)"; return; fi
   cat -- "$log.results"
@@ -4906,7 +4906,8 @@ else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 #     that does not exist, and the duplicate-definition branch had no row).
 #     Each `if H : COND then` of `X64.emit`, with its `.error` (any
 #     payload; comments and strings aside), has exactly one row, the one
-#     whose Branch column cites COND's function by its full name, and every
+#     whose Branch column cites a name that resolves to COND's function's
+#     full name (a row's "`emit`'s Nth check" must be its place), and every
 #     name a row cites is a declaration (by its full name, namespaces
 #     tracked, or a suffix of one). The controls: the census without row
 #     5a; with row 5 in place of row 5a; with an unknown qualified name;
@@ -5029,6 +5030,13 @@ for r, h in zip(rows, hit):
 for i, w in enumerate(want):
     if w and sum(h == [i] for h in hit) != 1:
         bad.append(f"the branch on {w} has {sum(h == [i] for h in hit)} rows")
+# A row that names its branch's place ("`emit`'s first check") names the
+# place the guard has in emit.
+ORD = ("first", "second", "third", "fourth", "fifth")
+for r, h in zip(rows, hit):
+    for o in re.findall(r"`emit`'s (\w+) check", r):
+        if len(h) == 1 and (o not in ORD or ORD.index(o) != h[0]):
+            bad.append(f"row {r.split(' | ')[0][2:]} calls its branch emit's {o} check; it is the {ORD[h[0]]}")
 # Row 5's correction (#717): the code-model check is named as not run,
 # and emit makes no call of it.
 if re.search(r"(?<![\w'])checkCodeModel(?![\w'])", code):
@@ -5044,7 +5052,11 @@ awk '/^\| 5 \| `Backend\/X64\/Emit\.lean`, `emit` \|/ { r5 = $0 } /^\| 5a \| `Ba
 sed 's/`checkSpec`/`MissingNamespace.Program.check`/' "$cdoc" > "$out/census/unknown.md"
 sed 's/`Program.check` reports/`Cfg.check` reports/' "$cdoc" > "$out/census/other-check.md"
 sed 's/`X86Asm.Program.checkCodeModel`, is not run/`X86Asm.Program.checkCodeModel`, is run/' "$cdoc" > "$out/census/code-model.md"
-python3 -I - "$root/VerifiedCC/Backend/X64/Emit.lean" "$out/census/Emit4.lean" "$out/census/EmitProse.lean" "$out/census/EmitCM.lean" "$out/census/EmitOther.lean" "$out/census/EmitConj.lean" "$out/census/Commented.lean" <<'PY'
+sed "s/\`emit\`'s first check/\`emit\`'s second check/" "$cdoc" > "$out/census/ordinal.md"
+# (UTF-8 mode, -X utf8, here and for the census itself: emit's source and
+# the controls are UTF-8 whatever the locale.)
+python3 -I -X utf8 - "$root/VerifiedCC/Backend/X64/Emit.lean" "$out/census/Emit4.lean" "$out/census/EmitProse.lean" "$out/census/EmitCM.lean" "$out/census/EmitOther.lean" "$out/census/EmitConj.lean" "$out/census/Commented.lean" <<'PY' \
+  || fail "completeness: the census controls could not be generated"
 import sys
 s = open(sys.argv[1]).read()
 k = s.index("\ndef emit (")
@@ -5068,19 +5080,20 @@ PY
 sed 's/`checkSpec`/`census_commented_out`/' "$cdoc" > "$out/census/commented.md"
 sed 's/`checkSpec`/`census_nested_out`/' "$cdoc" > "$out/census/nested.md"
 census_ctl() { # DOC WANT [SRC [EXTRA]]: the check fails on DOC (emit's source SRC, one more Lean file EXTRA) with a message containing WANT
-  ! python3 -I -c "$census_py" "$root" "$1" "${3:-}" ${4:+"$4"} > "$1.out" 2>&1 && has -F "$2" < "$1.out"; }
-if census=$(python3 -I -c "$census_py" "$root" "$cdoc") && census_ctl "$out/census/no-5a.md" "census rows for emit" \
+  ! python3 -I -X utf8 -c "$census_py" "$root" "$1" "${3:-}" ${4:+"$4"} > "$1.out" 2>&1 && has -F "$2" < "$1.out"; }
+if census=$(python3 -I -X utf8 -c "$census_py" "$root" "$cdoc") && census_ctl "$out/census/no-5a.md" "census rows for emit" \
    && census_ctl "$out/census/dup-5.md" "has 2 rows" && census_ctl "$out/census/unknown.md" "names no declaration" \
    && census_ctl "$out/census/other-check.md" "the branch on VerifiedAsm.Program.check has 0 rows" \
    && census_ctl "$out/census/code-model.md" "code-model check" \
+   && census_ctl "$out/census/ordinal.md" "calls its branch emit's second check; it is the first" \
    && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "4 error branches, 4 guards" "$out/census/Emit4.lean" \
    && cp "$cdoc" "$out/census/cm.md" && census_ctl "$out/census/cm.md" "emit calls the code-model check" "$out/census/EmitCM.lean" \
    && cp "$cdoc" "$out/census/other-guard.md" && census_ctl "$out/census/other-guard.md" "is not one the census check knows" "$out/census/EmitOther.lean" \
    && cp "$cdoc" "$out/census/conj.md" && census_ctl "$out/census/conj.md" "is not the census's condition for VerifiedAsm.Program.check" "$out/census/EmitConj.lean" \
    && census_ctl "$out/census/commented.md" "\`census_commented_out\` names no declaration" "" "$out/census/Commented.lean" \
    && census_ctl "$out/census/nested.md" "\`census_nested_out\` names no declaration" "" "$out/census/Commented.lean" \
-   && python3 -I -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
-  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a fourth branch, and ignores .error in prose (a nested comment's too)"
+   && python3 -I -X utf8 -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a fourth branch, and ignores .error in prose (a nested comment's too)"
 else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
 
 # --- No test script names a hard-coded /var/tmp parent for its scratch,
@@ -5093,6 +5106,7 @@ IFS= read -r -d '' scratch_py <<'PY' || true
 import ast, os, re, shlex, sys
 # argv: a directory to leave out (tests/out), then the trees to read.
 def vt_path(p):
+    p = re.sub(r"/+", "/", p)  # //var/tmp is /var/tmp on Linux
     return p == "/var/tmp" or p.startswith("/var/tmp/")
 def sh_lines(text):
     """Logical lines (backslash continuations joined, numbered by their
@@ -5146,7 +5160,7 @@ def sh_bad(line):
             cmd = True
             continue
         if not cmd:
-            if cmdpos and t in ("if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "exec", "command"):
+            if cmdpos and t in ("if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "exec", "command", "env"):
                 continue
             if cmdpos and re.match(r"\w+=", t):
                 # A command-local TMPDIR=/var/tmp in place of the caller's.
@@ -5225,20 +5239,21 @@ mkdir -p "$out/scratch-lint"
 # The planted lines are made from vt, so that this file has none. Found:
 # an operand, a call continued onto the next line, -p's operand before
 # shell punctuation, a fallback under another variable, a command-local
-# TMPDIR=/var/tmp, -p in an option bundle, mktemp after `if`; in Python a
+# TMPDIR=/var/tmp (after env too), -p in an option bundle, mktemp after
+# `if`, //var/tmp; in Python a
 # keyword dir=, one over two lines, one after a nested call, a bytes path
 # and a positional directory. Not found: the TMPDIR fallback (with a
 # comment naming /var/tmp), a sibling of /var/tmp, another command
 # on the line naming it, and mktemp as another command's argument; in
 # Python, os.getenv's TMPDIR fallback (another mapping's .get is found).
 vt=/var/tmp
-printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\nmktemp -d -p %s; echo done\nmktemp -d -p %s>/dev/null\nf=$(mktemp -d "${VCC_SCRATCH:-%s}/x.XXXXXX")\ng=$(TMPDIR=%s mktemp -d)\nmktemp -dp%s x.XXXXXX\nif mktemp -d -p %s; then :; fi\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.sh"
+printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\nmktemp -d -p %s; echo done\nmktemp -d -p %s>/dev/null\nf=$(mktemp -d "${VCC_SCRATCH:-%s}/x.XXXXXX")\ng=$(TMPDIR=%s mktemp -d)\nmktemp -dp%s x.XXXXXX\nif mktemp -d -p %s; then :; fi\nenv TMPDIR=%s mktemp -d\nmktemp -d -p /%s\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.sh"
 printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\ng = tempfile.mkdtemp(dir=b"%s")\nh = tempfile.mkdtemp("", "vcc-", "%s")\ni = tempfile.TemporaryFile(dir="%s")\nj = tempfile.SpooledTemporaryFile(0, "w+b", -1, None, None, None, None, "%s")\nimport os\nk = tempfile.mkdtemp(dir=os.environ.get("TEMP") or "%s")\nl = tempfile.mkdtemp(dir=os.environ.get("TEMP", "%s"))\ncfg = {}\nm = tempfile.mkdtemp(dir=cfg.get("TMPDIR", "%s"))\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
 printf 'd=$(mktemp -d "${TMPDIR:-%s}/x.XXXXXX")  # falls back to %s\ne=$(mktemp -d %s-cache/x.XXXXXX)\nf=$(mktemp -d); echo "mention %s"\nprintf "%%s\\n" mktemp %s\n' "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/good.sh"
 printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "%s")\ne = tempfile.mkdtemp(dir="%s2")\nf = tempfile.mkdtemp(dir=os.environ.get("TMPDIR", "%s"))\ng = tempfile.mkdtemp(dir=os.getenv("TMPDIR", "%s"))\n' "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/good.py"
 ctl=$(python3 -I -c "$scratch_py" /nonexistent "$out/scratch-lint")
 sl=$out/scratch-lint
-want_ctl="$sl/bad.py:11 $sl/bad.py:12 $sl/bad.py:14 $sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.py:8 $sl/bad.py:9 $sl/bad.sh:1 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6 $sl/bad.sh:7 $sl/bad.sh:8 $sl/bad.sh:9"
+want_ctl="$sl/bad.py:11 $sl/bad.py:12 $sl/bad.py:14 $sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.py:8 $sl/bad.py:9 $sl/bad.sh:1 $sl/bad.sh:10 $sl/bad.sh:11 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6 $sl/bad.sh:7 $sl/bad.sh:8 $sl/bad.sh:9"
 found=$(python3 -I -c "$scratch_py" "$out" "$root/tests"); r=$?
 if [ "$r" -eq 0 ] && [ -z "$found" ] && [ "$ctl" = "$want_ctl" ]; then
   pass "scratch: no test script makes scratch directly under /var/tmp in the forms checked (mktemp operands, tempfile's dir); the planted forms are found, the TMPDIR fallback and siblings are not"
@@ -5272,7 +5287,7 @@ sh_case() { # NAME RC WANT LINES...: sub_harness on a log of LINES (none: an emp
   elif [ $# -eq 0 ]; then : > "$out/sub-harness/$name.log"; else printf '%s\n' "$@" > "$out/sub-harness/$name.log"; fi
   got=$(passes=0 fails=0; sub_harness "case $name" fake "$out/sub-harness/$name.log" "$rc" > "$out/sub-harness/$name.out"
         echo "$passes $fails $(grep -acE '^(PASS|FAIL|SKIP) fake: ' "$out/sub-harness/$name.out")")
-  # The replay is exactly the log's result lines, in order, byte for byte: no other line of it.
+  # The replay is exactly the log's result lines, in order, as grep -a gives them: no other line of it.
   { grep -av '^FAIL case ' "$out/sub-harness/$name.out" || :; } | cmp -s - <(grep -aE '^(PASS|FAIL|SKIP) ' "$out/sub-harness/$name.log" 2>/dev/null) || got="$got (replay differs)"
   if [ "$got" = "$want" ]; then pass "sub_harness: $name: adds $want (passes, failures, replayed lines)"
   else fail "sub_harness: $name: adds $got (passes, failures, replayed lines), not $want"; fi
@@ -5303,7 +5318,7 @@ then pass "sub_harness: a log whose read fails after the file checks is a failur
 else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
 # Each of the six sub-harnesses' runs is checked by sub_harness with its
 # trailer name, on the next line, and its log is not read otherwise.
-if python3 -I - "$root/tests/run.sh" <<'PY'
+if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
 want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"), "tracker_test.py": ("tracker", "tracker-test.log"),

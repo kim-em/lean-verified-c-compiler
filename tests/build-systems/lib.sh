@@ -602,7 +602,7 @@ prog, links, bad, unchecked = sys.argv[2], 0, False, False
 # The driver options whose operand is the next word (Driver/Args.lean).
 SEPARATE = {"-Xlinker", "-Xassembler", "-Xpreprocessor", "-I", "-D", "-U", "-isystem", "-iquote", "-idirafter",
             "-include", "-imacros", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot", "-imultilib",
-            "-MF", "-MT", "-MQ", "--sysroot", "-B", "-l", "-L", "-T", "-u", "-z", "--param"}
+            "-MF", "-MT", "-MQ", "--sysroot", "-B", "-l", "-L", "-T", "-u", "-z", "--param", "-x"}
 try:
     with open(sys.argv[1], "rb") as f:
         parts = f.read().split(b"\n")
@@ -612,14 +612,14 @@ except OSError:
 if parts[-1] != b"":
     sys.exit(3)
 parts.pop()
-lines = [x.decode("utf-8", "replace") for x in parts[int(sys.argv[3]):]]
+lines = parts[int(sys.argv[3]):]
 for line in lines:
     try:
-        r = json.loads(line)
+        r = json.loads(line.decode("utf-8"))
         args, ps = r["args"], r["passes"]
         ok = isinstance(args, list) and all(isinstance(a, str) for a in args) and isinstance(ps, list) \
             and all(isinstance(p, dict) and isinstance(p.get("pass"), str) for p in ps)
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):  # UnicodeDecodeError is a ValueError
         ok = False
     if not ok:
         bad = True

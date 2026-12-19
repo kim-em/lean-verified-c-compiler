@@ -36,7 +36,8 @@ nresults = 0  # the results printed, for the completion trailer tests/run.sh che
 def check(name, ok):
     global fails, nresults
     nresults += 1
-    print(("PASS " if ok else "FAIL ") + "mutation-check: " + name)
+    # One line: a diagnostic's later lines would be read as results.
+    print(("PASS " if ok else "FAIL ") + "mutation-check: " + " ".join(name.split("\n")))
     if not ok:
         fails += 1
 
