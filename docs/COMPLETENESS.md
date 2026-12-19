@@ -118,7 +118,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   included, and with one thread live an `asm` write-only memory operand over
   a location with an atomic history (N7). The static part of N7, an `asm` memory operand of
   `_Atomic` type, is an intake refusal;
-* for an initialised automatic aggregate whose address can escape or that has an `_Atomic` subobject at any depth, a `goto` after its declaration in its block, at any depth, to a label at or before it in that block, at any depth (N8(c)), which C17 defines and which intake refuses from PR C6 on, again after docs/design/C17-PROFILE.md's PR 3 lifts `slice.goto-reinit` and `slice.jump-init` (main refuses it today), and, for a direct AST client, a second or nested `.init` of it, or a naming of it before its `.init` other than in the run of hoisted single-store `__initv` address temporaries directly before it, named only by its `.init` (CONCURRENCY.md 1.4, N8's prefill invariant);
+* for an initialised automatic aggregate whose address can escape or that has an `_Atomic` subobject at any depth, a `goto` after its declaration in its block, at any depth, to a label at or before it in that block, at any depth (N8(c)), which C17 defines and which intake refuses from PR C6 on, again after docs/design/C17-PROFILE.md's PR 3 lifts `slice.goto-reinit` and `slice.jump-init` (main refuses it today), and, for a direct AST client, a second or nested `.init` of it, or a naming of it before its `.init` (CONCURRENCY.md 1.4, N8's prefill invariant);
 * `__atomic_always_lock_free` whose pointer argument is not a null
   pointer constant (CONCURRENCY.md 1.4), a GNU extension, the inline
   GNU `__atomic_test_and_set` (its result differs from GCC's for an old
@@ -583,38 +583,21 @@ structural comparison of `Ast.Program`).
   observation changes.
   Lifting the refusal means the semantics adopting the pinned GCC's order for
   these initialisers, and the intake rule then going.
-* **An initialiser that names the object it initialises, in a store
-  after the first elaborated step** (`slice.init-order`,
-  `Slice.checkHoisted`; the first step may be an implicit zero, so
-  `int a[2] = { [1] = a[0] };` hoists its only explicit initialiser, and
-  a GNU range's one written value gives several stores). The frontend
-  evaluates such a value into a temporary before every store of the
-  object (lean-c-frontend 63fa194, `hoistSelfReads`); GCC 11's order
-  among the stores can differ (`tests/intake/reject/init-hoisted.c`:
-  GCC's `a[1]` is 9, the frontend's order's 0; `init-hoisted-read.c`:
-  GCC reads `a[0]` after its store, the frontend's order before it). The
-  hoisting also puts the value before the initialisers before it: in
-  `struct S { int x; int *p; } s = {first(), &s.x + 32};` the
-  out-of-bounds addition comes before `first()`, which GCC calls first
-  (if it traps, GCC's execution is defined). So the intake refuses such a
-  value unless it is an address whose evaluation cannot be undefined
-  (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a literal
-  index (`constIdx?`) into a fixed-length array within its bounds, `&a[k]` and `a + k`
-  up to one past the end (6.5.6p8 for both spellings, with 6.5.3.2p3
-  making `&a[k]` the addition); a converted index only when the
-  constant is in 0..127, which the conversions `constIdx?` follows (not one to `_Bool`)
-  keep (6.3.1.3p1),
-  so `(unsigned int)(signed char)255` is refused; `.x = &s.y`, `&s.a[1]`
-  and `&s.a[2]` on an `int a[2]` are accepted; `hoisted_unsafe_rejected`).
-  This refuses programs main admitted before the frontend hoisted
-  (`int a[2] = {1, a[0]};`, whose steps then evaluated `a[0]` in place,
-  after the store of 1, and the trap example). Lifting it needs the frontend to keep the value
-  in place or to mark the hoisting (kim-em/lean-c-frontend#233), or the
-  semantics to give GCC's order (#368).
-  A C local named `__initv` that shadows another, which the frontend
-  renames `__initv.N`, the temporaries' form, is refused with it
-  (`Slice.isUserInitvName`, `user_initv_rejected`), so that its read does
-  not pass for a temporary's; the identifier is reserved (C17 7.1.3).
+* **GNU range designators whose value reads an object**
+  (`slice.range`, `Slice.checkLocal`, `Slice.checkReplicated`). Since
+  lean-c-frontend's decision 56 (lean-c-frontend#318) the frontend holds
+  a range's value in a `__range.N` temporary when it reads an object, not
+  only when it has side effects: the range's first store assigns the
+  temporary and its later stores read it, so the value is evaluated
+  once. The intake has no rule for that temporary and refuses the range,
+  so `int a[2] = {[0 ... 1] = n, [1] = 0};` and `int a[4] = {[0 ... 3] =
+  n};`, which the intake accepted while the frontend repeated such a
+  value at each element, are now refused
+  (`tests/lean/IntakeTests.lean`, the range guards). A range of values
+  that read nothing (`[0 ... 1] = 7`) stays accepted. Lifting the
+  refusal means admitting the temporary: its assignment in the first
+  store and its reads in the later ones, with the temporary named by
+  nothing else.
 * **A unit that only queries a refused attribute name**
   (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,
   a source-path driver refusal outside `compileUnit`, which

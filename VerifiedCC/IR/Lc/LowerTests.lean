@@ -401,9 +401,10 @@ interface with the environment; a used one does. -/
 -- The escaping shape of docs/design/CONCURRENCY.md 1.4 N8(c): the address is published, and padding follows `c`.
 #guard rejections "struct S { char c; int x; }; void publish(struct S *p); int f(int n) { { l: ; struct S s = { 1, 2 }; publish(&s); if (!n) { n = 1; goto l; } return s.x; } }" = ["slice.goto-reinit"]
 #guard rejections "struct S { char c; int x; }; void publish(struct S *p); int f(int n) { goto l; { m: ; struct S s = { 1, 2 }; l: publish(&s); if (!n) { n = 1; goto m; } return s.x; } }" = ["slice.jump-init", "slice.goto-reinit"]
--- (The second value names `a`, so the frontend evaluates it before the
--- stores, since lean-c-frontend 63fa194: `slice.init-order` too.)
-#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.init-order", "slice.goto-reinit"]
+-- (The second value names `a`; the frontend evaluates it in place, after
+-- the store of `n`, since lean-c-frontend's decision 56, so no
+-- `slice.init-order`.)
+#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.goto-reinit"]
 #guard rejections "int f(int n) { { l: ; int x = n ? x + 1 : 41; if (!n) { n = 1; goto l; } return x; } }" = []
 
 /- A `switch` is in the slice, but not a `case` label reached past the

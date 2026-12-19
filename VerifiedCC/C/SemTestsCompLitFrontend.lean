@@ -405,15 +405,17 @@ theorem frontend_stmt_expr_jump_into : True := by
       | .ok _ => throwError m!"{src}: the jump into is accepted"
   trivial
 
-/-- A GNU range designator whose value has no side effects,
-`(int[3]){[0 ... 1] = i, [2] = ++i}`, is a store per element of the
-range, each with the same value expression (here `i`): the semantics
+/-- A GNU range designator whose value has no side effects and reads no
+object, `(int[3]){[0 ... 1] = 7, [2] = ++i}`, is a store per element of
+the range, each with the same value expression (here `7`): the semantics
 evaluates it once and holds the value for both stores (`litHold`,
-`SemTestsCompLit.lit_range_once`), as GCC does, so a sibling's `++i`
-cannot fall between two reads. -/
+`SemTestsCompLit.lit_range_once`), as GCC does. A value that reads an
+object, `[0 ... 1] = i`, the frontend holds in a `__range.N` temporary
+since lean-c-frontend's decision 56 (lean-c-frontend#318), assigned by
+the first store, as for a value with side effects (below). -/
 theorem frontend_lit_range_shared : True := by
   run_tac do
-    match bodyOf "int f(void) { int i = 0; int *p = (int[3]){[0 ... 1] = i, [2] = ++i}; return p[0]; }" with
+    match bodyOf "int f(void) { int i = 0; int *p = (int[3]){[0 ... 1] = 7, [2] = ++i}; return p[0]; }" with
     | .error e => throwError m!"{e}"
     | .ok b => match stmtLitSteps b with
       | [steps] => match steps.toList with
@@ -421,6 +423,14 @@ theorem frontend_lit_range_shared : True := by
           unless e₀ == e₁ && !(e₁ == e₂) do
             throwError m!"the range's stores do not share their value: {repr e₀} / {repr e₁}"
         | _ => throwError m!"{steps.size} steps, not three stores"
+      | ls => throwError m!"{ls.length} literals"
+    match bodyOf "int f(void) { int i = 0; int *p = (int[3]){[0 ... 1] = i, [2] = ++i}; return p[0]; }" with
+    | .error e => throwError m!"{e}"
+    | .ok b => match stmtLitSteps b with
+      | [steps] => match steps.toList with
+        | [.store _ (.mk (.assign (.mk (.var (.local t)) _ _ _) _) _ _ _), _, _] =>
+          unless t.startsWith "__range." do throwError m!"the first store assigns {t}"
+        | _ => throwError m!"{steps.size} steps, not a store assigning the temporary and two more"
       | ls => throwError m!"{ls.length} literals"
   trivial
 

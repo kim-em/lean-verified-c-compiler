@@ -1862,11 +1862,6 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("  v.source.isEmpty && v.name.startsWith \"__range.\"", "  v.name.startsWith \"__range.\"")],
          test=(INTAKE_TESTS, "user_range_name_accepted")),
-    dict(id="s1-range-hoisted",
-         what="Slice.replicatedAt?: the reads of a GNU range's hoisted temporaries count as replicated values",
-         file=SLICE,
-         hunks=[("    | .store _ v => if Expr.initPure v then none else some v.loc", "    | .store _ v => if Expr.readsNothing v then none else some v.loc")],
-         test=(INTAKE_TESTS, "range_hoisted_accepted")),
     dict(id="s1-range-replicated",
          what="Slice.adjacentOffset?: a GNU range value that reads an object, stored once per element "
               "without a temporary, is in the slice, so another initialiser's side effect may come "
@@ -2022,62 +2017,6 @@ MUTATIONS += [
          hunks=[("  | a :: as, b :: bs => subobjectPlace a < subobjectPlace b || (subobjectPlace a == subobjectPlace b && pathLayoutLE as bs)\n",
                  "  | a :: as, b :: bs => subobjectPlace a < subobjectPlace b\n")],
          test=(INTAKE_TESTS, "init_order_list_steps")),
-    # A value the frontend evaluates before the stores of the object it
-    # names (lean-c-frontend `hoistSelfReads`, 63fa194).
-    dict(id="s1-hoisted-block",
-         what="Slice.checkStmt: a block's values evaluated before the stores of the object they name are not looked at",
-         file=SLICE,
-         hunks=[("  | .block _ body, fl => checkStmts loc body fl ++ checkHoisted body\n",
-                 "  | .block _ body, fl => checkStmts loc body fl\n")],
-         test=(INTAKE_TESTS, "init_hoisted_rejected")),
-    dict(id="s1-hoisted-reads",
-         what="Slice.hoistedSelfRef?: a hoisted address that Expr.hoistSafe accepts is refused",
-         file=SLICE,
-         hunks=[("          | .store _ v => if !Expr.hoistSafe v && Expr.namesLocal x v then some v.loc else none\n",
-                 "          | .store _ v => if Expr.namesLocal x v then some v.loc else none\n")],
-         test=(INTAKE_TESTS, "init_hoisted_rejected")),
-    dict(id="s1-hoisted-unsafe-add",
-         what="Slice.Expr.hoistSafe: a hoisted pointer addition of a constant is taken to be defined past one past the end",
-         file=SLICE,
-         hunks=[("  | .mk (.ptrAdd a i _ false) _ _ _ => match Expr.decayedFixedLen? a, Expr.constIdx? i with\n    | some n, some k => decide (0 ≤ k) && decide (k ≤ n) && Expr.hoistSafe a\n",
-                 "  | .mk (.ptrAdd a i _ false) _ _ _ => match Expr.decayedFixedLen? a, Expr.constIdx? i with\n    | some _, some k => decide (0 ≤ k) && Expr.hoistSafe a\n")],
-         test=(INTAKE_TESTS, "hoisted_unsafe_rejected")),
-    dict(id="s1-hoisted-idx-conv",
-         what="Slice.Expr.constIdx?: a converted index is taken at its unconverted value",
-         file=SLICE,
-         hunks=[("      | some v => if decide (0 ≤ v) && decide (v ≤ 127) then some v else none\n",
-                 "      | some v => some v\n")],
-         test=(INTAKE_TESTS, "hoisted_unsafe_rejected")),
-    dict(id="s1-hoisted-addr-one-past",
-         what="Slice.Expr.hoistSafe: `&` of a subscript one past the end is refused",
-         file=SLICE,
-         hunks=[("    match Expr.decayedFixedLen? a, Expr.constIdx? i with\n    | some n, some k => decide (0 ≤ k) && decide (k ≤ n) && Expr.hoistSafe a\n",
-                 "    match Expr.decayedFixedLen? a, Expr.constIdx? i with\n    | some n, some k => decide (0 ≤ k) && decide (k < n) && Expr.hoistSafe a\n")],
-         test=(INTAKE_TESTS, "hoisted_unsafe_rejected")),
-    dict(id="s1-hoisted-names",
-         what="Slice.hoistedSelfRef?: a value naming the object the run after it initialises is not taken for a hoisted one",
-         file=SLICE,
-         hunks=[("      if t.startsWith \"__initv.\" && steps.toList.any (fun | .store _ v => Expr.namesLocal x v | _ => false) then\n",
-                 "      if false then\n")],
-         test=(INTAKE_TESTS, "init_hoisted_rejected")),
-    dict(id="s1-hoisted-temp-only",
-         what="Slice.hoistedSelfRef?: any local's initialiser naming the next object (a compound literal, say) is taken for a hoisted temporary",
-         file=SLICE,
-         hunks=[("      if t.startsWith \"__initv.\" && steps.toList.any (fun | .store _ v => Expr.namesLocal x v | _ => false) then\n",
-                 "      if steps.toList.any (fun | .store _ v => Expr.namesLocal x v | _ => false) then\n")],
-         test=(INTAKE_TESTS, "init_hoisted_rejected")),
-    dict(id="s1-init-pure-hoisted",
-         what="Slice.Expr.initPure: the read of a hoisted temporary counts as a read",
-         file=SLICE,
-         hunks=[("def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v || Expr.hoistedRead v\n",
-                 "def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v\n")],
-         test=(INTAKE_TESTS, "init_order_hoisted_read")),
-    dict(id="s1-hoisted-read-volatile",
-         what="Slice.Expr.hoistedRead: a volatile object's read is taken for a hoisted temporary's",
-         file=SLICE,
-         hunks=[("t.startsWith \"__initv.\" && !q.quals.volatile\n", "t.startsWith \"__initv.\"\n")],
-         test=(INTAKE_TESTS, "init_order_hoisted_read")),
-    # `prune` and the other `__asm__` names of a symbol.
     dict(id="s1-prune-shared-globals",
          what="Slice.prune: the other names of a removed object's symbol are kept",
          file=SLICE,
@@ -7116,7 +7055,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 62, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 697, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 698, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 333, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
@@ -12021,7 +11960,7 @@ MUTATIONS += [
          hunks=[("(.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++", "(.val (.ptr q') (fp ++ f₃ ++")],
          test=(C_TESTS_RMW, "vol_vm_ptr_postinc_events")),
     # Codex round 3 of PR #294: the early read of `+=` on a pointer to a
-    # VLA, the volatile atomic exchange and the user `__initv` refusal.
+    # VLA and the volatile atomic exchange.
     dict(id="vla-compoundlhs-vm",
          what="compoundLhs: += on a pointer to a VLA has no early read",
          file="VerifiedCCSpec/C/EvalOrder.lean",
@@ -12097,11 +12036,6 @@ MUTATIONS += [
          hunks=[("  | .atomicExchange obj _ _ false => (atomicAccessOf T obj.ty).isSome\n",
                  "  | .atomicExchange obj _ _ false => (atomicAccessNV T obj.ty).isSome\n")],
          test=("VerifiedCC/C/SemTestsAtomics.lean", "tas_vol_redex")),
-    dict(id="s1-user-initv",
-         what="Slice.checkLocal: a C local renamed __initv.N is not refused",
-         file=SLICE,
-         hunks=[("  (if isUserInitvName v then\n", "  (if false then\n")],
-         test=(INTAKE_TESTS, "user_initv_rejected")),
 ]
 
 # Milestone 9, atomics under the sequential semantics: one mutation per rule

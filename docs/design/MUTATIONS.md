@@ -4558,7 +4558,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-vm-ptr-incdec-post` | C/Expr | Red.vmPtrIncDec: prefix and postfix values swapped | VerifiedCC/C/SemTestsVolRMW `vm_ptr_inc` | not measured |
 | `vla-vol-vm-ptr-compound-order` | C/VolRMW | VolRMW.vmPtrCompound: the write's event before the read's | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_add_events` | not measured |
 | `vla-vol-vm-ptr-incdec-post` | C/VolRMW | VolRMW.vmPtrIncDec: a postfix operator's value is the new pointer | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_postinc_events` | not measured |
-| `s1-range-hoisted` | Frontend/Slice | Slice.replicatedAt?: the reads of a GNU range's hoisted temporaries count as replicated values | tests/lean/IntakeTests `range_hoisted_accepted` | not measured |
+| `s1-range-hoisted` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
 | `vla-vm-ptr-compound-nc` | C/Expr | Red.vmPtrCompound: the read of the pointer need not be unsequenced-conflict-free with the index | VerifiedCC/C/SemTestsVolRMW `vm_ptr_add_conflict` | not measured |
 | `vla-accessed-vm-compound` | C/Expr | accessed: a completed += on a pointer to a VLA accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_compound_vol_obj_ub` | not measured |
 | `vla-accessed-vm-held` | C/Expr | accessed: a completed += on a pointer to a VLA with its read held accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_compound_held_vol_obj_ub` | not measured |
@@ -4572,7 +4572,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
 | `atom-exchange-nv` | C/Atomic | AtomicStep.exchange: a volatile object has no exchange | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
 | `atom-nodein-exchange-nv` | C/Atomic | AtomicNodeIn: a volatile exchange is not an atomic redex; a valid one still steps (`Step.atomicVol`, `tas_void_steps`), and one with no volatile step (through a null object pointer, say) loses `Step.atomicVolUB` and is stuck, not undefined | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
-| `s1-user-initv` | Frontend/Slice | Slice.checkLocal: a C local renamed __initv.N is not refused | tests/lean/IntakeTests `user_initv_rejected` | not measured |
+| `s1-user-initv` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
 
 ## Milestone 6, PR 2 (PIEs)
 
@@ -5661,8 +5661,8 @@ killed in their named tests.
 | `s1-path-layout-rest` | Frontend/Slice | Slice.pathLayoutLE: the steps after an equal first step are not compared | tests/lean/IntakeTests `init_order_list_steps` | |
 | `s1-store-runs` | Frontend/Slice | Slice.storeRuns: a store out of layout order continues the run | tests/lean/IntakeTests `init_order_list_steps` | |
 | `s1-merge-stable` | Frontend/Slice | Slice.mergeStores: of two stores of one place, the later run's comes first | tests/lean/IntakeTests `init_order_list_steps` | |
-| `s1-init-pure-hoisted` | Frontend/Slice | Slice.Expr.initPure: the read of a hoisted temporary counts as a read | tests/lean/IntakeTests `init_order_hoisted_read` | |
-| `s1-hoisted-read-volatile` | Frontend/Slice | Slice.Expr.hoistedRead: a volatile object's read is taken for a hoisted temporary's | tests/lean/IntakeTests `init_order_hoisted_read` | |
+| `s1-init-pure-hoisted` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-read-volatile` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
 | `s1-prune-shared-globals` | Frontend/Slice | Slice.prune: the other names of a removed object's symbol are kept | tests/lean/IntakeTests `prune_shared_names` | |
 | `s1-prune-shared-strs` | Frontend/Slice | Slice.prune: the literals of a kept other name's inline body are removed | tests/lean/IntakeTests `prune_shared_names` | |
 | `s1-prune-shared-refs` | Frontend/Slice | Slice.prune: what a kept other name's inline body refers to may be removed | tests/lean/IntakeTests `prune_shared_names` | |
@@ -5670,13 +5670,13 @@ killed in their named tests.
 | `atom-casokwbback-none` | C/Atomic | AtomicUBSome.casOkWBBack: the premise that `*expected` cannot be written back is reversed (the rule then applies when the write-back can be made, not when it cannot) | C/SemTestsAtomics `cas_writeback_readonly_ub`, which proves `AtomicUBSome.casOkWBBack` of a read-only `*expected` directly | |
 | `atom-casfail-nowb` | C/Atomic | AtomicStep.casFail: a failing compare-exchange with write-back has no step | C/SemTestsAtomics `cas_writeback_failure` | |
 | `atom-entry-atomic-incoming` | C/Step | entryVal: an argument to a K&R atomic integer parameter whose incoming type is atomic (the frontend's, lean-c-frontend#143) is not converted | C/SemTestsAtomics `knr_atomic_bool_bind_atomic_incoming` | |
-| `s1-hoisted-block` | Frontend/Slice | Slice.checkStmt: a block's values evaluated before the stores of the object they name are not looked at | tests/lean/IntakeTests `init_hoisted_rejected` | the hoisted-value guards |
-| `s1-hoisted-reads` | Frontend/Slice | Slice.hoistedSelfRef?: a hoisted value that is an address that cannot be undefined (`Expr.hoistSafe`) is refused | tests/lean/IntakeTests `init_hoisted_rejected` | |
-| `s1-hoisted-unsafe-add` | Frontend/Slice | Slice.Expr.hoistSafe: a hoisted pointer addition of a constant is taken to be defined past one past the end | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
-| `s1-hoisted-idx-conv` | Frontend/Slice | Slice.Expr.constIdx?: a converted index is taken at its unconverted value | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
-| `s1-hoisted-addr-one-past` | Frontend/Slice | Slice.Expr.hoistSafe: `&` of a subscript one past the end is refused | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
-| `s1-hoisted-names` | Frontend/Slice | Slice.hoistedSelfRef?: a value naming the object the run after it initialises is not taken for a hoisted one | tests/lean/IntakeTests `init_hoisted_rejected` | |
-| `s1-hoisted-temp-only` | Frontend/Slice | Slice.hoistedSelfRef?: any local's initialiser naming the next object (a compound literal, say) is taken for a hoisted temporary (Codex round 9) | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-hoisted-block` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-reads` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-unsafe-add` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-idx-conv` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-addr-one-past` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-names` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-temp-only` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
 | `s1-asm-shared-forbidden` | Frontend/Slice | Slice.ExprNode.forbidden?: a reference through another name of a shared symbol is not forbidden | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-asm-shared-node` | Frontend/Slice | Slice.checkNode: a reference through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-asm-shared-callee` | Frontend/Slice | Slice.checkCallee: a call through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
@@ -7510,3 +7510,18 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 | `va-def-accepted` | Frontend/Slice | checkFunction: a variadic definition is not refused as one | tests/lean/IntakeTests `variadic_definition_refused` | not measured |
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
 | `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass seven arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
+
+## The lean-c-frontend 14f507a3 repin (its decision 56)
+
+The frontend evaluates every initialiser value in place, at its own step
+(lean-c-frontend's decision 56, lean-c-frontend#318), so it no longer
+hoists a value naming the object into an `__initv.N` temporary, and holds
+a GNU range's value in a `__range.N` temporary when it reads an object as
+well as when it has side effects. `Slice.checkHoisted`, `Expr.hoistSafe`,
+`Expr.hoistedRead`, `hoistedSelfRef?` and `isUserInitvName` are deleted,
+and `Expr.initPure` is `Expr.readsNothing`. The eleven mutations of that
+code are retired (their rows above say so): `s1-range-hoisted`,
+`s1-hoisted-block`, `s1-hoisted-reads`, `s1-hoisted-unsafe-add`,
+`s1-hoisted-idx-conv`, `s1-hoisted-addr-one-past`, `s1-hoisted-names`,
+`s1-hoisted-temp-only`, `s1-init-pure-hoisted`,
+`s1-hoisted-read-volatile` and `s1-user-initv`. No mutation is added.

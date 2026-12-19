@@ -1,12 +1,14 @@
 /* Outside the first slice (original work, Apache-2.0). An initialiser
-   after the first names the object it initialises and writes it:
-   lean-c-frontend (since 63fa194, lean-c-frontend#166) evaluates such a
-   value into a temporary before every store of the object, so the
-   write a[1] = 9 comes before a[1]'s zero step and f returns 0; gcc 11
-   -O0 evaluates it in layout order, after a[1] is zeroed, so f returns 9
-   (the program exits 0). Where C17 leaves the choice open the semantics
-   is to follow GCC (decision 43), so such a value is refused
-   (docs/COMPLETENESS.md).
+   names the object it initialises and writes it, and the list has a zero
+   step (a[1], not initialised explicitly). lean-c-frontend evaluates the
+   value in place (its decision 56) and places the zero of a[1] right
+   after the explicit step before it in layout, so a[1] = 9 comes after
+   a[1] is zeroed and f returns 9, as gcc 11 -O0 does (the program would
+   exit 0). C17 6.7.9p19 leaves the time of the implicit initialisation
+   open, and the intake does not rely on the frontend's choice of it, so
+   a value that may read or modify the object beside a zero or string
+   step is refused, conservatively (Slice.checkInitOrder;
+   docs/COMPLETENESS.md).
    expect: slice.init-order */
 int f(void) {
   int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)};
