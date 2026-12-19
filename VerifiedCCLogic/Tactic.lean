@@ -74,7 +74,10 @@ def headOf (e : Expr) : MetaM (Name × Array Expr) := do
   if e.isConstOf .anonymous then return (.anonymous, #[])
   let e ← whnfD e
   match e.getAppFn with
-  | .const n _ => return (n, e.getAppArgs)
+  | .const n _ =>
+    -- A term stuck on a variable (`if flag then … else …`) is unknown,
+    -- like a variable.
+    if (← getEnv).isConstructor n then return (n, e.getAppArgs) else return (.anonymous, #[])
   | _ => return (.anonymous, #[])
 
 /-- A string literal, after unfolding definitions. -/
@@ -367,16 +370,19 @@ def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
   for d in ← getLCtx do
     if d.isImplementationDetail || d.fvarId == h then continue
     let ty ← instantiateMVars d.type
-    if let some (_, l, _) := ty.eq? then
-      if l.isAppOf ``VerifiedCC.Logic.pureVal || l.isAppOf ``VerifiedCC.Logic.valOf then
+    if let some (_, l, r) := ty.eq? then
+      let isVal (e : Expr) := e.isAppOf ``VerifiedCC.Logic.pureVal || e.isAppOf ``VerifiedCC.Logic.valOf
+      if isVal l then
         eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax (mkFVar d.fvarId)):term))
+      else if isVal r then
+        eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| ← $(← Term.exprToSyntax (mkFVar d.fvarId)):term))
   unless eqs.isEmpty do
     let hid0 := mkIdent (← h.getUserName)
     let base ← [``VerifiedCC.Logic.valOf, ``Option.getD_some, ``ne_eq, ``not_true_eq_false].mapM fun n =>
       `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
     let lemmas := eqs ++ base.toArray
     if let some [] ← tryTac g (← `(tactic|
-        (simp (config := { decide := true }) only [$lemmas,*] at $hid0:ident; first | done | contradiction))) then
+        (simp (config := { decide := true }) only [$lemmas,*] at $hid0:ident; first | done | contradiction | omega))) then
       return true
   let saved ← saveState
   try
@@ -387,7 +393,7 @@ def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
         (simp (config := { decide := true }) only [VerifiedCC.Logic.valOf, VerifiedCC.Logic.pureVal,
           LeanCFrontend.Ast.Expr.ty, Option.getD_some, Option.map_some, ne_eq, not_true_eq_false,
           Int.reduceEq, Int.reduceNe, Bool.and_true, Bool.true_and, ↓reduceIte] at $hid:ident;
-          first | done | contradiction))) then
+          first | done | contradiction | omega))) then
       return true
     saved.restore
     return false
@@ -399,11 +405,17 @@ def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
 `simp` with the context's hypotheses. -/
 def decidedFalse (g : MVarId) : TacticM Bool := g.withContext do
   let p ← instantiateMVars (← g.getType)
-  if p.hasExprMVar then return false
-  let ng ← mkFreshExprMVar (mkNot p)
-  let some [] ← tryTac ng.mvarId! (← `(tactic| first | decide | (simp (config := { decide := true }) [*]; done)))
-    | return false
-  return true
+  unless p.hasExprMVar do
+    let ng ← mkFreshExprMVar (mkNot p)
+    if let some [] ← tryTac ng.mvarId! (← `(tactic| first | decide | exact of_decide_eq_true rfl |
+        (simp (config := { decide := true }) [*]; done))) then
+      return true
+  -- With witnesses still unknown: `simp` with the context takes `P` to
+  -- `False` whatever they are. Nothing is kept.
+  let saved ← saveState
+  let r ← tryTac g (← `(tactic| (simp (config := { decide := true }) [*]; guard_target =ₛ False)))
+  saved.restore
+  return r.isSome
 
 /-- Run the goal forward. `stepped`: a rule has been applied to it.
 `seen`: the loop heads met on the way, not cut, so that meeting one again

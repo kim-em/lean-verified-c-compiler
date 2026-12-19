@@ -24,8 +24,10 @@ only.
   silent steps, never undefined, stuck or making an event on the way.
 * `exec_pure`, `exec_assign`: pure integer expressions and assignments
   to integer variables, evaluated once and for all against `C.Step`.
+  "Integer" here is the frontend's `.int k` other than `_Bool`
+  (`intTy`), with an access chunk: enumerated types are not covered.
 * `exec_incDec`: prefix and postfix `++` and `--` on an integer
-  variable other than a `_Bool`, signed overflow undefined (the rule's
+  variable (as above), signed overflow undefined (the rule's
   side condition).
 * `Rules`: the statement rules `c_exec` applies.
 * `FunSpec`: specifications of function bodies, reused across units

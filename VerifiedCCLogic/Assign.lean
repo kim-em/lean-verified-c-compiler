@@ -7,7 +7,8 @@ import VerifiedCCLogic.Stmt
 /-!
 # Assignment to an integer variable
 
-`x = e`, for a non-volatile integer variable `x` whose object is a cell
+`x = e`, for a non-volatile integer variable `x` (a frontend type
+`.int k` other than `_Bool`, `intTy`; not an enumerated type) whose object is a cell
 (`CellAt`) and a pure expression `e` (`pureVal`): it evaluates silently
 to the value of `e`, which the cell then holds (`exec_assign`). On the
 way it passes through the forms of `AS`: the source, the node with its

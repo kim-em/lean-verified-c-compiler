@@ -7,8 +7,9 @@ import VerifiedCCLogic.Assign
 /-!
 # `++` and `--` on an integer variable
 
-`x++`, `x--`, `++x` and `--x` on a non-volatile integer variable other
-than a `_Bool` (C11 6.5.2.4, 6.5.3.1), against `Red.incDec`: the operand designates its
+`x++`, `x--`, `++x` and `--x` on a non-volatile integer variable of a
+frontend type `.int k` other than `_Bool` (`intTy`; not an enumerated
+type) (C11 6.5.2.4, 6.5.3.1), against `Red.incDec`: the operand designates its
 cell, then one step reads it, computes in the promoted type with
 `intArith` (undefined on signed overflow, C11 6.5p5: then there is
 no `Red.incDec` step, only an undefined one, so `Inc` asks for a

@@ -8,8 +8,10 @@ import VerifiedCCLogic.IncDec
 # The rules of `c_exec`
 
 Each rule reduces `Exec Q` of a statement state to `Exec Q` of the
-states its execution reaches, with the side conditions that make that
-execution the only one: the value of a pure expression (`pureVal`), the
+states its executions reach: every execution (there may be several, an
+assignment's store made at once or deferred, `int x;` keeping or
+resetting its bytes) reaches a state the rule's premises cover. The side
+conditions are the value of a pure expression (`pureVal`), the
 cell an assignment or an increment writes (`Asg`, `Inc`), the objects a block allocates
 (`AllocLocals`). A loop is cut at its `while` with an invariant and a
 variant (`exec_loop`), and a condition splits on its value

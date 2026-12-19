@@ -818,6 +818,43 @@ example {Q : State → Prop} {b : BlockId} (_hb : a.locals "s" = some b) (_hlv :
   c_exec
   exact h
 
+def divZ : Expr := .mk (.arith .div (.signed 32) (lit 1 1) (lit 0 1) false) tInt .rvalue (pos 1)
+
+/-- `return 1 / 0;` is undefined: no rule applies, and the goal is left. -/
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some divZ)) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some divZ)) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `int x = 1;` with no object for `x`: no rule applies, and the goal is
+left. -/
+example {Q : State → Prop} (_hn : a.locals "x" = none)
+    (h : Exec L E log Q (.stmt (.init "x" #[.store #[] (lit 1 1)]) k a stk m)) :
+    Exec L E log Q (.stmt (.init "x" #[.store #[] (lit 1 1)]) k a stk m) := by
+  c_exec
+  exact h
+
+/-- Branches decided by a value and an arithmetic fact, or by a value
+equality written the other way round. -/
+example {e : Expr} {i : Int} (hv : pureVal ⟨L, a⟩ m e = some i) (hi : i = 1) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite e .null (.expr incS)) k a stk m) := by
+  c_exec
+  exact .done rfl
+
+example {e : Expr} (hz : some 0 = pureVal ⟨L, a⟩ m e) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite e (.expr incS) .null) k a stk m) := by
+  c_exec
+  exact .done rfl
+  simp [← hz]
+
+/-- An expression whose node is stuck on a variable is unknown, not
+outside the rules: with its value given, `return` runs. -/
+example {flag : Bool} (hv : (pureVal ⟨L, a⟩ m (.mk (if flag then .intConst 2 else .intConst 3) tInt .rvalue (pos 1))).isSome) :
+    Exec L E log (fun st => ∃ v, st = .ret (.int v) k a stk m)
+      (.stmt (.ret (some (.mk (if flag then .intConst 2 else .intConst 3) tInt .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact .done ⟨_, rfl⟩
+
 end Edges
 
 end VerifiedCC.LogicTests

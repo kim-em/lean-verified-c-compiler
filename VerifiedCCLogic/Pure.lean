@@ -46,8 +46,9 @@ def declVol (X : Ctx) : VarRef → Bool
     | some P => (P.globals.toList.find? (·.symbol == s)).any (·.type.quals.volatile)
     | none => true
 
-/-- A type is an integer type that is not `_Bool`, with no qualifier that
-changes its accesses (`volatile`). -/
+/-- A type is an integer type of the frontend's `.int k` other than
+`_Bool` (so not an enumerated type), with no qualifier that changes its
+accesses (`volatile`). -/
 def intTy (t : QualType) : Bool :=
   match t.ty with
   | .int k => k != .bool && !t.quals.volatile
@@ -129,7 +130,8 @@ theorem convInt_signed {T : Target} {k : IntKind} {x : Int} (hb : k ≠ .bool) (
 
 /-! ### Pure expressions -/
 
-/-- The conversions between integer types other than `_Bool` (`intTy`)
+/-- The conversions between integer types other than `_Bool` and the
+enumerated types (`intTy`)
 that `pureVal` evaluates: every kind `Conv.int` takes (the integer promotions, the usual arithmetic
 conversions, the default argument promotions, conversion as if by
 assignment, and casts). -/
