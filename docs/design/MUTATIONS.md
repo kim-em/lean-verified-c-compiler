@@ -2502,7 +2502,7 @@ earlier ones were updated for the changed texts: `m4s-r1-union-init`
 | `m4s-r3-enum-reach-seen` | Frontend/Slice | reachAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
 | `m4s-r3-enum-reach-unit` | Frontend/Slice | checkLinkReach: no walk | tests/lean/StructsTests `enum_reach_unit` | not measured |
 | `m4s-r3-enum-reach-roots` | Frontend/Slice | checkLinkReach: the globals are no roots | tests/lean/StructsTests `enum_reach_unit` | not measured |
-| `m4s-r3-comp-init-struct` | Frontend/Slice | checkCompInit: a structure local without an initialiser | tests/lean/StructsTests `comp_init` | not measured |
+| `m4s-r3-comp-init-struct` | Frontend/Slice | checkCompInit: a structure local without an initialiser (since the aggregates unblocker's PR A, the reverse: a local of entry 0, a structure holding no union, refused) | tests/lean/StructsTests `comp_init` | not measured |
 
 **Rebased onto PR #56.** The structure and union checks of statements
 (`Slice.compStmt`) reach the bodies of the new `do` and `for` loops.
@@ -6048,6 +6048,23 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
 
+## Aggregates PR A: automatic structures without an initialiser
+
+`Slice.checkCompInit` admits an automatic structure, or an array of
+them, declared without an initialiser, unless it holds a union by value
+at any depth, or the table lacks an entry its by-value walk needs
+(`deepAll` fails for both), or it is `register`-like (`C.regLikeIn`;
+docs/C-SEMANTICS.md, `c17-146`). `m4s-r1-union-init` was updated for the changed text (`some
+c`), and `m4s-r3-comp-init-struct` now refuses a local of entry 0
+alone (a structure holding no union) without an initialiser, which the
+change admits.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `agg-a-union-unchecked` | Frontend/Slice | checkCompInit: a union, or a structure holding one, needs no initialiser unless `register`-like (the `regLikeIn` check survives) | tests/lean/StructsTests `comp_init` | not measured |
+| `agg-a-union-shallow` | Frontend/Slice | checkCompInit: only the object's own entry asked to be no union | tests/lean/StructsTests `comp_init` | not measured |
+| `agg-a-reglike-unchecked` | Frontend/Slice | checkCompInit: a `register`-like structure needs no initialiser | tests/lean/StructsTests `comp_init` | not measured |
+
 ## #440 PR 3b: conversions between pointers and integers
 
 The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,
@@ -7198,9 +7215,15 @@ operations), and the turns and progress of `total`. `ContractOK` has
 none: a response it refuses either has no entry step (the arguments'
 shape fails, `CallInShape`, or the whole operation list has neither an
 outcome, `EnvOps`, nor a violation, `EnvBadOps`) or reaches
-`.envWrong` (`Step.envBad`), which has no further step, so each
-obligation is satisfied or vacuous there and dropping the premise
-changes no conclusion.
+`.envWrong` (`Step.envBad`), which has no further step; it cannot take
+the placement fallback, which asks `ContractOK` itself
+(`Step.envPlaceUB`), and `CImplementsFrom` admits only a call whose
+operations have an outcome the contract permits (`ContractOK` itself).
+Dropping it also admits a call that the contract permits on the view before its operations,
+whose operations have no outcome, can reach `wrong` by `Step.envPlaceUB`
+(`ep_step`); `CallInTotal.safe` excuses that step and the state has no
+successor. So each obligation is satisfied or vacuous there and dropping the premise changes no
+conclusion.
 Each mutation is killed by a test of
 `VerifiedCC/C/SemTestsCallSpec.lean` (or, for the six `cs-minv-`
 mutations, `VerifiedCC/C/SemTestsMInv.lean`; for those this table names
@@ -7279,7 +7302,9 @@ identifiers of the table were run together in one batch (`python3
 scripts/mutation_check.py -j 4` followed by the 57 identifiers, with
 `LAKE_ARTIFACT_CACHE=false`): 57/57 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
-entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
+entry (`h_total`, whose `safe` case takes it for a call in whose
+operations cannot be placed, `Step.envPlaceUB`; `h_seven` uses
+`h_total`: dropping it is killed by `h_total`; widening it to any
 step by `hN_unsafe`); the nested case, a callback attempted with a
 nonempty waiting stack, is tested with the callback fixtures (#519,
 `ep_nested`, a `CallInTotal` judgment of that one attempt; its mutant
@@ -7292,7 +7317,7 @@ its own fixture and mutant in #519.
 | `cs-invdepth-flat` | C/CallSpec | invDepth: a callIn opens no invocation, so a callback's retOut closes the call | C/SemTestsCallSpec `invDepth_cases` | not measured |
 | `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so safe, noStuck, halt, trap and total (through its InCall antecedent; InfExec.Progress itself is intact) say nothing, and KeepsInv.yield neither (ret, through invDepth, still checks a return) | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-safe-drop` | C/CallSpec | CallInTotal.safe: a call may reach undefined behaviour | C/SemTestsCallSpec `hN_unsafe` | not measured |
-| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, `Step.envPlaceUB`) is not safe, though h_seven admits it (h_runs' call with no operations still is safe) | C/SemTestsCallSpec `h_total` | not measured |
+| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, `Step.envPlaceUB`) is not safe, though h_total's safe case admits it (h_runs' call with no operations still is safe) | C/SemTestsCallSpec `h_total` | not measured |
 | `cs-safe-envplace-wide` | C/CallSpec | EnvPlaceStep: any step, not only an environment response at a waiting state, so every undefined behaviour is excused | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-envplace-wait-drop` | C/CallSpec | EnvPlaceStep: the step need not be from a waiting configuration (nor its memory the configuration's), so a computing state's step with an environment label whose operations fail for want of a placement is excused | C/SemTestsCallSpec `envPlace_needs_wait` | not measured |
 | `cs-envplace-label-drop` | C/CallSpec | EnvPlaceStep: the failing operations need not be the step's own label's, so a silent turn from a waiting memory in which some response's read would fail is excused | C/SemTestsCallSpec `envPlace_needs_label` | not measured |
