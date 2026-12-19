@@ -44,8 +44,10 @@ Derived too (lane E5):
   likewise `EntryIface.entry` (`findByAddr_entry_of`) and
   `ExtIntercepted.addr` (`abiAddr_ctxOf`);
 * from emission's checks (`unitChecks`, `Proof/Emit/EmitChecks.lean`):
-  `CallPlaced.noUndefInternal`, at most six parameters (`ParamsFit`,
-  `EntryIface.params6`) and at most `maxArgs` arguments of a call;
+  `CallPlaced.noUndefInternal` and parameters that fit the argument
+  registers (`regsFit`: `ParamsFit`, `CallPlaced.regsFit`,
+  `EntryIface.regsFit`); a call's argument counts and widths
+  (`callArgsOk`) are `Placed.callsOk`;
 * `StoreWritable` (`storeWritable_of`, lane E6): no read-only byte of the
   image is `Mx.writable` for live allocations holding none (`HeapRO`,
   part of `OInv`): the stack by the loader, our modifiable objects by the
@@ -248,16 +250,11 @@ structure EmitGaps (E : ECtx) : Prop where
     sym.unit = none → ¬ Open.OurCode E.I (Int64.ofBitVec x) ∧ ∀ ra, Open.ForeignRet E.I ra → x ≠ ra
 
 /-- **`ExtIntercepted`** from `EmitGaps`, where the layout's external
-symbols are at their labels (`hAddr`) and a call passes at most
-`maxArgs` arguments (`callArgsOk`). -/
+symbols are at their labels (`hAddr`). -/
 theorem extIntercepted_of {E : ECtx} (G : EmitGaps E)
     (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
       E.I.base.addr n = some (Int64.ofBitVec x))
-    (hDA : ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ maxArgs)
-    (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ maxArgs)
     (hAbi : ∀ l pc, E.I.base.addr l = some pc → E.abiAddr l = some pc.toBitVec.toNat) : ExtIntercepted E where
-  directArgs := hDA
-  indirectArgs := hArgs
   direct u f args ret hc hint hfd := G.extDirect u f args ret hc hint hfd
   indirect u g args ret x sym hc hsym hfd hun hfits := by
     obtain ⟨hadr, -⟩ := decl_of_symAt hsym hfd
@@ -305,6 +302,11 @@ theorem termFrame_of {E : ECtx} (hRO : ∀ x, E.I.base.stackLo ≤ x → x < E.I
   have hspd : a.sp = a.base - a.frame.size := rfl
   refine ⟨⟨by omega, fun x hx1 hx2 => ⟨hms.2.1 x (by omega) (by omega), hRO x (by omega) (by omega)⟩⟩, h2⟩
 
+/-- A function of `Mx.Ok` has a class for each parameter. -/
+theorem pfltLen_of {f : Mx.Func} (h : f.Ok) : f.pflt.length = f.params.length := by
+  have := congrArg List.length h.sig
+  simpa [Mx.Func.pflt] using this.symm
+
 /-- **`EmitHyps` from the link's placement, `Mx.Ok` and `EmitGaps`.** -/
 theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPlaced E) (hT : TrampPlaced E)
     (hF : FramesPlaced E) (hEA : EnvAgree E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hGB : GuardBig E)
@@ -313,8 +315,6 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     (hFL : FuncLabels E)
     (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
       E.I.base.addr n = some (Int64.ofBitVec x))
-    (hDA : ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ maxArgs)
-    (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ maxArgs)
     (hAbi : ∀ l pc, E.I.base.addr l = some pc → E.abiAddr l = some pc.toBitVec.toNat)
     (hEntry : ∀ (pc : Int64) (u : Nat) (fn : Mx.Func), Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn) →
       ∃ un, E.P[u]? = some un ∧ fn ∈ un.funcs ∧ pc = E.addr (E.pl.entry u (un.funcs.idxOf fn)))
@@ -323,7 +323,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
     (hNU : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false)
     (hPL : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
-      f.params.length ≤ Backend.X64.argRegs.length)
+      regsFit f.pflt = true)
     (hSW : StoreWritable E) (hSh : ShapeStep E.I) (G : EmitGaps E) :
     EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, termFrame_of hRO⟩
@@ -335,19 +335,18 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      params6 := hPL, stackLo := hlo, guardRW := hRW }
-    (extIntercepted_of G hAddr hDA hArgs hAbi) (slotsNodup_of_ok hOk) hGB
-  paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf⟩
+      regsFit := hPL, stackLo := hlo, guardRW := hRW }
+    (extIntercepted_of G hAddr hAbi) (slotsNodup_of_ok hOk) hGB
+  paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf, pfltLen_of (hOk.func hu hf)⟩
   envAgree := hEA
   entryIface :=
     { entry := hEntry
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entryBlock := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      params6 := hPL
-      pfltLen := fun u un fn hu hf => by
-        have := congrArg List.length (hOk.func hu hf).sig
-        simpa [Mx.Func.pflt] using this.symm }
+      regsFit := hPL
+      sig := fun u un fn hu hf => (hOk.func hu hf).sig
+      pfltLen := fun u un fn hu hf => pfltLen_of (hOk.func hu hf) }
   guardBig := hGB
   shape := hSh
 
@@ -387,9 +386,9 @@ theorem emitCorrect_of_gaps
         (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs)) hv
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
       (have h := guardRW_of hld.link.loaded; h) (have h := stackRW_of_loaded hld.link.loaded; h) hFL (extAddr_ctxOf os ms al objs L st F pl)
-      (callArgs_of he hl) (callIndArgs_of he hl) (abiAddr_ctxOf os ms objs L st F pl) (findByAddr_entry_of he hl hFL)
+      (abiAddr_ctxOf os ms objs L st F pl) (findByAddr_entry_of he hl hFL)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
-      (paramsLe_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
+      (regsFit_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
       (shapeStep_of hld.link.loaded.order) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

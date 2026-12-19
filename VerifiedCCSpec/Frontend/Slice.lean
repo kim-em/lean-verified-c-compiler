@@ -1534,30 +1534,52 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
 
-/-- The most arguments a call passes: six in the integer argument
-registers and up to sixteen more on the stack, in the caller's 128-byte
-outgoing argument area (psABI §3.2.3; `Open.argWindow`, `Frame.outArea`).
-Only a call of a variadic function, which can pass more than its type's
-parameters (or only them, C17 6.5.2.2p7), passes more than six: it is
-bounded by this here (`checkVaArgs`, `Typed.callArity`), as a total
-count, though with the floats flag a floating fixed parameter would go
-in a vector register. `Bounds` bounds the parameters of the unit's
-definitions, of the declarations it uses and of its calls' function
-types by six (`Bounds.maxParams`). -/
+/-- The most INTEGER-class arguments a call passes: six in the integer
+argument registers and up to sixteen more on the stack, in the caller's
+128-byte outgoing argument area (psABI §3.2.3; `Open.argWindow`,
+`Frame.outArea`). Only a call of a variadic function, which can pass
+more than its type's parameters (or only them, C17 6.5.2.2p7), passes
+more than six: it is bounded by this here (`checkVaArgs`,
+`Typed.callArity`). Arguments are counted per register class
+(`intCount`, `sseCount`): a floating one (with the floats flag) goes in
+a vector register, at most `maxSseArgs` of them. `Bounds` bounds the
+parameters of the unit's definitions, of the declarations it uses and
+of its calls' function types by six INTEGER and eight SSE ones
+(`Bounds.maxParams`, `maxSseArgs`). -/
 def maxCallArgs : Nat := 22
+
+/-- The most SSE-class (`float`, `double`) arguments a call passes, or
+parameters a function has: eight, all in `%xmm0`-`%xmm7` (psABI
+§3.2.3); none goes on the stack, which the slice does not compile. -/
+def maxSseArgs : Nat := 8
+
+/-- A parameter or argument type of class SSE (psABI §3.2.3): `float`
+or `double` (`QualType.flt?`); every other type of the slice is of
+class INTEGER. -/
+def sseTy (q : QualType) : Bool := (QualType.flt? q).isSome
+
+/-- The number of types of class INTEGER in `ts` (`sseTy`). -/
+def intCount (ts : List QualType) : Nat := (ts.filter (!sseTy ·)).length
+
+/-- The number of types of class SSE in `ts` (`sseTy`). -/
+def sseCount (ts : List QualType) : Nat := (ts.filter sseTy).length
 
 /-- The trailing arguments of a call through a variadic function type
 `fty` (those past its named parameters, `Slice.callType`): each has a
 scalar type of the slice after the default argument promotions (C17
-6.5.2.2p7), not a floating type, whatever `floats` says (`%al` stays
-zero before a call, `Frame.alZero`), and not a structure or union
-(`C.VarAggs`); and the call passes at most `maxCallArgs` arguments in
-all. -/
+6.5.2.2p7), not a floating type, whatever `floats` says, and not a
+structure or union (`C.VarAggs`); and the call passes, at the types of
+`callType`, at most `maxCallArgs` arguments of class INTEGER and
+`maxSseArgs` of class SSE (its named floating ones, with the floats
+flag). -/
 def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
   if fty.variadic then
-    (if args.size ≤ maxCallArgs then ok else
+    (if intCount (callType fty args).params ≤ maxCallArgs then ok else
       reject "slice.call" loc
-        s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}") ++
+        s!"a call of the variadic function '{name}' passes {intCount (callType fty args).params} arguments of class INTEGER; the slice passes at most {maxCallArgs}") ++
+    (if sseCount (callType fty args).params ≤ maxSseArgs then ok else
+      reject "slice.call" loc
+        s!"a call of the variadic function '{name}' passes {sseCount (callType fty args).params} arguments of class SSE; the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
       (fun acc a => acc ++ checkTy loc s!"a variadic argument of '{name}'" a.ty) ok
   else ok

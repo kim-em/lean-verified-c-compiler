@@ -101,14 +101,19 @@ initialiser, and a prototype the unit does not use. -/
 #guard typedFalseLowersAt "double g = 1.0; int f(void) { return 0; }" = some (true, true)
 #guard typedFalseLowersAt "double ext(double); int f(void) { return 0; }" = some (true, true)
 
-/- `lowerAt true` keeps the intake's bounds (`Bounds.check`): seven
-`double` parameters, which `Lower.unit … true` lowers, are refused
-(`bounds.params`). -/
+/- `lowerAt true` keeps the intake's bounds (`Bounds.check`), counted per
+register class: nine `double` parameters, which `Lower.unit … true`
+lowers, are refused (`bounds.params`); seven, which the eight vector
+argument registers pass, are not. -/
+def nineSrc : String :=
+  "int f(double a, double b, double c, double d, double e, double g, double h, double i, double j) { return 0; }"
+#guard unitLowersAt nineSrc = some true
+#guard lowersAt nineSrc = some (false, false)
+#guard rejectsAt nineSrc = some #["bounds.params"]
 def sevenSrc : String :=
   "int f(double a, double b, double c, double d, double e, double g, double h) { return 0; }"
-#guard unitLowersAt sevenSrc = some true
-#guard lowersAt sevenSrc = some (false, false)
-#guard rejectsAt sevenSrc = some #["bounds.params"]
+#guard lowersAt sevenSrc = some (true, false)
+#guard rejectsAt sevenSrc = some #[]
 
 /-- **The setting at the flag lowers at the flag** (`SettingAt.lower`,
 `lowerAt true`). -/

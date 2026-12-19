@@ -434,12 +434,54 @@ def vdeclN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl := { declN n with variadic := t
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 23) none]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) none]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 6) none]) spillAll).toOption.isSome
--- at the new count bound, the SSE guards still refuse: an SSE argument
--- (the last, on the stack), and an SSE result, used or discarded
-#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 21 ++ [⟨.b64, true, v 0, true⟩]) none]) spillAll).toOption.isNone
-#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, some (v 0)))]) spillAll).toOption.isNone
-#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, none))]) spillAll).toOption.isNone
+/-! The two classes are counted apart (`callArgsOk`, `regsFit`): next to
+22 INTEGER arguments, eight SSE ones (`%xmm0`-`%xmm7`) pass and a ninth
+is refused (no SSE argument goes on the stack); an SSE argument or
+result is 32 or 64 bits (`sseWidthOk`), so one of 8 or 16 bits is
+refused; an SSE result passes, used or discarded. -/
+def sseN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b64, true, v 0, true⟩
+
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22 ++ sseN 8) none]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (sseN 8 ++ argsN 22) none]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22 ++ sseN 9) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (sseN 9) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 23 ++ sseN 1) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) [⟨.b32, true, v 0, true⟩] none]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) [⟨.b16, true, v 0, true⟩] none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) [⟨.b8, true, v 0, true⟩] none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, some (v 0)))]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, none))]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) [] (some (.b32, true, some (v 0)))]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) [] (some (.b16, true, some (v 0)))]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, false, none))]) spillAll).toOption.isSome
+
+/-! A declaration's or a defined function's parameters fit per class
+(`regsFit`): six INTEGER and eight SSE pass, a seventh INTEGER or a
+ninth SSE one is refused. -/
+def declF (ni nf : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
+  { name := { name := "extF" }, variadic := false,
+    sig := { params := List.replicate ni .cint ++ List.replicate nf (.flt .f64), ret := some (.flt .f64) } }
+
+/-- A defined function of `ni` `int` and `nf` `double` parameters,
+returning its first `double` (or a `double` constant's register). -/
+def fltFunUnit (ni nf : Nat) : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "f" },
+              sig := { params := List.replicate ni .cint ++ List.replicate nf (.flt .f64), ret := some (.flt .f64) },
+              slots := [],
+              params := (List.range ni).map (fun i => (.b32, v i)) ++ (List.range nf).map (fun i => (.b64, v (ni + i))),
+              entry := 0,
+              blocks := [(0, { params := [], body := [.mov .b64 (v (ni + nf)) (.imm 0)],
+                               term := .ret (some (.b64, v (ni + nf))) })] }]
+
+#guard (emit opts1 (badUnit .b32 [] [declF 6 8]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [] [declF 0 9]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [] [declF 7 0]) spillAll).toOption.isNone
+#guard (emit opts1 (fltFunUnit 6 8) spillAll).toOption.isSome
+#guard (emit opts1 (fltFunUnit 0 9) spillAll).toOption.isNone
+#guard (emit opts1 (fltFunUnit 7 1) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [] [declN 7]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [] [declN 6]) spillAll).toOption.isSome
 

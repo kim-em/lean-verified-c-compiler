@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SeqAlu
+import VerifiedCC.Proof.Emit.SeqFlt
 import VerifiedCC.Proof.Emit.Scratch
 import VerifiedCC.Proof.Emit.Place
 import VerifiedCC.Proof.Emit.FrameFacts
@@ -837,20 +838,21 @@ theorem jumpWp_ret {J : MachineState → Prop} {pc : Int64} {s : MachineData} {b
   exact wp_ret (jmp := fun pc' d => .done ⟨d, pc'⟩)
     (next := fun d => .done ⟨d, pc + .ofNat (dirSize (i64 (w := .W64) .ret))⟩) (Q := J) (F := F) hp hr hJ
 
-/-- `ret v`'s code: the result into `rax`, then the epilogue. -/
+/-- `ret v`'s code: the result into `rax` (and an SSE one into `%xmm0`,
+`retLd`), then the epilogue. -/
 theorem term_ret (c : SCtx) (n : Nat) (v : Option (Bits × Mx.VReg)) :
-    (c.term n (.ret v)).1 = ((match v with | some (_, v) => c.ldV .rax v | none => []) ++
+    (c.term n (.ret v)).1 = (retLd c.toFCtx c.rflt v ++
       (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8))) ++
       [i64 (w := .W64) .ret] := by
-  simp only [SCtx.term, epilogue, List.append_assoc]; rfl
+  simp only [SCtx.term, epilogue, List.append_assoc]
 
 /-- **A return.** From `rsp = B - size` (`B` the frame base) with the
 saves' slots holding `val` and the return address `ra` at `B - 8`: the
-result's home value into `rax`, the saved registers restored, `rsp = B`,
+result's home value into `rax` (and, of an SSE result, into `%xmm0`), the saved registers restored, `rsp = B`,
 and control at `ra`. -/
 theorem seq_ret {J : MachineState → Prop} {pc P0 : Int64} {s : MachineData} {c : SCtx}
     {v : Option (Bits × Mx.VReg)} {x : BitVec 64} {bs : List (BitVec 8)} (val : Reg64 → BitVec 64)
-    (hS : Spans I pc (sized ((match v with | some (_, v) => c.ldV .rax v | none => []) ++
+    (hS : Spans I pc (sized (retLd c.toFCtx c.rflt v ++
       (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8)))))
     (hj : I.canExec ⟨P0, P0 + .ofNat (dirSize (i64 (w := .W64) .ret))⟩)
     (hv : ∀ w r, v = some (w, r) → HomeVal c.toFCtx s r x)
@@ -861,32 +863,48 @@ theorem seq_ret {J : MachineState → Prop} {pc P0 : Int64} {s : MachineData} {c
     (hJ : ∀ d, d.dmem = s.dmem → d.df = s.df →
       RegsKeep s d (.rax :: .rsp :: c.fr.saves.map (·.1)) → (∀ q ∈ c.fr.saves, d.regs.get64 q.1 = val q.1) →
       d.regs.get64 .rsp = s.regs.get64 .rsp + BitVec.ofNat 64 c.fr.size →
-      (v.isSome → d.regs.get64 .rax = x) → J ⟨d, Int64.ofBitVec (ofBytes bs)⟩) :
+      (v.isSome → d.regs.get64 .rax = x) → (v.isSome → c.rflt → xlo d .mm0 = x) →
+      J ⟨d, Int64.ofBitVec (ofBytes bs)⟩) :
     SeqWp I F (JumpWp I F P0 ⟨i64 (w := .W64) .ret, dirSize (i64 (w := .W64) .ret)⟩ J) pc
-      (sized ((match v with | some (_, v) => c.ldV .rax v | none => []) ++
+      (sized (retLd c.toFCtx c.rflt v ++
         (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8)))) s := by
-  refine seq_then (P := fun d => RegEffect s d [.rax] ∧ (v.isSome → d.regs.get64 .rax = x)) hS
-    (fun hS' hk => ?_) fun d1 ⟨he1, hx1⟩ hS2 => ?_
+  refine seq_then (P := fun d => (RegsKeep s d [.rax] ∧ d.dmem = s.dmem ∧ d.df = s.df) ∧
+      (v.isSome → d.regs.get64 .rax = x) ∧ (v.isSome → c.rflt → xlo d .mm0 = x)) hS
+    (fun hS' hk => ?_) fun d1 ⟨⟨he1, hm1, hf1⟩, hx1, hz1⟩ hS2 => ?_
   · cases v with
-    | none => exact SeqWp.nil (hk s ⟨RegEffect.rfl', by simp⟩)
+    | none => exact SeqWp.nil (hk s ⟨⟨RegsKeep.refl _ _, rfl, rfl⟩, by simp, by simp⟩)
     | some p =>
       obtain ⟨w, r⟩ := p
-      exact seq_ldV' hS' (by decide) (hv w r rfl) fun d hd hdx => hk d ⟨hd, fun _ => hdx⟩
-  have hsp1 : d1.regs.get64 .rsp = s.regs.get64 .rsp := he1.regs .rsp (by simp)
+      simp only [retLd] at hS' ⊢
+      cases hfl : c.rflt
+      · simp only [hfl, Bool.false_eq_true, ↓reduceIte, List.append_nil] at hS' ⊢
+        exact seq_ldV' hS' (by decide) (hv w r rfl) fun d hd hdx =>
+          hk d ⟨⟨hd.regs, hd.dmem, hd.df⟩, fun _ => hdx, by simp [hfl]⟩
+      · simp only [hfl, ↓reduceIte] at hS' ⊢
+        refine seq_then (P := fun d => RegEffect s d [.rax] ∧ d.regs.get64 .rax = x) hS'
+          (fun hS'' hk' => seq_ldV' hS'' (by decide) (hv w r rfl) fun d hd hdx => hk' d ⟨hd, hdx⟩)
+          fun d ⟨hd, hdx⟩ hS3 => ?_
+        exact seq_toX hS3 fun _ => SeqWp.nil (hk _ ⟨⟨hd.regs, hd.dmem, hd.df⟩, fun _ => hdx, fun _ _ => by
+          simp only [xlo, get512_setLegacy_self, hdx, setWidth64_replaceLow_zext]⟩)
+  have hsp1 : d1.regs.get64 .rsp = s.regs.get64 .rsp := he1 .rsp (by simp)
   refine seq_epiPre (c := c.toFCtx) val hS2 (fun q hq => (hsp q hq).1)
-    (fun q hq => by rw [he1.dmem, hsp1]; exact hl q hq) fun d hd hdv hdr => ?_
+    (fun q hq => by rw [hm1, hsp1]; exact hl q hq) fun d hd hdv hdr => ?_
   have hrsp : (d.regs.get64 .rsp).toNat = (s.regs.get64 .rsp).toNat + (c.fr.size - 8) := by
     have hlt : (s.regs.get64 .rsp).toNat < 2 ^ 64 := (s.regs.get64 .rsp).isLt
     rw [hdr, hsp1, BitVec.toNat_add, BitVec.toNat_ofNat]
     simp only [Width.bits]
     rw [Nat.mod_eq_of_lt (a := c.fr.size - 8) (by omega), Nat.mod_eq_of_lt (by omega)]
-  refine jumpWp_ret hj (by rw [hrsp, hd.dmem, he1.dmem]; exact hra) (hJ _ ?_ ?_ ?_ ?_ ?_ ?_)
-  · exact hd.dmem.trans he1.dmem
-  · exact hd.df.trans he1.df
+  have hrax : d.regs.get64 .rax = d1.regs.get64 .rax := hd.regs .rax (fun hm => by
+      rcases List.mem_cons.mp hm with h | hm
+      · exact absurd h (by decide)
+      · obtain ⟨q, hq, he⟩ := List.mem_map.mp hm; exact (hsp q hq).2 he)
+  refine jumpWp_ret hj (by rw [hrsp, hd.dmem, hm1]; exact hra) (hJ _ ?_ ?_ ?_ ?_ ?_ ?_ ?_)
+  · exact hd.dmem.trans hm1
+  · exact hd.df.trans hf1
   · intro r hr
     simp only [List.mem_cons, not_or] at hr
     show (d.regs.set64 .rsp _).get64 r = _
-    rw [get64_set64_other _ hr.2.1, hd.regs r (by simp [hr.2.1, hr.2.2]), he1.regs r (by simp [hr.1])]
+    rw [get64_set64_other _ hr.2.1, hd.regs r (by simp [hr.2.1, hr.2.2]), he1 r (by simp [hr.1])]
   · intro q hq
     show (d.regs.set64 .rsp _).get64 q.1 = _
     rw [get64_set64_other _ (hsp q hq).1]; exact hdv q hq
@@ -897,11 +915,11 @@ theorem seq_ret {J : MachineState → Prop} {pc P0 : Int64} {s : MachineData} {c
     congr 1; omega
   · intro hs
     show (d.regs.set64 .rsp _).get64 .rax = _
-    rw [get64_set64_other _ (by decide), hd.regs .rax (fun hm => by
-      rcases List.mem_cons.mp hm with h | hm
-      · exact absurd h (by decide)
-      · obtain ⟨q, hq, he⟩ := List.mem_map.mp hm; exact (hsp q hq).2 he)]
+    rw [get64_set64_other _ (by decide), hrax]
     exact hx1 hs
+  · intro hs hf
+    show xlo d .mm0 = _
+    rw [← hz1 hs hf]; unfold xlo; rw [hd.zmms _ (by simp [xmmRegs])]
 
 /-! ### Agreement with `Mx`'s edges -/
 

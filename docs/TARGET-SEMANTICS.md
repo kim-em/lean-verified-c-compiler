@@ -1469,12 +1469,13 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   outside the model, and so is a volatile access the target makes as
   several accesses (GCC splits a `volatile __int128` into two 8-byte
   moves): `AccsMatch.vol` takes one access of the value's width.
-- The target steps scalar SSE, but emission passes no argument or
-  result of class SSE (`Emit.callArgsOk`, `unitChecks`) until floats
-  S2b2b passes them in `%xmm0`-`%xmm7` (docs/design/FLOATS.md).
+- The target steps scalar SSE, and emission passes an argument or
+  result of class SSE in `%xmm0`-`%xmm7` (`%xmm0` for a result; floats
+  S2b2b, docs/design/FLOATS.md), at most eight SSE arguments, none on
+  the stack (`Emit.callArgsOk`, `unitChecks`).
 - The compiler's functions and the declarations a unit uses have at
-  most six INTEGER parameters, all in registers (`Bounds`); only a call of a variadic
-  function passes more, up to 22 (`Slice.maxCallArgs`), the seventh and later
+  most six INTEGER and eight SSE parameters, all in registers (`Bounds`); only a call of a variadic
+  function passes more INTEGER ones, up to 22 (`Slice.maxCallArgs`), the seventh and later
   in the caller's outgoing argument area at the bottom of its frame
   (`Frame.outArea`, which the environment may change during the call,
   `Open.argWindow`); `AbiMatch` covers stack arguments, but no aggregate

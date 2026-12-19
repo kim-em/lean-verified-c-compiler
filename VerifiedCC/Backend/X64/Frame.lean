@@ -41,15 +41,20 @@ semantics treats it as reserved).
 * Prologue: `sub rsp, k` in steps of at most 4096 bytes, each followed by
   the probe `cmp byte [rsp], 0`, so that running out of stack faults in
   the guard (at least 4096 bytes, `guardSize`) by a stack access, as the
-  spike does; then the saves; then the arguments from `rdi`, `rsi`,
-  `rdx`, `rcx`, `r8`, `r9` into their virtual registers' homes, the low
-  bits of their widths zero-extended.
+  spike does; then the saves; then the parameters from their registers
+  (`paramSrcs`: the INTEGER ones from `rdi`, `rsi`, `rdx`, `rcx`, `r8`,
+  `r9`, the SSE ones from `%xmm0`-`%xmm7`) into their virtual registers'
+  homes, the low bits of their widths zero-extended.
 * Epilogue: the restores, `add rsp, size - 8` in steps below `2^31`,
-  `ret`.
-* Call: each argument's 64 bits into its register, an 8- or 16-bit one
-  then extended to 32 bits by its signedness (`argExt`), for a call through a register the target into `r10`,
-  `%al := 0` (`alZero`), `call f`, the result from `rax`, zero-extended
-  from its width, into its home. Before the call only caller-saved
+  `ret`; before it the result into `rax`, and an SSE one also into
+  `%xmm0` (`retLd`).
+* Call: the INTEGER arguments past the sixth on the stack (`stackArgs`),
+  each other INTEGER argument's 64 bits into its register, an 8- or
+  16-bit one then extended to 32 bits by its signedness (`argExt`), for
+  a call through a register the target into `r10`, each SSE argument
+  into its `%xmm` register (`sseMoves`), `%al` the number of SSE
+  arguments (`alSet`), `call f`, the result from `rax` or `%xmm0`,
+  zero-extended from its width, into its home (`callRet`). Before the call only caller-saved
   registers are written, so the callee-saved ones survive the callee
   (psABI §3.2.1); the result's store after it may write any home.
 
@@ -274,12 +279,77 @@ decreasing_by unfold shrinkMax at *; omega
 /-- The System V integer argument registers, in order. -/
 def argRegs : List Reg64 := [.rdi, .rsi, .rdx, .rcx, .r8, .r9]
 
+/-! ### SSE arguments, parameters and results
+
+System V passes an argument of class SSE (a `float` or `double`) in the
+next free one of `%xmm0`-`%xmm7`, counting the SSE and INTEGER registers
+apart, and returns an SSE result in `%xmm0` (psABI §3.2.3). A floating
+value lives in a 64-bit home like any other (binary32 zero-extended), so
+it moves between its home and its vector register through `rax`, by
+`movq` (`toX`, `fromX`). Only the low 32 or 64 bits of an argument or
+result register are meaningful, and the code reads no others. -/
+
+/-- An SSE instruction, at 64-bit address size. -/
+def isse (op : AvxOperation .W128) : Directive := .instr (.avx .W64 .W128 op)
+
+/-- `x :=` all 64 bits of `R` (`movq`). -/
+def toX (x : AvxReg .W128) (R : Reg64) : Directive := isse (.movIn .W64 x (.reg (r64 R)))
+
+/-- `R :=` the low 64 bits of `x` (`movq`). -/
+def fromX (R : Reg64) (x : AvxReg .W128) : Directive := isse (.movOut .W64 (.reg (r64 R)) x)
+
+/-- The System V SSE argument registers, `%xmm0`-`%xmm7`, in order. -/
+def xmmRegs : List RegMm := [.mm0, .mm1, .mm2, .mm3, .mm4, .mm5, .mm6, .mm7]
+
+/-- A call's INTEGER arguments, in order. -/
+def intArgs (args : List Mx.Arg) : List Mx.Arg := args.filter (!·.flt)
+
+/-- A call's SSE arguments, in order. -/
+def sseArgs (args : List Mx.Arg) : List Mx.Arg := args.filter (·.flt)
+
+/-- The register an argument or parameter is passed in. -/
+inductive ArgSrc where
+  | gpr (r : Reg64)
+  | xmm (r : RegMm)
+  deriving DecidableEq, Repr
+
+/-- The registers of arguments of the classes `fl` (`true`: SSE), the
+next INTEGER one being number `g` of `argRegs` and the next SSE one
+number `k` of `xmmRegs`; `none` for an argument past its bank's
+registers. -/
+def argSrcsFrom : List Bool → Nat → Nat → List (Option ArgSrc)
+  | [], _, _ => []
+  | false :: fl, g, k => (argRegs[g]?.map .gpr) :: argSrcsFrom fl (g + 1) k
+  | true :: fl, g, k => (xmmRegs[k]?.map .xmm) :: argSrcsFrom fl g (k + 1)
+
+/-- The registers of arguments of the classes `fl`, one entry per
+argument: an INTEGER argument past the sixth has none (it goes on the
+stack, `stackArgs`), and so has an SSE one past the eighth (which
+`Emit.callArgsOk` and `Emit.unitChecks` refuse). -/
+def argSrcs (fl : List Bool) : List (Option ArgSrc) := argSrcsFrom fl 0 0
+
+/-- The parameters `params` of the classes `fl` (`Mx.Func.pflt`) that
+arrive in registers, each with its register. -/
+def paramSrcs (params : List (Bits × Mx.VReg)) (fl : List Bool) : List ((Bits × Mx.VReg) × ArgSrc) :=
+  (params.zip (argSrcs fl)).filterMap fun (p, o) => o.map (p, ·)
+
+/-- `rax :=` the 64 bits of a parameter's register. -/
+def srcMove : ArgSrc → Directive
+  | .gpr r => movReg .rax r
+  | .xmm r => fromX .rax (.xmm r)
+
+/-- One parameter's move: `rax :=` its register, zero-extended from its
+width, into its home. -/
+def paramMove (c : FCtx) (q : (Bits × Mx.VReg) × ArgSrc) : Code :=
+  srcMove q.2 :: zext q.1.1 .rax ++ c.stV q.1.2 .rax
+
 /-- The prologue: grow the frame, save the callee-saved registers the
-assignment uses, move the arguments into their homes. -/
-def prologue (c : FCtx) (params : List (Bits × Mx.VReg)) : Code :=
+assignment uses, move the parameters (of the classes `fl`) from their
+registers into their homes. -/
+def prologue (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) : Code :=
   grow (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => stRsp (c.fr.rspOff o) r) ++
-  (params.zip argRegs).flatMap fun ((w, v), r) => movReg .rax r :: zext w .rax ++ c.stV v .rax
+  (paramSrcs params fl).flatMap (paramMove c)
 
 /-- The epilogue: restore, pop the frame, return (the result is in `rax`). -/
 def epilogue (c : FCtx) : Code :=
@@ -307,48 +377,78 @@ def argExt (a : Mx.Arg) (R : Reg64) : Code :=
   | .b16, false => zext .b16 R
   | _, _ => []
 
-/-- The first six arguments into `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`,
-each extended (`argExt`); the rest are on the stack (`stackArgs`). -/
+/-- The first six INTEGER arguments (`intArgs`) into `rdi`, `rsi`,
+`rdx`, `rcx`, `r8`, `r9`, each extended (`argExt`); the rest are on the
+stack (`stackArgs`). -/
 def argMoves (c : FCtx) (args : List Mx.Arg) : Code :=
-  (args.zip argRegs).flatMap (fun (a, r) => c.ldV r a.reg ++ argExt a r)
+  ((intArgs args).zip argRegs).flatMap (fun (a, r) => c.ldV r a.reg ++ argExt a r)
 
-/-- The arguments past the sixth on the stack (psABI §3.2.3): the argument
-at zero-based index `6 + j` extended (`argExt`) through `rax` into the eightbyte at
-`[rsp + 8 j]`, the outgoing argument area (`outArea`: at most 16 of them,
-`Slice.maxCallArgs`, `Emit.callArgsOk`). `rax` holds no virtual register
-(`allocatable`), and `alZero` sets it again before the call. -/
+/-- The INTEGER arguments past the sixth on the stack (psABI §3.2.3): the
+INTEGER argument at zero-based index `6 + j` of `intArgs` extended
+(`argExt`) through `rax` into the eightbyte at `[rsp + 8 j]`, the
+outgoing argument area (`outArea`: at most 16 of them, `Emit.callArgsOk`).
+No SSE argument goes on the stack (at most eight, `Emit.callArgsOk`).
+`rax` holds no virtual register (`allocatable`), and `alSet` sets it again
+before the call. -/
 def stackArgs (c : FCtx) (args : List Mx.Arg) : Code :=
-  (args.drop argRegs.length).zipIdx.flatMap fun (a, j) => c.ldV .rax a.reg ++ argExt a .rax ++ stRsp (8 * j) .rax
+  ((intArgs args).drop argRegs.length).zipIdx.flatMap fun (a, j) =>
+    c.ldV .rax a.reg ++ argExt a .rax ++ stRsp (8 * j) .rax
 
-/-- The result of a call: zero-extended from its width into its home. -/
-def callRet (c : FCtx) (ret : Option (Bits × Mx.VReg)) : Code :=
+/-- The SSE arguments (`sseArgs`) into `%xmm0`-`%xmm7`, each through
+`rax`. They come after the other argument code, none of which writes a
+vector register, and only `%al`'s setting (`alSet`) follows them before
+the `call`. -/
+def sseMoves (c : FCtx) (args : List Mx.Arg) : Code :=
+  ((sseArgs args).zip xmmRegs).flatMap fun (a, r) => c.ldV .rax a.reg ++ [toX (.xmm r) .rax]
+
+/-- The result of a call, of class SSE (`fl`, from `%xmm0`) or INTEGER
+(from `rax`): zero-extended from its width into its home. -/
+def callRet (c : FCtx) (fl : Bool) (ret : Option (Bits × Mx.VReg)) : Code :=
   match ret with
-  | some (w, v) => zext w .rax ++ c.stV v .rax
+  | some (w, v) => (if fl then [fromX .rax (.xmm .mm0)] else []) ++ zext w .rax ++ c.stV v .rax
   | none => []
 
-/-- `xor eax, eax`: `%al := 0` before a call. For a call that may reach
-a variadic function, `%al` is an upper bound on the number of vector
-registers the arguments use, at most 8 (psABI §3.5.7). The call does not
-say whether its callee is variadic, so every call sets it (decision 50,
-docs/design/ABI-MATCH.md, Q2): no argument is in a vector register yet
-(emission refuses floating signatures), so `0`. `rax` is caller-saved,
-holds no ordinary argument value in this slice (its low byte, this
-count, is the only part of it with an argument-passing role, and only
-for a call that may reach a variadic function or is made without a
-prototype, psABI §§3.2.3, 3.5.7; `0` is right for both), and
-holds no virtual register (`allocatable`). -/
+/-- A `ret`'s value (`v`, of the function's result class `fl`) where the
+epilogue returns it: in `rax`, and for an SSE one also in `%xmm0`
+(the epilogue writes no vector register). -/
+def retLd (c : FCtx) (fl : Bool) (v : Option (Bits × Mx.VReg)) : Code :=
+  match v with
+  | some (_, v) => c.ldV .rax v ++ (if fl then [toX (.xmm .mm0) .rax] else [])
+  | none => []
+
+/-- `xor eax, eax`: `%al := 0` (`alSet 0`). -/
 def alZero : Directive := i64 (w := .W32) (.xor (.reg (r32 .rax)) (.reg (r32 .rax)))
 
-/-- A System V call through the address in `f`: the arguments as for
-`callSeq`, then `f` into `r10` (caller-saved, not an argument register),
-`%al := 0` (`alZero`), `call r10`. -/
-def callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
-  stackArgs c args ++ argMoves c args ++ c.ldV .r10 f ++ [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
+/-- `%al := n` before a call, `n` its number of SSE arguments
+(`sseArgs`, at most 8, `Emit.callArgsOk`): `xor eax, eax` for none,
+otherwise `mov rax, n % 256` (only `%al` is read, and the immediate is
+then always one the checker accepts). For a call that may reach a variadic function,
+`%al` is an upper bound on the number of vector registers the arguments
+use, at most 8 (psABI §3.5.7), and the exact count is one. The call does
+not say whether its callee is variadic, so every call sets it (decision
+50, docs/design/ABI-MATCH.md, Q2). `rax` is caller-saved, holds no
+ordinary argument value (its low byte, this count, is the only part of
+it with an argument-passing role, and only for a call that may reach a
+variadic function or is made without a prototype, psABI §§3.2.3, 3.5.7),
+and holds no virtual register (`allocatable`). -/
+def alSet (n : Nat) : Directive := if n = 0 then alZero else movImm .rax (BitVec.ofNat 64 (n % 256))
+
+/-- A System V call through the address in `f`: the stack and INTEGER
+register arguments as for `callSeq`, then `f` into `r10` (caller-saved,
+not an argument register), the SSE arguments (`sseMoves`), `%al`
+(`alSet`), `call r10`, the result (`callRet`). -/
+def callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)) : Code :=
+  stackArgs c args ++ argMoves c args ++ c.ldV .r10 f ++ sseMoves c args ++
+    [alSet (sseArgs args).length, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++
+    callRet c (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret)
 
 /-- A System V call of `target`: the stack arguments (`stackArgs`), the
-register arguments (`argMoves`), `%al := 0` (`alZero`), `call`, the
-result zero-extended from its width into its home. -/
-def callSeq (c : FCtx) (target : Kraken.Label) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
-  stackArgs c args ++ argMoves c args ++ [alZero, i64 (w := .W64) (.call (relTo target) false)] ++ callRet c ret
+INTEGER register arguments (`argMoves`), the SSE ones (`sseMoves`),
+`%al` (`alSet`), `call`, the result zero-extended from its width into
+its home (`callRet`). -/
+def callSeq (c : FCtx) (target : Kraken.Label) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)) : Code :=
+  stackArgs c args ++ argMoves c args ++ sseMoves c args ++
+    [alSet (sseArgs args).length, i64 (w := .W64) (.call (relTo target) false)] ++
+    callRet c (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret)
 
 end VerifiedCC.Backend.X64

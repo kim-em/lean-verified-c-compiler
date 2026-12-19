@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SeqInstr
+import VerifiedCC.Proof.Emit.ArgSrcs
 import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Emit
@@ -533,27 +534,28 @@ def BodyAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (
     Rest E s.data.dmem a (callerView E a s.data.regs.get64 s.data.dmem) stk ctl
 
 /-- At the function's label, after a call in: the return address at
-`rsp`, the parameters in the argument registers (zero-extended, as the
-prologue stores them), every other home holding its value, the
+`rsp`, the parameters in their argument registers (`paramSrcs`; the low
+64 bits of a vector register for an SSE one, `srcVal`), zero-extended as
+the prologue stores them, every other home holding its value, the
 callee-saved registers the caller's. -/
 def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   k = 0 ∧ l = a.fn.entry ∧ s.pc = E.addr (E.pl.entry a.unit (fidx E a)) ∧
     (s.data.regs.get64 .rsp).toNat + 8 = a.base ∧
-    (∀ (j : Nat) (p : Bits × Mx.VReg) (r : Reg64), a.fn.params[j]? = some p → Backend.X64.argRegs[j]? = some r →
-      a.regs p.2 = Val.zext p.1 (s.data.regs.get64 r)) ∧
+    (∀ q ∈ paramSrcs a.fn.params a.fn.pflt, a.regs q.1.2 = Val.zext q.1.1 (srcVal s.data q.2)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl
 
 /-- Just after the `call` of instruction `k - 1`, its callee returned:
 the result (zero-extended, as the code after the call stores it) in
-`rax`, every other home holding its value. -/
+`rax`, or for an SSE one in `%xmm0`'s low 64 bits (`retVal`), every
+other home holding its value. -/
 def ContAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   ∃ k' ret is t, k = k' + 1 ∧ CallSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
     (s.data.regs.get64 .rsp).toNat = a.sp ∧
-    (∀ w r, Mx.Instr.retReg ret = some (w, r) → a.regs r = Val.zext w (s.data.regs.get64 .rax)) ∧
+    (∀ w r, Mx.Instr.retReg ret = some (w, r) → a.regs r = Val.zext w (retVal (Mx.Instr.retFlt ret) s.data)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ Mx.Instr.retReg ret → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a (callerView E a s.data.regs.get64 s.data.dmem) stk ctl

@@ -11,22 +11,25 @@ import VerifiedCCSpec.C.Step
 
 `docs/design/COMPILER-ARCH.md`, *Lowering* (`Bounds`): every function
 type the unit defines, declares and uses (calls, or takes the address of
-in an initialiser), or calls has at most six parameters, and every
+in an initialiser), or calls has at most six parameters of class
+INTEGER and eight of class SSE (`float`, `double`; `Slice.sseTy`), and every
 object the unit defines, or declares and uses, is smaller than `2 ^ 62`
 bytes, as is its flattened initialiser; and every global object's
 alignment, declarations included, used or not, is a positive power of
 two (`alignPow2`, C17 6.2.8p4: no valid program has another, but the
 frontend's `WellTyped` does not say so).
 
-Justification: the first slice passes every argument in the six integer
-argument registers of the System V AMD64 ABI (`rdi`, `rsi`, `rdx`, `rcx`,
-`r8`, `r9`; psABI §3.2.3), where the ABI relation places them
-(`AbiMatch`'s `ArgsAt`). Arguments on the stack are a later slice, which
-removes this bound. The bound here is on declared parameters; a call of
-a variadic function passes its trailing arguments too, and the intake
-bounds those calls' arguments in all (`Slice.checkVaArgs`,
-`Typed.callArity`), so a seventh argument of such a call is refused
-there. The object size bound is
+Justification: the slice passes every parameter in a register of the
+System V AMD64 ABI, an INTEGER one in the six integer argument registers
+(`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`) and an SSE one in the eight
+vector argument registers (`%xmm0`-`%xmm7`; psABI §3.2.3), where the ABI
+relation places them (`AbiMatch`'s `ArgsAt`); the registers of each
+class are counted apart. Incoming parameters on the stack are not
+compiled. The bound here is on declared parameters; a call of a variadic
+function passes its trailing arguments too, up to 16 INTEGER ones on the
+stack, and the intake bounds those calls' arguments per class
+(`Slice.checkVaArgs`, `Typed.callArity`), so a 23rd INTEGER or a ninth
+SSE argument of such a call is refused there. The object size bound is
 an implementation limit (C17 5.2.4.1 allows translation limits; no object
 can exceed the address space, x86-64 user space being `2 ^ 47` bytes):
 emission's sizes and padding are 63-bit assembler operands. Nothing else
@@ -45,14 +48,18 @@ namespace VerifiedCC.Frontend.Bounds
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Frontend.Slice (Rejection)
 
-/-- The largest number of parameters of the first slice. -/
+/-- The largest number of parameters of class INTEGER of the slice, all
+in the integer argument registers (psABI §3.2.3); `Slice.maxSseArgs`
+bounds those of class SSE. -/
 def maxParams : Nat := 6
 
-/-- A rejection of a function type with too many parameters. -/
+/-- A rejection of a function type with too many parameters of either
+register class (`Slice.intCount`, `Slice.sseCount`): incoming stack
+parameters are not compiled. -/
 def tooMany (loc : SrcPos) (what : String) (f : FunType) : Array Rejection :=
-  if f.params.length ≤ maxParams then #[] else
+  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else
     #[{ id := "bounds.params", loc := some loc,
-        message := s!"{what} has {f.params.length} parameters; the slice passes at most {maxParams}, all in registers" }]
+        message := s!"{what} has {Slice.intCount f.params} parameters of class INTEGER and {Slice.sseCount f.params} of class SSE; the slice passes at most {maxParams} and {Slice.maxSseArgs}, all in registers" }]
 
 mutual
 /-- The calls of an expression whose function type has too many
@@ -171,7 +178,7 @@ def checkAlign (g : GlobalVar) : Array Rejection :=
         message := s!"the global '{g.name}' has alignment {g.align}, not a positive power of two (C17 6.2.8p4)" }]
 
 /-- Every function type the unit defines (with its body's calls), or
-declares and uses, that has more than six parameters, every object it defines, or declares and
+declares and uses, that has more than six INTEGER or eight SSE parameters, every object it defines, or declares and
 uses, that is too large, and every global whose alignment is not a
 positive power of two. -/
 def check (p : Program) : Array Rejection :=
@@ -193,7 +200,7 @@ namespace VerifiedCC.Frontend
 
 /-- **`Bounds`**, the first slice's bounds as a source predicate: no
 function the unit defines, or declares and uses, and no call in it, has
-more than six parameters, no object it defines, or declares and uses, nor the
+more than six INTEGER or eight SSE parameters, no object it defines, or declares and uses, nor the
 initialiser of one, is of `2 ^ 62` bytes or more, and every global's
 alignment is a positive power of two (`Bounds.alignPow2`). -/
 def Bounds (p : LeanCFrontend.Ast.Program) : Prop := (Bounds.check p).isEmpty = true

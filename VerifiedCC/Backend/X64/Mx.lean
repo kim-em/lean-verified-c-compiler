@@ -194,6 +194,9 @@ inductive Instr where
 def Instr.retReg (ret : Option (Bits × Bool × Option VReg)) : Option (Bits × VReg) :=
   ret.bind fun p => p.2.2.map fun r => (p.1, r)
 
+/-- Whether a call's result is of class SSE (returned in `%xmm0`). -/
+def Instr.retFlt (ret : Option (Bits × Bool × Option VReg)) : Bool := ret.any (·.2.1)
+
 structure Edge where
   target : Label
   args : List VReg

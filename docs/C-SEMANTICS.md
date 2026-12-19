@@ -256,11 +256,12 @@ this implementation, not of C:
   checked.
 * `Frontend.Bounds` (`VerifiedCCSpec/Frontend/Bounds.lean`): no function
   the unit defines, or declares and uses, and no call's function type,
-  has more than six parameters (all in registers, until the ABI slice;
+  has more than six parameters of class INTEGER or eight of class SSE
+  (`float`, `double`; `Slice.sseTy`), counted apart (all in registers;
   a direct call of a variadic function, which may pass more than its
-  type's parameters, is bounded to 22 arguments in all, six in registers
-  and 16 on the stack, by the slice check, `Slice.checkVaArgs`, and
-  `Typed.callArity`), and no object the unit defines, or
+  type's parameters, is bounded to 22 INTEGER arguments, six in registers
+  and 16 on the stack, and eight SSE ones, by the slice check,
+  `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space

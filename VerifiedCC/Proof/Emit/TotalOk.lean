@@ -952,7 +952,7 @@ theorem funcItems_cfi (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
     have hsz : c.fr.size < 2 ^ 31 := hfit.1
     have h8 : 8 ≤ c.fr.size := L.size8
     -- the prologue's and the epilogue's CFI
-    have hpro : ∀ it ∈ prologueCfi c f.params, (∃ d, it = .kraken d) ∨
+    have hpro : ∀ it ∈ prologueCfi c f.params f.pflt, (∃ d, it = .kraken d) ∨
         (∃ x : Nat, x ≤ c.fr.size ∧ it = .cfi (.defCfaOffset x)) ∨
         ∃ r o', (r, o') ∈ c.fr.saves ∧ it = .cfi (.offset (dwarfReg r) (-(o' : Int))) := by
       intro it h

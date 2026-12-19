@@ -290,11 +290,12 @@ the target of its simulation).
   `Lower.correct` is proved.
 * **`Bounds`** (new, `VerifiedCCSpec/Frontend/Bounds.lean`; see
   `Frontend.Bounds` and `Bounds.check`, the definition): the first
-  slice's implementation limits, among them at most six parameters of
-  the function types it checks (the first slice passes arguments in the
-  six integer argument registers, where `AbiMatch`'s `ArgsAt` places
-  them; a direct call of a variadic function is bounded to 22 arguments
-  in all, the seventh on in the stack, by `Slice.checkVaArgs` and
+  slice's implementation limits, among them at most six INTEGER and
+  eight SSE parameters of the function types it checks (the slice
+  passes parameters in the six integer and eight vector argument
+  registers, where `AbiMatch`'s `ArgsAt` places them; a direct call of
+  a variadic function is bounded to 22 INTEGER arguments, the seventh
+  on in the stack, and eight SSE ones, by `Slice.checkVaArgs` and
   `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; definitions
   with stack parameters are planned to remove the bound on parameters), size limits on the globals it checks, and
   power-of-two global alignments (above).

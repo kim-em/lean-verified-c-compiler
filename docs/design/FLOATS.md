@@ -55,7 +55,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | planned (S2b2b): parameters at most 6 INTEGER and 8 SSE, counted per bank; a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack, and at most 8 SSE arguments, all in registers, with no SSE argument on the stack. Shipped: a call passes at most 22 arguments, all INTEGER, the seventh on the stack (the outgoing area, since call-stack-args; only a variadic call passes more than its parameters). The intake and emission still count six parameters in total (section 8, until PR S2b2; the linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); incoming stack parameters, and SSE arguments on the stack, are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | landed (S2b2b): parameters at most 6 INTEGER and 8 SSE, counted per bank (`Bounds.tooMany`, emission's `regsFit`); a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack (the outgoing area, since call-stack-args), and at most 8 SSE arguments, all in registers, with no SSE argument on the stack (`Slice.checkVaArgs`, `Typed.callArity`, emission's `callArgsOk`; only a variadic call passes more than its parameters). An SSE argument or result is 32 or 64 bits (`Emit.sseWidthOk`). The linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552. Incoming stack parameters, and SSE arguments on the stack, are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected; every call sets `%al` to its number of SSE arguments (`Frame.alSet`, since S2b2b; decision 50's PR C2b cleared it). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -690,9 +690,10 @@ a `float` of the same width travel in different registers.
 a caller of a function without a prototype to pass `%al` as for a
 variadic call: for `double f(); … f(1.0)`, an upper bound on the vector
 registers used, between 1 and 8. `X86Asm.Call.classify` fills
-`CallLayout.al` only when `sig.variadic` is true. The core clears `%al`
-before every call (`xor %eax, %eax`, decision 50's PR C2b), which is a
-valid bound only for a call that passes no vector argument. So
+`CallLayout.al` only when `sig.variadic` is true. The core sets `%al`
+before every call to the number of its SSE arguments (`Frame.alSet`,
+since S2b2b; decision 50's PR C2b cleared it), an exact and so valid
+bound for a prototyped call, but unprototyped calls are not admitted. So
 `Slice`'s existing rejection of unprototyped function types ("the
 slice needs prototypes") is kept for every function type, float-free
 ones and K&R definitions included. Admitting unprototyped calls belongs
@@ -767,9 +768,9 @@ where the classifier does (docs/design/ABI-MATCH.md):
   ones after the sixth on the stack (`Emit.maxArgs`), and at most 8 SSE
   arguments, all in registers (SSE stack arguments are out of scope).
   The call check is the same predicate at the intake's two call gates,
-  `Slice.checkVaArgs` and `Typed.callArity`, which today count 22
-  arguments in total; both keep their fixed-parameter and trailing-type
-  checks. `Emit.total`'s proof that the checks pass on every admitted unit
+  `Slice.checkVaArgs` and `Typed.callArity`, which count 22 INTEGER
+  and 8 SSE arguments (`Slice.intCount`, `Slice.sseCount`; landed in
+  S2b2b); both keep their fixed-parameter and trailing-type checks. `Emit.total`'s proof that the checks pass on every admitted unit
   (`Proof/Emit/EmitChecks.lean`) is updated with them: its premises
   become the intake's per-bank predicate for signatures and the call
   bound for calls, instead of `Bounds`'s six. Two tests pin it: 6 `long`
@@ -903,16 +904,15 @@ The design:
   depends on anyway (milestone 9's "seven named `double`s" test).
 - **Varargs** (a later slice): `%al` (the classifier's `CallLayout.al`)
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
-  Until then the emitter sets `%al` to 0 before every call
-  (`Frame.alZero`), which is right for the shipped slice, whose calls of
+  Since S2b2b the emitter sets `%al` before every call to the number of
+  its SSE arguments (`Frame.alSet`: `xor eax, eax` for none), an exact
+  and so valid bound (psABI 3.5.7, `AlOk`). The shipped slice's calls of
   variadic functions pass integer and pointer arguments only (floating
   types are refused, `Slice.checkFunType`, and trailing floating
   arguments whatever the flag, `Slice.checkVaArgs`). Under the internal
   floats flag the intake admits a variadic call with a floating named
-  argument (`int g(double, ...)` called as `g(0.25, 1)`); emitting such
-  calls needs `%al` to be an upper bound, at most 8, on the vector
-  registers the call uses, the named SSE arguments counted (psABI 3.5.7,
-  `AlOk`; the exact count is one such bound).
+  argument (`int g(double, ...)` called as `g(0.25, 1)`), whose `%al`
+  counts that named SSE argument.
   Variadic definitions stay rejected (`Slice.checkFunction`).
 
 ## 9. The compiler
@@ -977,11 +977,12 @@ Not yet:
   grows `spillAll`'s area only when an argument register has the
   highest number. The pipeline runs the register allocator
   (`Regalloc.unit`) before emission, and it renames the registers.
-  Emission refuses a floating signature, because it passes everything
-  in the INTEGER registers. `unitChecks` checks defined functions and
-  declarations, and, since S2b2a, a call's floating argument or result
-  (`callArgsOk`), until S2b2b; `Mx.Func.Ok` no longer refuses one
-  (its `sigNoFlt` is gone). Emission's totality with the flag belongs to this
+  Since S2b2b emission passes a floating parameter, argument or
+  result in the SSE registers ("As built: the ABI at emission" below);
+  `unitChecks` counts defined functions' and declarations' parameters
+  per class (`regsFit`) and bounds a call's arguments per class
+  (`callArgsOk`); `Mx.Func.Ok` no longer refuses one (its `sigNoFlt`
+  is gone). Emission's totality with the flag belongs to this
   step too: `lowR_good` and `CallGood` (`Proof/Lower/EmitFacts.lean`,
   used only by `Proof/Emit/TotalSource.lean`) take the typing without
   the flag, and `CallGood` asks for `sigOf?` without it, as emission's
@@ -1497,11 +1498,11 @@ gives `CallReadyAt` or a handoff, a match and its invariant, with no
 target step; and
 `rel_progress` a related pair whose target is not final (3b-2h4 and the
 assembly's parts A, B and C). Still open: the step-by-step run
-listed above. Before the pin flips, `Frontend.Bounds` must also count the parameters per
-register bank. It still refuses more than six parameters of any type
-in a definition, a declaration that is used, or a call's type
-(`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE
-registers would pass, are refused.
+listed above. `Frontend.Bounds` counts the parameters per register
+bank since S2b2b: at most six INTEGER and eight SSE ones in a
+definition, a declaration that is used, or a call's type
+(`Bounds.tooMany`), so seven `double` parameters pass and a ninth is
+refused.
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on
@@ -1706,6 +1707,41 @@ the C view: `F32`/`F64`'s operations, `cmpPred`, and the facts
 (`Proof/Emit/SimFlt.lean`) puts them in the instruction simulation, so
 `unitChecks` no longer refuses a floating instruction. Floating
 parameters, arguments and results (the ABI) are S2b's.
+
+**As built: the ABI at emission (#692, S2b2b).** Each argument and
+parameter is classified by its class flag (`Mx.Arg.flt`,
+`Mx.Func.pflt`), and the banks are counted apart (`Frame.argSrcs`,
+`intArgs`, `sseArgs`): the i-th INTEGER one is in the i-th of `rdi` …
+`r9` (or, for a call, past the sixth, on the stack at `8 * (i - 6)`),
+the j-th SSE one in `%xmm{j}`, never on the stack. The sequences:
+- prologue: each parameter moves from its register into `rax`
+  (`movq %xmm{j}, %rax` for an SSE one, `Frame.srcMove`), is
+  zero-extended from its width and stored to its home (`paramMove`);
+- call: the stack arguments and the INTEGER register arguments as
+  before (both over `intArgs`), then (for an indirect call, after the
+  target into `r10`) each SSE argument loaded into `rax` and moved by
+  `movq` into its `%xmm` register (`sseMoves`), then `%al` set to the
+  number of SSE arguments (`alSet`: `xor eax, eax` for none, else
+  `mov rax, n`), then `call`; an SSE result is moved from `%xmm0` to
+  `rax` (`callRet`) before the usual zero-extension and store;
+- return: the value is loaded into `rax` and, for a function of SSE
+  result class (`Mx.Func.rflt`), also moved into `%xmm0` (`retLd`), so
+  `rax` and `%xmm0` both hold it.
+No vector register is callee-saved and the emission scratch
+`%xmm13`–`%xmm15` is never an argument register, so the SSE moves sit
+between the INTEGER moves and the call with nothing in between that
+writes `%xmm0`–`%xmm7` (every other sequence keeps them, `ZKeep`, the
+new `RegEffect.zmms`). Emission's checks are per class: a defined
+function or declaration has at most six INTEGER and eight SSE
+parameters (`regsFit`), a call at most 22 INTEGER and eight SSE
+arguments, and an SSE argument or result is of 32 or 64 bits
+(`sseWidthOk`, `callArgsOk`): the classifier has no SSE type of another
+width, so such a call has no ABI placement, and selection never makes
+one. The intake bounds the same counts (`Bounds.tooMany`,
+`Slice.checkVaArgs`, `Typed.callArity`, over `Slice.sseTy`), so a
+floating signature it admits passes emission's checks. The pipeline
+still lowers with the flag off, so no compiled program has a floating
+signature until S3.
 
 **Instruction-selection subset (F15).** Only these, all baseline SSE2
 with legacy encodings, all modelled by Kraken at `00992c82d`, and all

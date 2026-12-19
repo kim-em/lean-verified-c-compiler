@@ -1527,6 +1527,23 @@ theorem bounds_used_decl_rejected :
 theorem bounds_unused_decl7_accepted : boundsOf (unitG #[] #[decl7]) = [] := by
   decide +kernel
 
+/-- A used declaration of `ni` `int` and `nf` `double` parameters. -/
+private def declMix (ni nf : Nat) : FunctionDecl :=
+  { fnSym "g" with
+    type := .mk intQ (List.replicate ni intQ ++ List.replicate nf dblQ) false true, body := none, definition := .none }
+private def usesG (d : FunctionDecl) : Program :=
+  unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })] #[d]
+
+/-- Parameters are bounded per register class (F16, #692's S2b2b): six
+`int` and eight `double` ones pass, a seventh `int` or a ninth `double`
+is `bounds.params`, and so are fourteen `double`s that the total of
+fourteen alone would not tell from six plus eight. -/
+theorem bounds_params_per_class :
+    (boundsOf (usesG (declMix 6 8)), boundsOf (usesG (declMix 7 0)), boundsOf (usesG (declMix 0 9)),
+      boundsOf (usesG (declMix 7 8)), boundsOf (usesG (declMix 0 14)), boundsOf (usesG (declMix 0 8))) =
+      ([], ["bounds.params"], ["bounds.params"], ["bounds.params"], ["bounds.params"], []) := by
+  decide +kernel
+
 -- A function has internal or external linkage (C17 6.2.2): one without a
 -- body and with no linkage (an AST the frontend never gives) is rejected
 -- like a static prototype, since its symbol would be internal with no
@@ -2544,10 +2561,24 @@ theorem variadic_named_double :
     ([], ["slice.type"]) := by
   decide +kernel
 
-/-- 23 arguments with a trailing `double` (floats on) get both
-refusals, the count's first, so neither hides the other. -/
+/-- A variadic call's arguments are counted per register class (F16,
+#692's S2b2b): 22 `int` arguments and a named `double` (23 in all) are
+accepted, as are eight named `double`s and 22 `int`s; a ninth named
+`double` is `slice.call`, and so is a 23rd `int` next to the `double`. -/
+theorem variadic_per_class :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (#[d0] ++ Array.replicate 22 i0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
+        (Array.replicate 8 d0 ++ Array.replicate 22 i0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 9 dblQ) true true)
+        (Array.replicate 9 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (#[d0] ++ Array.replicate 23 i0) true).rejections) =
+    ([], [], ["slice.call"], ["slice.call"]) := by
+  decide +kernel
+
+/-- 23 `int` arguments and a trailing `double` (floats on) get both
+refusals, the INTEGER count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :
-    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push d0) true).rejections =
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 |>.push d0) true).rejections =
       ["slice.call", "slice.type"] := by
   decide +kernel
 

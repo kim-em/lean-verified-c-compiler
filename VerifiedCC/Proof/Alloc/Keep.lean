@@ -105,8 +105,19 @@ theorem callDeclared_rename (m : Mx.Unit) (σ : VReg → VReg) (i : Mx.Instr) :
   cases i <;> simp only [Instr.rename, callDeclared, any_name_unit, unit_decls]
   simp [List.map_map, Function.comp_def, Arg.rename]
 
+theorem intArgs_rename (σ : VReg → VReg) (args : List Arg) :
+    intArgs (args.map (Arg.rename σ)) = (intArgs args).map (Arg.rename σ) := by
+  simp [intArgs, List.filter_map, Function.comp_def, Arg.rename]
+
+theorem sseArgs_rename (σ : VReg → VReg) (args : List Arg) :
+    sseArgs (args.map (Arg.rename σ)) = (sseArgs args).map (Arg.rename σ) := by
+  simp [sseArgs, List.filter_map, Function.comp_def, Arg.rename]
+
 theorem callArgsOk_rename (σ : VReg → VReg) (i : Mx.Instr) : callArgsOk (i.rename σ) = callArgsOk i := by
-  cases i <;> simp [Instr.rename, callArgsOk, Arg.rename, Function.comp_def] <;> rename_i ret <;> cases ret <;> rfl
+  cases i with
+  | call _ _ ret | callInd _ _ ret =>
+    cases ret <;> simp [Instr.rename, callArgsOk, intArgs_rename, sseArgs_rename, Function.comp_def, Arg.rename]
+  | _ => simp [Instr.rename, callArgsOk]
 
 theorem retWidthOk_rename (f : Func) (σ : VReg → VReg) (t : Mx.Term) :
     retWidthOk (Regalloc.func f) (t.rename σ) = retWidthOk f t := by
@@ -126,6 +137,7 @@ theorem unitChecks_unit (m : Mx.Unit) (secs : List ObjSection) :
   have hf : ∀ f : Func, (Regalloc.func f).blocks = f.blocks.map fun lb => (lb.1, lb.2.rename (Regalloc.colour f)) :=
     fun _ => rfl
   simp only [unit_funcs, unit_decls, unit_globals, List.all_map, Function.comp_def, hf, func_params_length,
-    Block.rename, callResolved_rename, callDeclared_rename, callArgsOk_rename, retWidthOk_rename, func_sig]
+    Block.rename, callResolved_rename, callDeclared_rename, callArgsOk_rename, retWidthOk_rename, func_sig,
+    Func.pflt]
 
 end VerifiedCC.Proof.Alloc

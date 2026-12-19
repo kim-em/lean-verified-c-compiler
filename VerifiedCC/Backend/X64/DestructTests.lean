@@ -296,19 +296,26 @@ theorem call_kept_moves (c : SCtx) (f : SymRef) (args : List Mx.Arg) (v : Mx.VRe
     c.instr (.call f args (some (.b32, false, some v))) ≠ c.instr (.call f args none) := by
   simp [SCtx.instr, callSeq, callRet, Mx.Instr.retReg, zext]
 
-/-- Every call sets `%al` to `0` (`alZero`, `xor eax, eax`) just before
-the `call` (psABI §3.5.7; decision 50), direct or indirect, after the
-stack arguments' stores and the argument moves and, for an indirect call, after the target's load into
-`r10`, so the zeroing cannot clobber an argument or the target. -/
+/-- Every call sets `%al` to the number of its SSE arguments (`alSet`;
+`xor eax, eax` when there are none) just before the `call` (psABI
+§3.5.7; decision 50), direct or indirect, after the stack arguments'
+stores, the INTEGER argument moves, for an indirect call the target's
+load into `r10`, and the SSE argument moves, so setting `%al` cannot
+clobber an argument or the target. -/
 theorem call_sets_al (c : SCtx) (f : SymRef) (args : List Mx.Arg) (r : Option (Bits × Bool × Option Mx.VReg)) :
-    c.instr (.call f args r) = stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++
-      [alZero, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)] ++ callRet c.toFCtx (Mx.Instr.retReg r) :=
+    c.instr (.call f args r) = stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ sseMoves c.toFCtx args ++
+      [alSet (sseArgs args).length, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)] ++
+      callRet c.toFCtx (Mx.Instr.retFlt r) (Mx.Instr.retReg r) :=
   rfl
 
 theorem callInd_sets_al (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Bool × Option Mx.VReg)) :
     c.instr (.callInd g args r) = stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ c.toFCtx.ldV .r10 g ++
-      [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c.toFCtx (Mx.Instr.retReg r) :=
+      sseMoves c.toFCtx args ++ [alSet (sseArgs args).length, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++
+      callRet c.toFCtx (Mx.Instr.retFlt r) (Mx.Instr.retReg r) :=
   rfl
+
+/-- With no SSE argument `alSet` is the old `xor eax, eax`. -/
+example : alSet 0 = alZero := rfl
 
 
 end VerifiedCC.Backend.X64.DestructTests
