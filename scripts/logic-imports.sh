@@ -116,5 +116,7 @@ selftest "the use check accepts two executables' roots, each defining main" acce
   use_check LogicProbe.Main1 LogicProbe.Main2
 selftest "the use check refuses a direct import of the library" reject 'contains VerifiedCCLogic.Exec' use_check LogicProbe.Direct
 selftest "the use check refuses a transitive import of the library" reject 'contains VerifiedCCLogic.Exec' use_check LogicProbe.Trans
+selftest "the use check refuses an import of the library from the second root" reject 'contains VerifiedCCLogic.Exec' \
+  use_check LogicProbe.Ok LogicProbe.Trans
 [ $status -eq 0 ] && echo "logic-imports: clean"
 exit $status
