@@ -571,8 +571,9 @@ theorem memM_placed : memM.AllPlaced := by
   intro b blk hb _
   rcases b with _ | _ | _ | b <;> simp [memM, mem] at hb <;> (subst hb; rfl)
 
-/-- A trace whose past return's snapshot holds 5 at the private address 32. -/
-def logPriv : List Event := [.callIn 64 [] [] 0, .retOut none fun a => if a = 32 then some 5 else none]
+/-- A trace whose past return's snapshot holds 0 at the shared address 96
+and 5 at the private address 32. -/
+def logPriv : List Event := [.callIn 64 [] [] 0, .retOut none fun a => if a = 96 then some 0 else if a = 32 then some 5 else none]
 
 /-- A block whose precondition asks for a past return that showed 5 at 32. -/
 def peekSpec : EnvSpec := { asm := fun _ => { pre := fun log _ _ => ∃ r s, Event.retOut r s ∈ log ∧ s 32 = some 5 } }

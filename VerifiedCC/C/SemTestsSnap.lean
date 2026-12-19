@@ -53,7 +53,8 @@ relates to the memory after the return's sharing closure
   would read it while a shared one is seen (`private_past_byte_unseen`,
   `shared_past_byte_seen`), a return without a recorded mask seen with
   no bytes (`histView_no_mask`), and no startup memory with a mask
-  (`initMem_no_mask`).
+  (`initMem_no_mask`, `initMem_not_mMask`); two returns, each seen through its
+  own mask (`histView_two_masks`).
 -/
 
 namespace VerifiedCC.C.SemTestsSnap
@@ -746,7 +747,19 @@ theorem histView_no_mask : Mem.empty.histView logPriv = [.callIn 64 [] [] 0, .re
   simp [Mem.histView, Mem.empty, logPriv, histViewOf]
 
 /-- **No startup memory has a mask** (`InitMem.retMasks`). -/
-theorem initMem_no_mask (L : Linked) : ¬ InitMem L mMask := fun h => by
-  have := h.retMasks; simp [mMask] at this
+theorem initMem_no_mask (L : Linked) (m : Mem) (h : InitMem L m) : m.retMasks = [] := h.retMasks
+
+/-- ... so `mMask`, which has one, is no startup memory. -/
+theorem initMem_not_mMask (L : Linked) : ¬ InitMem L mMask := fun h => by
+  have := initMem_no_mask L _ h; simp [mMask] at this
+
+/-- **Each return is seen through its own mask**: two returns, the first
+sharing only 96 and the second only 32, each keep their own shared byte
+and lose the other. -/
+theorem histView_two_masks :
+    histViewOf [fun a => a = 96, fun a => a = 32] [.retOut none snapPriv, .retOut none snapPriv] =
+      [.retOut none (fun a => if a = 96 then some 0 else none), .retOut none (fun a => if a = 32 then some 5 else none)] := by
+  simp only [histViewOf, List.cons.injEq, Event.retOut.injEq, true_and, and_true]
+  constructor <;> funext a <;> by_cases h : a = 96 <;> by_cases h' : a = 32 <;> simp_all [Snapshot.restrict, snapPriv]
 
 end VerifiedCC.C.SemTestsSnap

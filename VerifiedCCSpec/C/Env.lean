@@ -343,7 +343,8 @@ the execution's external calls fixed (`Mem.extDefs`) erased. They are
 the semantics' bookkeeping of which definition each call found
 (`ExtDefAgrees`), not state of the program: no operation of the units or
 of the environment reads them, and the compiled IRs do not keep them.
-So a contract is given this view (`Contract.pre`), and cannot tell two
+So an `asm` block's contract is given this view (`AsmContract.pre`;
+an external contract gets the shared view, `Mem.sharedView`), and cannot tell two
 executions apart by the definitions they bound
 (docs/C-SEMANTICS.md, *External contracts*). -/
 def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
@@ -551,8 +552,8 @@ def sharedView (m : Mem) : SharedView where
 
 Each return to the environment (`Event.retOut`) carries a snapshot of
 memory (`Snapshot`), which the boundary relation relates to the target's
-whole data memory, so a byte that is private in the source is in it,
-with the target's value. The source constrains only the bytes of live
+data memory, so at an address that is private in the source it holds
+the target's byte where the target maps one. The source constrains only the bytes of live
 shared objects (`Mem.SnapOK`). A contract or a function specification
 that read a past snapshot whole would therefore see bytes that were
 private at that return. So the semantics records, at each return, the

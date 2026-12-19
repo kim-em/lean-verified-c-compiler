@@ -1047,7 +1047,9 @@ any byte; an address that no shared object holds may be anything,
 mapped or not. Taking the snapshot changes no block's address,
 exposure or sharing (unlike a read, `ReadOK`): it is a condition on the
 memory, not a step of it, though the bytes it carries are in the trace,
-where a contract may read them. -/
+where the boundary relation compares them with the target's; a contract
+sees a past snapshot only at the addresses its return shared
+(`Mem.histView`, #699). -/
 def SnapOK (m : Mem) (s : Nat → Option (BitVec 8)) : Prop :=
   ∀ a b blk base, SharedAt m a b blk base →
     ∃ v, s a = some v ∧ ∀ w, intByte m (blk.contents (a - base)) = some w → v = w

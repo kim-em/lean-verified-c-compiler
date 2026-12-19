@@ -80,12 +80,12 @@ carry facts about private storage, which a specification may use: a
 shared byte that is a fragment of a pointer to a private object with a
 revealed address has a value, one byte of the pointer's numeric
 representation (`Mem.intByte`); and an access to a private `volatile`
-object is an event with its value. The trace's `retOut` snapshots carry
-no such fact: the boundary relation equates each with the target's whole
-data memory, but a specification sees the history projected
-(`Mem.histView`, #699), each snapshot restricted to the addresses its
-return shared, with the layout witnesses erased (`Event.eraseLog`,
-#789; `CallEntry.log`, `invView`). Facts that need
+object is an event with its value. The boundary relation equates each
+`retOut` snapshot of the trace with the target's data memory, but a
+specification sees the history projected (`Mem.histView`, #699), each
+snapshot restricted to the addresses its return shared (a shared byte
+in it may still be a pointer fragment as above), with the layout
+witnesses erased (`Event.eraseLog`, #789; `CallEntry.log`, `invView`). Facts that need
 the raw memory (the contents of an unobserved private `static` the
 function reads or keeps, one that no view, snapshot or event shows) are
 `CImplementsFrom`'s invariant `Inv`, over the raw memory.
@@ -188,8 +188,9 @@ history (`histViewOf`, #699) with the masks `ms` of a memory reached
 after them: each return's snapshot restricted to the addresses that
 return shared. Projection keeps the length, so dropping the entry's part
 leaves `t`'s. Its layout witnesses are erased (`Event.eraseLog`, #789),
-as for the contracts (`ContractOK`): a specification cannot depend on
-the stack layout. -/
+as for the contracts (`ContractOK`): a specification does not see an
+`extCall`'s `sp` or a `callIn`'s `top`. Other addresses in the trace (a
+volatile access's, a pointer argument's) are kept. -/
 noncomputable def invView (ms : List (Nat → Prop)) (log : List Event) (ev : Event) (t : List Event) : List Event :=
   Event.eraseLog ((histViewOf ms (log ++ ev :: t)).drop (log.length + 1))
 

@@ -22,9 +22,11 @@ pending events of a `State.emit` counted with the trace).
 * every memory operation of the semantics keeps the masks (`rm_*`, one
   per memory function and relation): only `Mem.recordRet` changes them;
 * every step of the open semantics keeps the alignment
-  (`retAligned_step`): `Step.retOut` adds one mask and one `retOut`, and
-  no other step adds either (a volatile access or a volatile
-  read-modify-write emits no `retOut`, `ev_volStep`, `ev_volRMW`);
+  (`retAligned_step`): `Step.retOut` adds one mask and one `retOut`; no
+  other step adds a mask, and the only other step that adds a `retOut`
+  to the trace (`emitCons`) moves one a `State.emit` already counts (a
+  volatile access or a volatile read-modify-write emits no `retOut`,
+  `ev_volStep`, `ev_volRMW`);
 * the open semantics' initial states are aligned (`retAligned_init`,
   from `InitMem.retMasks`), so every state reachable from startup is
   (`retAligned_reachable`);
@@ -36,8 +38,8 @@ pending events of a `State.emit` counted with the trace).
 waiting memory `m` and trace `log`, so they include pairs whose masks and
 trace disagree (a `retOut` with no mask is seen with no bytes,
 `histViewOf`). Such a pair is not reachable from startup
-(`retAligned_reachable`): in every reachable state, each `retOut` is
-seen through the mask recorded at that return.
+(`retAligned_reachable`): in every reachable state with a memory, the
+masks are as many as the trace's `retOut`s.
 
 `rm_sat` adds, for every hypothesis an `rm_*` or `ev_*` lemma applies to,
 the equation it gives, so that each case closes by `simp_all`.
