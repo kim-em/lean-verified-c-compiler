@@ -1,0 +1,299 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Logic.Keeps
+import TrackerTheorems.Logic.Stack
+
+/-!
+# Stores into the caller's memory, and calls of several parameters
+
+A call that stores into blocks of its caller (a unit's statics) keeps
+the caller's memory with those stores made: `Keeps (storeMem m b n v) m₂`
+(`Keeps.storeMem`: a frame survives a store made on both sides into a
+block of the caller). Stores into one cell overwrite each other
+(`storeMem_storeMem`) and stores into different blocks commute
+(`storeMem_comm`), also with an allocation (`storeMem_alloc`).
+
+`Pushed m m' k`: `m'` is `m` with `k` fresh blocks, `m.next` to
+`m.next + k - 1`, allocated and initialised, as the binding of `k`
+parameters makes it (`Pushed.push`). A call whose body keeps `m'`
+(`Keeps m' m₂`) keeps `m` once its `k` blocks die (`Keeps.callN`;
+`Keeps.call` is the case of one).
+-/
+
+namespace VerifiedCC.Logic
+
+open VerifiedCC.C
+
+/-! ### Stores -/
+
+/-- The bytes `storeMem` writes. -/
+abbrev storeBlk (blk : Block) (n : Nat) (v : Int) : Block :=
+  Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+
+theorem storeMem_blocks (m : Mem) (b : BlockId) (n : Nat) (v : Int) (b' : BlockId) :
+    (storeMem m b n v).blocks b' = if b' = b then (m.blocks b).map (storeBlk · n v) else m.blocks b' := by
+  unfold storeMem
+  split
+  · rename_i blk hb
+    simp only [Mem.update]
+    split
+    · subst b'; simp [hb]
+    · rfl
+  · rename_i hb
+    split
+    · subst b'; simp [hb]
+    · rfl
+
+/-- `storeMem`, as a change of the blocks only. -/
+theorem storeMem_def (m : Mem) (b : BlockId) (n : Nat) (v : Int) :
+    storeMem m b n v = { m with blocks := fun b' => if b' = b then (m.blocks b).map (storeBlk · n v) else m.blocks b' } := by
+  unfold storeMem
+  split
+  · rename_i blk hb
+    simp only [Mem.update, hb, Option.map_some]
+  · rename_i hb
+    cases m
+    simp only [Mem.mk.injEq, and_true, true_and]
+    funext b'
+    split
+    · subst b'; simp_all
+    · rfl
+
+/-- `storeMem` changes only the blocks. -/
+theorem storeMem_eq (m : Mem) (b : BlockId) (n : Nat) (v : Int) :
+    storeMem m b n v = { m with blocks := (storeMem m b n v).blocks } := by
+  unfold storeMem; split <;> rfl
+
+theorem storeMem_clock {m : Mem} {b : BlockId} {n : Nat} {v : Int} : (storeMem m b n v).clock = m.clock := by
+  unfold storeMem; split <;> rfl
+
+theorem storeMem_extDefs' {m : Mem} {b : BlockId} {n : Nat} {v : Int} : (storeMem m b n v).extDefs = m.extDefs := by
+  unfold storeMem; split <;> rfl
+
+theorem storeBlk_storeBlk (blk : Block) (n : Nat) (v w : Int) : storeBlk (storeBlk blk n v) n w = storeBlk blk n w := by
+  simp only [storeBlk, Mem.setBytes, List.length_map]
+  congr 1
+  funext j
+  have : (bytesOfInt n v).length = (bytesOfInt n w).length := by simp [bytesOfInt]
+  by_cases hj : j < (bytesOfInt n w).length <;> simp_all
+
+/-- **A store overwrites the one before it** into the same cell. -/
+theorem storeMem_storeMem (m : Mem) (b : BlockId) (n : Nat) (v w : Int) :
+    storeMem (storeMem m b n v) b n w = storeMem m b n w := by
+  rw [storeMem_def (storeMem m b n v), storeMem_def m b n w, storeMem_def m b n v]
+  simp only
+  congr 1
+  funext b'
+  by_cases h : b' = b
+  · subst h; simp only [↓reduceIte]
+    cases m.blocks b' <;> simp [storeBlk_storeBlk]
+  · simp [h]
+
+/-- **Stores into different blocks commute.** -/
+theorem storeMem_comm (m : Mem) {b b' : BlockId} (hne : b ≠ b') (n n' : Nat) (v v' : Int) :
+    storeMem (storeMem m b n v) b' n' v' = storeMem (storeMem m b' n' v') b n v := by
+  rw [storeMem_def (storeMem m b n v), storeMem_def (storeMem m b' n' v'), storeMem_def m b n v,
+    storeMem_def m b' n' v']
+  simp only
+  congr 1
+  funext c
+  by_cases h1 : c = b <;> by_cases h2 : c = b'
+  · exact absurd (h1.symm.trans h2) hne
+  · subst h1; simp [h2, hne]
+  · subst h2; simp [h1, Ne.symm hne]
+  · simp [h1, h2]
+
+/-- **A store into an old block commutes with an allocation.** -/
+theorem storeMem_alloc (m : Mem) {b : BlockId} (hb : b < m.next) (n : Nat) (v : Int) (size align : Nat)
+    (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
+    ((storeMem m b n v).alloc size align vr kd o rl).1 = storeMem (m.alloc size align vr kd o rl).1 b n v := by
+  have hne : b ≠ m.next := by bomega
+  rw [storeMem_def, storeMem_def]
+  cases m
+  simp only [Mem.alloc, Mem.update, Mem.mk.injEq, and_true, true_and]
+  funext c
+  by_cases h1 : c = b
+  · subst h1; simp [hne]
+  · simp [h1]
+
+theorem storeMem_alloc_next (m : Mem) (b : BlockId) (n : Nat) (v : Int) (size align : Nat)
+    (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
+    ((storeMem m b n v).alloc size align vr kd o rl).2 = (m.alloc size align vr kd o rl).2 := by
+  simp [Mem.alloc, storeMem_next]
+
+/-- **A frame survives a store made on both sides** into a block of the
+caller. -/
+theorem Keeps.storeMem {m₁ m₂ : Mem} (h : Keeps m₁ m₂) {b : BlockId} (hb : b < m₁.next) (n : Nat) (v : Int) :
+    Keeps (VerifiedCC.Logic.storeMem m₁ b n v) (VerifiedCC.Logic.storeMem m₂ b n v) where
+  next_le := by rw [storeMem_next, storeMem_next]; exact h.next_le
+  old b' hb' := by
+    rw [storeMem_next] at hb'
+    rw [storeMem_blocks, storeMem_blocks, h.old b hb, h.old b' hb']
+  dead b' blk hb' h' := by
+    rw [storeMem_next] at hb'
+    have hne : b' ≠ b := by bomega
+    rw [storeMem_blocks_ne hne] at h'
+    rw [storeMem_clock]; exact h.dead b' blk hb' h'
+  priv b' blk hb' h' := by
+    rw [storeMem_next] at hb'
+    have hne : b' ≠ b := by bomega
+    rw [storeMem_blocks_ne hne] at h'
+    exact h.priv b' blk hb' h'
+  fresh := fresh_storeMem h.fresh b n v
+  clock_le := by rw [storeMem_clock, storeMem_clock]; exact h.clock_le
+  rest := by
+    have e := h.rest
+    rw [storeMem_eq m₂, storeMem_eq m₁]
+    cases m₁; cases m₂
+    simp only [Mem.mk.injEq] at e ⊢
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
+    exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
+  ext := by rw [storeMem_extDefs', storeMem_extDefs']; exact h.ext
+
+/-! ### Calls of several parameters -/
+
+/-- **`m'` is `m` with `k` fresh blocks** (module documentation). -/
+structure Pushed (m m' : Mem) (k : Nat) : Prop where
+  next : m'.next = m.next + k
+  clock : m'.clock = m.clock + k
+  old : ∀ b, b < m.next → m'.blocks b = m.blocks b
+  new : ∀ b, m.next ≤ b → b < m.next + k → ∃ blk, m'.blocks b = some blk ∧ blk.shared = false ∧ blk.exposed = false
+  rest : { m' with blocks := m.blocks, next := m.next, clock := m.clock, extDefs := m.extDefs } = m
+  ext : m'.extDefs = m.extDefs
+
+namespace Pushed
+
+theorem refl (m : Mem) : Pushed m m 0 where
+  next := rfl
+  clock := rfl
+  old _ _ := rfl
+  new b h1 h2 := by bomega
+  rest := rfl
+  ext := rfl
+
+/-- One more parameter: a block allocated at the next block and
+initialised. -/
+theorem push {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (vr : List (Nat × Nat)) (kd : BlockKind)
+    (n : Nat) (x : Int) :
+    Pushed m (VerifiedCC.Logic.storeMem (m'.alloc size align vr kd).1 m'.next n x) (k + 1) where
+  next := by rw [storeMem_next, alloc_next, h.next]; bomega
+  clock := by rw [storeMem_clock]; simp only [Mem.alloc, Mem.update, h.clock]; bomega
+  old b hb := by
+    have hne : b ≠ m'.next := by rw [h.next]; bomega
+    rw [storeMem_blocks_ne hne]; simp [Mem.alloc, Mem.update, hne, h.old b hb]
+  new b h1 h2 := by
+    by_cases e : b = m'.next
+    · subst e
+      simp [storeMem, Mem.alloc, Mem.update, Mem.setBytes]
+    · rw [storeMem_blocks_ne e]
+      simp only [Mem.alloc, Mem.update, e, ↓reduceIte]
+      exact h.new b h1 (by rw [h.next] at e; bomega)
+  rest := by
+    have e := h.rest
+    rw [storeMem_eq]
+    cases m; cases m'
+    simp only [Mem.alloc, Mem.update, Mem.mk.injEq] at e ⊢
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
+    exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
+  ext := by rw [storeMem_extDefs']; simp [Mem.alloc, Mem.update, h.ext]
+
+end Pushed
+
+theorem freeAll_append (m : Mem) (l₁ l₂ : List BlockId) : m.freeAll (l₁ ++ l₂) = (m.freeAll l₁).freeAll l₂ := by
+  induction l₁ generalizing m with
+  | nil => rfl
+  | cons b bs ih =>
+    simp only [List.cons_append, Mem.freeAll]
+    split <;> exact ih _
+
+/-- The blocks `s`, …, `s + j - 1` freed in turn. -/
+theorem freeAll_range {m₂ : Mem} {s k : Nat} (halive : ∀ b, s ≤ b → b < s + k → ∃ blk, m₂.blocks b = some blk)
+    (hnx : s + k ≤ m₂.next) :
+    ∀ j, j ≤ k →
+      (m₂.freeAll (List.range' s j)).next = m₂.next ∧ (m₂.freeAll (List.range' s j)).clock = m₂.clock + j ∧
+      (∀ b, (b < s ∨ s + j ≤ b) → (m₂.freeAll (List.range' s j)).blocks b = m₂.blocks b) ∧
+      (∀ b, s ≤ b → b < s + j → ∃ blk blk', m₂.blocks b = some blk ∧
+        (m₂.freeAll (List.range' s j)).blocks b = some blk' ∧ blk'.alive = false ∧ blk'.shared = blk.shared ∧
+        blk'.exposed = blk.exposed ∧ ∃ d, blk'.died = some d ∧ d < m₂.clock + j) ∧
+      { m₂.freeAll (List.range' s j) with blocks := m₂.blocks, clock := m₂.clock } = m₂
+  | 0, _ => ⟨rfl, rfl, fun _ _ => rfl, fun b h1 h2 => by omega, rfl⟩
+  | j + 1, hj => by
+    obtain ⟨hn, hc, hb, hd, hr⟩ := freeAll_range halive hnx j (by omega)
+    have el : List.range' s (j + 1) = List.range' s j ++ [s + j] := by simp [List.range'_concat]
+    rw [el, freeAll_append]
+    obtain ⟨blk, hblk⟩ := halive (s + j) (by omega) (by omega)
+    have hF : (m₂.freeAll (List.range' s j)).blocks (s + j) = some blk := by rw [hb _ (.inr (by omega)), hblk]
+    simp only [Mem.freeAll, hF]
+    refine ⟨by simp [Mem.free, Mem.update, hn], by simp [Mem.free, Mem.update, hc]; omega, fun b hb' => ?_,
+      fun b h1 h2 => ?_, ?_⟩
+    · have hne : b ≠ s + j := by omega
+      simp only [Mem.free, Mem.update, hne, ↓reduceIte]
+      exact hb b (by omega)
+    · by_cases e : b = s + j
+      · subst e
+        refine ⟨blk, { blk with alive := false, died := some (m₂.freeAll (List.range' s j)).clock }, hblk,
+          by simp [Mem.free, Mem.update], rfl, rfl, rfl, _, rfl, by rw [hc]; omega⟩
+      · simp only [Mem.free, Mem.update, e, ↓reduceIte]
+        obtain ⟨blk₁, blk₁', h₁, h₁', ha, hs, he, d, hdd, hlt⟩ := hd b h1 (by omega)
+        exact ⟨blk₁, blk₁', h₁, h₁', ha, hs, he, d, hdd, by omega⟩
+    · have e := hr
+      revert e
+      generalize m₂.freeAll (List.range' s j) = F
+      intro e
+      cases F; cases m₂
+      simp only [Mem.free, Mem.update, Mem.mk.injEq] at e ⊢
+      obtain ⟨-, h0, -, h1, h2, h3, h4, h5, h6, h7⟩ := e
+      exact ⟨trivial, h0, trivial, h1, h2, h3, h4, h5, h6, h7⟩
+
+/-- **A whole call of `k` parameters**: the callee's parameter blocks,
+pushed onto `m` (`Pushed`), whatever the body does in between that keeps
+them (`Keeps m' m₂`), die at the return, in order. -/
+theorem Keeps.callN {m m' m₂ : Mem} {k : Nat} (hf : Mem.Fresh m) (hp : Pushed m m' k) (h : Keeps m' m₂) :
+    Keeps m (m₂.freeAll (List.range' m.next k)) := by
+  have hnx : m.next + k ≤ m₂.next := by have := h.next_le; rw [hp.next] at this; exact this
+  have halive : ∀ b, m.next ≤ b → b < m.next + k → ∃ blk, m₂.blocks b = some blk := by
+    intro b h1 h2
+    obtain ⟨blk, hb, -⟩ := hp.new b h1 h2
+    exact ⟨blk, by rw [h.old b (by rw [hp.next]; exact h2), hb]⟩
+  obtain ⟨hn, hc, hb, hd, hr⟩ := freeAll_range halive hnx k (Nat.le_refl _)
+  have hcl := h.clock_le; rw [hp.clock] at hcl
+  refine ⟨?_, fun b hlt => ?_, fun b blk hb' h' => ?_, fun b blk hb' h' => ?_, fun b hb' => ?_, ?_, ?_, ?_⟩
+  · rw [hn]; bomega
+  · rw [hb b (.inl hlt), h.old b (by rw [hp.next]; bomega), hp.old b hlt]
+  · by_cases hin : b < m.next + k
+    · obtain ⟨blk₁, blk₁', -, h₁', ha, -, -, d, hdd, hlt⟩ := hd b hb' hin
+      rw [h₁'] at h'; cases h'
+      exact ⟨ha, d, hdd, by rw [hc]; exact hlt⟩
+    · rw [hb b (.inr (by bomega))] at h'
+      obtain ⟨ha, d, hdd, hlt⟩ := h.dead b blk (by rw [hp.next]; bomega) h'
+      exact ⟨ha, d, hdd, by rw [hc]; bomega⟩
+  · by_cases hin : b < m.next + k
+    · obtain ⟨blk₁, blk₁', h₁, h₁', -, hs, he, -⟩ := hd b hb' hin
+      rw [h₁'] at h'; cases h'
+      obtain ⟨blk₀, hb₀, hs₀, he₀⟩ := hp.new b hb' hin
+      rw [h.old b (by rw [hp.next]; exact hin), hb₀] at h₁; cases h₁
+      exact ⟨hs.trans hs₀, he.trans he₀⟩
+    · rw [hb b (.inr (by bomega))] at h'
+      exact h.priv b blk (by rw [hp.next]; bomega) h'
+  · rw [hn] at hb'
+    rw [hb b (.inr (by bomega))]
+    exact h.fresh b hb'
+  · rw [hc]; have := h.clock_le; rw [hp.clock] at this; bomega
+  · have e₁ := hp.rest; have e₂ := h.rest
+    revert hr
+    generalize m₂.freeAll (List.range' m.next k) = F
+    intro hr
+    cases m; cases m'; cases m₂; cases F
+    simp only [Mem.mk.injEq] at e₁ e₂ hr ⊢
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e₁
+    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7⟩ := e₂
+    obtain ⟨-, f0, -, f1, f2, f3, f4, f5, f6, f7⟩ := hr
+    exact ⟨trivial, trivial, trivial, f1.trans (g1.trans h1), f2.trans (g2.trans h2), f3.trans (g3.trans h3),
+      f4.trans (g4.trans h4), trivial, f6.trans (g6.trans h6), f7.trans (g7.trans h7)⟩
+  · rw [← hp.ext, ← h.ext]
+    have := congrArg Mem.extDefs hr
+    exact this
+
+end VerifiedCC.Logic

@@ -27,6 +27,7 @@ import TrackerTheorems.Logic.Putchar
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Shape
 import TrackerTheorems.Logic.Stack
+import TrackerTheorems.Logic.Statics
 import TrackerTheorems.Logic.Top
 import TrackerTheorems.Fib.Program
 import TrackerTheorems.Fib.Spec
