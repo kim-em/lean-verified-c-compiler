@@ -40,7 +40,7 @@ variable (log : List Event) (a : Act)
 /-! ### `strlen` -/
 
 /-- `strlen(s)` pending, with `s` at `x`, its `size_t` result discarded. -/
-def lcStrFrame (x : Nat) : Frame := .pending "strlen" [a64 x] [] (some (.int .b64 false)) none .stop a
+def lcStrFrame (x : Nat) : Frame := .pending "strlen" [a64 x] [] (some ⟨.int .b64 false, false⟩) none .stop a
 
 /-- **`Lc` takes a return of the wrong length**, which C's contract
 refuses on the view of the same memory (where it allows the length in
@@ -74,7 +74,7 @@ theorem lc_dec_unchecked :
 
 /-- `int g(int *p)`. -/
 def fnG : Func :=
-  { name := ⟨"g", false⟩, sig := ⟨[.ptr], some (.int .b32 true)⟩, slots := [], params := [(0, .ptr)], body := .ret none }
+  { name := ⟨"g", false⟩, sig := { params := [.ptr], ret := some (.int .b32 true), fnParams := [false] }, slots := [], params := [(0, .ptr)], body := .ret none }
 
 def unitG : Lc.Unit := { target := "x86_64-linux", syms := [⟨"g", false⟩], globals := [], decls := [], funcs := [fnG] }
 
