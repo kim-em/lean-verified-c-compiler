@@ -13395,7 +13395,8 @@ a tag or a member designator of `__builtin_offsetof` (with no index:
 the frontend does not check an index against its bound; and no
 `sizeof`, alignof, `_Generic` or nested `__builtin_offsetof` in its type
 name, where the operand exception below does not apply), and nothing
-that forms a pointer value (an abstract pointer declarator, a `*`
+that forms a pointer value (an abstract pointer declarator but as a
+generic association's type, `int *: 0`, which forms no value, a `*`
 followed by `)`, `*`, `[`, `,`, a qualifier or an attribute, where a
 named one, `int *A` in a prototype, declares a type and forms no value;
 a string literal but as a whole element or as an operand of a comma
@@ -13418,8 +13419,9 @@ scope hazard (`BoolInit.scopeHazard`) no identifier and no
 `__builtin_offsetof` is admitted anywhere in the initialiser, the
 operands of `sizeof` and alignof included: a tag defined inside
 parentheses or brackets, a `struct`, `union` or `enum` keyword inside a
-`_Generic(...)` or `__builtin_constant_p(...)`, a tag defined after an
-attribute or `_Alignas` argument naming an identifier, or an
+`_Generic(...)` or `__builtin_constant_p(...)` or a statement
+expression there, a tag defined after an attribute or `_Alignas`
+argument naming an identifier, or an
 enumeration whose constants have the enumerated type (GNU). The pinned
 frontend rolls back, reorders or binds out of source order the
 declarations of these constructs (issue #837; array bounds right to
@@ -13431,10 +13433,15 @@ where GCC gives `int`, so a later identifier, tag or member can take a
 value or layout other than C17's (6.2.1p4 and p7; Codex rounds 4 and 5
 on PR #795). The same defects reach automatic code and the
 identifier-free static initialisers this check admits as before RC-1
-(`sizeof` operands; issue #844), which it does not cover. In an integer
-initialiser of any unit, a declarator's name (after a type keyword, a
-typedef name, a tag or a declarator's `*`: a prototype's parameter) is
-refused, as its scope begins inside the initialiser. These refuse defined initialisers too:
+(`sizeof` operands; issue #844), which it does not cover. In the
+scanned tokens (outside a skipped `sizeof` or alignof operand) of an
+integer initialiser of any unit, a declarator's name (after a type
+keyword, a typedef name, a tag name or a declarator's `*`), a `(` that
+begins a function or parenthesised declarator (after one of those) and
+a GNU attribute (`__attribute__`) are refused, as a prototype's scope begins inside the
+initialiser and a parameter can name a pointer there (Codex rounds 6
+and 7 on PR #795); a builtin's spelling is not admitted as an
+enumeration constant (the frontend dispatches it first, C17 7.1.3). These refuse defined initialisers too:
 `_Bool f = a;`, `_Bool b = (_Bool)1;`, `_Bool c = E;` with an
 enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
 *)0` and `(unsigned char)(void *)1`;

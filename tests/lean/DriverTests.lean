@@ -1464,7 +1464,8 @@ enumeration constant or a typedef name of an integer type other than
 (`BoolInit.intNames`), a
 tag, or a member designator of `__builtin_offsetof` with no index; and
 no pointer value is formed outside an unevaluated operand (no abstract
-pointer declarator, string literal but as a whole element or a comma
+pointer declarator but as a generic association's type, no function or
+parenthesised declarator, no `__attribute__`, string literal but as a whole element or a comma
 operand, compound literal, `nullptr`, `->` or unary `&&`). The accepted forms are real code's: a cast to an
 integer typedef (CoreMark, Lua, `sqlite3.c`, musl), an enumeration
 constant (curl, musl, Lua) and an `offsetof` member (musl). -/
@@ -1603,15 +1604,39 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) { return _Generic(N, int: 1) + __builtin_constant_p(N); }\nint x = N;") (some [])
   -- A string as a comma operand passes.
   run_tac expectEq (boolInitCols "enum { A = 3 };\nint x = 0 ? 2, \"ab\", 3 : A;") (some [])
-  -- Codex round 6 on PR #795: unary `&&` after an attributed cast and
-  -- after a tag's cast; a prototype's parameter; a parenthesised
+  -- Codex round 6 on PR #795: unary `&&` after an attributed cast (now
+  -- refused at the attribute) and after a tag's cast; a prototype's parameter; a parenthesised
   -- declarator after `*`; the strict scan's first token, `offsetof`, in
   -- a `sizeof` operand.
-  run_tac expectEq (boolInitCols "enum { L };\nint f(void) {\n  L: ;\n  static int x = _Generic(0, int: 7, default: (long __attribute__(()))&&L);\n  return x;\n}") (some [(4, 71)])
+  run_tac expectEq (boolInitCols "enum { L };\nint f(void) {\n  L: ;\n  static int x = _Generic(0, int: 7, default: (long __attribute__(()))&&L);\n  return x;\n}") (some [(4, 53)])
   run_tac expectEq (boolInitCols "enum E { L };\nint f(void) {\n  L: ;\n  static int x = 1 ? 7 : (enum E)&&L;\n  return x;\n}") (some [(4, 34)])
-  run_tac expectEq (boolInitCols "enum { A, B };\nint f(void) {\n  static int x = __builtin_types_compatible_p(int(int *A, int B[_Generic(A, default: 1)]), int(int *A, int B[1]));\n  return x;\n}") (some [(3, 56)])
+  run_tac expectEq (boolInitCols "enum { A, B };\nint f(void) {\n  static int x = __builtin_types_compatible_p(int(int *A, int B[_Generic(A, default: 1)]), int(int *A, int B[1]));\n  return x;\n}") (some [(3, 50)])
   run_tac expectEq (boolInitCols "enum { I = 5 };\nint x = (int)((char *(__attribute__(())))0 + I);") (some [(2, 22)])
   run_tac expectEq (boolInitCols "struct S { int m; }; int f(void) { (void)sizeof(enum { N=2 }); static int x = sizeof(__builtin_offsetof(struct S,m)); return x; }") (some [(1, 86)])
+  -- Codex round 7 on PR #795 (Astra): a tag sharing an enumerator's
+  -- spelling ends no value; a function or parenthesised declarator (a
+  -- `(` after a type name, tag or declarator `*`), whatever the name's
+  -- other meanings; an attribute; a builtin's spelling as an
+  -- enumeration constant.
+  run_tac expectEq (boolInitCols "enum E { E, L };\nint f(void) {\n  L: ;\n  static int x = 1 ? 7 : (enum E)&&L;\n  return x;\n}") (some [(4, 34)])
+  run_tac expectEq (boolInitCols "typedef int A;\nint x = __builtin_types_compatible_p(int(int *A, int [_Generic(A, default: 1)]), int(int *A, int [1]));") (some [(2, 41)])
+  run_tac expectEq (boolInitCols "enum { A };\nint x = __builtin_types_compatible_p(int(int (A)[3], int [_Generic(A, default: 1)]), int(int [], int [1]));") (some [(2, 41)])
+  run_tac expectEq (boolInitCols "enum { A };\nint x = sizeof(int) + __builtin_types_compatible_p(int(int __attribute__(()) A[]), int(int []));") (some [(2, 55)])
+  run_tac expectEq (boolInitCols "enum { A };\nint x = _Generic(0, __int128_t (*)[1]: 1, default: A);") (some [(2, 32)])
+  run_tac expectEq (boolInitCols "struct S { int m; };\nint x = (int)((struct S *(*))0);") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "int x = (int)((char (*(__attribute__(()))))0);") (some [(1, 21)])
+  run_tac expectEq (boolInitCols "int f(void) { enum { __builtin_memcpy }; return 0; }\nint x = _Generic(__builtin_memcpy(0, 0, 0), default: 7);") (some [(2, 18)])
+  -- A generic association's pointer type forms no value.
+  run_tac expectEq (boolInitCols "int x = _Generic(0, int *: 2, default: 1);") (some [])
+  -- A statement expression in a generic selection is a scope hazard: its
+  -- automatic objects are kept only in the source.
+  run_tac expectEq (boolInitCols "enum { A };\nint f(void) {\n  return _Generic(0, int: 1, default: ({ int A = 2; A; }));\n}\nint x = A;") (some [(5, 9)])
+  -- A function name and a name shared with another symbol.
+  run_tac expectEq (boolInitCols "int f(void);\nint g(void) { enum { f }; return 0; }\nint x = 0 && f();") (some [(3, 14)])
+  run_tac expectEq (boolInitCols "int owner(void) { return 0; }\nint alias(void) __asm__(\"owner\");\nint g(void) { enum { alias }; return 0; }\nint x = 0 && alias();") (some [(4, 14)])
+  -- A `__builtin_constant_p` argument naming a tag with no body, in a
+  -- unit whose initialiser's alignof operand is then scanned.
+  run_tac expectEq (boolInitCols "enum {N=2}; int f(void){return __builtin_constant_p(sizeof(struct P *));} int x=_Alignof(int[N]);") (some [(1, 94)])
   -- Thread storage duration is checked the same way.
   run_tac expectEq (boolInitCols "enum { A = 2 };\nint a[2];\n_Thread_local int t = A;\n_Thread_local int u = (_Bool)(a - 1);") (some [(4, 24)])
   run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  L: ;\n  static int x = 0 && &&L;\n  return x;\n}") (some [(4, 23)])
@@ -1783,7 +1808,16 @@ theorem bool_init_linear : True := by
         -- Codex round 6 on PR #795: a comma in an attribute between the
         -- tag keyword and its body; a brace in a later `_Alignas` operand.
         ("int n = sizeof(enum __attribute__((packed, unused)) { N = 2 });", true),
-        ("__attribute__((aligned(N))) _Alignas(sizeof((long){0})) struct S { int m; } *p;", true)] do
+        ("__attribute__((aligned(N))) _Alignas(sizeof((long){0})) struct S { int m; } *p;", true),
+        -- Codex round 7 on PR #795: a statement expression in a generic
+        -- selection; a parenthesised `__builtin_constant_p`; a tag named
+        -- in an attribute between the outer tag keyword and its body; a
+        -- `;` in a later `_Alignas` operand.
+        ("int n = _Generic(0, default: ({ 1; }));", true), ("int n = (__builtin_constant_p)(sizeof(struct Y *));", true),
+        ("int n = sizeof(struct __attribute__((aligned(sizeof(struct Q)))) S { int n; });", true),
+        ("struct __attribute__((aligned(sizeof(struct Q)))) S { int n; } v;", true),
+        ("__attribute__((aligned(N))) _Alignas(sizeof(({ 1; }))) struct S { int c; } p;", true),
+        ("int f(void) { return ({ 1; }); }", false)] do
       if ((lexToks src).toArray.foldl BoolInit.hazardStep {}).hz != hz then
         throwError s!"scopeHazard is wrong on {src}"
     -- `->` outside an unevaluated operand is refused (Claude stand-in for
