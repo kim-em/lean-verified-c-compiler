@@ -155,9 +155,9 @@ compiled with Lake's
 | 2a | SQLite's testfixture: `sqlite3.c` again and 89 test and extension units | 12/90 | fn-ptr 77, bounds 46, aggregates 37, floats 35, provenance 20 | `-g` (every unit), Tcl, the `__sync_synchronize` fence of its `SQLITE_THREADSAFE=1` build, external function addresses under its `-fPIC` compile (3.2) |
 | 3 | Lua 5.4.9 (33 units) | 0/33 | pic 18, fn-ptr 12, floats 11, aggregates 9, d72-sequencing 5 | `setjmp`/`longjmp` |
 | 4 | curl 8.24.0, libcurl and the tool | 78/238 | enums-abi 139, aggregates 136, fn-ptr 104, abi-domain 63, bounds 36 | configure (4.3); its threads' coverage (#371) |
-| 5 | Redis 7.2.17 with its bundled dependencies | 9/147 | aggregates 89, fn-ptr 80, provenance 63, enums-abi 52, functions 44, floats 42 | `-g`, `-Werror=…`, atomics, `llroundl`; its threads' coverage (#371) |
-| 6 | musl 1.2.5 | 79/1321 (260 past `hidden`) | pic 1068; past `hidden`: aggregates 555, bounds 491, asm 478, volatile 377 | a libc profile (3.6) |
-| 7 | CPython 3.15.3 | 5/398 | frontend 351 (336 of them the pyatomic `#error`, 3.7) | atomics, TLS (its thread-state globals) and so the concurrent entry's stream gate (with `%s` output) and GNU `pthread_getattr_np`, foreign objects in its shared extension modules, configure, `-g` |
+| 5 | Redis 7.2.17 with its bundled dependencies | 9/147 | aggregates 89, fn-ptr 80, provenance 63, enums-abi 52, functions 44, floats 42 | `-g`, `-Werror=…` and hiredis's bare `-Werror`, hiredis's `-fPIC` function addresses, atomics, `llroundl`; its threads' coverage (#371) |
+| 6 | musl 1.2.5 | 79/1320 (260 past `hidden`) | pic 1068; past `hidden`: aggregates 555, bounds 491, asm 478, volatile 377 | a libc profile (3.6) |
+| 7 | CPython 3.15.3 | 5/398 | frontend 351 (336 of them the pyatomic `#error`, 3.7) | atomics, TLS (its thread-state globals) and so the concurrent entry's stream gate (with `%s` output) and GNU `pthread_getattr_np`, `pthread_getname_np` and `pthread_setname_np`, foreign objects and PIC function addresses in its shared extension modules, configure, `-g` |
 | 8 | the generated-C bootstrap (a local sample of emitted C) | 0/107 | atomics 107 | milestone 14's prerequisites |
 
 ¹ inih's one unit has 23 fn-ptr diagnostics and one aggregates
@@ -217,7 +217,11 @@ pointer casts, 62), bounds (a definition and calls of eight parameters;
 conversions from `struct internal_state *` to the stricter-aligned
 `struct inflate_state *`), enums-abi (assignments and promotions of
 enumerated values), abi-domain (`gzvprintf`'s `va_list` parameter) and
-one variadic definition (`gzprintf`, varargs-defs).
+one variadic definition (`gzprintf`, varargs-defs). The two test
+programs also call `exit`, which `<stdlib.h>` declares `_Noreturn` (C17
+7.22.4.4p1), refused by the intake (`slice.function`) until the
+declaration-only admission of `_Noreturn` (the `functions` row, 5.1)
+lands.
 
 `make test` is more than those units: it runs `teststatic` and
 `testshared` (the same programs linked against the shared library,
@@ -307,7 +311,14 @@ one unit, and its first stages hide its intake:
    source, not measured).
 
 `shell.c` (1,691 diagnostics) and `speedtest1.c` (131) need the same
-kinds, and `shell.c` also gnu-ext (104). The testfixture is 90 units:
+kinds, and both gnu-ext: `shell.c` 104 diagnostics, `speedtest1.c` two
+statement expressions, glibc's expansion of its `assert` calls under
+`-std=gnu17` (C17 7.2.1.1). `speedtest1.c` calls `exit` (from
+`fatal_error`), and the testfixture's units `exit`, `abort` and Tcl's
+`Tcl_ExitThread`, all declared `_Noreturn` (C17 7.22.4.1p1, 7.22.4.4p1,
+6.7.4p8), refused (`slice.function`) until the declaration-only
+admission of `_Noreturn` lands (the `functions` row, 5.1), whether or
+not a run takes those paths. The testfixture is 90 units:
 `sqlite3.c` again and 89 test and extension units (`test1.c`,
 `tclsqlite-ex.c`, `fts5_tcl.c` and so on). Its Makefile builds the
 amalgamation with `-DSQLITE_THREADSAFE=1`, whose `sqlite3MemoryBarrier`
@@ -410,7 +421,15 @@ Built with `MALLOC=libc` (no jemalloc) and without TLS. 108 of the 147
 units are compiled with `-g` (`DEBUG=-g -ggdb` in `src/Makefile`), and
 98 with `-Werror=deprecated-declarations` (`WARN`); `lean-cc` refuses
 both (`-g` until milestone 11; `-Werror=NAME` with C input until
-lean-c-frontend can make a warning an error). Past them: aggregates 89,
+lean-c-frontend can make a warning an error). The bundled hiredis's
+seven compiles also pass a bare `-Werror` from its own `WARNINGS`
+(`deps/hiredis/Makefile`), which `WARN=` does not remove, and are
+compiled with `-fPIC` although Redis builds hiredis's `static` target
+(`deps/Makefile`); its `alloc.c` forms the addresses of external
+functions (`malloc`, `free` and the rest of `hiredisAllocFns`, C17
+6.3.2.1p4), which F3a's PIC address guard refuses, so hiredis also
+needs that address in a PIC compile or a non-PIC build of it with a
+non-PIE executable link (not tried). Past them: aggregates 89,
 fn-ptr 80, provenance 63, enums-abi 52, functions 44, floats 42, bounds
 26, and atomics in 11 units: `atomicvar.h` selects C11 atomics, the
 `__atomic` builtins or the `__sync` builtins, and otherwise stops with
@@ -446,7 +465,7 @@ symbols of such names made hidden comes after emission, so a unit
 refused there by the intake would show its intake diagnostics). The
 musl profile (D3) has to account for both. With `hidden`
 defined away (scratch copy),
-260 of 1,321 units compile, and the rest need aggregates 555, bounds
+260 of 1,320 units compile (the replay's one configure probe, `conf<PID>-<PPID>-1.c`, which `configure` deletes on exit, is left out), and the rest need aggregates 555, bounds
 491, inline assembly 478 (system calls), volatile 377, abi-domain 273,
 unsupported 270 (`long double`, which PLAN.md excludes), floats 265,
 functions 189, void-ptr 178, attributes 166 (`weak`, `alias`), complex
@@ -498,8 +517,10 @@ CPython entirely; its threads are created with direct `pthread_*`
 calls, which the concurrent entry admits only after #371, for the
 POSIX names; the surveyed configuration also calls GNU
 `pthread_getattr_np` (`Python/ceval.c`, `HAVE_PTHREAD_GETATTR_NP`),
-which stays refused after #371, so the build also needs its admission
-or a configuration that omits it (milestone 10 covers the admitted subset of the C11 calls:
+`pthread_getname_np` (`Python/traceback.c`, `Modules/_threadmodule.c`)
+and `pthread_setname_np` (`_threadmodule.c`), in units that read the
+thread-local `_Py_tss_tstate`, and these stay refused after #371, so the
+build also needs their admission or a configuration that omits them (milestone 10 covers the admitted subset of the C11 calls:
 `mtx_timedlock`, `cnd_timedwait`, `thrd_sleep`, `thrd_detach` and
 `tss_delete` among others are refused, `docs/design/CONCURRENCY.md`). The other 15
 `frontend` units: 12 initialise with incompatible pointer types
@@ -534,8 +555,12 @@ and `mathmodule.c` reads `PyExc_ValueError`, an object the interpreter
 defines: a foreign object, which the first checked shared-object
 profile refuses (`docs/design/CODE-MODELS.md`, D3, *Foreign objects are
 refused first*), so those modules need that profile's GOT access to
-foreign objects, or a configuration that builds them into the
-interpreter (not tried).
+foreign objects; and they are compiled with `-fPIC`, where
+`mathmodule.c` passes external functions as pointers (`FUNC1D(sin, sin,
+…)` gives `sin` to `math_1`, C17 6.3.2.1p4), which F3a's PIC address
+guard refuses before any link, so they need that address in a PIC
+compile too. A configuration that builds them into the interpreter
+avoids both (not tried).
 
 ### 3.8 The generated-C bootstrap
 
@@ -768,8 +793,8 @@ the table's last two rows are the option-only lanes (`-g`,
 | provenance | — | issue #361 | Redis (63), musl, CPython, SQLite, Expat | |
 | d72-unions | — | issues #435 (member addresses), #455 (member-aware access tracking) | SQLite (159 `slice.union-addr`, 11 `slice.union-unseq`), Redis, curl, musl, Lua | D4 |
 | d72-sequencing | — | issue #319 (`slice.builtin-rmw`), issue #786 (`slice.call-order`) | Lua, Redis, SQLite (13, all `slice.call-order`), zlib, curl, musl | the survey met `slice.call-order` (#786, C17 6.5.2.2p10), which #319 does not cover |
-| functions | 4 | semantics merged for a call without a prototype, checked against the definition (`docs/C-SEMANTICS.md`), and for a return from a function declared `_Noreturn` (#176); the intake work remains | Autoconf (4.3), Redis (44 units), musl, CPython, Lua (the `__noreturn__` `_longjmp`, 3.3) | RC-7 for unprototyped calls; the declaration-only admission of `_Noreturn` (C17 6.7.4p8) has no PR here, and is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
-| gnu-ext | 4 | statement-expression semantics merged (#174; the survey does not say what share of the 104 that construct is) | SQLite's shell (104 diagnostics), Redis (9), curl (2) | no PR here yet |
+| functions | 4 | semantics merged for a call without a prototype, checked against the definition (`docs/C-SEMANTICS.md`), and for a return from a function declared `_Noreturn` (#176); the intake work remains | Autoconf (4.3), Redis (44 units), musl, CPython, Lua (the `__noreturn__` `_longjmp`, 3.3), zlib's test programs and SQLite's `speedtest1.c` and testfixture (`exit`, `abort`, `Tcl_ExitThread`, 3.1, 3.2) | RC-7 for unprototyped calls; the declaration-only admission of `_Noreturn` (C17 6.7.4p8) has no PR here, and is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
+| gnu-ext | 4 | statement-expression semantics merged (#174; the survey does not say what share of the 104 that construct is) | SQLite's shell (104 diagnostics) and `speedtest1.c` (2: glibc's `assert` expansion), Redis (9), curl (2) | no PR here yet |
 | attributes | 4 | linkage-attribute semantics merged (#171); intake and checked linking remain | musl (166: `weak`, `alias`), Redis (1) | D3 for musl |
 | pragma | 4 | the no-op step of a retained function-body pragma merged (#176, `Step.pragmaS`); no `FENV_ACCESS` semantics | Redis (7: `#pragma` in a function body; 7: floating operations under `FENV_ACCESS ON`), musl | `FENV_ACCESS` is not implemented: those refusals stay (4.1) |
 | pic (visibility) | 6 | issue #245 (parts a and b merged) | Lua (`internal`), Redis's bundled Lua (15, 4.1, #787), musl (`hidden` library names) | RC-12, D3 |
@@ -813,7 +838,8 @@ the table's last two rows are the option-only lanes (`-g`,
   units pass the sequential intake (no `_Thread_local` object, 4.4):
   these wait for neither milestone 10 nor #371. CPython has none (3.7):
   its build waits for the concurrent entry, and there for the stream
-  gate's removal (with `%s` formatted output), GNU `pthread_getattr_np`
+  gate's removal (with `%s` formatted output), GNU `pthread_getattr_np`,
+  `pthread_getname_np` and `pthread_setname_np`
   and #371. Through the sequential
   entry, now and after milestone 10, the `pthread_*` calls are foreign
   calls, and no theorem covers an execution once a thread the units can
@@ -973,7 +999,10 @@ Required test cases:
   A probe whose configure finishes asserts its cached result, its
   definition in the generated header (`AC_C_CONST`'s empty `#define
   const`; for a function probe the `HAVE_*` macro's presence or
-  absence), and the rejected invocation with its diagnostic id; `AC_CHECK_DECLS` has a staged verdict: until F3a
+  absence), and the rejected invocation: with its diagnostic id where
+`lean-cc` refused it, and with the unresolved symbol and the failed link
+where the probe reached the linker (an absent function's probe after
+RC-7, which has no id); `AC_CHECK_DECLS` has a staged verdict: until F3a
   lands its configure stops, and the test asserts the fatal outcome, the
   deciding diagnostic and that no header was generated; once F3a admits
   the discarded function designator (C17 6.3.2.1p4), it asserts that
@@ -1043,7 +1072,9 @@ diagnostics (aggregates or members outside the slice; 3.2) that no PR
 here addresses, d72-unions (D4), provenance and the alignment
 conversions (#361), jumps (#72), the identity pointer casts (#808) and
 the other void-ptr conversions, `slice.call-order` (#786), the abi-domain cases
-the PRs above leave, `shell.c`'s gnu-ext (104), and `__int128` unless
+the PRs above leave, the gnu-ext of `shell.c` (104) and `speedtest1.c`
+(2), the declaration-only admission of `_Noreturn` (`exit`), and
+`__int128` unless
 built with `-DSQLITE_DISABLE_INTRINSIC`. Then come the backend, the
 links and the image checks, the shell's tests, `speedtest1`'s run with
 its named query script, and the testfixture's Tcl suite, with its
