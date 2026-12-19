@@ -1361,9 +1361,14 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   * the fixtures naming `vcc-unit-4` move to the new word, and one keeps
     the old-format refusal;
   * a test-only pass that always refuses shows fallbacks reaching the
-    report as fallbacks;
+    report as fallbacks *(1b-i: `refusing`, `Proof/Opt/PassTests.lean`,
+    and `tests/lean/DriverTests.lean`'s `timingOutcomes`, through the
+    pipeline's attachment and the written report, a `fallback` of 1)*;
   * each enablement, each lettered entry separately, has its own
-    positive observation (one fixture may assert several).
+    positive observation (one fixture may assert several) *(F3, 1a:
+    tests/run.sh's `level:` block, an `imulq` at `-O0` and the indexed
+    `lea` at `-O1`; M1, 1c: the `6 * 7` fixture above, and
+    `Proof/Opt/FoldTests.lean`'s positive fixtures)*.
 * **M1**: folding only where `Expr.eval` is defined; negative fixtures
   checked on the pass's input and output in Lean. *As implemented (PR
   1c, 2026-12-20):* `Opt.fold` (`Compile/Opt/Fold.lean`,
