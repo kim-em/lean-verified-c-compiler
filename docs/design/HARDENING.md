@@ -855,12 +855,12 @@ sketched:
   is line tables, functions and external variables, without local
   variables, while D1b3 itself provides line tables at every level,
   D2e1 adding the DIEs; level fixtures include those combinations), the version from
-  `-gdwarf-N` (which also turns debug information on where GCC's does),
-  the modifiers the driver accepts today as no-ops (`-gz=…`,
-  `-grecord-gcc-switches`) refused at a debug level above 0, where they
-  would have an effect (carried out instead only by a later PR),
+  `-gdwarf-N` (which also turns debug information on where GCC's does)
   and `-gdwarf`; the versions accepted are those the host `as` writes on
-  the printed path, each output checked with `readelf`; `-g3` refused
+  the printed path, each output checked with `readelf`; the modifiers
+  the driver accepts today as no-ops (`-gz=…`, `-grecord-gcc-switches`)
+  refused at a debug level above 0, where they would have an effect
+  (carried out instead only by a later PR); `-g3` refused
   (GCC's macro information, not emitted). Prefix maps have one owner:
   the compiler maps every name it writes and never passes the user's
   list to `as`. Neither assembler route alone gives the compilation
