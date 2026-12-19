@@ -518,34 +518,39 @@ def CType.heldFun? : CType → Option FunType
   | .array (.mk t _ _) _ => CType.heldFun? t
   | _ => none
 
-/-- Why a parameter or result type `q` of a function type is outside
-`Ty.fn`'s signatures (`Ty.fnSigOk`), if it is, for the messages: one
-holding a pointer to a structure or union is fn-ptr F3b-ii's, one holding
-a pointer to a function type outside the slice that type's. -/
-def sigTyWhy (what : String) (q : QualType) : Option String :=
-  match QualType.slice? q with
-  | some t => if t.fnSigOk then none else
-      some s!"its {what} has type '{QualType.show q}', which holds a pointer to a structure or union: outside the slice until fn-ptr F3b-ii"
-  | none =>
-    if q.ty matches .void then none
-    else if CType.fnPtrHeld q.ty then
-      some s!"its {what} has type '{QualType.show q}', which holds a pointer to a function type outside the slice"
-    else some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
+/-- Why the function type `f` is outside `Ty.fn`'s, for the messages
+(fn-ptr F3a): unprototyped (the functions entry's), variadic (fn-ptr's, a
+call through a pointer to a variadic function), or a parameter or result
+outside `Ty.fnSigOk`: one holding a pointer to a structure or union is
+fn-ptr F3b-ii's, one holding a pointer to a function type outside the
+slice is followed into that type's signature (to depth `n`), so the
+message names the leaf reason and its quoted type. -/
+def fnSigWhy : Nat → FunType → String
+  | 0, _ => "outside the slice"
+  | n + 1, .mk ret ps variadic prototyped =>
+    let why (what : String) (q : QualType) : Option String :=
+      match QualType.slice? q with
+      | some t => if t.fnSigOk then none else
+          some s!"its {what} has type '{QualType.show q}', which holds a pointer to a structure or union: outside the slice until fn-ptr F3b-ii"
+      | none =>
+        if q.ty matches .void then none
+        else match CType.fnTyOut q.ty, CType.heldFun? q.ty with
+          | true, some g =>
+            some s!"its {what} has type '{QualType.show q}', which holds a pointer to a function type outside the slice, where {fnSigWhy n g}"
+          | _, _ => some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
+    if !prototyped then "it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)"
+    else if variadic then "it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)"
+    else match (why "result" ret).orElse fun _ =>
+        (ps.zipIdx.filterMap fun (p, i) => why s!"parameter {i + 1}" p).head? with
+      | some w => w
+      | none => "outside the slice"
 
 /-- Why a type holding a pointer to a function is outside the slice
 (fn-ptr F3a): its function type is not one of `Ty.fn`'s, for the reason
-its signature gives: unprototyped (the functions entry's), variadic
-(fn-ptr's, a call through a pointer to a variadic function), or a
-parameter or result outside `Ty.fnSigOk` (`sigTyWhy`). -/
+its signature gives (`fnSigWhy`). -/
 def fnPtrTyMsg (what : String) (q : QualType) : String :=
   let why := match CType.heldFun? q.ty with
-    | some (.mk ret ps variadic prototyped) =>
-      if !prototyped then "it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)"
-      else if variadic then "it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)"
-      else match (sigTyWhy "result" ret).orElse fun _ =>
-          (ps.zipIdx.filterMap fun (p, i) => sigTyWhy s!"parameter {i + 1}" p).head? with
-        | some w => w
-        | none => "outside the slice"
+    | some f => fnSigWhy 8 f
     | none => "outside the slice"
   s!"{what} has type '{QualType.show q}', a pointer to a function type: {why}"
 
@@ -874,7 +879,7 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
     | true, _ | _, true =>
       -- The frontend converts a null pointer constant `(void *)0` compared
       -- with a function pointer, or cast to one, by `pointerToPointer`
-      -- (`null`: the operand is one, `nullStart`), or, the constant
+      -- (`null`: the operand is one, `nullConstVoid`), or, the constant
       -- written first, converts the function pointer to `void *`, not by
       -- `nullToPointer` (C17 6.3.2.3p3), until lean-c-frontend#327. The
       -- messages differ only (the tracker's attribution).
@@ -1502,6 +1507,15 @@ def nullStart : Expr → Bool
   | _ => false
 termination_by structural q => q
 
+/-- Whether `e` is the null pointer constant `(void *)0` itself (C17
+6.3.2.3p3: an integer constant expression of value zero, which the
+frontend converts by `nullToPointer`, cast to an unqualified `void *`),
+not a null pointer of another type or through a chain of conversions
+(`nullStart`), for the messages of `checkConv`. -/
+def nullConstVoid : Expr → Bool
+  | .mk (.conv .nullToPointer _ _ _) (.mk (.pointer (.mk .void q _)) _ _) _ _ => q.cvr == {}
+  | _ => false
+
 /-- Interim refusal (#221, Codex rounds 13 to 16; decision 72): a
 conversion to a pointer to a structure or union (`dst`) is accepted only
 in recognised forms: a null pointer constant (`nullStart`: the frontend
@@ -1634,7 +1648,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- A function designator's decay (C17 6.3.2.1p4): its operand is no
   -- object, so it is checked as a designator, not as an expression.
   | .conv .functionDecay e _ _, fl => checkConv loc .functionDecay e.ty ty fl ++ checkFnDesignator loc e fl
-  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl (nullStart e) ++ checkExpr e (floats := fl)
+  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl (nullConstVoid e) ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e

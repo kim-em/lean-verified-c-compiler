@@ -2691,7 +2691,9 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }"
   "a second blocker" == some false
 #guard ids? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
-#guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "a pointer to a function type outside the slice (the slice's" == some false
+#guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "a pointer to a function type:" == some false
+#guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "volatile" == some true
+#guard ids? "int (*volatile p)(int); int h(void) { return 0; }" == some ["slice.type"]
 #guard anyMsg? "int (*p)(int, ...); int h(void) { return 0; }" "points to a variadic function type" == some true
 #guard anyMsg? "struct T; struct S { int (*f)(struct T *); const int n; }; int h(struct S *s) { return s->n; }"
   "a pointer to a function type outside the slice, a second blocker" == some true
@@ -2727,3 +2729,16 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "typedef int (*F)(int); F in(void *p) { return (F)p; }" "no C17 conversion" == some true
 #guard anyMsg? "typedef int (*F)(int); F in(void *p) { return (F)p; }"
   "is outside the slice until lean-c-frontend#327" == some false
+-- Only `(void *)0` itself is the null pointer constant (C17 6.3.2.3p3):
+-- a null pointer of another type, or through a conversion, is not.
+#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(int *)0; return q != 0; }"
+  "is outside the slice until lean-c-frontend#327" == some false
+#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(const void *)0; return q != 0; }"
+  "is outside the slice until lean-c-frontend#327" == some false
+#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(void *)(int *)0; return q != 0; }"
+  "is outside the slice until lean-c-frontend#327" == some false
+-- A nested signature's message names its leaf reason (`Slice.fnSigWhy`).
+#guard anyMsg? "struct S; int (*p)(int (*)(struct S *)); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true
+#guard anyMsg? "struct S; int (*(*p)(void))(struct S *); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true
+#guard anyMsg? "int (*p)(int (*)()); int h(void) { return 0; }" "points to a function type without a prototype" == some true
+#guard anyMsg? "int (*p)(int (*)(float)); int h(void) { return 0; }" "has type 'float'" == some true
