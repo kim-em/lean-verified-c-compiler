@@ -299,11 +299,12 @@ structure Opt.Pass where
     Opt.Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 ```
 
-`Opt.Refines` *(PR 1)* is `Sem.Refines` with, under a premise, every
-escape (a source failure at a prefix of the target's trace, which the
-failing step's own event may end; `SilentBad` is the simulation rule's
-form of it) genuine undefined behaviour of the admitted source
-semantics (`GenuineUbAfter`, section 2.1, *As implemented*) or an environment contract violation. The
+`Opt.Refines` *(PR 1)* is `Sem.Refines` with every escape (a source
+failure at a prefix of the target's trace, which the failing step's own
+event may end; `SilentBad` is the simulation rule's form of it) genuine
+undefined behaviour of the admitted source semantics (`GenuineUbAfter`,
+section 2.1, *As implemented*) or an environment contract violation;
+its composition takes a premise. The
 premise is that no model-only failure, one the model has where the
 admitted source profile (an accepted edition, with the profile's
 specified extensions) defines the behaviour, is reachable in
@@ -372,11 +373,12 @@ or a fault of `bt` after a prefix of `bs`'s trace, as in
 `Sem.Beh.Improves`, or an escape at a trace `tr` that `bt` extends where
 `bs` is `envBad tr`, or `ub tr` with `GenuineUbAfter S MO s tr`: an
 execution of `S` from `s` with trace `tr` whose last step enters an
-undefined-behaviour state from a state `MO` does not mark. That reads as
-"the first failure is genuine" only where undefined-behaviour states are
-terminal, as `Cfg.lts`'s are: in a system that steps on from one, a
-later step could stand in for the first (today's all-state `ModelOnly`
-rules that out as well). The premise
+undefined-behaviour state from a state `MO` does not mark. Where
+undefined-behaviour states are terminal, as `Cfg.lts`'s are, that last
+step is the execution's first entry into one, so the first failure is
+the one judged; in a system that steps on from one into another, the
+later step could serve as the witness instead (today's all-state
+`ModelOnly` rules that out as well). The premise
 is `NoModelOnly S MO s`: `s` is not an undefined-behaviour state, and no
 step into one from a state reachable from `s` is taken from a state `MO`
 marks. `Opt.Refines.refines` gives `Sem.Refines`, `Opt.Refines.refl`

@@ -912,6 +912,15 @@ rm -f tr.jsonl
 "$cc" -pie main.c a.o -o linked -fvcc-frozen-record=a.o.vcc.json --time-report=tr.jsonl > l1t.log 2>&1 && \
   has -F '"compilations":2,' < tr.jsonl && has -F '"pass":"replay:a.o.vcc.json"' < tr.jsonl \
   && pass "link: the time report records the source and the frozen replay" || fail "link: time report: $(head -c 300 tr.jsonl) $(tail -1 l1t.log)"
+# A valid record of a frozen unit the link does not use (ol1's, above) is
+# replayed too, once the image carries a frozen unit, and counted.
+if [ -f ol1.o.vcc.json ]; then
+  rm -f tr.jsonl
+  "$cc" -pie main.c a.o -o linked -fvcc-frozen-record=a.o.vcc.json -fvcc-frozen-record=ol1.o.vcc.json --time-report=tr.jsonl > l1u.log 2>&1 \
+    && ./linked && has -F '"compilations":3,' < tr.jsonl \
+    && pass "link: an unused valid frozen record is replayed and in the time report" \
+    || fail "link: unused frozen record: $(head -c 300 tr.jsonl) $(tail -1 l1u.log)"
+else fail "link: unused frozen record: ol1.o.vcc.json was not made"; fi
 # A frozen replay refused after its compilation (the record names other
 # assembly) is still reported: both compilations, though the link fails.
 # So is one refused for a missing code-generation setting, and with both

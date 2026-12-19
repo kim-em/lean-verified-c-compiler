@@ -2851,7 +2851,7 @@ opt_timer="$root/.lake/build/bin/opt-timer"
 if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
   for lvl in -O0 -O1; do
     "$opt_timer" --runs=2 $lvl "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
-    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","prepare","place","emit"] and all(isinstance(t["ns"], int) and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
+    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","prepare","place","emit"] and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
       "$out/opt-timer.jsonl" "${lvl#-}" && pass "opt-timer $lvl: the compiler's stages, timed" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
   done
   # It resolves lean-cc's options as lean-cc does (the host's PIE default,

@@ -498,9 +498,9 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
     "the record's unit tag is not the one lean-cc derives from its source path"
 
 /-- Is `asm`, the frozen unit's recompiled assembly, the assembly the
-record `j` names (`checkFrozen`; `replayFrozen`, which compares it after
-returning the compiled object, so that the compilation is reported
-however the check ends)? -/
+record `j` names (`checkFrozen`; `replayFrozen`, which returns this
+verdict together with the compiled object, so that the caller reports
+the compilation however the check ends)? -/
 def frozenAsm (j : Json) (asm : String) : Except String Unit := do
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"

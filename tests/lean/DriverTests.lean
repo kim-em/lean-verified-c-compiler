@@ -3593,19 +3593,20 @@ def timingOutcomes : IO Bool := do
   unless a.passes.isEmpty && b0.passes.isEmpty && b.passes == [{ name := "refusing", fallback := 1 }] do return false
   -- The passes' output is what is checked and selected: a pass adding an
   -- unreachable block that returns 7 changes the emitted assembly, and
-  -- one moving the entry to a label no block has fails the checks after
-  -- the middle end.
+  -- passes whose output fails one of the checks after the middle end
+  -- (`noShape`, `badAlign`, below) are refused with that check's error.
   let extra : VerifiedCC.IR.Cfg.Block := { params := [], body := [], term := .ret (some ⟨.cint, .const 7⟩) }
   let adds : VerifiedCC.Compile.Opt.Pass :=
     { name := "adds", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
       run := fun _ f => .changed { f with blocks := f.blocks ++ [(999, extra)] } fun e => by
         have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.blocks.length) e
         simp at this }
-  -- A block naming an undeclared slot (not `ShapeExtra`), and a slot
-  -- of alignment 3 (not `progExtra`): each pass's output fails its check.
+  -- A block naming an undeclared slot in an instruction and returning an
+  -- `int` (not `ShapeExtra`, though `progExtra` holds), and a slot of
+  -- alignment 3 (not `progExtra`): each pass's output fails its own check.
   let noShape : VerifiedCC.Compile.Opt.Pass :=
     { name := "noShape", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
-      run := fun _ f => .changed { f with blocks := f.blocks ++ [(998, { params := [], body := [], term := .ret (some ⟨.ptr, .slot 999⟩) })] }
+      run := fun _ f => .changed { f with blocks := f.blocks ++ [(998, { params := [], body := [.op (.ptrToInt (⟨1⟩ : VerifiedCC.IR.Temp .cint) (.slot 999))], term := .ret (some ⟨.cint, .const 7⟩) })] }
         fun e => by
           have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.blocks.length) e
           simp at this }
@@ -3629,6 +3630,8 @@ def timingOutcomes : IO Bool := do
   recordOutcomes ref "g.c" true b
   -- A third, like the first in source, tag and origin, with a pass of its
   -- name: only the ordinal tells their `fold` rows apart.
+  -- A compilation with no rows between: its ordinal is still taken.
+  recordOutcomes ref "f.c" false b0
   recordOutcomes ref "f.c" false a'
   let d ← scratchDir "outcomes"
   try
@@ -3646,8 +3649,8 @@ def timingOutcomes : IO Bool := do
       let .ok f := o.getObjValAs? Nat "fallback" | none
       some (i, u, t, r, n, c, k, f)
     let .ok n := j.getObjValAs? Nat "compilations" | return false
-    return n == 3 && os.map row == [some (0, "f.c", "u", false, "fold", 1, 2, 0), some (0, "f.c", "u", false, "dce", 0, 2, 1),
-      some (1, "g.c", "r", true, "refusing", 0, 0, 1), some (2, "f.c", "u", false, "fold", 0, 3, 0)]
+    return n == 4 && os.map row == [some (0, "f.c", "u", false, "fold", 1, 2, 0), some (0, "f.c", "u", false, "dce", 0, 2, 1),
+      some (1, "g.c", "r", true, "refusing", 0, 0, 1), some (3, "f.c", "u", false, "fold", 0, 3, 0)]
   finally
     IO.FS.removeDirAll d
 

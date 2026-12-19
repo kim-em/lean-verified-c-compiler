@@ -224,6 +224,27 @@ def unitS : Cfg.Unit :=
 -- The external one is foreign; the static one, which the unit defines, is not.
 #guard decide (Defines unitS { name := "loc", internal := true }) && !decide (Defines unitS { name := "loc" })
 #guard decide (Foreign unitS ({ name := "loc" }, .addr)) && !decide (Foreign unitS ({ name := "loc", internal := true }, .addr))
+
+-- One slot number in two functions (`f`'s `x` and `g`'s `y`, both slot
+-- 0 of `unit3`): each key names its own function, and neither the third.
+#guard (unit3.funcs.map fun f => f.params.map (·.1)) == [[0], [0], []]
+#guard decide (Refs unit3 (.slot { name := "f" } 0)) && decide (Refs unit3 (.slot { name := "g" } 0)) &&
+  !decide (Refs unit3 (.slot { name := "h" } 0))
+#guard (unit3.funcs.filter (·.name.name == "f")).all fun f => (funcRefs f).all fun | .slot fn _ => fn.name == "f" | _ => true
+#guard (unit3.funcs.filter (·.name.name == "g")).all fun f => (funcRefs f).all fun | .slot fn _ => fn.name == "g" | _ => true
+
+/-- A call of a static function: its key keeps the internal linkage. -/
+def unitC : Cfg.Unit :=
+  match VerifiedCC.IR.Lc.LowerTests.parse "static int sh(int x) { return x; }\nint k(int y) { return sh(y); }\n" with
+  | .ok p => match lower p with
+    | .ok lc => middle lc
+    | .error _ => { target := "", globals := [], decls := [], funcs := [] }
+  | .error _ => { target := "", globals := [], decls := [], funcs := [] }
+
+#guard unitC.funcs.length == 2
+#guard decide (Refs unitC (.call (some { name := "sh", internal := true }) { params := [.cint], ret := some .cint })) &&
+  !decide (Refs unitC (.call (some { name := "sh" }) { params := [.cint], ret := some .cint }))
+#guard !foreignCallB unitC { name := "sh", internal := true }
 #guard termRefs fR (.ret none) == [] && termRefs fR .trap == []
 
 /-- A pass whose every result keeps the input leaves the unit as it is. -/
@@ -413,6 +434,88 @@ theorem srcV_noModelOnly : Opt.NoModelOnly srcV (fun _ => False) 0 :=
 
 theorem two_links : Opt.Refines (fun _ => False) tgtV false srcV 0 :=
   genuine_escape.trans (Opt.Refines.refl _ srcV 0) srcV_noModelOnly
+
+/-- The production marking is every state (so the examples above, with
+`fun _ => True`, are `ModelOnly`'s case). -/
+theorem modelOnly_all (s : Cfg.State × List C.Event) : ModelOnly s := trivial
+
+/-- The failing step itself emitting the escape's last event: a step
+that emits `()` and enters undefined behaviour (as `Cfg.Step.callInUB`
+can) permits a target that emits it and terminates. -/
+def srcW : LTS Bool _root_.Unit := { step := fun s l s' => s = false ∧ l = some () ∧ s' = true, final := fun _ => False, ub := fun s => s = true }
+
+theorem event_escape : Opt.Refines (fun _ => False) tgtV false srcW false := by
+  intro bt hb
+  rw [tgtV_beh hb]
+  exact ⟨.ub [()], .ub (.step (l := some ()) ⟨rfl, rfl, rfl⟩ (.refl true)) rfl,
+    Or.inr (Or.inl ⟨[()], Or.inl ⟨rfl, [], some (), false, true, .refl false, ⟨rfl, rfl, rfl⟩, rfl, rfl, id⟩,
+      List.prefix_refl _⟩)⟩
+
+/-! Two links where the middle program does not meet the premise: `srcM`
+fails genuinely after `true` (from 1, unmarked) and marked after `false`
+(from 3, `MOm` marks it), so `NoModelOnly` fails for it; the last source
+is `srcM` with nothing marked, whose failures are all genuine. -/
+
+def tgtB : LTS Bool Bool := { step := fun s l s' => s = false ∧ l = some true ∧ s' = true, final := fun s => s = true, ub := fun _ => False }
+def srcM : LTS Nat Bool :=
+  { step := fun s l s' => (s = 0 ∧ l = some true ∧ s' = 1) ∨ (s = 1 ∧ l = none ∧ s' = 2) ∨
+      (s = 0 ∧ l = some false ∧ s' = 3) ∨ (s = 3 ∧ l = none ∧ s' = 4),
+    final := fun _ => False, ub := fun s => s = 2 ∨ s = 4 }
+
+theorem tgtB_beh {bt : Beh Bool} (h : Behaves tgtB false bt) : bt = .term [true] := by
+  have hstar : ∀ {tr s'}, Star tgtB false tr s' → (tr = [] ∧ s' = false) ∨ (tr = [true] ∧ s' = true) := by
+    intro tr s' h
+    cases h with
+    | refl => exact .inl ⟨rfl, rfl⟩
+    | step h hs =>
+      obtain ⟨-, rfl, rfl⟩ := h
+      cases hs with
+      | refl => exact .inr ⟨rfl, rfl⟩
+      | step h _ => exact absurd h.1 (by decide)
+  cases h with
+  | term h hf =>
+    rcases hstar h with ⟨-, rfl⟩ | ⟨rfl, -⟩
+    · simp [tgtB] at hf
+    · rfl
+  | ub _ h => exact h.elim
+  | envBad _ h => exact h.elim
+  | fault _ h => exact h.elim
+  | trap _ h => exact h.elim
+  | stuck h hs =>
+    rcases hstar h with ⟨-, rfl⟩ | ⟨-, rfl⟩
+    · exact absurd ⟨rfl, rfl, rfl⟩ (hs.2.2.2.2.2 (some true) true)
+    · exact absurd rfl hs.1
+  | diverge _ x hl =>
+    have := (x.steps 0).2.1
+    rw [hl] at this
+    cases this
+  | react x _ =>
+    have h0 := x.steps 0
+    have h1 := x.steps 1
+    rw [x.start] at h0
+    obtain ⟨-, -, e⟩ := h0
+    rw [e] at h1
+    exact absurd h1.1 (by decide)
+
+theorem middle_escape : Opt.Refines (fun s => s = 3) tgtB false srcM 0 := by
+  intro bt hb
+  rw [tgtB_beh hb]
+  refine ⟨.ub [true], .ub (.step (l := some true) (.inl ⟨rfl, rfl, rfl⟩) (.step (l := none) (.inr (.inl ⟨rfl, rfl, rfl⟩)) (.refl 2)))
+    (.inl rfl), Or.inr (Or.inl ⟨[true], Or.inl ⟨rfl, [true], none, 1, 2, ?_, .inr (.inl ⟨rfl, rfl, rfl⟩), rfl, .inl rfl,
+      by decide⟩, List.prefix_refl _⟩)⟩
+  exact .step (l := some true) (.inl ⟨rfl, rfl, rfl⟩) (.refl 1)
+
+/-- The middle program fails the premise. -/
+theorem middle_not_premise : ¬ Opt.NoModelOnly srcM (fun s => s = 3) 0 := fun hn =>
+  hn.step [false] 3 none 4 (.step (l := some false) (.inr (.inr (.inl ⟨rfl, rfl, rfl⟩))) (.refl 3))
+    (.inr (.inr (.inr ⟨rfl, rfl, rfl⟩))) (.inr rfl) rfl
+
+theorem last_premise : Opt.NoModelOnly srcM (fun _ => False) 0 :=
+  ⟨by simp [srcM], fun _ _ _ _ _ _ _ h => h⟩
+
+/-- Composed with the premise on the last source only. -/
+theorem two_links_middle : Opt.Refines (fun _ => False) tgtB false srcM 0 :=
+  middle_escape.trans (Opt.Refines.refl _ srcM 0) last_premise
 
 end Escape
 

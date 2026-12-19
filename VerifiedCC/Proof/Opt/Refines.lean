@@ -44,10 +44,11 @@ variable {σ τ υ ε : Type}
 
 /-- The source reaches **genuine** undefined behaviour after trace `tr`:
 an execution with that trace whose last step, from a state `MO` does not
-mark, enters an undefined-behaviour state. It classifies the first
-failure only where undefined-behaviour states are terminal, as
-`Cfg.lts`'s are: in a system that steps on from one, a later step into
-another could serve as the witness. -/
+mark, enters an undefined-behaviour state. Where undefined-behaviour
+states are terminal, as `Cfg.lts`'s are, its witness's last step is the
+execution's first entry into one, so it classifies the first failure;
+in a system that steps on from one into another, that later step could
+serve as the witness instead. -/
 def GenuineUbAfter (S : LTS σ ε) (MO : σ → Prop) (s : σ) (tr : List ε) : Prop :=
   ∃ tr₀ l s₀ s', Star S s tr₀ s₀ ∧ S.step s₀ l s' ∧ tr = tr₀ ++ l.toList ∧ S.ub s' ∧ ¬ MO s₀
 

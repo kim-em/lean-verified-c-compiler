@@ -987,11 +987,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           let d ← match UnitRecord.decode r with
             | .ok d => pure d
             | .error e => die s!"lean-cc: {out}: {e}"
-          match ← timed ref s!"replay:{d.path}" (CUnit.compileRecorded mkTempDir d) with
+          -- Its counts, whether or not the image's object is its (a pass
+          -- ran), recorded as soon as it compiled (`onCompiled`).
+          match ← timed ref s!"replay:{d.path}" (CUnit.compileRecorded mkTempDir d (recordOutcomes ref d.path true)) with
           | .error e => die s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
           | .ok (p, obj, same) =>
-            -- Its counts, whether or not the image's object is its (a pass ran).
-            recordOutcomes ref d.path true obj
             -- A unit that recompiles to other assembly than its object's
             -- is refused (PR 61's third review): the image holds the old
             -- object's bytes, and what the recompiled unit lacks (a
