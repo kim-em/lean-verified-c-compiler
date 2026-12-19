@@ -49,9 +49,14 @@ def peakRssKb : IO Nat := do
     return 0
   catch _ => return 0
 
-/-- Per-pass timing, recorded from the first milestone (PLAN.md, *Compile time*). -/
+/-- Per-pass timing, recorded from the first milestone (PLAN.md, *Compile time*),
+and the middle end's outcome counts (docs/design/OPT.md, section 2.3,
+*Reporting*): per compiled unit, per pass its level ran, the functions it
+changed, left unchanged and refused (`X64.Obj.passes`). -/
 structure Timing where
   passes : Array (String × Nat) := #[]
+  /-- `(unit, pass, changed, noChange, fallback)`, in compile order. -/
+  outcomes : Array (String × String × Nat × Nat × Nat) := #[]
 
 def timed {α : Type} (ref : IO.Ref Timing) (name : String) (act : IO α) : IO α := do
   let t0 ← IO.monoNanosNow
@@ -85,8 +90,10 @@ review). -/
 def writeTiming (file : String) (args : List String) (t : Timing) : IO Unit := do
   let rss ← peakRssKb
   let passes := t.passes.toList.map fun (n, ns) => s!"\{\"pass\":\"{jsonEscape n}\",\"ns\":{ns}}"
+  let outcomes := t.outcomes.toList.map fun (u, n, c, k, f) =>
+    s!"\{\"unit\":\"{jsonEscape u}\",\"pass\":\"{jsonEscape n}\",\"changed\":{c},\"noChange\":{k},\"fallback\":{f}}"
   let argv := ",".intercalate (args.map fun a => s!"\"{jsonEscape a}\"")
-  let line := s!"\{\"args\":[{argv}],\"passes\":[{",".intercalate passes}],\"peak_rss_kb\":{rss}}\n"
+  let line := s!"\{\"args\":[{argv}],\"passes\":[{",".intercalate passes}],\"outcomes\":[{",".intercalate outcomes}],\"peak_rss_kb\":{rss}}\n"
   let script := "exec dd bs=\"$1\" count=1 iflag=fullblock status=none >>\"$2\""
   let child ← IO.Process.spawn
     { cmd := "sh", args := #["-c", script, "sh", toString line.utf8ByteSize, file]

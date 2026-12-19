@@ -1,0 +1,140 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Cfg
+import VerifiedCCSpec.Compile.Error
+
+/-!
+# Middle-end passes
+
+docs/design/OPT.md, section 2. A pass (`Pass`) works function by
+function on a `Cfg` unit after SSA construction, with read access to its
+unit through a context computed once per unit (`Pass.prep`). Its result
+on a function (`Result`, F6) is a changed body, no change, or a refusal
+of its own candidate (a fallback to the input): only `changed` carries a
+function, and one that differs from the input, so "no change" and
+"fallback" return the input by construction.
+
+This module is the passes' code. What a pass must prove to join the
+schedule (its contract, `Opt.Pass.Correct`) is in
+`VerifiedCC/Proof/Opt/Pass.lean`, and `Opt.schedule_correct` there proves
+it of every pass of `schedule`.
+
+**The schedule.** `schedule` is the one global order the passes run in
+(section 8: landing order is not run order), each pass naming the levels
+that run it (`Pass.levels`). `run o` runs, in that order, the passes of
+the unit's level `o.optLevel`, and returns each one's outcome counts
+(section 2.3, *Reporting*). The schedule is empty until milestone 8's
+first pass (PR 1c, M1), so `run` returns its input unchanged at every
+level (`run_nil`).
+-/
+
+namespace VerifiedCC.Compile.Opt
+
+open VerifiedCC.IR
+
+/-- A pass's result on one function (docs/design/OPT.md, F6). -/
+inductive Result (f : Cfg.Func) where
+  /-- A changed body, which differs from the input. -/
+  | changed (f' : Cfg.Func) (ne : f' ≠ f)
+  /-- Nothing to change. -/
+  | noChange
+  /-- The pass's own candidate failed its checks: the input is kept. -/
+  | fallback
+
+/-- The body a result commits: the changed one, else the input. -/
+def Result.body {f : Cfg.Func} : Result f → Cfg.Func
+  | .changed f' _ => f'
+  | .noChange => f
+  | .fallback => f
+
+/-- One function's outcome as counts `(changed, noChange, fallback)`. -/
+def Result.counts {f : Cfg.Func} : Result f → Nat × Nat × Nat
+  | .changed _ _ => (1, 0, 0)
+  | .noChange => (0, 1, 0)
+  | .fallback => (0, 0, 1)
+
+/-- A designated reference of the witness plan of the kept imports
+(docs/design/OPT.md, section 2.1, *Imports are kept*): the function, the
+block, and the position in its body (the body's length for its
+terminator). -/
+structure Witness where
+  func : SymRef
+  label : Label
+  index : Nat
+  deriving DecidableEq, Repr
+
+/-- What a pass's `run` receives from its unit, computed once per unit:
+the unit itself (for passes that read callees) and the witness plan. -/
+structure UnitCtx where
+  unit : Cfg.Unit
+  plan : List Witness := []
+
+/-- A middle-end pass: its code. Its proof obligations are
+`Opt.Pass.Correct` (`VerifiedCC/Proof/Opt/Pass.lean`). -/
+structure Pass where
+  /-- The name in the outcome report and in `opt-timer`. -/
+  name : String
+  /-- Unit-wide inputs, computed once per unit. -/
+  prep : Cfg.Unit → UnitCtx
+  /-- The pass on one function of the unit. -/
+  run : UnitCtx → (f : Cfg.Func) → Result f
+  /-- Whether the pass's correctness may assume SSA of the non-floating
+  temporaries of a unit it transforms. -/
+  needsSsa : Bool
+  /-- The optimisation levels whose schedule runs the pass. -/
+  levels : List OptLevel
+
+/-- The pass's body for function `f` of unit `g`. -/
+def Pass.func (P : Pass) (g : Cfg.Unit) (f : Cfg.Func) : Cfg.Func :=
+  (P.run (P.prep g) f).body
+
+/-- The pass applied to every function of unit `g`. -/
+def Pass.unit (P : Pass) (g : Cfg.Unit) : Cfg.Unit :=
+  { g with funcs := g.funcs.map (P.func g) }
+
+/-- The pass applied to unit `g` with its outcome counts: the context is
+computed once, and the unit is `P.unit g` (`Pass.apply_fst`). -/
+def Pass.apply (P : Pass) (g : Cfg.Unit) : Cfg.Unit × (String × Nat × Nat × Nat) :=
+  let u := P.prep g
+  let rs := g.funcs.map fun f => let r := P.run u f; (r.body, r.counts)
+  ({ g with funcs := rs.map (·.1) },
+   (P.name, (rs.map (·.2.1)).sum, (rs.map (·.2.2.1)).sum, (rs.map (·.2.2.2)).sum))
+
+theorem Pass.apply_fst (P : Pass) (g : Cfg.Unit) : (P.apply g).1 = P.unit g := by
+  simp only [Pass.apply, Pass.unit, List.map_map]
+  rfl
+
+/-- **The schedule**: every middle-end pass, in the one global order
+they run in. Empty until PR 1c (M1). -/
+def schedule : List Pass := []
+
+/-- The passes of the schedule that level `l` runs, in order. -/
+def passesAt (ps : List Pass) (l : OptLevel) : List Pass :=
+  ps.filter (·.levels.contains l)
+
+/-- Run passes `ps` in order on unit `g`, with each one's counts. -/
+def runPasses : List Pass → Cfg.Unit → Cfg.Unit × List (String × Nat × Nat × Nat)
+  | [], g => (g, [])
+  | P :: ps, g =>
+    let (g₁, c) := P.apply g
+    let (g₂, cs) := runPasses ps g₁
+    (g₂, c :: cs)
+
+/-- **The middle end's passes for a unit compiled with options `o`**:
+the schedule's passes of its level, in order, with their counts. -/
+def run (o : Opts) (g : Cfg.Unit) : Cfg.Unit × List (String × Nat × Nat × Nat) :=
+  runPasses (passesAt schedule o.optLevel) g
+
+/-- The unit `run` gives is the passes' units in order. -/
+theorem runPasses_fst (ps : List Pass) (g : Cfg.Unit) :
+    (runPasses ps g).1 = ps.foldl (fun g P => P.unit g) g := by
+  induction ps generalizing g with
+  | nil => rfl
+  | cons P ps ih => simp only [runPasses, List.foldl_cons]; rw [ih, Pass.apply_fst]
+
+/-- With today's empty schedule, `run` keeps its input at every level. -/
+theorem run_nil (o : Opts) (g : Cfg.Unit) : (run o g).1 = g := rfl
+
+end VerifiedCC.Compile.Opt

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.Compile.Ssa
+import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Backend.X64
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.Select.Ok
@@ -109,9 +110,10 @@ def checkLinearised (g : IR.Cfg.Unit) : Except CompileError Unit :=
 def compileWith (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let g := ssa (linearise lc)
-  checkLinearised g
-  B.emit o (B.select o g)
+  let r := Opt.run o (ssa (linearise lc))
+  checkLinearised r.1
+  let obj ← B.emit o (B.select o r.1)
+  pure (B.report obj r.2)
 
 /-- Compile one translation unit for x86-64: the asm library's checked
 program and its model. The caller must check the frontend's `WellTyped`
@@ -119,6 +121,20 @@ first, as the driver does (`Lower.sourceCheck`; docs/TRUST.md, *Callers
 of the AST API check `WellTyped` first*). -/
 def compileUnit (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj :=
   compileWith x64 o p
+
+/-- The middle end at options `o`: linearisation, SSA construction, and
+the passes of `o`'s level (`Opt.run`, docs/design/OPT.md, section 2). -/
+def middleAt (o : Opts) (lc : IR.Lc.Unit) : IR.Cfg.Unit := (Opt.run o (middle lc)).1
+
+/-- With today's empty schedule (`Opt.schedule`), the middle end at
+every level is `middle`. -/
+theorem middleAt_eq (o : Opts) (lc : IR.Lc.Unit) : middleAt o lc = middle lc := rfl
+
+/-- `compileUnit` with the middle end's outcome counts dropped
+(`X64.Obj.strip`): emission's output (`compileBare_ok`), the objects the
+composition reads. -/
+def compileBare (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj :=
+  (compileUnit o p).map X64.Obj.strip
 
 /-- **The compiler the main theorems are about**: `compileUnit`, the
 driver's entry point, with the compiler-side fields of its output (the
@@ -147,13 +163,15 @@ theorem checkLowered_ok {p : LeanCFrontend.Ast.Program} {lc : IR.Lc.Unit} :
   cases Frontend.Typed.check p <;> cases Proof.Progress.Scoped.check p <;> cases lc.check <;> simp
 
 /-- `compileUnit` succeeds exactly when lowering does, the checks after it
-and after the middle end pass, and emission succeeds on the allocated, destructed selection of the middle end's output (the shape the
-composition of the per-pass lemmas uses, `Main/Compose.lean`). -/
+and after the middle end pass, and emission succeeds on the allocated,
+destructed selection of the middle end's output; its object is
+emission's with the passes' outcome counts attached. -/
 theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj} :
     compileUnit o p = .ok obj ↔
       ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
-        X64.Select.ShapeExtra (middle lc) ∧ progExtra (middle lc) = true ∧
-        X64.emit o (X64.prepare (X64.selectFor o (middle lc))) X64.place = .ok obj := by
+        X64.Select.ShapeExtra (middleAt o lc) ∧ progExtra (middleAt o lc) = true ∧
+        ∃ obj₀, X64.emit o (X64.prepare (X64.selectFor o (middleAt o lc))) X64.place = .ok obj₀ ∧
+          obj = obj₀.withPasses (Opt.run o (middle lc)).2 := by
   unfold compileUnit compileWith
   constructor
   · intro hc
@@ -166,18 +184,54 @@ theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj
         cases u
         simp only [bind, Except.bind, h, hk] at hc
         obtain ⟨h₁, h₂, h₃⟩ := checkLowered_ok.mp hk
-        cases hg : checkLinearised (ssa (linearise lc)) with
+        cases hg : checkLinearised (Opt.run o (ssa (linearise lc))).1 with
         | error e => rw [hg] at hc; cases hc
         | ok u =>
           cases u
           rw [hg] at hc
           obtain ⟨h₄, h₅⟩ := checkLinearised_ok.mp hg
-          rw [x64_select, x64_emit] at hc
-          exact ⟨lc, rfl, h₁, h₂, h₃, h₄, h₅, hc⟩
-  · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, he⟩
-    unfold middle at h₄ h₅ he
+          simp only [x64_select, x64_emit] at hc
+          cases he : X64.emit o (X64.prepare (X64.selectFor o (Opt.run o (ssa (linearise lc))).1)) X64.place with
+          | error e => rw [he] at hc; cases hc
+          | ok obj₀ =>
+            rw [he] at hc
+            cases hc
+            exact ⟨lc, rfl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩
+  · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩
+    unfold middleAt middle at h₄ h₅ he
     simp only [bind, Except.bind, hl, checkLowered_ok.mpr ⟨h₁, h₂, h₃⟩, checkLinearised_ok.mpr ⟨h₄, h₅⟩]
-    rw [x64_select, x64_emit]
-    exact he
+    simp only [x64_select, x64_emit, he]
+    rfl
+
+/-- `compileBare` succeeds exactly when `compileUnit` does, with
+emission's object (the shape the composition of the per-pass lemmas
+uses, `Main/Compose.lean`). -/
+theorem compileBare_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj} :
+    compileBare o p = .ok obj ↔
+      ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
+        X64.Select.ShapeExtra (middleAt o lc) ∧ progExtra (middleAt o lc) = true ∧
+        X64.emit o (X64.prepare (X64.selectFor o (middleAt o lc))) X64.place = .ok obj := by
+  unfold compileBare
+  constructor
+  · intro hc
+    cases hu : compileUnit o p with
+    | error e => rw [hu] at hc; cases hc
+    | ok obj' =>
+      rw [hu] at hc
+      cases hc
+      obtain ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩ := compileUnit_ok.mp hu
+      rw [X64.Obj.strip_withPasses (X64.emit_passes he)]
+      exact ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, he⟩
+  · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, he⟩
+    rw [compileUnit_ok.mpr ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj, he, rfl⟩]
+    show Except.ok ((obj.withPasses _).strip) = _
+    rw [X64.Obj.strip_withPasses (X64.emit_passes he)]
+
+/-- `compileObj` forgets the counts too: it is `compileBare`'s object,
+the compiler-side fields forgotten. -/
+theorem compileObj_bare (o : Opts) (p : LeanCFrontend.Ast.Program) :
+    compileObj o p = (compileBare o p).map X64.Obj.toObject := by
+  unfold compileObj compileBare
+  cases compileUnit o p <;> rfl
 
 end VerifiedCC.Compile

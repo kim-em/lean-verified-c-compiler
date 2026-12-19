@@ -1166,7 +1166,10 @@ made: the plan shows `/tmp/lean-cc.XXXXXX` in its place; with
 `-fsyntax-only` it shows the check, `lean-cc -cc1 -fsyntax-only FILE`,
 without running the frontend), `@file` response files (quotes and backslashes as GCC; nested; a
 cycle is an error; a missing file is an ordinary argument).
-`--time-report=FILE` appends per-pass timings (docs/BENCHMARKS.md).
+`--time-report=FILE` appends per-pass timings (docs/BENCHMARKS.md) and,
+under `outcomes`, each compiled unit's middle-end outcome counts: per pass
+its level ran, the functions it changed, left unchanged and refused
+(docs/design/OPT.md, section 2.3, *Reporting*).
 
 ## Lean's Lake
 

@@ -95,6 +95,7 @@ import VerifiedCC.Compile.Linearise
 import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
 import VerifiedCC.Compile.Ssa
+import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Backend.X64.Rules

@@ -155,6 +155,9 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
     match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden settings.optLevel p) with
     | .ok (obj, asm) =>
+      -- The middle end's outcome counts, for `--time-report`.
+      ref.modify fun t => { t with outcomes := t.outcomes ++ (obj.passes.map fun c =>
+        (i.path, c.name, c.changed, c.noChange, c.fallback)).toArray }
       -- A hidden library or reserved name is refused (issue #245).
       if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
       let r := (← CUnit.recordOf i.path o settings.optLevel tag asm).encode
