@@ -1,5 +1,10 @@
 # Milestone 13: AArch64, plan
 
+Snapshot base: `main` at `5e18548b3a637cc9b0bf68bcc2bea4db0ff3f85a`
+(2026-12-19). Its statements about the tree, and the statuses of PRs
+and issues, are as of that commit, and are refreshed whenever this
+branch merges `main`.
+
 Status: **plan for milestone 13** (PLAN.md, *Milestones* 13), written on
 2026-12-19, before the AArch64 back end exists, against the commits
 listed under *Inputs*. Some AArch64 work is already in the tree: the
