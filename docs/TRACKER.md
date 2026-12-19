@@ -834,8 +834,9 @@ otherwise unlinked, and it says so), and says
 "no proof named yet" when `theorems.toml` names no proofs; a program with
 no row shows a dash. The summary is required: 1 to 120 printable
 characters (so one line), with no leading or trailing whitespace; Kim approves each (ledger 167): for fib, "Line 38 is
-39088169" (counting from 0, as `Common.Piece` does), and for hanoi, "27
-discs take 134217727 moves". The Theorem row of the program's own page
+39088169" (counting from 0, as `Common.Piece` does), for hanoi, "27
+discs take 134217727 moves", and for rgb, "Alpha 0 blend gives pure
+#0040ff". The Theorem row of the program's own page
 also shows the C statement's text, links each statement, and names the
 proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
 program module records: the program's workloads, its one source path,
@@ -870,7 +871,8 @@ or its correctness theorems import depends on it
   elaborator, the frontend's decoder and the freezer, which the kernel
   does not check. `scripts/tracker/theorem-ast.py` writes it, with the
   defines of the program's `bench/run.py` workload (for fib,
-  `-DFIB_MAX=38`); the module records the SHA-256 of the source and of
+  `-DFIB_MAX=38`), or none, for a classic of one source of this
+  repository that is no workload (rgb); the module records the SHA-256 of the source and of
   its document, which the check compares on every host, and lists the SHA-256 of the system
   headers the record names (the presumed names of the system files the
   unit's tokens come from, each refused unless an existing absolute file;
@@ -885,7 +887,9 @@ or its correctness theorems import depends on it
   the calls attempt) have the property (for fib, `Common.Piece '\n' 38
   "39088169"`: line 38, counting from 0, is `39088169`; for hanoi,
   built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
-  number, the moves for 27 discs, is `2 ^ 27 - 1`), or, where the
+  number, the moves for 27 discs, is `2 ^ 27 - 1`; for rgb,
+  `Common.Piece ' ' 0 "#0040ff"`: the first colour, the blend at weight
+  0, is the second colour exactly), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing

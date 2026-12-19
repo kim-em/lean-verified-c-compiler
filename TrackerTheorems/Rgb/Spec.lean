@@ -21,14 +21,14 @@ is `#0040ff`**: at weight 0 the blend is the second colour exactly.
 (The other colours, the checksum and the newlines are in the full
 description, not the statements.)
 
-* **The C theorem** (`CSpec`): in the open semantics of the unit
+* **The C theorem** (`CSpec`, proved by `c_spec`): in the open semantics of the unit
   (`program`, `TrackerTheorems/Rgb/Program.lean`), in an environment with
   `putchar`'s contract and a hosted program's top-level caller
   (`Common.env`), from every initial state under the C17 profile, no
   execution has undefined behaviour, and every behaviour `Says` that the
   text up to the first space is `#0040ff` (`Common.Piece`), as far as the
   environment lets the program get.
-* **The machine-code corollary** (`MachineSpec`): for every link of the
+* **The machine-code corollary** (`MachineSpec`, proved by `machine_spec`): for every link of the
   object `Compile.compileObj` makes of the unit under the C17 profile,
   from every loaded state, with an image area covering its footprint,
   every behaviour of the machine is, through the boundary relation, a

@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Rgb.Blend
 import TrackerTheorems.Rgb.PrintSpec
-import TrackerTheorems.Logic.CallIn
+import TrackerTheorems.Logic.CallArg
 import TrackerTheorems.Logic.Internal
 
 /-!

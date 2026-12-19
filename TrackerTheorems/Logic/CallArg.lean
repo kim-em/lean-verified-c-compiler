@@ -19,9 +19,15 @@ once it has returned, its value `w` (`CallV`). The larger expressions:
   (`Call1C`): every execution from its source makes the call of `g` and
   reaches the call of `f` ready to be made, its argument `w`
   (`exec_call1Call`);
-* `x = p ∘ g(e₁, …, eₙ)`, an assignment to an integer variable of an
-  integer operation whose left operand `p` is pure (`AsgC`): every
-  execution makes the call and stores the result (`exec_asgCall`).
+* `x = p ∘ g(e₁, …, eₙ)`, an assignment to an integer variable
+  (`AsgVar`: a non-volatile integer variable with a cell) of an integer
+  operation whose left operand `p` is pure (`OpC`, the operation's forms;
+  `AsgC`, the assignment's): every execution makes the call and stores
+  the result (`exec_asgCall`).
+
+Each form has a measure of the work left outside the call (`μc` for
+`Call1C`, `μa` for `AsgC`), which every step outside the callee
+decreases.
 
 What they assume of `g` (`CalleeSpec`): its block, a definition of the
 units with no volatile parameter and not variadic, a call step from

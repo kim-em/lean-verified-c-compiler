@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Logic.Call1
-import TrackerTheorems.Logic.CallIn
+import TrackerTheorems.Logic.CallArg
 
 /-!
 # A direct call whose one argument is a conditional of pure operands
