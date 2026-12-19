@@ -469,11 +469,54 @@ def entryBlock (f : Cfg.Func) : Mx.Block :=
     body := zeroTemps f ++ paramStores f,
     term := .jmp { target := f.entry, args := [] } }
 
+/-! ### Positions (M11 D1b1)
+
+The positions of the selected code (`Mx.Func.pos`, `IR/Pos.lean`): each
+instruction of a `Cfg` instruction's tile has that instruction's
+position, and the instructions and terminator of a terminator's tile the
+terminator's. The tiles are those of `selBlocks`: the same rules, from
+the same scratch index (`selPosBody_length`). The new entry block (the
+prologue: `zeroTemps`, `paramStores`) has no position. -/
+
+/-- The positions of `selBody opt is k`, from the positions `ps` of `is`. -/
+def selPosBody (opt : List Rule) : List Cfg.Inst → List (Option LinePos) → Nat → List (Option LinePos) × Nat
+  | [], _, k => ([], k)
+  | i :: is, ps, k =>
+    let r := selInst opt i k
+    let t := selPosBody opt is ps.tail r.2
+    (List.replicate r.1.length ps.head?.join ++ t.1, t.2)
+
+theorem selPosBody_length (opt : List Rule) : ∀ (is : List Cfg.Inst) (ps : List (Option LinePos)) (k : Nat),
+    (selPosBody opt is ps k).1.length = (selBody opt is k).1.length ∧ (selPosBody opt is ps k).2 = (selBody opt is k).2
+  | [], _, _ => ⟨rfl, rfl⟩
+  | i :: is, ps, k => by
+    obtain ⟨h1, h2⟩ := selPosBody_length opt is ps.tail (selInst opt i k).2
+    simp only [selPosBody, selBody_cons, List.length_append, List.length_replicate, h1, h2]
+    all_goals constructor <;> first | rfl | trivial
+
+/-- The positions of `selBlock opt b k`, from those of `b`, `bp`. -/
+def selPosBlock (opt : List Rule) (b : Cfg.Block) (bp : List (Option LinePos)) (tp : Option LinePos) (k : Nat) :
+    BlockPos :=
+  let bk := selPosBody opt b.body bp k
+  { body := bk.1 ++ List.replicate (selTerm opt b.term bk.2).1.length tp, term := tp }
+
+theorem selPosBlock_length (opt : List Rule) (b : Cfg.Block) (bp : List (Option LinePos)) (tp : Option LinePos)
+    (k : Nat) : (selPosBlock opt b bp tp k).body.length = (selBlock opt b k).1.body.length := by
+  obtain ⟨h1, h2⟩ := selPosBody_length opt b.body bp k
+  simp only [selPosBlock, selBlock_body, List.length_append, List.length_replicate, h1, h2]
+
+/-- The positions of `selBlocks opt bs k`, from the table `t` of `bs`. -/
+def selPosBlocks (opt : List Rule) (t : PosTable) : List (IR.Label × Cfg.Block) → Nat → PosTable
+  | [], _ => []
+  | (l, b) :: bs, k =>
+    (l, selPosBlock opt b (t.bodyOf l b.body.length) (t.termOf l) k) :: selPosBlocks opt t bs (selBlock opt b k).2
+
 def selFunc (opt : List Rule) (f : Cfg.Func) : Mx.Func :=
   { name := f.name, sig := f.sig, slots := f.slots,
     params := f.params.zipIdx.map fun p => (Mx.width p.1.2, paramReg p.2),
     entry := entryLabel f,
-    blocks := (entryLabel f, entryBlock f) :: selBlocks opt f.blocks 0 }
+    blocks := (entryLabel f, entryBlock f) :: selBlocks opt f.blocks 0,
+    pos := selPosBlocks opt f.pos f.blocks 0, declPos := f.declPos }
 
 end Select
 

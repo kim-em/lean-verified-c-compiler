@@ -111,14 +111,14 @@ def incMx : Mx.Func :=
               .alu .add .b32 (tmpReg 0) (tempReg (ti 0)) (.imm 1), .mov .b32 (tempReg (ti 1)) (.reg (tmpReg 0))],
             term := .ret (some (.b32, tempReg (ti 1))) })] }
 
-#guard selFunc [] incF = incMx
+#guard (selFunc [] incF).erasePos = incMx
 
 def incU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [incF] }
 
 /-- `select incU`, as `inc_select` checks. -/
 def incMxU : Mx.Unit := { select incU with funcs := [incMx] }
 
-#guard (select incU).funcs = incMxU.funcs
+#guard (select incU).funcs.map Mx.Func.erasePos = incMxU.funcs
 
 /-- `inc`'s frame: 16 bytes, slot 0 at `B - 16`. -/
 def fr : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 16 else none }
@@ -215,7 +215,7 @@ def undefMx : Mx.Func :=
       (1, { params := [], body := [.mov .b32 (tempReg (ti 0)) (.imm 0)], term := .jmp ⟨0, []⟩ }),
       (0, { params := [], body := [], term := .ret (some (.b32, tempReg (ti 0))) })] }
 
-#guard selFunc [] undefF = undefMx
+#guard (selFunc [] undefF).erasePos = undefMx
 
 /-- `b0: jump b1(1)`, `b1(t1): return t0 + t1`: `t0` is live at the
 entry through the edge, `t1` is the successor's parameter, which the
@@ -572,7 +572,7 @@ blocks. (Numbered per tile, `tmpReg 0` would be written by most of
 #guard (scratchDefs (selFunc [] incF)).Nodup
 -- The index restarts for each function: `allU`'s second function, after
 -- `allF`, is selected as `incMx`, with `tmpReg 0`.
-#guard (select allU).funcs.getLast? = some incMx
+#guard (select allU).funcs.getLast?.map Mx.Func.erasePos = some incMx
 -- `allF`'s tiles use several scratch registers between them.
 #guard (scratchDefs (selFunc [] allF)).length ≥ 2
 

@@ -1183,6 +1183,19 @@ sketched:
   an expression (a bare `return`, `break`, `goto`) get the position of
   the nearest enclosing one, or, with none (`void f(void) { return; }`),
   the function declaration's, until D1b4.
+  *Status:* implemented (`VerifiedCC/IR/Pos.lean`). The positions are
+  per full expression: all the code of a full expression has its
+  line; sub-expression positions (a call on the second line of a
+  multi-line expression) are #896, with D1b4. The lowering's positions
+  come from `Compile/LowerPos.lean` (`sitePos`, one per node of the
+  lowered body), linearisation's from `Linearise.goP` (the same blocks
+  as `go`, `goP_erase`), selection's from `selPosBlocks` (one per
+  instruction of each tile), and register assignment and SSA
+  destruction keep them (a parallel move and a block on an edge have
+  none). The function declaration's position is the defining
+  declaration's (`DeclLoc` with status `definition`), and the prologue
+  selection adds has none. `Mx.Func.posAligned` is the check D1b2 calls
+  before writing rows.
 - **D1b2. Line rows and the file table.** Needs D1a and D1b1. One `.loc`
   before the first instruction of each sequence that has one, coalesced,
   never left pending after a sequence that emits nothing. An

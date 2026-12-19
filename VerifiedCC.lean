@@ -90,10 +90,12 @@ import VerifiedCC.Spike.LinkedSingle
 import VerifiedCC.IR.Types
 import VerifiedCC.IR.Expr
 import VerifiedCC.IR.Instr
+import VerifiedCC.IR.Pos
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Cfg
 import VerifiedCC.Bridge.Layout
 import VerifiedCC.Compile.Lower
+import VerifiedCC.Compile.LowerPos
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
@@ -146,6 +148,7 @@ import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Compile.PipelineTests
+import VerifiedCC.Compile.PosTests
 import VerifiedCC.Compile.CodeModelTests
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Compile.OpenLoadedTests

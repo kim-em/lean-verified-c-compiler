@@ -90,7 +90,23 @@ structure Func where
   params : List (SlotId × Sty)
   entry : Label
   blocks : List (Label × Block)
+  /-- The presumed source positions of the blocks' code, by label
+  (`IR/Pos.lean`). No semantics reads it. -/
+  pos : PosTable := []
+  /-- The position of the function's definition. No semantics reads it. -/
+  declPos : Option LinePos := none
   deriving Repr
+
+/-- The first label at which `pos` is not the shape of the blocks: not
+a block's, listed twice, or with a body of a different length. -/
+def Func.posMisaligned (f : Func) : Option Label :=
+  f.pos.misaligned (f.blocks.map fun lb => (lb.1, lb.2.body.length))
+
+/-- The function without its positions. -/
+def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none }
+
+/-- `pos` has the shape of the blocks (`IR/Pos.lean`). -/
+def Func.posAligned (f : Func) : Bool := f.posMisaligned.isNone
 
 /-- The parameters at the ABI boundary: their types, marked as the
 signature marks pointers to functions (`Sig.fnParams`), which a call in

@@ -11,6 +11,7 @@ import VerifiedCCSpec.Frontend.Typed
 import VerifiedCC.Frontend.CallTypeFacts
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.IR.Lc
+import VerifiedCC.Compile.LowerPos
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCCSpec.C.Step
 
@@ -1267,7 +1268,11 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
   let b ← run (stmt X body.body floats)
   -- The `goto`s' paths, from the lowered body (`Lc.Func.check`'s `gotosOk`).
   let b := setPaths b b
-  pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b }
+  -- The presumed positions of the body's nodes (`LowerPos.sitePos`),
+  -- which no semantics reads.
+  let d := LowerPos.defPos f
+  pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b,
+         pos := LowerPos.sitePos d body.body b, declPos := some d }
 
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a

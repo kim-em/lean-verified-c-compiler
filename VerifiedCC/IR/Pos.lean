@@ -1,0 +1,95 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Types
+import LeanCFrontend.Diagnostic
+
+/-!
+# Source positions through the passes
+
+Milestone 11, D1b1 (docs/design/HARDENING.md, *D: debug information*).
+Each function of `Lc`, `Cfg` and `Mx` carries, beside its code, the
+presumed source positions of that code: annotations that no semantics
+reads (no definition of `IR/Lc/Sem.lean`, `IR/Cfg/Sem.lean`,
+`IR/Cfg/Flat.lean` or `Backend/X64/Mx/Sem.lean` mentions them), which
+emission's line rows (D1b2) consume. The main theorems are about the
+compiled code, whatever the positions say.
+
+* `Lc.Func.pos`: one position per node of the body, in pre-order
+  (`Lc.Stmt.size` of them).
+* `Cfg.Func.pos` and `Mx.Func.pos`: a table by block label (`PosTable`),
+  each block's `BlockPos` listing one position per instruction of its
+  body, index by index, and one for its terminator.
+* `declPos`, at every level: the position of the function's definition,
+  for code with no position of its own (a function's prologue).
+
+The positions are those of full expressions: every instruction of a full
+expression's code has that expression's position, and a statement with
+no expression (`break`, `goto`, a bare `return`) has the position of the
+nearest enclosing statement that has one, or, with none, the
+definition's (until D1b4).
+
+**The rule for passes.** A pass that rebuilds a function keeps `pos` in
+step with its code: an instruction it adds takes the position of the
+instruction it derives from, or none for code no source construct gives
+(a parallel move); one it removes takes its position with it; a block it
+adds has its own entry or none. `posAligned` (here, for any code) checks
+the table's shape, and the tests run it after every pass.
+-/
+
+namespace VerifiedCC.IR
+
+/-- A presumed source position (C17 6.10.4: after `#line`): the file
+name, as spelled, and the line, of a frontend `SrcPos`. No column: the
+debug information has none (HARDENING.md, D1b3). Neither is checked
+here; what the line table accepts is D1b2's. -/
+structure LinePos where
+  file : String
+  line : Nat
+  deriving DecidableEq, Repr, Inhabited, BEq, Hashable
+
+/-- The presumed position of a frontend position. -/
+def LinePos.ofFrontend (p : LeanCFrontend.SrcPos) : LinePos := { file := p.file, line := p.line }
+
+/-- The positions of one block's code: one per instruction of its body,
+in order (`none`: no source position), and its terminator's. -/
+structure BlockPos where
+  body : List (Option LinePos) := []
+  term : Option LinePos := none
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A function's positions, by block label. -/
+abbrev PosTable := List (Label × BlockPos)
+
+/-- The positions of block `l` (none for a block the table does not list). -/
+def PosTable.find (t : PosTable) (l : Label) : Option BlockPos := (t.find? (·.1 == l)).map (·.2)
+
+/-- The first label of `t` that is not one of the blocks `lens` (the
+labels with their bodies' lengths), or is listed twice, or whose body
+positions are not as many as the block's instructions. -/
+def PosTable.misaligned (lens : List (Label × Nat)) (t : PosTable) : Option Label :=
+  go [] t
+where
+  go (seen : List Label) : PosTable → Option Label
+    | [] => none
+    | (l, bp) :: t =>
+      if seen.contains l then some l
+      else match lens.find? (·.1 == l) with
+        | some (_, n) => if bp.body.length == n then go (l :: seen) t else some l
+        | none => some l
+
+/-- The table's shape is that of the blocks `lens`. -/
+def PosTable.aligned (lens : List (Label × Nat)) (t : PosTable) : Bool := (t.misaligned lens).isNone
+
+/-- The positions of block `l`'s body, with none for each of its `n`
+instructions when the table does not list it. -/
+def PosTable.bodyOf (t : PosTable) (l : Label) (n : Nat) : List (Option LinePos) :=
+  match t.find l with
+  | some bp => bp.body
+  | none => List.replicate n none
+
+/-- The position of block `l`'s terminator. -/
+def PosTable.termOf (t : PosTable) (l : Label) : Option LinePos := (t.find l).bind (·.term)
+
+end VerifiedCC.IR

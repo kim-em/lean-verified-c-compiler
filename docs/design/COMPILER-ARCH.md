@@ -162,6 +162,7 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
 | `IR/Types.lean` | `Bits`, `Sty` (integers with width and signedness, pointers), `Temp t` (typed by index), `SlotId`/`SlotDecl`, `SymRef`, `Sig`, `Label` |
 | `IR/Expr.lean` | `Expr t`: temporaries, constants (bit patterns, representable by construction), integer operators at one type (C's, with their undefined cases), shifts, comparisons, conversions, symbol and slot addresses, null |
 | `IR/Instr.lean` | `Instr`: `set`, `load`, `store`, `init` (an initialisation, `Mem.Initialise`), `ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, `call`; each maps to one rule of the C semantics |
+| `IR/Pos.lean` | `LinePos` (presumed file and line), `BlockPos`, `PosTable`: the source positions each function of `Lc`, `Cfg` and `Mx` carries (`Func.pos`, `Func.declPos`), which no semantics reads (milestone 11, D1b1) |
 | `IR/Lc.lean` | `Lc.Stmt` (`instr`, `seq`, `ite`, `block`, `loop`, `exit n`, `scope`, `ret`), `Func`, `Global`, `FuncDecl`, `Unit` |
 | `IR/Cfg.lean` | `Cfg.Inst` (`op`, `alloc`, `free`), `Edge`, `Term`, `Block` (with parameters), `Func`, `Unit` |
 | `Bridge/Layout.lean` | `FrameLayout`, `FlatLayout` |

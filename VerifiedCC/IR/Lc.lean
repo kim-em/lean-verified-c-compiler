@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Instr
+import VerifiedCC.IR.Pos
 import LeanCFrontend.Ast.Program
 
 /-!
@@ -155,6 +156,13 @@ def PathFrame.scopes : List PathFrame → List (List SlotId)
   | .scope ss :: fs => ss :: PathFrame.scopes fs
   | _ :: fs => PathFrame.scopes fs
 
+/-- The number of nodes of a statement: `Func.pos` has one position per
+node, in pre-order (the node, then its children from left to right). -/
+def Stmt.size : Stmt → Nat
+  | .seq a b | .ite _ a b => 1 + a.size + b.size
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => 1 + b.size
+  | _ => 1
+
 /-- The label numbers of a statement's labels (`label`, `case`, `dflt`). -/
 def Stmt.labels : Stmt → List Nat
   | .label l s | .case l _ _ s | .dflt l s => l :: s.labels
@@ -255,7 +263,15 @@ structure Func where
   /-- The parameters' slots, in order, with their types. -/
   params : List (SlotId × Sty)
   body : Stmt
+  /-- The presumed source position of each node of `body`, in pre-order
+  (`Stmt.size` of them; `IR/Pos.lean`). No semantics reads it. -/
+  pos : List LinePos := []
+  /-- The position of the function's definition. No semantics reads it. -/
+  declPos : Option LinePos := none
   deriving Repr
+
+/-- The function without its positions. -/
+def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none }
 
 /-- The parameters at the ABI boundary: their types, marked as the
 signature marks pointers to functions (`Sig.fnParams`), which a call in

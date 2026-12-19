@@ -54,6 +54,20 @@ def isSelf : Mx.Instr → Bool
 /-- A body without its 64-bit self-moves. -/
 def dropSelf (is : List Mx.Instr) : List Mx.Instr := is.filter fun i => !isSelf i
 
+/-- The positions `ps` of the body `is`, without those of its 64-bit
+self-moves: the positions of `dropSelf is` (`dropSelfPos_length`). A
+position missing from `ps` is none. -/
+def dropSelfPos : List Mx.Instr → List (Option IR.LinePos) → List (Option IR.LinePos)
+  | [], _ => []
+  | i :: is, ps => if isSelf i then dropSelfPos is ps.tail else ps.head?.join :: dropSelfPos is ps.tail
+
+theorem dropSelfPos_length : ∀ (is : List Mx.Instr) (ps : List (Option IR.LinePos)),
+    (dropSelfPos is ps).length = (dropSelf is).length
+  | [], _ => rfl
+  | i :: is, ps => by
+    unfold dropSelfPos dropSelf
+    by_cases h : isSelf i <;> simp [h, dropSelfPos_length is ps.tail, dropSelf]
+
 /-- The scratch colour of `f`: above every register `f` names. -/
 def scratch (f : Func) : VReg := ⟨(f.vregs.map (·.id)).foldr max 0 + 1⟩
 
@@ -152,9 +166,25 @@ def splits (lb : IR.Label × Block) : List (IR.Label × Block) :=
   | .br _ _ _ _ e₁ e₂ => splitOf blk t base lb.1 0 e₁ ++ splitOf blk t base lb.1 1 e₂
   | _ => []
 
+/-! ### Positions (M11 D1b1)
+
+A kept instruction keeps its position (`dropSelfPos`, in step with
+`dropSelf`); the moves of an edge, which no source construct gives, and
+the blocks on the edges have none (`IR/Pos.lean`). -/
+
+/-- The positions of `dBlock l b`, from the table `pt`. -/
+def dBlockPos (pt : IR.PosTable) (l : IR.Label) (b : Block) : IR.BlockPos :=
+  { body := dropSelfPos b.body (pt.bodyOf l b.body.length) ++ List.replicate (tailMoves blk t b.term).length none,
+    term := pt.termOf l }
+
+/-- The positions of the blocks on the edges of block `lb`'s branch. -/
+def splitsPos (lb : IR.Label × Block) : IR.PosTable :=
+  (splits blk t base lb).map fun lb' => (lb'.1, { body := List.replicate lb'.2.body.length none })
+
 /-- Destruction of `f`, over the block lookup `blk`. -/
 def funcAt (f : Func) : Func :=
-  { f with blocks := f.blocks.map (fun lb => (lb.1, dBlock blk t base lb.1 lb.2)) ++ f.blocks.flatMap (splits blk t base) }
+  { f with blocks := f.blocks.map (fun lb => (lb.1, dBlock blk t base lb.1 lb.2)) ++ f.blocks.flatMap (splits blk t base),
+           pos := f.blocks.map (fun lb => (lb.1, dBlockPos blk t f.pos lb.1 lb.2)) ++ f.blocks.flatMap (splitsPos blk t base) }
 
 end
 
