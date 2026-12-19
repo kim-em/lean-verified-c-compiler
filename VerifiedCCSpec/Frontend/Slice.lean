@@ -3089,13 +3089,13 @@ While a byte still holds `.undef`:
   bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
   (arithmetic, a comparison, a branch, passing or returning it) is
   undefined where C17 gives an unspecified value (a copy into an object of
-  the same type, or a discard, is not): docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
+  the same type that is not volatile, or a discard, is not): docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
   for members as for scalars; an object pointer member's read gives
   `mixed` too (`C.Mem.Decode.ptrIndet`), under the general restriction on
   using an indeterminate value (*Not yet kept out*, *Using an
   indeterminate value*), as for a pointer scalar.
 Stores to ordinary scalar members write only their member's bytes
-(`C.Mem.Store`; a bit-field store, `C.BFWrite`, has its own rule). An object
+(`C.Mem.Store`; a bit-field store, `C.Mem.BFWrite`, has its own rule). An object
 initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
 is determinate after that zeroing. It can read as indeterminate again
 through a byte copy of a pointer's fragment into it, once the pointee
