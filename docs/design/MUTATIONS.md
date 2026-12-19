@@ -7546,3 +7546,19 @@ hosted runner, never on the merge path). `names1-init`'s hunk follows
 |---|---|---|---|---|
 | `names-lit-any` | Frontend/Names | isLit: every initialiser symbol is taken as a literal's, so none is checked | tests/lean/IntakeTests `names_init_lit` | the `#guard` on `int y __asm__(".str.0"); int *p = &y;`; not measured |
 | `names-lit-none` | Frontend/Names | names: the unit's literals' symbols in initialisers are checked, so `.str.N` is refused | tests/lean/IntakeTests `names_init_lit` | the `#guard`s calling `Names.check` on `const char *s = "hi";` and on a table and an offset, tests/intake/accept/string-static-init.c; not measured |
+
+## The stack frontier (milestone 11, S1b2)
+
+Run once, on the PR (2026-12-19, 3/3 killed). The named tests are in
+`StackFrontierTests.lean`, which does not import `frontier_of_probed`'s
+proof, so a mutant reaches them and not a proof that no longer fits it.
+The second case's lower bound (`guardLo ≤ %rsp`) has no mutation: on a
+step whose successor's next instruction accesses memory at `%rsp`, the
+permitted fault already asks for an address in the guard, so no test of
+this image tells it apart.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `sf-floor-guard` | Target/X64/StackFrontier | StackFrontier: a step may leave %rsp anywhere from guardLo up (its first case at guardLo, not stackLo) | Proof/Emit/StackFrontierTests `guard_then_quiet` | not measured |
+| `sf-no-fault` | Target/X64/StackFrontier | StackFrontier: a step into the guard need not be followed by the fault | Proof/Emit/StackFrontierTests `guard_then_quiet` | not measured |
+| `codeat-extent` | Target/X64/StackFrontier | CodeAt: the code must end below 2 ^ 12 (a placement no real image meets), so the statement is vacuous | Proof/Emit/StackFrontierTests `codeAt` | not measured |

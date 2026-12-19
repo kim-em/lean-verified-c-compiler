@@ -249,9 +249,9 @@ done
 # -ffunction-sections and -fdata-sections (layout requests: at most one
 # section of each kind per unit, docs/DRIVER.md), each alone and
 # together, on a unit of several functions and objects of every section
-# kind; -fstack-clash-protection and -fno-stack-clash-protection (the
-# dated exception of decision 62:b: no further stack probes before
-# milestone 11), on a frame that grows in several probed steps, which
+# kind; -fstack-clash-protection and -fno-stack-clash-protection (every
+# frame is probed whatever the setting, and the flag's guarantee is
+# compile_stackFrontier), on a frame that grows in several probed steps, which
 # both keep; and -O3 alone, whose code is -O2's (both select the optional rules; the unit note names the level), on a unit with a loop
 # and calls.
 rm -rf "$work"; cp -a "$tmpl" "$work"

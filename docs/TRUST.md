@@ -9,7 +9,9 @@ theorems (PLAN.md, *The correctness theorems*, *Finite stack*). The main
 theorems are milestone 3's, stated in `VerifiedCCSpec/Correctness.lean`
 and proved in `Main/Theorems.lean` for the compiler `Compile.compileObj`
 (`compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`,
-`compile_total_wt`; `scripts/main-proved.txt`). `TotalStatement` is the
+`compile_total_wt`; `scripts/main-proved.txt`). The hardening guarantees
+are milestone 11's, stated in `VerifiedCCSpec/Hardening.lean` and proved
+in `Main/Hardening.lean` (`compile_stackFrontier`, section 5). `TotalStatement` is the
 totality schema, a property of a compiler over an acceptance predicate
 `Accepted`, not a claim for every `Accepted` (`fun _ => True` would take
 in the units outside the slice the compiler refuses): it is listed in
@@ -34,12 +36,13 @@ statement mentions lives in the library `VerifiedCCSpec`
 and language, `Spike/Mem.lean` and `Spike/Lang.lean`, which the C memory
 and the target's events still use), the x86-64 target model
 (`Target/X64/`: `Kraken.lean`, `Lift.lean`, `Machine.lean`, `Link.lean`,
-`Open.lean`, the first target instance), the intake's acceptance
+`Open.lean`, `StackFrontier.lean`, the first target instance), the intake's acceptance
 predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 `Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
 `ObjSection`, `Object.component`, and `Object.Models`, which relates an
 object's model to its asm program; `Compile/Error.lean`: `Opts`,
-`CompileError`) and the statements (`Correctness.lean`). The library
+`CompileError`) and the statements (`Correctness.lean`, and
+`Hardening.lean` for the hardening guarantees). The library
 imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
 checks that every module of its elaborated import closure is owned by the specification or by a declared
@@ -3728,30 +3731,58 @@ relocations against `.text`. These unwind tables are
   stack for its frame, its probe faults, the behaviour is
   `fault [callIn main [5] []]`, and the source has an execution with that
   trace.
-- **`-fstack-clash-protection`, a temporary exception (decision 62:b of
-  2026-12-17; PLAN.md, *Hardening options*, noted 2026-12-18).** Until
-  milestone 11 the driver accepts the flag, which `leanc` passes
-  (`v4.37.0` and `v4.38.0-rc1`, x86-64 Linux), and emits no stack probes
-  for it beyond those every compiled prologue already has
-  (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md). Nothing above
-  depends on the flag. A compiled prologue grows its frame in steps of
-  at most `guardSize` (4096 bytes, `Backend/X64/Frame.lean`), each
-  probed. On a covered entry to a compiled prologue, with the prologue
-  placed and runnable, the memory in the modelled shape (`MemShape`,
-  `Proof/Emit/Correct.lean`), `%rsp` inside the modelled stack and the
-  guard unmapped and at least 4096 bytes wide (`GuardBig`,
-  `Proof/Emit/SimCallIn.lean`, and the well-formed executable,
-  `ExeGood`, `Proof/Emit/Exec.lean`, which `grow_fault` takes; a wider
-  modelled guard does not widen the compiler's steps), a frame that
-  does not fit faults in the guard (`grow_fault`,
-  `Proof/Emit/SimCallIn.lean`), so exhaustion stays a witnessed fault.
-  What waits is the flag's own guarantee for the allocations it covers
-  (PLAN.md, *Hardening options*: the probes provably never skip the
-  guard page the stack premise assumes), which milestone 11 gives,
-  ending the exception. Foreign code's frames, and Linux growing the main
-  thread's stack past the modelled mapping, are limits of the current
-  theorem's premises, not of the flag, which governs only the compiled
-  code's allocations.
+- **`-fstack-clash-protection`: the stack frontier (milestone 11, S1b2;
+  it ends the temporary exception of decision 62:b of 2026-12-17).**
+  The driver accepts the flag, which `leanc` passes (`v4.37.0` and
+  `v4.38.0-rc1`, x86-64 Linux), and records it
+  (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md); it changes no
+  code, as every compiled frame is probed whatever its setting: a
+  prologue grows its frame in steps of at most `guardSize` (4096 bytes,
+  `Backend/X64/Frame.lean`), each `sub rsp, k` followed at once by its
+  probe `cmp byte [rsp], 0`. The guarantee is a theorem about the
+  compiler: `Main.StackFrontierStatement` (`VerifiedCCSpec/Hardening.lean`),
+  proved as `compile_stackFrontier` (`Main/Hardening.lean`;
+  `scripts/main-proved.txt`). For every object `compileObj` produces,
+  every code section of it placed and runnable in an open image
+  (`Open.CodeAt`, `VerifiedCCSpec/Target/X64/StackFrontier.lean`: the
+  section's directives are the executable's at consecutive indices, the
+  executable ends at or below `2 ^ 47` (as `X64.Loaded.extent` asks), and
+  each instruction of the section has a positive size, may be fetched at
+  its address (`Fetch`), is in our code (`Open.OurCode`) and is not the
+  innermost call in's return address), whose guard is at least
+  `Open.guardMin` (4096) bytes wide (`Open.Boundary.guard`), and every
+  running state at an instruction of the section with the memory
+  canonical (`X64.Canonical`: the code and `top` at most `2 ^ 47`,
+  nothing mapped at or above it), the guard unmapped in that state's own
+  memory (the guard's width alone is not enough, and `X64.Loaded.guard`
+  is of the initial state) and `%rsp` in `[stackLo, top]`, the frontier
+  holds there (`Open.StackFrontier`): every step to a running state
+  leaves `%rsp` at or above `stackLo`, or in the guard at an address of
+  our code (the probe that follows the step) from which a step exists
+  and every step is the permitted guard fault (`Open.Step.guard`). A
+  step that faults is terminal and no `%rsp` is claimed for it; from
+  `%rsp = top` an `add` of a nonnegative immediate cannot wrap
+  (`top ≤ 2 ^ 47`). The domain is the static frames of today's slice:
+  emission has no dynamic allocation, so every frame `compileObj` emits
+  has the size `Frame.ofFunc` fixes when the function is compiled; the
+  dynamic allocations (variable-length arrays, `alloca`) are milestone
+  11's S2, with milestone 9's slice for them. The statement is about one state: whether the states of an
+  execution meet its premises (`%rsp` in the stack, the guard still
+  unmapped) is not part of it. It makes no claim about an access below
+  the guard that does not move `%rsp` (the source simulation makes
+  covered accesses valid: an access through an invalid pointer is
+  undefined, C17 6.5.3.2p4). The proof is S1a's syntactic criterion
+  (`StackProbed`, `compileObj_stackProbed`, `Proof/Emit/StackClash.lean`),
+  S1b1's classifier against Kraken (`step_keeps` and how the criterion's
+  forms move `%rsp`, `Proof/Emit/RegWrites.lean`) and
+  `frontier_of_probed` (`Proof/Emit/StackFrontier.lean`). Besides, on a
+  covered entry to a compiled prologue whose frame does not fit, the
+  probes fault in the guard (`grow_fault`, `Proof/Emit/SimCallIn.lean`,
+  under the memory in the modelled shape, `MemShape`), so exhaustion
+  stays a witnessed fault under the main theorems. Foreign code's
+  frames, and Linux growing the main thread's stack past the modelled
+  mapping, are limits of the premises, not of the flag, which governs
+  only the compiled code's allocations.
 - **Stack-bound certificate.** None yet. The spike's theorem permits
   exhaustion at any depth.
 - **Address-space exhaustion, heap failure, alignment.** In the spike,

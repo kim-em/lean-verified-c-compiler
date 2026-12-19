@@ -12,16 +12,17 @@ The driver is part of the trusted base (`docs/TRUST.md`).
 
 A flag that does not affect the semantics of the generated code is
 accepted. A flag that would change semantics is rejected, with a
-diagnostic that names it and gives the reason. Two kinds of accepted
-flag qualify this: the layout requests `-ffunction-sections` and
+diagnostic that names it and gives the reason. One kind of accepted
+flag qualifies this: the layout requests `-ffunction-sections` and
 `-fdata-sections`, which change no C rule but can change, under GCC,
 observations that depend on where objects are placed (C17 6.5.9p6), and
 which this backend accepts and leaves its layout unchanged for
-(*Code-generation settings*); and `-fstack-clash-protection`, the dated
-exception below. (A separate rule, that an accepted setting is carried
-out, has three documented exceptions, these two and
-`-fno-unwind-tables` with `-fno-asynchronous-unwind-tables`, which ask for
-less than the backend gives: *Code-generation settings*.) Nothing is silently
+(*Code-generation settings*). `-fstack-clash-protection` is a hardening
+option whose guarantee every compile gives (below). (A separate rule,
+that an accepted setting is carried out, has two documented exceptions,
+the layout requests and `-fno-unwind-tables` with
+`-fno-asynchronous-unwind-tables`, which ask for less than the backend
+gives: *Code-generation settings*.) Nothing is silently
 dropped: an accepted flag is *recorded*, either in the code-generation
 settings the backend reads (`Driver.Codegen`) or by forwarding it to the
 host steps it concerns, and usually both.
@@ -35,7 +36,7 @@ Rejections have one of these reasons, each with its own message:
 | changes the ABI or type representation | `-funsigned-char`, `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-m32`, `-mx32`, `-mno-red-zone`, `-mabi=ms`, `-mcmodel=large`, `-mlong-double-64` |
 | beyond the baseline x86-64 target (`docs/PROFILE.md`, *CPU features*) | `-march=` other than `x86-64`, `-mavx2`, `-msse4.2`, `-mpopcnt` |
 | asked of the driver, not the linker | `-Wl,-shared`, `-Xlinker -shared` and the linker's other spellings of a shared request (a shared object is linked by the driver's own `-shared`, which adds its linker flags and checks the library, *Shared objects* below) |
-| arrives in a later milestone | `-fstack-protector*`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection; `-fstack-clash-protection` is the exception, below); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
+| arrives in a later milestone | `-fstack-protector*`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection; `-fstack-clash-protection`, whose guarantee every compile gives, is accepted, below); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
 | not modelled, and no milestone plans it | `-static-pie` (a hosted static PIE relocates itself before `main`, through the C library's startup, which nothing models; docs/design/CODE-MODELS.md section 6); `-symbolic` (the SVR4 driver spelling of symbolic binding, which GCC turns into a linker option only on some targets, none on GNU/Linux; libraries' checked local binding is a separate policy, 6b's GNU ld `-Bsymbolic-functions` link) |
 | instrumentation not provided | `-fsanitize=`, `-fprofile-*`, `-fprofile-arcs`, `--coverage`, `-pg`, `-finstrument-functions` |
 | dialect outside `lean-c-frontend`'s | `-ansi`, `-std=c89`, `-std=c++17`, `-traditional-cpp`, `-x c++`, `-x c-header`, C++/Fortran/… source suffixes |
@@ -47,24 +48,26 @@ example `-fno-common`, `-fno-strict-aliasing` (the compiler never exploits
 type-based aliasing), `-fno-stack-protector`, `-fcf-protection=none`,
 `-fsigned-char`, `-ffp-contract=off`, `-mno-avx`, `-march=x86-64`.
 
-**`-fstack-clash-protection`: a temporary exception (decision 62:b of
-2026-12-17; PLAN.md, *Hardening options*, noted 2026-12-18;
-docs/TRUST.md, *The finite stack*).** `leanc` passes it (`v4.37.0` and
-`v4.38.0-rc1` on x86-64 Linux; *Lean's Lake*, below), so `lean-cc`
-accepts it before milestone 11, records it
-(`Codegen.stackClashProtection`), and emits no stack probes for it
-beyond those every compiled prologue already has: a prologue grows its
-frame in steps of at most `guardSize` (4096 bytes,
-`Backend/X64/Frame.lean`), each probed, so that on a covered entry to a
-compiled prologue, with the guard unmapped and the stack, memory and
-guard-width premises of docs/TRUST.md (*The finite stack*), a frame that does not
-fit faults in the guard and stack exhaustion stays a witnessed fault
-under the theorem. What waits is the flag's own guarantee for the
-allocations it covers (milestone 11: the probes provably never skip the
-guard page the stack premise assumes). The exception ends when
-milestone 11 gives it; until then the assembly is the same with
-`-fstack-clash-protection`, with `-fno-stack-clash-protection` and with
-neither (`tests/driver/flags.sh`).
+**`-fstack-clash-protection`: the guarantee every compile gives
+(milestone 11, S1b2, which ends the temporary exception of decision 62:b
+of 2026-12-17; docs/TRUST.md, *The finite stack*).** `leanc` passes it
+(`v4.37.0` and `v4.38.0-rc1` on x86-64 Linux; *Lean's Lake*, below), and
+`lean-cc` accepts it and records it (`Codegen.stackClashProtection`). It
+changes no code: every compiled prologue grows its frame in steps of at
+most `guardSize` (4096 bytes, `Backend/X64/Frame.lean`), each probed at
+once, so the assembly is the same with `-fstack-clash-protection`, with
+`-fno-stack-clash-protection` and with neither (`tests/driver/flags.sh`).
+The flag's guarantee, that the probes never skip the guard page the
+stack premise assumes (PLAN.md, *Hardening options*), is a theorem about
+every unit the verified backend compiles, whatever the setting:
+`Main.StackFrontierStatement` (`VerifiedCCSpec/Hardening.lean`), proved
+as `compile_stackFrontier` (`Main/Hardening.lean`). At every state at an
+instruction of a compiled code section placed and runnable in the image,
+with `%rsp` in the stack and the guard (at least 4096 bytes) unmapped, a
+step that moves `%rsp` below the stack leaves it in the guard, where the
+next instruction, the probe, faults. Its domain is the static frames of
+today's slice (emission has no dynamic allocation); the dynamic ones
+(variable-length arrays, `alloca`) come with milestone 11's S2.
 
 ### The profile
 
@@ -479,7 +482,7 @@ accepted, as GCC assembles it (to ELF64).
 the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`
 and `-f[no-]PIC` (one family, the last winning); `-fvisibility=`;
 `-ffunction-sections`, `-fdata-sections`; `-f[no-]stack-clash-protection`
-(the dated exception, *The rule*); `-f[no-]omit-frame-pointer`;
+(every frame is probed whatever the setting, *The rule*); `-f[no-]omit-frame-pointer`;
 `-f[no-]asynchronous-unwind-tables` and `-f[no-]unwind-tables` (recorded
 separately, as GCC keeps them: turning one off leaves the other),
 `-f[no-]exceptions`; `-fno-builtin`, `-fno-builtin-NAME`,
@@ -497,7 +500,7 @@ asks of the backend:
 | `pic` | compile under the `pic` code model at a PIC level above 0: 1 from `-fpic`, 2 from `-fPIC`, when one of them is the last of the eight code-model flags (`-fPIC -fpie` is PIE level 1, `-fPIE -fpic` PIC level 1, `-fPIC -fno-pie` neither, as in gcc), else 0 (`Options.picLevel`; the driver accepts only a non-PIC or a PIE compile default, refusing a PIC-only one when it probes). This is the PIC-only level: when it is nonzero it seeds `__pic__` and `__PIC__` as it, leaving `__pie__` and `__PIE__` undefined, and selects `pic` (`CUnit.codeModelOf`): each external function the unit defines gets a local alias, which the unit's own direct calls of it target (docs/design/CODE-MODELS.md, section 10, D1); a unit that defines no external function has none, and its code is `nonPic`'s. Such an object can go into an executable, PIE or not, and the link is checked under the same conditions as any other (eager binding; *Checking separate links* gives every outcome. Some hosted links succeed unchecked, with a note saying why, when the host link does: the documented hosted exceptions (`Driver.uncheckedReason`, such as `-Wl,-z,lazy`), a link whose lean-cc units have no code or data (declarations alone), and one whose list of included lean-cc units is empty (an archive of recorded units the link took no member from, say). `-fvcc-require-image-check` refuses each of those. A freestanding link (`-nostdlib`) is refused instead unless its `main` is a checked unit's, as those rules require). A shared library is linked by the driver's checked `-shared` (PIC PR 6b, *Shared objects* below), which takes only `pic` units. The alias binds only the defining unit's own calls: one PIC object's calls of a function another defines stay ordinary calls in the object, and library-wide local binding is the `-shared` link's `-Bsymbolic-functions` (D1), not this compile side's |
 | `visibility` | give external definitions without a `visibility` attribute that visibility: `default` or `hidden` (`Compile.Opts.hiddenDefault`, `Codegen.hidden`; issue #245); `protected` and `internal` are refused (they matter for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | nothing yet: object-layout requests. GCC splits under them (`.text.f`, `.data.x`), which lets the linker drop unused sections and can change which objects are adjacent (so, for example, whether a pointer one past one array equals the start of another, C17 6.5.9p6; docs/C-SEMANTICS.md). The verified backend does not split, by this project's choice (#243): it keeps its layout, at most one section of each kind per unit, as without them. The per-symbol split, with its placement in the checked object model, is #244's |
-| `stackClashProtection` | nothing before milestone 11 (the dated exception above) |
+| `stackClashProtection` | nothing more: every compiled frame is probed whatever the setting, and the flag's guarantee is proved of every compiled unit (`compile_stackFrontier`, *The rule*) |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
 | `noBuiltin`, `noBuiltinFns`, `freestanding` | give the named library functions (all, for `noBuiltin`) only the generic external-call contract |
 | `plt`, `semanticInterposition` | call through the GOT when `plt` is false; while `semanticInterposition` holds, never assume a non-interposable definition, except for the `pic` model's own-unit aliases, as follows. Under the `pic` model the unit's direct calls of the external-linkage functions it defines target their local aliases whatever `semanticInterposition` says (calls of its `static` functions use their unit-qualified labels, as in every model; this is lean-cc's rule, not a copy of GCC's code generation: GCC under `-fPIC -fsemantic-interposition` emits `call f@PLT` for an ordinary call of one default-visibility function from another, but binds some calls locally itself, such as a recursive call, `call g.localalias`): the final links are executables and the driver's checked shared objects (a partial link, `-r`, makes an object that carries its units' records forward to a final link, which is checked or not by the rules of the `pic` row above, *Checking separate links*). A definition in an executable comes first in the dynamic linker's lookup order, so nothing a shared library supplies could interpose on it; a shared object is linked with `-Bsymbolic-functions`, so its own calls of the functions it defines bind to them whatever another object defines (D1, *Shared objects* below); the image check refuses a link where another definition took its place (`--allow-multiple-definition`, say) |
@@ -512,10 +515,9 @@ every input it compiles (`build`'s `compile` function). A backend also
 states which settings it cannot carry out yet (`build`'s `refusal`
 function); a request for one of them is refused, naming the flag, before
 anything runs, so that no setting is accepted without being carried out,
-with three documented exceptions, accepted though the backend does
+with two documented exceptions, accepted though the backend does
 nothing for them: the layout requests `-ffunction-sections` and
-`-fdata-sections` (the backend keeps its layout),
-`-fstack-clash-protection` (the dated exception, *The rule*), and
+`-fdata-sections` (the backend keeps its layout), and
 `-fno-unwind-tables` with `-fno-asynchronous-unwind-tables` (the verified
 backend emits its unwind tables all the same, as GCC users expect of most
 code; the C and target execution rules do not consult them, though a
@@ -578,7 +580,7 @@ code is past the backend's CFI limits (`cfiFits`) gets none. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level (`-O3` gives `-O2`'s code: both select the same optional rules, as no optional optimisation is specific to `-O3`, but each unit's record and AST record keep its own level, `O3` or `O2`); `-g0`; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (the dated exception); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
+| every `-O` level (`-O3` gives `-O2`'s code: both select the same optional rules, as no optional optimisation is specific to `-O3`, but each unit's record and AST record keep its own level, `O3` or `O2`); `-g0`; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (every frame is probed whatever the setting); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -1454,7 +1456,7 @@ passes them itself, as the example and the test do.
 | `-ffp-contract=off` | accepted: the profile's choice (*The profile*) |
 | `-O3` | accepted; it selects `-O2`'s optional rules (the same code), and its unit records name `O3` |
 | `-ffunction-sections`, `-fdata-sections` | accepted, as layout no-ops (*Code-generation settings*) |
-| `-fstack-clash-protection` | accepted under the dated exception (*The rule*, decision 62:b) |
+| `-fstack-clash-protection` | accepted: its guarantee is proved of every compiled unit (*The rule*) |
 | `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link Lake does not have `lean-cc` check; `lean-cc --check-image` checks it afterwards in the eager configuration (`moreLinkArgs := #["-Wl,-z,now"]`, *Lean's Lake*). Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, which does not have `lean-cc` check them (a shared object linked externally can still be checked by `--check-image`, PIC PR 4a's profile; this PR's Lake test is of the eager executable link): PIC PR 6b's check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
 | `-fvisibility=hidden` | accepted: external definitions without a `visibility` attribute are hidden (#245; *Code-generation settings*) |
 

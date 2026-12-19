@@ -21238,5 +21238,28 @@ MUTATIONS += [
          test=(C_TESTS_CB, "g_cb_progress")),
 ]
 
+# --- Milestone 11, S1b2: the stack frontier (docs/TRUST.md, *The finite stack*) ---
+STACKFRONTIER = "VerifiedCCSpec/Target/X64/StackFrontier.lean"
+STACKFRONTIER_TESTS = "VerifiedCC/Proof/Emit/StackFrontierTests.lean"
+MUTATIONS += [
+    dict(id="sf-floor-guard",
+         what="StackFrontier: a step may leave %rsp anywhere from guardLo up (its first case at guardLo, not stackLo)",
+         file=STACKFRONTIER,
+         hunks=[("    I.base.stackLo ≤ s'.data.regs.rsp.toNat ∨\n", "    I.base.guardLo ≤ s'.data.regs.rsp.toNat ∨\n")],
+         test=(STACKFRONTIER_TESTS, "guard_then_quiet")),
+    dict(id="sf-no-fault",
+         what="StackFrontier: a step into the guard need not be followed by the fault",
+         file=STACKFRONTIER,
+         hunks=[("      OurCode I s'.pc ∧ (∃ l', Step I (.run s' ctl' h') l' .fault) ∧\n"
+                 "      ∀ l' t, Step I (.run s' ctl' h') l' t → t = .fault)",
+                 "      OurCode I s'.pc)")],
+         test=(STACKFRONTIER_TESTS, "guard_then_quiet")),
+    dict(id="codeat-extent",
+         what="CodeAt: the code must end below 2 ^ 12 (a placement no real image meets), so the statement is vacuous",
+         file=STACKFRONTIER,
+         hunks=[("(I.base.exe.program.map (·.size)).sum ≤ 2 ^ 47", "(I.base.exe.program.map (·.size)).sum ≤ 2 ^ 12")],
+         test=(STACKFRONTIER_TESTS, "codeAt")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
