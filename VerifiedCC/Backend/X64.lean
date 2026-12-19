@@ -30,7 +30,7 @@ def x64 : Backend where
   target := "x86_64-linux"
   Mach := X64.Mx.Unit
   Obj := X64.Obj
-  select := X64.select
+  select := X64.selectFor
   emit := fun o m =>
     let u := X64.prepare m
     let t := X64.placeTable u

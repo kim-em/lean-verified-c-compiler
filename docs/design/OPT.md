@@ -1,6 +1,8 @@
 # Optimisations (milestone 8): the pass framework, the repertoire and the measurements
 
-Status: **design for milestone 8**. Nothing here is in Lean yet. It fixes
+Status: **design for milestone 8**. PR 1a (the optimisation level,
+section 8) is in Lean, with the measurements of section 7; the rest is
+not yet. It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -68,7 +70,7 @@ PR named in section 8. Lean names are provisional until that PR.
    │  (memory bridge: a proof step between the two semantics, no code)
    ▼
  Cfg.Unit, flat memory
-   │  select (baseline rules; optional rules at every level but O0)
+   │  selectFor o (baseline rules; optional rules at every level but O0)
    ▼
  Mx.Unit
    │  ── Mx passes, by level ──                     new, proved on Mx.lts
@@ -130,9 +132,10 @@ violation, holds when no model-only failure is reachable.
   passes' preservation lemmas).
 * **F2. The optimisation level is part of `Opts`.** PLAN.md asks that
   `-O0` run no optional optimisation, and that the driver accept `-O`,
-  `-O1` and `-O2` (docs/DRIVER.md, *Code generation, recorded in `Codegen`*). The driver already
-  records the level (`Driver/Flags.lean`, `Codegen.optLevel`, `O0` by
-  default as in GCC), but the compiler cannot see it.
+  `-O1` and `-O2` (docs/DRIVER.md, *Code generation, recorded in `Codegen`*). Before PR 1a the
+  driver recorded the level (`Driver/Flags.lean`, `Codegen.optLevel`,
+  `O0` by default as in GCC), but the compiler could not see it; PR 1a
+  added `Opts.optLevel`.
   The theorems are about `Compile.compileObj`, which calls
   `Compile.compileUnit` and projects its result, so a
   level that chose another function would put the compiled code outside
@@ -160,9 +163,9 @@ violation, holds when no model-only failure is reachable.
 * **F3. `-O0` means no `Cfg` pass, no `Mx` pass and baseline rules
   only.** The optional selection rules (`Rules.opt`, SSA.md's PR 6c,
   #292, and the rules here) are optional optimisations, so at `O0` the
-  tiler gets an empty list of optional rules. Since #292 the pipeline
-  uses `Rules.opt` at every level, the driver's default `-O0` included,
-  so this changes the code `-O0` emits: PR 1 measures that change on its
+  tiler gets an empty list of optional rules. From #292 until PR 1a the
+  pipeline used `Rules.opt` at every level, the driver's default `-O0`
+  included, so this changed the code `-O0` emits (PR 1a, `X64.rulesFor`): PR 1 measures that change on its
   own, as its own row, and not as part of M1's benefit. Changes to emission (direct branches, operands
   in place) are not optional: they change the one emission that every
   level uses, as the milestone-7 emission with registers did. Only those
@@ -440,8 +443,8 @@ Selection's premises, `Cfg.Ok` and `ShapeExtra`, are `Pre.ok` and
 every unit of the link with one list of optional rules. With mixed
 levels, an `-O0` unit is selected with none and an `-O1` unit with its
 level's rules, and B3 changes terminator lowering by level. PR 1
-therefore generalises it to a rule list (and terminator mode) chosen
-per unit, with `correct_with`'s three premises:
+therefore generalises it to a rule list chosen per unit (B3 adds the
+terminator mode), with `correct_with`'s three premises:
 
 ```lean
 theorem Select.correct_per (us : List (Opts × Cfg.Unit)) {FL f₀}
@@ -452,12 +455,18 @@ theorem Select.correct_per (us : List (Opts × Cfg.Unit)) {FL f₀}
       (Cfg.flatLTS (us.map (·.2)) FL) (Cfg.flatInit FL f₀)
 ```
 
-*(to prove, PR 1)*, where `selectFor o` is the selector the pipeline
-runs for options `o`: `selectWith (rules o)` in PR 1, and from B3 on
-also the unit's terminator mode. It takes the units paired with
-their options, so no unit can be dropped by a length mismatch, and the
-composition in `Main/Compose.lean` and the mixed-level tests use the
-same pairing. The simulation
+*(proved in PR 1a: `Select.correct_per`; the composition uses its
+form over a rule list per unit index, `Select.correct_units`)*, where
+`selectFor o` is the selector the pipeline runs for options `o`:
+`selectWith (rulesFor o)` since PR 1a, and from B3 on also the unit's
+terminator mode (still to come). `correct_per` takes the units paired
+with their options, so no unit can be dropped by a length mismatch. The
+composition in `Main/Compose.lean` uses the indexed `correct_units` and
+builds emission's inputs with `zip`, which by itself would truncate
+lists of different lengths; its length guarantee is the pipeline's
+invariant instead: a successful lowering keeps the number of units, and
+`Pipeline` carries that equality of lengths. The mixed-level tests use
+the same pairing. The simulation
 is per activation and each rule carries its own proofs, so this is the
 same proof with the unit's list looked up where it is used. The same
 holds after selection: the unit-to-options pairing is kept through
@@ -500,9 +509,11 @@ level (a unit compiled in the same invocation uses that invocation's) (`CUnit.co
 docs/DRIVER.md, *Checking separate links*) and publishes the image only
 if it matches. Once `-O1` changes the code, a unit replayed at another
 level can fail to match. So PR 1 adds the level to the unit record and
-bumps its format word (`vcc-unit-4`, since #245's visibility field, to `vcc-unit-5`), so that in a
+bumps its format word (to `vcc-unit-5`: main's `vcc-unit-4`, #469, has the
+visibility field and no level, and this branch's earlier `vcc-unit-4` the
+level and no visibility), so that in a
 checked separate link an older
-record, which has no level, is refused by name with the existing
+record, which lacks one of them, is refused by name with the existing
 rebuild diagnostic, and not replayed at a guessed level. PR 1 replays
 each unit at its recorded level, and tests a checked separate link of
 an `-O0` object with an `-O1` object (section 3.3). The AST record's
@@ -512,12 +523,13 @@ effective level to the identity, recompiles at
 that level when checking a record, and checks it against the object's
 unit note. The explicit-source image
 check (`lean-cc --check-image=IMAGE --c-unit=FILE.c`, `Driver/CheckImage.lean`)
-recompiles through its own option parser, which rejects `-O1` today, so
-PR 1 makes it accept every level the driver accepts, **per source unit**
-(today it parses one option set and reuses it for every `--c-unit`), so
+recompiles through its own option parser, which rejected `-O1` before
+PR 1a, so PR 1 makes it accept every level the driver accepts, **per
+source unit** (it parsed one option set and reused it for every
+`--c-unit`), so
 that a recordless image assembled from `-O0` and `-O1` outputs can be
 checked. PR 1 fixes the syntax, and tests a two-source image whose
-units were compiled at different levels.
+units were compiled at different levels. (Done in PR 1a, 2026-12-17: a level before a `--c-unit` applies to it and the ones after, up to the next, `--check-image=IMAGE [-O<level>] --c-unit=FILE.c ...`.)
 The statement-deps goldens move with `Opts`, as they move with every
 trusted change, and PR 1 links `Opts.optLevel` and `OptLevel` from the
 semantic documentation next to its `Opts.profile` reference
@@ -717,8 +729,8 @@ needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 end and selection take, `refs` carries emission's body-dependent facts,
 and placeability is re-derived for the output (section 2.1). PR 1 also
 re-proves `TotalStatement`'s linked part (`Main.Links`, today through
-`mOf`, which selects with `Rules.opt`) for the objects emitted with each
-unit's actual options, and every later stage change carries it. A pass that cannot keep `Pre` for some
+`mOf`, which selected with `Rules.opt` before PR 1a and since selects
+with `selectFor o`) for the objects emitted with each unit's actual options, and every later stage change carries it. A pass that cannot keep `Pre` for some
 input falls back to that input, and `ShapeExtra` is kept by proof or by
 the x86-64 application's check (section 2.3), so both are always provable. `docs/COMPLETENESS.md` gains no
 row, unless a pass's PR adds the internal-error result of F6, with its
@@ -741,7 +753,7 @@ headers kept: the target, the globals with their initialisers (the symbol
 order derives from globals, declarations and functions), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
 read; `Mx.init` is given the same flat memory on both sides, so a
-changed initialiser would escape the simulation). Its link goes between `Select.correct` and
+changed initialiser would escape the simulation). Its link goes between `Select.correct_units` and
 `Alloc.correct` in the chain. No such pass is in the first repertoire.
 It is a possible home for later machine-level clean-ups; B8's
 candidates (section 3) each choose their stage when taken up.
@@ -750,9 +762,12 @@ candidates (section 3) each choose their stage when taken up.
 
 ### 3.1 Where the time goes now
 
-The six programs of the micro suite (section 4.1) compile with `lean-cc`
-today and give the same output under `gcc -O0`, `gcc -O1` and `lean-cc
--O1`. Measured on commit `892236cc0`, on the shared development host
+Six programs of the micro suite's kinds (section 4.1) compiled with
+`lean-cc` and gave the same output under `gcc -O0`, `gcc -O1` and
+`lean-cc -O1`. These are historical: those sources were not kept, and the
+checked-in `bench/micro/` programs (PR 1a) are new ones of the same names
+and kinds, whose base line is in docs/OPTIMISATIONS.md, *The base line*.
+Measured on commit `892236cc0`, on the shared development host
 (AMD EPYC 9R14, as the pinned machine, GCC 11.5.0, load average 45–95 on
 192 CPUs, unpinned; median of five runs after a warm-up; **not
 protocol-grade**):
@@ -913,7 +928,16 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   measurement mechanics (aggregation, ties and inconclusive timings,
   timing sets, per-level rows and references (measuring a pass at its
   enabling level once pipelines diverge), coverage of diverging
-  pipelines, report keys, runtime-check complexity).
+  pipelines, report keys, runtime-check complexity). *Note (2026-12-18,
+  coordinator's ruling on #424):* PR 1 is split into 1a (the level), 1b
+  (the framework) and 1c (M1). The micro suite's instruction verdict
+  (`bench/micro/measure.py`) landed in 1a. The compile-time cap
+  calculator, which takes the per-file `scripts/codegen-baseline.sh`
+  reports of the base, PR and `P_0` builds and decides each timing set
+  (section 5; docs/OPTIMISATIONS.md, *Compile-time caps*), lands in 1b,
+  before 1c's M1, the first pass a cap governs. 1a enables no pass, so no
+  cap is decided in it, and until 1b the calculation is the prose of
+  *Compile-time caps*.
 * **PR 1, its framework code**: contract details only an implementation
   settles (report-record uniqueness, the reachability of certificate
   results).
@@ -1010,14 +1034,17 @@ attributes (Lua), and the intake's name and bound restrictions. So each
 optimisation is measured on:
 
 1. **The micro suite** (PR 1, `bench/micro/`, this repository's own
-   sources, Apache-2.0). These are the six programs of section 3.1,
+   sources, Apache-2.0). These are the six kinds of program of section 3.1
+   (the checked-in sources are new ones of the same kinds, not the ones
+   section 3.1 measured; their baseline is docs/OPTIMISATIONS.md's),
    written inside the current intake: integers, pointers, one-dimensional
    global arrays, loops, `switch`, calls, and output through `putchar`.
-   Each is built with `lean-cc -O0`, `lean-cc -O1`, `gcc -O0` and `gcc
-   -O1`. Each resulting executable must exit successfully and reproduce
+   Each is built with `lean-cc -O0`, `lean-cc -O1` (the default
+   levels; `--levels` chooses them), `gcc -O0` and `gcc -O1`. Each resulting executable must exit successfully and reproduce
    the `gcc -O0` executable's output before its measurements count. A script reports,
    per program, `perf stat` instructions and cycles (user space), the
-   median wall time of five runs after a warm-up run, and `.text` bytes. **Instruction counts are the primary
+   median wall time of five runs after a warm-up run (five by default;
+   `--reps N` sets the count), and `.text` bytes. **Instruction counts are the primary
    local metric**: they barely depend on the host's load, which on the
    shared development host is 40 to 300 on 192 CPUs. Wall times there are
    indicative only, and so labelled. The suite grows with the intake,
@@ -1029,8 +1056,9 @@ optimisation is measured on:
    `lean-cc` run from
    one directory on the corpus pinned at `8460710b`, by the convention of
    milestone 7's recorded comparisons (docs/BENCHMARKS.md). The script runs at the driver's
-   default level, `-O0`, so PR 1 gives it a level option and each pass's
-   row is measured at `-O1` (initially; diverging levels, section 3.3).
+   default level, `-O0`, unless given one: PR 1a added `--level L`
+   (default `O0`), and each pass's row is measured at `-O1` (initially;
+   diverging levels, section 3.3).
    PR 1's row for turning `Rules.opt` off at
    `-O0` (F3) is measured at `-O0`. Each code-changing enablement adds a
    row to that table.
@@ -1106,7 +1134,7 @@ So milestone 8 is not closed by its own PRs alone: its exit criterion
 can first be met after milestone 9's VLA and atomics slices. Its passes
 land independently as their prerequisites allow, each with its measured
 benefit on what compiles.
-Question 1 in section 9 asks how this is to be recorded.
+Section 9, question 1, records how this is decided (milestone 8 stays open until that verdict).
 
 ## 5. The compile-time budget
 
@@ -1139,8 +1167,12 @@ recomputed when `sqlite3.c` compiles:
   allocation, rendering and assembly cheaper (live-entry zeroing,
   SSA.md PR 6b, cut `compileUnit` by 20 %), and the net figure is the
   one the target sees.
-* **Each pass** adds at most 5 % net (how the caps aggregate is PR 1's
-  measurement script's, section 3.3). That its validator take no longer
+* **Each pass** adds at most 5 % net. The caps are calculated as
+  docs/OPTIMISATIONS.md, *Compile-time caps*, says (since PR 1a), from
+  the per-file timings `scripts/codegen-baseline.sh` gives; the script
+  does not judge them, and its exit status says nothing about a cap (PR
+  1b adds the calculator that does, section 3.3).
+  That its validator take no longer
   than the transformation it checks is a design preference, not a gate,
   since validators are not timed separately.
 * **Complexity**: every checker is one pass over the function and its
@@ -1172,7 +1204,7 @@ removed to pay for it without a measurement.
 
 * **Zero fallbacks** (PLAN.md, *Testing* item 7). The driver defaults to
   `-O0` (F3), and the existing intake and differential tests run
-  `lean-cc` without a level, so at that level no pass runs and a count of
+  `lean-cc` without a level, so at that level no optional pass runs and a count of
   zero would prove nothing. PR 1 therefore puts an `-O1` run and the
   report check in the shared harnesses, through one helper that every
   harness calls (so new areas are covered by default), not in
@@ -1235,9 +1267,11 @@ enablement rule's principle: each enablement declares its deciding
 metric before it is measured, a discretionary optimisation is enabled
 only on a positive result on it within the compile-time caps of
 section 5 (the local enablement gate; the milestone targets are the
-exit gate, section 4.2, not a condition of each enablement), and the
-mechanics are PR 1's
-measurement script's (section 3.3). A negative
+exit gate, section 4.2, not a condition of each enablement). For an
+enablement whose declared metric is the instruction count, the micro
+suite's instruction verdict is PR 1's measurement script's (section
+3.3); the caps are computed per set as section 5 describes, not from the
+corpus script's exit status. A negative
 optimisation stays disabled until it pays for itself: a pass stays out
 of the pass list, an optional rule out of the level's rules, an optional
 stage mode (B3, B6, B7) off at the levels it was measured for, and a baseline sequence
@@ -1265,13 +1299,17 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    AST record's identity with its version bump, the driver
    test that distinguishes levels, the audit equations, the outcome
    counts, `opt-timer`, and the `-O1` test runs that check the counts. The micro suite and its
-   script. Then M1 with its tests and its measured row. The PR may split
-   into 1a (framework, with an empty pass list) and 1b (M1) if the first
-   grows past review size. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
+   script. Then M1 with its tests and its measured row. PR 1 lands in
+   three parts (2026-12-17; first planned as two, the framework and M1):
+   1a the level, with selection per unit, the records, the audit
+   equations and the micro suite; 1b the framework, with an empty pass
+   list; 1c M1. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
-   own measured row. The base line of `docs/OPTIMISATIONS.md` predates
-   #292, so PR 1 re-measures it on its own base commit before M1's row.
+   own measured row. The base line of `docs/OPTIMISATIONS.md` predated
+   #292 (the table at `892236cc0`, kept as historical), so PR 1a
+   re-measured it on `8a10ad341`, the merge base of its measured revision `dce4b4aa9`, after #292, before
+   M1's row.
 2. **Identity conversions (B1)** (2a) and **compare-and-branch (B3)**
    (2b), after 1.
 3. **SSA of the non-floating temporaries (M2)**, after 1.
@@ -1321,23 +1359,21 @@ measured benefit before it merges, with the corpus row in
 docs/BENCHMARKS.md. A PR whose measured benefit is negative does not
 enable its optimisation (section 7).
 
-## 9. Questions for the coordinator
+## 9. Decided questions
 
-1. **Milestone 8's exit criterion.** Milestone 8 cannot close until
-   the last workload builds, runs and passes an independent output check, that
-   is until milestone 9's VLA and atomics slices and the workloads' further
-   prerequisites (sections 3.3, 4.2). Options:
-   (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
-   9, and closes on the first protocol verdict that passes and meets the
-   rest of section 4.2's exit criterion (the code-size target, zero
-   fallbacks, checked `lean-cc` images, and the reference and candidate checked
-   against the same independently established expected outputs for the
-   timed workloads; a failing
-   verdict may come earlier), with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
-   exit on the workloads that compile, the final verdict moving to
-   milestone 9's end; (c) reorder milestones 8 and 9 in PLAN.md.
-   **Recommended: (a).** Milestones already overlap (4 is open while 7 is
-   done), and the passes' value is measurable on the micro suite now.
+1. **Milestone 8's exit criterion** (decided 2026-12-18 by Kim, option
+   (a), ledger 84). Milestone 8 cannot close until the last workload
+   builds, runs and passes an independent output check, that is until
+   milestone 9's VLA and atomics slices and the workloads' further
+   prerequisites (sections 3.3, 4.2). So milestone 8 stays open, its PRs
+   landing alongside milestones 4 and 9. It closes on the first passing
+   protocol verdict that meets section 4.2: total loadable size geometric
+   mean at most 1.25 against gcc -O1, zero fallbacks, linked-image-check
+   evidence for the `lean-cc` images, and the reference and candidate
+   checked against the same independently established expected outputs.
+   A failing verdict may come earlier. PLAN.md is unchanged. (The options
+   not taken: a dated PLAN.md note giving an interim exit on the
+   workloads that compile, or reordering milestones 8 and 9.)
 
 ## 10. Left out, deliberately
 

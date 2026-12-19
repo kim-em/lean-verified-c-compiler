@@ -36,6 +36,8 @@ def Instr.uses : Instr → List VReg
   | .alu _ _ _ a b | .shift _ _ _ a b | .setcc _ _ _ a b => a :: b.vregs
   | .neg _ _ a | .not _ _ a => [a]
   | .div _ _ _ _ a b => [a, b]
+  | .fbin _ _ _ a b | .fsetcc _ _ _ a b => [a, b]
+  | .fneg _ _ a | .fcvt _ _ _ a | .itof _ _ _ _ a | .ftoi _ _ _ _ a | .ftest _ _ a => [a]
   | .call _ args _ => args.map (·.reg)
   | .callInd f args _ => f :: args.map (·.reg)
 
@@ -43,6 +45,8 @@ def Instr.uses : Instr → List VReg
 def Instr.defs : Instr → List VReg
   | .mov _ d _ | .movx _ _ d _ | .lea d _ | .alu _ _ d _ _ | .neg _ d _ | .not _ d _
   | .shift _ _ d _ _ | .setcc _ _ d _ _ => [d]
+  | .fbin _ _ d _ _ | .fneg _ d _ | .fcvt _ _ d _ | .itof _ _ _ d _ | .ftoi _ _ _ d _
+  | .fsetcc _ _ d _ _ | .ftest _ d _ => [d]
   | .store .. => []
   | .div _ _ q r _ _ => q.toList ++ r.toList
   | .call _ _ ret | .callInd _ _ ret => (ret.bind (·.2)).toList

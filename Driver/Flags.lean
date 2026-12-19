@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Profile
+import VerifiedCCSpec.Compile.Error
 
 /-!
 # The catalogue of code-generation, warning and machine flags
@@ -58,10 +59,19 @@ message:
 
 namespace Driver
 
-/-- `-O` levels. `-O` is `-O1`. `-O0` means no optional optimisations. -/
-inductive OptLevel where
-  | O0 | O1 | O2 | O3 | Os | Og
-  deriving Repr, BEq, Inhabited
+/- `-O` levels. `-O` is `-O1`. `-O0` means no optional optimisations.
+The compiler's own type (`Compile.OptLevel`), which the driver passes to
+the compiler unchanged (`Compile.Opts.optLevel`). -/
+export VerifiedCC.Compile (OptLevel)
+
+/-- A level's spelling, without the dash (`O0`, `O1`, …): as the unit
+record and the AST record store it. -/
+def optLevelName : OptLevel → String
+  | .O0 => "O0" | .O1 => "O1" | .O2 => "O2" | .O3 => "O3" | .Os => "Os" | .Og => "Og"
+
+/-- The level spelled `s` (`optLevelName`), if it is one. -/
+def optLevelOfName? (s : String) : Option OptLevel :=
+  ([.O0, .O1, .O2, .O3, .Os, .Og] : List OptLevel).find? (optLevelName · == s)
 
 /-- `-fvisibility=`. -/
 inductive Visibility where

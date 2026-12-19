@@ -1182,4 +1182,49 @@ theorem whole_amb_control :
   | ptrIndet hw' => rw [hw] at hw'; cases hw'
   | indet hc => exact absurd rfl hc
 
+/-! ### A round trip through an integer (#440 PR 3b)
+
+The model's side of tests/intake/accept/ptr-int.c: a pointer-to-integer
+conversion of a pointer into the unexposed `x` exposes it
+(`Mem.PtrToInt.blk`, `Mem.Expose`), and once exposed, the integers of
+an interior byte and of one past the end convert back to pointers with
+`x`'s provenance (`Mem.IntToPtr.one`), where before the exposure there
+is no candidate. -/
+
+/-- A pointer-to-integer conversion of `&x`, `x` not yet exposed, leaves
+`x` exposed. -/
+theorem ptrToInt_exposes {m' : Mem} {v : BitVec 64}
+    (h : (pm (xBlk false) pStored).PtrToInt (.blk 0 0) m' v) :
+    ∃ blk, m'.blocks 0 = some blk ∧ blk.exposed = true := by
+  cases h with
+  | blk _ _ hE =>
+    obtain ⟨-, -⟩ := hE
+    exact ⟨_, rfl, rfl⟩
+
+/-- Before the exposure, `x` is no candidate of any address. -/
+theorem unexposed_no_cand (v : Nat) (blk : Block) (a : Nat) :
+    ¬ Mem.Cand (pm (xBlk false) pStored) v 0 blk a := by
+  rintro ⟨hb, -, -, hx, -⟩
+  simp [pm] at hb; subst hb; simp [xBlk] at hx
+
+/-- Once exposed, any candidate of an address is `x`. -/
+theorem x_only_cand_any (v : Nat) (b : BlockId) (blk : Block) (a : Nat) :
+    Mem.Cand (pm (xBlk true) pStored) v b blk a → b = 0 := by
+  rintro ⟨hb, -, -, -, ha, -⟩
+  by_cases h0 : b = 0
+  · exact h0
+  · by_cases h1 : b = 1
+    · subst h1; simp [pm] at hb; subst hb; simp [pBlk] at ha
+    · simp [pm, h0, h1] at hb
+
+/-- After the exposure, the integer of an interior byte of `x` and the
+integer one past its end convert back to pointers into `x`. -/
+theorem intToPtr_interior_onePast :
+    (pm (xBlk true) pStored).IntToPtr (BitVec.ofNat 64 0x1002) (.blk 0 2) ∧
+      (pm (xBlk true) pStored).IntToPtr (BitVec.ofNat 64 0x1004) (.blk 0 4) :=
+  ⟨Mem.IntToPtr.one (v := BitVec.ofNat 64 0x1002) (b := 0) (blk := xBlk true) (a := 0x1000)
+      ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (x_only_cand_any _),
+    Mem.IntToPtr.one (v := BitVec.ofNat 64 0x1004) (b := 0) (blk := xBlk true) (a := 0x1000)
+      ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (x_only_cand_any _)⟩
+
 end VerifiedCC.C.SemTestsPtrBytes

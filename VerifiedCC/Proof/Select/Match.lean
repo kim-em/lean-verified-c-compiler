@@ -68,17 +68,34 @@ theorem matchAt_binds : ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.matc
       have b₂ := ihb _ _ _ h₂
       exact ⟨by simp [Pat.holeKinds, b₁.1, b₂.1], by simp [Pat.metaKinds, b₁.2, b₂.2]⟩
     · cases h
-  | un _ _ _ pa ih | lnot _ _ pa ih | conv _ _ _ _ pa ih =>
+  | fcmp _ _ pa pb iha ihb =>
+    intro t e m h
+    cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
+    split at h
+    · simp only [both_eq_some] at h
+      obtain ⟨m₁, h₁, m₂, h₂, rfl⟩ := h
+      have b₁ := iha _ _ _ h₁
+      have b₂ := ihb _ _ _ h₂
+      exact ⟨by simp [Pat.holeKinds, b₁.1, b₂.1], by simp [Pat.metaKinds, b₁.2, b₂.2]⟩
+    · cases h
+  | un _ _ _ pa ih | lnot _ _ pa ih | conv _ _ _ _ pa ih | fneg _ pa ih | ftruth _ pa ih | itof _ _ _ pa ih
+  | ftoi _ _ _ pa ih =>
     intro t e m h
     cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
     split at h
     · have b := ih _ _ _ h; exact ⟨by simp [Pat.holeKinds, b.1], by simp [Pat.metaKinds, b.2]⟩
     · cases h
+  | fconst _ =>
+    intro t e m h
+    cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; exact ⟨rfl, rfl⟩
+    · cases h
   | sym | slot | null =>
     intro t e m h
     cases e <;> simp only [Pat.matchAt, reduceCtorEq, Option.some.injEq] at h
     subst h; exact ⟨rfl, rfl⟩
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
     intro t e m h; cases e <;> simp [Pat.matchAt] at h
 
 theorem matchE_binds {p : Pat} {t : Sty} {e : Expr t} {m : Match} (h : p.matchE e = some m) : p.Binds m :=
@@ -147,7 +164,8 @@ theorem matchAt_size_le : ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.ma
     · simp only [Option.some.injEq] at h; subst h; simp only [List.mem_singleton] at hb; subst hb
       simp [Bound.size]
     · cases h
-  | bin _ _ _ pa pb iha ihb | cmp _ _ _ pa pb iha ihb | shift _ _ _ _ _ pa pb iha ihb =>
+  | bin _ _ _ pa pb iha ihb | cmp _ _ _ pa pb iha ihb | shift _ _ _ _ _ pa pb iha ihb
+  | fcmp _ _ pa pb iha ihb =>
     intro t e m h b hb
     cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
     split at h
@@ -158,17 +176,24 @@ theorem matchAt_size_le : ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.ma
       · have := iha _ _ _ h₁ b hb; simp; omega
       · have := ihb _ _ _ h₂ b hb; simp; omega
     · cases h
-  | un _ _ _ pa ih | lnot _ _ pa ih | conv _ _ _ _ pa ih =>
+  | un _ _ _ pa ih | lnot _ _ pa ih | conv _ _ _ _ pa ih | fneg _ pa ih | ftruth _ pa ih | itof _ _ _ pa ih
+  | ftoi _ _ _ pa ih =>
     intro t e m h b hb
     cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
     split at h
     · have := ih _ _ _ h b hb; simp; omega
     · cases h
+  | fconst _ =>
+    intro t e m h b hb
+    cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; simp at hb
+    · cases h
   | sym | slot | null =>
     intro t e m h b hb
     cases e <;> simp only [Pat.matchAt, reduceCtorEq, Option.some.injEq] at h
     subst h; simp at hb
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
     intro t e m h; cases e <;> simp [Pat.matchAt] at h
 
 /-- A top-level match binds strict subterms (or no expression). -/
@@ -191,7 +216,7 @@ theorem matchTop_size {p : Pat} {t : Sty} {e : Expr t} {m : Match} (h : p.matchT
     all_goals split at h
     all_goals cases h
     all_goals (simp at hb; subst hb; simp only [Bound.size]; exact Expr.sizeOf_pos _)
-  | bin _ _ _ pa pb | cmp _ _ _ pa pb | shift _ _ _ _ _ pa pb =>
+  | bin _ _ _ pa pb | cmp _ _ _ pa pb | shift _ _ _ _ _ pa pb | fcmp _ _ pa pb =>
     cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
     split at h
     · simp only [both_eq_some] at h
@@ -201,15 +226,20 @@ theorem matchTop_size {p : Pat} {t : Sty} {e : Expr t} {m : Match} (h : p.matchT
       · have := matchAt_size_le _ _ _ _ h₁ b hb; simp; omega
       · have := matchAt_size_le _ _ _ _ h₂ b hb; simp; omega
     · cases h
-  | un _ _ _ pa | lnot _ _ pa | conv _ _ _ _ pa =>
+  | un _ _ _ pa | lnot _ _ pa | conv _ _ _ _ pa | fneg _ pa | ftruth _ pa | itof _ _ _ pa | ftoi _ _ _ pa =>
     cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
     split at h
     · have := matchAt_size_le _ _ _ _ h b hb; simp; omega
     · cases h
+  | fconst _ =>
+    cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; simp at hb
+    · cases h
   | sym | slot | null =>
     cases e <;> simp only [Pat.matchAt, reduceCtorEq, Option.some.injEq] at h
     subst h; simp at hb
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
     cases e <;> simp [Pat.matchAt] at h
 
 /-! ### Covering patterns match -/
@@ -233,27 +263,40 @@ theorem matchE_any {p : Pat} {t : Sty} (h : p.anyAt t = true) (e : Expr t) : ∃
 theorem sigOf_expr_ne_fixed {t : Sty} (e : Expr t) (f : FSig) : sigOf e ≠ .fixed f := by
   cases e <;> simp [sigOf]
 
-/-- An expression of a refused signature is a floating operation. -/
-theorem sigOf_refused_fltFree {t : Sty} {e : Expr t} {r : RSig} (h : sigOf e = .refused r) :
-    exprFltFree e = false := by
-  cases e <;> simp [sigOf] at h <;> rfl
+/-- No expression has a refused signature: the table lowers every one. -/
+theorem sigOf_expr_ne_refused {t : Sty} (e : Expr t) (r : RSig) : sigOf e ≠ .refused r := by
+  cases e <;> simp [sigOf]
 
-/-- An instruction of a refused signature has a floating operation or
-type. -/
+/-- An expression's signature is a table one. -/
+theorem sigOf_expr_table {t : Sty} (e : Expr t) : ∃ s, sigOf e = .table s := by
+  cases h : sigOf e with
+  | table s => exact ⟨s, rfl⟩
+  | fixed f => exact absurd h (sigOf_expr_ne_fixed e f)
+  | refused r => exact absurd h (sigOf_expr_ne_refused e r)
+
+/-- An instruction of a refused signature is a call, with a floating
+result type. -/
 theorem sigOf_refused_instrFltFree {i : IR.Instr} {r : RSig} (h : sigOf i = .refused r) :
     instrFltFree i = false := by
   cases i with
   | call d c g as =>
     rcases g with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> cases c <;> simp [sigOf] at h <;>
       simp [instrFltFree, sigFltFree, Sty.isFlt]
-  | _ => first | rfl | simp [sigOf] at h
+  | _ => simp [sigOf] at h
+
+/-- An instruction of a refused signature is a call. -/
+theorem sigOf_refused_call {i : IR.Instr} {r : RSig} (h : sigOf i = .refused r) :
+    ∃ d c g as, i = .call d c g as := by
+  cases i with
+  | call d c g as => exact ⟨d, c, g, as, rfl⟩
+  | _ => simp [sigOf] at h
 
 /-- A pattern that covers the signature of an expression matches it, at
 the top level. -/
 theorem matchTop_of_covers {p : Pat} {s : TSig} (hc : p.covers s = true) {t : Sty} {e : Expr t}
     (hs : sigOf e = .table s) : ∃ m, p.matchTop e = some m := by
   rw [← Option.isSome_iff_exists]
-  cases e <;> simp only [sigOf, OpSig.table.injEq, reduceCtorEq] at hs <;> subst hs <;> cases p <;>
+  cases e <;> simp only [sigOf, OpSig.table.injEq] at hs <;> subst hs <;> cases p <;>
     simp only [Pat.covers, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at hc <;>
     simp only [Pat.matchTop, Pat.matchE, Pat.anyAt, Bool.false_eq_true, ↓reduceIte] <;>
     repeat (obtain ⟨hc, _⟩ := hc) <;> subst_vars <;> simp_all [Pat.matchAt, isSome_matchAt_of_any]
@@ -266,7 +309,7 @@ theorem matchI_of_covers {p : Pat} {s : TSig} (hc : p.covers s = true) {i : IR.I
     intro d c g as; cases c <;> simp only [sigOf] <;> split <;> simp
   cases i
   case call => exact absurd hs (hcall _ _ _ _)
-  all_goals simp only [sigOf, OpSig.table.injEq, reduceCtorEq] at hs
+  all_goals simp only [sigOf, OpSig.table.injEq] at hs
   all_goals subst hs
   all_goals cases p
   all_goals simp only [Pat.covers, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at hc
@@ -279,8 +322,8 @@ theorem matchI_of_covers {p : Pat} {s : TSig} (hc : p.covers s = true) {i : IR.I
 
 /-- The flat semantics evaluates a hole's expression or pointer. -/
 def Bound.Defined (FL : FlatLayout) (fa : Cfg.FAct) : Bound → Prop
-  | .expr _ e _ => exprFltFree e = true ∧ ∃ v, fa.eval FL e = some v
-  | .addr p => exprFltFree p = true ∧ ∃ v, fa.eval FL p = some v
+  | .expr _ e _ => ∃ v, fa.eval FL e = some v
+  | .addr p => ∃ v, fa.eval FL p = some v
   | _ => True
 
 /-- Every hole of a match is defined. -/
@@ -302,82 +345,86 @@ theorem Match.Defined.meta {FL : FlatLayout} {fa : Cfg.FAct} {ms : List MetaV} {
     ((⟨[], ms⟩ : Match) ++ m).Defined FL fa :=
   Match.Defined.append (Match.Defined.nil_holes rfl) h
 
-/-- Where the flat semantics evaluates a matched expression with no
-floating operation, it evaluates every hole (it is strict: `Expr.feval`
-evaluates every operand), and no hole has a floating operation. -/
+/-- Where the flat semantics evaluates a matched expression, it evaluates
+every hole (it is strict: `Expr.feval` evaluates every operand). -/
 theorem matchAt_defined (FL : FlatLayout) (fa : Cfg.FAct) :
-    ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.matchAt t e = some m → exprFltFree e = true →
+    ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.matchAt t e = some m →
       ∀ v, fa.eval FL e = some v → m.Defined FL fa := by
   intro p
   induction p with
   | expr | reg =>
-    intro t e m h hff v hv b hb; simp only [Pat.matchAt, Option.some.injEq] at h; subst h
-    simp only [List.mem_singleton] at hb; subst hb; exact ⟨hff, v, hv⟩
+    intro t e m h v hv b hb; simp only [Pat.matchAt, Option.some.injEq] at h; subst h
+    simp only [List.mem_singleton] at hb; subst hb; exact ⟨v, hv⟩
   | addr =>
-    intro t e m h hff v hv b hb
+    intro t e m h v hv b hb
     cases t with
     | ptr => simp only [Pat.matchAt, Option.some.injEq] at h; subst h; simp only [List.mem_singleton] at hb
-             subst hb; exact ⟨hff, v, hv⟩
+             subst hb; exact ⟨v, hv⟩
     | int | flt => cases e <;> simp [Pat.matchAt] at h
   | temp t' | const _ _ =>
-    intro t e m h _ v hv b hb
+    intro t e m h v hv b hb
     cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
     split at h
     · simp only [Option.some.injEq] at h; subst h; simp only [List.mem_singleton] at hb; subst hb
       trivial
     · cases h
-  | bin _ _ _ pa pb iha ihb | cmp _ _ _ pa pb iha ihb | shift _ _ _ _ _ pa pb iha ihb =>
-    intro t e m h hff v hv
+  | bin _ _ _ pa pb iha ihb | cmp _ _ _ pa pb iha ihb | shift _ _ _ _ _ pa pb iha ihb
+  | fcmp _ _ pa pb iha ihb =>
+    intro t e m h v hv
     cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
     split at h
     · simp only [both_eq_some] at h
       obtain ⟨m₁, h₁, m₂, h₂, rfl⟩ := h
-      simp only [exprFltFree, Bool.and_eq_true] at hff
       simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
       obtain ⟨va, hva, vb, hvb, -⟩ := hv
-      exact (iha _ _ _ h₁ hff.1 va hva).append (ihb _ _ _ h₂ hff.2 vb hvb)
+      exact (iha _ _ _ h₁ va hva).append (ihb _ _ _ h₂ vb hvb)
     · cases h
-  | un _ _ _ pa ih | lnot _ _ pa ih | conv _ _ _ _ pa ih =>
-    intro t e m h hff v hv
+  | un _ _ _ pa ih | lnot _ _ pa ih | conv _ _ _ _ pa ih | fneg _ pa ih | ftruth _ pa ih | itof _ _ _ pa ih
+  | ftoi _ _ _ pa ih =>
+    intro t e m h v hv
     cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
     split at h
-    · simp only [exprFltFree] at hff
-      simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
+    · simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
       obtain ⟨va, hva, -⟩ := hv
-      exact ih _ _ _ h hff va hva
+      exact ih _ _ _ h va hva
+    · cases h
+  | fconst _ =>
+    intro t e m h v hv
+    cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; exact Match.Defined.nil_holes rfl
     · cases h
   | sym | slot | null =>
-    intro t e m h _ v hv
+    intro t e m h v hv
     cases e <;> simp only [Pat.matchAt, reduceCtorEq, Option.some.injEq] at h
     subst h; exact Match.Defined.nil_holes rfl
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
     intro t e m h; cases e <;> simp [Pat.matchAt] at h
 
 theorem matchE_defined {FL : FlatLayout} {fa : Cfg.FAct} {p : Pat} {t : Sty} {e : Expr t} {m : Match}
-    (h : p.matchE e = some m) (hff : exprFltFree e = true) {v : BitVec t.width} (hv : fa.eval FL e = some v) :
+    (h : p.matchE e = some m) {v : BitVec t.width} (hv : fa.eval FL e = some v) :
     m.Defined FL fa :=
-  matchAt_defined FL fa p t e m h hff v hv
+  matchAt_defined FL fa p t e m h v hv
 
-/-- Where the flat semantics runs a matched instruction with no floating
-operation, it evaluates every hole. -/
+/-- Where the flat semantics runs a matched instruction, it evaluates
+every hole. -/
 theorem matchI_defined {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {mem : Mx.FMem} {p : Pat}
-    {i : IR.Instr} {m : Match} (h : p.matchI i = some m) (hff : instrFltFree i = true) {r : FTemps × Mx.FMem}
+    {i : IR.Instr} {m : Match} (h : p.matchI i = some m) {r : FTemps × Mx.FMem}
     (hi : fa.instr FL R W mem i = some r) : m.Defined FL fa := by
   cases p <;> cases i <;> simp only [Pat.matchI, reduceCtorEq] at h
   all_goals (try (split at h <;> try contradiction))
   all_goals (try simp only [withMeta_eq_some, both_eq_some] at h)
-  all_goals simp only [instrFltFree, Bool.and_eq_true] at hff
   all_goals simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff] at hi
   all_goals first
     | (obtain ⟨v, hv, -⟩ := hi
        first
-        | exact matchE_defined h hff hv
-        | (obtain ⟨m₁, h₁, rfl⟩ := h; exact (matchE_defined h₁ hff hv).meta))
+        | exact matchE_defined h hv
+        | (obtain ⟨m₁, h₁, rfl⟩ := h; exact (matchE_defined h₁ hv).meta))
     | (obtain ⟨v, hv, w, hw, -⟩ := hi
        first
         | (obtain ⟨m₁, h₁, m₂, h₂, rfl⟩ := h
-           exact (matchE_defined h₁ hff.1 hv).append (matchE_defined h₂ hff.2 hw))
+           exact (matchE_defined h₁ hv).append (matchE_defined h₂ hw))
         | (obtain ⟨m', ⟨m₁, h₁, m₂, h₂, rfl⟩, rfl⟩ := h
-           exact ((matchE_defined h₁ hff.1 hv).append (matchE_defined h₂ hff.2 hw)).meta))
+           exact ((matchE_defined h₁ hv).append (matchE_defined h₂ hw)).meta))
 
 end VerifiedCC.Backend.X64.Rules

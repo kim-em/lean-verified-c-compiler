@@ -1556,9 +1556,14 @@ under a `visibility("hidden")` attribute or, without a `visibility`
 attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden (an external definition: an internal one stays local and default),
 contains no debug information and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
-non-allocated note with its source path, `UnitRecord.noteAsm`, which
-records the effective code model and visibility the unit was compiled
-under). It always emits CFI, from which the
+non-allocated note, `UnitRecord.noteAsm`, with its source path, its
+code-model word (`UnitRecord.codeModelWord`: the PIE level, or `pic1` or
+`pic2` for a PIC-only compile), its optimisation level and its
+visibility: a replay preprocesses the unit with that word's macros, none
+of the four for `0`, the PIE level's four for `1` and `2`, and `__pic__`
+and `__PIC__` alone for `pic1` and `pic2`, then the recorded
+preprocessing options after them, compiles it under its code model and
+visibility, and at the optimisation level). It always emits CFI, from which the
 assembler writes asynchronous unwind tables (`.eh_frame`, precise at
 every instruction; `Backend/X64/Emit.lean`, *Call frame information*), so
 it honours `-funwind-tables`, `-fasynchronous-unwind-tables` and
@@ -1574,7 +1579,9 @@ keeps its layout, at most one section of each kind per unit
 (`Codegen.functionSections`); `-fstack-clash-protection`, under its
 dated exception (`Codegen.stackClashProtection`); and
 `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, under which the
-tables are emitted all the same, as unwinders expect of most code. -/
+tables are emitted all the same, as unwinders expect of most code. The
+tuning settings (`Codegen.tuning`, `-funroll-loops` say) are recorded
+only: no backend has to act on them (docs/DRIVER.md). -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with

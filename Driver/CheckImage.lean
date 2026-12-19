@@ -37,13 +37,13 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [--unit=NAME... | --c-unit=FILE.c... | --loader-only | --ast-record=REC... [--certificate=CERT]]
+lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
         [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
         [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]... [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
 lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]...
-        [-fvisibility=hidden | -fvisibility=default]
+        [-fvisibility=hidden | -fvisibility=default] [-O<level>]
 ```
 
 `--emit-c-unit` prints the verified pipeline's output on a C file
@@ -58,6 +58,13 @@ gcc's default; without a visibility flag, the default visibility; each
 applies to every `--c-unit`, while a check from the unit records takes
 each unit's own from its note) replay the units' compilation: every `--c-unit` is elaborated with the frontend options, and emitted with the visibility flag, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
+An optimisation level (`levelArgs`: `-O`, `-O0`, `-O1`, `-O2`, `-O3`,
+`-Os`, `-Og`) applies to every `--c-unit` after it, up to the next level
+(the units of one image may be compiled at different levels, and each is
+recompiled at its own); of consecutive levels the last applies (`-O1
+-O0 --c-unit=a.c` checks `a.c` at `-O0`); without one, a unit is compiled
+at `-O0`, the driver's default. Only a level after the last `--c-unit`,
+or a level with no `--c-unit` at all, is refused.
 
 Without `--unit`, `--c-unit` or `--loader-only`, the units are those
 whose records the image carries (`UnitRecord`: every object lean-cc
@@ -522,7 +529,8 @@ def sidecarOf (version file text : String) : Except String Sidecar := do
   let name := note.root ++ "/" ++ note.path
   let cm := CUnit.codeModelOf note.pie 0
   let replay : ImageCert.Replay :=
-    { name := name, tag := note.tag, codeModel := cm, doc := r.unitDoc, unit := r.unit, profile := prof }
+    { name := name, tag := note.tag, codeModel := cm, doc := r.unitDoc, unit := r.unit, profile := prof,
+      optLevel := note.level }
   return { file := file, note := note, ob := ob, replay := replay }
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
@@ -548,6 +556,18 @@ they set the code-model macros the unit is elaborated with (#187's first
 review) and its code model (`CUnit.codeModelOf`). -/
 def pieArgs : List String := ["-fpie", "-fPIE", "-fpic", "-fPIC", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
 
+/-- The optimisation levels `--check-image` and `--emit-c-unit` take, as
+the driver spells them (`Flags`: `-O` is `-O1`). A level applies to the
+`--c-unit`s after it, up to the next level (`-O0` before the first), so
+that an image linked from units compiled at different levels is checked
+against each unit at its own level (docs/design/OPT.md, *Separate links
+replay the level*). -/
+def levelArgs : List String := ["-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-Og"]
+
+/-- The level `a` (one of `levelArgs`) selects. -/
+def levelOf (a : String) : OptLevel :=
+  match a with
+  | "-O" | "-O1" => .O1 | "-O2" => .O2 | "-O3" => .O3 | "-Os" => .Os | "-Og" => .Og | _ => .O0
 /-- The visibility flags `--check-image` and `--emit-c-unit` take for
 their C units: the default visibility of the units' definitions
 (`Compile.Opts.hiddenDefault`), which changes their symbol tables. -/
@@ -577,9 +597,35 @@ def wants (args : List String) : Bool :=
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default]` (`pieArgs`, `visArgs`): the
-verified pipeline's assembly
-for a C file (`CUnit.compileC`), its code-model macros (PIE or PIC) the host gcc's default's
+/-- The `--c-unit`s of `--check-image`'s arguments `args`, in order, each
+with the level it is compiled at (`levelOf` of the last level before it,
+`-O0` when none is), and whether a level is followed by no `--c-unit`.
+It walks `args` as `main` does: the operand of a separate frontend
+option (`frontendSeparate`) or of `-o` is not an option. `main`
+compiles exactly these units at exactly these levels. -/
+def cUnitLevels (args : List String) : Array (String × OptLevel) × Bool := Id.run do
+  let mut cUnits : Array (String × OptLevel) := #[]
+  let mut level : OptLevel := .O0
+  let mut pending := false
+  let mut rest := args
+  while !rest.isEmpty do
+    let a := rest.head!
+    rest := rest.tail
+    if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push (v, level); pending := false
+    else if levelArgs.contains a then level := levelOf a; pending := true
+    else if (frontendSeparate.contains a || a == "-o") && !rest.isEmpty then rest := rest.tail
+  return (cUnits, pending)
+
+/-- The options each explicit `--c-unit` is compiled with (`main`, by
+`CUnit.compileCSrc`, in order): the invocation's frontend and code-model
+options `o`, at that unit's own level (`cUnitLevels`). -/
+def cUnitOptions (o : Options) (cUnits : Array (String × OptLevel)) : Array (String × Options) :=
+  cUnits.map fun (v, lvl) => (v, { o with codegen := { o.codegen with optLevel := lvl } })
+
+/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default] [-O<level>]`
+(`pieArgs`, `visArgs`): the verified pipeline's assembly
+for a C file (`CUnit.compileC`) at the level given (`levelArgs`; `-O0`
+when none is), its code-model macros (PIE or PIC) the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
 once, whatever the unit's other options; #187's first review and #324),
 unless a code-model flag (`pieArgs`) gives the level (#187's third
@@ -594,8 +640,8 @@ def emitC (hostPieLevel : Options → IO Nat)
     match rest with
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
-      if pieArgs.contains a || visArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), and -fvisibility=hidden or -fvisibility=default"
+      if pieArgs.contains a || visArgs.contains a || levelArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), -fvisibility=hidden or -fvisibility=default, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
@@ -658,8 +704,10 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
-  -- options given (`frontendArg`), which replay the unit's compilation.
-  let mut cUnits : Array String := #[]
+  -- options given (`frontendArg`), which replay the unit's compilation,
+  -- each at its level (`cUnitLevels`); a level not followed by a
+  -- `--c-unit` is refused at the end.
+  let (cUnits, levelPending) := cUnitLevels args
   let mut cOpts : Array String := #[]
   -- The image's bytes, once read for the discards, so that the check
   -- compares the same bytes.
@@ -679,7 +727,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
       match lookupUnit v with
       | .ok u => units := units.push u; registryUnits := true
       | .error e => return ← fail e
-    else if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push v
+    else if (valueOf "--c-unit=" a).isSome || levelArgs.contains a then pure ()  -- `cUnitLevels`
     else if frontendSeparate.contains a && !rest.isEmpty then
       cOpts := cOpts ++ #[a, rest.head!]; rest := rest.tail
     else if frontendArg a then cOpts := cOpts.push a
@@ -708,6 +756,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
     return ← fail "lean-cc: --ast-record= and --certificate= check an image's own frozen units (--check-image=FILE alone): not with --unit, --c-unit, --loader-only or --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
     return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags and -fvisibility=) apply to --c-unit only"
+  if levelPending then
+    return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o
@@ -721,8 +771,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).
     let mut used : List String := []
-    for v in cUnits do
-      match ← CUnit.compileCSrc v o used with
+    for (v, ov) in cUnitOptions o cUnits do
+      match ← CUnit.compileCSrc v ov used with
       | .ok (p, ob) =>
         units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
       | .error e => return ← fail e
@@ -779,7 +829,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
       let mut recs : Array (String × Nat) := #[]
       for (r, n) in recordCounts notes do
         -- A frozen unit's note: bound to the AST record whose replay gives
-        -- exactly it (its tag, assembly hash, PIE level and tag inputs).
+        -- exactly it (its tag, assembly hash, PIE level, optimisation level and tag inputs).
         -- Told apart by the format word, so that a malformed frozen note
         -- is refused for what is wrong with it.
         if r == UnitRecord.frozenVersion || r.startsWith (UnitRecord.frozenVersion ++ "\x00") then
@@ -790,9 +840,9 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
             | -- A record of the same tag and hash differs in another field
               -- (its PIE level, say): named, as the likeliest mix-up.
               let near := match sidecars.find? (fun s => s.note.tag == fz.tag && s.note.hash == fz.hash) with
-                | some o => s!"; {o.file} has its tag and hash, with PIE level {o.note.pie}, namespace {o.note.ns}, root {o.note.root} and path {o.note.path}"
+                | some o => s!"; {o.file} has its tag and hash, with PIE level {o.note.pie}, optimisation level {optLevelName o.note.level}, namespace {o.note.ns}, root {o.note.root} and path {o.note.path}"
                 | none => ""
-              return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level){near}"
+              return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level){near}"
           usedSidecars := usedSidecars.set! i true
           frozenOrder := frozenOrder.push s
           units := units.push (CUnit.unitOfObj s.replay.name s.ob); srcs := srcs.push (s.replay.unit, s.note.tag)
