@@ -6,11 +6,10 @@
  * each word read through its byte pointer converted back to a word
  * pointer (software tracker, docs/TRACKER.md).
  *
- * The bounds demo: its only construct outside lean-cc's intake is the
- * conversion of a byte pointer back to a pointer to the word it points
- * to (C17 6.3.2.3p7), a larger pointee than the intake's size check
- * admits from a pointer other than void * (bounds, Slice.checkBackCast),
- * so it needs no other unblocker. It prints with putchar.
+ * A former bounds demo: the conversion of a byte pointer back to a
+ * pointer to the word it points to (C17 6.3.2.3p7), which the intake's
+ * size check refused until #755 PR 2 (Slice.checkBackCast); records.c
+ * replaces it. It prints with putchar.
  */
 #include <stdio.h>
 
