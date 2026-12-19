@@ -746,7 +746,8 @@ or its correctness theorems import depends on it
 `tests/run.sh`'s `theorems` area checks that each program module is the
 unit lean-cc compiles now (`theorem-ast.py --check`; SKIP on a host whose
 system headers are not those the module lists; once they match, any
-other unit fails), and that each statement is a definition of a
+other unit fails; a module or source that changed during the check, from
+the bytes it validated, fails instead of either verdict), and that each statement is a definition of a
 proposition in the row's `file` whose value is, as written, the generic
 statement of its place applied to the row's program and a fact, the
 same for both (`Common.CSpecOf program FACT`, then

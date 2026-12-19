@@ -320,6 +320,21 @@ def command_of(row):
     return shlex.join(["lean-cc", LEVEL, STD, *row["defs"], "-c", "-x", "c", row["src"]])
 
 
+def unchanged(r, path, old, src_sha):
+    """Whether the program module and the source still have the bytes the
+    check validated (OLD, and the digest SRC_SHA): a verdict is about them,
+    so an input that changed during the check FAILs (printed here)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            same = f.read() == old
+        same = same and sha256_file(os.path.join(REPO, r["src"])) == src_sha
+    except (OSError, UnicodeDecodeError):
+        same = False
+    if not same:
+        print(f"FAIL {r['program']}: {r['ast']} or {r['src']} changed during the check (run it again)")
+    return same
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--lean-cc", default=os.path.join(REPO, ".lake", "build", "bin", "lean-cc"))
@@ -384,6 +399,9 @@ def main(argv):
                     here.append(("missing", p))
             if here != listed:
                 diff = [p for (h, p), (g, _) in zip(listed, here) if h != g]
+                if not unchanged(r, path, old, src_now):
+                    status = max(status, 1)
+                    continue
                 print(f"SKIP {r['program']}: this host's system headers are not those {r['ast']} lists"
                       f" ({', '.join(diff)}), so its program cannot be reproduced here")
                 continue
@@ -395,7 +413,9 @@ def main(argv):
             continue
         text = module_text(r, doc, headers, command, src_sha)
         if a.check:
-            if text == old:
+            if text == old and not unchanged(r, path, old, src_now):
+                status = max(status, 1)
+            elif text == old:
                 print(f"PASS {r['program']}: {r['ast']} is the unit lean-cc compiles")
             else:
                 print(f"FAIL {r['program']}: {r['ast']} is not the unit lean-cc compiles now"
