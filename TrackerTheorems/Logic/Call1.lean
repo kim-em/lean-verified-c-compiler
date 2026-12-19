@@ -114,6 +114,31 @@ theorem Call1.rmwOpen {k : RExpr} (h : Call1 X m r t lv pT lf e fty gen ty cat l
 theorem Call1.done {k : RExpr} (h : Call1 X m r t lv pT lf e fty gen ty cat l bf k) : k.done = none := by
   cases h <;> rfl
 
+theorem Call1.not_pend {k : RExpr} (h : Call1 X m r t lv pT lf e fty gen ty cat l bf k) : ∀ st r, k ≠ .pend st r := by
+  cases h <;> simp
+
+theorem Call1.not_loc {k : RExpr} (h : Call1 X m r t lv pT lf e fty gen ty cat l bf k) : ∀ p fp, k ≠ .loc p fp := by
+  cases h <;> simp
+
+theorem Call1.not_val {k : RExpr} (h : Call1 X m r t lv pT lf e fty gen ty cat l bf k) : ∀ v fp, k ≠ .val v fp := by
+  cases h <;> simp
+
+theorem Call1.alike {k : RExpr} (hm : ReadsAlike X m' m) (h : Call1 X m r t lv pT lf e fty gen ty cat l bf k) :
+    Call1 X m' r t lv pT lf e fty gen ty cat l bf k := by
+  cases h with
+  | src => exact .src
+  | op hf ha => exact .op (hf.alike hm) (ha.alike hm)
+
+theorem Call1.not_plugRet_hole {k y k' : RExpr} {fp : Footprint} (h : Call1 X m r t lv pT lf e fty gen ty cat l bf k)
+    (hp : PlugRet k (.hole fp) y k') : False := by
+  cases h with
+  | src => cases (plugRet_src hp).1
+  | op hf ha =>
+    rcases plugRet_pair_eq hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
+    · cases he
+    · exact hf.not_plugRet_hole hp₁
+    · obtain ⟨e₀, he₀⟩ := plugRet_PE hp₁ ha; cases he₀
+
 /-- A call with its operands done is the call node itself, ready. -/
 theorem Call1.call_pos {k x k' : RExpr} {fn args fty' gen' ty' kids}
     (h : Call1 X m r t lv pT lf e fty gen ty cat l bf k) {v : Int} (hv : pureVal X m e = some v)
