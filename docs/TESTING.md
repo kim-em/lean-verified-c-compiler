@@ -597,13 +597,15 @@ through the same steps as a generated program, with these differences:
   the same external symbols as the reference's, with the same kinds
   (function, data object, ...) and bindings, and the same sizes for data
   objects (from `readelf -s`; section placement and function sizes may
-  differ), else `cut-compile-fail`. If readelf cannot read the
-  reference's object (a nonzero status, or an error it reports while
-  exiting 0), the file is `invalid` (with readelf's diagnostic), the
-  reference's failure and never a pass, unless the compiler under test
-  failed rather than refused the file (a crash, one reported with exit 1
-  among them, a timeout or a launch failure), which is
-  `cut-compile-fail` regardless.
+  differ), else `cut-compile-fail`. If nm or readelf cannot read the
+  reference's object (a nonzero status, an error readelf reports while
+  exiting 0, or a symbol name it prints as `<corrupt>`), the file is
+  `invalid`, the reference's failure and never a pass, unless the
+  compiler under test failed rather than refused the file (a crash, one
+  reported with exit 1 among them, a failed host tool, a timeout or a
+  launch failure), which is `cut-compile-fail` regardless. The log and
+  the summary give the reason redacted, up to its first `: `; the tool's
+  diagnostic is in the raw result (`--raw-out`).
   A file that defines `main` but does not link is `invalid`;
 - with an interpreter connected, an inconclusive verdict leaves the
   permitted observations unknown, so a compiled program that runs
@@ -1253,9 +1255,9 @@ compiled once with `lean-cc -c`, zlib's with the flags of the tracker's
 
 | Project | Where lean-cc stops | Waiting for |
 |---|---|---|
-| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, the same test program has other blockers, among them (not a complete list): automatic `va_list` objects with `va_copy` and `va_arg` (of a `double` too), variadic definitions, function-pointer parameters and an indirect call, `float` and `double` operations and initialisers, `_Bool` compound assignments, an uninitialised automatic array of structures and a flexible `double` array member |
-| zlib | standalone compile probes (each library source compiled once, not the CMake build): 3 of the 15 compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | among others (not a complete list): structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions with eight parameters and calls with eight arguments, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition; and, in single files, multidimensional arrays and a type-punned access (`crc32.c`, `[slice.pun]`), backward `goto`s (`inffast.c`, `[slice.goto-back]`), calls whose order is unspecified (`inflate.c`, `[slice.call-order]`) and unsequenced union accesses (`trees.c`, `[slice.union-unseq]`) |
-| inih | a standalone compile probe (`ini.c` compiled once with `lean-cc -c`, not the Meson build): `ini.c` outside the slice, with 24 diagnostics: function-pointer parameters, indirect calls and casts (23) and an uninitialised automatic structure (1) (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | function pointers (fn-ptr F3a and F3b) and aggregates PR A |
+| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, the same test program has other blockers, among them (not a complete list): automatic `va_list` objects (on x86-64 an array of a structure, here uninitialised, as the intake reports it) with `va_copy` and `va_arg` (of a `double` too), variadic definitions, function-pointer parameters and an indirect call, `float` and `double` operations and initialisers, `_Bool` compound assignments and a flexible `double` array member |
+| zlib | standalone compile probes (each library source compiled once, not the CMake build): 3 of the 15 compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | among others (not a complete list): structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions with eight parameters and calls with eight arguments, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition; and, in single files, multidimensional arrays and a type-punned access (`crc32.c`, `[slice.pun]`), backward `goto`s (`inffast.c`, `[slice.goto-back]`), a call in an expression whose other accesses the call's body could order, a case the semantics defines less than C17 does (`inflate.c`, `[slice.call-order]`, decision 72, docs/C-SEMANTICS.md: `strm->adler = state->check = adler32(0L, Z_NULL, 0)`; C17 6.5p2, 6.5.2.2p10, 6.5.16p3) and unsequenced union accesses (`trees.c`, `[slice.union-unseq]`) |
+| inih | a standalone compile probe (`ini.c` compiled once with `lean-cc -c`, not the Meson build): `ini.c` outside the slice, with 24 diagnostics: function-pointer parameters, indirect calls and casts (23) and an uninitialised automatic structure (1) (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | function pointers (fn-ptr F3a and F3b), the identity cast of a function pointer to its own type (`(ini_reader)ini_reader_string`, `ini.c:302`; #808, which F3b leaves refused) and aggregates PR A |
 
 The lean-cc builds run with a `PATH` whose first directory holds only
 copies of `tests/build-systems/lean-cc-wrap.sh`, as `cc`, `gcc`, `c99` and

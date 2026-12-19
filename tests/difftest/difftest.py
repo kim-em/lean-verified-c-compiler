@@ -172,12 +172,15 @@ def text(b):
 
 
 def defines_main(obj):
-    """Does the object file define `main`? (nm, not the linker's
+    """(whether the object file defines `main`, None), or (None, why) if
+    nm fails, why with its status and diagnostic. (nm, not the linker's
     messages: a link can mention main for an unresolved call inside it.)"""
-    st, out, _ = harness.run(["nm", "-P", "--defined-only", obj], timeout=60)
+    st, out, err = harness.run(["nm", "-P", "--defined-only", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
+    # (Its status only: nm also writes "no symbols" for an object that
+    # defines none; a corrupt symbol table is then readelf's to report.)
     if st != 0:
-        raise RuntimeError(f"nm {obj} failed with status {st}")
-    return any(ln.split()[:1] == ["main"] for ln in out.decode(errors="replace").splitlines())
+        return None, f"nm failed (status {st}): " + harness.decode(err, 600)
+    return any(ln.split()[:1] == ["main"] for ln in out.decode(errors="replace").splitlines()), None
 
 
 def global_defs(obj):
@@ -186,15 +189,19 @@ def global_defs(obj):
     OBJECT, ... ; the size is kept for data objects only (a function's
     byte size, and any symbol's section, are the compiler's choice). Or
     (None, why) if readelf fails, why with its status and diagnostic: a
-    nonzero status, or an error it reports while still exiting 0 (GNU
+    nonzero status, an error it reports while still exiting 0 (GNU
     readelf does, for a symbol table that extends past the end of the
-    file), read in the C locale."""
+    file), read in the C locale, or a symbol whose name it could not read
+    (`<corrupt>`, which it prints silently, for a name past the string
+    table)."""
     st, out, err = harness.run(["readelf", "-s", "-W", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
     if st != 0 or re.search(rb"(?m)^readelf: Error: ", err):
         return None, f"readelf failed (status {st}): " + harness.decode(err, 600)
     defs = {}
     for ln in out.decode(errors="replace").splitlines():
         f = ln.split()
+        if len(f) >= 8 and f[0].endswith(":") and f[7] == "<corrupt>":
+            return None, f"readelf could not read a symbol's name: {ln.strip()}"
         # Num: Value Size Type Bind Vis Ndx Name
         if len(f) < 8 or not f[0].endswith(":") or f[4] not in ("GLOBAL", "WEAK") or f[6] == "UND":
             continue
@@ -204,16 +211,28 @@ def global_defs(obj):
     return defs, None
 
 
-def cut_refused(cc, src):
-    """Did the compiler under test refuse SRC on purpose (its compile
-    record CC: exit 1 with a `file:line:col: error:` rejection or one of
-    lean-cc's subset refusals, and no driver failure or internal compiler
-    error), rather than fail? Anything else (a crash, a timeout, a launch
-    failure, a crash reported with exit 1) is a failure."""
-    st, err = cc["status"], cc["stderr"]
-    return (st == harness.REFUSAL_EXIT and not harness.driver_failed(err, src)
-            and "internal compiler error" not in err and "PANIC at " not in err
-            and (harness.is_rejection(st, err) or harness.is_driver_refusal(st, err, src)))
+# A crash or a tool's failure, however it exits (tests/build-systems/lib.sh's
+# crash_marker and bug_line): gcc reports an internal compiler error or a
+# crashed subprocess with status 1, and lean-cc a failed host tool.
+CRASH_LINE = re.compile(
+    r"signal terminated program|Killed signal|Segmentation fault|core dumped|terminated by signal"
+    r"|terminated with signal|ld terminated|internal compiler error|^Killed$|^Aborted$|Bus error"
+    r"|a bug (in|of) lean-cc|this is a bug|uncaught exception|PANIC"
+    r"|\[(cpp\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]"
+    r"|preprocessor probe failed|the host gcc failed to answer|^lean-cc: '[^']+' failed with exit status \d+$",
+    re.M)
+
+
+def cut_refused(st, err, src):
+    """Did the compiler under test refuse SRC on purpose (status ST and
+    its whole standard error ERR: exit 1 with a `file:line:col: error:`
+    rejection or one of lean-cc's subset refusals, and no driver failure
+    or crash or tool failure line, CRASH_LINE), rather than fail? Anything
+    else (a crash, a timeout, a launch failure, a crash reported with exit
+    1) is a failure."""
+    text = err.decode(errors="replace") if isinstance(err, bytes) else err
+    return (st == harness.REFUSAL_EXIT and not harness.driver_failed(text, src) and not CRASH_LINE.search(text)
+            and (harness.is_rejection(st, text) or harness.is_driver_refusal(st, text, src)))
 
 
 def object_problem(obj, want):
@@ -342,6 +361,8 @@ def classify(src, cfg, work, want=None, oracle=None):
     # candidates either break it or compile, and these steps are cheap.
     cut_o = os.path.join(work, "cut.o")
     st, _, err = harness.run(cfg.cut + harness.CODE_MODEL_CC + ["-c", src, "-o", cut_o], timeout=max(120, cfg.timeout))
+    # (Whole, for cut_refused: the record keeps it truncated.)
+    cut_st, cut_err = st, err
     cut_compiled = st == 0 and os.path.exists(cut_o)
     if not cut_compiled:
         res["cut_compile"] = {"status": st, "stderr": harness.decode(err)}
@@ -375,24 +396,32 @@ def classify(src, cfg, work, want=None, oracle=None):
             # crash, a timeout or a launch failure of gcc is a failure.
             return {"class": "reference-rejects", "why": "reference does not compile: " + harness.decode(err, 600)}
         return {"class": "invalid", "why": f"reference compiler failed (status {st}): " + harness.decode(err)}
-    if cfg.runtime == "none" and not defines_main(ref_o):
+    # The reference's symbols (nm for main, readelf for the definitions),
+    # each read once, must be readable: otherwise there is nothing to
+    # decide or compare with, a failure of the reference's (not the
+    # compiler under test's), never a pass. As when the reference does not
+    # compile (above), a refusal of the compiler under test is then not a
+    # result, but its crash, timeout or launch failure still fails.
+    cc = res.get("cut_compile")
+
+    def ref_unreadable(why):
+        if cc and not cut_refused(cut_st, cut_err, src):
+            return {"class": "cut-compile-fail", "why": f"compiler under test: status {cc['status']}", **res}
+        return {"class": "invalid", "why": "cannot read the reference's object's symbols, so the external "
+                "definitions cannot be compared: " + why, **res}
+    has_main = None
+    if cfg.runtime == "none":
+        has_main, main_why = defines_main(ref_o)
+        if has_main is None:
+            return ref_unreadable(main_why)
+    if cfg.runtime == "none" and not has_main:
         # A corpus file that is not a whole program: only compiled. A file
         # with a run oracle (.expected) must be a whole program.
         if oracle:
             return {"class": "invalid", "why": "the file has an expected run output but defines no main", **res}
-        # The reference's symbols, read once, must be readable: otherwise
-        # there is nothing to compare the object with, a failure of the
-        # reference's (not the compiler under test's), never a pass. As
-        # when the reference does not compile (above), a refusal of the
-        # compiler under test is then not a result, but its crash, timeout
-        # or launch failure still fails regardless.
         want_defs, ref_why = global_defs(ref_o)
-        cc = res.get("cut_compile")
         if want_defs is None:
-            if cc and not cut_refused(cc, src):
-                return {"class": "cut-compile-fail", "why": f"compiler under test: status {cc['status']}", **res}
-            return {"class": "invalid", "why": "cannot read the reference's object's symbols, so the external "
-                    "definitions cannot be compared: " + ref_why, **res}
+            return ref_unreadable(ref_why)
         if cc:
             return {"class": "cut-compile-fail", **res}
         bad = object_problem(cut_o, want_defs)

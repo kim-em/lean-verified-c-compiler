@@ -396,9 +396,19 @@ def run(d):
 
     refuse = script(d, "cut-refuses", f"echo 'x.c:1:1: error: no [slice.x]' >&2; exit {harness.REFUSAL_EXIT}\n")
     crash = script(d, "cut-crashes", "exit 134\n")
-    # A crash reported with exit 1 (as gcc reports an internal compiler
-    # error), and a compiler that cannot be started.
-    ice1 = script(d, "cut-ice-exit1", "echo 'x.c:1:1: internal compiler error: Segmentation fault' >&2; exit 1\n")
+    # Crashes and tool failures reported with exit 1, each after a located
+    # error (so that only the crash tells them from a refusal): gcc's
+    # internal compiler error, lean-cc's report of a crashed assembler, an
+    # uncaught exception, and an internal compiler error after 5000 bytes
+    # of diagnostics (past what the record keeps); and a compiler that
+    # cannot be started.
+    err1 = "echo 'x.c:1:1: error: no [slice.x]' >&2; "
+    ice1 = script(d, "cut-ice-exit1", err1 + "echo 'x.c:1:1: internal compiler error: Segmentation fault' >&2; exit 1\n")
+    as1 = script(d, "cut-as-exit1", err1 + "echo \"lean-cc: 'as' failed with exit status 139\" >&2; exit 1\n")
+    unc1 = script(d, "cut-uncaught-exit1", err1 + "echo 'uncaught exception: index out of bounds' >&2; exit 1\n")
+    late1 = script(d, "cut-late-ice", "i=0; while [ $i -lt 100 ]; do echo 'x.c:1:1: error: no, padding the "
+                   "diagnostics past four thousand bytes [slice.x]' >&2; i=$((i + 1)); done; "
+                   "echo 'x.c:1:1: internal compiler error: Segmentation fault' >&2; exit 1\n")
 
     def cfg_of(cut):
         return difftest.Config([cut], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
@@ -409,6 +419,8 @@ def run(d):
         c_refuse = difftest.classify(p, cfg_refuse, os.path.join(d, "w-lib-noref-refuse"))
         c_crash = difftest.classify(p, cfg_crash, os.path.join(d, "w-lib-noref-crash"))
         c_ice1 = difftest.classify(p, cfg_of(ice1), os.path.join(d, "w-lib-noref-ice1"))
+        c_exit1 = {n: difftest.classify(p, cfg_of(x), os.path.join(d, "w-lib-noref-" + n))["class"]
+                   for n, x in (("as", as1), ("uncaught", unc1), ("late", late1))}
         c_nolaunch = difftest.classify(p, cfg_of(os.path.join(d, "no-such-cc")), os.path.join(d, "w-lib-noref-nl"))
         difftest.global_defs = flaky
         c_once = difftest.classify(p, cfgc, os.path.join(d, "w-lib-once"))
@@ -453,6 +465,40 @@ def run(d):
       and bad_defs is None and "extends past end of file" in bad_why
       and difftest.object_problem(cut_sym, {}) is not None
       and difftest.global_defs(empty_o) == ({}, None) and difftest.object_problem(empty_o, {}) is None)
+    # A symbol whose name is past the string table: readelf prints
+    # `<corrupt>`, silently, and exits 0; a failure, not a name.
+    with open(good_o, "rb") as f:
+        elf = bytearray(f.read())
+    for i in range(shnum):
+        o = shoff + i * shentsize
+        if int.from_bytes(elf[o + 4:o + 8], "little") == 2:
+            off_, size_ = int.from_bytes(elf[o + 0x18:o + 0x20], "little"), int.from_bytes(elf[o + 0x20:o + 0x28], "little")
+            for j in range(off_, off_ + size_, 24):
+                if elf[j + 4] >> 4 == 1:  # STB_GLOBAL
+                    elf[j:j + 4] = (0x7fffffff).to_bytes(4, "little")
+    corrupt_o = os.path.join(d, "corrupt-name.o")
+    with open(corrupt_o, "wb") as f:
+        f.write(elf)
+    cn_defs, cn_why = difftest.global_defs(corrupt_o)
+    t("global_defs: a symbol name readelf prints as <corrupt> is a failure",
+      cn_defs is None and "could not read a symbol's name" in cn_why and "<corrupt>" in cn_why)
+    # The whole probe sequence on a real unreadable reference object: a
+    # stand-in reference compiler writes an ELF header and nothing more.
+    # nm cannot read it; the file is invalid, the reference's failure,
+    # unless the compiler under test crashed.
+    ref_stub = script(d, "ref-truncated", "o=; while [ $# -gt 0 ]; do [ \"$1\" = -o ] && o=$2; shift; done; "
+                      "head -c 20 " + shlex.quote(junk) + " > \"$o\"\n")
+    real_ref = harness.REFERENCE
+    harness.REFERENCE = [ref_stub]
+    try:
+        r_ok = difftest.classify(p, cfgc, os.path.join(d, "w-lib-trunc"))
+        r_crash = difftest.classify(p, cfg_crash, os.path.join(d, "w-lib-trunc-crash"))
+    finally:
+        harness.REFERENCE = real_ref
+    t("corpus: a real reference object nm cannot read is invalid, or cut-compile-fail when the compiler under test "
+      "crashed (status kept)",
+      r_ok["class"] == "invalid" and "nm failed (status 1)" in r_ok.get("why", "")
+      and r_crash["class"] == "cut-compile-fail" and "status 134" in r_crash.get("why", ""))
     t("object_problem: an output readelf cannot read is reported with readelf's status and diagnostic",
       jw is not None and jw.startswith("cannot read the output's symbols: readelf failed (status ")
       and "readelf:" in jw and "nm" not in jw)
@@ -462,6 +508,7 @@ def run(d):
     t("corpus: with an unreadable reference object, a crash reported with exit 1, and a compiler that cannot be "
       "started, fail the compiler under test",
       c_ice1["class"] == "cut-compile-fail" and "status 1" in c_ice1.get("why", "")
+      and c_exit1 == {"as": "cut-compile-fail", "uncaught": "cut-compile-fail", "late": "cut-compile-fail"}
       and c_nolaunch["class"] == "cut-compile-fail")
     t("corpus: the reference object's symbols are read once",
       c_once["class"] == "compile-only" and len(ref_reads) == 1)

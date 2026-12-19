@@ -31,14 +31,16 @@ REPO = "kim-em/lean-verified-c-compiler"
 def gh_state(repo, n):
     """The PR's state (OPEN, MERGED, CLOSED), or None if gh cannot read it."""
     try:
+        # (Bytes: an answer that is not UTF-8 is a state not read, decoded
+        # below, not an exception that stops the other checks.)
         r = subprocess.run(["gh", "pr", "view", str(n), "-R", repo, "--json", "state"],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode != 0:
         return None
     try:
-        st = json.loads(r.stdout).get("state")
+        st = json.loads(r.stdout.decode("utf-8")).get("state")
     except (ValueError, AttributeError):
         return None
     # Any other answer is no state read.

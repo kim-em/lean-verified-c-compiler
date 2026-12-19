@@ -166,6 +166,12 @@ EOF
 gen_manifest "$t/MANIFEST"
 export BENCH_MANIFEST="$t/MANIFEST" BENCH_CACHE="$rel/cache"
 
+# A stand-in curl for the tests that must not download: it logs each call
+# to $NONET_LOG and fails (as for a host it cannot resolve), unless
+# NONET_SERVE names a file, which it writes to its -o file.
+mkdir -p "$t/nonet"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$NONET_LOG"\n[ -n "${NONET_SERVE:-}" ] || exit 6\nprev=; for a in "$@"; do [ "$prev" = -o ] && cp -- "$NONET_SERVE" "$a"; prev=$a; done; exit 0\n' > "$t/nonet/curl"
+chmod +x "$t/nonet/curl"
 bench/fetch.sh --help | has "verify-only" && pass "fetch.sh --help" || fail "fetch.sh --help"
 bench/fetch.sh > "$t/fetch.log" 2>&1 && pass "fetch.sh unpacks a cached record offline" \
   || { fail "fetch.sh (offline)"; cat "$t/fetch.log"; }
@@ -211,10 +217,14 @@ bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only af
 # fetch of every tool record.
 # (Both with --verify-only and for a fetch, whose refusal comes before
 # anything is read, made or downloaded: the cache is left as it was.)
+# (A stand-in curl records any download attempted.)
 ls -A "$t/cache" > "$t/cache.before"
 for vo in --verify-only ""; do
-  if bench/fetch.sh $vo --kind=tool > "$t/v.log" 2>&1; then fail "fetch.sh $vo --kind=tool with no records must be refused"
-  elif grep -q "needs the tool records named" "$t/v.log" && ls -A "$t/cache" | cmp -s - "$t/cache.before"; then
+  rm -f "$t/nonet.log"
+  if PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" bench/fetch.sh $vo --kind=tool > "$t/v.log" 2>&1; then
+    fail "fetch.sh $vo --kind=tool with no records must be refused"
+  elif grep -q "needs the tool records named" "$t/v.log" && ls -A "$t/cache" | cmp -s - "$t/cache.before" \
+       && [ ! -e "$t/nonet.log" ]; then
     pass "fetch.sh ${vo:+$vo }--kind=tool with no records named is refused"
   else fail "fetch.sh $vo --kind=tool alone: wrong diagnostic or the cache changed: $(tail -1 "$t/v.log")"; fi
 done
@@ -250,7 +260,24 @@ for tdir in "$t/cache/scratch" "$t/cachelink/scratch"; do
     pass "fetch.sh --verify-only refuses a TMPDIR inside the cache (${tdir#"$t/"}), writing nothing"
   else fail "fetch.sh --verify-only, TMPDIR=$tdir: $(tail -1 "$t/v.log")"; fi
 done
+# A record with no archive needs no scratch: it verifies whatever TMPDIR is.
+TMPDIR="$t/cache/scratch" bench/fetch.sh --verify-only coremark > "$t/v.log" 2>&1 \
+  && pass "fetch.sh --verify-only of a record without archives ignores a TMPDIR inside the cache" \
+  || fail "fetch.sh --verify-only coremark, TMPDIR inside the cache: $(tail -1 "$t/v.log")"
 rm -rf "$t/cache/scratch"; rm -f "$t/cachelink"
+# An `unpacked` that is not a directory is said to be one.
+mv "$t/cache/demo/unpacked" "$t/demo-unpacked.away"; printf 'x\n' > "$t/cache/demo/unpacked"
+if bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only must refuse a file at unpacked"
+elif grep -q "demo/unpacked is not a directory" "$t/v.log"; then pass "fetch.sh --verify-only says a file at unpacked is not a directory"
+else fail "fetch.sh --verify-only, a file at unpacked: $(tail -1 "$t/v.log")"; fi
+rm -f "$t/cache/demo/unpacked"; mv "$t/demo-unpacked.away" "$t/cache/demo/unpacked"
+# A lock file another user made, not writable to this one: the fetch only
+# reads it (skipped as root, who can write it anyway).
+: >> "$t/cache/.lock.demo"; chmod a-w "$t/cache/.lock.demo"
+if [ -w "$t/cache/.lock.demo" ]; then pass "fetch.sh with a read-only lock file (skipped: it is writable to this user)"
+elif bench/fetch.sh demo > "$t/v.log" 2>&1; then pass "fetch.sh takes a record's lock through a lock file it cannot write"
+else fail "fetch.sh with a read-only lock file: $(tail -1 "$t/v.log")"; fi
+chmod u+w "$t/cache/.lock.demo"
 if BENCH_CACHE="$t/nocache" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/nocache" ]; then
   fail "fetch.sh --verify-only must refuse a missing cache without making it"
 elif grep -q "no cache at" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing cache, and does not make it"
@@ -263,22 +290,34 @@ else fail "fetch.sh --verify-only, missing record: wrong diagnostic: $(tail -1 "
 mv "$t/demo.away" "$t/cache/demo"
 # A fetch that may write waits for the record's lock: once it is seen
 # waiting (its flock in /proc/locks, blocked behind the holder's), it has
-# not touched the record's files; once the lock is released, the same
-# fetch goes on, succeeds and repairs them. --verify-only takes no lock:
-# while the same exclusive lock is held, it completes.
+# not touched the record's files, nor downloaded anything (the record's
+# archive is corrupted, so it must download it again, through a stand-in
+# curl that serves the good one); once the lock is released, the same
+# fetch goes on, downloads it, succeeds and repairs the tree. --verify-only
+# takes no lock: while the same exclusive lock is held, it completes.
 printf 'x\n' >> "$u/a.c"
-python3 -I -c '
+cp "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz"; printf 'x' >> "$t/cache/demo/demo.tar.gz"
+rm -f "$t/nonet.log"
+PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" NONET_SERVE="$t/good.tar.gz" python3 -I -c '
 import fcntl, os, signal, subprocess, sys, time
-lock, a_c, log = sys.argv[1:4]
+lock, a_c, log, curl_log, arch, good = sys.argv[1:7]
 fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
 ino = os.fstat(fd).st_ino
-v = subprocess.run(["bench/fetch.sh", "--verify-only", "demo"], capture_output=True, text=True, timeout=120)
-if v.returncode == 0 or "differs from its verified archives" not in v.stderr:
-    sys.exit(f"--verify-only did not complete its check while the lock was held: {v.stderr[-200:]}")
-p = subprocess.Popen(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT,
-                     start_new_session=True)
+procs = []
+
+def start(argv, **kw):
+    p = subprocess.Popen(argv, start_new_session=True, **kw)
+    procs.append(p)
+    return p
+
 try:
+    v = start(["bench/fetch.sh", "--verify-only", "demo"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    _, verr = v.communicate(timeout=120)
+    if v.returncode == 0 or "checksum mismatch" not in verr and "missing or corrupt" not in verr:
+        sys.exit(f"--verify-only did not complete its check while the lock was held: {verr[-200:]}")
+    p = start(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT)
+
     def waiting():
         # A blocked request is listed with "->" before its type.
         with open("/proc/locks") as f:
@@ -293,18 +332,35 @@ try:
     with open(a_c) as f:
         if f.read().splitlines()[-1:] != ["x"]:
             sys.exit("the fetch changed the record while the lock was held")
+    if os.path.exists(curl_log):
+        sys.exit("the fetch downloaded while the lock was held")
     os.close(fd)
     if p.wait(timeout=120) != 0:
         sys.exit(f"the fetch failed (exit {p.returncode}) after the lock was released")
     with open(a_c) as f:
         if f.read().splitlines()[-1:] == ["x"]:
-            sys.exit("the fetch did not repair the record after the lock was released")
+            sys.exit("the fetch did not repair the tree after the lock was released")
+    with open(arch, "rb") as f, open(good, "rb") as g:
+        if f.read() != g.read() or not os.path.exists(curl_log):
+            sys.exit("the fetch did not download the archive again after the lock was released")
 finally:
-    if p.poll() is None:
-        os.killpg(p.pid, signal.SIGKILL); p.wait()
-' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" 2> "$t/lock.err" \
-  && pass "fetch.sh waits for a record's lock, then the same fetch repairs the record; --verify-only takes no lock" \
+    for q in procs:
+        if q.poll() is None:
+            os.killpg(q.pid, signal.SIGKILL); q.wait()
+' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" "$t/nonet.log" "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz" 2> "$t/lock.err" \
+  && pass "fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record; --verify-only takes no lock" \
   || fail "fetch.sh and the record's lock: $(tail -1 "$t/lock.err")"
+cp "$t/good.tar.gz" "$t/cache/demo/demo.tar.gz"; bench/fetch.sh demo > /dev/null 2>&1
+# nightly caches the cache's entries, all but build, results, .tmp.* and
+# .lock.*, not the directory (whose exclusions tar would not apply).
+python3 -I -c '
+import re, sys
+wf = open(sys.argv[1]).read()
+m = re.search(r"(?m)- name: Restore benchmark downloads\n(?:        [^\n]*\n)*?        with:\n          path: \|\n((?:            [^\n]*\n)+)", wf)
+want = [".cache/bench/*", "!.cache/bench/build", "!.cache/bench/results", "!.cache/bench/.tmp.*", "!.cache/bench/.lock.*"]
+sys.exit(0 if m and [l.strip() for l in m.group(1).splitlines()] == want else 1)
+' .github/workflows/nightly.yml && pass "nightly.yml caches the benchmark cache's entries, the build, results, scratch and locks excluded" \
+  || fail "nightly.yml: the benchmark cache paths"
 
 # --- run.sh as documented. Before building, it verifies exactly the
 #     records the selected workloads and the compile-time experiment use.
@@ -1340,8 +1396,14 @@ PY
   stub big "cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 9007199254740993}]}' > \"\$r\""
   for reps in 1 2; do
     rc=0; cbrun big --seeds 1 --reps $reps --out "$cb/big.tsv" 2> "$cb/big.err" || rc=$?
+    # (Every column of TOTAL is checked against the rows' exact sums.)
     if [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/big.tsv" | cut -f4 | sort -u)" = 9007199254740993 ] \
-       && [ "$(tail -n 1 "$cb/big.tsv" | cut -f1,4)" = "$(printf 'TOTAL(4 ok)\t36028797018963972')" ]; then
+       && [ "$(tail -n 1 "$cb/big.tsv" | cut -f1,4)" = "$(printf 'TOTAL(4 ok)\t36028797018963972')" ] \
+       && python3 -I -c '
+import sys
+rows = [l.split("\t") for l in open(sys.argv[1]).read().splitlines()[1:]]
+ok, tot = [r for r in rows[:-1] if r[1] == "ok"], rows[-1]
+sys.exit(0 if all(int(tot[i]) == sum(int(r[i]) for r in ok) > 0 for i in (2, 3, 4)) else 1)' "$cb/big.tsv"; then
       pass "codegen-baseline: the median of $reps reading(s) and the totals are exact above 2^53"
     else fail "codegen-baseline with readings above 2^53, $reps repetition(s) (rc=$rc): $(cut -f1,2,4 "$cb/big.tsv" | tr '\n' ' ')"; fi
   done

@@ -225,6 +225,20 @@ list_safe_zip() {
   done < <(unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
 }
 
+# canon PATH: PATH resolved (realpath -m, symlinks followed), exactly,
+# whatever newlines its names end in.
+canon() { local p; p=$(realpath -m -- "$1" && echo .) || return 1; p=${p%.}; printf '%s' "${p%$'\n'}"; }
+
+# verify_scratch_ok: --verify-only's scratch ($TMPDIR) is outside the
+# cache, each resolved, so that nothing is written in the cache; checked
+# when an archive needs extracting (a record without one writes nothing).
+verify_scratch_ok() {
+  local c s
+  c=$(canon "$cache") && s=$(canon "${TMPDIR:-/tmp}") || die "cannot resolve the cache $cache or TMPDIR ${TMPDIR:-/tmp}"
+  [[ "$c" != / && "$s" != "$c" && "$s" != "$c"/* ]] \
+    || die "TMPDIR (${TMPDIR:-/tmp}) is inside the cache $cache, which --verify-only does not write (set TMPDIR elsewhere)"
+}
+
 process_record() { # name, then fields on stdin as "key<TAB>value"
   local name=$1 key val
   local -a fetches=() unpacks=() selects=()
@@ -268,7 +282,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     # (it may be read-only); otherwise it is in the cache, so that the tree
     # is moved into place within one file system.
     local tmp
-    if ((verify_only)); then tmp=$(mktemp -d "${TMPDIR:-/tmp}/vcc-fetch.XXXXXX")
+    if ((verify_only)); then verify_scratch_ok; tmp=$(mktemp -d "${TMPDIR:-/tmp}/vcc-fetch.XXXXXX")
     else tmp=$(mktemp -d "$cache/.tmp.XXXXXX"); fi
     mkdir "$tmp/unpacked"
     for f in "${unpacks[@]}"; do
@@ -292,6 +306,8 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
         die "$name: unpacked tree differs from its verified archives (run without --verify-only to re-extract)"
       fi
       rm -rf -- "$tmp"
+      [[ -e "$dir/unpacked" || -L "$dir/unpacked" ]] \
+        && die "$name: $dir/unpacked is not a directory (run without --verify-only to extract the tree)"
       die "$name: unpacked tree missing (run without --verify-only to extract it)"
     else
       # (Under the record's lock, below: no other fetch replaces it
@@ -335,12 +351,6 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
 # --verify-only writes nothing in the cache, so it must already exist.
 if ((verify_only)); then
   [[ -d "$cache" ]] || die "no cache at $cache (run without --verify-only to fetch into it)"
-  # Its scratch must be outside the cache, as each resolves (symlinks
-  # followed), so that nothing is written in it.
-  cache_real=$(realpath -e -- "$cache") && scratch_real=$(realpath -m -- "${TMPDIR:-/tmp}") \
-    || die "cannot resolve the cache $cache or TMPDIR ${TMPDIR:-/tmp}"
-  [[ "$scratch_real/" != "$cache_real/"* ]] \
-    || die "TMPDIR (${TMPDIR:-/tmp}) is inside the cache $cache, which --verify-only does not write (set TMPDIR elsewhere)"
 else
   mkdir -p -- "$cache"
 fi
@@ -377,8 +387,9 @@ else
 fi
 
 # A fetch that may write a record holds that record's lock, the file
-# $BENCH_CACHE/.lock.<record>, for all of it: two fetches sharing a cache
-# do not download, replace or check one record at once. --verify-only
+# $BENCH_CACHE/.lock.<record>, for all of it: two fetches that may write,
+# sharing a cache, do not download, replace or check one record at once
+# (a --verify-only run may check it meanwhile). --verify-only
 # writes nothing in the cache (no lock, no directory, its scratch outside
 # it), so its cache may be read-only.
 for r in "${records[@]}"; do
@@ -389,7 +400,11 @@ for r in "${records[@]}"; do
     # system's flock takes an exclusive lock through any descriptor, but
     # on NFS, whose flock is a byte-range lock, it would need a writable
     # one. The cache is on a local file system.)
-    mkdir -p -- "$cache" && : >> "$cache/.lock.$r" || die "cannot make the lock file $cache/.lock.$r"
+    # Made only if absent (another user's lock may not be writable to this
+    # one, who only reads it; two fetches may make it at once).
+    mkdir -p -- "$cache" || die "cannot make the cache $cache"
+    [[ -e "$cache/.lock.$r" ]] || : >> "$cache/.lock.$r" 2> /dev/null || [[ -e "$cache/.lock.$r" ]] \
+      || die "cannot make the lock file $cache/.lock.$r"
     awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" \
       | { flock 3 && process_record "$r"; } 3< "$cache/.lock.$r"
   fi

@@ -6261,12 +6261,26 @@ def sp_gh_(rc, out):
         stale_prs.subprocess.run = real_
 
 
-sp_gh_res_ = [sp_gh_(0, '{"state": "MERGED"}'), sp_gh_(0, '{"state": "OPEN"}'), sp_gh_(1, '{"state": "OPEN"}'),
-              sp_gh_(0, "not json"), sp_gh_(0, '{"state": "DRAFT"}'), sp_gh_(0, '["OPEN"]')]
+sp_gh_res_ = [sp_gh_(0, b'{"state": "MERGED"}'), sp_gh_(0, b'{"state": "OPEN"}'), sp_gh_(1, b'{"state": "OPEN"}'),
+              sp_gh_(0, b"not json"), sp_gh_(0, b'{"state": "DRAFT"}'), sp_gh_(0, b'["OPEN"]'),
+              sp_gh_(0, b'{"state": "OPEN"}\xff')]
 check("stale_prs.gh_state: `gh pr view N -R REPO --json state`; a failed gh, a malformed answer or an unknown state "
       "is None",
       sp_runs_ and all(r_ == ["gh", "pr", "view", "42", "-R", "own/repo", "--json", "state"] for r_ in sp_runs_)
-      and sp_gh_res_ == ["MERGED", "OPEN", None, None, None, None])
+      and sp_gh_res_ == ["MERGED", "OPEN", None, None, None, None, None])
+# The CLI's own route to gh, with --repo: subprocess.run stubbed below
+# gh_state, so the repository the CLI is given is the one gh is asked.
+sp_runs_.clear()
+sp_real_run_ = stale_prs.subprocess.run
+stale_prs.subprocess.run = sp_fake_run_(0, b'{"state": "OPEN"}')
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        sp_cli_rc_ = stale_prs.main(["--repo", "other/fork"])
+finally:
+    stale_prs.subprocess.run = sp_real_run_
+check("stale_prs: the CLI asks gh about --repo's PRs",
+      sp_cli_rc_ == 0 and sp_runs_ and all(r_[:3] == ["gh", "pr", "view"] and r_[4:6] == ["-R", "other/fork"]
+                                         for r_ in sp_runs_))
 
 
 def sp_main_(toml, states):
