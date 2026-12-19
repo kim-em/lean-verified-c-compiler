@@ -3619,7 +3619,7 @@ def timingOutcomes : IO Bool := do
   let .ok c := VerifiedCC.Compile.compileWithPasses [adds] VerifiedCC.Backend.x64 { o with optLevel := .O1, unitTag := "r" } p | return false
   -- Against the same level's compile with the pass refusing (`b`).
   unless c.passes == [{ name := "adds", changed := 1 }] && c.asm.print != b.asm.print do return false
-  let .error (.internal "pipeline" "the linearised unit is not ShapeExtra") :=
+  let .error (.internal "pipeline" "the linearised unit fails the x86_64-linux back end's premise (Backend.ready)") :=
     VerifiedCC.Compile.compileWithPasses [noShape] VerifiedCC.Backend.x64 { o with optLevel := .O1 } p | return false
   let .error (.internal "pipeline" "the linearised unit fails the bridge's checks (progExtra)") :=
     VerifiedCC.Compile.compileWithPasses [badAlign] VerifiedCC.Backend.x64 { o with optLevel := .O1 } p | return false

@@ -84,7 +84,7 @@ def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO (X64.Obj × String × St
     let (g', c) ← stage acc s!"pass:{P.name}" P.apply g
     g := g'
     counts := counts.push c
-  stageE acc "checkLinearised" checkLinearised g
+  stageE acc "checkLinearised" (checkLinearised Backend.x64) g
   let m ← stage acc "select" (X64.selectFor o) g
   -- Allocation and destruction function by function, as the back end
   -- runs them (`X64.prepare`).

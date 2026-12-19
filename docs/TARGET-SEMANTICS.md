@@ -958,7 +958,7 @@ matched to the volatile events its accesses perform, in order
 (`AccsMatch`, *Volatile accesses* below); every other machine event to
 one C event (`AbiMatch`):
 
-- `callOut pc d top` is `extCall f vs` when `pc` is the address the link
+- `callOut pc d top` is `extCall f vs sp` when `pc` is the address the link
   gives `f`, the arguments `vs` are where the System V psABI puts them
   as lean-verified-asm's shared classifier (`X86Asm.Call.classify`)
   places them (`ArgsAt`, psABI §3.2.3: by eightbytes, each INTEGER
@@ -969,7 +969,10 @@ one C event (`AbiMatch`):
   in slots above the return address, inside `[rsp + 8, top)`),
   `%al` bounds the vector registers used, at most 8 (`AlOk`, psABI
   §3.5.7, on every call out: decision 50, Q2), the direction flag is
-  clear, and `rsp + 8` is a multiple of 16. So `double f(int a, double
+  clear, `rsp + 8` is a multiple of 16, and the layout witness `sp` is
+  the end of the call's argument window, `min (rsp + 8 + argWindow) top`
+  (`Abi.outWitness`, the bound `envBound` gives while the call is the
+  innermost pending one; docs/TRUST.md, *The layout witness*). So `double f(int a, double
   b, long c)` reads `a` from `%edi`, `b` from `%xmm0` and `c` from
   `%rsi`;
 - `extRet d ops` and `retOut d` are `extRet v ops` and `retOut v mem`
@@ -978,7 +981,8 @@ one C event (`AbiMatch`):
   value's width (the other bits are not part of it, as the psABI leaves
   them unspecified, §3.2.3), and for `retOut` the snapshot `mem` the
   data memory at the return (`X64.byte d.dmem`; #36's snapshot part);
-- `callIn pc d top ops` is `callIn pc vs ops` with the arguments where
+- `callIn pc d top ops` is `callIn pc vs ops w`, with the layout witness
+  `w` the call's stack top `rsp + 8` (`Abi.inWitness`), and the arguments where
   the psABI puts them, as for `callOut`: in the INTEGER and SSE argument
   registers, and an argument that does not fit in its class's registers
   in a stack slot above the return address, which must lie in the free
@@ -986,7 +990,8 @@ one C event (`AbiMatch`):
   environment could not pass is `AbiVal.unread`; registers are always
   readable), or `callInUncovered pc ops`;
 - `envStep`, `exit` and `abort` carry the same operations and status;
-  `mainExit s` is `extCall "exit" [s]`.
+  `mainExit s` is `extCall "exit" [s] sp` for any witness `sp` (the
+  closed machine's return from `main` carries no stack pointer).
 
 The event records each value's class (`AbiVal.sse` for SSE), and the
 class decides where the relation reads it: an `int` in the next INTEGER
@@ -1269,7 +1274,7 @@ to the address of `exit` when our units call `exit`, `"exit" ∈
 extNames`, so that by `Open.Boundary.extInj` no other function our units
 call is at that address; or the exit processing after `main`). The
 return of `main` is the machine event `mainExit s`, `s` the low 32 bits
-of `%rax`, which `AbiMatch` matches to `extCall "exit" [s]` (as in
+of `%rax`, which `AbiMatch` matches to `extCall "exit" [s] sp`, at any witness `sp` (as in
 `C.closedLTS`, where the C runtime passes `main`'s result to `exit`),
 leaving an `exit` frame (`exitCtl`, whose destination is `.noReturn`)
 pending; the environment then ends the process (`exit`/`abort`, to

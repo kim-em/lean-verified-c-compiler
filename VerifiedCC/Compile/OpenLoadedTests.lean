@@ -279,8 +279,9 @@ theorem chop_memLabel {X : Abi.Ctx} (hX : X.volRanges = []) (I : Open.Image) (s 
   | nil => exact .nil
   | cons a as => exact Chop.cons (b := []) (.mem (accs_none hX _ _)) .nil
 
-theorem id_callIn_match : Abi.AbiMatch idX (.callIn 0x401000 [.mk 32 5] []) (.callIn 0x401000 d1 0x11010 []) := by
-  refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
+theorem id_callIn_match :
+    Abi.AbiMatch idX (.callIn 0x401000 [.mk 32 5] [] (Abi.inWitness d1)) (.callIn 0x401000 d1 0x11010 []) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha => cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
@@ -302,7 +303,7 @@ theorem id_retOut_snapshot : ¬ Abi.AbiMatch idX (.retOut (some (.mk 32 7)) fun 
 `retOut 7` with the return's memory. -/
 theorem id_call_return_chop :
     ∃ t tt, Star (Open.lts OI) (Open.init idState) tt t ∧ (Open.lts OI).final t ∧
-      Chop (Abi.EvMatch idX) tt [.callIn 0x401000 [.mk 32 5] [], .retOut (some (.mk 32 7)) (byte d2.dmem)] := by
+      Chop (Abi.EvMatch idX) tt [.callIn 0x401000 [.mk 32 5] [] (Abi.inWitness d1), .retOut (some (.mk 32 7)) (byte d2.dmem)] := by
   obtain ⟨t, accs, hs, hf⟩ := id_call_return
   refine ⟨t, _, hs, hf, ?_⟩
   have hX : idX.volRanges = [] := by decide +kernel
