@@ -20,8 +20,20 @@ Hand-built instruction witnesses for `VerifiedCC/Proof/Emit/RegWrites.lean`:
 * `mov_load_keeps`, `probe_keeps`, `xchg_keeps_rsp`: `mov rax, [rsp]`
   keeps `%rsp`, the probe `cmp qword [rsp], 0` keeps every register, and
   `xchg [rsp], rbx` keeps `%rsp` (it writes `%rbx` and memory);
-* `probe_access_W8`, `probe_access_W64`: the probe's only access is the
-  load at `%rsp`, at a byte and a quadword width.
+* `call_push_r10`: `call r10` stores the end of the instruction at the
+  old `%rsp` less 8 and jumps to `%r10`'s old value;
+* `probe_access_W8`, `probe_access_W64`: the probe's one data access is
+  the load at `%rsp`, at a byte and a quadword width.
+
+The `Good` witnesses constrain every successor, so they hold vacuously of
+a tree with none. `RegWritesTests.Run` runs the same instructions from a
+concrete state with mapped stack (`Effects.run`, which grants every
+access check) and checks that each reaches a successor with the stated
+registers, memory and program counter, and adds the register-write paths
+the full-width witnesses miss: a zero-extending `%esp` write, a high-byte
+write, an AVX move out to a general-purpose register and the 32-bit
+zero-count `rep` case. `exe_keeps` applies `step_keeps` to a small
+executable whose program counter holds a label and a taken jump.
 -/
 
 namespace VerifiedCC.Proof.Emit.RegWritesTests
@@ -54,7 +66,8 @@ theorem add_8 (s : MachineData) (hs : s.regs.get64 .rsp = 0x10000) (p : Std.Rco 
 
 theorem call_rel_8 (s : MachineData) (hs : s.regs.get64 .rsp = 0x10000) (p : Std.Rco Int64)
     (l : Kraken.Label) :
-    Good (RspIs 0xFFF8) ((Instr.regular .W64 .W64 (.call (.rel (.label l)) false) false).interp
+    Good (RspIs 0xFFF8) ((Instr.regular .W64 .W64
+      (.call (.rel (.sub (.label l) .after_current_instruction)) false) false).interp
       s p fin finJ) :=
   call_rsp_moves _ (fun _ h => by cases h) s p fin finJ fun _ d hd => by
     show d.regs.get64 .rsp = 0xFFF8
@@ -124,6 +137,17 @@ theorem xchg_keeps_rsp (s : MachineData) (p : Std.Rco Int64) :
       ((Instr.regular .W64 .W64 (.xchg (.mem rspTop) (.low .rbx .W64)) false).interp s p fin finJ) :=
   Instr.keeps (v := s.regs.get64 .rsp) _ (by decide) s rfl p fin finJ (fun _ hd => hd) (fun _ _ hd => hd)
 
+/-- `call r10`'s push: the return address `p.upper` at `%rsp - 8`, then
+the jump to `%r10` as it was before the call. -/
+theorem call_push_r10 (s : MachineData) (p : Std.Rco Int64) :
+    (Instr.regular .W64 .W64 (.call (.reg (.low .r10 .W64)) false) false).interp s p fin finJ =
+      Kraken.Effects.require_exec_access p (fun _ =>
+        ({ s with regs := s.regs.set64 .rsp (s.regs.get64 .rsp - 8) } : MachineData).store
+          (s.regs.get64 .rsp - 8) (w := .W64) p.upper.toBitVec
+          (finJ (.ofBitVec (s.regs.get64 .r10)))) := by
+  obtain ⟨a, -, ha, he⟩ := call_push (.reg (.low .r10 .W64)) (fun _ h => by cases h) s p fin finJ
+  rw [he, ha _ rfl, get_low64]
+
 theorem probe_access_W8 (s : MachineData) (p : Std.Rco Int64) :
     ∃ f : Width.W8.type → MachineData → Effects,
       (Instr.regular .W64 .W8 (.cmp (.mem rspTop) (.imm (.int64 0))) false).interp s p fin finJ =
@@ -139,3 +163,105 @@ theorem probe_access_W64 (s : MachineData) (p : Std.Rco Int64) :
   probe_access _ s p fin finJ
 
 end VerifiedCC.Proof.Emit.RegWritesTests
+
+/-! ## Runs from a concrete state -/
+
+namespace VerifiedCC.Proof.Emit.RegWritesTests.Run
+open VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Proof.Emit VerifiedCC.Proof.Emit.RegWrites
+
+private instance labels : Kraken.Labels := ⟨fun l => if l == "f" then some 0x400100 else none⟩
+
+/-- 32 mapped bytes at `0xFFF0`, the quadword at `0x10000` holding `0x400777`. -/
+private def stack : DataMem := Mem.storeInt ((List.replicate 32 0).At 0xFFF0) 0x10000 8 0x400777
+
+private def regs0 : Reg64s :=
+  ((({} : Reg64s).set64 .rsp 0x10000).set64 .rbx 0x1111).set64 .r10 0x400200
+
+private def s0 : MachineData := { regs := regs0, dmem := stack }
+
+/-- The instruction occupies `[0x400000, 0x400005)`. -/
+private def p0 : Std.Rco Int64 := ⟨0x400000, 0x400005⟩
+
+/-- Run `i` from `s` (choosing `h` for nondeterminism) and test the successor. -/
+private def runs (i : Instr) (g : MachineState → Bool) (s : MachineData := s0) (h : UInt64 := 0) : Bool :=
+  match (i.interp s p0 (fun d => .done ⟨d, 0⟩) (fun t d => .done ⟨d, t⟩)).run h with
+  | .ok st => g st
+  | .error _ => false
+
+#guard runs (.regular .W64 .W64 (.sub (.reg (.low .rsp .W64)) (.imm (.int64 4096))) false)
+  fun st => st.data.regs.get64 .rsp == 0xF000
+#guard runs (.regular .W64 .W64 (.add (.reg (.low .rsp .W64)) (.imm (.int64 8))) false)
+  fun st => st.data.regs.get64 .rsp == 0x10008
+-- A direct call: the return slot holds the end of the instruction, and the
+-- jump goes to the label.
+#guard runs (.regular .W64 .W64 (.call (.rel (.sub (.label "f") .after_current_instruction)) false) false)
+  fun st => st.data.regs.get64 .rsp == 0xFFF8 && st.pc == 0x400100 &&
+    Mem.loadInt st.data.dmem 0xFFF8 8 == some 0x400005
+#guard runs (.regular .W64 .W64 (.call (.reg (.low .r10 .W64)) false) false)
+  fun st => st.data.regs.get64 .rsp == 0xFFF8 && st.pc == 0x400200 &&
+    Mem.loadInt st.data.dmem 0xFFF8 8 == some 0x400005
+-- `call rsp` jumps to `%rsp` as it was before the decrement.
+#guard runs (.regular .W64 .W64 (.call (.reg (.low .rsp .W64)) false) false)
+  fun st => st.data.regs.get64 .rsp == 0xFFF8 && st.pc == 0x10000
+#guard runs (.regular .W64 .W64 .ret false)
+  fun st => st.data.regs.get64 .rsp == 0x10008 && st.pc == 0x400777
+#guard runs (.regular .W64 .W64 (.pop (.reg (.low .rbx .W64))) false)
+  fun st => st.data.regs.get64 .rsp == 0x10008 && st.data.regs.get64 .rbx == 0x400777
+#guard runs (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem (.mem rspTop))) false)
+  fun st => st.data.regs.get64 .rsp == 0x10000 && st.data.regs.get64 .rax == 0x400777
+#guard runs (.regular .W64 .W64 (.cmp (.mem rspTop) (.imm (.int64 0))) false)
+  fun st => st.data.regs == s0.regs
+#guard runs (.regular .W64 .W64 (.xchg (.mem rspTop) (.low .rbx .W64)) false)
+  fun st => st.data.regs.get64 .rsp == 0x10000 && st.data.regs.get64 .rbx == 0x400777 &&
+    Mem.loadInt st.data.dmem 0x10000 8 == some 0x1111
+-- `mov esp, eax` clears the upper half of `%rsp`.
+#guard runs (.regular .W64 .W32 (.mov (.reg (.low .rsp .W32)) (.regOrMem (.reg (.low .rax .W32)))) false)
+  (s := { s0 with regs := (s0.regs.set64 .rsp 0xFFFF000000010000).set64 .rax 0x123 })
+  (fun st => st.data.regs.get64 .rsp == 0x123)
+-- `mov bh, 0x22` keeps the rest of `%rbx`.
+#guard runs (.regular .W64 .W8 (.mov (.reg .bh) (.imm (.int64 0x22))) false)
+  fun st => st.data.regs.get64 .rbx == 0x2211
+-- `movq rax, xmm0` writes `%rax`.
+#guard runs (.avx .W64 .W128 (.movOut .W64 (.reg (.low .rax .W64)) (.xmm .mm0)))
+  (s := { s0 with regs := s0.regs.set64 .rax 0x99 }) (fun st => st.data.regs.get64 .rax == 0)
+-- A 32-bit `rep movsb` with `%ecx = 0`: one choice keeps the registers, the
+-- other clears the upper halves of `%rsi`, `%rdi` and `%rcx`.
+#guard runs (.regular .W32 .W8 (.movs true) false)
+  (s := { s0 with regs := (s0.regs.set64 .rsi 0xAAAA00000000FFF0).set64 .rcx 0xBBBB000000000000 })
+  (h := 0) (fun st => st.data.regs.get64 .rsi == 0xAAAA00000000FFF0 &&
+    st.data.regs.get64 .rcx == 0xBBBB000000000000)
+#guard runs (.regular .W32 .W8 (.movs true) false)
+  (s := { s0 with regs := (s0.regs.set64 .rsi 0xAAAA00000000FFF0).set64 .rcx 0xBBBB000000000000 })
+  (h := 1) (fun st => st.data.regs.get64 .rsi == 0xFFF0 && st.data.regs.get64 .rcx == 0)
+
+/-- A label and a taken `jmp` at the start address; the `add rsp, 8` after
+the jump does not run. -/
+private def exe : Executable :=
+  { startAddr := 0x400000,
+    program := [⟨.label "a", 0⟩,
+      ⟨.instr (.regular .W64 .W64 (.jmp (.rel (.sub (.label "t") .after_current_instruction)) false) false), 5⟩,
+      ⟨.instr (.regular .W64 .W64 (.add (.reg (.low .rsp .W64)) (.imm (.int64 8))) false), 4⟩,
+      ⟨.label "t", 0⟩,
+      ⟨.instr (.regular .W64 .W64 .ret false), 1⟩] }
+
+private def st0 : MachineState := ⟨s0, 0x400000⟩
+
+#guard match (exe.step st0 .done).run 0 with
+  | .ok st => st.pc == 0x400009 && st.data.regs.get64 .rsp == 0x10000
+  | .error _ => false
+
+/-- `step_keeps` on `exe`: every successor of the step keeps `%rsp`. -/
+theorem exe_keeps (P : Perms) (st' : MachineState) (ho : Out P (exe.step st0 .done) (.next st')) :
+    st'.data.regs.get64 .rsp = 0x10000 := by
+  have hd : exe.directivesAtAddress st0.pc =
+      [⟨.label "a", 0⟩, ⟨.instr (.regular .W64 .W64
+        (.jmp (.rel (.sub (.label "t") .after_current_instruction)) false) false), 5⟩] := by
+    simp (config := { decide := true }) [Kraken.Executable.directivesAtAddress,
+      Kraken.Executable.withAddresses, exe, st0]
+  have := step_keeps exe P st0 st' (r := .rsp) (by
+    rw [hd]; intro d hm i hi
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hm
+    rcases hm with rfl | rfl <;> cases hi <;> decide) ho
+  rw [this]; rfl
+
+end VerifiedCC.Proof.Emit.RegWritesTests.Run

@@ -19,7 +19,9 @@ against Kraken's semantics, and states how the `StackProbed` forms move
   satisfy it vacuously (`Good.out` reads it off an `Out` outcome under any
   permissions). Unlike `WpF` (`Wp.lean`), which also pins down the faults
   for code emission produces, it makes no claim about how a step fails,
-  so it holds of every instruction.
+  so it can state partial correctness for any instruction; whether it
+  holds depends on `Q` (the preservation theorems below prove it under
+  their classifier and continuation premises).
 * `Inv r v d`: register `r` holds `v`.
 * `keeps_<op>` for each of Kraken's 75 operations, `keeps_op`,
   `keeps_avx`, `Instr.keeps`, `Directive.keeps` and `Directives.keeps`:
@@ -28,10 +30,15 @@ against Kraken's semantics, and states how the `StackProbed` forms move
   of an executable, from an `Out` outcome.
 * `sub_rsp_moves`, `add_rsp_moves`, `call_rsp_moves`, `ret_rsp_moves`:
   `sub rsp, k` and `add rsp, k` leave `%rsp` at its old value less or
-  plus `k`; a direct or register `call` continues with `%rsp` 8 lower,
-  after its push there; `ret` continues with it 8 higher.
-* `probe_access`: the probe's only access is the load of its operand at
-  `%rsp`, and it continues with the registers unchanged.
+  plus `k`; a direct or register `call` continues with `%rsp` 8 lower;
+  `ret` continues with it 8 higher. All of these are equalities of
+  64-bit values, modulo `2^64`; `GrowStep` and `RspSafe` impose their
+  further conditions on the forms, not these theorems.
+* `call_push`: a direct or register `call` stores its return address as
+  eight bytes at the old `%rsp` less 8, then jumps to its target.
+* `probe_access`: the probe makes one logical data access, the load of
+  its operand at `%rsp`, and continues with the registers unchanged.
+  The load's bytes are one span unless they wrap past `2^64 - 1`.
 
 Not TRUSTED: the theorems are about Kraken's semantics as pinned, and the
 criterion they serve is the untrusted one; S1b2's guarantee uses them.
@@ -388,7 +395,7 @@ theorem keeps_pop {w : Width} (a0 : Dst w)
     Good Q (Operation.interp (Operation.pop (w := w) a0) p s next jmp) := by
   simp only [Operation.interp]; repeat good_step
 
-theorem keeps_leave {w : Width} 
+theorem keeps_leave {w : Width}
     (hr : r ∉ Operation.regWrites (Operation.leave (w := w) )) (s : MachineData) (hs : Inv r v s) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hn : ∀ d, Inv r v d → Good Q (next d)) (hj : ∀ t d, Inv r v d → Good Q (jmp t d)) :
@@ -409,14 +416,14 @@ theorem keeps_cmovcc {w : Width} (a0 : CondCode) (a1 : Reg w) (a2 : RegOrMem w)
     Good Q (Operation.interp (Operation.cmovcc (w := w) a0 a1 a2) p s next jmp) := by
   simp only [Operation.interp]; repeat good_step
 
-theorem keeps_cbw {w : Width} 
+theorem keeps_cbw {w : Width}
     (hr : r ∉ Operation.regWrites (Operation.cbw (w := w) )) (s : MachineData) (hs : Inv r v s) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hn : ∀ d, Inv r v d → Good Q (next d)) (hj : ∀ t d, Inv r v d → Good Q (jmp t d)) :
     Good Q (Operation.interp (Operation.cbw (w := w) ) p s next jmp) := by
   simp only [Operation.interp]; repeat good_step
 
-theorem keeps_cwd {w : Width} 
+theorem keeps_cwd {w : Width}
     (hr : r ∉ Operation.regWrites (Operation.cwd (w := w) )) (s : MachineData) (hs : Inv r v s) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hn : ∀ d, Inv r v d → Good Q (next d)) (hj : ∀ t d, Inv r v d → Good Q (jmp t d)) :
@@ -805,14 +812,14 @@ theorem keeps_sarx {w : Width} (a0 : Reg w) (a1 : RegOrMem w) (a2 : Reg w)
     Good Q (Operation.interp (Operation.sarx (w := w) a0 a1 a2) p s next jmp) := by
   simp only [Operation.interp]; repeat good_step
 
-theorem keeps_cld {w : Width} 
+theorem keeps_cld {w : Width}
     (hr : r ∉ Operation.regWrites (Operation.cld (w := w) )) (s : MachineData) (hs : Inv r v s) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hn : ∀ d, Inv r v d → Good Q (next d)) (hj : ∀ t d, Inv r v d → Good Q (jmp t d)) :
     Good Q (Operation.interp (Operation.cld (w := w) ) p s next jmp) := by
   simp only [Operation.interp]; repeat good_step
 
-theorem keeps_std {w : Width} 
+theorem keeps_std {w : Width}
     (hr : r ∉ Operation.regWrites (Operation.std (w := w) )) (s : MachineData) (hs : Inv r v s) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hn : ∀ d, Inv r v d → Good Q (next d)) (hj : ∀ t d, Inv r v d → Good Q (jmp t d)) :
@@ -847,28 +854,28 @@ theorem keeps_call {w : Width} (a0 : RelRegOrMem) (a1 : Bool)
     Good Q (Operation.interp (Operation.call (w := w) a0 a1) p s next jmp) := by
   simp only [Operation.interp]; repeat good_step
 
-theorem keeps_ret {w : Width} 
+theorem keeps_ret {w : Width}
     (hr : r ∉ Operation.regWrites (Operation.ret (w := w) )) (s : MachineData) (hs : Inv r v s) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hn : ∀ d, Inv r v d → Good Q (next d)) (hj : ∀ t d, Inv r v d → Good Q (jmp t d)) :
     Good Q (Operation.interp (Operation.ret (w := w) ) p s next jmp) := by
   simp only [Operation.interp]; repeat good_step
 
-theorem keeps_ud2 {w : Width} 
+theorem keeps_ud2 {w : Width}
     (hr : r ∉ Operation.regWrites (Operation.ud2 (w := w) )) (s : MachineData) (hs : Inv r v s) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hn : ∀ d, Inv r v d → Good Q (next d)) (hj : ∀ t d, Inv r v d → Good Q (jmp t d)) :
     Good Q (Operation.interp (Operation.ud2 (w := w) ) p s next jmp) := by
   simp only [Operation.interp]; repeat good_step
 
-theorem keeps_hlt {w : Width} 
+theorem keeps_hlt {w : Width}
     (hr : r ∉ Operation.regWrites (Operation.hlt (w := w) )) (s : MachineData) (hs : Inv r v s) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hn : ∀ d, Inv r v d → Good Q (next d)) (hj : ∀ t d, Inv r v d → Good Q (jmp t d)) :
     Good Q (Operation.interp (Operation.hlt (w := w) ) p s next jmp) := by
   simp only [Operation.interp]; repeat good_step
 
-theorem keeps_endbr64 {w : Width} 
+theorem keeps_endbr64 {w : Width}
     (hr : r ∉ Operation.regWrites (Operation.endbr64 (w := w) )) (s : MachineData) (hs : Inv r v s) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hn : ∀ d, Inv r v d → Good Q (next d)) (hj : ∀ t d, Inv r v d → Good Q (jmp t d)) :
@@ -896,7 +903,7 @@ theorem keeps_prefetch {w : Width} (a0 : PrefetchLevel) (a1 : AddrExpr)
     Good Q (Operation.interp (Operation.prefetch (w := w) a0 a1) p s next jmp) := by
   simp only [Operation.interp]; repeat good_step
 
-theorem keeps_mfence {w : Width} 
+theorem keeps_mfence {w : Width}
     (hr : r ∉ Operation.regWrites (Operation.mfence (w := w) )) (s : MachineData) (hs : Inv r v s) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hn : ∀ d, Inv r v d → Good Q (next d)) (hj : ∀ t d, Inv r v d → Good Q (jmp t d)) :
@@ -1191,8 +1198,9 @@ theorem add_rsp_moves (k : Int64) (s : MachineData) (p : Std.Rco Int64)
   simp only [Inv, MachineData.setReg, set_low64, get_low64, get64_set64_same, ConstExpr.interp!]
   simp [Width.bits]
 
-/-- A direct or register `call` (the `RspSafe` forms) pushes its return
-address at the old `%rsp` less 8 and continues with `%rsp` there. -/
+/-- A direct or register `call` (the `RspSafe` forms) continues with
+`%rsp` at its old value less 8 (modulo `2^64`); `call_push` states the
+store of the return address there. -/
 theorem call_rsp_moves (t : RelRegOrMem) (ht : ∀ a, t ≠ .mem a) (s : MachineData) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hj : ∀ x d, Inv .rsp (s.regs.get64 .rsp - 8) d → Good Q (jmp x d)) :
@@ -1204,8 +1212,39 @@ theorem call_rsp_moves (t : RelRegOrMem) (ht : ∀ a, t ≠ .mem a) (s : Machine
     refine good_store (r := .rsp) (v := s.regs.get64 .rsp - 8) ?_ (fun d hd => hj _ _ hd)
     simp only [Inv, get64_set64_same]; rfl
 
-/-- `ret` pops the return address and continues with `%rsp` at its old
-value plus 8. -/
+/-- **A call's push.** A direct or register `call` first passes the fetch
+check, then stores its return address (the end of the instruction,
+`p.upper`) as eight bytes at the old `%rsp` less 8, with `%rsp` already
+set there, and jumps to its target: for `call` of a label, the end of the
+instruction plus the displacement; for `call` of a register, the register's
+value before the decrement. -/
+theorem call_push (t : RelRegOrMem) (ht : ∀ a, t ≠ .mem a) (s : MachineData) (p : Std.Rco Int64)
+    (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) :
+    ∃ a : BitVec 64,
+      (∀ c, t = .rel c → a = (p.upper + c.interp! p).toBitVec) ∧
+      (∀ r, t = .reg r → a = s.regs.get r) ∧
+      (Instr.regular .W64 .W64 (.call t false) false).interp s p next jmp =
+        Kraken.Effects.require_exec_access p (fun _ =>
+          ({ s with regs := s.regs.set64 .rsp (s.regs.get64 .rsp - 8) } : MachineData).store
+            (s.regs.get64 .rsp - 8) (w := .W64) p.upper.toBitVec (jmp (.ofBitVec a))) := by
+  cases t with
+  | mem a => exact absurd rfl (ht a)
+  | rel c =>
+    refine ⟨(p.upper + c.interp! p).toBitVec, ?_, ?_, ?_⟩
+    · intro c' h; cases h; rfl
+    · intro r h; cases h
+    · simp only [Instr.interp, Operation.interp, RelRegOrMem.interp]
+      rfl
+  | reg r =>
+    refine ⟨s.regs.get r, ?_, ?_, ?_⟩
+    · intro c h; cases h
+    · intro r' h; cases h; rfl
+    · simp only [Instr.interp, Operation.interp, RelRegOrMem.interp]
+      rfl
+
+/-- `ret` continues with `%rsp` at its old value plus 8, on every
+successful outcome. The address it jumps to (the return address it
+loads) is `wp_ret`'s statement (`Instr.lean`), not this one. -/
 theorem ret_rsp_moves (s : MachineData) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects)
     (hj : ∀ x d, Inv .rsp (s.regs.get64 .rsp + 8) d → Good Q (jmp x d)) :
@@ -1219,10 +1258,11 @@ theorem eaddr_rspTop (s : MachineData) (p : Std.Rco Int64) : eaddr s rspTop p = 
     BitVec.take, BitVec.signed, Width.bits, Int.add_zero, BitVec.ofInt_add, BitVec.ofInt_toInt]
   simp [Int64.toInt]
 
-/-- **The probe's only access is its read at `%rsp`.** A `Probe`
+/-- **The probe's one data access is its load at `%rsp`.** A `Probe`
 (`cmp [rsp], imm`, of any operand width) first passes the fetch check,
-then loads its operand's bytes at `%rsp` (`MachineData.load`, whose only
-access is that read), and continues to `next` with the registers and the
+then loads its operand's bytes at `%rsp` (`MachineData.load`, one logical
+load: a single span of reads unless the bytes wrap past `2^64 - 1`), and
+continues to `next` with the registers and the
 memory the load left, only the status flags changed. -/
 theorem probe_access {w : Width} (imm : ConstExpr) (s : MachineData) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) :
