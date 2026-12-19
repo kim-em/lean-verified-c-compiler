@@ -493,10 +493,12 @@ theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧
     Option.getD]
   decide
 
-/-- `unsigned char buf[8]; (struct S *)buf` for a `struct S` of the unit
-of alignment 4 (`struct S { int x; }`), the spelling the intake admits
-since #755 PR 3 (`Slice.checkCompCast` refused it; C-SEMANTICS
-`c17-129`): as `direct_narrow_unrevealed_ub`, a permitted placement puts
+/-- `unsigned char buf[8]; unsigned char *b = buf; (struct S *)b` for a
+`struct S` of the unit of alignment 4 (`struct S { int x; }`), the
+spelling the intake admits since #755 PR 3 (`Slice.checkCompCast`
+refused it; C-SEMANTICS `c17-129`; tests/lean/VoidPtrTests
+`voidptr_outside`, where the bare decay `(struct S *)buf` stays
+`slice.conv`): as `direct_narrow_unrevealed_ub`, a permitted placement puts
 `buf` at an odd address and the conversion has no step, where C17
 defines it in the placements that align `buf` (6.3.2.3p7; the placement
 at 8 of `charArrObj_aligned_placement` aligns it for 4 too). -/

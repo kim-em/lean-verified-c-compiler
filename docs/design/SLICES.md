@@ -852,10 +852,12 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   than the structure or union (`(struct S *)(char *)sp`, `(struct hdr
   *)bytes` for an `unsigned char *bytes`), comparing the pointee types'
   alignments, not the value's, so it refused also a suitably aligned
-  value, whose round trip C17 6.3.2.3p7 defines (issue #361). These are
-  in now (tests/intake/accept/struct-from-bytes.c), `checkBackCast`'s
-  recognised forms still applying (`(struct S *)(void *)&x` for an `int
-  x` is refused there): `Conv.ptrToPtr` checks the value's alignment for
+  value, whose round trip C17 6.3.2.3p7 defines (issue #361). The two
+  conversions shown are in now (tests/intake/accept/struct-from-bytes.c),
+  a pointer to an array of structures staying `slice.type`, and
+  `checkBackCast`'s recognised forms still applying (`(struct S *)(void
+  *)&x` for an `int x` is refused there, as is the bare decay `(struct
+  S *)buf` of an `unsigned char buf[8]`): `Conv.ptrToPtr` checks the value's alignment for
   the destination (`C.ptrAlign`) in every placement the memory permits,
   so a value some permitted placement misaligns has no step where C17
   defines the placements that align it (C-SEMANTICS `c17-129`, a class
@@ -1236,7 +1238,8 @@ its output and its library calls compared with gcc's), the Lean tests
 definition), `variadic-many.c` (23 arguments), `variadic-double.c` and
 `variadic-struct.c`, and the ABI test's varargs calls
 (`tests/abi/varargs/`, TESTING.md, with stack arguments and a callee
-that overwrites them). Missing: calls passing more than 22 arguments
-(the tracker's `bounds`), floating
+that overwrites them). Missing: calls passing more than 22 INTEGER or
+eight SSE arguments (`unclassified` on the tracker since `bounds` was
+retired, #755), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).

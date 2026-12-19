@@ -265,10 +265,15 @@ ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblo
 check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
-check("classify: a variadic call passing more than 22 arguments is unclassified (bounds finished, #755), a variadic definition "
-      "varargs-defs",
-      gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments; the slice passes "
+check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* limits are unclassified (bounds "
+      "finished, #755), bounds.volatile volatile, a variadic definition varargs-defs",
+      gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes "
                    "at most 22", rules) == "unclassified"
+      and gen.classify("slice.call", "a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice "
+                       "passes at most 8, all in registers", rules) == "unclassified"
+      and gen.classify("bounds.params", "x", rules) == "unclassified"
+      and gen.classify("bounds.align", "x", rules) == "unclassified"
+      and gen.classify("bounds.volatile", "x", rules) == "volatile"
       and gen.classify("slice.function", "the function 'f' has a variadic definition; variadic definitions are a "
                        "later slice", rules) == "varargs-defs")
 check("classify: other slice.function falls to its catch-all",
@@ -358,7 +363,7 @@ check("classify: unsupported types nested or qualified, aligned arrays, volatile
                        rules) == "unsupported"
       and gen.classify("slice.function", "function 'not_variadic' has no prototype; the slice needs prototypes",
                        rules) == "functions"
-      and gen.classify("slice.call", "a call of the variadic function 'f' passes 23 arguments; the slice passes "
+      and gen.classify("slice.call", "a call of the variadic function 'f' passes 23 arguments of class INTEGER; the slice passes "
                        "at most 22", rules) == "unclassified")
 # Codex #642 round 2: a diagnostic whose quoted type names two restricted
 # features counts under both (`also` rules), so neither is the only
@@ -381,7 +386,7 @@ check("classify_all: a quoted type naming two restricted features needs both unb
       and ca_("slice.conv", "a conversion between different pointer types from 'pointer to aligned(16) int' to "
               "'pointer to char' is outside the slice") == ["attributes"]
       and ca_("slice.type", ty_.format("pointer to __int128")) == ["unsupported"]
-      and ca_("slice.call", "a call of the variadic function 'volatile_x' passes 23 arguments; the slice passes at "
+      and ca_("slice.call", "a call of the variadic function 'volatile_x' passes 23 arguments of class INTEGER; the slice passes at "
               "most 22") == ["unclassified"]
       and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
       and ca_(None, "x") == ["unclassified"])
@@ -411,7 +416,7 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.pragma", "a #pragma in a function body ('message(\"volatile _Complex __int128 aligned(16) "
               "_Atomic enum\")') is outside the slice") == [gen.classify("slice.pragma", "x", rules)]
       and ca_("slice.type", ty_.format("int").replace("'x'", "'my_Complex_volatile_Atomic'")) == ["aggregates"]
-      and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments; the slice "
+      and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments of class INTEGER; the slice "
               "passes at most 22") == ["unclassified"]
       and ca_("slice.function", "the function 'my_Complex_log' has a variadic definition; variadic definitions "
               "are a later slice") == ["varargs-defs"]
@@ -668,7 +673,8 @@ for code_, msg_, want_ in d72_msgs:
           got_ == want_)
 
 # Every intake diagnostic code of this repository has a rule without a
-# match (its catch-all), so no reason of ours is left unclassified.
+# match (its catch-all), so each reason of ours is mapped explicitly (the
+# intake's limits, bounds.* among them, to unclassified since #755 PR 3).
 codes = set()
 for d_ in ("VerifiedCCSpec", "VerifiedCC", "Driver"):
     for path in glob.glob(os.path.join(ROOT, d_, "**", "*.lean"), recursive=True):

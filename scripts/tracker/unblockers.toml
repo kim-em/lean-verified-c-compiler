@@ -472,8 +472,8 @@ code = "slice.function"
 match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
 
-# A call of a variadic function passing more than 22 arguments
-# (Slice.maxCallArgs): an implementation limit of the intake, as the
+# A call of a variadic function passing more than 22 INTEGER arguments
+# (Slice.maxCallArgs) or eight SSE ones (Slice.maxSseArgs): implementation limits of the intake, as the
 # parameter bounds are. Unclassified since the bounds unblocker was
 # finished (#755): no collected program is refused for a limit.
 [[rule]]

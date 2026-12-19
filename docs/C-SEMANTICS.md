@@ -988,18 +988,20 @@ misaligned in every placement is undefined, as in C17. The class was
 already admitted through a checked conversion from a source of equal
 alignment (`int *p = v; (unsigned *)p`, `v` the buffer's `void *`).
 Since #755 PR 3 the intake also admits a conversion to a pointer to a
-structure or union (or to an array of them) from a pointer to a less
-aligned object type, which `Slice.checkCompCast` refused whatever the
-value by comparing the pointee types' alignments (`unsigned char
-buf[8]; (struct S *)buf` for `struct S { int x; }`; `(struct S *)(char
-*)sp`, defined in C17 for a suitably aligned `sp`, issue #361), the
-other intake checks still applying (`checkBackCast`'s recognised forms,
-`slice.pun`, `slice.union-addr`), under the same ruling (ledger 159
-A:a). It loses this entry's case and no other: a value some permitted
-placement misaligns has no step at the conversion (SemTestsR1
+structure or union from a pointer to a less aligned object type, which
+`Slice.checkCompCast` refused whatever the value by comparing the
+pointee types' alignments (`unsigned char buf[8]; unsigned char *b =
+buf; (struct S *)b` for `struct S { int x; }`; `(struct S *)(char *)sp`,
+defined in C17 for a suitably aligned `sp`, issue #361), the other
+intake checks still applying: `checkBackCast`'s recognised forms (the
+bare decay `(struct S *)buf` stays `slice.conv` there), the type checks
+(a pointer to an array of structures stays `slice.type`), `slice.pun`
+and `slice.union-addr`; under the same ruling (ledger 159 A:a). It
+loses this entry's case and no other: a value some permitted placement
+misaligns has no step at the conversion (SemTestsR1
 `direct_struct_unrevealed_ub`), a class already present through a
 checked conversion from a source of equal alignment (`int *p = v;
-(struct S *)p`). Through `void *` (`(struct S *)(void *)buf`, unchecked,
+(struct S *)p`). Through `void *` (`(struct S *)(void *)b`, unchecked,
 `c17-4`) a member access checks only the member's alignment, so that
 spelling is more defined, as for the scalar case below.
 Through `void *` alone (`(int *)(void *)buf`, unchecked, `c17-4`) the
@@ -14162,8 +14164,10 @@ refusal.
   array of them) from a pointer to an object type other than (possibly qualified) `void` whose pointee type it estimated less aligned
   (`Slice.checkCompCast`; `(struct S *)(char *)sp`,
   defined in C17 for a suitably aligned `sp`, was refused: issue #361);
-  it is admitted now, `checkBackCast` applying independently, and
-  judged by the semantics at the value (`c17-129`); the enumerated, atomic,
+  a conversion to a structure or union pointer is admitted now,
+  `checkBackCast` applying independently, and judged by the semantics
+  at the value (`c17-129`), while a pointer to an array of them stays
+  `slice.type`, having lost only that extra diagnostic; the enumerated, atomic,
   complex and x87 pointees, and pointers to arrays of structures, stay
   outside the slice. The other exemption stays a model choice: a
   conversion **from** `void *` (`struct S *s = v`, `int *p = v`) checks
@@ -14537,14 +14541,17 @@ refusal.
   the address, `SemTestsPlacement.forced_aligned`; SemTestsR1
   `direct_narrow_unrevealed_ub`; the accepted forms are
   tests/lean/VoidPtrTests `voidptr_outside`'s). Since #755 PR 3 a
-  structure or union destination is judged by `checkBackCast`'s
-  recognised forms only (`Slice.checkCompCast`, which compared the
-  pointee types' alignments, refused `(struct S *)(char *)sp` for a
-  `struct S { int x; }` also for a suitably aligned `sp`, issue #361):
-  the semantics judges the value as for a scalar destination
-  (`c17-129`; SemTestsR1 `direct_struct_unrevealed_ub`); for a
+  structure or union destination meets no alignment check of the intake
+  (`Slice.checkCompCast`, which compared the pointee types' alignments,
+  refused `(struct S *)(char *)sp` for a `struct S { int x; }` also for
+  a suitably aligned `sp`, issue #361); `checkBackCast`'s recognised
+  forms, the type checks and the access checks still apply (an inline
+  access `((struct S *)p)->x` of a `char *p` stays `slice.pun`). The
+  semantics judges the value as for a scalar destination (`c17-129`;
+  SemTestsR1 `direct_struct_unrevealed_ub`): an aligned round trip
+  converts back (tests/intake/accept/struct-from-bytes.c), and for a
   misaligned `sp` the conversion back is undefined in C17 by 6.3.2.3p7,
-  as in the model (tests/intake/accept/struct-from-bytes.c).
+  as in the model (SemTestsConvAlign `blk_struct_conv_ub`).
 * The target lifting (`Target/X64/Open.lean`, docs/TARGET-SEMANTICS.md)
   carries these events (lanes G2 and G3): the `EnvOp.alloc`/`EnvOp.free`
   annotations and the silent environment step, the callee address of

@@ -8,8 +8,9 @@
    - at an odd address: c + 1 converted to struct opaque * directly and
      through void * gives equal pointers (no access through either).
    The C semantics takes an incomplete structure's alignment as 1
-   (docs/C-SEMANTICS.md, "Incomplete pointees", more defined than C17),
-   and so does the intake. */
+   (docs/C-SEMANTICS.md, "Incomplete pointees", more defined than C17);
+   the intake compares no alignments, and checkBackCast admits these
+   forms. */
 int putchar(int c);
 
 struct base { int tag; };

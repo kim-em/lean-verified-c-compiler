@@ -375,6 +375,11 @@ theorem voidptr_outside : True := by
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(char *c) { return (struct s *)c; }") []
   run_tac expectEq (reasons "struct lo { char c; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") []
   run_tac expectEq (reasons "struct lo { char c; }; union hi { int x; }; union hi *f(struct lo *p) { return (union hi *)p; }") []
+  -- SemTestsR1 `direct_struct_unrevealed_ub`'s source: a byte array's
+  -- address read from a pointer variable is in, directly and through
+  -- `void *`; the bare decay stays `checkBackCast`'s `slice.conv`.
+  run_tac expectEq (reasons "struct S { int x; }; int f(void) { unsigned char buf[8]; unsigned char *b = buf; struct S *p = (struct S *)b; struct S *q = (struct S *)(void *)b; return (p != 0) + (q != 0); }") []
+  run_tac expectEq (reasons "struct S { int x; }; int f(void) { unsigned char buf[8]; struct S *p = (struct S *)buf; return p != 0; }") ["slice.conv"]
   run_tac expectEq (reasons "struct lo { char c[4]; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") []
   run_tac expectEq (rejections "struct s { int a, b; }; struct s *f(unsigned *p) { return (struct s *)p; }") []
   run_tac expectEq (reasons "struct s { int a; }; struct s (*f(char *c))[2] { return (struct s (*)[2])c; }") ["slice.type", "slice.type"]

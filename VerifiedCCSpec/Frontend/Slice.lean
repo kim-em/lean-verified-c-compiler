@@ -2873,7 +2873,9 @@ spelling is more defined. `checkBackCast`'s recognised forms still
 apply to such a destination (subobject provenance). -/
 
 mutual
-/-- The member accesses of an expression (`checkMember`). -/
+/-- The composite-layout checks of an expression: its member accesses
+(`checkMember`) and its pointer arithmetic on structures and unions
+(`checkPtrComp`). -/
 def compExpr (cs : Array Composite) : Expr → Result
   | .mk node _ _ loc => compNode cs loc node
 
