@@ -129,7 +129,7 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   precondition of `exit`'s contract; a return from a later call of `main`, a
   callback during an external call or a block, is forwarded). -/
   | step {s log l s'} : Step L E log s l s' → s' ≠ .envWrong →
-      (∀ f args ops top m, l = some (.callIn f args ops top) → s ≠ .wait [] m) →
+      (∀ f args ops lo top m, l = some (.callIn f args ops lo top) → s ≠ .wait [] m) →
       (∀ r ops args hist rt e c k a stk m, l = some (.extRet r ops) →
         s ≠ .wait (.pending "exit" args hist rt e c k a :: stk) m) →
       (∀ r sn m, l = some (.retOut r sn) → s' ≠ .wait [] m) →
