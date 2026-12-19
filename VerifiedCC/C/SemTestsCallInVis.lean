@@ -142,7 +142,7 @@ def bufBlk : Block :=
     alive := true, addr := some 128, exposed := true, born := 0, died := none, shared := true,
     kind := .object true, owner := .unit, volatile := [] }
 def mem (f : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk else none, next := 2, clock := 1,
+  { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 /-- Before the call in. -/
 def m₀ : Mem := mem fBlk

@@ -671,6 +671,7 @@ def mV : Mem where
   ambRep := id
   vaSlots := fun _ _ => none
   vaLive := fun _ _ => false
+  retMasks := []
 
 theorem mV_blocks (b : Nat) (blk : Block) (h : mV.blocks b = some blk) :
     b < 4 ∧ blk.addr = some (16 * (b + 1)) ∧ blk.shared = true ∧ blk.exposed = true ∧ blk.owner = .unit ∧
@@ -1054,7 +1055,7 @@ def xBlk : Block :=
   { size := 4, align := 4, contents := fun i => bytes3.getD i .undef, alive := true, addr := some 16,
     exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, volatile := [] }
 
-def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem bytes_x : Mem.getBytes xBlk 0 4 = ([3, 0, 0, 0] : List (BitVec 8)).map .int := rfl
 
@@ -1194,7 +1195,7 @@ def locBlk : Block :=
 
 /-- `mX` with `main`'s automatic object alive. -/
 def mXL : Mem :=
-  { blocks := fun b => if b = 0 then some xBlk else if b = 1 then some locBlk else none, next := 2, clock := 2,
+  { blocks := fun b => if b = 0 then some xBlk else if b = 1 then some locBlk else none, next := 2, clock := 2, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`main`'s return ends its automatic objects, not its thread's
@@ -1292,7 +1293,7 @@ def hBlk : Block := vBlk 1 1 64 (fun _ => .undef) (.function (some 0) "h")
 /-- The memory before `x = 7;`: the main thread's instance of `x`
 holding its initialiser, and `h`'s block. -/
 def mH3 : Mem :=
-  { blocks := fun b => if b = 0 then some xBlk else if b = 3 then some hBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some xBlk else if b = 3 then some hBlk else none, next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def bytes7 : List AByte := [.int 7, .int 0, .int 0, .int 0]
 
@@ -1662,7 +1663,7 @@ def fullBlk : Block :=
 /-- A memory that meets every other premise of `ThreadStart` for `LV`
 (time 1, its next block past `LV`'s four startup blocks, no block born
 now; `mFull_premises`) but whose one block fills the address space. -/
-def mFull : Mem := { blocks := fun b => if b = 0 then some fullBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mFull : Mem := { blocks := fun b => if b = 0 then some fullBlk else none, next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mFull_premises : 0 < mFull.clock ∧ LV.syms.length + LV.strs.length ≤ mFull.next ∧
     (∀ b, mFull.next ≤ b → mFull.blocks b = none) ∧
@@ -1749,7 +1750,7 @@ def bigTls : GlobalVar :=
 def LBig : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[bigTls] #[]] }
 
 /-- A memory with no block, at time 1. -/
-def mT0 : Mem := { blocks := fun _ => none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mT0 : Mem := { blocks := fun _ => none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **A thread of `LBig` does not start, though the memory before it has
 a placement** (`2 ^ 47` bytes; see `ThreadStart`, `Block.Fits`). -/

@@ -332,7 +332,7 @@ def fragBlk : Block :=
 def tgtBlk : Block := blk0 4 4 (.object true) .unit none false
 
 def fragMem : Mem :=
-  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Block 1 placed at `0x7ffffffc`. -/
 def fragMem₁ : Mem := fragMem.update 1 { tgtBlk with addr := some 0x7FFFFFFC }

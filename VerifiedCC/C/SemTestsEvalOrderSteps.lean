@@ -151,7 +151,7 @@ def zeroBlk (n al addr : Nat) : Block :=
 def gBlk : Block := zeroBlk 4 4 4096
 def aBlk : Block := zeroBlk 16 16 8192
 def m0 : Mem :=
-  { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some aBlk else none, next := 2, clock := 1,
+  { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some aBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`m0` is a startup memory of the unit** (`InitMem`): `g` and `a`

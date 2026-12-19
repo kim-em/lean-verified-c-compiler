@@ -70,7 +70,7 @@ def bytesBlk (bs : List (BitVec 8)) (addr : Nat) (shared : Bool) (owner : Owner 
 
 /-- A two-block memory. -/
 def mem2 (b0 b1 : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some b0 else if b = 1 then some b1 else none, next := 2, clock := 1,
+  { blocks := fun b => if b = 0 then some b0 else if b = 1 then some b1 else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mem1_blocks {b0 blk : Block} {b : BlockId} (h : (mem1 b0).blocks b = some blk) : b = 0 ∧ blk = b0 := by
