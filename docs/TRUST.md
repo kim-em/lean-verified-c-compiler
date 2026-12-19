@@ -1780,9 +1780,11 @@ assumes of the other code in the process:
   this ruling as superseding the `envBad` reading of #645's Q2 for
   qualifiers). How it was checked of a concrete environment: the gcc
   host of the stack-buffer run fixtures (#645 PR D, #806; tests/run.sh,
-  the shared-objects block, `stkhost.c`) passes only unqualified `int`
-  arrays to the library's exports (its automatic `hb` buffers and its
-  `main`'s), and announces none of its `const` objects; a caller whose
+  the shared-objects block, `stkhost.c`) was checked by reading its
+  source: every host buffer it would announce is a subrange of an
+  automatic, unqualified `int` array (its `hb` buffers and its
+  `main`'s), and none is a `const` or `volatile` object (it passes
+  scalars too, which are no announcement); a caller whose
   announcement covers a byte of a qualified object is outside the
   guarantee. Passing the address of a qualified object the units already
   share, with no announcement of it, is not affected.

@@ -826,7 +826,9 @@ def ActiveCall.next (cs : List ActiveCall) : Event → List ActiveCall
   | _ => cs
 
 /-- **The units' calls in progress after the trace `log`**, innermost
-first (`ActiveCall.next`, from none). -/
+first (`ActiveCall.next`, from none): the calls entered through a
+`callIn` of `log`. A closed program's `main`, which starts with no
+`callIn`, is none of them, and its calls out are not read. -/
 def activeCalls (log : List Event) : List ActiveCall := log.foldl ActiveCall.next []
 
 /-- **The stack a call in progress holds**: from its pending call out's
@@ -855,11 +857,12 @@ def Mem.EnvMeets (m : Mem) (lo hi : Nat) : Prop :=
     a < hi ∧ lo < a + blk.size
 
 /-- **A return from a call out leaves an announcement in the stack
-below it** (#645 PR C2, ruling Q4: a stack buffer the environment
-announced during the call out ends at its return): after the trace
-`log`, whose innermost call in progress waits for a call out with
-witness `sp`, a live announcement meets the stack below `sp`, from that
-call's `lo`. The units' frames grow there once the call resumes. -/
+below it** (#645 PR C2, ruling Q4): after the trace `log`, whose
+innermost call in progress waits for a call out with witness `sp`, a
+live announcement meets `[lo, sp)`, from that call's `lo`, after the
+return's operations, whenever it was announced. The units' frames grow
+there once the call resumes. An announcement at or above `sp` (an older
+host frame's buffer, say) may stay live. -/
 def RetBreach (log : List Event) (m : Mem) : Prop :=
   match activeCalls log with
   | ⟨lo, _, some sp⟩ :: _ => m.EnvMeets lo sp

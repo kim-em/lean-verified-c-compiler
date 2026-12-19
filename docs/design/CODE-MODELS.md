@@ -1170,8 +1170,9 @@ names another, and that PR may refine, merge or replace them.
   `envBad`; for qualified objects ruling R3(a) keeps the premise instead,
   since the events cannot tell a qualified announcement from an
   unqualified one, as below: docs/TRUST.md, *The environment announces no
-  qualified object*, since PR C2a. The other caller-side breaches are
-  `envBad`, below.)
+  qualified object*, since PR C2a. The allocation over a held range and
+  the two stack-ownership breaches below are `envBad`, given a response
+  of an admissible shape.)
   `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
   writable block for an `int` and a `volatile int` with the same
   address, size and bytes, so the source events cannot tell them
