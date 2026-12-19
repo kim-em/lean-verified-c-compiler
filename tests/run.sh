@@ -4308,13 +4308,14 @@ for std in "" "-std=c17"; do
     && pass "intake: the slice's glibc headers have no overflow or folded remainder (${std:-default})" || fail "intake: allhdr.c ${std}: $(head -3 "$out/s1.err")"
 done
 # PR #53, review 3: block-scope statics without an initialiser are
-# zero-initialised, so the driver's _Bool-initialiser check passes them
-# (the slice then refuses their renamed symbols, names.symbol); 40 sizeof
+# zero-initialised (C17 6.7.9p10), so the driver's _Bool-initialiser
+# check passes them, and since block-scope statics (#711) the unit is
+# accepted; 40 sizeof
 # terms in a static initialiser are checked quickly (the scan was
 # exponential in them).
 printf 'int f(void) { static int x; static _Bool b; static _Bool ba[3]; return x + b + ba[0]; }\nint main(void) { return f(); }\n' > "$out/bstatic.c"
-"$cc" -fsyntax-only "$out/bstatic.c" 2>"$out/s1.err"
-if grep -q "names.symbol" "$out/s1.err" && ! grep -q "could convert a pointer to _Bool" "$out/s1.err"; then
+"$cc" -fsyntax-only "$out/bstatic.c" 2>"$out/s1.err"; bst=$?
+if [ "$bst" = 0 ] && [ ! -s "$out/s1.err" ]; then
   pass "intake: block-scope statics without an initialiser pass the _Bool-initialiser check"
 else fail "intake: bstatic.c: $(head -3 "$out/s1.err")"; fi
 printf 'unsigned long n = %s0;\nint main(void) { return 0; }\n' "$(for i in $(seq 40); do printf 'sizeof(int) + '; done)" > "$out/sizeofs.c"
