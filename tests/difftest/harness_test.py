@@ -435,7 +435,9 @@ def run(d):
         # (At presumed file names, and a shell script's name, with colons.)
         "colon-ice": "Generated: parser.c:9:1: internal compiler error: in expand_expr, at expr.cc:1",
         "colon-limit": "Generated: parser.c:9:1: error: the preprocessed text exceeds its limit [cpp.output-limit]",
-        "colon-bash": "tools:v2/cc-wrapper: line 12:  4321 Segmentation fault      (core dumped) cc1 x.c"}
+        "colon-bash": "tools:v2/cc-wrapper: line 12:  4321 Segmentation fault      (core dumped) cc1 x.c",
+        "numeric-ice": "grammar.y:91: generated.c:1:9: internal compiler error: in expand_expr, at expr.cc:1",
+        "bash-io": "bash: line 1: 1504003 I/O possible            sh -c 'kill -IO $$'"}
     real_crash_cuts = {n: script(d, "cut-" + n, err1 + "printf '%s\\n' " + shlex.quote(l) + " >&2; exit 1\n")
                        for n, l in real_crashes.items()}
     # Refusals, not crashes: lean-cc's subset refusal as `-c` prints it
@@ -467,7 +469,9 @@ def run(d):
               "ice-in-excerpt": 'const char *s = "a.c:3: internal compiler error: x" x;\n',
               "error-code": "#error recovered [cpp.failed]\n",
               "panic-name": '#line 1 "PANIC: syntax.c"\nint x = ;\n',
-              "shell-name": '#line 1 "script: line 4: Killed helpers.c"\nint x = ;\n'}
+              "shell-name": '#line 1 "script: line 4: Killed helpers.c"\nint x = ;\n',
+              "numeric-name": '#line 1 "grammar.y:91: generated.c"\nint x = ;\n',
+              "bar-name": '#line 1 "|generated.c"\nint x = ;\n'}
     gcc_rej = {}
     for n, text in src_of.items():
         with open(os.path.join(d, n + ".c"), "w") as f:
@@ -482,6 +486,9 @@ def run(d):
     with open(clang_c, "w") as f:
         f.write("int f(void) {\nPANIC: return 1;\n}\n")
     if shutil.which("clang"):
+        # (And clang's #error, which it gives as the directive's tokens.)
+        gcc_rej["clang-error-code"] = script(d, "cut-clang-error-code", "exec env LC_ALL=C clang -c "
+                                             + shlex.quote(os.path.join(d, "error-code.c")) + " -o /dev/null\n")
         gcc_rej["clang-excerpt"] = script(d, "cut-clang-excerpt", "exec env LC_ALL=C clang -Werror=unused-label -c "
                                           + shlex.quote(clang_c) + " -o /dev/null\n")
     # clang 15's excerpt, with no line-number gutter (whatever the clang
@@ -489,6 +496,10 @@ def run(d):
     clang15 = script(d, "cut-clang15-excerpt", "printf '%s\\n' " + shlex.quote(clang_c + ":2:1: error: unused label "
                      "'PANIC' [-Werror,-Wunused-label]") + " 'PANIC: return 1;' '^~~~~~' '1 error generated.' >&2; "
                      "exit 1\n")
+    # clang 15's report of that #error, as it prints it.
+    clang15e = script(d, "cut-clang15-error-code", "printf '%s\\n' " + shlex.quote(os.path.join(d, "error-code.c")
+                      + ":1:2: error: recovered [cpp.failed]") + " '#error recovered [cpp.failed]' ' ^' "
+                      "'1 error generated.' >&2; exit 1\n")
     # The frontend's unlocated warning (the external preprocessor's
     # unrecognised output, over two lines, and a note), then a refusal.
     warnfold = script(d, "cut-warn-folded-rem", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; '
@@ -536,7 +547,7 @@ def run(d):
                    for n, x in (("as", as1), ("uncaught", unc1), ("late", late1), ("signal", sig1),
                                 ("folded-rem", fold1), ("panic-path", panicpath), ("panic-exit0", panic0),
                                 ("aborted-path", abortpath), ("gcc-nocol", nocol), ("hidden-lib", hidden1),
-                                ("quoted-error", quoted1), ("clang15-excerpt", clang15),
+                                ("quoted-error", quoted1), ("clang15-excerpt", clang15), ("clang15-error-code", clang15e),
                                 ("warn-folded-rem", warnfold), ("text-object", textobj), ("panic-diag", panicdiag),
                                 *(("gcc-" + n, x) for n, x in gcc_rej.items()), *real_crash_cuts.items())}
         c_panic0 = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0"))
@@ -724,6 +735,17 @@ def run(d):
                     elf[last + 4] = elf[last + 4] & 0xf
                 elif how == "badndx":
                     elf[last + 6:last + 8] = (1024).to_bytes(2, "little")
+                elif how == "noname":
+                    elf[o:o + 4] = bytes(4)
+                elif how == "spacename":
+                    n = stroff + int.from_bytes(elf[o:o + 4], "little")
+                    elf[n:n + 8] = b".sym ab\0"
+                elif how == "twonamed":
+                    # (.comment named .symtab too, still PROGBITS.)
+                    for j in range(shnum):
+                        c = shoff + j * shentsize
+                        if sec_name(c) == b".comment":
+                            elf[c:c + 4] = elf[o:o + 4]
                 elif how == "dynsym":
                     # (The table retyped and renamed: a .dynsym alone.)
                     elf[o + 4:o + 8] = (11).to_bytes(4, "little")
@@ -740,11 +762,28 @@ def run(d):
         with open(path, "wb") as f:
             f.write(elf)
         return path
-    dmg = {how: difftest.global_defs(damaged(how)) for how in ("partial", "nameless", "local", "badndx", "dynsym", "both")}
+    dmg = {how: difftest.global_defs(damaged(how)) for how in ("partial", "nameless", "local", "badndx", "dynsym", "both",
+                                                               "noname", "spacename", "twonamed")}
     t("global_defs: a partial last entry, a nameless global, a local past sh_info, a bad section index, a .dynsym "
-      "alone and a .dynsym beside the .symtab are failures, not a table defining fewer symbols",
+      "alone, a .dynsym beside the .symtab, a symbol table with no name or a name with a space, and a second "
+      "section named .symtab are failures, not a table defining fewer symbols",
       all(defs_ is None and why_ for defs_, why_ in dmg.values())
       and all(difftest.object_problem(damaged(how), {"f": good_defs["f"]}) is not None for how in dmg))
+    # With the reference's symbols unreadable, a compile that exits 0 with
+    # an object whose symbol table is damaged (its header sound), or with
+    # a text file for an object, fails the compiler under test, and a
+    # reduction for cut-compile-fail keeps it.
+    dmg_cut = script(d, "cut-damaged-object", 'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done; '
+                     "cp " + shlex.quote(damaged("partial")) + ' "$o"\n')
+    try:
+        difftest.global_defs = noref
+        c_dmg = {(n, w): difftest.classify(p, cfg_of(x), os.path.join(d, f"w-lib-noref-own-{n}-{w}"), want=w)["class"]
+                 for n, x in (("damaged", dmg_cut), ("text", textobj)) for w in (None, "cut-compile-fail")}
+    finally:
+        difftest.global_defs = real_defs
+    t("corpus: with an unreadable reference object, an output with a damaged symbol table or no ELF header fails "
+      "the compiler under test, also in a reduction",
+      all(v == "cut-compile-fail" for v in c_dmg.values()))
     # The whole probe sequence on a real unreadable reference object: a
     # stand-in reference compiler writes an ELF header and nothing more.
     # nm cannot read it; the file is invalid, the reference's failure,
@@ -775,7 +814,7 @@ def run(d):
                       "signal": "cut-compile-fail", "panic-exit0": "cut-compile-fail",
                       "folded-rem": "invalid", "panic-path": "invalid", "aborted-path": "invalid",
                       "gcc-nocol": "invalid", "hidden-lib": "invalid", **{"gcc-" + n: "invalid" for n in gcc_rej},
-                      "quoted-error": "cut-compile-fail", "clang15-excerpt": "invalid", "warn-folded-rem": "invalid",
+                      "quoted-error": "cut-compile-fail", "clang15-excerpt": "invalid", "clang15-error-code": "invalid", "warn-folded-rem": "invalid",
                       "text-object": "cut-compile-fail", "panic-diag": "cut-compile-fail",
                       **{n: "cut-compile-fail" for n in real_crashes}}
       and c_crash.get("ref_symbols") == "readelf failed (status 1): STAND-IN"
@@ -793,6 +832,10 @@ def run(d):
       and re.search(rb"(?m)^PANIC: syntax\.c:1:\d+: error: ", gcc_rej_out["panic-name"][2]) is not None
       and re.search(rb"(?m)^script: line 4: Killed helpers\.c:1:\d+: error: ", gcc_rej_out["shell-name"][2]) is not None
       and b"error: #error recovered [cpp.failed]" in gcc_rej_out["error-code"][2]
+      and re.search(rb"(?m)^grammar\.y:91: generated\.c:1:\d+: error: ", gcc_rej_out["numeric-name"][2]) is not None
+      and re.search(rb"(?m)^\|generated\.c:1:\d+: error: ", gcc_rej_out["bar-name"][2]) is not None
+      and (not shutil.which("clang") or re.search(rb"(?m)^\S*error-code\.c:1:\d+: error: recovered \[cpp\.failed\]$",
+                                                  gcc_rej_out["clang-error-code"][2]) is not None)
       and (not shutil.which("clang") or re.search(rb"(?m)^\s*(\d+ \| )?PANIC: return 1;$", gcc_rej_out["clang-excerpt"][2]) is not None))
     t("corpus: the decisive crash line is kept in the result, though it comes after the record's cut",
       c_late["class"] == "cut-compile-fail" and "internal compiler error" in c_late.get("cut_crash", "")

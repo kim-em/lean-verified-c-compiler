@@ -352,8 +352,9 @@ little-endian ELF section and program headers):
   rows of `readelf -lW`. `load_filesz` sums `FileSiz` likewise. This is the
   target metric. It includes the C runtime start files the link driver
   selects: in the pinned non-PIE baseline (above), glibc's (`crt1.o`,
-  `crti.o`, `crtn.o`) and GCC's (`crtbegin.o`, `crtend.o`); a PIE link
-  takes `Scrt1.o`, `crtbeginS.o` and `crtendS.o` instead; whose GCC installation can differ between compilers (on
+  `crti.o`, `crtn.o`) and GCC's (`crtbegin.o`, `crtend.o`); a dynamically
+  linked PIE takes `Scrt1.o`, `crtbeginS.o` and `crtendS.o` instead
+  (and `-static-pie` glibc's `rcrt1.o`); whose GCC installation can differ between compilers (on
   the pinned machine clang links GCC 14's, while `lean-cc` links the
   host's GCC 11's), and the dynamic-linking tables, which are much the same but
   not identical (when inlining a copy removes a build's last call to

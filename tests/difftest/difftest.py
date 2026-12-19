@@ -183,7 +183,10 @@ def defines_main(obj):
     return any(ln.split()[:1] == ["main"] for ln in out.decode(errors="replace").splitlines()), None
 
 
-SECTION_ROW = re.compile(r"^\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+[0-9a-f]+\s+[0-9a-f]+\s+([0-9a-f]+)\s+([0-9a-f]+)\s")
+# A row of `readelf -S -W`'s section headers: name (empty, or with spaces,
+# as an object may give it), type (the token before the 16-digit address
+# of an ELF64 object), address, offset, size, entry size.
+SECTION_ROW = re.compile(r"^\s*\[\s*\d+\]\s(.*?)\s*(\S+)\s+[0-9a-f]{16}\s+[0-9a-f]+\s+([0-9a-f]+)\s+([0-9a-f]+)\s")
 
 
 def global_defs(obj):
@@ -199,8 +202,9 @@ def global_defs(obj):
     (GNU readelf does, for a symbol table that extends past the end of
     the file, or a local symbol past the table's sh_info); or if the
     table is damaged in a way readelf passes over silently: a section
-    named .symtab that is not a symbol table, a symbol table other than
-    one .symtab (a relocatable object has no .dynsym), a table whose size is not a
+    named .symtab that is not a symbol table, a symbol table (in the
+    section headers or readelf's listings) other than one .symtab (a
+    relocatable object has no .dynsym), a table whose size is not a
     whole number of 24-byte entries, or one with no entries (not even the
     null entry every one has); a symbol whose name readelf could not read
     (`<corrupt>`, for a name past the string table), a defined external
@@ -216,19 +220,23 @@ def global_defs(obj):
     text = out.decode(errors="replace")
     secs = [m.groups() for m in map(SECTION_ROW.match, text.splitlines()) if m]
     tabs = [x for x in secs if x[1] in ("SYMTAB", "DYNSYM")]
-    named = [x for x in secs if x[0] == ".symtab"]
-    if not tabs:
-        if named:
-            return None, f"readelf found no .symtab symbol table (a .symtab section of type {named[0][1]})"
+    named = [x for x in secs if x[0] == ".symtab" and x[1] != "SYMTAB"]
+    # (Every table readelf lists, whatever the section headers' rows say.)
+    listed = re.findall(r"(?m)^Symbol table '(.*)' contains \d+ entr(?:y|ies)", text)
+    if named:
+        return None, f"readelf found a .symtab section that is not a symbol table (of type {named[0][1]})"
+    if not tabs and not listed:
         return {}, None
-    if len(tabs) != 1 or tabs[0][0] != ".symtab" or tabs[0][1] != "SYMTAB":
-        return None, "readelf found other symbol tables than one .symtab: " + ", ".join(x[0] for x in tabs)
+    if len(tabs) != 1 or tabs[0][0] != ".symtab" or tabs[0][1] != "SYMTAB" or listed != [".symtab"]:
+        return None, ("readelf found other symbol tables than one .symtab: "
+                      + ", ".join(f"'{x[0]}' ({x[1]})" for x in tabs) + "; listed: "
+                      + ", ".join(f"'{x}'" for x in listed))
     size, es = int(tabs[0][2], 16), int(tabs[0][3], 16)
-    if es != 24 or size % es:
-        return None, f"the .symtab's size ({size} bytes) is not a whole number of {es}-byte entries"
+    if es != 24:
+        return None, f"the .symtab's entry size is {es} bytes, not 24"
+    if size % es:
+        return None, f"the .symtab's size ({size} bytes) is not a whole number of 24-byte entries"
     tab = re.search(r"(?m)^Symbol table '\.symtab' contains (\d+) entr(?:y|ies)", text)
-    if not tab:
-        return None, "readelf found no .symtab symbol table"
     if tab.group(1) == "0":
         return None, f"readelf found an empty symbol table, which has no null entry: {tab.group(0)}"
     defs = {}
@@ -278,10 +286,13 @@ def global_defs(obj):
 SIGNAL_NAMES = (r"(Segmentation fault|Bus error|Killed|Aborted|Illegal instruction|Terminated"
                 r"|Floating point exception|Trace/breakpoint trap|Hangup|Alarm clock|User defined signal [12]|Quit"
                 r"|CPU time limit exceeded|File size limit exceeded|Profiling timer expired|Virtual timer expired"
-                r"|Bad system call)")
-# A location: a file name, whatever it holds (colons too: a presumed
-# name, C17 6.10.4), then the line's first `:LINE: ` or `:LINE:COL: `.
-LOC = r"(?:(?!:\d+(?::\d+)?: ).)*?:\d+(?::\d+)?: "
+                r"|Bad system call|I/O possible|Power failure|Stack fault)")
+# A location: a file name, whatever it holds (colons and `:N: ` too: a
+# presumed name, C17 6.10.4), then the line's first `:LINE: ` or
+# `:LINE:COL: ` that a diagnostic's kind follows (so that a warning's
+# text quoting a located error is still the warning's).
+KINDS = r"(?:error: |fatal error: |warning: |note: |internal compiler error|confused by earlier errors)"
+LOC = r"(?:(?!:\d+(?::\d+)?: " + KINDS + r").)*?:\d+(?::\d+)?: (?=" + KINDS + r")"
 CRASH_LINE = re.compile(
     r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: |INTERNAL PANIC: |PANIC: "
     r"|Error: index out of bounds$|Error: invalid `String\.Pos` at `String\.get!`$)"
@@ -297,9 +308,8 @@ CRASH_LINE = re.compile(
     r"|^(" + LOC + r"|lean-cfront: )(error|fatal error): (?!#error |#warning ).*\[(cpp\.(failed|probe|target"
     r"|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]$",
     re.M)
-# The first location of a line (a file name, whatever it holds, then
-# `:LINE: ` or `:LINE:COL: `, the first such on the line), and a located
-# source diagnostic: its severity right after it.
+# The first location of a line (LOC), and a located source diagnostic:
+# its severity right after it.
 FIRST_LOC = LOC
 SOURCE_DIAG = re.compile(r"^" + FIRST_LOC + r"(error|fatal error|warning|note): ")
 # Terminal styling (SGR and erase-line sequences, as gcc's and clang's
@@ -307,7 +317,7 @@ SOURCE_DIAG = re.compile(r"^" + FIRST_LOC + r"(error|fatal error|warning|note): 
 # quote the source, not a tool: gcc's (`  12 | text`, `     |   ^~~`) and
 # clang's (the line as it is, then a caret line).
 STYLING = re.compile(r"\x1b\[[0-9;]*[mK]")
-EXCERPT = re.compile(r"^ *\d* *\|")
+EXCERPT = re.compile(r"^ +\d* *\|")
 CARET = re.compile(r"^[ \t~]*\^[~^ \t]*$")
 
 
@@ -316,22 +326,37 @@ def plain(text):
     return STYLING.sub("", text)
 
 
-def tool_lines(text):
-    """TEXT's lines without its styling and its source excerpts."""
+def tool_lines_excerpts(text):
+    """TEXT's lines without its styling and its source excerpts, each
+    with the source lines its excerpt that follows quotes (gcc's without
+    their gutter, clang's as they are)."""
     lines, out, i = plain(text).split("\n"), [], 0
     while i < len(lines):
         if i + 1 < len(lines) and CARET.match(lines[i + 1]) and not EXCERPT.match(lines[i]):
-            i += 2  # clang's excerpt and its caret line
+            quoted = lines[i]  # clang's excerpt and its caret line
+            i += 2
         elif EXCERPT.match(lines[i]) or CARET.match(lines[i]):
+            quoted = lines[i].split("|", 1)[1][1:] if EXCERPT.match(lines[i]) else None
             i += 1
         else:
-            out.append(lines[i])
+            out.append((lines[i], []))
             i += 1
+            continue
+        if out and quoted is not None:
+            out[-1][1].append(quoted)
     return out
+
+
+def tool_lines(text):
+    """TEXT's lines without its styling and its source excerpts."""
+    return [l for l, _ in tool_lines_excerpts(text)]
 
 
 LEAN_PANIC = re.compile(r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |INTERNAL PANIC: )")
 FRONTEND_CODE = re.compile(r": (error|fatal error): (?!#error |#warning ).*\[(cpp\.[a-z.-]+|internal\.[a-z0-9.-]+)\]$")
+# A quoted #error or #warning directive (C17 6.10.5), as clang's excerpt
+# shows it after a diagnostic that gives only the directive's tokens.
+DIRECTIVE = re.compile(r"^\s*#\s*(error|warning)\b")
 
 
 def crash_line(text):
@@ -339,10 +364,16 @@ def crash_line(text):
     CRASH_LINE, or None: its styling and source excerpts set aside, and a
     located source diagnostic (SOURCE_DIAG, whatever its file name holds:
     `#line 1 "PANIC: x.c"` may name one so) taken for one unless it ends
-    in one of the frontend's failure codes."""
-    for l in tool_lines(text):
+    in one of the frontend's failure codes (and is not an #error's or a
+    #warning's, which clang gives as their tokens alone, with the
+    directive in its excerpt). This reads text: a presumed file name made
+    to look like a Lean panic (`#line 1 "INTERNAL PANIC: x.c"`) is taken
+    for one, and a panic whose message starts like a located diagnostic
+    after a bare `PANIC: ` for the diagnostic."""
+    for l, quoted in tool_lines_excerpts(text):
         # (Lean's own panic first: its message may read like a diagnostic.)
-        if SOURCE_DIAG.match(l) and not LEAN_PANIC.match(l) and not FRONTEND_CODE.search(l):
+        if SOURCE_DIAG.match(l) and not LEAN_PANIC.match(l) and (
+                not FRONTEND_CODE.search(l) or any(DIRECTIVE.match(q) for q in quoted)):
             continue
         if CRASH_LINE.match(l):
             return l[:4000]
@@ -447,6 +478,19 @@ def header_problem(obj):
         return "the output is not a 64-bit little-endian ELF file"
     if int.from_bytes(h[16:18], "little") != 1 or int.from_bytes(h[18:20], "little") != 62:
         return "the output is not an x86-64 relocatable object"
+    return None
+
+
+def own_problem(obj):
+    """Why obj is not, by itself, a usable x86-64 relocatable object (its
+    ELF header, or its symbol table: global_defs's checks), or None;
+    readelf's failure to start is the harness's, not the object's."""
+    bad = header_problem(obj)
+    if bad:
+        return bad
+    got, why = global_defs(obj)
+    if got is None and not why.startswith(f"readelf failed (status {harness.LAUNCH_ERROR})"):
+        return "cannot read the output's symbols: " + why
     return None
 
 
@@ -579,9 +623,9 @@ def classify(src, cfg, work, want=None, oracle=None):
         res["cut_compile"] = {"status": st, "stderr": harness.decode(err)}
         if want not in (None, "cut-compile-fail"):
             return {"class": "uninteresting"}
-    elif want == "cut-compile-fail" and not crash_in(harness.decode(err, 10 ** 9)):
-        # (A compile that left an object but reported a crash may still
-        # be one: ref_unreadable, below.)
+    elif want == "cut-compile-fail" and not crash_in(harness.decode(err, 10 ** 9)) and not own_problem(cut_o):
+        # (A compile that left an object but reported a crash, or one not
+        # usable by itself, may still be one: ref_unreadable, below.)
         return {"class": "uninteresting"}
     # Slice membership, independently of code generation: a compiler that
     # rejects an out-of-slice program is right, and a reduction must not
@@ -635,9 +679,9 @@ def classify(src, cfg, work, want=None, oracle=None):
                         "cut_compile": {"status": cut_st, "stderr": harness.decode(cut_err)}, **res}
             return {"class": "cut-compile-fail", "why": f"compiler under test: status {cc['status']}",
                     "ref_symbols": why, **seen, **res}
-        # (An output that is not, by its own header, a relocatable object
+        # (An output that is not, by itself, a usable relocatable object
         # is the compiler's failure, whatever the reference's object.)
-        bad = None if cc else header_problem(cut_o)
+        bad = None if cc else own_problem(cut_o)
         if bad:
             return {"class": "cut-compile-fail", "why": "compiler under test: " + bad, "ref_symbols": why, **res}
         return {"class": "invalid", "why": "cannot read the reference's object's symbols, so the external "

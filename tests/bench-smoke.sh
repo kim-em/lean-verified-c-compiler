@@ -218,16 +218,19 @@ bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only af
 # fetch of every tool record.
 # (Both with --verify-only and for a fetch, whose refusal comes before
 # anything is read, made or downloaded: the cache is left as it was.)
-# (A stand-in curl records any download attempted.)
+# (A stand-in curl records any download attempted; and the manifest is
+# also missing, which a fetch reaching it would report instead.)
 ls -A "$t/cache" > "$t/cache.before"
 for vo in --verify-only ""; do
-  rm -f "$t/nonet.log"
-  if PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" bench/fetch.sh $vo --kind=tool > "$t/v.log" 2>&1; then
-    fail "fetch.sh $vo --kind=tool with no records must be refused"
-  elif grep -q "needs the tool records named" "$t/v.log" && ls -A "$t/cache" | cmp -s - "$t/cache.before" \
-       && [ ! -e "$t/nonet.log" ]; then
-    pass "fetch.sh ${vo:+$vo }--kind=tool with no records named is refused"
-  else fail "fetch.sh $vo --kind=tool alone: wrong diagnostic or the cache changed: $(tail -1 "$t/v.log")"; fi
+  for mf in "$t/MANIFEST" "$t/no-such-MANIFEST"; do
+    rm -f "$t/nonet.log"
+    if BENCH_MANIFEST=$mf PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" bench/fetch.sh $vo --kind=tool > "$t/v.log" 2>&1; then
+      fail "fetch.sh $vo --kind=tool with no records must be refused (manifest $mf)"
+    elif grep -q "needs the tool records named" "$t/v.log" && ls -A "$t/cache" | cmp -s - "$t/cache.before" \
+         && [ ! -e "$t/nonet.log" ]; then
+      pass "fetch.sh ${vo:+$vo }--kind=tool with no records named is refused (manifest ${mf##*/})"
+    else fail "fetch.sh $vo --kind=tool alone: wrong diagnostic or the cache changed: $(tail -1 "$t/v.log")"; fi
+  done
 done
 # A missing unpacked tree: --verify-only refuses it, saying so, and leaves
 # no scratch (its scratch is in $TMPDIR, never in the cache); a fetch
@@ -419,8 +422,9 @@ mv "$t/demo.away" "$t/cache/demo"
 # are corrupted first, so it must download the archive again, through a
 # stand-in curl that serves the good one); once the lock is released, the
 # same fetch goes on, downloads it, succeeds and repairs the tree, and a
-# second fetch waits for it until the repaired tree is published (a
-# stand-in mv pauses there). A waiter is known by its flock's PID (a
+# second fetch waits for it until the repaired tree is published, and
+# then through the record's checks after it (a stand-in mv pauses at the
+# publication, a stand-in find at the scan for unlisted files). A waiter is known by its flock's PID (a
 # stand-in flock records it, then runs the real one), not by the lock
 # file's device, which /proc/locks may give otherwise (on Btrfs, say).
 # (Each process's group is killed at the end; its leader is waited for
@@ -432,14 +436,20 @@ rm -f "$t/curl-go"
 rm -f "$t/flock.pids"
 rm -f "$t/mv-at"
 rm -f "$t/mv-go"
+rm -f "$t/find-at"
+rm -f "$t/find-go"
 mkdir -p "$t/lockwrap"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$$" >> "$FLOCK_PIDS"\nexec %q "$@"\n' "$(command -v flock)" > "$t/lockwrap/flock"
 printf '#!/usr/bin/env bash\nif [ "${1:-}" = -T ]; then : > "$MV_AT"; while [ ! -e "$MV_GO" ]; do sleep 0.05; done; fi\nexec %q "$@"\n' "$(command -v mv)" > "$t/lockwrap/mv"
-chmod +x "$t/lockwrap/flock" "$t/lockwrap/mv"
+# (find pauses only once the publication has gone on: the --verify-only
+# run before it scans too.)
+printf '#!/usr/bin/env bash\nif [ -e "$MV_GO" ]; then : > "$FIND_AT"; while [ ! -e "$FIND_GO" ]; do sleep 0.05; done; fi\nexec %q "$@"\n' "$(command -v find)" > "$t/lockwrap/find"
+chmod +x "$t/lockwrap/flock" "$t/lockwrap/mv" "$t/lockwrap/find"
 PATH="$t/lockwrap:$t/nonet:$PATH" FLOCK_PIDS="$t/flock.pids" MV_AT="$t/mv-at" MV_GO="$t/mv-go" \
+FIND_AT="$t/find-at" FIND_GO="$t/find-go" \
 NONET_LOG="$t/nonet.log" NONET_SERVE="$t/good.tar.gz" NONET_WAIT="$t/curl-go" python3 -I -c '
 import fcntl, os, signal, subprocess, sys, time
-lock, a_c, log, curl_log, arch, good, curl_go, pids, mv_at, mv_go = sys.argv[1:11]
+lock, a_c, log, curl_log, arch, good, curl_go, pids, mv_at, mv_go, find_at, find_go = sys.argv[1:13]
 fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
 procs = []
@@ -525,6 +535,15 @@ try:
     if ended(p2) is not None or not waiting(1):
         sys.exit("a second fetch did not wait while the first published the repaired tree")
     open(mv_go, "w").close()
+    # And at its scan for unlisted files, after the publication.
+    deadline = time.monotonic() + 120
+    while not os.path.exists(find_at):
+        if (rc := ended(p)) is not None or time.monotonic() > deadline:
+            sys.exit(f"the fetch did not reach its scan for unlisted files (exit {rc})")
+        time.sleep(0.05)
+    if ended(p2) is not None or not waiting(1):
+        sys.exit("a second fetch did not wait while the first checked the published tree")
+    open(find_go, "w").close()
     if (rc := wait_unreaped(p, 120)) != 0:
         sys.exit(f"the fetch failed (exit {rc}) after the lock was released")
     if (rc := wait_unreaped(p2, 120)) != 0:
@@ -545,7 +564,7 @@ finally:
             pass
         q.wait()
 ' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" "$t/nonet.log" "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz" "$t/curl-go" \
-  "$t/flock.pids" "$t/mv-at" "$t/mv-go" 2> "$t/lock.err" \
+  "$t/flock.pids" "$t/mv-at" "$t/mv-go" "$t/find-at" "$t/find-go" 2> "$t/lock.err" \
   && pass "fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record, holding the lock throughout; --verify-only takes no lock" \
   || fail "fetch.sh and the record's lock: $(tail -1 "$t/lock.err")"
 cp "$t/good.tar.gz" "$t/cache/demo/demo.tar.gz"; bench/fetch.sh demo > /dev/null 2>&1

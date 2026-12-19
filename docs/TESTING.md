@@ -603,10 +603,12 @@ through the same steps as a generated program, with these differences:
   reference's object (readelf's checks, the same for both objects: a
   nonzero status, an error or a warning readelf
   reports while exiting 0, a section named `.symtab` that is not a
-  symbol table, a symbol table other than one `.symtab` (a `.dynsym`,
-  which a relocatable object has none of), a table that is not a whole number of entries or has
-  none, or a symbol it prints as `<corrupt>`, without a name or in a bad
-  section, which readelf passes over silently; an object with no symbol
+  symbol table, a symbol table other than one `.symtab`, in the section
+  headers or readelf's listings (a `.dynsym`, which a relocatable object
+  has none of), a table that is not a whole number of entries or has
+  none, or a symbol it prints as `<corrupt>`, a defined external symbol
+  without a name, or a symbol in a bad section, which readelf passes
+  over silently; an object with no symbol
   table at all, as GNU as writes for a unit that only declares, defines
   nothing), the file is
   `invalid`, the reference's failure and never a pass, unless the
@@ -748,12 +750,16 @@ and reduce the case that gives. A corpus case's directory has no
 `prog.c` (corpus files are not copied, *Corpora*), so `reduce` cannot
 start from it as written: rerun `corpus` with its `--dir`, `--frontend`
 or `--c-testsuite` and options and `--slice on`, then, for a
-self-contained file (one with no quoted `#include` of a file beside it,
-which C17 6.10.2p3 leaves to be searched for there), copy the file its
-`meta.json` names to `CASE/prog.c` locally and reduce that. A file
-that includes its neighbours cannot be reduced so: the slice check, and
-every candidate the reducers write elsewhere, would lose them; inline
-them into the copy by hand first. Otherwise
+file that does not depend on where it is (no quoted `#include` that is
+found from the file's own directory, which gcc searches first, C17
+6.10.2p3 leaving the search to the implementation, whether beside it,
+below it or by `../`; no use of `__FILE__`, C17 6.10.8.1), copy the file
+its `meta.json` names to `CASE/prog.c` locally, confirm that `difftest.py
+check --meta CASE/meta.json CASE/prog.c` finds it interesting, and
+reduce that. A file that does depend on its place cannot be reduced so:
+the slice check, and every candidate the reducers write elsewhere,
+would lose its includes; inline them into the copy by hand first.
+Otherwise
 check the reduced file with `lean-cc -fsyntax-only` before taking it as
 a defect. The other checks, where they run, are
 evidence against undefined behaviour, not a proof of its absence: a
