@@ -47,7 +47,9 @@ the activation returns, open scopes innermost first, then the
 parameters, which is the C semantics' order (`Cont.scopes`).
 
 **The instruction rules are a parameter** (`InstrSem`): the evaluation
-of pure expressions and the step of every instruction other than a call.
+of pure expressions, the step of every instruction other than a call or
+a volatile access, and the step of a volatile access with its event
+(`VolEv`; with none, `volUB`).
 They are shared with `Lc` and are lane A's (`IR/Expr/Sem.lean`,
 `IR/Instr/Sem.lean`); `Cfg.ltsWith R gs E` is this semantics for rules
 `R`, and `Cfg.lts gs E` (`IR/Cfg/Lts.lean`) is `Cfg.ltsWith` at lane A's
@@ -236,10 +238,18 @@ def isCall : Instr → Bool
   | _ => false
 
 /-- Volatile accesses have rules of their own (`InstrSem.vexec`): each
-step makes an event. -/
+successful one makes an event (`VolEv`), a failed one none (`volUB`). -/
 def isVol : Instr → Bool
   | .vload .. | .vstore .. => true
   | _ => false
+
+/-- The events a volatile access may make, whatever the rules: a load's
+is a read, a store's a write (their values are the rules', `IR.VolVal`'s
+for `Cfg.lts`). -/
+def VolEv : Instr → Event → Prop
+  | .vload .., .vol false _ _ => True
+  | .vstore .., .vol true _ _ => True
+  | _, _ => False
 
 /-- Evaluate a list of expressions. -/
 def evalList (R : InstrSem) (c : Ctx) (ρ : Temps) (es : List AExpr) : Option (List Val) :=
@@ -505,10 +515,10 @@ inductive Step : State → Option Event → State → Prop
   /-- A volatile access, by the shared rules, with its event, recorded for
   the innermost pending external call's contract (`recordEv`, as
   `C.Step.vol`). -/
-  | vol {i body term a stk m ev ρ' m'} : isVol i = true → R.vexec (a.ctx gs) a.temps m i ev ρ' m' →
+  | vol {i body term a stk m ev ρ' m'} : isVol i = true → VolEv i ev → R.vexec (a.ctx gs) a.temps m i ev ρ' m' →
       Step (.run (.op i :: body) term a stk m) (some ev) (.run body term { a with temps := ρ' } (recordEv stk ev) m')
   /-- A volatile access with no step is undefined. -/
-  | volUB {i body term a stk m} : isVol i = true → (¬ ∃ ev ρ' m', R.vexec (a.ctx gs) a.temps m i ev ρ' m') →
+  | volUB {i body term a stk m} : isVol i = true → (¬ ∃ ev ρ' m', VolEv i ev ∧ R.vexec (a.ctx gs) a.temps m i ev ρ' m') →
       Step (.run (.op i :: body) term a stk m) none .wrong
   | call {dst f sig args body term a stk m l s} : CallStep R gs log a dst f sig args body term stk m l s →
       Step (.run (.op (.call dst f sig args) :: body) term a stk m) l s

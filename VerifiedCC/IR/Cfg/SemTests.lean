@@ -386,27 +386,51 @@ event (`vexec`). -/
 def RAll : InstrSem := ⟨ev, fun _ ρ m _ ρ' m' => ρ' = ρ ∧ m' = m, fun _ _ _ _ _ _ _ => False⟩
 
 /-- A volatile access never steps by `op`, whatever the rules' `exec`:
-with no `vexec` step it only goes wrong (`volUB`). -/
-theorem vol_not_op (E : EnvSpec) (m : Mem) (l : Option Event) (s' : State) :
-    Step RAll [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) l s' → s' = .wrong := by
-  intro h
+with no `vexec` step it goes wrong (`volUB`), and only that. -/
+theorem vol_not_op (E : EnvSpec) (m : Mem) :
+    Step RAll [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) none .wrong ∧
+    ∀ l s', Step RAll [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) l s' → s' = .wrong := by
+  refine ⟨.volUB rfl fun ⟨_, _, _, _, h⟩ => h, fun l s' h => ?_⟩
   cases h with
   | op _ hv _ => cases hv
   | opUB => rfl
-  | vol _ hx => exact hx.elim
+  | vol _ _ hx => exact hx.elim
   | volUB => rfl
 
 /-- Rules giving a volatile access the event `e`. -/
 def RVol (e : Event) : InstrSem := ⟨ev, ex, fun _ ρ m _ e' ρ' m' => e' = e ∧ ρ' = ρ ∧ m' = m⟩
 
+/-- A byte read at 0x10 of 7. -/
+def rd : Event := .vol false 0x10 (.mk 8 7)
+
 /-- A volatile access in a callback, one internal frame above a pending
-external call to `f`, records its event in that call's history (as
-`C.Step.vol`), past the internal frame. -/
-theorem vol_records (E : EnvSpec) (m : Mem) (e : Event) (a₁ a₂ : Act) :
-    Step (RVol e) [] E [] (.run [.op vl] (.ret none) a₁
-        [.internal none [] (.ret none) a₂, .pending "f" [] [] none none [] (.ret none) a₂] m) (some e)
+external call to `f` (itself in a callback of a pending call to `g`),
+records its event after `f`'s history (as `C.Step.vol`), past the
+internal frame, and in no other frame's. -/
+theorem vol_records (E : EnvSpec) (m : Mem) (e₀ e₁ : Event) (a₁ a₂ : Act) :
+    Step (RVol rd) [] E [] (.run [.op vl] (.ret none) a₁
+        [.internal none [] (.ret none) a₂, .pending "f" [] [e₀] none none [] (.ret none) a₂,
+          .pending "g" [] [e₁] none none [] (.ret none) a₂] m) (some rd)
       (.run [] (.ret none) { a₁ with temps := a₁.temps }
-        [.internal none [] (.ret none) a₂, .pending "f" [] [e] none none [] (.ret none) a₂] m) :=
-  .vol rfl ⟨rfl, rfl, rfl⟩
+        [.internal none [] (.ret none) a₂, .pending "f" [] [e₀, rd] none none [] (.ret none) a₂,
+          .pending "g" [] [e₁] none none [] (.ret none) a₂] m) :=
+  .vol rfl trivial ⟨rfl, rfl, rfl⟩
+
+/-- Rules giving a volatile access a write event: a load cannot make it
+(`VolEv`), so it has no step but `volUB`; nor can rules give it an
+event other than an access's (`.exit`). -/
+theorem vol_wrong_dir (E : EnvSpec) (m : Mem) (l : Event) (s' : State) :
+    ¬ Step (RVol (.vol true 0x10 (.mk 8 7))) [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) (some l) s' ∧
+    ¬ Step (RVol (.exit 0 [])) [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) (some l) s' := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;> cases h <;> rename_i he hx <;> obtain ⟨rfl, -, -⟩ := hx <;> exact he
+
+/-- With rules giving the load its event, it has no silent step to
+`.wrong`: not `opUB` (it is volatile), not `volUB` (it has a step). -/
+theorem vol_defined_not_wrong (E : EnvSpec) (m : Mem) :
+    ¬ Step (RVol rd) [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) none .wrong := by
+  intro h
+  cases h
+  · rename_i hv _; cases hv
+  · rename_i hno; exact hno ⟨rd, _, _, trivial, rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.Cfg.SemTests

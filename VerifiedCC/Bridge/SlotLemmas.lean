@@ -351,7 +351,7 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
       Option.some.injEq, Prod.mk.injEq] at h
     grind
 
-/-- A flat volatile access keeps every mapped byte mapped. -/
+/-- A flat volatile access keeps the stack mapped. -/
 theorem StackMapped.vinstr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f' : FMem} {i : Instr}
     {ev : Event} {temps : FTemps} (hm : StackMapped FL f) (h : a.vinstr FL R W f i = some (ev, temps, f')) :
     StackMapped FL f' := by

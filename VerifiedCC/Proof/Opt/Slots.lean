@@ -236,7 +236,7 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
     have hn := (OwnK.instr hx).next
     exact ⟨(h.1.op.congr rfl rfl rfl).mono hn, stk_mono h.2 hn⟩
   | opUB => trivial
-  | vol _ hx =>
+  | vol _ _ hx =>
     have hn := (OwnK.vinstr hx).next
     exact ⟨(h.1.op.congr rfl rfl rfl).mono hn, stk_recordEv (stk_mono h.2 hn) _⟩
   | volUB => trivial

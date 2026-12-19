@@ -45,20 +45,20 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       rw [h.same.ctx] at hx
       obtain ⟨ρs', hx', _⟩ := step_ren h.uses hx
       exact hno ⟨ρs', m', hx'⟩
-    | vol hvol hx =>
+    | vol hvol _ hx =>
       rw [h.cbody]
       obtain ⟨ρ', hx', _⟩ := vstep_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))
         h.uses hx
-      exact ⟨_, .vol (by rwa [isVol_renI])
+      exact ⟨_, .vol (by rwa [isVol_renI]) hx'.volEv
         (by change VolInstrStep _ _ _ _ _ _ _; rw [h.same.ctx]; exact hx')⟩
     | volUB hvol hno =>
       rw [h.cbody]
       refine ⟨_, .volUB (by rwa [isVol_renI]) ?_⟩
-      rintro ⟨ev, ρ', m', hx⟩
+      rintro ⟨ev, ρ', m', -, hx⟩
       change VolInstrStep _ _ _ _ _ _ _ at hx
       rw [h.same.ctx] at hx
       obtain ⟨ρs', hx', _⟩ := vstep_ren h.uses hx
-      exact hno ⟨ev, ρs', m', hx'⟩
+      exact hno ⟨ev, ρs', m', hx'.volEv, hx'⟩
     | call hc =>
       rw [h.cbody]
       obtain ⟨s'', hc'⟩ := callStep_fwd hall h hc _ _

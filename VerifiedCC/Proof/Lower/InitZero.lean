@@ -206,7 +206,8 @@ theorem instr_inv {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {ins 
   | vol hv => obtain ⟨_, _, hs⟩ := hex; have h' := hv.isVol; rw [hs.isVol] at h'; cases h'
   | volUB hv => obtain ⟨_, _, hs⟩ := hex; rw [hs.isVol] at hv; cases hv
 
-/-- **An instruction** other than a call, which has a step. -/
+/-- **An instruction** other than a call, which has a step by
+`InstrStep` (so not a volatile access). -/
 theorem zgood_instr {F ins L B ρ mL} (hnc : Cfg.isCall ins = false) (hex : ∃ ρ' mL', InstrStep G ρ ins mL ρ' mL')
     (hall : ∀ ρ' mL', InstrStep G ρ ins mL ρ' mL' → ZGood G tgt mC F (L, B) ρ' mL') :
     ZGood G tgt mC F (.instr ins :: L, B) ρ mL := by

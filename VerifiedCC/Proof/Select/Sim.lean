@@ -221,7 +221,8 @@ theorem itemOK_lift {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : Lis
     obtain ⟨i, s', hpl, hr⟩ := hm l t' hs
     exact ⟨i, s', by simpa using Plus.step hstep hpl.star, hr⟩
 
-/-- An instruction other than a call. -/
+/-- An instruction other than a call (and, by `ShapeExtra`'s
+`instExtra`, not a volatile access). -/
 theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {k : Nat} (hB : Bnd gs opt FL k a code term stk m fa (.op i :: b) fterm fstk)

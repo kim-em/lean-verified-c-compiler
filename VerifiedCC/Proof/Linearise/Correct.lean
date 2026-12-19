@@ -142,8 +142,9 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
     cases inst with
     | op i =>
       by_cases hv : Cfg.isVol i = true
-      · by_cases h : ∃ ev ρ' m', instrSem.vexec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ev ρ' m'
-        · obtain ⟨ev, ρ', m', h⟩ := h; exact ⟨some ev, _, .vol hv h⟩
+      · by_cases h : ∃ ev ρ' m', Cfg.VolEv i ev ∧
+            instrSem.vexec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ev ρ' m'
+        · obtain ⟨ev, ρ', m', he, h⟩ := h; exact ⟨some ev, _, .vol hv he h⟩
         · exact ⟨none, _, .volUB hv h⟩
       by_cases hc : Cfg.isCall i = false
       · by_cases h : ∃ ρ' m', instrSem.exec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ρ' m'

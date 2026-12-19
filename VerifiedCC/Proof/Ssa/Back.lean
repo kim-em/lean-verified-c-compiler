@@ -230,17 +230,17 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       refine .inl ⟨_, 0, .opUB (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) ?_, .wrong⟩
       rintro ⟨ρs', m', hx⟩
       exact hno ⟨_, m', by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact (step_ren' h.uses hx).choose_spec.1⟩
-    | vol hvol hx =>
+    | vol hvol _ hx =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
       change VolInstrStep _ _ _ _ _ _ _ at hx
       rw [h.same.ctx] at hx
       obtain ⟨ρs', hs', hw⟩ := vstep_ren h.uses hx
-      exact .inl ⟨_, 0, .vol (by rwa [isVol_renI] at hvol) hs', .run ⟨_, _, _, h.op_next hG hw⟩ (recordEv_rel hs _)⟩
+      exact .inl ⟨_, 0, .vol (by rwa [isVol_renI] at hvol) hs'.volEv hs', .run ⟨_, _, _, h.op_next hG hw⟩ (recordEv_rel hs _)⟩
     | volUB hvol hno =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
       refine .inl ⟨_, 0, .volUB (by rwa [isVol_renI] at hvol) ?_, .wrong⟩
-      rintro ⟨ev, ρs', m', hx⟩
-      exact hno ⟨ev, _, m', by
+      rintro ⟨ev, ρs', m', -, hx⟩
+      exact hno ⟨ev, _, m', (vstep_ren' h.uses hx).choose_spec.1.volEv, by
         change VolInstrStep _ _ _ _ _ _ _; rw [h.same.ctx]; exact (vstep_ren' h.uses hx).choose_spec.1⟩
     | call hc =>
       obtain ⟨i, rest, rfl, hi, rfl⟩ := h.op_inv

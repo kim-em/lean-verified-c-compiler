@@ -660,12 +660,39 @@ theorem vstore_readonly_wrong : (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9000
 theorem vload_unmapped_wrong : (flatLTS [unitW] FLW).step (vstW vloadIt 0x100) none .wrong :=
   .volWrong rfl rfl
 
-def vstore4It : Inst := .op (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 7) 4)
+def vstore4It : Inst := .op (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 0x12345678) 1)
 
 theorem vstore4_past_wrong : (flatLTS [unitW] FLW).step (vstW vstore4It 0x9013) none .wrong :=
   .volWrong rfl rfl
-theorem vstore4_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vstore4It 0x9010) (some (.vol true 0x9010 (.mk 32 7))) s :=
+/-- ... and writes all four bytes, little-endian. -/
+theorem vstore4_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vstore4It 0x9010)
+      (some (.vol true 0x9010 (.mk 32 0x12345678))) s ∧
+    (memAt s 0x9010, memAt s 0x9011, memAt s 0x9012, memAt s 0x9013) = (some 0x78, some 0x56, some 0x34, some 0x12) :=
+  ⟨_, .vol rfl rfl, rfl⟩
+
+/-- A 4-byte volatile load whose second byte is unmapped is undefined. -/
+def mV6 : FMem := fun a => if a = 0x9011 then none else m3 a
+def vload4It : Inst := .op (.vload (t := .int .b32 false) ⟨2⟩ (Expr.temp ⟨1⟩) 1 .plain)
+theorem vload4_partly_unmapped_wrong : (flatLTS [unitW] FLW).step (vstW vload4It 0x9010 mV6) none .wrong :=
+  .volWrong rfl rfl
+
+/-- Neither may touch the frame's reserved bytes: `g`'s slot is
+`[0x1fff4, 0x1fff8)` of its frame `[0x1fff0, 0x20000)`, so a 4-byte access
+from `0x1fff6` reaches its reserved `0x1fff8`; one at `0x1fff4` is
+defined. -/
+theorem vload4_reserved_wrong : (flatLTS [unitW] FLW).step (vstW vload4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+theorem vstore4_reserved_wrong : (flatLTS [unitW] FLW).step (vstW vstore4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+theorem vload4_slot_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vload4It 0x1fff4) (some (.vol false 0x1fff4 (.mk 32 0))) s :=
   ⟨_, .vol rfl rfl⟩
+
+/-- A volatile store whose value has none (a division by zero, C17
+6.5.5p5) is undefined, at a writable address. -/
+def vstoreDivIt : Inst := .op (.vstore (Expr.temp ⟨1⟩)
+  (Expr.bin .div (Expr.const (w := .b8) (s := false) 1) (Expr.const 0)) 1)
+theorem vstore_div_wrong : (flatLTS [unitW] FLW).step (vstW vstoreDivIt 0x9013) none .wrong :=
+  .volWrong rfl rfl
 theorem vstore_not_instr : (wAct 0x9013 []).instr FLW (fun _ => false) (fun _ => false) m3
     (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 7) 1) = none := rfl
 theorem vload_not_instr : (wAct 0x9013 []).instr FLW (fun _ => false) (fun _ => false) mV5

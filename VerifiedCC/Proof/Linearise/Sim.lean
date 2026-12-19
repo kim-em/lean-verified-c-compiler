@@ -917,11 +917,11 @@ theorem step_run (hok : ∀ U ∈ us, Lc.Ok U) : ∀ (n : Nat) {s : Lc.Stmt} {k 
       | opUB hc hv hno =>
         refine Goal.bad (.instrUB hc hv fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩)
         show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
-      | @vol _ _ _ _ _ _ ev ρ' m' _ hx =>
+      | @vol _ _ _ _ _ _ ev ρ' m' _ _ hx =>
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) hck (SI.skip hk) hsuf.tail (recordEv_rel hstk)) (.vol hx)
       | volUB hv hno =>
-        refine Goal.bad (.volUB hv fun ⟨ev, ρ', m', h⟩ => hno ⟨ev, ρ', m', ?_⟩)
+        refine Goal.bad (.volUB hv fun ⟨ev, ρ', m', h⟩ => hno ⟨ev, ρ', m', h.volEv, ?_⟩)
         show VolInstrStep _ _ _ _ _ _ _; rw [ctx_cact]; exact h
       | call hcs =>
         obtain ⟨i', s', hr, hlc⟩ := callStep_cfg hok hck hk hsuf.tail hstk hcs

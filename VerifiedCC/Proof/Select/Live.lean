@@ -110,7 +110,8 @@ theorem resolve_live {gs : List Cfg.Unit} {fa : FAct} {e₂ : FTemps} {S : List 
   | direct => rfl
   | indirect p => simp only [resolveCallee, eval_live hA (e := p) hS]
 
-/-- The flat step of an instruction other than a call reads only its
+/-- The flat step (`FAct.instr`) of an instruction other than a call or
+a volatile access (those are `vinstr_live`'s) reads only its
 uses: from temporaries that agree on a set holding the uses, it gives
 the same memory and temporaries that agree on the set and the
 destination. -/

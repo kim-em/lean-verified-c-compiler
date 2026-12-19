@@ -305,7 +305,7 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   cases hs with
   | op _ _ hx => exact absurd hx (instrStep_none hg)
   | opUB => trivial
-  | vol _ hx => exact absurd hx (volInstrStep_none hg)
+  | vol _ _ hx => exact absurd hx (volInstrStep_none hg)
   | volUB => trivial
   | call hc =>
     exfalso

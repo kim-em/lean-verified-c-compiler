@@ -9,8 +9,10 @@ import VerifiedCC.IR.Cfg.Flat
 # The memory bridge: instructions
 
 `instr_sim`: whenever the source (`IR.InstrStep`, the instruction rules
-`Cfg.lts` runs on) can execute an instruction other than a call, the
-flat machine (`FAct.instr`) executes it too, and the source can make a
+`Cfg.lts` runs on) can execute an instruction other than a call or a
+volatile access, the flat machine (`FAct.instr`) executes it too (a
+volatile access is `vol_instr_sim`'s, by `IR.VolInstrStep` and
+`FAct.vinstr`), and the source can make a
 step whose temporaries and memory are related to the flat ones, with the
 blocks' shapes unchanged (`Keeps`), provided no live object meets the
 bytes the flat machine reserves and no writable object meets the bytes

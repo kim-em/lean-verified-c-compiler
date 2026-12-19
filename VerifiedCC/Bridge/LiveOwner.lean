@@ -313,7 +313,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   cases hs with
   | op _ _ hx => exact Good.mono (OwnK.instr hx) h
   | opUB => exact good_nil _
-  | vol _ hx =>
+  | vol _ _ hx =>
     have h' := Good.mono (OwnK.vinstr hx) h
     show Good _ (_ ++ stkLive (Cfg.recordEv _ _))
     rw [stkLive_recordEv]

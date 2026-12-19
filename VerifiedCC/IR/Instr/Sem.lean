@@ -33,9 +33,9 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
 
 An instruction other than a call or a volatile access with no step is
-undefined behaviour (the languages' `instrUB` rules), as a redex of the C
+undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
 semantics with no `Red` step is (`Step.exprUB`); a volatile access with
-no step is too (`volUB`, as `Step.volUB`). The instruction's undefined
+no step is too (`Lc.Step.volUB`, `Cfg.Step.volUB`, as `C.Step.volUB`). The instruction's undefined
 cases are not all the C rule's (a byte load of a `_Bool` reads any byte):
 that the source is undefined wherever the instruction is, or the
 instruction's results are the source's, is the lowering proof's.
@@ -230,7 +230,10 @@ the operands: the access of `load` or `store`, then the block's address
 revealed (`Mem.Reveal`: it is in the trace, but the block is not
 exposed), and the value read or written as the event's (`VolVal`). The
 event's address is the accessed byte's. The access, the reveal and the
-event are `C.VolStep`'s; the source's other premises (its footprint's
+event are `C.VolStep`'s: the access keeps its ordinary effects (a
+pointer fragment's integer decoding may expose its block, as a plain
+load's does), and the event's reveal places the block without exposing
+it; the source's other premises (its footprint's
 `WriteClash` and, for a store, `NoConflict`; a `_Bool`'s decoding, which a
 byte load does not check) are the lowering proof's to discharge. -/
 inductive VolInstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Event → Cfg.Temps → Mem → Prop
@@ -246,6 +249,10 @@ inductive VolInstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Event 
 theorem VolInstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps}
     {m' : Mem} (h : VolInstrStep X ρ i m ev ρ' m') : Cfg.isVol i = true := by
   cases h <;> rfl
+
+theorem VolInstrStep.volEv {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps}
+    {m' : Mem} (h : VolInstrStep X ρ i m ev ρ' m') : Cfg.VolEv i ev := by
+  cases h <;> trivial
 
 theorem InstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
     (h : InstrStep X ρ i m ρ' m') : Cfg.isVol i = false := by
