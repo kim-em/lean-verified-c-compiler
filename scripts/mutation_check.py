@@ -86,11 +86,13 @@ Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [-
 (see scripts/mutation-check.sh). The mutations are documented in
 docs/design/MUTATIONS.md.
 """
+import contextlib
 import fcntl
 import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -6457,16 +6459,131 @@ def run_env(cmd):
     return None
 
 
+class Stopped(SystemExit):
+    """A stop signal (STOP_SIGNALS) ends the run: raised in the main thread
+    by the handler, and by `run` in a worker once the run is stopping. A
+    SystemExit, so the process exits with 128 plus the signal's number, as
+    a shell reports a process the signal ended, and no `except Exception`
+    takes it for a check's outcome."""
+
+    def __init__(self, signum):
+        super().__init__(128 + signum)
+        self.signum = signum
+
+
+# A stop signal (#779: `timeout`'s SIGTERM, a closed terminal's SIGHUP,
+# Ctrl-C) is a normal exit, so the `finally` blocks remove the scratch
+# directories: the handler ends the process group of every child `run`
+# started (each in a session of its own, so `lake` and the `lean` it
+# starts go together), then raises Stopped in the main thread. A child
+# still running STOP_GRACE seconds later is killed. SIGKILL cannot be
+# handled.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+STOP_GRACE = 10
+_CHILDREN = set()  # the running children of `run`
+_CHILDREN_LOCK = threading.RLock()  # re-entrant: the handler runs in the main thread, which may hold it
+_STOPPING = threading.Event()
+_STOP = {"signum": None, "defer": 0}  # the stop signal, once one came; stop_deferred's depth
+
+
+def _end_children(sig):
+    """Send SIG to the process group of each running child of `run`."""
+    with _CHILDREN_LOCK:
+        procs = list(_CHILDREN)
+    for p in procs:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, sig)
+
+
+def _on_stop(signum, frame):
+    """The handler of STOP_SIGNALS: the first one stops the run (the
+    children's process groups end, Stopped is raised, or, inside
+    stop_deferred, when it ends); a later one is ignored."""
+    with _CHILDREN_LOCK:
+        if _STOPPING.is_set():
+            return
+        _STOP["signum"] = signum
+        _STOPPING.set()
+    _end_children(signal.SIGTERM)
+    t = threading.Timer(STOP_GRACE, _end_children, (signal.SIGKILL,))
+    t.daemon = True
+    t.start()
+    if not _STOP["defer"]:
+        raise Stopped(signum)
+
+
+def install_stop_handlers():
+    """Make each of STOP_SIGNALS stop the run (_on_stop), but one the
+    process was started to ignore (`nohup`'s SIGHUP). From the main thread
+    only."""
+    for sig in STOP_SIGNALS:
+        if signal.getsignal(sig) is not signal.SIG_IGN:
+            signal.signal(sig, _on_stop)
+
+
+@contextlib.contextmanager
+def stop_deferred():
+    """A stop signal that comes inside the block (a scratch directory's
+    removal) is raised when the block ends, so the block finishes."""
+    _STOP["defer"] += 1
+    try:
+        yield
+    finally:
+        _STOP["defer"] -= 1
+    if _STOPPING.is_set() and not _STOP["defer"] and _STOP["signum"] is not None:
+        raise Stopped(_STOP["signum"])
+
+
+@contextlib.contextmanager
+def child(start):
+    """The child process START() starts (a Popen with
+    start_new_session=True), tracked while the block runs, so a stop
+    signal ends its process group. Stopped if the run is stopping, the
+    child not started. On leaving the block, a child still running (the
+    block left by an exception), and what is left of its process group
+    once the run is stopping, are killed, and the child is waited for."""
+    with _CHILDREN_LOCK:
+        if _STOPPING.is_set():
+            raise Stopped(_STOP["signum"])
+        p = start()
+        _CHILDREN.add(p)
+    try:
+        yield p
+    finally:
+        with _CHILDREN_LOCK:
+            _CHILDREN.discard(p)
+        if p.poll() is None or _STOPPING.is_set():
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+
+
 def run(cmd, cwd, tmpdir=None):
     """CMD's exit status and output (stdout and stderr), run in CWD
-    (run_env), with TMPDIR set to TMPDIR if given. The output is read as
-    UTF-8, an undecodable byte replaced (U+FFFD)."""
+    (run_env), with TMPDIR set to TMPDIR if given, in a session of its own
+    (`child`). The output is read as UTF-8, an undecodable byte replaced
+    (U+FFFD)."""
     env = run_env(cmd)
     if tmpdir:
         env = dict(env or os.environ, TMPDIR=tmpdir)
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
-                       encoding="utf-8", errors="replace")  # a diagnostic log: an undecodable byte is no failure
-    return p.returncode, p.stdout
+    with child(lambda: subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                        env=env, encoding="utf-8", errors="replace",  # a log: no failure
+                                        start_new_session=True)) as p:
+        out, _ = p.communicate()
+    return p.returncode, out
+
+
+def pool_map(fn, items, workers):
+    """FN of each of ITEMS, at most WORKERS at once, in ITEMS's order. An
+    exception, raised by FN or in this thread (Stopped), cancels the calls
+    not started and waits for the running ones (a stop has ended their
+    children) before it propagates."""
+    ex = ThreadPoolExecutor(max_workers=workers)
+    try:
+        futs = [ex.submit(fn, x) for x in items]
+        return [f.result() for f in futs]
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
 
 
 class CopyError(Exception):
@@ -7121,9 +7238,8 @@ def env_reports(base, tests):
     declare alike, the import order decides which declaration is kept
     and which module it is attributed to)."""
     tests = sorted(set(tests))
-    with ThreadPoolExecutor(max_workers=max(1, min(len(tests), 4))) as ex:
-        futs = [ex.submit(env_report, base, [t]) for t in tests]
-    return {t: f.result() for t, f in zip(tests, futs)}  # an EnvError is raised here
+    reps = pool_map(lambda t: env_report(base, [t]), tests, max(1, min(len(tests), 4)))  # or an EnvError
+    return dict(zip(tests, reps))
 
 
 def source_module(file):
@@ -8476,8 +8592,7 @@ def main(argv):
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
             return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
-        with ThreadPoolExecutor(max_workers=jobs) as ex:
-            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]], reps), muts))
+        results = pool_map(lambda m: check(base, work, m, keep, full, ranges[m["test"]], reps), muts, jobs)
         print()
         print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
         for m, st, info, dt in results:
@@ -8489,7 +8604,8 @@ def main(argv):
               f"({time.time() - t0:.0f}s total; logs in {work if keep else 'removed scratch dir'})")
     finally:
         if not keep:
-            shutil.rmtree(work, ignore_errors=True)
+            with stop_deferred():
+                shutil.rmtree(work, ignore_errors=True)
     return status
 
 
@@ -21544,4 +21660,5 @@ MUTATIONS += [
 ]
 
 if __name__ == "__main__":
+    install_stop_handlers()
     sys.exit(main(sys.argv[1:]))
