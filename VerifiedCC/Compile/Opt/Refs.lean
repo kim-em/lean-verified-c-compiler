@@ -66,6 +66,8 @@ def instrRefs (fn : SymRef) : Instr → List RefKey
   | .call _ (.indirect p) sig args => .call none sig :: exprRefs fn p ++ args.flatMap fun a => exprRefs fn a.2
   | .farith _ _ a b => exprRefs fn a ++ exprRefs fn b
   | .fconv _ a => exprRefs fn a
+  | .vload _ p _ _ => exprRefs fn p
+  | .vstore p v _ => exprRefs fn p ++ exprRefs fn v
 
 /-- The references of a block instruction: `alloc` and `free` name
 slots. -/

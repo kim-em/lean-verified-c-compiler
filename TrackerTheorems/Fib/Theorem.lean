@@ -96,7 +96,9 @@ theorem step_top {log : List Event} {m : Mem} {l : Option Event} {s : State}
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := callIn_main ht hof
     rw [mainBody_params] at hbind
     obtain ⟨-, rfl, rfl, rfl⟩ := bindParams_nil hbind
-    exact .inr (.inl ⟨rfl, _, _, _, _, _, rfl, hnr, hops, rfl⟩)
+    have harea : (env A).area [] = A :=
+      funext fun _ => propext ⟨fun h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls] at hc, .inl⟩
+    exact .inr (.inl ⟨rfl, _, _, _, _, _, rfl, hnr, harea ▸ hops, rfl⟩)
   | callInVol hok ht _ _ hof hvol =>
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
     obtain ⟨hl, rfl, -⟩ := hok

@@ -96,6 +96,16 @@ inductive Instr where
   /-- `x := (f') a`, a conversion between the floating formats (C11
   6.3.1.5; `C.FltConv`): any result the C view permits. -/
   | fconv {f f' : C.FFmt} (x : Temp (.flt f')) (a : Expr (.flt f))
+  -- Volatile part (c) (milestone 4, docs/TARGET-SEMANTICS.md, *Volatile
+  -- accesses*): a volatile access is its own instruction, with its event,
+  -- so that the correspondence of each volatile event to the instruction
+  -- that performs it is by construction (docs/design/COMPILER-ARCH.md).
+  /-- `x := *p` through a volatile lvalue (C17 5.1.2.3p6, 6.7.3p7;
+  `C.VolStep.load`): `load`'s read, which is also an event. -/
+  | vload {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (kind : LoadKind)
+  /-- `*p := v` through a volatile lvalue (`C.VolStep.store`): `store`'s
+  write, which is also an event. -/
+  | vstore {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat)
   deriving Repr
 
 /-- The offset by which `ptrAdd` commits an ambiguous pointer

@@ -95,7 +95,8 @@ theorem matchAt_binds : ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.matc
     intro t e m h
     cases e <;> simp only [Pat.matchAt, reduceCtorEq, Option.some.injEq] at h
     subst h; exact ⟨rfl, rfl⟩
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv
+  | vload | vstore =>
     intro t e m h; cases e <;> simp [Pat.matchAt] at h
 
 theorem matchE_binds {p : Pat} {t : Sty} {e : Expr t} {m : Match} (h : p.matchE e = some m) : p.Binds m :=
@@ -193,7 +194,8 @@ theorem matchAt_size_le : ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.ma
     intro t e m h b hb
     cases e <;> simp only [Pat.matchAt, reduceCtorEq, Option.some.injEq] at h
     subst h; simp at hb
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv
+  | vload | vstore =>
     intro t e m h; cases e <;> simp [Pat.matchAt] at h
 
 /-- A top-level match binds strict subterms (or no expression). -/
@@ -239,7 +241,8 @@ theorem matchTop_size {p : Pat} {t : Sty} {e : Expr t} {m : Match} (h : p.matchT
   | sym | slot | null =>
     cases e <;> simp only [Pat.matchAt, reduceCtorEq, Option.some.injEq] at h
     subst h; simp at hb
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv
+  | vload | vstore =>
     cases e <;> simp [Pat.matchAt] at h
 
 /-! ### Covering patterns match -/
@@ -376,7 +379,8 @@ theorem matchAt_defined (FL : FlatLayout) (fa : Cfg.FAct) :
     intro t e m h v hv
     cases e <;> simp only [Pat.matchAt, reduceCtorEq, Option.some.injEq] at h
     subst h; exact Match.Defined.nil_holes rfl
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv
+  | vload | vstore =>
     intro t e m h; cases e <;> simp [Pat.matchAt] at h
 
 theorem matchE_defined {FL : FlatLayout} {fa : Cfg.FAct} {p : Pat} {t : Sty} {e : Expr t} {m : Match}

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.SlotLemmas
+import VerifiedCC.Bridge.TermLemmas
 
 /-!
 # The memory bridge: instructions, `alloc` and `free`
@@ -47,12 +48,13 @@ theorem opSim : OpSim gs E FL m₀ := by
     have hsym := ha.addrSym hsr
     have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
     have hρ : TempsRel ta m a.temps fa.temps := ha.temps
-    have bad : (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
+    have bad : isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
         SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
-      fun hex => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hex)), Or.inl trivial⟩
+      fun hv hex => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex)), Or.inl trivial⟩
     cases hst with
     | instr hf =>
       rename_i temps f'
+      have hv := FAct.instr_isVol hf
       by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         obtain ⟨ρ', m', temps₂, f₂, heq, hs', hI', hext, hk, hρ'⟩ :=
@@ -61,7 +63,7 @@ theorem opSim : OpSim gs E FL m₀ := by
         rw [hf] at heq; cases heq
         have h0 := ha.keeps hext hk
         have hstep : Step instrSem gs E log (.run (.op i :: body) term a stk m) none
-            (.run body term { a with temps := ρ' } stk m') := Step.op (R := instrSem) hi hs'
+            (.run body term { a with temps := ρ' } stk m') := Step.op (R := instrSem) hi hv hs'
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
         refine ⟨reach_step hreach hstep,
           ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩,
@@ -69,16 +71,41 @@ theorem opSim : OpSim gs E FL m₀ := by
         · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
           exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, hstk⟩
         · exact hmap.instr hf
-      · exact .inl (bad hex)
-    | instrWrong _ hf =>
+      · exact .inl (bad hv hex)
+    | instrWrong _ hv hf =>
       by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hMI hsym hslot hρ hfi.reserved (show HeapInv gs FL ta m fa.heap from hheap).writable
             (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) hs₁
         rw [hf] at heq; cases heq
-      · exact .inl (bad hex)
+      · exact .inl (bad hv hex)
     | call => simp [isCall] at hi
     | callWrong => simp [isCall] at hi
+    | vol hv hf =>
+      rename_i ev temps f'
+      by_cases hex : ∃ ev ρ' m', VolInstrStep (a.ctx gs) a.temps i m ev ρ' m'
+      · obtain ⟨ev₁, ρ₁, m₁, hs₁⟩ := hex
+        obtain ⟨ev', ρ', m', temps₂, f₂, heq, hs', hI', hext, hk, hρ'⟩ :=
+          vol_instr_sim hMI hsym hslot hρ hfi.reserved (show HeapInv gs FL ta m fa.heap from hheap).writable hs₁
+        rw [hf] at heq; cases heq
+        have h0 := ha.keeps hext hk
+        have hstep : Step instrSem gs E log (.run (.op i :: body) term a stk m) (some ev)
+            (.run body term { a with temps := ρ' } (recordEv stk ev) m') := Step.vol (R := instrSem) hv hs'.volEv hs'
+        refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
+        refine ⟨reach_step hreach hstep,
+          ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩,
+            TermStep.StackRel.recordEv (hs.keeps hext hk) _, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4⟩, hgeo.2⟩, (by simpa only [liveOf, memOf, TermStep.stkLive_recordEv] using hown.keeps hk), hfn.keeps hk, ?_, ?_, hheap.keeps hk⟩
+        · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
+          exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, TermStep.StkCode.recordEv hstk _⟩
+        · exact hmap.vinstr hf
+      · exact .inl ⟨_, Star.single (l := none) (cstep (Step.volUB (R := instrSem) hv fun ⟨e, ρ₂, m₂, _, h⟩ => hex ⟨e, ρ₂, m₂, h⟩)), Or.inl trivial⟩
+    | volWrong hv hf =>
+      by_cases hex : ∃ ev ρ' m', VolInstrStep (a.ctx gs) a.temps i m ev ρ' m'
+      · obtain ⟨ev₁, ρ₁, m₁, hs₁⟩ := hex
+        obtain ⟨_, _, _, _, _, heq, _⟩ :=
+          vol_instr_sim hMI hsym hslot hρ hfi.reserved (show HeapInv gs FL ta m fa.heap from hheap).writable hs₁
+        rw [hf] at heq; cases heq
+      · exact .inl ⟨_, Star.single (l := none) (cstep (Step.volUB (R := instrSem) hv fun ⟨e, ρ₂, m₂, _, h⟩ => hex ⟨e, ρ₂, m₂, h⟩)), Or.inl trivial⟩
 
 /-! ### `free` -/
 
