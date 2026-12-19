@@ -300,7 +300,9 @@ structure Opt.Pass where
 ```
 
 `Opt.Refines` *(PR 1)* is `Sem.Refines` with, under a premise, every
-`SilentBad` escape genuine undefined behaviour of the admitted source
+escape (a source failure at a prefix of the target's trace, which the
+failing step's own event may end; `SilentBad` is the simulation rule's
+form of it) genuine undefined behaviour of the admitted source
 semantics (`GenuineUbAfter`, section 2.1, *As implemented*) or an environment contract violation. The
 premise is that no model-only failure, one the model has where the
 admitted source profile (an accepted edition, with the profile's
@@ -370,7 +372,11 @@ or a fault of `bt` after a prefix of `bs`'s trace, as in
 `Sem.Beh.Improves`, or an escape at a trace `tr` that `bt` extends where
 `bs` is `envBad tr`, or `ub tr` with `GenuineUbAfter S MO s tr`: an
 execution of `S` from `s` with trace `tr` whose last step enters an
-undefined-behaviour state from a state `MO` does not mark. The premise
+undefined-behaviour state from a state `MO` does not mark. That reads as
+"the first failure is genuine" only where undefined-behaviour states are
+terminal, as `Cfg.lts`'s are: in a system that steps on from one, a
+later step could stand in for the first (today's all-state `ModelOnly`
+rules that out as well). The premise
 is `NoModelOnly S MO s`: `s` is not an undefined-behaviour state, and no
 step into one from a state reachable from `s` is taken from a state `MO`
 marks. `Opt.Refines.refines` gives `Sem.Refines`, `Opt.Refines.refl`

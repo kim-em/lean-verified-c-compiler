@@ -2896,6 +2896,22 @@ if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -
   timer_refuses "is the same file" "--asm=$out/opt-src.c" "$out/opt-src.c"
   timer_refuses "is the same file" "--asm=$out/opt-hl.s" "$out/opt-src.c"
   timer_refuses "standard output, where the timings go, is the same file" --asm=/dev/stdout "$fx/b.c"
+  # In lean-cc's order: with the PIE probe needed, the frontend's option
+  # mapping before the backend's refusal; with an explicit code model, a
+  # missing input before the frontend's.
+  timer_refuses "__STDC_NO_THREADS__" -fvisibility=protected -D__STDC_NO_THREADS__=1 "$fx/b.c"
+  timer_refuses "No such file or directory" -fno-pie -D__STDC_NO_THREADS__=1 "$out/opt-missing.c"
+  # The streams as the timer resolves them: standard input and standard
+  # error naming the input or the file.
+  : > "$out/opt-io.txt"
+  "$opt_timer" --asm=/dev/stdin "$fx/b.c" < "$out/opt-io.txt" > "$out/opt-io.txt" 2>"$out/opt-timer.err"; r=$?
+  [ $r -eq 1 ] && has -F "is the same file" < "$out/opt-timer.err" \
+    && pass "opt-timer refuses --asm=/dev/stdin naming its standard output's file" || fail "opt-timer: --asm=/dev/stdin (exit $r)"
+  cp "$fx/b.c" "$out/opt-src2.c"; rm -f "$out/opt-al.c"; ln "$out/opt-src2.c" "$out/opt-al.c"
+  "$opt_timer" --asm=/dev/stderr "$out/opt-src2.c" > /dev/null 2>>"$out/opt-al.c"; r=$?
+  [ $r -eq 1 ] && cmp -s "$fx/b.c" <(head -c "$(wc -c < "$fx/b.c")" "$out/opt-src2.c") \
+    && has -F "is the same file" < "$out/opt-al.c" \
+    && pass "opt-timer refuses --asm=/dev/stderr linked to its input" || fail "opt-timer: --asm=/dev/stderr (exit $r)"
   : > "$out/opt-so.txt"
   "$opt_timer" "--asm=$out/opt-so.txt" "$fx/b.c" > "$out/opt-so.txt" 2>"$out/opt-timer.err"; r=$?
   [ $r -eq 1 ] && has -F "standard output, where the timings go" < "$out/opt-timer.err" \

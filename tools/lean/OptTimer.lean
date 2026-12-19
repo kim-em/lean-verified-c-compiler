@@ -34,13 +34,16 @@ counts, and whether the object's assembly is `compileUnit`'s
 (`agrees`), so that the stages timed are the compiler's.
 
 It times one assembly compile of one C input: it refuses what `lean-cc
--S` refuses before compiling (an option the verified backend does not
-honour, `Driver.verifiedRefusal`; the frontend's option-mapping refusals,
-`Driver.frontendOptions`, before the PIE probe, and its environment
-refusals after it, as the driver orders them) and after it (a hidden library name, `CUnit.checkHiddenLibrary`),
-and every option it does not take. `--asm=OUT` may not be the input (by
-path or by file identity, `Driver.isOneOf`) nor standard output (by file
-identity), and both outputs are flushed and checked.
+-S` refuses before compiling, in the driver's order (with the host's PIE
+default needed, the frontend's option mapping, `Driver.frontendOptions`,
+before the probe; then an option the verified backend does not honour,
+`Driver.verifiedRefusal`; a missing input; the frontend's other
+refusals) and after it (a hidden library name,
+`CUnit.checkHiddenLibrary`), and every option it does not take.
+`--asm=OUT` names a file, which may not be the input nor one of the
+timer's standard streams (each resolved in the timer, then compared by
+real path and by device and inode), and both outputs are flushed and
+checked.
 
 It is a measurement tool, not `lean-cc`: the driver reaches the compiler
 only through `compileProgram` (scripts/main-compiler.txt), and these
@@ -109,14 +112,18 @@ def takes (a : String) : Bool :=
     ["-fpie", "-fPIE", "-fpic", "-fPIC", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"].contains a ||
     ((a.startsWith "-D" || a.startsWith "-U" || a.startsWith "-I") && a.length > 2)
 
-/-- Is the file `f` this process's standard output (the same device and
-inode, the shell's `-ef`)? The test runs with this process's standard
-output as its own, so that a name that resolves through standard output
-(`/dev/stdout`, or a link to it) resolves as it would here. -/
-def sameAsStdout (f : String) : IO Bool := do
-  let child ← IO.Process.spawn { cmd := "sh", args := #["-c", "[ \"$1\" -ef /dev/stdout ]", "sh", f],
-                                 stdin := .null, stdout := .inherit, stderr := .inherit }
-  return (← child.wait) == 0
+/-- `f`'s real path, resolved in this process (`/dev/stdout` names this
+process's standard output), or none if it does not resolve to a name (a
+pipe, a socket). -/
+def resolved (f : String) : IO (Option String) :=
+  try (some ·.toString) <$> IO.FS.realPath f catch _ => pure none
+
+/-- Are the resolved names `a` and `b` one file: the same path, or the
+same device and inode (`Driver.fileIds`: hard links)? -/
+def sameFile (a b : String) : IO Bool := do
+  if a == b then return true
+  let ids ← Driver.fileIds #[a, b]
+  return ids[0]? == ids[1]?
 
 def main (args : List String) : IO UInt32 := do
   -- The timer's own options come first; the rest are `lean-cc`'s, then the file.
@@ -145,20 +152,31 @@ def main (args : List String) : IO UInt32 := do
   let i ← match o.inputs.toList with
     | [i] => if i.lang == .c && i.path == path then pure i else throw (IO.userError s!"opt-timer: {i.path}: not a C file")
     | _ => throw (IO.userError s!"opt-timer: exactly one C input is timed ({usage})")
-  -- What the verified backend does not honour is refused, as `lean-cc` refuses it.
-  if let some e := Driver.verifiedRefusal o.codegen i then throw (IO.userError e)
-  -- The assembly is not written over the input (by real path or by file identity).
-  if let some f := asmOut then
-    if ← Driver.isOneOf f [i.path] then
-      throw (IO.userError s!"opt-timer: --asm={f}: the input file '{i.path}' is the same file")
-    -- Nor over the timer's own output (`/dev/stdout`, or the file standard
-    -- output is redirected to): by file identity.
-    if ← System.FilePath.pathExists f then
-      if ← sameAsStdout f then
-        throw (IO.userError s!"opt-timer: --asm={f}: standard output, where the timings go, is the same file")
-  -- The frontend's options are refused before the host's PIE probe, as `lean-cc` refuses them.
-  if let .error e := Driver.frontendOptions o then throw (IO.userError e)
+  -- In `lean-cc`'s order (`Driver.main`, `Driver.build`): with the host's
+  -- PIE default needed, the frontend's option mapping is refused before
+  -- the probe runs; then what the verified backend does not honour
+  -- (`verifiedRefusal`), then a missing input, then the frontend's other
+  -- refusals (the option mapping, on the explicit code model's path).
+  -- The timer takes no prefix map, so `macroMapRefusal?` has nothing to refuse.
+  if o.needsPieLevel then
+    if let .error e := Driver.frontendOptions o then throw (IO.userError e)
   let o ← if o.needsPieLevel then pure { o with hostPieLevel := (← Driver.pieLevelOf o) } else pure o
+  if let some e := Driver.verifiedRefusal o.codegen i then throw (IO.userError e)
+  Driver.checkInputsExist o
+  -- The assembly is written over none of the input and the timer's own
+  -- standard streams: each name resolved here (`realPath`, in this
+  -- process, so that `/dev/stdout` or `/dev/stdin` name what they name
+  -- for the timer), then compared by real path and by device and inode.
+  if let some f := asmOut then
+    if ← System.FilePath.pathExists f then
+      let some fr ← resolved f
+        | throw (IO.userError s!"opt-timer: --asm={f}: not the name of a file (a pipe or a socket?)")
+      if ← sameFile fr (← IO.FS.realPath i.path).toString then
+        throw (IO.userError s!"opt-timer: --asm={f}: the input file '{i.path}' is the same file")
+      for (fd, what) in [(1, "standard output, where the timings go,"), (0, "standard input"), (2, "standard error")] do
+        if let some r ← resolved s!"/proc/self/fd/{fd}" then
+          if ← sameFile fr r then
+            throw (IO.userError s!"opt-timer: --asm={f}: {what} is the same file")
   let fo ← match Driver.frontendOptions o with
     | .ok f => pure f
     | .error e => throw (IO.userError e)

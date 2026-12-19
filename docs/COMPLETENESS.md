@@ -7,7 +7,10 @@ or proved unreachable. The totality theorem is about
 `VerifiedCC.Compile.compileObj`, `compileUnit` with the object's
 compiler-side fields forgotten (`VerifiedCC/Compile/Pipeline.lean`;
 `compileUnit`'s error branches are its);
-its statement is `Main.TotalStatement` (`VerifiedCCSpec/Correctness.lean`), and
+its statements are `Main.TotalIntakeStatement` and `Main.TotalWTStatement`,
+the instances of the schema `Main.TotalStatement` with the intake and
+with the pinned frontend's `WellTyped` and the named source predicates as the acceptance predicate
+(`VerifiedCCSpec/Correctness.lean`), and
 `Main.total_of_passes` (`Main/Compose.lean`) proves its first conjunct
 (every accepted unit compiles) from the lanes' totality lemmas; its
 second (the objects of linked units link, `Link.link`) follows

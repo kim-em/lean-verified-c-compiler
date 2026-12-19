@@ -58,6 +58,22 @@ def unit3 : Cfg.Unit :=
 #guard (refusing.apply unit3).2 == ("refusing", 0, 0, 3)
 #guard (idle.apply unit3).2 == ("idle", 0, 3, 0)
 
+/-- One of each outcome, by function: changes `f` (its entry to 1),
+leaves `g`, refuses `h`. -/
+def mixed : Pass where
+  name := "mixed"
+  prep g := { unit := g }
+  run _ f :=
+    if f.name.name == "f" then
+      if h : f.entry = 1 then .noChange else .changed { f with entry := 1 } (fun e => h (by rw [← e]))
+    else if f.name.name == "g" then .noChange else .fallback
+  needsSsa := false
+  levels := [.O1]
+
+-- Each function counted by its own outcome, and only `f`'s body changed.
+#guard (mixed.apply unit3).2 == ("mixed", 1, 1, 1)
+#guard (mixed.unit unit3).funcs.map (·.entry) == unit3.funcs.map fun f => if f.name.name == "f" then 1 else f.entry
+
 -- In order, each pass's counts.
 #guard (runPasses [refusing, idle] unit3).2 == [("refusing", 0, 0, 3), ("idle", 0, 3, 0)]
 #guard (runPasses [idle, refusing] unit3).2 == [("idle", 0, 3, 0), ("refusing", 0, 0, 3)]
@@ -334,6 +350,69 @@ theorem ub_exact : Opt.Refines (fun _ => True) tgtU () srcU false := by
   intro bt hb
   rw [tgtU_beh hb]
   exact ⟨.ub [], srcU_ub, .inl rfl⟩
+
+/-! A genuine escape: after a visible event, a step from an unmarked
+state into undefined behaviour (`srcV`, nothing marked) permits a target
+that emits the event and terminates (`tgtV`); and through two links, a
+genuine escape at the middle program matched exactly by the last source
+composes (`Opt.Refines.trans`, the premise on the last source only). -/
+
+def tgtV : LTS Bool _root_.Unit := { step := fun s l s' => s = false ∧ l = some () ∧ s' = true, final := fun s => s = true, ub := fun _ => False }
+def srcV : LTS Nat _root_.Unit :=
+  { step := fun s l s' => (s = 0 ∧ l = some () ∧ s' = 1) ∨ (s = 1 ∧ l = none ∧ s' = 2), final := fun _ => False,
+    ub := fun s => s = 2 }
+
+theorem tgtV_star {tr : List _root_.Unit} {s' : Bool} (h : Star tgtV false tr s') :
+    (tr = [] ∧ s' = false) ∨ (tr = [()] ∧ s' = true) := by
+  cases h with
+  | refl => exact .inl ⟨rfl, rfl⟩
+  | step h hs =>
+    obtain ⟨-, rfl, rfl⟩ := h
+    cases hs with
+    | refl => exact .inr ⟨rfl, rfl⟩
+    | step h _ => exact absurd h.1 (by decide)
+
+theorem tgtV_beh {bt : Beh _root_.Unit} (h : Behaves tgtV false bt) : bt = .term [()] := by
+  cases h with
+  | term h hf =>
+    rcases tgtV_star h with ⟨-, rfl⟩ | ⟨rfl, -⟩
+    · simp [tgtV] at hf
+    · rfl
+  | ub _ h => exact h.elim
+  | envBad _ h => exact h.elim
+  | fault _ h => exact h.elim
+  | trap _ h => exact h.elim
+  | stuck h hs =>
+    rcases tgtV_star h with ⟨-, rfl⟩ | ⟨-, rfl⟩
+    · exact absurd ⟨rfl, rfl, rfl⟩ (hs.2.2.2.2.2 (some ()) true)
+    · exact absurd rfl hs.1
+  | diverge _ x hl =>
+    have := (x.steps 0).2.1
+    rw [hl] at this
+    cases this
+  | react x _ =>
+    have h0 := x.steps 0
+    have h1 := x.steps 1
+    rw [x.start] at h0
+    obtain ⟨-, -, e⟩ := h0
+    rw [e] at h1
+    exact absurd h1.1 (by decide)
+
+theorem srcV_ub : Behaves srcV 0 (.ub [()]) :=
+  .ub (.step (l := some ()) (.inl ⟨rfl, rfl, rfl⟩) (.step (l := none) (.inr ⟨rfl, rfl, rfl⟩) (.refl 2))) rfl
+
+theorem genuine_escape : Opt.Refines (fun _ => False) tgtV false srcV 0 := by
+  intro bt hb
+  rw [tgtV_beh hb]
+  refine ⟨.ub [()], srcV_ub,
+    Or.inr (Or.inl ⟨[()], Or.inl ⟨rfl, [()], none, 1, 2, ?_, Or.inr ⟨rfl, rfl, rfl⟩, rfl, rfl, id⟩, List.prefix_refl _⟩)⟩
+  exact .step (l := some ()) (.inl ⟨rfl, rfl, rfl⟩) (.refl 1)
+
+theorem srcV_noModelOnly : Opt.NoModelOnly srcV (fun _ => False) 0 :=
+  ⟨by simp [srcV], fun _ _ _ _ _ _ _ h => h⟩
+
+theorem two_links : Opt.Refines (fun _ => False) tgtV false srcV 0 :=
+  genuine_escape.trans (Opt.Refines.refl _ srcV 0) srcV_noModelOnly
 
 end Escape
 

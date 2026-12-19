@@ -27,8 +27,9 @@ counts the object carries (`Backend.report`, `X64.Obj.passes`).
 `compileBare` is `compileUnit` with the counts dropped: emission's
 object, which the composition reads (`compileBare_ok`).
 
-`compileUnit` (the x86-64 instance) is the function both main theorems
-are about. Only `lower` rejects (on the named source predicates).
+`compileObj`, `compileUnit` (the x86-64 instance) with the object's
+compiler-side fields forgotten, is the function both main theorems are
+about. Only `lower` rejects (on the named source predicates).
 
 **Checks between passes.** Each is decidable, and an internal error if it
 fails, so that correctness may assume it and totality owes it (PLAN.md,
