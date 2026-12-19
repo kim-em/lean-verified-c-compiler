@@ -36,7 +36,9 @@ and the target's events still use), the x86-64 target model
 (`Target/X64/`: `Kraken.lean`, `Lift.lean`, `Machine.lean`, `Link.lean`,
 `Open.lean`, the first target instance), the intake's acceptance
 predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
-`Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
+`Scoped`), the classification of a frozen unit's system files
+(`Frontend/SystemFiles.lean`: `SystemFiles.systemFiles`, `isSystem`, and
+`intake`, `Slice.intake` with them; below), the object interface (`Target/X64/Obj.lean`: `Object`,
 `ObjSection`, `Object.component`, and `Object.Models`, which relates an
 object's model to its asm program; `Compile/Error.lean`: `Opts`,
 `CompileError`) and the statements (`Correctness.lean`). The library
@@ -293,8 +295,43 @@ as part of the specification:
   `BinPermitted`, `ConvertPermitted`, `ToDoublePermitted`:
   `VerifiedCCSpec/C/Float.lean`), so a change to those predicates can
   change the permitted C behaviour without changing Kraken.
+The specification also depends on lean-c-frontend's pinned-record types
+(`Pinned.Manifest`, `Record`, `Event`, `InternalCpp.FileQuery`) through the
+classification of a frozen unit's files, which no statement mentions
+(below).
 `scripts/spec-imports.sh` checks that the specification imports only
 itself, these packages and the toolchain (an allowlist of owners).
+
+**The classification of a frozen unit's files.** No main statement
+mentions `VerifiedCC.Frontend.SystemFiles` (`Frontend/SystemFiles.lean`,
+#731). It is trusted as the definition of a frozen unit's intake: the
+files whose unused definitions `Slice.prune` may remove, a function of
+the pinned manifest and record alone (the interim classification,
+docs/LVCC-COMPILE.md, *The classification*, and the module's docstring,
+which state its rules). Two things rely on it: a consumer that states a
+property of a frozen unit's intake (lean-ffi-proofs' `LeanCImplements`),
+and the driver's frozen path, which runs this definition as it is
+(`Driver.FrozenIntake.pruned`, and `systemFiles`, its sorted list for the
+AST record), so the two prune by the same files. Its inputs are
+lean-c-frontend's pinned records, so `LeanCFrontend.Pinned.Manifest`,
+`Root`, `Record`, `Event` and `InternalCpp.FileQuery` are frontend types
+the specification now depends on, and it uses the frontend's
+`InternalCpp.joinPath`. The module imports `LeanCFrontend.Pinned`, the only
+module that defines the record types, whose import closure is the whole
+frontend. The definitions reached are those types, the types of their
+fields and `joinPath`, not the elaborator. A later repin can narrow the
+import to a light module of the record types, once lean-c-frontend has
+one (lean-c-frontend#355). Its own `dirOf` is the frontend's
+`InternalCpp.dirOf` by characters: `tests/lean/FrozenTests.lean`
+compares the two on a list of paths. It is written over lists with
+structural recursion only, so the kernel reduces it on an `include_c`
+literal: `tests/lean/FrozenKernelTests.lean` checks the classification,
+and the intake itself, by `decide +kernel` on a small frozen unit. The
+classification decides only which definitions are prunable. `Slice.prune`
+removes only those with internal (or no) linkage and no symbol attribute
+that no kept definition refers to. So a file wrongly taken as system
+loses unused internal definitions, and the unit compiled, the one the
+theorems are about, is the pruned one.
 
 **Trusted tooling outside the specification.** The linked-image check
 (`VerifiedCC/Target/LinkCheck.lean`, `Elf.lean`, `Disasm.lean`,

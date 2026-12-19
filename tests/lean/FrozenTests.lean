@@ -6,7 +6,8 @@ import Driver.Frozen
 import Driver.AstRecord
 
 /-! Unit tests for the frozen-AST compile's intake inputs
-(`Driver.FrozenIntake.systemFiles`, the interim classification) and its
+(`Driver.FrozenIntake.systemFiles`, the interim classification,
+`VerifiedCC.Frontend.SystemFiles.systemFiles` sorted) and its
 tags (`Driver.Frozen.tagOf`), checked at build time. -/
 
 open Driver LeanCFrontend
@@ -34,12 +35,16 @@ def record (evs : Array Pinned.Event) : Pinned.Record :=
 
 def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles manifest (record evs)
 
+-- The specification's `dirOf`, by characters, is the frontend's.
+#guard ["sys/sub/a.h", "a.h", "/", "", "a/", "//x", "/a/b", "sys/./g.h", "../h.h",
+        "é/ü/ß.h", "a//b/", "./x"].all fun p => VerifiedCC.Frontend.SystemFiles.dirOf p == InternalCpp.dirOf p
+
 -- The search list is the roots with `search`, in manifest order.
-#guard FrozenIntake.roleOf manifest "h.h" none 0 "sys/h.h" == .entry true
-#guard FrozenIntake.roleOf manifest "h.h" none 0 "usr/h.h" == .entry false
-#guard FrozenIntake.roleOf manifest "h.h" (some "sys/") 0 "sys/h.h" == .beside "sys/"
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "h.h" none 0 "sys/h.h" == .entry true
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "h.h" none 0 "usr/h.h" == .entry false
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "h.h" (some "sys/") 0 "sys/h.h" == .beside "sys/"
 -- `#include_next` from after `sys`: not the `sys` entry.
-#guard FrozenIntake.roleOf manifest "h.h" none 3 "sys/h.h" == .user
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "h.h" none 3 "sys/h.h" == .user
 -- A quoted search whose includer's directory has no candidate falls back
 -- to the search list. C17 6.10.2p3 leaves the quoted search
 -- implementation-defined and, where it fails, reprocesses the directive
@@ -47,7 +52,7 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 -- manifest's search list, is the pinned frontend's policy, which this
 -- pins: `"h.h"` from `src/m.c`, found in `sys`, is that system entry's,
 -- and the header is system.
-#guard FrozenIntake.roleOf manifest "h.h" (some "src/") 0 "sys/h.h" == .entry true
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "h.h" (some "src/") 0 "sys/h.h" == .entry true
 #guard sys #[find "h.h" true (some "src/") "sys/h.h"] == #["sys/h.h"]
 
 -- An aliased system include (`<./h.h>`) and a quoted include beside it:
@@ -114,8 +119,8 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 -- A beside hit in a directory with no included file has an empty set of
 -- possible includers, so it is user, though the same path is also found
 -- through a system entry.
-#guard FrozenIntake.roleOf manifest "sub/../h.h" none 0 "sys/sub/../h.h" == .entry true
-#guard FrozenIntake.roleOf manifest "../h.h" (some "sys/sub/") 0 "sys/sub/../h.h" == .beside "sys/sub/"
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "sub/../h.h" none 0 "sys/sub/../h.h" == .entry true
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifest "../h.h" (some "sys/sub/") 0 "sys/sub/../h.h" == .beside "sys/sub/"
 #guard sys #[find "sub/../h.h" false none "sys/sub/../h.h", find "../h.h" true (some "sys/sub/") "sys/sub/../h.h"] == #[]
 
 -- Quoted siblings of a system header that include each other: every
@@ -137,9 +142,9 @@ def manifestHid : Pinned.Manifest :=
 
 -- A root off the search list gives no search hit, and `start` indexes
 -- the search list (where `sys` is the third entry).
-#guard FrozenIntake.roleOf manifestHid "h.h" none 0 "hid/h.h" == .user
-#guard FrozenIntake.roleOf manifestHid "h.h" none 2 "sys/h.h" == .entry true
-#guard FrozenIntake.roleOf manifestHid "h.h" none 3 "sys/h.h" == .user
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifestHid "h.h" none 0 "hid/h.h" == .user
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifestHid "h.h" none 2 "sys/h.h" == .entry true
+#guard VerifiedCC.Frontend.SystemFiles.roleOf manifestHid "h.h" none 3 "sys/h.h" == .user
 
 -- A quoted child of a system header that is later vetoed (also reached
 -- as a user file) is not left system: the fixed point is recomputed

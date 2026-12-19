@@ -1,0 +1,80 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.Frontend.SystemFiles
+
+/-! The specification's classification of a frozen unit's files
+(`VerifiedCC.Frontend.SystemFiles`, issue #731) on records written by
+hand, as in tests/lean/FrozenTests.lean (which checks these rules and
+more by evaluation), reduced by the kernel (`decide +kernel`): the named
+tests of the mutations of `SystemFiles` (docs/design/MUTATIONS.md, *The
+classification of a frozen unit's files*). This module imports no
+command-defining module, as the mutation check requires of a named
+test's; tests/lean/FrozenKernelTests.lean reduces the same definitions
+on an `include_c` literal. -/
+
+namespace SystemFilesTests
+
+open LeanCFrontend VerifiedCC.Frontend
+
+/-- Roots: the frontend's, a system root `sys` and the source root `src`
+(tests/lean/frozen-kernel/m.json's). -/
+def manifest : Pinned.Manifest :=
+  { roots := #[{ name := "frontend", system := true, kind := .frontend },
+               { name := "sys", system := true, kind := .package "sys" },
+               { name := "src", kind := .package "src" }],
+    dialect := { std := .c17, gnu := false },
+    source := "src" }
+def find (n : String) (quoted : Bool) (dir : Option String) (found : String) (start := 0) :
+    Pinned.Event :=
+  .query (.find "#include" n quoted dir start (some found))
+
+/-- A record of `src/m.c` (identity and bytes known) with the events `evs`. -/
+def record (evs : Array Pinned.Event) : Pinned.Record :=
+  { manifest := manifest.digest, main := "src/m.c",
+    events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c"] ++ evs }
+
+-- A quoted search whose includer's directory has no candidate falls back
+-- to the search list (FrozenTests): the system entry's, so system.
+theorem quoted_fallback_system :
+    SystemFiles.systemFiles manifest (record #[find "h.h" true (some "src/") "sys/h.h"]) =
+      ["sys/h.h"] := by decide +kernel
+
+-- A system file with the primary file's identity is kept (user).
+theorem main_identity_veto :
+    SystemFiles.systemFiles manifest
+      (record #[find "m.c" false none "sys/m.c", .identity "sys/m.c" "src/m.c"]) = [] := by
+  decide +kernel
+
+-- ... and so is one with its bytes when the record lacks its identity.
+theorem main_bytes_veto :
+    SystemFiles.systemFiles manifest
+      (record #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "aa")]) = [] := by
+  decide +kernel
+
+-- A search from after the system entry (`#include_next` from `sys`)
+-- gives no role it can tell: user, so the file is not system.
+theorem conflicting_user_role :
+    SystemFiles.systemFiles manifest
+      (record #[find "h.h" false none "sys/h.h", find "h.h" false none "sys/h.h" (start := 3)]) =
+      [] := by decide +kernel
+
+-- `dirOf`, by the kernel (FrozenTests compares it with the frontend's).
+theorem dirOf_cases :
+    SystemFiles.dirOf "sys/sub/a.h" = "sys/sub/" ∧ SystemFiles.dirOf "a.h" = "" ∧
+      SystemFiles.dirOf "/" = "/" := by decide +kernel
+
+-- The inclusions of tests/lean/frozen-kernel/src/k.c (its record's
+-- searches): `<sh.h>`, which includes `"inner.h"` beside itself (system
+-- through the fixed point), and `"local.h"` beside the primary file.
+theorem beside_chain_system :
+    SystemFiles.systemFiles manifest
+      (record #[find "sh.h" false none "sys/sh.h", .identity "sys/sh.h" "sys/sh.h",
+                find "inner.h" true (some "sys/") "sys/inner.h",
+                .identity "sys/inner.h" "sys/inner.h",
+                find "local.h" true (some "src/") "src/local.h",
+                .identity "src/local.h" "src/local.h"]) =
+      ["sys/sh.h", "sys/inner.h"] := by decide +kernel
+
+end SystemFilesTests
