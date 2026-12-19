@@ -232,7 +232,7 @@ the load is the C load and the stages begin. -/
 theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
     (hal : C.alignOf T l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p))
-    (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (charRead T l.ty)) m ρ' m₁) :
+    (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind T l.ty)) m ρ' m₁) :
     ∃ b off x, ρ' = compT₁ ρ n₂ x wl sl ∧ C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al) ∧
       m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x ∧
       (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂ ∨
@@ -250,7 +250,7 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
           cases kl <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs'
         rw [this]; simp [Cfg.chunkOf, styOf_bytes hty.sl' hty.nbl]
       rw [hc, hal]
-    replace hl := loadAt_charRead hacc hl
+    replace hl := loadAt_readKind hacc hl
     refine ⟨_, _, _, rfl, hacc, hl, ?_⟩
     by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂
     · exact .inl hnc
@@ -556,7 +556,7 @@ theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ :
 
 /-- A lowered load: the C semantics' load of the address. -/
 theorem load_inv {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {n : Nat} {a : Expr .ptr} {al : Nat} {p : C.Ptr}
-    {ch : Bool} {m m₁ : C.Mem} (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n⟩ : Temp t) a al ch) m ρ' m₁) :
+    {ch : LoadKind} {m m₁ : C.Mem} (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n⟩ : Temp t) a al ch) m ρ' m₁) :
     ∃ b off x, ρ' = ρ.set ⟨t, ⟨n⟩⟩ x ∧ IR.LoadAt ch m (Cfg.chunkOf t) al p b off m₁ x := by
   cases h with
   | load ha' hl => rw [ha] at ha'; cases ha'; exact ⟨_, _, _, rfl, hl⟩

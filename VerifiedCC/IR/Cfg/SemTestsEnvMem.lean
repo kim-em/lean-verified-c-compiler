@@ -40,7 +40,7 @@ variable (R : InstrSem) (log : List Event) (a : Act)
 
 /-- `strlen(s)` pending, with `s` at `x`, its `size_t` result discarded,
 the caller to continue with an empty block returning nothing. -/
-def cfgStrFrame (x : Nat) : Frame := .pending "strlen" [a64 x] [] (some (.int .b64 false)) none [] (.ret none) a
+def cfgStrFrame (x : Nat) : Frame := .pending "strlen" [a64 x] [] (some ⟨.int .b64 false, false⟩) none [] (.ret none) a
 
 /-- **`Cfg` takes a return of the wrong length**, which C's contract
 refuses on the view of the same memory (where it allows the length in
@@ -74,7 +74,7 @@ theorem cfg_dec_unchecked :
 
 /-- `int g(int *p)`, one block returning nothing. -/
 def fnG : Func :=
-  { name := ⟨"g", false⟩, sig := ⟨[.ptr], some (.int .b32 true)⟩, slots := [], params := [(0, .ptr)], entry := 0,
+  { name := ⟨"g", false⟩, sig := { params := [.ptr], ret := some (.int .b32 true), fnParams := [false] }, slots := [], params := [(0, .ptr)], entry := 0,
     blocks := [(0, { params := [], body := [], term := .ret none })] }
 
 def unitG : Cfg.Unit := { target := "x86_64-linux", syms := [⟨"g", false⟩], globals := [], decls := [], funcs := [fnG] }

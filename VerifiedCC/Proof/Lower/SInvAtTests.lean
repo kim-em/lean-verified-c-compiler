@@ -104,7 +104,7 @@ example : C.noAbiTy (srcL [dblUnit]).target dblFn.type.ret.ty = false ∧
 type, and not at `false`. -/
 example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
     AbiTyRAt true Target.x86_64_linux (.float .double) (.flt f) :=
-  ⟨by simp [Compile.Lower.styOf?, hf], (fun q h => by cases h), rfl⟩
+  ⟨by simp [Compile.Lower.styOf?, hf], rfl⟩
 
 example {t : IR.Sty} : ¬ AbiTyR Target.x86_64_linux (.float .double) t := fun h => by
   simp [AbiTyRAt, Compile.Lower.styOf?] at h
@@ -117,13 +117,13 @@ example : Compile.Lower.styOf? Target.x86_64_linux_ldbl64 (.float .longDouble) t
     (C.fltFmt Target.x86_64_linux_ldbl64 .double).map IR.Sty.flt := rfl
 
 example {t : IR.Sty} : ¬ AbiTyRAt true Target.x86_64_linux_ldbl64 (.float .longDouble) t :=
-  fun h => absurd h.2.2 (by decide)
+  fun h => absurd h.2 (by decide)
 
 /-- A `double` result relates to its floating IR type at `true`, not at
 `false`. -/
 example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
     RetTyRAt true Target.x86_64_linux dblTy (some (.flt f)) :=
-  .inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], (fun q h => by cases h), rfl⟩
+  .inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], rfl⟩
 
 example {rt' : Option IR.Sty} : ¬ RetTyR Target.x86_64_linux dblTy rt' := by
   rintro (⟨h, -⟩ | ⟨t, -, h, -⟩)
@@ -134,8 +134,8 @@ example {rt' : Option IR.Sty} : ¬ RetTyR Target.x86_64_linux dblTy rt' := by
 `true`, its result type related to the floating IR type. -/
 example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k a dst K a'} {fm : C.FFmt}
     (hf : C.fltFmt Target.x86_64_linux .double = some fm) (hs : SuspRAt EM ps us true e c k a dst K a') :
-    FrameRAt EM ps us true (.pending f args hist dblTy e c k a) (.pending f args hist (some (.flt fm)) dst K a') :=
-  .pending hs (.inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], (fun q h => by cases h), rfl⟩)
+    FrameRAt EM ps us true (.pending f args hist dblTy e c k a) (.pending f args hist ((some (.flt fm)).map (abiOf dblTy.ty)) dst K a') :=
+  .pending hs (.inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], rfl⟩)
 
 /-- **The returning state of `f`** has `SInvAt true` with its memory's
 facts: its result type `double` passes the return clause. -/
@@ -202,7 +202,8 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
     subst hbody
     have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
     exact ⟨rfl, by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
-      fun p hp => by simp [jumpBody] at hp, by decide⟩
+      fun p hp => by simp [jumpBody] at hp, by decide,
+      by rw [Lc.Func.abiParams, hp]; rfl⟩
 
 /-- So `f` and its lowering at the flag are `DefOKAt true`. -/
 example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
@@ -257,8 +258,8 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     subst hbody
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
-    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_⟩
-    · rw [hp]; exact .cons ⟨rfl, (fun q h => by cases h), rfl⟩ .nil
+    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_⟩
+    · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
       refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
       intro fk₁ fk₂ h₁ h₂
@@ -271,6 +272,8 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     · -- `g` is covered: a `double` parameter and result are in the ABI
       -- relation's domain.
       decide
+    · -- Its `double` parameter is read from the ABI unmarked.
+      rw [Lc.Func.abiParams, hp, sigOf?_fnParams (func_inv hf).2.1]; rfl
 
 /-! ### A call with a floating argument and result -/
 

@@ -214,11 +214,11 @@ def ti (i : Nat) : Temp .cint := ⟨i⟩
 def g : SymRef := { name := "g" }
 
 theorem load_sym :
-    (selInstr [] (.load (ti 0) (.sym g) 4 false) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
+    (selInstr [] (.load (ti 0) (.sym g) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
   decide +kernel
 
 theorem load_slot :
-    (selInstr [] (.load (ti 0) (.slot 3) 4 false) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+    (selInstr [] (.load (ti 0) (.slot 3) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
 
 theorem store_sym :
@@ -601,11 +601,11 @@ def fs (i : Nat) : Temp (.flt .f32) := ⟨i⟩
 /-- `d = f(x, n)` with `double f(float, int)`: the floating argument
 and the result are SSE, the integer argument INTEGER. -/
 theorem call_flt_selected :
-    selInstr [] (.call (some ⟨.flt .f64, fd 1⟩) (.direct g) ⟨[.flt .f32, .cint], some (.flt .f64)⟩
+    selInstr [] (.call (some ⟨.flt .f64, fd 1⟩) (.direct g) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
         [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
       ([.call g [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
         (some (.b64, true, some (tempReg (fd 1))))], 0) ∧
-    selInstr [] (.call (some ⟨.flt .f32, fs 1⟩) (.indirect (.temp ⟨4⟩)) ⟨[.cint, .flt .f64], some (.flt .f32)⟩
+    selInstr [] (.call (some ⟨.flt .f32, fs 1⟩) (.indirect (.temp ⟨4⟩)) { params := [.cint, .flt .f64], ret := some (.flt .f32) }
         [⟨.cint, .temp (ti 3)⟩, ⟨.flt .f64, .temp (fd 2)⟩]) 0 =
       ([.callInd (tempReg (⟨4⟩ : Temp .ptr)) [⟨.b32, true, tempReg (ti 3), false⟩, ⟨.b64, false, tempReg (fd 2), true⟩]
         (some (.b32, true, some (tempReg (fs 1))))], 0) := by
@@ -620,11 +620,11 @@ theorem ret_flt_selected :
 /-- A discarded floating result keeps its class, directly and through
 a pointer (`f(x, n)` and `(*p)(x, n)` with `double f(float, int)`). -/
 theorem call_flt_discarded :
-    selInstr [] (.call none (.direct g) ⟨[.flt .f32, .cint], some (.flt .f64)⟩
+    selInstr [] (.call none (.direct g) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
         [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
       ([.call g [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
         (some (.b64, true, none))], 0) ∧
-    selInstr [] (.call none (.indirect (.temp ⟨4⟩)) ⟨[.flt .f32, .cint], some (.flt .f64)⟩
+    selInstr [] (.call none (.indirect (.temp ⟨4⟩)) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
         [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
       ([.callInd (tempReg (⟨4⟩ : Temp .ptr)) [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
         (some (.b64, true, none))], 0) := by
@@ -633,7 +633,7 @@ theorem call_flt_discarded :
 /-- `float h(float x, int n) { return x; }`, selected whole: the
 parameters in slots 0 and 1, `x` loaded into temporary 1. -/
 def fltB : Cfg.Block :=
-  { params := [], body := [.op (.load (fs 1) (.slot 0) 4 false)], term := .ret (some ⟨.flt .f32, .temp (fs 1)⟩) }
+  { params := [], body := [.op (.load (fs 1) (.slot 0) 4 .plain)], term := .ret (some ⟨.flt .f32, .temp (fs 1)⟩) }
 
 def fltF : Cfg.Func :=
   { name := { name := "h" }, sig := { params := [.flt .f32, .cint], ret := some (.flt .f32) },
