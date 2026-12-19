@@ -4788,7 +4788,8 @@ for neg in swapped:"a proof of another statement is refused" otherast:"a proof a
     otherstmt:"a statement other than its place's generic statement is refused"; do
   nn=${neg%%:*}; nd=${neg#*:}; nd=${nd//\"/}
   if [ ! -s "$out/theorems-$nn.expect" ]; then
-    fail "theorems: no row of theorems.toml for the $nn check"; continue; fi
+    # No proved row to perturb (a table of draft rows only): nothing to refuse.
+    echo "SKIP theorems: $nd (no row of theorems.toml names its proofs)"; continue; fi
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
     > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
   sok=1

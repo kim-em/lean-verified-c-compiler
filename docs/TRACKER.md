@@ -19,7 +19,7 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
 | `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps and the sqlite3 shell's SQL input (Apache-2.0) |
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
-| `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
+| `scripts/tracker/tomlsubset.py` | reads the subset of TOML the tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
 | `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/2`; version 2 records, for each of lean-cc's units, whether one of its reasons has a code, and the generator reads no other version) |
@@ -29,6 +29,7 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements and proofs |
 | `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
 | `scripts/tracker/theorem-proofs.py` | checks that each proof `theorems.toml` names proves its statement, with the standard axioms only (see *Theorems*) |
+| `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
 | `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
 
 ## Collecting
@@ -660,9 +661,12 @@ or its correctness theorems import depends on it
   elaborator, the frontend's decoder and the freezer, which the kernel
   does not check. `scripts/tracker/theorem-ast.py` writes it, with the
   defines of the program's `bench/run.py` workload (for fib,
-  `-DFIB_MAX=38`); the module lists the SHA-256 of the system headers the
-  record names (those the unit's declarations come from; the unit also
-  depends on headers of macros only, which it does not name);
+  `-DFIB_MAX=38`); the module records the SHA-256 of the source, which
+  the check compares on every host, and lists the SHA-256 of the system
+  headers the record names (the presumed names of the system files the
+  unit's tokens come from, each refused unless an existing absolute file;
+  the unit also depends on headers of macros only, which it does not
+  name);
 * **its statements** (`Spec.lean`): the C theorem, that in the open
   semantics of the unit (`C.openLTS`), from every initial state, in the
   environment `Common.env` (`putchar`'s contract and a hosted program's
@@ -685,8 +689,10 @@ or its correctness theorems import depends on it
   C library keeps it: call by call, the bytes each call wrote to the
   stream, not what reaches the file, which a later write error may
   lose); startup and `exit` list no reads, `stdout`'s buffer is the
-  library's own, and no signal ends the process during a call (premises
-  of the contracts);
+  library's own, and no signal ends the process during a call, at
+  startup or in `exit`'s flush (premises of the contracts); the run's
+  entry is a function the startup can call with no arguments, which for
+  each program its proof shows is `main` (fib's `callIn_main`);
 * **its proofs**: the C theorem by a derivation of `Run.Reach` (every
   execution reaches a final state through states of an invariant, but for
   the environment's waits), composed one function at a time, with the

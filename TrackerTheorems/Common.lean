@@ -58,7 +58,9 @@ inductive Writes : List Char → List Event → Prop
       Writes (ch :: s) (.extCall "putchar" [.mk 32 (charArg ch)] :: .extRet (some (.mk 32 r)) ops :: evs)
 
 /-- **The run of a program meant to write `out`**: the startup calls it
-in (`main`, with no arguments), it makes exactly the calls of `putchar`
+in (a function it can call with no arguments, which `Run` does not
+name: that it is `main` is each program's own fact, for fib
+`Fib.callIn_main`), it makes exactly the calls of `putchar`
 for the characters of `out`, in order, each answered as the contract
 allows (`Writes`), `main` returns 0, and the startup ends the process
 with status 0. The environment's operations at the call in and at the

@@ -32,9 +32,10 @@ import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "scripts", "tracker"))
-import tomlsubset  # noqa: E402
+import theoremrows  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
+PROGRAMS = os.path.join(REPO, "scripts", "tracker", "programs.toml")
 LEAN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 LEAN_FILE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)*\.lean")
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
@@ -46,32 +47,9 @@ class InputError(Exception):
 
 def load_rows(path):
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = tomlsubset.loads(f.read())
-    except (OSError, UnicodeDecodeError, ValueError) as e:
-        raise InputError(f"{path}: {e}") from e
-    if set(doc) != {"theorem"}:
-        raise InputError(f"{path}: the table must hold [[theorem]] rows and nothing else, not {sorted(doc)}")
-    rows = doc["theorem"]
-    if not isinstance(rows, list):
-        raise InputError(f"{path}: `theorem` is not an array of tables")
-    for r in rows:
-        ns, names, proofs = r.get("namespace"), r.get("statements"), r.get("proofs", [])
-        file, ast = r.get("file"), r.get("ast")
-        ok = (isinstance(ns, str) and LEAN_NAME.fullmatch(ns) and isinstance(names, list) and names
-              and isinstance(proofs, list) and len(proofs) in (0, len(names))
-              and all(isinstance(n, str) and LEAN_NAME.fullmatch(n) for n in names + proofs)
-              and all(isinstance(f, str) and LEAN_FILE.fullmatch(f) for f in (file, ast)))
-        if not ok or len(names) != len(TEMPLATES):
-            raise InputError(f"{path}: {r.get('program')!r}: bad namespace, file, ast, statements or proofs"
-                             f" (the statements are {len(TEMPLATES)}: the C theorem's, then the corollary's)")
-    for k in ("program", "namespace", "ast", "file"):
-        vals = [r.get(k) for r in rows]
-        if len(set(vals)) != len(vals):
-            raise InputError(f"{path}: two rows share a {k}")
-    if any(r["ast"] == q["file"] for r in rows for q in rows):
-        raise InputError(f"{path}: a row's ast is a statements file")
-    return rows
+        return theoremrows.load(path, PROGRAMS)
+    except ValueError as e:
+        raise InputError(str(e)) from e
 
 
 def module_of(file):

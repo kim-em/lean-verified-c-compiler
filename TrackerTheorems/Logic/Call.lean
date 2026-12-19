@@ -82,8 +82,12 @@ theorem InertOrCall.notBuiltin {L a m r} (h : InertOrCall L a m r) : r.isBuiltin
   h.elim (·.notBuiltin) (·.notBuiltin)
 
 /-- **The steps of an expression whose every redex is inert or a call**:
-an ordinary `Red` step at an inert redex, or a call (`CallStep`). A ready
-call has a step (`hcs`), so `Step.callUB` does not apply. -/
+an ordinary `Red` step at an inert redex, or a call (`CallStep`). The
+premise `hcs` gives, for a ready call node, a `CallStep` of the whole
+expression, not of that call: it is not tied to the call's position, so
+it shows that `Step.callUB` (which needs no call step at all) does not
+apply, not that each ready call can proceed (with two ready calls, one a
+null designator, the other's step meets it). -/
 theorem step_calls {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
     {stk : List Frame} {m : Mem}
     (hp : ∀ r₀ x r', Plug r r₀ x r' → InertOrCall L a m r₀)
@@ -241,7 +245,9 @@ theorem exec_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {Q : Stat
 expressions): from every expression state whose expression meets `P`,
 every execution reaches `Q`, if a done expression's state does, every
 redex of an expression not done is inert or a call, a step exists, an
-ordinary step keeps `P` and decreases `μ`, and every call either
+ordinary step keeps `P` and decreases `μ` (the call premise, as in
+`step_calls`, is a `CallStep` of the whole expression, not of the ready
+call it is given), and every call either
 returns, its execution reaching an expression state that meets `P` with
 a smaller `μ`, or reaches `Q` itself, inside the callee (so an execution
 may end at `Q` before the expression is done); the steps through either

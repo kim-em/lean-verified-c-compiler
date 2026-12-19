@@ -2138,6 +2138,10 @@ try:
           fibrow_ is not None and all(f"<code>{n}</code>" in fibrow_.group(0) for n in ("CSpec", "MachineSpec"))
           and "proofs named: c_spec, machine_spec" in fibrow_.group(0)
           and all(f"<code>{n}</code>" in text["p/fib.html"] for n in ("CSpec", "MachineSpec"))
+          and "proofs named: c_spec, machine_spec" in text["p/fib.html"]
+          and re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]) is not None
+          and "<code>CSpec</code>" not in re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]).group(0)
+          and "proofs named" not in re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]).group(0)
           and "About the unit recorded in <code>TrackerTheorems/Fib/Program.lean</code>" in text["p/fib.html"]
           and "<th>Theorem</th>" not in text["p/coremark.html"])
     thm_ = dict(file="F.lean", ast="P.lean", proofs=[], statements=[("S", 3, 4)], rev="abc1234")
@@ -2151,6 +2155,15 @@ try:
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",
           gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))
+    lits_ = [("namespace A\ndef quote : Char := '\"'\ndef S : Prop := True\nend A\n", (3, 3)),
+             ('namespace A\ndef r := r#"a " \ndef S : Prop := False"#\ndef S : Prop :=\n  True\nend A\n', (4, 5)),
+             ("namespace A\nmutual\ndef f : Nat := 0\nend\ndef S : Prop := True\nend A\n", (5, 5)),
+             ("namespace A\n/-- doc\n  /- note -/\n-/\ndef S : Prop := True\nend A\n", (2, 5)),
+             ("namespace A\ndef x' := 1\ndef S : Prop := x' = 1\nend A\n", (3, 3)),
+             ("namespace O\ndef S : Prop := True\nend O\nnamespace A\ndef S : Prop := True\nend A\n", (5, 5))]
+    check("statement_lines: a character or raw string literal, a mutual block, a comment nested in the doc"
+          " comment, a primed name and another namespace's definition are read right",
+          all(gen.statement_lines(t, "S", "x", "A") == want for t, want in lits_))
     check("generate: an unstable gcc reference shows why",
           "unstable (timed run crashed)" in gen.program_html(
               dict(name="u", title="U", kind="classic", record="repo", units=[], diagnostics=[], other_errors=[],

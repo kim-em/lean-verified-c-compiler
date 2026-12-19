@@ -30,6 +30,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
 import tomlsubset  # noqa: E402
+import theoremrows  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -1008,40 +1009,74 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
     return page("lean-cc software tracker", "\n".join(out), "", results, repo)
 
 
-def lean_code(text):
-    """`text` with its comments (`--` to the end of the line, and `/- -/`,
-    nested, doc comments among them) blanked out, newlines kept, and string
-    literals' contents blanked too, so that a declaration in a comment is not taken for
-    one."""
-    out, i, n, depth = list(text), 0, len(text), 0
+def lean_scan(text):
+    """(code, comments): `text` with its comments (`--` to the end of the
+    line, and `/- -/`, nested, doc comments among them) and the contents of
+    its string and character literals (`"..."`, raw `r#"..."#`, `'c'`)
+    blanked out, newlines kept, so that a declaration in a comment or a
+    literal is not taken for one; and the (start, end) offsets of each
+    outermost block comment."""
+    out, i, n, depth, start, spans = list(text), 0, len(text), 0, 0, []
+    ident = re.compile(r"[\w.'!?\u0080-\uffff]")
+
+    def blank(a, b):
+        for k in range(a, min(b, n)):
+            if text[k] != "\n":
+                out[k] = " "
+
     while i < n:
         c = text[i]
-        if depth == 0 and c == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                step = 2 if text[i] == "\\" else 1
-                for k in range(i, min(i + step, n)):
-                    if text[k] != "\n":
-                        out[k] = " "
-                i += step
-            i += 1
+        if depth > 0:
+            if text.startswith("/-", i):
+                depth += 1
+                blank(i, i + 2)
+                i += 2
+            elif text.startswith("-/", i):
+                depth -= 1
+                blank(i, i + 2)
+                i += 2
+                if depth == 0:
+                    spans.append((start, i))
+            else:
+                blank(i, i + 1)
+                i += 1
         elif text.startswith("/-", i):
-            depth += 1
-            out[i] = out[i + 1] = " "
+            depth, start = 1, i
+            blank(i, i + 2)
             i += 2
-        elif depth > 0 and text.startswith("-/", i):
-            depth -= 1
-            out[i] = out[i + 1] = " "
-            i += 2
-        elif depth == 0 and text.startswith("--", i):
-            while i < n and text[i] != "\n":
-                out[i] = " "
+        elif text.startswith("--", i):
+            e = text.find("\n", i)
+            e = n if e < 0 else e
+            blank(i, e)
+            i = e
+        elif c == "r" and (i == 0 or not ident.match(text[i - 1])) and re.match(r'r#*"', text[i:]):
+            hashes = re.match(r'r(#*)"', text[i:]).group(1)
+            close = '"' + hashes
+            e = text.find(close, i + 2 + len(hashes))
+            e = n if e < 0 else e + len(close)
+            blank(i + 1, e)
+            i = e
+        elif c == '"':
+            k = i + 1
+            while k < n and text[k] != '"':
+                k += 2 if text[k] == "\\" else 1
+            blank(i + 1, k)
+            i = k + 1
+        elif c == "'" and (i == 0 or not ident.match(text[i - 1])):
+            m = re.match(r"'(\\.[^']*|[^'\\\n])'", text[i:])
+            if m:
+                blank(i + 1, i + m.end() - 1)
+                i += m.end()
+            else:
                 i += 1
         else:
-            if depth > 0 and c != "\n":
-                out[i] = " "
             i += 1
-    return "".join(out)
+    return "".join(out), spans
+
+
+def lean_code(text):
+    """`text` with comments and literals blanked (lean_scan)."""
+    return lean_scan(text)[0]
 
 
 def statement_lines(text, name, where, ns=None):
@@ -1055,14 +1090,15 @@ def statement_lines(text, name, where, ns=None):
     modifier), and, given `ns`, in the namespace `ns` (by the `namespace`,
     `section` and `end` lines before it)."""
     lines = text.split("\n")
-    code = lean_code(text).split("\n")
+    code_text, spans = lean_scan(text)
+    code = code_text.split("\n")
     spaces, stack = [], []
     for l in code:
         spaces.append(".".join(x for x in stack if x))
         m = re.match(r"^namespace\s+(\S+)\s*$", l)
         if m:
             stack.append(m.group(1))
-        elif re.match(r"^(noncomputable\s+)?section\b", l):
+        elif re.match(r"^(noncomputable\s+)?section\b", l) or re.match(r"^mutual\s*$", l):
             stack.append(None)
         elif re.match(r"^end\b", l) and stack:
             stack.pop()
@@ -1074,14 +1110,13 @@ def statement_lines(text, name, where, ns=None):
                         f"{' in the namespace ' + ns if ns else ''}, not one of the form `def {name}`")
     i = hits[0]
     lo = i
-    if i > 0 and lines[i - 1].rstrip().endswith("-/"):
-        j = i - 1
-        while j >= 0 and not lines[j].lstrip().startswith("/-"):
-            j -= 1
-        if j < 0:
-            raise DataError(f"{where}: the comment above {name} has no start")
-        if lines[j].lstrip().startswith("/--"):
-            lo = j
+    # The doc comment: an outermost `/--` comment ending on the line above.
+    line_start = [0]
+    for l in lines:
+        line_start.append(line_start[-1] + len(l) + 1)
+    for a, b in spans:
+        if i > 0 and line_start[i - 1] <= b - 1 < line_start[i] and text.startswith("/--", a):
+            lo = text.count("\n", 0, a)
     hi = i
     k = i + 1
     while k < len(lines) and (not lines[k].strip() or lines[k][0].isspace()):
@@ -1111,31 +1146,14 @@ def load_theorems(path=THEOREMS, root=REPO):
     is `rev` if the file is that commit's. Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks."""
-    with open(path, encoding="utf-8") as f:
-        doc = tomlsubset.loads(f.read())
-    if set(doc) != {"theorem"} or not isinstance(doc["theorem"], list):
-        raise DataError(f"{path}: the table must hold [[theorem]] rows and nothing else, not {sorted(doc)}")
-    rows = doc["theorem"]
-    for k in ("program", "namespace", "ast", "file"):
-        vals = [r.get(k) for r in rows]
-        if len(set(map(str, vals))) != len(vals):
-            raise DataError(f"{path}: two theorem rows share a {k}")
+    try:
+        rows = theoremrows.load(path, os.path.join(HERE, "programs.toml"))
+    except ValueError as e:
+        raise DataError(str(e)) from e
     out = {}
     for r in rows:
-        prog, file, names, ns, ast = r.get("program"), r.get("file"), r.get("statements"), r.get("namespace"), r.get("ast")
-        proofs = r.get("proofs", [])
-        if not (isinstance(prog, str) and NAME.match(prog)) or prog in out:
-            raise DataError(f"{path}: a theorem row with a bad or repeated program {prog!r}")
-        for k, v in (("file", file), ("ast", ast)):
-            if not (isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_/]+\.lean", v)):
-                raise DataError(f"{path}: {prog}: bad {k} {v!r}")
-        if not (isinstance(ns, str) and LEAN_QNAME.match(ns)):
-            raise DataError(f"{path}: {prog}: bad namespace {ns!r}")
-        if not (isinstance(names, list) and names and all(isinstance(n, str) and LEAN_NAME.match(n) for n in names)):
-            raise DataError(f"{path}: {prog}: bad statements {names!r}")
-        if not (isinstance(proofs, list) and all(isinstance(n, str) and LEAN_NAME.match(n) for n in proofs)
-                and len(proofs) in (0, len(names))):
-            raise DataError(f"{path}: {prog}: proofs must be empty or name one theorem per statement")
+        prog, file, names, ns, ast, proofs = (r["program"], r["file"], r["statements"], r["namespace"], r["ast"],
+                                              r["proofs"])
         with open(os.path.join(root, file), encoding="utf-8") as f:
             text = f.read()
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": checkout_rev(root, file, text),

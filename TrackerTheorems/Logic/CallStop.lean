@@ -13,7 +13,9 @@ calls it makes (as `exec_calls`), until it is done or reaches a form
 silent, a call of the environment's or one in the open semantics. As in
 `exec_calls`, a call's premise may instead reach `Q` inside the callee,
 so an execution may end at `Q` before the expression is done or `S`
-holds; the steps up to either are silent.
+holds; the steps up to either are silent. Its call premise is, as in
+`step_calls`, a `CallStep` of the whole expression, not of the given
+ready call.
 -/
 
 namespace VerifiedCC.Logic

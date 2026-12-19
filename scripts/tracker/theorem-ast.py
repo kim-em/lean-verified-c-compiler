@@ -36,7 +36,9 @@ match, any other unit fails, whatever the cause: a change of the source
 or of lean-cc, or of the host's other headers or of which headers it
 selects (a FAIL there is conservative). A module whose list of headers is
 missing, malformed or repeats a header fails, and so does one that is not
-the row's (its program, command line and namespace), before any SKIP.
+the row's (its program, command line, namespace and the SHA-256 of its
+source as the repository has it now), before any SKIP: a change of the
+source fails on every host.
 Without --check, a file that exists and is not the row's generated
 module is not overwritten (exit status 2).
 Exit status 1 if any row fails, 2 on a usage or input error. Without
@@ -56,6 +58,7 @@ sys.dont_write_bytecode = True  # read-only in --check: no caches in the checkou
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "scripts", "tracker"))
 import tomlsubset  # noqa: E402
+import theoremrows  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
 PROGRAMS = os.path.join(REPO, "scripts", "tracker", "programs.toml")
@@ -83,11 +86,7 @@ def load_rows():
     """The rows of theorems.toml, each with its program's source and
     defines from its bench/run.py workload."""
     try:
-        with open(THEOREMS, encoding="utf-8") as f:
-            doc = tomlsubset.loads(f.read())
-        if set(doc) != {"theorem"} or not isinstance(doc["theorem"], list):
-            raise ValueError(f"{THEOREMS}: the table must hold [[theorem]] rows and nothing else, not {sorted(doc)}")
-        rows = doc["theorem"]
+        rows = theoremrows.load(THEOREMS, PROGRAMS)
         with open(PROGRAMS, encoding="utf-8") as f:
             progs = {p.get("name"): p for p in tomlsubset.loads(f.read()).get("program", [])}
     except (OSError, UnicodeDecodeError, ValueError, AttributeError) as e:
@@ -96,8 +95,6 @@ def load_rows():
     ws = {w["name"]: w for w in br.WORKLOADS}
     out = []
     for r in rows:
-        if not all(isinstance(r.get(k), str) for k in ("program", "namespace", "ast")):
-            raise InputError(f"{r.get('program')!r}: a row needs a program, namespace and ast")
         p = progs.get(r["program"])
         if p is None or len(p.get("bench", [])) != 1 or p["bench"][0] not in ws:
             raise InputError(f"{r['program']}: not a program of programs.toml built from one bench workload")
@@ -106,12 +103,6 @@ def load_rows():
         if len(srcs) != 1 or srcs[0][0] != "repo" or w.get("incs") or w.get("flags_str"):
             raise InputError(f"{r['program']}: its workload is not one source of this repository with defines only")
         out.append(dict(r, src=srcs[0][1], defs=list(w.get("defs", []))))
-    for k in ("program", "namespace", "ast"):
-        vals = [r[k] for r in out]
-        if len(set(vals)) != len(vals):
-            raise InputError(f"two rows of theorems.toml share a {k}")
-    if any(r["ast"] == q.get("file") for r in out for q in out):
-        raise InputError("a row's ast is a statements file")
     return out
 
 
@@ -162,12 +153,20 @@ def elaborate(row, lean_cc):
     inputs = r["intakeInputs"]
     if inputs.get("kind") != "system-files":
         raise RuntimeError(f"unexpected intake inputs: {inputs.get('kind')}")
+    # The record names the presumed names of the system files its tokens
+    # come from (#line can rename one, C17 6.10.4p4): each must be an
+    # existing absolute file, taken as the header itself; a name that is
+    # not is refused, rather than hashed as some other file.
+    for h in inputs["systemFiles"]:
+        if not (os.path.isabs(h) and os.path.isfile(h)):
+            raise RuntimeError(f"the record names a system file {h!r} that is no existing absolute path")
     headers = [(sha256_file(h), h) for h in sorted(inputs["systemFiles"])]
     return doc, headers, command_of(row)
 
 
 def module_text(row, doc, headers, command):
     title = row["program"]
+    src_sha = sha256_file(os.path.join(REPO, row["src"]))
     hl = "\n".join(f"    {h}  {p}" for h, p in headers)
     return f"""/-
 Copyright (c) 2026 Lean FRO, LLC.
@@ -184,7 +183,11 @@ post-intake unit that
 
     {command}
 
-compiles, run from the repository's root: the unit document of its AST
+compiles, run from the repository's root, from the source
+
+Source: {src_sha}  {row["src"]}
+
+the unit document of its AST
 record (`-fvcc-ast-record`), the program `Compile.compileObj` is given.
 Until milestone 14's frozen-AST compile is what the tracker uses, it is
 the program at the pinned frontend revision on a host with these system
