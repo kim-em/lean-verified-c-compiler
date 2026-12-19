@@ -107,4 +107,82 @@ theorem loop_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, Pu
     simp only [List.append_assoc] at this ⊢; exact this
 end
 
+theorem exec_initNone' {L : Linked} {E : EnvSpec} {log : List Event} {x : String} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} {b : BlockId} {lv : LocalVar} (hb : a.locals x = some b)
+    (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false) :
+    Exec L E log (fun st => ∃ m', ResetOf m b m' ∧ st = .stmt .null k a stk m') (.stmt (.init x #[]) k a stk m) :=
+  exec_initNone hb hlv hcomp fun m' hr => .done ⟨m', hr, rfl⟩
+
+section
+variable {L : Linked} {E : EnvSpec} {u bf bp bc N : Nat} {P : List Event → Prop} {W Q : State × List Event → Prop}
+
+/-- **`main` writes `output`** (module documentation): from its entry in
+`m₀`, with the traces of the write in progress allowed (`P`) and every
+state waiting in a call of `putchar` allowed (`W`), every execution
+reaches its `return 0`, `output` written, or ends allowed. -/
+theorem main_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (log₀ : List Event)
+    (m₀ : Mem) (hok₀ : MemOK m₀) (hext₀ : ExtInv L E u pcFty m₀) (hpb₀ : PBlocks u bp bc m₀)
+    (hfb₀ : FibBlock u bf m₀) (hN₀ : N ≤ m₀.next)
+    (hP : ∀ p, WritesPre output.toList p → P (log₀ ++ p))
+    (hk : ∀ evs m k, Writes output.toList evs → k.scopes = [m₀.next] → LInv L E u bf bp bc N m₀.next 39 m →
+      Reach (openLTS L E) (fun c => P c.2) W Q (.ret (.int 0) k (mainAct u m₀.next) [] m, log₀ ++ evs)) :
+    Reach (openLTS L E) (fun c => P c.2) W Q
+      (.stmt mainBody.body (.endBlock [] .stop) (Act.start u mainDecl mainBody) [] m₀, log₀) := by
+  have hT := hL.target
+  rw [output_toList] at hP hk
+  obtain ⟨fnT, pT, gnT, gT, hnT, hT', l, lc, a, b, c, d, e, f, g, p, q, r, s, t, u₁, w, hbody⟩ := mainBody_body
+  rw [hbody]
+  have hP₀ : P log₀ := by simpa using hP [] ⟨[], outL 39, [], rfl, .nil, .inl rfl⟩
+  have hok₁ : MemOK (iAlloc L u m₀).1 := by
+    rw [iAlloc_eq hT]; exact hok₀.alloc (by decide) (by decide)
+  have hblk₁ : ∃ blk, (iAlloc L u m₀).1.blocks m₀.next = some blk ∧ blk.alive = true ∧ blk.shared = false := by
+    rw [iAlloc_eq hT]; simp [Mem.alloc, Mem.update]
+  refine reach_of_rule (exec_block (allocLocals_main hT hok₁.minv.consistent)) hP₀ ?_
+  refine reach_of_rule exec_nullSeq hP₀ ?_
+  refine Exec.reach (exec_initNone' (mainAct_locals u _) (mainAct_localVar u _) (by rw [mainLV_type]; rfl)) hP₀ ?_
+  rintro _ ⟨m₁, hr, rfl⟩
+  refine reach_of_rule exec_nullSeq hP₀ (reach_of_rule exec_block_nil hP₀ (reach_of_rule exec_nullSeq hP₀ ?_))
+  have hcell₁ : CellAt m₁ m₀.next 4 4 := resetOf_cellAt hr (iAlloc_cellAt hT m₀)
+  refine reach_of_rule (exec_assignStmt ⟨⟨.local "i", tInt, p, rfl, refBlock_i, rfl, declVol_i, access_int hT⟩,
+    hcell₁, rfl⟩) hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
+  -- The loop's memory at its start.
+  have hne : ∀ {b' blk}, m₀.blocks b' = some blk → b' ≠ m₀.next := fun hb e => by
+    rw [e, hok₀.fresh _ (Nat.le_refl _)] at hb; cases hb
+  have hblks : ∀ {b'}, b' ≠ m₀.next → (storeMem m₁ m₀.next 4 0).blocks b' = m₀.blocks b' := fun hb' => by
+    rw [storeMem_blocks_ne hb', resetOf_blocks_ne hr hb', alloc_blocks_ne hb']
+  have hnx : (storeMem m₁ m₀.next 4 0).next = m₀.next + 1 := by
+    rw [storeMem_next, resetOf_next hr]; simp [Mem.alloc]
+  obtain ⟨blk₁, hb₁, ha₁, hs₁⟩ := hblk₁
+  obtain ⟨blk₂, hb₂, ha₂, hs₂⟩ := resetOf_flags hr hb₁
+  have hok₂ : MemOK m₁ := hok₁.resetOf (fun blk hb => by rw [hb₁] at hb; cases hb; exact hs₁) hr
+  have hi : LInv L E u bf bp bc N m₀.next 0 (storeMem m₁ m₀.next 4 0) := {
+    ok := hok₂.storeMem (fun blk hb => by rw [hb₂] at hb; cases hb; rw [hs₂, hs₁]) 4 0
+    ext := hext₀.of_ext (by rw [storeMem_extDefs, resetOf_extDefs hr]; rfl)
+    pb := by
+      obtain ⟨⟨blk, hb, ha, hk'⟩, blk', hb', ha', hk''⟩ := hpb₀
+      exact ⟨⟨blk, by rw [hblks (hne hb), hb], ha, hk'⟩, blk', by rw [hblks (hne hb'), hb'], ha', hk''⟩
+    fb := by
+      obtain ⟨blk, hb, ha, hk'⟩ := hfb₀
+      exact ⟨blk, by rw [hblks (hne hb), hb], ha, hk'⟩
+    hN := by rw [hnx]; omega
+    bi_lt := by rw [hnx]; bomega
+    lt := by
+      have hlt : ∀ {b' blk}, m₀.blocks b' = some blk → b' < m₀.next := fun hb =>
+        Nat.lt_of_not_le fun h => by rw [hok₀.fresh _ h] at hb; cases hb
+      obtain ⟨⟨blk, hb, -⟩, blk', hb', -⟩ := hpb₀
+      obtain ⟨blk'', hb'', -⟩ := hfb₀
+      exact ⟨hlt hb'', hlt hb, hlt hb'⟩
+    cell := by rw [cellVal_storeMem' hcell₁]; rfl
+    iblk := by
+      obtain ⟨blk₃, hb₃, ha₃, hs₃⟩ := storeMem_flags hb₂ 4 0
+      exact ⟨blk₃, hb₃, ha₃.trans (ha₂.trans ha₁), hs₃.trans (hs₂.trans hs₁)⟩ }
+  rw [show log₀ = log₀ ++ ([] : List Event) from (List.append_nil _).symm]
+  refine loop_spec (fnT := fnT) (pT := pT) (gnT := gnT) (gT := gT) (hnT := hnT) (hT' := hT') (l := l) (lc := lc)
+    (a := a) (b := b) (c := c) (d := d) (e := e) (f := f) (g := g) (s := s) (t := t)
+    hL hLp hW log₀ hP (fun evs m hw hi' => ?_) 39 0 rfl _ [] hi .nil
+  have hPe : P (log₀ ++ evs) := by simpa using hP evs (WritesPre.done hw)
+  exact reach_of_rule (fun h => exec_nullSeqEnd (exec_nullEnd (exec_nullSeq (exec_ret rfl h)))) hPe
+    (hk evs m _ hw (by simp [Cont.scopes]) hi')
+end
+
 end TrackerTheorems.Fib

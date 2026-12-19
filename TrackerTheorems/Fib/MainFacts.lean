@@ -57,7 +57,7 @@ end
 
 /-! ### Memory -/
 
-theorem MemOK.resetOf' {m m' : Mem} (h : MemOK m) {b : BlockId}
+theorem _root_.VerifiedCC.Logic.MemOK.resetOf {m m' : Mem} (h : MemOK m) {b : BlockId}
     (hb : ∀ blk, m.blocks b = some blk → blk.shared = false) (hr : ResetOf m b m') : MemOK m' := by
   rcases hr with rfl | ⟨n, blk, hblk, rfl⟩
   · exact h
