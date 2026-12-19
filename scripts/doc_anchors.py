@@ -58,7 +58,10 @@ def md_files(root):
     out = []
     for name in sorted(os.listdir(root)):
         p = os.path.join(root, name)
-        if name.endswith(".md") and os.path.isfile(p):
+        # As os.walk lists them below: a file, or a symlink that is not
+        # to a directory (a dangling one included, which then fails to
+        # open: exit 2).
+        if name.endswith(".md") and not os.path.isdir(p):
             out.append(p)
     docs = os.path.join(root, "docs")
     for d, ds, fs in os.walk(docs, onerror=raise_err):
@@ -175,30 +178,46 @@ def copy_docs(src, dst):
     check(src, targets)
 
     def place(rel, depth=0):
+        # Walk the components in file-system order: `cur` never holds a
+        # symlink, so `..` there is the parent directory.
         if depth > 40:
             raise OSError(f"symlink loop at {rel}")
-        parts = rel.split(os.sep)
-        for k in range(1, len(parts) + 1):
-            at = os.path.join(src, *parts[:k])
+        parts = [x for x in rel.split(os.sep) if x not in ("", ".")]
+        cur = []
+        i = 0
+        while i < len(parts):
+            part = parts[i]
+            i += 1
+            if part == "..":
+                if not cur:
+                    raise OSError(f"{rel} leaves the tree")
+                cur.pop()
+                continue
+            cur.append(part)
+            at = os.path.join(src, *cur)
             if os.path.islink(at):
                 to = os.readlink(at)
-                out = os.path.join(dst, *parts[:k])
+                out = os.path.join(dst, *cur)
                 if os.path.isabs(to):
-                    to = os.path.relpath(os.path.join(dst, os.path.relpath(os.path.realpath(at), src)),
-                                         os.path.dirname(out))
+                    inside = os.path.relpath(os.path.realpath(at), src)
+                    link = os.path.relpath(os.path.join(dst, inside), os.path.dirname(out))
+                    nxt = inside.split(os.sep) + parts[i:]
+                else:
+                    link = to
+                    nxt = cur[:-1] + to.split(os.sep) + parts[i:]
                 if not os.path.lexists(out):
                     os.makedirs(os.path.dirname(out), exist_ok=True)
-                    os.symlink(to, out)
-                # The prefix before `at` has no symlink, so this is lexical.
-                nxt = os.path.normpath(os.path.join(os.path.dirname(os.path.join(*parts[:k])), os.readlink(at)))
-                if os.path.isabs(nxt):
-                    nxt = os.path.relpath(os.path.realpath(at), src)
-                place(os.path.join(nxt, *parts[k:]) if parts[k:] else nxt, depth + 1)
+                    os.symlink(link, out)
+                place(os.path.join(*nxt) if nxt else ".", depth + 1)
                 return
-        out = os.path.join(dst, rel)
+            if i < len(parts):
+                # A directory passed through, which a later `..` or a
+                # symlink into it needs in the copy.
+                os.makedirs(os.path.join(dst, *cur), exist_ok=True)
+        out = os.path.join(dst, *cur)
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        if not os.path.isdir(os.path.join(src, rel)):
-            shutil.copy2(os.path.join(src, rel), out)
+        if not os.path.isdir(os.path.join(src, *cur)):
+            shutil.copy2(os.path.join(src, *cur), out)
 
     for t in sorted(set(md_files(src)) | targets):
         place(os.path.relpath(t, src))
@@ -307,20 +326,30 @@ def selftest_cases(repo, tmp):
     # and every other file the real tree's links resolve to, at the same
     # relative paths, with the symlinks on their paths), with one numeric
     # anchor of docs/C-SEMANTICS.md planted again at its end.
-    real = os.path.join(tmp, "realdup")
-    copy_docs(repo, real)
-    sem = os.path.join(real, "docs", "C-SEMANTICS.md")
-    with open(sem, encoding="utf-8") as f:
-        text = f.read()
-    first = re.search(r'<a id="(c17-[0-9]+)"></a>', text)
-    if first is None:
+    def plant(src, name, desc):
+        # The copy's diagnostics: one per scanned name of the planted file.
+        real = os.path.join(tmp, name)
+        copy_docs(src, real)
+        sem = os.path.join(real, "docs", "C-SEMANTICS.md")
+        with open(sem, encoding="utf-8") as f:
+            text = f.read()
+        first = re.search(r'<a id="(c17-[0-9]+)"></a>', text)
+        if first is None:
+            return None
+        with open(sem, "a", encoding="utf-8") as f:
+            f.write(f'\n<a id="{first.group(1)}"></a>planted\n')
+        names = [q for q in md_files(real) if os.path.realpath(q) == os.path.realpath(sem)]
+        return (desc, real, 1, [f'id="{first.group(1)}" appears 2 times'] * len(names))
+
+    c = plant(repo, "realdup", "a copy of the documents with an anchor of docs/C-SEMANTICS.md planted twice fails")
+    if c is None:
         print("FAIL doc-anchors selftest: docs/C-SEMANTICS.md has no numeric anchor to plant")
         fails += 1
     else:
-        with open(sem, "a", encoding="utf-8") as f:
-            f.write(f'\n<a id="{first.group(1)}"></a>planted\n')
-        cases.append(("a copy of the documents with an anchor of docs/C-SEMANTICS.md planted twice fails",
-                      real, 1, f'id="{first.group(1)}" appears 2 times'))
+        cases.append(c)
+    d = tree("alias", good)
+    os.symlink("C-SEMANTICS.md", os.path.join(d, "docs", "Semantics.md"))
+    cases.append(plant(d, "aliasdup", "a planted duplicate is reported once per scanned name of its file"))
     for desc, d, want_rc, want_out in cases:
         r = run(d)
         if want_rc == 0:
@@ -363,6 +392,11 @@ def selftest_cases(repo, tmp):
     print(f"{'PASS' if ok else 'FAIL'} doc-anchors selftest: a root spelled through a symlink and `..` resolves as the file system does" +
           ("" if ok else f" (exit {r.returncode}: {r.stdout.strip()})"))
     fails += not ok
+    d = tree("ln-dotdot", good + "[g](Guide.md#c17-1)\n", None, None, None,
+             {"reference/versions/v2/keep": "", "reference/versions/Guide.md": '<a id="c17-1"></a>\n'})
+    os.symlink(os.path.join("versions", "v2"), os.path.join(d, "reference", "current"))
+    os.symlink(os.path.join("..", "reference", "current", "..", "Guide.md"), os.path.join(d, "docs", "Guide.md"))
+    layouts.append(("a symlink whose target has `..` after a symlink", d))
     for desc, d in layouts:
         c = d + "-copy"
         copy_docs(d, c)
