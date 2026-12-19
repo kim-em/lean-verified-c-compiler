@@ -22,7 +22,7 @@ The definitions behind the rules for variadic functions
 
 The layout is the only part that knows the psABI. A `va_list` is
 observable as bytes: the program may pass it to an external function such
-as `vprintf` (C11 7.21.6.8), which reads it as the psABI lays it out, and
+as `vprintf` (C11 7.21.6.10), which reads it as the psABI lays it out, and
 the program's own reads of its bytes are reads of memory. So the semantics
 represents it with exactly that layout, in ordinary memory, and the
 environment needs no special rule for it.

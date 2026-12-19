@@ -189,6 +189,13 @@ def GoodStepAt (fl : Bool) (P : Program) (a : Act) (B : List String) (ty : QualT
 /-- `GoodStepAt` without the floats slice. -/
 abbrev GoodStep := GoodStepAt false
 
+/-- A slot of an initialisation whose values may be evaluated out of
+list order (`C.InitSlot`): a step not yet taken is good, and a held value
+is that of a good store. -/
+def GoodSlotAt (fl : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) : InitSlot → Prop
+  | .step st => GoodStepAt fl P a B ty st
+  | .held path e _ _ => GoodStepAt fl P a B ty (.store path e)
+
 /-- A continuation of the activation `a`, with the names `B` in scope at
 its top, typed at the flag `fl`. -/
 def GoodKAt (fl : Bool) (P : Program) (a : Act) : List String → Cont → Prop
@@ -204,6 +211,8 @@ def GoodKAt (fl : Bool) (P : Program) (a : Act) : List String → Cont → Prop
   | B, .loopFor cond step body i k => GoodSAt fl P a B (.for cond step body i) ∧ GoodKAt fl P a B k
   | B, .endSwitch k => GoodKAt fl P a B k
   | _, .stmtExpr .. => False
+  | B, .initSlots b ty slots k => (∀ sl ∈ slots, GoodSlotAt fl P a B ty sl) ∧
+      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl P a B k
 
 /-- `GoodKAt` without the floats slice. -/
 abbrev GoodK := GoodKAt false
@@ -222,6 +231,9 @@ def GoodCAt (fl : Bool) (L : Linked) (P : Program) (a : Act) (B : List String) :
   | .initBF .. => False
   -- Variable length arrays are outside the slice: no such context arises.
   | .vlaBound .. | .vlaAlloc .. => False
+  | .initHold b ty pre path e post => (∀ sl ∈ pre ++ post, GoodSlotAt fl P a B ty sl) ∧
+      GoodStepAt fl P a B ty (.store path e) ∧
+      ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty
 
 /-- `GoodCAt` without the floats slice. -/
 abbrev GoodC := GoodCAt false

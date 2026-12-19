@@ -54,6 +54,12 @@ def condTy : Bool → Ast.Expr → Bool
   | false, c => Typed.isScalar c
   | true, c => Typed.isScalar c || Typed.isFlt c
 
+/-- The step of an initialisation slot (`C.InitSlot`): a held value's is
+its store. -/
+def slotStep : C.InitSlot → InitStep
+  | .step s => s
+  | .held path e _ _ => .store path e
+
 /-- A statement continuation with the typing facts of `Typed`, in
 context `Y`, of a function of result type `ret`; with `floats` (`fl`),
 `Typed`'s at the flag. -/
@@ -68,6 +74,7 @@ def TypedKAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) : C.Cont → Prop
   | .endSwitch k => TypedKAt Y ret fl k
   | .initRest _ ty steps k => (∀ st ∈ steps, Typed.initStep Y ty st fl = true) ∧ TypedKAt Y ret fl k
   | .stmtExpr .. => False
+  | .initSlots _ ty slots k => (∀ sl ∈ slots, Typed.initStep Y ty (slotStep sl) fl = true) ∧ TypedKAt Y ret fl k
 
 /-- `TypedKAt` without `floats`. -/
 abbrev TypedK (Y : Typed.Ctx) (ret : QualType) := TypedKAt Y ret false
@@ -90,6 +97,8 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (e : C.RExpr) : C.Expr
   | .asmOp .. => False
   -- Variable length arrays are outside the slice: no such context is typed.
   | .vlaBound .. | .vlaAlloc .. => False
+  | .initHold _ ty pre path e' post => (∀ sl ∈ pre ++ post, Typed.initStep Y ty (slotStep sl) fl = true) ∧
+      Typed.initStep Y ty (.store path e') fl = true
 
 /-- `TypedCAt` without `floats`. -/
 abbrev TypedC (Y : Typed.Ctx) (ret : QualType) := TypedCAt Y ret false

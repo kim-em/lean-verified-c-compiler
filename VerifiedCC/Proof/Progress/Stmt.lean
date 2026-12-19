@@ -27,7 +27,7 @@ theorem GoodKAt.bound : ∀ {B : List String} {k : Cont}, GoodKAt fl P a B k →
   | _, .stop, h, _, _ => h.elim
   | _, .seq _ k, h, x, hx => GoodKAt.bound (k := k) h.2 x hx
   | _, .loopWhile _ _ k, h, x, hx => GoodKAt.bound (k := k) h.2 x hx
-  | _, .initRest _ _ _ k, h, x, hx => GoodKAt.bound (k := k) h.2.2 x hx
+  | _, .initRest _ _ _ k, h, x, hx | _, .initSlots _ _ _ k, h, x, hx => GoodKAt.bound (k := k) h.2.2 x hx
   | _, .endBlock bs k, ⟨xs, B', rfl, hxs, hk⟩, x, hx => by
     rcases List.mem_append.1 hx with hx | hx
     · obtain ⟨b, hb, he⟩ := hxs x hx
@@ -46,7 +46,7 @@ theorem GoodKAt.breakOut : ∀ {B : List String} {k k' : Cont} {bs : List BlockI
     k.breakOut = some (bs, k') → ∃ B', GoodKAt fl P a B' k' ∧ k.scopes = bs ++ k'.scopes
   | _, .stop, _, _, _, h => by simp [Cont.breakOut] at h
   | _, .seq _ k, _, _, hk, h => GoodKAt.breakOut (k := k) hk.2 h
-  | _, .initRest _ _ _ k, _, _, hk, h => GoodKAt.breakOut (k := k) hk.2.2 h
+  | _, .initRest _ _ _ k, _, _, hk, h | _, .initSlots _ _ _ k, _, _, hk, h => GoodKAt.breakOut (k := k) hk.2.2 h
   | _, .endBlock bs₀ k, k', bs, ⟨xs, B', rfl, _, hk⟩, h => by
     simp only [Cont.breakOut, Option.map_eq_some_iff, Prod.mk.injEq] at h
     obtain ⟨⟨bs', k''⟩, h', rfl, rfl⟩ := h
@@ -77,7 +77,7 @@ theorem GoodKAt.continueAt : ∀ {B : List String} {k k' : Cont} {bs : List Bloc
     k.continueAt = some (bs, k') → ∃ B', GoodKAt fl P a B' k' ∧ k.scopes = bs ++ k'.scopes
   | _, .stop, _, _, _, h => by simp [Cont.continueAt] at h
   | _, .seq _ k, _, _, hk, h => GoodKAt.continueAt (k := k) hk.2 h
-  | _, .initRest _ _ _ k, _, _, hk, h => GoodKAt.continueAt (k := k) hk.2.2 h
+  | _, .initRest _ _ _ k, _, _, hk, h | _, .initSlots _ _ _ k, _, _, hk, h => GoodKAt.continueAt (k := k) hk.2.2 h
   | _, .endBlock bs₀ k, k', bs, ⟨xs, B', rfl, _, hk⟩, h => by
     simp only [Cont.continueAt, Option.map_eq_some_iff, Prod.mk.injEq] at h
     obtain ⟨⟨bs', k''⟩, h', rfl, rfl⟩ := h
@@ -317,6 +317,10 @@ theorem GoodStepAt.congr {a' : Act} {ty : QualType} {st : InitStep} (hb : a'.bod
     GoodStepAt fl P a' B ty st := by
   unfold GoodStepAt ctxOf at *; rw [hb]; exact h
 
+theorem GoodSlotAt.congr {a' : Act} {ty : QualType} {sl : InitSlot} (hb : a'.body = a.body) (h : GoodSlotAt fl P a B ty sl) :
+    GoodSlotAt fl P a' B ty sl := by
+  cases sl <;> exact GoodStepAt.congr hb h
+
 /-- `GoodK` depends on the activation only through its function and the
 bindings of the names in scope. -/
 theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) :
@@ -326,6 +330,9 @@ theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) :
   | _, .loopWhile _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf (k := k) hl h.2⟩
   | _, .initRest _ _ _ k, hl, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
     ⟨fun st hs => (h₁ st hs).congr hb, ⟨x, lv, hx, (hl x hx).trans hxb,
+      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf (k := k) hl h₃⟩
+  | _, .initSlots _ _ _ k, hl, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
+    ⟨fun sl hs => (h₁ sl hs).congr hb, ⟨x, lv, hx, (hl x hx).trans hxb,
       by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf (k := k) hl h₃⟩
   | _, .endBlock bs k, hl, ⟨xs, B', he, hxs, hk⟩ => by
     subst he
@@ -338,11 +345,16 @@ theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) :
   | _, .loopFor _ _ _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf (k := k) hl h.2⟩
   | _, .endSwitch k, hl, h => GoodKAt.congr hb hf (k := k) hl h
 
-theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (h : GoodCAt fl L P a B c) :
+theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn)
+    (hl : ∀ x ∈ B, a'.locals x = a.locals x) (h : GoodCAt fl L P a B c) :
     GoodCAt fl L P a' B c := by
   cases c with
   | ite => exact ⟨h.1.congr hb hf, h.2.congr hb hf⟩
   | whileCond | doCond | forCond | forStep | switchCond => exact GoodSAt.congr hb hf h
+  | initHold =>
+    obtain ⟨h₁, h₂, x, lv, hx, hxb, hlv, hty⟩ := h
+    exact ⟨fun sl hs => (h₁ sl hs).congr hb, h₂.congr hb, x, lv, hx, (hl x hx).trans hxb,
+      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩
   | _ => exact h
 
 /-! ### Variables of the activation -/
