@@ -63,7 +63,7 @@ DEMOS = {
         ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
-        ("digits", "d72-sequencing"), ("words", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
+        ("digits", "d72-sequencing"), ("records", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
@@ -71,8 +71,9 @@ DEMOS = {
 }
 # Former demos lean-cc now compiles, collected with the demos so that a
 # regression that refuses one again is seen (times: stack arguments;
-# ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755).
-LEAN_OK = ["times", "ptrdiff", "rgb"]
+# ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
+# words: a byte pointer back to a word pointer, #755 PR 2).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -294,10 +295,6 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
       == "gnu-ext"
       and gen.classify("slice.expr", "a pointer subtraction whose element size is 2^63 bytes or more is outside "
                        "the slice", rules) == "bounds"
-      and gen.classify("slice.conv", "a conversion from 'pointer to unsigned char' to 'pointer to int', from a "
-                       "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
-                       "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)
-      == "bounds"
       and gen.classify("slice.conv", "a conversion from 'pointer to char' to 'pointer to a structure or union "
                        "type', from a pointer other than 'void *', to a structure or union of a stricter "
                        "alignment (1 below 4; to struct S), is outside the slice (see Slice.checkCompCast; for an address known "
@@ -342,7 +339,7 @@ check("classify: long double, __int128 and enumerated types, their objects and c
       and gen.classify("slice.conv", "a cast from 'int' to 'char' is outside the slice (only the integer types "
                        "other than __int128)", rules) == "aggregates")
 # Codex #642 round 1: nested and qualified unsupported types; a
-# conversion's own named reason (alignment, size, provenance) before its
+# conversion's own named reason (alignment, provenance) before its
 # operand types; an explicitly aligned array; a volatile string
 # initialiser; the frontend's unsupported.long-double; an identifier
 # containing 'variadic' is not the reason (the messages are lean-cc's,
@@ -429,7 +426,7 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
               "relation's domain, outside the slice") == ["varargs-defs"])
 # Codex #642 round 4: a GNU name with '$' is a name, not a type; a
-# refusal naming its own cause (alignment, size, provenance, a volatile
+# refusal naming its own cause (alignment, provenance, a volatile
 # string destination) takes no other unblocker.
 check("classify_all: names with '$' are not types; a refusal naming its cause stands alone",
       ca_("slice.type", ty_.format("array of array of int").replace("'x'", "'cache$__int128'"))
@@ -438,8 +435,8 @@ check("classify_all: names with '$' are not types; a refusal naming its cause st
       and ca_("slice.conv", CONVM_.format("float")) == ["bounds"]
       and ca_("slice.conv", CONVM_.format("volatile __int128")) == ["bounds"]
       and ca_("slice.conv", "a conversion from 'pointer to float' to 'pointer to a structure or union type', from a "
-              "pointer other than 'void *', to a pointee the intake's size check takes as larger is outside the "
-              "slice") == ["bounds"]
+              "pointer other than 'void *', to a structure or union of a stricter alignment (4 below 8; to struct S), "
+              "is outside the slice") == ["bounds"]
       and ca_("slice.init", "a string initialiser of a destination of type 'aligned(16) array of volatile char' is "
               "outside the slice (a volatile array, or one inside a volatile object)") == ["volatile"]
       and raises(lambda: gen.load_unblockers(alone_bad_))
@@ -479,11 +476,12 @@ check("reasons: a variadic definition's slice.function and slice.abi refusals ar
       == ["varargs-defs"]
       and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-defs"]
       and vrs_(("slice.function", VF_.format("t"), None, None, None),) == ["varargs-defs"])
-# Codex #690 round 4: a call passing 23 arguments with a trailing
+# Codex #690 round 4: a call passing 23 INTEGER arguments and a trailing
 # double has both refusals at the call, at the same position (the Lean test
 # variadic_call_both_refusals), so neither is the program's only blocker.
-check("reasons: a 23-argument call with a trailing double is bounds and floats",
-      vrs_(("slice.call", "a call of the variadic function 'g' passes 23 arguments; the slice passes at most 22",
+check("reasons: a 23-INTEGER-argument call with a trailing double is bounds and floats",
+      vrs_(("slice.call", "a call of the variadic function 'g' passes 23 arguments of class INTEGER; the slice "
+            "passes at most 22",
             "a.c", 4, 10),
            ("slice.type", "a variadic argument of 'g' has type 'double', outside the slice (only the integer types "
             "other than __int128, and pointers to slice types, const or not, not volatile)", "a.c", 4, 10))
@@ -1370,8 +1368,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1380,7 +1378,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff and rgb classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb and words classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1515,7 +1513,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -5336,6 +5334,14 @@ else:
                 lrc_ = gen.main(["--results", lout_, "--out", os.path.join(ldir_, "site"), "--check-witnesses"])
             check(f"demos through lean-cc: generate.py --check-witnesses exits 0 (got {lrc_})"
                   + ("" if lrc_ == 0 else f": {lerr_.getvalue()[-300:]!r}"), lrc_ == 0)
+        # The bounds demo's one refusal is the conversion records.c is for
+        # (Slice.checkCompCast), not just some reason of the bounds category.
+        rr_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "scripts", "tracker", "classics", "records.c")],
+                             capture_output=True, timeout=120)
+        rd_ = [l_ for l_ in rr_.stderr.decode(errors="replace").splitlines() if ": error: " in l_]
+        check("demos through lean-cc: records.c's only diagnostic is Slice.checkCompCast's [slice.conv]"
+              + ("" if len(rd_) == 1 else f": {rd_[:3]}"),
+              rr_.returncode != 0 and len(rd_) == 1 and "Slice.checkCompCast" in rd_[0] and rd_[0].endswith("[slice.conv]"))
     finally:
         shutil.rmtree(ldir_, ignore_errors=True)
 

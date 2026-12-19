@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg
 import VerifiedCCSpec.Compile.Error
+import Std.Data.HashSet
 
 /-!
 # Middle-end passes
@@ -69,11 +70,15 @@ structure Witness where
   index : Nat
   deriving DecidableEq, Repr
 
+deriving instance Hashable for SymRef
+deriving instance Hashable for Witness
+
 /-- What a pass's `run` receives from its unit, computed once per unit:
-the unit itself (for passes that read callees) and the witness plan. -/
+the unit itself (for passes that read callees) and the witness plan, as
+a set (`Compile/Opt/Plan.lean`, `UnitCtx.ofUnit`). -/
 structure UnitCtx where
   unit : Cfg.Unit
-  plan : List Witness := []
+  plan : Std.HashSet Witness := ∅
 
 /-- A middle-end pass: its code. Its proof obligations are
 `Opt.Pass.Correct` (`VerifiedCC/Proof/Opt/Pass.lean`). -/

@@ -1,10 +1,14 @@
 # Optimisations (milestone 8): the pass framework, the repertoire and the measurements
 
 Status: **design for milestone 8**. PR 1a (the optimisation level,
-section 8) is in Lean, with the measurements of section 7, and so are PR
+section 8) has landed, with the measurements of section 7, and so have PR
 1b-i (the pass framework with an empty schedule; section 2.1, *As
-implemented*) and PR 1b-ii-a (the slot discipline, section 2.2, and the
-Theorem 2 chain over any schedule, section 2.1); the rest is not yet. It fixes
+implemented*), PR 1b-ii-a (the slot discipline, section 2.2, and the
+Theorem 2 chain over any schedule, section 2.1) and PR 1b-ii-b (the
+model-only classification, section 2.1; `Opt.BSim` and `Opt.MxBSim`,
+sections 2.1 and 2.5; `Opt.TEq`, section 2.3; the witness plan, section
+2.1; and the compile-time cap calculator, `scripts/compile_caps.py`,
+section 5); the rest has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -115,11 +119,13 @@ indeterminate value is undefined for an integer conversion or an integer
 operator (`Expr.eval`, through `asInt`), while a copy of one is defined. A
 rewrite that is exact below the bridge can therefore remove undefined
 behaviour above it. A pass above the bridge may still remove undefined
-behaviour, through the refinement's `SilentBad` escape (section 2.1),
+behaviour, through the refinement's escape (section 2.1: a genuine
+failure of the input, `Opt.BadAfter` in `Opt.BSim`),
 but a rewrite that is exact only below it is simplest to prove there.
 A failure's cause is what it is (an integer division or remainder by
-zero is genuine undefined
-behaviour, C17 6.5.5p5); section 2.1's stronger guarantee, that every
+zero is undefined behaviour, C17 6.5.5p5, and the classification of
+section 2.1 lists it as genuine on determinate operands within their
+types' ranges; `a / 0` with `a` indeterminate is model-only); section 2.1's stronger guarantee, that every
 escape is genuine undefined behaviour or an environment contract
 violation, holds when no model-only failure is reachable.
 
@@ -184,8 +190,10 @@ violation, holds when no model-only failure is reachable.
 * **F4. Backward simulations throughout** (COMPILER-ARCH.md, D6). Every
   `Cfg` pass is proved by a backward simulation from the output to the
   input (`Opt.BSim`, giving `Opt.Refines`; section 2.1), and every `Mx` pass by
-  an exact backward simulation (`Opt.MxBSim`: every failure matched, no
-  `SilentBad` alternative in its step, final, progress or failure
+  an exact backward simulation (`Opt.MxBSim`: every failure matched, a
+  target resource fault aside, which the refinement permits after any
+  source trace (docs/design/RESOURCE-FAULT.md), no escape (no
+  `Opt.BadAfter` alternative) in its step, final, progress or failure
   cases; section 2.5): that
   is the framework's chosen proof form. The generic conversion of a forward simulation into the backward
   refinement needs determinism of the target, and `Cfg.lts` is not deterministic: the environment's steps and the
@@ -309,19 +317,35 @@ structure Opt.Pass where
   /-- The new link of the chain, for every mixture of levels. -/
   correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Opt.Pre g) →
     Opt.Start gs m₀ → Some gs gs' →
-    Opt.Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
+    Opt.Refines (ModelOnly gs) (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 ```
 
 `Opt.Refines` *(PR 1)* is `Sem.Refines` with every escape (a source
 failure at a prefix of the target's trace, which the failing step's own
-event may end; `SilentBad` is the simulation rule's form of it) genuine
-undefined behaviour of the admitted source semantics (`GenuineUbAfter`,
-section 2.1, *As implemented*) or an environment contract violation;
+event may end; `Opt.BadAfter` is the simulation's form of it, in
+`Opt.BSim`. There `Opt.BSim.ub` matches a target's undefined behaviour
+by `Sem.SilentBad`, the source silently reaching undefined behaviour of
+any kind, an exact match and no escape, or an environment contract
+violation, an escape at that trace) either undefined behaviour of the
+source that the classification lists as genuine (`GenuineUbAfter`,
+section 2.1, *As implemented*; for operators lowered from C, undefined
+in C at their computation type) or an environment contract violation;
 its composition takes a premise. The
-premise is that no model-only failure, one the model has where the
-admitted source profile (an accepted edition, with the profile's
-specified extensions) defines the behaviour, is reachable in
-the pass's input; through the schedule, the composed relation's escapes
+premise is on the last source of the composition (`Opt.Refines.trans`):
+it does not start in undefined behaviour, and no model-only failure is
+reachable from it. A model-only failure is a
+step into undefined behaviour from a state the classification marks
+(`ModelOnly gs (c, log)` is `¬ Genuine gs c`, below, on the control
+component of a `Cfg.lts` state): it covers every failure the model has where the admitted
+source profile (an accepted edition, with the profile's specified
+extensions) defines the behaviour, and also undefined cases the list
+leaves out deliberately (`ftoi` out of range, a failure an
+indeterminate operand causes, every memory, pointer and call failure,
+each unless an operand in a listed case is among those a successful
+step of the instruction or terminator needs, which makes the state
+genuine whatever else fails in the step; for a branch,
+its condition, or the taken edge's arguments once the condition has a
+truth value); through the schedule, the composed relation's escapes
 land at failures of the schedule's input, so the schedule's guarantee
 needs the premise only there. `Cfg.Unit` carries no edition, so both are judged
 conservatively across the editions: `c17-127`'s failure at the
@@ -329,15 +353,17 @@ determinate use is model-only in a C17 unit too, and stays in the
 premise until #267's widening defines the C99 case; an exclusion
 instead changes the covered domain (PR 1, section 3.3). Its
 sources are the "Less defined than C17" table of docs/C-SEMANTICS.md, the
-"Not yet kept out" rows in #279 once merged, and, for `c17-127`, #267's
+*Not yet kept out* rows of docs/C-SEMANTICS.md, and, for `c17-127`, #267's
 indeterminate-read fix and widening. Without the premise, passes still
 give `Sem.Refines`. It implies `Sem.Refines`
 and composes by its own `trans`: `Opt.run_refines` keeps `Opt.Refines`
 through the whole schedule under the premise, and concludes
 `Sem.Refines` without it. `Main/Compose.lean` (since PR 1b-ii-a) consumes
 that unconditional `Sem.Refines` conjunct, never the `Opt.Refines` one,
-whose premise the main theorems do not take (with today's conservative
-`ModelOnly`, a reachable integer division by zero, C17 6.5.5p5, already falsifies it). The
+whose premise the main theorems do not take (with the conservative
+`ModelOnly gs`, any reachable step into undefined behaviour from a state
+outside its genuine list, a load out of bounds say, already falsifies
+it; an environment violation does not). The
 validated route's generic lifting concludes the same relations.
 
 *As implemented (PR 1b-i, 2026-12-19).* The code and the contract are
@@ -369,7 +395,8 @@ exact forms:
 * `correct`, for every link's units `gs` with `Pre` of each, `Start gs m₀`
   and `Some gs gs'` (an inductive with `keep` and `apply` for each unit),
   with the conclusion
-  `Opt.Refines ModelOnly (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])`.
+  `Opt.Refines (ModelOnly gs) (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])`
+  (`ModelOnly gs`, the classification below, since PR 1b-ii-b).
 
 `Opt.Pre` has `ok`, `nodup` and `prog` (`ProgCommon`: `ProgOk`'s slot
 sizes, calls and returns, per unit), and, since PR 1b-ii-a, `slots`, the
@@ -390,8 +417,7 @@ undefined-behaviour state from a state `MO` does not mark. Where
 undefined-behaviour states are terminal, as `Cfg.lts`'s are, that last
 step is the execution's first entry into one, so the first failure is
 the one judged; in a system that steps on from one into another, the
-later step could serve as the witness instead (today's all-state
-`ModelOnly` rules that out as well). The premise
+later step could serve as the witness instead. The premise
 is `NoModelOnly S MO s`: `s` is not an undefined-behaviour state, and no
 step into one from a state reachable from `s` is taken from a state `MO`
 marks. `Opt.Refines.refines` gives `Sem.Refines`, `Opt.Refines.refl`
@@ -400,24 +426,64 @@ the last source only. `Opt.run_refines` (and `runOn_refines`, for any
 list of passes meeting the contract) takes `Pre` of every input unit and
 `Start` of the input units, and concludes, for units each at its own
 level, `Pre` of every output unit, `Sem.Refines` unconditionally,
-and `Opt.Refines ModelOnly` under `NoModelOnly` of the input. The main
+and `Opt.Refines (ModelOnly gs)` under `NoModelOnly` of the input, for
+`gs` the input units. The main
 theorems take neither the premise nor `Opt.Refines`: since PR 1b-ii-a,
-`Main/Compose.lean` consumes the `Sem.Refines` conjunct (below). `ModelOnly` (`Proof/Opt/Pass.lean`) marks every
-state for now, so `Opt.Refines ModelOnly` permits no escape through the
-source's undefined behaviour, only through an environment contract
-violation: a pass may not yet use the source's undefined behaviour as an
-escape, matching a target behaviour that differs from the source's after
-a prefix of its trace by the source reaching undefined behaviour there.
-A target behaviour `ub tr` matched by the source's own `ub tr`, an
-exact match, is not such an escape and stays allowed (an identity pass's
-case). (It may still
-drop a source behaviour that ends in undefined behaviour when each
-target behaviour has another permitted source behaviour, as a
-refinement of a nondeterministic source does.) The classification of
-the model's failures against the admitted source profile, with the
-exact transitions it lists (section 3.3), replaces it in PR 1b-ii,
-before the first pass whose proof escapes through a source failure;
-narrowing it only weakens what `correct` must show.
+`Main/Compose.lean` consumes the `Sem.Refines` conjunct (below).
+
+*The classification (PR 1b-ii-b, 2026-12-19;
+`Proof/Opt/ModelOnly.lean`).* `ModelOnly gs` is the complement of an
+exact, positive list of genuine failures of `Cfg.lts gs E` (`Genuine`):
+a running state with an operand in one of the listed undefined cases
+of an integer operator among the operands a successful step of its
+next instruction or terminator needs (`instrOps`; a jump's arguments, a
+returned value, and for a branch its condition, or the taken edge's
+arguments once the condition has a truth value), whatever else fails
+in the step (the step enters undefined behaviour either way,
+`genuine_step`),
+each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
+semantics' operators' undefined cases does not change the reasons (a
+change to operand evaluation or reachability can still change which
+states are genuine, a newly defined inner operand exposing an outer
+listed case, and re-proves as a semantics fix), on determinate integer
+operands within their types' ranges (for operators lowered from C, C's
+computation type after the promotions): signed
+overflow of `+`, `-`, `*`, unary `-` and of `INT_MIN / -1` (C17 6.5p5),
+`/` or `%` by zero (6.5.5p5), and a shift count out of range (6.5.7p3),
+each undefined in C99, C11 and C17 alike, so judged without the
+edition. Every other step into undefined behaviour is model-only
+(environment violations are not undefined behaviour, and never
+falsify the premise), deliberately: signed
+`INT_MIN % -1` (no clause in C99's 6.5.5p6), `ftoi` out of range
+(undefined in the shipped profile, docs/PROFILE.md, and left out only as
+a conservative choice of the list), every failure an indeterminate
+operand causes (an independent listed failure beside one, `x + (1 / 0)`,
+stays genuine)
+(`c17-147`, the C99-only `c17-127`, the lost fragments of `c17-143` and
+`c17-144`, and `c17-146`'s indeterminate member read), restriction 2's passing or returning of an
+indeterminate value or a dangling pointer, every memory, pointer and
+call failure for another reason, and placement failures (`allocUB`,
+`callInUB`). `genuine_step` checks the list is sound against
+`Cfg.lts`: from a genuine state every step enters undefined behaviour. The list is the only place
+a pass may assume the absence of undefined behaviour (an escape through
+any other failure of the source is not permitted). A C99 unit reaching
+`c17-127`'s failure reaches a model-only failure, so falsifies
+`NoModelOnly`, the premise of `Opt.run_refines`' `Opt.Refines` conjunct
+(each pass's `correct` and the schedule's unconditional `Sem.Refines`
+conjunct still hold of it), until #267's widening defines that
+transition or an exclusion takes those executions out of the covered
+domain; the classification is unchanged either way. Widening the list is a change of that module, each
+entry with its C17 (and C99) citation and a test that the case is
+undefined there (`ModelOnlyTests.lean`, which also shows the same
+operators on an indeterminate operand are not genuine); widening it
+only weakens what `correct` must show, so each entry needs that
+justification. A semantics fix that changes a listed transition (an
+operator's undefined cases) re-proves the passes that depend on it, on
+its failure, on reachability derived from it, or on its results; #267's
+indeterminate-read fix changes no listed transition, and re-proves the
+passes that depend on loads' results. A target behaviour `ub tr`
+matched by the source's own `ub tr`, an exact match, is no escape and is
+always allowed (an identity pass's case).
 
 The x86-64 obligation is `Opt.X64Keeps P` over `P.unit`
 (`Proof/Opt/X64.lean`; `P.x64` is section 2.3's, with the first
@@ -554,7 +620,21 @@ is accepted only if it keeps every designated reference in `f`. The
 accepted functions then compose into a unit that keeps every foreign
 symbol. If the checked-link contract later accepts a source-used import
 whose emitted references were all removed, this obligation is relaxed
-with it.
+with it. *As implemented (PR 1b-ii-b, 2026-12-19;
+`Compile/Opt/Plan.lean`, `Proof/Opt/Plan.lean`):* `Opt.planOf g` keeps the
+first site, in the order of the functions, blocks and positions, of each
+pair of `Opt.Foreign g`; a site is a block's label and a position in its
+body (its length for the terminator), and a witness holds in a function
+when the function has a reference of the witness's key at its site
+(`Witness.holds`, membership in `funcWitnesses`). `UnitCtx.ofUnit g` is
+the context with the plan as a hash set, `keepsPlan plan f f'` the check
+(`keepsPlan_holds` its soundness), `plan_complete` the plan's
+completeness, and `imports_of_keeps` the `imports` field of a pass that
+keeps the headers and commits only bodies that keep the plan. Both are
+linear in the unit's or the two functions' size, up to the hash sets'
+expected constant time: `planOf` enumerates the unit's sites once, and
+`keepsPlan` those of `f` once and, only when `f` holds a designated
+witness, those of `f'` once.
 
 **Back-end facts are separate.** `ShapeExtra` (checked by
 `checkLinearised`) is the x86-64 selection's own premise, so it is not in
@@ -702,13 +782,16 @@ proves it by `Proof.Ssa.reach`: every reachable output state is related
 to a reachable input state, because each output step either matches an input step or stutters
 (a synthetic entry jump), so a related reachable input state is kept. That argument can fail for a pass that
 removes undefined behaviour, such as dropping a dead integer
-`x := a / b` (a zero divisor), or evaluating a substituted
+`x := 1 / 0`, or evaluating a substituted
 expression later than the source did: it fails when an output state
 continues to a state for which the argument supplies no related
 reachable input state, as when the output runs past the point where
 the input went wrong. `BSim` is still sound
-there (its `SilentBad` escape), but the output's later states have no
-reachable input state to inherit freshness from.
+there when the input's failure is genuine (its escape, `Opt.BadAfter`:
+a listed failure of the input, or an environment violation, at a prefix
+of the output's trace; `x := a / 0` with `a` indeterminate is not
+listed), but the escape supplies no related reachable input state from
+which to derive freshness.
 
 So the framework replaces the reachability route by a static one, proved
 once *(proved, PR 1b-ii-a)*. A **slot discipline** for a function is an
@@ -903,9 +986,31 @@ temporaries agreeing on every temporary live at the current point, as
 `Select.RS` already does on flat memory (SSA.md 5.4). A pass that needs
 another relation (facts at points, bytes deferred in memory, hoisted
 values) introduces it in its PR, once, for the passes after it to
-reuse. Any relation that lets memory differ must make it equal in every
-state where the environment, a callee or a contract can run, since
-contracts see the whole memory (`Mem.envView`).
+reuse. *As implemented (PR 1b-ii-b, 2026-12-19; `Proof/Opt/TEq.lean`):*
+`Opt.TEq K` is generic in the pass's correspondence `K` (`Opt.Corr`: the
+output's function for each input function, the corresponding code
+points, and the temporaries that must agree at a source point), and
+relates suspended frames by requiring their activations related again
+for every value installed in the two destinations; its lemmas are the
+agreement of `final`, `ub`, `envBad` and `trap` (progress is left to the
+simulation proof), the stack checks of the environment's steps, and
+reflexivity under the identity correspondence.
+`TEq` keeps memory equal. A pending call's return is a step only if its
+operations are permitted (`Mem.EnvOps`) and its result converts in the
+resulting memory (`OfAbiRet`), so a relation that lets memory differ
+must match both. In `Cfg` a contract sees memory only as the
+top-level caller's, on an empty stack, at the shared view
+(`Cfg.ContractOK`, `Mem.sharedView`): of the memory after the event's
+operations for a call in (`.callIn`, on its step and on its violation),
+and of the waiting memory for a return, `exit` and `abort`; with a call pending `Cfg` checks
+no library contract. The library's clauses (`C.ExtPreOK`,
+`C.ContractOK`, at the shared view) are C-level observations, related to
+`Cfg` by the chain's other links; inline assembly's precondition
+(`Mem.envView`) is the C semantics' alone, since a unit with assembly is
+refused at intake (`slice.asm`), and no link covers it until an intake
+extension does. A relation that lets unshared memory differ must
+keep the top-level contract's shared view equal and, separately, match
+the callees' and the environment's steps on the differing memories.
 
 **SSA facts.** Passes that rely on single definitions and dominance use
 SSA of the non-floating temporaries (`Cfg.SsaInt`), which M2 proves of
@@ -958,10 +1063,12 @@ pass), the body-dependent emission checks kept (return widths, call
 checks, as `refs` does for a `Cfg` pass) and a reference for every
 pair of a foreign symbol and a reference kind (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice of units, at the same
 admissible `FlatLayout` and initial flat memory on both sides, including
-the layout the emission of the actual mixed-level output derives (F4: no `SilentBad`
-escape)
+the layout the emission of the actual mixed-level output derives (F4: no
+escape, no `Opt.BadAfter` alternative)
 (below the bridge every failure, including an access to a reserved frame
-byte or undefined behaviour from integer division, is matched, not exploited), and the unit's
+byte or undefined behaviour from integer division, is matched, not exploited,
+a target resource fault aside, which the refinement permits after any
+source trace), and the unit's
 headers kept: the target, the globals with their initialisers (the symbol
 order derives from globals, declarations and functions), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
@@ -970,6 +1077,13 @@ changed initialiser would escape the simulation). Its link goes between `Select.
 `Alloc.correct` in the chain. No such pass is in the first repertoire.
 It is a possible home for later machine-level clean-ups; B8's
 candidates (section 3) each choose their stage when taken up.
+*As implemented (PR 1b-ii-b, 2026-12-19):* `Opt.MxBSim`
+(`Proof/Opt/BSim.lean`) is generic over transition systems, and matches
+every target failure but a resource fault (`T.fault`, a stack probe's),
+which `Opt.Refines` and `Sem.Refines` permit after any trace the source
+can produce, so needs no source fault; the contract
+of an `Mx` pass, which states it on `Mx.lts` at the same layout and
+initial flat memory, is the first `Mx` pass's PR's (docs/OPTIMISATIONS.md).
 
 ## 3. The repertoire
 
@@ -1150,7 +1264,10 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   (section 5; docs/OPTIMISATIONS.md, *Compile-time caps*), lands in 1b (in 1b-ii),
   before 1c's M1, the first pass a cap governs. 1a enables no pass, so no
   cap is decided in it, and until 1b the calculation is the prose of
-  *Compile-time caps*.
+  *Compile-time caps*. *(1b-ii-b, 2026-12-19: `scripts/compile_caps.py`,
+  with `tests/compile_caps_test.py` in tests/run.sh's `scripts` area; its
+  exit status is the verdict: 0 holds, 1 fails, 3 inconclusive, 2 an
+  input error.)*
 * **PR 1, its framework code**: contract details only an implementation
   settles (report-record uniqueness, the reachability of certificate
   results).
@@ -1160,12 +1277,27 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad` (as implemented, `GenuineUbAfter`),
   of the premise, of `Opt.BSim` and `Opt.MxBSim`; the proofs that
   `Opt.BSim` gives `Opt.Refines`, that it implies `Sem.Refines`, and that
-  it is transitive. *(1b-i, 2026-12-19: `Opt.Refines`, `GenuineUbAfter`
+  it is transitive under `NoModelOnly` of the last source. *(1b-i, 2026-12-19: `Opt.Refines`, `GenuineUbAfter`
   and the premise `NoModelOnly` are defined, generic in the model-only
   marking, with the proofs that `Opt.Refines` implies `Sem.Refines` and
   composes (section 2.1, *As implemented*). 1b-ii: the marking's exact
   transitions, `Opt.BSim` and `Opt.MxBSim`, and the proof that
-  `Opt.BSim` gives `Opt.Refines`.)* When a semantics fix changes a transition (#267's
+  `Opt.BSim` gives `Opt.Refines`. 1b-ii-b, 2026-12-19: the marking is
+  section 2.1's *The classification*; `Opt.BSim MO T S`
+  (`Proof/Opt/BSim.lean`) is `Sem.BSim`'s shape with each escape a
+  genuine failure of the source (`Opt.BadAfter`: an environment
+  violation, or a step into undefined behaviour from an unmarked state),
+  silently before the target's step or along a source execution with the
+  target step's trace, whose last event may come from the failing step
+  itself (an environment violation is entered by its event,
+  `Cfg.Step.envBad`; `Cfg.Step.callInUB` also emits one, but from a
+  waiting state, which `ModelOnly gs` always marks), with the target's undefined behaviour also matched by
+  `Sem.SilentBad`: exactly, by the source's silent undefined behaviour
+  (no escape), or by its silent environment violation (an escape), and `Opt.BSim.refines` gives `Opt.Refines MO`,
+  so `Sem.Refines`; `Opt.MxBSim` takes no escape at all and gives
+  `Opt.Refines MO` for every `MO` (`MxBSim.refines_all`), so
+  `Sem.Refines`. Transitivity is `Opt.Refines.trans`, of the relations
+  they give, under `NoModelOnly` of the last source.)* When a semantics fix changes a transition (#267's
   first indeterminate-read fix and its widening), the passes whose
   proofs depend on that transition are re-proved then: on its failure,
   on reachability derived from it, or on its successful results and
@@ -1390,7 +1522,8 @@ recomputed when `sqlite3.c` compiles:
   docs/OPTIMISATIONS.md, *Compile-time caps*, says (since PR 1a), from
   the per-file timings `scripts/codegen-baseline.sh` gives; the script
   does not judge them, and its exit status says nothing about a cap (PR
-  1b-ii adds the calculator that does, section 3.3).
+  1b-ii-b added the calculator that does, `scripts/compile_caps.py`,
+  section 3.3).
   That its validator take no longer
   than the transformation it checks is a design preference, not a gate,
   since validators are not timed separately.
@@ -1537,7 +1670,9 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    model-only classification, `Opt.BSim`, `Opt.MxBSim`, `Opt.TEq`, the
    witness plan and the cap calculator; 1b-ii-c (issue #770) totality
    for any schedule (section 2.4). 1b-ii-b and 1b-ii-c land, in either
-   order, before 1c. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
+   order, before 1c. Status (2026-12-20): 1a (#424), 1b-i (#713),
+   1b-ii-a (#793) and 1b-ii-b (#802) have landed; 1b-ii-c (#770) and 1c
+   have not. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predated

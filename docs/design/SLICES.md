@@ -749,24 +749,32 @@ which changes which unsequenced accesses are undefined.
 node: an implicit conversion still has to satisfy C's constraints, which
 the frontend checks first (`int *f(long *p) { return p; }`
 violates C17 6.8.6.4p3 and 6.5.16.1p1 and is refused
-there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
-`(long *)` of an `int *` is refused by the alignment rule below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
-  `(int *)v` and `(unsigned char *)&x` are in. A conversion from a
-  pointer other than `void *` to a pointer type of a stricter alignment
-  (`(int *)cp` for a `char *cp`, `(long *)ip`) is refused
-  (`Slice.checkBackCast`, `slice.conv`; decision 72; the alignment is
-  approximated by `Ty.size`, in which a structure or union counts as 1,
-  so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
-  structure or union destination is left to `Slice.checkCompCast` below): `Conv.ptrToPtr`
-  checks the destination's alignment at a known address, which the
-  intake cannot show, so the check refuses whatever the value: for an
-  aligned `int *`, whose round trip through `unsigned char *` C17
-  6.3.2.3p7 defines, a conservative refusal (issue #361); for an `int *`
-  not aligned for `int` (a foreign caller's), the conversion back is
-  undefined in C17 (6.3.2.3p7) as in the model (docs/C-SEMANTICS.md,
-  `c17-4`, *Known imprecisions*); through `void *` (`(int *)(void *)cp`)
-  it is in, where for a misaligned value the model is more defined
-  (`c17-4`). A cast of a pointer to its
+there; the cast `int *f(long *p) { return (int *)p; }` is admitted, and
+so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
+  `(int *)v` and `(unsigned char *)&x` are in. A conversion between
+  two pointer types of the slice whose source pointee is not `void` and
+  whose destination pointee is an integer or pointer type of a larger
+  `Ty.size` (`(int *)cp` for a `char *cp`, `(long *)ip`, and `(int *)`
+  of a `struct S { long x; } *`, a structure source counting 1) is no
+  longer refused by `Slice.checkBackCast` since #755 PR 2 (#221's round
+  17 refused it by that size comparison); the other intake checks still
+  apply (`(int *)g.bytes` of a union's byte array member stays
+  `slice.union-addr`), and a structure or union destination is judged by
+  both `Slice.checkBackCast`'s recognised forms and `Slice.checkCompCast`
+  (below): `Conv.ptrToPtr` checks the
+  destination's alignment in every placement the memory permits, so a
+  value aligned in all of them converts and one misaligned in all of
+  them is undefined, as in C17 (6.3.2.3p7); a value that some permitted
+  placement misaligns (`(int *)buf` of an unrevealed `unsigned char
+  buf[8]`, recorded alignment 1, unless a placement or a comparison has
+  fixed its alignment) has no step, where C17 defines the placements
+  that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
+  (blocking, issue #433), a class already admitted through a checked
+  conversion from an equal-alignment source. Through `void *`
+  (`(int *)(void *)cp`, unchecked, `c17-4`) the loss comes only at a
+  later operation that needs the alignment (an `int` load), not at a
+  null comparison or a one-byte copy, so the direct spelling is less
+  defined than that one. A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
   are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).
@@ -1201,32 +1209,38 @@ semantics' `CallStep.external` emits the call's event at those types,
 which AbiMatch's `callOut` relates to the argument registers and, from
 the seventh argument on, to the stack (psABI 3.2.3: the emitted code
 stores them at the bottom of its frame, the outgoing argument area,
-before the call); the emitted code sets `%al` to 0 before every call
-(no vector registers, psABI 3.5.7).
+before the call); the emitted code sets `%al` before every call to its
+number of SSE arguments (`Frame.alSet`, psABI 3.5.7), which for the
+shipped C intake, floats off, is always 0.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
-  arguments in all (`slice.call`: with integer and pointer arguments
-  only, six go in registers and the rest on the stack, in the 128-byte
-  outgoing argument area, which is the target's argument window,
-  ABI-MATCH.md 4, so at most 16 there; the count is a total, also with
-  the internal floats flag, under which a floating fixed parameter would
-  take a vector register instead), and a trailing argument whose type is not
+  INTEGER or more than eight SSE arguments (`slice.call`, counted per
+  class since floats S2b2b: six INTEGER ones go in registers and the
+  rest on the stack, in the 128-byte outgoing argument area, which is
+  the target's argument window, ABI-MATCH.md 4, so at most 16 there;
+  with the internal floats flag a floating named parameter takes a
+  vector register and counts against the eight SSE ones; with the
+  shipped flag off there is none), and a trailing argument whose type is not
   an integer or pointer type of the slice (`slice.type`; a `double`
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
   emission proof needs (`Bounds` bounds only fixed parameters: of the
   definitions, the used declarations and the calls' function types, at
-  22, so a call through a 23-parameter variadic prototype also gets
-  `bounds.params`; one through a seven-parameter prototype is in the
-  intake, its foreign callee refused by the link's arity gate,
-  `LinkError.arity`, six fixed parameters, until abi-match PR C3).
+  22 INTEGER and eight SSE ones, so a call through a variadic prototype
+  of 23 INTEGER parameters also gets `bounds.params`; one through a
+  prototype of seven INTEGER parameters is in the intake, its foreign
+  callee refused by the link's arity gate, `LinkError.arity`, six fixed
+  INTEGER parameters, until abi-match PR C3; the SSE cap, eight, is
+  `Bounds`' and, for a foreign callee, the image check's `sseProblems`,
+  so seven fixed SSE parameters fit both, though the flags-off C intake
+  refuses them).
 * A variadic definition is refused (`slice.function`, "has a variadic
   definition"), a distinct message from the calls' refusals (issue
   #335).
 * The declarations (`Lc.FuncDecl.variadic`) of variadic functions match
   a call whose parameters extend theirs and whose result is theirs
   (`Lc.DeclSigOK` by types; `Mx.declFits` and `Emit.callDeclared` by
-  widths), and the linked-image check gives a variadic
+  widths and register classes), and the linked-image check gives a variadic
   prototype the arity of its fixed parameters (`ImageCheck.protosOf`,
   `CUnit.foreignOf`).
 

@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "link-image: tests/link-image.sh"
@@ -694,6 +694,193 @@ if shared_ok "initialiser fixture" "$shd/libctr.so" -fPIC -shared "$shd/ctr.c" \
      && r=$("$shd/host" "$shd/libctor.so" "$shd/libctr.so") && [ "$r" = "1" ]; then
     pass "shared: a foreign constructor of the dlopen root calls a checked export of its dependency, after the dependency's relocation; a later call sees the update"
   else fail "shared: initialiser fixture: got '${r:-}', not '1'"; fi
+fi
+# The caller's objects on the same stack (CODE-MODELS section 10, #645):
+# run tests of the four fixtures there, a gcc host whose automatic
+# buffers reach a checked library's exports by pointer. (a) A caller's
+# buffer passed to an export, which reads and rewrites it. (b) One
+# caller buffer passed to two exports in turn; the second sees the
+# first's writes alone. (c) outer calls the host's host_cb with its own
+# local loc; host_cb updates loc[0], passes its own local buffer to the
+# export inner, and returns; outer then passes loc and a scalar it kept
+# back to the host.
+# (d) after calls host_announce, which passes its local buffer to put
+# and returns; after then calls deep, whose recursion runs over that
+# buffer's addresses: host_note sees each frame's array twice, around
+# its recursive call where there is one, with its depth and values, and
+# the host checks that the live arrays are disjoint, that one overlaps
+# the old buffer and that one lies below it. The fixtures show machine
+# behaviour only: their coverage by the theorem is #645's PR C.
+cat > "$shd/stk.c" <<'EOF'
+int host_cb(int *q, int x);
+void host_resumed(int a, int b, int k);
+int host_announce(int n);
+void host_note(int *p, int d, int up);
+int fill(int *p, int n) {
+  int s = 0;
+  for (int i = 0; i < n; i++) { s = s + p[i]; p[i] = p[i] * 2 + i; }
+  return s;
+}
+void put(int *p, int n, int v) { for (int i = 0; i < n; i++) p[i] = v + i; }
+int scale(int *p, int n) {
+  int s = 0;
+  for (int i = 0; i < n; i++) { s = s + p[i]; p[i] = p[i] * 3; }
+  return s;
+}
+int inner(int *p, int n, int v) {
+  int s = 0;
+  for (int i = 0; i < n; i++) { s = s + p[i]; p[i] = v + i; }
+  return s;
+}
+int outer(int x) {
+  int loc[2];
+  int k = x * 7;
+  loc[0] = x;
+  loc[1] = x + 1;
+  int r = host_cb(loc, x);
+  host_resumed(loc[0], loc[1], k);
+  return r;
+}
+int deep(int d) {
+  int a[64];
+  for (int i = 0; i < 64; i++) a[i] = d * 64 + i;
+  host_note(a, d, 0);
+  int s = 0;
+  if (d > 0) s = deep(d - 1);
+  host_note(a, d, 1);
+  for (int i = 0; i < 64; i++) s = s + a[i];
+  return s;
+}
+int after(int n) {
+  int r = host_announce(n);
+  return deep(7) - r;
+}
+EOF
+cat > "$shd/stkhost.c" <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+int fill(int *, int); void put(int *, int, int); int scale(int *, int);
+int inner(int *, int, int); int outer(int); int after(int);
+/* pr: N ints of P, after a label. The buffers the host passes are the
+   interior of arrays with a sentinel -7 at each end, printed too. */
+static void pr(const char *l, const int *p, int n) {
+  printf("%s", l);
+  for (int i = 0; i < n; i++) printf(" %d", p[i]);
+  printf("\n");
+}
+static int seen[2];
+int host_cb(int *q, int x) {
+  int hb[5] = { -7, 400, 5, 6, -7 };
+  if (!q || x != 5 || q[0] != 5) { printf("bad call\n"); return 0; }
+  seen[0] = q[0]; seen[1] = q[1];
+  q[0] = q[0] + 70000;
+  int s = inner(hb + 1, 3, q[0]);
+  printf("inner %d", s);
+  pr("", hb, 5);
+  return s == 411 ? s + x : 0;
+}
+void host_resumed(int a, int b, int k) { printf("resumed %d %d %d\n", a, b, k); }
+static uintptr_t ann_lo, ann_hi;
+static int below, over, down, up, bad;
+static int *arr[8];
+int host_announce(int n) {
+  int hb[10] = { -7, -1, -1, -1, -1, -1, -1, -1, -1, -7 };
+  if (n != 20) return 0;
+  put(hb + 1, 8, n);
+  ann_lo = (uintptr_t)(hb + 1); ann_hi = (uintptr_t)(hb + 9);
+  pr("put", hb, 10);
+  for (int i = 0; i < 8; i++) if (hb[i + 1] != n + i) return 0;
+  return hb[1] + hb[8];
+}
+static void values(const int *p, int d) {
+  for (int i = 0; i < 64; i++) if (p[i] != 64 * d + i) bad = 1;
+}
+/* deep's array at p, at depth d: first with UP = 0, in the order
+   d = 7, 6, ..., 0, and then with UP = 1, in the order d = 0, ..., 7,
+   the same array (at d > 0 after the child call returns, at the leaf
+   d = 0 right after its first note). Each time the array holds 64 d + i; it is disjoint
+   from the arrays of the activations still live above it, and at depth
+   0 all eight still hold their values. The host records whether one
+   array lies wholly below host_announce's buffer and whether one
+   overlaps it. */
+void host_note(int *p, int d, int u) {
+  if (!p || (u != 0 && u != 1)) { bad = 1; return; }
+  if (u) {
+    if (down != 8 || up >= 8 || d != up || p != arr[7 - d]) { bad = 1; return; }
+    up++;
+    values(p, d);
+    return;
+  }
+  if (down >= 8 || d != 7 - down) { bad = 1; return; }
+  uintptr_t lo = (uintptr_t)p, hi = lo + 64 * sizeof(int);
+  for (int k = 0; k < down; k++)
+    if (lo < (uintptr_t)arr[k] + 64 * sizeof(int) && (uintptr_t)arr[k] < hi) bad = 1;
+  arr[down++] = p;
+  values(p, d);
+  if (hi <= ann_lo) below = 1;
+  if (lo < ann_hi && ann_lo < hi) over = 1;
+  if (d == 0)
+    for (int k = 0; k < 8; k++) values(arr[k], 7 - k);
+}
+int main(int argc, char **argv) {
+  if (argc != 2) return 2;
+  int r;
+  switch (argv[1][0]) {
+  case 'a': {
+    int a[6] = { -7, 1000, 2, 70000, 4, -7 };
+    r = fill(a + 1, 4);
+    printf("%d", r);
+    pr("", a, 6);
+    return 0; }
+  case 'b': {
+    int b[6] = { -7, 9, 9, 9, 9, -7 };
+    put(b + 1, 4, 70000);
+    pr("put", b, 6);
+    r = scale(b + 1, 4);
+    printf("%d", r);
+    pr("", b, 6);
+    return 0; }
+  case 'c':
+    r = outer(5);
+    printf("%d %d %d\n", r, seen[0], seen[1]);
+    return 0;
+  case 'd':
+    r = after(20);
+    printf("%d %d %d %d %d %d\n", r, down, up, bad, below, over);
+    return 0;
+  }
+  return 2;
+}
+EOF
+if shared_ok "stack-buffer fixtures" "$shd/libstk.so" -fPIC -shared "$shd/stk.c"; then
+  rm -f "$shd/stkhost"
+  if gcc "$shd/stkhost.c" "$shd/libstk.so" -Wl,-rpath,"$shd" -o "$shd/stkhost" 2>"$shd/err"; then
+    # stkrun FIXTURE WANT WHAT: the host's output for FIXTURE is the
+    # lines of WANT, each ended by a line break, and it exits 0.
+    stkrun() {
+      local rc
+      rm -f "$shd/stk-$1.out" "$shd/stk-$1.want"
+      timeout --kill-after=10 60 "$shd/stkhost" "$1" > "$shd/stk-$1.out" 2>&1; rc=$?
+      printf '%s\n' "$2" > "$shd/stk-$1.want"
+      if [ "$rc" = 0 ] && cmp -s "$shd/stk-$1.out" "$shd/stk-$1.want"; then pass "shared: stack buffers ($1): $3"
+      else fail "shared: stack buffers ($1): exit $rc, got '$(cat "$shd/stk-$1.out")', not '$2'"; fi
+    }
+    # fill returns 1000+2+70000+4 and leaves p[i] = 2 p[i] + i, the
+    # sentinels untouched.
+    stkrun a "71006 -7 2000 5 140002 11 -7" "a caller's buffer passed to an export: the export reads the caller's bytes, and the caller sees its writes"
+    # put writes 70000..70003; scale returns their sum and triples them.
+    stkrun b $'put -7 70000 70001 70002 70003 -7\n280006 -7 210000 210003 210006 210009 -7' "one caller buffer passed to two exports in turn: the second sees the first's writes"
+    # host_cb sees loc = {5, 6} and makes loc[0] 70005; inner returns
+    # 400+5+6 and writes 70005..70007; host_cb returns 411 + 5; resumed,
+    # outer passes loc and its kept k = 35 back to the host.
+    stkrun c $'inner 411 -7 70005 70006 70007 -7\nresumed 70005 6 35\n416 5 6' "a reentrant callback: the export's local reaches the host, whose local buffer reaches a second export; the first export's frame and the host's update survive"
+    # put writes 20..27 and host_announce returns 20 + 27; deep(7) sums
+    # 64 d + i over d = 0..7 and i = 0..63 (130816), less 47; the host
+    # gets the 8 arrays in order on the way down and back up, disjoint
+    # and each with its values, and one overlaps the buffer
+    # host_announce passed and one lies below it.
+    stkrun d $'put -7 20 21 22 23 24 25 26 27 -7\n130769 8 8 0 1 1' "a callback whose host function passes a local buffer and returns: the resumed export's deeper calls run over those addresses"
+  else fail "shared: stack-buffer fixtures: link the host: $(head -3 "$shd/err")"; fi
 fi
 # Refusals: each names its cause and leaves no output.
 gcc -fPIC -c -x c - -o "$shd/foreign.o" <<<'int z(void) { return 3; }'
@@ -3781,7 +3968,7 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # loop's run.
 for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments; the slice passes at most 22" \
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
          "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
@@ -4996,6 +5183,18 @@ elif dn=$(grep -c -E '^(PASS|FAIL) ' "$out/daily-main-test.log"); [ "$(tail -1 "
      || [ "$dn" -lt 1 ]; then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "daily-main unit tests did not finish: $(tail -3 "$out/daily-main-test.log")"; fi
+# The compile-time cap calculator (scripts/compile_caps.py, docs/OPTIMISATIONS.md).
+python3 -I "$root/tests/compile_caps_test.py" > "$out/compile-caps-test.log" 2>&1; ccrc=$?
+grep -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/compile-caps-test.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/compile-caps-test.log")))
+if { [ "$ccrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/compile-caps-test.log"; } || [ "$ccrc" -gt 1 ]; then
+  # 1 is its status for failed tests; anything else is a crash.
+  fail "compile-caps unit tests exited $ccrc: $(tail -3 "$out/compile-caps-test.log")"
+elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1 "$out/compile-caps-test.log")" != "compile-caps: $cn tests" ] \
+     || [ "$cn" -lt 1 ]; then
+  # Its last line counts its tests: a run cut short, or with none, fails.
+  fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
 fi # scripts
 
 if area tracker; then

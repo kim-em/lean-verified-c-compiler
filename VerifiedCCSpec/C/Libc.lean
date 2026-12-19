@@ -175,7 +175,7 @@ is final, so a behaviour may end at the return with no `.exit` (the
 environment stopped). Neither event depends on the shared view: startup
 passes no argument, and `exit` reads no memory of the units. -/
 def hostedTop (log : List Event) (_ : SharedView) : Event → Prop
-  | .callIn _ args ops _ => log = [] ∧ args = [] ∧ NoReads ops
+  | .callIn _ args ops _ _ => log = [] ∧ args = [] ∧ NoReads ops
   | .exit s ops => (∃ pre sn, log = pre ++ [.retOut (some (.mk 32 s)) sn]) ∧ NoReads ops
   | _ => False
 

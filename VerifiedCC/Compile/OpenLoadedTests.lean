@@ -232,9 +232,9 @@ address; the environment then has control with nothing pending, a final
 state. -/
 theorem id_call_return :
     ∃ t accs, Star (Open.lts OI) (Open.init idState)
-      (.callIn 0x401000 d1 0x11010 [] :: ((Open.memLabel OI s1 (some d2.dmem) accs).toList ++ [.retOut d2])) t ∧
+      (.callIn 0x401000 d1 OI.base.stackLo 0x11010 [] :: ((Open.memLabel OI s1 (some d2.dmem) accs).toList ++ [.retOut d2])) t ∧
         (Open.lts OI).final t := by
-  have h1 : Open.Step OI (Open.init idState) (some (.callIn 0x401000 d1 0x11010 []))
+  have h1 : Open.Step OI (Open.init idState) (some (.callIn 0x401000 d1 OI.base.stackLo 0x11010 []))
       (.run s1 [.env sv1 0] []) :=
     Open.Step.callIn (pc := Int64.ofNat 0x401000) (d' := d1) (ra := 0)
       (by unfold Open.OurCode Open.InRanges; decide +kernel)
@@ -280,8 +280,8 @@ theorem chop_memLabel {X : Abi.Ctx} (hX : X.volRanges = []) (I : Open.Image) (s 
   | cons a as => exact Chop.cons (b := []) (.mem (accs_none hX _ _)) .nil
 
 theorem id_callIn_match :
-    Abi.AbiMatch idX (.callIn 0x401000 [.mk 32 5] [] (Abi.inWitness d1)) (.callIn 0x401000 d1 0x11010 []) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl⟩
+    Abi.AbiMatch idX (.callIn 0x401000 [.mk 32 5] [] OI.base.stackLo (Abi.inWitness d1)) (.callIn 0x401000 d1 OI.base.stackLo 0x11010 []) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl, rfl⟩
   intro i v a hv ha
   match i, hv, ha with
   | 0, hv, ha => cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
@@ -303,7 +303,7 @@ theorem id_retOut_snapshot : ¬ Abi.AbiMatch idX (.retOut (some (.mk 32 7)) fun 
 `retOut 7` with the return's memory. -/
 theorem id_call_return_chop :
     ∃ t tt, Star (Open.lts OI) (Open.init idState) tt t ∧ (Open.lts OI).final t ∧
-      Chop (Abi.EvMatch idX) tt [.callIn 0x401000 [.mk 32 5] [] (Abi.inWitness d1), .retOut (some (.mk 32 7)) (byte d2.dmem)] := by
+      Chop (Abi.EvMatch idX) tt [.callIn 0x401000 [.mk 32 5] [] OI.base.stackLo (Abi.inWitness d1), .retOut (some (.mk 32 7)) (byte d2.dmem)] := by
   obtain ⟨t, accs, hs, hf⟩ := id_call_return
   refine ⟨t, _, hs, hf, ?_⟩
   have hX : idX.volRanges = [] := by decide +kernel
@@ -551,11 +551,11 @@ the environment's return address, which is the return of `f` to the
 environment. -/
 theorem tc_call_out :
     ∃ t accs, Star (Open.lts TI) (Open.init idState)
-      (.callIn 0x401000 d1 0x11010 [] :: ((Open.memLabel TI s1 (some t2.data.dmem) accs).toList ++
+      (.callIn 0x401000 d1 TI.base.stackLo 0x11010 [] :: ((Open.memLabel TI s1 (some t2.data.dmem) accs).toList ++
         [.callOut 0x401010 d1 0x11010, .extRet d3 [], .retOut d3])) t ∧ (Open.lts TI).final t := by
   have hnil : ∀ (b : Nat) (m : DataMem), Open.EnvMem TI b m [] [] m [] := fun _ m =>
     ⟨m, m, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
-  have h1 : Open.Step TI (Open.init idState) (some (.callIn 0x401000 d1 0x11010 []))
+  have h1 : Open.Step TI (Open.init idState) (some (.callIn 0x401000 d1 TI.base.stackLo 0x11010 []))
       (.run s1 [.env sv1 0] []) :=
     Open.Step.callIn (pc := Int64.ofNat 0x401000) (d' := d1) (ra := 0)
       (by unfold Open.OurCode Open.InRanges; decide +kernel)
