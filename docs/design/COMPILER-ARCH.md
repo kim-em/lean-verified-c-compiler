@@ -311,12 +311,15 @@ the target of its simulation).
   `Lower.correct` is proved.
 * **`Bounds`** (new, `VerifiedCCSpec/Frontend/Bounds.lean`; see
   `Frontend.Bounds` and `Bounds.check`, the definition): the first
-  slice's implementation limits, among them at most 22 parameters of
-  the function types it checks (the first slice passes the first six
-  arguments in the integer argument registers and the rest in
-  eightbytes on the stack, where `AbiMatch`'s `ArgsAt` and `ArgsInAt`
-  place them; a direct call of a variadic function is bounded to 22 arguments
-  in all, the seventh on in the stack, by `Slice.checkVaArgs` and
+  slice's implementation limits, among them at most 22 INTEGER and
+  eight SSE parameters of the function types it checks (the slice
+  passes the first six INTEGER arguments in the integer argument
+  registers and the rest in eightbytes on the stack, where `AbiMatch`'s
+  `ArgsAt` and `ArgsInAt` place them; the emitter places SSE ones in
+  `%xmm0`-`%xmm7`, but the shipped intake admits no floating type until
+  floats S3 switches floats on, so a definition such as
+  `int f(double x)` is refused there; a direct call of a variadic function is bounded to 22 INTEGER arguments,
+  the seventh on in the stack, and eight SSE ones, by `Slice.checkVaArgs` and
   `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; a definition's
   prologue loads its stack parameters at their widths), size limits on the globals it checks, and
   power-of-two global alignments (above).

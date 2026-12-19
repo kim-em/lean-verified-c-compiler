@@ -42,23 +42,23 @@ variable {I : Image} {F : Fault → Prop}
 
 theorem RegEffect.setReg {s : MachineData} {R : Reg64} {x : BitVec 64} {rs : List Reg64} (h : R ∈ rs) :
     RegEffect s { s with regs := s.regs.set64 R x } rs :=
-  ⟨fun r hr => get64_set64_other _ (fun e => hr (by rw [e]; exact h)) _, rfl, rfl⟩
+  ⟨fun r hr => get64_set64_other _ (fun e => hr (by rw [e]; exact h)) _, rfl, rfl, ZKeep.refl _⟩
 
 theorem RegEffect.setRegSt {s : MachineData} {R : Reg64} {x : BitVec 64} {st : StatusFlags} {rs : List Reg64}
     (h : R ∈ rs) : RegEffect s { s with regs := s.regs.set64 R x, status := st } rs :=
-  ⟨fun r hr => get64_set64_other _ (fun e => hr (by rw [e]; exact h)) _, rfl, rfl⟩
+  ⟨fun r hr => get64_set64_other _ (fun e => hr (by rw [e]; exact h)) _, rfl, rfl, ZKeep.refl _⟩
 
 theorem RegEffect.rfl' {s : MachineData} {rs : List Reg64} : RegEffect s s rs :=
-  ⟨RegsKeep.refl _ _, rfl, rfl⟩
+  ⟨RegsKeep.refl _ _, rfl, rfl, ZKeep.refl _⟩
 
 /-- Compose two register effects into a larger set. -/
 theorem RegEffect.comp {s d e : MachineData} {rs₁ rs₂ rs : List Reg64} (h₁ : RegEffect s d rs₁)
     (h₂ : RegEffect d e rs₂) (hs₁ : ∀ r ∈ rs₁, r ∈ rs) (hs₂ : ∀ r ∈ rs₂, r ∈ rs) : RegEffect s e rs :=
-  ⟨(h₁.regs.mono hs₁).trans (h₂.regs.mono hs₂), h₂.dmem.trans h₁.dmem, h₂.df.trans h₁.df⟩
+  ⟨(h₁.regs.mono hs₁).trans (h₂.regs.mono hs₂), h₂.dmem.trans h₁.dmem, h₂.df.trans h₁.df, h₁.zmms.trans h₂.zmms⟩
 
 theorem RegEffect.widen {s d : MachineData} {rs rs' : List Reg64} (h : RegEffect s d rs)
     (hs : ∀ r ∈ rs, r ∈ rs') : RegEffect s d rs' :=
-  ⟨h.regs.mono hs, h.dmem, h.df⟩
+  ⟨h.regs.mono hs, h.dmem, h.df, h.zmms⟩
 
 /-! ### Homes outside a set of registers -/
 
@@ -228,7 +228,7 @@ theorem seq_ldImm {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R :
   · simp only [hv, ite_true] at hS ⊢
     refine SeqWp.head (wp_imm hS.head ⟨rfl, ?_⟩)
     refine SeqWp.one (wp_not64 hS.tail.head ⟨rfl, SeqWp.nil ?_⟩)
-    refine hQ _ ⟨fun r hr => ?_, rfl, rfl⟩ ?_
+    refine hQ _ ⟨fun r hr => ?_, rfl, rfl, fun _ _ => rfl⟩ ?_
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
       simp only [get64_set64_other _ hr]
     · simp only [get64_set64_same, BitVec.not_not]; exact hv.symm
@@ -258,7 +258,7 @@ theorem seq_disp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {disp
       refine seq_then (P := fun m => RegEffect s m [.rdx] ∧ m.regs.get64 .rdx = BitVec.ofInt 64 disp) hS
         (fun hS1 hk => seq_ldImm hS1 fun d h1 h2 => hk d ⟨h1, h2⟩) fun m ⟨hm, hmv⟩ hS2 => ?_
       refine SeqWp.one (wp_add64 hS2.head fun st => ⟨rfl, SeqWp.nil ?_⟩)
-      refine hQ _ ⟨fun r hr => ?_, hm.dmem, hm.df⟩ ?_
+      refine hQ _ ⟨fun r hr => ?_, hm.dmem, hm.df, hm.zmms⟩ ?_
       · simp only [List.mem_cons, not_or] at hr
         simp only [get64_set64_other _ hr.1]
         exact hm.regs r (by simp [hr.2.1])
