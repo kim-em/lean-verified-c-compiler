@@ -288,7 +288,7 @@ goes to `x0`, the caller continues with `x0 = 5`. -/
 theorem extRet_sets_dst (m : Mem) :
     ∃ a', Step R [unitG] EnvSpec.any [] (.wait [.pending "h" [] [] (some ⟨.cint, false⟩) (some ⟨_, x0⟩) [] (.ret none) callerG] m)
       (some (.extRet (some (.mk 32 5)) [])) (.run [] (.ret none) a' [] m) ∧ a'.temps ⟨_, x0⟩ = .int 5 :=
-  ⟨_, .extRet .nil (.val (.int (s := true) (w := .b32) (v := 5))), by simp [Act.setDst, Temps.set]; rfl⟩
+  ⟨_, .extRet .nil (.val (.int (s := true) (w := .b32) (v := 5))) (C.RetBreach.nil _), by simp [Act.setDst, Temps.set]; rfl⟩
 
 /-! ### Symbols -/
 

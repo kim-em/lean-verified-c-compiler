@@ -8448,11 +8448,15 @@ there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
 (`env_alloc_over_unit_bad`); see also `EnvBadOps.allocBad` (issue #309).
 Neither is an allocation that meets the
-image's area (`EnvSpec.imageArea`, `env_alloc_area_violation`): the
+environment's area (`EnvSpec.area log`, since #645's PR C2a the image's
+area and the stack the calls in progress hold, `activeCalls`: the
+image's part in `env_alloc_area_violation`, the held stack's in
+`SemTestsStackOwn.alloc_frames_envBad` and `alloc_frames_no_step`). The image's area (`EnvSpec.imageArea`) holds the
 addresses the program occupies once linked and loaded, its stack and the
 static storage and code of the image (the units' objects and functions,
-and those of the environment they declare), fixed at link time and given
-with the environment's contracts. The main theorems assume an
+and those of the environment they declare), fixed for the whole
+execution at the chosen load addresses and stack bounds, and given with
+the environment's contracts. The main theorems assume an
 environment that keeps its allocations out of our image: `E.imageArea`
 covers the loaded image's footprint (`Open.footprint`, a premise of
 `RefinesStatement`, `NoStuckStatement` and `SafeStatement`). The environment chooses its
@@ -8473,7 +8477,9 @@ there. The area makes both a violation, whether or not the block is
 revealed (`env_alloc_over_unrevealed_bad`, `env_alloc_over_stack_bad`),
 and restricts nothing else: an allocation outside it is as before
 (`env_alloc_outside_area_ok`), the units' blocks are placed as before,
-and `EnvSpec.any` sets nothing aside. Choosing the area is not
+and `EnvSpec.any` sets no image addresses aside (its `imageArea` is
+empty; `EnvSpec.area log` still holds the stack the calls in progress
+hold). Choosing the area is not
 observable by the program: the C library never allocates in it, so for
 the real area it removes no behaviour of a correct environment (an area
 larger than the image only ends the guarantee earlier, at more of the
@@ -12594,9 +12600,11 @@ justified*):
    variadic arguments, *Variadic functions*.)
 6. **An object of the environment on the stack** (restricting the
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
-   the image's area is a contract violation, and the bridge
-   (`Bridge.Correct`, `ImageAreaOK`) asks the area to cover the whole
-   stack, so a foreign function's automatic object that it shares with
+   the environment's area (the image's, and since #645's PR C2a the
+   stack the calls in progress hold) is a contract violation, and the bridge
+   (`Bridge.Correct`, `ImageAreaOK`) asks the image's fixed area,
+   `E.imageArea`, to cover the whole stack (the trace's held ranges do
+   not count toward it), so a foreign function's automatic object that it shares with
    the units (passing its address to a callback) ends the guarantee at
    that allocation, although System V lets the environment use the
    stack below the stack pointer. TODO: an area that follows the stack
