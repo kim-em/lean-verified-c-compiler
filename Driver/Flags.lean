@@ -153,9 +153,11 @@ structure Codegen where
   /-- `-fno-ident`. -/
   ident : Bool := true
   /-- Flags that tune GCC's own optimiser (`-funroll-loops`,
-  `-fno-tree-vectorize`, `--param`, …). They cannot change the meaning of
-  a program, and this compiler's optimiser does not read them; they are
-  recorded so that nothing is dropped unseen. -/
+  `-fno-tree-vectorize`, `--param`, …). This compiler's optimiser does
+  not read them; they are recorded so that nothing is dropped unseen. In
+  GCC they are not meaning-neutral: `-fno-inline` defines
+  `__NO_INLINE__`, and `__builtin_constant_p` can answer differently
+  (docs/DRIVER.md, the `tuning` row). -/
   tuning : Array String := #[]
   /-- The profile the unit is compiled under (`VerifiedCC.C.Profile`,
   `Compile.Opts.profile`): its edition of C, which `-std=` selects
@@ -197,7 +199,14 @@ def whyInstrument : String := "instrumentation (sanitizers, profiling, coverage)
 def whyTls : String := "TLS arrives in milestone 9"
 
 /-- Optimiser-tuning flags of GCC, by base name (without `no-` and without
-`=VALUE`). They change how GCC optimises, never what a program means. -/
+`=VALUE`): the fallback classification (`classifyF`) records a flag
+named here (`Codegen.tuning`) and does nothing else with it, unless an
+earlier rule of `classifyF` refuses it (`-fkeep-inline-functions`). In
+GCC such a flag can change more than how it optimises: a predefined
+macro (`-fno-inline` defines `__NO_INLINE__` under `-O2`) and the result
+of an optimisation-sensitive extension (`__builtin_constant_p`); the
+checked unit's predefined macros are the frontend's, not GCC's
+(docs/DRIVER.md, the predefined-macro restriction). -/
 def tuningNames : List String :=
   ["inline", "inline-functions", "inline-small-functions", "inline-functions-called-once",
    "early-inlining", "partial-inlining", "inline-limit", "unroll-loops", "unroll-all-loops",

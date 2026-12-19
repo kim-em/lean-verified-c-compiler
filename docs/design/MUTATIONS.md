@@ -5590,13 +5590,15 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 
 ### Initialiser store order (C17 6.7.9p19, p23)
 
-Every `Step.init*` rule of a declared object now takes the first
-pending step only, so the order mutations make a rule take the last
-step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
+Every `Step.init*` rule of a declared object that writes a pending
+initialisation step makes the first pending step's write only
+(`Step.initAgg`'s whole-object prefill comes before the steps; a later value may be evaluated first, below), so the
+order mutations make a rule take the last step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
 `m4v-zero-split`,
 `str-init-drop-siblings` and `bf-init-store` got new hunks. A compound
 literal's evaluations are split from its writes: its value is evaluated
-by `Red.litPick` (any pending store), kept by `Red.litEval` and held by
+by `Red.litPick` (any pending store; one with the implicit conversion
+as if by assignment only as the first pending step's, since #688), kept by `Red.litEval` and held by
 `Red.litHold` (`litHold`: for every store of the same expression, a GNU
 range's), and written in list order by `Red.litStore` and the others.
 The literal mutations got hunks naming the slots, and `cl-agg-keep`,
@@ -5607,7 +5609,9 @@ steps through `zeroParts`, now gone): `cl-zero-split` got a new hunk,
 `cl-zero-agg-foot` was added, and `cl-zero-parts` and
 `cl-zero-parts-fam` were removed with `zeroParts`. The intake refuses designators that
 put the list out of layout order when a value may have a side effect or
-read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
+read an object (`Slice.checkInitOrder`: at first because the frontend's
+steps were in layout order, until lean-c-frontend#166; it is kept as the
+guard of the cases where GCC's order differs):
 `s1-init-order`, `s1-init-order-pure`, `s1-init-order-adjacent`,
 `s1-init-order-steps`, `s1-names-local-var` and `s1-names-local-comma`,
 `s1-names-local-call` (`Expr.namesLocal`) and `s1-reads-nothing-float` were added. Removed with what they mutated: `m4v-init-order`,
@@ -5621,14 +5625,48 @@ read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
 `bf-init-zero` (whose rules changed, their hunks not): all killed in
 their named tests.
 
+A declared object's values are evaluated in any order (issue #688): any
+store's value, the first's included, may be evaluated before the steps
+ahead of it (one with the implicit conversion as if by assignment,
+`convAtWrite`, only as the head step's; none while a GNU
+range temporary's assignment is pending) (`Step.initEarly`, `Step.initSlotsEarly`) and held
+(`Step.initHoldV`); the slots are then taken in list order, a pending
+step as `initRest`'s first (`Step.initSlotsStep`), a held value written
+(`Step.initSlotsHeld`, `Step.initSlotsHeldBF`), a zero step over an array
+with volatile parts split in place (`Step.initSlotsSplit`); with no slot
+left the initialisation is done (`Step.initSlotsNil`). The `io-early-*`,
+`io-slots-*`, `io-hold-drop`, `io-held-void` and `io-heldbf-float`
+mutations were added, one or more per rule. A value whose outermost node is the frontend's
+implicit conversion as if by assignment (`convAtWrite`) is evaluated
+early only as the head step, in a declaration
+(`io-early-conv`, `io-slots-early-conv`) and in a compound literal
+(`cl-pick-conv`, `cl-bf-pick-conv`).
+
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `io-string-order` | C/Step | Step.initString: the last pending step is taken, not the first (#175) | C/SemTestsStrings `init_string_before_store` | |
+| `io-early-next` | C/Step | Step.initEarly: only a value in the first two remaining steps may be evaluated early, not one further on (6.7.9p23, #688) | C/SemTestsR1 `init_third_first` | |
+| `io-early-rule` | C/Step | Step.initEarly: a value whose store has no destination (`a[9]` of `int a[4]`) is evaluated early | C/SemTestsR1 `init_early_needs_rule` | |
+| `io-early-range` | C/Step | Step.initEarly: a value is evaluated early while the first step, which assigns a range temporary, is pending | C/SemTestsSmallGaps `range_temp_no_early` | |
+| `io-early-head` | C/Step | Step.initEarly: the first step's value is not held before a later pending value is evaluated | C/SemTestsR1 `init_first_held` | |
+| `io-slots-early-next` | C/Step | Step.initSlotsEarly: once a value is held, only a value in the first two slots may be evaluated early | C/SemTestsR1 `init_slots_early` | |
+| `io-slots-early-head` | C/Step | Step.initSlotsEarly: the first slot's value is not held before a later pending value is evaluated | C/SemTestsR1 `init_slots_head_held` | |
+| `io-early-conv` | C/Step | Step.initEarly: a value with the implicit conversion as if by assignment is evaluated behind an earlier pending write, where its conversion could fail before that write | C/SemTestsR1 `init_conv_waits` | |
+| `io-slots-early-conv` | C/Step | Step.initSlotsEarly: a value with the implicit conversion as if by assignment is evaluated behind an earlier held value's pending write | C/SemTestsR1 `init_slots_conv_waits` | |
+| `io-store-ok-vol` | C/InitOrder | VerifiedCC.C.InitStoreOK: a store into a subobject inside a volatile object is not evaluated early, though only a structure or union's write there has no rule | C/SemTestsStructAbi `init_vol_outer_member_early` | |
+| `io-slots-split-drop` | C/Step | Step.initSlotsSplit: the slots after the split zero step are dropped | C/SemTestsMultidim `init_slots_split` | |
+| `io-hold-drop` | C/Step | Step.initHoldV: the value evaluated early is dropped, not held in its slot | C/SemTestsR1 `init_hold_keeps` | |
+| `io-slots-step-drop` | C/Step | Step.initSlotsStep: the slots after the first are dropped | C/SemTestsR1 `init_held_waits` | |
+| `io-held-void` | C/Step | Step.initSlotsHeld: the held value is not the one stored | C/SemTestsR1 `init_held_store` | |
+| `io-heldbf-float` | C/Step | Step.initSlotsHeldBF: a held bit-field value is written as a floating one | C/SemTestsBitfields `bf_held_store` | |
+| `io-slots-nil` | C/Step | Step.initSlotsNil: the end of the slots is undefined | C/SemTestsR1 `init_slots_done` | |
 | `cl-agg-keep` | C/Expr | Red.litStartAgg: a literal evaluated again zeroes the determinate bytes no step writes | C/SemTestsCompLit `lit_reeval_partial_starts` | |
 | `cl-eval-fp` | C/Expr | Red.litEval: the footprint before the evaluation is dropped | C/SemTestsCompLit `lit_inits_no_conflict` | C/SemTestsCompLitBF `lit_bf_store_keeps_fp` |
 | `cl-hold-range` | C/Expr | litHold: a value is held for no store | C/SemTestsCompLit `lit_range_once` | |
 | `cl-store-ub` | C/Expr | RedUB.litStoreUB: a held value that cannot be stored is not undefined | C/SemTestsCompLit `lit_void_store_ub` | |
 | `cl-store-bf-ub` | C/Expr | RedUB.litStoreBFUB: a held bit-field value that cannot be written is not undefined | C/SemTestsCompLitBF `lit_bf_void_ub` | |
+| `cl-pick-conv` | C/Expr | Red.litPick: a value with the implicit conversion as if by assignment is picked behind an earlier pending write, where its conversion could fail before that write | C/SemTestsCompLit `lit_conv_waits` | |
+| `cl-bf-pick-conv` | C/Expr | Red.litPickBF: a bit-field value with the implicit conversion as if by assignment is picked behind an earlier pending write | C/SemTestsCompLitBF `lit_bf_conv_waits` | |
 | `s1-init-order` | Frontend/Slice | Slice.checkInitOrder: designators that put the list out of layout order, with a value that has a side effect or reads an object, are in the slice | tests/lean/IntakeTests `init_order_rejected` | the `slice.init-order` guards |
 | `s1-init-order-pure` | Frontend/Slice | Slice.checkInitOrder: an out-of-order list of values that read nothing is refused | tests/lean/IntakeTests `init_order_rejected` | |
 | `s1-init-order-adjacent` | Frontend/Slice | Slice.descentAt?: a position equal to the one before it is out of order | tests/lean/IntakeTests `init_order_rejected` | |

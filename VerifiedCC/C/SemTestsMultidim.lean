@@ -582,6 +582,17 @@ theorem init_zero_split (E : EnvSpec) (k : Cont) (m : Mem) :
     .initZeroSplit (rest := [.zero #[.element 1, .element 1]])
       (path := #[.element 1, .element 0]) (n := 2) rfl rfl rfl⟩
 
+/-- **Among the slots of held values too** (`Step.initSlotsSplit`): the
+elements' zero steps take the zero step's place, the held value of
+`a[0][0][0]` after them, so that a value may still be evaluated between
+their writes (C17 6.7.9p23). -/
+theorem init_slots_split (E : EnvSpec) (k : Cont) (m : Mem) (e : Ast.Expr) (v : Val) (fp : Footprint) :
+    Step L2 E log (.stmt .null (.initSlots 0 vcube [.step (.zero #[.element 1]),
+        .held #[.element 0, .element 0, .element 0] e v fp] k) actA0 [] m) none
+      (.stmt .null (.initSlots 0 vcube [.step (.zero #[.element 1, .element 0]),
+        .step (.zero #[.element 1, .element 1]), .held #[.element 0, .element 0, .element 0] e v fp] k) actA0 [] m) :=
+  .initSlotsSplit (n := 2) rfl rfl rfl
+
 /-- The elements the split reaches are the volatile `int`s at 16 and 20. -/
 theorem split_elements :
     subobject T #[] vcube [.element 1, .element 0, .element 0] = some (16, vintTy) ∧
@@ -606,8 +617,9 @@ theorem split_vol_write (E : EnvSpec) (k : Cont) :
     (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl id rfl rfl rfl
     (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)
 
-/-- **And the second only after it** (C11 6.7.9p19; every initialisation rule takes
-only the first step): from the split
+/-- **And the second only after it** (the order `Step.initZeroSplit`
+gives, its indices ascending; C17 6.7.9p10, p21 give the zero values;
+every initialisation rule's write is the first step's): from the split
 steps, the only event any step makes is the write at 80 (`a[1][0][0]`),
 never the one at 84 (`a[1][0][1]`); once the first is made, the write at
 84 is. -/
