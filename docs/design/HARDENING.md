@@ -742,7 +742,7 @@ metadata that assumption does not cover.
 
 | Dependency | Needed by | State |
 |---|---|---|
-| milestone 9, VLAs and `alloca`: their C semantics, the IR, the lowering of VLAs and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; source `alloca` lowering comes later, 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10), not started |
+| milestone 9, VLAs and `alloca`: their C semantics, the IR, the lowering of VLAs and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; source `alloca` lowering comes later, 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10): the IR and lowering not started; 7a (the setting, its replay and the vacuous gate) in progress (#879) |
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
@@ -910,13 +910,21 @@ design note before its first PR*.
   entry's push cannot reach the guard (`B` is 16-byte aligned, the
   return word at `B - 8` is in the stack and `stackLo` is 16-byte
   aligned, so `B ≥ stackLo + 16`), so the tests take the lowest legal
-  entry, where the push's own store is at `stackLo`, and a frame that
-  needs growth beyond the anchor, whose next step faults; a test of the state-local push classifier on a
+  entry (`B = stackLo + 16`), where the push's own store is at
+  `stackLo` and succeeds, the anchor `mov` succeeds, the next `sub`
+  succeeds, and the probe that follows it faults, the test naming that
+  probe as the faulting instruction; a test of the state-local push classifier on a
   synthetic state is labelled as such. All
   four have the same exactness and their own negative witnesses (the
   restoration form keeps S2a's two lifetime rules), and `StackFrontier`'s domain is
   extended to dynamic frames, over related reachable states (section
-  3's saved-mark and probe-loop invariant as the single-step premise;
+  3's saved-mark and probe-loop invariant as the single-step premise,
+  stated to constrain every restore's operand: at an epilogue's `mov
+  %rbp, %rsp`, `%rbp` is the current frame's in-range anchor (an
+  `alloca`-only frame has no saved marks, so the saved-mark condition
+  alone is vacuous there), and at a release's final `mov` into `%rsp`
+  the actual operand register equals the intended in-range live mark,
+  on the large-spill path too;
   the static forms keep the state-local lemma), the no-dynamic-allocation premise is
   removed, and 7a's refusal (which 7b keeps) is lifted. Until S2b, the guarantee's
   domain is static frames, and a unit with a dynamic allocation compiled
@@ -1035,7 +1043,14 @@ and mixed units (section 2).
   alloca`; a builtin call whose result is unused is eliminated at `-O2`
   and gets no canary, so the GCC fixtures pass the allocation to an
   opaque consumer; the pinned frontend treats it as a normal call, C17
-  6.5.2.2, and this rule selects at source level, by the name alone), or a call of a function returning a structure or union in
+  6.5.2.2, and this rule selects at source level, by the name alone;
+  after the #365 repin a GNU17 `extern void *alloca(unsigned long)`
+  call becomes the builtin node, refused by the profile until 7c and
+  under `-fno-builtin-alloca` after it, so P3's ordinary-call fixture
+  uses a signature the frontend leaves as a call, `extern void
+  *alloca(unsigned int)` with `-fno-builtin-alloca`, for which GCC 11.5
+  emits `call alloca` and the strong protector's check; the builtin
+  node's coverage is in the staged dynamic tests), or a call of a function returning a structure or union in
   memory (the psABI's MEMORY class: GCC 11.5 protects
   `struct S { int a, b, c, d, e; }; struct S g(void); int f(void) {
   return g().a; }` at `-O0` and `-O2`, the aggregate return's lowering
