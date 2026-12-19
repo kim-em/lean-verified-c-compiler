@@ -108,10 +108,11 @@ theorem loop_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, Pu
 end
 
 theorem exec_initNone' {L : Linked} {E : EnvSpec} {log : List Event} {x : String} {k : Cont} {a : Act}
-    {stk : List Frame} {m : Mem} {b : BlockId} {lv : LocalVar} (hb : a.locals x = some b)
-    (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false) :
-    Exec L E log (fun st => ∃ m', ResetOf m b m' ∧ st = .stmt .null k a stk m') (.stmt (.init x #[]) k a stk m) :=
-  exec_initNone hb hlv hcomp fun m' hr => .done ⟨m', hr, rfl⟩
+    {stk : List Frame} {m : Mem} {b : BlockId} {lv : LocalVar} {n : Nat} (hb : a.locals x = some b)
+    (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false)
+    (hn : objSize L.target (L.comps a.unit) lv.type.ty = some n) :
+    Exec L E log (fun st => ∃ m', ResetOf m b n m' ∧ st = .stmt .null k a stk m') (.stmt (.init x #[]) k a stk m) :=
+  exec_initNone hb hlv hcomp hn fun m' hr => .done ⟨m', hr, rfl⟩
 
 section
 variable {L : Linked} {E : EnvSpec} {u bf bp bc N : Nat} {P : List Event → Prop} {W Q : State × List Event → Prop}
@@ -139,7 +140,8 @@ theorem main_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, Pu
     rw [iAlloc_eq hT]; simp [Mem.alloc, Mem.update]
   refine reach_of_rule (exec_block (allocLocals_main hT hok₁.minv.consistent)) hP₀ ?_
   refine reach_of_rule exec_nullSeq hP₀ ?_
-  refine Exec.reach (exec_initNone' (mainAct_locals u _) (mainAct_localVar u _) (by rw [mainLV_type]; rfl)) hP₀ ?_
+  refine Exec.reach (exec_initNone' (mainAct_locals u _) (mainAct_localVar u _) (by rw [mainLV_type]; rfl)
+    (by rw [mainLV_type, hT]; rfl)) hP₀ ?_
   rintro _ ⟨m₁, hr, rfl⟩
   refine reach_of_rule exec_nullSeq hP₀ (reach_of_rule exec_block_nil hP₀ (reach_of_rule exec_nullSeq hP₀ ?_))
   have hcell₁ : CellAt m₁ m₀.next 4 4 := resetOf_cellAt hr (iAlloc_cellAt hT m₀)
