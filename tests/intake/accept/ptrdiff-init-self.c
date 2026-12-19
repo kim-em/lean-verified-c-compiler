@@ -1,13 +1,12 @@
-/* Outside the slice (original work, Apache-2.0): a pointer subtraction
-   naming the array being initialised, as a later initialiser. It reads
-   nothing (`ExprNode.readsNothing`), so as the first initialiser, before
-   any store, it is in the slice (tests/intake/accept/ptrdiff.c). As a
-   later one, which the frontend evaluates before the object's stores,
-   it is refused as naming the object it initialises (`checkHoisted`:
-   `Expr.hoistSafe` does not take a subtraction); recognising a
-   subtraction within one fixed array there is #710.
-   expect: slice.init-order */
+/* In the slice (original work, Apache-2.0): a pointer subtraction naming
+   the array being initialised, as a later initialiser. It reads nothing
+   (`ExprNode.readsNothing`): an address computation, which lean-c-frontend
+   evaluates in place, at its own step, since its decision 56
+   (lean-c-frontend#318), giving 1 in every order C17 6.7.9p23 allows
+   (6.5.6p9). Before decision 56 the frontend evaluated it before the
+   object's stores and the intake refused it (#710). */
 long f(void) {
   long z[2] = {0, z + 1 - z};
   return z[1];
 }
+int main(void) { return (int)f() - 1; }
