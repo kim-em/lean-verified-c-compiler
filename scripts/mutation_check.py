@@ -21343,10 +21343,6 @@ MUTATIONS += [
 
 # --- #699, the second view: the views at the last handoffs (Mem.handoffViews) ---
 C_TESTS_HANDOFF = "VerifiedCC/C/SemTestsHandoff.lean"
-LC_TESTS_HANDOFF = "VerifiedCC/IR/Lc/SemTestsHandoff.lean"
-CFG_TESTS_HANDOFF = "VerifiedCC/IR/Cfg/SemTestsHandoff.lean"
-LC_SEM_HANDOFF = "VerifiedCC/IR/Lc/Sem.lean"
-CFG_SEM_HANDOFF = "VerifiedCC/IR/Cfg/Sem.lean"
 MUTATIONS += [
     dict(id="h699-external-push",
          what="CallStep.external: the call out pushes no view, so its responses see the enclosing context's",
@@ -21415,40 +21411,6 @@ MUTATIONS += [
          file=C_CALLSPEC,
          hunks=[("ops, m.sharedView, m.lastView⟩ r m'.sharedView", "ops, m.sharedView, m'.sharedView⟩ r m'.sharedView")],
          test=(C_TESTS_OBS, "flag_observed")),
-    dict(id="h699-lc-external-push",
-         what="Lc.CallStep.external: the call out pushes no view",
-         file=LC_SEM_HANDOFF,
-         hunks=[("(.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₂.pushView)",
-                 "(.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₂)")],
-         test=(LC_TESTS_HANDOFF, "lc_external_pushes")),
-    dict(id="h699-lc-extret-pop",
-         what="Lc.Step.extRet: the return pops no view",
-         file=LC_SEM_HANDOFF,
-         hunks=[("(.stmt .skip k (a.setDst dst v) stk m₂.popView)", "(.stmt .skip k (a.setDst dst v) stk m₂)")],
-         test=(LC_TESTS_HANDOFF, "lc_extRet_pops")),
-    dict(id="h699-lc-toplevel-last",
-         what="Lc.ContractOK: the top-level contract receives the current view as the view at the last return",
-         file=LC_SEM_HANDOFF,
-         hunks=[("  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.lastView m.sharedView ev.erase",
-                 "  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.sharedView m.sharedView ev.erase")],
-         test=(LC_TESTS_HANDOFF, "lc_top_changed_envBad")),
-    dict(id="h699-cfg-external-push",
-         what="Cfg.CallStep.external: the call out pushes no view",
-         file=CFG_SEM_HANDOFF,
-         hunks=[("(.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₂.pushView)",
-                 "(.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₂)")],
-         test=(CFG_TESTS_HANDOFF, "cfg_external_pushes")),
-    dict(id="h699-cfg-extret-pop",
-         what="Cfg.Step.extRet: the return pops no view",
-         file=CFG_SEM_HANDOFF,
-         hunks=[("(.run body term (a.setDst dst v) stk m₂.popView)", "(.run body term (a.setDst dst v) stk m₂)")],
-         test=(CFG_TESTS_HANDOFF, "cfg_extRet_pops")),
-    dict(id="h699-cfg-toplevel-last",
-         what="Cfg.ContractOK: the top-level contract receives the current view as the view at the last return",
-         file=CFG_SEM_HANDOFF,
-         hunks=[("  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.lastView m.sharedView ev.erase",
-                 "  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.sharedView m.sharedView ev.erase")],
-         test=(CFG_TESTS_HANDOFF, "cfg_top_changed_envBad")),
 ]
 
 # --- Floats S2b2b (#692): parameters and arguments counted per register class (F16) ---

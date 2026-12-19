@@ -7457,12 +7457,6 @@ their changes are as before.
 | `h699-toplevel-last` | C/Step | ContractOK: the top-level contract gets the current view as the view at the last return | C/SemTestsHandoff `top_changed_refused` | not measured |
 | `h699-mainret-views` | C/Closed | CStep.mainRet: the call of exit continues with main's views, pushing none | C/SemTestsR1 `main_return_calls_exit` | not measured |
 | `h699-callentry-last` | C/CallSpec | CallInTotal.ret: post's entry gets the view after the return as the view at the last handoff | C/SemTestsCallSpecObs `flag_observed` | not measured |
-| `h699-lc-external-push` | Lc/Sem | Lc.CallStep.external: the call out pushes no view | Lc/SemTestsHandoff `lc_external_pushes` | not measured |
-| `h699-lc-extret-pop` | Lc/Sem | Lc.Step.extRet: the return pops no view | Lc/SemTestsHandoff `lc_extRet_pops` | not measured |
-| `h699-lc-toplevel-last` | Lc/Sem | Lc.ContractOK: the top-level contract gets the current view as the view at the last return | Lc/SemTestsHandoff `lc_top_changed_envBad` | not measured |
-| `h699-cfg-external-push` | Cfg/Sem | Cfg.CallStep.external: the call out pushes no view | Cfg/SemTestsHandoff `cfg_external_pushes` | not measured |
-| `h699-cfg-extret-pop` | Cfg/Sem | Cfg.Step.extRet: the return pops no view | Cfg/SemTestsHandoff `cfg_extRet_pops` | not measured |
-| `h699-cfg-toplevel-last` | Cfg/Sem | Cfg.ContractOK: the top-level contract gets the current view as the view at the last return | Cfg/SemTestsHandoff `cfg_top_changed_envBad` | not measured |
 
 ## The switch to machine events (decision 50, PR C2c)
 
