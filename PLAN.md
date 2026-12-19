@@ -1300,13 +1300,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       Consumers still prove the source `C.StartupOK`
       for their units (below). `lean-ffi-proofs` milestone 1 and
       `verified_extern`'s `clang` level (its milestone 1) need only this
-      exit; the C-level slices after it (memory-aware contracts, contract
+      exit; the further C-level slices (memory-aware contracts, contract
       libraries, foreign storage announcements, and a checked
       source-only admission of retained string literals, for
       `lean-ffi-proofs` milestone 3's ByteArray map, before literal
       lowering) are prerequisites of
-      later `clang`-level bindings (borrowed objects and on) and do not
-      wait for `toImage`; `verified_extern`'s object-built `lvcc` level
+      later `clang`-level bindings (borrowed objects and on), not of
+      this exit, and are not ordered after it either (#237 can land
+      before #241's part of the first exit), nor wait for `toImage`; `verified_extern`'s object-built `lvcc` level
       (its milestone 1b) uses the existing `lvcc-compile` interface on
       clang's preprocessed snapshot with an AST record checked by
       `--check-ast-record` (#290, #298), not this milestone's work, and
@@ -1517,9 +1518,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       top-level contract that forbids an otherwise valid call leaves
       `compile_refines` saying nothing after it), and separately a
       witnessed fault (stack exhaustion) after a trace the source can
-      also produce; so deviations start only after undefined behaviour or
-      a contract violation, and after either any continuation is
-      permitted. `SafeAt`'s `Sem.Safe` premise rules out the UB case
+      also produce; so UB and `envBad` are the two cases after which any
+      continuation is permitted, and a witnessed fault is a separate
+      permitted ending, even of a source-safe run that would have
+      returned normally. `SafeAt`'s `Sem.Safe` premise rules out the UB case
       only.
       The safe-program corollary is the one that needs a no-UB proof:
       `SafeAt` takes `Sem.Safe`, that no source execution reaches `ub`, as
