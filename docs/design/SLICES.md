@@ -1307,7 +1307,7 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 Decision 72: one case admitted here is less defined than C17,
 c17-153 (#783): the decay of `*p` for a pointer to an array of fixed
 length that the compiled unit receives from foreign code (a result, an
-argument, shared storage or a startup value; no cast needed for a member
+argument, shared storage or, where c17-154's rebuilt pointer gives a block, a startup value; no cast needed for a member
 `int rows[][3]`, docs/C-SEMANTICS.md, c17-153) designating an empty
 flexible array member, asks
 the row's bytes, where C17 6.7.2.1p18 defines it; it stays admitted until
