@@ -7148,7 +7148,7 @@ EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
     ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 673, "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
-    ("VerifiedCC/Compile/PipelineTests.lean", 62, "#eval checkPipeline"):
+    ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/IR/Lc/LowerTests.lean", 717, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
