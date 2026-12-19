@@ -258,7 +258,7 @@ terms:
 | Behaviours, refinement, `BSim` | `Sem/Behaviour.lean`, `Sem/Progress.lean` | neutral |
 | The trace relation through the ABI | `Sem/Match.lean`, `Sem/MatchSim.lean` | neutral in shape (`EvMatch` is a parameter); its instance is x86-64's |
 | Layout-sensitive intake predicates | `Frontend/Slice.lean`, `Typed.lean`, `Bounds.lean` | fixed: sizes, alignments and subobjects at `x86_64_linux`, and `Slice.targetName` names it (docs/TRUST.md, *Target genericity*). `Names.lean` (symbol spelling) and `Scoped.lean` (lexical binding) do not depend on the target |
-| Compile errors | `Compile/Error.lean` | neutral in content: `Opts` uses `VerifiedAsm.CodeModel` and `C.Profile`; `CompileError.rejected` carries a `Frontend.Slice.Rejection` and `internal` carries strings |
+| Compile errors | `Compile/Error.lean` | neutral in content: `Opts` uses `VerifiedAsm.CodeModel` and `C.Profile`; `CompileError.rejected` carries an `Array Frontend.Slice.Rejection`, the reasons the source checks gathered (one unit can give several), and `internal` carries strings |
 | The lifting of Kraken's effect trees | `Target/X64/Lift.lean` | neutral in content: `Out`, `OutA`, `Fault` and `Perms` are generic over Kraken's machine data, and `Fault` already has AArch64's `breakpoint` and `pacFail`. It sits in `Target/X64/` and imports `Kraken.X64` through `Target/X64/Kraken.lean` |
 | The machine, loader assumption, link model, events, ABI relation, open semantics, object interface | `Target/X64/{Machine,Link,Event,Abi,Open,Obj}.lean` | x86-64 |
 | The main statements | `Correctness.lean` | fixed: `RefinesAt T` and `SafeAt T` take the C-level target, but their machine side names the x86-64 instance (`Open.lts`, `Link.Linked`, and `Object`, whose `asm` is a `VerifiedAsm.Program X86Asm.x86_64`); `NoStuckStatement` and the totality statements are x86-64 Linux's only |
@@ -390,13 +390,13 @@ construct must be refused on AArch64:
 | Lowering | `Compile/Lower.lean` | fixed: `Lower.unit T` is generic in its entry point, but `Lower.func` aligns locals by `C.localAlign`, x86-64's rule whatever `T` is (S1); `lower` applies it at `Target.x86_64_linux`, after `sourceCheck`, which is x86-64's |
 | The pipeline's checks after lowering | `Compile/Pipeline.lean` (`checkLowered`) | fixed: `Typed.check` at `x86_64_linux` |
 | Lowering, progress and well-typedness proofs | `Proof/Lower/*`, `Proof/Progress/*`, `Proof/WellTyped/*`, `Proof/Iface/Lower.lean` | fixed: most theorems are stated at `x86_64_linux` (443 textual occurrences in these four places, excluding `*Tests*` files); a few are generic in `T` |
-| Selection-premise preservation through SSA | `Proof/Ssa/Preserve.lean` (`ssa_shapeExtra`) | fixed: it preserves `X64.Select.ShapeExtra` only; an AArch64 `ready` needs its own preservation (B2) |
-| `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Lc}/*`, `Proof/Ssa/*` apart from `ssa_shapeExtra` | neutral, except the flat evaluator's floating results (`farithBits`, `fconvBits`: x86-64's, section 2.1) and integer-to-float conversion (flat `itof` calls `IR.intToFltS`, which uses `X86Float.C` for both widths and signednesses; F1 checks agreement with AArch64 under the selected rounding premise), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
+| Selection-premise preservation through SSA | `Proof/Ssa/Preserve.lean` (it opens `Backend.X64.Select`): `ssa_shapeExtra` and the lemmas it rests on, which name the x86-64 selector's predicates (`scaleOkB_renI`, `instExtra_rwInst`, `termExtra_rwTerm`, and the floating-free helpers over `Backend/X64/Rules.lean`'s `exprFltFree` and `instrFltFree`) | fixed: they preserve `X64.Select.ShapeExtra`'s parts only; an AArch64 `ready` needs its own preservation (B2) |
+| `Lc`, `Cfg`, linearisation, SSA, liveness | `IR/*`, `Compile/{Linearise,Ssa}.lean`, `Proof/{Linearise,Lc}/*`, and `Proof/Ssa/*` apart from `Preserve.lean` | neutral, except the flat evaluator's floating results (`farithBits`, `fconvBits`: x86-64's, section 2.1) and integer-to-float conversion (flat `itof` calls `IR.intToFltS`, which uses `X86Float.C` for both widths and signednesses; F1 checks agreement with AArch64 under the selected rounding premise), and within what the IR can express: `IR.Bits` stops at 64 and signatures carry scalar types, so `__int128` values and composite arguments are not representable yet, on either target |
 | The flat `Cfg` semantics and the memory bridge | `IR/Cfg/Flat.lean`, `Bridge/*` | fixed, by x86-64 facts besides the 64-bit values and a stack growing down from `Image.top`: `FlatLayout.Private` tests `a < 2 ^ 47`; `FlatLayout.WF` (`Bridge/Layout.lean`) bounds the top and the symbols by `C.Mem.addrBound`; `FrameLayout.WF` reserves 8 bytes below the frame base (x86-64's return slot); `Cfg.EnvSP` (`IR/Cfg/Flat.lean`) admits an environment stack pointer from `stackLo + 8`; and the 16 bytes below `stackLo` are owned by the layout, an ownership the proofs use in `Flat.Owned`, `Bridge/Inv.lean`, `Bridge/Init.lean` and `Bridge/StepWait.lean`. An AArch64 call pushes nothing, so the AArch64 layout has no return slot. R6 makes each of these a parameter. Its tests run the profiled flat semantics on an environment callback that enters with `sp = stackLo` and assert the call-in event followed by the frame-exhaustion outcome, with a neighbour that enters with room for the frame and returns |
 | The pipeline | `Compile/Pipeline.lean` | fixed: `compileWithPasses ps B` (with `compileWith B` running the schedule, #713) lowers, runs SSA and then the optimisation passes of the unit's level, checks the back end's premise `B.ready` (`checkLinearised`; R1, #760), selects and emits, and attaches the passes' outcomes with `B.report`; `compileUnit` and `compileObj` are x86-64's |
 | The back-end record | `Backend/Target.lean` | neutral (`target`, `Mach`, `Obj`, `ready`, `select`, `emit`) |
 | `Mx`, its semantics and liveness, selection and its rules, the allocator, destruction, placement, frames, emission | `Backend/X64/*`, `Proof/{Select,Alloc,Destruct,Emit}/*` | x86-64. The allocator and destruction are generic algorithms, but run over x86-64's `Mx` and are proved against `Mx.lts` (Q2) |
-| The shared ABI classifier | `Target/AbiClassify.lean` | x86-64 (`X86Asm.Call.classify`) |
+| The shared ABI classifier | defined in the asm pin (`X86Asm/Call/Classify.lean`, `X86Asm.Call.classify`), used directly by the trusted `Target/X64/Abi.lean`; `VerifiedCC/Target/AbiClassify.lean` holds the compiler's classifier lemmas, connecting it to the ABI relation for scalar calls | x86-64 |
 | ELF reader, linked-image model and check, disassembly, PIE transfer | `Target/{Elf,ImageCheck,ImageFast,LinkCheck,Loaded,Disasm,PieTransfer}*` | x86-64: `EM_X86_64`, the `R_X86_64_*` relocations, the x86-64 decoder and `objdump` cross-check, 4 KiB pages for `PT_LOAD` congruence |
 
 ### 2.3 The driver and tests
@@ -586,7 +586,11 @@ gets it wrong, not because the plan prescribes an answer.
     (`Target/ElfTests.lean`), ported to each admitted page size, with
     the trailing page's permissions asserted;
   - two load segments that are each congruent modulo 64 KiB but share
-    one 64 KiB page with different permissions;
+    one 64 KiB page with different permissions; if S3 admits several
+    page sizes, the same image at each: two short segments starting
+    32 KiB apart within one 64 KiB page share it at 64 KiB and sit in
+    separate pages at 4 and 16 KiB, with the overlap and permission
+    verdicts asserted for each;
   - `ADRP`'s architectural 4 KiB pages, which are independent of `P`;
   - ELF `p_align`, which is validated separately from congruence
     modulo `P`: `p_align = 2P` with `p_vaddr − p_offset = P` (congruent
@@ -730,7 +734,10 @@ gets it wrong, not because the plan prescribes an answer.
     adjacent integers beyond them, are a raw relocation test;
   - if S4 admits GOT access for a shared library's data, the
     `ADR_GOT_PAGE` and `LD64_GOT_LO12_NC` of a checked unit, with a
-    positive and a wrong-slot control on B5a's checklist, and a slot at
+    positive and a wrong-slot control on B5a's checklist, a
+    right-slot, wrong-binding control (the `ADRP`/`LDR` and the slot
+    fixed, its `GLOB_DAT` bound to a same-sized mapped `other_counter`,
+    with the reader-to-verdict rejection asserted), and a slot at
     the edge of `ADRP`'s reach against the first slot beyond it (GNU
     `ld` can wrap `ADR_GOT_PAGE` silently, as the asm pin records);
   - an imported function's address (`void (*p)(void) = f;`, an `ABS64`
@@ -896,7 +903,10 @@ defining a local one. Its cases:
   caller poisons them and the callee must ignore them; for a result the
   callee poisons them and the caller must ignore them. The tests cover
   both, as the asm library's do. `_Bool` keeps its canonical low byte
-  (C17 6.3.1.2p1); `Slice.checkFunction` refuses a compiled definition
+  (C17 6.3.1.2p1; AAPCS64, *Arm C and C++ Language Mappings*), and a
+  malformed low byte (`0x02`) from a foreign assembly callee's `_Bool`
+  return, with a model-level incoming-argument counterpart, catches a
+  receiver that masks to bit zero before validating; `Slice.checkFunction` refuses a compiled definition
   with a `_Bool` parameter, so the incoming `_Bool` argument case is a
   model or assembly fixture while that refusal applies, and the
   C-level controls cover the admitted arguments and results.
@@ -977,7 +987,12 @@ integer function.
   and the case is repeated with the naturally 16-aligned HFA
   `struct { _Alignas(16) double a; double b; }`, which goes in FP/SIMD
   registers when two are free and entirely on the stack after seven
-  `double`s. These need nine fixed parameters, within the intake's
+  `double`s. The pinned GCC passes it in two FP registers, as an HFA,
+  while AAPCS64's *Homogeneous Aggregates* says a homogeneous
+  aggregate's alignment is its base type's; F2 records the observed
+  GCC verdict and states how it reads that sentence (as a statement of
+  the alignment, not an eligibility condition) together with stages
+  C.2–C.4 for this C17 6.7.5 alignment adjustment. These need nine fixed parameters, within the intake's
   `Bounds.maxParams = 22`, as does the seven-`long` case: they are
   classifier fixtures, and their execution tests (compiled definitions
   called by GCC) come with F2's admission of composites at the
@@ -1254,9 +1269,13 @@ integer function.
     `T.base` with no memory access and restores it before the next
     public call takes the violation path. The exhaustion witness is
     not intercepted by it: entering with `sp = T.limit` and a nonempty
-    frame, the decrement takes `sp` below `T.limit` and the next
-    instruction's probe faults on the guard, so the extent rule
-    states this terminal probe transition and its precedence (the
+    frame, a design that decrements first takes `sp` below `T.limit`
+    and the next instruction's probe faults on the guard, while one
+    that probes the prospective address first faults with `sp` still
+    in bounds; the fixture asserts the trace and the fault address for
+    both, and the `sp` transition of the selected design, and the
+    extent rule states the decrement-first design's terminal probe
+    transition and its precedence (the
     guard fault after the call-in event is the positive case, and an
     unrelated out-of-extent adjustment the violation). AAPCS64's
     constraint holds at all times, so B4 states either that the
@@ -1542,7 +1561,10 @@ integer function.
     the frontend pin records both policies). Phase B asserts the
     recorded layout and the compiled result on both targets, so a port
     with the right plain `char` but x86-64's composite layout is
-    caught.
+    caught. `sizeof` only reads the size recorded in the AST, so a
+    retained `struct S g` with its emitted size asserted (or a
+    mixed-compiler array access that observes the element stride)
+    checks the object placement path too.
   - **Acceptance comparison.** Over the corpus programs that elaborate
     on both targets, the AArch64 and x86-64 accepted sets are compared
     against a recorded list of intended differences (section 2.4's
@@ -1772,7 +1794,12 @@ goldens stay unchanged, apart from moved modules.
   that maps or changes a byte outside the stack, the symbols and the
   live allocations; a listed `.read` does not use the predicate), or
   assert the predicate directly, with the same address under the
-  x86-64 profile as the negative control. The C-to-flat integration control,
+  x86-64 profile as the negative control; and place a small referenced
+  symbol above `2 ^ 47`, outside the stack and its exclusion interval,
+  asserting `WF.sym` (or accessing it under a layout whose
+  well-formedness is checked), with the same placement under the
+  x86-64 profile as the negative control, since high stack and locals
+  alone leave the symbol bound untested. The C-to-flat integration control,
   which also establishes `MemInv.placed`, comes after S1 and R6 (in
   B1). The return slot's removal is exercised by a flat slot directly
   against the frame base in the zero-return-slot profile, bound and
@@ -1890,7 +1917,9 @@ larger domain.
   give `16777218`, tells it from those; and for the signedness
   dispatch, a runtime `unsigned long` `1UL << 63`, exactly `2^63` in
   binary32 and binary64, with the signed `LONG_MIN` as the neighbour,
-  so an unsigned conversion through `SCVTF` is caught; C17 6.3.1.4p2), a scalar
+  so an unsigned conversion through `SCVTF` is caught, and the same at
+  32 bits, runtime `1U << 31` and `INT_MIN`, with exact results of
+  opposite sign at both floating widths; C17 6.3.1.4p2), a scalar
   contraction control (runtime binary64 `1 + 2^-27`, `1 - 2^-27` and
   `-1`, for which separate multiply and add give zero and a fused one
   gives `-2^-54`, asserting zero under the profile's choice, C17
