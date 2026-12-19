@@ -183,9 +183,10 @@ theorem entryVal_slice {a b : QualType} {τ : Ty} (ha : Slice.QualType.slice? a 
     · funext v; cases v <;> rfl
 
 open Frontend.Slice (Ty) in
-theorem access_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType.slice? q = some τ) (hnb : τ ≠ .int .bool) :
+theorem access_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType.slice? q = some τ) (hnb : τ ≠ .int .bool)
+    (hnf : τ.isFnPtr = false) :
     C.accessOf Target.x86_64_linux q = some (Cfg.chunkOf (sty τ), τ.size) := by
-  have hn := isFnPtr_slice h
+  have hn := (isFnPtr_slice h).trans hnf
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   · cases k <;> first | exact absurd rfl hnb | rfl | simp [Slice.intKindOk] at hk
@@ -210,6 +211,8 @@ structure DefSliceAt (fl : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop
   nobool : ∀ p ∈ body.params.toList, Typed.qIsBool p.var.type = false
   /-- Its type is the slice's (`Typed.func`). -/
   fnTy : Typed.funTypeOk d.type fl = true
+  /-- No parameter is a pointer to a function (fn-ptr F3b's; `Typed.sigTyOk`). -/
+  noFn : ∀ p ∈ body.params.toList, ∀ τ, Slice.QualType.slice? p.var.type = some τ → τ.isFnPtr = false
 
 /-- `Typed.func` at the flag, the facts `DefSliceAt` takes. -/
 theorem typedFunc_facts {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
@@ -243,6 +246,36 @@ theorem lowerAt_units {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : 
   obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)
   exact ⟨(lowerAt_ok hU).2.1, lowerAt_scoped hU⟩
 
+/-- A type of the slice, or a floating type, is no pointer to a
+function. -/
+theorem isFnPtr_sliceFlt {q : QualType} (h : Typed.sigTyOk q = true ∨ (Slice.QualType.flt? q).isSome = true) :
+    isFnPtr q.ty = false := by
+  rcases h with h | h
+  · exact isFnPtr_noFn (Typed.sigTyOk_noFn h)
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp h
+    rw [flt?_ty hk]; rfl
+
+/-- No parameter of a definition `Typed.func` accepts is a pointer to a
+function: its slice type is one of the function type's parameters',
+which `Typed.sigTyOk` keeps from holding one (fn-ptr F3b's). -/
+theorem typedFunc_noFn {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl} {b : FunctionBody}
+    (h : Typed.func T P d b fl = true) :
+    ∀ p ∈ b.params.toList, ∀ τ, Slice.QualType.slice? p.var.type = some τ → τ.isFnPtr = false := by
+  have hft := Progress.func_funType h
+  have hmap : b.params.toList.map (fun p => Slice.QualType.slice? p.var.type) =
+      d.type.params.map Slice.QualType.slice? := by
+    cases fl <;> simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at h
+    · exact h.1.1.1.1.1.1.2
+    · exact h.1.1.1.1.1.1.1.2
+  intro p hp τ hτ
+  have hmem : some τ ∈ d.type.params.map Slice.QualType.slice? := hmap ▸ List.mem_map.2 ⟨p, hp, hτ⟩
+  obtain ⟨q, hq, hqτ⟩ := List.mem_map.1 hmem
+  have hn : isFnPtr q.ty = false := by
+    cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
+    · exact isFnPtr_sliceFlt (.inl (hft.1.2 q hq))
+    · exact isFnPtr_sliceFlt (hft.1.2 q hq)
+  rw [← isFnPtr_slice hqτ]; exact hn
+
 theorem defSlice {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) : DefSliceAt fl d body := by
@@ -253,7 +286,7 @@ theorem defSlice {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.ma
   have htf : Typed.func Target.x86_64_linux P d body fl = true := by
     have := ht.funcs d hd; rw [hb] at this; exact this
   obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
-  refine ⟨hv, fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, Progress.func_funType htf⟩
+  refine ⟨hv, fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, Progress.func_funType htf, typedFunc_noFn htf⟩
   · obtain ⟨hloc, hinc, hfi⟩ := hps p hp
     rcases hpsl p hp with hs | ⟨rfl, hf⟩
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
@@ -340,16 +373,6 @@ theorem flt_facts {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = so
   · exact ⟨_, rfl, rfl, rfl, rfl⟩
   · exact ⟨_, rfl, rfl, rfl, rfl⟩
 
-/-- A type of the slice, or a floating type, is no pointer to a
-function. -/
-theorem isFnPtr_sliceFlt {q : QualType} (h : (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
-    isFnPtr q.ty = false := by
-  rcases h with h | h
-  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
-    exact isFnPtr_slice hτ
-  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp h
-    rw [flt?_ty hk]; rfl
-
 /-- Unmarked ABI types. -/
 theorem abiTys_unmarked (ts : List Sty) {fns : List Bool} (h : ∀ b ∈ fns, b = false) :
     abiTys ts fns = ts.map fun t => ⟨t, false⟩ := by
@@ -411,7 +434,7 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
         fun _ _ _ h => absurd h (Progress.slice_notFltKind (by rw [hτ]; rfl) _)⟩
       · have hnb : τ ≠ .int .bool := by
           rintro rfl; have := hs.nobool p (List.mem_of_getElem? hp); simp [Typed.qIsBool, hτ] at this
-        rw [access_slice hτ hnb, hdal, hal]
+        rw [access_slice hτ hnb (hs.noFn p (List.mem_of_getElem? hp) τ hτ), hdal, hal]
       · exact ⟨by rw [hw]; rfl, hvol.symm⟩
     · obtain ⟨t', hst'', hacc, hsom, hvt⟩ := flt_facts hk
       obtain ⟨-, -, -, -, hit⟩ := flt_facts hinc
@@ -439,8 +462,8 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
     · intro c hc
       rw [List.mem_map] at hc
       obtain ⟨p, hp, rfl⟩ := hc
-      rcases hs.params p hp with ⟨τ, -, hinc, -⟩ | ⟨-, k, -, hinc, -⟩
-      · exact isFnPtr_slice hinc
+      rcases hs.params p hp with ⟨τ, hτ, hinc, -⟩ | ⟨-, k, -, hinc, -⟩
+      · exact (isFnPtr_slice hinc).trans (hs.noFn p hp τ hτ)
       · rw [flt?_ty hinc]; rfl
 
 end SF

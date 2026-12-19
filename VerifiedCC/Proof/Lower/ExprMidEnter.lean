@@ -413,11 +413,11 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     simp only [Typed.node', Bool.and_eq_true] at hty
     obtain ⟨⟨⟨⟨⟨-, hptr⟩, -⟩, -⟩, -⟩, hsz⟩ := hty
     have hsz : 0 < _ := of_decide_eq_true hsz
-    obtain ⟨τ, hτ⟩ := ptr_of hptr
+    obtain ⟨τ, hτ, hnf⟩ := isPtr_inv hptr
     rw [hXT] at hal
     rw [hT] at hsome
     obtain ⟨c, hacc, hcr⟩ := slice_access rfl hτ (styOf?_slice hτ) hal hsome
-    rw [hcr.eq (by simp [sty])] at hacc
+    rw [hcr.eq (by simp [sty]) (access_notFn hτ (isFnPtr_ptr_obj hnf) hacc)] at hacc
     obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = (⟨.int w sg, ek⟩ : AExpr) := by cases hx <;> exact ⟨_, _, _, rfl⟩
     refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy =>
@@ -434,11 +434,11 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl) rfl
     simp only [Typed.node', Bool.and_eq_true] at hty
     obtain ⟨⟨-, hptr⟩, -⟩ := hty
-    obtain ⟨τ, hτ⟩ := ptr_of hptr
+    obtain ⟨τ, hτ, hnf⟩ := isPtr_inv hptr
     rw [hXT] at hal
     rw [hT] at hsome
     obtain ⟨c, hacc, hcr⟩ := slice_access rfl hτ (styOf?_slice hτ) hal hsome
-    rw [hcr.eq (by simp [sty])] at hacc
+    rw [hcr.eq (by simp [sty]) (access_notFn hτ (isFnPtr_ptr_obj hnf) hacc)] at hacc
     refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq =>
         (enter_ptrIncDec hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm).1 ρ' mL' hs

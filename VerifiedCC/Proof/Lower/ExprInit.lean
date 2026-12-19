@@ -100,23 +100,20 @@ theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualTyp
   · change styOf? _ (.int k) = some t at ht
     by_cases hb : k = .bool
     · subst hb; rw [styOf_bool] at ht; cases ht
-      refine ⟨.bool, ?_, .inr ⟨rfl, rfl⟩⟩
+      refine ⟨.bool, ?_, .inr (.inl ⟨rfl, rfl⟩)⟩
       unfold C.accessOf; simp only [QualType.ty] at ha ⊢; rw [ha]; rfl
     rw [styOf?_int hk] at ht
     cases ht
     exact ⟨_, accessOf_int rfl (styOf?_int hk) hb ha, .refl _⟩
-  · refine ⟨_, ?_, .refl _⟩
-    cases ht
-    have hq : ∀ f, q.ty ≠ .function f := by
-      intro f hf
-      obtain ⟨qt, qq, qw⟩ := q
-      simp only [QualType.ty] at hf; subst hf
-      simp [Slice.CType.slice?, Slice.QualType.slice?] at ht'
+  · cases ht
+    obtain ⟨qt, qq, qw⟩ := q
     unfold C.accessOf
     simp only [QualType.ty] at ha ⊢
     rw [ha]
-    obtain ⟨qt, qq, qw⟩ := q
-    cases qt <;> first | (exact absurd rfl (hq _)) | rfl
+    cases qt
+    -- A pointer to a function (fn-ptr F3a): C's `fnPtr` chunk.
+    case function f => exact ⟨_, rfl, .inr (.inr ⟨rfl, rfl⟩)⟩
+    all_goals exact ⟨_, rfl, .inl rfl⟩
 
 /-- **The C access of a subobject an initialiser's step matches**
 (`initTy`): not volatile, and a chunk related to its lowered type's

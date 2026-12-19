@@ -71,6 +71,10 @@ theorem slice_mk_of_sliceQuals {t : CType} {q : Quals} {w : Option String} (h : 
 
 /-! ### Typedef names -/
 
+theorem fnRet_erase (r : QualType) (t? : Option Slice.Ty) : Slice.fnRet? r.erase t? = Slice.fnRet? r t? := by
+  obtain ⟨c, q, w⟩ := r
+  cases c <;> cases t? <;> simp [QualType.erase, CType.erase, Slice.fnRet?]
+
 mutual
 theorem ctype_slice_erase : ∀ t : CType, Slice.CType.slice? t.erase = Slice.CType.slice? t
   | .void => rfl
@@ -80,7 +84,9 @@ theorem ctype_slice_erase : ∀ t : CType, Slice.CType.slice? t.erase = Slice.CT
   | .complex _ => rfl
   | .pointer (.mk t q w) => by
     have ih := qual_slice_erase (.mk t q w)
-    cases t <;> simp_all [CType.erase, QualType.erase, Slice.CType.slice?]
+    cases t
+    case function f => exact fn_ptr_slice_erase f q w
+    all_goals simp_all [CType.erase, QualType.erase, Slice.CType.slice?]
   | .array _ _ => rfl
   | .function _ => rfl
   | .composite _ => rfl
@@ -91,6 +97,20 @@ theorem qual_slice_erase : ∀ q : QualType, Slice.QualType.slice? q.erase = Sli
   | .mk t q w => by
     simp only [QualType.erase, Slice.QualType.slice?]
     rw [ctype_slice_erase t]
+
+theorem fn_ptr_slice_erase : ∀ (f : FunType) (q : Quals) (w : Option String),
+    Slice.CType.slice? (.pointer (.mk (.function f.erase) q none)) =
+      Slice.CType.slice? (.pointer (.mk (.function f) q w))
+  | .mk r ps v p, q, w => by
+    have h1 := qual_slice_erase r
+    have h2 := params_slice_erase ps
+    simp only [FunType.erase, Slice.CType.slice?, h1, h2, fnRet_erase]
+
+theorem params_slice_erase : ∀ ps : List QualType,
+    Slice.QualType.sliceParams? (QualType.eraseList ps) = Slice.QualType.sliceParams? ps
+  | [] => rfl
+  | q :: qs => by
+    simp only [QualType.eraseList, Slice.QualType.sliceParams?, qual_slice_erase q, params_slice_erase qs]
 end
 
 /-- **Slice types up to typedef names**: two types with the slice's
