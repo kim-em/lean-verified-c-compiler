@@ -1147,7 +1147,7 @@ theorem retOut_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
 exactly the returned bits (`Step.extRet`). -/
 theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {f args hist rt e c k a stk m ops m₁ fp e'} (x : BitVec 64)
-    (hal : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.sse 64 x)) ops))
+    (hal : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.sse 64 x)) ops))
     (hops : m.EnvOps E.imageArea ops m₁) (hr : rt.ty = .float .double)
     (hp : PlugRet e (.hole fp) (.val (.f64 x) fp.settleCall) e') :
     Step L E log (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet (some (.sse 64 x)) ops))

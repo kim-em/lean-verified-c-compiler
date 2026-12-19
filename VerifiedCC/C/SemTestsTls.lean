@@ -659,7 +659,7 @@ def vBlk (size align a : Nat) (contents : Nat → AByte) (kind : BlockKind) : Bl
   { size, align, contents, alive := true, addr := some a, exposed := true, born := 0, died := none,
     shared := true, kind, owner := .unit, volatile := [] }
 
-def mV : Mem where
+def mV₀ : Mem where
   blocks := fun b =>
     if b = 0 then some (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true))
     else if b = 1 then some (vBlk 4 4 32 (fun i => bytesG.getD i .undef) (.object true))
@@ -671,7 +671,12 @@ def mV : Mem where
   ambRep := id
   vaSlots := fun _ _ => none
   vaLive := fun _ _ => false
-  retMasks := [], handoffViews := []
+  retMasks := []
+  handoffViews := []
+
+/-- `mV₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mV : Mem := { mV₀ with handoffViews := [mV₀.sharedView] }
 
 theorem mV_blocks (b : Nat) (blk : Block) (h : mV.blocks b = some blk) :
     b < 4 ∧ blk.addr = some (16 * (b + 1)) ∧ blk.shared = true ∧ blk.exposed = true ∧ blk.owner = .unit ∧

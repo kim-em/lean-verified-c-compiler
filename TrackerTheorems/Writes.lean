@@ -30,8 +30,8 @@ theorem Writes.append {cs₁ cs₂ : List Char} {e₁ e₂ : List Event} (h₁ :
   | cons ha _ ih => exact .cons ha ih
 
 theorem putcharRet_allowed {c r : BitVec 32} {ops : List EnvOp} (h : PutcharRet c r ops) :
-    ∀ sv, Libc.putchar.allowed .c17 [] [.mk 32 c] [] sv (.extRet (some (.mk 32 r)) ops) :=
-  fun _ => ⟨c, rfl, r, ops, rfl, h⟩
+    ∀ sv₀ sv, Libc.putchar.allowed .c17 [] [.mk 32 c] [] sv₀ sv (.extRet (some (.mk 32 r)) ops) :=
+  fun _ _ => ⟨c, rfl, r, ops, rfl, h⟩
 
 theorem Writes.single {ch : Char} {r : BitVec 32} {ops : List EnvOp} {sp : Nat} (h : PutcharRet (charArg ch) r ops) :
     Writes [ch] [.extCall "putchar" [.mk 32 (charArg ch)] sp, .extRet (some (.mk 32 r)) ops] :=

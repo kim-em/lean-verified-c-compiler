@@ -750,13 +750,17 @@ def bx : Block :=
   { size := 4, align := 4, contents := fun _ => .int 7, alive := true, addr := some 4096, exposed := true, born := 0,
     died := none, volatile := [], shared := true, kind := .object true, owner := .env }
 
-def mE : Mem :=
+def mE₀ : Mem :=
   { blocks := fun b => match b with
       | 0 => some bp
       | 1 => some bm
       | 2 => some bx
       | _ => none,
     next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mE₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mE : Mem := { mE₀ with handoffViews := [mE₀.sharedView] }
 
 theorem mE_cases (b : BlockId) (blk : Block) (h : mE.blocks b = some blk) :
     (b = 0 ∧ blk = bp) ∨ (b = 1 ∧ blk = bm) ∨ (b = 2 ∧ blk = bx) := by

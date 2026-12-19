@@ -150,9 +150,13 @@ def zeroBlk (n al addr : Nat) : Block :=
 /-- `g` (block 0, `g.i` zero) and `a` (block 1, zeros). -/
 def gBlk : Block := zeroBlk 4 4 4096
 def aBlk : Block := zeroBlk 16 16 8192
-def m0 : Mem :=
+def m0₀ : Mem :=
   { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some aBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `m0₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def m0 : Mem := { m0₀ with handoffViews := [m0₀.sharedView] }
 
 /-- **`m0` is a startup memory of the unit** (`InitMem`): `g` and `a`
 zero-initialised, shared, exposed and at their load addresses. -/

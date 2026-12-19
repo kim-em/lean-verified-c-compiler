@@ -253,7 +253,11 @@ def bS : Block :=
   { size := 3, align := 1, contents := fun i => (unitBytes 1 [104, 105, 0]).getD i .undef, alive := true,
     addr := none, exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit }
 
-def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mS₀ : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mS₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mS : Mem := { mS₀ with handoffViews := [mS₀.sharedView] }
 
 theorem mS_cases (b : BlockId) (blk : Block) (h : mS.blocks b = some blk) :
     (b = 0 ∧ blk = bP) ∨ (b = 1 ∧ blk = bS) := by
@@ -369,7 +373,11 @@ def bPX : Block := { bP with shared := true, exposed := true, addr := some 16 }
 /-- The literal, shared, exposed and revealed at 32. -/
 def bSX : Block := { bS with shared := true, exposed := true, addr := some 32 }
 
-def mX : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mX₀ : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mX₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mX : Mem := { mX₀ with handoffViews := [mX₀.sharedView] }
 
 theorem mX_cases (b : BlockId) (blk : Block) (h : mX.blocks b = some blk) :
     (b = 0 ∧ blk = bPX) ∨ (b = 1 ∧ blk = bSX) := by

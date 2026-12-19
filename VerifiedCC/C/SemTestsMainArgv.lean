@@ -97,7 +97,11 @@ def mainBlk : Block :=
 /-- The startup memory: `main`'s function block (block 0), shared with
 the environment and at `0x1000`, as `main` has external linkage
 (`InitMem`, `startup_mem`). -/
-def m₀ : Mem := { blocks := fun b => if b = 0 then some mainBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def m₀₀ : Mem := { blocks := fun b => if b = 0 then some mainBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `m₀₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def m₀ : Mem := { m₀₀ with handoffViews := [m₀₀.sharedView] }
 
 /-- The arguments `"a"` and `"xy"`. -/
 def args2 : ProgArgs := [[0x61], [0x78, 0x79]]

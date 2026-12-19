@@ -61,7 +61,7 @@ pass ASCII), its low byte for another. -/
 inductive Writes : List Char → List Event → Prop
   | nil : Writes [] []
   | cons {ch s r ops evs sp} :
-      (∀ sv, Libc.putchar.allowed .c17 [] [.mk 32 (charArg ch)] [] sv (.extRet (some (.mk 32 r)) ops)) → Writes s evs →
+      (∀ sv₀ sv, Libc.putchar.allowed .c17 [] [.mk 32 (charArg ch)] [] sv₀ sv (.extRet (some (.mk 32 r)) ops)) → Writes s evs →
       Writes (ch :: s) (.extCall "putchar" [.mk 32 (charArg ch)] sp :: .extRet (some (.mk 32 r)) ops :: evs)
 
 /-- **The run of a program meant to write `out`**: the startup calls it

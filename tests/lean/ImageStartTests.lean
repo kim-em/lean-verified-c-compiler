@@ -87,7 +87,11 @@ def bMain : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
     born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit }
 
-def mU : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mU₀ : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mU₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mU : Mem := { mU₀ with handoffViews := [mU₀.sharedView] }
 
 theorem mU_cases (b : BlockId) (blk : Block) (h : mU.blocks b = some blk) : b = 0 ∧ blk = bMain := by
   by_cases hb : b = 0
@@ -472,8 +476,12 @@ def bMainY : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
     born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit }
 
-def mYr (b0 : BitVec 8) : Mem :=
+def mYr₀ (b0 : BitVec 8) : Mem :=
   { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mYr₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mYr (b0 : BitVec 8) : Mem := { mYr₀ b0 with handoffViews := [(mYr₀ b0).sharedView] }
 
 theorem mYr_cases (b0 : BitVec 8) (b : BlockId) (blk : Block) (h : (mYr b0).blocks b = some blk) :
     (b = 0 ∧ blk = bYr b0) ∨ (b = 1 ∧ blk = bMainY) := by
