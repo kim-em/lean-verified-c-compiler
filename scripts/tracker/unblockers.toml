@@ -81,12 +81,12 @@ issues = [361]
 
 [[unblocker]]
 id = "floats"
-title = "Floating types (float, double) through the compiler"
+title = "Floating types beyond scalars: arrays of float and double, pointers to them, qualified ones, floating variadic arguments"
 order = 14
 plan = "milestones"
 milestone = "4 (floats)"
 prs = [216]
-issues = [692]
+issues = [692, 868, 869, 870]
 
 # --- The rest of milestone 4 ------------------------------------------------
 

@@ -438,8 +438,9 @@ args = ["hello", "lean-cc"]
 # our own, each written to be refused by lean-cc for its `witness` alone,
 # so that when that unblocker lands the row can turn green whatever order
 # the others land in (that it then compiles is to be seen, not promised:
-# later stages may refuse it). mandel relies on the intake naming the
-# operand type of a refused comparison ('double', so floats); a result
+# later stages may refuse it). dsum, the floats demo since #692's S3b
+# (mandel, the demo before it, compiles), relies on the intake naming the
+# array of double and the pointer to double it is refused for; a result
 # with aggregates for it is a regression.
 
 [[program]]
@@ -509,6 +510,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["mandel.c"]
+link = true
+run = true
+
+[[program]]
+name = "dsum"
+title = "Mean of an array of doubles"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["dsum.c"]
 link = true
 run = true
 witness = "floats"
