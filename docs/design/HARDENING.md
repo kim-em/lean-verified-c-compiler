@@ -97,7 +97,8 @@ most `guardSize` (4096 bytes), each `sub rsp, k` immediately followed by
 the probe `cmp byte [rsp], 0` (`Backend/X64/Frame.lean`, `grow`,
 `growStep`; the CFI form `growCfi` in `Emit.lean` puts a
 `.cfi_def_cfa_offset`, which the model passes over, between them). The
-only other writes of `%rsp` in emitted code are the epilogue's
+only other writes of `%rsp` in the code `compileObj` emits (whose
+assignment keeps values out of `%rsp`; section 3) are the epilogue's
 `add rsp, k` with `0 < k ≤ 2 ^ 30` (`shrink`, `shrinkCfi`), `call` and
 `ret`. `grow_fault` (`Proof/Emit/SimCallIn.lean`) proves that, on an
 entry to a compiled prologue that is placed and runnable, with the
@@ -311,8 +312,14 @@ metadata that premise does not cover.
   - *The guarantee, trusted:* `StackFrontier`, over the target semantics,
     for a placed and runnable image with the stack premises
     (`Open.Boundary.guard` and the modelled stack `[stackLo, top)`, with
-    the loader's exclusive bound `top ≤ 2 ^ 47`, `X64.Canonical`). For a
-    state at an instruction of our code with `stackLo ≤ %rsp ≤ top`: if the step succeeds, either the new
+    the loader's exclusive bound `top ≤ 2 ^ 47`, `X64.Canonical`). The
+    guard's width (`Open.Boundary.guard`) is not enough, and
+    `X64.Loaded.guard` speaks of the initial state: the statement
+    requires the guard unmapped in the *current* state, either as a
+    premise on it (the memory in the modelled shape, `MemShape`, as
+    `grow_fault` has it) or by reachability from a loaded state with the
+    mapping invariant derived. For a state at an instruction of our code
+    with `stackLo ≤ %rsp ≤ top` and the guard unmapped: if the step succeeds, either the new
     `%rsp` is at least `stackLo`, or it is in the guard
     (`[guardLo, stackLo)`) and the next instruction is ours and its
     step from the new state is a fault at an address in the guard; a
@@ -409,7 +416,10 @@ metadata that premise does not cover.
     linker-generated stub an indirect call may land at (`-z ibtplt`).
     That obligation is the linked program's, not only the defining
     object's, and a linked claim is made only with that evidence (the
-    linked fixtures include the weak case). A tracked destination can
+    linked fixtures include the weak case with both competing
+    definitions foreign and our unit referring to the resolved symbol:
+    the intake refuses a `weak` attribute on a definition of ours, and
+    `C.Linked.WF.noFunAttrs` excludes it). A tracked destination can
     also come from the environment at run time (a function pointer a
     foreign caller passes, which our code calls through `call r10`):
     that it starts with `endbr64` is a stated premise on
@@ -581,7 +591,8 @@ design note before its first PR*.
   stated; the probe's only access is its read at `%rsp`; tested on
   hand-built instruction witnesses.
 - **S1b2. TRUSTED: the guarantee; the dated exception ends.** Needs S1b1.
-  `StackFrontier` (section 3, with its domain) in `VerifiedCCSpec`, with
+  `StackFrontier` (section 3, with its domain, the current state's
+  guard unmapped included) in `VerifiedCCSpec`, with
   its statement about the compiler; adjacency in the model's directives
   bound to adjacency of the placed instructions (`ObjSection.Models`,
   with the placement and runnable hypotheses, `PlacedAt` and
@@ -669,7 +680,8 @@ and mixed units (section 2).
   (tested on a protected leaf). Where the function has CFI rows
   (`cfiFits`, section 2), the body's rows apply in the block, and a
   debugger stopped in the helper recovers the protected function's
-  caller (checked in the `unwind` area); `ShstkOk`'s slot rule holds;
+  caller (checked in the `unwind` area, P2b2 adding `gdb` to CI, which
+  D1b3 then reuses); `ShstkOk`'s slot rule holds;
   and no `%rsp` adjustment is made, so the block is `StackProbed`
   (checked in the model here; the end-to-end fixture with the
   protector, stack-clash protection and SHSTK together belongs to the
@@ -791,10 +803,10 @@ sketched:
 |---|---|---|---|
 | F0 | known object sizes for `__builtin_object_size` and `__builtin_dynamic_object_size`, keeping the operand unevaluated | TRUSTED | nothing (Q8) |
 | F1 | the object-size builtins through the intake (milestone 4's builtins slice) | TRUSTED | F0 |
-| F2a | the wrapper inventory against glibc 2.34, per configuration Q9 allows and per call form, with the calls C17 defines that each check aborts (Q12's list) | not trusted (a document) | nothing |
+| F2a | the wrapper inventory against glibc 2.34, per configuration Q9 allows (including `-fno-inline`, which defines `__NO_INLINE__`) and per call form, with the calls C17 defines that each check aborts (Q12's list) | not trusted (a document) | nothing |
 | F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction (section 3: other `%n` formats refused, not given an abort-permitting contract) and the provider premise | TRUSTED | F2a (Q12) |
 | F2c | the wrappers through the intake; its first slice is the source-side change for inline-only bodies whose external definition is foreign (section 3), and a gate refusing any `__*_chk` call without an installed exact contract | TRUSTED; may change `Correctness.lean`'s text (Kim) | F1, F2b |
-| F3 | activation (Q9's predefined macros, recorded and replayed) and the end-to-end matrix tests | TRUSTED | F2c (Q9) |
+| F3 | activation (Q9's predefined macros, recorded and replayed, with the accepted flags that change them, such as `-fno-inline` giving `__NO_INLINE__`, in the preprocessing identity) and the end-to-end matrix tests | TRUSTED | F2c (Q9) |
 | F4 | level 3, or level 3 documented as giving level 2 | TRUSTED on Q13 (a) | F3 (Q13) |
 
 ### D: debug information
@@ -809,7 +821,8 @@ sketched:
   expression's presumed file and line (`SrcPos`) carried through `Lc`,
   `Cfg` and `Mx` as annotations no semantics reads; statements without
   an expression (a bare `return`, `break`, `goto`) get the position of
-  the nearest enclosing one until D1b4.
+  the nearest enclosing one, or, with none (`void f(void) { return; }`),
+  the function declaration's, until D1b4.
 - **D1b2. Line rows and the file table.** Needs D1a and D1b1. One `.loc`
   before the first instruction of each sequence that has one, coalesced,
   never left pending after a sequence that emits nothing. The file table
@@ -817,9 +830,14 @@ sketched:
   both: a presumed name or line it refuses (C17 6.10.4p3–4 allows names
   and lines it does not, such as `#line 1 ""`) keeps the name out of
   the table, never refusing the program, and ends the previous row's
-  range there (a row the checker accepts with line 0, DWARF's "no source
-  line", or another form it accepts), so the instructions are not
-  attributed to the preceding location; the fixture checks the decoded
+  range there, so the instructions are not attributed to the preceding
+  location. On the pinned path a line-0 row cannot do this (the
+  companion's checker refuses line 0, and `as` 2.41 drops a `.loc` with
+  line 0), so the row is given a reserved, representable placeholder
+  file entry (documented in docs/DRIVER.md), needing no producer
+  change. The rule applies to the final, mapped spelling (D1b3): a map
+  can make a representable name empty or end it in `/`, and such a
+  result takes the placeholder too. The fixture checks the decoded
   address ranges. `Emit.total`
   updated for rows and a nontrivial table. Tests: an unrepresentable
   presumed name, the largest valid `#line` operand (2147483647), and a
@@ -838,6 +856,9 @@ sketched:
   variables, while D1b3 itself provides line tables at every level,
   D2e1 adding the DIEs; level fixtures include those combinations), the version from
   `-gdwarf-N` (which also turns debug information on where GCC's does),
+  the modifiers the driver accepts today as no-ops (`-gz=…`,
+  `-grecord-gcc-switches`) refused at a debug level above 0, where they
+  would have an effect (carried out instead only by a later PR),
   and `-gdwarf`; the versions accepted are those the host `as` writes on
   the printed path, each output checked with `readelf`; `-g3` refused
   (GCC's macro information, not emitted). Prefix maps have one owner:
@@ -853,7 +874,12 @@ sketched:
   table and the compilation unit version 5 even under `--gdwarf-4`, so
   DWARF 4 and older omit it and take the directory from the rule
   alone); when the working directory maps to itself, the rule is
-  omitted. It refuses, with a stated reason, a map under which the
+  omitted. `as` takes the directory from `PWD` (with `as` 2.41,
+  `PWD=$cwd/.` gives `/logical/.` and `PWD=/proc/self/cwd` an unmapped
+  name), so the driver runs `as` with `PWD` set to the physical working
+  directory the rule names, and docs/DRIVER.md's `-S` reproduction
+  says the same; tested with an alternate spelling of the directory (a
+  symlink, `$cwd/.`). It refuses, with a stated reason, a map under which the
   rule would change an already-mapped file name (one that still starts
   with the physical working directory), and a working directory
   containing `=` (which `as` splits the rule at). No assembler-generated
@@ -878,7 +904,8 @@ sketched:
   a map from two roots, byte-identical and with no unmapped root, with
   overlapping and chained rules (`/old=/middle` and `/middle=/final`
   mapping `/old/a.c` once); `-S` then the documented assembly against
-  `-c`. CI installs `gdb` for these.
+  `-c`. These use the `gdb` CI installs (P2b2 adds it; D1b3 does if it
+  lands first).
 - **D1b4. Statement positions.** Needs D1b3 and the frontend's statement
   positions (section 8). A bare `return`, `break` or `goto` gets its own
   line; a breakpoint on a standalone `break` stops there.
@@ -915,7 +942,9 @@ sketched:
   (C17 6.10.8.1 gives their formats; that `SOURCE_DATE_EPOCH` gives
   their value, in UTC, is GCC's policy, which the frontend follows): a
   unit that prints its `__DATE__` and `__TIME__`, compiled under a fixed
-  epoch, whose output is asserted to be that epoch's UTC date and time,
+  epoch with a non-UTC time zone set (an epoch whose local date differs
+  from its UTC date, so a local-time conversion fails), whose output is
+  asserted to be that epoch's UTC date and time,
   through compile, checked link and `--check-image`; and under a second
   epoch, differing in both date and time of day, which must change both.
   `__TIMESTAMP__` is the modification time, in local time, of the file
@@ -1004,6 +1033,7 @@ exception).
 | `-g`, `-g1`, `-g2`, `-ggdb`, `-gdwarf`, `-g0` | parsed; C code generation refused when the effective level is above 0 (so `-g0` last, or `-fsyntax-only`, succeeds) | D1b3: levels and versions as independent settings |
 | `-gdwarf-N` | `-gdwarf-2` to `-gdwarf-5` parsed, as above (it raises the level where GCC's does); other `N` refused | D1b3: the versions the host `as` writes on the printed path |
 | `-g3` | parsed, as above | C code generation refused (no macro information) |
+| `-gz=…`, `-grecord-gcc-switches` | accepted, no effect | D1b3: refused at a debug level above 0 |
 | `-fdebug-prefix-map=` | accepted, maps nothing | D1b3: the compiler maps every debug name, the compilation directory included (one owner, never passed to `as` as a list); R2b: also the records' paths |
 | `-ffile-prefix-map=`, `-fmacro-prefix-map=` | refused when compiling or checking C; kept for `-E`, `-M`, `-MM` | R3 |
 | `-D_FORTIFY_SOURCE=N` | a macro; glibc's gate stays off in the predefined environment (no `__OPTIMIZE__`); forced on (`-D__OPTIMIZE__`), a wrapper's object-size nodes are refused at intake, while macro forms such as `printf` and `fprintf` expand to calls of `__printf_chk` and `__fprintf_chk`, ordinary external calls (section 2) | F2c: a call of a `__*_chk` function without an installed exact contract refused, under any macro setting; F3: activation |
@@ -1017,10 +1047,14 @@ how its formats encode it:
   checked link;
 - a compile with `-fvcc-ast-record=`: the AST record as well, which must
   name the same settings as the note;
-- `-fsyntax-only` and `--check-image --c-unit` (which recompiles a
-  supplied source without the image's record dispatcher): each PR states
-  whether they honour a preprocessing setting (selecting the same
-  headers as `-c`) or refuse it, with a fixture;
+- `-fsyntax-only`, `--emit-c-unit` (which prints the verified
+  pipeline's assembly without a unit note) and `--check-image --c-unit`
+  (which recompiles a supplied source without the image's record
+  dispatcher): each PR states whether they honour a setting (selecting
+  the same headers as `-c`, and for `--emit-c-unit` the same assembly)
+  or refuse it, with a fixture asserting acceptance and the selected
+  preprocessing environment (and `--emit-c-unit`'s assembly directly),
+  since they produce no record to replay;
 - a frozen compile, which starts from a preprocessed AST. A setting has
   two parts, kept apart: its preprocessing identity (the macros it
   defines: `__CET__`, `__SSP*__`, `__OPTIMIZE__` and the other
@@ -1040,8 +1074,9 @@ how its formats encode it:
 A record made before a field existed has an older format version and is
 refused by the dispatcher once the writers produce the new one (R2b's
 rule, no default values). Each such PR
-adds cross-path fixtures: the same unit through each path that admits
-the setting, each replayed; a negative fixture on each path that
+adds cross-path fixtures: the same unit through each record-producing
+path that admits the setting, each replayed (the record-free paths as
+above); a negative fixture on each path that
 refuses it; and a record whose settings differ from the object's,
 refused.
 
@@ -1151,12 +1186,19 @@ scheduled; the repin is that PR's predecessor (section 5,
   message whose delivered bytes may be none (standard error closed),
   which the existing `abort`
   event records; the contract assumes the supported C library and that
-  `SIGABRT` has its default disposition when `__stack_chk_fail` is
-  called, so no handler runs (C17 7.22.4.1p2, 7.14.1.1p5: a caught
-  signal runs a handler, which may itself call into compiled code before
-  returning, or not return), stated as an environment assumption that
-  narrows the environment: a program that installs a `SIGABRT` handler
-  is outside the failure-edge outcome; with the progress and run-time
+  no signal handler runs during `__stack_chk_fail`: `SIGABRT` has its
+  default disposition, and the diagnostic write raises no caught signal
+  (with standard error a pipe whose reader has closed, the installed
+  glibc's write raises `SIGPIPE`, which runs a handler if one is
+  installed, and with the default disposition ends the process by
+  `SIGPIPE` instead). C17 7.22.4.1p2 and 7.14.1.1p5: a caught signal runs
+  a handler, which may call into compiled code before returning, or not
+  return. Stated as an environment assumption that narrows the
+  environment (a program that installs a handler for `SIGABRT` or for a
+  signal the diagnostic path may raise is outside the failure-edge
+  outcome); the outcome is abnormal termination, recorded by the
+  existing `abort` event whichever default-disposition signal ends the
+  process; with the progress and run-time
   resource premises of section 3. (b) A new
   terminal target behaviour in docs/TARGET-SEMANTICS.md. (c) No call: the
   failure block executes `ud2`, which the target semantics already gives
@@ -1229,7 +1271,10 @@ scheduled; the repin is that PR's predecessor (section 5,
   matrix for both paths); (b) define `__OPTIMIZE__` only when
   `_FORTIFY_SOURCE` is given, keeping `__NO_INLINE__`, a pair absent from
   GCC's default predefined sets (an explicit `-D` can still give it);
-  (c) leave fortify off.
+  (c) leave fortify off. (These are the defaults for bare `-O` levels:
+  under (a), the accepted flags that change the set, such as
+  `-O2 -fno-inline`, which GCC 11.5 gives `__NO_INLINE__`, are part of
+  the preprocessing identity, recorded and replayed, or refused.)
   Recommendation: (a), checked against the corpus first.
 - **Q10: IBT and the indirect block branches.** (a) `endbr64` at every
   block label and trampoline (4 bytes each; what the companion's checker
