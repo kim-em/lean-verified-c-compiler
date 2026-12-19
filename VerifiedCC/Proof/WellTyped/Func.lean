@@ -60,7 +60,8 @@ theorem good_array {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Qu
 
 theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
     (h : Slice.QualType.object? q = some (τ, n)) : Good cs q ∧ 16 % τ.size = 0 := by
-  obtain ⟨t, qs, w⟩ := q
+  generalize hq : q = q' at h ⊢
+  obtain ⟨t, qs, w⟩ := q'
   unfold Slice.QualType.object? at h
   split at h
   · rename_i e n' qs' w' heq
@@ -68,13 +69,16 @@ theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      obtain ⟨τ', hτ, he⟩ := Option.map_eq_some_iff.1 h
+      obtain ⟨⟨τ', m⟩, hτ, he⟩ := Option.map_eq_some_iff.1 h
       cases he
-      exact ⟨good_array (sliceQuals_vol hc.1) (good_of_slice hτ), slice_size_dvd hτ⟩
+      have ih := good_of_object (cs := cs) hτ
+      exact ⟨good_array (sliceQuals_vol hc.1) ih.1, ih.2⟩
     · cases h
   · obtain ⟨τ', hτ, he⟩ := Option.map_eq_some_iff.1 h
     cases he
     exact ⟨good_of_slice hτ, slice_size_dvd hτ⟩
+termination_by sizeOf q
+decreasing_by all_goals (subst_vars; simp_wf; omega)
 
 theorem good_of_comp {cs : Array Composite} {q : QualType} {c n : Nat}
     (hco : Slice.QualType.compObject? q = some (c, n)) (hok : Slice.compOk cs c = true) : Good cs q := by
@@ -130,7 +134,7 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
     simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hal
     have ht := ty_size_pos t
     refine ⟨.inl (by simp), hg, ?_, ?_⟩
-    · rw [CStep.objSize_of_sizeOf hs]
+    · rw [hs cs]
       simpa using Nat.mul_pos hn ht
     · rcases hal with h | ⟨-, h⟩ <;> rw [h]
       · exact ⟨ht, hd⟩
