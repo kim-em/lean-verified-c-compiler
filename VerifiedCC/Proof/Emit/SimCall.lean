@@ -427,13 +427,17 @@ that no unit defines, when the call fits the function's declarations
 calls out (`Open.Step.callOut`), and the ABI relation reads the call's
 target through the link's addresses (`addr`: `Abi.Ctx.addr`).
 
-The indirect call's widths are its pointer type's, which may differ from
-the declaration's; such a call is undefined in C. `C.ExtDefOK` checks
+The indirect call's widths are its pointer type's (and, through a
+variadic type, its trailing arguments', C17 6.5.2.2p7); when they fail
+the fixed-prefix or result-width check against the declaration, the
+call is undefined in C (6.5.2.2p9). `C.ExtDefOK` checks
 every declaration against the environment's definition type `t`, with or
 without a contract (C17 6.2.7p2), and `ExtTypeOK` the call's type
 against `t` (6.5.2.2p9); slice 1's function types are prototyped, and
 compatible prototyped types lower to one signature
-(`Proof.Common.sigOf?_compat`), so the call has no `C.CallStep` and
+(`Proof.Common.sigOf?_compat`; at the IR, `Mx.declFits` asks the call's
+widths to be the declaration's, or, for a variadic one, to start with
+them, with its result width), so the call has no `C.CallStep` and
 `Step.callUB` applies. The intermediate languages check it as
 `Lc.ExtSigOK` and `Mx.declFits` (lane E6). -/
 structure ExtIntercepted (E : ECtx) : Prop where

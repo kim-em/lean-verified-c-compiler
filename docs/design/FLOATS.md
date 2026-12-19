@@ -857,7 +857,17 @@ The design:
   depends on anyway (milestone 9's "seven named `double`s" test).
 - **Varargs** (a later slice): `%al` (the classifier's `CallLayout.al`)
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
-  Until then variadic functions stay rejected (`Slice`).
+  Until then the emitter sets `%al` to 0 before every call
+  (`Frame.alZero`), which is right for the shipped slice, whose calls of
+  variadic functions pass integer and pointer arguments only (floating
+  types are refused, `Slice.checkFunType`, and trailing floating
+  arguments whatever the flag, `Slice.checkVaArgs`). Under the internal
+  floats flag the intake admits a variadic call with a floating named
+  argument (`int g(double, ...)` called as `g(0.25, 1)`); emitting such
+  calls needs `%al` to be an upper bound, at most 8, on the vector
+  registers the call uses, the named SSE arguments counted (psABI 3.5.7,
+  `AlOk`; the exact count is one such bound).
+  Variadic definitions stay rejected (`Slice.checkFunction`).
 
 ## 9. The compiler
 
@@ -1291,10 +1301,12 @@ landed; the pin flip is open:
   kinds agree. The
   callee's received parameter types slice as its declared ones at either
   flag (`SF.defIncomingAt`, from `Slice.checkFunction`). Compatible
-  floating types are the same type, so a call's signature is the
-  callee's at either flag (`call_sig`, `Common.sigOf?_compatIn`). An
-  external call's signature is that of every declaration of its symbol
-  in the lowered units (`Common.extSigOK_of_extCallOK`, with the units'
+  floating types are the same type, so a call into a definition of the
+  linked units has the callee's signature at either flag (`call_sig`,
+  `Common.sigOf?_compatIn`; such a callee is not variadic). An
+  external call's signature agrees with every declaration of its symbol
+  in the lowered units (it is the declaration's, or, for a variadic one,
+  starts with its parameters and has its result) (`Common.extSigOK_of_extCallOK`, with the units'
   declarations `us.map (·.decls)`), through the environment's definition
   type, which C asks to be compatible with each declaration and with the
   call's type (`C.ExtCallOK`, C17 6.2.7p2, 6.5.2.2p9). Nothing here

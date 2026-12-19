@@ -515,7 +515,8 @@ Notes:
   open for PR C. One option is the pending-call data on events that §8
   needs; another is a canonical violation for changes beyond it. Until
   the compiler emits stack arguments (`Bounds`: at most 6 INTEGER
-  arguments, through PR D), `stackSize = 0` and today's protection is
+  parameters; for a variadic call, at most 6 INTEGER arguments in all,
+  `Slice.checkVaArgs` and `Typed.callArity`, since PR D), `stackSize = 0` and today's protection is
   exact.
 - Stack arguments are covered as soon as the classifier places one on the
   stack. More than 6 INTEGER or 8 SSE arguments stop being a boundary
@@ -1157,8 +1158,14 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 `/var/tmp/varargs-handoff.md`):
 
 - **Intake.** `Slice.callType`, `Lc.FuncDecl.variadic`, `DeclSigOK`, the
-  prefix-aware `declFits`, and `Bounds` at most 6 arguments for now (the
-  emitter has no stack arguments).
+  prefix-aware `declFits`, and at most 6 arguments for now (the
+  emitter has no stack arguments). As built (issue #687), the bound is
+  the intake's (`Slice.checkVaArgs`, `slice.call`) and `Typed`'s
+  (`Typed.callArity`), not `Bounds`', since the emission proof reads it
+  through `Typed`; the trailing arguments are the slice's integer and
+  pointer types; variadic definitions are refused with their own message
+  (issue #335); and the linked-image check gives a variadic prototype
+  its fixed-parameter arity (`ImageCheck.protosOf`, `CUnit.foreignOf`).
 - **Emitter.** Nothing new: PR C already sets `%al` before every call
   (`xor %eax, %eax` while there are no SSE arguments; the floats PRs
   replace it with `mov $n, %al`).
@@ -1172,7 +1179,7 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
     away with C2c, which removed `extOf`.
 - **Tests.**
   - The `variadic.c` reject test becomes a definition.
-  - A bounds reject test for more than 6 arguments.
+  - A reject test for more than 6 arguments (`variadic-seven.c`, `slice.call`).
   - Accept fixtures, difftests against GCC, and the `tests/abi` interop
     calling GCC variadic code.
   - Hello world with `printf`.
@@ -1191,7 +1198,7 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | C2c | Part 3: the rest of C2 and C2′, `Open.lean` switched in place, with the Correctness.lean diff (ledger 88, approved) as its last commit. Done in this PR, except the removal of `X64.Boundary.arity` and the legacy `extInj` from the open path's `LinkLoaded` (§4), which is deferred to a follow-up (#552); the separate link-time arity gates are C3's. | yes | **yes** |
 | C3 | After C2c: `Link.link`'s `noArity` and `Linked.wfErrors`' arity gates, the placement check's reading of `externs`, and the Theorem 1 fields that mirror them (`ForeignFor.arity`, `hasArity`), with their own statement diff. | yes | **yes** |
 | C2′ | The rest of the emitter's part: the emission-proof migration (`callOut`'s `ArgsAt` and `AlOk` from C2b's lemmas, with its address, alignment and `df` obligations as today's `extCall`'s; `AlOk` is checked on every call out from the switch on, Codex's fifth review of PR #230) and the Compose/Start migration. C2 and C2′ land together (Codex's ninth review of PR #230), as C2c in the coordinator's split. | no | no |
-| D | `printf` calls (§9). Depends on C only. | intake text | no |
+| D | `printf` calls (§9). Depends on C only. Done (issue #687). | intake text | no |
 | E | Volatile table out of the spec into `Backend.X64.Obj` and checked by `ImageCheck` (§7). Depends on C. | yes (removal) | no |
 | F | Abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. TRUST.md documents the reads projected out of the environment's operations and the consumption restriction. Depends on C, which switches `Open.lts` to the machine events whose pending `Ctl.ext` frames F's projection reads (Codex's eighth review of PR #230), and on coordination with c17-profile for the Mem field. | yes | no |
 

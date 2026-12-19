@@ -5,9 +5,7 @@
  * words and putchar for the numbers (software tracker, docs/TRACKER.md).
  *
  * The strings demo: its only construct outside lean-cc's intake is the
- * string literal as an expression (the arguments of fputs). It calls no
- * variadic function, so it does not also need the varargs-calls
- * unblocker.
+ * string literal as an expression (the arguments of fputs).
  */
 #include <stdio.h>
 
