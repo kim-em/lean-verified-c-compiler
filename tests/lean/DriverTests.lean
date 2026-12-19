@@ -61,9 +61,9 @@ private def msg (args : List String) : String :=
 #guard rejected ["-ffast-math", "x.c"]
 #guard rejected ["-fwrapv", "x.c"]
 #guard rejected ["-funsigned-char", "x.c"]
-#guard rejected ["-shared", "x.c"]
--- `-fpic` and `-fPIC` are accepted (milestone 6's PIC compile side);
--- `-shared` is still refused.
+-- `-fpic`, `-fPIC` and `-shared` are accepted (milestone 6's PIC compile
+-- side, PIC PR 6a, and its checked `-shared` link, PIC PR 6b).
+#guard !rejected ["-shared", "x.c"]
 #guard !rejected ["-fPIC", "x.c"]
 #guard !rejected ["-fpic", "x.c"]
 #guard rejected ["-O9", "x.c"]
