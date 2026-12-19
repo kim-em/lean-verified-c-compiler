@@ -215,9 +215,13 @@ Application Level Memory Model*) would be a separate lifting, and
 Kraken has no exclusive, acquire/release or LSE instructions yet. Until
 then the AArch64 intake refuses retained `_Atomic` objects, atomic
 operations and the frontend-generated atomic helper calls in the AST
-(`.call … true`). An ordinary call to a declared `__atomic_load_8`,
-with the flag clear, reaches the ordinary external-call checks, as it
-does on x86-64. That is separate from
+(`.call … true`). An ordinary call with the flag clear reaches the
+ordinary external-call checks, as it does on x86-64. A direct
+`__atomic_load_8(p, 0)` call in the source still meets the driver's
+`profile.atomics` refusal, so the positive control calls a C identifier
+declared with `__asm__("__atomic_load_8")`, or is a constructed
+`.call … false` AST, and the direct spelling is the profile-refusal
+test. That is separate from
 the driver's frontend profile, which refuses atomics during
 elaboration, before any folding: an atomic builtin
 (`__atomic_always_lock_free(4, 0)`, which the frontend could otherwise
@@ -284,7 +288,10 @@ construct must be refused on AArch64:
   (`char a[16]` and `_Alignas(8) char b[16]` on both targets, the
   x86-64 rule as the control, and `char a[15]`, below x86-64's
   16-byte threshold, whose alignment is the type's on both targets, so
-  a rule applying the minimum to every array is caught). x86-64's value is unchanged.
+  a rule applying the minimum to every array is caught, and
+  `_Alignas(16) char a[15]`, alignment 16 on both targets, so a rule
+  that recomputes natural alignment for short arrays is caught; C17
+  6.2.8, 6.7.5p7). x86-64's value is unchanged.
 - **Variadic definitions on AArch64.** On `aarch64_linux`
   (`vaList = .aapcs64`), the semantics is explicitly outside its domain
   at a call to a variadic function of our units (`C.VaCallOut`,
@@ -367,7 +374,8 @@ construct must be refused on AArch64:
 
 - **Target.** The driver (`Driver/*`) has no target option:
   - it prints the target `x86_64-pc-linux-gnu` for `-v` and
-    `-dumpmachine` (`Driver/Build.lean`);
+    `-dumpmachine` (`Driver/Build.lean`), and `--version` prints its
+    own hard-coded target banner (`Driver/Main.lean`);
   - it passes `-march=x86-64 -mtune=generic` to GCC;
   - its option tables are those of x86-64 `as` and `ld`
     (`Driver/ToolArgs.lean`).
@@ -445,8 +453,8 @@ The source-profile row has a source-level neighbour instead.
 | Option | First AArch64 phase | Reason |
 |---|---|---|
 | `-fPIE`/`-pie`, `-fPIC`/`-shared` | X | the compiler-side code models, the image reader and the checked link profile; the GOT relocation kinds already exist upstream |
-| atomic builtins and `_Atomic` type spellings in the source, under the driver's frontend profile | as on x86-64 | the same refusal, during elaboration before folding (section 1). Its positive neighbour is the same source without the atomic spelling; a separate Lean-level control elaborates the builtin under a permissive profile and checks that the folded AST passes the intake |
-| `-z lazy`, static glibc | not in milestone 13 | on x86-64 these executable links are delivered unchecked, with a note on standard error, and refused under `-fvcc-require-image-check` (LINKING.md). S4 decides the AArch64 verdict. For the hosted compiled-program lane the plan's assumption is that both are refused, since that lane's links are checked |
+| atomic builtins and `_Atomic` type spellings in the source, under the driver's frontend profile (a direct call to an `__atomic_*` name included; a call through another identifier declared with `__asm__("__atomic_load_8")` passes it) | as on x86-64 | the same refusal, during elaboration before folding (section 1). Its positive neighbour is the same source without the atomic spelling; a separate Lean-level control elaborates the builtin under a permissive profile and checks that the folded AST passes the intake |
+| `-z lazy`, static glibc | not in milestone 13 | on x86-64 these hosted executable links are delivered unchecked, with a note on standard error, and refused under `-fvcc-require-image-check` (LINKING.md); a freestanding link (`-nostdlib -Wl,-z,lazy -fvcc-require-image-check`) takes the checked freestanding path instead, since `Driver.Main` applies `uncheckedReason` to hosted links only. S4 decides the AArch64 verdict. For the hosted compiled-program lane the plan's assumption is that both are refused, since that lane's links are checked |
 
 ## 3. Target semantics: what is needed and where it comes from
 
@@ -466,7 +474,7 @@ The source-profile row has a source-level neighbour instead.
 | Verified building blocks: block copy and set, jump tables, integer builtins, the select block | `AArch64Asm` | asm milestone 19 |
 | Dynamic stack, BTI, PAC, stack protector | `AArch64Asm` | asm milestone 21 |
 | Direct ELF output, peephole | `AArch64Asm` | asm milestone 22. Until then the object is assembled by `as` from printed text |
-| Floating point (binary32/64 bit-exact, Arm's NaN rules, FPCR) | `hardwarefloat` `AArch64Float` | present at the pin; Kraken does not use it on AArch64 yet |
+| Floating point (binary32/64 bit-exact, Arm's NaN rules, FPCR) | `hardwarefloat` `AArch64Float` | present at the pin; Kraken does not use it on AArch64 yet. The pin's `Env.ofFPCR` drops `AH`, `FIZ` and `NEP`, while `Env.ofFPCR?` refuses them, so S3 states which one its premise uses |
 
 No new external dependency is needed. As upstream lands each milestone,
 the pins move in repin PRs, one per move, as on x86-64 (#44, #66). This
@@ -597,6 +605,10 @@ gets it wrong, not because the plan prescribes an answer.
     at callback entry, against a neighbour that restores it before the
     call;
   - the rounding mode, traps, `FZ` and `DN`;
+  - a callback entered with a nonzero `FIZ` (or `AH`, `NEP`), whose
+    verdict is the selected premise's refusal or the modelled
+    behaviour, not the default input behaviour that `Env.ofFPCR`'s
+    dropping of those bits would give;
   - where FEAT_AFP is implemented, `AH`, `FIZ` and `NEP`: with `NEP`
     set, the scalar arithmetic and conversion instructions that NEP
     affects merge the upper lanes of the result instead of clearing
@@ -616,9 +628,10 @@ gets it wrong, not because the plan prescribes an answer.
   S4 decides whether phase B also admits the freestanding profile, and
   what the driver does for the others. Cases:
   - a fully static glibc link, with `IRELATIVE`;
-  - `-z lazy`, by its effective setting: `-Wl,-z,lazy,-z,now` and the
-    reverse order, which the driver already resolves to opposite
-    settings.
+  - `-z lazy`, by its effective setting, in the hosted lane (a
+    freestanding link takes the checked freestanding path on x86-64):
+    `-Wl,-z,lazy,-z,now` and the reverse order, which the driver
+    already resolves to opposite settings.
 - **Delivery scope.** Which outputs the checked-delivery guarantee
   covers, and the verdict for the others: a foreign-only link
   (`lean-cc --target=aarch64-linux -nostdlib start.s` with its own
@@ -647,7 +660,11 @@ gets it wrong, not because the plan prescribes an answer.
     `crti.o`'s GOT slot for the weak `__gmon_start__` resolves to zero
     in an ordinary link, which the checker must accept, against a
     neighbour where a definition supplies it;
-  - the `.eh_frame` relocations from our CFI;
+  - the `.eh_frame` relocations from our CFI, with signed `PREL32`
+    endpoints: `−2^31` and `2^31 − 1` accepted, and the first value
+    beyond each refused, so a checker that treats `S + A − P` as
+    unsigned is caught (the asm pin's `Link/Range.lean` states the
+    interval);
   - if S4 admits GOT access for a shared library's data, the
     `ADR_GOT_PAGE` and `LD64_GOT_LO12_NC` of a checked unit, with a
     positive and a wrong-slot control on B5a's checklist, and a slot at
@@ -790,11 +807,16 @@ defining a local one. Its cases:
   both, as the asm library's do. `_Bool` keeps its canonical low byte.
 - **Bank exhaustion.** After eight integer arguments the rest go on the
   stack, from the entry `sp`. No return address is on the stack.
-- **The stack window.** At a call in, the stack arguments are read from
-  a window bounded by the caller's reserved area. Cases:
-  - a foreign callee that overwrites a stack-argument slot and then calls
-    back;
-  - the window's upper endpoint and the adjacent protected byte;
+- **The stack window.** Two obligations, tested separately. At a call
+  out, the callee may write its incoming argument area, and no more;
+  at a call in, the stack arguments are read from a window bounded by
+  the caller's reserved area. Cases:
+  - call out: a foreign callee that overwrites its last stack-argument
+    slot and then calls back (section 6's 22-argument test), with the
+    adjacent caller storage protected;
+  - call in: a phase-B callback has at most six fixed parameters, so no
+    incoming stack argument; a model-level fixture decodes one slot
+    ending at the bound (readable) and one extending past it (refused);
   - malformed incoming arguments, which keep x86-64's `unread`/`envBad`
     path, with a pair of fixtures: an environment response with an
     unreadable argument (`envBad`) and one with a read that disagrees
@@ -980,9 +1002,11 @@ independently of the upper halves, across foreign calls and callbacks.
   endpoints are both unaligned, in a fixture that establishes and checks
   both address residues mod 8, with the source end against a guard page
   and destination canaries, so an extra word read or written is caught,
-  and a read trace over the whole source interval (or a source start
-  against a guard page), so that a first load aligned down to read
-  before the source is caught too, and whose lowering is either valid under the
+  and a read trace over the whole source interval, so that a first
+  load aligned down to read before the source is caught too (a guard
+  page before the source cannot catch it: a source just after the
+  guard is 8-aligned, and an unaligned one rounds down inside its own
+  readable page), and whose lowering is either valid under the
   alignment controls S3 admits (an 8-byte `ldr` at an odd address
   faults if alignment checking is enabled; C17 7.24.2.1 gives `memcpy`
   no alignment precondition) or rests on an S3 premise on Normal memory
@@ -1108,8 +1132,9 @@ independently of the upper halves, across foreign calls and callbacks.
     spellings and their negations get the target's verdict, tested with
     `((char)-1 < 0)`.
   - `-dumpmachine` and the `Target:` line of `-v`, both of which print
-    `x86_64-pc-linux-gnu` today (`Driver/Build.lean`), report the
-    selected target, with a test of each query.
+    `x86_64-pc-linux-gnu` today (`Driver/Build.lean`), and the
+    `--version` banner (`Driver/Main.lean`), report the selected target
+    and toolchain, with a test of each query.
   - The target is recorded in the object's note. Replay chooses the
     target before it selects any tool, in this order: an explicit
     `--target`; the records discoverable in the direct inputs, by a
@@ -1153,15 +1178,16 @@ independently of the upper halves, across foreign calls and callbacks.
     in the other (docs/C-SEMANTICS.md records the case) has different
     link verdicts on the two targets, and is the test that `CLinkCheck`
     uses the recorded target end to end, from the frontend through
-    replay. It cannot show that the check itself uses the target: the
-    frontend writes the effective alignments into the AST and the check
-    reads `d'.2.align ∣ d.2.align`, so it passes whatever target the
-    check uses internally (C17 6.7.5p8 governs the alignment
-    specifiers). The test also asserts the `Linked.target` `CLinkCheck`
-    builds, with a wrong-target control, and B5b adds a fixed-AST
-    control at the check if the check comes to read the target, or
-    records that the constructor assertion is the extent of the
-    target-wiring coverage. A two-unit
+    replay (C17 6.7.5p8 governs the alignment specifiers). The
+    alignment subcheck alone cannot show the check's target: the
+    frontend writes the effective alignments into the AST and it reads
+    `d'.2.align ∣ d.2.align`. The check does read the target already,
+    though: it first compares every `Program.target` with
+    `L.target.name`, and uses `L.target` for object types and sizes. So
+    B5b also has a fixed-AST control: the same correctly tagged AArch64
+    ASTs under an x86-64 `Linked.target`, asserting the target-mismatch
+    diagnostic, and the test asserts the `Linked.target` `CLinkCheck`
+    builds. A two-unit
     `char` case (one unit defines `char c = '\xc8';`, the other returns
     `c < 0`) is a smoke test of the whole path, not of the link check.
 
@@ -1182,7 +1208,11 @@ independently of the upper halves, across foreign calls and callbacks.
   disagreement: it is classified by the applicable contract (Q3(a)).
 - **One toolchain description.** Every script reaches the AArch64 tools
   through one target-selected description: a wrapper directory whose
-  `gcc`, `as`, `ld`, `objdump` and `gdb` are the AArch64 tools (the
+  `gcc`, `as`, `ld`, `objdump`, `gdb` and the other binary utilities
+  the selected tests invoke (`ar`, `nm`, `readelf`, `objcopy`; the
+  compile-only corpus uses `nm` and `readelf`) are the AArch64 tools,
+  the pinned setup's full wrapper directory, with the preflight
+  checking each tool the selected tests use (the
   asm library's setup script installs the full Arm GNU Toolchain, whose
   `aarch64-none-linux-gnu-gdb` it does not wrap; the description wraps
   that binary, and the preflight checks it), as the asm
@@ -1236,6 +1266,14 @@ independently of the upper halves, across foreign calls and callbacks.
     permitted set: for example, a call whose operands' evaluation order
     is unspecified (C17 6.5.2.2p10) may give either allowed observation.
     Inconclusive runs are counted separately.
+  - **Target-dependent composite layout.** `struct S { char c;
+    unsigned int : 7; };` with `return sizeof(struct S);` passes the
+    intake; the pinned AArch64 GCC gives 4 and x86-64's gives 2 (C17
+    6.7.2.1p11 leaves the allocation unit's alignment unspecified, and
+    the frontend pin records both policies). Phase B asserts the
+    recorded layout and the compiled result on both targets, so a port
+    with the right plain `char` but x86-64's composite layout is
+    caught.
   - **Acceptance comparison.** Over the corpus programs that elaborate
     on both targets, the AArch64 and x86-64 accepted sets are compared
     against a recorded list of intended differences (section 2.4's
@@ -1270,8 +1308,8 @@ independently of the upper halves, across foreign calls and callbacks.
       from GCC, and, in F3, a generated call that passes an unnamed
       `float` (promoted to `double`) to a GCC variadic callee.
 
-    The 22-argument call's 14 stack slots are tested at the window's
-    upper endpoint (the callee changes the last passed slot and calls
+    The 22-argument call's 14 stack slots test the call-out
+    obligation of section 4's stack window at its upper endpoint (the callee changes the last passed slot and calls
     back, while the adjacent caller storage stays protected, with a
     model-level attempted write to the first byte beyond the admitted
     interval and its verdict), and a
@@ -1365,9 +1403,11 @@ goldens stay unchanged, apart from moved modules.
   admitted schedule, the counterpart of `Proof/Opt/X64.lean`'s
   `X64Keeps` (B6). `compileWithPasses` and `Backend.report` take the
   back end as they are. Byte identity cannot show that the check reads
-  `B.ready`, since `x64.ready` is `ShapeExtra.check`, so R1's tests run
-  the same otherwise-valid `Cfg.Unit` through two test back ends whose
-  `ready` differ, and assert the verdicts. Untrusted, small (PR #760).
+  `B.ready`, since `x64.ready` is `ShapeExtra.check`, so R1's tests
+  (`Compile/PipelineTests.lean`) take each accepted source AST through
+  two test back ends whose `ready` disagree on its lowered unit
+  (`refuseAll`, `onlyFor`), and assert the verdicts of both
+  `checkLinearised` and the compiler entry point `compileWith`. Untrusted, small (PR #760).
 - **R2. The lifting leaves `Target/X64/`.** `Target/X64/Lift.lean` moves
   to `VerifiedCCSpec/Target/Lift.lean`, with names unchanged. It imports
   only the target-neutral Kraken modules it uses (effect trees, machine
@@ -1529,9 +1569,9 @@ larger domain.
   section 2.1, an unordered-comparison control (runtime quiet NaNs in
   each operand position for every relational and equality operator,
   `<`, `<=`, `>`, `>=`, `==` and `!=`, with ordered neighbours, and
-  runtime `+0.0` against `-0.0`, which compare equal under every
-  operator, so a comparison of bit patterns is caught; C17 6.5.8p6,
-  6.5.9p3),
+  runtime `+0.0` against `-0.0`, for which `==`, `<=` and `>=` give 1
+  and `!=`, `<` and `>` give 0, so a comparison of bit patterns is
+  caught; C17 6.5.8p6, 6.5.9p3),
   float-to-integer conversions at the truncated range's edges, with
   runtime operands (`(unsigned int)-0.5` is defined and gives 0;
   `-1.0`, for which `FCVTZU` also gives 0, is undefined and asserted at
@@ -1553,9 +1593,18 @@ larger domain.
   requires GCC's observation to be in the interpreter's set, so under a
   non-fused rule a quotient on which the fused and non-fused results
   differ (the frontend pin's one-bit vector) would be
-  `interp-disagree` for a correct compiler: those cases get an explicit
-  interpreter-only verdict, tested with a permitted compiler result and
-  an incorrect one. The section 6 verdict follows the rule F2 selects, justified by C17 5.2.4.2.2p6, 6.5p8,
+  `interp-disagree` for a correct compiler; and since `classify`
+  compares the sanitizer builds' observations with the interpreter's
+  set before it checks the reference result, a GCC sanitizer build
+  that calls the same helper could make it `invalid` first. Those cases
+  get an explicit interpreter-only verdict that governs both the
+  reference and the sanitizer output comparisons, keeping the
+  sanitizer diagnostics and abnormal-exit checks, tested with
+  sanitizers enabled, with a permitted compiler result and an
+  incorrect one. The driver defines `__STDC_NO_COMPLEX__` independently
+  of the frontend's profile (`Driver/Frontend.lean`), so F2 records its
+  C17 6.10.8.3 policy, and a source fixture shows the complex path
+  executes, not an integer fallback under the macro. The section 6 verdict follows the rule F2 selects, justified by C17 5.2.4.2.2p6, 6.5p8,
   6.5.5 and the floating-point profile.
 - **F3. AAPCS64 varargs**: section 2.1's rules, a variadic definition
   called in both directions, and the `va_list` case of `AbiMatch`.
@@ -1568,7 +1617,8 @@ larger domain.
 - TLS (asm 20), with the initialisation controls ported to the
   AArch64 main-thread profile: an initialised `_Thread_local` object
   and a `.tbss` one, which must start zero, each read directly and
-  through a same-thread callback (C17 6.2.4p4).
+  through a same-thread callback (C17 6.2.4p4 for the lifetime and
+  the time of initialisation, 6.7.9p10 for the `.tbss` object's zero).
 - BTI/PAC and the stack protector (asm 21).
 - Dynamic stack (asm 21), once its prerequisites land, if the x86-64
   intake admits VLAs or `alloca` and B has not taken them (whenever
