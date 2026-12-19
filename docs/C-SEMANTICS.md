@@ -263,8 +263,9 @@ this implementation, not of C:
   limit of the verified subset, below C17 5.2.4.1p1's minima
   for its one program, 127 parameters in one function definition and
   127 arguments in one call; a foreign function with
-  more than six fixed parameters is still refused by the link's arity
-  check, docs/design/ABI-MATCH.md; a direct call of a variadic function, which may pass more than its
+  more than six fixed INTEGER parameters is still refused by the link's arity
+  check, and one with more than eight SSE ones by the image check's
+  `sseProblems`, docs/design/ABI-MATCH.md; a direct call of a variadic function, which may pass more than its
   type's parameters, is bounded to 22 INTEGER arguments, six in registers
   and 16 on the stack, and eight SSE ones, by the slice check,
   `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or

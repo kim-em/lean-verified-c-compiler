@@ -103,7 +103,8 @@ theorem callResolved_rename (m : Mx.Unit) (σ : VReg → VReg) (i : Mx.Instr) :
 theorem callDeclared_rename (m : Mx.Unit) (σ : VReg → VReg) (i : Mx.Instr) :
     callDeclared (Regalloc.unit m) (i.rename σ) = callDeclared m i := by
   cases i <;> simp only [Instr.rename, callDeclared, any_name_unit, unit_decls]
-  simp [List.map_map, Function.comp_def, Arg.rename]
+  simp [List.map_map, Function.comp_def, Arg.rename, show argKey = fun x => (x.w.n, x.flt) from rfl,
+    show retKey = fun x : Bits × Bool × Option VReg => (x.1.n, x.2.1) from rfl]
 
 theorem intArgs_rename (σ : VReg → VReg) (args : List Arg) :
     intArgs (args.map (Arg.rename σ)) = (intArgs args).map (Arg.rename σ) := by

@@ -497,10 +497,11 @@ end Grow
 /-! ## The prologue's run -/
 
 /-- The functions' parameters are distinct registers (`Mx.Func.Ok`'s
-`params`), with a class each (`Mx.Func.Ok`), fitting the argument
-registers (`regsFit`: at most 22 INTEGER and eight SSE ones;
-`unitChecks`, from `Bounds`). A hypothesis until `Mx.Ok` of the units is
-a premise. -/
+`params`), with a class each (the class list's length, `Mx.Func.Ok`),
+and fit the System V placement (`regsFit`, checked by `unitChecks`, from
+`Bounds`): at most 22 INTEGER ones, six in registers and the rest in
+stack eightbytes, and eight SSE ones, all in registers. A hypothesis
+until `Mx.Ok` of the units is a premise. -/
 def ParamsFit (E : ECtx) : Prop :=
   ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
     (f.params.map (·.2)).Nodup ∧ regsFit f.pflt = true ∧ f.pflt.length = f.params.length

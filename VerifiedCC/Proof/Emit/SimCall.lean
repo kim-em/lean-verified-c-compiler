@@ -59,7 +59,7 @@ theorem seq_alZero {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {rs
   exact SeqWp.one (wp_alZero hS.head fun st =>
     ⟨rfl, SeqWp.nil (hQ _ (RegEffect.setRegSt hr) (get64_set64_same s.regs .rax 0))⟩)
 
-/-- `alSet n` as a sequence: `rax := n`, the only general-purpose
+/-- `alSet n` as a sequence: `rax := n % 256`, the only general-purpose
 register it writes. -/
 theorem seq_alSet {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {n : Nat}
     (hS : Spans I pc (sized [alSet n]))
@@ -533,7 +533,9 @@ target through the link's addresses (`addr`: `Abi.Ctx.addr`).
 
 The indirect call's widths are its pointer type's (and, through a
 variadic type, its trailing arguments', C17 6.5.2.2p7); when they fail
-the fixed-prefix or result-width check against the declaration, the
+the fixed-prefix or result check against the declaration, which
+compares both widths and classes (`Mx.declFits`; a `double` result
+expected of a `long` prototype fails it at the same width), the
 call is undefined in C (6.5.2.2p9). `C.ExtDefOK` checks
 every declaration against the environment's definition type `t`, with or
 without a contract (C17 6.2.7p2), and `ExtTypeOK` the call's type

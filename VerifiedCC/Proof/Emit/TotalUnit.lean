@@ -1056,6 +1056,7 @@ theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
   cases i with
   | call f rs ret =>
     obtain ⟨d, hd, dsig, sig, rfl, hus, hsig, hpre, hret, hnv, -, hw, hr⟩ := call_facts hq h
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hfl, hrfl⟩ := h
     simp only [callDeclared]
     cases hb : d.body with
     | some b => rw [mfunc_named hu hd hb]; simp
@@ -1066,19 +1067,34 @@ theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
         refine List.mem_filterMap.2 ⟨d, hd, ?_⟩
         simp [hb, hus, hsig]
       have hany : (selectWith opt (middle q)).decls.any (fun d' => d'.name == Lower.refOf d.symbol d.linkage &&
-          (if d'.variadic then (d'.sig.params.map (fun t => (Mx.width t).n)).isPrefixOf (rs.map (·.w.n))
-           else d'.sig.params.map (fun t => (Mx.width t).n) == rs.map (·.w.n)) &&
-          d'.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)) = true := by
+          (if d'.variadic then (d'.sig.params.map Mx.styKey).isPrefixOf (rs.map Mx.argKey)
+           else d'.sig.params.map Mx.styKey == rs.map Mx.argKey) &&
+          d'.sig.ret.map Mx.styKey == ret.map Mx.retKey) = true := by
         refine List.any_eq_true.2 ⟨_, hm, ?_⟩
-        have hw' : rs.map (·.w.n) = sig.params.map (fun t => (Mx.width t).n) := by
-          have := congrArg (List.map Bits.n) hw; simpa [List.map_map, Function.comp_def] using this
-        have hr' : ret.map (·.1.n) = sig.ret.map (fun t => (Mx.width t).n) := by
-          have := congrArg (Option.map Bits.n) hr; simpa [Option.map_map, Function.comp_def] using this
+        -- with the floats flag off, every class is INTEGER
+        have hff := Proof.Lower.sigOf?_fltFree hsig
+        simp only [Select.sigFltFree, Bool.and_eq_true, List.all_eq_true] at hff
+        have hkp : dsig.params.map Mx.styKey = (dsig.params.map Mx.width).map fun b => (b.n, false) := by
+          simp only [List.map_map]
+          exact List.map_congr_left fun t ht => by simpa [Mx.styKey] using hff.1 t ht
+        have hkr : dsig.ret.map Mx.styKey = (dsig.ret.map Mx.width).map fun b => (b.n, false) := by
+          cases hr0 : dsig.ret with
+          | none => rfl
+          | some t => rw [hr0] at hff; simpa [Mx.styKey] using hff.2
+        have hka : rs.map Mx.argKey = (sig.params.map Mx.width).map fun b => (b.n, false) := by
+          rw [← hw, List.map_map]
+          exact List.map_congr_left fun x hx => by simpa [Mx.argKey] using List.all_eq_true.1 hfl x hx
+        have hkt : ret.map Mx.retKey = (sig.ret.map Mx.width).map fun b => (b.n, false) := by
+          rw [← hr]
+          cases ret with
+          | none => rfl
+          | some r => simpa [Mx.retKey] using hrfl
+        rw [hkp, hkr, hka, hkt, hret]
         cases hvd : d.type.variadic with
-        | false => cases hnv hvd; simp [hw', hr']
+        | false => cases hnv hvd; simp
         | true =>
-          simp only [beq_self_eq_true, ite_true, Bool.true_and, Bool.and_eq_true, beq_iff_eq, hw', hr', hret]
-          exact ⟨List.isPrefixOf_iff_prefix.2 (hpre.map _), trivial⟩
+          simp only [beq_self_eq_true, ite_true, Bool.true_and, Bool.and_eq_true, beq_iff_eq]
+          exact ⟨List.isPrefixOf_iff_prefix.2 ((hpre.map _).map _), trivial⟩
       rw [hany]; simp
   | _ => rfl
 

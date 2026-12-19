@@ -1553,6 +1553,23 @@ theorem bounds_params_per_class :
       ([], ["bounds.params"], ["bounds.params"], ["bounds.params"], ["bounds.params"], []) := by
   decide +kernel
 
+private def fltQ : QualType := .mk (.float .float) {} none
+private def iptrQ : QualType := .mk (.pointer intQ) {} none
+
+/-- A used declaration of `ni` `int`s, a pointer, and `nf` `float`s. -/
+private def declPF (ni nf : Nat) : FunctionDecl :=
+  { fnSym "g" with
+    type := .mk intQ (List.replicate ni intQ ++ [iptrQ] ++ List.replicate nf fltQ) false true, body := none,
+    definition := .none }
+
+/-- `float` is of class SSE and a pointer of class INTEGER (`Slice.sseTy`):
+21 `int`s, a pointer and eight `float`s pass; a 22nd `int` next to the
+pointer, or a ninth `float`, is `bounds.params`. -/
+theorem bounds_params_float_pointer :
+    (boundsOf (usesG (declPF 21 8)), boundsOf (usesG (declPF 22 0)), boundsOf (usesG (declPF 0 9))) =
+      ([], ["bounds.params"], ["bounds.params"]) := by
+  decide +kernel
+
 -- A function has internal or external linkage (C17 6.2.2): one without a
 -- body and with no linkage (an AST the frontend never gives) is rejected
 -- like a static prototype, since its symbol would be internal with no
@@ -2590,6 +2607,16 @@ theorem variadic_call_both_refusals :
     idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 |>.push d0) true).rejections =
       ["slice.call", "slice.type"] := by
   decide +kernel
+
+-- Eight named `double`s, 23 INTEGER arguments and a trailing `double`
+-- (floats on) get all three refusals: the INTEGER count's, then the SSE
+-- count's (both `slice.call`, told apart by their messages' classes), then
+-- the trailing type's.
+#guard ((checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
+        (Array.replicate 8 d0 ++ Array.replicate 23 i0 |>.push d0) true).rejections.toList.map
+      fun r => (r.id, decide ((r.message.splitOn "of class INTEGER").length > 1),
+        decide ((r.message.splitOn "of class SSE").length > 1))) ==
+      [("slice.call", true, false), ("slice.call", false, true), ("slice.type", false, false)]
 
 /-- `callType` appends the trailing arguments' types and is not
 variadic; a non-variadic type is its own (`Typed.callArity`'s tests are

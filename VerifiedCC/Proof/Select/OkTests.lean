@@ -101,25 +101,37 @@ theorem mx_flt_decl_accepted :
       unitChecks (declUnit L D) [] = true ∧ unitChecks (declUnit D D) [] = true := by decide
 
 /-- A unit defining `mxId L L`, whose body calls `g` with arguments
-`args` and result `ret`, declaring `long g(long)` (emission's check of
-the declaration's widths passes for each call below). -/
-def callUnit (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx.VReg)) : Mx.Unit :=
+`args` and result `ret`, declaring `r g(p)`. -/
+def callUnit (p r : Sty) (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx.VReg)) : Mx.Unit :=
   { target := "x86_64-linux", globals := [],
-    decls := [{ name := ⟨"g", false⟩, sig := { params := [L], ret := some L }, variadic := false }],
+    decls := [{ name := ⟨"g", false⟩, sig := { params := [p], ret := some r }, variadic := false }],
     funcs := [{ mxId L L with
       blocks := [(0, { params := [], body := [.call ⟨"g", false⟩ args ret], term := .ret (some (.b64, ⟨0⟩)) })] }] }
 
-/-- A call passing an SSE argument, or with an SSE result, passes
-emission's checks (`callArgsOk`), as does the same call of INTEGER
-class; an SSE argument or result of a width no SSE type has (16 bits,
-`sseWidthOk`) is refused. -/
+/-- A direct call passes emission's checks when its arguments' and
+result's widths and classes are its declaration's: an SSE argument for
+a `double` parameter, an SSE result, taken or discarded, of a `double`
+function, as the INTEGER call of `long g(long)`. An SSE argument or
+result for a `long` declaration, or an INTEGER one for a `double`
+declaration, is refused (`callDeclared`: the callee would read another
+register). -/
 theorem mx_flt_call_checks :
-    unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
-      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
-      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = true ∧
-      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = true ∧
-      unitChecks (callUnit [⟨.b16, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) [] = false ∧
-      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b16, true, none))) [] = false := by decide
+    unitChecks (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
+      unitChecks (callUnit D L [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
+      unitChecks (callUnit L D [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = true ∧
+      unitChecks (callUnit L D [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = true ∧
+      unitChecks (callUnit L L [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) [] = false ∧
+      unitChecks (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false ∧
+      unitChecks (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false ∧
+      unitChecks (callUnit D L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = false := by decide
+
+/-- An SSE argument or result of a width no SSE type has (16 bits) is
+refused by the call check itself (`callArgsOk`, `sseWidthOk`), whatever
+the declaration. -/
+theorem mx_flt_call_width :
+    callArgsOk (.call ⟨"g", false⟩ [⟨.b16, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) = false ∧
+      callArgsOk (.call ⟨"g", false⟩ [⟨.b64, false, ⟨0⟩, false⟩] (some (.b16, true, none))) = false ∧
+      callArgsOk (.call ⟨"g", false⟩ [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, true, none))) = true := by decide
 
 /-- `mxId L L` with an indirect call through register 0, in a second
 block reached from the entry block. -/
@@ -131,7 +143,9 @@ def callIndUnit (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx
 
 /-- An indirect call in a later block passes with an SSE argument, an SSE
 result taken, or an SSE result discarded, as does the INTEGER call; a
-9th SSE argument, or an 8-bit SSE one, is refused. -/
+9th SSE argument, an 8-bit SSE one, or a discarded 16-bit SSE result, is
+refused (an indirect call has no declaration check, so this is
+`sseWidthOk`'s). -/
 theorem mx_flt_callInd_checks :
     unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) [] = true ∧
       unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) [] = true ∧
@@ -140,7 +154,8 @@ theorem mx_flt_callInd_checks :
       unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = true ∧
       unitChecks (callIndUnit (List.replicate 8 ⟨.b64, false, ⟨0⟩, true⟩) none) [] = true ∧
       unitChecks (callIndUnit (List.replicate 9 ⟨.b64, false, ⟨0⟩, true⟩) none) [] = false ∧
-      unitChecks (callIndUnit [⟨.b8, false, ⟨0⟩, true⟩] none) [] = false := by decide
+      unitChecks (callIndUnit [⟨.b8, false, ⟨0⟩, true⟩] none) [] = false ∧
+      unitChecks (callIndUnit [] (some (.b16, true, none))) [] = false := by decide
 
 -- `emit` itself: SSE arguments and results are emitted.
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
@@ -152,11 +167,11 @@ theorem mx_flt_callInd_checks :
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callIndUnit (List.replicate 9 ⟨.b64, false, ⟨0⟩, true⟩) none) spillAll).toOption.isNone
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-  (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
+  (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-  (callUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isSome
+  (callUnit D L [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isSome
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-  (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isSome
+  (callUnit L D [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isSome
 
 /-- A function's classes are its signature's, in order (`double h(float,
 int)` gives `[true, false]` and an SSE result). -/

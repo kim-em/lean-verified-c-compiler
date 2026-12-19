@@ -81,7 +81,8 @@ theorem unitChecks_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
 
 /-! ## Parameters, returns, internal calls -/
 
-/-- **Parameters that fit, per bank** (`EmitGaps.paramsLe`). -/
+/-- **Parameters that fit, per bank**, as the entry simulation needs
+them (`EntryIface.regsFit`, `ParamsFit`). -/
 theorem regsFit_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
     ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), ms[u]? = some un → f ∈ un.funcs → regsFit f.pflt = true :=

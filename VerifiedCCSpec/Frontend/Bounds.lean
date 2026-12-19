@@ -38,8 +38,10 @@ C17's translation limits: C17 5.2.4.1p1 asks that an implementation
 translate and execute at least one program with 127 parameters in one
 function definition and 127 arguments in one call, among its other
 minima, which the subset does not claim to meet. A
-call of a foreign function with more than six fixed parameters is
-refused at the link (its arity, `Link.LinkError.arity`). The object size bound is
+call of a foreign function with more than six fixed INTEGER parameters
+is refused at the link (its arity, `Link.LinkError.arity`, counts the
+INTEGER ones), and one with more than eight SSE ones by the image check
+(`ImageCheck.sseProblems`). The object size bound is
 an implementation limit (C17 5.2.4.1 allows translation limits; no object
 can exceed the address space, x86-64 user space being `2 ^ 47` bytes):
 emission's sizes and padding are 63-bit assembler operands. Nothing else
@@ -65,7 +67,9 @@ def maxParams : Nat := Slice.maxCallArgs
 
 /-- A rejection of a function type with too many parameters of either
 register class (`Slice.intCount`, `Slice.sseCount`): more than
-`maxParams` INTEGER or `Slice.maxSseArgs` SSE ones. -/
+`maxParams` INTEGER or `Slice.maxSseArgs` SSE ones (the INTEGER count
+includes the types outside the slice, which have their own refusals:
+`Slice.intCount`). -/
 def tooMany (loc : SrcPos) (what : String) (f : FunType) : Array Rejection :=
   if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else
     #[{ id := "bounds.params", loc := some loc,

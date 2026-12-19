@@ -296,7 +296,9 @@ apart, and returns an SSE result in `%xmm0` (psABI §3.2.3). A floating
 value lives in a 64-bit home like any other (binary32 zero-extended), so
 it moves between its home and its vector register through `rax`, by
 `movq` (`toX`, `fromX`). Only the low 32 or 64 bits of an argument or
-result register are meaningful, and the code reads no others. -/
+result register are meaningful: `movq` reads the low 64, and for a
+binary32 value the zero-extension to its width discards bits 32-63, so
+only the low 32 contribute to the value. -/
 
 /-- An SSE instruction, at 64-bit address size. -/
 def isse (op : AvxOperation .W128) : Directive := .instr (.avx .W64 .W128 op)

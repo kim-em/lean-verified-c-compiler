@@ -1483,8 +1483,11 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   frame (`Frame.outArea`, 128 bytes, which a function allocates when it
   may call out or makes any call passing more than six arguments,
   `Frame.callsOut`), where a function of the units reads them at its
-  entry, and up to eight SSE ones, in registers; a foreign callee's fixed parameters stay at most six (the link's
-  arity gate, `LinkError.arity`, until abi-match PR C3). Only during a
+  entry, and up to eight SSE ones, in registers; a foreign callee's fixed parameters stay at most six
+  INTEGER ones (the link's arity gate, `LinkError.arity`, which counts
+  INTEGER parameters, until abi-match PR C3) and eight SSE ones (the
+  image check's `sseProblems`); the C pipeline admits no floating
+  signature until floats S3 switches floats on. Only during a
   pending call out may the environment change that area
   (`Open.argWindow`); an internal call creates no pending call and no
   such permission. `AbiMatch` covers stack arguments, but no aggregate

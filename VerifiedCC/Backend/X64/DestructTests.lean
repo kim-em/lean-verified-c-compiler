@@ -317,5 +317,13 @@ theorem callInd_sets_al (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (r : Optio
 /-- With no SSE argument `alSet` is the old `xor eax, eax`. -/
 example : alSet 0 = alZero := rfl
 
+/-- A mixed call's `%al` is its SSE count, independently of `alSet`'s
+helper: two `double`s among three arguments set `mov rax, 2`, and the
+full bank, eight, sets `mov rax, 8`. -/
+example : alSet (sseArgs [⟨.b64, false, r 0, true⟩, ⟨.b32, true, r 1, false⟩, ⟨.b64, false, r 2, true⟩]).length =
+    movImm .rax 2 := rfl
+example : alSet (sseArgs (List.replicate 8 ⟨.b64, false, r 0, true⟩ ++ [⟨.b64, false, r 1, false⟩])).length =
+    movImm .rax 8 := rfl
+
 
 end VerifiedCC.Backend.X64.DestructTests

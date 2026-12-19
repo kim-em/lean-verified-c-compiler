@@ -511,10 +511,14 @@ def callResolved (u : Mx.Unit) : Mx.Instr → Bool
   | _ => true
 
 /-- A direct call of a function with external linkage the unit does not
-define calls one it declares, with the declaration's widths: its
-arguments' widths are the declaration's parameters' (for a variadic
+define calls one it declares, with the declaration's widths and register
+classes (as `Mx.declFits` for an indirect call): its arguments' widths
+and classes are the declaration's parameters' (for a variadic
 declaration, they start with them: the trailing arguments follow), and
-its result's the declaration's result's (`IfaceMx.callDecl`). The
+its result's the declaration's result's (`IfaceMx.callDecl`). A class
+mismatch would pass an argument in `%xmm` that the callee reads from an
+INTEGER register (C17 6.5.2.2p9 makes such a call undefined; the lowering
+never makes one). The
 lowering gives a direct call the signature of its call type
 (`Lower.sigOf?` of `Slice.callType`: its function type's, extended by
 the trailing arguments' types for a variadic one); the function type is
@@ -525,9 +529,9 @@ same result; that every direct call passes is owed by `Emit.total`. -/
 def callDeclared (u : Mx.Unit) : Mx.Instr → Bool
   | .call f args ret => f.internal || u.funcs.any (·.name == f) ||
       u.decls.any fun d => d.name == f &&
-        (if d.variadic then (d.sig.params.map (fun t => (Mx.width t).n)).isPrefixOf (args.map (·.w.n))
-         else d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n)) &&
-        d.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)
+        (if d.variadic then (d.sig.params.map Mx.styKey).isPrefixOf (args.map Mx.argKey)
+         else d.sig.params.map Mx.styKey == args.map Mx.argKey) &&
+        d.sig.ret.map Mx.styKey == ret.map Mx.retKey
   | _ => true
 
 /-- A call passes at most `maxArgs` INTEGER arguments: six in the
@@ -554,8 +558,8 @@ def sseWidthOk (fl : Bool) (w : Bits) : Bool := !fl || w == .b32 || w == .b64
 `maxSse` (8) SSE ones (`intArgs`, `sseArgs`, by `Mx.Arg.flt`): the
 INTEGER ones past the sixth on the stack, every SSE one in a register.
 Its SSE arguments and result are 32 or 64 bits (`sseWidthOk`): the
-classifier has no SSE type of another width, so no such value crosses
-the ABI (`Abi.ArgsAt`, `Abi.RetAt`); selection makes none. Beyond that
+ABI relation's scalar SSE values (`Abi.abiTy`) have no other width, so
+no such value crosses the ABI (`Abi.ArgsAt`, `Abi.RetAt`); selection makes none. Beyond that
 the check is on the counts only: a call of one of the unit's own
 functions passing more arguments than it has parameters goes wrong in `Mx` (`Mx.Step.callBad`), so
 emission's proof, whose simulation ends at a wrong source state, needs
@@ -571,9 +575,10 @@ def callArgsOk : Mx.Instr → Bool
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
 (`Proof/Emit/EmitChecks.lean`): every function has at most 22 INTEGER parameters (six in the argument
 registers, the rest on the stack) and eight SSE ones, in registers
-(`regsFit`; the source's `Bounds`; an acceptance check, which
-`Emit.total` discharges, not a premise of the simulation, whose entry
-handles a parameter list of any length), every function returns values of its result
+(`regsFit`; the source's `Bounds`; `Emit.total` discharges it, and the
+entry simulation also uses it, `EntryIface.regsFit` and `ParamsFit`: the
+eight-SSE bound gives every SSE parameter its register, while the
+INTEGER ones past the sixth are read from the stack, any number), every function returns values of its result
 width and calls only internal functions it defines, every directive of
 the model is placeable (`dirPlaceable`), every call passes at most
 `maxArgs` (22) INTEGER and `maxSse` (8) SSE arguments (`callArgsOk`;
@@ -1147,7 +1152,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most 22 INTEGER and eight SSE parameters, return widths, internal calls, encodable instructions, at most 22 INTEGER and eight SSE arguments, declarations of at most 22 INTEGER and eight SSE parameters, object alignments, declared calls)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most 22 INTEGER and eight SSE parameters, return widths, internal calls, encodable instructions, at most 22 INTEGER and eight SSE arguments, SSE argument and result widths of 32 or 64 bits, declarations of at most 22 INTEGER and eight SSE parameters, object alignments, calls of their declarations' widths and classes)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 

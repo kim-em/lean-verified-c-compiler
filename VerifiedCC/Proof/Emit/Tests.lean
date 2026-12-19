@@ -418,9 +418,9 @@ theorem global_align_cases :
       unitChecks { alignUnit with globals := [{ name := { name := "x" }, size := 12, align := 12, readOnly := false, init := some #[] }] } [] = false := by
   decide +kernel
 
-/-! Every call passes at most 22 arguments (`callArgsOk`, `maxArgs`: six
-in registers, sixteen on the stack) and every declaration has at most
-22 parameters (`unitChecks`'s declaration check; lane E6): 23
+/-! Every call passes at most 22 INTEGER arguments (`callArgsOk`,
+`maxArgs`: six in registers, sixteen on the stack; SSE ones are bounded
+apart, eight) and every declaration has at most 22 INTEGER parameters (`unitChecks`'s declaration check; lane E6): 23
 arguments, or a declaration of 23 parameters, are refused, directly
 or indirectly, although the asm library's checker accepts the
 program. -/
@@ -467,7 +467,7 @@ def declF (ni nf : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
     sig := { params := List.replicate ni .cint ++ List.replicate nf (.flt .f64), ret := some (.flt .f64) } }
 
 /-- A defined function of `ni` `int` and `nf` `double` parameters,
-returning its first `double` (or a `double` constant's register). -/
+returning a `double` constant's register (zero). -/
 def fltFunUnit (ni nf : Nat) : Mx.Unit where
   target := "x86_64-linux"
   globals := []
@@ -490,6 +490,25 @@ def fltFunUnit (ni nf : Nat) : Mx.Unit where
 #guard (emit opts1 (badUnit .b32 [] [declN 23]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [] [declN 22]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 7]) spillAll).toOption.isSome
+
+/-! The placements, in signature order, with a distinct register for
+each parameter or argument: six `int`s, a `double`, an `int`, a
+`double`, an `int`. The six `int`s take `rdi`-`r9`, the `double`s
+`%xmm0` and `%xmm1`, and the two `int`s after the sixth the stack
+eightbytes 0 and 1 (counting INTEGER positions only, so the `double`
+between them takes no slot); for a call the same, through `stackArgs`'
+`(intArgs args).drop 6` and `sseMoves`' pairing with `xmmRegs`. -/
+def mixFl : List Bool := List.replicate 6 false ++ [true, false, true, false]
+def mixPs : List (VerifiedCC.IR.Bits × Mx.VReg) := (List.range 10).map fun i => (if i = 6 ∨ i = 8 then .b64 else .b32, v i)
+def mixArgs : List Mx.Arg := (List.range 10).map fun i => ⟨if i = 6 ∨ i = 8 then .b64 else .b32, true, v i, i = 6 ∨ i = 8⟩
+
+#guard (paramSrcs mixPs mixFl).map (fun (p, q) => (p.2, q)) ==
+  [(v 0, .gpr .rdi), (v 1, .gpr .rsi), (v 2, .gpr .rdx), (v 3, .gpr .rcx), (v 4, .gpr .r8), (v 5, .gpr .r9),
+    (v 6, .xmm .mm0), (v 8, .xmm .mm1)]
+#guard (stackParams mixPs mixFl).zipIdx.map (fun (p, j) => (p.2, j)) == [(v 7, 0), (v 9, 1)]
+#guard ((intArgs mixArgs).drop argRegs.length).zipIdx.map (fun (a, j) => (a.reg, 8 * j)) == [(v 7, 0), (v 9, 8)]
+#guard ((sseArgs mixArgs).zip xmmRegs).map (fun (a, r) => (a.reg, r)) == [(v 6, .mm0), (v 8, .mm1)]
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) mixArgs none]) spillAll).toOption.isSome
 
 /-- 23 arguments to a call, direct or indirect, or a declaration of
 23 parameters fail emission's checks; 22 pass, as do six. -/

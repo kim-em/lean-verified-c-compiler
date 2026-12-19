@@ -256,6 +256,17 @@ def width : Sty → Bits
   | .flt .f32 => .b32
   | .flt .f64 => .b64
 
+/-- A signature type's width and register class (`true`: SSE), as a
+call of it passes or returns it (`Emit.callDeclared`; `declFits` spells
+out the same pairs). -/
+def styKey (t : Sty) : Nat × Bool := ((width t).n, t.isFlt)
+
+/-- An argument's width and register class. -/
+def argKey (a : Arg) : Nat × Bool := (a.w.n, a.flt)
+
+/-- A call result's width and register class. -/
+def retKey (r : Bits × Bool × Option VReg) : Nat × Bool := (r.1.n, r.2.1)
+
 /-- The ABI classes of a function's parameters, in order (`true`: SSE, a
 floating parameter; otherwise INTEGER), from its signature. -/
 def Func.pflt (f : Func) : List Bool := f.sig.params.map Sty.isFlt

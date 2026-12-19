@@ -437,7 +437,10 @@ def stackIn (d : MachineData) (top : Nat) (w : Bits) (j : Nat) : Option (BitVec 
 /-- A call in's argument `i` of width `w`, of the classes `fl`: its
 register (`argSrcs`) read in `d` (`srcVal`), or for an INTEGER one past
 the sixth, with `g` INTEGER ones before it, stack argument `g - 6` if
-readable. -/
+readable. Meant for classes that fit (`regsFit`, at most eight SSE):
+every SSE argument then has a register (`inVal_sse`), and the stack
+fallback is reached by INTEGER ones only; past an eighth SSE one it
+would read a stack word, a case the call-in proof excludes. -/
 def inVal (fl : List Bool) (d : MachineData) (top : Nat) (i : Nat) (w : Bits) : Option (BitVec 64) :=
   match (argSrcs fl)[i]? with
   | some (some q) => some (srcVal d q)
@@ -445,7 +448,8 @@ def inVal (fl : List Bool) (d : MachineData) (top : Nat) (i : Nat) (w : Bits) : 
 
 /-- The arguments of a call in to parameters `ps` of classes `fl`: each
 the low bits of its slot at the parameter's width, of its class, or
-`unread` where the slot is not readable. -/
+`unread` where the slot is not readable (`inVal`; for classes that fit,
+`regsFit`). -/
 def inArgs (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top : Nat) : List C.AbiVal :=
   (ps.zip fl).zipIdx.map fun ((p, b), i) => match inVal fl d top i p.1 with
     | some x => Mx.abiOf b p.1 (x.setWidth p.1.n)

@@ -1558,7 +1558,12 @@ or `double` (`QualType.flt?`); every other type of the slice is of
 class INTEGER. -/
 def sseTy (q : QualType) : Bool := (QualType.flt? q).isSome
 
-/-- The number of types of class INTEGER in `ts` (`sseTy`). -/
+/-- The number of types of `ts` counted against the INTEGER limit: those
+not of class SSE (`sseTy`). Every such type the slice admits is of class
+INTEGER; a type outside the slice (a `_Complex` one, say, which the ABI
+may pass in SSE registers) is counted here too, and has its own type
+refusal, so the class the count diagnostics name holds of every
+argument and parameter that passes the intake. -/
 def intCount (ts : List QualType) : Nat := (ts.filter (!sseTy ·)).length
 
 /-- The number of types of class SSE in `ts` (`sseTy`). -/

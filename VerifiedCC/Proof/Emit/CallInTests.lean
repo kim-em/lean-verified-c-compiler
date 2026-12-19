@@ -88,6 +88,22 @@ theorem mixed_slots :
   refine ⟨by decide, by decide, by decide, ?_⟩
   rw [inVal_stack (k := 0) (by decide) (by decide)]; exact stackIn_at_top
 
+/-- The SSE parameters' payloads come from their own registers: with
+distinct values in `%xmm0` and `%xmm7`, nonzero upper bits on `%xmm0`'s
+low eightbyte, a `float` first parameter reads `%xmm0`'s low 32 bits
+and a `double` eighth reads `%xmm7`. -/
+def xmmEntry : MachineData :=
+  { regs := { rsp := 0x1000 }, dmem := hole,
+    zmms := { zmm0 := (0xAAAAAAAA11223344 : BitVec 64).setWidth 512,
+              zmm7 := (0x0102030405060708 : BitVec 64).setWidth 512 } }
+
+def mixedPs : List (Bits × Mx.VReg) := (.b32, ⟨0⟩) :: (List.range 14).map fun i => (.b64, ⟨i + 1⟩)
+
+theorem mixed_sse_payloads :
+    (inArgs mixedPs mixedFl xmmEntry 0x100C)[0]? = some (.sse 32 0x11223344) ∧
+      (inArgs mixedPs mixedFl xmmEntry 0x100C)[7]? = some (.sse 64 0x0102030405060708) := by
+  constructor <;> decide +kernel
+
 /-! ### A nonzero payload
 
 `pay` maps the same seven bytes with the values 1 to 7, so the slot's
