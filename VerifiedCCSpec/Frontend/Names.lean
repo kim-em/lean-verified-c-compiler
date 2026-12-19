@@ -16,7 +16,8 @@ distinct:
 * **identifiers.** Every symbol the unit defines or uses (an object it
   defines, or declares and uses; a function it defines, or declares and
   uses), and every symbol an initialiser of an object it defines takes the
-  address of, is an ASCII identifier: a letter or `_`, then letters,
+  address of other than the unit's string literals' (`.str.N`, which
+  `Slice.stringsOk` checks; `isLit`), is an ASCII identifier: a letter or `_`, then letters,
   digits and `_`. A symbol is its C identifier (C17 6.4.2.1) unless an
   `__asm__` label renames it, a GNU extension outside C17. So the rule
   restricts only those labels and identifiers outside the basic character
@@ -122,8 +123,9 @@ end VerifiedCC.Frontend.Names
 namespace VerifiedCC.Frontend
 
 /-- **`Names`**, the first slice's symbol names as a source predicate:
-every symbol of the unit is an ASCII identifier that is not reserved, and
-the unit's objects and functions have distinct symbols. -/
+every symbol of the unit, but its string literals' (`Names.isLit`), is an
+ASCII identifier that is not reserved, and the unit's objects and
+functions have distinct symbols. -/
 def Names (p : LeanCFrontend.Ast.Program) : Prop := (Names.check p).isEmpty = true
 
 instance (p : LeanCFrontend.Ast.Program) : Decidable (Names p) := inferInstanceAs (Decidable (_ = true))

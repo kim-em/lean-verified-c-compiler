@@ -223,8 +223,9 @@ this implementation, not of C:
 
 * `Frontend.Names` (`VerifiedCCSpec/Frontend/Names.lean`): every symbol of
   the unit (the objects and functions it defines, or declares and uses,
-  and the symbols its initialisers take the address of) is an ASCII
-  identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
+  and the symbols its initialisers take the address of, other than the
+  unit's string literals' `.str.N`, which `Slice.stringsOk` checks) is an
+  ASCII identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
   `__vcc_`, and no two objects or functions of the unit share a symbol.
   Identifiers beginning with an underscore and an uppercase letter, or
   with two underscores, are reserved (C17 7.1.3), so a strictly

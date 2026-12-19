@@ -1103,7 +1103,11 @@ unit's literals' symbols to `Slice.stringsOk` (`Names.isLit`), and the
 compiler emits the address word as a relocation against the unit's
 internal object of the literal, `tag..str.N` (`Emit.refLabel`); the
 proof's `NamesOk'.dataNames` takes such a name as a literal's
-(`RefOk`), and `refLabel_addr` puts it at the literal's block.
+(`RefOk`), and `refLabel_addr` identifies the literal's block as the one
+the semantics resolves the name to and equates its address with the
+relocation label's (that the label has an address is the loaded image's,
+`addr_items_sym`). The pointer is to an element of the literal: one to the
+whole array (`char (*p)[2] = &"x";`) stays outside the slice's types.
 
 * The intake: for a static array's typed `StaticInit.string` see
   `Slice.checkStaticInit` and `Slice.checkGlobal`; for an automatic

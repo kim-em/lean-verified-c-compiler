@@ -1845,9 +1845,10 @@ initialiser refers to is as `NamesOk.plain` asks of the unit's own symbol
 names (`RefOk`), with the linkage emission gives it (`refInternal`). Such
 a name that is not one of the unit's symbols becomes an undefined symbol
 of the emitted program, so it must be a valid, non-local name that is not
-a section's; one that is a string literal's (`LitName`) resolves to the
-unit's internal object of the literal. `NamesOk.dataRefs` only excludes
-the reserved name. -/
+a section's; one spelt as a string literal's (`LitName`) must resolve to
+an internal symbol of the unit (for a lowered unit of the intake, its
+object of the literal: `TotalUnit.refInternal_lit`). `NamesOk.dataRefs`
+only excludes the reserved name. -/
 structure NamesOk' (o : Opts) (m : Mx.Unit) : Prop extends NamesOk o m where
   dataNames : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
     LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → RefOk ⟨s, refInternal m s⟩

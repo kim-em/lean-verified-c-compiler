@@ -545,9 +545,15 @@ expression, other operations on one in a static initialiser) and
 `unsupported.computed-goto` (a computed `goto` in a function with a
 variably modified declaration or type name) still go there too.
 
-The unblocker definitions and the classification rules stay configured.
-The page shows an unblocker's row only while a collected program has that
-blocker.
+The unblocker definitions and the classification rules stay configured
+while their construct is refused, and the page shows an unblocker's row
+only while a collected program has that blocker. An unblocker whose
+construct the intake now takes is retired: its definition, its rules and
+its demo's witness go (`strings`, once literals' addresses in static
+initialisers were admitted; `string-init` and `const` before it). A
+results file collected before such a retirement names the retired
+witness, which `generate.py` refuses: collect it again, or render it with
+its revision's table (`--unblockers`).
 
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend

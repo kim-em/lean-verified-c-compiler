@@ -1912,7 +1912,8 @@ code the checker accepts, and `NamesOk` bounds no frame and no immediate.
 
 `Main.TotalIntakeStatement` asks that every unit of the intake that is
 within the first slice's symbol names (`Frontend.Names`) and bounds
-(`Frontend.Bounds`) compiles. `Names` rejects a used symbol that is not
+(`Frontend.Bounds`) compiles. `Names` rejects a used symbol, other than
+the unit's string literals' `.str.N` (`Slice.stringsOk`), that is not
 an ASCII identifier, `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
 reserves both; an `__asm__` label is outside C17), and two entities of
 the unit with one symbol. `Bounds` rejects an object of the unit of
@@ -7500,4 +7501,4 @@ hosted runner, never on the merge path). `names1-init`'s hunk follows
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `names-lit-any` | Frontend/Names | isLit: every initialiser symbol is taken as a literal's, so none is checked | tests/lean/IntakeTests `names_init_lit` | the `#guard` on `int y __asm__(".str.0"); int *p = &y;`; not measured |
-| `names-lit-none` | Frontend/Names | names: the unit's literals' symbols in initialisers are checked, so `.str.N` is refused | tests/lean/IntakeTests `names_init_lit` | the `#guard`s on `const char *s = "hi";`, tests/intake/accept/string-static-init.c; not measured |
+| `names-lit-none` | Frontend/Names | names: the unit's literals' symbols in initialisers are checked, so `.str.N` is refused | tests/lean/IntakeTests `names_init_lit` | the `#guard`s calling `Names.check` on `const char *s = "hi";` and on a table and an offset, tests/intake/accept/string-static-init.c; not measured |

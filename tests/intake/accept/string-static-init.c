@@ -1,12 +1,15 @@
 /* In the slice since literal addresses in static initialisers (original
    work, Apache-2.0): a string literal in the initialiser of an object of
-   static storage duration is an address constant (C17 6.6p9), the
-   address of the literal's array object (6.4.5p6), which the semantics
+   static storage duration is an address constant (C17 6.6p9): the
+   literal's array object (6.4.5p6) converted to a pointer to its first
+   element (6.3.2.1p3), plus an integer constant (6.6p7, within the array
+   or one past it, 6.5.6p8). The semantics
    resolves by the literal's symbol `.str.N` (`C.Linked.resolve`,
    `Linked.strBlock`) and the compiler emits as a relocation against the
    unit's read-only object `tag..str.N` (`Emit.refLabel`): a pointer, an
-   array of pointers with a null, an offset into a literal, and a
-   structure member. */
+   array of pointers with a null, an offset into a literal, one past its
+   end, an offset scaled by a wide literal's code unit, and a structure
+   member. */
 int putchar(int c);
 
 static void print(const char *s) {
@@ -16,6 +19,8 @@ static void print(const char *s) {
 const char *s = "hi\n";
 static const char *words[] = {"one\n", "two\n", 0};
 const char *tail = "xyz\n" + 1;
+const char *past = "xy" + 3;
+const unsigned short *wide = u"AB" + 1;
 struct entry { const char *name; int n; };
 static const struct entry table[2] = {{"a\n", 1}, {"bc\n", 2}};
 
@@ -25,5 +30,6 @@ int main(void) {
   print(tail);
   for (int i = 0; i < 2; i++) print(table[i].name);
   if (s[0] != 'h' || tail[0] != 'y') return 1;
+  if (past[-2] != 'y' || wide[0] != 'B' || wide[1] != 0) return 2;
   return table[1].name[1] - 'c';
 }

@@ -617,8 +617,9 @@ literal's; by `Slice.litOk`, named `.str.N` with `N` decimal, fewer than
 `2 ^ 32` code units). `prune` still
 removes the literals no kept definition designates (the literal of
 `sizeof "abc"`, an object of the elaborated unit, `Program.strings`). A
-literal whose address a static initialiser takes is refused by
-`Names.check`: its relocation names `.str.N`, no identifier. -/
+literal whose address a static initialiser takes is in the slice too:
+its relocation names `.str.N`, which `Names.check` leaves to
+`Slice.stringsOk` (`Names.isLit`). -/
 
 theorem string_unit_checked :
     (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }),
@@ -665,6 +666,12 @@ theorem string_unit_decl :
 #guard ids? "const char *s = \"hi\";" == some []
 #guard ids? "static const char *w[] = {\"a\", \"bc\", 0}; const char *t = \"xyz\" + 1;" == some []
 #guard (elab? "const char *s = \"hi\";").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some []
+#guard (elab? "static const char *w[] = {\"a\", \"bc\", 0}; const char *t = \"xyz\" + 1;").map
+  (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some []
+-- Only the exact symbols of the unit's literals: in a unit with a
+-- literal, an object named `.str.9` is still refused, with its reference.
+#guard (elab? "int y __asm__(\".str.9\"); int *p = &y; const char *s = \"hi\";").map
+  (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some ["names.symbol", "names.symbol"]
 -- Only the unit's literals are left out: an object named `.str.0` is
 -- still refused, as a definition and as an initialiser's name.
 #guard (elab? "int y __asm__(\".str.0\"); int *p = &y;").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) ==

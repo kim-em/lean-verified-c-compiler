@@ -577,8 +577,9 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
 that passes the intake check (`Intake`: the first slice, `Typed` and
 `Scoped`) and the first slice's implementation limits, `Bounds` (at
 most six parameters per function type; objects and initialisers below
-`2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol an ASCII identifier, not
-reserved, C17 7.1.3; distinct symbols), compiles, for every unit tag
+`2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol, other than a string
+literal's `.str.N`, an ASCII identifier, not reserved, C17 7.1.3;
+distinct symbols), compiles, for every unit tag
 the asm library accepts, to the asm library's checked program; and the
 objects of such units, with distinct tags, that link as C units, link
 with any foreign components fit for them (`TotalStatement`). -/
