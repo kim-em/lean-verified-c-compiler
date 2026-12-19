@@ -321,9 +321,11 @@ theorem fnsOf_of {ms : List Mx.Unit} {u : Nat} {un : Mx.Unit} (h : ms[u]? = some
   simp [fnsOf, h]
 
 /-- The environment's share of the stack in the source semantics
-(`Mx.EnvStack`): today's, the free stack below the wait state's bound
-(`Mx.EnvStack.below`), as the open process's `Open.Scribble` below
-`Open.bound`. -/
+(`Mx.EnvStack`): today's, the free stack `[E.FL.stackLo, sp)` below the
+wait state's bound (`Mx.EnvStack.below`). The open process's
+`Open.Scribble` has `[E.I.base.stackLo, Open.bound)`; the two coincide
+when the bottoms agree (`EnvAgree.stackLo`) and so do the bounds
+(`Match`). -/
 def ECtx.O (E : ECtx) : Mx.EnvStack := .below E.FL
 
 /-- The source semantics. -/
@@ -474,9 +476,9 @@ instance {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMe
 has control with free stack `F` (whichever the caller supplies: `Match`
 the target's below `Open.bound`; `WaitAgree.congr` moves it to another
 that is the same outside `R`, such as the source's `ECtx.O.free`): on
-the free stack only the mapping (the environment may change those bytes,
-and the target's `call` has written its return address there), elsewhere
-the bytes. -/
+the free stack only the mapping (the environment may change those bytes;
+in today's `Match` at a pending call out, the target's `call` has
+written its return address there), elsewhere the bytes. -/
 structure WaitAgree (E : ECtx) (R : Nat → Bool) (F : Nat → Prop) (M : DataMem) (m : Mx.FMem) : Prop where
   agree : ∀ x, R x = false → (F x → (byte M x).isSome = (m x).isSome) ∧ (¬ F x → byte M x = m x)
   mapped : StackMapped E m
