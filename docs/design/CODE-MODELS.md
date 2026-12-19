@@ -1225,7 +1225,8 @@ names another, and that PR may refine, merge or replace them.
   only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
   geometric limit for a callback's return slot still ends at the pending call out's saved `rsp + 8`, the end of that call's return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the
-  outgoing return slot stays free stack: the host callee may pop it and
+  outgoing return slot stays in the geometric window (free stack unless
+  a live recorded allocation covers it): the host callee may pop it and
   reuse it for a callback's return address, an ordinary call and not
   the tail-jump case. The ownership check, that an announcement lies
   outside the witnessed ranges, reads the witness. The source semantics

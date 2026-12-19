@@ -1096,10 +1096,11 @@ theorems compare the traces (`Sem.RefinesBy`).
   `rsp` the call's plus 8, `rbx, rbp, r12–r15` preserved, the direction
   flag clear, every other register, every `%xmm` one included, any
   value), with the memory of `EnvMem` below up to `envBound` (the free
-  stack and the call's argument window), and the event `extRet d'
+  stack and the call's argument window, outside the live recorded
+  allocations, `FreeStack`), and the event `extRet d'
   ops`, the machine data at the return.
 - **callIn, by address.** At any address `pc` of our code: memory as
-  `EnvMem` up to `envBound ctl` (the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`)); an `rsp` of the environment's choice
+  `EnvMem` up to `envBound ctl` (the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`), outside the live recorded allocations, `FreeStack`); an `rsp` of the environment's choice
   with `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤ bound
   ctl` (the end of the pending call's return slot, or `top`: the
   callback's return slot is never in the window); the return slot holding an address `ra` **in foreign code that
@@ -1130,12 +1131,13 @@ theorems compare the traces (`Sem.RefinesBy`).
   made.
 - **exit, abort.** While it has control, the environment may end the
   process, after its operations `ops` (as `EnvMem` up to `envBound ctl`,
-  the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`): the output of flushing the streams, the reads of the
+  the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`), outside the live recorded allocations: the output of flushing the streams, the reads of the
   buffers it flushes): `wait` steps by `exit status ops` or `abort ops`
   to `halted`.
 - **envStep.** While an external call is pending, the environment may
   make operations `ops` (as `EnvMem` up to the call's `envBound`, the
-  free stack and its argument window, as for `extRet`) and keep control: the event is
+  free stack and its argument window outside the live recorded
+  allocations, as for `extRet`) and keep control: the event is
   `envStep ops`, the state stays `wait` with the same pending frame, its
   memory `EnvMem`'s final one (after the operations and the unlisted
   changes after them) (as `C.Step.envStep`: a library

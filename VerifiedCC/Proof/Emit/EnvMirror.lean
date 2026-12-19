@@ -253,8 +253,10 @@ in `[guardLo, top)`), over the source's free stack `Fm`. Outside `R`,
 environment (`hFP`). Reserved bytes in `Ft` (a pending call out's argument
 window, `Open.envBound`) the source keeps, and the relation asks nothing
 of them; the target keeps the reserved bytes outside `Ft`. A byte of
-`Fm \ Ft` outside `R` the target keeps, as it is not private (`hFP`), and
-the source may keep it too; in `envMirror_below` such a byte is one of a
+`Fm \ Ft` outside `R` the target keeps, as it is not private (`hFP`); the
+source's `Scribble` copies the target's byte there, so the source byte is
+kept when the two already agree (`WaitAgree` asks only that they agree on
+mapping there); in `envMirror_below` such a byte is one of a
 live recorded allocation in the stack, which `Open.FreeStack` leaves
 out. -/
 theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Open.Heap} {Ft Fm : Nat → Prop}

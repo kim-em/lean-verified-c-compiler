@@ -141,7 +141,7 @@ holds the return address and the second is empty.
 
 ## 3. `Open.lean` after the change
 
-**Steps** (the machine, the guard and fault rules, and `Ops`/`EnvMem`/`Scribble` stay as they are):
+**Steps** (the machine, the guard and fault rules, and `Ops`/`EnvMem`/`Scribble` stay as they were at decision 50's switch; `Scribble` has since kept the live recorded allocations, `Open.FreeStack`, #645 PR C1):
 
 - `exec`: an instruction of ours (`pc` in our `.text`, `ourText I`, from the
   link's pieces). The label is `none` if the step makes no data access, and
