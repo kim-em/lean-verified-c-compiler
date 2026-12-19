@@ -6983,6 +6983,7 @@ they follow the move and were not rerun.
 | `ix-asm-conv` | C/AddrTaken | Expr.asmAddrTaken: a register asm input's lvalue conversion hides its object | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-baselocal-stmtexpr` | C/AddrTaken | Expr.baseLocalOf: a statement expression's result designates no object | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-reglikein-align` | C/AddrTaken | regLikeIn: an object declared with an alignment is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-reglikein-notreg` | C/AddrTaken | regLikeIn: a local the frontend marks notRegisterable (an erased address use or alignment specifier) is register-like | C/SemTestsIndet `frontend_regLike_erased` | not measured |
 | `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |
 | `ix-compoundread-load` | C/Expr | Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick | C/SemTestsIndet `early_read_not_held` | not measured |
 | `ix-readschar-anybyte` | C/Expr | RedReadsChar: a redex's character read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |

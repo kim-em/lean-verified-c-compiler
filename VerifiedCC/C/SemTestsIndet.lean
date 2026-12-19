@@ -732,12 +732,15 @@ def regSrc : String :=
   "  return a + d + j + p + *q + k + l + o + t.n + (r != 0);\n" ++
   "}\n"
 
-/-- The locals of `f` by source name, with whether each is `register`-like. -/
-def regLikes : Except String (List (String × Bool)) :=
+/-- The locals of `f` by source name, with whether each is `register`-like,
+and whether it would be with the frontend's `notRegisterable` cleared (the
+body's own walk alone, `Stmt.addrTaken` and `explicitAlign`). -/
+def regLikes : Except String (List (String × Bool × Bool)) :=
   match parse regSrc with
   | .error ids => .error s!"rejected: {ids}"
   | .ok p => match p.functions.toList.find? (·.name == "f") with
-    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv))
+    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv =>
+        (lv.source, regLikeIn fb lv, regLikeIn fb { lv with notRegisterable := false }))
     | _ => .error "no function f with a body"
 
 /-- **`&b`, the decay of `c`, `&e.n`, the decay of the member `g.m` and
@@ -748,7 +751,10 @@ counted as one too (`Expr.asmBaseLocalOf`, conservatively)**, `j` is declared wi
 its member) and `r` are assigned to (6.3.2.1p2: "not declared with an
 initializer and no assignment to it has been performed"); only `a` and
 `d` are `register`-like. (A parameter is no local here: its bytes are
-written on entry.) -/
+written on entry.) Each holds of the body's own walk, with the frontend's
+`notRegisterable` cleared, as for an AST the frontend did not mark (its
+checker does not require the mark where the body takes an address), and
+with the mark as the frontend gives it. -/
 theorem frontend_regLike : True := by
   run_tac do
     match regLikes with
@@ -758,14 +764,15 @@ theorem frontend_regLike : True := by
         ("k", false), ("l", false), ("o", false), ("q", false), ("r", false), ("t", false)]
       for (n, r) in want do
         match got.find? (·.1 == n) with
-        | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"
+        | some (_, r', w) => unless r == r' && r == w do throwError m!"{n}: got {r'} ({w} without the mark), want {r}"
         | none => throwError m!"no local {n} in {got}"
   trivial
 
 def erasedSrc : String :=
   "int f(void) {\n" ++
-  "  unsigned char s, g, h, k;\n" ++
+  "  unsigned char s, g, h, k, a[1];\n" ++
   "  _Alignas(0) unsigned char z;\n" ++
+  "  (void)sizeof(a + 0);\n" ++
   "  char b[sizeof &k];\n" ++
   "  (void)sizeof &s;\n" ++
   "  (void)_Generic(0, int: 0, default: (void *)&g);\n" ++
@@ -774,35 +781,42 @@ def erasedSrc : String :=
   "  return s + g + h + k + z + b[0];\n" ++
   "}\n"
 
-/-- The locals of `erasedSrc`'s `f` by source name, with whether each is
-`register`-like. -/
-def erasedLikes : Except String (List (String × Bool)) :=
+/-- The locals of `erasedSrc`'s `f` by source name, each with, in order:
+whether it is `register`-like, whether the frontend marks it
+`notRegisterable`, and whether it would be `register`-like with the mark
+cleared (the body's walk and `explicitAlign` alone). -/
+def erasedLikes : Except String (List (String × Bool × Bool × Bool)) :=
   match parse erasedSrc with
   | .error ids => .error s!"rejected: {ids}"
   | .ok p => match p.functions.toList.find? (·.name == "f") with
-    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv))
+    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv =>
+        (lv.source, regLikeIn fb lv, lv.notRegisterable, regLikeIn fb { lv with notRegisterable := false }))
     | _ => .error "no function f with a body"
 
-/-- **Today's behaviour where the frontend erases a use** (`c17-140`,
-less defined than C17): `&s` in a `sizeof` operand, `&k` in an array
-bound's `sizeof`, `&g` in an unselected `_Generic` association, `&h` in
-a `_Generic` controlling expression, and the `_Alignas(0)` of `z` leave
-no trace in the body the frontend builds, so all five are taken as `register`-like, though none could have been
-declared `register` (6.5.3.2p1, 6.7.5p2). Pinned until the frontend
-keeps the uses. -/
+/-- **Where the frontend erases a use**: `&s` in a `sizeof` operand, `&k`
+in an array bound's `sizeof`, `&g` in an unselected `_Generic`
+association, `&h` in a `_Generic` controlling expression, the decay of
+`a` in a `sizeof` operand (6.3.2.1p3), and the `_Alignas(0)` of `z` leave
+no trace in the body the frontend builds, and none of the six could have
+been declared `register` (6.5.3.2p1, 6.7.5p2): the frontend marks each
+`notRegisterable`, and the mark alone takes it out of the case (the body's
+walk, with the mark cleared, would take it as `register`-like). `b` is
+out by the walk: its kept decay (`b[0]`, 6.3.2.1p3). -/
 theorem frontend_regLike_erased : True := by
   run_tac do
     match erasedLikes with
     | .error e => throwError m!"{e}"
     | .ok got =>
-      let want := [("s", true), ("g", true), ("h", true), ("k", true), ("z", true), ("b", false)]
-      for (n, r) in want do
+      for n in ["s", "g", "h", "k", "a", "z"] do
         match got.find? (·.1 == n) with
-        | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"
+        | some (_, r, mk, w) => unless !r && mk && w do throwError m!"{n}: register-like {r}, marked {mk}, by the walk alone {w}"
         | none => throwError m!"no local {n} in {got}"
+      match got.find? (·.1 == "b") with
+      | some (_, r, _, w) => unless !r && !w do throwError m!"b: register-like {r}, by the walk alone {w}"
+      | none => throwError m!"no local b in {got}"
   trivial
 
-/-- More uses the frontend erases (`c17-140`): type names' bounds under
+/-- More uses the frontend erases: type names' bounds under
 `_Alignof`, `_Alignas` and `__builtin_types_compatible_p`, a prototype
 parameter's bound (a block-scope declaration and a `typedef`), the
 operands of `__alignof__`, `__typeof__` and `__builtin_constant_p` (in
@@ -839,13 +853,16 @@ def erasedSrc2 : String :=
   "  return a1 + a2 + a3 + a3t + a4 + a5 + a6 + a6e + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + n + arr[0] + u.y + E;\n" ++
   "}\n"
 
-/-- The locals of `erasedSrc2`'s `f` by source name, with whether each is
-`register`-like. -/
-def erasedLikes2 : Except String (List (String × Bool)) :=
+/-- The locals of `erasedSrc2`'s `f` by source name, each with, in order:
+whether it is `register`-like, whether the frontend marks it
+`notRegisterable`, and whether it would be `register`-like with the mark
+cleared (the body's walk and `explicitAlign` alone). -/
+def erasedLikes2 : Except String (List (String × Bool × Bool × Bool)) :=
   match parse erasedSrc2 with
   | .error ids => .error s!"rejected: {ids}"
   | .ok p => match p.functions.toList.find? (·.name == "f") with
-    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv))
+    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv =>
+        (lv.source, regLikeIn fb lv, lv.notRegisterable, regLikeIn fb { lv with notRegisterable := false }))
     | _ => .error "no function f with a body"
 
 /-- `d`'s alignment, as the frontend records it for `erasedSrc2`. -/
@@ -858,29 +875,65 @@ def erasedAlignD : Except String Bool :=
       | none => .error "no local d"
     | _ => .error "no function f with a body"
 
-/-- **The further erased uses of `c17-140`** (round 4 of #532): each of
-`a1`..`a16` has its address taken where the frontend keeps no trace, so
-it is taken as `register`-like, though none could have been declared
-`register` (6.5.3.2p1). `n`, whose `&n` is kept, is not; `d`, never
-assigned, has its explicit alignment (`_Alignas` of a type name), which
-is checked directly too. Pinned until the frontend keeps the uses
-(lean-c-frontend#285, merged 92db4912; in the pin, `LocalVar.notRegisterable` not yet used). -/
+/-- **The further erased uses** (round 4 of #532): each of `a1`..`a16`
+has its address taken where the body keeps no trace, and none could have
+been declared `register` (6.5.3.2p1): the frontend marks each
+`notRegisterable`, and the mark alone takes it out of the case. `n` is out
+by the walk (its kept `&n`), and `d`, never assigned, by the
+`explicitAlign` test (`_Alignas` of a type name, which is checked
+directly too). -/
 theorem frontend_regLike_erased2 : True := by
   run_tac do
     match erasedLikes2 with
     | .error e => throwError m!"{e}"
     | .ok got =>
-      let want := [("a1", true), ("a2", true), ("a3", true), ("a3t", true), ("a4", true),
-        ("a5", true), ("a6", true), ("a6e", true), ("a7", true), ("a8", true), ("a9", true),
-        ("a10", true), ("a11", true), ("a12", true), ("a13", true), ("a14", true), ("a15", true), ("a16", true), ("n", false), ("d", false)]
-      for (n, r) in want do
+      for n in ["a1", "a2", "a3", "a3t", "a4", "a5", "a6", "a6e", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16"] do
         match got.find? (·.1 == n) with
-        | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"
+        | some (_, r, mk, w) => unless !r && mk && w do throwError m!"{n}: register-like {r}, marked {mk}, by the walk alone {w}"
+        | none => throwError m!"no local {n} in {got}"
+      for n in ["n", "d"] do
+        match got.find? (·.1 == n) with
+        | some (_, r, _, w) => unless !r && !w do throwError m!"{n}: register-like {r}, by the walk alone {w}"
         | none => throwError m!"no local {n} in {got}"
     match erasedAlignD with
     | .ok true => pure ()
     | .ok false => throwError m!"d: no explicit alignment recorded"
     | .error e => throwError m!"{e}"
+  trivial
+
+def erasedAsmSrc : String :=
+  "int f(void) {\n" ++
+  "  unsigned char c, d;\n" ++
+  "  (void)sizeof ({ __asm__ (\"\" : \"=m\" (c)); 0; });\n" ++
+  "  (void)_Generic(0, int: 0, default: ({ __asm__ (\"\" :: \"m\" (d)); 0; }));\n" ++
+  "  return c + d;\n" ++
+  "}\n"
+
+/-- The locals of `erasedAsmSrc`'s `f` by source name, with whether each
+is `register`-like and marked `notRegisterable`. -/
+def erasedAsmLikes : Except String (List (String × Bool × Bool)) :=
+  match parse erasedAsmSrc with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv, lv.notRegisterable))
+    | _ => .error "no function f with a body"
+
+/-- **Today's behaviour for an erased `asm` operand** (`c17-148`, less
+defined than GNU C): a memory operand of an `asm` in a statement
+expression that is not evaluated (`c` under `sizeof`, `d` in an
+unselected `_Generic` association) leaves no trace in the body, and the
+frontend does not mark its object, so both are taken as `register`-like,
+though GCC requires a memory operand's object to have an address.
+Pinned until the frontend marks them (lean-c-frontend#312). -/
+theorem frontend_regLike_erased_asm : True := by
+  run_tac do
+    match erasedAsmLikes with
+    | .error e => throwError m!"{e}"
+    | .ok got =>
+      for n in ["c", "d"] do
+        match got.find? (·.1 == n) with
+        | some (_, r, mk) => unless r && !mk do throwError m!"{n}: register-like {r}, marked {mk}"
+        | none => throwError m!"no local {n} in {got}"
   trivial
 
 end VerifiedCC.C.SemTestsIndet
