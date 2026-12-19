@@ -6976,10 +6976,13 @@ from its composite table, an enumerated type's from its compatible type
 the natural alignment falls back to 1 where neither gives one (an
 incomplete structure, union or GNU enumerated type, an `_Atomic` of an
 incomplete structure or union).
-`Slice.checkCompCast` refuses a conversion to a pointer to a structure or
-union, or to an array (of arrays) of them, from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) whose
-pointee type is less aligned as `Slice.srcAlign` estimates it (falling
-back to 1 where `objAlign` has no layout; PR #441).
+`Slice.checkCompCast` refused (PR #441, until #755 PR 3) a conversion to
+a pointer to a structure or union, or to an array (of arrays) of them,
+from a pointer to an object type other than (possibly qualified) `void`
+whose pointee type it estimated less aligned. #755 PR 3 removes it with
+`Slice.srcAlign`: `ca-slice-src-size`, `ca-slice-dst-size` and
+`ca-slice-compcast` are retired with it, and `ca-slice-compcast-restored`
+restores the refusal.
 
 The program parameter of `Conv`, `VolRMW` and `AtomicRMWNew` moves the
 hunk text of 28 earlier mutations (the `Conv`, `VolRMW` and atomic rules
@@ -6999,9 +7002,7 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-rowalign-enum` | C/Value | rowAlign: without the unit's enumeration table, so a misaligned char * converts to an enumerated-type pointer | C/SemTestsConvAlign `enum_conv_ub` | not measured |
 | `ca-red-conv-unit` | C/Expr | Red.conv: converts with an empty program, not the acting unit's, so a misaligned char * casts to a structure pointer | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
 | `ca-red-conv-unit0` | C/Expr | Red.conv: converts with unit 0's program, not the acting unit's | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
-| `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
+| `ca-slice-compcast-restored` | Frontend/Slice | Slice.compExpr: the composite alignment refusal (Slice.checkCompCast, before #755 PR 3) restored, so (struct s *)c for a char * c is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 
 ## The indeterminate-read fix, C1 (CHOICE-ORACLE.md section 9, #267)
 
@@ -7608,6 +7609,26 @@ hosted runner, never on the merge path). `names1-init`'s hunk follows
 |---|---|---|---|---|
 | `names-lit-any` | Frontend/Names | isLit: every initialiser symbol is taken as a literal's, so none is checked | tests/lean/IntakeTests `names_init_lit` | the `#guard` on `int y __asm__(".str.0"); int *p = &y;`; not measured |
 | `names-lit-none` | Frontend/Names | names: the unit's literals' symbols in initialisers are checked, so `.str.N` is refused | tests/lean/IntakeTests `names_init_lit` | the `#guard`s calling `Names.check` on `const char *s = "hi";` and on a table and an offset, tests/intake/accept/string-static-init.c; not measured |
+
+## The stack frontier (milestone 11, S1b2)
+
+Run once, on the PR (2026-12-19, 3/3 killed). The named tests are in
+`StackFrontierTests.lean`, which does not import `frontier_of_probed`'s
+proof, so a mutant reaches them and not a proof that no longer fits it.
+The second case's lower bound (`guardLo ≤ %rsp`) has no mutation: the
+tests' states have empty memory, and from them a step whose successor
+faults in the guard on every step leaves `%rsp` in the guard anyway (the
+probe's read starts at `%rsp`). A state with mapped bytes just below the
+guard would tell it apart (a `ret` from `guardLo - 12` popping the
+address of a `ret`, which then, from `%rsp = guardLo - 4`, below the
+guard, reads across `guardLo` and faults in it); no test builds one
+yet.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `sf-floor-guard` | Target/X64/StackFrontier | StackFrontier: a step may leave %rsp anywhere from guardLo up (its first case at guardLo, not stackLo) | Proof/Emit/StackFrontierTests `guard_then_quiet` | not measured |
+| `sf-no-fault` | Target/X64/StackFrontier | StackFrontier: a step into the guard need not be followed by the fault | Proof/Emit/StackFrontierTests `guard_then_quiet` | not measured |
+| `codeat-extent` | Target/X64/StackFrontier | CodeAt: the code must end at or below 2 ^ 12, which the test image (code from 0x1000) does not meet | Proof/Emit/StackFrontierTests `codeAt` | not measured |
 
 ## The call in's stack bottom and the heap-aware free stack (#645 PR C1)
 
