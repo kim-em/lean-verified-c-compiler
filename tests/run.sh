@@ -782,7 +782,7 @@ done
 for t in explicit:-fPIE:-pie default:: ; do
   n=${t%%:*}; r=${t#*:}; c1=${r%%:*}; c2=${r#*:}; rm -f "$shd/fa-pie" "$shd/time.jsonl"
   if fp -pie scc $c1 $c2 -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-pie" --time-report="$shd/time.jsonl" 2>"$shd/err" \
-     && LC_ALL=C readelf -h "$shd/fa-pie" 2>&1 | grep -q "Type: *DYN" \
+     && LC_ALL=C readelf -h "$shd/fa-pie" 2>&1 | has "Type: *DYN" \
      && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$shd/time.jsonl" 2>/dev/null \
      && "$shd/fa-pie"; then
     pass "shared: a $n PIE build takes the address of an external function, checked, linked and run"
@@ -822,7 +822,8 @@ for t in "data:declared foreign function putchar is not a function defined outsi
   for m in "-fPIE -pie" "-fno-pie -no-pie"; do
     rm -f "$shd/fa-dso"
     if ! scc $m "$shd/fa-dso-$n.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
-       && has -F -- "the linked image does not match the compiled program" < "$shd/err" && has -F -- "$want" < "$shd/err"; then
+       && has -F -- "the linked image does not match the compiled program" < "$shd/err" && has -F -- "$want" < "$shd/err" \
+       && { [ "$n" != data ] || has -F -- 'LinkError.undefinedRef 0 "putchar"' < "$shd/err"; }; then
       pass "shared: the check refuses a shared library's function's address in our data ($m): fa-dso-$n.c"
     else fail "shared: $m fa-dso-$n.c: $(head -3 "$shd/err")"; fi
   done

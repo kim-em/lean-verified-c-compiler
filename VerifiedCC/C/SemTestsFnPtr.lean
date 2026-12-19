@@ -7,6 +7,10 @@ import VerifiedCCSpec.C.Step
 /-!
 # Regression tests of the C semantics: calls through function pointers (fn-ptr F3a)
 
+These are tests of the individual rules (a call step, a decode, a
+reduction), each from the state the rule starts in, not runs of whole
+programs from the environment's write through the load and the call.
+
 Since fn-ptr F3a the slice has function pointers, so a pointer the
 environment supplies (stored in an object it shares with the units) to
 a function the units neither refer to nor were given can be called. It
@@ -46,6 +50,14 @@ out; the object-pointer case is TS 6010's, `Mem.Decode.ptrInts`):
 
 fn-ptr F5's exposure rule for function pointers (#754) flips
 `rebuilt_unexposed` for that witness.
+
+c17-155 (docs/C-SEMANTICS.md, #839), a function pointer holding an
+indeterminate byte:
+
+* `indet_load`: one `undef` byte and seven zeros load as `mixed`
+  (`Mem.Decode.fnIndet`);
+* `indet_eq_no_step`: `p == 0` on that value has no step. fn-ptr F5
+  flips it.
 -/
 
 namespace VerifiedCC.C.SemTestsFnPtr
@@ -252,5 +264,61 @@ theorem witness_call {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont
   · intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl <;> rfl
+
+
+/-! ### c17-155: a function pointer holding an indeterminate byte
+
+`F p = 0; unsigned char byte; __builtin_memcpy(&p, &byte, 1); return p
+== 0;`: `byte`'s address is taken, so C17 6.3.2.1p2 does not apply, and
+the copy may leave `p`'s null representation (3.19.2-3, 6.2.6.1p4-5),
+where 6.5.9p6 defines the comparison. Here `p`'s bytes, one `undef` and
+seven zeros, load as `mixed` (`Mem.Decode.fnIndet`, `indet_load`), and a
+comparison of that value has no step (`indet_eq_no_step`), so the
+evaluation goes `wrong`. A truth test and a `_Bool` conversion have no
+step either. -/
+
+/-- `p`'s bytes after the copy: the indeterminate byte, then the null
+pointer's seven zero bytes. -/
+def iBytes : List AByte := .undef :: (List.range 7).map (fun _ => (.int 0 : AByte))
+
+/-- **They load as `mixed`** (`Mem.Decode.fnIndet`): no fragments to
+reveal, and no integer for the indeterminate byte. -/
+theorem indet_load : Mem.Decode wMem .fnPtr iBytes wMem (.mixed (iBytes.map wMem.intAByte)) := by
+  refine Mem.Decode.fnIndet (by decide) ?_ (by decide)
+  simp only [iBytes, List.range, List.range.loop, List.map]
+  exact .other (by intro p i h; cases h) <| .other (by intro p i h; cases h) <|
+    .other (by intro p i h; cases h) <| .other (by intro p i h; cases h) <|
+    .other (by intro p i h; cases h) <| .other (by intro p i h; cases h) <|
+    .other (by intro p i h; cases h) <| .other (by intro p i h; cases h) .nil
+
+/-- **And `p == 0` on it has no step**, where C17 compares the null
+pointer the copy may have left. -/
+theorem indet_eq_no_step {X : Ctx} {a b : Ast.Expr} {fe : Bool} {ty : QualType} {f₁ f₂ : Footprint} {m : Mem} :
+    ¬ ∃ r m', Red X (.op (.cmp .eq .pointer a b fe) ty
+      [.val (.mixed (iBytes.map wMem.intAByte)) f₁, .val (.ptr (.addr 0)) f₂]) m r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | _ => first | contradiction | simp_all
+
+
+/-! ### More defined than C17: the decay of `*p` for a null `p`
+
+`F p = 0; F q = *p;` is admitted (`*p` is a function designator,
+`checkFnDesignator`): the dereference of the null pointer designates the
+null address (`Red.deref`), and its decay gives that pointer back
+(`Red.funDecay`), so `q` is null, where C17 makes the evaluated
+indirection undefined (6.5.3.2p4; p3's cancellation is `&*p`'s only).
+GCC folds it so; docs/C-SEMANTICS.md records it with the weak function's
+decay of `*f`. -/
+
+/-- **`*p` of the null pointer designates the null address**. -/
+theorem null_deref {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {fp : Footprint} {m : Mem} :
+    Red X (.op (.deref e sb) ty [.val (.ptr (.addr 0)) fp]) m (.loc (.addr 0) fp) m := .deref
+
+/-- **And its decay is the null pointer.** -/
+theorem null_deref_decay {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {fp : Footprint} {m : Mem} :
+    Red X (.op (.conv .functionDecay e cst fe) ty [.loc (.addr 0) fp]) m (.val (.ptr (.addr 0)) fp) m :=
+  .funDecay
 
 end VerifiedCC.C.SemTestsFnPtr

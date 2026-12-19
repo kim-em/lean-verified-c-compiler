@@ -262,7 +262,9 @@ theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
            · unfold Desig at hd; split at hd <;> simp_all
            simp only [Bool.or_eq_true] at hv
            exact hv
-         · unfold Slice.checkTy at h
+         · rw [rej_append, isEmpty_append] at h
+           replace h := h.1
+           unfold Slice.checkTy at h
            split at h
            · exfalso; simp_all
            · split at h <;> simp [reject_ne] at h)

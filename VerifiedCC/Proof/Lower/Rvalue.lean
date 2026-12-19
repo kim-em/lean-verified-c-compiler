@@ -682,8 +682,9 @@ theorem callee_inv {e : Ast.Expr} (h : Typed.callee Y e = true) :
   · exact ⟨_, _, _, _, _, _, _, _, _, rfl, h⟩
   · cases h
 
-/-- A typed expression that is a named function's decay names a
-function of the unit. -/
+/-- A typed expression that is a named function's decay names a symbol
+with a linkage in the unit (`C.declLinkage`); that its declaration is a
+function's the frontend-typed path establishes separately. -/
 theorem expr_direct_link {f t c l cf fe t' c' l'}
     (h : Typed.expr Y (.mk (.conv .functionDecay (.mk (.var (.global f)) t c l) cf fe) t' c' l') fl = true) :
     (C.declLinkage Y.P f).isSome = true := by

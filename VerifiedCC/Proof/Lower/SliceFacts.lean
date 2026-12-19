@@ -246,8 +246,8 @@ theorem lowerAt_units {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : 
   obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)
   exact ⟨(lowerAt_ok hU).2.1, lowerAt_scoped hU⟩
 
-/-- A type of the slice, or a floating type, is no pointer to a
-function. -/
+/-- A signature type of the slice (`Typed.sigTyOk`), or a floating type,
+is no pointer to a function. -/
 theorem isFnPtr_sliceFlt {q : QualType} (h : Typed.sigTyOk q = true ∨ (Slice.QualType.flt? q).isSome = true) :
     isFnPtr q.ty = false := by
   rcases h with h | h

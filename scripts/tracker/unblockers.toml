@@ -437,7 +437,6 @@ also = true
 code = "slice.type"
 match = "points to a function type without a prototype"
 unblocker = "functions"
-alone = true
 
 [[rule]]
 code = "slice.type"
@@ -532,11 +531,13 @@ also = true
 
 # Not where the function type is the slice's and something else about
 # the pointer (a qualifier, an alignment, an array of arrays) is refused
-# (Slice.fnPtrTyMsg): that has its own unblocker.
+# (Slice.fnPtrTyMsg), which has its own unblocker; nor where it is
+# unprototyped, the functions entry's (the other `also` rules still
+# add their unblockers beside it).
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
-match = "^(?!.*though its function type is the slice's)"
+match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype))"
 unblocker = "fn-ptr"
 also = true
 
@@ -597,9 +598,12 @@ code = "slice.type"
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
+# Not where the function type is the slice's (Slice.fnPtrTyMsg): the
+# rules below find what else is refused (an array of arrays, say).
 [[rule]]
 code = "slice.type"
 type = "function type"
+match = "^(?!.*though its function type is the slice's)"
 unblocker = "fn-ptr"
 
 # long double (PLAN.md, Language scope: not supported) and __int128 (the
