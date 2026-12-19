@@ -373,8 +373,12 @@ construct must be refused on AArch64:
   conversion of an operand with extra range and precision), with a bit-identity control.
 - **The linker-script rules** (`C/LinkAttrs.lean`: `ldAssigned`,
   `ldProvided`, `sectionOK`) encode the x86-64 GNU linker's default
-  script. The pinned AArch64 default script also assigns `__bss_end__`
-  unconditionally, so a unit naming it through a GNU asm label would
+  script. The pinned AArch64 default script also assigns
+  `__bss_start__`, `__bss_end__`, `_bss_end__` and `__end__`
+  unconditionally, none of them in the x86-64 `ldAssigned` list (S4
+  checks the names against each admitted default script, with a
+  `PROVIDE`d name such as `end` as the control for the
+  assigned-versus-provided distinction); taking `__bss_end__`, so a unit naming it through a GNU asm label would
   collide unseen under the x86-64 list. That is inside phase B's
   domain: `int g __asm__("__bss_end__") = 7;` needs no attribute, and
   `Slice.checkAttrs` and `Names.nameOk` accept it. So S4 gives phase B
@@ -584,7 +588,10 @@ gets it wrong, not because the plan prescribes an answer.
     segment's permissions, for each admitted page size;
   - the existing trailing-partial-page RELRO control
     (`Target/ElfTests.lean`), ported to each admitted page size, with
-    the trailing page's permissions asserted;
+    the trailing page's permissions asserted, and a RELRO interval
+    whose start is not page-aligned, `[base + 8, base + P + 8)` for
+    each admitted `P`, with the first page read-only and the trailing
+    page writable, so a checker that rounds the start up is caught;
   - two load segments that are each congruent modulo 64 KiB but share
     one 64 KiB page with different permissions; if S3 admits several
     page sizes, the same image at each: two short segments starting
@@ -928,16 +935,24 @@ defining a local one. Its cases:
   - call in: a compiled definition may take up to 22 fixed parameters,
     the ninth and later from the entry `sp`; a model-level fixture
     decodes one slot ending at the bound (readable) and one extending
-    past it (refused), and the compiled call-in is ported from x86-64's
+    past it (refused), where S5b states which bytes it checks (x86-64's
+    `unread` checks the value bytes): if the geometry admits it, a
+    narrow argument whose payload bytes are readable and whose padding
+    is not tells that rule from an eight-byte read, and the compiled call-in is ported from x86-64's
     (`tests/intake/accept-env/stack-params.c`): GCC calls compiled
     definitions with nine and with 22 parameters, the ninth and the
     twenty-second values each independently observable in the result,
     and a 23-parameter source is refused;
   - malformed incoming arguments, which keep x86-64's `unread`/`envBad`
-    path, with a pair of fixtures: an environment response with an
-    unreadable argument (`envBad`) and one with a read that disagrees
-    with memory, which the relation excludes before it can become
-    `envBad` (ABI-MATCH.md).
+    path: an environment response with an unreadable argument
+    (`envBad`); and a read that reports the wrong value of a live
+    shared byte, whose verdict is the C step's, not the relation's
+    (`AbiMatch` compares the operation lists and the arguments, so both
+    event lists can report the same wrong value and match;
+    `C.EnvViolation` checks the operations in order, ABI-MATCH.md), in
+    both orders: the wrong read before any violating operation makes
+    the response impossible, and an operation that is the violation
+    (`EnvBadOps`) before the same read takes `envBad`.
 
 **F1: scalar FP.** Floating arguments in `v0`–`v7` (then on the
 stack: a classifier fixture checks eight FP registers, then the first
@@ -957,7 +972,7 @@ integer function.
 **F2: aggregates, HFAs, indirect results and complex values.** Cases:
 - **A storage-only `long double` member at the boundary.** `struct S {
   long double x; }` can be passed or returned without evaluating `x`
-  (C17 6.5.2.2p4). AAPCS64 classifies it as an HFA of one binary128
+  (C17 6.5.2.2p4 for the argument, 6.8.6.4p3 for the return). AAPCS64 classifies it as an HFA of one binary128
   member, so a generic 16-byte composite path through `x0`/`x1` is
   wrong. Section 2.4's storage and layout control stays, and a
   separate F2 fixture asserts the HFA passing or, under Q5(a), a named
@@ -1022,7 +1037,12 @@ integer function.
   - `s = foreign(&s)` for a large structure: using `&s` as the buffer
     exposes a partial result to `foreign`'s reads and to callbacks (C17
     6.5.16p3), so the caller uses a temporary unless a proof justifies
-    reuse;
+    reuse. The execution fixture observes it: a foreign assembly
+    callee writes a result member through `x8`, then reads that member
+    through its ordinary `&s` argument (or a callback does), asserting
+    the old value during the call and the new value after the
+    assignment (AAPCS64, *Result return*, lets the callee write the
+    buffer during the call);
   - a foreign caller's buffer, checked for extent, alignment and
     writability.
 - **Composite values in events.** `AbiVal.agg` carries only bytes, and
@@ -1155,7 +1175,12 @@ integer function.
   checking its value and type (C17 7.16p3, 7.16.1.1p2). Cases: a `va_arg` past the last
   unnamed argument while the cursor's bytes are still readable, and one
   after `va_end`, both undefined (7.16.1.1p2), against a control that
-  reads the last valid argument. The ended list object's
+  reads the last valid argument. The past-the-last negative uses a list
+  with known argument metadata: if F3 keeps a foreign-area rule like
+  x86-64's `VaEnvArea`, which can read a foreign slot without order or
+  type metadata, an exhausted GCC-created list with a readable next
+  slot is not a rejection fixture, and that rule's behaviour is
+  asserted separately. The ended list object's
   representation has two separate boundaries (C17 7.16.1.3p2,
   6.2.6.1p4–5): a character read of its bytes, which the C model
   permits, and the case the intake refuses today (decision 72;
@@ -1167,7 +1192,12 @@ integer function.
   with the destination bytes compared against the source's bytes from
   the same execution (or the transfer asserted in a semantic trace),
   since C17 leaves the representation to the implementation, after
-  which the original is consumed and ended normally
+  which the original is consumed and ended normally. x86-64 also
+  restores such a byte copy into another `va_list` (an extension under
+  C17 7.16.1.1p2, docs/C-SEMANTICS.md); F3 records its AArch64 policy,
+  and if it carries the extension over, the bytes are restored into a
+  second record and the two advance independently while their save
+  areas are live
   (ABI-MATCH.md records this as a decision-72 case).
 
 ## 5. Emission and linking
@@ -1268,13 +1298,15 @@ integer function.
     `T.limit ≤ T.SP ≤ T.base`, so a body that raises `sp` above
     `T.base` with no memory access and restores it before the next
     public call takes the violation path. The exhaustion witness is
-    not intercepted by it: entering with `sp = T.limit` and a nonempty
-    frame, a design that decrements first takes `sp` below `T.limit`
-    and the next instruction's probe faults on the guard, while one
-    that probes the prospective address first faults with `sp` still
-    in bounds; the fixture asserts the trace and the fault address for
-    both, and the `sp` transition of the selected design, and the
-    extent rule states the decrement-first design's terminal probe
+    not intercepted by it. The frame rule below decrements and then
+    probes at the new `sp` (a probe of the prospective address before
+    the decrement would touch the mapped inactive stack on a
+    successful allocation, which the next item forbids). Entering
+    with `sp = T.limit` and a nonempty frame, the decrement takes `sp`
+    below `T.limit` and the next instruction's probe faults on the
+    guard; the fixture asserts the trace, the fault address and the
+    `sp` transition, with an in-bounds step as the successful
+    neighbour, and the extent rule states this terminal probe
     transition and its precedence (the
     guard fault after the call-in event is the positive case, and an
     unrelated out-of-extent adjustment the violation). AAPCS64's
@@ -1351,7 +1383,12 @@ integer function.
     four saved registers and `e` of callee space); B4 states its own for
     the actual layout, tested on the arithmetic or a bounded prefix. The policy is chosen before
     S2 lands, so that any cap is an S2 intake rule with a row in
-    section 2.4's matrix, a boundary fixture and a totality premise. B5a owes the
+    section 2.4's matrix, a boundary fixture and a totality premise.
+    The boundary is exercised after layout: a `.text` whose unrelaxed
+    instructions total exactly 127 MiB can grow when a conditional
+    branch expands, so both sides of the cap are tested after
+    relaxation and alignment through `AArch64Asm.check`, with a
+    size-model fixture rather than a large build. B5a owes the
     soundness of an accepted ELF verdict against the trusted link model,
     and the acceptance of the eligible, correctly produced images; an
     accepted assembler program says nothing about a wrong PLT slot, bad
@@ -1513,7 +1550,11 @@ integer function.
     give every pair stack arguments (at most 14 fixed parameters),
     which the slice passes since #776 (`Bounds.maxParams = 22`), and a
     compiler that refuses a pair fails the harness (the
-    `bounds.params` exemption is gone; docs/TESTING.md). The port keeps
+    `bounds.params` exemption is gone; docs/TESTING.md). The four interop pairings keep the harness's external GCC links
+    (a compiled caller of a GCC-defined nine-parameter function would
+    hit the checked link's arity gate), and a further checked-delivery
+    case has both units compiled by `lean-cc`, with the arity
+    diagnostic asserted separately. The port keeps
     that fail-on-refusal behaviour and the stack-argument coverage: on
     AArch64 the designated stack cases have at least nine arguments,
     since eight integer arguments fit in registers (the forced ranges
@@ -1585,7 +1626,12 @@ integer function.
     direction, including the bits of a narrow argument or result above
     its width, which AAPCS64 leaves unspecified (the supplying side
     poisons them and the receiving side must ignore them: the caller
-    for an argument, the callee for a result), with signatures the intake of the phase admits:
+    for an argument, the callee for a result; since ordinary C on both
+    sides can extend its values consistently, the poison is injected
+    in assembly, as the asm pin does (`docs/CALLS.md`), for register
+    arguments, stack arguments and return registers, with two fills
+    of identical payload bytes whose difference the receiver must
+    ignore), with signatures the intake of the phase admits:
     - in phase B, functions of integer and pointer parameters with
       mixed widths and signedness, up to the intake's `Bounds.maxParams`
       (22); outgoing calls to foreign variadic functions with 8 and 9
@@ -1811,7 +1857,11 @@ goldens stay unchanged, apart from moved modules.
   `Cfg.EnvSP`'s `stackLo + 8`, and the ownership of the 16 bytes below
   `stackLo`) becomes a field of a flat-layout profile, with x86-64's
   values. The bridge's proofs are restated over the profile, and the
-  callback-at-`stackLo` test of section 2.2 is added. Untrusted.
+  callback-at-`stackLo` test of section 2.2 is added. The exclusion
+  below `stackLo` gets its own fixture: a profile with a different
+  exclusion, and addresses whose verdict changes with it, at the
+  boundary on each side, so a residual literal `16` in `Owned`,
+  `Private`, `OutStack` or the well-formedness checks is caught. Untrusted.
 
 **Phase S: the AArch64 trusted instance.** All TRUSTED. The coordinator
 reviews it, and each new TRUST premise goes to Kim's ledger.
@@ -1954,7 +2004,12 @@ larger domain.
   reference and the sanitizer output comparisons, keeping the
   sanitizer diagnostics and abnormal-exit checks, tested with
   sanitizers enabled, with a permitted compiler result and an
-  incorrect one. The driver defines `__STDC_NO_COMPLEX__` independently
+  incorrect one. `classify` also compares GCC's output with a suite's
+  `.expected` file before it invokes the interpreter (and sanitizer
+  runs have their own `oracle_ok`), so a case with `.expected` is
+  exercised too, with the selected numerical oracle applied
+  consistently while the suite checks for the compiled paths and the
+  crash and sanitizer checks stay. The driver defines `__STDC_NO_COMPLEX__` independently
   of the frontend's profile (`Driver/Frontend.lean`), so F2 records its
   C17 6.10.8.3 policy, and a source fixture shows the complex path
   executes, not an integer fallback under the macro, both in a normal
