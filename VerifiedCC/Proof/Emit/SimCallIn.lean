@@ -506,26 +506,26 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   cases hfind : Mx.findByAddr E.P E.FL pc.toBitVec.toNat with
   | none =>
     have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
-        [.callIn pc.toBitVec.toNat [] ops] :=
-      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp)⟩
+        [.callIn pc.toBitVec.toNat [] ops (Abi.inWitness d')] :=
+      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp), rfl⟩
     obtain ⟨-, hgood | hbad⟩ := hmir
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-        (Mx.Step.envBad (ev := .callIn _ [] ops) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
+        (Mx.Step.envBad (ev := .callIn _ [] ops _) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-        (Mx.Step.envBad (ev := .callIn _ [] ops) ⟨.inl hfind, .inl hbad⟩), trivial⟩
+        (Mx.Step.envBad (ev := .callIn _ [] ops _) ⟨.inl hfind, .inl hbad⟩), trivial⟩
   | some p =>
   obtain ⟨u, fn⟩ := p
   obtain ⟨un, hu, hfm, hpcE⟩ := hEI.entry pc u fn hfind
   have hlen' : fn.params.length ≤ (X64.argRegs d'.regs).length := hEI.params6 u un fn hu hfm
   have hfit := argsFit_entry fn.params fn.pflt _ (hP.intSig u un fn hu hfm).1 (hEI.pfltLen u un fn hu hfm) hlen'
   have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
-      [.callIn pc.toBitVec.toNat (entryArgs fn.params (X64.argRegs d'.regs)) ops] :=
-    Abi.EvMatch.one ⟨rfl, rfl, argsInAt_entry fn.params d' _⟩
+      [.callIn pc.toBitVec.toNat (entryArgs fn.params (X64.argRegs d'.regs)) ops (Abi.inWitness d')] :=
+    Abi.EvMatch.one ⟨rfl, rfl, argsInAt_entry fn.params d' _, rfl⟩
   obtain ⟨hheap, hgood | hbad⟩ := hmir
   case inr =>
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops) ⟨.inr ⟨u, fn, hfind, Mx.argsShape_of_argsFit hfit⟩, .inl hbad⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _) ⟨.inr ⟨u, fn, hfind, Mx.argsShape_of_argsFit hfit⟩, .inl hbad⟩),
       trivial⟩
   have hfrm := hEI.frame u un fn hu hfm
   have hsh' : MemShape E.I M' := by rw [← hdm]; exact hi'.1

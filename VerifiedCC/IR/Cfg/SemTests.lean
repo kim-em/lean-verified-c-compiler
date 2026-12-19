@@ -263,7 +263,7 @@ theorem call_internal_silent (E : EnvSpec) :
 /-- A call to a function of the environment is an `extCall` event. -/
 theorem call_external_event :
     Step R [unitG] EnvSpec.any [] (.run [.op (.call none (.direct ⟨"h", false⟩) voidSig [])] (.ret none) callerG [] memGH)
-      (some (.extCall "h" [])) (.wait [.pending "h" [] [] none none [] (.ret none) callerG] memGH) := by
+      (some (.extCall "h" [] 0)) (.wait [.pending "h" [] [] none none [] (.ret none) callerG] memGH) := by
   refine .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl (by intro ds hds d hd; simp [unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl memGH_closed)
   decide
 
@@ -278,7 +278,7 @@ mark. -/
 theorem ext_sig_mismatch (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (sig : Sig)
     (args : List AExpr) (body : List Inst) (term : Term) (stk : List Frame) (m : Mem)
     (abis : List VerifiedCC.C.AbiVal) (s' : State) (hs : sig ≠ voidSig) :
-    ¬ CallStep R [unitG] log a dst f sig args body term stk m (some (.extCall "h" abis)) s' := by
+    ¬ CallStep R [unitG] log a dst f sig args body term stk m (some (.extCall "h" abis 0)) s' := by
   intro h
   cases h with
   | external _ _ _ _ _ _ hx => exact hs (hx _ (List.mem_map_of_mem (List.mem_singleton_self unitG)) _ (List.mem_singleton_self _) rfl).symm

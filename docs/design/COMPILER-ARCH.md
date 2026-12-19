@@ -42,7 +42,7 @@ left so marked.
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)
    ▼
- Cfg.Unit  (flat memory, layout FL)   ── target-neutral above this line ──
+ Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8) ──
    │  B.select   (B = x64)  ────────  Backend/X64/Select.lean     (lane D)
    ▼
  Mx.Unit                              x86-64 operations over virtual registers, flags fused
@@ -134,9 +134,23 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   its selection takes of the middle end's output (`ready`, decided;
   x86-64's is `ShapeExtra.check`, and the pipeline's
   `Compile.checkLinearised B` checks it), a total selection, an
-  emission, an artifact. Above `Cfg` the target enters only
-  through the frontend's data layout (`LeanCFrontend.Target`) and the
-  flat layout's stack convention.
+  emission, an artifact. Above `Cfg` the passes are not
+  parameterised by the target, but they are not target-independent
+  either: the intake checks the unit's target name (`Slice.targetName`,
+  `x86_64-linux`), the slice hard-codes x86-64 Linux for its
+  target-dependent calculations and takes the layouts recorded in the
+  AST as they are (docs/TRUST.md: a unit's recorded `sizeof` and layouts are not checked against the profile), `lower`
+  lowers at `Target.x86_64_linux` (`Lower.unit Target.x86_64_linux`), and
+  the target enters through the frontend's data layout
+  (`LeanCFrontend.Target`) and the flat layout's stack convention. The
+  checks between the passes are fixed too: `progExtra`'s slot alignment
+  (positive and dividing 16) is x86-64's frame's, and `compileWith B`
+  checks it before `B.select`, whatever `B` is (`Compile/Pipeline.lean`),
+  so a backend could not receive a unit it refuses. What `Backend`
+  supplies today is its selection premise, the selection, the emission
+  and the artifact below `Cfg`; a second target needs the intake's
+  target check, the lowering's target and that check made parameters
+  too.
 
 ## 2. Intermediate languages (skeleton in this commit)
 
