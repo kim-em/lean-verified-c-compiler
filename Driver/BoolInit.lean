@@ -970,15 +970,19 @@ that fails its check, the earliest in source order of:
   the typed initialiser `si` places in it (`scalars`, by the position
   the frontend gives it, `idx`) is not of an integer type: a pointer
   member is not scanned, as a pointer object's initialiser is not
-  (issue #807). An element no scalar is placed in, one a later
-  designator overrode (C17 6.7.9p19) or a string initialising a
-  character array, is scanned as an integer's when the object's type
-  holds only integers (`ni` false), and not scanned otherwise: its
-  member is not known, and may be a pointer (`.buf = buf0, .buf =
-  buf1`, Claude stand-in for Codex round 2 on PR #848), so an overridden
-  integer member of such an object goes unscanned (docs/C-SEMANTICS.md,
-  c17-156);
-* the expression inside each array designator's brackets;
+  (issue #807). An element that is a string literal, parenthesised or
+  not (`strElem`: it initialises a character array, C17 6.7.9p14), is
+  not scanned. Any other element no scalar is placed in, one a later
+  designator overrode (C17 6.7.9p19), is scanned as an integer's when
+  the object's type holds only integers (`ni` false), and not scanned
+  otherwise: its member is not known, and may be a pointer (`.buf =
+  buf0, .buf = buf1`, Claude stand-in for Codex round 2 on PR #848), so
+  an overridden integer member of such an object goes unscanned
+  (docs/C-SEMANTICS.md, c17-156);
+* each element that is a GNU compound literal: its `(` (`compLitPos`,
+  Codex round 3 on PR #848), whatever its members;
+* the expression inside each array designator's brackets (both ends of
+  a GNU range), with the integer scan whatever the member's type;
 * an integer scalar whose position falls in no element: its own (a
   guard: every scalar the source wrote is an element's). -/
 def compInitBad (bt : Std.HashSet String) (c : IntNames)
