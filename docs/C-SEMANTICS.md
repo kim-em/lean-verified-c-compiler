@@ -1142,6 +1142,23 @@ can a pointer comparison, which records the equality it observed,
 misaligned in every placement is undefined, as in C17. The class was
 already admitted through a checked conversion from a source of equal
 alignment (`int *p = v; (unsigned *)p`, `v` the buffer's `void *`).
+Since #755 PR 3 the intake also admits a conversion to a pointer to a
+structure or union from a pointer to a less aligned object type, which
+`Slice.checkCompCast` refused whatever the value by comparing the
+pointee types' alignments (`unsigned char buf[8]; unsigned char *b =
+buf; (struct S *)b` for `struct S { int x; }`; `(struct S *)(char *)sp`,
+defined in C17 for a suitably aligned `sp`, issue #361), the other
+intake checks still applying: `checkBackCast`'s recognised forms (the
+bare decay `(struct S *)buf` stays `slice.conv` there), the type checks
+(a pointer to an array of structures stays `slice.type`), `slice.pun`
+and `slice.union-addr`; under the same ruling (ledger 159 A:a). It
+loses this entry's case and no other: a value some permitted placement
+misaligns has no step at the conversion (SemTestsR1
+`direct_struct_unrevealed_ub`), a class already present through a
+checked conversion from a source of equal alignment (`int *p = v;
+(struct S *)p`). Through `void *` (`(struct S *)(void *)b`, unchecked,
+`c17-4`) a member access checks only the member's alignment, so that
+spelling is more defined, as for the scalar case below.
 Through `void *` alone (`(int *)(void *)buf`, unchecked, `c17-4`) the
 model is more defined: there the loss comes only at a later operation
 that needs the destination's alignment, an `int` load, say, and not at
@@ -2251,8 +2268,8 @@ judges the conversion by the referenced type's alignment, which the
 type's completion in another unit (compatible by 6.2.7p1) may make
 stricter; the semantics judges the unit as it sees the type. The intake
 admits such conversions from a pointer read from an object (`char *p =
-(char *)&x + 1; return (struct opaque *)p;`: `Slice.checkCompCast`
-counts an incomplete destination as alignment 1, and `checkBackCast`
+(char *)&x + 1; return (struct opaque *)p;`: no intake check compares
+alignments since #755 PR 3, and `checkBackCast`
 admits a pointer read from an object; tests/intake/accept/struct-base-cast.c;
 the direct spelling above is refused by `checkBackCast`), and the
 compiled code keeps the pointer unchanged, as `Conv.ptrToPtr` does
@@ -12322,7 +12339,8 @@ kept out of the compiler's domain by an intake refusal, blocked on a
 named refusal PR or semantic fix (`c17-129`, `c17-143`, `c17-144`, for example: the spellings
 the intake admits stay admitted until it lands, and a new spelling of
 one is admitted only by a ruling, as #755 PR 2's direct narrowing
-conversion `(T *)q` for `c17-129`, ledger 159 A:a), or, in the *Not yet kept out* row, open and waiting
+conversion `(T *)q` and #755 PR 3's conversion to a structure or union
+pointer for `c17-129`, ledger 159 A:a), or, in the *Not yet kept out* row, open and waiting
 for a ruling or for an agreed fix (decision 72; *Conventions*), for the
 source path: a frozen AST meets only each row's AST-level guard, where
 the row names one. The
@@ -12366,7 +12384,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Bytes and the uninitialised-read rule](#c17-148) (GNU C: a local whose only address use is a memory `asm` operand the frontend erases, in a statement expression that is not evaluated) | J.5.10 (GCC's memory operands), 6.3.2.1p2 | blocking: lean-c-frontend#312, a frontend change that marks the object of an erased `asm` operand whose constraint needs memory (`SemTestsIndet.frontend_regLike_erased_asm` pins today's behaviour) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`, for a `register`-like object; tests/intake/reject/struct-uninit-reglike.c, `comp_init`'s `sRegLv` conjunct); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
-| [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
+| [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, and since #755 PR 3 the direct conversion to a structure or union pointer from a less aligned pointee, which `Slice.checkCompCast` refused, each with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`), or into a pointer object or subobject (for the reads that should see the copied byte, for example a character or boundary read, and the pointer load of a destination that stays a determinate pointer in C17, which gives `mixed`, `Mem.Decode.ptrIndet` or `Mem.Decode.fnIndet`; where C17 makes the destination indeterminate, 6.2.4p2, the case is `c17-144`'s): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, and the shared view masks it (`SharedView.byte`, which an external precondition reads), for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9) for the byte values, whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the byte obligation in section 9, *Deferred to PR 4*), and the further obligations recorded on #514, which those sections do not state: the shared view's projection of the copied byte, and, for the pointer load of a determinate pointer destination, the destination's pointer value with its provenance (*Subtraction in the intake*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
 | [Pointers through bytes](#c17-144) (a read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends (including a byte copied into it while the pointee lived, where its bytes then represent a pointer to or just past the pointee), or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: a non-volatile character read gives `undef` here (`Mem.Load`), where C17 gives an unspecified byte; a wider scalar read of such a copy that decodes through `Decode.indet`, such as an `unsigned`, gives `mixed` here, where C17 gives an unspecified value; a use that needs either is undefined here; a volatile read, a plain lvalue conversion, goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)` |
 | [Foreign startup pointers](#c17-154) (a use that needs a live pointer, such as an equality comparison, a test against null or for truth, a conversion to an integer or passing or returning it, or a read of a copied byte that still holds a fragment of it, of a foreign startup pointer to or just past a foreign private object, once the block that a unit's load rebuilt it into, as normalised at the use, has died) | 6.2.4p2, 6.5.9p6, 6.2.6.1p4 | blocking: [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818) (`SemTestsRebuiltNull.rebuilt_null_after_death_stuck`); intake cannot see it (the pointer is in foreign bytes); outside the theorems by TRUST's premises for foreign startup pointers |
@@ -14450,14 +14468,15 @@ refusal.
   own `Quals.align` (issue #418; SemTestsConvAlign); the natural
   alignment falls back to 1 where neither gives one (an incomplete
   structure or union, an `_Atomic` of one, a GNU incomplete `enum E;`:
-  *Alignment*). <a id="c17-106"></a>*No longer more defined than C17 (6.3.2.3p7):* `(struct S *)((char *)&s + 1)` and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` of four-byte alignment, and `(enum E *)(raw + 1)` for an `_Alignas(4) unsigned char raw[8]` and an `E` of four-byte alignment, are undefined at the conversion, as in C17; for the GNU `aligned(16)` typedef of `int` (a GNU extension: C17 6.7.5 has no alignment specifier in a typedef), the model applies 6.3.2.3p7 to the alignment the frontend records, so a conversion at an address that is a multiple of 4 only is undefined; a pointer to an incomplete structure or union asks only its kept `Quals.align`, its natural alignment being 1 (*Structures and unions*, *Incomplete pointees*). The
-  intake refuses a conversion to a structure or union pointer (or to an
-  array of them) from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) whose pointee type is less aligned
-  (`Slice.checkCompCast` compares the destination's `compAlign`, from the
-  table, with the source's `srcAlign`, an estimate: the larger of its kept `Quals.align` and its `objAlign`, which falls back to 1 where it has no layout; `checkBackCast`
-  applies independently; `(struct S *)(char *)sp`,
-  defined in C17 for a suitably aligned `sp`, is refused: issue #361),
-  as it cannot show such a pointer aligned; the enumerated, atomic,
+  *Alignment*). <a id="c17-106"></a>*No longer more defined than C17 (6.3.2.3p7):* `(struct S *)((char *)&s + 1)` and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` of four-byte alignment, and `(enum E *)(raw + 1)` for an `_Alignas(4) unsigned char raw[8]` and an `E` of four-byte alignment, are undefined at the conversion, as in C17; for the GNU `aligned(16)` typedef of `int` (a GNU extension: C17 6.7.5 has no alignment specifier in a typedef), the model applies 6.3.2.3p7 to the alignment the frontend records, so a conversion at an address that is a multiple of 4 only is undefined; a pointer to an incomplete structure or union asks only its kept `Quals.align`, its natural alignment being 1 (*Structures and unions*, *Incomplete pointees*). Until
+  #755 PR 3 the intake refused a conversion to a structure or union pointer (or to an
+  array of them) from a pointer to an object type other than (possibly qualified) `void` whose pointee type it estimated less aligned
+  (`Slice.checkCompCast`; `(struct S *)(char *)sp`,
+  defined in C17 for a suitably aligned `sp`, was refused: issue #361);
+  a conversion to a structure or union pointer is admitted now,
+  `checkBackCast` applying independently, and judged by the semantics
+  at the value (`c17-129`), while a pointer to an array of them stays
+  `slice.type`, having lost only that extra diagnostic; the enumerated, atomic,
   complex and x87 pointees, and pointers to arrays of structures, stay
   outside the slice. The other exemption stays a model choice: a
   conversion **from** `void *` (`struct S *s = v`, `int *p = v`) checks
@@ -14842,18 +14861,18 @@ refusal.
   defined; the memory's layout can fix the alignment without revealing
   the address, `SemTestsPlacement.forced_aligned`; SemTestsR1
   `direct_narrow_unrevealed_ub`; the accepted forms are
-  tests/lean/VoidPtrTests `voidptr_outside`'s). A structure or union
-  destination is judged by `Slice.checkCompCast`, which compares only the pointee types'
-  alignments (the destination's `compAlign` from the unit's composite
-  table, the source's `srcAlign`, an estimate falling back to 1 where
-  `objAlign` has no layout), with `checkBackCast` applying
-  independently: for a `struct S` of alignment above 1 (`struct S { int
-  x; }`), `checkCompCast` refuses `(struct S *)(char *)sp` (which
-  `checkBackCast` admits) also for a suitably aligned `sp`, whose round
-  trip C17 6.3.2.3p7 defines (with `struct S { char x; }` both admit it), a conservative refusal of the intake (issue #361),
-  apart from what the semantics does at a known address; for a
+  tests/lean/VoidPtrTests `voidptr_outside`'s). Since #755 PR 3 a
+  structure or union destination meets no alignment check of the intake
+  (`Slice.checkCompCast`, which compared the pointee types' alignments,
+  refused `(struct S *)(char *)sp` for a `struct S { int x; }` also for
+  a suitably aligned `sp`, issue #361); `checkBackCast`'s recognised
+  forms, the type checks and the access checks still apply (an inline
+  access `((struct S *)p)->x` of a `char *p` stays `slice.pun`). The
+  semantics judges the value as for a scalar destination (`c17-129`;
+  SemTestsR1 `direct_struct_unrevealed_ub`): an aligned round trip
+  converts back (tests/intake/accept/struct-from-bytes.c), and for a
   misaligned `sp` the conversion back is undefined in C17 by 6.3.2.3p7,
-  as in the model.
+  as in the model (SemTestsConvAlign `blk_struct_conv_ub`).
 * The target lifting (`Target/X64/Open.lean`, docs/TARGET-SEMANTICS.md)
   carries these events (lanes G2 and G3): the `EnvOp.alloc`/`EnvOp.free`
   annotations and the silent environment step, the callee address of
