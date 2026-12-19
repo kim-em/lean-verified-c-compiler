@@ -441,13 +441,15 @@ number of runs given by the samples, and any disagreement with, or
 absence of, its recorded `reps`; a
 missing or negative `warmup` is said to be so); for a workload whose
 expected value it recorded (`check: recorded`), that the value was taken
-from its first successful run, which passed the other output checks, and
+from the first run of the measured recipe, which passed the other output checks, and
 the later runs had to match it; for the Lua workloads, that startup code
 named by `LUA_INIT_5_4` or `LUA_INIT` would run in each timed process and
 is not checked; a fingerprint
 that is not a SHA-256 counts as missing; and include directories or headers its
 CFLAGS add are named, as the fingerprints do not cover them. `bench/expected.tsv`, which the runs' outputs are checked
-against (all but a first run that supplied a missing value), is not fingerprinted, so the page links the collection
+against for the warm-up and timed runs (all but a first run of the
+measured recipe that supplied a missing value; an untimed reference or
+validation run is checked as its page says), is not fingerprinted, so the page links the collection
 revision's and says so. The third-party files are pinned by
 `tests/MANIFEST`, which the results files fingerprint whole: the page
 says they are the ones measured only when every file's manifest

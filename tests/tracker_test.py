@@ -2780,9 +2780,10 @@ try:
           and "warm-up count not recorded" in rt_edit_fib_(lambda d_: d_["protocol"].pop("warmup"))
           and "an invalid warm-up count (-1)" in rt_edit_fib_(lambda d_: d_["protocol"].update(warmup=-1))
           and "supplied it (bench/run.py --update-expected)" in rt_samp_ and "every later run had to match it" in rt_samp_
+          and "the first run of the measured recipe (the first warm-up, or the first timed run without one)" in rt_samp_
           # The section's introduction and the index say so too.
-          and "except where a results file below says its first run supplied that value" in rt_samp_
-          and "(but the first, where a results file says that run supplied the value)" in rt_idx_
+          and "except where a results file below says the first run of the measured recipe supplied that" in rt_samp_
+          and "(but the first, where a results file says that run supplied the value; an untimed" in rt_idx_
           and "it records reps 5, which does not agree" in rt_samp_ and "after 1 warm-up" in rt_samp_
           and "-I/x/compat) add include directories" in rt_samp_ and "are the ones measured" not in rt_samp_
           and "the recorded median of 5 timed runs (by its recorded samples)" in rt_bsec_["fib"])
