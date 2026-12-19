@@ -541,7 +541,7 @@ the target of its simulation).
   operations as integer ones, slot addresses as `lea` of `Base.slot`,
   symbol addresses as `lea` of `Base.sym`, `alloc`/`free` as nothing,
   calls as `Mx.call`. Total by exhaustive matching (every signature has
-  a case, a placeholder for a refused one); milestone 7 turned the
+  a case); milestone 7 turned the
   expression and straight-line instruction tiles into the baseline
   rules of the rule DSL, each carrying `RuleSound`. Branches, the other
   terminators, calls and `alloc`/`free` are instead fixed lowerings

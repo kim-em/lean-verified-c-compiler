@@ -12,8 +12,10 @@ Since #692's S3a, `FuncExtra.check` has no floating-point condition:
 selection's simulation carries floating operations and floating values
 where the ABI passes them (`Select.correct`). Lowered C at the flag off
 has none yet (S3b admits them), so these hand-built CFGs are the tests
-that `ShapeExtra` takes them. Each accepted floating function differs
-from an integer one only in its floating part:
+that `FuncExtra.check` takes them, and `ShapeExtra.check` (what
+`checkLinearised` runs for x86-64) the units of the floating ones
+(`flt_shape_accepted`). Each accepted floating function differs from an
+integer one only in its floating part:
 
 * `call_sse_accepted`: a call whose result is of class SSE (a `double`);
 * `ret_nested_flt_accepted`: an `int` return whose value contains a
@@ -91,6 +93,17 @@ def edgeFn (t : Sty) : Cfg.Func :=
 /-- A `double` parameter, block parameter, edge argument and result pass,
 as their `long` counterparts do. -/
 theorem flt_edge_accepted : FuncExtra.check (edgeFn L) = true ∧ FuncExtra.check (edgeFn D) = true := by decide
+
+/-- A unit defining `f` alone. -/
+def unitOf (f : Cfg.Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
+
+/-- The units of the floating functions above pass the whole of
+selection's premise check, `ShapeExtra.check`. -/
+theorem flt_shape_accepted :
+    ShapeExtra.check (unitOf (fn1 [callG (.flt .f64) dblSig] ret0)) = true ∧
+      ShapeExtra.check (unitOf (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
+        (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩)))) = true ∧
+      ShapeExtra.check (unitOf (edgeFn D)) = true := by decide
 
 /-- `r f(p x) { return x; }` in `Mx`. -/
 def mxId (p r : Sty) : Mx.Func :=

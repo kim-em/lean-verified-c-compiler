@@ -233,11 +233,12 @@ Selection lowers the floating operations (the table's floating rules,
 values in signatures, parameters, block parameters, call arguments and
 results and returned values (`Proof/Select`; docs/design/FLOATS.md,
 section 16, S3a). The intake does not admit floating point yet (#692,
-S3b): the lowering at the flag off has no floating operation
-(`exprFltFree`, `instrFltFree`) and no floating type in a call's
-signature (`sigFltFree`), which the lowering's invariants
-(`Proof.Lower.IOk`) and emission's totality (`Proof/Emit/TotalUnit.lean`)
-use. -/
+S3b): the lowering at the flag off has no floating operation and no
+floating type in a call's signature (`exprFltFree`, `instrFltFree`, the
+lowering's invariants `Proof.Lower.SlotsLt` and `IOk`), and no floating
+type in a signature it computes (`sigFltFree`, through
+`Proof.Lower.sigOf?_fltFree`, which emission's totality uses,
+`Proof/Emit/TotalUnit.lean`). -/
 
 /-- No floating operation. -/
 def exprFltFree : {t : Sty} → Expr t → Bool

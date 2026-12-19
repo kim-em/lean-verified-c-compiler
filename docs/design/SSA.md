@@ -17,8 +17,9 @@ What milestone 7 leaves open, and where each item now lives:
   (`SsaTests.floatArm`), leaves construction outside `Cfg.Ssa` (a
   floating temporary with no definition is allowed);
   `Ssa.construct_ssa` is stated under
-  `FloatSsa` for that reason, until floats are renamed once selection
-  takes them (3.4). That was separate from emptying the refused list:
+  `FloatSsa` for that reason. Selection takes floating block parameters
+  since #692's S3a; `FloatSsa` stays until a later change renames
+  floats (3.4). That was separate from emptying the refused list:
   the empty list did not make construction rename floats;
 * local colouring of registers live over a single instruction, against
   the interference growth of per-function scratch registers: issue
@@ -579,8 +580,8 @@ what the code does.
   most one definition and it dominates the temporary's uses (a float
   assigned twice, or loaded in one arm and read after the join, stays
   so): `Ssa.construct_ssa` (PR 7c, 3.5) is stated for units whose
-  floating temporaries satisfy that (`FloatSsa`), until floats are
-  renamed once selection takes them.
+  floating temporaries satisfy that (`FloatSsa`), until a later change
+  renames floats (selection takes them since #692's S3a).
 * **Trivial parameters** are removed on the certificate, not on the
   code: `substAt` replaces the parameter's version by its one other
   incoming version `v` in every environment (`tryRemove`), and
@@ -1847,8 +1848,7 @@ optional rules, in list order:
   integer type) for a literal constant `c`: `b op' c` with `op'` the
   mirrored comparison (`cmpMirror`: `<` and `>` exchanged, so are `<=`
   and `>=`; `==` and `!=` kept), `c` as the immediate. Pointer comparisons
-  (`ptrCmp`) and floating operations (refused before selection) match
-  neither swap rule.
+  (`ptrCmp`) and floating operations match neither swap rule.
 
 The swap rules tile the operands in the same order as the baseline
 (left, then right), but with the holes `?c ?r` in place of the

@@ -1016,10 +1016,12 @@ Not yet:
   intake refuses both;
 - `lower` of floating expressions (floats PR 3b): see the status of
   floats PR 3b-1 below;
-- selection (step 6). Until S3a, `Select.funcFltFree`, part of
-  `FuncExtra`, kept floating operations and floating types where the ABI
-  passes them out of the selected code; S3a drops it (section 16, the S3a
-  note), and `FuncExtra` has no floating condition.
+- the intake of floating programs (S3b): selection itself is done
+  (step 6). Until S3a, `Select.funcFltFree`, part of `FuncExtra`, kept
+  floating operations and floating types where the ABI passes them out
+  of the selected code; S3a drops it and proves `Select.correct` for
+  floating code (section 16, the S3a note), and `FuncExtra` has no
+  floating condition.
   Floating temporaries get the register numbers 5 modulo 6
   (`Select.tempId`). The other temporaries and the scratch registers
   keep their numbers. The argument registers' numbers double, which
@@ -1557,10 +1559,15 @@ passes the count is refused until S3 by the intake's type check
 runs (it takes no flag). It lowers through the separate `lowerAt true`.
 If the pipeline called `lowerAt true` with nothing else changed, the
 next gate, `checkLowered`, would refuse it first, since it runs
-`Frontend.Typed.check` at the flag off. Until S3a a floating CFG that
-reached `checkLinearised` was refused there too (the selection's
-`ShapeExtra`, whose `FuncExtra` included `Select.funcFltFree`); S3a drops
-that condition, so the pin flip (S3b) has two gates left to move.
+`Frontend.Typed.check` at the flag off. Until S3a a CFG with a floating
+operation, or with a floating type in a signature, parameter, block
+parameter, edge argument or returned value (such as this definition's),
+that reached `checkLinearised` was refused there too (the selection's
+`ShapeExtra`, whose `FuncExtra` included `Select.funcFltFree`; a
+floating load and store was allowed). S3a drops that condition, so of
+the compiler pipeline's three gates the pin flip (S3b) has two left to
+move; the driver's `sourceCheck` and the statements' `Main.Intake` move
+with them (section 16, the S3a note).
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on
@@ -2616,17 +2623,28 @@ it to be closed.
    `Terms.lean`, `Correct.lean`), and floating block parameters and edge
    arguments as any temporary. The intake is unchanged: the pipeline
    still runs `lower` at the flag off and `checkLowered` at the flag
-   off, so no lowered program has floating code yet, and the lowering's
-   flag-off invariant (`exprFltFree`, `instrFltFree`, `sigFltFree` in
-   `Proof.Lower.IOk`, which emission's totality uses) stays. SSA
+   off, so no lowered program has floating code yet. The flag-off facts
+   stay: the lowering's invariant (`exprFltFree` and `instrFltFree` in
+   `Proof.Lower.SlotsLt` and `IOk`), and the signature facts emission's
+   totality uses (`sigFltFree` through `Proof.Lower.sigOf?_fltFree`, in
+   `Proof/Emit/TotalUnit.lean` and `TotalSource.lean`). SSA
    construction still leaves floating temporaries unrenamed
    (`Compile/Ssa.lean`); renaming them is a later change. S3b flips the
-   pins: `lower` to `lowerAt true`, `checkLowered`'s `Typed.check` at the
-   flag, emission's totality at the flag (`sigOf?`, `CallGood`), the
-   ABI tests (`abi/s3-22int-double`, a foreign variadic
-   `int v(double, ...)` call with 22 INTEGER arguments) and
-   `VerifiedCCSpec/Correctness.lean`'s docstring on the bounds (22
-   INTEGER and 8 SSE).
+   pins, everywhere the flag-off intake is decided or stated:
+   - in the compiler: `lower` to `lowerAt true`, and `checkLowered`'s
+     `Typed.check` at the flag;
+   - in the driver: `Compile.sourceCheck`, which `Driver/Frontend.lean`
+     runs before the compiler (`Frontend.Typed.check` at the flag off);
+   - in the statements: `Main.Intake` (`VerifiedCCSpec/Correctness.lean`)
+     is `Slice.InSlice ∧ Frontend.Typed ∧ …` at the flag off, so a
+     floating unit is outside the theorems' intake until it moves. That
+     is statement text, which waits for Kim, and so does docs/TRUST.md's
+     account of the flag;
+   - emission's totality at the flag (`sigOf?`, `CallGood`), the ABI
+     tests (`abi/s3-22int-double`, a foreign variadic
+     `int v(double, ...)` call with 22 INTEGER arguments) and
+     `Correctness.lean`'s docstring on the bounds (22 INTEGER and 8
+     SSE).
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).
