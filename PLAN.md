@@ -410,7 +410,7 @@ Requirements:
   past return snapshots until #699, and `AsmContract.pre`, which still
   receives `Mem.envView`), so the compiler keeps its freedom over it, as far as the
   shared bytes do not depend on it (a fragment of a revealed pointer to
-  unshared storage, *Memory-aware contracts* in milestone 14).
+  unshared storage; #237's design, milestone 14).
   The goal is one contract format shared with the frontend
   interpreter's libc model; unifying the two is follow-up work (a
   cross-repository proposal, `docs/C-SEMANTICS.md`). Milestone 14
@@ -1565,321 +1565,66 @@ frontend, report it to `lean-c-frontend` as an issue.
       substitution for every contract-governed function (`-fno-builtin`,
       or `-fno-builtin-NAME` for each), or shows that each substitution preserves every guarantee it exports (the result, memory effects and safety, not only the trace).
       Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer trusts the resolved helpers to perform exactly the stores the model has, whichever trace option it takes, and either excludes such compiler-introduced helper calls from the trace it exports or restricts the trace guarantees it exports.
-    - **Memory-aware contracts.** `Contract.allowed` and
-      `EnvSpec.topLevel` also receive memory, through a new projection
-      onto the live shared blocks with revealed addresses (the view is
-      keyed by address, so a shared block with no address, which an
-      arbitrary `MInv` entry memory can hold, has no entry; #239's
-      migration of `CallEntry` and `CallSpec` uses the same domain). The slice is split by owner: #237
-      gives `Contract.pre`, `Contract.allowed` and `EnvSpec.topLevel` the
-      shared view, with the arguments' presentation, through C, `Lc` and
-      `Cfg`; #699 holds what #237 defers (the second view below,
-      allocator identity, the typed `va_list` cursor projection,
-      AbiMatch's target-side preservation of the view, the projected
-      history and the `AsmContract.allowed` extension); moving
-      `CallSpec` and `CallEntry` to the shared view is #239's; contract
-      libraries are #238's. The view is keyed by address, not by
-      source block identifiers, so it is invariant under renaming
-      blocks: a contract cannot tell whether an earlier private
-      allocation was removed, which keeps the compiler's freedom to
-      remove allocations, provided the removal preserves the projection
-      itself, definedness and byte values included (a shared byte holding
-      one fragment of a revealed pointer to a live private object has a
-      concrete value, `intByte`, that becomes masked if the pointee is
-      erased; C17 6.2.6.1p4, 6.5p7 let a character copy put it there). Pointer arguments (`List Val`) also carry block
-      identifiers, as do pointer fragments in the bytes of a by-value
-      `struct` or `union` argument (`Val.agg`), so they are normalised
-      the same way, fragments included, after the argument's padding
-      rule (`PadStore`, as `ToAbi.agg` applies it: a fragment copied into
-      padding is not presented, so `pre` cannot tell it from integer
-      padding), in the ordinary entry and UB rules and in `ExtPreOK`
-      alike, with a test of the value `pre` receives (an aggregate of
-      unknown layout, which has no `PadStore` derivation, is the domain
-      guards' case, below); but without
-      losing provenance: a pointer is presented as its address together
-      with the base address, extent and writability, all block-level
-      facts: a C17 precondition about a designated subobject (`memset`
-      over a `const` member, C17 6.7.3p6; `strlen` of a member array,
-      whose scan may not pass its end, 6.5.6p8, 7.24.6.3p2; a union's
-      const and writable members share an address, extent and block
-      permission) needs a separate witness about the designated range,
-      and until that evidence exists such a contract is restricted to
-      whole-block preconditions (the block's permission tells a writable
-      buffer from a read-only object with the same bytes, not a member
-      from its enclosing block), allocation kind
-      and allocator identity (origin evidence that `EnvOp.alloc`, which
-      today carries only address and size and also announces writable
-      static storage, does not supply: an origin on the announcing
-      operation, preserved through boundary matching, is a prerequisite of
-      the allocator-aware contracts; so `free`'s precondition and downstream
-      `AllocView` can tell a `malloc` block from a writable static object
-      of the same layout, without block identifiers) of each live
-      shared block its provenance may designate (the view does not record
-      whether two unresolved pointers share one provenance choice, so no
-      contract can depend on that correlation, a documented restriction
-      on what contracts can state): none, one, or, for an unresolved pointer
-      reconstructed at the boundary between two adjacent objects, both
-      candidates, which the boundary shares without choosing
-      (`docs/design/MEMORY-SPIKE.md`) until the semantics resolves it.
-      That form is invariant under renaming and
-      still tells a one-past pointer from the base of an adjacent
-      allocation at the same address, and an unresolved pointer from one
-      already committed to a block, so `pre` keeps provenance-sensitive
-      obligations such as passing `free` a pointer an allocator returned
-      (`docs/C-SEMANTICS.md`, *External contracts*). `pre` is a source-side check
-      only. The ABI-facing response checks (`allowed`, `topLevel`) use
-      raw addresses, which is what AbiMatch relates to the target.
-      Indeterminate bytes are masked in the view, by the source's byte
-      definedness, not by layout: padding is masked only where the
-      semantics leaves it indeterminate, since a static initialiser's
-      flattened bytes in the frozen AST define it (zero where the pinned
-      frontend applies implicit initialisation, C17 6.7.9p10; the view
-      keeps whatever defined bytes the AST supplies) and an aggregate
-      store can give it a readable value
-      (`docs/C-SEMANTICS.md`). The target has no definedness, and a
-      concrete zero there could stand for either, so AbiMatch carries the
-      source's mask as ghost data in its boundary snapshots, and the
-      target view is the target's bytes under that carried mask. A masked
-      byte matches any target byte. A lone pointer fragment in a shared
-      buffer whose pointee is neither shared nor revealed
-      (`docs/design/MEMORY-SPIKE.md`) is not indeterminate, but its
-      concrete value depends on a placement the source may not have
-      chosen. Snapshot capture is not a read: it neither exposes the
-      pointee nor widens what the environment may access. The view
-      presents such a fragment abstractly (masked to contracts, like an
-      indeterminate byte), and AbiMatch relates it to the target bytes
-      under the placement once that is fixed. An
-      exposed `va_list` is not a byte region in the view: its
-      representation is opaque (decision 50:b, `va_list` as an abstract
-      cursor). The abstraction hides the `va_list` object and, on the
-      target, its backing storage, the register-save and overflow areas
-      that `ExposeClosure` shares today (`docs/C-SEMANTICS.md`); the
-      cursor design removes them from the source. A foreign traversal
-      (`vprintf` reading and advancing the cursor) is not a source event:
-      AbiMatch's `VaListAt` case matches the remaining arguments with the
-      machine representation at the call, the cursor is spent on return
-      (decision 50:b, *outbound calls consume*), and nothing the callee
-      does to the backing storage is visible to the source. Removing the
-      backing blocks also removes the path by which `ExposeClosure`
-      reaches pointers stored in them, so the cursor's pointer-valued
-      remaining arguments are sharing roots of the call (a local string
-      passed only as a `%s` argument is shared, and `vprintf` can read
-      it), and so are whole pointers inside aggregate remaining
-      arguments (a struct carrying a buffer pointer), as the old rule
-      followed whole pointers in shared storage, without exposing the
-      cursor or its storage. So the view
-      presents the list through a typed cursor projection,
-      the remaining arguments of the cursor its token names, normalised
-      with provenance as ordinary pointer arguments are (a `%s` pointer
-      one past one object must not pass for the string starting the next),
-      which is what `vprintf`'s contract needs; the raw ABI projection
-      (the `AbiVal.vaList` value of a call that passes it) is kept for
-      matching. AbiMatch's `VaListAt` case matches that
-      projection against the machine's `va_list` representation; that
-      case is staged in AbiMatch's PR F (`docs/design/ABI-MATCH.md`), a
-      prerequisite of the cursor projection, so the scalar AbiMatch work
-      landing does not unblock it. PR F's exit still refuses `va_start`
-      and its classifier covers scalars only, so the compiled path where a
-      unit creates a cursor and passes an aggregate remaining argument
-      also needs accepted `va_start` lowering and aggregate varargs
-      matching; a scalar-only exit comes first, and since a compiled
-      unit has no other way to create its first cursor (inbound lists are
-      out of scope), that exit's compiled fixtures need accepted scalar
-      `va_start` lowering, scheduled before it; without it the scalar
-      exit is semantics-only. The
-      projection covers lists the units create or pass on. Inbound lists
-      stay out of scope, as AbiMatch's design restricts them
-      (`docs/design/ABI-MATCH.md`, Q4 a): a call in with a `va_list`
-      parameter is `callInUncovered`, and `va_arg`, `va_copy` or
-      `va_end` on a list with no cursor record, in storage outside the
-      compiled units (foreign code started it, reached by an indirect
-      handoff), is an observable `envBad` step, as AbiMatch's design
-      states both conditions; a missing record in unit-owned storage is
-      program UB, and a recorded cursor in foreign storage is covered. Lifting that is a later
-      AbiMatch case, not part of this milestone. The type
-      information is not in the bytes, so AbiMatch takes it from the
-      related source state (its relation witness), not from the target
-      event, which stays a machine fact (`docs/design/ABI-MATCH.md`). AbiMatch proves that it preserves the whole
-      normalised view and arguments, the cursor projections included, so
-      a contract's verdict is the same at the source and at the
-      target. `Mem.envView` erases only `extDefs` and still shows private
-      blocks, so it is not that projection, and `Contract.pre` moves to
-      the new projection too: no external-call or top-level contract sees
-      private memory. Inline assembly's `AsmContract.pre` is unchanged,
-      and #237 keeps `AsmContract.allowed` as it is too, but
-      `AsmContract.allowed` must later receive the shared view (#699): it
-      sees the global trace, the block's inputs and its own history
-      only today. The history records the block's earlier `asmStep`
-      operations, so some facts about bytes they wrote are expressible
-      already, but a precondition on the current shared state (a byte an
-      ordinary C store set before the block, which no input or history
-      shows) is not, and for a callback from a pending `asmMemory` block
-      (whose own `callIn` may carry only input and output operations,
-      `asmRespOK`) `toImage`'s callback coverage needs it
-      (*Prerequisites*); its fixture requires both a byte an earlier
-      `asmStep` changed and a byte set by a C store before the block. The trace
-      is a second route to memory: contracts and `CallSpec`'s
-      predicates receive it, and since #493 each `retOut` event carries
-      a `Snapshot` that AbiMatch relates to the target's whole data
-      memory, so an earlier return's snapshot could show a byte that is
-      private now. A `Snapshot` is only bytes, and current memory cannot
-      say afterwards which of them were shared at that return (the
-      object may have died since), so each `retOut` also carries, as
-      data, the mask of bytes shared at that return, and contracts and
-      specifications receive the history with each snapshot restricted
-      to its mask; `CImplementsFrom`, which quantifies over a supplied
-      `log`, takes the masks from it. The full snapshot stays for the
-      boundary relation. Until that lands (#699), a contract that reads
-      a past snapshot can see private bytes, a documented exception to
-      "no contract sees private memory".
-      Today `pre` is checked before `ToAbi` and `ExposeClosure` share an
-      external call's argument blocks. With the shared-only view, `pre`
-      and `allowed` see memory after that exposure, in both the
-      successful-call rule and the UB rule, so that a local buffer
-      passed to `strlen` is visible to its contract on the first call.
-      Exposure chooses placements, and `pre` can now reject some and
-      accept others (a contract requiring a 16-byte-aligned address for
-      a local with 4-byte alignment), so contract UB is checked for each
-      chosen placement, keeping the non-angelic placement rule
-      (`docs/C-SEMANTICS.md`), not only by the absence of a call step.
-      The domain guards that keep a call outside the ABI domain from
-      being classified as UB (`FltCallOut`, a `long double` argument;
-      `CallReady`, an aggregate of unknown layout) cannot wait for a
-      successful `ToAbiList`, so #237 gives them `ExtPreOK` (#237's
-      ruling: `pre` at every `ExposeClosure` outcome from the call's
-      memory, vacuous when there is none), whose exact form #237 fixes.
-      The requirement on it is that a guard never classifies as UB a
-      call that ordinary argument conversion would make defined: where
-      the arguments the ABI can represent would reveal or expose blocks
-      (`PtrToInt`, `ToAbi.agg`'s `ExposeFrags`, after `PadStore`), the
-      guard does the same before judging `pre`, and where missing layout
-      information leaves `pre` undecided, the call stays outside the
-      domain; only a definite failure of `pre` is UB. A call such as
-      `f(1.0L, buf)` with a precondition on `buf` is outside the domain,
-      not UB. The fixtures pass a pointer to a local buffer in a real
-      aggregate member to both guards, a fragment only in padding as a
-      negative case, an already-shared, unrevealed pointee, and an
-      aggregate of unknown layout whose precondition depends on a
-      defined member (`struct S { enum E e; unsigned char tag; }`, with
-      `tag == 7` required), beside one that is false whatever the bytes. The check of a proposed
-      `extRet`, `envStep`, `exit` or `abort` (`allowed`, `topLevel`) sees
-      the memory of the waiting state immediately before that response,
-      so it includes environment steps that wrote or freed memory after
-      control passed to the environment (a decrement contract judging a
-      free on `extRet` sees the count after the decrement). The check of
-      a `callIn` (`ContractOK`, through `topLevel` with nothing pending
-      or the innermost pending external call's `allowed`) sees the memory after the
-      event's operations, in every outcome of them, where its arguments
-      are decoded. With an `asm` block innermost, `ContractOK` keeps
-      `AsmContract.allowed` and `asmRespOK` unchanged, seeing no memory,
-      for every response until #699's extension. So there are three sampling points: the memory after
-      a `callIn`'s operations (its check), the memory immediately before
-      a response (the other responses' check), and the shared view at
-      the last transfer of control to the environment (the second view
-      below). The second view does not stand in for the memory
-      immediately before a callback's operations (an `envStep` may set
-      a flag that the callback's own operations clear again); a policy
-      about that state needs that view too, or a proof that the fact
-      is recoverable from the history. The placement fallback
-      (`envPlaceUB`) keeps its check on the memory before the operations,
-      which have no outcome there. This is #237's interface. A
-      contract also sees the shared view when control passed to the
-      environment, kept for each pending call and, with nothing pending,
-      the view at the last transfer of control to the environment at the
-      top level (startup or the last `retOut`), kept across the top-level
-      `envStep`s FOLLOWUP-7 adds, since a later `envStep`
-      can overwrite a byte the response depends on (the entry-memory
-      promise of *Environment contracts*), so it receives both views;
-      this second view, kept in every IR's pending frame, is deferred
-      from #237 to #699. These are source-side, state-level checks: the
-      pre-response view is the source state before the response step,
-      and masks and type information stay there; a `callIn`'s check sees
-      the source state after the event's memory operations, which
-      AbiMatch relates to the machine memory after those operations.
-      `CallAdmits` stays a separate condition, on binding in the full
-      decoded state. On the target side AbiMatch's matching
-      relation supplies the corresponding machine memory before each
-      response, `extRet` included (whose event carries memory after its
-      operations), so target events stay machine facts. A `docs/C-SEMANTICS.md` change, re-proved through every
-      IR. Exit: contracts whose responses
-      read memory (`strlen`, a decrement that frees at zero) and a
-      top-level contract that requires a valid object behind an argument,
-      each tested in C, `Lc` and `Cfg`. `Lc` and `Cfg` check only
-      `EnvSpec.topLevel`, not the library clauses (`pre`, `allowed`),
-      which need the calling unit's edition they do not carry; so for
-      the library contracts the lower-IR tests show that the IR takes
-      the response unchecked and that the contract's verdict on that
-      IR's own shared view is the one C reaches, and the refinement
-      proofs carry the C verdict. The valid-object requirement
-      on a call in's argument is that `callIn`'s `topLevel` check, on
-      the memory after its operations, so an object the same event
-      allocates and initialises is seen, and one it frees is not; the
-      fixture covers a same-event allocation and a same-event free.
-      Since the check is per outcome, a `callIn` whose operations have
-      several outcomes (a read that can reveal one object at either of
-      two addresses) can be permitted in one and forbidden in another,
-      so `CImplementsFrom`'s permission premise is per outcome too: its
-      guarantee covers the executions through each outcome the contract
-      permits, while `Inv` and `CallAdmits` stay obligations of every
-      outcome (`CImplementsFrom` changes with #237 to match), and so
-      does `SymAddr` (one target at the entry address in every outcome):
-      in `fuMem`, where a read reveals the function at 64 or at 320, an
-      entry at 64 the contract permits only in the outcome that reveals
-      it there is outside the coverage. Which
-      responses are the environment's violation (`envBad`), which have
-      no step, and when the placement fallback applies are as main's
-      `EnvViolation`, `Step.envBad`, `Step.envPlaceUB` and `EnvRespOK`
-      define them (`VerifiedCCSpec/C/Step.lean`, authoritative, with
-      `Lc`'s and `Cfg`'s `EnvViolation`, each keeping its own decoder;
-      the placement fallback is C's only);
-      #237 changes only what their contract check sees (the shared view,
-      per outcome, as above). Binding failure after decoding is the
-      units' UB (`callInUB`), which `CallAdmits` rules out. The fixtures
-      cover a malformed event; a malformed call whose target varies by
-      outcome (a read that reveals the `int`-parameter function at 64 or
-      at 320) beside one with a fixed target; a malformed return, and,
-      with nothing pending, `.unread` beside `.extRet none []`; a `_Bool`
-      result of 2 (C's violation beside the two IR returns); and the
-      permitted and forbidden versions of a read that cannot place what
-      it exposes (from `ep_nested`; in `Lc` and `Cfg`, which have no
-      placement fallback, both have no step).
-      A top-level guard of this kind checks the shared address range,
-      not decoded provenance: decoding resolves an address only to an
-      exposed object (`Mem.Cand`), and an entry memory meeting `MInv`
-      and `Mem.EnvClosed` can hold a shared, unexposed object there,
-      which decodes to empty provenance, so wherever the body needs a
-      usable pointer (C17 6.5.3.2p4) it needs a separate decoded-pointer
-      fact or a stronger invariant. An address equal both to one past
-      one shared object and to the base of the next decodes ambiguously,
-      so the requirement is about the modelled decoding and shared
-      storage, and the
-      concrete foreign provenance of the caller's pointer (C17 6.5.6p8,
-      6.5.9p6) stays a caller obligation wherever an exported guarantee
-      needs it. The view includes
-      every live shared block with a revealed address: objects shared at startup (an exported
-      `int ready = 1`, `ExportReach`), unit storage shared by an earlier
-      return, and announced foreign blocks. Foreign storage the model
-      does not otherwise have is visible only once announced. Today a
-      source `.alloc` creates a writable block and carries no permission,
-      so a read-only announcement cannot be represented; announcing is a
-      premise that the storage is writable; and the target's allocation
-      rule (`Open.Ops.alloc`) requires mapped bytes outside the
-      read-only ranges it knows (`ReadOnlyAt`: the `.rodata` hull and
-      the kept RELRO ranges), so a foreign read-only mapping outside
-      them is not detected (`docs/TRUST.md`). That check is separate
-      from the theorem's footprint premise (`Open.footprint`, which
-      also holds writable image storage and the stack), which constrains
-      allocations through the source's `E.imageArea`. So announcing a compacted read-only
-      `ByteArray` and an image-resident `static const` literal, with
-      checked coverage of the literals' local backing objects, are two
-      semantics changes scheduled as prerequisites of the downstream
-      borrowed-object bindings (`lean-ffi-proofs` milestone 2), not of
-      this exit. They unblock flat objects such as `ByteArray`; a
-      borrowed or returned object holding pointers to blocks never
-      exposed (a boxed array element) still yields integer bytes on the
-      pointer read, so its coverage depends separately on the bridge
-      for pointer-containing foreign storage (#24), which does not gate
-      the flat-object bindings.
+    - **Memory-aware contracts.** `Contract.pre`, `Contract.allowed`
+      and `EnvSpec.topLevel` receive memory through a new projection
+      onto the live shared blocks with revealed addresses, so the
+      environment's permitted responses can depend on shared bytes
+      (`strlen`'s result, a decrement that frees at zero) while no
+      external-call or top-level contract sees private memory. The
+      design is #237's: its PR and its settled rulings are
+      authoritative for the projection (keyed by address, with byte
+      definedness masks, pointer arguments and aggregate fragments
+      presented with provenance after `PadStore`), the points at which
+      each check samples memory (after exposure for `pre`, immediately
+      before a response for `extRet`, `envStep`, `exit` and `abort`,
+      after a `callIn`'s operations, per outcome, for its check), the
+      ABI-domain guards (`ExtPreOK`, which must never classify as UB a
+      call that ordinary argument conversion would make defined), and
+      the change through C, `Lc` and `Cfg`; the response verdicts stay
+      as `Step.lean` defines them. What this plan fixes:
+      - Ownership: #237 delivers the shared view for `pre`, `allowed`
+        and `topLevel` through C, `Lc` and `Cfg`; #699 holds what #237
+        defers (the view at the last transfer of control to the
+        environment, allocator identity, the typed `va_list` cursor
+        projection, AbiMatch's target-side preservation of the view,
+        the per-return masks for past snapshots, and the
+        `AsmContract.allowed` extension); #239 moves `CallSpec` and
+        `CallEntry` to the shared view, with the same domain; #238
+        owns the contract libraries.
+      - `CImplementsFrom`'s permission premise is per outcome
+        (coordinator ruling), while `Inv`, `CallAdmits` and `SymAddr`
+        stay obligations of every outcome.
+      - Exit: contracts whose responses read memory (`strlen`, a
+        decrement that frees at zero) and a top-level contract that
+        requires a valid object behind an argument, each tested in C,
+        `Lc` and `Cfg`, with the fixtures #237's settled rulings list
+        (among them a same-event allocation and free, a malformed event
+        and a malformed return, a call whose target varies by outcome,
+        and the domain guards' aggregate and padding cases). `Lc` and
+        `Cfg` check only `EnvSpec.topLevel`; for the library clauses the
+        lower-IR tests show the C verdict is reached on each IR's shared
+        view, and the refinement proofs carry it.
+      - Open, until #699: a contract that reads a past `retOut`
+        snapshot can see private bytes, and `AsmContract.pre` still
+        receives `Mem.envView`, both documented exceptions to "no
+        contract sees private memory"; assembly contracts see no memory
+        (`toImage`'s callback coverage from a pending `asmMemory` block
+        needs the extension, *Prerequisites*). Preconditions about a
+        designated subobject need a designated-range witness, and until
+        it exists contracts are restricted to whole-block preconditions.
+        A top-level check of a valid object behind an argument checks
+        the shared address range, not decoded provenance, so a body
+        that dereferences needs a decoded-pointer fact or a stronger
+        invariant.
+      - Foreign storage the model does not otherwise have is visible
+        only once announced. Announcing a compacted read-only
+        `ByteArray` and an image-resident `static const` literal, with
+        checked coverage of the literals' local backing objects, are two
+        semantics changes scheduled as prerequisites of the downstream
+        borrowed-object bindings (`lean-ffi-proofs` milestone 2), not of
+        this exit; a borrowed or returned object holding pointers to
+        blocks never exposed depends separately on the bridge for
+        pointer-containing foreign storage (#24).
     - **Contract libraries.** A contract library is a set of contracts
       for the functions a header declares, each checked against the
       header's elaborated declaration (`Contract.type`, by
