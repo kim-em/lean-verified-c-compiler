@@ -1302,8 +1302,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       `lean-ffi-proofs` milestone 3's ByteArray map, before literal
       lowering) are prerequisites of
       later `clang`-level bindings (borrowed objects and on) and do not
-      wait for `toImage`; the image-only rest of the milestone is `verified_extern`'s `lvcc` level
-      (its milestone 8), and so is #239's `ImageGuarantee` (designed in
+      wait for `toImage`; frozen-object compilation (the compile-AST
+      API with its object record) is consumed first by
+      `verified_extern`'s object-built `lvcc` level (its milestone 1b),
+      and the linked-image check and per-call transport by its
+      image-checked `lvcc` level (its milestone 8), and so is #239's `ImageGuarantee` (designed in
       #293, `docs/design/IMAGE-CHECK.md`, section 9: the trusted statement
       is its PR 2, ahead of the call-local refinement theorem, PR 3, which
       is proved against it, and `toImage`, PR 4). Memory-aware contracts and contract libraries
@@ -1752,12 +1755,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       so it includes environment steps that wrote or freed memory after
       control passed to the environment (a decrement contract judging a
       free on `extRet` sees the count after the decrement). The check of
-      a `callIn` (`ContractOK`, through `topLevel` with nothing pending,
-      the innermost pending external call's `allowed`, or, with an `asm`
-      block innermost, `EnvSpec.asm`'s `allowed` together with
-      `asmRespOK`) sees the memory after the
+      a `callIn` (`ContractOK`, through `topLevel` with nothing pending
+      or the innermost pending external call's `allowed`) sees the memory after the
       event's operations, in every outcome of them, where its arguments
-      are decoded. So there are three sampling points: the memory after
+      are decoded. With an `asm` block innermost, `ContractOK` keeps
+      `AsmContract.allowed` and `asmRespOK` unchanged, seeing no memory,
+      for every response until #699's extension. So there are three sampling points: the memory after
       a `callIn`'s operations (its check), the memory immediately before
       a response (the other responses' check), and the shared view at
       the last transfer of control to the environment (the second view
@@ -1806,7 +1809,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       so `CImplementsFrom`'s permission premise is per outcome too: its
       guarantee covers the executions through each outcome the contract
       permits, while `Inv` and `CallAdmits` stay obligations of every
-      outcome (`CImplementsFrom` changes with #237 to match). Which
+      outcome (`CImplementsFrom` changes with #237 to match), and so
+      does `SymAddr` (one target at the entry address in every outcome):
+      in `fuMem`, where a read reveals the function at 64 or at 320, an
+      entry at 64 the contract permits only in the outcome that reveals
+      it there is outside the coverage. Which
       responses are the environment's violation (`envBad`), which have
       no step, and when the placement fallback applies are as main's
       `EnvViolation`, `Step.envBad`, `Step.envPlaceUB` and `EnvRespOK`
@@ -2250,9 +2257,13 @@ frontend, report it to `lean-c-frontend` as an issue.
         resolution in the link model. The standalone check must accept
         a Lake `.so`. A Lake `.so` linked with the pinned Clang sysroot
         contains `clang_rt.crtbegin.o` and `clang_rt.crtend.o`, which
-        #266's first PIC slice does not accept (it authenticates only the
-        host GCC CRT objects), so authenticating the bundled CRT is a
-        prerequisite of the Lake `.so` exit. Milestone 6's PIC slice
+        the standalone check already handles as foreign code through its
+        ordinary initialiser and finaliser checks (`ImageCheck.lean`);
+        authenticating the bundled CRT is a prerequisite of the planned
+        driver-managed `-shared` link (#266's first PIC slice
+        authenticates only the host GCC CRT objects), and any
+        authentication the Lake wrapper or the library theorem needs is
+        stated with them. Milestone 6's PIC slice
         has landed its reader side: PIC PRs 4a and 4b read and check a
         shared object linked elsewhere (an `ET_DYN` without a program
         interpreter takes the shared-object path, with no executable
@@ -2285,17 +2296,22 @@ frontend, report it to `lean-c-frontend` as an issue.
         for milestone 11. So this milestone takes the part of that work
         that `-g` needs, line tables (*Debug information*), and leaves
         variable locations to milestone 11. The Meson default-build test
-        (`tests/build-systems/run.sh`) requires exactly the `-g`
-        refusal today (`-fPIC` is accepted since PIC PR 6a), and
-        `docs/TESTING.md` documents that gate; the slice that accepts
-        `-g` drops it.
+        (`tests/build-systems/run.sh`, `docs/TESTING.md`) accepts either
+        a successful build or a failure in which exactly `-g` is refused
+        (`-fPIC` is accepted since PIC PR 6a); the slice that accepts
+        `-g` makes a successful build with `-g` in the recorded
+        invocations its exit criterion.
         CFI is metadata outside the theorem (decision
         63): `docs/TRUST.md` lists it as unverified, and an unwind test
         unwinds through every compiled frame of the test corpus, with
         and without `-g`;
       - callbacks: indirect calls to function pointers the environment
-        supplies (lifting restriction 4). A foreign address has no
-        function block or symbol, so it gains its identity, signature and
+        supplies (lifting restriction 4). The address of a foreign
+        function a unit declares already has a block
+        (`InitBlock.fnEnv`), which `Mem.IntToFunPtr` recovers, and
+        reuses it with its declared signature and contract (C17 6.5.9p6);
+        any other foreign address has no function block or symbol, so
+        it gains its identity, signature and
         contract through a registration that the contract library
         declares (for example a callback type with its contract), and
         that the environment's event announcing the pointer makes. This is
@@ -2348,11 +2364,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       both, the clang-level audit and the standalone `lvcc` check, before
       a fresh or restored artifact reaches Lake, on fresh links and
       restores (a `[from verified_extern]` request). For a mixed shared
-      library, the `lvcc` check treats the clang-built objects as foreign,
-      and #266's first PIC slice refuses every foreign input object but
-      the authenticated CRT, so PIC support for foreign objects, with the
-      follow-up binding profile above, is a further prerequisite of the
-      mixed `.so` exit, separate from the
+      library, the `lvcc` check treats the clang-built objects as foreign;
+      the standalone check already accepts an externally linked `.so`
+      with foreign objects (`tests/link-image.sh`'s `-nostartfiles`
+      case), while the planned driver-managed `-shared` profile (#266's
+      first PIC slice) refuses every foreign input object but the
+      authenticated CRT, so the follow-up binding profile above, tied to
+      the guarantees the mixed exit claims, is a further prerequisite
+      of the mixed `.so` exit, separate from the
       audit hook and the load-scope handoff. A module library's
       `lvcc` references can need load-time providers (earlier libraries
       in an importer's load order, not link inputs); making the
