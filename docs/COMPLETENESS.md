@@ -607,7 +607,7 @@ structural comparison of `Ast.Program`).
   Lifting the refusal means the semantics adopting the pinned GCC's order for
   these initialisers, and the intake rule then going.
 * **An initialiser value that names its object and may read or modify
-  it** (`slice.init-order`, `Slice.compSelfUseAt?`, `Slice.selfReadAt?`).
+  an object** (`slice.init-order`, `Slice.compSelfUseAt?`, `Slice.selfReadAt?`).
   Four separate refusals, each with its own lift:
   1. *An initialiser with a member step* (`compSelfUseAt?`: an object
      with a structure or union in it, initialised member by member): any
@@ -712,9 +712,15 @@ structural comparison of `Ast.Program`).
   refuses it (`initializer element is not constant`), and with both
   elements overridden (`[0] = 1, [1] = 2`) the intake refuses the
   leftover temporary (`slice.range`); `{0 && n, 0 && n}`, `[0 ... 0] = 0
-  && n` and the file-scope range are accepted. Lifting that means the
-  frontend introducing range temporaries only for runtime
-  initialisation. Lifting the refusal of the temporary means
+  && n` and the file-scope range elaborate and pass `Slice.check`. The source driver refuses all of these
+  earlier, `driver.bool-init` (an identifier in the static initialiser of
+  an integer object, `Driver.BoolInit`), the overridden range before its
+  `slice.range` and `unsigned long p[2] = {[0 ... 1] = (unsigned
+  long)&x};` before its `slice.init`s: the verdicts above are the
+  frontend's and `Slice.check`'s on the elaborated unit. Lifting the
+  frontend's refusal means the frontend introducing range temporaries
+  only for runtime initialisation, and admitting the programs means
+  lifting `driver.bool-init` as well. Lifting the refusal of the temporary means
   admitting it: its assignment in the first store and its reads in the
   later ones, with the temporary named by nothing else; lifting the
   second needs the replicated value shared, or shown to have one

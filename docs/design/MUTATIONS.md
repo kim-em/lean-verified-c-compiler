@@ -7630,3 +7630,10 @@ an array-of-pointers witness, `void *a[2] = {a, a[0]};`.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `s1-self-read-pure` | Frontend/Slice | Slice.selfReadAt?: a stored value naming the object that reads nothing leaves what earlier stores wrote known | tests/lean/IntakeTests `self_read_rejected` | not measured |
+
+Codex round 9 of #749: `Expr.floatValued`'s result-type test had no
+witness of its own; `[0 ... 1].x = (1 ? 1.5 : 2.5)` is one.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-range-float-type` | Frontend/Slice | Slice.Expr.floatValued: a floating result type alone is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |

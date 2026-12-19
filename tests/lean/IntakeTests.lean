@@ -140,8 +140,9 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- does not evaluate: the pinned frontend holds it in a temporary all the
 -- same and refuses it as not constant (GCC accepts it), and with both
 -- elements overridden the intake refuses the temporary; the list, the
--- one-element range and the file-scope range are accepted
--- (docs/COMPLETENESS.md, *GNU range designators*).
+-- one-element range and the file-scope range pass `Slice.check` (the
+-- source driver refuses them first, `driver.bool-init`;
+-- docs/COMPLETENESS.md, *GNU range designators*).
 #guard
   let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c"
     "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n}; return a[0]; }"
@@ -2390,6 +2391,10 @@ theorem range_float_op_rejected : True := by
     -- `!` of a floating constant: an integer result, accepted.
     let r8 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !1.5}; return a[1]; }"
     unless r8 == some [] do throwError m!"'!' of a constant: got {repr r8}"
+    -- A floating result with no floating operation, comparison or
+    -- conversion in it: the result type alone.
+    let r10 := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = (1 ? 1.5 : 2.5)}; return a[1].x; }"
+    unless r10 == some ["slice.range"] do throwError m!"a floating conditional: got {repr r10}"
     -- A floating negation under `!`.
     let r9 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !-1.5}; return a[1]; }"
     unless r9 == some ["slice.range"] do throwError m!"'!' of a negation: got {repr r9}"

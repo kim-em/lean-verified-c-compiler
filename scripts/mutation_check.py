@@ -2061,6 +2061,12 @@ MUTATIONS += [
          hunks=[("        | .arith _ k _ _ _ | .unary _ k _ => !(k matches .signed _ || k matches .unsigned _)\n",
                  "        | .arith _ k _ _ _ | .unary _ k _ => false\n")],
          test=(INTAKE_TESTS, "range_float_op_rejected")),
+    # Codex round 9 of PR #749: the result-type test of floatValued.
+    dict(id="s1-range-float-type",
+         what="Slice.Expr.floatValued: a floating result type alone is not looked for",
+         file=SLICE,
+         hunks=[("    (t matches .float _ || t matches .complex _) ||\n", "    false ||\n")],
+         test=(INTAKE_TESTS, "range_float_op_rejected")),
     dict(id="s1-range-float",
          what="Slice.replicatedAt?: a replicated floating operation is in the slice",
          file=SLICE,
