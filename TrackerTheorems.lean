@@ -16,6 +16,7 @@ import TrackerTheorems.Logic.CallStop
 import TrackerTheorems.Logic.Cast
 import TrackerTheorems.Logic.Cond
 import TrackerTheorems.Logic.FnDecay
+import TrackerTheorems.Logic.InitStatic
 import TrackerTheorems.Logic.Internal
 import TrackerTheorems.Logic.Keeps
 import TrackerTheorems.Logic.Measure
@@ -64,3 +65,5 @@ import TrackerTheorems.Hanoi.Theorem
 import TrackerTheorems.Hanoi.Machine
 import TrackerTheorems.Rgb.Program
 import TrackerTheorems.Rgb.Spec
+import TrackerTheorems.Rgb.Start
+import TrackerTheorems.Rgb.Output
