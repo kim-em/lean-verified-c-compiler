@@ -1348,7 +1348,7 @@ def regH : List Event := [.extCall "atexit" [.mk 64 64] 0, .extRet (some (.mk 32
 call returning `0` (7.22.4.4p2, 7.22.4.2p2, p3). -/
 def exitE : EnvSpec :=
   { contract := fun f => if f = "exit" then
-      { allowed := fun _ log _ _ _ ev => ev = .callIn 64 [] [] 0 → regH <:+: log }
+      { allowed := fun _ log _ _ _ ev => ev = .callIn 64 [] [] 0 0 → regH <:+: log }
     else Contract.any }
 
 /-- The registration is not in a trace with no `atexit` call. -/
@@ -1386,14 +1386,14 @@ theorem atexit_reads_main_tls :
       CStep LH exitE (.run (.ret (.int 0) .stop aMain [] mH7) logH) (some (.extCall "exit" [.mk 32 0] 0))
         (.run (.wait [exitFrame (.mk 32 0) aMain] mH7) (logH ++ [.extCall "exit" [.mk 32 0] 0])) ∧
       (∃ a', CStep LH exitE (.run (.wait [exitFrame (.mk 32 0) aMain] mH7) (logH ++ [.extCall "exit" [.mk 32 0] 0]))
-          (some (.callIn 64 [] [] 0))
-          (.run (.stmt hBody.body (.endBlock [] .stop) a' (recordEv [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0)) mH7)
-            (logH ++ [.extCall "exit" [.mk 32 0] 0] ++ [.callIn 64 [] [] 0])) ∧
+          (some (.callIn 64 [] [] 0 0))
+          (.run (.stmt hBody.body (.endBlock [] .stop) a' (recordEv [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0)) mH7)
+            (logH ++ [.extCall "exit" [.mk 32 0] 0] ++ [.callIn 64 [] [] 0 0])) ∧
         Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mH7
           (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mH7) ∧
-      ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0] 0] mH7.sharedView [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0) ∧
+      ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0] 0] mH7.sharedView [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) ∧
       ¬ ContractOK LH exitE [.extCall "atexit" [.mk 64 64] 0, .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0] 0]
-        mH7.sharedView [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0) := by
+        mH7.sharedView [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) := by
   have hb : mH7.blocks 0 = some xBlk7 := rfl
   have hh : mH7.blocks 3 = some hBlk := rfl
   have hnc : NoConflict [([] : Footprint), []] := by
@@ -1405,10 +1405,10 @@ theorem atexit_reads_main_tls :
       (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl rfl rfl)
       ?_, .mainRet (main_ret_step7 _ _) trivial,
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
-        (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7.sharedView [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0) from
+        (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7.sharedView [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0] 0], rfl⟩)
         ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil)
-      (by simp) (fun _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
+      (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
       (fun _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
       fun h => absurd (h rfl) regH_not_failed⟩
   · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
@@ -1982,7 +1982,7 @@ theorem thread_start_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m :
 another thread is indistinguishable from it). -/
 theorem thread_start_callIn_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (fa : Nat)
     (args : List AbiVal) (ha : CallInShape L m fa args) :
-    Step L E log (.wait stk m) (some (.callIn fa args [.threadStart] 0)) .envWrong :=
+    Step L E log (.wait stk m) (some (.callIn fa args [.threadStart] 0 0)) .envWrong :=
   .envBad (.inl ⟨ha, .threadStart⟩)
 
 /-- **The refusal rests on the announcement.** A contract for a

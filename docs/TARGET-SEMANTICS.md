@@ -1,7 +1,7 @@
 # Target semantics
 
 Status: **draft from the milestone-2 spike; waits for human review.**
-The definitions described here are in `VerifiedCCSpec/Target/X64/Lift.lean`,
+The definitions described here are in `VerifiedCCSpec/Target/Lift.lean`,
 `VerifiedCCSpec/Target/X64/Machine.lean`, (milestone 3, *Linked programs* below)
 `VerifiedCCSpec/Target/X64/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`, and
 (milestone 3, *The open semantics, labelled by machine events* below)
@@ -54,7 +54,7 @@ never runs these operations. The change matters for what the target
 semantics says about any code that does run them, and it will matter for
 lean-cc's own code once the floating-point slice lands.
 
-## Lifting Kraken's effects (`Target/X64/Lift.lean`)
+## Lifting Kraken's effects (`Target/Lift.lean`)
 
 `Executable.step` returns an effect tree. `Target.Out P e o` is the
 relation "tree `e` can end in outcome `o` under permissions `P`":
@@ -947,7 +947,8 @@ wrote), and `xchg` set for an `xchg` with a memory operand
 (`Open.xchgAt`). The fault rules carry the accesses made before the
 fault the same way. The boundary steps' labels carry the machine data
 (`MachineData`: every register, the direction flag and the data
-memory): `callOut pc d top`, `extRet d ops`, `callIn pc d top ops` and
+memory): `callOut pc d top`, `extRet d ops`, `callIn pc d lo top ops` (`lo`
+the bottom of the stack, `Image.stackLo`) and
 `retOut d`; the environment's own steps carry its operations as before
 (`envStep ops`, `exit status ops`, `abort ops`); and the closed model's
 return from `main` is `mainExit status` (*The closed program*).
@@ -981,12 +982,16 @@ one C event (`AbiMatch`):
   value's width (the other bits are not part of it, as the psABI leaves
   them unspecified, §3.2.3), and for `retOut` the snapshot `mem` the
   data memory at the return (`X64.byte d.dmem`; #36's snapshot part);
-- `callIn pc d top ops` is `callIn pc vs ops w`, with the layout witness
-  `w` the call's stack top `rsp + 8` (`Abi.inWitness`), and the arguments where
+- `callIn pc d lo top ops` is `callIn pc vs ops lo w`, with the layout
+  witness the bottom of the stack `lo` and `w` the call's stack top
+  `rsp + 8` (`Abi.inWitness`), and the arguments where
   the psABI puts them, as for `callOut`: in the INTEGER and SSE argument
   registers, and an argument that does not fit in its class's registers
-  in a stack slot above the return address, which must lie in the free
-  stack below `top` (`ArgsInAt`; an argument in a stack slot the
+  in a stack slot above the return address, whose value bytes are
+  readable when they are mapped and lie in the geometric stack window
+  below `top` (`ArgsInAt`, which does not consult the live recorded
+  allocations; an argument that is not readable is `AbiVal.unread`, not
+  a refused event; an argument in a stack slot the
   environment could not pass is `AbiVal.unread`; registers are always
   readable), or `callInUncovered pc ops`;
 - `envStep`, `exit` and `abort` carry the same operations and status;
@@ -1093,10 +1098,11 @@ theorems compare the traces (`Sem.RefinesBy`).
   `rsp` the call's plus 8, `rbx, rbp, r12–r15` preserved, the direction
   flag clear, every other register, every `%xmm` one included, any
   value), with the memory of `EnvMem` below up to `envBound` (the free
-  stack and the call's argument window), and the event `extRet d'
+  stack and the call's argument window, outside the live recorded
+  allocations, `FreeStack`), and the event `extRet d'
   ops`, the machine data at the return.
 - **callIn, by address.** At any address `pc` of our code: memory as
-  `EnvMem` up to `envBound ctl` (the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`)); an `rsp` of the environment's choice
+  `EnvMem` up to `envBound ctl` (the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`), outside the live recorded allocations, `FreeStack`); an `rsp` of the environment's choice
   with `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤ bound
   ctl` (the end of the pending call's return slot, or `top`: the
   callback's return slot is never in the window); the return slot holding an address `ra` **in foreign code that
@@ -1107,7 +1113,7 @@ theorems compare the traces (`Sem.RefinesBy`).
   the code range, the guard, the stack and the units' objects, where
   the shared libraries are; lane D); the direction flag clear; every
   other register any value. These are the environment's contract on how
-  it calls us. Emit `callIn pc data' (bound ctl) ops`, run from `pc`,
+  it calls us. Emit `callIn pc data' stackLo (bound ctl) ops`, run from `pc`,
   and record `env sv ra`. Which addresses are functions the environment
   may call, and with which arguments, is the C semantics'
   (`C.CallInTarget`, `C.CallInShape`): a call in where no function may
@@ -1127,12 +1133,13 @@ theorems compare the traces (`Sem.RefinesBy`).
   made.
 - **exit, abort.** While it has control, the environment may end the
   process, after its operations `ops` (as `EnvMem` up to `envBound ctl`,
-  the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`): the output of flushing the streams, the reads of the
+  the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`), outside the live recorded allocations: the output of flushing the streams, the reads of the
   buffers it flushes): `wait` steps by `exit status ops` or `abort ops`
   to `halted`.
 - **envStep.** While an external call is pending, the environment may
   make operations `ops` (as `EnvMem` up to the call's `envBound`, the
-  free stack and its argument window, as for `extRet`) and keep control: the event is
+  free stack and its argument window outside the live recorded
+  allocations, as for `extRet`) and keep control: the event is
   `envStep ops`, the state stays `wait` with the same pending frame, its
   memory `EnvMem`'s final one (after the operations and the unlisted
   changes after them) (as `C.Step.envStep`: a library
@@ -1152,7 +1159,10 @@ listed operations in order, then unlisted changes again:
 
 - *unlisted* (`Scribble`): a byte of `[stackLo, envBound)`, the free
   stack and the pending call out's argument window (`Open.envBound`;
-  psABI §3.2.3: the callee owns its stack arguments), may hold anything and keeps its mapping; a *private* byte (`Private`:
+  psABI §3.2.3: the callee owns its stack arguments), outside every live
+  allocation of the environment (`Open.FreeStack`: a stack buffer the
+  environment announced keeps its contents but for listed writes, as any
+  allocation does; #645's PR C1), may hold anything and keeps its mapping; a *private* byte (`Private`:
   below `2 ^ 47`, the canonical lower half (`X64.Canonical`), which is
   also the C semantics' bound (`C.Mem.addrBound`, issue #309; the same
   number: test `addrBound_canonical`), outside the code, the guard and the stack, outside
@@ -1163,13 +1173,17 @@ listed operations in order, then unlisted changes again:
   of the source occupies.
 - *listed* (`Ops`, the C semantics' `EnvOp`s): `read a v` sees the mapped
   byte `v` at `a`; `write a v` hits a mapped byte; `alloc a n` names `n`
-  mapped bytes at `a` (the environment mapped them, while they were
-  private), none of them the image's read-only data (lane E6: what the C
+  mapped bytes at `a`, none of them the image's read-only data (lane E6: what the C
   library allocates is storage the program may write, C17 7.22.3p1, so
   `malloc` never returns `.rodata`; test `OpenTests.alloc_not_readOnly`),
   and records `[a, a + n)`; `free a` ends the first recorded
-  allocation at `a`, whose bytes become private again (so a later
-  unlisted change may unmap them); `output fd v` and `input fd v` (the
+  allocation at `a` if there is one, removing that record (with none it
+  changes nothing here; the source counts such a `free` as the
+  environment's violation, `C.EnvBadOps.freeBad`); the later unlisted changes
+  classify each of its bytes by the resulting heap, the image and the
+  current bound: `Private` (which may change and be unmapped),
+  `FreeStack` (which may change but stays mapped or unmapped as it was),
+  or neither and so kept (a stack byte above the bound, for one); `output fd v` and `input fd v` (the
   observable I/O, C11 5.1.2.3p6) touch no memory: they put the bytes the
   process writes and reads into the trace, where the source's contracts
   constrain them. Writes to read-only data are not

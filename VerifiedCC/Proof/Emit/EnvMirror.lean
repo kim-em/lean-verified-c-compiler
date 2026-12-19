@@ -18,11 +18,14 @@ objects. `envMirror` builds the source's response from the target's.
 The free stack, the bytes the environment may change unlisted, is a
 parameter on both sides: the target's response is stated over any free
 stack (`TEnvMem`, of which `Open.EnvMem` at a bound `b` is the instance
-`[stackLo, b)`, `envMem_below`; the open process's rules supply
-`Open.bound`) and the source's over any share of the stack
-(`Mx.EnvStack`). `envMirror` needs the two to agree outside the reserved
-bytes; `envMirror_below` is today's instance, the same bound on both
-sides.
+`Open.FreeStack` at `b`: `[stackLo, b)` outside the live recorded
+allocations, `envMem_below`; the open process's rules supply
+`Open.envBound`) and the source's over any share of the stack
+(`Mx.EnvStack`). `envMirror` needs, outside the reserved bytes, the
+target's free stack inside the source's, and the bytes of the source's
+outside the target's not private to the target's environment;
+`envMirror_below` is today's instance, the geometric interval
+`[stackLo, sp)` on the source side.
 
 What it assumes (`EnvAgree`):
 
@@ -39,8 +42,8 @@ What it assumes (`EnvAgree`):
   its declared size (a foreign object with a smaller `.size` in the
   symbol table than the units' declaration is not covered).
 
-And of the state (premises): the reserved bytes lie outside the
-target's free stack (today: above it), at or above the guard's bottom
+And of the state (premises): the reserved bytes lie at or above the
+guard's bottom
 and below the top (`guardLo ≤ y < top`), and are mapped in the source's
 memory.
 -/
@@ -220,13 +223,14 @@ control, over a free stack `F` (the bytes it may change unlisted): `F`'s bytes
 may hold anything, with the mapping unchanged; the environment's private
 bytes (`Open.Private`) outside `F` anything, and may be mapped or
 unmapped; every other byte is unchanged.
-`Open.Scribble` is this over the fixed range `[stackLo, bound)`
-(`scribble_below`); the mirror below is stated for any `F`. -/
+`Open.Scribble` is this over `Open.FreeStack`, the range
+`[stackLo, bound)` outside the live allocations (`scribble_below`); the
+mirror below is stated for any `F`. -/
 def TScribble (I : Open.Image) (h : Open.Heap) (F : Nat → Prop) (M M' : DataMem) : Prop :=
   ∀ a, (F a → (byte M' a).isSome = (byte M a).isSome) ∧ (¬ F a → ¬ Open.Private I h a → byte M' a = byte M a)
 
 theorem scribble_below {I : Open.Image} {h : Open.Heap} {b : Nat} {M M' : DataMem} :
-    Open.Scribble I h b M M' ↔ TScribble I h (Bridge.Flat.below I.base.stackLo b) M M' := Iff.rfl
+    Open.Scribble I h b M M' ↔ TScribble I h (Open.FreeStack I h b) M M' := Iff.rfl
 
 /-- Memory after the environment had control (as `Open.EnvMem`), with
 free stack `F h` for the live allocations `h`: its unlisted changes
@@ -239,19 +243,26 @@ def TEnvMem (I : Open.Image) (F : Open.Heap → Nat → Prop) (M : DataMem) (h :
 
 theorem envMem_below {I : Open.Image} {b : Nat} {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp}
     {M' : DataMem} {h' : Open.Heap} :
-    Open.EnvMem I b M h ops M' h' ↔ TEnvMem I (fun _ => Bridge.Flat.below I.base.stackLo b) M h ops M' h' :=
+    Open.EnvMem I b M h ops M' h' ↔ TEnvMem I (fun hh => Open.FreeStack I hh b) M h ops M' h' :=
   Iff.rfl
 
 /-- **The unlisted changes**: the target's, over its free stack `Ft`,
 mirrored on the source's memory outside the reserved bytes `R` (which lie
-in `[guardLo, top)`), over the source's free stack `Fm`, which is `Ft`
-outside `R`. Reserved bytes in `Ft` (a pending call out's argument
+in `[guardLo, top)`), over the source's free stack `Fm`. Outside `R`,
+`Ft ⊆ Fm` (`hF`), and a byte of `Fm \ Ft` is not private to the target's
+environment (`hFP`). Reserved bytes in `Ft` (a pending call out's argument
 window, `Open.envBound`) the source keeps, and the relation asks nothing
-of them; the target keeps the reserved bytes outside `Ft`. -/
+of them; the target keeps the reserved bytes outside `Ft`. A byte of
+`Fm \ Ft` outside `R` the target keeps, as it is not private (`hFP`); the
+source's `Scribble` copies the target's byte there, so the source byte is
+kept when the two already agree (`WaitAgree` asks only that they agree on
+mapping there); in `envMirror_below` such a byte is one of a
+live recorded allocation in the stack, which `Open.FreeStack` leaves
+out. -/
 theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Open.Heap} {Ft Fm : Nat → Prop}
     {M M₁ : DataMem} {m : Mx.FMem}
     (hres : ∀ y, R y = true → E.I.base.guardLo ≤ y ∧ y < E.I.base.top)
-    (hF : ∀ x, R x = false → (Ft x ↔ Fm x))
+    (hF : ∀ x, R x = false → Ft x → Fm x) (hFP : ∀ x, R x = false → Fm x → ¬ Ft x → ¬ Open.Private E.I h x)
     (hsc : TScribble E.I h Ft M M₁) (hA : WaitAgree E R Fm M m) :
     Bridge.Flat.Scribble (E.FL.Private (Mx.symsOf E.P) h) Fm m
         (fun x => if R x = true then m x else byte M₁ x) ∧
@@ -266,24 +277,32 @@ theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h : Op
     · simp [hr]
     · have hr' : R x = false := by simpa using hr
       simp only [hr', Bool.false_eq_true, ↓reduceIte]
-      rw [← (hA x hr').1 hx]; exact (hsc x).1 ((hF x hr').2 hx)
+      rw [← (hA x hr').1 hx]
+      by_cases ht : Ft x
+      · exact (hsc x).1 ht
+      · rw [(hsc x).2 ht (hFP x hr' hx ht)]
   · by_cases hr : R x = true
     · simp [hr]
     · have hr' : R x = false := by simpa using hr
       simp only [hr', Bool.false_eq_true, ↓reduceIte]
       rw [← (hA x hr').2 hx]
-      exact (hsc x).2 (fun ht => hx ((hF x hr').1 ht)) fun hp => hnp (hEA.priv h x hp)
+      exact (hsc x).2 (fun ht => hx ((hF x hr') ht)) fun hp => hnp (hEA.priv h x hp)
 
 /-- **The source's environment mirrors the target's** (`EnvMirror`, from
 `EnvAgree`): the target's, over its free stack `Ft` (`TEnvMem`), is the
-source's over its share of the stack `O` (`Mx.EnvResp`), when the two
-free stacks agree outside the reserved bytes; the target keeps the
-reserved bytes outside `Ft`. -/
+source's over its share of the stack `O` (`Mx.EnvResp`), when outside the
+reserved bytes `Ft` is included in `O.free` (`hF`) and a byte of `O.free`
+outside `Ft` is not private to the target's environment (`hFP`), each
+for every heap (the two `Scribble`s see the heaps before and after the
+operations); in the response branch (`Mx.EnvResp`, not the violation
+`Mx.EnvRespBad`), the target keeps a reserved byte that lies outside `Ft`
+for every heap. -/
 theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Heap → Nat → Prop}
     {stk : List Mx.Frame} {m : Mx.FMem} {sp : Nat} {M : DataMem}
     {h : Open.Heap} {ops : List C.EnvOp} {M' : DataMem} {h' : Open.Heap}
     (hres : ∀ y, Mx.stkReserved stk y = true → E.I.base.guardLo ≤ y ∧ y < E.I.base.top)
-    (hF : ∀ hh x, Mx.stkReserved stk x = false → (Ft hh x ↔ O.free stk sp hh x))
+    (hF : ∀ hh x, Mx.stkReserved stk x = false → Ft hh x → O.free stk sp hh x)
+    (hFP : ∀ hh x, Mx.stkReserved stk x = false → O.free stk sp hh x → ¬ Ft hh x → ¬ Open.Private E.I hh x)
     (hmap : ∀ y, Mx.stkReserved stk y = true → (m y).isSome)
     (hMA : WaitAgree E (Mx.stkReserved stk) (O.free stk sp h) M m) (hEnv : TEnvMem E.I Ft M h ops M' h') :
     h' = Bridge.Flat.heapAfter h ops ∧
@@ -294,7 +313,7 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Hea
   obtain ⟨M₁, M₂, hs1, hops, hs2⟩ := hEnv
   have hh := ops_heap hops
   refine ⟨hh, ?_⟩
-  obtain ⟨hm1, hA1, hk1⟩ := scribble_mirror hEA (Mx.stkReserved stk) hres (hF h) hs1 hMA
+  obtain ⟨hm1, hA1, hk1⟩ := scribble_mirror hEA (Mx.stkReserved stk) hres (hF h) (hFP h) hs1 hMA
   have hmap1 : ∀ y, Mx.stkReserved stk y = true →
       ((fun x => if Mx.stkReserved stk x = true then m x else byte M₁ x) y).isSome := by
     intro y hy; simp only [hy, ↓reduceIte]; exact hmap y hy
@@ -303,7 +322,7 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Hea
     ⟨m₂, ho, hA2, hk2, hmap2⟩ | hb
   · have hmap₁ : StackMapped E m₁ := scribble_stackMapped hEA hm1 hMA.mapped
     have hmap₂ : StackMapped E m₂ := fun x hx1 hx2 => by rw [envOps_isSome ho x]; exact hmap₁ x hx1 hx2
-    obtain ⟨hm3, hA3, hk3⟩ := scribble_mirror hEA (Mx.stkReserved stk) (h := h') hres (hF h') hs2
+    obtain ⟨hm3, hA3, hk3⟩ := scribble_mirror hEA (Mx.stkReserved stk) (h := h') hres (hF h') (hFP h') hs2
       (MemAgree.wait (E := E) (h := h') ⟨hA2, hmap₂⟩ _)
     have hresp : Mx.EnvResp E.P E.FL O stk sp m h ops _ := ⟨m₁, m₂, hm1, ho, hh ▸ hm3⟩
     refine .inl ⟨_, hresp, fun y hy hy2 => ?_, ⟨hA3, envResp_stackMapped hEA hresp hMA.mapped⟩, fun y hy => ?_⟩
@@ -315,8 +334,8 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Hea
 below a bound `B` (`Open.EnvMem`; its rules supply `Open.envBound`), the
 source's below the wait state's bound `sp` (`ECtx.O`,
 `Mx.EnvStack.below`), where the stack bytes in `[sp, B)`, a pending call
-out's argument window, are reserved (`hwin`). The target keeps the
-reserved bytes at `B` and above. -/
+out's argument window, are reserved (`hwin`). In the response branch
+(`Mx.EnvResp`), the target keeps the reserved bytes at `B` and above. -/
 theorem envMirror_below {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FMem} {sp : Nat}
     {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp} {M' : DataMem} {h' : Open.Heap}
     (hres : ∀ y, Mx.stkReserved stk y = true → sp ≤ y ∧ E.I.base.guardLo ≤ y ∧ y < E.I.base.top)
@@ -330,21 +349,23 @@ theorem envMirror_below {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m :
           MemAgree E h' (Mx.stkReserved stk) M' m' ∧ (∀ y, Mx.stkReserved stk y = true → (m' y).isSome)) ∨
         Mx.EnvRespBad E.P E.FL E.O stk sp m h ops) := by
   have hF : ∀ (hh : Open.Heap) x, Mx.stkReserved stk x = false →
-      (Bridge.Flat.below E.I.base.stackLo B x ↔ E.O.free stk sp hh x) := by
-    intro _ x hx
-    simp only [ECtx.O, Mx.EnvStack.below_free, Bridge.Flat.below, hEA.stackLo]
-    constructor
-    · rintro ⟨h1, h2⟩
-      refine ⟨h1, Nat.lt_of_not_le fun hs => ?_⟩
-      rw [hwin x h1 hs h2] at hx; cases hx
-    · rintro ⟨h1, h2⟩; exact ⟨h1, by omega⟩
-  obtain ⟨hh, hr⟩ := envMirror hEA (Ft := fun _ => Bridge.Flat.below E.I.base.stackLo B)
-    (fun y hy => (hres y hy).2) hF hmap
+      Open.FreeStack E.I hh B x → E.O.free stk sp hh x := by
+    intro _ x hx ⟨h1, h2, _⟩
+    simp only [ECtx.O, Mx.EnvStack.below_free, hEA.stackLo]
+    refine ⟨h1, Nat.lt_of_not_le fun hs => ?_⟩
+    rw [hwin x h1 hs h2] at hx; cases hx
+  have hFP : ∀ (hh : Open.Heap) x, Mx.stkReserved stk x = false → E.O.free stk sp hh x →
+      ¬ Open.FreeStack E.I hh B x → ¬ Open.Private E.I hh x := by
+    intro _ x _ hx hnf hp
+    simp only [ECtx.O, Mx.EnvStack.below_free, hEA.stackLo] at hx
+    exact hnf ⟨hx.1, by omega, hp.2.2.2.2⟩
+  obtain ⟨hh, hr⟩ := envMirror hEA (Ft := fun hh => Open.FreeStack E.I hh B)
+    (fun y hy => (hres y hy).2) hF hFP hmap
     (hMA.congr fun x _ => by simp [ECtx.O, hEA.stackLo])
     (envMem_below.1 hEnv)
   refine ⟨hh, ?_⟩
   rcases hr with ⟨m', h1, h2, h3, h4⟩ | hb
-  · exact .inl ⟨m', h1, fun y hy hby => h2 y hy fun _ hf => by simp only [Bridge.Flat.below] at hf; omega, h3, h4⟩
+  · exact .inl ⟨m', h1, fun y hy hby => h2 y hy fun _ hf => by have := hf.2.1; omega, h3, h4⟩
   · exact .inr hb
 
 end VerifiedCC.Proof.Emit

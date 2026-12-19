@@ -808,11 +808,11 @@ is the source's `envBad`, with no arguments: `C.CallInShape` admits any
 there (docs/design/ABI-MATCH.md, section 3). -/
 theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E)
     (hSh : ShapeStep E.I) (hEI : EntryIface E) :
-    ∀ s ctl h stk m sp hp f d top ops t',
+    ∀ s ctl h stk m sp hp f d lo top ops t',
       OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
-      E.tgt.step (.wait s ctl h) (some (.callIn f d top ops)) t' →
-      ∃ b s', LblBy E.EM (some (.callIn f d top ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s' := by
-  intro s ctl h stk m sp hp f d' top ops t' hi hm hst
+      E.tgt.step (.wait s ctl h) (some (.callIn f d lo top ops)) t' →
+      ∃ b s', LblBy E.EM (some (.callIn f d lo top ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s' := by
+  intro s ctl h stk m sp hp f d' lo top ops t' hi hm hst
   have hwf := hWF _ _ _ _ _ _ _ hm
   have hi' := hSh _ _ _ hi hst
   obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
@@ -823,28 +823,28 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have hmir := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hwin.2 hwin.1 hMA henv
   cases hfind : Mx.findByAddr E.P E.FL pc.toBitVec.toNat with
   | none =>
-    have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
-        [.callIn pc.toBitVec.toNat [] ops (Abi.inWitness d')] :=
-      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp), rfl⟩
+    have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' E.I.base.stackLo (Open.bound E.I ctl) ops))
+        [.callIn pc.toBitVec.toNat [] ops E.I.base.stackLo (Abi.inWitness d')] :=
+      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp), rfl, rfl⟩
     obtain ⟨-, hgood | hbad⟩ := hmir
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-        (Mx.Step.envBad (ev := .callIn _ [] ops _) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
+        (Mx.Step.envBad (ev := .callIn _ [] ops _ _) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-        (Mx.Step.envBad (ev := .callIn _ [] ops _) ⟨.inl hfind, .inl hbad⟩), trivial⟩
+        (Mx.Step.envBad (ev := .callIn _ [] ops _ _) ⟨.inl hfind, .inl hbad⟩), trivial⟩
   | some p =>
   obtain ⟨u, fn⟩ := p
   obtain ⟨un, hu, hfm, hpcE⟩ := hEI.entry pc u fn hfind
   have hpl := hEI.pfltLen u un fn hu hfm
-  have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
-      [.callIn pc.toBitVec.toNat (inArgs fn.params fn.pflt d' (Open.bound E.I ctl)) ops (Abi.inWitness d')] :=
+  have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' E.I.base.stackLo (Open.bound E.I ctl) ops))
+      [.callIn pc.toBitVec.toNat (inArgs fn.params fn.pflt d' (Open.bound E.I ctl)) ops E.I.base.stackLo (Abi.inWitness d')] :=
     Abi.EvMatch.one ⟨rfl, rfl, argsInAt_inArgs fn.params fn.pflt d' _ (hEI.regsFit u un fn hu hfm) hpl
-      (sse_param_width (hEI.sig u un fn hu hfm)), rfl⟩
+      (sse_param_width (hEI.sig u un fn hu hfm)), rfl, rfl⟩
   have hshape := argsShape_inArgs fn.params fn.pflt d' (Open.bound E.I ctl) hpl
   obtain ⟨hheap, hgood | hbad⟩ := hmir
   case inr =>
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inl hbad⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _ _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inl hbad⟩),
       trivial⟩
   -- a stack argument the environment did not pass: the source goes wrong
   by_cases hall : ∀ i p, fn.params[i]? = some p → (inVal fn.pflt d' (Open.bound E.I ctl) i p.1).isSome
@@ -865,7 +865,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
           cases this
     obtain ⟨m', hresp, -⟩ := hgood
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inr (.inr ⟨u, fn, m', hfind, hresp, hfalse⟩)⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _ _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inr (.inr ⟨u, fn, m', hfind, hresp, hfalse⟩)⟩),
       trivial⟩
   have hin := inArgs_eq hall
   rw [hin] at hlbl

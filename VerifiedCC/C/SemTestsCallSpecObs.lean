@@ -70,8 +70,8 @@ theorem flag_write_eq {m₁} (h : (hMem2 flagBlk).EnvOps EnvSpec.any.imageArea o
 (`CallInTotal.ret`: the entry's trace, operations and memory before
 them, the memory after the return, and the invocation's trace ending
 with the matching `retOut`). -/
-theorem flag_observed : CallInTotal LH EnvSpec.any flagObs [] (hMem2 flagBlk) logF 64 [] opsF 0 := by
-  have hT := h_total (log := logF) (stk := []) (m := hMem2 flagBlk) (fa := 64) (args := []) (ops := opsF) (top := 0) trivial flagMem_minv
+theorem flag_observed : CallInTotal LH EnvSpec.any flagObs [] (hMem2 flagBlk) logF 64 [] opsF 0 0 := by
+  have hT := h_total (log := logF) (stk := []) (m := hMem2 flagBlk) (fa := 64) (args := []) (ops := opsF) (lo := 0) (top := 0) trivial flagMem_minv
     (fun _ h => (flag_write_eq h) ▸ flagSet_closed)
   refine { safe := hT.safe, noStuck := hT.noStuck, total := hT.total,
            halt := fun t c h hin hc => (hT.halt t c h hin hc).elim,

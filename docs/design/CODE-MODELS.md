@@ -1186,10 +1186,11 @@ names another, and that PR may refine, merge or replace them.
   announcement ends. A host that removed write permission from the
   page while the announcement lives would make a store that the source
   permits fault on the machine, and that is the environment's contract
-  violation too. Today, at the top level, `Open.bound` is
-  the fixed stack top, `Open.Scribble` allows unlisted changes below
-  it, and `Open.EnvMem` runs it again after the listed operations. The
-  draft therefore keeps `Scribble` off every live announced range.
+  violation too. Before PR C1, at the top level, `Open.bound` was
+  the fixed stack top, `Open.Scribble` allowed unlisted changes below
+  it, and `Open.EnvMem` ran it again after the listed operations. The
+  draft therefore keeps `Scribble` off every live announced range, as
+  PR C1 does (`Open.FreeStack`, below).
   
   This is not a change to the loading premise alone. One stack address
   can be a library frame's on one call and a caller-owned buffer's on a
@@ -1215,15 +1216,17 @@ names another, and that PR may refine, merge or replace them.
   projection hides. A layout change can still move a revealed object:
   if an export calls `host(&local)`, `local`'s address is in
   `Mem.envView`, and a contract may tell two such addresses apart, as
-  it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
+  it may for any compiler-chosen address the source reveals. A call in's witness is the low end of
+  the stack it runs on (`stackLo`, PR C1) and its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
   call's `min (rsp + 8 + Open.argWindow) top`, the end of its argument window
   (since stack arguments, `Open.envBound`: the environment may change
   at most 128 bytes above the return slot, ending before the stack top, where our suspended frame keeps
   only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
-  free stack for a callback's return slot still ends at its `rsp + 8`, the end of its return slot, as `Open.bound` takes it
+  geometric limit for a callback's return slot still ends at the pending call out's saved `rsp + 8`, the end of that call's return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the
-  outgoing return slot stays free stack: the host callee may pop it and
+  outgoing return slot stays in the geometric window (free stack unless
+  a live recorded allocation covers it): the host callee may pop it and
   reuse it for a callback's return address, an ordinary call and not
   the tail-jump case. The ownership check, that an announcement lies
   outside the witnessed ranges, reads the witness. The source semantics
@@ -1245,7 +1248,9 @@ names another, and that PR may refine, merge or replace them.
   agree in both directions. This is part of the proposed shape for
   Kim, not settled text.
   Since #645's PR B the events carry the witness: a call out's is
-  `C.Event.extCall`'s `sp`, a call in's `C.Event.callIn`'s `top`.
+  `C.Event.extCall`'s `sp`, a call in's `C.Event.callIn`'s `lo` and
+  `top` (`lo`, the stack's bottom, since PR C1: the caller-side premises
+  need it to tell a stack buffer from a heap one at a lower address).
   `Abi.AbiMatch` fixes them to the machine's (`Abi.outWitness`, the
   argument window's end cut at the top as `Open.envBound` is, and
   `Abi.inWitness`, the callee's `rsp + 8`), the source's steps admit any
@@ -1255,6 +1260,14 @@ names another, and that PR may refine, merge or replace them.
   source step or memory-ownership check reads the witness yet: the
   environment's area that depends on the state, the footprint, the
   caller-side premises and the simulation over them are PR C.
+  Besides the `lo` field above, PR C1's only change on the machine
+  side is to what the environment may do to memory unlisted: `Open.Scribble` changes the stack below `Open.envBound` only
+  outside the live recorded allocations (`Open.FreeStack`), so an
+  announced stack buffer keeps its bytes but for listed writes, as the
+  draft above asks. The footprint still reserves the whole stack, so no
+  announcement can meet it yet; PR C2 permits announcements in the
+  caller-owned ranges, under the state-dependent check (a suspended
+  frame of ours stays the units' and cannot be announced).
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
