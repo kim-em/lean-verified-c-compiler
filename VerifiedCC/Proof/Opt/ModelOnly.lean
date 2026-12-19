@@ -20,11 +20,11 @@ list errs on the side of caution: a failure the model has where the
 admitted source profile defines the behaviour must never be in it, and
 a failure left out only makes the contract harder to meet.
 
-**The list.** A `.run` state is `Genuine` when its next instruction
-evaluates an operand (`instrOps`), or its terminator does (the
+**The list.** A `.run` state is `Genuine` when some operand among those
+its next instruction evaluates (`instrOps`), or its terminator does (the
 terminator arms of `Genuine`: a jump's arguments, a returned value, and
-for a branch its condition and then the taken edge's arguments only),
-that is in one of the listed undefined cases of an integer operator
+for a branch its condition, or the taken edge's arguments only, once the
+condition has a truth value), is in one of the listed undefined cases of an integer operator
 (`ExprUB`, `BinUB`), on operands that are determinate integers within
 their type's range. Each case is stated by its reason, not as "the
 operator has no result", so a change to the C semantics' operators'
@@ -235,10 +235,12 @@ def instrOps : Instr → List AExpr
   | .farith _ _ a b => [⟨_, a⟩, ⟨_, b⟩]
   | .fconv _ a => [⟨_, a⟩]
 
-/-- **The genuine failures** (module docstring): a running state whose
-next step evaluates an operand with a genuine failure (`ExprUB`), in
-the activation's context. A branch evaluates its condition, then the
-taken edge's arguments only. -/
+/-- **The genuine failures** (module docstring): a running state with a
+genuine failure (`ExprUB`), in the activation's context, in some operand
+among those its next step evaluates, whether or not evaluation, which
+stops at the first failing operand, reaches it (the step fails either
+way, `evalList_none`). A branch evaluates its condition, then the taken
+edge's arguments only, once the condition has a truth value. -/
 def Genuine (gs : List Cfg.Unit) : State → Prop
   | .run (.op i :: _) _ a _ _ => ∃ e ∈ instrOps i, ExprUB (a.ctx gs) a.temps e.2
   | .run [] (.jump e) a _ _ => ∃ x ∈ e.args, ExprUB (a.ctx gs) a.temps x.2

@@ -12,10 +12,11 @@ docs/design/OPT.md, section 2.1. `Opt.Refines MO T t S s` is
 the source a **genuine** one: the source reaches undefined behaviour by
 a step from a state that `MO` does not mark. `MO` is a predicate on
 states, consulted at the state a failing step leaves. The passes'
-marking, `ModelOnly gs` (`Proof/Opt/ModelOnly.lean`), is the complement
-of the genuine states `Genuine gs`, those whose next instruction or
-terminator evaluates an operand in one of an exact list of undefined
-cases. A step into undefined behaviour from a marked state is a
+marking, `ModelOnly gs` (`Proof/Opt/ModelOnly.lean`), marks a
+`Cfg.lts` state `(c, log)` when `c` is not genuine (`Genuine gs c`):
+when no operand among those its next instruction or terminator
+evaluates is in one of an exact list of undefined cases (whether or not
+evaluation, which stops at the first failing operand, reaches it). A step into undefined behaviour from a marked state is a
 model-only failure: one the model has where the admitted source
 profile defines the behaviour, or an undefined case the list leaves out
 deliberately (`ftoi` out of range, say).
@@ -29,8 +30,9 @@ stays permitted after a trace the source can produce, as in
 * `Opt.Refines.refl`: every program refines itself (an escape is not
   needed).
 * `Opt.Refines.trans`: two of them compose **under the premise**
-  `Opt.NoModelOnly S MO s` on the last source only, that no model-only
-  failure is reachable from it. The first link's genuine escape lands at
+  `Opt.NoModelOnly S MO s` on the last source only, that `s` is not an
+  undefined-behaviour state (`¬ S.ub s`) and no model-only failure is
+  reachable from it. The first link's genuine escape lands at
   a failure of the middle program, which the second link may match with
   the same failure of the source; the premise makes that one genuine.
   Through the schedule (`Opt.run_refines`) every composition's last

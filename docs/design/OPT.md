@@ -123,8 +123,9 @@ behaviour, through the refinement's escape (section 2.1: a genuine
 failure of the input, `Opt.BadAfter` in `Opt.BSim`),
 but a rewrite that is exact only below it is simplest to prove there.
 A failure's cause is what it is (an integer division or remainder by
-zero is genuine undefined
-behaviour, C17 6.5.5p5); section 2.1's stronger guarantee, that every
+zero is undefined behaviour, C17 6.5.5p5, and the classification of
+section 2.1 lists it as genuine on determinate operands within their
+types' ranges; `a / 0` with `a` indeterminate is model-only); section 2.1's stronger guarantee, that every
 escape is genuine undefined behaviour or an environment contract
 violation, holds when no model-only failure is reachable.
 
@@ -325,21 +326,26 @@ event may end; `Opt.BadAfter` is the simulation's form of it, in
 `Opt.BSim`. There `Opt.BSim.ub` matches a target's undefined behaviour
 by `Sem.SilentBad`, the source silently reaching undefined behaviour of
 any kind, an exact match and no escape, or an environment contract
-violation, an escape at that trace) genuine
-undefined behaviour of the admitted source semantics (`GenuineUbAfter`,
-section 2.1, *As implemented*) or an environment contract violation;
+violation, an escape at that trace) either undefined behaviour of the
+source that the classification lists as genuine (`GenuineUbAfter`,
+section 2.1, *As implemented*; for operators lowered from C, undefined
+in C at their computation type) or an environment contract violation;
 its composition takes a premise. The
-premise is that no model-only failure is reachable in the last source
-of the composition (`Opt.Refines.trans`). A model-only failure is a
-step into undefined behaviour from a state the classification
-(`ModelOnly gs`, below, the complement of the genuine states `Genuine
-gs`) marks: it covers every failure the model has where the admitted
+premise is on the last source of the composition (`Opt.Refines.trans`):
+it does not start in undefined behaviour, and no model-only failure is
+reachable from it. A model-only failure is a
+step into undefined behaviour from a state the classification marks
+(`ModelOnly gs (c, log)` is `¬ Genuine gs c`, below, on the control
+component of a `Cfg.lts` state): it covers every failure the model has where the admitted
 source profile (an accepted edition, with the profile's specified
 extensions) defines the behaviour, and also undefined cases the list
 leaves out deliberately (`ftoi` out of range, a failure an
 indeterminate operand causes, every memory, pointer and call failure,
-each unless the instruction or terminator also evaluates an operand in
-a listed case, which makes the state genuine); through the schedule, the composed relation's escapes
+each unless an operand in a listed case is among those the
+instruction or terminator evaluates, which makes the state genuine
+whether or not evaluation reaches that operand first; for a branch,
+its condition, or the taken edge's arguments once the condition has a
+truth value); through the schedule, the composed relation's escapes
 land at failures of the schedule's input, so the schedule's guarantee
 needs the premise only there. `Cfg.Unit` carries no edition, so both are judged
 conservatively across the editions: `c17-127`'s failure at the
@@ -428,9 +434,13 @@ theorems take neither the premise nor `Opt.Refines`: since PR 1b-ii-a,
 *The classification (PR 1b-ii-b, 2026-12-19;
 `Proof/Opt/ModelOnly.lean`).* `ModelOnly gs` is the complement of an
 exact, positive list of genuine failures of `Cfg.lts gs E` (`Genuine`):
-a running state whose next instruction or terminator evaluates an
-operand (for a branch, its condition and then the taken edge's
-arguments) in one of the listed undefined cases of an integer operator,
+a running state with an operand in one of the listed undefined cases
+of an integer operator among the operands its next instruction or
+terminator evaluates (`instrOps`; a jump's arguments, a returned value,
+and for a branch its condition, or the taken edge's arguments once the
+condition has a truth value), whether or not evaluation, which stops
+at the first failing operand, reaches it first (the step fails either
+way, `evalList_none`),
 each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
 semantics' operators' undefined cases does not change the reasons (a
 change to operand evaluation or reachability can still change which
@@ -779,7 +789,7 @@ reachable input state, as when the output runs past the point where
 the input went wrong. `BSim` is still sound
 there when the input's failure is genuine (its escape, `Opt.BadAfter`:
 a listed failure of the input, or an environment violation, at a prefix
-of the output's trace; `x := a / b` with `a` indeterminate is not
+of the output's trace; `x := a / 0` with `a` indeterminate is not
 listed), but the output's later states have no
 reachable input state to inherit freshness from.
 

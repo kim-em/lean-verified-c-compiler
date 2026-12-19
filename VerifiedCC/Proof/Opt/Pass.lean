@@ -32,8 +32,11 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 * `Start`: the startup memory's facts a pass may use.
 * `ModelOnly gs`: the states from which a step into undefined behaviour
   is one `Opt.Refines`' escapes may not use (`Proof/Opt/Refines.lean`):
-  every state but the genuine ones (`Proof/Opt/ModelOnly.lean`), whose
-  next instruction or terminator evaluates an operand in a listed case,
+  every state but the genuine ones (`Proof/Opt/ModelOnly.lean`), those
+  with an operand in a listed case among the operands their next
+  instruction or terminator evaluates (for a branch, its condition, or
+  the taken edge's arguments once it has a truth value), whether or not
+  evaluation reaches that operand first,
   selected integer operators' undefined cases on determinate operands
   within their types' ranges (signed `INT_MIN % -1`, among others, is
   left out). An exact match, a target `ub tr`
