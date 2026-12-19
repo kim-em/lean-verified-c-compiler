@@ -143,16 +143,19 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   `sp` is any, as for an explicit call (`CallStep.external`): the closed
   machine's return from `main` carries no stack pointer, and the ABI
   relation leaves the witness free there (`Abi.AbiMatch`'s `mainExit`
-  case). -/
-  | mainRet {v k a m₀ log r sn m sp} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
-      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView →
+  case). The memory `m` is the one before the return's mask is recorded
+  (`Mem.recordRet`): the call of `exit` replaces the `retOut` in the
+  trace, so the mask is dropped with it, and the masks stay in step with
+  the trace's returns (`Mem.histView`). -/
+  | mainRet {v k a m₀ log r sn sp} {m : Mem} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m.recordRet) →
+      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView →
       CStep L E (.run (.ret v k a [] m₀) log) (some (.extCall "exit" [r] sp))
         (.run (.wait [exitFrame r a] m) (log ++ [.extCall "exit" [r] sp]))
   /-- The call of `exit` that returning from `main` is violates the
   precondition of `exit`'s contract: undefined, as the explicit call
-  would be (`CallStep.external`, `Step.callUB`). -/
-  | mainRetUB {v k a m₀ log r sn m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
-      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
+  would be (`Step.callPreUB`). -/
+  | mainRetUB {v k a m₀ log r sn} {m : Mem} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m.recordRet) →
+      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
 
 /-- The whole-program semantics of linked units `L`, closed by the
 library contracts `E`. -/

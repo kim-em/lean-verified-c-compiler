@@ -47,6 +47,11 @@ theorem refl (m : Mem) : Grow m m :=
   ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk.addr, blk.exposed, blk.shared, h, id, fun _ => id, id⟩,
     rfl, rfl, rfl, rfl⟩
 
+/-- Recording a return's mask (`Mem.recordRet`, #699) grows nothing. -/
+theorem recordRet (m : Mem) : Grow m m.recordRet :=
+  ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk.addr, blk.exposed, blk.shared, h, id, fun _ => id, id⟩,
+    rfl, rfl, rfl, rfl⟩
+
 theorem trans (h₁ : Grow m m') (h₂ : Grow m' m'') : Grow m m'' where
   next := by rw [h₂.next, h₁.next]
   clock := by rw [h₂.clock, h₁.clock]

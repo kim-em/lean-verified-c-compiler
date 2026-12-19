@@ -1028,8 +1028,9 @@ reflexivity under the identity correspondence.
 operations are permitted (`Mem.EnvOps`) and its result converts in the
 resulting memory (`OfAbiRet`), so a relation that lets memory differ
 must match both. In `Cfg` a contract sees memory only as the
-top-level caller's, on an empty stack, at the shared view
-(`Cfg.ContractOK`, `Mem.sharedView`): of the memory after the event's
+top-level caller's, on an empty stack, at the shared view, with the
+history projected by its masks (`Cfg.ContractOK`, `Mem.sharedView`,
+`Mem.histView`): of the memory after the event's
 operations for a call in (`.callIn`, on its step and on its violation),
 and of the waiting memory for a return, `exit` and `abort`; with a call pending `Cfg` checks
 no library contract. The library's clauses (`C.ExtPreOK`,
