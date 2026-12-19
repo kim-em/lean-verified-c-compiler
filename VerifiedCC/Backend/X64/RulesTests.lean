@@ -705,4 +705,13 @@ theorem vol_pats_align :
       some [.nat 1] :=
   ⟨rfl, rfl⟩
 
+/-- A pattern matches only its scalar type: an `unsigned int` pattern
+matches no `int` access of the same width, either way round. -/
+theorem vol_pats_type :
+    (Pat.vload (.int .b32 false) .expr).matchI vlI = none ∧
+    (Pat.vstore (.int .b32 false) .expr .expr).matchI vsI = none ∧
+    (Pat.vload .cint .expr).matchI (.vload (t := .int .b32 false) ⟨0⟩ (.temp ⟨1⟩) 4 .plain) = none ∧
+    (Pat.vstore .cint .expr .expr).matchI (.vstore (t := .int .b32 false) (.temp ⟨1⟩) (.temp ⟨2⟩) 4) = none :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
 end VerifiedCC.Backend.X64.RulesTests

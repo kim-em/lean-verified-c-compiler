@@ -1178,6 +1178,61 @@ theorem lc_vol_records {i : Instr} {k k₁ k₂ k₃ : Cont} {a a₁ a₂ a₃ :
         .pending "g" [] [e₁] none none k₃ a₃] m') :=
   .vol h
 
+/-! ### Failed volatile accesses go wrong by `volUB`, and only they -/
+
+/-- `*t1 = 7` (`t1 = &a[1]`), and `t2 := *t1`. -/
+def vsRO : Instr := .vstore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4
+def vlE : Instr := .vload (t := .cint) ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) 4 .plain
+
+/-- A memory with no block. -/
+def memE : Mem := { memArr with blocks := fun _ => none }
+
+/-- The volatile store into the `const` array has no step (`Mem.Store`:
+C17 6.7.3p6), as the plain store's (`lc_init_const`) ... -/
+theorem lc_vstore_ro_none : ¬ ∃ ev ρ' m', VolInstrStep ctxArr ρ₁ vsRO memRO ev ρ' m' := by
+  rintro ⟨ev, ρ', m', h⟩
+  cases h with
+  | store hp _ hs _ _ =>
+    simp only [Expr.eval, ρ₁, Cfg.Temps.set] at hp
+    cases hp
+    cases hs with
+    | mk hr hb hw _ =>
+      have : memRO.norm (.blk 0 4) = .blk 0 4 := rfl
+      rw [this] at hr
+      cases hr with
+      | blk hb' =>
+        simp only [memRO, ite_true, Option.some.injEq] at hb' hb
+        subst hb'
+        subst hb
+        simp [arrRO, Block.isWritable] at hw
+
+/-- ... nor has a volatile load of an object that does not exist
+(C17 6.5.3.2p4) ... -/
+theorem lc_vload_none : ¬ ∃ ev ρ' m', VolInstrStep ctxArr ρ₁ vlE memE ev ρ' m' := by
+  rintro ⟨ev, ρ', m', h⟩
+  cases h with
+  | load _ hL _ _ => cases hL with | mk _ hb _ => simp [memE] at hb
+
+/-- ... so each goes wrong, by `volUB` ... -/
+theorem lc_vol_fail_wrong {a : Act} {k : Cont} {stk : List Frame} {E : EnvSpec} {log : List Event}
+    (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
+    Lc.Step [] E log (.stmt (.instr vsRO) k a stk memRO) none .wrong ∧
+    Lc.Step [] E log (.stmt (.instr vlE) k a stk memE) none .wrong :=
+  ⟨.volUB rfl (by rw [hc, ht]; exact lc_vstore_ro_none), .volUB rfl (by rw [hc, ht]; exact lc_vload_none)⟩
+
+/-- ... while the defined store into the writable array
+(`lc_vstore_event`) has no silent step to `.wrong`: not `instrUB` (it is
+volatile), not `volUB` (it has a step). -/
+theorem lc_vstore_not_wrong {a : Act} {k : Cont} {stk : List Frame} {E : EnvSpec} {log : List Event}
+    (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
+    ¬ Lc.Step [] E log (.stmt (.instr vsRO) k a stk memArr) none .wrong := by
+  intro h
+  cases h with
+  | instrUB _ hv _ => cases hv
+  | volUB _ hn => rw [hc, ht] at hn; exact hn ⟨_, _, _, lc_vstore_event⟩
+  | call hcs => cases hcs
+  | callUB hcl _ => cases hcl
+
 /-- A `double`'s are its bits, at 64, and nothing else; so are a
 `float`'s, at 32. -/
 theorem lc_volVal_f64 (b : BitVec 64) : VolVal memArr (.flt .f64) (.f64 b) memArr b ∧

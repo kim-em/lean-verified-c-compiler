@@ -278,8 +278,8 @@ def loadBytes (R : Nat → Bool) (m : FMem) (a n : Nat) : Option (List (BitVec 8
   if touches R a n then none else readBytes m a n
 
 /-- Write bytes for a program store: none of them reserved (`R`) or
-not writable (`W`: `FStep.instr` passes the bytes not `writableB`), all
-mapped. -/
+not writable (`W`: `FStep.instr`, and for a volatile store `FStep.vol`
+and `FStep.volWrong`, pass the bytes not `writableB`), all mapped. -/
 def storeBytes (R W : Nat → Bool) (m : FMem) (a : Nat) (bs : List (BitVec 8)) : Option FMem :=
   if touches R a bs.length || touches W a bs.length then none else writeBytes m a bs
 

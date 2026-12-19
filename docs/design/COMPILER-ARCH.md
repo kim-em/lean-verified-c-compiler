@@ -1084,10 +1084,13 @@ first PR and agreed with lane G before its proof starts.
   volatile lvalue's read and an assignment's store, are in the IR, its
   semantics and the memory bridge since volatile part (c)'s c-1a;
   selection, the lowering to them and the target's volatile ranges are
-  later stages; a volatile object's initialisation, whose event
-  `C.Step.initVol` makes through `Mem.Initialise`, so also into a `const`
-  object, which `vstore`'s `Mem.Store` refuses, needs its own path in
-  the lowering), aggregates lowered in `lower`
+  later stages; an automatic volatile object's initialisation, whose
+  writes make events, the explicit ones by `C.Step.initVol` (through
+  `Mem.Initialise`) and the implicit zeros by `C.Step.initZeroVol` (writing
+  the bytes directly), neither through `Mem.Store`, so also into a `const`
+  object, which `vstore`'s `Mem.Store` refuses, needs its own path in the
+  lowering; a static one's bytes are installed at
+  startup, with no event), aggregates lowered in `lower`
   with the shared classifier, and variadic definitions (incoming stack
   parameters are in the slice since #755, `Bounds.maxParams` 22; calls
   of variadic functions, with outgoing stack arguments up to 22 in all,

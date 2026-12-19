@@ -32,8 +32,9 @@ every function of the units it transforms (`fold_unit`) meets it.
 The code a state carries is that of its running activation (the rest
 of a block, and its function) and of each suspended frame; every step
 reads expressions only through their values
-(`Expr.eval`), instructions only through their steps (`InstrStep`, which
-evaluates their operands), and a function only through its header and
+(`Expr.eval`), instructions only through their steps (`InstrStep`, or
+`VolInstrStep` for a volatile access, with its event; both evaluate
+their operands: `exec_map`, `vexec_map`), and a function only through its header and
 its blocks, so the rewritten code steps exactly as its input does.
 -/
 

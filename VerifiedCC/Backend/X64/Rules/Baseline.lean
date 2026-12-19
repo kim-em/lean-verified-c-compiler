@@ -216,7 +216,7 @@ def initRule (t : Sty) : Rule where
   scratch_ssa := storeCode_ssa_of t rfl rfl
 
 /-- A volatile load (volatile part (c)): `load`'s code for now. Selection's
-premise refuses a volatile access (`Proof.Select.instExtra`) until its
+premise refuses a volatile access (`Backend.X64.Select.instExtra`) until its
 tile makes the event (docs/TARGET-SEMANTICS.md, *Volatile accesses*). -/
 def vloadRule (t : Sty) : Rule where
   name := "vload"

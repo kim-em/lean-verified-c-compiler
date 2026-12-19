@@ -890,7 +890,7 @@ theorem store_sound (t : Sty) : RuleSound (.store t .addr .expr) none (storeCode
 
 /-- A volatile access's rule (volatile part (c)): its flat step is not
 `Cfg.FAct.instr`'s (`Cfg.FAct.vinstr`), so `InstrSound` asks nothing of
-it. Selection's premise (`Proof.Select.instExtra`) refuses a volatile
+it. Selection's premise (`Backend.X64.Select.instExtra`) refuses a volatile
 access until its tile makes the event (docs/TARGET-SEMANTICS.md,
 *Volatile accesses*). -/
 theorem vload_sound (t : Sty) : RuleSound (.vload t .addr) none (loadCode t) := by

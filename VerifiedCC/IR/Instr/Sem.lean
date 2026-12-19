@@ -213,8 +213,11 @@ def VolDef (m : Mem) : Sty → Val → Prop
 bits of value `v` of IR type `t` as `C.VolAbi` gives them (an integer's
 bit pattern at the type's width, a floating value's, a pointer's
 address, revealed but not exposed, `Mem.RevealPtr`), or, for a value
-that `C.VolAbi` gives none (`VolDef`: an indeterminate value, a pointer
-to a dead object), any bits. The source's access is then undefined
+that is not `VolDef` (an indeterminate value, a pointer to a dead
+object, a value of another type), any bits (`indet`, whose premise is
+`¬ VolDef m t v`). A live pointer is `VolDef` whether or not its block
+can be revealed: it has `ptr`'s bits or none, as `C.VolAbi.ptr`. For a
+value that is not `VolDef` the source's access is undefined
 (`C.Step.volUB`), so the lowering's simulation asks nothing of them; the
 flat machine's bits are among them whatever the value. -/
 inductive VolVal (m : Mem) : (t : Sty) → Val → Mem → BitVec t.width → Prop

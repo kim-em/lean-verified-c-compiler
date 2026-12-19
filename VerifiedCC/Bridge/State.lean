@@ -27,8 +27,8 @@ addresses `ta` of the blocks:
   environment's allocations avoid them.
 
 `op_sim` is the simulation of an instruction other than a call or a
-volatile access (`StepSlot`'s `opSim` takes those, by `vol_instr_sim`), at the
-state level: a flat step of `.op i` is matched by the source's step, or
+volatile access (a volatile access is `StepSlot`'s `opSim`'s, by
+`vol_instr_sim`; a call is `StepCall`'s `callSim`'s), at the state level: a flat step of `.op i` is matched by the source's step, or
 the source silently goes wrong.
 
 `Correct` is the statement of `Bridge.correct` (COMPILER-ARCH.md 3.3),

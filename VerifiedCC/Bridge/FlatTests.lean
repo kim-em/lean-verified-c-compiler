@@ -725,8 +725,30 @@ theorem vloadF64_bytes : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadF64It 0x18
   ⟨_, .vol rfl rfl, rfl⟩
 theorem vstoreF64_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vstoreF64It 0x18000)
       (some (.vol true 0x18000 (.mk 64 0x8877665544332211))) s ∧
-    (memAt s 0x18000, memAt s 0x18003, memAt s 0x18004, memAt s 0x18007) = (some 0x11, some 0x44, some 0x55, some 0x88) :=
+    [0x18000, 0x18001, 0x18002, 0x18003, 0x18004, 0x18005, 0x18006, 0x18007].map (memAt s) =
+      [some 0x11, some 0x22, some 0x33, some 0x44, some 0x55, some 0x66, some 0x77, some 0x88] :=
   ⟨_, .vol rfl rfl, rfl⟩
+
+/-- A volatile load may read a read-only byte (of `k`, mapped, `0x9000`;
+only a store needs it writable) ... -/
+def mV9 : FMem := fun a => if a = 0x9000 then some 9 else m3 a
+theorem vload_readonly_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadIt 0x9000 mV9)
+      (some (.vol false 0x9000 (.mk 8 9))) s ∧ dstAt s = some 9 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+
+/-- ... and a volatile store may write every byte a store may: a declared
+object's (`y`, `0x9020`) and an environment's live allocation's (the heap,
+`0x8000`). -/
+def vstWH (i : Inst) (x : BitVec 64) (h : Heap) : FState := .run (wAct x h) [i] (.ret none) [] m3
+theorem vstore_declared_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9020)
+      (some (.vol true 0x9020 (.mk 8 7))) s ∧ memAt s 0x9020 = some 7 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+theorem vstore_heap_ok : ∃ s, (flatLTS [unitW] FLW).step (vstWH vstoreIt 0x8000 [(0x8000, 0x8010)])
+      (some (.vol true 0x8000 (.mk 8 7))) s ∧ memAt s 0x8000 = some 7 :=
+  ⟨_, .vol rfl rfl, rfl⟩
+/-- Without the allocation, the same store is undefined (foreign bytes). -/
+theorem vstore_foreign_wrong : (flatLTS [unitW] FLW).step (vstWH vstoreIt 0x8000 []) none .wrong :=
+  .volWrong rfl rfl
 
 /-- A wide store into `w` with an unmapped byte inside it is undefined. -/
 theorem vstore4_partly_unmapped_wrong : (flatLTS [unitW] FLW).step (vstW vstore4It 0x9010 mV6) none .wrong :=

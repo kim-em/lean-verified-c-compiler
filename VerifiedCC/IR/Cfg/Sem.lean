@@ -257,9 +257,10 @@ included). The address and the bits are the rules'. For `Cfg.lts`
 (`IR.VolInstrStep`) the address is the accessed byte's, the revealed
 base of the accessed block plus the offset, and the bits are the value
 loaded or stored (`IR.VolVal`). As in `C.VolStep`, the address is not
-bounded here: in a reachable memory it is below `C.addrBound` (each
-block's address is placed by `C.ValidAddr`), and the bridge's `MemInv`
-puts it in the flat machine's range. -/
+bounded here: in a reachable memory it is below `C.Mem.addrBound` (a
+block placed at startup by the initial memory's consistency, one
+revealed later by `C.Mem.ValidAddr`), and the bridge's `MemInv` puts it
+in the flat machine's range. -/
 def VolEv : Instr → Event → Prop
   | @Instr.vload t _ _ _ _, .vol false _ (.mk w _) => w = volWidth t
   | @Instr.vstore t _ _ _, .vol true _ (.mk w _) => w = volWidth t
