@@ -330,6 +330,20 @@ compile_level() {
   CL_LEVEL=$seen
 }
 
+# image_diag LOG: the first lines of a linked-image check's diagnostics
+# (for a FAIL line), with the hash in the unit tag of each toy source
+# shown as <tag>. A unit's tag is its stem, `_`, and a hash of the
+# source's absolute path in hexadecimal without leading zeros, so 1 to
+# 16 digits (Driver/CUnit.lean, tagOf), and the path is under this run's
+# fresh workspace; it appears as itself in an internal symbol's label
+# (seq_HASH.last) and encoded in a local label (.Lvseq_5f_HASH_0_1,
+# `_` as _5f_: Backend/X64/Seq.lean, encTag). Without the hash, an
+# unchanged failure keeps its text, which is its key in the daily run's
+# issues (scripts/daily_main.py).
+image_diag() {
+  head -3 "$1" | sed -E 's/(arith|seq|demo|test_mini|test_5f_mini)(_5f_|_)[0-9a-f]{1,16}([^0-9A-Za-z]|$)/\1\2<tag>\3/g'
+}
+
 # clean_failure NAME DIR BUILD-RC [ALLOW]: a failed build is clean: the
 # build tool was not stopped by a timeout or a signal (BUILD-RC 124, or
 # above 128), and every lean-cc invocation recorded in DIR succeeded or

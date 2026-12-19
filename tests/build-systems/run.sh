@@ -148,12 +148,6 @@ setup() {
 # linked), since the units' code depends on it (Autoconf's default CFLAGS
 # has -O2 for lean-cc; CMake's and Meson's builds here are at -O0).
 # lean-cc runs directly, so with the original PATH (its host gcc).
-# image_diag LOG: the first lines of a linked-image check's diagnostics,
-# with the hash in each unit-tagged symbol (__vcc_text.Lvseq_5f_HASH: a
-# hash of the source's absolute path, under this run's fresh workspace)
-# shown as <tag>, so that an unchanged failure keeps its text, which is
-# its key in the daily run's issues (scripts/daily_main.py).
-image_diag() { head -3 "$1" | sed -E 's/(__vcc_[A-Za-z0-9_.]*_)[0-9a-f]{16}\b/\1<tag>/g'; }
 image_checks() {
   local name=$1 b=$2 s=$3 times=$6 inv=$7
   local p u lv_arith lv_seq lv_demo lv_test_mini

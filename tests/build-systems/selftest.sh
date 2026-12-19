@@ -15,6 +15,7 @@
 # refusal, a negative probe that never reached the linker, a changed
 # pinned file, a demo that hangs, a cache verified against an overriding
 # manifest, a unit optimisation level that is not recorded or not one,
+# image-check diagnostics that keep a per-run unit-tag hash,
 # and required parts that do not run. Fast: no build tool runs.
 #
 # OUTDIR must not exist or be an empty real directory (as run.sh's); it
@@ -386,6 +387,17 @@ inv levels-rsp; args_rec "$I" 0 @flags -c r.c
 level_is "a compile with a response file has no level read" "$I" r.c - "response file"
 inv levels-two; args_rec "$I" 0 -O2 -c ../src/a.c; args_rec "$I" 0 -O1 -c ../src/a.c
 level_is "two compiles of one source at different levels have no level" "$I" a.c - "a.c was compiled at -O1 and at -O2 in"
+
+# --- Image-check diagnostics without the per-run unit-tag hashes.
+newdir imgdiag
+printf '%s\n' "lean-cc: $D/demo: the linked image does not match the model (2 problems):" \
+  "  unit $D/seq.c: the piece placed by __vcc_text.Lvseq_5f_c869870ee46ebf7d is not inside the section its symbol names" \
+  "  unit $D/test-mini.c: seq_2fef1c6c988911b.last and .Lvtest_5f_mini_5f_141cc3a5_0_1 differ (subseq_x1 kept)" > "$D/a.log"
+g=$(image_diag "$D/a.log")
+[[ $g == *"__vcc_text.Lvseq_5f_<tag> is not inside"* && $g == *"seq_<tag>.last and .Lvtest_5f_mini_5f_<tag>_0_1 differ"* \
+   && $g == *"$D/seq.c"* && $g == *"subseq_x1 kept"* && $g != *c869870ee46ebf7d* && $g != *2fef1c6c988911b* ]] \
+  && ok "image_diag: unit-tag hashes of 16 and fewer digits, encoded and plain, become <tag>; paths and other names are kept" \
+  || bad "image_diag: got: $g"
 
 # --- A pinned file changed by the build.
 # The fixture is a new regular file (cat, never a copy of a link), so the
