@@ -7,15 +7,19 @@ import Main.Theorems
 /-!
 # The pinned startup memory has a consistent placement (issue #733)
 
-`ImageStart` starts the source at `pin T units L m`: a startup memory `m`
-that matches the image (`C.InitMem`, `ImageMem`), with the image's
-placement of its blocks recorded (`pins`). Someone who discharges the
-safety premise of the safe-program corollary (`compile_safe`) has to
-know that this memory has a consistent placement
-(`C.Mem.Consistent`). Without one, the first allocation is undefined.
-`pin_consistent` gives one from the corollary's own premises, and
-`imageStart_consistent` restates it for every initial state that
-`ImageStart` admits.
+An initial state of `ImageStart` is undefined behaviour from startup
+(`.wrong`, when a static initialiser is undefined, `C.StartupOK`), or
+starts the source at `pin T units L m`: a startup memory `m` that matches
+the image (`C.InitMem`, `ImageMem`), with the image's placement of its
+blocks recorded (`pins`). A proof of the safety premise of the
+safe-program corollary (`compile_safe`) that reasons about placement
+needs this memory to have a consistent placement (`C.Mem.Consistent`).
+Without one, the source's rules that ask for a consistent placement
+fail: an allocation of an automatic object, for example, is then
+undefined. `pin_consistent` gives a placement from the corollary's own
+premises (for `Compile.compileObj` at x86-64 Linux). For every initial
+state that `ImageStart` admits, `imageStart_consistent` gives the
+disjunction: `.wrong`, or `.wait [] m'` with `m'` placed consistently.
 -/
 
 namespace VerifiedCC.Main
@@ -60,22 +64,26 @@ theorem _root_.VerifiedCC.Bridge.StartMem.consistent {gs : List IR.Cfg.Unit} {FL
 loader assumption `Open.LinkLoaded`), every startup memory `m` that
 matches the image (`C.InitMem`, `ImageMem`) has a placement consistent
 with `pin .x86_64_linux units L m`, the memory of `ImageStart`'s
-initial states: each block at its label's address in the link. This
-holds for the revealed blocks and for the unrevealed ones (the internal
-statics and functions) alike.
+defined initial states (those with `C.StartupOK`): each block at its
+label's address in the link. This holds for the revealed blocks and for
+the unrevealed ones alike (the internal statics and functions that the
+environment cannot reach).
 
 The lemma is stated for `compileObj` and not for an arbitrary
 `Compiler`, for two reasons:
-* The link premises say nothing of the extents of the units' own
-  symbols. `declsFit` and `objsFit` cover the foreign objects only. A
-  compiler that put two statics at one address would link, and the pins
-  would then be inconsistent. For `compileObj`, the extents come from
+* The link premises do not establish that the extents of the units'
+  own source blocks are pairwise disjoint: `declsFit` and `objsFit`
+  cover the foreign objects only. A compiler that put two ordinary
+  internal statics at one address would link, and the pins would then
+  be inconsistent. For `compileObj`, the extents come from
   the layout that emission gives the symbols (`layout_wf`): distinct
   symbols at disjoint, aligned, positive addresses below `2 ^ 47`.
 * The block of an environment object declared only as an array of
   unknown length (`extern int a[];`) has a size the environment
-  chooses (`C.InitBlock.objEnv`), which `ImageMem` does not tie to the
-  image. Such a block could cover one of the units' unrevealed statics.
+  chooses (`C.InitBlock.objEnv`: positive, a whole number of elements).
+  `ImageMem` asks a loaded byte at each of its offsets, but does not tie
+  the size to the foreign symbol's recorded extent. Such a block could
+  cover one of the units' unrevealed statics in mapped memory.
   `compileObj` refuses units that use such an object: the intake's
   `Typed` asks every used global for a size (`startSize_of`). -/
 theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
@@ -99,8 +107,8 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
     intro P hP'
     obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hP'
     exact hp.2.2.2.1 x hx
-  -- A revealed address is the layout's: every symbol has a layout
-  -- address, which is its label's address in the link.
+  -- A revealed address is the layout's: every startup symbol has a
+  -- layout address, which is its label's address in the link.
   have hrev : ∀ b s blk a, (srcOf .x86_64_linux units).syms[b]? = some s → m.blocks b = some blk →
       blk.addr = some a → (X64.Emit.layout L objs st).symAddr s = some a := by
     intro b s blk a hbs' hblk ha
@@ -133,9 +141,10 @@ theorem imageStart_consistent {units : List (Opts × Ast.Program)} {bases : List
   · exact .inl h
 
 /-- `imageStart_consistent` takes `compile_safe`'s premises as they are,
-so it combines with the corollary directly: a safety argument that may
-assume a consistent placement of the initial memory discharges the
-corollary's safety premise. -/
+so it combines with the corollary directly. A safety argument for the
+initial states of `ImageStart` may assume their disjunction: it still
+has to rule out the `.wrong` starts (an undefined static initialiser),
+and may use a consistent placement for the `.wait [] m` starts. -/
 example (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
     (s₀ : MachineState)

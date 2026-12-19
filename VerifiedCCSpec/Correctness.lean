@@ -308,7 +308,9 @@ def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : L
 /-- A startup memory `m` with the image's placement of its blocks fixed
 (`pins`, for the blocks whose labels have addresses in the link): the
 memory of the statements' initial states (`ImageStart`). For the
-compiler `Compile.compileObj`, under the statements' premises, it has a
+compiler `Compile.compileObj` at `Target.x86_64_linux`, under the
+statements' premises (`LinkedFrom`, `C.Linked.WF`, `Open.LinkLoaded`)
+and for a startup memory `m` with `C.InitMem` and `ImageMem`, it has a
 consistent placement (`C.Mem.Consistent`): `Main.pin_consistent`, and
 `Main.imageStart_consistent` for `ImageStart`'s initial states (issue
 #733). -/
