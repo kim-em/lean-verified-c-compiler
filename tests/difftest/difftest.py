@@ -870,9 +870,9 @@ def redact(rec):
     out = {k: rec[k] for k in ("corpus", "path", "sha256", "origin", "class", "three_way") if k in rec}
     if rec.get("why"):
         out["why"] = rec["why"].split(": ", 1)[0][:200]
-    st = {k: rec[k]["status"] for k in STATUS_KEYS if isinstance(rec.get(k), dict) and "status" in rec[k]}
-    if st:
-        out["statuses"] = st
+    # Always present, {} when no step was reached, so that the summary and
+    # a failing case's meta.json have one shape.
+    out["statuses"] = {k: rec[k]["status"] for k in STATUS_KEYS if isinstance(rec.get(k), dict) and "status" in rec[k]}
     if isinstance(rec.get("interp"), dict):
         out["interp"] = rec["interp"].get("status")
     return out
@@ -928,8 +928,10 @@ def cmd_corpus(a):
                    "slice_check": "frontend" if sl else "lexical", "config": cfg.to_json(),
                    "seconds": round(time.time() - t0, 1), "init_guard": guard,
                    "excluded": {os.path.relpath(p, harness.REPO): w for p, w in excluded.items()},
-                   # Every selected file with its origin, as tests/MANIFEST requires.
-                   "selected": [{k: r.get(k) for k in ("corpus", "path", "sha256", "origin", "class")}
+                   # Every selected file with its origin and its exit statuses
+                   # (`redact`'s), as tests/MANIFEST requires.
+                   "selected": [{**{k: r.get(k) for k in ("corpus", "path", "sha256", "origin", "class")},
+                                 "statuses": r["statuses"]}
                                 for _, r, _ in selected]}
         with open(os.path.join(out_dir, "summary.json"), "w") as f:
             json.dump(summary, f, indent=1)

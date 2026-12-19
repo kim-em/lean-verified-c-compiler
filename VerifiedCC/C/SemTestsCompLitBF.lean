@@ -194,7 +194,7 @@ theorem lit_bf_store_runs :
       (.inr noConst_bfs) rfl rfl rfl (by decide) noMis_bfs
       (noRange2 _ _ fun st hst p e h => by rcases hst with rfl | rfl <;> cases h; intro _ _ _ _ _ h; cases h)
       noFlex_bfs,
-    .litPickBF (i := 0) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil)), _,
+    .litPickBF (i := 0) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil)) (fun _ => rfl), _,
     .litStoreBF (z := 1) rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ (by decide)) rfl rfl) (slots_open slots_nil), _,
     .litZero (n := 4) (off := 4) (sty := intTy) (b := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
@@ -216,14 +216,14 @@ theorem lit_bf_zero_runs :
     bfRead_ints rfl rfl (by decide)⟩
 
 /-- **The bit-field's store is picked from any place** among the pending
-stores (6.7.9p23), after the store of `b` here, with the footprint of the
+stores (6.7.9p23; a converted value only first, `lit_bf_conv_waits`), after the store of `b` here, with the footprint of the
 steps taken settled (they are sequenced before it). -/
 theorem lit_bf_any_order (fp : Footprint) :
     Red (XV bfsTy) (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] one]) bfsTy [.val .void fp, o, o])
         litMem
       (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] one]) bfsTy
         [.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fp.settle (.src one), o, o]) litMem :=
-  .litPickBF (i := 1) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil))
+  .litPickBF (i := 1) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil)) (by decide)
 
 /-! ### Through members: `struct Outer { char c; struct S1 inner; }` -/
 
@@ -249,7 +249,7 @@ theorem lit_bf_nested_store :
         (.op (litN ⟨[]⟩) outerTy [.val .void (bfInitFoot bfB 0 8)]) m' ∧
       Mem.BFRead m' bfB 0 8 m' (.int 2) ∧ Mem.BFRead m' bfA 0 8 m' (.int (-1)) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) :=
-  ⟨by decide, .litPickBF (i := 0) rfl rfl rfl rfl (slots_open slots_nil), _,
+  ⟨by decide, .litPickBF (i := 0) rfl rfl rfl rfl (slots_open slots_nil) (fun _ => rfl), _,
     .litStoreBF (z := 2) rfl rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil,
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), rfl⟩
@@ -353,6 +353,28 @@ theorem lit_bf_float_ub :
   ⟨.litStoreBFUB rfl rfl rfl bfs_a
       (fun ⟨_, _, h, _, hf, _⟩ => by cases h; exact absurd (hf rfl) (by decide)) (fun h => by cases h) slots_nil,
     (bf_store_none _ _ _ (fun _ _ _ h _ hf _ => by cases h; exact absurd (hf rfl) (by decide)) rfl)⟩
+
+/-- **A converted bit-field value is picked only first** (`convAtWrite`):
+in `(struct bfs){.b = 1, .a = x}`, with `x` a `double`, the conversion of
+`x` to `int a:3`'s declared type belongs to `a`'s write, after `b`'s, so
+with no value held `x` is not evaluated first (`Red.litPickBF`; a store
+to `a`, no subobject, is not `Red.litPick`'s either). -/
+theorem lit_bf_conv_waits (fp : Footprint) :
+    ¬ Red (XV bfsTy) (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] fltI]) bfsTy [.val .void fp, o, o])
+        litMem
+      (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] fltI]) bfsTy
+        [.seqd (litN ⟨[.store #[.member 5 0] fltI]⟩) bfsTy fp.settle (.src fltI), o, o]) litMem := by
+  intro h
+  cases h with
+  | @litPick x steps hs ty fp m lv path e off sty i hlv hst =>
+    have hsub : subobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) lv.type
+        [.member 5 0] = some (off, sty) := by assumption
+    cases hlv
+    exact bfNone hsub bfs_a_sub
+  | @litPickBF x steps hs ty fp m lv path e off bf i _ hst =>
+    rcases i with _ | _ | i <;> simp at hst
+    have hc : convAtWrite fltI = true → 1 = 0 := by assumption
+    exact nomatch hc rfl
 
 /-- **A floating initialiser that fits the field is stored**: `(struct
 bfs){.a = 3.75}`, converted (truncated, 6.3.1.4p1) to 3, which fits `int
@@ -787,7 +809,7 @@ theorem lit_bf_pick_after_start :
       (.inr noConst_h) rfl rfl rfl (by decide) noMis_h
       (noRange2 _ _ fun st hst p e h => by rcases hst with rfl | rfl <;> cases h <;> intro _ _ _ _ _ h <;> cases h)
       noFlex_h,
-    .litPickBF (i := 1) rfl rfl rfl rfl (slots_open (slots_open slots_nil))⟩
+    .litPickBF (i := 1) rfl rfl rfl rfl (slots_open (slots_open slots_nil)) (by decide)⟩
 
 /-- **A field with bytes it fills and bytes it shares**, `struct M`'s
 `a`: only byte 1 is covered by its step (`stepsCover`); a character
