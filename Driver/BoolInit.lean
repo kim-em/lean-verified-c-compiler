@@ -90,7 +90,13 @@ not a semantic rule (docs/C-SEMANTICS.md, *Restrictions of the
 supported domain*). An overflow in the constants is reported by the fold
 (`const.overflow`), which the driver refuses wherever it is
 (`Driver.Overflow`). A structure or union's initialiser
-(`compInitBad`) may still name objects and form pointers (issue #807).
+(`compInitBad`, milestone 12's RC-1b, issue #807) gets the `_Bool` and
+`typeof` keyword check over all of it, and each of its members of
+integer type, found through the typed initialiser, the integer object's
+scan; its pointer members are not scanned, as a pointer object's
+initialiser is not. What the scans keep out is undefined in C17 (the
+fold gives it a value: more defined than C17, docs/C-SEMANTICS.md,
+c17-87 and c17-149), so they are fidelity refusals.
 -/
 
 namespace Driver.BoolInit
@@ -463,13 +469,109 @@ may convert to `_Bool`: a `_Bool` or `typeof` keyword, or a typedef name
 of `bt` (`boolTypedefs`), anywhere, the operands of `sizeof` included
 (refusing more). A member is not of type `_Bool` (`Slice.memberOk`), so
 an initialiser converts to `_Bool` only by a cast, which names the type
-one of these ways; the initialiser may name objects (`&g`), as an
-integer object's may not. -/
-def compInitBad (bt : Std.HashSet String) (ts : List Token) : Option SrcPos :=
+one of these ways. -/
+def compKwBad (bt : Std.HashSet String) (ts : List Token) : Option SrcPos :=
   (ts.find? fun t => match t.kind with
     | .kw .bool | .kw .typeof | .kw .typeofUnqual => true
     | .ident n => bt.contains n
     | _ => false).map (·.pos)
+
+/-- The index after the `]` closing the designator `[` before index `i`
+of `toks`, at bracket depth `d` (1 just after the `[`). -/
+def skipBracket (toks : Array Token) (i d : Nat) : Nat :=
+  if h : i < toks.size then
+    let k := toks[i].kind
+    if k == .punct .rbracket then (if d ≤ 1 then i + 1 else skipBracket toks (i + 1) (d - 1))
+    else if k == .punct .lbracket then skipBracket toks (i + 1) (d + 1)
+    else if k == .eof then i
+    else skipBracket toks (i + 1) d
+  else i
+termination_by toks.size - i
+
+/-- The elements of the brace-enclosed initialiser list whose `{` is
+before index `i` of `toks` (`lvl` lists open, `st` at the start of an
+element), onto `acc`: each element that is an expression, as the range
+`[a, b)` of its tokens, its designators (`.m`, `[k]`, `[k ... l]` and
+the `=`) left out, nested lists entered. `none` if the tokens do not
+have that shape (the scan then refuses). One pass over the list. -/
+def leafRanges (toks : Array Token) (i lvl : Nat) (st : Bool) (acc : Array (Nat × Nat)) :
+    Option (Array (Nat × Nat)) :=
+  if lvl == 0 then some acc else
+  if h : i < toks.size then
+    let k := toks[i].kind
+    if st then
+      if k == .punct .lbrace then leafRanges toks (i + 1) (lvl + 1) true acc
+      else if k == .punct .rbrace then leafRanges toks (i + 1) (lvl - 1) false acc
+      else if k == .punct .dot then leafRanges toks (i + 2) lvl true acc
+      else if k == .punct .lbracket then
+        let j := skipBracket toks (i + 1) 1
+        if j ≤ i then none else leafRanges toks j lvl true acc
+      else if k == .punct .assign then leafRanges toks (i + 1) lvl true acc
+      else if k == .eof then none
+      else
+        let j := initEnd toks i 0 0
+        if j ≤ i then none else leafRanges toks j lvl false (acc.push (i, j))
+    else if k == .punct .comma then leafRanges toks (i + 1) lvl true acc
+    else if k == .punct .rbrace then leafRanges toks (i + 1) (lvl - 1) false acc
+    else none
+  else none
+termination_by toks.size - i
+
+/-- The type of an integer member: an integer or enumerated type
+(`_Bool` included), atomic or not. -/
+def intLeafTy : CType → Bool
+  | .int _ | .enum _ => true
+  | .atomic b _ _ => intLeafTy b
+  | _ => false
+
+/-- The scalars of integer type of the typed initialiser, in order. The
+fold keeps only their values (a constant, `intConst`), so the operations
+that produced them are in the source tokens only. -/
+def intLeaves : StaticInit → List Ast.Expr
+  | .scalar e => match e with
+    | .mk _ (.mk t _ _) _ _ => if intLeafTy t then [e] else []
+  | .array es | .struct es => (es.attach.toList.map fun ⟨x, _⟩ => intLeaves x).flatten
+  | .union _ v => intLeaves v
+  | _ => []
+
+/-- The first token of the initialiser of a structure or union object (or
+an array of them) at index `j` of `toks` (its `{`), ending at index `e`,
+that fails its check: `compKwBad` over all of it; then, for each scalar
+member of integer type of the typed initialiser `si` (`intLeaves`), the
+element of the list holding the position the frontend gives it (`idx`)
+checked as an integer object's initialiser is (`boolInitBad` for a
+`_Bool`, `intInitBad` otherwise); the member's own position if no
+element holds it. Pointer members are not checked here, as a pointer
+object's initialiser is not (issue #807). -/
+def compInitBad (bt : Std.HashSet String) (c : IntNames) (idx : Std.HashMap SrcPos Nat)
+    (toks : Array Token) (j e : Nat) (si : StaticInit) : Option SrcPos :=
+  match compKwBad bt (toks.extract j e).toList with
+  | some q => some q
+  | none =>
+    let leaves := intLeaves si
+    if leaves.isEmpty then none else
+    let first := match toks[j]? with | some t => t.pos | none => default
+    if (toks[j]?.map (·.kind)) != some (.punct .lbrace) then some first else
+    match leafRanges toks (j + 1) 1 true #[] with
+    | none => some first
+    | some rs =>
+      let owner : Std.HashMap Nat (Nat × Nat) := rs.foldl (init := {}) fun m (a, b) =>
+        (List.range' a (b - a)).foldl (fun m k => m.insert k (a, b)) m
+      -- Each element is scanned once, however many members share it (a
+      -- GNU range designator, `[0 ... 9] = E`), with its first member's
+      -- type.
+      let rec go (seen : Std.HashSet Nat) : List Ast.Expr → Option SrcPos
+        | [] => none
+        | .mk _ q _ loc :: rest =>
+          match idx[loc]?.bind (owner[·]?) with
+          | none => some loc
+          | some (a, b) =>
+            if seen.contains a then go seen rest else
+            let ts := (toks.extract a b).toList
+            match (if qHasBool q then boolInitBad ts else intInitBad c ts) with
+            | some r => some r
+            | none => go (seen.insert a) rest
+      go {} leaves
 
 /-- The initialiser is the zero initialisation of an object declared
 without one (C17 6.7.9p10; the frontend gives a block-scope `static int
@@ -504,7 +606,8 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
         | none => if zeroInit g.init then none else some g.loc
         | some j =>
           let it := (toks.extract j (initEnd toks j 0 0)).toList
-          if cHasComp g.type.ty then compInitBad bt it
+          if cHasComp g.type.ty then
+            compInitBad bt c idx toks j (initEnd toks j 0 0) ((g.init.map (·.typed)).getD .zero)
           else if qHasBool g.type then boolInitBad it else intInitBad c it
     else none
 

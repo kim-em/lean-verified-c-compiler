@@ -1545,14 +1545,39 @@ theorem bool_init_idents : True := by
 /-- Rebased onto PR #53: a static structure or union's initialiser is
 folded member by member as an integer object's is, so a cast to `_Bool`
 in it (written, through a typedef name, or by `typeof`) is refused
-(`BoolInit.compInitBad`); one naming objects (`&g`, a decayed array) is
-not. -/
+(`BoolInit.compInitBad`). Milestone 12's RC-1b (issue #807): each member
+of integer type is scanned as an integer object's initialiser, the
+element found by the position the typed initialiser gives it, through
+designators, nested braces and brace elision; a pointer member naming
+objects (`&g`, a decayed array) is not scanned. -/
 theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") (some [(2, 36)])
   run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nstruct s { int x; } g[2] = { { 1 }, { (B)(a + 100) } };") (some [(3, 40)])
   run_tac expectEq (boolInitCols "int a[2];\n_Bool b;\nunion u { int x; } g = { (__typeof__(b))(a + 100) };") (some [(3, 27)])
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { 7 % 3, &a[1] };\nstruct s h = { sizeof(int), a };") (some [])
   run_tac expectEq (boolInitCols "int f(void) { static struct s { int x; } v = { (_Bool)f }; return v.x; }") (some [(1, 49)])
+  -- Issue #807's cases, each refused in an integer member.
+  run_tac expectEq (boolInitCols "struct {int x;} s = {(int)((char *)0 + 5)};") (some [(1, 35)])
+  run_tac expectEq (boolInitCols "struct {int x;} s = {(int)((char *)0 + 2147483647 + 1)};") (some [(1, 35)])
+  run_tac expectEq (boolInitCols "extern int missing; struct {int x;} s = {0 && &missing};") (some [(1, 48)])
+  run_tac expectEq (boolInitCols "_Bool typedef B; int a[2]; struct { int m; } s = { (B)(a + 100) };") (some [(1, 53)])
+  -- Through designators, nested braces, arrays of structures and brace
+  -- elision, and in a union's member.
+  run_tac expectEq (boolInitCols "int a[2]; struct { int m[2]; } s[2] = { [1] = { .m[1] = (int)((char *)0 + 1) } };") (some [(1, 70)])
+  run_tac expectEq (boolInitCols "int a[2]; struct { int x, y; } s[] = { 1, 2, 3, (int)(_Bool)a };") (some [(1, 55)])
+  run_tac expectEq (boolInitCols "extern int missing; union { long n; int *p; } u = { .n = 1 ? 7 : !&missing };") (some [(1, 68)])
+  run_tac expectEq (boolInitCols "int x; struct { int *p; unsigned long n; } s = { &x, (unsigned long)&x };") (some [(1, 70)])
+  -- Admitted: enumeration constants, integer typedef casts, sizeof and
+  -- offsetof in integer members; objects, strings and null pointers in
+  -- pointer members; strings in character-array members.
+  run_tac expectEq (boolInitCols "enum { A = 3, B }; typedef unsigned long u64; int a[2]; struct { int m; int *p; const char *n; char s[4]; } t[] = { { A, &a[1], \"x\", \"abc\" }, { .m = (int)(u64)1 << 3, .p = a + 1, .n = 0 }, [3] = { sizeof(a), 0, \"y\" } };") (some [])
+  run_tac expectEq (boolInitCols "struct S { int k; struct { unsigned b : 3; long l; } in; } s = { 1, { 2, 3L } }, t = { .in.l = __builtin_offsetof(struct S, in) };") (some [])
+  -- A GNU range designator: the element is scanned once.
+  run_tac expectEq (boolInitCols "enum { A = 4 }; struct { int x; } s[3] = { [0 ... 2] = { A } };") (some [])
+  run_tac expectEq (boolInitCols "struct { int x; } s[3] = { [0 ... 2] = { (int)((char *)0 + 1) } };") (some [(1, 55)])
+  -- A pointer member is not scanned (issue #807: undefined, folded to the
+  -- null pointer; docs/C-SEMANTICS.md, c17-149).
+  run_tac expectEq (boolInitCols "extern int missing; struct { int *q; } s = { 0 ? &missing : 0 };") (some [])
   trivial
 
 /-- Rebased onto PR #53: a `%` in a static structure's initialiser is

@@ -4345,6 +4345,9 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # the frontend folds pointer arithmetic, its overflow and references to
 # undefined names without a check. Each form is refused at its token;
 # real code's forms pass (tests/intake/accept/static-int-idents.c).
+# The ri-agg cases are milestone 12's RC-1b (issue #807): a structure or
+# union's integer members are scanned the same way, through designators
+# and nested braces.
 # ri-nested-td covers the integer path (p.typedefs gives B as _Bool), not
 # the typedef scan's depth fix, which ri-struct-td and ri-block-td test.
 for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
@@ -4361,7 +4364,10 @@ for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
          'ri-shadow|typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);|3:16' \
          'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);|3:16' \
          'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };|3:26' \
-         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }|2:70'; do
+         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }|2:70' \
+         'ri-agg-null|struct { int x; } s = { (int)((char *)0 + 5) };|1:38' \
+         'ri-agg-and|extern int missing;\nstruct { int x; } s[2] = { [1] = { .x = 0 && &missing } };|2:47' \
+         'ri-agg-obj|int x;\nstruct S { unsigned long n; } s = { (unsigned long)&x };|2:53'; do
   n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
   printf "$body\\nint main(void) { return 0; }\\n" > "$out/$n.c"
   if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.bool-init)"

@@ -288,7 +288,8 @@ BOOL_INIT_MSG = (
     "typedef name nor named in a block-scope typedef declaration or one that may name _Bool, a "
     "tag or an offsetof member with no index, and no pointer declarator, string literal but a "
     "whole element, compound literal, statement expression, nullptr or ->; a structure or "
-    "union's none of those keywords and no typedef name of _Bool) [driver.bool-init]")
+    "union's none of those keywords and no typedef name of _Bool, and each integer member's as "
+    "another integer object's) [driver.bool-init]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.

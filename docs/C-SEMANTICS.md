@@ -2122,7 +2122,9 @@ static structure or union's initialiser is folded member by member as an
 integer object's is (`StaticInit.staticScalar`), so the driver's source path refuses a
 cast to `_Bool` in it, written, through a typedef name or by `typeof`
 (`Driver.BoolInit.compInitBad`), as it does in integer objects'
-initialisers (*Restrictions of the supported domain*).
+initialisers, and checks each member of integer type as an integer
+object's initialiser (milestone 12's RC-1b; *Restrictions of the
+supported domain*).
 
 ## Arrays of arrays (`Value.lean`, `objSize`)
 
@@ -11978,6 +11980,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Restrictions of the supported domain](#c17-85) | 5.1.2.2.1p2 | nothing (the strings are the host's, not the compiled code's: the model fixes `argv[1] == argv[2]` as false, and the guarantee covers only the hosts that give each string its own array) |
 | [Restrictions of the supported domain](#c17-86) | 6.6p4, 6.5p5 | , for a unit already elaborated (the driver's source path refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow |
 | [Restrictions of the supported domain](#c17-87) | 6.5.6p8 | discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic) |
+| [Restrictions of the supported domain](#c17-149) | 6.9p5, 6.3.2.3p7, 7.19p3, 6.5p5 | discarding the execution of an elaborated unit, or replacing an observable folded value, on the basis of a static-initialiser fold's erased reference to an undefined external name, misaligned pointer conversion, out-of-bounds `offsetof` subscript (until the pin includes lean-c-frontend#341) or unreported overflow in a pointer's operand |
 | [Known imprecisions (TODO)](#c17-88) | 6.5.2.5p7 | merging block-scope `const` compound literals with equal values or overlapping representations |
 | [Known imprecisions (TODO)](#c17-89) | 6.7.4p4 | rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`, and likewise, with no erasure, for a `main` that is an external inline definition (`extern inline int main(void) { return 0; }`: `closedInit`'s `Linked.WF` premise excludes only inline-only definitions, and `MainDef` does not check the specifier it keeps) |
 | [Known imprecisions (TODO)](#c17-90) | 6.7.4p8 | discarding the returning path of the inline copy on the strength of the erased `_Noreturn` specifier |
@@ -12712,9 +12715,10 @@ initializer, `Driver.BoolInit`, refuses `unsigned long t = (unsigned
 long)&x;` and `unsigned long a[1] = { (unsigned long)&x };` (an
 object's name) and `long t = (long)(int *)0;`, `long t = (long)(int
 *)sizeof x;` and `unsigned char n = (unsigned char)(void *)256;` (a
-pointer declarator outside the operand of `sizeof`) first, while a
-structure or union member, `struct S { unsigned long n; } s = {
-(unsigned long)&x };`, reaches `slice.init`, issue #807): the semantics checks the
+pointer declarator outside the operand of `sizeof`) first, and an
+integer member of a structure or union the same way, `struct S {
+unsigned long n; } s = { (unsigned long)&x };` (RC-1b, issue #807); a
+retained conversion that reaches the intake is `slice.init`'s): the semantics checks the
 initializer's evaluation (`InitExprsOK`) but starts from memory that
 does not keep a new exposure it may make (`InitMem.exposedShared`
 exposes only the objects shared with the environment, such as one of
@@ -12789,8 +12793,8 @@ promises only that its side effects happen once) by `slice.range`
 its typed and flattened values (`Slice.checkStaticInit`), where neither
 refusal applies (`int *p[2] = { [0 ... 1] = (int *)16 };` at file
 scope is admitted). Tests: tests/intake/accept/ptr-int.c;
-tests/intake/reject/static-ptrtoint-agg.c (the scalars: DriverTests'
-`bool_init_idents`, tests/run.sh's `ri-obj` and `ri-lit`);
+DriverTests' `bool_init_idents` and `bool_init_comp`, tests/run.sh's
+`ri-obj`, `ri-lit` and `ri-agg-obj` (the driver's refusals);
 `conv_ptr_int_edges`, `intToPtr_pun`, `ptr_int_conv_impure`,
 `static_ptrToInt_rejected` and the #440 PR 3b source guards in
 tests/lean/IntakeTests.lean; `voidptr_outside` in
@@ -13293,8 +13297,13 @@ round 1 on PR #795, issue #807). These refuse defined initialisers too:
 enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
 *)0` and `(unsigned char)(void *)256`;
 and a structure or union's none of these `_Bool` and `typeof`
-keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
-objects, `&g`, and form pointers whose arithmetic the frontend folds unchecked, issue #807; TODO: the frontend keeps the converted operand, as it
+keywords (any spelling above) and no typedef name declared with one,
+and each of its members of integer type, the element of the
+initialiser holding the position the typed initialiser gives it, the
+integer object's allowlist (`compInitBad`, milestone 12's RC-1b, issue
+#807: its pointer members, `&g`, are not scanned, as a pointer
+object's initialiser is not; a member whose position falls in no
+element is refused). <a id="c17-149"></a>*More defined than C17 (6.9p5, 6.3.2.3p7, 7.19p3, 6.5p5): forbids* discarding the execution of an elaborated unit, or replacing an observable folded value, on the basis of what lean-c-frontend's static-initialiser fold (`Elab/StaticInit.lean`) has erased, each undefined in C17 and folded to the value the remaining operations give, so that no defined program's value changes (issue #807; kim-em/lean-c-frontend#334, #335, #336): a reference to an external name with no definition in an operand the fold does not evaluate, though 6.9p5 counts it as a use (`0 && &missing`, `1 ? 7 : !&missing`, `_Generic(&missing, int *: 7)`, an overridden initialiser; `evalArith`'s `.logAnd`, `.logOr` and `.cond` cases, `ptrConstP`'s `.cond`, the selected association of a `.generic`); a conversion to a pointer type the value is not aligned for (`(int)(unsigned *)(int *)17`; `ptrConstP`'s `.pointerToPointer` case); an `offsetof` subscript past its array (`offsetof(struct S, a[3])` with `int a[2]`; `Elab/Body.lean`'s `offsetof`), until the frontend pin includes lean-c-frontend#341, which rejects it (`expr.offsetof-bounds`); and an overflow in a pointer's integer operand, its index or a pointer-valued condition, which `ptrConstP` evaluates without reporting it (`(int)(void *)(I + 1)` with `I` `INT_MAX`; c17-86 covers the overflows `const.overflow` reports). `lean-cc`'s source path refuses these forms in the static initialisers of integer objects and of structures' and unions' integer members (`Driver.BoolInit`, a restriction); a pointer object's or pointer member's (`int *p = 0 ? &missing : 0;`, folded to the null pointer) is not scanned, and this paragraph alone covers it. (TODO: the frontend keeps the converted operand, as it
 does for a pointer converted to an integer, then a repin); a GNU `case`
 range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside
