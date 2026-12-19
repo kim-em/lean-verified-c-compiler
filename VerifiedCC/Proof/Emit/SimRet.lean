@@ -434,9 +434,10 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
       rw [hdrsp, ← hsp']; rfl
     have hpcra : (Int64.ofBitVec (ofBytes bs)).toBitVec = ra' := by rw [Int64.toBitVec_ofBitVec, hra0]
     have hdfd : d.df = false := hd2.trans hdf
-    have hwa : WaitAgree E (Mx.stkReserved stk) a.outSP d.dmem (retMem a s.data.dmem m) := by
+    have hwa : WaitAgree E (Mx.stkReserved stk) (Bridge.Flat.below E.I.base.stackLo a.outSP) d.dmem
+        (retMem a s.data.dmem m) := by
       rw [hd1]; exact (memAgree_retMem (h' := h) hMA hmap).wait _
-    have hsn := hwa.snapAt hlo
+    have hsn := hwa.snapAt_below (h := a.heap) hlo
     -- the source's return, whose value `rax` holds (`RetAt`)
     obtain ⟨v', hsrc, hret⟩ : ∃ v', Plus E.src (.run a [] (.ret v) stk m) [.retOut v' (byte d.dmem)]
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) ∧ Abi.RetAt v' d := by

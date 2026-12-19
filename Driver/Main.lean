@@ -980,9 +980,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             die s!"lean-cc: {out}: the inputs the link included carry the unit record of {what} {k} times ({n} among them), but the image carries it {outCounts.getD r 0} times (a linker script discarded one? or a partial link, ld -r, left one object more than one input section {UnitRecord.sectionName}, each counted as a copy of the object: not supported), so a unit would not be checked; not supported"
         -- A shared library the link loaded (named by a linker script's
         -- `INPUT`, which the pre-scan does not read) keeps its notes out
-        -- of the image: one with records is refused, as when it is named
-        -- (`prescan`), and a loaded file that cannot be found refuses the
-        -- link (PR 61's fourth review), but for GCC's LTO partitions,
+        -- of the image, and is foreign whatever it records, as when it is
+        -- named (`prescan`; PIC PR 6c, #722). A loaded file that cannot be
+        -- found refuses the link (PR 61's fourth review), but for GCC's LTO partitions,
         -- which it removes before it returns, in a link with LTO bytecode
         -- among its inputs (PR 61's fifth review): foreign code, as
         -- lean-cc's objects are never LTO bytecode.
@@ -999,7 +999,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         for l in UnitRecord.mapLoads mapText do
           unless ← System.FilePath.pathExists l do
             if pre.lto && UnitRecord.isLtransTemp tmp l then continue
-            die s!"lean-cc: {out}: the linker's map says it loaded '{l}', which is no file the driver can find, so whether it is a shared library with lean-cc's units cannot be known; not supported for a checked link"
+            die s!"lean-cc: {out}: the linker's map says it loaded '{l}', which is no file the driver can find, so what the link read cannot be told; not supported for a checked link"
           if ← System.FilePath.isDir l then continue
           if o.shared then
             let head ← try (do (← IO.FS.Handle.mk l .read).read 8) catch _ => pure ByteArray.empty
@@ -1008,8 +1008,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               let dir := ((System.FilePath.mk rp).parent.map (·.toString)).getD ""
               unless toolDirs.contains dir do
                 die s!"lean-cc: {out}: the link loaded the linker script '{l}', which is not one of the toolchain's (in gcc's or ld's own library directories): a script of the link's own can place, add or move the bytes of a checked shared object's CRT objects (D1, docs/design/CODE-MODELS.md section 10)"
-          if ← UnitRecord.sharedWithRecords l then
-            die s!"lean-cc: {l}: a shared library with lean-cc's units (loaded by the link, from a linker script): a link against a lean-cc shared object (the consumer side, PIC PR 6c) is not yet in the profile"
         -- The recorded units, recompiled as they were compiled
         -- (`CUnit.compileRecorded`).
         let mut replayed : Array Compiled := #[]

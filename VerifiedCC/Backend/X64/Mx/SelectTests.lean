@@ -129,7 +129,7 @@ def FL : FlatLayout :=
 
 def mem0 : FMem := fun x => if 0x100 ≤ x ∧ x < 0x400 then some 0 else none
 
-def L := lts [incMxU] FL
+def L := lts [incMxU] FL (.below FL)
 
 def ρin : Regs := fun x => if x = paramReg 0 then 41 else 0
 
@@ -255,7 +255,7 @@ def FLu : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "u"⟩ then some 0x1000 else none,
     frame := fun s => if s = ⟨none, "u"⟩ then some fr else none, stackLo := 0x100, top := 0x400 }
 
-def Lu := lts [undefU] FLu
+def Lu := lts [undefU] FLu (.below FLu)
 
 /-- The environment calls in with 7 in the temporary's register. -/
 def ρ7 : Regs := fun x => if x = tempReg (ti 0) then 7 else 0
