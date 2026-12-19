@@ -915,7 +915,10 @@ requires).
 ### How they compose
 
 With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> ls`
-(the middle end, `Compile.middle`), `ms = selUnits (rulesOf os) gs`
+(the middle end, `Compile.middle`), `gs₁ = middles os lcs` (the units
+after each unit's level's passes, `Compile.middleAt`; milestone 8, PR
+1b-ii-a: the selection, bridge and emission facts are stated over
+`gs₁`, and the diagram's `gs` below the bridge reads `gs₁`), `ms = selUnits (rulesOf os) gs₁`
 (each unit `u` selected with the rules of its own options, `rulesFor` of
 `os[u]`, `os = units.map (·.1)`; before milestone 8's PR 1a, `select <$> gs`), the allocated, destructed units `as = prepare <$> ms` (`prepare =
 Destruct.unit ∘ Regalloc.unit`), `objs = emit …` of `as` (the components
@@ -928,8 +931,9 @@ Open.lts (L.toImage st)         ⊑  Mx.lts as FL             Emit.correct     (
 Mx.lts as FL                    ⊑  Mx.lts ms FL             Destruct.correct, then
                                                             Alloc.correct    (milestone 7)
 Mx.lts ms FL                    ⊑  Cfg.flatLTS gs FL        Select.correct_units (D)
-Cfg.flatLTS gs FL               ⊑  Cfg.lts gs E             Bridge.correct   (C), FL.WF from Emit.correct,
+Cfg.flatLTS gs₁ FL              ⊑  Cfg.lts gs₁ E            Bridge.correct   (C), FL.WF from Emit.correct,
                                                             InitRel and m₀ from Bridge.init
+Cfg.lts gs₁ E                   ⊑  Cfg.lts gs E             Opt.run_refines  (milestone 8)
 Cfg.lts gs E                    ⊑  Cfg.lts ls E             Ssa.correct      (milestone 7)
 Cfg.lts ls E                    ⊑  Lc.lts lcs E             Linearise.correct (B)
 Lc.lts lcs E                    ⊑  C.openLTS (srcOf units) E Lower.correct   (A)
@@ -1267,12 +1271,14 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   (docs/design/HYGIENE.md).
   - `Bridge.Correct` (lane C) takes `FL.WF gs`, `InitRel`,
     `ImageAreaOK gs E FL`, `ProgOk gs`, `FuncSymsUnique gs` and
-    `FreshAllocs' gs E m₀` of the middle end's units `gs` (see its
-    statement): `layout_wf`, `bridge_init`,
+    `FreshAllocs' gs E m₀` of the units after the passes `gs`
+    (`middles`; see its statement): `layout_wf`, `bridge_init`,
     `Main.imageAreaOK_of_footprint`, `progOk_of_pipeline`,
-    `funcSymsUnique_of_pipeline` (`Proof/Lower/SymsUnique.lean`) and
-    `Linearise.freshAllocs` (`Proof/Linearise/Fresh.lean`), kept by SSA
-    (`Ssa.freshAllocs`).
+    `funcSymsUnique_of_pipeline` (`Proof/Lower/SymsUnique.lean`) and,
+    since milestone 8's PR 1b-ii-a, `Proof.Opt.freshAllocs_of_slotDisc`
+    from `Opt.Pre.slots` (docs/design/OPT.md, section 2.2; the earlier
+    route was `Linearise.freshAllocs`, `Proof/Linearise/Fresh.lean`, kept
+    by SSA, `Ssa.freshAllocs`).
   - The semantic gaps lane C2's `Bridge.correct` (d9413b4) still takes as
     premises are closed by the semantics and drop when lane C3 ports to
     main: `CallInNamesUnambiguous` (call-ins by address),

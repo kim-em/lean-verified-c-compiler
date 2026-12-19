@@ -30,11 +30,15 @@ reference to a source program.
 
 `FuncDisc f` is the existence of such an annotation, and
 `SlotDisc g` holds when every function of `g` has one.
-`SlotDisc.check g` decides it from the annotation `infer` computes (a
-propagation from the entry, then from each block left unannotated), with
-its soundness proof `SlotDisc.check_sound`. The inference is not proved
-complete: a unit it fails on is one whose candidate a pass refuses
-(docs/design/OPT.md, F6), and that is observed, not proved.
+`SlotDisc.check g` validates the annotation `infer` computes (a
+propagation from the entry, then from each block left unannotated, each
+label taking the first set that reaches it) with `funcOk`, and a
+successful check implies `SlotDisc g` (`SlotDisc.check_sound`). It does
+not decide `SlotDisc`: a label first reached with a smaller set than a
+later predecessor brings has no valid inferred set, though a larger one
+may be a discipline. The inference is not proved complete: a unit it
+fails on is one whose candidate a pass refuses (docs/design/OPT.md, F6),
+and that is observed, not proved.
 -/
 
 namespace VerifiedCC.Compile.Opt
@@ -176,11 +180,17 @@ def inferFrom (f : Func) (ann : List (Label × List SlotId)) : List (Label × Li
     else inferFrom f ann ws
 termination_by ws => ((unannotated f ann).length, ws.length)
 
+/-- Some block of `f` has an edge to `l`. -/
+def isTarget (f : Func) (l : Label) : Bool := f.blocks.any fun lb => lb.2.term.edges.any (·.target == l)
+
 /-- **The inferred annotation**: propagated from the entry, seeded with
 the parameter slots, then from each block still unannotated, seeded
-with the empty set. -/
+with the empty set: first the blocks no edge reaches, so that a set
+reaching a block from an unreachable predecessor is found before the
+block is seeded itself, then the rest (blocks on unreachable cycles). -/
 def infer (f : Func) : Label → List SlotId :=
-  annOf <| f.blocks.foldl (fun ann lb => inferFrom f ann [(lb.1, [])])
+  annOf <| (f.blocks.filter (fun lb => !isTarget f lb.1) ++ f.blocks).foldl
+    (fun ann lb => inferFrom f ann [(lb.1, [])])
     (inferFrom f [] [(f.entry, f.params.map (·.1))])
 
 /-- **The checker**: every function of `g` respects its inferred

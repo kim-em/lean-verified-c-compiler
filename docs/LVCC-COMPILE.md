@@ -765,6 +765,10 @@ stated in `VerifiedCCSpec/Correctness.lean`.
 | `compile_safe` | `SafeStatement` (`SafeAt`) | If no source execution from any matching start reaches undefined behaviour, undefined behaviour is no longer an excuse. Environment violations and stack faults still are. |
 
 All three hold for every environment `E : C.EnvSpec`.
+They are proved for any optimisation schedule whose passes meet the
+pass contract. Totality (Theorem 1, that every accepted unit compiles)
+is proved only for the schedule where `middleAt_eq` holds, today's empty
+one (docs/design/OPT.md, section 2.4; issue #770).
 
 ### The assumptions a consumer must meet
 

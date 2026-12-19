@@ -54,8 +54,10 @@ theorem setSlot_ne {σ : SlotId → Option BlockId} {s x : SlotId} {b : BlockId}
     Cfg.setSlot σ s b x = σ x := by
   simp [Cfg.setSlot, h]
 
-/-- `AllocSlots`: new blocks, without duplicates, from the memory's next
-block on; the other slots keep their instances. -/
+/-- `AllocSlots`: the blocks it takes are distinct and at or above the
+memory's `next` (not otherwise known to be absent from `m`: that is the
+activation invariant's job, from `next` bounding the live blocks); the
+other slots keep their instances. -/
 theorem allocSlots_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
     {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f σ m ss σ' m' bs) :
     (∀ b ∈ bs, m.next ≤ b) ∧ bs.Nodup ∧ ∀ x, x ∉ ss → σ' x = σ x := by

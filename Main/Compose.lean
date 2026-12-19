@@ -25,7 +25,6 @@ import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.Slots
-import VerifiedCC.Proof.Opt.X64
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -56,7 +55,8 @@ Lc.lts lcs E             ⊑  C.openLTS (srcOf .x86_64_linux units) E  Lower.cor
 ```
 
 The chain is generic in the schedule: no proof of it reads the passes,
-only their contract (`Opt.Pass.Correct`), through `Opt.run_refines`,
+only their contract (`Opt.Pass.Correct`) and the checks the compiler
+makes of their output (`ShapeExtra`, `progExtra`), through `Opt.run_refines`,
 `Opt.pre_middleAt` and the headers the passes keep (`middleAt_unit`,
 `postFunc_name`, `heads_middles`, `Proof/Opt/Post.lean`).
 
@@ -108,9 +108,9 @@ theorems' statements (`VerifiedCCSpec/Correctness.lean`) are proved from any
 `Chain` (`Chain.refines`, `Chain.noStuck`), and totality from the lanes'
 totality lemmas (`total_of_passes`). `Main/Start.lean` splits
 `bridge_init` in three pieces and proves it from them. Source progress is
-`C.progress_units` (lane A), which discharges `ProgressStatement`
-(`ProgressStatement.of_units`) once it is restated for the open semantics
-with the trace (`ProgressUnits`). None of this is in the trusted base:
+`C.progress_units` (lane A), which, restated for the open semantics
+with the trace (`ProgressUnits`, `Main.progressUnits`), discharges
+`ProgressStatement` (`ProgressStatement.of_units`). None of this is in the trusted base:
 it is proofs, from hypotheses.
 -/
 
@@ -471,8 +471,9 @@ theorem start_of_initRel {os : List Opts} {lcs : List Lc.Unit} {FL : Bridge.Flat
     refine ⟨s, by rw [← heads_middles os lcs, Proof.Opt.genvOf_heads]; exact hs, ?_⟩
     rw [← heads_middles os lcs]; exact Proof.Opt.funKindOK_heads hk'
 
-/-- **The milestone-3 chain**: the one premise of the composition not yet
-proved (COMPILER-ARCH.md, section 3). The intermediate semantics are
+/-- **The milestone-3 chain**: the one premise of the composition
+(COMPILER-ARCH.md, section 3), proved by `Main.chain`
+(`Chain.ofPieces`, `Main/Theorems.lean`). The intermediate semantics are
 fixed: `Lc.lts` (lane A), `Cfg.lts` (lane B), `Cfg.flatLTS` (lane C) and
 `Mx.lts` (lane D), each started from the startup memory with the empty
 trace; and each lane's top-level lemma is a theorem, used in
@@ -657,7 +658,10 @@ theorem ProgressStatement.of_units (h : ProgressUnits) : ProgressStatement := by
       | step hs _ => exact wrong_no_step hs.1
   · exact h E units m₀ (fun u hu => (hin u hu).2.1) (fun u hu => (hin u hu).2.2) hm₀ tr hb
 
-/-- **Theorem 2' from the chain and source progress.** -/
+/-- **Theorem 2' from the chain and source progress.** Like
+`Chain.refines`, proved for any schedule whose passes meet the contract:
+it does not use totality's `middleAt_totality` (docs/design/OPT.md,
+section 2.4; issue #770 is about Theorem 1 only). -/
 theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement compileObj := by
   intro prof E units bases foreign envRet L st s₀ hL hwf hld hA hin
   obtain ⟨c₀, hc₀, hst, hr⟩ := c.refines' prof E units bases foreign envRet L st s₀ hL hwf hld hA
@@ -694,9 +698,12 @@ section 2.4): the middle end at every level is `middle`, which holds by
 definition while the schedule is empty. Totality (`total_of_passes`,
 `Main/Total.lean`, `Main/Links.lean`) is proved for the units `middle`
 gives, so only for a schedule where this holds; PR 1b-ii-c (#770)
-re-proves it for any schedule whose passes meet the contract (`Opt.run_refs`,
-emission's facts over `Opt.Refs`, placeability of the passes' output) and
-removes this lemma. The refinement chain (`Chain.refines'`) does not use
+re-proves it for any schedule whose passes meet the contract
+(`Opt.Pass.Correct`, with `Opt.run_pre` and `Opt.run_refs`) and the
+x86-64 pass list's `Opt.X64Keeps` (`ShapeExtra` and `progExtra` of the
+output, which selection's and emission's checks need and `Pre` alone does
+not give), from emission's facts over `Opt.Refs` and placeability of the
+passes' output, and removes this lemma. The refinement chain (`Chain.refines'`) does not use
 it. -/
 theorem middleAt_totality (o : Opts) (lc : Lc.Unit) : middleAt o lc = middle lc := middleAt_eq o lc
 
@@ -723,7 +730,9 @@ library's `CheckSpec`, owed upstream, kim-em/lean-verified-asm#14, and
 which the source and the tag give: `names_ok`, owed), of the selected
 unit's allocation and destruction (`prepare`, as the back end emits it). The checks after
 the middle end are owed too (`lin_checks`: `ShapeExtra` and `progExtra`
-of the middle end's output for a lowered unit, from the lowering).
+of the middle end's output for a lowered unit, from the lowering); these
+owed premises are discharged for the intake by `Main.total_intake`
+(`Main/Total.lean`).
 Proved for the units `middle` gives, through `middleAt_totality`, so
 only for a schedule where `middleAt_eq` holds (today's, empty): issue
 #770 and docs/design/OPT.md, section 2.4. -/
@@ -749,7 +758,8 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
 
 /-- `total_of_passes`'s selection premise is discharged by lane D's
 theorem as it stands (`Select.ok_of_cfgOk`), with `CfgOk := Cfg.Ok` and
-`MxOk := Mx.Unit.Ok`: the remaining premises are the owed ones. -/
+`MxOk := Mx.Unit.Ok`: the remaining premises are the owed ones, which
+`Main.total_intake` discharges for the intake. -/
 example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Prop}
     (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)
     (intake : ∀ p, Accepted p → Frontend.Typed p ∧ Proof.Progress.Scoped p)

@@ -78,8 +78,8 @@ def StartMemPiece : Prop :=
     StartPremises prof units lcs objs bases foreign envRet L st s₀ →
     ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀
 
-/-- **Piece 2**: such a memory is of the linearised units' shape
-(`Bridge.StartMem`). -/
+/-- **Piece 2**: such a memory is of the shape of the units after the
+passes (`middles`, `Bridge.StartMem`), through the headers they keep. -/
 def StartBlocksPiece : Prop :=
   ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀ m₀,
     StartPremises prof units lcs objs bases foreign envRet L st s₀ → C.InitMem (srcOf .x86_64_linux units) m₀ →

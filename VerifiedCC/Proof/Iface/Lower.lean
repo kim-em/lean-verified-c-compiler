@@ -14,7 +14,8 @@ import VerifiedCCSpec.Target.X64.Open
 # What the passes keep of the units' interface
 
 The facts `IfaceMx` (`Proof/Iface/Mx.lean`) needs of the lowering, the
-linearisation and the selection:
+middle end with the passes (`middleAt`, through the headers it keeps:
+`unit_select_middleAt`, `selFunc_post`, `funcA_post`) and the selection:
 
 * **the lowering** (`Lower.unit`): every global of a lowered unit is the
   lowering of an object the unit defines or declares and uses

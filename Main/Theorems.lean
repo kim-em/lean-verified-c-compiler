@@ -17,15 +17,25 @@ field, `bridge_init`, from the three pieces of the startup relation,
 each proved: `StartBuild.startMemPiece` (`Main/StartMem.lean`),
 `startBlocksPiece` (`Main/StartBlocks.lean`) and `dataImagePiece`
 (`Main/DataImage.lean`). With lane A's source progress
-(`C.progress_units`), Theorem 2 (`RefinesStatement`), Theorem 2'
-(`NoStuckStatement`) and the safe-program corollary (`SafeStatement`)
-hold with no hypothesis. Theorems 2 and 2' and the corollary are proved for
-any schedule whose passes meet the contract (`Opt.run_refines`); totality
+(`C.progress_units`), the proofs of Theorem 2 (`RefinesStatement`),
+Theorem 2' (`NoStuckStatement`) and the safe-program corollary
+(`SafeStatement`) discharge every lane's obligation: no obligation is
+left as a hypothesis, and each holds under its statement's own premises.
+Theorems 2 and 2' and the corollary are proved for any schedule whose
+passes meet the contract (`Opt.run_refines`); totality (Theorem 1)
 only for a schedule where `middleAt_eq` holds (today's, empty; issue
-#770, docs/design/OPT.md, section 2.4).
+#770, docs/design/OPT.md, section 2.4). Theorem 2' does not depend on
+totality's `middleAt_totality`.
+
+This file, as every file of the chain, makes the schedule irreducible:
+no proof here may unfold it. (A named rewrite such as `middleAt_eq` is
+still available; only totality uses it, through `middleAt_totality`.)
 -/
 
 namespace VerifiedCC.Main
+
+-- The chain is generic in the schedule: no proof here may unfold it.
+attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 
 /-- The composition, every field proved. -/
 def chain : Chain := Chain.ofPieces StartBuild.startMemPiece startBlocksPiece dataImagePiece
@@ -61,7 +71,7 @@ accepts, and the objects of linked such units link. `WellTyped` and
 `InSlice` give the intake's `Typed` and `Scoped`
 (`Proof.WellTyped.typed_of`, `scoped_of_wt`, issue #28). As
 `compile_total`, proved only for a schedule where `middleAt_eq` holds
-(issue #770). -/
+(issue #770, docs/design/OPT.md, section 2.4). -/
 theorem compile_total_wt : TotalWTStatement Compile.compileObj :=
   Links.TotalStatement.mono (fun _ ⟨hw, hs, hb, hn⟩ =>
     ⟨⟨hs, Proof.WellTyped.typed_of hw hs, Proof.WellTyped.scoped_of_wt hw hs⟩, hb, hn⟩) compile_total

@@ -10,10 +10,14 @@ import VerifiedCC.IR.Lc.LowerTests
 # Tests of the slot discipline's checker
 
 docs/design/OPT.md, section 2.2. `SlotDisc.check` accepts the middle
-end's output for lowered programs with scopes, loops, `goto` into and out
-of scopes, and `switch` (`linearise_slotDisc` and `ssa_slotDisc` prove
-it of every `Lc.Ok` unit; these check the inference finds the
-annotation), and rejects hand-built functions that allocate a live slot.
+end's output for the lowered programs below (scopes, loops, `goto` into
+and out of scopes, `switch` into a scope), and rejects hand-built
+functions that allocate a live slot. `linearise_slotDisc` and
+`ssa_slotDisc` prove that every `Lc.Ok` unit's middle-end output has a
+discipline (`SlotDisc`); that the inference finds one is not proved, and
+these tests exercise it on the programs listed. Every test of a lowered
+program also checks the number of functions, so a program that fails to
+parse or lower (giving the empty unit) fails its test.
 -/
 
 namespace VerifiedCC.Compile.Opt.SlotsTests
@@ -49,8 +53,9 @@ def progSwitch : String :=
 #guard (mid progGoto).funcs.length == 1 && SlotDisc.check (mid progGoto)
 #guard (mid progSwitch).funcs.length == 1 && SlotDisc.check (mid progSwitch)
 -- Several functions in one unit, with calls.
-#guard SlotDisc.check (mid (progScopes ++ progLoop ++ progGoto ++ progSwitch ++
-  "int main(void) { return f(1) + g(2) + h(3) + s(4); }\n"))
+#guard let g := mid (progScopes ++ progLoop ++ progGoto ++ progSwitch ++
+    "int main(void) { return f(1) + g(2) + h(3) + s(4); }\n")
+  g.funcs.length == 5 && SlotDisc.check g
 
 /-! ### Hand-built functions -/
 
@@ -81,5 +86,55 @@ def jmp (l : IR.Label) : Term := .jump ⟨l, []⟩
   (1, ⟨[], [.free [1]], jmp 2⟩), (3, ⟨[], [.free [1]], jmp 2⟩), (2, ⟨[], [.alloc [1]], .ret none⟩)]))
 -- An unreachable block is checked too (from the empty set).
 #guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], .ret none⟩), (5, ⟨[], [.alloc [1], .alloc [1]], .ret none⟩)]))
+
+/-! ### More lowered programs -/
+
+/-- Some function of `g` allocates a slot. -/
+def hasAlloc (g : Cfg.Unit) : Bool :=
+  g.funcs.any fun f => f.blocks.any fun lb => lb.2.body.any fun | .alloc (_ :: _) => true | _ => false
+
+-- An unreachable `goto` into a scope: its target block is reached only
+-- from an unreachable predecessor, which the inference visits first.
+#guard let g := mid "int f(void) { return 0; L1: goto L2; { int x; L2: return 1; } }\n"
+  g.funcs.length == 1 && SlotDisc.check g
+-- A `goto` into a scope with a slot: the jump path allocates it (no other
+-- path enters the scope).
+#guard let g := mid "int f(void) { goto L; { int x; L: x = 7; return x; } }\n"
+  g.funcs.length == 1 && hasAlloc g && SlotDisc.check g
+-- A `switch` dispatching into the scope of a slot, at the switch body's
+-- top level and in a nested compound statement.
+#guard let g := mid "int s(int x) { switch (x) { int y; case 1: y = 7; return y; default: return 0; } return 1; }\n"
+  g.funcs.length == 1 && hasAlloc g && SlotDisc.check g
+#guard let g := mid ("int s(int x) { switch (x) { case 0: return 2; { int y; case 1: y = 7; return y; } " ++
+    "default: return 0; } return 1; }\n")
+  g.funcs.length == 1 && hasAlloc g && SlotDisc.check g
+
+/-! ### SSA's synthetic entry -/
+
+/-- A loop back to the entry, with a bound parameter: SSA construction
+adds a fresh entry block (`Ssa.pre`). -/
+def loopFn : Cfg.Func :=
+  fn [(0, .cint)] [(0, ⟨[], [], .branch (Expr.const (w := .b32) (s := true) 1) ⟨0, []⟩ ⟨1, []⟩⟩), (1, ⟨[], [], .ret none⟩)]
+
+#guard Ssa.ok loopFn && (Ssa.func loopFn).entry != 0 && (Ssa.func loopFn).blocks.length == 3 &&
+  SlotDisc.check (unitOf loopFn) && SlotDisc.check (ssa (unitOf loopFn))
+
+/-! ### Annotations checked directly -/
+
+-- The discipline is an inclusion: the entry's set may hold more than the
+-- parameters, and a successor's set more than the set reaching it.
+#guard funcOk (fn [] [(0, ⟨[], [], .ret none⟩)]) (fun _ => [1])
+#guard funcOk (fn [] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [], .ret none⟩)]) (fun l => if l = 1 then [1] else [])
+-- Not an equality the other way: a successor's set may not miss a slot
+-- reaching it.
+#guard !funcOk (fn [] [(0, ⟨[], [.alloc [1]], jmp 1⟩), (1, ⟨[], [], .ret none⟩)]) (fun _ => [])
+-- `free` needs no membership: freeing a slot not yet allocated is accepted.
+#guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.free [1]], .ret none⟩)]))
+-- Edge consistency from an unreachable predecessor: block 5 reaches
+-- block 2 with slot 1 live, and block 2 allocates it.
+#guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], jmp 2⟩), (2, ⟨[], [.alloc [1], .free [1]], .ret none⟩),
+  (5, ⟨[], [.alloc [1]], jmp 2⟩)]))
+-- Without block 5, accepted.
+#guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], jmp 2⟩), (2, ⟨[], [.alloc [1], .free [1]], .ret none⟩)]))
 
 end VerifiedCC.Compile.Opt.SlotsTests

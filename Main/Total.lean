@@ -40,7 +40,9 @@ namespace VerifiedCC.Main
 open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
-within the first slice's bounds and names compiles. -/
+within the first slice's bounds and names compiles. Proved only for a
+schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
+section 2.4). -/
 theorem total_intake : TotalIntakeStatement compileObj :=
   Links.total_of_compiles <| total_of_passes (Accepted := fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
     (CfgOk := IR.Cfg.Ok) (MxOk := X64.Mx.Unit.Ok)
@@ -76,7 +78,9 @@ theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
 /-- **A compiled unit passed the intake**: `compileObj` lowers first, and
 the lowering refuses a unit `sourceCheck` does not accept, so a unit
 that compiles satisfies the totality premise, among it `Intake`, the
-premise of Theorem 2' (`NoStuckStatement`). docs/LVCC-COMPILE.md cites it:
+premise of Theorem 2' (`NoStuckStatement`; Theorem 2' is proved for any
+schedule meeting the contract, unlike totality, issue #770).
+docs/LVCC-COMPILE.md cites it:
 the unit a `lean-cc -c` object was compiled from passed the intake. -/
 theorem sourceCheck_of_compileObj {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : Backend.X64.Object}
     (h : compileObj o p = .ok obj) : sourceCheck p = .ok () := by

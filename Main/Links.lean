@@ -10,6 +10,10 @@ import VerifiedCC.Proof.Destruct.Names
 /-!
 # The compiled objects link (Theorem 1's link conjunct)
 
+Part of totality: proved for the units `middle` gives, through
+`Main.middleAt_totality`, so only for a schedule where `middleAt_eq`
+holds (today's, empty); issue #770 and docs/design/OPT.md, section 2.4.
+
 `total_of_compiles`: if every accepted unit compiles (`TotalStatement`'s
 first conjunct), then units that compile, with distinct tags, that link
 as C units (`C.Linked.WF`), compile to objects that the model's linker
@@ -1514,7 +1518,9 @@ theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} :
     exact ⟨b :: bs, by simp [List.mapM_cons, hb, hbs, bind, Except.bind, pure, Except.pure]⟩
 
 /-- **The compiled objects link** with any foreign components fit for the
-units, at any placement apart from them. -/
+units, at any placement apart from them. As all of totality, proved only
+for a schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
+section 2.4). -/
 theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
     (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
     (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) {bases : List (List Nat)}
@@ -1581,7 +1587,9 @@ theorem defs_only_of_compile {units : List (Opts × Ast.Program)} {objs : List O
   exact hS.oursOk.defDefined _ (mem_placedComps hi hb) d hd
 
 /-- **Theorem 1 from its first conjunct**: units that each compile, with
-distinct tags, that link as C units, compile to objects that link. -/
+distinct tags, that link as C units, compile to objects that link.
+Proved only for a schedule where `middleAt_eq` holds (issue #770,
+docs/design/OPT.md, section 2.4). -/
 theorem total_of_compiles {Accepted : Ast.Program → Prop}
     (h : ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj) :
     TotalStatement compileObj Accepted := by

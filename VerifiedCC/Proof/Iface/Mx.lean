@@ -8,8 +8,8 @@ import VerifiedCC.Proof.Emit.EmitChecks
 /-!
 # The interface against the selected units (`IfaceMx`)
 
-**`ifaceMx`**: for C units `ps` that lower to `lcs`, whose allocated
-selected linearisations, allocated and destructed (`prepare`, as the
+**`ifaceMx`**: for C units `ps` that lower to `lcs`, whose selected
+units after the passes (`middles`), allocated and destructed (`prepare`, as the
 back end emits them)
 emit (with options `os`), and that link (`C.Linked.WF`),
 `Proof.Emit.IfaceMx` holds of the allocated units and
@@ -518,7 +518,7 @@ theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
     exact absurd hc.1 (by simp)
   · rfl
 
-/-- **`IfaceMx` of the lowered, linearised, selected and allocated units**, with the
+/-- **`IfaceMx` of the lowered units after the middle end and the passes, selected and allocated**, with the
 C units' interface (`Open.ifaceOf`, with the options' unit tags). -/
 theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
     (he : (os.zip ((Select.selUnits O (middles os lcs)).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)

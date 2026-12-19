@@ -5,10 +5,12 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Main.StartSize
 
 /-!
-# Piece 2: the startup memory is of the linearised units' shape (`startBlocksPiece`)
+# Piece 2: the startup memory is of the shape of the units after the passes (`startBlocksPiece`)
 
 A startup memory `m₀` of the linked source (`C.InitMem`) of the shape
-`StartShape` is a `Bridge.StartMem` of the linearised units under the
+`StartShape` is a `Bridge.StartMem` of the units after the passes
+(`middles`, whose headers, globals and declarations are the lowered
+units': `middleAt_unit`, `heads_middles`) under the
 layout: the units' symbols are the source's (`syms_eq`), and the startup
 block of each symbol (`C.InitBlock`) is as `Bridge.StartBlock` describes,
 by the lowering (`Lower.unit`: a defined object is a global with an
@@ -409,7 +411,7 @@ theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
   · intro uo f hk
     rw [hS.kind] at hk; cases hk
 
-/-- **The startup memory** is a `Bridge.StartMem` of the linearised units. -/
+/-- **The startup memory** is a `Bridge.StartMem` of the units after the passes. -/
 theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (middles os lcs)) {FL : Bridge.FlatLayout}
@@ -447,8 +449,8 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
 end
 
 /-- **Piece 2, `StartBlocksPiece`**: a startup memory of the source of the
-shape `StartShape` is a `Bridge.StartMem` of the linearised units under the
-layout. -/
+shape `StartShape` is a `Bridge.StartMem` of the units after the passes
+under the layout. -/
 theorem startBlocksPiece : StartBlocksPiece := by
   intro prof units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh
   obtain ⟨hp, hb, hbs, hal, -, hL, hwf, hld⟩ := hP

@@ -1,9 +1,10 @@
 # Optimisations (milestone 8): the pass framework, the repertoire and the measurements
 
 Status: **design for milestone 8**. PR 1a (the optimisation level,
-section 8) is in Lean, with the measurements of section 7, and so is PR
+section 8) is in Lean, with the measurements of section 7, and so are PR
 1b-i (the pass framework with an empty schedule; section 2.1, *As
-implemented*); the rest is not yet. It fixes
+implemented*) and PR 1b-ii-a (the slot discipline, section 2.2, and the
+Theorem 2 chain over any schedule, section 2.1); the rest is not yet. It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -126,8 +127,10 @@ violation, holds when no model-only failure is reachable.
 
 * **F1. Passes go between SSA construction and the checks after the
   middle end.** `Compile.middleAt o lc = (Opt.run o (ssa (linearise lc))).1`
-  (`middle lc` stays the level-independent `ssa (linearise lc)`, the unit
-  the bridge's and SSA construction's lemmas are stated over).
+  (`middle lc` stays the level-independent `ssa (linearise lc)`: SSA
+  construction's lemmas are stated over it, and it is the schedule's
+  input; since PR 1b-ii-a the bridge is stated over the units after the
+  passes, `middles`, section 2.1).
   `checkLinearised` stays where it is, after the last pass, so its two
   rows in `docs/COMPLETENESS.md` (8 and 9) stay, and totality owes their
   checks through every pass (section 2.4). PR 1 updates those rows'
@@ -426,13 +429,15 @@ the units after the passes. `Pre` of each pass input is `pre_middle`
 passes through the headers), `Opt.Start` is `Main.start_of_initRel`
 (from the bridge's `InitRel` and `C.InitMem.noOther`), and the bridge's
 `FreshAllocs'` is `freshAllocs_of_slotDisc` of `Pre.slots`. Every file
-of the chain sets `attribute [local irreducible] Compile.Opt.schedule`,
-so no proof there can use the fact that the schedule is empty. Totality
-(Theorem 1: `Main.total_of_passes`, `Main/Total.lean`,
+of the chain, `Main/Theorems.lean` included, sets
+`attribute [local irreducible] Compile.Opt.schedule`, an unfolding
+check: no proof there can unfold the schedule to the empty list (a named
+rewrite such as `middleAt_eq` would still pass it; only totality uses
+one). Totality (Theorem 1: `Main.total_of_passes`, `Main/Total.lean`,
 `Main/Links.lean`) is not yet generic: it reads `middle`'s units through
-one lemma, `Main.middleAt_totality` (`middleAt_eq`), which holds only
-while the schedule is empty, so totality is proved only for such a
-schedule. Section 2.4's obligations make it generic: issue #770, PR
+one lemma, `Main.middleAt_totality` (`middleAt_eq`), which is proved
+only for today's empty schedule (by definition), so totality is proved
+only for a schedule where `middleAt_eq` holds. Section 2.4's obligations make it generic: issue #770, PR
 1b-ii-c, before 1c.
 
 **Mixed levels.** The statements take an `Opts` for each unit
@@ -556,13 +561,15 @@ The bridge's premises on `gs₁` come from the contract:
 
 | Premise | From |
 |---|---|
-| `ProgOk gs₁` | `Pre.ok` and `Pre.prog`, as `Main.progOk_of_pipeline` does today |
-| `FuncSymsUnique gs₁` | the headers (F7), through the existing lemmas about `middle` |
+| `ProgOk gs₁` | `Pre.ok` and the pipeline's `progExtra` check of `gs₁` (`Main.progOk_of_pipeline`) |
+| `FuncSymsUnique gs₁` | the headers (F7): `Main.funcSymsUnique_of_pipeline`, through `heads_middles` |
 | `InitRel`, `ImageAreaOK`, the layout's well-formedness | derived, as today, for the objects actually emitted at each unit's level (their frames, placement and footprint); the headers carry the `Cfg` facts these derivations use |
 | `FreshAllocs' gs₁ E m₀` | `Pre.slots` of every unit of the link (section 2.2) |
 
-Selection's premises, `Cfg.Ok` and `ShapeExtra`, are `Pre.ok` and
-`Opt.X64Keeps`. **Selection per unit.** `Select.correct_with` today selects
+Selection's premises, `Cfg.Ok` and `ShapeExtra`, are `Pre.ok` and, in
+the refinement chain, the pipeline's `ShapeExtra` check of the output
+(`Main.shapeExtra_of_pipeline`); totality needs `Opt.X64Keeps` for it
+(section 2.4). **Selection per unit.** `Select.correct_with` today selects
 every unit of the link with one list of optional rules. With mixed
 levels, an `-O0` unit is selected with none and an `-O1` unit with its
 level's rules, and B3 changes terminator lowering by level. PR 1
@@ -675,25 +682,28 @@ reachable input state to inherit freshness from.
 
 So the framework replaces the reachability route by a static one, proved
 once *(proved, PR 1b-ii-a)*. A **slot discipline** for a function is an
-annotation of each label with the set of its slots that have a live
-instance there. It is checked to be:
+annotation of each label with a set of its slots that includes every
+slot with a live instance there (an over-approximation). It is checked
+to be:
 
-* **seeded by the parameters**: at the entry, exactly the parameter
-  slots, which `BindParams` makes live before the first block runs;
-* **consistent on every edge**: a block's set is its predecessors' set at
-  the end;
-* **respected by `alloc` and `free`**: `alloc ss` has `ss` without
-  duplicates and disjoint from the set, and `free ss` frees slots in it.
+* **seeded by the parameters**: the entry's set includes every parameter
+  slot, which `BindParams` makes live before the first block runs;
+* **consistent on every edge**: the set at the end of a block, after its
+  `alloc`s and `free`s, is included in each successor's set;
+* **respected by `alloc`**: `alloc ss` has `ss` without duplicates and
+  disjoint from the set at that point, and adds `ss`; `free ss` removes
+  `ss`, which need not be in the set.
 
-`Opt.SlotDisc g` holds when every function of `g` has one, decided by
-`Opt.SlotDisc.check` with its soundness proof. The theorem is
+`Opt.SlotDisc g` holds when every function of `g` has one.
+`Opt.SlotDisc.check` validates an inferred annotation, and a successful
+check implies `SlotDisc` (its soundness proof); it does not decide it. The theorem is
 `(∀ g ∈ gs, Opt.SlotDisc g) → Bridge.FreshAllocs' gs E m₀`, for every
 environment, by induction on the linked program's own executions with no
 reference to any source program. `FreshAllocs'` ranges over every
 activation of every unit, so the premise is about **every** unit of the
 link, transformed or not. That is why `SlotDisc` is a field of `Pre`,
 and why PR 1 proves `Opt.SlotDisc (ssa (linearise lc))` for every
-lowered unit, and the passes' output by preservation:
+lowered unit with `Lc.Ok`, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
 construction keeps every `alloc` and `free`. A pass that keeps the
 `alloc` and `free` instructions exactly (none moved or added), adds no path and keeps the entry
@@ -716,11 +726,16 @@ shrinks the over-approximation). The checked annotation
 over-approximates the slots with a live instance, so inclusion suffices
 for freshness. `FuncDisc f` is the existence of such an annotation and
 `SlotDisc g` (`Opt.SlotDisc`) that every function of `g` has one.
-`SlotDisc.check` decides it from the annotation `infer` computes (a
-worklist propagation from the entry seeded with the parameters, then
-from each block left unannotated, seeded with the empty set,
-terminating by a measure, no fuel), with `SlotDisc.check_sound`; the
-inference is not proved complete. `Proof/Opt/Slots.lean` proves
+`SlotDisc.check` validates, with `funcOk`, the annotation `infer`
+computes (a worklist propagation from the entry seeded with the
+parameters, then from each block left unannotated, seeded with the empty
+set, first those no edge reaches; each label takes the first set that
+reaches it; it terminates by a measure, no fuel), and
+`SlotDisc.check_sound` gives `SlotDisc` from a successful check. It does
+not decide `SlotDisc`: a join first reached with a smaller set than a
+later predecessor brings fails the check though a larger set would be a
+discipline. The inference is not proved complete (a unit it fails on is
+refused, F6). `Proof/Opt/Slots.lean` proves
 `freshAllocs_of_slotDisc : (∀ g ∈ gs, SlotDisc g) → Bridge.FreshAllocs' gs E m₀`
 by an invariant of every reachable state (each activation's live slots
 are within the annotation at its point, `Disc`);

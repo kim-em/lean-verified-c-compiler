@@ -8,7 +8,8 @@ import Main.Start
 # The startup blocks' sizes are the lowered symbols' (`startSize`)
 
 The startup block of a symbol of the linked source (`C.InitBlock`) has
-the size the lowered, linearised units give the symbol
+the size the units after the passes (`middles`, whose globals,
+declarations and function headers are the lowered units') give the symbol
 (`Bridge.symsOf`): a function's block has size 1, and the symbol is a
 function the units define (`Lower.unit`'s `funcs`) or a used declaration
 (its `decls`, which keep every used declaration: `Typed.usedDeclsOk`);
@@ -217,7 +218,7 @@ end
 
 /-- **`startSize`**: under the premises of `bridge_init`, the startup
 block of every symbol of the linked source has the symbol's size in the
-linearised units (`Bridge.symsOf`). -/
+units after the passes (`Bridge.symsOf`). -/
 theorem startSize : ∀ (prof : VerifiedCC.Target.Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
     StartPremises prof units lcs objs bases foreign envRet L st s₀ →
     ∀ s ∈ (srcOf .x86_64_linux units).syms, ∀ blk, C.InitBlock (srcOf .x86_64_linux units) s blk →

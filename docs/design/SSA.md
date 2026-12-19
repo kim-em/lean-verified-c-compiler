@@ -631,7 +631,7 @@ what the code does.
   (Cfg.lts (gs.map ssa) E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait []
   m₀, [])`, for units with `Cfg.Ok` (`hok`) and distinct block
   parameters (`hnd`); the composition applies it to `lcs.map
-  linearise`, whose blocks have no parameters (`Main.Linearise.noParams`).
+  linearise`, whose blocks have no parameters (`Compile.Linearise.noParams`).
   The middle end is `Compile.middle lc = ssa (linearise lc)`, and
   `Main/Compose.lean`, `Main/Start*.lean`, `Main/DataImage.lean`,
   `Proof/Iface/*` and `Proof/Emit/Total*.lean` are stated for it.
@@ -639,7 +639,11 @@ what the code does.
   `ssa_shapeExtra`, `ssa_progExtra`; totality's selection-side facts
   are kept through `BlockGood` (`Proof/Emit/TotalSource.lean`), which
   allows the edge arguments construction adds.
-* **The bridge's premises on `gs'`**: `FreshAllocs'` by
+* **The bridge's premises on `gs'`** (the route before milestone 8's PR
+  1b-ii-a, which states the bridge over the units after the passes and
+  takes `FreshAllocs'` from the slot discipline,
+  `Proof.Opt.freshAllocs_of_slotDisc`, docs/design/OPT.md, section 2.2):
+  `FreshAllocs'` by
   `Proof.Ssa.freshAllocs`, from the reachability lemma `Proof.Ssa.reach`
   (every step of the output from a related state corresponds to zero or
   one steps of the input, `step_back`: zero for the added entry's jump,
