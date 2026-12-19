@@ -812,14 +812,26 @@ def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty
     (vs : List Val) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
   ExtDefOK L E sym h t knr ∧ ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr
 
+/-- The bytes of the structure and union arguments among `vs`, whose
+pointer fragments a call exposes when it converts them (`ToAbi.agg`,
+`Mem.ExposeFrags`). -/
+def argFrags : List Val → List AByte
+  | [] => []
+  | .agg bs :: vs => bs ++ argFrags vs
+  | _ :: vs => argFrags vs
+
 /-- The precondition of the contract of the environment's function
 `sym` holds for a call from unit `u₀` with arguments `vs` in `m`, as the
 calls that `CallStep.external` cannot make judge it (`FltCallOut`,
-`CallReady`): after the arguments' blocks are shared, at every placement
-that sharing may choose (`ExposeClosure`), as `Step.callPreUB` makes the
-call undefined at each placement at which it fails. -/
+`CallReady`): after the pointer fragments in the arguments' bytes are
+exposed (`argFrags`, as `ToAbi.agg` exposes them; here also those in
+padding) and the arguments' blocks are shared, at every outcome that
+exposure and sharing may choose (`ExposeFrags`, `ExposeClosure`), as
+`Step.callPreUB` makes the call undefined at each placement at which it
+fails. -/
 def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (vs : List Val) : Prop :=
-  ∀ m₂, m.ExposeClosure vs m₂ → (E.contract sym).pre (L.profile u₀).std log (vs.map m₂.argView) m₂.sharedView
+  ∀ m₁ m₂, m.ExposeFrags (argFrags vs) m₁ → m₁.ExposeClosure vs m₂ →
+    (E.contract sym).pre (L.profile u₀).std log (vs.map m₂.argView) m₂.sharedView
 
 /-- The calls outside the domain because they pass a floating value
 where no rule can, so they have no undefined behaviour rule

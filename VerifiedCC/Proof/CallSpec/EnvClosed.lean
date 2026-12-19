@@ -526,7 +526,7 @@ is the semantics' own (`keepsInv_envClosed`). -/
 theorem cImplements_of_total {sym : Sym} {spec : CallSpec}
     (h : ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) →
       SymAddr L E m ops sym fa →
-      (∀ m₁, m.EnvOps E.imageArea ops m₁ → ContractOK L E log m₁.sharedView stk (.callIn fa args ops)) →
+      (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁.sharedView stk (.callIn fa args ops)) →
       spec.pre ⟨log, args, ops, m.envView⟩ →
       CallAdmits L E m fa args ops → CallInTotal L E spec stk m log fa args ops) :
     CImplements L E sym spec :=

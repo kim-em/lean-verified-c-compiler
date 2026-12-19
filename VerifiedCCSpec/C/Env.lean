@@ -300,7 +300,7 @@ end Mem
 The external contracts (`Contract.pre`, `Contract.allowed`) and the
 top-level caller's contract (`EnvSpec.topLevel`) see memory through a
 projection onto the live blocks shared with the environment
-(`Mem.sharedView`; PLAN.md milestone 14, *Memory-aware contracts*;
+(`Mem.sharedView`; the milestone 14 plan, #236, *Memory-aware contracts*;
 docs/C-SEMANTICS.md, *External contracts*). It is unlike `Mem.envView`,
 which erases only `extDefs` and still shows every private block. The
 projection:
@@ -381,7 +381,9 @@ inductive ArgView where
 by address: the slot holds an argument that the call from unit `unit`
 passed with the promoted type `ty`, and it is the next argument when the
 `va_list`'s `gp_offset` is `gp` and its `overflow_arg_area` is the
-address `overflow` (none if that area has no revealed address). -/
+address `overflow`: none unless that area is in a live shared block with
+a revealed address, so a private overflow area's placement is not in
+the view. -/
 structure VaSlotView where
   unit : Nat
   ty : LeanCFrontend.Ast.CType
@@ -457,7 +459,7 @@ def sharedView (m : Mem) : SharedView where
   blocks B := ∃ b, m.shBlock? b = some B
   byte a v := ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = some v
   vaSlot a s := ∃ b B off u t gp bo o, m.shBlock? b = some B ∧ a = B.base + off ∧
-    m.vaSlots b off = some (u, t, gp, bo, o) ∧ s = ⟨u, t, gp, m.ptrAddr (.blk bo o)⟩
+    m.vaSlots b off = some (u, t, gp, bo, o) ∧ s = ⟨u, t, gp, (m.shBlock? bo).map (·.base + o)⟩
   vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true
 
 /-- The shared view does not depend on `extDefs`. -/

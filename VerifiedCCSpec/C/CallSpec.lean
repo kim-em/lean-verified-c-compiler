@@ -73,7 +73,8 @@ source-only facts (block identity, provenance, definedness, private
 blocks) is about the source execution, not about bytes of an image.
 
 **Admission.** `CImplementsFrom` assumes that the environment's response
-is permitted (`ContractOK`, the check the `callIn` steps make), and, as
+is permitted at some outcome of its operations (`ContractOK`, the check
+the `callIn` steps make on the outcome they take), and, as
 hypotheses of its own, the specification's precondition, the scalar
 admission condition (`CallAdmits`: every decoding of the arguments, for
 a covered definition, binds the parameter list, so the call is no
@@ -380,12 +381,21 @@ outcome of the call's operations, as `Step.callIn` judges the target) from a wai
 configuration whose top frame is no internal one, whose memory is
 well formed (`MInv`), and every memory after
 whose call operations (every outcome `EnvOps` permits) satisfies `Inv`, whose response the environment's
-contract permits at every such outcome (`ContractOK`, the same check the
+contract permits at some such outcome (`ContractOK`, the same check the
 `callIn` steps of `openLTS` make, on the shared view of the memory after
 the operations), and that satisfies `spec.pre` and the scalar admission
 condition (hypotheses of their own, which the contract need not
 enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
-(`KeepsInv`). The configurations are any such, not only reachable ones
+(`KeepsInv`). The permission is per outcome (#237): the operations may have
+several outcomes (a `.read` that reveals an object at one of two
+addresses), and a contract may permit only some. The conclusion speaks
+of every execution, but one whose `callIn` step goes through an outcome
+the contract does not permit can only be the environment's violation
+(`Step.envBad`, to `envWrong`, which `CallInTotal` excuses): the
+`callIn` rules check `ContractOK` on the outcome they take. So the
+guarantee is about the executions through the permitted outcomes, and
+holds as soon as one exists. `Inv` and `CallAdmits` remain obligations
+of every outcome. The configurations are any such, not only reachable ones
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
 (`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return
 frees its scopes and shares its result's closure: if two live shared
@@ -400,7 +410,7 @@ meet `UnitsAt` (`SInvAt.star`), not of arbitrary memories. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
   ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →
     SymAddr L E m ops sym fa →
-    (∀ m₁, m.EnvOps E.imageArea ops m₁ → ContractOK L E log m₁.sharedView stk (.callIn fa args ops)) →
+    (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁.sharedView stk (.callIn fa args ops)) →
     spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops ∧ KeepsInv L E Inv stk m log fa args ops
 

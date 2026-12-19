@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsCallInVis
 
 /-!
 # Regression tests of the C semantics: memory-aware contracts (#237)
@@ -133,11 +134,15 @@ theorem view_hides_private :
     (∀ i v, i < 4 → ¬ memS.sharedView.byte (0x2000 + i) v) ∧
       ∀ B : ShBlock, memS.sharedView.blocks B → B = ⟨0x1000, 3, .object true .unit⟩ := by
   refine ⟨fun i v _ h => by have := memS_byte h; omega, fun B ⟨b, hb⟩ => ?_⟩
-  obtain ⟨blk, a, hb', -, hsh, ha, rfl⟩ := shBlock?_eq hb
-  rcases mem2_blocks hb' with ⟨-, rfl⟩ | ⟨-, rfl⟩
-  · simp only [strBlk, bytesBlk, blk0, Option.some.injEq] at ha
-    subst ha; rfl
-  · exact absurd hsh (by decide)
+  -- Directly from `Mem.shBlock?`, not through `shBlock?_eq`.
+  by_cases h0 : b = 0
+  · subst h0
+    simp [Mem.shBlock?, memS, mem2, strBlk, bytesBlk, blk0, Block.shKind] at hb
+    exact hb.symm
+  · by_cases h1 : b = 1
+    · subst h1
+      simp [Mem.shBlock?, memS, mem2, privBlk, bytesBlk, blk0] at hb
+    · simp [Mem.shBlock?, memS, mem2, h0, h1] at hb
 
 /-- **Indeterminate bytes are masked**: a shared object whose bytes are
 indeterminate has no byte in the view, though its block is there. -/
@@ -208,19 +213,52 @@ theorem view_va_slot :
   obtain ⟨-, rfl⟩ := mem1_blocks (b0 := blk0 16 8 (.object true) .unit (some 0x1000) false) hb'
   exact absurd hsh (by decide)
 
+/-- A `va_list` save area at `0x1000` (shared, block 0) whose slot's
+overflow area is block 1, revealed at `0x2000` but private. -/
+def vaMem2 : Mem :=
+  { mem2 (blk0 16 8 (.object true) .unit (some 0x1000) true) (blk0 16 8 (.object true) .unit (some 0x2000) false) with
+    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 1, 4) else none }
+
+/-- **A private overflow area's address is not in the view**: the shared
+slot's record is there, its overflow area unknown. -/
+theorem view_va_private_overflow :
+    vaMem2.sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, none⟩ ∧
+      ∀ u t gp a, ¬ vaMem2.sharedView.vaSlot 0x1008 ⟨u, t, gp, some a⟩ := by
+  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 1, 4, rfl, rfl, rfl, rfl⟩, ?_⟩
+  rintro u t gp a ⟨b, B, off, u', t', gp', bo, o, hb, -, hs, he⟩
+  by_cases h0 : b = 0
+  · subst h0
+    simp only [vaMem2] at hs
+    split at hs
+    · rename_i hc
+      obtain ⟨-, rfl⟩ := hc
+      cases hs
+      simp [Mem.shBlock?, vaMem2, mem2, blk0] at he
+    · cases hs
+  · simp [vaMem2, h0] at hs
+
 /-! ### `strlen`: a result read from memory -/
 
 /-- The string at `a` in the view `V` has length `n`: `n` nonzero bytes,
 then a zero. -/
 def StrLenIn (V : SharedView) (a n : Nat) : Prop := (∀ i < n, ∃ v, V.byte (a + i) v ∧ v ≠ 0) ∧ V.byte (a + n) 0
 
+/-- The string at `a`, of length `n`, lies within the shared block `B`
+(its terminator included). -/
+def StrIn (V : SharedView) (B : ShBlock) (a n : Nat) : Prop := B.base ≤ a ∧ a + n < B.base + B.size ∧ StrLenIn V a n
+
 /-- `size_t strlen(const char *s)` (C17 7.24.6.3): the precondition, that
-`s` is the address of a string in shared memory; the response, a return
-of its length, with no operations. -/
+`s` points into a shared block its provenance designates, at a string
+that lies within that block; the one response allowed, a return of its
+length, with no operations (no other event: the environment neither
+changes memory nor calls back during the call). The contract models
+whole buffers, not subobjects. -/
 def strlenC : Contract where
-  pre _ _ args V := ∃ p a n, args = [.ptr p] ∧ p.addr = some a ∧ StrLenIn V a n
-  allowed _ _ args _ V ev := ∀ r ops, ev = .extRet r ops →
-    ∃ a n, args = [.mk 64 a] ∧ StrLenIn V a.toNat n ∧ r = some (.mk 64 (BitVec.ofNat 64 n)) ∧ ops = []
+  pre _ _ args V := ∃ p a n B, args = [.ptr p] ∧ p.addr = some a ∧ B ∈ p.blocks ∧ StrIn V B a n
+  allowed _ _ args _ V ev := match ev with
+    | .extRet r ops => ∃ a n B, args = [.mk 64 a] ∧ V.blocks B ∧ StrIn V B a.toNat n ∧
+        r = some (.mk 64 (BitVec.ofNat 64 n)) ∧ ops = []
+    | _ => False
 
 /-- Every function's contract is `strlenC` (the tests call only `strlen`). -/
 def strlenE : EnvSpec := { contract := fun _ => strlenC }
@@ -253,22 +291,30 @@ theorem strlen_len (n : Nat) : StrLenIn memS.sharedView 0x1000 n ↔ n = 2 := by
 
 /-- **The contract allows the return of the length in memory.** -/
 theorem strlen_allowed :
-    ContractOK L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet (some (a64 2)) []) := by
-  intro r ops h
-  cases h
-  exact ⟨0x1000#64, 2, rfl, (strlen_len 2).mpr rfl, rfl, rfl⟩
+    ContractOK L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet (some (a64 2)) []) :=
+  ⟨0x1000#64, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ⟨0, rfl⟩, ⟨by decide, by decide, (strlen_len 2).mpr rfl⟩,
+    rfl, rfl⟩
 
-/-- **The contract refuses a return of another length.** -/
-theorem strlen_three_refused :
-    ¬ ContractOK L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet (some (a64 3)) []) := by
-  intro h
-  obtain ⟨a, n, ha, hl, hr, -⟩ := h _ _ rfl
+/-- **The contract refuses every other result**, whatever the
+operations. -/
+theorem strlen_wrong_refused (r : Option AbiVal) (ops : List EnvOp) (hr : r ≠ some (a64 2)) :
+    ¬ ContractOK L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet r ops) := by
+  rintro ⟨a, n, B, ha, -, ⟨-, -, hl⟩, hr', -⟩
   simp only [a64, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at ha
   subst ha
   have hn := (strlen_len n).mp hl
   subst hn
-  simp only [a64, Option.some.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and] at hr
-  exact absurd hr (by decide)
+  exact hr hr'
+
+/-- In particular a return of 3. -/
+theorem strlen_three_refused :
+    ¬ ContractOK L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet (some (a64 3)) []) :=
+  strlen_wrong_refused log _ _ (by simp [a64])
+
+/-- **Nor may the environment change the string first**: a write during
+the call is refused. -/
+theorem strlen_write_refused :
+    ¬ ContractOK L2 strlenE log memS.sharedView [strFrame 0x1000] (.envStep [.write 0x1000 0]) := id
 
 /-- **Any other return is the environment's violation**, and the step to
 `envWrong` is the only one on that event. -/
@@ -289,8 +335,7 @@ theorem strlen_wrong_envBad :
 `"xyz"`, no return of `strlen` is allowed, whatever its result. -/
 theorem strlen_private_refused (r : Option AbiVal) (ops : List EnvOp) :
     ¬ ContractOK L2 strlenE log memS.sharedView [strFrame 0x2000] (.extRet r ops) := by
-  intro h
-  obtain ⟨a, n, ha, ⟨-, hz⟩, -⟩ := h _ _ rfl
+  rintro ⟨a, n, B, ha, -, ⟨-, -, -, hz⟩, -⟩
   simp only [a64, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at ha
   subst ha
   have := memS_byte hz
@@ -307,7 +352,7 @@ def localBlk : Block := bytesBlk [0x61, 0x62, 0] 0x1000 false
 precondition fails at the memory before the call. -/
 theorem pre_private_before_share (std : Std) (v : Val) :
     ¬ strlenC.pre std log [(mem1 localBlk).argView v] (mem1 localBlk).sharedView := by
-  rintro ⟨p, a, n, -, -, -, ⟨b, blk, base, ⟨hb, -, -, hsh, -⟩, -⟩⟩
+  rintro ⟨p, a, n, B, -, -, -, -, -, -, ⟨b, blk, base, ⟨hb, -, -, hsh, -⟩, -⟩⟩
   obtain ⟨-, rfl⟩ := mem1_blocks hb
   exact absurd hsh (by decide)
 
@@ -330,8 +375,76 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
     CallStep L strlenE log e c k a stk m (some (.extCall "strlen" abis))
       (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₂.bindExt "strlen" h t knr)) := by
   refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl
-  refine ⟨_, 0x1000, 2, rfl, ?_, strlen_two h7⟩
-  simp [Mem.ptrView, Mem.norm, Mem.ptrAddr, h7, strBlk, bytesBlk, blk0]
+  refine ⟨_, 0x1000, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ?_, ?_, by decide, by decide, strlen_two h7⟩
+  · simp [Mem.argView, Mem.ptrView, Mem.norm, Mem.ptrAddr, h7, strBlk, bytesBlk, blk0]
+  · simp [Mem.argView, Mem.ptrView, Mem.norm, Mem.shBlock?, h7, strBlk, bytesBlk, blk0, Block.shKind]
+
+/-! ### The precondition sees a pointer passed only inside a structure
+
+`f((struct S){ &x })` for a private `x`: the structure's bytes are the
+only route to `x` (`Mem.ValReach` sees no top-level pointer). The call
+exposes the pointer's fragments as it converts the structure
+(`ToAbi.agg`, `Mem.ExposeFrags`), which exposes `x`, and the closure then
+shares it; `ExtPreOK` checks `pre` after both (`argFrags`). -/
+
+/-- `x`: a private, unexposed object with no address yet. -/
+def aggX : Block := blk0 8 8 (.object true) .unit none false
+abbrev aggMem : Mem := mem1 aggX
+/-- The structure argument: a pointer fragment of `x`. -/
+def aggArgs : List Val := [.agg [.frag (.blk 0 0) 0]]
+/-- A contract requiring some shared object in the view. -/
+def aggC : Contract := { pre := fun _ _ _ V => ∃ B, V.blocks B }
+def aggE : EnvSpec := { contract := fun _ => aggC }
+
+/-- Every exposure of the fragment leaves `x` live, exposed and
+addressed. -/
+theorem agg_frag_exposed {m₁ : Mem} (h : aggMem.ExposeFrags [.frag (.blk 0 0) 0] m₁) :
+    ∃ blk a, m₁.blocks 0 = some blk ∧ blk.alive = true ∧ blk.exposed = true ∧ blk.addr = some a := by
+  cases h with
+  | fragLive _ hp hrest =>
+    cases hrest with
+    | nil =>
+      simp only [Mem.norm] at hp
+      cases hp with
+      | blk _ _ he =>
+        cases he with
+        | mk hr hb' =>
+          cases hr with
+          | known hb _ ha => simp [mem1] at hb; subst hb; simp [aggX, blk0] at ha
+          | fresh hb hal _ _ =>
+            simp [mem1] at hb; subst hb
+            simp [Mem.update, mem1] at hb'; subst hb'
+            exact ⟨_, _, rfl, hal, rfl, rfl⟩
+  | fragDead hl _ => exact absurd ⟨aggX, rfl, rfl⟩ hl
+  | other hne _ => exact absurd rfl (hne _ _)
+
+/-- **`pre` is judged after the structure's fragments are exposed**: at
+every outcome, `x` is shared, and `aggC` holds. -/
+theorem agg_pre_ok (L : Linked) (u₀ : Nat) : ExtPreOK L aggE log u₀ "f" aggMem aggArgs := by
+  intro m₁ m₂ h1 h2
+  obtain ⟨blk, a, hb, hal, hex, ha⟩ := agg_frag_exposed (by simpa [argFrags, aggArgs] using h1)
+  obtain ⟨blk', hb', hal', hex', ha', -⟩ := (SemTestsCallInVis.keeps_exposeClosure h2).2 0 blk a hb hal hex ha
+  have hsh := SemTestsCallInVis.exposeClosure_final h2 0 blk' ⟨⟨blk', hb', hal'⟩, .inl ⟨blk', hb', hex'⟩⟩ hb'
+  show ∃ B, m₂.sharedView.blocks B
+  exact ⟨⟨a, blk'.size, blk'.shKind⟩, 0, by simp [Mem.shBlock?, hb', hal', hsh, ha']⟩
+
+/-- ... and only then (the regression of the review): sharing alone,
+from the call's memory, has an outcome, the memory itself, where `x`
+stays private and `aggC` fails. -/
+theorem agg_pre_needs_frags (L : Linked) (u₀ : Nat) :
+    ¬ ∀ m₂, aggMem.ExposeClosure aggArgs m₂ →
+      (aggE.contract "f").pre (L.profile u₀).std log (aggArgs.map m₂.argView) m₂.sharedView := by
+  intro h
+  have hd : aggMem.ExposeClosure aggArgs aggMem := .done fun b blk hr hb => by
+    obtain ⟨rfl, rfl⟩ := mem1_blocks hb
+    rcases hr with ⟨-, ⟨blk', hb', he⟩ | ⟨v, hv, hv'⟩ | ⟨b', blk', i, hb'', -, hsh, -⟩⟩
+    · obtain ⟨-, rfl⟩ := mem1_blocks hb'; simp [aggX, blk0] at he
+    · simp [aggArgs] at hv; subst hv; exact hv'.elim
+    · obtain ⟨-, rfl⟩ := mem1_blocks hb''; simp [aggX, blk0] at hsh
+  obtain ⟨B, b, hB⟩ := h _ hd
+  obtain ⟨blk, -, hb, -, hsh, -⟩ := shBlock?_eq hB
+  obtain ⟨-, rfl⟩ := mem1_blocks hb
+  simp [aggX, blk0] at hsh
 
 /-! ### A decrement that frees at zero -/
 
@@ -342,12 +455,15 @@ def cntBlk (c : BitVec 8) : Block := bytesBlk [c] 0x3000 true .envHeap
 abbrev memC (c : BitVec 8) : Mem := mem1 (cntBlk c)
 
 /-- `void dec(obj *p)`: one `envStep` writes the count less one; the
-return then frees the object if, and only if, the count it sees is 0. -/
+return then frees the object if, and only if, the count it sees is 0.
+No other event is allowed during the call (no `exit`, `abort` or
+callback, which could free the object otherwise). -/
 def decC : Contract where
-  allowed _ _ args hist V ev :=
-    (∀ ops, ev = .envStep ops → hist = [] ∧ ∃ a c, args = [.mk 64 a] ∧ V.byte a.toNat c ∧ ops = [.write a.toNat (c - 1)]) ∧
-    (∀ r ops, ev = .extRet r ops → r = none ∧ (∃ ops', hist = [.envStep ops']) ∧ ∃ a, args = [.mk 64 a] ∧
-      ((V.byte a.toNat 0 ∧ ops = [.free a.toNat]) ∨ (∃ c, V.byte a.toNat c ∧ c ≠ 0 ∧ ops = [])))
+  allowed _ _ args hist V ev := match ev with
+    | .envStep ops => hist = [] ∧ ∃ a c, args = [.mk 64 a] ∧ V.byte a.toNat c ∧ ops = [.write a.toNat (c - 1)]
+    | .extRet r ops => r = none ∧ (∃ ops', hist = [.envStep ops']) ∧ ∃ a, args = [.mk 64 a] ∧
+        ((V.byte a.toNat 0 ∧ ops = [.free a.toNat]) ∨ (∃ c, V.byte a.toNat c ∧ c ≠ 0 ∧ ops = []))
+    | _ => False
 
 /-- Every function's contract is `decC` (the tests call only `dec`). -/
 def decE : EnvSpec := { contract := fun _ => decC }
@@ -392,24 +508,20 @@ the call stays pending. -/
 theorem dec_step :
     Step L2 decE log (.wait [decFrame []] (memC 1)) (some (.envStep [.write 0x3000 0]))
       (.wait [decFrame [.envStep [.write 0x3000 0]]] memC₁) :=
-  .envStep ⟨fun ops h => (by cases h; exact ⟨rfl, 0x3000#64, 1, rfl, memC_byte_at 1, rfl⟩), fun r ops h => (by cases h)⟩
-    dec_write_ops
+  .envStep ⟨rfl, 0x3000#64, 1, rfl, memC_byte_at 1, rfl⟩ dec_write_ops
 
 /-- **At zero, the return must free**: the return that frees the object
 is allowed, judged on the memory just before it, after the decrement. -/
 theorem dec_free_at_zero :
     ContractOK L2 decE log memC₁.sharedView [decFrame [.envStep [.write 0x3000 0]]] (.extRet none [.free 0x3000]) := by
   rw [memC₁_eq]
-  refine ⟨fun ops h => (by cases h), fun r ops h => ?_⟩
-  cases h
   exact ⟨rfl, ⟨_, rfl⟩, 0x3000#64, rfl, .inl ⟨memC_byte_at 0, rfl⟩⟩
 
 /-- ... and a return that keeps it is refused ... -/
 theorem dec_keep_refused :
     ¬ ContractOK L2 decE log memC₁.sharedView [decFrame [.envStep [.write 0x3000 0]]] (.extRet none []) := by
   rw [memC₁_eq]
-  rintro ⟨-, h⟩
-  obtain ⟨-, -, a, -, ⟨-, h⟩ | ⟨c, hb, hc, -⟩⟩ := h _ _ rfl
+  rintro ⟨-, -, a, -, ⟨-, h⟩ | ⟨c, hb, hc, -⟩⟩
   · cases h
   · exact hc (memC_byte hb).2
 
@@ -431,8 +543,7 @@ theorem dec_keep_at_zero_envBad :
 a decrement from 2), freeing is not allowed. -/
 theorem dec_free_before_zero_refused :
     ¬ ContractOK L2 decE log (memC 1).sharedView [decFrame [.envStep [.write 0x3000 1]]] (.extRet none [.free 0x3000]) := by
-  rintro ⟨-, h⟩
-  obtain ⟨-, -, a, ha, ⟨hb, -⟩ | ⟨c, -, -, hops⟩⟩ := h _ _ rfl
+  rintro ⟨-, -, a, ha, ⟨hb, -⟩ | ⟨c, -, -, hops⟩⟩
   · exact absurd (memC_byte hb).2 (by decide)
   · cases hops
 
@@ -469,12 +580,15 @@ def objBlk : Block := bytesBlk [7, 0, 0, 0] 0x3000 true .envHeap
 /-- `g`'s block, shared at 64, and the object. -/
 abbrev memG : Mem := mem2 gBlk objBlk
 
-/-- Some live shared object of `V` holds the `n` bytes at `a`. -/
+/-- Some live shared object of `V` holds the `n` bytes at `a`, which is
+aligned to `n`. This is storage for an `int` (its size and alignment on
+x86-64, C17 6.2.8), not a check of the object's declared or effective
+type, which the view does not carry. -/
 def ObjAt (V : SharedView) (a n : Nat) : Prop :=
-  ∃ B, V.blocks B ∧ (∃ w o, B.kind = .object w o) ∧ B.base ≤ a ∧ a + n ≤ B.base + B.size
+  ∃ B, V.blocks B ∧ (∃ w o, B.kind = .object w o) ∧ B.base ≤ a ∧ a + n ≤ B.base + B.size ∧ a % n = 0
 
-/-- The top-level caller calls in only with a pointer to an `int` object
-in shared memory. -/
+/-- The top-level caller calls in only with a pointer to aligned storage
+for an `int` in a live shared object. -/
 def objE : EnvSpec :=
   { topLevel := fun _ V ev => ∀ fa args ops, ev = .callIn fa args ops → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
 
@@ -485,7 +599,7 @@ theorem shape_g {m : Mem} (h : m.blocks 0 = some gBlk) (a : Nat) : CallInShape L
   .inr ⟨0, gDecl, gBody, callIn_g h, by decide, rfl⟩
 
 theorem memG_obj {a n : Nat} (h : ObjAt memG.sharedView a n) : 0x3000 ≤ a ∧ a + n ≤ 0x3004 := by
-  obtain ⟨B, ⟨b, hb⟩, ⟨w, o, hk⟩, h1, h2⟩ := h
+  obtain ⟨B, ⟨b, hb⟩, ⟨w, o, hk⟩, h1, h2, -⟩ := h
   obtain ⟨blk, a', hb', -, -, ha, rfl⟩ := shBlock?_eq hb
   rcases mem2_blocks hb' with ⟨-, rfl⟩ | ⟨-, rfl⟩
   · cases hk
@@ -498,7 +612,7 @@ theorem memG_obj {a n : Nat} (h : ObjAt memG.sharedView a n) : 0x3000 ≤ a ∧ 
 theorem toplevel_obj_ok : ContractOK LG objE log memG.sharedView [] (.callIn 64 [a64 0x3000] []) := by
   intro fa args ops h
   cases h
-  exact ⟨0x3000#64, rfl, ⟨0x3000, 4, .object true .envHeap⟩, ⟨1, rfl⟩, ⟨true, .envHeap, rfl⟩, by decide, by decide⟩
+  exact ⟨0x3000#64, rfl, ⟨0x3000, 4, .object true .envHeap⟩, ⟨1, rfl⟩, ⟨true, .envHeap, rfl⟩, by decide, by decide, by decide⟩
 
 /-- **A call in with a pointer to nothing is refused** ... -/
 theorem toplevel_dangling_refused : ¬ ContractOK LG objE log memG.sharedView [] (.callIn 64 [a64 0x5000] []) := by

@@ -139,7 +139,7 @@ theorem ext_cross_unit_ready (log : List Event) (m : Mem) (args : Array Expr) (k
     (hm : ExtDefAgrees m "send" 0 (sendTy 0) false) :
     CallReady LS EnvSpec.any log 1 m args (sendTy 1) kids :=
   ⟨p, [.agg bs], fps, b, blk, hv, hnc, hn, hb, hal, fun v hv => by simp only [List.mem_singleton] at hv; subst hv; exact ⟨(fun h => by cases h), hpass⟩,
-    .inl ⟨"send", 0, sendTy 0, false, hk, hargs ▸ ext_send_from_1 m hm bs, fun _ _ => trivial⟩⟩
+    .inl ⟨"send", 0, sendTy 0, false, hk, hargs ▸ ext_send_from_1 m hm bs, fun _ _ _ _ => trivial⟩⟩
 
 /-- Within one unit, an entry is compatible only with itself. -/
 theorem compat_self_comp {L : Linked} {u a b : Nat} (h : L.CompatTy u u (.composite a) (.composite b)) : a = b := by

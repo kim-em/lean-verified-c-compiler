@@ -1449,7 +1449,10 @@ The precondition of a contract was first given the memory with the
 definitions the execution's calls bound erased (`Mem.envView`). Since
 #237, every external and top-level contract is given the shared view
 (`Mem.sharedView`), which has no `extDefs` field, so a contract cannot
-read the bookkeeping and no mutation can make it do so. The A7 mutation of
+read the bookkeeping directly. A change to `Mem.sharedView` could still
+make its blocks or bytes depend on the bindings; `Mem.sharedView_extDefs`
+(and `Mem.argView_extDefs`) would then fail to elaborate, and
+`SemTestsR4.env_view_ignores_extDefs` uses them. The A7 mutation of
 `CStep.mainRet` is removed, and the one of `CallStep.external` now checks
 that the precondition sees the memory after the call has shared its
 arguments' blocks (docs/C-SEMANTICS.md, *External contracts*, *The shared

@@ -228,7 +228,7 @@ implement a specification that asks for 8. -/
 theorem h_not_eight : ¬ CImplements LH EnvSpec.any hSym (retSpec (.mk 32 8)) := by
   intro hI
   obtain ⟨hT, -⟩ := hI [] hMem [] 64 [] [] trivial (fnMem_minv _) (fun _ h => by cases h; exact hMem_closed)
-    (h_sym_addr) (fun _ _ => trivial) trivial h_admits
+    (h_sym_addr) ⟨_, .nil, trivial⟩ trivial h_admits
   obtain ⟨sn, m', hs⟩ := h_runs []
   have := hT.ret [] (some seven) sn _ [] m' hs rfl rfl
   simp [retSpec, seven] at this
@@ -961,7 +961,7 @@ which the invariant does not allow afterwards (`h_breaks_priv`). -/
 theorem h_cimpl_breaks_priv : ¬ CImplementsFrom LH EnvSpec.any (· = hMem2 privBlk) hSym (retSpec seven) := by
   intro hI
   obtain ⟨-, hK⟩ := hI [] (hMem2 privBlk) [] 64 [] [] trivial privMem_minv (fun _ h => by cases h; rfl)
-    (h_symAddr_of fun _ h => by cases h; exact hMem2_target _) (fun _ _ => trivial) trivial (h_admits_any _ _ _ _)
+    (h_symAddr_of fun _ h => by cases h; exact hMem2_target _) ⟨_, .nil, trivial⟩ trivial (h_admits_any _ _ _ _)
   have hp : PrivOne (hMem2 privBlk) := ⟨privBlk, by simp [hMem2], rfl⟩
   exact h_breaks_priv ⟨fun t ev c stk' m' h hi hy hc => hK.yield t ev c stk' m' h hi hy hc ▸ hp,
     fun t r sn c stk' m' h hi hc => hK.ret t r sn c stk' m' h hi hc ▸ hp⟩
@@ -1038,7 +1038,7 @@ theorem h_flag_not_eight : ¬ CImplementsFrom LH EnvSpec.any FlagOne hSym flagSp
   obtain ⟨hT, -⟩ := hI [] (hMem2 flagBlk) [] 64 [] [.write 128 1] trivial flagMem_minv (fun _ h => flag_write_inv h)
     (h_symAddr_of fun _ h => Proof.CStep.callInTarget_envOps h flagMem_minv
       (fun b blk hb _ => by rcases hMem2_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [hBlk, flagBlk, blk0])
-      (hMem2_target _)) (fun _ _ => trivial) ⟨rfl, _, rfl, rfl⟩ (h_admits_any _ _ _ _)
+      (hMem2_target _)) ⟨_, flag_write, trivial⟩ ⟨rfl, _, rfl, rfl⟩ (h_admits_any _ _ _ _)
   have := hT.ret [] (some seven) _ _ [] _
     (h_runs_from [] flagSet_target flag_write ((Proof.CStep.envOps_pres flag_write) flagMem_minv).1
       (expose_done flagSet_closed))
@@ -1466,7 +1466,7 @@ the specification that `h` does (`CallInTotal.safe`). -/
 theorem hN_unsafe : ¬ CImplements LN EnvSpec.any hSym (retSpec seven) := by
   intro hI
   obtain ⟨hT, -⟩ := hI [] hMem [] 64 [] [] trivial (fnMem_minv _) (fun _ h => by cases h; exact hMem_closed)
-    (fn_symAddr (n := "h") (d := hFN) (body := hBody) rfl rfl rfl) (fun _ _ => trivial) trivial
+    (fn_symAddr (n := "h") (d := hFN) (body := hBody) rfl rfl rfl) ⟨_, .nil, trivial⟩ trivial
     (fn_admits (n := "h") (d := hFN) (body := hBody) rfl rfl)
   obtain ⟨_, _, _, _, hw, -⟩ := hT.safe [hCall] _ none _ hN_runs.1 hN_runs.2 ⟨[], rfl, by simp [InCall, invDepth]⟩ trivial
   cases hw
@@ -1508,7 +1508,7 @@ although every outcome predicate of `anySpec` is `True`
 theorem g_diverges : ¬ CImplements LGd EnvSpec.any gSym anySpec := by
   intro hI
   obtain ⟨hT, -⟩ := hI [] (fnMem "g") [] 64 [] [] trivial (fnMem_minv _) (fun _ h => by cases h; exact fnMem_closed _)
-    (fn_symAddr (d := gF) (body := gBody) rfl rfl rfl) (fun _ _ => trivial) trivial
+    (fn_symAddr (d := gF) (body := gBody) rfl rfl rfl) ⟨_, .nil, trivial⟩ trivial
     (fn_admits (d := gF) (body := gBody) rfl rfl)
   have hs : (openLTS LGd EnvSpec.any).step (.wait [] (fnMem "g"), []) (some (.callIn 64 [] []))
       (.stmt gBody.body (.endBlock [] .stop) (Act.start 0 gF gBody) [] (fnMem "g"), [.callIn 64 [] []]) :=
@@ -2015,6 +2015,34 @@ theorem o_inv_used : CImplementsFrom LP EnvSpec.any AtSixtyEight pSym oSpec := b
       (by simp [Mem.intByte, Mem.norm, Mem.ptrAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)) .nil)
     { oBlk with addr := some 324, exposed := true, shared := true } rfl
   simp at h
+
+/-- A top-level caller that calls in only when `o` is a shared object at
+68: it permits the outcome of `.read 128 68` that reveals `o` at 68,
+not the one at 324. -/
+def e68 : EnvSpec := { topLevel := fun _ V _ => V.blocks ⟨68, 1, .object true .unit⟩ }
+
+theorem o_read68 : Mem.ReadOK (oMemOf oBlk [] fun _ => none) 128 68 (oAt [] (fun _ => none) 68) :=
+  o_read (o_valid (by decide) (by decide) (.inl (by decide)) (by simp))
+    (by simp [Mem.intByte, Mem.norm, Mem.ptrAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)
+
+theorem o_read324 : Mem.ReadOK (oMemOf oBlk [] fun _ => none) 128 68 (oAt [] (fun _ => none) 324) :=
+  o_read (o_valid (by decide) (by decide) (.inr (by decide)) (by simp))
+    (by simp [Mem.intByte, Mem.norm, Mem.ptrAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)
+
+/-- **`CImplementsFrom`'s permission premise is per outcome** (#237):
+`e68` permits the call in after the outcome at 68 (on the shared view of
+that outcome's memory), so the premise holds and the call has its
+guarantee, though `e68` refuses the outcome at 324, so an all-outcomes
+premise would fail and leave the call with none. -/
+theorem o_permit_one_outcome (log : List Event) :
+    (∃ m₁, (oMemOf oBlk [] fun _ => none).EnvOps e68.imageArea [.read 128 68] m₁ ∧
+      ContractOK LP e68 log m₁.sharedView [] (.callIn 64 [.mk 32 7] [.read 128 68])) ∧
+    ¬ ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps e68.imageArea [.read 128 68] m₁ →
+      ContractOK LP e68 log m₁.sharedView [] (.callIn 64 [.mk 32 7] [.read 128 68]) := by
+  refine ⟨⟨_, .read o_read68 .nil, 2, rfl⟩, fun h => ?_⟩
+  obtain ⟨b, hb⟩ := h _ (.read o_read324 .nil)
+  obtain _ | _ | _ | b := b <;>
+    simp [Mem.shBlock?, oAt, oMemOf, oBlk, blk0, oBuf, SemTestsCallInVis.bufBlk, Block.shKind] at hb
 
 end TwoOutcomes
 

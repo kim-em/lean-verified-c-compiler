@@ -8373,8 +8373,8 @@ whose division is undefined), as PLAN.md (*The correctness theorems*,
 included. `Lc` and `Cfg` check their top-level responses the same way
 (`Lc.ContractOK`, `Cfg.ContractOK`).
 
-**The shared view** (`Mem.sharedView`, `SharedView`, #237; PLAN.md
-milestone 14, *Memory-aware contracts*). The contracts of external calls
+**The shared view** (`Mem.sharedView`, `SharedView`, #237; the
+milestone 14 plan, #236, *Memory-aware contracts*). The contracts of external calls
 (`pre`, `allowed`) and of the top-level caller (`topLevel`) see memory
 only through a projection onto the live blocks the units share with the
 environment. `Mem.envView`, which erases only `extDefs` and still shows
@@ -8397,8 +8397,9 @@ every private block, is not this projection. `AsmContract.pre` keeps
   fragment's pointee);
 * keeps the `va_list` records of those blocks, by address: the
   variadic argument slots (`SharedView.vaSlot`, from `Mem.vaSlots`: the
-  passing unit, the promoted type, and the cursor position at which the
-  slot is next) and the live `va_list` structures (`SharedView.vaLive`,
+  passing unit, the promoted type, the cursor position at which the
+  slot is next, and the overflow area's address if that area is itself
+  shared) and the live `va_list` structures (`SharedView.vaLive`,
   from `Mem.vaLive`). The type of each remaining argument is not in the
   bytes, and a `vprintf` contract needs it. When a unit passes a
   `va_list`, `ExposeClosure` shares the register save and overflow areas
@@ -8450,8 +8451,13 @@ When each check sees memory:
 `Lc` and `Cfg` take the same view of their memories, which agree with
 C's on every shared byte at the boundary (from C to `Lc` they are equal
 up to `extDefs`, which the view omits; from `Lc` to `Cfg` they are
-equal). The lowering proofs therefore transfer each verdict by rewriting
-(`StkRAt.contractOK`, `Linearise.contractOK_iff`). Tests, each in C,
+equal). The views are therefore equal, and the lowering proofs carry the
+top-level caller's verdict across by rewriting (`MemEq.sharedView`,
+`StkRAt.contractOK`, which goes from C to `Lc` only, since `Lc` accepts
+every pending call's response; `Linearise.contractOK_iff`). Where a
+library clause fails in C, the simulation matches the `Lc` step with C's
+undefined call (`Step.callPreUB`, `Step.callUB`) or with the
+environment's violation (`Step.envBad`). Tests, each in C,
 `Lc` and `Cfg` (`SemTestsEnvMem`, `Lc.SemTestsEnvMem`,
 `Cfg.SemTestsEnvMem`): a `strlen` contract whose result is the length in
 memory; a decrement contract that frees at zero; and a top-level contract
@@ -8460,7 +8466,7 @@ check only the last of these. For the first two, their tests show that
 the IR takes the response without checking it, and that the contract's
 verdict on the IR state's own view is C's.
 
-PLAN.md milestone 14 asks for more than this slice gives (follow-up
+The milestone 14 plan (#236) asks for more than this slice gives (follow-up
 #699): a second view, taken when control last passed to the
 environment and kept per pending call; allocator identity in each
 pointer's presentation (which needs an origin on `EnvOp.alloc`); the
@@ -10995,8 +11001,10 @@ are about the open semantics `openLTS` in an environment `E`.
   reachable from startup in a program whose units meet `UnitsAt`,
   `SInvAt.star`), every
   outcome of whose call operations
-  satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
-  check it), satisfying `pre` and the scalar admission condition
+  satisfies `Inv`, whose response the contract permits at some outcome
+  (`ContractOK` on that outcome's shared view, as the `callIn` steps
+  check it; the executions through the other outcomes are the
+  environment's violation), satisfying `pre` and the scalar admission condition
   `CallAdmits` (for a covered definition that is a target after the
   call operations, as the `callIn` steps judge it, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the
