@@ -14752,14 +14752,19 @@ refusal.
   does). The intake does not refuse it; it is a divergence from decision
   43's baseline in the frontend's elaboration, which predates this
   change for values that do not name the object, not in the semantics.
-  The same holds for a structure compound literal with a member
-  overridden later, which the frontend elaborates as its braced list
-  (`compoundAsList?`, lvcc #829): in `struct S s = {1, .p = (struct
-  P){n, 7}, .p.x = 2};` it keeps `s.p.y == n`, while GCC 11.5 at `-O0`
-  leaves `s.p.y` zero, with a constant in place of `n` too; a value
-  naming `s` that reads nothing (`&s.tag + 1 - &s.tag`) is accepted
-  there as well, since `Slice.compSelfUseAt?` refuses only values that
-  may read or modify an object.
+  A structure compound literal followed by a member override of the
+  same subobject is a miscompile to fix, not a divergence from GCC
+  (C17 DR 413; lvcc #829): the frontend elaborates the literal as its
+  braced list (`compoundAsList?`), so the override keeps the literal's
+  other members. With `struct P { long y; int x; }; struct S { int
+  tag; struct P p; };`, `struct S s = {1, .p = (struct P){n, 7}, .p.x =
+  2};` gives `s.p.y == n` here (GCC 11.5 at `-O0`: 0), and `struct S s
+  = {1, .p = (struct P){5, 7}, .p.x = 2};` gives 5 (GCC: 0). Not yet
+  confirmed on main. The intake does not refuse it (the steps do not
+  tell the literal from the list); a value naming `s` that reads nothing
+  (`&s.tag + 1 - &s.tag`) is accepted there too, since
+  `Slice.compSelfUseAt?` refuses only values that may read or modify an
+  object.
   The pinned frontend also introduces the temporary for a range in a
   block-scope `static` object's initialiser, whose value must be
   constant: `static int a[2] = {[0 ... 1] = 0 && n};` inside a function
