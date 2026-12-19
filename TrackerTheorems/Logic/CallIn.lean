@@ -863,4 +863,214 @@ theorem OpC.progress {k : RExpr}
   | val => simp [RExpr.done] at hd
 end
 
+/-! ### `x = p ∘ g(e₁, …, eₙ)` -/
+
+section
+variable (X : Ctx) (lhs : Ast.Expr) (o : ArithOp) (kd : ArithKind) (p : Ast.Expr) (fe : Bool) (tyo : QualType)
+  (cato : ValueCat) (lo : SrcPos)
+  (rg : VarRef) (tg : QualType) (lvg : SrcPos) (pTg : QualType) (lfg : SrcPos) (es : Array Ast.Expr)
+  (ftyg : FunType) (geng : Bool) (tyg : QualType) (catg : ValueCat) (lg : SrcPos) (bg : BlockId) (w : Int)
+  (ty : QualType) (cat : ValueCat) (loc : SrcPos) (b n : Nat) (v : Int)
+
+/-- **The assignment `x = p ∘ g(e₁, …, eₙ)` as it is evaluated** from
+the memory `M`, in the memory given last: the source; the node with its
+operands partly evaluated (`PE`, `OpC`); the pending store of `v`; or
+the value `v`, stored. -/
+inductive AsgC : Mem → RExpr → Mem → Prop
+  | src {M} : AsgC M (.src (.mk (.assign lhs (opCE o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg))
+      ty cat loc)) M
+  | node {M kl kr} : PE X M lhs kl → OpC X M o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w v kr →
+      AsgC M (.op (.assign lhs (opCE o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty [kl, kr]) M
+  | pend {M fp} : AsgC M (.pend (asgPend b n v) (.val (.int v) fp)) M
+  | done {M fp} : AsgC M (.val (.int v) fp) (storeMem M b n v)
+end
+
+/-- The work left in an assignment whose right operand calls (`μ`
+counts a source assignment as 1). -/
+def μa : RExpr → Nat
+  | .src (.mk (.assign lhs rhs) _ _ _) => esz lhs + esz rhs + 3
+  | .op (.assign _ _) _ kids => μl kids + 2
+  | .pend _ _ => 1
+  | r => μ r
+
+/-- **`x = p ∘ g(e₁, …, eₙ)` stores its value**: for an integer variable
+`x` whose object is the cell `b` (`AsgVar`), a pure `p` of value `x₀`,
+an integer operation (`arithIntOf`) whose value on `x₀` and `g`'s return
+value `w` is `v`, and `g` with its arguments as in `exec_call1Call`
+(`CalleeSpec`), from a sound memory `m₀` the caller's variables are in,
+every execution makes the call of `g` and stores `v` in the cell, in a
+sound memory `M` that keeps `m₀` (`storeMem M b n v`), the assignment's
+value `v`. -/
+theorem exec_asgCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {I : Mem → Prop}
+    {lhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {p : Ast.Expr} {fe : Bool} {tyo : QualType} {cato : ValueCat}
+    {lo : SrcPos} {rg : VarRef} {tg : QualType} {lvg : SrcPos} {pTg : QualType} {lfg : SrcPos} {es : Array Ast.Expr}
+    {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {w : Int}
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos} {b n : Nat} {sg : Bool} {al : Nat} {v : Int} {vs : List Int}
+    {x₀ : Int} {sgo : Bool} {wd : Nat} {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem}
+    (hc : NotAsm c) (hs : CalleeSpec L E log a I bg es ftyg vs w) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)
+    (hok₀ : MemOK m₀) (hX : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < m₀.next)
+    (hl : AsgVar ⟨L, a⟩ m₀ lhs b n sg al) (hbg : refBlock ⟨L, a⟩ rg = some bg)
+    (hv : pureVals ⟨L, a⟩ m₀ es.toList = some vs) (hkd : arithIntOf kd = some (sgo, wd))
+    (hx : pureVal ⟨L, a⟩ m₀ p = some x₀) (hz : intArith o sgo wd x₀ w = some v) :
+    Exec L E log (fun s => ∃ M fp, Keeps m₀ M ∧ MemOK M ∧ s = .expr (.val (.int v) fp) c kk a stk (storeMem M b n v))
+      (.expr (.src (.mk (.assign lhs (opCE o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat loc))
+        c kk a stk m₀) := by
+  have hbl : b < m₀.next := by obtain ⟨r, t, l, -, hb, -⟩ := hl.var; exact hX r b hb
+  have hgl : Good ⟨L, a⟩ m₀ lhs := by
+    obtain ⟨r, t, l, he, hb, -⟩ := hl.var
+    subst he; exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
+  have hRA : ∀ {M}, Keeps m₀ M → ReadsAlike ⟨L, a⟩ M m₀ := fun hk => readsAlike_of_keeps hX hk
+  have hpv : ∀ {M}, Keeps m₀ M → pureVals ⟨L, a⟩ M es.toList = some vs := fun hk => by
+    rw [pureVals_alike (hRA hk)]; exact hv
+  have hpx : ∀ {M}, Keeps m₀ M → pureVal ⟨L, a⟩ M p = some x₀ := fun hk => by
+    rw [pureVal_alike (hRA hk)]; exact hx
+  have hlv : ∀ {M}, Keeps m₀ M → AsgVar ⟨L, a⟩ M lhs b n sg al := fun hk => hl.of_blocks (hk.old b hbl)
+  have hgood : ∀ {M}, Keeps m₀ M → Good ⟨L, a⟩ M lhs := fun hk => by
+    obtain ⟨r, t, l, he, hb, -⟩ := hl.var
+    subst he; exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
+  have hkids : ∀ {kas : List RExpr}, ArgVals kas vs → ∀ kd ∈ RExpr.val (.ptr (.blk bg 0)) [] :: kas, kd.done.isSome := by
+    intro kas hav kd hkd; simp at hkd; rcases hkd with rfl | hkd
+    · simp [RExpr.done]
+    · exact hav.done kd hkd
+  clear hgl
+  refine exec_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
+    (fun M' k => ∃ M, (Keeps m₀ M ∧ MemOK M) ∧
+      AsgC ⟨L, a⟩ lhs o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w ty cat loc b n v M k M')
+    μa hc ?_ ?_ ?_ ?_ ?_ m₀ _ ⟨m₀, ⟨Keeps.refl hok₀.fresh, hok₀⟩, .src⟩
+  · rintro M' k ⟨M, ⟨hk, hok⟩, h⟩ hd
+    cases h with
+    | done => exact .done ⟨M, _, hk, hok, rfl⟩
+    | _ => simp [RExpr.done] at hd
+  · rintro M' k ⟨M, ⟨hk, hok⟩, h⟩ hd
+    cases h with
+    | src =>
+      have hrd : Redexes L a M' (.src (.mk (.assign lhs (opCE o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg
+          catg lg)) ty cat loc)) := .src (by intros; simp)
+      refine ⟨hrd.plug, hrd.plugRet, not_exprConflict_src, ?_⟩
+      intro fn args fty' gen' ty' kids y e' hp
+      cases (plug_src hp).1
+    | @node kl kr hpe hop =>
+      have hrd : Redexes L a M' (.op (.assign lhs (opCE o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg))
+          ty [kl, kr]) :=
+        .op (.inl ((hlv hk).inert_node hpe hop.rhsV)) (fun k hk' => by
+          simp at hk'; rcases hk' with rfl | rfl
+          · exact .pe hpe
+          · exact hop.redexes hkd (hpx hk) hz)
+      refine ⟨hrd.plug, hrd.plugRet,
+        not_exprConflict_of_reads (by simpa [RExpr.touched, touchedList] using reads_append hpe.reads hop.reads), ?_⟩
+      intro fn args fty' gen' ty' kids y e' hp hkd' _
+      rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
+      · cases he
+      · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hpe; cases he₀
+      · obtain ⟨kp, kas, -, hav, he, -, -⟩ := hop.call_pos (hpv hk) hp₁ hkd'
+        rw [he] at hp
+        obtain ⟨s, hs'⟩ := hs.step hok (hI M' hk hok) hp hav
+        exact ⟨none, s, hs'⟩
+    | @pend fp =>
+      have hpi : Inert L a M' (.pend (asgPend b n v) (.val (.int v) fp)) := (hlv hk).asg.inert_pend
+      refine ⟨fun r₀ y r' hp => ?_, fun r₀ y r' hp => ?_, not_exprConflict_pend, ?_⟩
+      · cases hp with
+        | here => exact .inl hpi
+        | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; exact .inl inert_val
+      · cases hp with
+        | here => exact .inl hpi
+        | pend hp' => obtain ⟨rfl, -⟩ := plugRet_val hp'; exact .inl inert_val
+      · intro fn args fty' gen' ty' kids y e' hp
+        cases hp with
+        | pend hp' => cases (plug_val hp').1
+    | done => simp [RExpr.done] at hd
+  · rintro M' k ⟨M, ⟨hk, hok⟩, h⟩ hd
+    cases h with
+    | src => exact step_of_red not_exprConflict_src rfl .here (.unfold rfl)
+    | @node kl kr hpe hop =>
+      have hnc : ¬ ExprConflict (.op (.assign lhs (opCE o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg))
+          ty [kl, kr]) :=
+        not_exprConflict_of_reads (by simpa [RExpr.touched, touchedList] using reads_append hpe.reads hop.reads)
+      cases hdl : kl.done with
+      | none =>
+        obtain ⟨r₀, y, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hpe hdl
+        exact step_of_red hnc he₀.not_builtin (.kid (i := 0) rfl hp) hred
+      | some _ =>
+        cases hdr : kr.done with
+        | none =>
+          rcases hop.progress (hpv hk) hkd (hpx hk) hz hdr with ⟨r₀, y, r', hp, hb, hred⟩ | ⟨kas, y, r', hav, hp⟩
+          · exact step_of_red hnc hb (.kid (i := 1) rfl hp) hred
+          · obtain ⟨s, hs'⟩ := hs.step hok (hI M' hk hok)
+              (.kid (i := 1) (n := .assign lhs (opCE o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg))
+                (ty := ty) (kids := [kl, kr]) rfl hp) hav
+            exact ⟨s, .call hnc hs' (by simp [RExpr.rmwOpen, heldRead, rmwOpenList, hpe.rmwOpen, hop.rmwOpen])⟩
+        | some _ =>
+          obtain ⟨r', m'', hred⟩ := (hlv hk).red_exists (ty := ty) hpe hop.rhsV (by simp [hdl]) (by simp [hdr])
+            (hlv hk).cell
+          exact step_of_red hnc rfl .here hred
+    | pend =>
+      obtain ⟨blk, hb, hokc⟩ := (hlv hk).cell
+      exact step_of_red not_exprConflict_pend rfl .here (.pendFire (by simpa [asgPend] using hb) hokc.2.1)
+    | done => simp [RExpr.done] at hd
+  · rintro M' k ⟨M, ⟨hk, hok⟩, h⟩ hd r₀ y r' m' hp hin hred
+    cases h with
+    | src =>
+      obtain ⟨rfl, rfl⟩ := plug_src hp
+      cases hred with
+      | unfold hk' =>
+        simp [kidsOf] at hk'; subst hk'
+        exact ⟨⟨_, ⟨hk, hok⟩, .node (.src (hgood hk)) .src⟩, by simp [μa, μ, μl]⟩
+      | vmUnfold hk' => simp [vmKids] at hk'
+    | @node kl kr hpe hop =>
+      rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kl', hp', rfl⟩ | ⟨kr', hp', rfl⟩
+      · rcases (hlv hk).red_node hpe hop.rhsV hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
+        · exact ⟨⟨_, ⟨hk, hok⟩, .done⟩, by simp [μa, μ, μl]⟩
+        · exact ⟨⟨_, ⟨hk, hok⟩, .pend⟩, by simp [μa, μl]⟩
+      · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red hpe hp' hred
+        exact ⟨⟨_, ⟨hk, hok⟩, .node hpe' hop⟩, by simp only [μa, μl]; omega⟩
+      · obtain ⟨rfl, hop', hlt⟩ := hop.step hbg (hpv hk) hkd (hpx hk) hz hp' hin hred
+        exact ⟨⟨_, ⟨hk, hok⟩, .node hpe hop'⟩, by simp only [μa, μl]; omega⟩
+    | pend =>
+      cases hp with
+      | here =>
+        obtain ⟨rfl, rfl⟩ := (hlv hk).asg.red_pend (hlv hk).cell rfl hred
+        exact ⟨⟨_, ⟨hk, hok⟩, .done⟩, by simp [μa, μ]⟩
+      | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
+    | done => simp [RExpr.done] at hd
+  · rintro M' k ⟨M, ⟨hk, hok⟩, h⟩ hd l' s hcs'
+    cases h with
+    | src =>
+      exfalso
+      obtain ⟨fn, args, fty', gen', ty', kids, y, e', hp, -, -⟩ := callStep_plug hcs'
+      cases (plug_src hp).1
+    | pend =>
+      exfalso
+      obtain ⟨fn, args, fty', gen', ty', kids, y, e', hp, -, -⟩ := callStep_plug hcs'
+      cases hp with
+      | pend hp' => cases (plug_val hp').1
+    | done => simp [RExpr.done] at hd
+    | @node kl kr hpe hop =>
+      refine hs.exec hok (hI M' hk hok) (fun fn args fty' gen' ty' kids y e' hp hkd' => ?_)
+        (fun fn gen' ty' kas f e' hav hp hfr => ?_) hcs'
+      · rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
+        · cases he
+        · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hpe; cases he₀
+        · obtain ⟨kp, kas, -, hav, he, -, -⟩ := hop.call_pos (hpv hk) hp₁ hkd'
+          exact ⟨_, _, _, kas, hav, he⟩
+      · rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, rfl⟩
+        · cases he
+        · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hpe; cases he₀
+        obtain ⟨kp, kas', hpp, hav', he, rfl, rfl⟩ := hop.call_pos (hpv hk) hp₁ (hkids hav)
+        cases he
+        refine ⟨⟨f, _, .kid (i := 1) rfl (.kid (i := 1) rfl .here)⟩, fun M₂ fp e'' hk₂ hok₂ hpr => ?_⟩
+        rcases plugRet_pair_eq hpr with ⟨he, -⟩ | ⟨k₁, hpr₁, -⟩ | ⟨k₂, hpr₂, rfl⟩
+        · cases he
+        · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₁ hpe; cases he₀
+        rcases plugRet_pair_eq hpr₂ with ⟨he, -⟩ | ⟨k₃, hpr₃, -⟩ | ⟨k₄, hpr₄, rfl⟩
+        · cases he
+        · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₃ hpp; cases he₀
+        obtain ⟨he, rfl⟩ := plugRet_hole hpr₄
+        cases he
+        have hX' : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < M'.next := fun x b hb =>
+          Nat.lt_of_lt_of_le (hX x b hb) hk.next_le
+        have hra := readsAlike_of_keeps hX' hk₂
+        refine .done (.inr ⟨M₂, _, rfl, ⟨M₂, ⟨hk.trans hk₂, hok₂⟩,
+          .node (hpe.alike hra) (.op (hpp.alike hra) (.val (reads_settleCall hfr)))⟩, ?_⟩)
+        simp [μa, μ, μl]
+
 end VerifiedCC.Logic
