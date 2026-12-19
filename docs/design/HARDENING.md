@@ -1490,7 +1490,7 @@ sketched:
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
 | P2b3 | P2b2 |
-| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); milestone 9's 7a (docs/design/VLA.md), whose AST predicate (`VerifiedCCSpec/C/Vla.lean`) the protector's gate uses. P3 installs and tests that refusal of dynamic allocations, on the ordinary and frozen paths, whichever of it and milestone 9's admission PR lands first: before 7b by isolated predicate and replay tests (the intake still refuses every VLA end to end, so an end-to-end refusal shows nothing), and once 7b lands by a diagnostic-specific end-to-end pair |
+| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); milestone 9's 7a (docs/design/VLA.md), whose AST predicate (`VerifiedCCSpec/C/Vla.lean`) the protector's gate uses. P3 installs and tests that refusal of dynamic allocations, on the ordinary and frozen paths, whichever of it and milestone 9's admission PR lands first: before 7b by isolated predicate and replay tests (the intake still refuses every VLA end to end, so an end-to-end refusal shows nothing); the later of P3 and 7b adds the diagnostic-specific end-to-end interim refusal and its unprotected control, and P4 pins the protected acceptance and replay |
 | P4 | P3, milestone 9's VLA admission PR (7b in docs/design/VLA.md), covering every dynamic form as S2b does; the `alloca` admission (7c) follows the frontend's `__builtin_alloca` registration and repin (section 8) |
 | C1b | C1a |
 | C1c | C1b, the companion's independent CET bits (filed and repinned first) |
@@ -1741,9 +1741,16 @@ scheduled; the repin is that PR's predecessor (section 5,
   PR's checks), landed in the frontend as 0a61b58d
   (PR #377: `Builtin.alloca (align max)`, and a `--reject=alloca`
   profile class that the driver passes from the repin until 7c); the
-  repin is queued behind #749's pin bump. A predecessor of its `alloca`
-  admission PR (7c in docs/design/VLA.md), not of its VLA admission
-  (7b), S2b or P4.
+  repin is queued behind #749's pin bump. #365's registration is a
+  predecessor of the `alloca` admission PR (7c in docs/design/VLA.md)
+  only, not of the VLA admission (7b), S2b or P4; if the same repin is
+  the first to include #219 (95117f83) and runs pre-7b-3's checks, 7b
+  depends on that repin through #219.
+- **lean-c-frontend, an erased `sizeof` operand bound:** a profile
+  class (or a retained marker) for a variably modified type name inside
+  a `sizeof` operand whose own type is not variably modified, which the
+  frontend erases with the operand; a predecessor of milestone 9's 7b
+  (docs/design/VLA.md section 3.4). Not yet filed.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)
