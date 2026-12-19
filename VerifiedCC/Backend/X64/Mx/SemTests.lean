@@ -244,10 +244,10 @@ theorem scr {Pv F : Nat → Prop} {m : FMem} : Flat.Scribble Pv F m m :=
 def ρin : Regs := fun x => if x = r 0 then 5 else 0
 
 /-- The environment calls `inc(5)`; it returns 6. -/
-theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [], .retOut (some (.mk 32 6)) mem0]
+theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [] 0, .retOut (some (.mk 32 6)) mem0]
     (.wait [] m' 0x400 []) := by
   refine ⟨mem0, ?_⟩
-  have h1 : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] []))
+  have h1 : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] [] 0))
       (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) := by
     exact Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x400)
       ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
@@ -265,7 +265,7 @@ theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [],
 have the parameter's shape: it is no response at all, not even a
 violation (`CallInShape`); one with an argument the environment did not
 pass, of the parameter's shape, breaks the contract. -/
-theorem callIn_wrong_width_impossible : ¬ L.step (init FL mem0) (some (.callIn 0x1000 [.mk 64 5] [])) .envWrong := by
+theorem callIn_wrong_width_impossible : ¬ L.step (init FL mem0) (some (.callIn 0x1000 [.mk 64 5] [] 0)) .envWrong := by
   intro h
   cases h with
   | envBad hw =>
@@ -275,7 +275,7 @@ theorem callIn_wrong_width_impossible : ¬ L.step (init FL mem0) (some (.callIn 
       rw [this] at hf; cases hf
       cases hs
 
-theorem callIn_unread_envBad : L.step (init FL mem0) (some (.callIn 0x1000 [.unread false 32] [])) .envWrong :=
+theorem callIn_unread_envBad : L.step (init FL mem0) (some (.callIn 0x1000 [.unread false 32] [] 0)) .envWrong :=
   Step.envBad ⟨.inr ⟨0, incF, rfl, rfl⟩, Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
 
 /-- A call in at an address where no unit defines a function is a contract violation, after
@@ -283,11 +283,11 @@ permitted operations; with operations that are neither permitted nor
 rejected (a read of `k`'s first byte, which holds `0x10`, not private to
 the environment, seeing 0) the response is impossible: no violation (as
 `Cfg.EnvWrong`). -/
-theorem callIn_unknown_envBad : L.step (init FL mem0) (some (.callIn 0x3000 [] [])) .envWrong :=
+theorem callIn_unknown_envBad : L.step (init FL mem0) (some (.callIn 0x3000 [] [] 0)) .envWrong :=
   Step.envBad ⟨.inl rfl, Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
 
 theorem callIn_unknown_impossible :
-    ¬ L.step (init FL mem0) (some (.callIn 0x3000 [] [.read 0x2000 0])) .envWrong := by
+    ¬ L.step (init FL mem0) (some (.callIn 0x3000 [] [.read 0x2000 0] 0)) .envWrong := by
   intro h
   cases h with
   | envBad hw =>
@@ -417,7 +417,7 @@ theorem envStep_needs_pending (s : State) : ¬ L.step (init FL mem0) (some (.env
 
 /-- The environment calls by address: at the address of the object `k`
 no function is defined, a contract violation. -/
-theorem callIn_object_addr_envBad : L.step (init FL mem0) (some (.callIn 0x2000 [] [])) .envWrong :=
+theorem callIn_object_addr_envBad : L.step (init FL mem0) (some (.callIn 0x2000 [] [] 0)) .envWrong :=
   Step.envBad ⟨.inl rfl, Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
 
 /-- ... and has no accepted effect. -/

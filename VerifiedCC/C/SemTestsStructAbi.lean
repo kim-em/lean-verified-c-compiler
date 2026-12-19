@@ -1351,8 +1351,8 @@ theorem callIn_agg_uncovered (E : EnvSpec) (log : List Event) (stk : List Frame)
     (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L2u m' f 1 d body)
     (huniq : ∀ m', CallInMem E.imageArea m ops m' →
       ∀ u' d' body', CallInTarget L2u m' f u' d' body' → u' = 1 ∧ d' = d ∧ body' = body)
-    (hp : body.params.toList.map (·.incoming.ty) = [.composite 0]) (args : List AbiVal) :
-    EnvViolation L2u E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L2u E log stk m (.callIn f args ops) := by
+    (hp : body.params.toList.map (·.incoming.ty) = [.composite 0]) (args : List AbiVal) (top : Nat) :
+    EnvViolation L2u E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L2u E log stk m (.callIn f args ops top) := by
   have hnc : DefCovered L2u.target (L2u.comps 1) (L2u.enums 1) d.type body = false := by
     obtain ⟨q, hq, hq'⟩ : ∃ q ∈ body.params.toList, q.incoming.ty = .composite 0 := by
       have : CType.composite 0 ∈ body.params.toList.map (·.incoming.ty) := by rw [hp]; exact List.mem_singleton_self _
@@ -1377,7 +1377,7 @@ contract the environment keeps, is no violation either. -/
 theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops}
     (hops : m.EnvOps E.imageArea ops m₁) (hnb : ¬ m.EnvBadOps E.imageArea ops) (f : String) (args : List AbiVal)
     (hist : List Event) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit = 1) (stk : List Frame)
-    (hal : (E.contract f).allowed .c17 log args hist m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops)) :
+    (hal : (E.contract f).allowed .c17 (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops)) :
     ¬ EnvViolation L2u E log (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m
         (.extRet (some (.agg (List.replicate 16 0))) ops) ∧
       ¬ EnvViolation L2u E log (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m
@@ -1401,7 +1401,7 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
 result of 4 bytes resumes the caller in unit 1 (`Step.extRet`). -/
 theorem extRet_agg_step (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops} {f : String} {args : List AbiVal}
     {hist : List Event} {e e' : RExpr} {fp : Footprint} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
-    (hal : (E.contract f).allowed .c17 log args hist m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops))
+    (hal : (E.contract f).allowed .c17 (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg (List.replicate 4 0))) ops))
     (hops : m.EnvOps E.imageArea ops m₁) (ha : a.unit = 1)
     (hp : PlugRet e (.hole fp) (.val (.agg ((List.replicate 4 0).map .int)) fp.settleCall) e') :
     Step L2u E log (.wait (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m)
@@ -1417,7 +1417,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
       ∃ a' m₃ bs, BindParams L2u (Act.start 1 gF gBody) gMem gBody.params.toList
           [.agg ((List.replicate 4 0).map .int)] a' m₃ bs ∧
         (m₃.blocks 1).map (fun blk => (List.range 4).map blk.contents) = some ((List.replicate 4 0).map .int) ∧
-        ∀ s, ¬ Step L2u E log (.wait stk gMem) (some (.callIn 64 [.agg (List.replicate 4 0)] [])) s := by
+        ∀ s, ¬ Step L2u E log (.wait stk gMem) (some (.callIn 64 [.agg (List.replicate 4 0)] [] 0)) s := by
   have hcons : (gMem.alloc 4 4 [] (localKind uTy)).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, gMem, mem1] at hc⟩
@@ -1461,7 +1461,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
     rintro P hP m' (rfl | h)
     · exact hP
     · cases h; exact hP
-  have hagg := callIn_agg_uncovered E log stk (args := []) .nil (hm callIn_agg_target) (hm huniq) rfl
+  have hagg := callIn_agg_uncovered E log stk (args := []) .nil (hm callIn_agg_target) (hm huniq) rfl 0
   refine ⟨hagg.1, _, _, _, hb, ?_, fun s h => ?_⟩
   · simp [Mem.alloc, Mem.update, Mem.commit, gMem, mem1, Mem.setBytes, List.range_succ]
   · have hn : ∀ u d body, CallInTarget L2u gMem 64 u d body →
@@ -1473,7 +1473,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
     | callIn _ h hc hops => cases hops; rw [hn _ _ _ h] at hc; cases hc
     | callInVol _ h hc hops => cases hops; rw [hn _ _ _ h] at hc; cases hc
     | callInUB _ h hc hops => cases hops; rw [hn _ _ _ h] at hc; cases hc
-    | envBad h => exact (callIn_agg_uncovered E log stk .nil (hm callIn_agg_target) (hm huniq) rfl _).2 h
+    | envBad h => exact (callIn_agg_uncovered E log stk .nil (hm callIn_agg_target) (hm huniq) rfl _ _).2 h
     | asmBad h => cases h
     | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hn _ _ _ h] at hc; cases hc
 
@@ -1798,8 +1798,8 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2u E m a.unit sym fty (args.toList.map (·.ty.ty)) [.agg zeros4] h t knr)
     (hr : noAbiTy L2u.target fty.ret.ty = false) (hpar : t.params.length = 1)
-    (hpre : (E.contract sym).pre .c17 log [m₂.argView (.agg zeros4)] m₂.sharedView) (hcl : m.ExposeClosure [.agg zeros4] m₂) :
-    CallStep L2u E log e c k a stk m (some (.extCall sym [.agg (List.replicate 4 0)]))
+    (hpre : (E.contract sym).pre .c17 (Event.eraseLog log) [m₂.argView (.agg zeros4)] m₂.sharedView) (hcl : m.ExposeClosure [.agg zeros4] m₂) :
+    CallStep L2u E log e c k a stk m (some (.extCall sym [.agg (List.replicate 4 0)] 0))
       (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) hpre (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl
 
@@ -2159,10 +2159,10 @@ theorem int_vol_agg_not_ub (E : EnvSpec) (log : List Event) {u₀ m args fty kid
 /-- And a callback into such a function has no step to undefined
 behaviour: it is outside the domain, as the definition is not covered
 (`DefCovered`, which `Step.callInUB` needs). -/
-theorem callIn_vol_agg_no_ub (E : EnvSpec) (log : List Event) {stk m f args ops}
+theorem callIn_vol_agg_no_ub (E : EnvSpec) (log : List Event) {stk m f args ops top}
     (hv : ∀ m', CallInMem E.imageArea m ops m' →
       ∀ u d body, CallInTarget L m' f u d body → VolAggParams (L.comps u) body) :
-    ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
+    ¬ Step L E log (.wait stk m) (some (.callIn f args ops top)) .wrong := by
   intro h
   have key : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by

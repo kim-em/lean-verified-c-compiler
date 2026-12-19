@@ -69,7 +69,7 @@ The proved theorems are about `Compile.compileObj`
 (`compile_refines : RefinesStatement Compile.compileObj`, and so on;
 `scripts/main-compiler.txt`), which is `Compile.compileUnit`, the driver's
 entry point, with the compiler-side fields of its output (`Obj.frames`,
-`Obj.tag`) forgotten (`Obj.toObject`).
+`Obj.tag`, `Obj.passes`) forgotten (`Obj.toObject`).
 `scripts/check-axioms.sh` checks the link from the theorems to the
 executable (`scripts/CheckStatementType.lean`, self-tested, PR #96's
 first review):
@@ -252,6 +252,25 @@ driver that chooses and records the same unintended level passes its
 own check); those remain the obligations above. It covers the checked
 units' linked code and data, not the C library's, and record contents
 stay untrusted.
+
+**The middle end's outcome counts.** `X64.Obj.passes` holds, for each
+middle-end pass a unit's level ran, how many of its functions the pass
+changed, left unchanged and refused (docs/design/OPT.md, section 2.3,
+*Reporting*), and `--time-report` prints them under `outcomes`. They are
+test instrumentation, trusted and not proved: no theorem says they tally
+the outcomes of the runs that produced the bodies (`Opt.Pass.apply`
+computes both from one run), and `Obj.toObject` forgets them, so no
+statement reads them. The audit equations tie them to the object
+`compileProgram` returns, not to the report: that the driver writes each
+unit's counts, compiled or replayed (a frozen replay even when its
+record is refused after the compilation, `CheckImage.replaySidecar`),
+with that unit's source, tag and compilation ordinal, and counts the
+compilations (`Driver.recordOutcomes`, `Timing.outcomes`,
+`Timing.compilations`), is
+trusted driver behaviour, like writing the assembly. `opt-timer` (`lake
+exe opt-timer`), which times the pipeline's stages one by one, is a
+measurement tool outside the driver; it resolves `lean-cc`'s options as
+`lean-cc` does and checks that its assembly is `compileUnit`'s.
 
 **The external dependencies of the statements.** The statements, and
 the definitions they depend on (`tests/statement-deps/`), use these
@@ -1025,19 +1044,39 @@ are written to be read.
     `Step.callIn` starts one when its entry premises hold; its entry
     checks and their precedence are `Step.callIn`'s and
     `EnvViolation`'s);
-  - the specification sees memory as a contract's precondition does
-    (`Mem.envView`): the whole source memory but the definitions
-    external calls bound (`extDefs`), private blocks included,
-    until the shared projection of memory-aware contracts (#237)
-    replaces it for both (the response checks, `Contract.allowed`,
-    receive no `Mem` argument, though they may see a `retOut`'s
-    snapshot in the trace);
+  - the specification sees memory as the shared view
+    (`Mem.sharedView`, #237, #239): the live shared blocks with a
+    revealed address, their defined integer bytes and their `va_list`
+    records, by address, with no private block,
+    of the waiting memory before the entry's operations (`CallEntry.mem`)
+    and of the waiting memory the matching `retOut` reaches (`post`).
+    It is the view the response checks (`Contract.allowed`,
+    `EnvSpec.topLevel`) receive; an external precondition
+    (`Contract.pre`) also receives it, but taken after the call shares
+    its arguments' blocks, with the arguments presented with their
+    provenance (`Mem.argView`), where a specification has the ABI
+    arguments of the `callIn`. The views have no private block
+    descriptor or byte, but they and the trace can still carry facts
+    about private storage, which a specification may use: a shared
+    pointer fragment to a private pointee with a revealed address has a
+    value, one byte of the pointer's numeric representation; each
+    `retOut`'s snapshot (the matching return's included) is in the
+    trace, constrained by the source only at the bytes of live shared
+    objects (`Mem.SnapOK`) and equated by the boundary relation with the
+    target's whole data memory (#699); and an access to a private
+    `volatile` object is an event with its value. Facts that need the
+    raw memory (an unobserved private `static`'s contents) are the
+    invariant `Inv`'s. A specification is a
+    predicate over the source projection: carrying it to an image needs
+    a proved correspondence for what it observes (a byte the source
+    masks may hold any value in the image;
+    docs/design/IMAGE-CHECK.md, section 4);
   - the configurations are any waiting ones whose top frame is no
     internal one (`CallerStack`), whose memory is well formed (`MInv`:
     blocks below `next`, live blocks not dead, a consistent placement;
     a uniform premise under which a return's snapshot always exists, `Mem.SnapOK`, checked of
-    the memory after the return frees its scopes and shares its
-    result's closure: with two live shared objects at one address
+    the memory after the return frees its scopes and shares the
+    closure of what the environment and the result reach: with two live shared objects at one address
     holding different defined integer bytes there (`intByte`) none
     exists and `Step.retOut` cannot fire, though another return rule,
     such as `Step.retNoreturnUB`, still can; every `MInv` memory has one,
@@ -1072,8 +1111,9 @@ are written to be read.
     admissible, so it costs a user nothing (proved:
     `Proof.CallSpec.keepsInv_envClosed`, `good_star`,
     `startupEstablishes_envClosed`); `CImplementsFrom` is for
-    invariants of the user's (the contents of a `static` the function
-    reads, which the precondition may instead describe);
+    invariants of the user's (the contents of an unobserved private
+    `static` the function reads, which the precondition cannot read from
+    memory, since its view has no private bytes);
   - the call's response is permitted by the environment's contract at
     some outcome of its operations (`ContractOK` on the shared view of
     that outcome, the same check the `callIn` steps make on the outcome
@@ -1243,13 +1283,15 @@ assumes of the other code in the process:
   A call out is control reaching an address outside our code that is not
   the innermost call in's return address (`Open.Step.callOut`), and its
   event carries the address, the whole machine data and the stack's end.
-  Whether it is the source's `extCall f vs` is `Abi.AbiMatch`'s: the
+  Whether it is the source's `extCall f vs sp` is `Abi.AbiMatch`'s: the
   address is the one the link gives `f`; the arguments are where the
   shared classifier places them (counted per class, `%rdi … %r9` for
   INTEGER and `%xmm0 … %xmm7` for SSE, then stack slots above the return
   address, within `[rsp + 8, top)`; psABI §3.2.3); `%al` bounds the
   vector registers used, at most 8 (§3.5.7, on every call out: decision
-  50, Q2); the direction flag is clear; and `rsp + 8` is a multiple of 16.
+  50, Q2); the direction flag is clear; `rsp + 8` is a multiple of 16;
+  and the layout witness `sp` is the end of the argument window
+  (`Abi.outWitness`; *The layout witness* below).
   A return's result is in the registers the classifier's `retLocOf`
   names (`%rax`, then `%rdx` for an `__int128`, or `%xmm0`), at the
   value's width; the other bits are any value. Every `%xmm` register
@@ -1298,7 +1340,7 @@ assumes of the other code in the process:
   `CallInShape` admits any argument list there (its first disjunct), the
   machine's call in at such an address, with admissible operations, is
   matched by a violation; the
-  emission proof uses the canonical `callIn fa [] ops`, which matches
+  emission proof uses the canonical `callIn fa [] ops (Abi.inWitness d)`, which matches
   every machine call in there. The matching C event is not unique at
   such an address: another argument list whose layout the machine data
   satisfies matches too. Narrowing it to the canonical payload is
@@ -1341,6 +1383,40 @@ assumes of the other code in the process:
   declare and use),
   ending its block. The statements use
   the relation since PR C2c.
+- **The layout witness (#645, PR B).** A call out and a call in carry a
+  layout witness, the stack layout of the boundary
+  (docs/design/CODE-MODELS.md, section 10, *The caller's objects on the
+  same stack*): `C.Event.extCall f args sp`, with `sp` the end of the
+  call's argument window, and `C.Event.callIn fa args ops top`, with
+  `top` the call's stack top, the caller's `%rsp` before the call.
+  `Abi.AbiMatch` fixes both to the machine's. For a call out
+  `X64Event.callOut pc d imageTop`, `sp = Abi.outWitness d imageTop`,
+  that is `min (rsp + 8 + Open.argWindow) imageTop` at the callee's entry, the
+  bound `Open.envBound` gives the environment's unlisted changes while
+  the call is the innermost pending one; and `top = Abi.inWitness d`, the callee's
+  `rsp + 8` at its entry. The closed machine's return from `main`
+  (`X64Event.mainExit`) carries no stack pointer, and leaves the witness
+  of its `exit` call free. The source does not know the stack: its call
+  steps admit any witness (`C.CallStep.external`, `C.Step.callIn`,
+  `callInVol` and `callInUB`, `C.EnvViolation`, and `C.CStep.mainRet`),
+  and the refinement fixes it to the machine's, as it fixes other
+  compiler-chosen addresses. No contract sees it: every rule that
+  consults one (`Contract.pre`, `allowed`, the `asm` contracts' clauses,
+  `EnvSpec.topLevel`) gives it the trace, the history and the response
+  with the witnesses erased (`C.Event.erase`, `C.Event.eraseLog`;
+  `C.ContractOK`). `CImplementsFrom` quantifies over the entry's
+  witness. `CallEntry` does not carry it, but its `log` is the raw
+  trace before the entry, with the witnesses of earlier events, and the
+  invocation's trace that `CallSpec`'s `post`, `ends` and `trap` receive
+  keeps the witnesses of its events. Apart from `Abi.AbiMatch`, no source step or
+  memory-ownership check reads the witness yet: the environment's area is still the
+  fixed `EnvSpec.imageArea`, the footprint still reserves the whole
+  stack, and the caller-side premises that a breach is the
+  environment's violation (`envBad`, docs/design/CODE-MODELS.md,
+  section 10) are #645's PR C. `Event.callInUncovered` carries no
+  witness: a step that admits it ends in `envWrong` (the environment's
+  violation, when its operations are admissible), and no later event
+  follows it.
 - **Volatile accesses.** Every instruction of ours that makes data
   accesses is one `.mem xchg accs` event, holding its accesses in order
   with their addresses, widths and, when determined, bytes
@@ -1374,16 +1450,30 @@ assumes of the other code in the process:
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
   and its live allocations); it may map and unmap private bytes. A
-  foreign object no unit declares (a GCC unit's own `count`, which its
-  `next()` increments) is private, so the environment changes it
-  unlisted (PR 21's sixth review); it stays in the loaded image's
-  footprint (`Open.footprint`, every object symbol's extent), which the
-  environment never allocates over, so the environment cannot announce
-  it to the units either: a foreign function returning the address of
-  such a global (one with a symbol that no unit declares) hands out a
-  pointer with no provenance in the source, and the guarantee ends after
-  that return (PR 21's seventh review; docs/C-SEMANTICS.md,
-  *Restrictions*, 8 (d); declaring it in a unit avoids this). Every other change is
+  foreign object no unit declares under any of its names (a GCC unit's
+  own `count`, which its `next()` increments) has private bytes where
+  they satisfy `Private` (outside the `.text` hull and the other
+  ranges above, and no live allocation of the environment covers
+  them), so the environment changes them unlisted (PR 21's sixth review). Where the
+  linked model keeps its symbol, its modelled extent is in the loaded
+  image's footprint (`Open.footprint`, `Open.objRanges`: half-open, so
+  a symbol of modelled size 0 reserves no byte; the kept symbols and
+  their sizes come from the ELF reader, `ImageCheck.modelWith`,
+  `Elf.File.dsoHandleSize`), and under the theorems' premise that
+  `E.imageArea` covers the footprint, an allocation over that extent
+  is a bad operation (`EnvBadOps.allocBad`), even where the target's
+  `Open.Ops.alloc` would take it, so the environment cannot announce
+  the object to the units where the announcement's span meets it. A foreign function returning its address then hands
+  out a pointer rebuilt from the candidate blocks at the return
+  (`C.OfAbi.ptr`, `C.Mem.IntToPtr`), which can lack the object's
+  provenance, so a later use that needs it can fail, where the
+  guarantee ends (a return with no announcement can continue, its
+  pointer with empty provenance, where the contract allows it); a
+  response that fails is classified by `C.EnvViolation` (of which
+  `C.Mem.EnvBadOps` is one premise) or `C.Step.envPlaceUB` under
+  `C.Mem.EnvPlaceFail`'s guards (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
+  8 (d); declaring and using it, or another name for it, in a unit
+  avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
@@ -1515,22 +1605,49 @@ assumes of the other code in the process:
   by the placement facts the initial memory records, `Main.pin`, ledger
   decision 49:d; a foreign object's bytes the loaded bytes as integers),
   and the safe-program corollary asks safety
-  of these only. Excluded from the guarantee: **a pointer that a foreign
-  component stores in its data at startup** (a relocated `int *p = &x;`
-  of a foreign `static int x`) is an integer there, with no provenance,
-  and the foreign private storage it points to has no block, so a
-  dereference of it in our units is undefined in the source and the
-  guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7).
+  of these only. Excluded from the guarantee: **the uses of a pointer
+  that a foreign component stores in its data at startup that need
+  provenance its load does not rebuild** (a relocated `int *p = &x;` of a foreign
+  `static int x`). Such a pointer is integer bytes in the initial
+  memory, and a unit's load of it (an object or `void *` pointer)
+  rebuilds it from the candidate blocks live
+  and exposed at the load (`C.Mem.Decode.ptrInts`, `C.Mem.IntToPtr`;
+  docs/C-SEMANTICS.md, *Restrictions*, 7, gives the cases), which need
+  not include the original object, so a later use that needs its
+  provenance can fail where C17 defines it, and the guarantee ends
+  there. A foreign object that the linked units declare and one of
+  them uses has its block from startup (`C.Linked.syms`, `C.usedSyms`,
+  `C.InitBlock.objEnv`, under the conditions given there), so it is
+  among the candidates: a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
+  declared and used in our units, gives `*p` the current value of
+  `a[1]` where the load of `p` still reads the startup address.
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
   whether its static initialisers are defined (`C.StartupOK`) is decided
-  under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). Foreign
-  pointers in foreign data are outside the slice-1 guarantee. A
-  foreign function that hands out a pointer to its own storage must
-  announce the object in that response (`EnvOp.alloc` and `EnvOp.write`
-  of its bytes), and its contract should require it; otherwise the
-  pointer has no provenance and the guarantee ends after that return.
+  under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). A
+  foreign function that hands out a pointer to its own storage with no
+  block (no linked unit declares and uses it under any name, and no
+  earlier announcement gave it a block still live) must announce the
+  storage by an allocation (`EnvOp.alloc`, in that response or an
+  earlier one) for the units to recover its provenance, with writes of
+  its bytes (`EnvOp.write`) where a later read needs their values (the
+  return's contract sees the shared view from before the response's
+  operations, `C.Step.extRet`, so it checks a write of the same
+  response through the event's operation list): the returned pointer is rebuilt from the candidate
+  blocks live and exposed after the response's operations
+  (`C.Step.extRet`, `C.OfAbi.ptr`, `C.Mem.IntToPtr`), so it recovers the
+  storage only where the storage's block is among them, and otherwise
+  a later use that needs that provenance can fail, where the guarantee
+  ends. Whether the contract requires the announcement is the
+  contract's own choice (in VerifiedCC/Target/ForeignStaticTests.lean,
+  `unannounced_envBad`, `announce_allowed` and `second_get_unannounced`:
+  a first `get` without the announcement is not allowed, one with it
+  is, and a later one is without it). A permitted return that decodes continues (`C.Step.extRet`,
+  `announce_step`); among the other responses, `C.EnvViolation` gives
+  an `envBad` step (`C.Mem.EnvBadOps` is one of its premises) and
+  `C.Step.envPlaceUB` a `wrong` one under `C.Mem.EnvPlaceFail`'s
+  guards (`env_ret_place_ub`); the exact cases are those definitions'.
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment

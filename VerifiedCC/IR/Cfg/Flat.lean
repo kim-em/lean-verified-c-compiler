@@ -457,10 +457,10 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
       a.evalList FL args = some vs → FL.frame (symOfRef u fn.name) = some fl →
       frameBase a.sp < FL.stackLo + fl.size →
       FCallStep a dst f sig args rest term stk m none .fault
-  | external {a dst f sig args rest term stk m s vs} :
+  | external {a dst f sig args rest term stk m s vs w} :
       resolveCallee gs FL a f = some s → findDef gs s = none → s.unit = none →
       Lc.ExtSigOK (gs.map (·.decls)) s.name sig → a.evalList FL args = some vs →
-      FCallStep a dst f sig args rest term stk m (some (.extCall s.name (vs.map FVal.abi)))
+      FCallStep a dst f sig args rest term stk m (some (.extCall s.name (vs.map FVal.abi) w))
         (.wait (.pending a dst sig.ret s.name rest term :: stk) m a.sp a.heap)
 
 /-- The shape rule for a call in (as `Cfg.CallInShape`): where no
@@ -482,7 +482,7 @@ result or the callee's parameters is none (`RetFits`, `FCallInShape`). -/
 def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet r ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧ RetFits ret r ∧
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ ofAbiRet ret r = none))
-  | .callIn fa args ops => NotInternal stk ∧ FCallInShape gs FL fa args ∧
+  | .callIn fa args ops _ => NotInternal stk ∧ FCallInShape gs FL fa args ∧
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByAddr gs FL fa = none) ∨
         ∃ u fn m', findByAddr gs FL fa = some (u, fn) ∧ EnvResp gs FL stk sp m h ops m' ∧
           ofAbiList (fn.params.map (·.2)) args = none)
@@ -568,19 +568,19 @@ inductive FStep : FState → Option C.Event → FState → Prop
   /-- The environment calls a function of the units, with a stack pointer
   `sp'` of its choice; returning gives control back with the free-stack
   bound `sp`. -/
-  | callIn {stk m sp h sp' f args ops u fn m₁ vs fl m' blk} : NotInternal stk →
+  | callIn {stk m sp h sp' f args ops w u fn m₁ vs fl m' blk} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → FL.stackLo + fl.size ≤ sp' →
       bindParams (slotAddrAt fl sp') m₁ fn.params vs = some m' → fn.blocks.lookup fn.entry = some blk →
-      FStep (.wait stk m sp h) (some (.callIn f args ops))
+      FStep (.wait stk m sp h) (some (.callIn f args ops w))
         (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter h ops⟩ blk.body blk.term stk m')
   /-- The environment calls in with too little stack for the callee's frame. -/
-  | callInFault {stk m sp h sp' f args ops u fn m₁ vs fl} : NotInternal stk →
+  | callInFault {stk m sp h sp' f args ops w u fn m₁ vs fl} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → sp' < FL.stackLo + fl.size →
-      FStep (.wait stk m sp h) (some (.callIn f args ops)) .fault
+      FStep (.wait stk m sp h) (some (.callIn f args ops w)) .fault
   /-- The environment terminates the process, after its operations. -/
   | exit {stk m sp h s ops m'} : EnvResp gs FL stk sp m h ops m' →
       FStep (.wait stk m sp h) (some (.exit s ops)) .halted

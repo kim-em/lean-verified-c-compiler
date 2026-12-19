@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests", "TrackerTheorems"]
 
 [[require]]
 name = "Kraken"
@@ -51,6 +51,14 @@ name = "VerifiedCC"
 [[lean_lib]]
 name = "Main"
 
+# Sample theorems about the tracker's programs (docs/TRACKER.md,
+# *Theorems*; issue #698): for each, a theorem about its behaviour under
+# the C semantics and its machine-code corollary from `Main.compile_safe`.
+# Proofs, not trusted; nothing in the compiler, the driver, `Main` or the
+# specification imports them (`scripts/spec-imports.sh`).
+[[lean_lib]]
+name = "TrackerTheorems"
+
 [[lean_exe]]
 name = "lean-cc"
 root = "Driver.Main"
@@ -65,6 +73,14 @@ name = "Driver"
 name = "vcc-frozen-fixture"
 srcDir = "tests/lean"
 root = "FrozenFixture"
+
+# The pipeline's stages timed one by one, each middle-end pass with its
+# outcome counts (docs/design/OPT.md, section 2.3, *Reporting*): a
+# measurement tool, not `lean-cc`. Not a default target.
+[[lean_exe]]
+name = "opt-timer"
+srcDir = "tests/lean"
+root = "OptTimer"
 
 # Build-time unit tests (`#guard`). Built by `lake build Tests`.
 [[lean_lib]]
