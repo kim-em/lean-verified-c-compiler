@@ -1612,8 +1612,8 @@ theorem bool_init_idents : True := by
   -- Codex round 7 on PR #795 (Astra): a tag sharing an enumerator's
   -- spelling ends no value; a function or parenthesised declarator (a
   -- `(` after a type name, tag or declarator `*`), whatever the name's
-  -- other meanings; an attribute; a builtin's spelling as an
-  -- enumeration constant.
+  -- other meanings, also around an attribute (refused at the `(`); a
+  -- `__builtin_` spelling as an enumeration constant.
   run_tac expectEq (boolInitCols "enum E { E, L };\nint f(void) {\n  L: ;\n  static int x = 1 ? 7 : (enum E)&&L;\n  return x;\n}") (some [(4, 34)])
   run_tac expectEq (boolInitCols "typedef int A;\nint x = __builtin_types_compatible_p(int(int *A, int [_Generic(A, default: 1)]), int(int *A, int [1]));") (some [(2, 41)])
   run_tac expectEq (boolInitCols "enum { A };\nint x = __builtin_types_compatible_p(int(int (A)[3], int [_Generic(A, default: 1)]), int(int [], int [1]));") (some [(2, 41)])
@@ -1622,6 +1622,12 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "struct S { int m; };\nint x = (int)((struct S *(*))0);") (some [(2, 26)])
   run_tac expectEq (boolInitCols "int x = (int)((char (*(__attribute__(()))))0);") (some [(1, 21)])
   run_tac expectEq (boolInitCols "int f(void) { enum { __builtin_memcpy }; return 0; }\nint x = _Generic(__builtin_memcpy(0, 0, 0), default: 7);") (some [(2, 18)])
+  -- Claude stand-in for Codex round 8 on PR #795: `__builtin_va_list`
+  -- is a type keyword (a `(` after it, or after its declarator `*`,
+  -- begins a declarator); an attribute with no declarator around it; a
+  -- `*` before `__builtin_offsetof`'s separator.
+  run_tac expectEq (boolInitCols "enum { A = 5 };\nint x = __builtin_types_compatible_p(__builtin_va_list *(__builtin_va_list *A), int) + A;") (some [(2, 57)])
+  run_tac expectEq (boolInitCols "enum { A = 1 };\nint x = (int __attribute__((unused))) A;") (some [(2, 14)])
   -- A generic association's pointer type forms no value.
   run_tac expectEq (boolInitCols "int x = _Generic(0, int *: 2, default: 1);") (some [])
   -- A statement expression in a generic selection is a scope hazard: its
@@ -1732,6 +1738,10 @@ theorem bool_init_linear : True := by
     for kw in ["sizeof(int)", "_Alignof(int)", "__alignof__(int)", "_Generic(0, int: 1)", "__builtin_offsetof(struct T, a)"] do
       if ((BoolInit.intInitBad {} (lexToks s!"__builtin_offsetof(struct S[{kw}], m)")).map fun q => (q.line, q.col)) != some (1, 29) then
         throwError s!"the scan admits {kw} in an offsetof type name"
+    -- A `*` before the separator is an abstract pointer declarator's
+    -- (Claude stand-in for Codex round 8 on PR #795).
+    if ((BoolInit.intInitBad {} (lexToks "__builtin_offsetof(struct S *, m)")).map fun q => (q.line, q.col)) != some (1, 30) then
+      throwError "the scan admits a pointer type in an offsetof type name"
     -- The `offsetof` type name's depth counts brackets: a `,` inside
     -- them is not the separator (Codex round 6 on PR #795).
     if (BoolInit.intInitBad { ok := {"A", "B"} } (lexToks "__builtin_offsetof(struct S[A, B], m)")).isSome then

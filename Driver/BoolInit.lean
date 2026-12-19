@@ -71,7 +71,7 @@ allowlists:
   (`__attribute__`), string
   literal but as a whole element or a comma operand, compound literal,
   statement expression, `nullptr`, `->` or unary `&&` (`ordStep`); no
-  builtin's spelling is admitted as an enumeration constant. In a unit with
+  `__builtin_` spelling is admitted as an enumeration constant. In a unit with
   a scope hazard (`scopeHazard`, below) no identifier at all, in the
   operands of `sizeof` and alignof too, and no `__builtin_offsetof`.
 
@@ -87,7 +87,8 @@ definition in an operand it does not evaluate (`0 && &missing`,
 array's bound. With no object or function named and no pointer value
 formed outside an unevaluated operand, none of these has an operand. (A
 `*` followed by an identifier, a named declarator such as a prototype's
-`int *A`, declares a pointer type and forms no value; the string
+`int *A`, forms no value, but the name is refused as a declarator's
+name, below; the string
 operand of a comma operator, in an arm the fold does not evaluate, is
 the one pointer value admitted: `ordStep`.)
 An enumeration constant's own definition is not scanned: its value is
@@ -243,7 +244,10 @@ def boolInitBadBy (ts : List Token) : M (Option SrcPos) :=
 the typedef names that may name `_Bool` (`boolTypedefs`), refused; and
 `ok`, the identifiers admitted as ordinary identifiers (`intNames`):
 enumeration constants and typedef names of integer types other than
-`_Bool` or an enumerated type, none of which the unit also declares as anything else. -/
+`_Bool` or an enumerated type, none of which the unit also declares as anything else;
+`tn`, the typedef names of `ok`; and `strict`, set in a unit with a
+scope hazard (`scopeHazard`), where no identifier and no
+`__builtin_offsetof` is admitted, in skipped operands too. -/
 structure IntNames where
   bt : Std.HashSet String := {}
   ok : Std.HashSet String := {}
@@ -257,7 +261,9 @@ operand, and at the start); `str` whether that token was a string
 literal; `off` the position in a `__builtin_offsetof` (0 outside; 1
 after the keyword; 2 in its type name, at parenthesis depth `od`; 3
 before a member designator's first identifier; 4 after an identifier
-of it; 5 after a `.` in it). -/
+of it; 5 after a `.` in it); `ppk` the kind of the token before `pk`'s;
+`tg` whether `pk`'s token was read as a tag (an identifier after
+`struct`, `union` or `enum`), and `ptg` the same for `ppk`'s. -/
 structure ScanSt where
   sd : Nat := 0
   m : Nat := 0
@@ -304,14 +310,18 @@ token is not known (`none`, after a skipped operand): both refuse more. -/
 def valueEnd (c_ok tn : Std.HashSet String) (pk ppk : Option TokKind) (ptg : Bool) : Bool :=
   valueTok tn pk && (pk != some (.punct .rparen) || valueBeforeClose c_ok tn ptg ppk)
 
-/-- The token is a type specifier or qualifier keyword, or a typedef name
-of `tn`: an identifier after one (or after a `*` after one) is a
-declarator's name. -/
+/-- The token is a type specifier or qualifier keyword (every one the
+pinned frontend has but `_Bool`, refused anyway: `__builtin_va_list`
+and `_Imaginary` too, Claude stand-in for Codex round 8 on PR #795), or
+a typedef name of `tn`: an identifier after one (or after a `*` after
+one) is a declarator's name, and a `(` after one begins a function or
+parenthesised declarator. -/
 def typeTok (tn : Std.HashSet String) : Option TokKind → Bool
   | some (.kw .char) | some (.kw .short) | some (.kw .int) | some (.kw .long)
   | some (.kw .signed) | some (.kw .unsigned) | some (.kw .float) | some (.kw .double)
   | some (.kw .void) | some (.kw .complex) | some (.kw .const) | some (.kw .volatile)
-  | some (.kw .restrict) | some (.kw .atomic) | some (.kw .int128) | some (.kw .int128T) | some (.kw .uint128T) => true
+  | some (.kw .restrict) | some (.kw .atomic) | some (.kw .int128) | some (.kw .int128T) | some (.kw .uint128T)
+  | some (.kw .builtinVaList) | some (.kw .imaginary) => true
   | some (.ident n) => tn.contains n
   | _ => false
 
@@ -330,9 +340,14 @@ not a tag (after `struct`, `union` or `enum`, outside a unit with a
 scope hazard) and not one of `c.ok` (so no object, function or builtin
 is named; a label's address is refused as unary `&&`, below); a `*` of
 an abstract pointer declarator (followed by `)`, `*`, `[`, `,` or a
-qualifier or attribute keyword; a `*` followed by an identifier, a
-named declarator such as `int *A` in a prototype, declares a pointer
-type and forms no value); a string literal anywhere but as
+qualifier or attribute keyword; a `*` followed by an identifier is a
+named declarator's, refused below); a declarator's name (an identifier
+after a type keyword, a typedef name of `c.tn`, a tag or a declarator's
+`*`: a prototype's parameter, whose scope begins inside the
+initialiser); a `(` after one of those, which begins a function or
+parenthesised declarator; `__attribute__`; `__builtin_offsetof` in a
+unit with a scope hazard (`initStep` refuses it, and every identifier,
+before this step); a string literal anywhere but as
 a whole element, which is a token rule, not the absence of a pointer
 value: a string element is an array, and a harmless exception is below
 (after the start, `{`, `,`, `=` or another string, and
@@ -421,7 +436,12 @@ def initStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
   else if s.off == 2 then
     match k with
     | .kw .sizeof | .kw .alignof | .kw .gnuAlignof | .kw .generic | .kw .builtinOffsetof => .inl t.pos
-    | .punct .comma => if s.od == 1 then .inr { s with off := 3, pk := some k, ppk := s.pk, tg := false, ptg := s.tg, str := false } else
+    -- The separator: a pending `*` before it is an abstract pointer
+    -- declarator's (`__builtin_offsetof(struct S *, m)`), refused as in
+    -- `ordStep` (Claude stand-in for Codex round 8 on PR #795).
+    | .punct .comma => if s.od == 1 then
+          (if s.pk == some (.punct .star) then .inl t.pos else
+           .inr { s with off := 3, pk := some k, ppk := s.pk, tg := false, ptg := s.tg, str := false }) else
         match ordStep c t s with
         | .inl q => .inl q
         | .inr s' => .inr { s' with off := 2 }

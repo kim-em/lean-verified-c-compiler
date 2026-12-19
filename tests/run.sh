@@ -4371,8 +4371,11 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # undefined names without a check. Each form is refused at its token;
 # real code's forms pass (tests/intake/accept/static-int-idents.c).
 # ri-nested-td and ri-proto are scope-hazard units (a tag body in
-# parentheses), refused by the strict scan; the typedef scan's depth fix
-# is ri-struct-td's and ri-block-td's.
+# parentheses), refused by the strict scan, and refused by the ordinary
+# scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
+# _Bool one): they pass under both; the fallback's own case is
+# ri-hazard, and the typedef scan's depth fix is ri-struct-td's and
+# ri-block-td's.
 for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
          'ri-ovf|enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);|2:21' \
          'ri-and|extern int missing;\nint x = 0 && &missing;|2:15' \
