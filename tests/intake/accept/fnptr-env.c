@@ -6,7 +6,9 @@
    and as a seventh fixed parameter, on the stack, passed by the foreign
    side to a function of the unit, and by the unit itself: a foreign
    function with more than six fixed INTEGER parameters is refused at the
-   link, Link.LinkError.arity),
+   link, Link.LinkError.arity, until abi-match C3, when the unit's call of
+   a foreign seven-parameter function with a function pointer last can be
+   tested here),
    and the foreign function calling it back; a pointer received back as a
    result and called; the address of a foreign function, received from
    the foreign side (the unit taking it itself is refused in a non-PIE
