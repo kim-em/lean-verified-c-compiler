@@ -34,11 +34,11 @@ during a call of `putchar`, idles there for ever or breaks its
 contract. It is stated in the open semantics (`Reach`), as Hanoi's
 `pu_spec` is.
 
-What the proof may assume: of the link, `PrLink` (unit `u` defines
-`print_rgb`, whose block is `bp`; `putchar` resolves to `bc`, with its
-contract; `hex` resolves to `bh`); of the entry memory, `MemOK`, no
-definition of `putchar` fixed but one the calls may fix (`ExtInv`), and
-the live blocks of `print_rgb` and `putchar`, and `hex`'s read-only
+What the proof may assume: of the link, `PrLink` (unit `u` is the
+program and defines `print_rgb`, whose block is `bp`; `putchar` resolves
+to `bc`, with its contract; `hex` resolves to `bh`); of the entry
+memory, `MemOK`, no definition of `putchar` fixed but one the calls may
+fix (`ExtInv`), and the live blocks of `print_rgb` and `putchar`, and `hex`'s read-only
 block holding `hexBytes`, the code units of `"0123456789abcdef"` and
 its terminating null (`PrBlocks`).
 -/
@@ -98,12 +98,15 @@ abbrev prEntry (m : Mem) (v : Nat) : Mem := pushArgs m prBody.params.toList [(v 
 /-! ### What the proof assumes -/
 
 /-- **What the proof of `print_rgb` assumes of the link and the
-environment**: unit `u` defines `print_rgb`, whose block is `bp`;
-`putchar` resolves to `bc`, with its contract, and some definition of
-`putchar` agrees with the calls; `hex` resolves to `bh`. That the blocks
-are live is `PrBlocks`'s. -/
+environment**: unit `u` is the program (so its declaration of `hex`,
+which the read `hex[k]` consults for `volatile`, is the source's), and
+defines `print_rgb`, whose block is `bp`; `putchar` resolves to `bc`,
+with its contract, and some definition of `putchar` agrees with the
+calls; `hex` resolves to `bh`. That the blocks are live is
+`PrBlocks`'s. -/
 structure PrLink (L : Linked) (E : EnvSpec) (u bp bc bh : Nat) : Prop where
   target : L.target = Target.x86_64_linux
+  unit : L.units[u]? = some program
   defn : L.funDefIn u "print_rgb" = some (prDecl, prBody)
   compat : L.CompatTy u u (.function prDecl.type) (.function prFty)
   argCompat : L.CompatTy u u (.int .uint) (.int .uint)
